@@ -1,0 +1,338 @@
+<p align="center">
+  <img src="./docs/brand/avatar.webp" alt="StitchDevKit — green felt plush toolbox mascot with a white-check shield" width="136" height="136" />
+</p>
+
+<h1 align="center">StitchDevKit</h1>
+
+<p align="center">
+  <strong>One repository passport. Zero drift across quality, queues and exact-SHA releases.</strong><br/>
+  Built for Bun, TypeScript and autonomous coding agents.
+</p>
+
+<p align="center">
+  <a href="./LICENSE"><img src="https://img.shields.io/badge/License-MIT-16a34a?labelColor=18181b" alt="MIT license" /></a>
+  <img src="https://img.shields.io/badge/Bun-1.4.5-fbf0df?labelColor=18181b&logo=bun&logoColor=fbf0df" alt="Bun 1.4.5" />
+  <img src="https://img.shields.io/badge/Node-%E2%89%A524-339933?labelColor=18181b&logo=nodedotjs&logoColor=6cc24a" alt="Node >= 24" />
+  <img src="https://img.shields.io/badge/TypeScript-strict-3178c6?labelColor=18181b&logo=typescript&logoColor=3178c6" alt="TypeScript strict" />
+  <a href="./llms.txt"><img src="https://img.shields.io/badge/AI--Ready-llms.txt-0f766e?labelColor=18181b" alt="AI-Ready llms.txt" /></a>
+  <img src="https://img.shields.io/badge/Entrypoints-31-0f766e?labelColor=18181b" alt="31 package entrypoints" />
+</p>
+
+<p align="center">
+  <img src="./docs/brand/infographic-hero.webp" alt="One .passport.json drives quality policy, shared node queue, exact-SHA releases and live typed observation" width="100%" />
+</p>
+
+---
+
+## Hand it to your coding agent
+
+Built to be adopted straight from an AI session (Claude Code, Codex, Cursor, Antigravity). Paste this once into your agent:
+
+```text
+Adopt StitchDevKit in this repository: read https://raw.githubusercontent.com/max-listov/stitchdevkit/main/llms.txt, create .passport.json, route heavy scripts through devkit-run --kind <kind>, and verify with devkit-doctor --run-queue .
+```
+
+> [!TIP]
+> **LLM-native by design:** [`llms.txt`](./llms.txt) maps all 31 entrypoints, 7 CLIs and 35 architecture specs · [`AGENTS.md`](./AGENTS.md) & [`CLAUDE.md`](./CLAUDE.md) encode every invariant · `devkit-doctor --json` returns machine-readable diagnostics.
+
+---
+
+## The Stitch ecosystem
+
+<p align="center">
+  <img src="./docs/brand/infographic-ecosystem.webp" alt="The Stitch Family: StitchKit (API Contracts), StitchWire (Node Mesh), StitchMux (Agent Sessions), and DevKit (Gates & Releases)" width="100%" />
+</p>
+
+<table>
+  <thead>
+    <tr>
+      <th align="center" width="25%">
+        <a href="https://github.com/max-listov/stitchmux">
+          <img src="./docs/brand/stitchmux-mark.webp" alt="StitchMux" width="60" height="60" /><br/>
+          StitchMux
+        </a><br/>
+        <sub>Agent control plane</sub>
+      </th>
+      <th align="center" width="25%">
+        <a href="https://github.com/max-listov/stitchkit">
+          <img src="./docs/brand/stitchkit-mark.webp" alt="StitchKit" width="60" height="60" /><br/>
+          StitchKit
+        </a><br/>
+        <sub>Contract-first SDK</sub>
+      </th>
+      <th align="center" width="25%">
+        <img src="./docs/brand/avatar.webp" alt="StitchDevKit" width="60" height="60" /><br/>
+        StitchDevKit<br/>
+        <sub><em>This repository</em></sub>
+      </th>
+      <th align="center" width="25%">
+        <a href="https://github.com/max-listov/stitchwire">
+          <img src="./docs/brand/stitchwire-mark.webp" alt="StitchWire" width="60" height="60" /><br/>
+          StitchWire
+        </a><br/>
+        <sub>Private node mesh</sub>
+      </th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td align="center"><sub>Run and coordinate coding-agent sessions across repos.</sub></td>
+      <td align="center"><sub>One API contract → HTTP, MCP, AI tools, CLI and client.</sub></td>
+      <td align="center"><sub>Quality gates, shared node queues and exact-SHA releases.</sub></td>
+      <td align="center"><sub>Link build and runtime hosts over a private mesh.</sub></td>
+    </tr>
+  </tbody>
+</table>
+
+<p align="right"><sub>Architecture boundary: <a href="./docs/VISION.md"><code>docs/VISION.md</code></a></sub></p>
+
+---
+
+## Docs, backlog & releases
+
+<p align="center">
+  <img src="./docs/brand/infographic-backlog.webp" alt="Docs & Backlog Lifecycle: 1. Inbox → 2. Planned → 3. In Progress → 4. Done with verified proof" width="100%" />
+</p>
+
+<p align="center">
+  <img src="./docs/brand/infographic-release.webp" alt="Exact-SHA Release Lifecycle: 1. Build SHA → 2. Pre-Check → 3. Probe → 4. Cutover → 5. Receipt" width="100%" />
+</p>
+
+| Area | What StitchDevKit enforces |
+|---|---|
+| **Policy & lint** | One `.passport.json` + Biome 2.6 & GritQL rules across every repo |
+| **Backlog & docs** | Typed `inbox → planned → in-progress → done` contracts, authorship stamps & link checks |
+| **Shared queue** | One bounded node slot (`devkit-run`) + cgroup v2 so parallel runs never OOM-crash |
+| **Exact-SHA releases** | Immutable SHA builds, migration safety, HTTP/MCP probes, atomic cutover & rollback |
+| **Browser bundles** | Dedicated zero-`node:` `/browser` & `/primitives` subpaths |
+| **Live observation** | Typed `run-progress/v1` (`%`, stage, ETA) & durable verifiable receipts |
+
+```mermaid
+flowchart LR
+  P[".passport.json<br/>Identity &amp; Policy"] --> Q["Quality Gates<br/>Biome · GritQL · Backlog"]
+  Q --> A["Shared Node Queue<br/>One slot · cgroup v2 · Priority"]
+  A --> R["Exact-SHA Release<br/>Probes · Atomic Cutover · Rollback"]
+  R --> O["Live Observation<br/>Progress · Receipts · Epochs"]
+```
+
+---
+
+## Install
+
+```bash
+bun add -D stitchdevkit
+# or with npm / Node >= 24:
+npm install --save-dev stitchdevkit
+```
+
+For verified standalone host tarball installation (verifies the Ed25519 signature on `SHA256SUMS` against the embedded public key and checks SHA-256 before extraction; pass `--pubkey <file>` to override the key):
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/max-listov/stitchdevkit/main/contrib/install.sh \
+  | bash -s -- --prefix /usr/local/lib/stitchdevkit --version v0.293.1
+```
+
+---
+
+## Quick Start
+
+### 1. Declare `.passport.json`
+
+```json
+{
+  "schemaVersion": 1,
+  "identity": {
+    "repositoryId": "acme/my-app",
+    "project": "my-app",
+    "productName": "My App"
+  },
+  "rules": {
+    "biomeProfile": "strict"
+  }
+}
+```
+
+### 2. Queue heavy scripts with `devkit-run`
+
+```json
+{
+  "scripts": {
+    "gate": "devkit-run --label my-app-gate --kind gate -- bun run gate:raw",
+    "test": "devkit-run --label my-app-test --kind test -- bun test",
+    "build": "devkit-run --label my-app-build --kind build -- bun run build:raw"
+  }
+}
+```
+
+```bash
+devkit-doctor --run-queue .   # verify queue wiring and .passport.json alignment
+devkit-quality check .        # run Biome, boundary and semantic checks
+```
+
+> [!NOTE]
+> `devkit-run` reads `identity.project` straight from `.passport.json` — pass `--label` and `--kind`, and skip redundant `--project` flags.
+
+### 3. Compose in TypeScript
+
+```ts
+import { evaluateQuality } from 'stitchdevkit/quality';
+import { createHttpProbe } from 'stitchdevkit/release';
+import { readNodeQueue, readNodeRunProgress } from 'stitchdevkit/release/run-observation';
+
+const verdict = await evaluateQuality({ root: process.cwd() });
+const probe = createHttpProbe({
+  id: 'health',
+  url: 'http://127.0.0.1:3000/health',
+  expectedStatus: 200,
+  phase: 'post-activation',
+});
+const [queue, progress] = await Promise.all([readNodeQueue(), readNodeRunProgress()]);
+```
+
+Runnable examples: [`quality-check.ts`](./examples/quality-check.ts) · [`release-project.ts`](./examples/release-project.ts) · [`run-admission.ts`](./examples/run-admission.ts)
+
+---
+
+## Package surface
+
+Compiled `.js` + strict `.d.ts` (`Bundler` & `NodeNext`, `skipLibCheck: false`). Applications pick their own StitchKit version independently.
+
+| Entrypoint | Runtime | Role |
+|---|---|---|
+| `stitchdevkit` | Node / Bun | Core accountability, finite command runner, suite manifests & receipts |
+| `stitchdevkit/quality` | Node / Bun | Quality verdict, Biome 2.6 presets, GritQL plugins, passport, backlog & policy |
+| `stitchdevkit/release` | Node / Bun | Exact-SHA release engine, probes, migration safety, supervisors & run admission |
+| `stitchdevkit/runtime` | Node / Bun | Zero-weight application runtime heartbeat & release identity binding |
+| `stitchdevkit/fs` | Pure `node:*` | Exact-mode filesystem helpers (zero external dependencies) |
+| `stitchdevkit/primitives` | **Browser-safe** | Wire primitives, semantic versions, passport identity & epoch parser |
+| `stitchdevkit/release-transition` | **Browser-safe** | Zod-only release transitions, incident cards & transition journal |
+| `stitchdevkit/release/artifacts/browser` | **Browser-safe** | Release content contracts & changelog parser (zero `node:` / `oxc-parser`) |
+| `stitchdevkit/quality/backlog/browser` | **Browser-safe** | Backlog, participant, relation, research, passport & waiting-on contracts |
+| `stitchdevkit/quality/requirements` | **Browser-safe** | Release requirements, conformance corpus & task-result proof contracts |
+| `stitchdevkit/release/run-observation` | Node / Bun | Live node queue, named runs, progress, memory pauses & workload runner |
+| `stitchdevkit/release/read-only` | Node / Bun | Lightweight read-only node observation contracts, client & local delivery |
+| `stitchdevkit/release/node-control` | Node / Bun | Revision publication, route fragments/logging, node jobs & runtime plans |
+| `stitchdevkit/release/artifacts` | Node / Bun | Changelog, release content, task-result builds, consumer updates & maintenance |
+
+<details>
+<summary>All 31 subpaths and 7 CLI binaries</summary>
+
+**Remaining subpaths:** `stitchdevkit/canonical-json-web`, `stitchdevkit/program-stitchkit`, `stitchdevkit/darwin-native-packaging`, `stitchdevkit/vendored-archives`, `stitchdevkit/pm2-predecessor-maintenance`, `stitchdevkit/release/adapters`, `stitchdevkit/release/epochs`, `stitchdevkit/release/read-only/wire-client`, `stitchdevkit/release/probes/mcp`, `stitchdevkit/release/publication`, `stitchdevkit/quality/biome`, `stitchdevkit/quality/biome-core`, `stitchdevkit/quality/biome-tailwind`, `stitchdevkit/quality/plugins/*`, `stitchdevkit/quality/passport`, `stitchdevkit/quality/backlog`, `stitchdevkit/quality/policy`.
+
+**CLI binaries:** `devkit-doctor`, `devkit-verify`, `devkit-quality`, `devkit-update`, `devkit-vendored`, `devkit-run`, `devkit-apps-install`.
+
+</details>
+
+## Platform support
+
+| Capability | Linux x64 | macOS arm64 | Notes |
+|---|---|---|---|
+| Quality (`biome`, GritQL, passport, backlog) | Supported | Supported | Bun & Node 24+ |
+| Release engine, probes, static sites, PM2 | Supported | Supported | Exact-SHA immutable releases |
+| Shared node run admission & cgroup v2 | Supported | Limited | cgroup v2 scopes require Linux systemd |
+| macOS desktop signing & notarization | — | Supported | Requires `codesign` & `notarytool` |
+
+---
+
+## Developing & publishing
+
+Requires [Bun](https://bun.sh) `1.4.5` and Git (no root privileges or fleet config needed):
+
+```bash
+bun install --frozen-lockfile
+bun run check                                         # cold tsc across packages, scripts, tests & examples
+bun run lint                                          # Biome format, imports & project rules
+bun test --isolate packages/sdk/test/doctor.test.ts   # single test file in isolation
+bun run gates                                         # full snapshot gate with coverage floors
+```
+
+<details>
+<summary>Release suite, consumer updates &amp; publication safeguards</summary>
+
+Source manifests keep `"private": true` so accidental `npm publish` from source fails with `EPRIVATE`; publishable artifacts are assembled strictly inside `dist/`.
+
+```bash
+bun run pack:release dist/release v<version>                 # pack clean tree into archive + manifests
+devkit consumer-update /path/to/consumer --issuer <origin>   # update an adopted consumer checkout
+bun run publication:snapshot --out /tmp/devkit-snapshot      # deterministic history-free source snapshot
+bun run publication:snapshot --verify /tmp/devkit-snapshot   # verify SOURCE_MANIFEST.json digests & modes
+bun run publication:notices:check                            # verify THIRD_PARTY_NOTICES.txt
+bun run publication:stage-npm                                # assemble publishable dist/npm-package
+bun run publication:assemble                                 # build dist/public-release/{release,rollback}
+bun run publication:guard                                    # verify npm metadata & source private guard
+bun run gen:llms:check                                       # verify llms.txt is current
+```
+
+Signed host tarball install: [`contrib/install.sh`](./contrib/install.sh) · [`docs/architecture/publication.md`](docs/architecture/publication.md)
+
+</details>
+
+---
+
+## Documentation
+
+| Path | Start here |
+|---|---|
+| **Adopting in a repo** | [`.passport.json`](docs/architecture/passport.md) · [Quality](docs/architecture/quality-adoption.md) · [Run Queue](docs/architecture/shared-run-admission.md) · [Releases](docs/architecture/release-adoption.md) · [Breaking Changes](packages/sdk/CONSUMER_BREAKING_CHANGES.md) · [`llms.txt`](./llms.txt) |
+| **Operating & hacking** | [Vision](./docs/VISION.md) · [Boundaries](docs/architecture/package-boundaries.md) · [Release Engine](docs/architecture/release-engine.md) · [Control Plane](docs/architecture/node-control-plane.md) · [`CONTRIBUTING.md`](./CONTRIBUTING.md) · [`CLAUDE.md`](./CLAUDE.md) |
+
+<details>
+<summary>Full architecture &amp; decision reference (35 architecture docs + ADR)</summary>
+
+#### Quality, passports & repository contracts
+- [`passport.md`](docs/architecture/passport.md) — Current shape of `.passport.json`, naming history and schema/reader boundary
+- [`quality-adoption.md`](docs/architecture/quality-adoption.md) — Biome, GritQL plugins, semantic policy and quality evidence
+- [`backlog-contract.md`](docs/architecture/backlog-contract.md) — Task-link grammar, checker with repair mode and conformance corpus
+- [`repository-content-evidence.md`](docs/architecture/repository-content-evidence.md) — Versioned quality declarations and bounded read-only checkout receipts
+- [`epochs.md`](docs/architecture/epochs.md) — Observation epochs as Markdown journals in the repository
+- [`consumer-accountability.md`](docs/architecture/consumer-accountability.md) — Receipt, gate attestation and self-verification
+
+#### Shared runs, observation & node operations
+- [`shared-run-admission.md`](docs/architecture/shared-run-admission.md) — One node slot, workload lifetime and enforcement envelope for all launchers
+- [`project-runs.md`](docs/architecture/project-runs.md) — Node-owned lifecycle for project runs, system services, native apps, open targets and simulators
+- [`host-apps-operator.md`](docs/architecture/host-apps-operator.md) — Interactive `apps` operator surface, commands and exact restarts
+- [`dev-stands.md`](docs/architecture/dev-stands.md) — Parking and waking dev stands across hot, idle, cold and pinned states
+- [`node-control-plane.md`](docs/architecture/node-control-plane.md) — Node-local releases, immutable serving, environment placement, routing inventory and federated actions
+- [`node-owned-logging.md`](docs/architecture/node-owned-logging.md) — Route declarations, effective-context verification, writer receipts and scanner migration
+- [`node-update.md`](docs/architecture/node-update.md) — `devkit update`, automatic Linux/macOS schedules, progress, JSON and preview
+- [`release-observation.md`](docs/architecture/release-observation.md) — Stable identity, durable journal, lifecycle events, verdicts and external availability evidence
+- [`application-lifecycle-evidence.md`](docs/architecture/application-lifecycle-evidence.md) — Correlated stop-to-ready attestations independent of supervisor timing
+
+#### Release engine & delivery targets
+- [`release-engine.md`](docs/architecture/release-engine.md) — State machine and core/integration boundary
+- [`release-adoption.md`](docs/architecture/release-adoption.md) — Full integration of release tooling into a consumer repository
+- [`release-origin.md`](docs/architecture/release-origin.md) — Canonical owner transaction, signed origin and bounded observation
+- [`release-acceleration.md`](docs/architecture/release-acceleration.md) — Parallel dependency waves, persistent caches and selective activation without dropping gates
+- [`release-cards.md`](docs/architecture/release-cards.md) — Terminal release transitions as typed data, thin formatters and atomic incident journal
+- [`product-release.md`](docs/architecture/product-release.md) — Release unit versioning, immutable delivery and observable placement
+- [`selective-publication.md`](docs/architecture/selective-publication.md) — Publication intent, serving baselines and immutable composition
+- [`managed-application-runtime.md`](docs/architecture/managed-application-runtime.md) — Canonical release passport, component gates and bounded application-state projection
+- [`managed-deployment.md`](docs/architecture/managed-deployment.md) — One declaration, verified producer artifacts and exact supervisor bindings
+- [`production-runtime-manifest.md`](docs/architecture/production-runtime-manifest.md) — Typed desired runtime state sealed into exact releases
+- [`runtime-generation.md`](docs/architecture/runtime-generation.md) — Per-generation environment/boot declarations, PM2/systemd verification and rollback
+- [`migration-safety.md`](docs/architecture/migration-safety.md) — Destructive migration verdicts
+- [`static-site-release.md`](docs/architecture/static-site-release.md) — Releasing prebuilt static sites with directory routes and node probes
+- [`desktop-release.md`](docs/architecture/desktop-release.md) — Signing nested macOS binaries, notarization, Gatekeeper verification and update packages
+- [`task-result-publication.md`](docs/architecture/task-result-publication.md) — Immutable implementation identity, build evidence and publication journal resolver
+
+#### Packaging, adoption & publication
+- [`package-boundaries.md`](docs/architecture/package-boundaries.md) — Separate APIs of one package and installation boundaries
+- [`release-suite.md`](docs/architecture/release-suite.md) — Packer, manifests, integrity and trust root
+- [`consumer-adoption.md`](docs/architecture/consumer-adoption.md) — Suite updater and transactional rollback
+- [`publication.md`](docs/architecture/publication.md) — History-free source snapshots, license notices, dist-only npm packaging and signed installs
+- [`publication-readiness.md`](docs/architecture/publication-readiness.md) — Separating reusable source bytes from private evidence and history review
+- [`CONSUMER_BREAKING_CHANGES.md`](packages/sdk/CONSUMER_BREAKING_CHANGES.md) — Version-to-version consumer migration guide
+- [`2026-08-14-consumer-agnostic-devkit.md`](docs/decisions/2026-08-14-consumer-agnostic-devkit.md) — Architectural decision on the ownership boundary between DevKit and consumers
+
+</details>
+
+---
+
+<p align="center">
+  <a href="./CONTRIBUTING.md">Contributing</a> ·
+  <a href="./SECURITY.md">Security</a> ·
+  <a href="./AGENTS.md">AGENTS.md</a> ·
+  <a href="./CLAUDE.md">CLAUDE.md</a> ·
+  <a href="./LICENSE">MIT License</a> ·
+  <a href="./THIRD_PARTY_NOTICES.txt">Third-Party Notices</a>
+</p>

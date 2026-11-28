@@ -1,0 +1,208 @@
+import { describe, expect, test } from 'bun:test';
+import { mkdir, rm, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+import { temporaryRoots } from '../../../test/fixtures/temp-root.ts';
+import {
+  classifyReleaseEngineLayout,
+  inspectConsumerLayout,
+} from '../src/consumer-layout.ts';
+
+const tempRoot = temporaryRoots();
+
+const CANONICAL_SCRIPTS = {
+  'quality:check': 'devkit-quality check',
+  gate: 'bun run check && bun run test',
+  'release:prepare': 'cd scripts/release && bun install --frozen-lockfile',
+  'release:check': 'bun run release:prepare && bun scripts/release/runner.ts check',
+  deploy: 'bun run release:prepare && bun scripts/release/deploy.ts',
+};
+
+async function releaseBoundary(): Promise<{ consumerRoot: string; releaseRoot: string }> {
+  const consumerRoot = await tempRoot('devkit-layout-');
+  const releaseRoot = path.join(consumerRoot, 'scripts/release');
+  await mkdir(releaseRoot, { recursive: true });
+  await writeFile(path.join(releaseRoot, 'package.json'), '{"name":"release"}\n');
+  await writeFile(path.join(releaseRoot, 'bun.lock'), 'file:vendor/x-0.2.26.tgz\n');
+  await writeFile(path.join(releaseRoot, 'runner.ts'), '// canonical runner fixture\n');
+  return { consumerRoot, releaseRoot };
+}
+
+function ownedFiles(releaseRoot: string): string[] {
+  return [path.join(releaseRoot, 'package.json'), path.join(releaseRoot, 'bun.lock')];
+}
+
+describe('consumer layout conventions', () => {
+  test('distinguishes absent, adopted and partial release-engine layouts', async () => {
+    const { consumerRoot, releaseRoot } = await releaseBoundary();
+    const runner = path.join(releaseRoot, 'runner.ts');
+    await rm(runner);
+
+    expect(
+      await classifyReleaseEngineLayout({
+        consumerRoot,
+        rootScripts: { deploy: 'bun run project:deploy' },
+      }),
+    ).toMatchObject({ state: 'absent' });
+    await writeFile(runner, '// canonical runner fixture\n');
+    expect(
+      await classifyReleaseEngineLayout({
+        consumerRoot,
+        rootScripts: CANONICAL_SCRIPTS,
+      }),
+    ).toMatchObject({ state: 'adopted', releaseCheck: 'canonical' });
+    expect(
+      await classifyReleaseEngineLayout({
+        consumerRoot,
+        rootScripts: { 'release:check': 'bun run custom:check' },
+      }),
+    ).toMatchObject({
+      state: 'partial',
+      releaseCheck: 'custom',
+      missingPrerequisites: ['canonical release:check', 'release:prepare'],
+    });
+  });
+
+  test('reports a graph kept as code and a missing canonical script', async () => {
+    const { consumerRoot, releaseRoot } = await releaseBoundary();
+    await writeFile(
+      path.join(releaseRoot, 'component-graph.ts'),
+      'export const componentGraph = {};\n',
+    );
+    const { 'quality:check': _dropped, ...withoutQuality } = CANONICAL_SCRIPTS;
+
+    const findings = await inspectConsumerLayout({
+      consumerRoot,
+      releaseRoot,
+      rootScripts: withoutQuality,
+      version: '0.2.26',
+      updaterOwnedFiles: ownedFiles(releaseRoot),
+    });
+
+    expect(findings.map((finding) => finding.id).sort()).toEqual([
+      'layout-canonical-scripts',
+      'layout-graph-as-data',
+    ]);
+    expect(
+      findings.find((finding) => finding.id === 'layout-canonical-scripts')?.detail,
+    ).toContain('quality:check');
+  });
+
+  test('accepts a graph kept as data with every canonical script declared', async () => {
+    const { consumerRoot, releaseRoot } = await releaseBoundary();
+    await writeFile(
+      path.join(releaseRoot, 'component-graph.json'),
+      '{"schemaVersion":2,"components":{}}\n',
+    );
+
+    const findings = await inspectConsumerLayout({
+      consumerRoot,
+      releaseRoot,
+      rootScripts: CANONICAL_SCRIPTS,
+      version: '0.2.26',
+      updaterOwnedFiles: ownedFiles(releaseRoot),
+    });
+
+    expect(findings).toEqual([]);
+  });
+
+  test('blocks a custom local check and gives the exact isolated command', async () => {
+    const { consumerRoot, releaseRoot } = await releaseBoundary();
+    const findings = await inspectConsumerLayout({
+      consumerRoot,
+      releaseRoot,
+      rootScripts: { ...CANONICAL_SCRIPTS, 'release:check': 'bun run gate' },
+      version: null,
+      updaterOwnedFiles: ownedFiles(releaseRoot),
+    });
+    const releaseCheckFinding = findings.find(
+      (finding) => finding.id === 'layout-release-check-command',
+    );
+    expect(releaseCheckFinding?.blocking).toBe(true);
+    expect(releaseCheckFinding?.detail).toContain('bun scripts/release/runner.ts check');
+    /*
+     * The precondition travels with the instruction: a step inlined only in the
+     * replaced script stops running once the graph owns execution, and following
+     * the remediation without declaring it first silently shrinks the check.
+     */
+    expect(releaseCheckFinding?.detail).toContain('component graph');
+    expect(releaseCheckFinding?.detail).toContain('stops running');
+    expect(
+      findings.find((finding) => finding.id === 'layout-release-engine-partial')
+        ?.blocking,
+    ).toBe(true);
+  });
+
+  test('reports a version named by consumer-owned files only', async () => {
+    const { consumerRoot, releaseRoot } = await releaseBoundary();
+    await writeFile(
+      path.join(releaseRoot, 'component-graph.json'),
+      '{"schemaVersion":2,"components":{}}\n',
+    );
+    /*
+     * The updater rewrites package.json and bun.lock, and their `file:` specs
+     * name the version by construction. Only what the consumer maintains counts.
+     */
+    await writeFile(
+      path.join(releaseRoot, 'project-config.ts'),
+      "identityFiles: ['vendor/stitchdevkit/stitchdevkit-0.2.26.manifest.json'],\n",
+    );
+
+    const findings = await inspectConsumerLayout({
+      consumerRoot,
+      releaseRoot,
+      rootScripts: CANONICAL_SCRIPTS,
+      version: '0.2.26',
+      updaterOwnedFiles: ownedFiles(releaseRoot),
+    });
+
+    expect(findings).toHaveLength(1);
+    expect(findings[0]?.id).toBe('layout-version-free');
+    expect(findings[0]?.detail).toContain('project-config.ts');
+    expect(findings[0]?.detail).not.toContain('bun.lock');
+  });
+
+  /**
+   * The rule bans a pin that will go stale, and a comment is not one.
+   *
+   * An upgrade changed an adapter signature; the consumer fixed the call and
+   * wrote down which version changed it. `doctor` then refused, and the only
+   * way to clear the refusal was to delete the fact that dated the
+   * explanation — the check reading source as raw text made prose and a pin
+   * the same finding.
+   */
+  test('a version named in a comment is history, not a pin', async () => {
+    const { consumerRoot, releaseRoot } = await releaseBoundary();
+    await writeFile(
+      path.join(releaseRoot, 'component-graph.json'),
+      '{"schemaVersion":2,"components":{}}\n',
+    );
+    const parity = path.join(releaseRoot, 'project-parity.test.ts');
+    await writeFile(
+      parity,
+      [
+        '/* The adapter takes an inspection context since 0.2.26. */',
+        "const context = { root: '.' }; // was a bare string before 0.2.26",
+        'export const parity = context;',
+        '',
+      ].join('\n'),
+    );
+
+    const inspect = async () =>
+      await inspectConsumerLayout({
+        consumerRoot,
+        releaseRoot,
+        rootScripts: CANONICAL_SCRIPTS,
+        version: '0.2.26',
+        updaterOwnedFiles: ownedFiles(releaseRoot),
+      });
+
+    expect(await inspect()).toEqual([]);
+
+    /* The same number as a value is exactly what the rule exists to catch. */
+    await writeFile(parity, "export const suite = '0.2.26';\n");
+    const findings = await inspect();
+    expect(findings).toHaveLength(1);
+    expect(findings[0]?.id).toBe('layout-version-free');
+    expect(findings[0]?.detail).toContain('project-parity.test.ts');
+  });
+});

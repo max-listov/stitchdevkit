@@ -1,0 +1,10 @@
+[Unit]
+Description=Daily check: whether an epoch slice is due
+
+[Timer]
+OnCalendar=*-*-* 06:00:00 UTC
+Persistent=true
+AccuracySec=5min
+
+[Install]
+WantedBy=timers.target

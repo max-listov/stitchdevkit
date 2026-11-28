@@ -1,0 +1,181 @@
+import { mkdir } from 'node:fs/promises';
+import path from 'node:path';
+import { writeFileAtomic } from 'stitchkit/files';
+import { z } from 'zod';
+import { absolutePath } from '../../../src/absolute-path.ts';
+import type {
+  ReleaseProcessContext,
+  SystemdManagedBootBinding,
+} from '../contract/adapters.ts';
+import { ManagedBootProbeSchema } from '../contract/boot-probe.ts';
+import { ManagedLogLifecycleSchema } from '../contract/managed-log-lifecycle.ts';
+import { NodeDirectoryCapabilitySchema } from '../contract/node-directories.ts';
+import { NodeSocketCapabilitySchema } from '../contract/node-sockets.ts';
+import { StopTimeoutMsSchema } from '../contract/stop-timeout.ts';
+import { SystemdManagedPolicySchema } from '../contract/systemd-policy.ts';
+import { WireServiceRequestSchema } from '../contract/wire-kit.ts';
+import { runStageCommand, type StageCapture, type StageRun } from '../engine/command.ts';
+import type {
+  ProcessEpochStartEvidence,
+  ProcessStartTime,
+} from '../process/process-binding.ts';
+import { captureJournalCursor, readJournalSince } from './systemd-host-journal.ts';
+import { observeSystemdUnit } from './systemd-host-observe.ts';
+import { hostRun, type SystemdHostRuntime } from './systemd-host-runtime.ts';
+import {
+  commitUnits,
+  installUnit,
+  restoreInstalledUnit,
+} from './systemd-host-unit-install.ts';
+
+export const SystemdManagedBootBindingSchema = z.strictObject({
+  launcher: absolutePath('systemd launcher must be absolute').refine(
+    (value) => !['sh', 'bash', 'dash', 'zsh', 'fish'].includes(path.basename(value)),
+    { error: 'systemd managed binding cannot use a shell launcher' },
+  ),
+  args: z.array(z.string().refine((value) => !/[\0\r\n]/.test(value))).default([]),
+  user: z.string().regex(/^[A-Za-z_][A-Za-z0-9_-]*$/),
+  group: z.string().regex(/^[A-Za-z_][A-Za-z0-9_-]*$/),
+  policy: SystemdManagedPolicySchema.optional(),
+  logLifecycle: ManagedLogLifecycleSchema.optional(),
+  /*
+   * Capabilities, never paths. The node decides what each name resolves to,
+   * so a project cannot grant itself write access to somewhere it chose.
+   */
+  nodeSockets: z.array(NodeSocketCapabilitySchema).default([]),
+  nodeDirectories: z.array(NodeDirectoryCapabilitySchema).default([]),
+  wireServices: z.array(WireServiceRequestSchema).default([]),
+  /** Stop boundary for a unit declared without the managed preset; the preset derives its own. */
+  stopTimeoutMs: StopTimeoutMsSchema.optional(),
+  probe: ManagedBootProbeSchema,
+});
+
+export interface SystemdProcessBinding {
+  unit: string;
+  boot?: SystemdManagedBootBinding;
+}
+
+export interface SystemdUnitInstallCheckpoint {
+  unit: string;
+  previousContents: Uint8Array | null;
+  wasEnabled: boolean;
+  logNamespace?: string;
+  previousLogPolicy?: Uint8Array | null;
+  /** Set by a deferred install: whether `commitUnits` must enable this unit. */
+  enable?: boolean;
+}
+
+export type SystemdUnitState =
+  | 'inactive'
+  | 'activating'
+  | 'active'
+  | 'failed'
+  | 'unknown';
+
+export interface SystemdUnitObservation {
+  unit: string;
+  state: SystemdUnitState;
+  loadState: string;
+  activeState: string;
+  subState: string;
+  pid: number;
+  restartCount: number;
+  startedAt: number;
+  startTime?: ProcessStartTime;
+  epochStart?: ProcessEpochStartEvidence;
+  /** Digest of the exact installed unit bytes, when safely observable. */
+  definitionSha256?: string;
+  runtime: {
+    environment: Readonly<Record<string, string>>;
+    cwd: string;
+    argv: readonly string[];
+    /** Kernel executable; interpreted entries are proved separately through argv. */
+    executable: string;
+  } | null;
+}
+
+export interface SystemdSupervisorDriver {
+  observe(unit: string): Promise<SystemdUnitObservation>;
+  writeBinding(
+    context: ReleaseProcessContext,
+    processName: string,
+    environment: Readonly<Record<string, string>>,
+  ): Promise<void>;
+  installUnit?(
+    context: ReleaseProcessContext,
+    unit: string,
+    expectedSha256: string,
+    /** `deferred`: write the unit only; `commitUnits` reloads and enables them all. */
+    options?: { commit: 'now' | 'deferred' },
+  ): Promise<SystemdUnitInstallCheckpoint>;
+  /** One `daemon-reload` for every deferred install, then the enables they need. */
+  commitUnits?(checkpoints: readonly SystemdUnitInstallCheckpoint[]): Promise<void>;
+  restoreUnit?(checkpoint: SystemdUnitInstallCheckpoint): Promise<void>;
+  restart(unit: string): Promise<void>;
+  start?(unit: string): Promise<void>;
+  stop(unit: string): Promise<void>;
+  captureJournalCursor?(unit: string, namespace: string): Promise<string>;
+  readJournalSince?(unit: string, namespace: string, cursor: string): Promise<string>;
+}
+
+export function systemdBindingEnvironmentFile(
+  stateRoot: string,
+  processName: string,
+): string {
+  if (!path.isAbsolute(stateRoot)) throw new Error('systemd state root must be absolute');
+  if (!processName) throw new Error('systemd process name cannot be empty');
+  return path.join(
+    stateRoot,
+    'runtime',
+    'systemd',
+    `${encodeURIComponent(processName)}.environment`,
+  );
+}
+
+function quoteEnvironmentValue(value: string): string {
+  if (value.includes('\0') || value.includes('\n') || value.includes('\r')) {
+    throw new Error('systemd environment values cannot contain line breaks or NUL bytes');
+  }
+  return `"${value.replaceAll('\\', '\\\\').replaceAll('"', '\\"')}"`;
+}
+
+export function createSystemdHostDriver(config?: {
+  systemdRoot?: string;
+  run?: StageRun;
+  capture?: StageCapture;
+}): SystemdSupervisorDriver {
+  const runtime: SystemdHostRuntime = {
+    systemdRoot: config?.systemdRoot ?? '/etc/systemd',
+    run: config?.run ?? runStageCommand,
+    capture: config?.capture ?? runStageCommand,
+  };
+  return {
+    observe: (unit) => observeSystemdUnit(runtime, unit),
+    async writeBinding(context, processName, environment) {
+      const destination = systemdBindingEnvironmentFile(context.stateRoot, processName);
+      await mkdir(path.dirname(destination), { recursive: true });
+      const contents = `${Object.entries(environment)
+        .sort(([left], [right]) => left.localeCompare(right))
+        .map(([name, value]) => `${name}=${quoteEnvironmentValue(value)}`)
+        .join('\n')}\n`;
+      await writeFileAtomic(destination, contents, { mode: 0o600 });
+    },
+    installUnit: (context, unit, expectedSha256, options) =>
+      installUnit(runtime, context, unit, expectedSha256, options),
+    commitUnits: (checkpoints) => commitUnits(runtime, checkpoints),
+    restoreUnit: (checkpoint) => restoreInstalledUnit(runtime, checkpoint),
+    async restart(unit) {
+      await runtime.run(hostRun('systemctl', ['restart', unit]));
+    },
+    async start(unit) {
+      await runtime.run(hostRun('systemctl', ['start', unit]));
+    },
+    async stop(unit) {
+      await runtime.run(hostRun('systemctl', ['stop', unit]));
+    },
+    captureJournalCursor: (unit, namespace) =>
+      captureJournalCursor(runtime, unit, namespace),
+    readJournalSince: (unit, namespace, cursor) =>
+      readJournalSince(runtime, unit, namespace, cursor),
+  };
+}

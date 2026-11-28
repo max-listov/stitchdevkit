@@ -1,0 +1,44 @@
+import { describe, expect, test } from 'bun:test';
+import { defineReleaseProject } from '../src/contract/project.ts';
+import { ReleaseOptionsSchema } from '../src/engine/options-schema.ts';
+import { createReleaseFixture } from './project-fixture.ts';
+
+describe('release project contract', () => {
+  test('parses one declarative project with optional build cache', async () => {
+    const fixture = await createReleaseFixture();
+    expect(fixture.project.id).toBe('fixture');
+    expect(fixture.project.processes).toHaveLength(1);
+    expect(fixture.project.buildCaches).toHaveLength(1);
+  });
+
+  test('requires compare-and-swap identity for rollback', async () => {
+    const fixture = await createReleaseFixture();
+    expect(() =>
+      ReleaseOptionsSchema.parse({
+        ...fixture.options,
+        command: 'rollback',
+      }),
+    ).toThrow('rollback requires --expected-current');
+  });
+
+  test('rejects an environment-backed probe without a complete availability contract', async () => {
+    const fixture = await createReleaseFixture();
+    expect(() =>
+      defineReleaseProject({
+        ...fixture.project,
+        probes: [
+          {
+            id: 'invalid-environment-probe',
+            phase: 'post-activation',
+            availability: {
+              environmentNames: [],
+              requirement: 'required',
+              remediation: 'Configure the release environment',
+            },
+            async verify() {},
+          },
+        ],
+      }),
+    ).toThrow('release probe is invalid');
+  });
+});

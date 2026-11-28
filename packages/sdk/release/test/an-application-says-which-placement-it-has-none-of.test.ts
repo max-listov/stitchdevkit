@@ -1,0 +1,202 @@
+import { expect, test } from 'bun:test';
+import { writeFile } from 'node:fs/promises';
+import path from 'node:path';
+import { PassportSchema, readPassport } from 'stitchdevkit/quality/passport';
+import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
+import type { ReleaseObservationIdentity } from '../src/contract/observation.ts';
+import {
+  assertPlacementComplete,
+  assertReleasePlacementComplete,
+} from '../src/contract/placement-applicability.ts';
+import {
+  ProductionRuntimeManifestDeclarationSchema,
+  ProductionRuntimeManifestSchema,
+} from '../src/contract/runtime-manifest.ts';
+import { registerHostAppsDeployment } from '../src/host-apps/catalog.ts';
+import { HostAppsProfileSchema } from '../src/host-apps/profile.ts';
+import { readNodePortMap } from '../src/node/port-map.ts';
+import { readNodeRoutes } from '../src/node/route/routes-read.ts';
+import { readReleasePassportFacts } from '../src/release/passport-read.ts';
+import { createReleaseFixture } from './project-fixture.ts';
+
+const tempRoot = temporaryRoots();
+
+const policy = {
+  mode: 'production',
+  dev: false,
+  watch: false,
+  hmr: false,
+  build: false,
+  typecheck: false,
+};
+const target = {
+  id: 'bot',
+  kind: 'pm2',
+  processName: 'bot',
+  lifecycle: 'continuous',
+  criticality: 'critical',
+  probes: [],
+  resourceBudget: { memoryMb: 256, cpuPercent: 50 },
+};
+
+test('each half is declared or declared absent; neither and both are refused by name', () => {
+  expect(() =>
+    assertPlacementComplete({
+      declared: { ports: false, routes: false },
+      notApplicable: {},
+    }),
+  ).toThrow(
+    'application-passport-incomplete: no ports are declared and the passport does not say they do not apply',
+  );
+  expect(() =>
+    assertPlacementComplete({
+      declared: { ports: true, routes: false },
+      notApplicable: { ports: 'bot on long polling', routes: 'no inbound traffic' },
+    }),
+  ).toThrow(/ports are declared in .* says they do not apply \("bot on long polling"\)/);
+  assertPlacementComplete({
+    declared: { ports: false, routes: false },
+    notApplicable: { ports: 'bot on long polling', routes: 'no inbound traffic' },
+  });
+  assertPlacementComplete({ declared: { ports: true, routes: true }, notApplicable: {} });
+});
+
+test('a release project is judged on its port names, its sites and its route roles', async () => {
+  const fixture = await createReleaseFixture();
+  /* No runtime manifest, no deployment row, nothing to judge. */
+  assertReleasePlacementComplete({
+    project: fixture.project,
+    placements: [],
+    notApplicable: {},
+  });
+  const project = {
+    ...fixture.project,
+    deployment: { deploymentId: 'primary', environment: 'production' },
+    runtimeManifest: ProductionRuntimeManifestDeclarationSchema.parse({
+      policy,
+      targets: [target],
+    }),
+  };
+  expect(() =>
+    assertReleasePlacementComplete({ project, placements: [], notApplicable: {} }),
+  ).toThrow(/no ports .*; no routes /);
+  /* A site of another environment places nothing in this one. */
+  expect(() =>
+    assertReleasePlacementComplete({
+      project,
+      placements: [{ environment: 'development', port: 3000 }],
+      notApplicable: { routes: 'no inbound traffic' },
+    }),
+  ).toThrow(/no ports are declared/);
+  /* A placed site is a port and a route at once. */
+  assertReleasePlacementComplete({
+    project,
+    placements: [{ environment: 'production', port: 3000 }],
+    notApplicable: {},
+  });
+  expect(() =>
+    assertReleasePlacementComplete({
+      project,
+      placements: [{ environment: 'production', port: 3000 }],
+      notApplicable: { routes: 'no inbound traffic' },
+    }),
+  ).toThrow(/routes are declared in .* says they do not apply/);
+  /* A site of files is placed on a name and on no port: a route, and not a port. */
+  assertReleasePlacementComplete({
+    project,
+    placements: [{ environment: 'production', port: null }],
+    notApplicable: { ports: 'the site is files the node serves' },
+  });
+  expect(() =>
+    assertReleasePlacementComplete({
+      project,
+      placements: [{ environment: 'production', port: null }],
+      notApplicable: {},
+    }),
+  ).toThrow(/no ports are declared/);
+});
+
+test('the release reads the reasons its passport owner reads', async () => {
+  const root = await tempRoot('devkit-placement-passport-');
+  const declaration = PassportSchema.parse({
+    schemaVersion: 1,
+    identity: { repositoryId: 'owner/bot', policy: 'own-private' },
+    layout: { surfaces: [{ path: 'src', classification: 'deliverable' }] },
+    rules: { deferred: {} },
+    domain: {
+      placement: {
+        ports: { notApplicable: 'bot on long polling: it listens on no port' },
+        routes: { notApplicable: 'no inbound connection: the product has no domain' },
+      },
+    },
+  });
+  await writeFile(path.join(root, '.passport.json'), JSON.stringify(declaration));
+  const owner = (await readPassport(root))?.domain?.placement;
+  expect(readReleasePassportFacts(root).notApplicable).toEqual({
+    ports: owner?.ports?.notApplicable,
+    routes: owner?.routes?.notApplicable,
+  });
+  expect(readReleasePassportFacts(root).notApplicable.ports).toBe(
+    'bot on long polling: it listens on no port',
+  );
+});
+
+test('the passport owner refuses a placement that denies a placed site', () => {
+  const parsed = PassportSchema.safeParse({
+    schemaVersion: 1,
+    identity: { repositoryId: 'owner/bot', policy: 'own-private' },
+    layout: { surfaces: [{ path: 'src', classification: 'deliverable' }] },
+    rules: { deferred: {} },
+    domain: {
+      sites: [
+        {
+          domain: 'hook.example.app',
+          environment: 'production',
+          target: 'bot',
+          port: 3040,
+        },
+      ],
+      placement: { ports: { notApplicable: 'bot on long polling' } },
+    },
+  });
+  expect(parsed.success).toBe(false);
+  expect(JSON.stringify(parsed.error?.issues)).toContain(
+    'says the product has no ports, but hook.example.app is placed on bot:3040',
+  );
+});
+
+test('the node reads say which deployment has no ports or routes, and why', async () => {
+  const stateRoot = await tempRoot('devkit-placement-node-');
+  const identity: ReleaseObservationIdentity = {
+    schemaVersion: 1,
+    projectId: 'bot',
+    deploymentId: 'primary',
+    environment: 'production',
+  };
+  await registerHostAppsDeployment({
+    catalogFile: path.join(stateRoot, 'catalog.json'),
+    runtimeRoot: '/srv/bot',
+    manifest: ProductionRuntimeManifestSchema.parse({
+      schema: 'runtime-manifest/v1',
+      identity,
+      releaseSha: 'c'.repeat(40),
+      rollbackIdentity: null,
+      policy,
+      targets: [target],
+      notApplicable: { ports: 'bot on long polling', routes: 'no inbound traffic' },
+    }),
+    registeredAt: '2026-10-07T05:00:00.000Z',
+  });
+  const routes = await readNodeRoutes({
+    profile: HostAppsProfileSchema.parse({
+      schema: 'host-apps-profile/v1',
+      mode: 'systemd',
+      nodeId: 'node-alpha',
+      environment: 'production',
+      stateRoot,
+    }),
+  });
+  expect(routes.notApplicable).toEqual([{ identity, reason: 'no inbound traffic' }]);
+  const ports = await readNodePortMap({ stateRoot });
+  expect(ports.notApplicable).toEqual([{ identity, reason: 'bot on long polling' }]);
+});

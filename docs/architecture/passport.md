@@ -1,0 +1,424 @@
+---
+title: Repository passport
+description: The current form of `.passport.json` — what it holds, why the document is called a passport, how the former name moves over and where the boundary between the schema and the reading lies.
+type: architecture
+status: active
+created: 2026-09-15
+updated: 2026-11-25 15:56 +08:00
+---
+
+# Repository passport
+
+## Why a passport
+
+The file began as a description of the repository: a key, documentation roots, backlog rules — and
+was called `.repository.json`. Today it names the product and its name, this repository's role in
+the product, the successor, the client, the money, the order registry and the sites. It is a
+document about the whole product, and the word `repository` narrowed it to technical configuration.
+A passport is what a product presents itself with, and it is exactly this presented form that the
+collector, the hub, the content inspection and the release read.
+
+The name stays hidden (`.passport.json`): it is metadata of the checkout root, and its place is
+among the other dotfiles, not on the first screen of the README.
+
+### Moving the former name
+
+`.repository.json` is on the list of names that are **not read**, and it is the only one whose
+content moves over unchanged — which is why its refusal names a command rather than a map of fields:
+
+```
+devkit-quality passport --migrate <repository root>
+```
+
+The command renames the file, compares the sha256 before and after, reads the passport back and only
+then reports. Without `--migrate` it says what it would do and touches nothing. Both names side by
+side are a refusal: which of the two documents is the passport is for a person to decide. The command
+does not touch the git index — the rename is visible in `git status`, and the owner commits it.
+
+The reason the former name is not read for a single day: the accepted form of compatibility here is a
+second name for one thing, which is exactly the defect the document was rid of. Silently reading the
+old name is more dangerous than a refusal: three readers treat "no declaration" as "the repository
+declares nothing", apply the defaults and report green over rules that have simply stopped being
+read.
+
+## What the file answers
+
+One file at the repository root answers the questions that used to live in two configurations and in
+consumers' registries: what this repository is, how it is laid out, which rules it keeps and which
+product it carries. The decision that introduced the file is `docs/decisions/2026-09-09-a-repository-declares-itself.md`;
+the current form is described here.
+
+## Two halves of the module, and why there are two
+
+| module | what it holds | what it pulls in |
+| --- | --- | --- |
+| `stitchdevkit/quality/passport-schema` | all schemas and constants, including `PassportSchema` | only `zod` |
+| `stitchdevkit/quality/passport` | reading the file, matching identity against the origin, derived values | `node:fs`, `node:child_process`, `node:path` |
+
+The boundary exists because a consumer reads the declaration on the Node side, while it carries the
+`domain` and `source` blocks into a package that is built **for the browser as well**. While the
+schemas lived next to the reading, importing them pulled `node:child_process` and `node:fs` into the
+browser bundle, and the consumer was left carrying the blocks as unchecked JSON with a type taken by
+`import type` — a contract on one side of the boundary and prose on the other. Research drew the same
+boundary earlier (`research-contract-schema`).
+
+The layout is split the same way: `repository-layout-schema` carries the schemas and the default
+values, `repository-layout` resolves the roots by walking directories.
+
+The schemas are **not re-exported** from the reading modules. Two paths to one binding are a second
+name, which the suite forbids everywhere; DevKit carries no compatibility layers by construction, and
+the break is named in `packages/sdk/CONSUMER_BREAKING_CHANGES.md`.
+
+## Sections
+
+- `identity` — `repositoryId`, `project`, `productName`, `role`, `originRepositoryId`,
+  `supersededBy`, `policy`
+- `layout` — `documentationRoots`, `backlogRoots`, `surfaces`, `ruleFiles` (`files` and `linkRoots`: rule files and the roots under which every path in backticks must exist; checked by the `rule-links` mode)
+- `rules` — backlog requirements, the rule threshold, plugin acceptance, `workspaceVersions` (allowlist of independent workspace release lines allowed to declare `"version"`), boundaries (`boundaries.restrictedImports` — the repository's own forbidden imports: `group`, `message`, `except`; materialized together with DevKit's own prohibitions)
+- `domain` — `client`, `finance`, `orderSource`
+- `presentation` — optional versioned icon token and/or repository-owned image
+- `source` — the paired source of a private half
+- `pairedRepos` — an optional list of paired repositories (`repositoryId`, `relation`, optional `policy` and `reason`) whose contracts and checks go together with this repository
+
+### `pairedRepos` — declaring paired repositories and the rollout order
+
+`pairedRepos` sets an optional list (1–32 entries) of paired repositories whose contracts, schemas or
+gates must be checked together with this repository:
+`{ "repositoryId": "owner/repo", "relation": "source" | "private-workspace" | "acceptance-stand" | "product-companion", "policy"?, "reason"? }`.
+It uses the same vocabulary of roles, `RepositoryRoleSchema`; local filesystem paths are forbidden
+(only the `owner/repo` key is written). The schema rejects a self-reference (`repositoryId === identity.repositoryId`),
+duplicates, the contradictory combination of `relation: "private-workspace"` with a non-private
+`policy`, and a conflict with the `source` block.
+
+Naming a repository already discloses it. So a declaration that is not private (`identity.policy` is
+not `own-private` and there is no `source` block) must say of every pair that it is publishable:
+
+| declaration | admissible `policy` of the pair |
+|---|---|
+| `public-source` or no policy declared | only `public-source` |
+| `client-source` | `public-source` or `client-source` |
+| `own-private` or a `source` block is present | any |
+
+Refused: a pair without `policy` (`pairedRepos[i].policy`), a pair with an inadmissible `policy`, and
+`relation: "private-workspace"` (`pairedRepos[i].relation`). An absent policy is not an answer:
+without it, `{ "repositoryId": "acme/product-dev", "relation": "source" }` in a public passport
+would name a private repository.
+
+When `pairedRepos` is present, the `devkit-quality backlog` and `devkit-quality check`
+checks print a non-blocking reminder line `paired repos: …` (in `check` it is not repeated if the
+`backlog` step has already run). Since `pairedRepos` is a top-level field of `PassportShape`, the strict
+catalog reader (`PassportCatalogSchema`) of an older DevKit version rejects the unknown top-level key.
+So `pairedRepos` may be added to a repository's `.passport.json` only **after** every catalog reader
+has been updated to a DevKit version that knows the field.
+
+### `rules.vocabulary` — the language tasks and journals are marked up in
+
+The value is the name of a ready vocabulary (`"en"`, `"ru"`) or an object of labels of the
+repository's own language by canonical keys (`plan`, `acceptance`, `done`, `verified`, `moved`,
+`rejected`, `slice` and the rest — the full list is in `backlog-contract.md`, "Markup vocabulary"),
+plus `placeholders`:
+
+```json
+{ "rules": { "vocabulary": "ru" } }
+```
+
+The declaration is needed wherever DevKit reads a task body or an epoch journal: with `taskBodySince`,
+`taskEvidenceSince` or `implementedRoleSince`, and with a journal directory. Without it the gate
+refuses with `vocabulary-undeclared` and names the exact line when the corpus labels belong to one
+ready vocabulary (`backlog --write` adds it), and the list of ready vocabularies otherwise. The key
+lives under `rules`: the `PassportCatalogSchema` of an older release reads `rules` loosely and
+rejects an unknown top-level key, so the declaration does not drop the repository from the catalog.
+A declaration of one's own with two keys of one group on the same spelling is rejected by
+`PassportSchema` with the path `rules.vocabulary`.
+
+### `rules.requiredFields` — the fields a task must carry from a threshold
+
+Each rule is `{ field, since, basis?, shape?, stages?, reason? }`. A non-empty `reason`
+explains the repository's own rule in the text and JSON report. `since` accepts a real
+calendar date (`YYYY-MM-DD`) or a timestamp (`YYYY-MM-DD HH:MM +HH:MM`); impossible days,
+hours and offsets are rejected by the schema. `basis` chooses the task date the threshold is
+compared with:
+
+- `created` (the default) — the field must be carried by work written from the threshold on; the old
+  backlog stays as it was;
+- `updated` — the field must be carried by every open task edited from the threshold on, so it
+  reaches the old backlog with each edit; a closed task is no longer edited and is not
+  asked.
+
+A task without the date the basis reads falls under the rule: nothing places it before the
+threshold. The suite requires a category and a priority by `updated` from `2026-11-04 00:00 +07:00`
+even without a passport. A declaration of one's own replaces the default for the same `field`:
+
+```json
+{ "field": "category", "since": "2026-11-05 00:00 +07:00", "basis": "updated" },
+{ "field": "priority", "since": "2026-11-05 00:00 +07:00", "basis": "updated" }
+```
+
+A `category` and a `priority` that are present in `inbox`, `planned`, `in-progress` and `icebox` are
+always checked against their vocabularies; a finding about a missing field names the vocabulary, and
+`--write` does not choose the value. Making a field required is switched on after the board that
+reads the backlog shows the field on the card. The vocabulary, the choice of a category, the order of
+the header and the safe repair are described in
+[backlog contract](./backlog-contract.md#task-category). The report prints the threshold and the basis
+of each rule. `backlogLanes` is not accepted: tasks lie directly in the five canonical
+stages, and the kind of work is expressed by the `category` field.
+
+### `presentation` — a portable face, not identity
+
+`presentation` is optional and takes no part in `repositoryId`, in `project` or in release
+identity. Version `1` accepts a namespaced token (`lucide:rocket`) and/or a relative asset inside
+the repository. The token stays data: the consumer itself decides which namespaces it can draw, and
+uses a fallback for the rest.
+
+The asset is limited to `.avif`, `.jpg`, `.jpeg`, `.png`, `.svg` and `.webp`, to 256 KiB in size and
+to a real path inside the repository root. The reader checks the signature of a raster file; an SVG
+admits only static markup without script, event handlers, embedded/external content, style and
+external references; `xmlns` and `xmlns:xlink` declarations with the standard W3C addresses are
+allowed, because without them an SVG does not open as an image.
+The schema is available from `stitchdevkit/quality/passport-schema`, and the file check from
+`stitchdevkit/quality/passport-presentation` (`readProjectPresentationAsset` returns the checked bytes
+and the `mediaType`). The node reads the `presentation` of the active release's passport with a
+narrow reader (`presentationFromPassport`) and shows the face in `apps list --json` and
+`host-apps-snapshot` ([host-apps-operator.md](./host-apps-operator.md#the-face-of-a-deployment),
+"The face of a deployment"); a sparse site release carries the image in its own tree. An old passport
+without the section is parsed without adding the
+field.
+
+### Who reads `identity.repositoryId`
+
+This file has several readers, and that is exactly why there is one parser. Besides the lint
+adaptation and the backlog check, the release engine reads the declaration: `repositoryId` is sealed
+into the release's `runtime-manifest/v1`, and from there the key goes into the host catalog,
+`node-targets-read` and the rows of `host-apps-snapshot` — so that a consumer links a process on a
+machine to a project without keeping a vocabulary of its own. The engine reads this field from the
+prepared release tree itself — narrowly, because importing this package would put it on every
+node — and the two readers are kept in step by a gate that reads one declaration with both. A release
+from a tree without a declaration refuses by the file's name. Details are in
+[production-runtime-manifest.md](./production-runtime-manifest.md).
+
+### `identity.role` — only where the form does not answer by itself
+
+The role is derived from the form, and the derivation has exactly two outcomes: a declaration with a
+`source` block is a private half, one without it is a source. An acceptance stand and a product
+companion are neither: the first exists to check the product's platform, the second is used by the
+product but is not its source. Derived as `source`, they told the aggregator that one product had
+several sources. So the role is declared when the form cannot say it, and is derived in the other
+cases — `declaredRepositoryRole` answers with one value.
+
+`role: source` and `role: private-workspace` are **rejected**, and this is the original reason the
+field did not exist at all: a written answer to a question the form already answers is a second copy
+that has to be kept in agreement. Exactly the two roles the form cannot say can be declared.
+
+### `identity.productName` — a name for a person, the key stays a key
+
+`project` identifies the product and stays opaque: two repositories meet on it. The display name is a
+different thing, and a consumer that kept its own registry for this one field kept a registry for one
+field. Refused: a name that repeats `project` (the same tautology as `owner: <this repo>`), and the
+name of a product the repository has not declared membership in.
+
+### `identity.supersededBy` — the one leaving speaks, not the one arriving
+
+A successor does not know what it replaced, so the repository that was replaced names it. There is one
+refusal: `supersededBy` equal to the repository's own `repositoryId` would say that the repository
+replaced itself.
+
+### `domain.sites` — which names the product serves
+
+Owning a domain is a fact of the product, like the client and the finances. A consumer collecting the
+fleet's traffic kept the same thing as a list of six domains of its own, and the list had already
+drifted from the live one: one entry named a version of the product that had long been replaced.
+
+A host name and nothing else: no scheme, no port, no path. This is not a service address but the name
+by which a consumer links a log line to the product. An object rather than a bare string, because a
+site may later get something more, and a list of strings that has had to grow turns into a second form
+next to the first; no more than one field has been invented today.
+
+Every site has an environment: `environment`, a required field, a word from the same vocabulary a
+deployment is named with (`production`, `development`, `preview-<n>`; the form is `[a-z0-9-]+`). A dev
+domain and a production one differ by a field, so a consumer summing traffic or binding a check gets
+one declaration instead of a second copy of the list of its own.
+
+The environment is **not guessed** and not read as `production`: the passport rejects a site without
+one, and the refusal names the domain (`domain.sites.<n>.environment (site <domain>)`). A placement
+without an environment is all the more impossible: no deployment can refer to it.
+
+A site may name a **placement**: a role and the port that role listens on.
+
+```json
+{ "domain": "api.example.app", "environment": "production", "target": "backend", "port": 3061 }
+```
+
+`target` is the id of a runtime target as the release configuration names it; `port` is a number the
+node **reserves** rather than hands out. The node's role here is exactly that: take what is declared
+or refuse, naming the holder. Both fields are declared together or neither: a domain with a port and
+no role gives the node nothing to point at, and a role without a port is a role, not a placement, and
+the release configuration declares it anyway.
+A site without a placement stays lawful: the product answers on names this fleet does not host —
+client servers, redirects, `www.` aliases.
+
+One role in one environment listens on one port. Two names for one role are ordinary (a site and its
+`www.`), and both carry one number; two different numbers are not two listeners but a miss in which
+one of the names points into the void, and the parser rejects it.
+
+Why this is in the passport: a measurement of one product on 16 September — the port was written in
+nine places across one repository and two machines (`.env.example`, `.env`, two `ecosystem*.cjs`,
+release probes, `portEnv`, nginx on two machines by hand, the process's `-p` argument), the domain in
+four. One fact in nine files drifts at the very first edit of one of them.
+
+A page and an API are one kind of entry. `api.school.example.com` is a name the product answers on,
+and that is all the list asserts; what to expect at that name is known to whoever knocks on it, and a
+self-declared `kind` that nobody reads would be invented data about the product.
+
+The vocabulary of environments is written in two packages, because they cannot import each other: the
+node binary is built from the release engine. They are kept in step by
+`packages/sdk/release/test/a-site-names-the-environment-a-deployment-does.test.ts` — it reads one word
+with both schemas and fails on the first one they disagree about.
+
+A repeated domain within a declaration is rejected, not collapsed: two entries about one host are not
+a choice between them, and a reader that silently drops the duplicate hides the edit that produced it.
+The key is the host itself, and the environment is not part of it: one name answers in one
+environment, and one host under two environments is the same mistake dressed as a distinction.
+
+A client site is **not marked**: that follows from the declared `domain.client`, that is, from the
+same fact one level up. A mark on every site would be a second place for one fact, and the two would
+drift at the very first edit of one of them.
+
+### `domain.placement` — which halves of a placement the product does not have
+
+The placement of an application consists of two halves: the **ports** its roles listen on (the
+`environmentNames.ports` names in the release configuration, or the site port above), and the
+**routes** to it (`runtimeManifest.routes`). An empty half reads as "forgotten": a long-polling bot
+that listens to no one and a webhook someone forgot to declare are indistinguishable from outside. So
+the absence is declared in words:
+
+```json
+{ "placement": {
+  "ports": { "notApplicable": "a long-polling bot: the process listens on no port" },
+  "routes": { "notApplicable": "no incoming connections: the product has no domain" }
+} }
+```
+
+The reason is required and is written for the fleet reader who will compare it with the product. A
+release of an application with a runtime manifest refuses with `application-passport-incomplete` when
+a half is neither declared nor declared not applicable, and when it is declared and named not
+applicable at the same time; the refusal names the half and both ways to close it. The check runs in
+`release:check` before the tag and on admission of a candidate on the node before anything is handed
+to it; a retained rollout and a rollback do not repeat it. A hosted site is a port and a route at
+once, so the passport parser rejects a `placement` that denies a half while a site is hosted.
+
+The node carries the reasons into the manifest (`notApplicable`), into the catalog and into the
+answers of `node-ports-read` and `node-routes-read` (the `notApplicable` field: the deployment
+identity and the reason): a fleet consumer shows "not applicable: reason" instead of "not declared".
+
+The release reads this field with its own narrow reader, like the repository key and the sites; both
+readers are kept in step by `packages/sdk/release/test/a-release-names-its-repository.test.ts`.
+
+### `domain.channels` — what the product writes to its audience with
+
+Channels are a fact of the product, and a consumer running the fleet's campaigns kept them as a list
+of its own; the list had already drifted: a channel was labelled with a nickname instead of the
+product's name. So **a channel has no name** — it is named by its product.
+
+```json
+{ "id": "bot", "medium": "telegram", "bot": "example_bot", "writesTo": "project-users", "engine": "ready" }
+```
+
+- `id` — a key inside the product (`[a-z0-9-]+`) that a consumer hangs a campaign on; a repeat is
+  rejected at the repeat.
+- `medium`: `telegram` · `email` · `paid`.
+- `bot` — a username without `@`, only for `telegram`; for `telegram` with `engine: ready` it is
+  required, because a bot sends there. A channel without an engine may not have a bot yet.
+- `writesTo`: `project-users` · `project-owners`. A platform that writes to the owners of the projects
+  built on it reaches other people than a product writing to all its users, and the audience is
+  counted differently.
+- `engine`: `ready` · `missing` — whether there is anything to send with today.
+
+There is no advertising opt-out field: in the fleet, advertising reaches everyone, and no bot offers
+to unsubscribe — the field would ask about something that exists nowhere. A passport with `optOut` is
+rejected as with any foreign key.
+
+### `domain.offer` — what the product sells and what holds it back
+
+`sells` — what it sells, in one phrase; `kind` — the kind of product. Both describe the product and
+can be read by anyone. `blocker` (what holds it back) and `lever` (what moves it) are an opinion about
+the current state, so they carry the date of the record:
+`{ "text": "…", "recorded": "YYYY-MM-DD[ HH:MM +HH:MM]" }`. A reader takes an undated opinion for a
+fact, and a spring "held back by payment" is not a fact in autumn. An empty `offer` is rejected: it is
+not a statement.
+
+`blocker` and `lever` are an internal assessment, and **they do not reach public source**: the schema
+accepts them only in a declaration that itself says it is private — `identity.policy: own-private` or
+the `source` block of a private half. An absent policy is not an answer, and a guess here would publish
+what the product thinks of itself. For a public product they live in the private half.
+
+One product then speaks about itself in two files: the consumer reads both halves with the declaration
+schema and decides itself how to merge them. DevKit provides no merge — it had no consumer, and the
+function was removed together with the `stitchdevkit/quality/passport-offer` subpath.
+
+### `domain.orderSource.registry` — where the orders themselves lie
+
+`channel` names how work arrives, not where it is recorded. The path is inside the repository: an
+absolute one would be a statement about somebody's machine. The field is optional, because a channel
+without a file is a real state, not an omission.
+
+## Decisions over a set of declarations
+
+None of them is answered by a declaration about itself: the second claimant is by definition in another
+file.
+
+- `conflictingPairedSources` — two repositories that declared themselves the private half of one
+  source, and disagreements of a pair with the source itself on policy and documentation root.
+- `conflictingProductSources` — two repositories that declared themselves the source of one `project`.
+  Only those whose role is `source` count: a stand and a companion name the product on purpose, and
+  both roles exist precisely for this distinction.
+
+## What protects `domain`
+
+The check here runs after the commit, and any rule whose key is a self-declared field is defeated by
+writing that field. Something else can be ensured: `domain` does not travel. The copy made for a
+synthetic root carries only what the requirements check needs, and carries it **by enumeration**,
+not by a list of exclusions — otherwise the next field added would travel out by default.
+
+## Narrow quality declarations
+
+`rules.virtualModules` declares an exact virtual specifier and a repository-relative provider,
+bundlerConfig and declaration. The import guard checks the direct runtime import of the provider from
+the config, the exact ambient module and the common package boundary. The declaration does not run the
+bundler and does not replace build/typecheck. Unknown virtual imports do not become npm dependencies
+or aliases.
+
+`rules.ownerAcceptedHistory` stores an exact SHA256-bound decision of the owner about an unknown
+historical authored entry, keeping the original finding in the report. There is no broad waiver for
+new entries or other rules. The full contract and limits are in the quality README and the backlog
+contract.
+
+`rules.documentTimeZone` — the IANA zone in which `stamp` writes the document stamps of this
+repository, ahead of the owner file and the system zone. A corpus with a convention of its own
+(a client's, a shared one) declares it, not according to where the writer is. A zone the runtime does
+not read rejects the passport in the repository's own reading (`PassportSchema`) by field; the
+catalog of other repositories' passports checks only the form of the string, because it stamps nothing
+itself and must not lose a repository over a name its zone data does not know. DevKit before 0.279.0
+reads `rules` strictly and rejects a passport with this field.
+
+`rules.strictSignals` — an optional profile of strict signals for collector repositories and
+projects that read external untrusted data (`{ "externalReaders": [...], "collectors": [...] }`,
+repository-relative prefixes; an empty object `{}` is rejected by the schema). Without this field the
+`strict-object-on-external-reader` and `unexplained-collector-fallback` rules do not run and produce no
+refusals on existing projects. The profile judges `.ts`/`.tsx`/`.js`/`.jsx`/`.mjs`/`.cjs` sources
+under the declared prefixes; it does not touch `.d.*` declarations or test files (`*.test.*`,
+`*.spec.*`, `__tests__/`, including inside the prefixes).
+
+Every prefix must judge at least one non-test source under `rules.scan.roots`. Otherwise
+`evaluateQuality` and `devkit-quality check` refuse, naming the field
+(`collectors[0] "src/colector"`): a typo or a path outside the roots would otherwise leave the rule
+switched on and silent forever. The form of a prefix is checked by the schema and its existence by a
+check of the tree, because the schema does not see the tree.
+
+Inside `externalReaders` the `strict-object-on-external-reader` rule blocks `z.strictObject()` /
+`strictObject()` / `.strict()` on Zod schemas, except those justified by a
+`strict-external: <reason>` comment. Inside `collectors` the `unexplained-collector-fallback` rule
+blocks `?? []`, `|| []`, `?? {}`, `|| {}` and `catch` / `.catch(...)` / `.then(..., onRejected)`
+that collapse a failure into `[]`, `{}`, `null`, `undefined`, `void 0` or a bare `return;`. Only an
+attached `tolerates: <reason>` comment excuses it; a JSDoc, a linter directive or a `TODO` nearby is
+not a reason. A bare empty `catch {}` remains owned by `silent-catch`. The field lives inside `rules`,
+which the catalog reader (`PassportCatalogSchema`) passes through as `.loose()`.

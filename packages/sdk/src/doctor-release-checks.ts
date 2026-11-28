@@ -1,0 +1,142 @@
+import type { loadSelf } from './accountability/inspect.ts';
+import { readConsumerReceipt } from './accountability/receipt-read.ts';
+import { committedReleasePins } from './committed-release.ts';
+import { scanConsumerReferences } from './consumer-update/stale-references.ts';
+import type { DoctorCheck } from './doctor-schema.ts';
+import { DEVKIT_PACKAGE_NAME } from './package-identity.ts';
+import { readPackedRuntimeGraph } from './packed-package.ts';
+
+/**
+ * The digests of the release the last commit installed, searched for in code and configuration
+ * while the working tree installs another: an update leaves those for the project to edit, and they
+ * are found here without anything having been remembered in the receipt. Once the update is
+ * committed the commit installs the same release and there is nothing to find.
+ */
+async function previousReleasePinsCheck(input: {
+  root: string;
+  receiptPath: string;
+  installedReleaseDigest: string | null;
+}): Promise<DoctorCheck> {
+  const committed = await committedReleasePins(input.root);
+  if (
+    committed === null ||
+    (committed.releaseDigest !== null &&
+      committed.releaseDigest === input.installedReleaseDigest)
+  ) {
+    return {
+      id: 'previous-release-pins',
+      status: 'passed',
+      blocking: true,
+      detail: 'the installed release is the one the last commit installs',
+    };
+  }
+  const { staleReferences: pins, historicalReferences } = await scanConsumerReferences({
+    consumerRoot: input.root,
+    previousPins: committed.pins.map((pin) => pin.value),
+    removedFiles: [],
+    ownedFiles: [input.receiptPath],
+  });
+  if (pins.length === 0) {
+    return {
+      id: 'previous-release-pins',
+      status: 'passed',
+      blocking: true,
+      detail:
+        historicalReferences.length > 0
+          ? `${historicalReferences.length} historical reference(s) preserved; no active pin names the previous release`
+          : 'no code or configuration pins a digest of the previous release',
+    };
+  }
+  return {
+    id: 'previous-release-pins',
+    status: 'failed',
+    /* Blocking, so the next command is the edit it names and not a verify that cannot fix a pin. */
+    blocking: true,
+    detail: `digests of the previous release remain: ${pins
+      .map((pin) => `${pin.file}:${pin.line}`)
+      .join(', ')}; edit them, then run the verification`,
+  };
+}
+
+/**
+ * That the runtime graph the receipt states is the one the archive states. The release engine reads
+ * the receipt to tell a tooling-only update from one that changes what runs, so a value the archive
+ * does not bear out would let a changed runtime be set aside.
+ */
+async function runtimeGraphCheck(
+  root: string,
+  archivePath: string | undefined,
+): Promise<DoctorCheck | null> {
+  if (archivePath === undefined) return null;
+  const receipt = await readConsumerReceipt(root);
+  if (receipt.status !== 'ok') return null;
+  const stated = receipt.receipt.runtimeGraphDigest;
+  let actual: string | null;
+  try {
+    actual = await readPackedRuntimeGraph(archivePath);
+  } catch {
+    /* tolerates: an archive that cannot be read is the sdk-dependencies check's finding, with its own cause. */
+    return null;
+  }
+  if (stated === actual)
+    return {
+      id: 'runtime-graph',
+      status: 'passed',
+      blocking: true,
+      detail:
+        actual === null
+          ? 'the release states no runtime graph, so an update from it is a product release'
+          : `the runtime graph ${actual.slice(0, 12)} is the one the archive states`,
+    };
+  return {
+    id: 'runtime-graph',
+    status: 'failed',
+    blocking: true,
+    detail: `the receipt states runtime graph ${stated ?? 'none'} and the archive states ${actual ?? 'none'}; run: devkit consumer-update . to write the receipt again`,
+  };
+}
+
+/** What the installed release is, whether the archive bears out the runtime graph, and what the last commit pins. */
+export async function installedReleaseChecks(
+  root: string,
+  loaded: Awaited<ReturnType<typeof loadSelf>>,
+): Promise<DoctorCheck[]> {
+  const checks: DoctorCheck[] = [];
+  checks.push(
+    loaded.release
+      ? {
+          id: 'installed-release',
+          status: 'passed',
+          blocking: true,
+          detail: `release ${loaded.release.version} (${loaded.release.suiteDigest}) is the one this machine approved`,
+        }
+      : {
+          id:
+            loaded.releaseError?.code === 'archive-missing'
+              ? 'devkit-archive-missing'
+              : 'installed-release',
+          status: 'failed',
+          blocking: true,
+          detail:
+            loaded.releaseError?.message ?? 'the installed release cannot be verified',
+        },
+  );
+  const graph = loaded.release
+    ? await runtimeGraphCheck(root, loaded.dependencies[0]?.archivePath)
+    : null;
+  if (graph) checks.push(graph);
+  checks.push({
+    id: 'managed-packages',
+    status: 'passed',
+    blocking: true,
+    detail: `receipt owns the single StitchDevKit package ${DEVKIT_PACKAGE_NAME}`,
+  });
+  checks.push(
+    await previousReleasePinsCheck({
+      root,
+      receiptPath: loaded.receiptPath,
+      installedReleaseDigest: loaded.release?.releaseDigest ?? null,
+    }),
+  );
+  return checks;
+}

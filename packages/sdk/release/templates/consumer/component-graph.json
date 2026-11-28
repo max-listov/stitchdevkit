@@ -1,0 +1,39 @@
+{
+  "schemaVersion": 2,
+  "ignoredPaths": [".devkit/plugins/**", "docs/**"],
+  "universalGates": ["quality"],
+  "universalProbes": ["production-health"],
+  "databaseInputs": ["packages/db/**", "prisma/**", "bun.lock"],
+  "components": [
+    {
+      "id": "shared",
+      "inputs": ["packages/shared/**", "packages/db/**", "bun.lock"],
+      "dependencies": [],
+      "gates": ["shared-check"],
+      "builds": [],
+      "outputs": [],
+      "processes": [],
+      "probes": []
+    },
+    {
+      "id": "backend",
+      "inputs": ["packages/backend/**"],
+      "dependencies": ["shared"],
+      "gates": ["backend-test"],
+      "builds": ["backend-build"],
+      "outputs": ["dist/backend"],
+      "processes": ["backend"],
+      "probes": ["backend-readiness"]
+    },
+    {
+      "id": "frontend",
+      "inputs": ["packages/frontend/**"],
+      "dependencies": ["shared"],
+      "gates": ["frontend-test"],
+      "builds": ["frontend-build"],
+      "outputs": ["dist/frontend"],
+      "processes": ["frontend"],
+      "probes": ["frontend-readiness"]
+    }
+  ]
+}

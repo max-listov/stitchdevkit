@@ -1,0 +1,146 @@
+import { serviceCaller } from '@stitchwire/client';
+import { implement } from 'stitchkit/server';
+import { NODE_DEV_STANDS_READ } from '../dev-stands/contract.ts';
+import { nodeObservationContract } from '../observation/contract.ts';
+import type { WorktreeObservationService } from '../worktree/observation-service.ts';
+import type { createResidentNodeReadProcessor } from './node-read-processor.ts';
+
+/**
+ * The caller the declared ingress named, or nothing.
+ *
+ * Established by the node and attached by the ingress to the request it built, never read from
+ * the request body or a header: the body is the consumer's, and a consumer that could name
+ * itself could name somebody else.
+ */
+function callerOf(req: Request | undefined): string | null {
+  return serviceCaller({ req })?.caller ?? null;
+}
+
+export function residentNodeObservationService(input: {
+  processRequest: ReturnType<typeof createResidentNodeReadProcessor>;
+  worktree: WorktreeObservationService;
+}) {
+  const { processRequest, worktree } = input;
+  return implement(nodeObservationContract, {
+    'host-apps-snapshot': ({ input: request, req }) =>
+      processRequest(
+        callerOf(req),
+        {
+          schema: 'resident-node-read-request/v1',
+          operation: 'host-apps-snapshot',
+          ...request,
+        },
+        'observation',
+      ),
+    'host-app-failure-read': ({ input: request, req }) =>
+      processRequest(callerOf(req), {
+        schema: 'resident-node-read-request/v1',
+        requestId: request.requestId,
+        operation: 'host-app-failure-read',
+        target: request.target,
+        after: request.after,
+        limit: request.limit,
+      }),
+    'node-targets-read': ({ input: request, req }) =>
+      processRequest(callerOf(req), {
+        schema: 'resident-node-read-request/v1',
+        requestId: request.requestId,
+        operation: 'node-targets-read',
+        ...(request.lineage ? { lineage: request.lineage } : {}),
+      }),
+    'node-release-observation-read': ({ input: request, req }) =>
+      processRequest(callerOf(req), {
+        schema: 'resident-node-read-request/v1',
+        requestId: request.requestId,
+        operation: 'node-release-observation-read',
+        after: request.after,
+        limit: request.limit,
+        ...(request.includeSourceEvidence === undefined
+          ? {}
+          : { includeSourceEvidence: request.includeSourceEvidence }),
+      }),
+    'node-plane-read': ({ input: request, req }) =>
+      processRequest(callerOf(req), {
+        schema: 'resident-node-read-request/v1',
+        requestId: request.requestId,
+        operation: 'node-plane-read',
+        ...('knownRevision' in request ? { knownRevision: request.knownRevision } : {}),
+      }),
+    'node-ports-read': ({ input: request, req }) =>
+      processRequest(callerOf(req), {
+        schema: 'resident-node-read-request/v1',
+        requestId: request.requestId,
+        operation: 'node-ports-read',
+      }),
+    'node-routes-read': ({ input: request, req }) =>
+      processRequest(callerOf(req), {
+        schema: 'resident-node-read-request/v1',
+        requestId: request.requestId,
+        operation: 'node-routes-read',
+      }),
+    'node-databases-read': ({ input: request, req }) =>
+      processRequest(callerOf(req), {
+        schema: 'resident-node-read-request/v1',
+        requestId: request.requestId,
+        operation: 'node-databases-read',
+      }),
+    'node-publications-read': ({ input: request, req }) =>
+      processRequest(callerOf(req), {
+        schema: 'resident-node-read-request/v1',
+        requestId: request.requestId,
+        operation: 'node-publications-read',
+      }),
+    'node-execution-capability-read': ({ input: request, req }) =>
+      processRequest(callerOf(req), {
+        schema: 'resident-node-read-request/v1',
+        requestId: request.requestId,
+        operation: 'node-execution-capability-read',
+      }),
+    [NODE_DEV_STANDS_READ]: ({ input: request, req }) =>
+      processRequest(callerOf(req), {
+        schema: 'resident-node-read-request/v1',
+        requestId: request.requestId,
+        operation: NODE_DEV_STANDS_READ,
+      }),
+    'node-release-receipt-read': ({ input: request, req }) =>
+      processRequest(callerOf(req), {
+        schema: 'resident-node-read-request/v1',
+        requestId: request.requestId,
+        operation: 'node-release-receipt-read',
+        reference: request.reference,
+        maxBytes: request.maxBytes,
+        ...(request.relocation ? { relocation: request.relocation } : {}),
+      }),
+    'node-release-log-read': ({ input: request, req }) =>
+      processRequest(callerOf(req), {
+        schema: 'resident-node-read-request/v1',
+        requestId: request.requestId,
+        operation: 'node-release-log-read',
+        reference: request.reference,
+        after: request.after,
+        maxBytes: request.maxBytes,
+        maxLines: request.maxLines,
+        ...(request.relocation ? { relocation: request.relocation } : {}),
+      }),
+    /*
+     * The caller is refused rather than defaulted when the header is absent:
+     * it is absent only when the request did not come through the declared
+     * ingress, and a subscription whose holder cannot be named is one the
+     * per-caller bound cannot count.
+     */
+    'worktree-observe': ({ input: request, req, signal }) => {
+      const caller = callerOf(req);
+      if (!caller)
+        throw new Error(
+          'worktree-observation-caller-unnamed: the request carries no caller, so the ' +
+            'per-caller subscription bound cannot be applied',
+        );
+      return worktree.observe({
+        caller,
+        root: request.root,
+        witnesses: request.witnesses,
+        signal,
+      });
+    },
+  });
+}

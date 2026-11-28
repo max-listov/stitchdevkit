@@ -1,0 +1,27 @@
+node_modules/
+/dist/
+packages/*/dist/
+coverage/
+# The typecheck's own memory of what it already proved. Four projects re-check
+# 337 of 801 files because each starts from nothing; with this they start from
+# what changed. It is derived state keyed on the tree, so it belongs to the
+# machine that produced it and never to a commit.
+.tsbuildinfo/
+# Test fixtures that must live inside the package to be linted with its config.
+# Ignored so a transient directory cannot enter a snapshot, a commit or a
+# release-blocking dirty tree.
+packages/*/.quality-fixture-*/
+packages/sdk/quality/.quality-fixture-*/
+packages/sdk/quality/.semantic-fixture-*/
+packages/*/.portability-fixture-*/
+# `bun build --compile` writes its output atomically through a temporary file
+# named `.<nanotime>-<n>.bun-build`, and it puts that file in the *working
+# directory* rather than beside `--outfile`. The installer compiles its binaries
+# with a cwd inside this repository, so the file exists here for the seconds a
+# compile takes. Two reasons it is ignored rather than tolerated: a run killed
+# mid-compile leaves it forever, and `transports/snapshot-tree.ts` stages the
+# whole tree when releasing an uncommitted snapshot — a half-written binary
+# would enter the tree the release identity is computed from.
+*.bun-build
+*.tgz
+!vendor/*.tgz

@@ -1,0 +1,149 @@
+import { z } from 'zod';
+import { devkitVersion } from '../../../src/devkit-version.ts';
+import { candidateGateProof, canonicalJson, GitShaSchema } from '../../../src/index.ts';
+import type { ReleaseDeployConfig } from '../contract/deploy-config.ts';
+import { assertSingleCommandDeployConfig } from '../contract/deploy-config.ts';
+import { RequestedComponentsSchema } from '../plan/component-selection.ts';
+import { prepareProductReleaseVersion } from '../product/product-version-preparation.ts';
+import { assertReleaseConfigurationCommitted } from '../release/configuration-commit.ts';
+import { resolveRequestedPlan } from '../runner/auto-deploy.ts';
+import { type DeployRequest, parsePlanRequest } from '../transports/schemas.ts';
+import { assertTargetReleaseOrigin } from '../transports/target-release-origin.ts';
+import { assertTargetRuntime } from '../transports/target-runtime.ts';
+
+export const PreparedProductReleaseSchema = z.strictObject({
+  schema: z.literal('prepared-product-release/v1'),
+  status: z.enum(['current', 'tagged', 'unchanged', 'bumped']),
+  unitId: z.string().min(1),
+  version: z.string().min(1),
+  tag: z.string().min(1),
+  sha: GitShaSchema,
+  components: RequestedComponentsSchema.or(z.tuple([])),
+});
+export type PreparedProductRelease = z.infer<typeof PreparedProductReleaseSchema>;
+
+/**
+ * Admits a release name for one of `sources`: the consumer's own gate (`devkit-verify
+ * --gate .`) proved exactly that commit on the DevKit running this command, or nothing is named.
+ * The DevKit version is the one Quality writes in the gate's witness. A refusal names the first
+ * source, the commit the release stands on.
+ */
+export async function assertNamingGateProven(
+  projectRoot: string,
+  sources: readonly string[],
+): Promise<void> {
+  const [first, ...others] = sources;
+  if (first === undefined) throw new Error('assertNamingGateProven needs a source');
+  const proofs = [];
+  for (const candidate of [first, ...others]) {
+    const proof = await candidateGateProof({
+      root: projectRoot,
+      candidate,
+      devkitVersion: devkitVersion(),
+    });
+    if (proof.status === 'proven') return;
+    proofs.push(proof);
+  }
+  const [refused] = proofs;
+  if (refused?.status !== 'refused')
+    throw new Error('assertNamingGateProven read no proof');
+  throw new Error(
+    `release-gate-unproven: ${refused.code}: ${refused.reason}. No version, commit or tag was written. Commit what the release carries, run \`devkit-verify --gate .\` on ${first.slice(0, 12)} with this DevKit, then deploy again.`,
+  );
+}
+
+/**
+ * Names the exact committed candidate once the consumer's gate proved its source; it performs no
+ * gates, capture or runtime mutation itself.
+ */
+export async function prepareDeploymentCandidate(
+  config: ReleaseDeployConfig,
+  request: Pick<
+    DeployRequest,
+    | 'mode'
+    | 'forceFull'
+    | 'components'
+    | 'contentOverwriteScopes'
+    | 'dirty'
+    | 'predecessorReplacementsFile'
+  >,
+): Promise<PreparedProductRelease> {
+  if (request.dirty) throw new Error('Candidate preparation requires committed source');
+  assertSingleCommandDeployConfig(config);
+  await assertReleaseConfigurationCommitted({
+    projectRoot: config.projectRoot,
+    runnerEntrypoint: config.runnerEntrypoint,
+  });
+  const product = config.project.productRelease;
+  if (!product)
+    throw new Error('Candidate preparation requires a declared product release');
+  const { mode } = request;
+  // The invocation grant is for deployment, never for planning or naming.
+  const { plan, headSha, productionKnown, lineageAnchorSha } = await resolveRequestedPlan(
+    config,
+    {
+      mode: request.mode,
+      forceFull: request.forceFull,
+      components: request.components,
+      contentOverwriteScopes: request.contentOverwriteScopes,
+      dirty: false,
+    },
+  );
+  const naming = await prepareProductReleaseVersion({
+    repositoryRoot: config.projectRoot,
+    branch: config.project.branch,
+    expectedHead: headSha,
+    unit: product.unit,
+    ...(plan.kind !== 'no-op' &&
+    (mode !== 'actions' || request.components || request.forceFull)
+      ? { invocationComponents: plan.components }
+      : {}),
+    readPreparedComponents: mode === 'actions',
+    requirePublished: mode === 'actions' || mode === 'dispatched',
+    serving: productionKnown ? { known: true, sha: lineageAnchorSha } : { known: false },
+    requirePrepared:
+      request.predecessorReplacementsFile !== undefined ||
+      mode === 'actions' ||
+      mode === 'dispatched',
+    admitNaming: async (sources) => {
+      await assertNamingGateProven(config.projectRoot, sources);
+      const [head] = sources;
+      if (
+        head === undefined ||
+        plan.kind === 'no-op' ||
+        mode === 'actions' ||
+        mode === 'dispatched'
+      )
+        return;
+      await assertTargetRuntime({ config, mode, sha: head });
+      if (config.project.buildSite !== 'producer')
+        await assertTargetReleaseOrigin({ config, mode, sha: head });
+    },
+  });
+  return PreparedProductReleaseSchema.parse({
+    schema: 'prepared-product-release/v1',
+    status: naming.status,
+    unitId: product.unit.id,
+    version: naming.version,
+    tag: naming.tag,
+    sha: naming.sha,
+    components: naming.components ?? (mode === 'actions' ? [] : plan.components),
+  });
+}
+
+export async function runPrepareCandidateCli(
+  config: ReleaseDeployConfig,
+  args: string[],
+) {
+  if (args.includes('--help') || args.includes('-h')) {
+    console.log(
+      'Usage: deploy prepare [--component <id> ... | --force-full] [--local] [--out <file>]\nNames and publishes the committed candidate once `devkit-verify --gate .` proved its commit. Capture only after this command, using its sha.',
+    );
+    return;
+  }
+  const request = parsePlanRequest(args);
+  const prepared = await prepareDeploymentCandidate(config, request);
+  const text = `${canonicalJson(prepared)}\n`;
+  if (request.out) await Bun.write(request.out, text);
+  console.log(text.trimEnd());
+}

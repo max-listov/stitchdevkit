@@ -1,0 +1,351 @@
+import { z } from 'zod';
+import { GitShaSchema, Sha256HexSchema, UtcInstantSchema } from '../../../src/index.ts';
+import { ActivationSetIdentitySchema } from '../process/process-binding.ts';
+import { ProductPublicationSchema } from '../product/product-release-contract.ts';
+import { ManagedBootProbeSchema } from './boot-probe.ts';
+import { ManagedApplicationRuntimePassportSchema } from './managed-application-runtime.ts';
+import { ManagedLogLifecycleEvidenceSchema } from './managed-log-lifecycle.ts';
+import { ReleaseObservationIdentitySchema } from './observation.ts';
+import { PlacementNotApplicableSchema } from './placement-applicability.ts';
+import { DeploymentRouteRoleSchema, RuntimeRouteSchema } from './routing.ts';
+import { RuntimeCheckReferencesSchema } from './runtime-check-reference.ts';
+import { StaticServingSchema } from './static-site.ts';
+import { StopTimeoutMsSchema } from './stop-timeout.ts';
+import { SystemdManagedPolicySchema } from './systemd-policy.ts';
+
+const RuntimeTargetIdSchema = z.string().regex(/^[a-z0-9-]+$/);
+const RuntimeLifecycleSchema = z.enum(['continuous', 'scheduled', 'one-shot']);
+const RuntimeCriticalitySchema = z.enum(['critical', 'non-critical']);
+
+export const ProductionRuntimePolicySchema = z.strictObject({
+  mode: z.literal('production'),
+  dev: z.literal(false),
+  watch: z.literal(false),
+  hmr: z.literal(false),
+  build: z.literal(false),
+  typecheck: z.literal(false),
+});
+
+const RuntimeResourceBudgetSchema = z.strictObject({
+  memoryMb: z.number().int().positive(),
+  cpuPercent: z.number().positive().max(400),
+});
+
+/**
+ * Where the operator log slice reads this target's output from.
+ *
+ * The declaration is not a preference: it names a source somebody else writes,
+ * and the slice believes it. Declared `journal` while the unit appended to a
+ * file, it returned the four lines systemd logs about a service and none of the
+ * lines the service wrote — an empty-looking answer indistinguishable from an
+ * application that had nothing to say. So for a target whose unit this engine
+ * generates, the value is derived from that unit rather than accepted from the
+ * caller, and a caller that declares a different one is refused by name.
+ */
+export const RuntimeOperatorLogSchema = z.discriminatedUnion('kind', [
+  z.strictObject({
+    kind: z.literal('journal'),
+    /** Historical journal sources used the host default namespace. */
+    namespace: z
+      .string()
+      .regex(/^devkit-[a-f0-9]{24}$/)
+      .optional(),
+  }),
+  z.strictObject({
+    kind: z.literal('file'),
+    /** Resolved only below the deployment state root, component by component. */
+    relativePath: z
+      .string()
+      .min(1)
+      .refine((value) => {
+        const parts = value.split('/');
+        return (
+          !value.startsWith('/') &&
+          parts.every((part) => part !== '' && part !== '.' && part !== '..')
+        );
+      }),
+  }),
+]);
+
+const RuntimeOperatorBootSchema = z.strictObject({
+  unitFragmentSha256: Sha256HexSchema,
+  executable: z
+    .string()
+    .min(1)
+    .refine((value) => !value.startsWith('/') && !value.split('/').includes('..')),
+  cwd: z
+    .string()
+    .min(1)
+    .refine((value) => !value.startsWith('/') && !value.split('/').includes('..')),
+  environmentFile: z
+    .string()
+    .min(1)
+    .refine((value) => !value.startsWith('/') && !value.split('/').includes('..')),
+  /** Absolute project environment source; owned binding file remains state-relative. */
+  projectEnvironmentFile: z
+    .string()
+    .min(1)
+    .refine((value) => value.startsWith('/'))
+    .optional(),
+  /** Fixed runtime/interpreter for revision-bound managed units. */
+  launcher: z
+    .string()
+    .min(1)
+    .refine((value) => value.startsWith('/'))
+    .optional(),
+  args: z.array(z.string()).optional(),
+  /** Exact supervisor stop boundary; historical manifests used the 30s default. */
+  stopTimeoutMs: StopTimeoutMsSchema.optional(),
+  policy: SystemdManagedPolicySchema.optional(),
+  logLifecycle: ManagedLogLifecycleEvidenceSchema.optional(),
+  /**
+   * Node-owned sockets this unit was granted, as the paths they resolved to.
+   *
+   * Named `nodeSocketPaths` rather than `nodeSockets` because the declaration
+   * already owns that name for something else: there it holds capability
+   * names, here it holds what the node answered. One name over two shapes is
+   * a map keyed by capability being handed to a reader looking for paths, and
+   * the first reader to take the wrong one finds no key and reports the
+   * capability as unavailable — which is a long way from what happened.
+   * Recorded so the grant is readable from the release's own evidence rather
+   * than only from the node's configuration at some later moment.
+   */
+  nodeSocketPaths: z
+    .array(z.string().refine((value) => value.startsWith('/')))
+    .optional(),
+  /** Node-owned directories this unit was granted, as the paths they resolved to. */
+  nodeDirectoryPaths: z
+    .array(z.string().refine((value) => value.startsWith('/')))
+    .optional(),
+  probe: ManagedBootProbeSchema,
+});
+
+export const RuntimeOperatorDeclarationSchema = z.strictObject({
+  app: z.string().regex(/^[a-z0-9-]+$/),
+  process: z
+    .string()
+    .regex(/^[a-z0-9-]+$/)
+    .optional(),
+  /**
+   * Optional in a declaration and always present in a materialized manifest,
+   * exactly like `boot` beneath it: for a target whose unit this engine
+   * writes, the source is derived from that unit, and a declaration that
+   * states it is a second copy of a fact free to disagree with the first —
+   * which is how `journal` came to be declared over a unit appending to a
+   * file. A systemd target the engine does not generate has to state it,
+   * because then nothing else knows.
+   */
+  log: RuntimeOperatorLogSchema.optional(),
+  boot: RuntimeOperatorBootSchema.optional(),
+});
+
+const RuntimeTargetCommonSchema = z.object({
+  id: RuntimeTargetIdSchema,
+  lifecycle: RuntimeLifecycleSchema,
+  criticality: RuntimeCriticalitySchema,
+  /**
+   * The probes that judge this target, and an empty list is an answer.
+   *
+   * It used to demand at least one, which forced every role to be a listener:
+   * a queue worker, a bot or a scheduler had nothing to answer a probe with, so
+   * the only way to get one into the manifest was to invent a verdict for it.
+   * A target with no probes is verified by activation's own process evidence,
+   * which is exactly what it can prove and no more.
+   */
+  probes: z.array(z.string().min(1)).default([]),
+  checks: RuntimeCheckReferencesSchema.optional(),
+  resourceBudget: RuntimeResourceBudgetSchema,
+});
+
+export const ProductionRuntimeTargetSchema = z.discriminatedUnion('kind', [
+  RuntimeTargetCommonSchema.extend({
+    kind: z.literal('pm2'),
+    processName: z.string().min(1),
+    /**
+     * Derived, never declared — the same rule `boot` follows above it.
+     *
+     * PM2's combined log is bound to `logs.combined` of the declared process
+     * and that binding is asserted as a canonicality condition on every
+     * activation, so the engine already knows where this target's output goes.
+     * Letting a caller state it a second time would be a second copy of a fact
+     * free to disagree with the first, which is how a manifest came to declare
+     * `journal` over a unit appending to a file.
+     */
+    operator: RuntimeOperatorDeclarationSchema.optional(),
+  }).strict(),
+  RuntimeTargetCommonSchema.extend({
+    kind: z.literal('systemd'),
+    unit: z.string().regex(/^[A-Za-z0-9_.@:-]+\.service$/),
+    operator: RuntimeOperatorDeclarationSchema.optional(),
+  }).strict(),
+  RuntimeTargetCommonSchema.extend({
+    kind: z.literal('docker'),
+    containerName: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.-]+$/),
+  }).strict(),
+  /*
+   * Files a node serves: no process, no supervisor row, no port and so no resource budget. What
+   * the target is, is the directory of the release and how it is served.
+   */
+  RuntimeTargetCommonSchema.omit({ resourceBudget: true })
+    .extend({ kind: z.literal('static'), serving: StaticServingSchema })
+    .strict(),
+]);
+
+export const ProductionRuntimeManifestDeclarationSchema = z
+  .strictObject({
+    policy: ProductionRuntimePolicySchema,
+    targets: z.array(ProductionRuntimeTargetSchema).min(1),
+    /*
+     * Roles, because the repository declares what a route is for and the node
+     * supplies where it is. The manifest below carries the filled-in route.
+     */
+    routes: z.array(DeploymentRouteRoleSchema).default([]),
+  })
+  .superRefine((value, context) => {
+    const targets = new Set(value.targets.map((target) => target.id));
+    for (const [index, route] of value.routes.entries()) {
+      if (!targets.has(route.targetId)) {
+        context.addIssue({
+          code: 'custom',
+          path: ['routes', index, 'targetId'],
+          message: 'route must bind a declared runtime target',
+        });
+      }
+    }
+  });
+
+/**
+ * Which repository a deployment came out of, as the key that repository declares
+ * for itself.
+ *
+ * The deployment identity is `projectId × deploymentId × environment`, and its
+ * `projectId` is the name of the release's project — not a repository. So a
+ * consumer showing which processes on which machines belong to which product had
+ * to keep a hand-written dictionary from one to the other, plus a second one from
+ * process name to project; both were maintained by hand and had already drifted
+ * apart, one holding a product the other did not.
+ *
+ * Opaque and bounded here, exactly as the declaration holds it. The shape is the
+ * declaring repository's business — a forge key is `owner/name`, and a repository
+ * with no forge still has a name for itself — so this carries what was declared
+ * rather than asserting a shape the release did not choose.
+ *
+ * Optional for one reason: a node reads manifests this engine sealed before the
+ * field existed, including the rollback generations it may have to activate. A
+ * required field would have made the engine refuse its own history. It is not
+ * optional to *write* — a release whose checkout declares no repository is
+ * refused by name, in `runtime/manifest.ts`.
+ */
+export const DeploymentRepositoryKeySchema = z.string().min(1).max(200);
+
+export const ProductionRuntimeManifestSchema = z
+  .strictObject({
+    schema: z.literal('runtime-manifest/v1'),
+    productRelease: ProductPublicationSchema.optional(),
+    identity: ReleaseObservationIdentitySchema,
+    repositoryId: DeploymentRepositoryKeySchema.optional(),
+    releaseSha: GitShaSchema,
+    rollbackIdentity: z
+      .strictObject({
+        releaseSha: GitShaSchema,
+      })
+      .nullable(),
+    policy: ProductionRuntimePolicySchema,
+    targets: z.array(ProductionRuntimeTargetSchema).min(1),
+    routes: z.array(RuntimeRouteSchema).default([]),
+    /**
+     * The halves of its placement the application declares absent, with the reasons.
+     * Optional: a manifest sealed before the field, or one with nothing absent, has none.
+     */
+    notApplicable: PlacementNotApplicableSchema.optional(),
+    managedApplicationRuntime: ManagedApplicationRuntimePassportSchema.optional(),
+  })
+  .superRefine((value, context) => {
+    if (
+      value.productRelease &&
+      value.productRelease.release.identity.sha !== value.releaseSha
+    ) {
+      context.addIssue({
+        code: 'custom',
+        path: ['productRelease'],
+        message: 'product version must describe the manifest release SHA',
+      });
+    }
+    const targets = new Set(value.targets.map((target) => target.id));
+    for (const [index, route] of value.routes.entries()) {
+      if (!targets.has(route.targetId)) {
+        context.addIssue({
+          code: 'custom',
+          path: ['routes', index, 'targetId'],
+          message: 'route must bind a declared runtime target',
+        });
+      }
+    }
+  });
+
+const ActiveRuntimeManifestEntrySchema = z.strictObject({
+  identity: ReleaseObservationIdentitySchema,
+  releaseSha: GitShaSchema,
+  manifestSha256: Sha256HexSchema,
+  activatedAt: UtcInstantSchema,
+  activationSet: ActivationSetIdentitySchema.nullable().default(null),
+  rollbackReleaseSha: GitShaSchema.nullable().default(null),
+});
+
+export const RuntimeManifestLifecycleTransitionSchema = z.strictObject({
+  identity: ReleaseObservationIdentitySchema,
+  state: z.enum(['retired', 'decommissioned']),
+  releaseSha: GitShaSchema,
+  manifestSha256: Sha256HexSchema,
+  verifiedBy: z.string().min(1),
+  verifiedAt: UtcInstantSchema,
+});
+
+export const ActiveRuntimeManifestSetSchema = z
+  .strictObject({
+    schema: z.literal('active-runtime-manifest-set/v1'),
+    manifests: z.array(ActiveRuntimeManifestEntrySchema),
+    transitions: z.array(RuntimeManifestLifecycleTransitionSchema).default([]),
+  })
+  .superRefine((registry, context) => {
+    const active = new Set<string>();
+    for (const [index, entry] of registry.manifests.entries()) {
+      const key = JSON.stringify(entry.identity);
+      if (active.has(key)) {
+        context.addIssue({
+          code: 'custom',
+          path: ['manifests', index, 'identity'],
+          message: 'active runtime manifest identity must be unique',
+        });
+      }
+      active.add(key);
+    }
+    const transitioned = new Set<string>();
+    for (const [index, transition] of registry.transitions.entries()) {
+      const key = JSON.stringify(transition.identity);
+      if (transitioned.has(key)) {
+        context.addIssue({
+          code: 'custom',
+          path: ['transitions', index, 'identity'],
+          message: 'runtime manifest transition identity must be unique',
+        });
+      }
+      if (active.has(key)) {
+        context.addIssue({
+          code: 'custom',
+          path: ['transitions', index, 'identity'],
+          message: 'runtime manifest identity cannot be active and transitioned',
+        });
+      }
+      transitioned.add(key);
+    }
+  });
+
+export type ProductionRuntimeManifestDeclaration = z.infer<
+  typeof ProductionRuntimeManifestDeclarationSchema
+>;
+export type ProductionRuntimeManifest = z.infer<typeof ProductionRuntimeManifestSchema>;
+export type ProductionRuntimeTarget = z.infer<typeof ProductionRuntimeTargetSchema>;
+export type RuntimeOperatorDeclaration = z.infer<typeof RuntimeOperatorDeclarationSchema>;
+export type RuntimeOperatorLog = z.infer<typeof RuntimeOperatorLogSchema>;
+export type ActiveRuntimeManifestSet = z.infer<typeof ActiveRuntimeManifestSetSchema>;

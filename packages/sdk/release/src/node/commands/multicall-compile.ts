@@ -1,0 +1,31 @@
+import { darwinEmbeddedNativePackaging } from '../../../../src/darwin-native-packaging.ts';
+
+/**
+ * Compiles one executable: `bun node/commands/multicall-compile.ts <entrypoint> <outfile>`.
+ *
+ * Bytecode, because every command is a start of this binary and the start was the cost:
+ * measured on a development node, 2026-09-29, an empty ledger read spent 0.47 s of CPU
+ * parsing the bundle and loading all eighteen commands for one of them. With the commands
+ * loaded on demand and the bundle shipped as bytecode the same read costs 0.03 s. ESM,
+ * because bytecode of a bundle with a top-level `await` is refused in any other format.
+ *
+ * On macOS the executable embeds the Darwin addon of its own architecture; a plain
+ * `bun build --compile` carries none, and the process-identity backend is then unavailable.
+ * It runs as its own process because the packaging leaf must run unbundled, at build time.
+ */
+const [entrypoint, outfile, extra] = Bun.argv.slice(2);
+if (!entrypoint || !outfile || extra) throw new Error('Compiler arguments refused');
+const plugins: Bun.BunPlugin[] = [];
+if (process.platform === 'darwin') {
+  if (process.arch !== 'arm64' && process.arch !== 'x64')
+    throw new Error(`Unsupported Darwin architecture: ${process.arch}`);
+  plugins.push(darwinEmbeddedNativePackaging({ architecture: process.arch }).plugin);
+}
+const result = await Bun.build({
+  entrypoints: [entrypoint],
+  compile: { outfile },
+  bytecode: true,
+  format: 'esm',
+  plugins,
+});
+if (!result.success) throw new AggregateError(result.logs, 'Executable build failed');

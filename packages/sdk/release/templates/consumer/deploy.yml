@@ -1,0 +1,232 @@
+# One observable release transaction. `bun run deploy` dispatches this workflow;
+# the run resolves the plan first, executes exactly the planned source gates on
+# its own exact-SHA checkout, then drives the same engine a direct deploy would —
+# candidate, migrate, build, activation, fresh verify — over SSH, and renders
+# every stage with real timings.
+#
+# Fill in the two placeholders: <SSH_HOST_ALIAS> must equal `sshHost` in
+# project-config.ts. Secrets: SSH_PRIVATE_KEY, SSH_USER, VPS_HOST.
+name: Release
+run-name: release · ${{ inputs.releaseName }} · ${{ inputs.invocationId }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: Exact 40-character Git SHA to release
+        required: true
+        type: string
+      snapshot:
+        description: Exact workspace snapshot source, branch base and first parent
+        required: false
+        default: ""
+        type: string
+      releaseName:
+        description: Human-readable short SHA and commit subject
+        required: true
+        type: string
+      planIntent:
+        description: Operator plan intent ('', '--force-full' or '--component <id>')
+        required: false
+        default: ""
+        type: string
+      releaseIntent:
+        description: Canonical versioned release intent evidence
+        required: false
+        default: ""
+        type: string
+      invocationId:
+        description: Exact operator invocation UUID
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-prod
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    env:
+      DEVKIT_RELEASE_HOSTED_SNAPSHOT: ${{ inputs.snapshot }}
+    steps:
+      - name: Guard plan intent
+        env:
+          PLAN_INTENT: ${{ inputs.planIntent }}
+        run: |
+          intent_pattern='^( --force-full|( --component [a-z0-9-]+)+)?( --content-overwrite [a-z0-9-]+)*$'
+          [[ -z "$PLAN_INTENT" || " $PLAN_INTENT" =~ $intent_pattern ]] || {
+            echo "Unrecognized plan intent: $PLAN_INTENT"; exit 1;
+          }
+
+      - name: Checkout exact release SHA
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.sha }}
+          # The transport ships a source bundle excluding history production
+          # already has; building it needs the commits in between.
+          fetch-depth: 0
+
+      - name: Guard branch identity
+        env:
+          RELEASE_SHA: ${{ inputs.sha }}
+        run: |
+          if [[ -n "$DEVKIT_RELEASE_HOSTED_SNAPSHOT" ]]; then
+            base="$(jq -er --arg sha "$RELEASE_SHA" 'select(.kind == "workspace-snapshot" and .sha == $sha) | .baseSha | select(test("^[0-9a-f]{40}$"))' <<< "$DEVKIT_RELEASE_HOSTED_SNAPSHOT")"
+            git checkout --detach "$RELEASE_SHA"
+            git branch --force "$GITHUB_REF_NAME" "$base"
+          else
+            git checkout -B "$GITHUB_REF_NAME" "$RELEASE_SHA"
+          fi
+          test "$(git rev-parse HEAD)" = "$RELEASE_SHA"
+
+      - name: Fetch snapshot refs
+        # A workspace revision captured with --dirty lives only under its own ref, never on
+        # the branch, so a checkout — at any depth — does not carry it. Without
+        # these refs the runner cannot tell "production is on a hot snapshot"
+        # from "this release abandons production's history", and the ordinary
+        # return from a workspace revision becomes impossible through Actions.
+        run: git fetch --no-tags origin '+refs/devkit/snapshots/*:refs/devkit/snapshots/*'
+
+      - uses: oven-sh/setup-bun@v2
+
+      - name: Cache bun packages
+        uses: actions/cache@v6
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ hashFiles('bun.lock', 'scripts/release/bun.lock') }}
+
+      # The publisher exports public origin content only. The approved run/key/version/digest
+      # are deployment configuration, never values extracted from the candidate being tested.
+      - name: Download approved public signed origin snapshot
+        uses: actions/download-artifact@v8
+        with:
+          name: ${{ vars.DEVKIT_ORIGIN_ARTIFACT_NAME }}
+          repository: ${{ vars.DEVKIT_ORIGIN_REPOSITORY }}
+          run-id: ${{ vars.DEVKIT_ORIGIN_APPROVED_RUN_ID }}
+          github-token: ${{ secrets.DEVKIT_ORIGIN_READ_TOKEN }}
+          path: ${{ runner.temp }}/stitchdevkit-origin
+
+      - name: Restore the approved DevKit archive before installing dependencies
+        if: ${{ hashFiles('.devkit/dependencies.json') != '' }}
+        env:
+          APPROVED_ORIGIN_PUBLIC_KEY: ${{ secrets.DEVKIT_ORIGIN_PUBLIC_KEY }}
+          APPROVED_VERSION: ${{ vars.DEVKIT_ORIGIN_APPROVED_VERSION }}
+          APPROVED_SUITE_DIGEST: ${{ vars.DEVKIT_ORIGIN_SUITE_DIGEST }}
+        run: |
+          set -euo pipefail
+          staging="$RUNNER_TEMP/stitchdevkit-origin"
+          receipt=.devkit/dependencies.json
+          [[ "$APPROVED_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          record="$staging/releases/$APPROVED_VERSION.json"
+          jq -e --slurpfile expected "$record" --arg version "$APPROVED_VERSION" --arg suite "$APPROVED_SUITE_DIGEST" \
+            '.schemaVersion == 6 and .release == $expected[0] and .release.version == $version and .release.suiteDigest == $suite' "$receipt" >/dev/null
+          test ! -e "$staging/revocations/$APPROVED_VERSION.json"
+          # The SDK is still absent. Verify the signed JSON with the runner's own tools.
+          jq -cSj 'del(.signature)' "$record" > "$RUNNER_TEMP/devkit-signed-record"
+          jq -er '.signature' "$record" | base64 -d > "$RUNNER_TEMP/devkit-signature"
+          openssl pkeyutl -verify -pubin -inkey <(printf '%s\n' "$APPROVED_ORIGIN_PUBLIC_KEY") -rawin \
+            -in "$RUNNER_TEMP/devkit-signed-record" -sigfile "$RUNNER_TEMP/devkit-signature"
+          archive="$(jq -er '.archive' "$receipt")"
+          [[ "$archive" =~ ^\.devkit/archives/[a-z0-9._-]+\.tgz$ ]]
+          digest="$(jq -er --arg asset "${archive##*/}" '.suiteAssets[] | select(.name == $asset) | .sha256' "$record")"
+          [[ "$digest" =~ ^[a-f0-9]{64}$ ]]
+          cp -- "$staging/objects/sha256/${digest:0:2}/$digest" "$RUNNER_TEMP/devkit-archive.tgz"
+          printf '%s  %s\n' "$digest" "$RUNNER_TEMP/devkit-archive.tgz" | sha256sum --check --strict
+          [[ ! -L .devkit && ! -L .devkit/archives ]]
+          mkdir -p .devkit/archives
+          mv -T -- "$RUNNER_TEMP/devkit-archive.tgz" "$archive"
+
+      - name: Install exact dependencies
+        run: |
+          bun install --frozen-lockfile
+          cd scripts/release && bun install --frozen-lockfile
+
+      - name: Install independently approved origin trust for source admission
+        env:
+          APPROVED_ORIGIN_PUBLIC_KEY: ${{ secrets.DEVKIT_ORIGIN_PUBLIC_KEY }}
+          APPROVED_VERSION: ${{ vars.DEVKIT_ORIGIN_APPROVED_VERSION }}
+          APPROVED_SUITE_DIGEST: ${{ vars.DEVKIT_ORIGIN_SUITE_DIGEST }}
+        run: |
+          test -n "$APPROVED_ORIGIN_PUBLIC_KEY"
+          test -n "$APPROVED_VERSION"
+          test -n "$APPROVED_SUITE_DIGEST"
+          sudo install -d -m 755 /etc/stitchdevkit
+          printf '%s\n' "$APPROVED_ORIGIN_PUBLIC_KEY" | sudo tee /etc/stitchdevkit/origin-public.pem >/dev/null
+          bun -e 'await Bun.write(`${Bun.env.RUNNER_TEMP}/devkit-origin-bootstrap.json`, JSON.stringify({stagingRoot: `${Bun.env.RUNNER_TEMP}/stitchdevkit-origin`, originRoot: "/srv/stitchdevkit-origin", approvedPublicKeyPath: "/etc/stitchdevkit/origin-public.pem", expectedVersion: Bun.env.APPROVED_VERSION, expectedSuiteDigest: Bun.env.APPROVED_SUITE_DIGEST, carrier: "approved-actions-artifact"}))'
+          sudo env PATH="$PATH" bun -e 'import { bootstrapHostedConsumerOrigin } from "stitchdevkit/release/hosted-origin"; await bootstrapHostedConsumerOrigin(await Bun.file(Bun.argv[1]).json())' "$RUNNER_TEMP/devkit-origin-bootstrap.json"
+
+      - name: Configure production SSH
+        env:
+          SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
+          SSH_USER: ${{ secrets.SSH_USER }}
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          SSH_KNOWN_HOSTS: ${{ secrets.SSH_KNOWN_HOSTS }}
+        run: |
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$SSH_PRIVATE_KEY" > ~/.ssh/id_ed25519
+          chmod 600 ~/.ssh/id_ed25519
+          test -n "$SSH_KNOWN_HOSTS"
+          printf '%s\n' "$SSH_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          chmod 600 ~/.ssh/known_hosts
+          printf 'Host <SSH_HOST_ALIAS>\n  HostName %s\n  User %s\n  IdentityFile ~/.ssh/id_ed25519\n  StrictHostKeyChecking yes\n' \
+            "$VPS_HOST" "$SSH_USER" >> ~/.ssh/config
+
+      - name: Resolve release plan
+        env:
+          PLAN_INTENT: ${{ inputs.planIntent }}
+        run: |
+          bun scripts/release/deploy.ts plan $PLAN_INTENT \
+            --out .release-artifacts/release-plan.json
+
+      - name: Prewarm production candidate and run source gates in parallel
+        env:
+          PLAN_INTENT: ${{ inputs.planIntent }}
+        run: |
+          bun scripts/release/deploy.ts prewarm $PLAN_INTENT \
+            --out .release-artifacts/prewarm-evidence.json &
+          prewarm_pid=$!
+          bun scripts/release/runner.ts gate \
+            --plan "$(cat .release-artifacts/release-plan.json)" \
+            --evidence-out .release-artifacts/gate-evidence.json
+          wait "$prewarm_pid"
+
+      # The gate step above either writes its evidence or fails the job, so the file is
+      # always passed: a missing artifact makes the deploy refuse instead of shipping
+      # an ungated tree.
+      - name: Release
+        env:
+          PLAN_INTENT: ${{ inputs.planIntent }}
+          RELEASE_INTENT: ${{ inputs.releaseIntent }}
+          INVOCATION_ID: ${{ inputs.invocationId }}
+        run: |
+          release_intent_args=()
+          if [ -n "$RELEASE_INTENT" ]; then
+            printf '%s\n' "$RELEASE_INTENT" > .release-artifacts/release-intent.json
+            release_intent_args=(--release-intent-file .release-artifacts/release-intent.json)
+          fi
+          bun scripts/release/deploy.ts --dispatched $PLAN_INTENT \
+            --invocation-id "$INVOCATION_ID" \
+            --gate-evidence .release-artifacts/gate-evidence.json \
+            --prewarm-evidence .release-artifacts/prewarm-evidence.json \
+            "${release_intent_args[@]}" \
+            --result-file release-result.json
+
+      - name: Render release summary
+        if: always()
+        run: |
+          test -f release-result.json || exit 0
+          jq -r '
+            "## Release \(.sha[0:7]) — \(.status)",
+            "",
+            "- transport: \(.transport), run \(.runId // "—")",
+            "- total: \((.durationMs // 0) / 1000 | tostring) s",
+            (if .slo then "- SLO: \(.slo.limitMs / 1000)s limit, \(.slo.durationMs / 1000)s measured, exceeded: \(.slo.exceeded)" else empty end),
+            "",
+            "| stage | duration |",
+            "|---|---:|",
+            (.stages[]? | "| \(.id) | \(.durationMs / 1000 | tostring) s |")
+          ' release-result.json >> "$GITHUB_STEP_SUMMARY"

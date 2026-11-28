@@ -1,0 +1,5 @@
+# A `bun test` started in this module gets the suite's contained scratch too: Bun reads the bunfig of
+# the directory it starts in, so without this file every temporary root of a run started here lands in
+# the machine's shared /tmp. See test/scratch-preload.ts.
+[test]
+preload = ["../../../test/scratch-preload.ts"]

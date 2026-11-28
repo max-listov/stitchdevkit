@@ -1,0 +1,35 @@
+{
+  "schemaVersion": 1,
+  "identity": {
+    "repositoryId": "max-listov/stitchdevkit",
+    "project": "stitchdevkit",
+    "productName": "StitchDevKit",
+    "policy": "public-source"
+  },
+  "presentation": {
+    "version": 1,
+    "asset": "docs/brand/avatar.webp"
+  },
+  "rules": {
+    "biomeProfile": "strict",
+    "boundaries": {
+      "uiPrimitives": [],
+      "mcpAdapter": [],
+      "mcpClientAdapter": [
+        "packages/sdk/release/src/adapters/mcp",
+        "packages/sdk/quality/test",
+        "packages/sdk/release/test"
+      ],
+      "mcpAppsAdapter": [],
+      "apiPathPrefix": null
+    },
+    "workspaceVersions": {
+      "allow": [
+        {
+          "path": "packages/sdk",
+          "reason": "Publishable stitchdevkit SDK archive package"
+        }
+      ]
+    }
+  }
+}

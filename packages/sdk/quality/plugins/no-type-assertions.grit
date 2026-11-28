@@ -1,0 +1,11 @@
+engine biome(1.0)
+language js(typescript, jsx)
+
+or {
+  TsAsExpression() as $assertion where {
+    register_diagnostic(span=$assertion, message="Fix the source type instead of asserting it with `as`.")
+  },
+  TsTypeAssertionExpression() as $assertion where {
+    register_diagnostic(span=$assertion, message="Fix the source type instead of using a TypeScript assertion.")
+  }
+}

@@ -1,0 +1,121 @@
+import type { z } from 'zod';
+import {
+  formatTerminalBytes,
+  formatTerminalDuration,
+  sanitizeTerminalText,
+  terminalCapabilities,
+  terminalColors,
+} from '../../terminal/terminal-presentation.ts';
+import {
+  describeNodeUpdateSource,
+  type NodeUpdateResult,
+  type NodeUpdateStage,
+} from './contract.ts';
+import type { NodeUpdateScheduler } from './scheduler-contract.ts';
+import type { NodeUpdateStatusSchema } from './status.ts';
+
+type NodeUpdateStatus = z.infer<typeof NodeUpdateStatusSchema>;
+
+/** The progress line of each stage of `devkit update`. */
+export const NODE_UPDATE_STAGE_TITLES: Readonly<Record<NodeUpdateStage, string>> = {
+  preflight: 'Checking the node',
+  delivery: 'Fetching the release',
+  verification: 'Verifying the signature',
+  replication: 'Updating the local source',
+  materialize: 'Preparing artifacts',
+  compile: 'Preparing the build',
+  install: 'Installing and checking services',
+  'self-verification': 'Verifying the installed version',
+};
+
+function updateTitle(result: NodeUpdateResult): string {
+  switch (result.status) {
+    case 'updated':
+      return 'DevKit updated';
+    case 'current':
+      return 'The current version is installed';
+    case 'available':
+      return 'An update is available';
+    case 'held':
+      return 'Updates are held';
+    case 'cancelled':
+      return 'Update cancelled';
+    case 'busy':
+      return 'The node is busy with another update';
+    default:
+      return 'Update not completed';
+  }
+}
+
+/** What a person reads of `devkit update`: the outcome, the source and what to do next. */
+export function renderNodeUpdateResult(result: NodeUpdateResult): string {
+  const colors = terminalColors(terminalCapabilities());
+  const good = ['updated', 'current', 'available'].includes(result.status);
+  const version =
+    result.status === 'available'
+      ? `${result.observedVersion ?? '—'} → ${result.available?.version ?? result.target?.version ?? '—'}`
+      : (result.observedVersion ?? '—');
+  return (
+    `${good ? colors.good : colors.warn}${good ? '✓' : '!'} ${updateTitle(result)}${colors.reset} · ${version}\n` +
+    `${colors.muted}${sanitizeTerminalText(result.detail)}${colors.reset}\n` +
+    (result.busyHolder
+      ? `Lock last taken by: pid ${result.busyHolder.pid} · since ${result.busyHolder.acquiredAt}\n`
+      : '') +
+    (result.target
+      ? `Source: revision ${result.target.revision} · ${result.target.version}\n`
+      : '') +
+    (result.available &&
+    result.target &&
+    result.available.revision > result.target.revision
+      ? `The next release is already available: ${result.available.version} · revision ${result.available.revision}\n`
+      : '') +
+    (result.proof
+      ? `Verification: version and services confirmed${result.proof.inventory.outcome === 'degraded' ? `; applications: ${result.proof.inventory.errors} warnings` : ''}\n`
+      : '') +
+    `Time: ${formatTerminalDuration(result.elapsedMs)} · Received: ${formatTerminalBytes(result.transferredBytes)}\n` +
+    (result.status === 'available'
+      ? 'Install: devkit update\n'
+      : result.status === 'incomplete-source'
+        ? 'Configure the source: devkit source --help\n'
+        : '')
+  );
+}
+
+function servicesState(status: NodeUpdateStatus): string {
+  if (status.selfVerification === 'verified') return 'confirmed';
+  if (status.selfVerification === 'failed')
+    return `verification failed: ${sanitizeTerminalText(status.selfVerificationFailure ?? 'reason not recorded')}`;
+  return 'not installed';
+}
+
+function automaticState(scheduler: NodeUpdateScheduler): string {
+  switch (scheduler.status) {
+    case 'scheduled':
+      return `scheduled · every ${scheduler.intervalSeconds / 60} minutes`;
+    case 'projected':
+      return 'prepared · its launch on the node is not verified';
+    case 'inactive':
+      return 'schedule not running';
+    case 'unlaunchable':
+      return 'schedule loaded, but launchd cannot launch it';
+    case 'missing':
+      return 'schedule not installed';
+    default:
+      return 'schedule unconfirmed';
+  }
+}
+
+/** What a person reads of `devkit status`: the installation, its source, holds and schedule. */
+export function renderNodeUpdateStatus(status: NodeUpdateStatus): string {
+  return (
+    `DevKit ${status.installedVersion ?? 'not installed'} · ${status.freshness.status}\n` +
+    `Services: ${servicesState(status)}\n` +
+    `Source: ${status.source ? sanitizeTerminalText(describeNodeUpdateSource(status.source)) : 'not configured'}\n` +
+    `Updates: ${status.hold ? `held · ${sanitizeTerminalText(status.hold.reason)}` : 'allowed'}\n` +
+    `Automatic updates: ${automaticState(status.automaticUpdates)}\n` +
+    `Last result: ${status.lastUpdate?.status ?? status.lastReceipt}${status.lastReceiptFailure ? ` (${sanitizeTerminalText(status.lastReceiptFailure)})` : ''}\n` +
+    (status.consumerUpdateController?.status === 'stale'
+      ? `Consumer update: the controller is stale · ${sanitizeTerminalText(status.consumerUpdateController.detail ?? '')}\n`
+      : '')
+  );
+}

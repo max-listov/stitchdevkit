@@ -1,0 +1,252 @@
+import { describe, expect, test } from 'bun:test';
+import { appendFile, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+import type { ExtraLogDeclaration } from '../src/epochs/baseline-contract.ts';
+import { runEpochProbe } from '../src/epochs/probe.ts';
+import { stagedNodeEnvironment } from './epochs-node-fixture.ts';
+import { runEpoch, stageFixtureEpoch } from './epochs-project-fixture.ts';
+
+async function stage(options: Parameters<typeof stageFixtureEpoch>[0] = {}) {
+  const staged = await stageFixtureEpoch(options);
+  return staged;
+}
+
+const NOW = new Date('2026-10-05T04:28:36Z');
+
+describe('epoch context', () => {
+  test('is the window from the last slice with new signatures flagged and no raw line in it', async () => {
+    const { node, project, environment } = await stage();
+    await appendFile(
+      node.file('api-error.log'),
+      [
+        '2026-09-25T10:00:00.000Z: Error: cache cold start',
+        '2026-10-04T10:00:00.000Z: Error: cache cold start',
+        '2026-10-04T10:00:01.000Z: Error: payment failed for order 123456',
+        '2026-10-04T10:00:02.000Z: Error: payment failed for order 987654',
+        '',
+      ].join('\n'),
+    );
+    const run = await runEpoch({ project, environment, args: ['context'], now: NOW });
+    expect(run.exitCode).toBe(0);
+    expect(run.operations).toEqual(['baseline-read', 'subject', 'window']);
+    expect(run.stdout).toContain('# Epoch context: production/2026-09-24');
+    expect(run.stdout).toContain('window 2026-09-29T06:10:00.000Z');
+    expect(run.stdout).toMatch(
+      /\| NEW \| error \| 2 \| 2 \|.*payment failed for order <n>/,
+    );
+    expect(run.stdout).toMatch(/\|\s+\| error \| 1 \| 2 \|.*cache cold start/);
+    expect(run.stdout).not.toContain('123456');
+    expect(run.stdout).not.toContain('987654');
+
+    const json = await runEpoch({
+      project,
+      environment,
+      args: ['context', '--json'],
+      now: NOW,
+    });
+    const context = JSON.parse(json.stdout);
+    expect(context.schema).toBe('epoch-context/v1');
+    const rows = context.sources.flatMap(
+      (source: { signatures: { isNew: boolean; signature: string }[] }) =>
+        source.signatures,
+    );
+    expect(rows.filter((row: { isNew: boolean }) => row.isNew)).toHaveLength(1);
+  });
+
+  test('names the sources and files the node could not read instead of leaving them out', async () => {
+    const { node, project, environment } = await stage();
+    const run = await runEpoch({
+      project,
+      environment,
+      args: ['context'],
+      now: NOW,
+      epochs: {
+        extraLogs: [
+          ...node.extraLogs,
+          { id: 'vanished', kind: 'app', path: node.file('vanished.log') },
+        ],
+      },
+    });
+    expect(run.stdout).toContain('## Not read');
+    expect(run.stdout).toContain('vanished: file-absent');
+    expect(run.stdout).toContain("The node's journal begins with no record");
+  });
+
+  test('a declared source with no readable file is an unavailable source, so days clean is unknown and status says why', async () => {
+    const { node, project, environment } = await stage();
+    const vanished: ExtraLogDeclaration = {
+      id: 'vanished',
+      kind: 'app',
+      path: node.file('vanished.log'),
+    };
+    const epochs = { extraLogs: [...node.extraLogs, vanished] };
+    const json = JSON.parse(
+      (
+        await runEpoch({
+          project,
+          environment,
+          args: ['context', '--json'],
+          now: NOW,
+          epochs,
+        })
+      ).stdout,
+    );
+    expect(
+      json.sources.find((source: { id: string }) => source.id === 'vanished'),
+    ).toMatchObject({
+      status: 'unavailable',
+      daysClean: null,
+    });
+    expect(json.daysClean).toBeNull();
+    const status = await runEpoch({
+      project,
+      environment,
+      args: ['status'],
+      now: NOW,
+      epochs,
+    });
+    expect(status.stdout).toMatch(
+      /days clean unknown \(not read in full: .*vanished unavailable/,
+    );
+    expect(status.stdout).toContain('not read: vanished: file-absent');
+  });
+
+  test('lists the releases of the window, and names the reason when the node journal cannot be read', async () => {
+    const { node, project } = await stage();
+    const listed = await runEpoch({
+      project,
+      environment: stagedNodeEnvironment(node, {
+        runs: {
+          runs: [
+            {
+              identity: node.subject.identity,
+              sha: 'b'.repeat(40),
+              invocationId: 'run-1',
+              attemptId: null,
+              state: 'verified',
+              stage: null,
+              ordinal: 3,
+              plannedStages: null,
+              startedAt: '2026-10-02T08:00:00.000Z',
+              lastEventAt: '2026-10-02T08:05:00.000Z',
+              terminal: true,
+              verified: true,
+              events: 4,
+              lastCursor: 'c1',
+            },
+          ],
+          coverageStartsAt: '2026-09-20T00:00:00.000Z',
+          gap: false,
+          stoppedBecause: null,
+        },
+      }),
+      args: ['context'],
+      now: NOW,
+    });
+    expect(listed.stdout).toContain('| bbbbbbb | verified | 2026-10-02T08:00:00.000Z |');
+    expect(listed.stdout).not.toContain("The node's journal begins");
+
+    const failed = await runEpoch({
+      project,
+      environment: stagedNodeEnvironment(node, { runsFail: 'journal unreadable' }),
+      args: ['context'],
+      now: NOW,
+    });
+    expect(failed.stdout).toContain(
+      'Release runs of the window: unavailable (journal unreadable).',
+    );
+  });
+
+  test('refuses to audit when the journal and the host disagree, and does not read the window', async () => {
+    const { project, environment } = await stage({ baseline: { cadence: 'P7D' } });
+    const run = await runEpoch({ project, environment, args: ['context'], now: NOW });
+    expect(run.exitCode).toBe(1);
+    expect(run.stdout).toContain('refusing to audit');
+    expect(run.stdout).toContain('mismatch cadence');
+    expect(run.operations).not.toContain('window');
+  });
+});
+
+describe('the project probe', () => {
+  async function probeScript(source: string) {
+    const staged = await stage();
+    const script = path.join(staged.project.root, 'epoch-probe.ts');
+    await writeFile(script, source);
+    return staged;
+  }
+
+  test('prints the project numbers into the context', async () => {
+    const { project, environment } = await probeScript(
+      `console.log(JSON.stringify({ metrics: [{ name: 'messages-sent', value: 12, unit: 'count' }] }));`,
+    );
+    const run = await runEpoch({
+      project,
+      environment,
+      args: ['context'],
+      now: NOW,
+      epochs: { probe: 'epoch-probe.ts' },
+    });
+    expect(run.stdout).toContain('| messages-sent | 12 | count |');
+  });
+
+  test('the probe gets the window the logs of the same call were read over', async () => {
+    const { project, environment } = await probeScript(
+      `console.log(JSON.stringify({ metrics: [
+        { name: 'window.from', value: Date.parse(Bun.env.EPOCH_WINDOW_FROM ?? ''), unit: 'ms' },
+        { name: 'window.to', value: Date.parse(Bun.env.EPOCH_WINDOW_TO ?? ''), unit: 'ms' },
+      ] }));`,
+    );
+    const run = await runEpoch({
+      project,
+      environment,
+      args: ['context', '--json'],
+      now: NOW,
+      epochs: { probe: 'epoch-probe.ts' },
+    });
+    const context = JSON.parse(run.stdout);
+    expect(context.probe.metrics).toEqual([
+      { name: 'window.from', value: Date.parse(context.window.from), unit: 'ms' },
+      { name: 'window.to', value: Date.parse(context.window.to), unit: 'ms' },
+    ]);
+  });
+
+  test('a probe that returns text instead of a number is unavailable, named, and its text is not shown', async () => {
+    const { project, environment } = await probeScript(
+      `console.log(JSON.stringify({ metrics: [{ name: 'user', value: 'Jane Doe', unit: 'name' }] }));`,
+    );
+    const run = await runEpoch({
+      project,
+      environment,
+      args: ['context'],
+      now: NOW,
+      epochs: { probe: 'epoch-probe.ts' },
+    });
+    expect(run.exitCode).toBe(0);
+    expect(run.stdout).toContain('Unavailable: probe-output-invalid: metrics.0.value');
+    expect(run.stdout).not.toContain('Jane Doe');
+  });
+
+  test('absent, missing, failing and slow probes each say which', async () => {
+    const { project } = await probeScript('await Bun.sleep(5000);');
+    const probe = (script: string | undefined, timeoutMs?: number) =>
+      runEpochProbe({
+        script,
+        projectRoot: project.root,
+        ...(timeoutMs ? { timeoutMs } : {}),
+      });
+    expect(await probe(undefined)).toEqual({ status: 'absent' });
+    expect(await probe('nowhere.ts')).toMatchObject({
+      status: 'failed',
+      reason: 'probe-script-missing: nowhere.ts',
+    });
+    expect(await probe('epoch-probe.ts', 300)).toEqual({
+      status: 'failed',
+      reason: 'probe-timeout',
+    });
+    await writeFile(path.join(project.root, 'broken.ts'), 'process.exit(3);');
+    expect(await probe('broken.ts')).toEqual({
+      status: 'failed',
+      reason: 'probe-exit-3',
+    });
+  });
+});

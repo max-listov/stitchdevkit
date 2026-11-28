@@ -1,0 +1,188 @@
+import { afterEach, beforeAll } from 'bun:test';
+import { generateKeyPairSync } from 'node:crypto';
+import { chmod, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+import { z } from 'zod';
+import {
+  spawnUnderTest,
+  stopProcessGroup,
+  streamText,
+} from '../../../../test/fixtures/run-process.ts';
+import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
+import { until } from '../../../../test/fixtures/until.ts';
+import { ConsumerUpdateLeaseSchema } from '../../src/consumer-update/owner-contract.ts';
+import {
+  createNativeOwnerFixture,
+  createNativeOwnerInputs,
+  type NativeOwnerFixtureOptions,
+} from './consumer-owner.ts';
+
+type RunningOptions = {
+  admissionWaitMs?: number;
+  firstAdoption?: 'declared' | 'undeclared';
+  /** The suite the consumer runs before the update; an older one than 0.196.0 can still have a mkdir-lock updater. */
+  installedVersion?: string;
+  target?: NativeOwnerFixtureOptions['target'];
+  requestVersion?: string;
+  poisonWorkerPath?: boolean;
+  controllerFlags?: string[];
+};
+
+export function nativeOwnerHarness() {
+  const settlements: Array<() => Promise<void>> = [];
+
+  afterEach(async () => {
+    for (const settle of settlements.splice(0)) await settle();
+  });
+
+  const tempRoot = temporaryRoots();
+
+  const fileRoot = temporaryRoots({ lifetime: 'file' });
+
+  let inputs: Awaited<ReturnType<typeof createNativeOwnerInputs>>;
+
+  beforeAll(async () => {
+    inputs = await createNativeOwnerInputs(await fileRoot('native-owner-inputs-'));
+  });
+
+  async function prepared(options: RunningOptions = {}) {
+    const root = await tempRoot('consumer-native-owner-');
+    const keys = generateKeyPairSync('ed25519', {
+      privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
+      publicKeyEncoding: { type: 'spki', format: 'pem' },
+    });
+    const fixture = await createNativeOwnerFixture(root, keys.privateKey, {
+      ...options,
+      inputs,
+    });
+    await mkdir(path.join(root, 'tmp'));
+    return { ...fixture, root };
+  }
+
+  async function running(options: RunningOptions = {}) {
+    return launch(await prepared(options), options);
+  }
+
+  async function launch(
+    fixture: Awaited<ReturnType<typeof prepared>>,
+    options: RunningOptions = {},
+  ) {
+    const { root } = fixture;
+    for (const stale of [
+      'ready.json',
+      'control.json',
+      'refusal.json',
+      'observation.json',
+    ])
+      await rm(path.join(root, stale), { force: true });
+    const forgedBin = path.join(root, 'forged-bin');
+    const forgedMarker = path.join(root, 'forged-bun-used');
+    if (options.poisonWorkerPath) {
+      await mkdir(forgedBin);
+      await writeFile(
+        path.join(forgedBin, 'bun'),
+        '#!/bin/sh\ntouch "$PWD/../forged-bun-used"\nexit 0\n',
+      );
+      await chmod(path.join(forgedBin, 'bun'), 0o755);
+    }
+    const parent = spawnUnderTest(
+      [
+        fixture.controllerBin,
+        'consumer-update',
+        fixture.consumerRoot,
+        '--issuer',
+        'test-issuer',
+        '--json',
+        ...(options.controllerFlags ?? []),
+      ],
+      {
+        cwd: fixture.consumerRoot,
+        stdout: 'pipe',
+        stderr: 'pipe',
+        // The launcher stages a suite by its digest in the temporary directory: one a test owns keeps the files of one test from being removed under another that stages the same bytes.
+        env: {
+          ...Bun.env,
+          TMPDIR: path.join(root, 'tmp'),
+          ...(options.poisonWorkerPath
+            ? { PATH: `${forgedBin}:${Bun.env.PATH ?? ''}` }
+            : {}),
+        },
+      },
+    );
+    const stdout = streamText(parent.stdout);
+    const stderr = streamText(parent.stderr);
+    settlements.push(async () => {
+      if (parent.exitCode === null) parent.kill('SIGTERM');
+      await parent.exited;
+      await stopProcessGroup(parent);
+    });
+    let ready: unknown;
+    await until(
+      async () => {
+        ready = await Bun.file(path.join(root, 'ready.json'))
+          .json()
+          .catch(() => null);
+        if (ready) return true;
+        if (parent.exitCode !== null)
+          throw new Error(`Native parent exited early: ${await stderr}`);
+        return false;
+      },
+      60_000,
+      'the native parent published readiness',
+    ).catch(async (cause: unknown) => {
+      parent.kill('SIGTERM');
+      await parent.exited;
+      throw new Error(`Native parent did not publish readiness: ${await stderr}`, {
+        cause,
+      });
+    });
+    const parsed = z
+      .object({
+        launchId: z.uuid(),
+        lease: ConsumerUpdateLeaseSchema,
+        staging: z.string(),
+      })
+      .parse(ready);
+    return {
+      ...fixture,
+      root,
+      parent,
+      forgedMarker,
+      ready: parsed,
+      async finish(mode: string) {
+        await writeFile(path.join(root, 'control.json'), JSON.stringify({ mode }));
+        const exit = await parent.exited;
+        if (exit !== 0) throw new Error(`Native parent failed: ${await stderr}`);
+        return z
+          .object({
+            code: z.number(),
+            stdout: z.string(),
+            stderr: z.string(),
+            terminalPhase: z.string().optional(),
+          })
+          .parse(JSON.parse(await stdout));
+      },
+    };
+  }
+
+  async function parkInstallation(consumerRoot: string) {
+    const packagePath = path.join(consumerRoot, 'package.json');
+    const metadata = JSON.parse(await readFile(packagePath, 'utf8'));
+    await writeFile(
+      path.join(consumerRoot, 'install-wait.ts'),
+      'await Bun.write("install-pids",JSON.stringify([process.pid,process.ppid]));const deadline=Date.now()+60_000;while(!(await Bun.file("install-release").exists())){if(Date.now()>=deadline)throw new Error("fixture install barrier timed out");await Bun.sleep(20);}\n',
+    );
+    metadata.scripts.postinstall = 'bun ./install-wait.ts';
+    await writeFile(packagePath, JSON.stringify(metadata));
+  }
+
+  const alive = (pid: number) => {
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  return { tempRoot, prepared, running, launch, parkInstallation, alive };
+}

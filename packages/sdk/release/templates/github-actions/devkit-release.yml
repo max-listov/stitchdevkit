@@ -1,0 +1,112 @@
+name: Deploy
+run-name: ${{ inputs.releaseName }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      sha:
+        required: true
+        type: string
+      releaseName:
+        required: true
+        type: string
+      branch:
+        required: true
+        type: string
+      plan:
+        required: true
+        type: string
+      runtimeRoot:
+        required: true
+        type: string
+
+concurrency:
+  group: devkit-production
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout exact SHA
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Verify exact checkout
+        env:
+          RELEASE_SHA: ${{ inputs.sha }}
+        run: |
+          test "$RELEASE_SHA" = "$(git rev-parse HEAD)"
+          printf '%s' "$RELEASE_SHA" | grep -Eq '^[0-9a-f]{40}$'
+
+      - name: Select exact Bun runtime
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: package.json
+
+      - name: Install release tooling only
+        run: cd scripts/release && bun install --frozen-lockfile
+
+      - name: Build runner and exact source bundle
+        env:
+          RELEASE_BRANCH: ${{ inputs.branch }}
+          RELEASE_PLAN: ${{ inputs.plan }}
+          RELEASE_SHA: ${{ inputs.sha }}
+        run: |
+          started_at=$(date +%s%3N)
+          bun scripts/release/bundle.ts
+          git update-ref "refs/heads/$RELEASE_BRANCH" "$RELEASE_SHA"
+          git bundle create .release-artifacts/source.bundle "refs/heads/$RELEASE_BRANCH"
+          printf '%s\n' "$RELEASE_PLAN" > .release-artifacts/release-plan.json
+          cd .release-artifacts
+          sha256sum release-runner.js release-launcher.sh release-sha source.bundle release-plan.json > checksums.sha256
+          finished_at=$(date +%s%3N)
+          printf '| Package runner/source | %sms | exact SHA `%s` |\n' \
+            "$((finished_at - started_at))" "$RELEASE_SHA" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Configure pinned production SSH identity
+        env:
+          SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
+          SSH_KNOWN_HOSTS: ${{ secrets.SSH_KNOWN_HOSTS }}
+        run: |
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$SSH_PRIVATE_KEY" > ~/.ssh/id_ed25519
+          chmod 600 ~/.ssh/id_ed25519
+          test -n "$SSH_KNOWN_HOSTS"
+          printf '%s\n' "$SSH_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          chmod 600 ~/.ssh/known_hosts
+          printf 'Host *\n  StrictHostKeyChecking yes\n' > ~/.ssh/config
+
+      - name: Deploy and independently verify
+        env:
+          RELEASE_PLAN: ${{ inputs.plan }}
+          RELEASE_SHA: ${{ inputs.sha }}
+          RUNTIME_ROOT: ${{ inputs.runtimeRoot }}
+          SSH_USER: ${{ secrets.SSH_USER }}
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+        run: |
+          started_at=$(date +%s%3N)
+          remote_root="/tmp/stitchdevkit-release-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          ssh "$SSH_USER@$VPS_HOST" "install -d -m 700 '$remote_root'"
+          scp \
+            .release-artifacts/release-runner.js \
+            .release-artifacts/release-launcher.sh \
+            .release-artifacts/release-sha \
+            .release-artifacts/source.bundle \
+            .release-artifacts/release-plan.json \
+            .release-artifacts/checksums.sha256 \
+            "$SSH_USER@$VPS_HOST:$remote_root/"
+          ssh "$SSH_USER@$VPS_HOST" \
+            "bash '$remote_root/release-launcher.sh' --sha '$RELEASE_SHA' --transport-run-id '$GITHUB_RUN_ID' --plan-file '$remote_root/release-plan.json' --source-bundle '$remote_root/source.bundle'"
+          receipt="$RUNTIME_ROOT/state/runtime/receipts/$RELEASE_SHA.json"
+          ssh "$SSH_USER@$VPS_HOST" "jq -r '.stages[] | \"| \(.id) | \(.durationMs)ms | |\"' '$receipt'" >> "$GITHUB_STEP_SUMMARY"
+          finished_at=$(date +%s%3N)
+          printf '| Deploy + fresh verify | %sms | verified production |\n' \
+            "$((finished_at - started_at))" >> "$GITHUB_STEP_SUMMARY"

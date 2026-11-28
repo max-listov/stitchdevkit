@@ -1,0 +1,109 @@
+import path from 'node:path';
+import { z } from 'zod';
+import { Sha256HexSchema, UtcInstantSchema } from '../../../src/index.ts';
+import { ReleaseObservationIdentitySchema } from './observation.ts';
+import { OwnedLogSourceSchema } from './owned-log.ts';
+
+const RouteLogPathSchema = z
+  .string()
+  .min(1)
+  .refine(
+    (value) =>
+      path.isAbsolute(value) &&
+      path.normalize(value) === value &&
+      !/[\s;{}"'#\\$]/.test(value) &&
+      [...value].every((character) => (character.codePointAt(0) ?? 0) >= 0x20),
+    'log paths must be canonical absolute paths without nginx punctuation or traversal',
+  );
+const Identifier = z.string().regex(/^[a-z0-9-]+$/);
+
+export const DeploymentRouteLoggingPolicySchema = z.strictObject({
+  owner: z.literal('node-owned'),
+  ordinary: z.strictObject({
+    errorLevel: z.enum([
+      'debug',
+      'info',
+      'notice',
+      'warn',
+      'error',
+      'crit',
+      'alert',
+      'emerg',
+    ]),
+  }),
+  security: z.literal('node-owned'),
+});
+export type DeploymentRouteLoggingPolicy = z.infer<
+  typeof DeploymentRouteLoggingPolicySchema
+>;
+
+/** Only an installed node owner chooses source paths and scanner protection. */
+export const NodeRouteLoggingOwnershipSchema = z.strictObject({
+  schema: z.literal('node-route-logging-owner/v1'),
+  nodeId: Identifier,
+  logRoot: RouteLogPathSchema,
+  securitySnippetFile: RouteLogPathSchema,
+  securitySnippetSha256: Sha256HexSchema,
+  securityAccessFile: RouteLogPathSchema,
+  accessFormat: z.string().regex(/^[a-zA-Z0-9_]+$/),
+  securityFormat: z.string().regex(/^[a-zA-Z0-9_]+$/),
+  retentionSeconds: z.number().int().positive().max(31_536_000),
+  maxGenerations: z.number().int().min(2).max(128),
+  maxBytes: z.number().int().positive().max(17_179_869_184),
+  writerUid: z.number().int().nonnegative(),
+  writerGid: z.number().int().nonnegative(),
+});
+export type NodeRouteLoggingOwnership = z.infer<typeof NodeRouteLoggingOwnershipSchema>;
+
+export const DeploymentRouteLogSourceSchema = OwnedLogSourceSchema.safeExtend({
+  file: RouteLogPathSchema,
+  kind: z.enum(['access', 'error', 'security']),
+  semanticRevision: z.literal('nginx-route-logs-v1'),
+});
+export type DeploymentRouteLogSource = z.infer<typeof DeploymentRouteLogSourceSchema>;
+
+export const DeploymentRouteLogInventorySchema = z.strictObject({
+  schema: z.literal('deployment-route-log-inventory/v1'),
+  nodeId: Identifier,
+  deployment: ReleaseObservationIdentitySchema,
+  routeId: Identifier,
+  configSha256: Sha256HexSchema,
+  writerConfigSha256: Sha256HexSchema,
+  inventorySha256: Sha256HexSchema,
+  capturedAt: UtcInstantSchema,
+  status: z.enum(['verified', 'unresolved']),
+  reasons: z.array(z.string()),
+  contexts: z.array(z.string()),
+  sources: z.array(DeploymentRouteLogSourceSchema).length(3),
+  historicalBoundary: z.strictObject({
+    kind: z.literal('ownership-activation'),
+    from: UtcInstantSchema.nullable(),
+    earlier: z.literal('gap'),
+  }),
+});
+export type DeploymentRouteLogInventory = z.infer<
+  typeof DeploymentRouteLogInventorySchema
+>;
+
+export const RouteLogWriterReceiptSchema = z.strictObject({
+  schema: z.literal('route-log-writer-receipt/v1'),
+  inventorySha256: Sha256HexSchema,
+  capturedAt: UtcInstantSchema,
+  sources: z.array(
+    z.strictObject({
+      sourceId: z.string(),
+      file: RouteLogPathSchema,
+      device: z.string(),
+      inode: z.string(),
+      bytes: z.number().int().nonnegative(),
+      generation: z.number().int().nonnegative(),
+      mode: z.number().int(),
+      uid: z.number().int().nonnegative(),
+      gid: z.number().int().nonnegative(),
+      reopenVerified: z.boolean(),
+    }),
+  ),
+  status: z.enum(['verified', 'unresolved']),
+  reasons: z.array(z.string()),
+});
+export type RouteLogWriterReceipt = z.infer<typeof RouteLogWriterReceiptSchema>;

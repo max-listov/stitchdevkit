@@ -1,0 +1,354 @@
+import { constants } from 'node:fs';
+import { access, lstat } from 'node:fs/promises';
+import path from 'node:path';
+import { z } from 'zod';
+import {
+  commandText,
+  isMissing,
+  overranCommandBound,
+  runFiniteCommand,
+  UtcInstantSchema,
+} from '../../../src/index.ts';
+import { releaseRuntimeRoot } from '../contract/project-schema.ts';
+import type { ManagedApplicationRelease } from './managed-application-release.ts';
+
+const CheckStatusSchema = z.enum(['ready', 'missing', 'conflicting']);
+
+const ManagedApplicationFirstHostCheckSchema = z.strictObject({
+  id: z.enum([
+    'environment-file',
+    'repository',
+    'runtime-root',
+    'state-root',
+    'executables',
+    'supervisor-binding',
+  ]),
+  status: CheckStatusSchema,
+  detail: z.string().min(1),
+  remediation: z.string().min(1).nullable(),
+});
+
+const ManagedApplicationFirstHostReadinessSchema = z.strictObject({
+  schema: z.literal('managed-application-first-host-readiness/v1'),
+  applicationId: z.string().regex(/^[a-z0-9-]+$/),
+  status: CheckStatusSchema,
+  checkedAt: UtcInstantSchema,
+  checks: z.array(ManagedApplicationFirstHostCheckSchema).length(6),
+});
+
+type ManagedApplicationFirstHostCheck = z.infer<
+  typeof ManagedApplicationFirstHostCheckSchema
+>;
+type ManagedApplicationFirstHostReadiness = z.infer<
+  typeof ManagedApplicationFirstHostReadinessSchema
+>;
+
+interface PathObservation {
+  kind: 'missing' | 'file' | 'directory' | 'other';
+  symbolicLink: boolean;
+}
+
+export interface ManagedApplicationFirstHostDriver {
+  observePath(target: string): Promise<PathObservation>;
+  executable(name: string): Promise<boolean>;
+  bareRepository(repositoryRoot: string): Promise<'bare' | 'not-bare' | 'unavailable'>;
+}
+
+async function observePath(target: string): Promise<PathObservation> {
+  try {
+    const metadata = await lstat(target);
+    return {
+      kind: metadata.isFile() ? 'file' : metadata.isDirectory() ? 'directory' : 'other',
+      symbolicLink: metadata.isSymbolicLink(),
+    };
+  } catch (error) {
+    if (isMissing(error)) {
+      return { kind: 'missing', symbolicLink: false };
+    }
+    throw error;
+  }
+}
+
+async function executable(name: string): Promise<boolean> {
+  if (path.isAbsolute(name)) {
+    // tolerates: a path that is not executable for this user; the answer is false.
+    try {
+      await access(name, constants.X_OK);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  return Bun.which(name) !== null;
+}
+
+const BARE_REPOSITORY_PROBE_TIMEOUT_MS = 10_000;
+const BARE_REPOSITORY_PROBE_MAX_BYTES = 4_096;
+
+async function bareRepository(
+  repositoryRoot: string,
+): Promise<'bare' | 'not-bare' | 'unavailable'> {
+  try {
+    const result = await runFiniteCommand({
+      argv: ['git', 'rev-parse', '--is-bare-repository'],
+      cwd: repositoryRoot,
+      environment: 'ambient',
+      descendants: 'terminate-after-leader',
+      output: { capture: { maxBytes: BARE_REPOSITORY_PROBE_MAX_BYTES } },
+      timeoutMs: BARE_REPOSITORY_PROBE_TIMEOUT_MS,
+    });
+    if (result.exitCode !== 0) return 'unavailable';
+    return commandText(result, 'stdout', { trim: true, invalid: 'replace' }) === 'true'
+      ? 'bare'
+      : 'not-bare';
+  } catch (error) {
+    if (overranCommandBound(error, 'timeout')) return 'unavailable';
+    throw error;
+  }
+}
+
+function defaultDriver(): ManagedApplicationFirstHostDriver {
+  return { observePath, executable, bareRepository };
+}
+
+function pathCheck(input: {
+  id: ManagedApplicationFirstHostCheck['id'];
+  observation: PathObservation;
+  expected: 'file' | 'directory';
+  readyDetail: string;
+  missingDetail: string;
+  missingRemediation: string;
+}): ManagedApplicationFirstHostCheck {
+  if (input.observation.kind === 'missing') {
+    return {
+      id: input.id,
+      status: 'missing',
+      detail: input.missingDetail,
+      remediation: input.missingRemediation,
+    };
+  }
+  if (input.observation.kind !== input.expected || input.observation.symbolicLink) {
+    return {
+      id: input.id,
+      status: 'conflicting',
+      detail: `${input.id} exists with an unsafe or unexpected filesystem type`,
+      remediation: `Replace the declared ${input.id} with one non-symlink ${input.expected} before release`,
+    };
+  }
+  return {
+    id: input.id,
+    status: 'ready',
+    detail: input.readyDetail,
+    remediation: null,
+  };
+}
+
+function declaredExecutables(release: ManagedApplicationRelease): string[] {
+  const commands = release.project.componentCommands;
+  const values = [
+    'bun',
+    'git',
+    release.project.commands.gates.executable,
+    release.project.commands.install.executable,
+    release.project.commands.build.executable,
+    ...(release.project.commands.generate
+      ? [release.project.commands.generate.executable]
+      : []),
+    ...(release.project.commands.preflight
+      ? [release.project.commands.preflight.executable]
+      : []),
+    ...Object.values(commands?.gates ?? {}).map((command) => command.executable),
+    ...Object.values(commands?.builds ?? {}).map((command) => command.executable),
+    ...(release.declaration.runtime.mode === 'pm2'
+      ? ['pm2']
+      : ['systemctl', release.declaration.runtime.launcher]),
+  ];
+  return [...new Set(values)].sort();
+}
+
+async function executableCheck(
+  release: ManagedApplicationRelease,
+  driver: ManagedApplicationFirstHostDriver,
+): Promise<ManagedApplicationFirstHostCheck> {
+  const required = declaredExecutables(release);
+  const observations = await Promise.all(
+    required.map(async (name) => ({ name, available: await driver.executable(name) })),
+  );
+  const missing = observations
+    .filter((value) => !value.available)
+    .map((value) => value.name);
+  if (missing.length > 0) {
+    return {
+      id: 'executables',
+      status: 'missing',
+      detail: `Required executables are unavailable: ${missing.join(', ')}`,
+      remediation: `Install the declared executables and expose non-absolute names through the bounded system PATH: ${missing.join(', ')}`,
+    };
+  }
+  return {
+    id: 'executables',
+    status: 'ready',
+    detail: `All ${required.length} declared executables are available`,
+    remediation: null,
+  };
+}
+
+function supervisorCheck(
+  release: ManagedApplicationRelease,
+): ManagedApplicationFirstHostCheck {
+  const runtime = release.declaration.runtime;
+  if (runtime.mode === 'pm2') {
+    const valid = release.project.processSupervisor.id === 'pm2';
+    return valid
+      ? {
+          id: 'supervisor-binding',
+          status: 'ready',
+          detail: 'Explicit transitional PM2 compatibility binding is coherent',
+          remediation: null,
+        }
+      : {
+          id: 'supervisor-binding',
+          status: 'conflicting',
+          detail: 'Declared runtime mode and process supervisor binding disagree',
+          remediation: 'Regenerate the release through defineManagedApplicationRelease',
+        };
+  }
+  const bindings = release.project.processSupervisor.runtimeBindings;
+  const systemdTargets = (release.project.runtimeManifest?.targets ?? []).filter(
+    (target) => target.kind === 'systemd',
+  );
+  const targetByProcess = new Map(
+    systemdTargets
+      .filter((target) => target.operator?.process !== undefined)
+      .map((target) => [target.operator?.process ?? '', target]),
+  );
+  const processes = release.project.processes;
+  const valid =
+    release.project.processSupervisor.id === 'systemd' &&
+    bindings?.kind === 'systemd' &&
+    processes.length > 0 &&
+    systemdTargets.length === processes.length &&
+    processes.every((process) => {
+      const target = targetByProcess.get(process.name);
+      const binding = bindings.processes[process.name];
+      if (!target || !binding || binding.boot === undefined) return false;
+      if (binding.unit !== target.unit) return false;
+      if (release.declaration.roles.length === 0 && binding.unit !== runtime.unit)
+        return false;
+      return true;
+    });
+  const units = systemdTargets.map((target) => target.unit);
+  return valid
+    ? {
+        id: 'supervisor-binding',
+        status: 'ready',
+        detail:
+          units.length === 1
+            ? `Managed systemd binding is revision-bound to ${units[0]}`
+            : `Managed systemd bindings are revision-bound to ${units.join(', ')}`,
+        remediation: null,
+      }
+    : {
+        id: 'supervisor-binding',
+        status: 'conflicting',
+        detail: 'Declared runtime mode and process supervisor binding disagree',
+        remediation: 'Regenerate the release through defineManagedApplicationRelease',
+      };
+}
+
+export async function inspectManagedApplicationFirstHost(input: {
+  release: ManagedApplicationRelease;
+  driver?: ManagedApplicationFirstHostDriver;
+  now?: () => Date;
+}): Promise<ManagedApplicationFirstHostReadiness> {
+  const driver = input.driver ?? defaultDriver();
+  const project = input.release.project;
+  const stateRoot = path.join(releaseRuntimeRoot(project), 'state');
+  const [environment, repository, runtimeRoot, state, executables] = await Promise.all([
+    driver.observePath(project.environmentFile),
+    driver.observePath(project.repositoryRoot),
+    driver.observePath(releaseRuntimeRoot(project)),
+    driver.observePath(stateRoot),
+    executableCheck(input.release, driver),
+  ]);
+  const repositoryCheck = pathCheck({
+    id: 'repository',
+    observation: repository,
+    expected: 'directory',
+    readyDetail: 'Declared repository root exists',
+    missingDetail: 'Trusted bare repository is missing',
+    missingRemediation: `Create and authorize the bare production repository at ${project.repositoryRoot}`,
+  });
+  if (repositoryCheck.status === 'ready') {
+    const bare = await driver.bareRepository(project.repositoryRoot);
+    if (bare !== 'bare') {
+      repositoryCheck.status = 'conflicting';
+      repositoryCheck.detail =
+        bare === 'not-bare'
+          ? 'Declared production repository is not bare'
+          : 'Declared production repository cannot be inspected by git';
+      repositoryCheck.remediation =
+        'Replace it with the trusted bare release origin before transport';
+    } else {
+      repositoryCheck.detail = 'Trusted bare production repository is readable';
+    }
+  }
+  const checks = [
+    pathCheck({
+      id: 'environment-file',
+      observation: environment,
+      expected: 'file',
+      readyDetail: 'Declared production environment file is present',
+      missingDetail: 'Declared production environment file is missing',
+      missingRemediation: `Provision the root-owned environment file at ${project.environmentFile}`,
+    }),
+    repositoryCheck,
+    pathCheck({
+      id: 'runtime-root',
+      observation: runtimeRoot,
+      expected: 'directory',
+      readyDetail: 'Persistent runtime root is present',
+      missingDetail: 'Persistent runtime root is missing',
+      missingRemediation: `Provision the declared runtime directory at ${releaseRuntimeRoot(project)}`,
+    }),
+    pathCheck({
+      id: 'state-root',
+      observation: state,
+      expected: 'directory',
+      readyDetail: 'Persistent release state root is present',
+      missingDetail: 'Persistent release state root is missing',
+      missingRemediation: `Provision the release state directory at ${stateRoot}`,
+    }),
+    executables,
+    supervisorCheck(input.release),
+  ];
+  const status = checks.some((check) => check.status === 'conflicting')
+    ? 'conflicting'
+    : checks.some((check) => check.status === 'missing')
+      ? 'missing'
+      : 'ready';
+  return ManagedApplicationFirstHostReadinessSchema.parse({
+    schema: 'managed-application-first-host-readiness/v1',
+    applicationId: input.release.declaration.id,
+    status,
+    checkedAt: (input.now ?? (() => new Date()))().toISOString(),
+    checks,
+  });
+}
+
+export async function runManagedApplicationFirstHostCommand(input: {
+  release: ManagedApplicationRelease;
+  args?: string[];
+  driver?: ManagedApplicationFirstHostDriver;
+  now?: () => Date;
+  write?: (line: string) => void;
+}): Promise<ManagedApplicationFirstHostReadiness> {
+  if ((input.args ?? []).length > 0) {
+    throw new Error(
+      'managed application first-host command accepts no paths or commands',
+    );
+  }
+  const result = await inspectManagedApplicationFirstHost(input);
+  (input.write ?? console.log)(JSON.stringify(result));
+  return result;
+}

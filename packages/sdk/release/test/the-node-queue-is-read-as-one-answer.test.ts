@@ -1,0 +1,201 @@
+import { describe, expect, test } from 'bun:test';
+import { writeFile } from 'node:fs/promises';
+import path from 'node:path';
+import { readNodeQueue } from 'stitchdevkit/release/run-observation';
+import { observeProcessInstance, type ProcessInstance } from 'stitchkit/process';
+import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
+import { NODE_RUN_ENVELOPE_FILE } from '../src/node/run-policy.ts';
+import { admitRun, runAdmissionsFile } from '../src/run/admission.ts';
+import { enterRunQueue } from '../src/run/admission-queue.ts';
+import { readRunPlaceRecord } from '../src/run/run-place-record.ts';
+import { baseProfile, stagedProfile } from './fixtures/node-profile-file.ts';
+import { probeWhere } from './fixtures/process-owner-probe.ts';
+
+/*
+ * What a node display reads: who holds the node's place and who waits for it, in the order the
+ * place is given in, from the package's own reader — one answer, where a node without a line and
+ * a line that could not be read are different answers from an empty one.
+ */
+
+const tempRoot = temporaryRoots();
+
+async function identity(pid: number): Promise<ProcessInstance> {
+  const own = await observeProcessInstance(process.pid);
+  if (own.state !== 'observed')
+    throw new Error('test-native-process-identity-unavailable');
+  return { ...own.instance, startId: String(pid) };
+}
+
+async function node(): Promise<{ profileFile: string; stateRoot: string }> {
+  const stateRoot = await tempRoot('node-queue-state-');
+  const profileFile = await stagedProfile({ ...baseProfile, stateRoot });
+  await writeFile(
+    path.join(path.dirname(profileFile), NODE_RUN_ENVELOPE_FILE),
+    JSON.stringify({
+      schema: 'node-run-envelope/v2',
+      policy: {
+        budget: { memoryMb: 512, cpuPercent: 50, scratchMb: 64 },
+        concurrentRuns: 1,
+      },
+    }),
+  );
+  return { profileFile, stateRoot };
+}
+
+describe('the node queue is read as one answer', () => {
+  test('the holder and the waiters in the order the place goes to them', async () => {
+    const { profileFile, stateRoot } = await node();
+    const alive = new Set([process.pid, 8_001, 8_002]);
+    const probe = {
+      probeOwner: probeWhere((pid) => alive.has(pid)),
+      readProcessIdentity: identity,
+    };
+    const held = await admitRun({
+      stateRoot,
+      concurrentRuns: 1,
+      label: 'app-alpha-release',
+      place: {
+        project: 'app-alpha',
+        unit: 'devkit-run-0123456789ab.scope',
+        manager: 'system',
+      },
+      ...probe,
+    });
+    if (held.status !== 'admitted') throw new Error('the free place was refused');
+    await enterRunQueue({
+      stateRoot,
+      label: 'devkit-gates',
+      waitSeconds: 7_200,
+      pid: 8_001,
+      project: 'stitchdevkit',
+      now: () => new Date('2026-11-28T00:00:00Z'),
+      ...probe,
+    });
+    await enterRunQueue({
+      stateRoot,
+      label: 'app-alpha-gate',
+      waitSeconds: 7_200,
+      pid: 8_002,
+      project: 'app-alpha',
+      priority: 10,
+      workload: { unit: 'devkit-run-fedcba987654.scope', manager: 'system' },
+      now: () => new Date('2026-11-28T00:01:00Z'),
+      ...probe,
+    });
+    const queue = await readNodeQueue({
+      profileFile,
+      now: () => new Date('2026-11-28T00:02:00Z'),
+      ...probe,
+    });
+    expect(queue).toEqual({
+      status: 'ok',
+      observedAt: '2026-11-28T00:02:00.000Z',
+      concurrentRuns: 1,
+      holders: [
+        {
+          id: held.admissionId,
+          label: 'app-alpha-release',
+          pid: process.pid,
+          admittedAt: expect.any(String),
+          memoryMb: null,
+          project: 'app-alpha',
+          scope: { unit: 'devkit-run-0123456789ab.scope', manager: 'system' },
+          launchedBy: null,
+          kind: null,
+        },
+      ],
+      waiters: [
+        {
+          position: 1,
+          label: 'app-alpha-gate',
+          pid: 8_002,
+          project: 'app-alpha',
+          priority: 10,
+          waitingSince: '2026-11-28T00:01:00.000Z',
+          waitSeconds: 7_200,
+          scope: { unit: 'devkit-run-fedcba987654.scope', manager: 'system' },
+          launchedBy: null,
+          kind: null,
+        },
+        {
+          position: 2,
+          label: 'devkit-gates',
+          pid: 8_001,
+          project: 'stitchdevkit',
+          priority: 0,
+          waitingSince: '2026-11-28T00:00:00.000Z',
+          waitSeconds: 7_200,
+          scope: null,
+          launchedBy: null,
+          kind: null,
+        },
+      ],
+    });
+    alive.delete(8_002);
+    const after = await readNodeQueue({ profileFile, ...probe });
+    expect(
+      after.status === 'ok' && after.waiters.map((w) => [w.position, w.label]),
+    ).toEqual([[1, 'devkit-gates']]);
+    await held.release();
+    /* The record goes with the place it describes. */
+    expect(await readRunPlaceRecord(stateRoot, held.admissionId)).toBeNull();
+  });
+
+  test('a place that records nobody is answered as such, and a reclaimed place takes its record with it', async () => {
+    const { profileFile, stateRoot } = await node();
+    const alive = new Set([process.pid, 8_003]);
+    const probe = {
+      probeOwner: probeWhere((pid) => alive.has(pid)),
+      readProcessIdentity: identity,
+    };
+    const dead = await admitRun({
+      stateRoot,
+      concurrentRuns: 2,
+      label: 'killed-gate',
+      pid: 8_003,
+      place: { project: 'p', unit: 'devkit-run-00000000000a.scope', manager: 'system' },
+      ...probe,
+    });
+    if (dead.status !== 'admitted') throw new Error('the free place was refused');
+    alive.delete(8_003);
+    /* A DevKit that writes no record took this place: its owner is unknown, not guessed. */
+    const older = await admitRun({
+      stateRoot,
+      concurrentRuns: 2,
+      label: 'older-devkit-run',
+      ...probe,
+    });
+    if (older.status !== 'admitted') throw new Error('the free place was refused');
+    expect(await readRunPlaceRecord(stateRoot, dead.admissionId)).toBeNull();
+    const queue = await readNodeQueue({ profileFile, ...probe });
+    expect(queue.status === 'ok' && queue.holders).toEqual([
+      {
+        id: older.admissionId,
+        label: 'older-devkit-run',
+        pid: process.pid,
+        admittedAt: expect.any(String),
+        memoryMb: null,
+        project: null,
+        scope: null,
+        launchedBy: null,
+        kind: null,
+      },
+    ]);
+    await older.release();
+  });
+
+  test('a node with no run policy has no line, and a registry that cannot be read is not an empty one', async () => {
+    const bare = await stagedProfile({
+      ...baseProfile,
+      stateRoot: await tempRoot('node-queue-bare-'),
+    });
+    expect((await readNodeQueue({ profileFile: bare })).status).toBe('unmanaged');
+
+    const { profileFile, stateRoot } = await node();
+    await writeFile(runAdmissionsFile(stateRoot), '{ broken');
+    expect(await readNodeQueue({ profileFile })).toMatchObject({
+      status: 'unavailable',
+      reason: 'registry-unreadable',
+    });
+  });
+});

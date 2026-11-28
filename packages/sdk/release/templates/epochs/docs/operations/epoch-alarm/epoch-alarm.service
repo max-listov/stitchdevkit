@@ -1,0 +1,12 @@
+[Unit]
+Description=Remind of an observation epoch slice when its cadence has run out
+
+[Service]
+Type=oneshot
+WorkingDirectory=/path/to/project
+# systemd has its own PATH: the directories of bun and of the notification command are not in it.
+# Name them here explicitly, or exactly the notification branch fails when the timer runs.
+Environment=PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/path/to/bun/bin:/path/to/notifier/bin
+# The notification command belongs to the project: it receives the text as one argument.
+Environment=EPOCH_NOTIFY_COMMAND=/path/to/notifier/bin/notify-owner
+ExecStart=/bin/sh /path/to/project/docs/operations/epoch-alarm/epoch-alarm.sh

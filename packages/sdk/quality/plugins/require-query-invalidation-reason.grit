@@ -1,0 +1,6 @@
+engine biome(1.0)
+language js(typescript, jsx)
+
+`$queryClient.invalidateQueries($arguments)` as $call where {
+  register_diagnostic(span=$call, message="Prefer setQueryData/setQueriesData or an optimistic update. If an authoritative refetch is required, add a targeted biome-ignore for this rule and explain why the mutation result cannot update the cache.")
+}

@@ -1,0 +1,163 @@
+import { chmod, copyFile, cp, rm, stat } from 'node:fs/promises';
+import path from 'node:path';
+import { mkdirExactMode } from '../../../src/index.ts';
+import type { ReleaseDeployConfig } from '../contract/deploy-config.ts';
+import { releaseRuntimeRoot } from '../contract/project-schema.ts';
+import { runStageCommand, STAGE_COMMAND_CEILING_MS } from '../engine/command.ts';
+import { installedEffectiveConfig } from '../engine/stages/activate-routes.ts';
+import type { RevisionPublicationReceiptContext } from '../node/revision/revision-contract.ts';
+import type { ComponentReleasePlan } from '../plan/component-plan-contract.ts';
+import { LocalStageProgress } from '../progress/local-stage-progress.ts';
+import { activeReleaseProgress } from '../progress/progress-stream.ts';
+import type { ReleaseIntentDeclaration } from '../release/intent-evidence.ts';
+import type { Pm2PredecessorReplacementRequest } from '../supervisor/pm2-predecessor-replacement-contract.ts';
+import { TRANSPORT_ARTIFACT_DIRECTORY } from './artifact-channel.ts';
+import { deliverArtifactLocally } from './artifact-delivery.ts';
+import { defaultTransportExecutables, type TransportExecutables } from './executables.ts';
+import {
+  ephemeralStagingRoot,
+  preparePortableArtifact,
+  runDirect,
+  transferredArtifactFiles,
+  transportCarriesArtifact,
+} from './portable-transport.ts';
+import { siteAddressCheckOf } from './site-address-check.ts';
+
+/** Prepare source/install/generate on production without gates or activation. */
+export async function prewarmDeployTransport(input: {
+  config: ReleaseDeployConfig;
+  sha: string;
+  activeSha: string | null;
+  plan: ComponentReleasePlan;
+  snapshot?: { baseSha: string; parentSha: string; branch: string };
+  lineageAnchorSha?: string;
+  executables?: Partial<TransportExecutables>;
+  predecessorReplacements?: readonly Pm2PredecessorReplacementRequest[];
+  /**
+   * Stops the prewarm of a release that will not happen. Checked between its steps and passed to
+   * every command that reaches the node, so a release refused by its gates does not go on
+   * building, staging or preparing a candidate on production after the operator was told it stopped.
+   */
+  signal?: AbortSignal;
+}): Promise<void> {
+  if (input.predecessorReplacements !== undefined)
+    throw new Error('Prewarm does not accept predecessor replacements');
+  const { signal, ...prepared } = input;
+  const executables = { ...defaultTransportExecutables, ...input.executables };
+  signal?.throwIfAborted();
+  await preparePortableArtifact(prepared);
+  signal?.throwIfAborted();
+  await runDirect({
+    ...prepared,
+    executables,
+    transportRunId: `prewarm-${input.sha}`,
+    withGateEvidence: false,
+    lifecycleMode: 'prewarm',
+    ...(signal ? { signal } : {}),
+  });
+}
+
+export async function runLocal(input: {
+  config: ReleaseDeployConfig;
+  sha: string;
+  invocationId: string;
+  activeSha: string | null;
+  plan: ComponentReleasePlan;
+  executables: TransportExecutables;
+  snapshot?: { baseSha: string; parentSha: string; branch: string };
+  lineageAnchorSha?: string;
+  publication?: RevisionPublicationReceiptContext;
+  releaseIntent?: ReleaseIntentDeclaration;
+  predecessorReplacements?: readonly Pm2PredecessorReplacementRequest[];
+}): Promise<void> {
+  // The project keeps its artifact directory; the launcher runs from a removable copy.
+  const stagingRoot = ephemeralStagingRoot();
+  await mkdirExactMode(stagingRoot, { mode: 0o700, recursive: true });
+  try {
+    const carriesArtifact = await transportCarriesArtifact(input.config.artifactRoot);
+    for (const name of await transferredArtifactFiles(
+      input.config.artifactRoot,
+      false,
+      input.publication !== undefined,
+      input.releaseIntent !== undefined,
+      input.predecessorReplacements !== undefined,
+    )) {
+      const source = path.join(input.config.artifactRoot, name);
+      const destination = path.join(stagingRoot, name);
+      if ((await stat(source)).isDirectory()) {
+        await cp(source, destination, { recursive: true });
+        continue;
+      }
+      await copyFile(source, destination);
+    }
+    if (carriesArtifact) {
+      const site = siteAddressCheckOf(input.config);
+      await deliverArtifactLocally({
+        artifactRoot: input.config.artifactRoot,
+        stagingRoot,
+        runtimeRoot: releaseRuntimeRoot(input.config.project),
+        ...(site
+          ? {
+              site: { ...site, effectiveConfig: installedEffectiveConfig },
+            }
+          : {}),
+      });
+    }
+    await chmod(path.join(stagingRoot, 'release-launcher.sh'), 0o755);
+    const progress = activeReleaseProgress();
+    const stages = progress
+      ? new LocalStageProgress(
+          progress,
+          releaseRuntimeRoot(input.config.project),
+          input.invocationId,
+          input.sha,
+        )
+      : null;
+    await runStageCommand({
+      command: input.executables.bash,
+      args: [
+        path.join(stagingRoot, 'release-launcher.sh'),
+        '--sha',
+        input.sha,
+        '--transport-run-id',
+        `local-${input.invocationId}`,
+        '--invocation-id',
+        input.invocationId,
+        '--plan-file',
+        path.join(stagingRoot, 'release-plan.json'),
+        ...(input.publication
+          ? ['--publication-file', path.join(stagingRoot, 'publication.json')]
+          : []),
+        ...(input.releaseIntent
+          ? ['--release-intent-file', path.join(stagingRoot, 'release-intent.json')]
+          : []),
+        ...(input.predecessorReplacements
+          ? [
+              '--predecessor-replacements-file',
+              path.join(stagingRoot, 'predecessor-replacements.json'),
+            ]
+          : []),
+        ...(input.snapshot
+          ? [
+              '--snapshot-base',
+              input.snapshot.baseSha,
+              '--snapshot-parent',
+              input.snapshot.parentSha,
+            ]
+          : []),
+        ...(input.lineageAnchorSha ? ['--lineage-anchor', input.lineageAnchorSha] : []),
+        '--source-bundle',
+        path.join(stagingRoot, 'source.bundle'),
+        ...(carriesArtifact
+          ? ['--release-artifact', path.join(stagingRoot, TRANSPORT_ARTIFACT_DIRECTORY)]
+          : []),
+      ],
+      cwd: input.config.projectRoot,
+      descendants: 'terminate-after-leader',
+      output: 'operator',
+      timeoutMs: STAGE_COMMAND_CEILING_MS,
+    }).finally(() => stages?.finish());
+  } finally {
+    await rm(stagingRoot, { recursive: true, force: true });
+  }
+}

@@ -1,0 +1,73 @@
+{
+  "stitchkit": "0.109.1",
+  "ready": {
+    "id": "snapshot-sample",
+    "epoch": "05e15d4b-5ffa-4da1-b225-24423af75022",
+    "revision": 9,
+    "lifecycle": "ready",
+    "health": "healthy",
+    "ready": true,
+    "capturedAt": "2026-10-12T11:26:42.601Z",
+    "changedAt": "2026-10-12T11:26:42.601Z",
+    "admission": {
+      "accepting": true,
+      "accepted": 0,
+      "completed": 0,
+      "pending": 0
+    },
+    "resources": [
+      {
+        "id": "database",
+        "required": true,
+        "dependsOn": [],
+        "state": "ready",
+        "health": "healthy",
+        "ready": true
+      },
+      {
+        "id": "cache",
+        "required": false,
+        "dependsOn": ["database"],
+        "state": "ready",
+        "health": "healthy",
+        "ready": true
+      }
+    ],
+    "restarting": []
+  },
+  "midRestart": {
+    "id": "snapshot-sample",
+    "epoch": "05e15d4b-5ffa-4da1-b225-24423af75022",
+    "revision": 10,
+    "lifecycle": "ready",
+    "health": "unhealthy",
+    "ready": false,
+    "capturedAt": "2026-10-12T11:26:42.603Z",
+    "changedAt": "2026-10-12T11:26:42.603Z",
+    "admission": {
+      "accepting": true,
+      "accepted": 0,
+      "completed": 0,
+      "pending": 0
+    },
+    "resources": [
+      {
+        "id": "database",
+        "required": true,
+        "dependsOn": [],
+        "state": "registered",
+        "health": "unknown",
+        "ready": false
+      },
+      {
+        "id": "cache",
+        "required": false,
+        "dependsOn": ["database"],
+        "state": "registered",
+        "health": "unknown",
+        "ready": false
+      }
+    ],
+    "restarting": ["database", "cache"]
+  }
+}

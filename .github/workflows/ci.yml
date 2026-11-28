@@ -1,0 +1,29 @@
+name: CI
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  gates:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version: 1.4.5
+      - run: bun install --frozen-lockfile
+      # The launcher gate fails closed without ShellCheck, so the tool is a job
+      # requirement rather than an optional nicety of the runner image.
+      - name: Ensure ShellCheck
+        run: shellcheck --version || (sudo apt-get update && sudo apt-get install -y shellcheck)
+      - name: Install the native recipe supervisor
+        run: bun install --global pm2@7.1.0
+      # The controller retains root for its mandatory native recipe; other stages are demoted.
+      - run: sudo env "PATH=$PATH" bun run gates
+      - run: bun run release:smoke

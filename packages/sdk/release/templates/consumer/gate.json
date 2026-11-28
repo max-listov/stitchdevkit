@@ -1,0 +1,8 @@
+{
+  "schemaVersion": 1,
+  "commands": ["bun run quality:check", "bun run check", "bun run test", "bun run lint"],
+  "impact": {
+    "excludedPaths": ["docs/**"]
+  },
+  "attestationPath": ".devkit/gates.json"
+}

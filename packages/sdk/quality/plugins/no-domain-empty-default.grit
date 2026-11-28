@@ -1,0 +1,7 @@
+engine biome(1.0)
+language js(typescript, jsx)
+
+JsFormalParameter() as $parameter where {
+  $parameter <: r"[\s\S]*=\s*(?:(?:EMPTY|ZERO|FALLBACK|UNKNOWN|BLANK|NOOP|NULL)_[A-Z0-9_]+|(?:make|create|build)Empty[A-Za-z0-9_]*\([\s\S]*\))\s*$",
+  register_diagnostic(span=$parameter, message="Require the domain value instead of hiding a missing argument behind an empty default.")
+}

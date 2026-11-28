@@ -1,0 +1,12 @@
+engine biome(1.0)
+language js(typescript, jsx)
+
+or {
+  `input: $schema` as $field,
+  `output: $schema` as $field,
+  `params: $schema` as $field
+} where {
+  $field <: within `defineContract($meta, $endpoints)` ,
+  $schema <: contains `z.$method($arguments)`,
+  register_diagnostic(span=$field, message="Import a named shared schema instead of constructing it inside defineContract().")
+}

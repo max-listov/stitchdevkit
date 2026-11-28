@@ -1,0 +1,77 @@
+{
+  "$schema": "https://biomejs.dev/schemas/2.6.9/schema.json",
+  "extends": [
+    "./packages/sdk/quality/configs/biome.json",
+    "./.devkit/plugins/restricted-imports.json"
+  ],
+  "plugins": [
+    "./node_modules/stitchdevkit/quality/plugins/no-domain-empty-default.grit",
+    "./node_modules/stitchdevkit/quality/plugins/no-inline-contract-schema.grit",
+    "./node_modules/stitchdevkit/quality/plugins/no-mkdir-mode.grit",
+    "./.devkit/plugins/no-native-inline-style.grit",
+    "./.devkit/plugins/no-raw-ui-primitives.grit",
+    "./node_modules/stitchdevkit/quality/plugins/no-shadowed-global-process.grit",
+    "./node_modules/stitchdevkit/quality/plugins/no-sparkles.grit",
+    "./node_modules/stitchdevkit/quality/plugins/no-type-assertions.grit",
+    "./node_modules/stitchdevkit/quality/plugins/no-unapproved-dynamic-import.grit",
+    "./node_modules/stitchdevkit/quality/plugins/no-useless-type-alias.grit",
+    "./node_modules/stitchdevkit/quality/plugins/no-write-file-mode.grit",
+    "./node_modules/stitchdevkit/quality/plugins/require-query-invalidation-reason.grit",
+    "./.devkit/plugins/stitchkit-consumer-contract.grit"
+  ],
+  "files": {
+    "includes": [
+      "**",
+      "!!dist",
+      "!!packages/*/dist",
+      "!!**/node_modules",
+      "!!.devkit",
+      "!!.tsbuildinfo",
+      "!packages/sdk/quality/plugins"
+    ]
+  },
+  "overrides": [
+    {
+      "includes": [
+        "packages/sdk/src/index.ts",
+        "packages/sdk/src/fs-entry.ts",
+        "packages/sdk/src/primitives.ts",
+        "packages/sdk/src/release-transition-entry.ts",
+        "packages/sdk/quality/src/passport-entry.ts",
+        "packages/sdk/quality/src/backlog-entry.ts",
+        "packages/sdk/quality/src/backlog-browser-entry.ts",
+        "packages/sdk/quality/src/requirements-entry.ts",
+        "packages/sdk/quality/src/policy-entry.ts",
+        "packages/sdk/release/src/index.ts",
+        "packages/sdk/release/src/adapters/index.ts",
+        "packages/sdk/release/src/epochs/index.ts",
+        "packages/sdk/release/src/read-only.ts",
+        "packages/sdk/release/src/read-only-wire.ts",
+        "packages/sdk/release/src/run-observation.ts",
+        "packages/sdk/release/src/node-control.ts",
+        "packages/sdk/release/src/release-artifacts.ts",
+        "packages/sdk/release/src/release-artifacts-browser.ts",
+        "packages/sdk/release/src/pm2-predecessor-maintenance.ts",
+        "packages/sdk/release/src/publication/observation.ts",
+        "packages/sdk/release/src/process/process-activation.ts"
+      ],
+      "linter": {
+        "rules": {
+          "performance": {
+            "noBarrelFile": "off"
+          }
+        }
+      }
+    },
+    {
+      "includes": ["packages/sdk/release/test/transport.test.ts"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noProcessEnv": "off"
+          }
+        }
+      }
+    }
+  ]
+}

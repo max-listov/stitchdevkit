@@ -1,0 +1,137 @@
+import {
+  ambientEnvironmentWith,
+  type CommandEnvironment,
+  signalExitStatus,
+} from '../../../src/index.ts';
+import { TerminalCommandSignal } from '../../../src/terminal-command.ts';
+import { heldNodeRun } from '../node/held-run.ts';
+import { NodeRunInterruptedError, withNodeRunPlace } from '../node/run-place.ts';
+import { runNodeRunCommand } from '../node/run-place-command.ts';
+import { verifyHeldQueueRun } from '../run/held-queue-run.ts';
+
+/** Marks a re-executed runner invocation that already passed through node run admission. */
+export const RUNNER_ADMITTED_ENVIRONMENT = 'DEVKIT_RUNNER_ADMITTED';
+
+/** Long enough for full release checks and component gate suites without hanging forever. */
+const RUNNER_RUNTIME_MAX_SECONDS = 7_200;
+
+function sanitizeRunLabel(raw: string): string {
+  const cleaned = raw
+    .toLowerCase()
+    .replace(/[^a-z0-9-]+/gu, '-')
+    .replace(/^-+|-+$/gu, '')
+    .slice(0, 48);
+  return cleaned.length > 0 ? cleaned : 'release-runner';
+}
+
+function addAdmittedMarker(environment: CommandEnvironment): CommandEnvironment {
+  if (environment === 'ambient') {
+    return ambientEnvironmentWith({ [RUNNER_ADMITTED_ENVIRONMENT]: '1' });
+  }
+  return {
+    declared: {
+      ...environment.declared,
+      [RUNNER_ADMITTED_ENVIRONMENT]: '1',
+    },
+  };
+}
+
+function isDirectCliInvocation(
+  args: readonly string[],
+  cliArgv: readonly string[],
+): boolean {
+  const command = args[0];
+  return command !== undefined && cliArgv[2] === command;
+}
+
+/**
+ * Admit direct CLI invocations of heavy runner commands (`check`, `gate`) into the node's shared
+ * run queue and bounded scope.
+ *
+ * Re-entrant: a runner already started inside `devkit-run`, `devkit-verify --gate` or
+ * a release scope sees `heldNodeRun() !== null` and runs directly without queuing twice. An
+ * in-process library or unit-test call whose `Bun.argv` is not the runner CLI also runs directly.
+ */
+export async function withRunnerNodeRunPlace(input: {
+  projectId: string;
+  command: 'release-check' | 'gate';
+  args: readonly string[];
+  runnerEntrypoint?: string;
+  action: () => Promise<void>;
+  deps?: {
+    env?: Readonly<Record<string, string | undefined>>;
+    cliArgv?: readonly string[];
+    execPath?: string;
+    mainScript?: string;
+    held?: typeof heldNodeRun;
+    withPlace?: typeof withNodeRunPlace;
+    execute?: typeof runNodeRunCommand;
+    report?: (line: string) => void;
+  };
+}): Promise<void> {
+  const env = input.deps?.env ?? Bun.env;
+  if (
+    env[RUNNER_ADMITTED_ENVIRONMENT] === '1' ||
+    (input.deps?.held ?? heldNodeRun)() !== null ||
+    (input.deps?.held === undefined && (await verifyHeldQueueRun(env)) !== null)
+  ) {
+    await input.action();
+    return;
+  }
+  const cliArgv = input.deps?.cliArgv ?? Bun.argv;
+  if (!isDirectCliInvocation(input.args, cliArgv)) {
+    await input.action();
+    return;
+  }
+  const report = input.deps?.report ?? ((line: string) => console.error(line));
+  const execPath = input.deps?.execPath ?? process.execPath;
+  const script = input.runnerEntrypoint ?? input.deps?.mainScript ?? Bun.main;
+  const runnerArgv: [string, ...string[]] =
+    script && !script.includes('$bunfs')
+      ? [execPath, script, ...input.args]
+      : [execPath, ...input.args];
+  const execute = input.deps?.execute ?? runNodeRunCommand;
+  try {
+    const outcome = await (input.deps?.withPlace ?? withNodeRunPlace)({
+      label: sanitizeRunLabel(`${input.projectId}-${input.command}`),
+      projectId: input.projectId,
+      kind: input.command === 'release-check' ? 'verify' : 'gate',
+      runtimeMaxSeconds: RUNNER_RUNTIME_MAX_SECONDS,
+      report,
+      inside: async () => {
+        await input.action();
+        return 0;
+      },
+      unmanaged: async () => {
+        await input.action();
+        return 0;
+      },
+      granted: async (run) => {
+        const [head, ...rest] = [...run.wrapper, ...runnerArgv];
+        if (head === undefined) throw new Error('runner-run-place-empty-command');
+        return await execute(
+          [head, ...rest],
+          addAdmittedMarker(run.environment),
+          run.signal,
+        );
+      },
+    });
+    if (outcome.status === 'refused') {
+      throw new Error(outcome.message);
+    }
+    if (outcome.value !== 0) {
+      process.exitCode = outcome.value;
+    }
+  } catch (error) {
+    if (error instanceof TerminalCommandSignal) {
+      process.exitCode = signalExitStatus(error.signal);
+      return;
+    }
+    if (error instanceof NodeRunInterruptedError) {
+      report('interrupted while waiting for the run place; the command was not started');
+      process.exitCode = 130;
+      return;
+    }
+    throw error;
+  }
+}

@@ -1,0 +1,125 @@
+import path from 'node:path';
+import type { createWireClient, WireClient } from '@stitchwire/client';
+import type {
+  createConsumerUpdateLaunch,
+  deliverConsumerUpdateAdmission,
+  prepareConsumerUpdateTarget,
+  readConsumerUpdateLease,
+  readInstalledConsumerUpdateController,
+  readOriginHostLabel,
+  readOriginIssuerNode,
+  requestConsumerUpdateCancellation,
+} from '../../../src/index.ts';
+import {
+  type ConsumerUpdateRunRequest,
+  ConsumerUpdateRunRequestSchema,
+} from '../../../src/index.ts';
+import type { readHostAppsProfile } from '../host-apps/profile.ts';
+import type { ConsumerChanges } from './breaking-changes.ts';
+import type { ConsumerUpdateChild, startConsumerUpdateChild } from './child.ts';
+import {
+  type ConsumerUpdateRunResult,
+  ConsumerUpdateRunResultSchema,
+} from './run-contract.ts';
+
+export type ConsumerUpdateWire = Pick<
+  WireClient,
+  'invokeService' | 'stream' | 'close'
+> & {
+  status: (
+    options?: Parameters<WireClient['status']>[0],
+  ) => Promise<
+    Pick<Awaited<ReturnType<WireClient['status']>>, 'nodeId'> &
+      Partial<Pick<Awaited<ReturnType<WireClient['status']>>, 'nodes'>>
+  >;
+};
+
+/** What a run is given: the request and the seams a test replaces. */
+export interface ConsumerUpdateRunInput {
+  request: ConsumerUpdateRunRequest;
+  signal?: AbortSignal;
+  onDiagnostic?: (detail: string) => void;
+  prepare?: typeof prepareConsumerUpdateTarget;
+  createLaunch?: typeof createConsumerUpdateLaunch;
+  readLease?: typeof readConsumerUpdateLease;
+  cancel?: typeof requestConsumerUpdateCancellation;
+  deliver?: typeof deliverConsumerUpdateAdmission;
+  readController?: typeof readInstalledConsumerUpdateController;
+  readProfile?: typeof readHostAppsProfile;
+  readOriginHost?: typeof readOriginHostLabel;
+  readOriginIssuer?: typeof readOriginIssuerNode;
+  wire?: (options: Parameters<typeof createWireClient>[0]) => ConsumerUpdateWire;
+  spawn?: typeof startConsumerUpdateChild;
+  /** The pause before an issuer that asked to be asked again is; cancellation ends it. */
+  pause?: (ms: number, signal?: AbortSignal) => Promise<void>;
+}
+
+/** One update run while it launches, waits for its worker and settles. */
+export interface ConsumerUpdateRun {
+  readonly input: ConsumerUpdateRunInput;
+  readonly request: ConsumerUpdateRunRequest;
+  readonly start: number;
+  consumerRoot: string;
+  launchId: string | null;
+  child: ConsumerUpdateChild | undefined;
+  release: (() => Promise<void>) | undefined;
+  wire: ConsumerUpdateWire | undefined;
+  suite: ConsumerUpdateRunResult['suite'];
+  issuerNode: string | null;
+  /** What changes for the consumer on the way to the target; null until it is known. */
+  changes: ConsumerChanges | null;
+  completed: boolean;
+  exitCode: number;
+  diagnosticFailure: string | null;
+}
+
+export function openConsumerUpdateRun(input: ConsumerUpdateRunInput): ConsumerUpdateRun {
+  const request = ConsumerUpdateRunRequestSchema.parse(input.request);
+  return {
+    input,
+    request,
+    start: Date.now(),
+    consumerRoot: path.resolve(request.root),
+    launchId: null,
+    child: undefined,
+    release: undefined,
+    wire: undefined,
+    suite: null,
+    issuerNode: request.issuer ?? null,
+    changes: null,
+    completed: false,
+    exitCode: 1,
+    diagnosticFailure: null,
+  };
+}
+
+/** A diagnostic that cannot be delivered is remembered, and fails an otherwise good run. */
+export function diagnose(run: ConsumerUpdateRun, detail: string): void {
+  try {
+    run.input.onDiagnostic?.(detail);
+  } catch (error) {
+    run.diagnosticFailure = `consumer-update-diagnostic-unavailable:${String(error)}`;
+  }
+}
+
+export function runResult(
+  run: ConsumerUpdateRun,
+  status: ConsumerUpdateRunResult['status'],
+  detail: string,
+  outcome: ConsumerUpdateRunResult['outcome'] = null,
+): ConsumerUpdateRunResult {
+  return ConsumerUpdateRunResultSchema.parse({
+    schema: 'consumer-update-run/v1',
+    status,
+    consumerRoot: run.consumerRoot,
+    issuer: run.issuerNode,
+    launchId: run.launchId,
+    workerPid: run.child?.pid ?? null,
+    suite: run.suite,
+    ...(run.changes ? { changes: run.changes } : {}),
+    outcome,
+    exitCode: run.exitCode,
+    detail: detail.slice(0, 4096),
+    elapsedMs: Date.now() - run.start,
+  });
+}

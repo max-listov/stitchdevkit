@@ -1,0 +1,26 @@
+name: StitchKit latest
+
+# A witness, not an authority: it runs the packaged consumer on the newest StitchKit so that a
+# release which extends the suite's peer range has a verdict to point at. The canonical release
+# transaction never waits for it.
+on:
+  schedule:
+    - cron: "17 3 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  lane:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version: 1.4.5
+      - run: bun install --frozen-lockfile
+      - run: bun run stitchkit:latest-lane

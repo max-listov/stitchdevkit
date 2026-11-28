@@ -1,0 +1,142 @@
+import { sleepAbortable } from '../../../src/abortable-sleep.ts';
+
+export interface NodeRunWait {
+  /** How long to stand in line: `DEFAULT_NODE_RUN_WAIT_SECONDS` when not named, `0` refuses at once. */
+  seconds?: number;
+  report?: (line: string) => void;
+  /** What a test replaces: the pause between two asks, and the clock the wait is measured by. */
+  pause?: (ms: number, signal?: AbortSignal) => Promise<void>;
+  now?: () => number;
+}
+
+/**
+ * How long a run stands in the node's line when its caller names no wait: two hours, longer than a
+ * whole release of any project on the node. A caller that wants a taken place refused at once says
+ * so (`wait: { seconds: 0 }`, `devkit-run --no-wait`, `DEVKIT_GATE_WAIT_SECONDS=0`); a run on a
+ * shared node otherwise waits its turn rather than asking a neighbour to stop.
+ */
+export const DEFAULT_NODE_RUN_WAIT_SECONDS = 7_200;
+
+const WAIT_POLL_MS = 5_000;
+const WAIT_REPEAT_MS = 60_000;
+
+/**
+ * An admission refusal that clears by itself: the place is held, another run is before this one in
+ * line, or the memory or disk the run needs is in use by others. A run that waits outlasts it; one
+ * that asked not to wait is refused with it at once.
+ */
+const BUSY_ADMISSION_REASONS: ReadonlySet<string> = new Set([
+  'run-admission-full',
+  'run-admission-queued',
+  'run-workload-headroom-insufficient',
+  'run-admission-disk-insufficient',
+]);
+
+export function admissionWaitsOut(reason: string): boolean {
+  return BUSY_ADMISSION_REASONS.has(reason);
+}
+
+/**
+ * An ask the run can wait out, with what it says to whoever reads the wait, and what the caller keeps of it.
+ * `waitsFor` names what the run waits for when the message carries readings that move on every ask
+ * (memory and disk figures): the wait is said again when that changes, not when a figure does.
+ */
+export type BusyAttempt<Detail extends object = object> = {
+  status: 'busy';
+  message: string;
+  waitsFor?: string;
+} & Detail;
+
+const combineFailure = (first: unknown, second: unknown, detail: string) =>
+  new AggregateError(
+    [first, second],
+    `${first instanceof Error ? first.message : String(first)}\n${detail}: ${second instanceof Error ? second.message : String(second)}`,
+    { cause: first },
+  );
+
+/**
+ * Ask until the node answers something other than «busy», standing in its line from the first busy
+ * answer to the end of the wait, however it ends. The one loop every heavy run waits in: the place
+ * of `takeNodeRunPlace`, the workload of `runNodeWorkload`. A wait of 0 answers the first busy ask's
+ * refusal; a wait that runs out answers the last one with the time it waited.
+ */
+export async function standInNodeLine<Outcome, Detail extends object = object>(input: {
+  label: string;
+  wait?: NodeRunWait;
+  /** Where the wait is said: who the run waits for, when that changes and once a minute. */
+  report: (line: string) => void;
+  signal?: AbortSignal;
+  /** One ask of the node, as the entry `waitId` when the run stands in line. */
+  ask: (waitId: string | undefined) => Promise<Outcome | BusyAttempt<Detail>>;
+  /** Stand in the node's line; `null` on a node that has none. */
+  enter: (
+    waitSeconds: number,
+  ) => Promise<{ waitId: string; leave: () => Promise<void> } | null>;
+  /** The refusal the wait ends with, from the last busy ask: at once (`waited` null) or when its time ran out. */
+  refuse: (last: BusyAttempt<Detail>, waited: string | null) => Outcome;
+  /** Give back what an ask granted, when leaving the line fails after it. */
+  giveBack: (outcome: Outcome) => Promise<void>;
+}): Promise<Outcome> {
+  const wait = input.wait ?? {};
+  const seconds = wait.seconds ?? DEFAULT_NODE_RUN_WAIT_SECONDS;
+  const report = wait.report ?? input.report;
+  const now = wait.now ?? (() => performance.now());
+  const pause = wait.pause ?? sleepAbortable;
+  const began = now();
+  const deadline = began + seconds * 1_000;
+  let said: { waitsFor: string; at: number } | null = null;
+  /* In line from the first refusal the run outlasts, so a reader dates the wait by when it began. */
+  let waiter: { waitId: string; leave: () => Promise<void> } | null = null;
+  let answered: { value: Outcome } | null = null;
+  let bodyError: { value: unknown } | null = null;
+  const isBusy = (value: Outcome | BusyAttempt<Detail>): value is BusyAttempt<Detail> =>
+    typeof value === 'object' &&
+    value !== null &&
+    'status' in value &&
+    value.status === 'busy';
+  try {
+    for (;;) {
+      input.signal?.throwIfAborted();
+      const attempt = await input.ask(waiter?.waitId);
+      if (!isBusy(attempt)) {
+        answered = { value: attempt };
+        return attempt;
+      }
+      const at = now();
+      if (at + WAIT_POLL_MS > deadline)
+        return input.refuse(
+          attempt,
+          seconds === 0
+            ? null
+            : `Waited ${Math.round((at - began) / 1_000)} s of ${seconds} s for the place.`,
+        );
+      if (waiter === null) waiter = await input.enter(seconds);
+      const waitsFor = attempt.waitsFor ?? attempt.message;
+      if (said === null || said.waitsFor !== waitsFor || at - said.at >= WAIT_REPEAT_MS) {
+        report(
+          `→ waiting for a run place, ${Math.round((at - began) / 1_000)} s of ${seconds} s: ${attempt.message}`,
+        );
+        said = { waitsFor, at };
+      }
+      await pause(WAIT_POLL_MS, input.signal);
+    }
+  } catch (error) {
+    bodyError = { value: error };
+    throw error;
+  } finally {
+    if (waiter !== null)
+      await waiter.leave().catch(async (leaveError: unknown) => {
+        if (answered)
+          await input.giveBack(answered.value).catch((releaseError: unknown) => {
+            throw combineFailure(
+              leaveError,
+              releaseError,
+              'Wait-queue leave and place release failed',
+            );
+          });
+        throw bodyError
+          ? combineFailure(bodyError.value, leaveError, 'Wait and queue leave failed')
+          : leaveError;
+      });
+  }
+}

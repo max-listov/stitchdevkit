@@ -1,0 +1,317 @@
+import { describe, expect, test } from 'bun:test';
+import { readFile, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { createContext, runInContext } from 'node:vm';
+import {
+  assertReleaseContentIdentity,
+  assertReleaseContentNotes,
+  ChangelogReadError,
+  producerNotDeclared,
+  ReleaseContentDeclarationSchema,
+  ReleaseContentSchema,
+  readChangelogSections,
+  sourceNotCaptured,
+} from 'stitchdevkit/release/artifacts/browser';
+import { moduleSpecifiers } from '../packages/sdk/src/module-specifiers.ts';
+import { requireProcess } from './fixtures/run-process.ts';
+import { temporaryRoots } from './fixtures/temp-root.ts';
+
+const repositoryRoot = path.resolve(import.meta.dir, '..');
+const sdkRoot = path.join(repositoryRoot, 'packages/sdk');
+const tempRoot = temporaryRoots();
+
+/** Every public subpath guaranteed safe for browser bundlers and Node-less runtimes. */
+const BROWSER_SAFE_EXPORTS: readonly string[] = [
+  './canonical-json-web',
+  './primitives',
+  './release-transition',
+  './release/artifacts/browser',
+  './quality/backlog/browser',
+  './quality/requirements',
+];
+
+/** Only pure, browser-compatible bare specifiers may enter a browser-safe import graph. */
+const ALLOWED_BROWSER_BARE_SPECIFIERS = new Set(['zod', 'yaml', 'stitchkit/primitives']);
+
+export interface BrowserGraphViolation {
+  file: string;
+  specifier: string;
+  reason: string;
+}
+
+function classifySpecifier(specifier: string): string | null {
+  if (specifier.startsWith('node:'))
+    return 'node builtin is forbidden in browser-safe entry';
+  if (specifier === 'bun' || specifier.startsWith('bun:'))
+    return 'bun builtin is forbidden in browser-safe entry';
+  if (specifier === 'oxc-parser' || specifier.startsWith('@oxc-parser/'))
+    return 'native oxc-parser binding breaks browser bundlers';
+  if (specifier === 'stitchkit/process' || specifier.startsWith('stitchkit/process/'))
+    return 'stitchkit/process reads process.argv at module evaluation time';
+  if (!ALLOWED_BROWSER_BARE_SPECIFIERS.has(specifier))
+    return 'bare specifier is outside the browser-safe allowlist';
+  return null;
+}
+
+async function inspectBrowserImportGraph(
+  entryFile: string,
+  baseRoot: string,
+): Promise<{ visitedFiles: number; violations: BrowserGraphViolation[] }> {
+  const seen = new Set<string>();
+  const queue: string[] = [path.resolve(entryFile)];
+  const violations: BrowserGraphViolation[] = [];
+  while (queue.length > 0) {
+    const file = queue.pop();
+    if (!file || seen.has(file)) continue;
+    seen.add(file);
+    const source = await readFile(file, 'utf8');
+    for (const edge of moduleSpecifiers(file, source)) {
+      if (edge.typeOnly) continue;
+      const specifier = edge.value;
+      if (specifier.startsWith('.')) {
+        const resolved = Bun.resolveSync(specifier, path.dirname(file));
+        if (resolved.endsWith('.ts') || resolved.endsWith('.js')) queue.push(resolved);
+        continue;
+      }
+      const reason = classifySpecifier(specifier);
+      if (reason !== null) {
+        violations.push({
+          file: path.relative(baseRoot, file).replaceAll('\\', '/'),
+          specifier,
+          reason,
+        });
+      }
+    }
+  }
+  return { visitedFiles: seen.size, violations };
+}
+
+describe('browser-safe exports stay browser-safe', () => {
+  test('static import graphs of all browser-safe subpaths contain no node:*, oxc-parser or stitchkit/process', async () => {
+    const manifest: { exports: Record<string, string> } = JSON.parse(
+      await readFile(path.join(sdkRoot, 'package.json'), 'utf8'),
+    );
+    const allViolations: Array<{ subpath: string } & BrowserGraphViolation> = [];
+    for (const subpath of BROWSER_SAFE_EXPORTS) {
+      const target = manifest.exports[subpath];
+      expect(target).toBeDefined();
+      if (!target) continue;
+      const { visitedFiles, violations } = await inspectBrowserImportGraph(
+        path.resolve(sdkRoot, target),
+        repositoryRoot,
+      );
+      expect(visitedFiles).toBeGreaterThan(0);
+      for (const violation of violations) allViolations.push({ subpath, ...violation });
+    }
+    expect(allViolations).toEqual([]);
+  });
+
+  test('positive and negative controls: forbidden transitive imports are caught while pure schemas pass', async () => {
+    const root = await tempRoot('browser-graph-control-');
+    await writeFile(
+      path.join(root, 'pure-leaf.ts'),
+      "import { z } from 'zod';\nimport { parse } from 'yaml';\nexport const ok = [z.string(), parse];\n",
+    );
+    await writeFile(
+      path.join(root, 'pure-entry.ts'),
+      "export { ok } from './pure-leaf.ts';\n",
+    );
+    const clean = await inspectBrowserImportGraph(path.join(root, 'pure-entry.ts'), root);
+    expect(clean.visitedFiles).toBe(2);
+    expect(clean.violations).toEqual([]);
+
+    await writeFile(
+      path.join(root, 'bad-node.ts'),
+      "import { readFile } from 'node:fs/promises';\nexport const f = readFile;\n",
+    );
+    await writeFile(
+      path.join(root, 'bad-oxc.ts'),
+      "import { parseSync } from 'oxc-parser';\nexport const p = parseSync;\n",
+    );
+    await writeFile(
+      path.join(root, 'bad-process.ts'),
+      "import { runNativeCommand } from 'stitchkit/process';\nexport const r = runNativeCommand;\n",
+    );
+    await writeFile(
+      path.join(root, 'contaminated-entry.ts'),
+      [
+        "export { f } from './bad-node.ts';",
+        "export { p } from './bad-oxc.ts';",
+        "export { r } from './bad-process.ts';",
+      ].join('\n'),
+    );
+    const contaminated = await inspectBrowserImportGraph(
+      path.join(root, 'contaminated-entry.ts'),
+      root,
+    );
+    expect(contaminated.visitedFiles).toBe(4);
+    expect(
+      contaminated.violations
+        .map(({ file, specifier }) => ({ file, specifier }))
+        .sort((a, b) => a.specifier.localeCompare(b.specifier)),
+    ).toEqual([
+      { file: 'bad-node.ts', specifier: 'node:fs/promises' },
+      { file: 'bad-oxc.ts', specifier: 'oxc-parser' },
+      { file: 'bad-process.ts', specifier: 'stitchkit/process' },
+    ]);
+  });
+
+  test('every browser-safe export bundles for browsers and executes without process, Bun or require', async () => {
+    const root = await tempRoot('browser-bundle-all-');
+    const entryFile = path.join(root, 'browser-app.ts');
+    const outFile = path.join(root, 'browser-app.cjs');
+    const resolveEntry = (specifier: string) =>
+      JSON.stringify(fileURLToPath(import.meta.resolve(specifier)));
+    await writeFile(
+      entryFile,
+      [
+        `import { canonicalDigest } from ${resolveEntry('stitchdevkit/canonical-json-web')};`,
+        `import { compareSemanticVersions, GitShaSchema, parseEpochJournal, PassportRepositoryIdentitySchema } from ${resolveEntry('stitchdevkit/primitives')};`,
+        `import { describeReleaseTransition, ReleaseTransitionSchema } from ${resolveEntry('stitchdevkit/release-transition')};`,
+        `import { assertReleaseContentIdentity, assertReleaseContentNotes, ChangelogIssueSchema, ChangelogReadError, ChangelogSectionSchema, readChangelogSections, ReleaseContentDeclarationSchema, ReleaseContentSchema, ReleaseTaskSchema, ReleaseTasksSchema, ReleaseUnitContentSchema } from ${resolveEntry('stitchdevkit/release/artifacts/browser')};`,
+        `import { documentVocabulary, inspectTaskRelationGraph, PARTICIPANT_ROLES, ParticipantModelSchema, PassportCatalogSchema, PassportSchema, readTaskRelations, readTaskWaitingOn, RelationGraphIssueSchema, relationDocumentId, RESEARCH_HEADER_FIELDS, ResearchKindSchema, ResearchStatusSchema, ResearchTakeSchema, sessionNameOf, TASK_WAITING_ON_CONFORMANCE, TaskFootprintPathSchema, TaskFootprintSchema, TaskRelationIssueSchema, TaskRelationSchema } from ${resolveEntry('stitchdevkit/quality/backlog/browser')};`,
+        `import { readReleaseRequirements, RELEASE_REQUIREMENTS_CONFORMANCE, ReleaseRequirementSchema } from ${resolveEntry('stitchdevkit/quality/requirements')};`,
+        '',
+        'export function verifyInBrowser() {',
+        "  const changelog = readChangelogSections('## 1.0.0 — 2026-11-28\\n\\n- Initial release\\n');",
+        "  const passport = PassportCatalogSchema.parse({ schemaVersion: 1, identity: { repositoryId: 'example/app', policy: 'public-source' } });",
+        "  const relations = readTaskRelations('related:\\n  - 2026-11-28-sample.md\\n');",
+        "  const graph = inspectTaskRelationGraph({ documents: [{ repository: 'example/app', file: 'docs/backlog/planned/2026-11-28-a.md', kind: 'task', relations: relations.entries }], completeRepositories: ['example/app'] });",
+        "  const docId = relationDocumentId({ repository: 'example/app', file: 'docs/backlog/planned/2026-11-28-a.md' });",
+        "  const footprint = TaskFootprintSchema.parse({ paths: ['packages/shared/src/index.ts'], ignoredFiles: 'exclude-git-ignored' });",
+        "  const reqCase = RELEASE_REQUIREMENTS_CONFORMANCE.find((item) => item.expected.status === 'valid');",
+        '  const waitCase = TASK_WAITING_ON_CONFORMANCE.find((item) => item.expected.accepted.length > 0);',
+        '  const requirements = readReleaseRequirements(reqCase.frontmatter);',
+        '  const waiting = readTaskWaitingOn(waitCase.frontmatter);',
+        "  const epoch = parseEpochJournal('# invalid', '2026-11-28-prod.md', documentVocabulary('en'));",
+        '  return {',
+        '    changelogVersions: changelog.map((section) => section.version),',
+        '    passportRepo: passport.identity.repositoryId,',
+        '    rolesCount: PARTICIPANT_ROLES.length,',
+        "    sessionName: sessionNameOf('node-a:worker'),",
+        '    relationsCount: relations.entries.length,',
+        '    relationsIssues: relations.issues.length,',
+        '    docId,',
+        '    graphIssues: graph.issues.length,',
+        '    footprintCount: footprint.paths.length,',
+        '    researchFields: RESEARCH_HEADER_FIELDS.length,',
+        "    requirementsMatched: requirements.status === 'valid' && requirements.requirements.length > 0,",
+        '    waitingMatched: waiting.status === waitCase.expected.status && waiting.accepted.length > 0,',
+        '    epochProblems: epoch.problems.length,',
+        "    semverOrder: compareSemanticVersions('1.0.0', '2.0.0'),",
+        '    schemasLoaded: [',
+        '      typeof canonicalDigest,',
+        '      typeof GitShaSchema.safeParse,',
+        '      typeof PassportRepositoryIdentitySchema.safeParse,',
+        '      typeof ReleaseTransitionSchema.safeParse,',
+        '      typeof describeReleaseTransition,',
+        '      typeof ReleaseContentSchema.safeParse,',
+        '      typeof ReleaseUnitContentSchema.safeParse,',
+        '      typeof ReleaseContentDeclarationSchema.safeParse,',
+        '      typeof assertReleaseContentIdentity,',
+        '      typeof assertReleaseContentNotes,',
+        '      typeof ReleaseTasksSchema.safeParse,',
+        '      typeof ReleaseTaskSchema.safeParse,',
+        '      typeof ChangelogSectionSchema.safeParse,',
+        '      typeof ChangelogIssueSchema.safeParse,',
+        '      typeof ChangelogReadError,',
+        '      typeof ParticipantModelSchema.safeParse,',
+        '      typeof PassportSchema.safeParse,',
+        '      typeof TaskRelationSchema.safeParse,',
+        '      typeof TaskRelationIssueSchema.safeParse,',
+        '      typeof RelationGraphIssueSchema.safeParse,',
+        '      typeof TaskFootprintPathSchema.safeParse,',
+        '      typeof ResearchKindSchema.safeParse,',
+        '      typeof ResearchStatusSchema.safeParse,',
+        '      typeof ResearchTakeSchema.safeParse,',
+        '      typeof ReleaseRequirementSchema.safeParse,',
+        '    ].every((kind) => kind === "function"),',
+        '  };',
+        '}',
+      ].join('\n'),
+    );
+
+    await requireProcess(
+      [
+        'bun',
+        'build',
+        entryFile,
+        '--target=browser',
+        '--format=cjs',
+        '--outfile',
+        outFile,
+      ],
+      repositoryRoot,
+    );
+
+    const bundle = await readFile(outFile, 'utf8');
+    expect(bundle).not.toMatch(
+      /(?:require\(|from\s*)["'](?:node:|bun(?:["':])|oxc-parser|@oxc-parser\/)/,
+    );
+    expect(bundle).not.toContain('--stitchkit-owner-loss-guard-v1');
+
+    const exported: Record<string, unknown> = {};
+    const context = createContext({
+      exports: exported,
+      module: { exports: exported },
+      TextEncoder,
+      TextDecoder,
+      URL,
+      URLSearchParams,
+      crypto: globalThis.crypto,
+    });
+    expect(
+      runInContext('[typeof Bun, typeof process, typeof require].join(",")', context),
+    ).toBe('undefined,undefined,undefined');
+
+    runInContext(bundle, context, { timeout: 5000 });
+    const rawResult: unknown = runInContext(
+      'JSON.stringify(module.exports.verifyInBrowser())',
+      context,
+      { timeout: 5000 },
+    );
+    expect(typeof rawResult).toBe('string');
+    expect(JSON.parse(String(rawResult))).toEqual({
+      changelogVersions: ['1.0.0'],
+      passportRepo: 'example/app',
+      rolesCount: 6,
+      sessionName: 'worker',
+      relationsCount: 1,
+      relationsIssues: 0,
+      docId: 'example/app:docs/backlog/planned/2026-11-28-a.md',
+      graphIssues: 1,
+      footprintCount: 1,
+      researchFields: 19,
+      requirementsMatched: true,
+      waitingMatched: true,
+      epochProblems: 1,
+      semverOrder: -1,
+      schemasLoaded: true,
+    });
+  });
+
+  test('release/artifacts/browser exports parse changelogs and expose content contracts directly', () => {
+    const sections = readChangelogSections(
+      '## 1.0.0 — 2026-11-28\n\n- Initial release\n',
+    );
+    expect(sections.map((section) => section.version)).toEqual(['1.0.0']);
+    expect(() =>
+      readChangelogSections(
+        '## 1.0.0 — 2026-11-28\n\n- A\n\n## 1.0.0 — 2026-11-28\n\n- B\n',
+      ),
+    ).toThrow(ChangelogReadError);
+    expect(typeof ReleaseContentSchema.safeParse).toBe('function');
+    expect(typeof ReleaseContentDeclarationSchema.safeParse).toBe('function');
+    expect(typeof assertReleaseContentIdentity).toBe('function');
+    expect(typeof assertReleaseContentNotes).toBe('function');
+    expect(producerNotDeclared()).toEqual({
+      status: 'unavailable',
+      reason: 'producer-not-declared',
+    });
+    expect(sourceNotCaptured()).toEqual({
+      status: 'unavailable',
+      reason: 'source-not-captured',
+    });
+  });
+});

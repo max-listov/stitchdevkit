@@ -1,0 +1,895 @@
+---
+title: Shared admission of resource-bounded runs
+description: One node slot, workload lifetime and enforcement envelope for all connected launchers.
+type: architecture
+status: active
+created: 2026-10-01 22:54 +07:00
+updated: 2026-11-28 18:12 +08:00
+---
+
+# Shared admission of resource-bounded runs
+
+Admission counts runs. The envelope bounds the process tree. Headroom checks the current
+capacity of the machine and of all effective ancestors. None of the three mechanisms replaces the
+others. All launchers of a node use one declared `policy.admissionRoot` and `concurrentRuns` from
+`node-run-envelope/v2` (v1 is read while nodes transition), not a registry or scheduler of their own.
+A missing node profile or policy means there is no declaration; a damaged or unavailable file yields
+an explicit refusal with a cause.
+
+## Composition for SDK consumers
+
+All the listed exports are available from `stitchdevkit/release`, except `runNodeWorkload`:
+it lives in `stitchdevkit/release/run-workload`.
+
+| API | Purpose |
+|---|---|
+| `runNodeWorkload({...})` | Run a finite disposable payload through the shared admission, headroom, guard and cgroup; hold the slot until the tree is proven stopped |
+| `readNodeRunPolicy(profileFile?)` | Read the node-owned budget, placement and the shared admission root |
+| `nodeRunEnvelope(profileFile?)` | Check the policy and the native enforcement capability; get a wrapper/unit/manager or a refusal |
+| `measureReleaseHeadroom(root, {slice, own})`, `releaseHeadroomRequirement(budget)`, `releaseHeadroomRefusal(...)` | Check the measured memory/disk residual budgets before the payload; do not add up the ancestors' residuals |
+| `nodeRunAdmission({label, profileFile?, signal?, waitMs?})` | Atomically take a shared slot; the default lock wait is 10 seconds |
+| `admitRun({stateRoot, concurrentRuns, label, signal?, waitMs?})` | The same implementation for a caller with an already resolved node context |
+| `envelopedRunCommand({wrapper, command, args})` | Apply the envelope to the real payload argv |
+| `stopRunEnvelopeScope({unit, manager})` | Stop only its own resolved scope on cancellation/cleanup |
+
+For a finite workload the consumer uses the ready composition:
+
+```ts
+import { runNodeWorkload } from 'stitchdevkit/release/run-workload';
+
+const result = await runNodeWorkload({
+  label: 'compile',
+  mode: 'disposable',
+  profileFile,
+  executable: 'bun',
+  args: ['run', 'build'],
+  cwd: repositoryRoot,
+  scratchRoot,
+  budget: { memoryMb: 256, cpuPercent: 50, scratchMb: 8 },
+  env: runEnvironment,
+  signal,
+  timeoutMs: 120_000,
+  maxOutputBytes: 1_048_576,
+});
+if (result.status === 'refused') throw new Error(result.reason);
+if (result.exitCode !== 0) throw new Error(result.reason ?? 'build failed');
+// result.stdout/stderr are the original bytes, result.exitCode/signal the payload outcome.
+```
+
+`timeoutMs`, `maxOutputBytes`, `cwd` and `scratchRoot` are required. They bound the particular
+run. The optional `budget: {memoryMb,cpuPercent,scratchMb}` sets a smaller budget for the
+operation; each limit must be no higher than the corresponding `node.policy.budget`.
+Without `budget` the full node budget is used. The node policy remains the source of
+placement, concurrency and the shared slice share; a smaller request does not fix
+an invalid policy.
+An explicit request budget requires a new scope: the low-level resolver refuses with
+`run-envelope-unenforceable` if the caller is already inside a held run scope. Reusing the
+parent scope is not passed off as applying new kernel limits.
+`envPolicy` is declared-only by default:
+the consumer passes the allowed environment, including PATH for a relative executable.
+`onOutput` receives the original bytes; capture can be disabled. A manifest with environment/stdin has
+mode 0600 in the owner state; secrets are not passed through argv.
+
+The guard is shipped in the package as `devkit-workload-guard`. A source Bun consumer
+gets the default runner from the package. A compiled consumer passes `guardCommand` with the installed
+DevKit guard: for example, `['/usr/local/lib/stitchdevkit/apps/current/node-workload-guard']`.
+The node installer includes this internal entry in one multicall binary. An embedded `$bunfs` path
+does not count as an external executable; a compiled caller without a guard gets an explicit refusal.
+
+`admitRun`/`nodeRunAdmission` is the lower process-slot level for an owner that holds the
+envelope lifetime itself. Its record without a workload does not prove the absence of supervisor
+descendants that outlived it. A manual `finally { admission.release() }` is allowed only after the
+whole payload tree is confirmed stopped; the shared launcher ensures this order itself.
+
+`admission.release()` does not inherit an already cancelled signal: cleanup must return the slot after
+the payload stops. A direct `releaseRun({stateRoot, admissionId, signal?, waitMs?})` uses the UUID
+of the particular admission. An old closure does not release a new run of the same PID. Two jobs of one
+supervisor PID take two places. A refusal does not start the payload. Cancellation of a pending lock
+returns the original `signal.reason` and leaves no admission.
+
+Every admitted record keeps `{admissionId, pid, label, admittedAt, process}`; the process identity
+includes `{platform, bootId, namespace, startId}`. A verified death or a different lifetime identity
+frees the place; age and unavailable observation do not prove that. One function of the shape
+`probeProcessOwner` (`probeOwner`) decides: production executes the StitchKit check, a test substitutes
+it whole, so the test executes the same decision as the node. The registry lock is the node flock
+(`withNodeStateLock`, name `run-admissions`, see `node-control-plane.md`, "One lock primitive");
+registry publication is `writeFileAtomic` from `stitchkit/files`, file mode 0640. The kernel releases
+the lock together with the process, so there is no owner that has to be judged by age.
+Corrupt/permission-denied state refuses with a cause.
+
+## A project's heavy run: one command
+
+The node's place is taken not only by the DevKit gate. A project wraps its full run (the shared gate,
+`verify`, a run of all suites) in the package's command with a typed `--kind`:
+
+```bash
+devkit-run --label <project>-<run> --kind <quality|gate|verify|release|build|test|acceptance> -- <command> [arguments…]
+devkit-run --label <project>-<run> --kind test --wait 1800 -- <command> [arguments…]
+```
+
+Inside a repository with `.passport.json`, omit `--project`: DevKit reads `identity.project` from the
+nearest `.passport.json` automatically (`passportProjectOf(process.cwd())`). Keep `--project <id>`
+only as an explicit override when launching outside a repository passport. `devkit-doctor --run-queue`
+refuses `--observe-only` bypasses on heavy scripts, unwrapped heavy scripts, redundant `--project`
+flags that duplicate `.passport.json`, and contradictory `--project` values, and emits a non-blocking
+advisory (`compound-shell-without-plan`) when `devkit-run` wraps a compound `sh -c 'a && b'`
+chain without `--plan <file.json>` (`run-step-plan/v1`).
+
+The command runs in the node's scope with its budget; its output and exit code remain its own; the
+lines of `devkit-run` itself go to stderr. The order is one for all runs of the node
+(`node/run-place.ts`, `withNodeRunPlace`): envelope → place → memory headroom → scope → return of the
+place. The place is asked for before memory: on a node where the place is taken, memory is short
+because of the run that holds it, and the refusal that names that run is the one that can be acted on.
+
+A run stands in the node's line unless it says otherwise: two hours when nothing is named
+(`DEFAULT_NODE_RUN_WAIT_SECONDS`), `--wait <seconds>` for another limit, `--no-wait` to be refused at
+once.
+
+| What is on the node | Waiting (the default, `--wait <seconds>`) | `--no-wait` |
+|---|---|---|
+| the place is free and nobody waits | the run goes | the run goes |
+| the place is taken, or another run is before this one in line | queue: a line saying whom it waits for, when that changes and once a minute; the place goes to the first in line; when the time is up, the refusal with the waiting time, code 75 | refusal `run-admission-full` or `run-admission-queued` naming the holder or the first in line, code 75 |
+| no memory for the budget, stands hold it | pauses online `pausePm2` stands from `release-memory.json`, re-measures once and restores them on any outcome (success, failure, signal); if still short with no other run active, refuses immediately naming online non-pausable stands | the same |
+| no memory (held by another run) or disk for the budget | it waits for other runs to give them back, as for the place, the place returned meanwhile | refusal `run-headroom-insufficient`, code 75 (a release transaction says `release-headroom-insufficient`) |
+| the envelope is not declared | the command runs without resource limits and registers a local named run on macOS or Linux | the same |
+
+A refused command did not run. Code 64 is a command-line error of `devkit-run` itself. A run
+started inside an already admitted run (the `DEVKIT_NODE_RUN` variable and a cgroup that
+ends in the named unit) takes no second place: a gate inside `devkit-run` and
+`devkit-run` inside a gate are counted once. A release's bounded build scope
+(`devkit-build-<uuid>.scope`, a command with `buildResourceLimits` or a build class) is such a run too:
+it sets the variable with its own unit, so a gate that starts `devkit-run` inside declares the
+peak of its own suite, and its nested run neither waits for the node's place nor measures the node
+again (its `scratchBytes` is `null`: the release, not the scope, bounds scratch). From its own script a project calls the same through
+`runInNodePlace` from `stitchdevkit/release`.
+
+The DevKit gate stands in the same line: `bun run gates` waits by default, `DEVKIT_GATE_WAIT_SECONDS=<seconds>`
+names another limit and `0` refuses at once. `devkit-verify --gate` is heavy work too: outside a
+run place it runs itself again through `devkit-run --label gate`, so a project's gate stands in
+the line, and the stages it starts find the place held. A release of this repository stands in the
+line before its budget's clock starts and before it pauses a stand, and holds the place to its end;
+its gates are told the place they are in (`DEVKIT_NODE_RUN` across the gate account's empty
+environment) and take no second one.
+
+### A gate whose stages take their own places
+
+Use `--observe-only` around a coordinator when the stages manage their own admission. It registers
+one named run before preparation and keeps its ID through every stage and the gaps between stages.
+
+```bash
+devkit-run --observe-only --label project-gate -- \
+  sh -c 'bun run prepare && exec bun run gate:steps "$@"' --
+```
+
+On a node with an envelope, a coordinator launched outside an admitted scope leaves the node's
+places and budget available to its stages. Each stage asks for its own resources as usual, including
+the full budget of a place. A coordinator started inside an existing scope inherits that scope.
+`--wait` applies to runs that request a place. Combining it with `--observe-only` is a usage error.
+In both modes a SIGTERM or SIGHUP to `devkit-run` stops the command and returns `128 + n`
+(143, 129), as a shell reports it.
+
+Read the coordinator through `readNodeNamedRuns()`. Read the stage's place or queue position from
+the admission registry. The two readers describe different lifetimes of the same gate.
+
+### Local observation without an envelope
+
+Place `devkit-run --label project-gate -- bun run gate:steps` around the entry point that
+owns all stages. In TypeScript the `unmanaged` callback of `withNodeRunPlace` owns the same
+lifetime. Run each subprocess with the callback’s `environment` (for example, pass it to
+`runNodeRunCommand`) so a nested DevKit invocation can associate its stage with the parent.
+Calls nested in the same async callback carry the association automatically. Independent runs
+have separate IDs even if their labels match. The nearest `.passport.json` provides the project
+key. The CLI also takes `--project <id>` and the API accepts `projectId` for an explicit key.
+
+`readNodeNamedRuns()` from `stitchdevkit/release/run-observation` samples the current OS account’s
+registry. A run carries `id`, `parentId`, `label`, `projectId`, `startedAt` and its owner `pid`.
+`parentId` is `null` for a top-level run and `projectId` is `null` when no project is declared or the
+nearest `.passport.json` is unreadable (a link, an empty or oversized file).
+Writers and readers use the same account home from the OS account database (`getpwuid_r`), whatever
+`HOME` the process has, so a release gate, a service manager and `sudo -u` name the same registry.
+A run whose inherited `DEVKIT_NAMED_RUN` is malformed, no longer registered or ended runs
+unobserved rather than as an unrelated root, and says so: `→ named run observation skipped: …`. An exclusive kernel
+lock lives with the command or callback. Each sample verifies that lock and the current process
+instance, and includes children while their recorded parent chain lives. Closing the lock ends
+observation even if filesystem cleanup fails. A later run can reclaim abandoned records.
+The reader returns `status: 'ok'` with `runs: []` when nothing is registered and live. A read
+failure returns `status: 'unavailable'` with a `reason`. The snapshot contains no argv, working
+directory, environment or resource budget. An observation failure is reported separately from
+the outcome of the command.
+
+### One line for the node, in the order the place is given
+
+A waiting run writes itself beside the holders' registry: `run-queue.json` in the same directory as
+`run-admissions.json` (`policy.admissionRoot` or the node's state root), under the same
+`run-admissions` lock (`run/admission-queue.ts`, `run/admission-lock.ts`). The record appears at the
+first refusal the run waits out and is removed on any outcome of the wait. The line is also the order
+of admission: a free place goes to the first living waiter — the higher priority first, then the
+earlier `waitingSince` (`orderRunWaiters`) — and any other run, a newcomer included, is refused as
+`run-admission-queued` naming who is first, however free the place is. So a run that waited an hour
+is not passed by one that asked a second before its next poll.
+
+```json
+{
+  "schema": "run-queue/v1",
+  "waiters": [
+    {
+      "waitId": "<uuid>",
+      "pid": 1234,
+      "label": "<project>-<run>",
+      "waitingSince": "2026-11-28T00:00:00.000Z",
+      "waitSeconds": 7200,
+      "process": { "…": "process identity, as for a holder" },
+      "budget": { "memoryMb": 7168, "cpuPercent": 1200, "scratchMb": 3072 },
+      "project": "app-alpha",
+      "priority": 10
+    }
+  ]
+}
+```
+
+`project` is the run's `--project` or the passport of the directory it started in. `priority` is the
+node's word for that project, beside the node profile:
+
+```json
+{
+  "schema": "node-run-priorities/v1",
+  "projects": [{ "project": "app-alpha", "priority": 10, "reason": "its release goes first today" }]
+}
+```
+
+`run-priorities.json` is written like the other policy files, on the node itself by the installed
+`node-policy write --file <file>` (or `node-policy write --from <dir>`), judged first; a project the
+file does not name has priority 0, a project named twice is refused. The line written before this order (`run-waiters.json`,
+`run-waiters/v1`) is not read: a DevKit of that line still writes it, and its runs are not ordered
+until they take this one.
+
+`waitingSince` is the moment of the first refusal, not the process start. A waiter killed by a signal
+that nobody catches leaves its record; a reader judges it by the process identity, like a holder
+(`process.startId` against `/proc/<pid>/stat`), and does not show it, and the next one to enter deletes
+it. `readRunWaiters(stateRoot)` from `stitchdevkit/release` returns the live waiters in order of
+admission and does not change the file; `runQueueFile` names the file for a reader that does not
+import the package.
+
+A display reads the whole line as one answer, `readNodeQueue()` from
+`stitchdevkit/release/run-observation`: `ok` with the holders (each carrying its admission `id`,
+`project`, `scope`, typed `kind` and boundary-verified `launchedBy`) and the waiters by `position`
+(each carrying its planned `scope` once chosen, or `null` before then, typed `kind` and
+`launchedBy`), `unmanaged` for a node with no run policy, `unavailable` with the file that could
+not be read — never an empty line in its place (`NodeQueueSnapshotSchema`). Every admitted run
+place resolves one `devkit-run-<12hex>.scope` unit and records it in `run-places/<admissionId>.json`,
+in the `systemd-run` wrapper and in `DEVKIT_RUN_PROGRESS`, while holder `launchedBy`/`kind`
+live in `run-places/launcher-<admissionId>.json` and waiter metadata live in
+`run-places/waiter-<waitId>.json` so `run-admissions/v2` and `run-queue/v1` remain readable by
+earlier DevKit installations sharing the host. Direct CLI invocations of `runner.ts check` and
+`runner.ts gate` enter the same re-entrant queue automatically, `devkit-run` and host
+`devkit run` accept `--kind <quality|gate|verify|release|build|test|acceptance>` and declarative
+`--plan <file.json|->` (`run-step-plan/v1`), `stitchdevkit/release/run-observation` exports
+`openRunProgress` and `summarizeRunProgress`, and `devkit-doctor --run-queue` audits
+`package.json` scripts for `--observe-only` bypasses and unwrapped heavy commands.
+`launchedBy` (`WorkOwnerSchema` from `stitchkit/service-host/work`) is populated only when the
+caller's boundary proves the environment claim (`STITCHKIT_WORK_ORIGIN` verified by
+`checkWorkMembership`, or session multiplexer variables inside `<launcher>-session-<id>.scope`);
+unproven variables are never recorded. Active and returning stand pauses are read through
+`readNodeMemoryPauses()` from `stitchdevkit/release/run-observation`.
+
+### Optional lightweight file-lock queue without Linux cgroups (`node-run-queue/v1`)
+
+On macOS (`darwin`) or hosts without `systemd-run`/Linux cgroups, an operator can opt into
+serializing heavy `devkit-run` workloads without resource envelopes by placing
+`run-queue-policy.json` (`schema: 'node-run-queue/v1'`, `concurrentRuns` defaulting to `1`,
+optional `stateRoot`) beside the node profile (`~/Library/Application Support/StitchDevKit/apps/`
+on macOS, installable via `node-policy write --file …`) or under the account state directory
+(`~/.local/state/stitchdevkit/run-queue-policy.json`). When absent, the host stays `unmanaged` as
+before; a malformed file fails closed as `policy-unreadable`.
+
+Queue-only runs use the same `run-admissions.json` / `run-queue.json` registries and `run-places/`
+sidecars under `<stateRoot>` as Linux envelope runs, plus a per-holder exclusive kernel `flock`
+lease (`run-places/lease-<admissionId>.lock`) so an abrupt `SIGKILL` releases the slot immediately
+and never leaves a stuck holder. Re-entrant nested `devkit-run` calls carry
+`DEVKIT_NODE_RUN_QUEUE`, verified against the live admission and kernel lease before passing
+through. `readNodeQueue()` returns the standard `NodeQueueSnapshotSchema` (`scope: null`,
+`memoryMb: null`, `id`, `project`, `kind`, `launchedBy`), and `run-progress/v1` links by
+`admissionId` in `<stateRoot>/run-progress`.
+
+### Live progress of named runs (`run-progress/v1`)
+
+Executors (`devkit-quality check`, `runReleaseGateBatches` / `runEveryReleaseGate`,
+`runLocalReleaseCheck`, `verifySelf`, the release engine and `bun run gates`) publish their ordered
+step plan, active step, optional working directory (`cwd`), per-step start/finish timestamps and
+outcomes, and final verdict beside the node's run registry under
+`<stateRoot>/run-progress/<id>.json` (`run-progress/v1`) on managed nodes, or under
+`<account-home>/.local/state/stitchdevkit/run-progress/<id>.json` on unmanaged hosts. `verifySelf`
+resolves `project` from `.passport.json` (`identity.project ?? identity.repositoryId`) or
+`package.json` (`name`), and `devkit-quality check` uses
+`identity.project ?? identity.repositoryId`; when neither declares an owner, `project` remains
+`null` alongside `cwd` so observers can highlight and trace unowned runs.
+
+Test harnesses and isolated fixtures never leak records into the host's `run-progress/`: release
+engine runs targeting a `nodeProfileFile` with `environment: 'test'` or an isolated `stateRoot`
+suppress ambient `DEVKIT_RUN_PROGRESS` inheritance for both the release and its candidate
+gates (`DEVKIT_RUN_PROGRESS=off`, exported as `RUN_PROGRESS_DISABLED`), and
+`DEVKIT_REFUSE_REAL_NODE_ROOT=1` is enforced at both the passed `environment` and the process
+`Bun.env` level so synthetic `environment: {}` calls inside tests never write to real host progress
+directories even when `DEVKIT_RUN_PROGRESS` or `DEVKIT_NODE_ROOT` is set or omitted.
+
+`withNodeRunPlace` and `withNamedRun` never fabricate wrapper progress: they pass the progress root
+and run identity (`admissionId`, `namedRunId`, `project`, `scope`) through
+`DEVKIT_RUN_PROGRESS`. The top-level executor claims that run's ID; nested executors (such as
+a quality check inside a release gate wave) write their own record linked via `parentId`, keeping
+both the outer wave plan and the inner check steps intact. Observers use
+`resolveRunProgressRoot(runs, { admissionId | namedRunId })` and
+`summarizeRunProgress(root, now, runs)` (from `stitchdevkit/release/run-observation`): the parent
+record stays authoritative for status, percent and wave-aware ETA (`max` per parallel wave rather
+than summing concurrent steps; terminal child records never displace a running parent), while an
+actively running descendant step is surfaced via `activeChildStep` (`selectActiveChildStep`).
+
+When a run finishes cleanly with every step executed, its measured per-step durations are saved
+under `run-progress/history/<sha256(project, planDigest)>.json` (`run-progress-history/v1`). Later
+runs of the same project and identical plan attach those durations as `previousSuccess` so an
+observer can weight progress and remaining time by real step lengths instead of raw step counts. A
+failed run never overwrites the last successful history, records `status: 'failed'` with
+`failedStep`, and remains readable for 15 minutes (`RUN_PROGRESS_RETENTION_MS`) before expiring.
+
+`readNodeRunProgress()` from `stitchdevkit/release/run-observation` returns `status: 'ok'` with live
+and within-retention completed runs (`NodeRunProgressSnapshotSchema`) — reporting a crashed running
+owner whose process is proven gone as `status: 'aborted'` — or `status: 'unavailable'` with `reason`
+(`policy-unreadable`, `store-unreadable`, `record-invalid`, `process-unavailable`) and `detail`
+whenever a policy, directory, progress file or process probe cannot be read.
+
+## Installed contract for public consumers
+
+The contract requires a node surface of version 0.191.0 or newer. A public consumer does not import
+the private SDK. The node installer ships `node-workload-run` into the shared bin root and into the
+versioned node multicall. This entry calls the same `runNodeWorkload`, the shared admission/lock and the
+co-installed guard. It has no separate policy, registry or scheduling engine. The package bin
+`devkit-workload-run` provides the same source entry for SDK installations.
+
+Protocol discovery: `node-workload-run --describe` returns
+`node-workload-protocol/v1` with the full JSON Schema of the request/result. The call itself:
+
+```text
+node-workload-run --request /absolute/request.json --result /absolute/result.json
+```
+
+The request `node-workload-request/v1` contains `label`, `mode`, `executable`, `args`,
+`cwd`, `scratchRoot`, `timeoutMs`, `maxOutputBytes`, `maxStdinBytes`; optionally
+`profileFile`, `env`, `envPolicy`, `killGraceMs`, `cleanupTimeoutMs`,
+`budget: {memoryMb,cpuPercent,scratchMb}`, `io` and `waitSeconds`. `waitSeconds` stands the request in
+the node's line (`runNodeWorkload`, the same loop as every heavy run) beside its `timeoutMs`, which
+grows by it; absent or 0 refuses a taken place at once, because the caller bounds the whole call.
+`mode: disposable` means a finite workload; resident mode yields an exact refusal.
+`io` is absent or equals `finite`: stdin is read until EOF; output may
+be passed in portions. An explicit `streaming` or `pty` yields
+`run-workload-io-unsupported` before stdin is read, the lifetime is obtained and the payload is started.
+This is not an API for interactive terminal exec, stdin continuation or a resident supervisor.
+The path/request/result belong to the consumer: a separate temporary directory 0700,
+request 0600, a new result path, cleanup of the directory only after settlement.
+The request is limited to 1 MiB and must be a regular file, not a symlink; secrets are passed
+in the request file, not in argv. This is a trusted local operation, not a privilege/security sandbox.
+
+Binary stdin is read until EOF under the same deadline and maxStdinBytes. Payload bytes
+on stdout/stderr are passed without JSON, base64 or terminal diagnostics;
+the structured outcome is written to an atomic result file 0600 after engine
+settlement, including the cleanup attempt. A refusal does not start the payload.
+The result status is `completed`, `refused` or `failed`:
+
+- `completed`: `admissionId`, the actually applied `budget`, the payload `exitCode`, `signal`, `reason`
+  and optional `failures[{source, message, detail}]`; completion of the
+  attempt does not by itself mean a successful payload — check exitCode/reason.
+- `refused`: the exact engine `reason`/`detail`, CLI exit 125.
+- `failed`: `reason`/`detail`, including a native/cleanup cause, CLI exit 126.
+
+On completed the CLI passes the payload exitCode, or 1 for a null exit. The payload may also
+return 125/126, so the classification is determined by result.status, not by the
+exit code alone. A missing/invalid result is an incomplete outcome, not success.
+A SIGKILL of the launcher cannot leave a new result; the next admission uses the
+existing recovery/fence and proves whole-tree cleanup before admitting again.
+
+Memory capacity is measured under the existing atomic admission lock for the host and all
+ancestors of the target cgroup. All active full memory reservations are subtracted
+conservatively, including already materialised bytes: this can refuse before real
+exhaustion, but does not let two pending callers take one headroom. The scratch check
+uses the same lock and the request's scratch budget. The declared budget
+is kept in the admission/manifest and held until the scope is proven cleaned up;
+the guard refuses on a manifest/reservation mismatch. The budget record is also carried by
+an ordinary `nodeRunAdmission`: it writes the node's envelope and checks memory against the already
+held places, and a single run is judged by its own headroom check.
+An unknown budget of an active participant yields `run-admission-memory-unverifiable`,
+and is not counted as zero. An overflow, a damaged source and registry do not become
+a successful admission. Exceeding the node ceiling yields `run-workload-budget-exceeded`.
+
+A shared registry with a budget requires a 0.249.2 reader: an old strict reader does not
+understand the new field and refuses. Before introducing the new launcher, the readers of the
+shared admission root are updated and the old active workloads are finished. The node policy and its
+values do not change in the process. SDK qualification proves this finite launcher;
+connecting native agent execution to it is checked by the owner of the corresponding harness.
+
+The consumer runs the entry directly, without a shell/wrapper: the direct parent PID/lifetime
+is pinned by the public `stitchkit/process` owner API by boot/namespace/start identity.
+Death, PID reuse or unavailable lifetime evidence cancel this owned workload.
+Unavailable is not declared a proven death and does not allow age-only reclaim.
+Pass cancellation as a SIGTERM/SIGINT signal to the entry itself; it interrupts the payload
+and waits for cleanup. The caller must not kill the launcher with an immediate SIGKILL as an ordinary
+abort: that is the crash recovery path. The whole time, including waiting for stdin EOF, is bounded by
+request.timeoutMs; the guard/scope keep their own finite deadline.
+
+A minimal Bun consumer uses only the built-in process/files:
+
+```ts
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+
+const directory = await mkdtemp(path.join(os.tmpdir(), 'finite-tool-'));
+const requestFile = path.join(directory, 'request.json');
+const resultFile = path.join(directory, 'result.json');
+try {
+  await writeFile(requestFile, JSON.stringify({
+    schema: 'node-workload-request/v1',
+    label: 'decode', mode: 'disposable',
+    executable: '/usr/bin/example-decoder', args: ['--stdin'],
+    cwd: directory, scratchRoot: directory,
+    timeoutMs: 30_000, maxStdinBytes: 8_388_608, maxOutputBytes: 1_048_576,
+    // optional profileFile selects node-owned policy; budget can only narrow its ceilings.
+  }), { mode: 0o600 });
+  const child = Bun.spawn([
+    'node-workload-run', '--request', requestFile, '--result', resultFile,
+  ], { stdin: inputBytes, stdout: 'pipe', stderr: 'pipe' });
+  // To cancel: child.kill('SIGTERM'); keep awaiting settlement/result.
+  const [stdout, stderr, code] = await Promise.all([
+    new Response(child.stdout).arrayBuffer(),
+    new Response(child.stderr).arrayBuffer(),
+    child.exited,
+  ]);
+  const result = JSON.parse(await readFile(resultFile, 'utf8'));
+  // Validate result against the discovered schema at the consumer boundary.
+  // Both result.status and payload exit/reason matter; stdout/stderr stay bytes.
+} finally {
+  await rm(directory, { recursive: true, force: true });
+}
+```
+
+Numeric host policy/provisioning, mixed-UID directory ownership and actual
+resident/editor coverage remain node-owner qualification. The entry supports
+Linux/systemd/cgroup-v2 finite workloads; Darwin and resident mode refuse.
+
+## Measuring live scratch and the terminal outcome
+
+The package provides `measureDirectoryBytes(root, {mode})` for finite scratch and
+`createDirectoryByteMeasurement(root, {mode: 'live'})` for repeated scans with a pinned
+root dev/ino identity. Measurement is always strict: an unavailable tree refuses with a typed
+error `run-scratch-measurement-unavailable` with a cause and is never read as zero bytes.
+The `RunScratch` ceiling (`assertWithinCeiling`, `watchCeiling`) uses live mode, and
+a watchdog that failed to measure the tree stops the run just as exceeding the limit does
+(`run-scratch-ceiling-unverifiable`). The sweep of dead scratch writes `treeBytes: null` for an
+unreadable tree and counts such directories separately in the summary.
+
+Live mode accepts the disappearance of an inner file/directory only after
+a second ENOENT observation and a check that the root is unchanged before and after it.
+This is bounded reconciliation, not a general catch with zero: the other already measured
+bytes are kept, while EACCES/EIO, a changed identity and a directory symlink substitution
+refuse. The sizes are the logical bytes observed by the pass, not an atomic snapshot
+of the whole changing tree; bytes deleted after measurement may remain
+in this conservative slice. The guard repeats the measurement under the original root identity.
+
+The guard attaches the monitor to payload settlement and publishes `.exit` even on a
+monitor/startup refusal, when the manifest is valid and the receipt path is available.
+`exitCode`/`signal` keep the observed payload result; `reason` is the primary
+failure. The optional `failures` separately keeps `source: payload | monitor`,
+`message` and `detail` with the native error code and cause chain. A monitor error after
+payload exit 0 does not become success: check reason together with exitCode.
+Inability to write the receipt remains an error, not a fabricated outcome.
+The admission/manifest are removed after a measured whole-tree cleanup; a retained
+result does not allow releasing a populated/unavailable scope.
+
+## Lifetime of a finite workload
+
+The admission UUID and the scope/unit are kept in the same registry: the workload phase is pending,
+running or closing. The admission and the saving of pending happen before spawn. The guard inside the
+named scope, under the same lock, checks the UUID, phase, unit and the lifetime of the external
+supervisor, saves the measured kernel cgroup path before running; only then does it admit the payload.
+There is no second registry or scheduler.
+
+Success/cancel/crash recovery first saves the closing fence, then stops its own
+unit and checks cgroup.events `populated 0` by the saved kernel path, or the confirmed
+absence of an already fenced pending unit. Manager not-found with a populated kernel cgroup does not
+mean the tree has stopped. After the proof, its own manifest directory is deleted; only then
+is the reservation removed. While manager/kernel evidence is unavailable, the reservation
+remains. A late StartTransientUnit cannot start a payload with a deleted or closing UUID:
+the guard checks the token before spawn. So an initial unit not-found does not by itself prove
+that the pending launch is over.
+
+The supervisor stays outside the disposable scope. The guard observes its lifetime and the soft scratch
+ceiling; RuntimeMaxSec and the cgroup limits apply to the scope. Resident mode is explicitly
+unsupported: a long-lived agent does not occupy a build slot for its whole lifetime. A separate resident
+policy requires a measured budget and its own owning provisioning decision. The shared launcher currently
+supports Linux/systemd; it explicitly refuses on other platforms.
+
+## End of a run: what it started is what stops
+
+A gate run starts supervisor processes inside its scratch (tests ask PM2 about the node, and PM2
+answers by starting a daemon). The scratch directory was deleted on every exit the run sees; the
+daemon was deleted by nothing except a normal `release()`. Measured on a shared node: a run that ended
+in a floor refusal left the PM2 daemon and its whole scope alive for more than three hours; in both
+recorded green runs it was stopped by `release()` (the line
+`stopped 1 process(es) this run left inside …`), that is, the daemon is present in a green run too.
+
+Four layers, each catches its own case:
+
+1. **Scratch** (`run-scratch.ts`). One `/proc` reader — synchronous, and it also serves the async path.
+   A process belongs to the run if its `cwd`, `exe` or `environ` contains the scratch directory; the
+   process itself and its parent are excluded. The `exit` and `SIGINT/SIGTERM/SIGHUP` handlers first send
+   such processes `SIGKILL` (`killRootedInSync`), then delete the directory. The sweep of dead directories
+   does the same before deleting: a run killed by `SIGKILL` or the OOM killer called no handler, and the
+   directory is the only thing that still names its processes. On a platform without `/proc` (macOS) a
+   handler that cannot wait for `lsof` stops nothing and writes a line about it rather than staying
+   silent; the asynchronous `release()` there still asks `lsof`.
+2. **The gate script** (`scripts/gate-run-admission.ts`, entry `enterGateRun`). The whole `bun run gates`
+   is one run: the controller works under root on Linux. Ordinary stages are executed as the owner
+   profile's `gateUser` or the original `SUDO_USER`; `test:native` stays under root and must execute the
+   managed recipe with `DEVKIT_REQUIRE_NATIVE=1`. No Linux/root/systemd/PM2 or no ordinary gate account
+   is a named refusal, not a silent skip. The release transaction and CI use the same controller.
+   The place, the memory headroom check (against the budget the run declared itself) and the scope are
+   taken by the package's `withNodeRunPlace` once, before the first stage, and the script is started
+   again inside the scope (`systemd-run … bun scripts/gates.ts`); all stages run in one `devkit-run-*`
+   scope. The run names itself in the environment (`DEVKIT_NODE_RUN` =
+   `{unit, manager, scratchBytes, cpuPercent}`), and the cgroup proves it: a process whose cgroup does not
+   end in this unit does not believe the variable. A stage started from inside (`coverage-floor.ts`,
+   `mixed-generation-conformance.ts`, `runtime-generation-conformance.ts`) takes nothing; one started
+   alone (`bun run test`, `bun run test:runtime-generations`) passes the same `enterGateRun` for itself.
+   The stages have no other paths to admission: a test reads the sources and refuses a stage that itself
+   calls `nodeRunAdmission`, `nodeRunEnvelope` or `measureReleaseHeadroom`. A node without an envelope
+   bounds nothing. It does not call `process.exit` inside the block that holds the admission place:
+   `enterGateRun` returns a code, `finally` gives the place back, SIGINT reaches `finally` and stops the
+   scope, and a scope this process opened (`wrapper` non-empty) is stopped by `stopRunScopeAfter` on any
+   outcome. A scope inside which the script was started (the transaction opened it around the whole
+   command) would stop the script itself too, so it is stopped by whoever opened it. Scratch
+   (`coverage-floor.ts`, `withRunScratch`) stays with the stage: the disk ceiling is taken from the
+   run's `scratchBytes`.
+3. **The transaction** (`scripts/release-transaction/engine.ts`). The scope around `bun run gates` (all
+   stages run in it, see layer 2) is stopped by name on any outcome (`runInRecordedScope`). The name is
+   written to `gate-scope.json` in the transaction directory before the gates start; the next transaction
+   holding the same lock (so there is no other) stops the leftover unit by the record. A record that
+   cannot be read is a refusal, not "there is no record". The answer `absent` (the unit is already gone,
+   `systemctl stop` exits with code 5) is the ordinary answer of a finished run and not a refusal; a unit
+   that cannot be stopped brings down even a green run.
+    The release controller lifetime (`scripts/release-transaction/lifetime.ts`) cancels host commands
+    on SIGINT, SIGTERM, SIGHUP or the loss of the caller's native epoch. The CLI passes the identity of
+    itself and its calling wrapper through `DEVKIT_RELEASE_CALLERS`; the controller checks them
+    together with the immediate parent. Privileged stages explicitly preserve only this key
+    through `sudo --preserve-env=DEVKIT_RELEASE_CALLERS`; the node policy must allow this
+    delivery, otherwise sudo refuses before the command. A live intermediate sudo/Bun wrapper does not
+    hide the death of the original call. The controller stays
+    on the stack until the scope is closed; only after that are the paused DEV stands returned.
+    A direct SIGKILL of the controller itself executes no cleanup in the controller. The gate scope's
+    first process (`scripts/release-transaction/gate-owner-watch.ts`) watches the controller by native
+    identity: when it is gone, it stops the gates, returns the stands the controller paused, says
+    `gate-owner-ended` and stops the scope. The recorded scope is still reaped by the next
+    transaction, systemd still bounds the duration, and `bun run status` says of an unfinished
+    transaction whose `transaction.lock` nobody holds that no controller runs it. A second signal during
+    unwind exits the controller at once and writes `release-interrupted-again`; its gates end the
+    same way. Cancellation by the caller distinguishes `release-caller-ended` (the
+    process is gone or the PID was reused) and `release-caller-unreadable` (the identity was not read).
+    A controller whose parent is PID 1 (a systemd unit, `setsid`) has no caller to observe and
+    refuses with `release-caller-lifetime-unavailable` before any work. The process's only path is
+    `runReleaseTransactionProcess` (`scripts/release-transaction/process.ts`): an interruption
+    that arrives during the work sets the exit code, one that arrives after it completed does not.
+   `--property=RuntimeMaxSec` is set on the scope the envelope opens for the gates
+   (`GATE_RUNTIME_MAX_SECONDS` = 7200 s): a forgotten scope is bounded in time regardless of whether
+   whoever opened it is alive. The value is four times the maximum `gates-running → gates-passed`
+   interval in the journals (1781 s), see `release-suite.md`, "Cost of the gates". Support:
+   `systemd.scope(5)` on the node names `RuntimeMaxSec=` for a scope since version 244; the node runs
+   systemd 255. Verified with a live scope: with a 2 s limit a unit with `sleep 120` went away by
+   itself, without the limit it remained beyond a 6 s window (`run-scope-stop.test.ts`).
+   The limit is not set on a workload scope (`runNodeWorkload`): its time is determined by the caller.
+4. **Admission** (`nodeRunAdmission`). If the node policy names a slice, admission looks at the cgroup
+   of that slice (`liveRunScopes`): a `devkit-run-<12hex>` scope with `populated 1`, except the one the
+   process itself is in. A place is taken while there is a live owner in the registry **or** a live
+   scope; a run present in both is counted once, so `max(live records, live scopes)` are taken. An
+   orphaned scope (the owner died, the process remained) therefore takes a place and refuses the next
+   launch by name: `run-admission-full … the rest is alive in <unit>… systemctl stop <unit>`. The
+   `run-admissions/v2` registry did not change: its record schema is strict, and an old engine would
+   have rejected it whole.
+    Any `run-admission-full` prints the known registry holders (PID and operator label,
+    workload unit if present) and the list of observed live scopes. Unknown PIDs or commands for an
+    unregistered scope are not printed as measured facts.
+
+## How slice headroom is computed
+
+`measureCgroupMemoryRoom` subtracts from the cgroup usage what the kernel gives back under memory
+pressure: `inactive_file + max(0, active_file − file_mapped) + slab_reclaimable − (file_dirty + file_writeback)`,
+no more than the usage itself. `file_mapped` is subtracted from `active_file` in full, because mapped
+pages lie in both lists: the estimate can only understate what can be dropped. The rest is usage:
+`anon`, `shmem`, unreclaimable slab, mapped files. A class absent from `memory.stat` is counted as
+zero. For the run's own scope the same definition (`ownUse`) applies, otherwise different things would
+be subtracted on the left and on the right. The refusal names the arithmetic:
+`run-headroom-insufficient: the node's run budget does not fit now — memory: X available in <slice>, Y required (<cgroup>: limit …, in use …,
+counted as reclaimable … (inactive file … + unmapped active file … + reclaimable slab … − dirty …); not
+counted: anon …, mapped file …)`.
+
+A reading of a live slice (4 snapshots of `memory.stat` over 37 s): `file_mapped` 485–817 MB is larger
+than `active_file` 271–275 MB in all four, that is, under this definition `active_file` adds nothing;
+`inactive_file` 1.82–2.63 GB, `slab_reclaimable` 266–631 MB, `file_dirty` 54–111 MB. `memory.reclaim`
+was not written: the formula is verified by reading, and the check "does not promise more than the
+kernel gives back" was not performed on a real reclaim. The transaction does not write `memory.reclaim`
+(the slice belongs to the node operator, and reclaim evicts the neighbours' cache).
+
+## Slice share (`placement.slicePercent`)
+
+The optional field `placement.slicePercent` in `run-envelope.json` is the only share that runs together
+may hold in the workload layer. It divides both the memory and the CPU of the layer with one number:
+
+- memory: `budget.memoryMb × concurrentRuns ≤ memory.max × slicePercent / 100`; `memory.max` is read
+  where the kernel keeps it (the policy holds no copy);
+- CPU: `budget.cpuPercent × concurrentRuns ≤ layer capacity × slicePercent / 100`, where the capacity is
+  the layer's `cpu.max` quota in systemd units (200% = two cores), and without a quota (no file or `max`)
+  all cores of the machine; a quota larger than the machine is clipped to the machine.
+
+The refusals are named: `run-envelope-exceeds-slice` (memory or CPU; the detail names the resource,
+both numbers and the percent), `run-envelope-slice-unbounded` (the layer has no memory limit, there is
+nothing to divide), `run-envelope-slice-unreadable` (`memory.max` or `cpu.max` cannot be read as a
+size/quota, and a share skipped when it cannot be computed is a share nobody observes). Without
+`slicePercent` memory is not checked, and CPU is compared with the whole machine
+(`run-envelope-exceeds-machine`).
+
+## The node policy beside the profile
+
+The node profile (`apps-profile.json`) is read strictly by every engine installed on the node; a key
+that an engine does not know rejects the whole profile. So the run policy lies beside the profile, in
+`run-envelope.json`, in the single form `node-run-envelope/v2`. There is one share —
+`placement.slicePercent`: it divides the memory and the CPU of the layer equally. Without it the CPU
+budget is compared with the whole machine, and memory is not checked.
+
+A node without a policy file does not declare one. A file that does not parse refuses by name
+(`run-envelope-unreadable`), rather than being read as "there is no policy". This applies both to a
+`node-run-envelope/v1` file and to a v2 file with `machineSharePercent`. A profile with a `runEnvelope`
+field also refuses: the profile has no such field.
+
+### Where the policy files on a node come from
+
+`run-envelope.json`, `release-memory.json` (the stands a DevKit release may pause or must keep
+running) and `run-priorities.json` are machine-local configuration under the node profile's directory
+(`/etc/stitchdevkit/` on Linux). Any operator with access to the machine configures them directly on
+that machine through the installed `node-policy` command shipped with DevKit — no DevKit source
+checkout or companion repository is required:
+
+```bash
+node-policy show                              # shows active files and their verdicts
+node-policy check                             # judges the active files in /etc/stitchdevkit/
+node-policy check --file <candidate.json>     # judges a single edited file without writing
+node-policy write --file <candidate.json>     # judges and installs a single edited file
+node-policy write --from <directory>          # judges and installs all policy files from a directory
+node-policy set --memory-mb 9216              # updates run-envelope.json fields after judging fit
+```
+
+`--to` (by default the node profile's directory) and `--layout` (by default
+`DEVKIT_HOST_LAYOUT_RECEIPT`, falling back to `/var/lib/fleet/host-resources.json`) override
+the target directory and layout receipt; `--history-dir` overrides the local revision archive. On a
+clean standalone machine with no policy files configured in the target directory, `node-policy show`
+and `node-policy check` exit 0 (`unmanaged`) without requiring `/var/lib/fleet/` or
+`/etc/stitchdevkit/`.
+overrides where prior revisions are archived. The command first judges every candidate file, and one
+refusal writes nothing:
+
+- `run-envelope.json` is checked against the machine's published layout (`fleet-host-resources/v1`): the
+  layer whose `cgroup` ends in `placement.slice` must have `role: "workload"` and a `memoryMaxBytes`
+  ceiling, and `budget.memoryMb × concurrentRuns` must be no greater than
+  `memoryMaxBytes × slicePercent / 100` (without a share, the whole layer). Refusals:
+  `node-layout-undeclared` (there is no receipt — the layout is not declared, there is nothing to judge
+  against; this is not "it fits"), `node-layout-unreadable`, `run-envelope-unplaced`,
+  `run-envelope-slice-undeclared`, `run-envelope-slice-not-workload`, `node-layout-slice-unbounded`,
+  `run-envelope-exceeds-layout` (both numbers and the share). The live `memory.max` of the layer is
+  still checked by every run (`run-envelope-exceeds-slice`): the receipt judges the claim before the
+  write, the kernel judges the run.
+- `release-memory.json` must name exactly the applications PM2 holds (`release-memory-drift`), and PM2
+  must be readable (`release-memory-unjudged`).
+- `run-priorities.json` must parse as `node-run-priorities/v1` with each project named at most once.
+
+The file is written atomically, with mode 644; one identical to the installed one is not rewritten
+(`unchanged`). Before replacing an active file with different bytes, `node-policy` archives the
+previous bytes locally under `<stateRoot>/node-policy-history/` (bounded to the last 50 revisions per
+policy file), so manual `.bak` copies beside `/etc/stitchdevkit/` and external policy repositories are
+not needed.
+
+## Migration of the shared registry
+
+`run-admissions/v2` is not read by the old v1 reader. One cannot update one launcher and keep
+the old writers on the same root. Before the transition, stop admission in all participants,
+wait for the active runs to complete, check that the registry is empty and that no one holds the lock.
+All participants accept one version and one root. An empty v1 allows the first v2 write; a nonempty v1
+explicitly requires migration. The content of the lock file decides nothing: an empty, truncated or
+left-by-the-previous-protocol file holds nobody. A rollback requires the same stop of participants and a
+check of the state protocol.
+
+Review gates use a disposable admission root with the same memory/CPU/scratch/concurrency
+limits. Isolation of the check does not activate the v2 registry or host policy on a running node.
+
+## Confirmed boundaries
+
+A process lifetime is pinned by `observeProcessInstance` on Linux/Darwin; an injectable
+`readProcessIdentity(pid)` may provide a measured native identity. A live foreign PID and unavailable
+observation hold the slot: only proven absence, another boot epoch or another
+lifetime of the same PID releases it. Native Mac parity is not qualified by a check of the branch with
+fixtures.
+
+The lock file outlives its holders. Its mode is exactly 0640 regardless of the creator's umask: the
+file's owner sets it through its descriptor after opening (with umask 077, `open` would give 0600 and
+close the group out). The window between creating the file and this `fchmod` is microseconds; a second
+UID that opens the file inside it gets `EACCES`. A second UID from the file's group reads it and takes
+the lock through a read-only descriptor (`flock` does not require writing), without rewriting the trace;
+a UID outside the group gets `EACCES` at once, not a timeout. Confirmations are the
+`kernel-file-lock.test.ts` tests: a real UID 65534 and creation under `umask 077` in a subprocess.
+Running two UIDs without a common group is not qualified.
+The registry atomic writer keeps exact 0640 itself. The consumer does not perform a path chmod over the
+lock.
+
+The envelope on Linux/systemd sets the memory/CPU bound of the process tree. The slot applies only to
+connected launchers: unmanaged SSH/editor/root processes are not covered. A cgroup is not a security
+sandbox. Scratch is checked by measurements and gives a soft ceiling; writes outside and growth between
+measurements are not denied. The shared host installer remains the only owner of the hierarchy; this
+library does not create a second writer for systemd slice drop-ins.
+
+`measureDirectoryBytes` from the package is used for scratch admission and
+observation. One scanner ignores the directory/file links it finds and checks the directory
+identity before and after enumeration and member reads; a strict IO/type/identity failure keeps the cause
+and refuses instead of returning zero or a partial measurement. The root and the ancestors are trusted
+capabilities: portable pathname IO is not a descriptor-isolated sandbox against hostile
+replace-and-restore races. These are logical bytes and a soft measurement, not physically reclaimable
+space and not an atomic snapshot of a changing tree.
+
+The host policy passes preflight at its installer: measured resident peaks, a separate login/control
+reserve, editor tools, transient workload budgets and effective ancestor capacity. The sum of sibling
+ceilings does not by itself prove a physical reserve. One coverage inventory of all
+participants and a migration of the existing writer are needed; unknown paths refuse qualification
+rather than being counted as protected. Numeric ceilings and MemoryHigh are not chosen without
+representative peaks.
+
+## Preflight of the single host installer
+
+The installer keeps one inventory: process entrypoint, UID, lifetime class, current unit/cgroup,
+target parent, admission participant/version/root, measured peak and the source of the measurement.
+Login/control, resident services, editor tools and disposable builds are different classes.
+An unmanaged/root entrypoint remains an explicit uncovered path until an owner placement is assigned.
+A missing peak or an unknown entrypoint does not turn into zero consumption.
+
+For each branch of the hierarchy the effective limit and the current usage of all ancestors are checked.
+Availability is the minimum residual capacity along the path, including physical available memory;
+one ancestor's residual is not summed again for each child. The installer separately
+checks that simultaneous resident/editor/transient demands leave the measured
+login/control reserve. Sibling ceilings exceeding physical RAM do not by themselves pass this
+check. CPUQuota and soft scratch are checked separately; swap is not counted as RAM.
+
+The migration has two independent boundaries: the versions of the shared registry and the provisioning
+hierarchy. The single installer first pins the inventory and the target policy; all launchers stop
+new admission. It waits for whole-tree-empty of all active scopes and for the absence of a registry lock,
+checks the protocol compatibility of all participants and saves the previous configuration.
+An unconnected old writer blocks the transition. After quiescence the installer applies one
+hierarchy and the shared root, re-reads the actual effective units/drop-ins and only then
+resumes admission. A rollback passes the same quiescence boundary. No live session
+is moved or silently given a new ceiling.
+
+Qualification checks concurrent admission, descendant overshoot, cancellation/crash,
+release of the slot and independent SSH/control/serving reads before, during and after the offending
+scope. Such an isolated control qualifies the envelope; full host qualification additionally
+requires all real launcher participants, unmanaged coverage and representative peaks.
+This SDK creates no automatic provisioning writer or measured numeric ceilings.
+
+See also [release acceleration](release-acceleration.md) and
+[consumer breaking changes](../../packages/sdk/CONSUMER_BREAKING_CHANGES.md).
+
+## Disk reserve and the managed frozen installation
+
+The node-local `node-run-envelope/v2.policy` may declare `diskReserveBytes: 30000000000`
+(30 decimal GB) and `installCacheRoot`, an existing canonical absolute cache directory.
+These are optional fields of the sidecar policy, not a second manifest. They are not activated by
+installing the package. RAM/headroom/cgroup enforcement is kept independently of disk admission.
+
+Under the shared admission lock the engine measures the `statfs` of the **scratch filesystem**, saves
+its device identity and the full scratch allocation. A new run requires:
+
+```text
+freeBytes >= diskReserveBytes + sum(held bytes on this filesystem) + requested scratch bytes
+```
+
+Bytes of other filesystems are not summed. Issued allocations are subtracted in full,
+including when part of them is already written: this is a conservative margin, without trusting an
+estimate of the remaining consumption. An unknown active allocation with the reserve enabled is
+`run-admission-disk-unverifiable`; a shortage is `run-admission-disk-insufficient` with the exact
+filesystem/free/reserve/held/requested/required bytes. An IO failure yields no admission.
+The guard re-checks the filesystem before the payload and measures the current free reserve
+during the run; losing the reserve yields `run-workload-disk-reserve-exceeded`.
+
+For a full install→build, the consumer adds to the existing SDK/installed request:
+
+```json
+{
+  "install": { "boundaries": ["/tmp/example-workload/project"] }
+}
+```
+
+A boundary is a workspace root with its own regular `bun.lock`, entirely inside the declared
+scratch. All boundaries are checked before the first installation; a workspace subdirectory without
+its own lock cannot lead to a prune of the parent source tree. The engine runs
+`bun install --frozen-lockfile`, checks that the lock bytes are unchanged, then `bun prune`,
+checks the lock again and starts the main payload. On an install failure prune is not called;
+on a prune failure the payload is not started. Prune gets no production/omit/filter flags.
+Install diagnostics go to stderr; binary stdout remains the payload channel.
+
+The managed install uses the node-declared cache with an automatically held `writer` lease;
+without a declaration, its own temporary cache under `scratch/node_modules/.cache`.
+This cache is deleted after a successful installation; primary/cleanup failures are kept separately.
+After a failure it stays inside the disposable tree until the owning cleanup: the absence of
+runner cleanup evidence does not allow deleting a cache under a potentially live writer.
+The managed install explicitly sets `BUN_INSTALL_GLOBAL_STORE=0`: this contract does not activate the
+global virtual store and does not implement its GC. Workspace/dev/optional/native/patch dependency
+retention belongs to [the standard Bun prune](https://bun.com/docs/pm/cli/prune).
+A shared store requires a separate consumer pilot under
+[the Bun contract](https://bun.com/docs/pm/global-store), including long-lived references.
+
+The cold release candidate, the isolated local-check candidate and the direct source-gate workspace
+use the same managed install/prune for an exact declared `bun install --frozen-lockfile`.
+Custom install commands keep their declared semantics; automatic prune does not extend them.
+An editable development source and an active serving workspace are not disposable boundaries.
+
+Maintenance is connected through an existing `node-workload-run` request with
+`cacheAccess: "maintenance"`; install writers get `cacheAccess: "writer"` automatically.
+Both kinds of lease exclude each other and other writers on the same canonical cache.
+Both are held until a proven whole-cgroup cleanup, including cancellation and a supervisor crash;
+an unverifiable scope does not give up the lease. The cache must be on the reserved scratch filesystem:
+otherwise `run-admission-cache-filesystem-mismatch`. An identity replacement before the payload is a
+refusal. The payload gets this cache's `BUN_INSTALL_CACHE_DIR`. Cache deletion semantics, including
+the check of live global-store links, stay with the maintenance owner; admission does not allow
+deleting data and does not prove the absence of serving references.
+
+Before activation the operator drains the participants of the old registry, updates all node
+launchers to one contract generation and moves finite install/build/maintenance
+to `runNodeWorkload`/`node-workload-run`. A process-slot-only `nodeRunAdmission` with a declared
+disk reserve refuses with `run-admission-resource-scope-required`: a supervisor lifetime does not
+prove that all writers have finished. Uncomposed install/retention processes are not coordinated by this
+contract and must be migrated **before** activation.
+
+The reserve is an atomic admission and a periodic observation, not a filesystem quota.
+Writes between checks, consumption by other processes and writes outside the declared scratch/cache
+cannot be strictly forbidden by this mechanism; a hard reserve requires an owning filesystem
+quota. The shared cache is accounted on the same filesystem, but its growth outside scratch is not
+separately bounded by a per-directory quota. Do not pass admission evidence off as proof that
+the physical disk cannot be exhausted by arbitrary external writes.
+
+## What DevKit leaves on disk and how it is seen
+
+Bun unpacks a package into `.<hash>-<n>.<name>` in a temporary directory (`BUN_TMPDIR`) and only then
+moves it into the cache; an installation stopped between these steps (a deadline, a kill) leaves the
+directory there. In `/tmp` nobody accounts for it. So every installation DevKit starts gets a temporary
+directory inside something that is deleted together with it:
+
+- the managed frozen installation (`runManagedFrozenInstall`) — `node_modules/.cache/bun-temporary`
+  inside the disposable scratch;
+- the installation during a consumer update — `bun-temporary` under the transaction's staging root
+  (`update-stages/update-stage-*` in the node's update state directory, outside the consumer tree),
+  which is deleted together with it and remains only after an incomplete rollback; the path is named in
+  the error. A staging root inside the tree is forbidden: an unpacked git dependency is thousands of
+  untracked files that Git and the editor see.
+
+Run directories (the other `acquireRunScratch` prefixes) lie under one account root
+`<tmpdir>/stitchdevkit-<uid>` (mode 0700) and are removed with the run; those left by a killed run are
+removed by the next run of the same prefix. The owner is recorded in the `.run-scratch-owner.json`
+marker as a pid and a `ProcessInstance` (boot, namespace, start tick), and `probeProcessOwner` decides:
+the pid is gone, another boot or the pid is taken by another process — there is no owner; the identity
+is not established — the directory stays, and the reason is written to stderr. A run as root for a gate
+account takes scratch in that account's root (`owner`), so the account can enter it and remove the
+leftover. The project preparation cache is bounded by the project's `prepareCache.retainedEntries`, and
+the `prunePrepareCache` pass removes old entries; the scratch of a completed transaction is reclaimed by
+`scratch-reclaim`.
+
+`bun run status` prints a `devkit footprint` line: the number and size of run directories (entries of
+the accounts' scratch roots) and of DevKit unpack directories (`.<hex>-<n>.stitchdevkit`) in the
+temporary directory (unpacks of other packages separately, `foreignInstallDebris`), the size of the
+`~/.cache/stitchdevkit` cache and the size of release transactions under the owner profile's
+`stateRoot`. A place that could not be measured makes the line `unknown`, not a smaller number.
+The same measurement without changes on disk is returned by `bun scripts/status-footprint.ts --json`
+(schema `devkit-footprint/v1`; roots the reader cannot list are named in `unreadableRoots` and are not
+counted as empty); it has no command that deletes.
+
+## Native retention of run scratch
+
+`acquireRunScratch` holds a shared kernel flock on the actual child directory before returning it. The descriptor remains open throughout use and cleanup; normal exit, cancellation and process death release it. Native systemd-tmpfiles retention may target the account root because its cleaner skips locked child directories. The age rule is DevKit's too: the Linux node installer writes `/etc/tmpfiles.d/stitchdevkit-scratch.conf` with `e /tmp/stitchdevkit-<uid> - - - 72h` for root's scratch root and every `/tmp/stitchdevkit-<uid>` owned by the uid it is named after (`host-apps/install/scratch-retention.ts`), and the system's own `systemd-tmpfiles-clean.timer` applies it. A directory of that name owned by another uid is not aged. The SDK ProcessInstance marker and liveness sweep remove what dead runs left sooner, on the account's next run. A marker alone does not protect a directory from native age cleanup. Native retention is qualified on Linux; the shared lock primitive also supports Darwin, which has no systemd-tmpfiles.

@@ -1,0 +1,287 @@
+import { canonicalDigest, canonicalJson } from '../../../src/index.ts';
+import { buildDataFingerprintId } from '../build/build-data.ts';
+import { resolveBuildMode } from '../build/build-mode.ts';
+import { assertCommandResourceIdentity } from '../build/build-resource-identity.ts';
+import {
+  type ProductArtifact,
+  type ProductPublication,
+  type ProductRelease,
+  productPublicationTargetDigest,
+} from '../product/product-release-contract.ts';
+import {
+  assertProductReleaseTag,
+  inspectProductRelease,
+} from '../product/product-release-preflight.ts';
+import {
+  assertSameProductRelease,
+  publishProductRelease,
+  readProductReleaseRegistry,
+  sealProductReleaseTarget,
+} from '../product/product-release-registry.ts';
+import { readProductReleaseContent } from '../release/content.ts';
+import {
+  assertReleaseContentIdentity,
+  assertReleaseContentNotes,
+} from '../release/content-contract.ts';
+import { resolveBuildInputFingerprints } from './build-inputs.ts';
+import { hashOutputTrees } from './candidate.ts';
+import type { ArtifactOperationEvidence, ReleaseMetadata } from './evidence-schema.ts';
+import { createReleaseLayout } from './layout.ts';
+import { readReleaseMetadata } from './metadata.ts';
+import type { ReleaseOptions } from './options-schema.ts';
+import { assertPreparedPlanDigest } from './previous-verification.ts';
+import type { ReusedOutputBindingMap } from './reused-output.ts';
+import { adoptedArtifactGateEvidence } from './stages/prepare-transport-evidence.ts';
+
+export async function preflightEngineProductRelease(
+  options: ReleaseOptions,
+  fingerprints?: Record<string, string>,
+): Promise<ProductRelease | undefined> {
+  const declaration = options.project.productRelease;
+  if (!declaration) return undefined;
+  if (declaration.unit.kind === 'application' && !options.project.runtimeManifest)
+    throw new Error('product-application-requires-runtime-manifest');
+  if (options.snapshotBase !== null)
+    throw new Error('product-release-requires-committed-source');
+  const result = await inspectProductRelease({
+    repositoryRoot: options.project.repositoryRoot,
+    sha: options.sha,
+    unit: declaration.unit,
+    registryFile: declaration.registryFile,
+    buildInputIds: productBuildInputIds(options),
+    buildInputFingerprints:
+      fingerprints ??
+      (await resolveBuildInputFingerprints(options, { allowPendingContent: true })),
+  });
+  if ('reason' in result) throw new Error(result.reason);
+  if (result.status === 'unchanged')
+    throw new Error(
+      `product-release-unchanged: deploy published source ${result.release.identity.sha}, not documentation-only source ${options.sha}`,
+    );
+  await assertProductReleaseTag(options.project.repositoryRoot, result.release);
+  if (options.deploymentInstall) {
+    if (result.status !== 'retry')
+      throw new Error('deployment-install-publication-missing');
+    assertSameProductRelease(
+      options.deploymentInstall.publication.release,
+      result.release,
+    );
+  }
+  const releaseContent = await readProductReleaseContent({
+    repositoryRoot: options.project.repositoryRoot,
+    sha: options.sha,
+    unit: declaration.unit,
+  });
+  assertReleaseContentIdentity(releaseContent, {
+    sha: options.sha,
+    version: result.release.version,
+    unitId: declaration.unit.id,
+  });
+  assertReleaseContentNotes(releaseContent);
+  return result.release;
+}
+
+/** Expected input scope comes from declarations, never from measured fingerprint keys. */
+export function productBuildInputIds(options: ReleaseOptions): string[] {
+  const declared = options.project.buildInputs.map((provider) => provider.id);
+  const selected = options.plan?.buildInputProviderIds ?? declared;
+  if (selected.some((id) => !declared.includes(id)))
+    throw new Error('product-build-input-provider-not-declared');
+  const data =
+    resolveBuildMode(options.project) === 'portable-artifact'
+      ? options.project.buildData.map((item) => buildDataFingerprintId(item.id))
+      : [];
+  const ids = [...selected, ...data];
+  if (new Set(ids).size !== ids.length) throw new Error('duplicate-product-build-input');
+  return ids.sort();
+}
+
+export async function assertPublishedOutputTrees(input: {
+  root: string;
+  project: ReleaseOptions['project'];
+  sha: string;
+  artifact: ProductArtifact;
+}): Promise<void> {
+  const trees = await hashOutputTrees(input.root, Object.keys(input.artifact.outputs), {
+    project: input.project,
+  });
+  const actual = Object.fromEntries(
+    Object.entries(trees).map(([output, digest]) => [output, { sha: input.sha, digest }]),
+  );
+  if (canonicalJson(actual) !== canonicalJson(input.artifact.outputs))
+    throw new Error('deployment-install-artifact-does-not-match-published-outputs');
+}
+
+/** Only a candidate from these approved outputs may skip adoption on retry. */
+export async function assertPreparedInstallation(
+  options: ReleaseOptions,
+  metadata: ReleaseMetadata,
+): Promise<void> {
+  const install = options.deploymentInstall;
+  const target = options.project.productRelease?.target;
+  if (!install || !target) return;
+  const artifact = install.publication.artifacts.find((entry) => entry.target === target);
+  if (
+    !artifact ||
+    metadata.sha !== options.sha ||
+    !metadata.productRelease ||
+    productPublicationTargetDigest(metadata.productRelease, target) !==
+      productPublicationTargetDigest(install.publication, target) ||
+    !options.releaseArtifact ||
+    canonicalJson(metadata.gateEvidence) !==
+      canonicalJson(await adoptedArtifactGateEvidence(options.releaseArtifact, options))
+  )
+    throw new Error('deployment-install-prepared-candidate-conflict');
+  if (options.plan) assertPreparedPlanDigest(metadata, canonicalDigest(options.plan));
+  assertCommandResourceIdentity(options.project, metadata);
+  await assertPublishedOutputTrees({
+    root: createReleaseLayout(options).releaseRoot,
+    project: options.project,
+    sha: options.sha,
+    artifact,
+  });
+}
+
+export async function publishEngineProductRelease(input: {
+  options: ReleaseOptions;
+  fingerprints: Record<string, string>;
+  outputs: string[];
+  reused: ReusedOutputBindingMap;
+  copiedReusedOutputs: string[];
+  previousSha: string | null;
+  operations?: ArtifactOperationEvidence[];
+}): Promise<ProductPublication | undefined> {
+  const declaration = input.options.project.productRelease;
+  if (!declaration) return undefined;
+  const measure = async <T>(
+    id: ArtifactOperationEvidence['id'],
+    action: () => Promise<T>,
+  ): Promise<T> => {
+    const started = performance.now();
+    try {
+      return await action();
+    } finally {
+      input.operations?.push({
+        id,
+        durationMs: Math.round(performance.now() - started),
+        bytes: null,
+        source: 'measured',
+      });
+    }
+  };
+  const release = await measure('product-preflight', () =>
+    preflightEngineProductRelease(input.options, input.fingerprints),
+  );
+  if (!release) throw new Error('product-release-declaration-missing');
+  const layout = createReleaseLayout(input.options);
+  const trees = await measure('product-output-hashing', () =>
+    hashOutputTrees(layout.releaseRoot, input.outputs, {
+      project: input.options.project,
+    }),
+  );
+  const outputs: ProductArtifact['outputs'] = Object.fromEntries(
+    Object.entries(trees).map(([output, digest]) => [
+      output,
+      { sha: input.options.sha, digest },
+    ]),
+  );
+  if (input.copiedReusedOutputs.length > 0) {
+    if (!input.previousSha) throw new Error('product-reuse-requires-previous-release');
+    const previous = await retainedProductRelease({
+      ...input.options,
+      sha: input.previousSha,
+    });
+    const prior = previous?.artifacts.find(
+      (artifact) => artifact.target === declaration.target,
+    );
+    for (const output of input.copiedReusedOutputs) {
+      const identity = prior?.outputs[output];
+      if (!identity || 'processes' in identity || identity.digest !== trees[output])
+        throw new Error(`product-reused-output-evidence-mismatch: ${output}`);
+      outputs[output] = identity;
+    }
+  }
+  for (const [output, binding] of Object.entries(input.reused)) {
+    const processes = Object.fromEntries(
+      Object.entries(binding.processes).map(([name, source]) => [
+        name,
+        { sha: source.sha, digest: source.digest },
+      ]),
+    );
+    for (const name of input.options.plan?.processes ?? []) {
+      if (input.options.plan?.processOutputs[name]?.includes(output) && trees[output])
+        processes[name] = { sha: input.options.sha, digest: trees[output] };
+    }
+    outputs[output] = { processes };
+  }
+  const artifact: ProductArtifact = {
+    target: declaration.target,
+    platform: {
+      os: process.platform,
+      arch: process.arch,
+      runtime: `bun@${Bun.version}`,
+    },
+    outputs,
+  };
+  const installation = input.options.deploymentInstall;
+  if (installation) {
+    const publication = installation.publication;
+    const expected = publication.artifacts.find(
+      (entry) => entry.target === artifact.target,
+    );
+    if (!expected || canonicalJson(expected) !== canonicalJson(artifact))
+      throw new Error('deployment-install-published-outputs-changed');
+    return publication;
+  }
+  return measure('product-publication', () =>
+    publishProductRelease({
+      registryFile: declaration.registryFile,
+      release,
+      artifact,
+      provisional: true,
+    }),
+  );
+}
+
+export async function sealEngineProductRelease(options: ReleaseOptions): Promise<void> {
+  const declaration = options.project.productRelease;
+  if (!declaration || options.deploymentInstall) return;
+  const metadata = await readReleaseMetadata(createReleaseLayout(options));
+  if (!metadata.productRelease) return;
+  await sealProductReleaseTarget({
+    registryFile: declaration.registryFile,
+    unitId: metadata.productRelease.release.unit.id,
+    version: metadata.productRelease.release.version,
+    target: declaration.target,
+  });
+}
+
+export async function retainedProductRelease(
+  options: ReleaseOptions,
+): Promise<ProductPublication | undefined> {
+  if (!options.project.productRelease) return undefined;
+  const layout = createReleaseLayout(options);
+  const metadata = await readReleaseMetadata(layout);
+  const evidence = metadata.productRelease;
+  if (evidence && evidence.release.unit.id !== options.project.productRelease.unit.id)
+    throw new Error('product-runtime-unit-mismatch');
+  if (!evidence || evidence.release.identity.sha !== options.sha)
+    throw new Error('product-runtime-evidence-missing-or-wrong-source');
+  const registry = await readProductReleaseRegistry(
+    options.project.productRelease.registryFile,
+  );
+  if (registry.status === 'unknown') throw new Error(registry.reason);
+  const published = registry.publications.find(
+    (entry) =>
+      entry.release.unit.id === evidence.release.unit.id &&
+      entry.release.version === evidence.release.version,
+  );
+  if (!published) throw new Error('product-runtime-version-not-published');
+  assertSameProductRelease(published.release, evidence.release);
+  const target = options.project.productRelease.target;
+  const actual = published.artifacts.find((artifact) => artifact.target === target);
+  const expected = evidence.artifacts.find((artifact) => artifact.target === target);
+  if (!actual || !expected || canonicalJson(actual) !== canonicalJson(expected))
+    throw new Error('product-runtime-artifact-conflict');
+  return evidence;
+}

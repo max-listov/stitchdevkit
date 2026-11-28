@@ -1,0 +1,257 @@
+import { readFile } from 'node:fs/promises';
+import path from 'node:path';
+import { z } from 'zod';
+import type { loadSelf } from './accountability/inspect.ts';
+import { readBoundedRegularFileOrNull } from './bounded-file.ts';
+import { resolveConsumerInstallRoots } from './consumer-install-roots.ts';
+import { inspectConsumerSdkDependencies } from './consumer-sdk-dependencies.ts';
+import { type DoctorCheck, fileState } from './doctor-schema.ts';
+import { readGateAttestation } from './gate-attestation.ts';
+import { parseJsonOrNull } from './json-text.ts';
+import { DEVKIT_PACKAGE_NAME } from './package-identity.ts';
+import {
+  describeStitchkitInstallations,
+  findStitchkitInstallations,
+} from './stitchkit-installations.ts';
+
+const ScriptsSchema = z.object({ scripts: z.record(z.string(), z.string()) });
+
+/**
+ * The passport in the shape `check` reads: the directories to scan declared. Judged on the file
+ * alone (the quality module judges the rest when `check` runs), never rewritten.
+ */
+export async function qualityPassportCheck(root: string): Promise<DoctorCheck | null> {
+  const text = await readBoundedRegularFileOrNull(path.join(root, '.passport.json'));
+  if (text === null) return null;
+  const written = PassportShapeSchema.safeParse(parseJsonOrNull(text));
+  const rules = written.success ? written.data.rules : undefined;
+  const actions = [
+    ...(rules?.scan?.roots === undefined
+      ? ['declare rules.scan.roots in .passport.json, the directories with source']
+      : []),
+  ];
+  return actions.length === 0
+    ? {
+        id: 'quality-passport',
+        status: 'passed',
+        blocking: true,
+        detail: '.passport.json declares what to scan and defers rules by reason',
+      }
+    : {
+        id: 'quality-passport',
+        status: 'failed',
+        blocking: true,
+        detail: `.passport.json is not in the shape \`devkit-quality check\` reads: ${actions.join('; ')}`,
+      };
+}
+
+const PassportShapeSchema = z.looseObject({
+  rules: z
+    .looseObject({
+      scan: z.looseObject({ roots: z.array(z.string()).optional() }).optional(),
+    })
+    .optional(),
+});
+
+/**
+ * Whether the last complete gate run on this machine ran `devkit-quality check` to exit 0 at the
+ * consumer root. The answer is the run's own witness, written by Quality into the gate attestation;
+ * nothing of the gate's commands is read, so the shape of the gate (a script, a task runner, a nested
+ * shell) does not matter. Which tree that run proved is the dependency state's word, not this check's.
+ */
+export async function qualityGateCheck(attestationPath: string): Promise<DoctorCheck> {
+  const attestation = await readGateAttestation(attestationPath);
+  if (attestation === null)
+    return {
+      id: 'quality-gate',
+      status: 'failed',
+      blocking: false,
+      detail:
+        'quality gate cannot be established: the gate has no attestation of the current schema (never run, or written by an older DevKit); run the gate again with `devkit-verify`, which records whether `devkit-quality check` ran at the consumer root',
+    };
+  const { quality } = attestation;
+  return quality.witnessed
+    ? {
+        id: 'quality-gate',
+        status: 'passed',
+        blocking: false,
+        detail: `Quality gate: devkit-quality check ${quality.version} passed at the consumer root in the gate run finished ${attestation.finishedAt}`,
+      }
+    : {
+        id: 'quality-gate',
+        status: 'failed',
+        blocking: false,
+        detail: `quality gate is not witnessed: no \`devkit-quality check\` finished with exit 0 at the consumer root during the gate run finished ${attestation.finishedAt}; add it to the gate at the root (a check in a workspace package does not count), then run \`devkit-verify\` again`,
+      };
+}
+
+/** The programs a node installs; a project's `node_modules/.bin` never holds them since 0.227. */
+const NODE_PROGRAMS = [
+  'devkit',
+  'apps',
+  'node-epoch',
+  'node-maintenance-receipt-read',
+  'node-release-log-follow',
+  'node-workload-run',
+  'node-workload-guard',
+];
+
+/**
+ * A script that calls a node program while the project's own `.bin` still holds a copy of it. `bun run`
+ * puts `node_modules/.bin` first, so the script meets the copy an earlier package left and not the
+ * program the node installed, and the controller refuses the copy. Two ways out, both named.
+ */
+export async function shadowedNodeCommandsCheck(root: string): Promise<DoctorCheck> {
+  const scripts = ScriptsSchema.safeParse(
+    parseJsonOrNull(await readFile(path.join(root, 'package.json'), 'utf8')),
+  );
+  const commands = Object.entries(scripts.success ? scripts.data.scripts : {});
+  const shadowed: string[] = [];
+  for (const name of NODE_PROGRAMS) {
+    if ((await fileState(path.join(root, 'node_modules/.bin', name))).status === 'absent')
+      continue;
+    const callers = commands
+      .filter(([, command]) => new RegExp(`(^|[\\s;&|(])${name}(\\s|$)`).test(command))
+      .map(([script]) => script);
+    if (callers.length > 0) shadowed.push(`${name} (scripts: ${callers.join(', ')})`);
+  }
+  return shadowed.length === 0
+    ? {
+        id: 'shadowed-node-commands',
+        status: 'passed',
+        blocking: false,
+        detail: 'no script meets a copy of a node program in node_modules/.bin',
+      }
+    : {
+        id: 'shadowed-node-commands',
+        status: 'failed',
+        blocking: false,
+        detail: `node_modules/.bin holds a copy of ${shadowed.join('; ')}, which \`bun run\` runs instead of the program the node installed: install the current stitchdevkit (\`bun install\`), which ships none, or call the program by the node's own path`,
+      };
+}
+
+/**
+ * That the program the release builds from `scripts/release/runner.ts` reaches one installation of
+ * StitchKit after canonical bare-import binding. Explicit foreign installations cannot share
+ * its native loader; this names the first import to each.
+ */
+export async function stitchkitInstallationsCheck(
+  root: string,
+): Promise<DoctorCheck | null> {
+  const entrypoint = path.join(root, 'scripts/release/runner.ts');
+  if ((await fileState(entrypoint)).status !== 'ok') return null;
+  let directory = path.dirname(entrypoint);
+  let devkitRoot: string | undefined;
+  for (;;) {
+    const candidate = path.join(directory, 'node_modules', DEVKIT_PACKAGE_NAME);
+    if ((await fileState(candidate)).status === 'ok') {
+      devkitRoot = candidate;
+      break;
+    }
+    const parent = path.dirname(directory);
+    if (parent === directory || directory === root) break;
+    directory = parent;
+  }
+  const installations = findStitchkitInstallations({
+    entrypoint,
+    ...(devkitRoot === undefined ? {} : { devkitRoot }),
+  });
+  const second = describeStitchkitInstallations(installations);
+  return second === null
+    ? {
+        id: 'stitchkit-installations',
+        status: 'passed',
+        blocking: false,
+        detail:
+          installations.length === 0
+            ? 'the release program imports no StitchKit of its own'
+            : 'the release program reaches a single installation of StitchKit',
+      }
+    : {
+        id: 'stitchkit-installations',
+        status: 'failed',
+        blocking: false,
+        detail: second,
+      };
+}
+
+/** What the project declares of its own checks: the SDK dependencies, the Quality gate and passport, the node programs. */
+export async function projectChecks(
+  root: string,
+  loaded: Awaited<ReturnType<typeof loadSelf>>,
+): Promise<{ checks: DoctorCheck[]; nextStep: string | undefined }> {
+  const checks: DoctorCheck[] = [];
+  const { nextStep, ...dependencies } = await inspectConsumerSdkDependencies(loaded);
+  checks.push({ id: 'sdk-dependencies', ...dependencies });
+
+  checks.push(await qualityGateCheck(loaded.attestationPath));
+  const passport = await qualityPassportCheck(root);
+  if (passport) checks.push(passport);
+  checks.push(await shadowedNodeCommandsCheck(root));
+  const stitchkit = await stitchkitInstallationsCheck(root);
+  if (stitchkit) checks.push(stitchkit);
+  return { checks, nextStep };
+}
+
+/** The package boundaries have lockfiles and the project has a command that verifies it. */
+export async function workspaceChecks(
+  root: string,
+  loaded: Awaited<ReturnType<typeof loadSelf>>,
+): Promise<{
+  checks: DoctorCheck[];
+  installRoots: readonly string[];
+  rootScripts: Record<string, string>;
+  verifyScript: string | undefined;
+}> {
+  const checks: DoctorCheck[] = [];
+  const { roots: installRoots } = await resolveConsumerInstallRoots(
+    root,
+    loaded.dependencies.flatMap((entry) => entry.packageFiles),
+  );
+  const missingLocks: string[] = [];
+  const unreadableLocks: string[] = [];
+  for (const installRoot of installRoots) {
+    const lock = await fileState(path.join(installRoot, 'bun.lock'));
+    const where = path.relative(root, installRoot) || '.';
+    if (lock.status === 'absent') missingLocks.push(where);
+    if (lock.status === 'unavailable') unreadableLocks.push(where);
+  }
+  checks.push({
+    id: 'lockfiles',
+    status: missingLocks.length + unreadableLocks.length === 0 ? 'passed' : 'failed',
+    blocking: true,
+    detail:
+      missingLocks.length + unreadableLocks.length === 0
+        ? 'every package boundary has bun.lock'
+        : [
+            ...(missingLocks.length > 0
+              ? [`missing bun.lock in: ${missingLocks.join(', ')}`]
+              : []),
+            ...(unreadableLocks.length > 0
+              ? [`bun.lock cannot be read in: ${unreadableLocks.join(', ')}`]
+              : []),
+          ].join('; '),
+  });
+
+  const rootPackage = z
+    .object({ scripts: z.record(z.string(), z.string()).optional() })
+    .parse(JSON.parse(await readFile(path.join(root, 'package.json'), 'utf8')));
+  /* The command that verifies is the package's own `devkit-verify`, or a script of the project that calls `verifySelf`. */
+  const canonicalVerifyScript = Object.entries(rootPackage.scripts ?? {}).find(
+    ([, command]) => command.includes('verifySelf') || command.includes('devkit-verify'),
+  );
+  checks.push({
+    id: 'verification-command',
+    status: canonicalVerifyScript ? 'passed' : 'failed',
+    blocking: true,
+    detail: canonicalVerifyScript
+      ? `verification command: bun run ${canonicalVerifyScript[0]}`
+      : 'no root script invokes devkit-verify or verifySelf',
+  });
+  return {
+    checks,
+    installRoots: [...installRoots],
+    rootScripts: rootPackage.scripts ?? {},
+    verifyScript: canonicalVerifyScript?.[0],
+  };
+}

@@ -1,0 +1,167 @@
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+import { writeFileAtomic } from 'stitchkit/files';
+import { z } from 'zod';
+import {
+  commandText,
+  DEVKIT_PACKAGE_NAME,
+  packageArchiveName,
+  runFiniteCommand,
+} from '../../../../src/index.ts';
+import {
+  NodeUpdateCancellationSchema,
+  NodeUpdateCancelled,
+  NodeUpdateCancelledInstallSchema,
+} from './cancellation.ts';
+import type { NodeUpdateAuthority, NodeUpdateStage } from './contract.ts';
+import { readNodeUpdateInstallFailure } from './install-terminal.ts';
+import { NodeUpdateRefusal } from './refusal.ts';
+import { nodeUpdateChildEnvironment } from './verification.ts';
+
+export type NodeSurfaceApply = (input: {
+  version: string;
+  suiteRoot: string;
+  scratchRoot: string;
+  targetRoot: string;
+  authority?: NodeUpdateAuthority;
+  homeDirectory?: string;
+  signal?: AbortSignal;
+  onStage?: (stage: NodeUpdateStage, state: 'started' | 'completed') => void;
+  beforeSwitch?: () => Promise<void>;
+}) => Promise<{ ok: boolean; detail: string }>;
+
+/** The bound of `bun add` of the candidate archive, which compiles the surface. */
+export const NODE_UPDATE_COMPILE_TIMEOUT_MS = 15 * 60_000;
+/**
+ * The bound of the candidate's `apps-install`: its own switch, readiness proof and rollback. It is
+ * the only bound an operation inside `install` answers to; the overall deadline only asks it to
+ * cancel (`cancellation.json`), which it honours before the switch and not during it.
+ */
+export const NODE_UPDATE_INSTALL_TIMEOUT_MS = 15 * 60_000;
+
+/** A program inside the candidate package, by the name its `entrypoints` declare it under. */
+async function candidateEntrypoint(packageRoot: string, name: string): Promise<string> {
+  const root = path.join(packageRoot, 'node_modules', DEVKIT_PACKAGE_NAME);
+  const metadata = z
+    .object({ entrypoints: z.record(z.string(), z.string()) })
+    .parse(JSON.parse(await readFile(path.join(root, 'package.json'), 'utf8')));
+  const target = metadata.entrypoints[name];
+  if (target === undefined)
+    throw new NodeUpdateRefusal('candidate-package-failed', {
+      cause: new Error(`The candidate package declares no ${name} entrypoint`),
+    });
+  return path.join(root, target);
+}
+
+/** The candidate's own installer owns switch, readiness proof and rollback. */
+export function nodeSurfaceApply(runtime: string): NodeSurfaceApply {
+  return async (input) => {
+    const packageRoot = path.join(input.scratchRoot, 'package');
+    await mkdir(packageRoot, { recursive: true });
+    await writeFile(
+      path.join(packageRoot, 'package.json'),
+      `${JSON.stringify({ name: 'stitchdevkit-surface-update', private: true })}\n`,
+    );
+    const env = {
+      ...nodeUpdateChildEnvironment({ ...input, runtime }),
+      BUN_INSTALL_CACHE_DIR: path.join(input.scratchRoot, 'cache'),
+    };
+    input.onStage?.('compile', 'started');
+    const added = await runFiniteCommand({
+      argv: [
+        runtime,
+        'add',
+        path.join(
+          input.suiteRoot,
+          packageArchiveName(DEVKIT_PACKAGE_NAME, input.version),
+        ),
+      ],
+      cwd: packageRoot,
+      environment: { declared: env },
+      descendants: 'terminate-after-leader',
+      output: { capture: { maxBytes: 1024 ** 2 } },
+      timeoutMs: NODE_UPDATE_COMPILE_TIMEOUT_MS,
+      ...(input.signal ? { signal: input.signal } : {}),
+    });
+    if (added.exitCode !== 0)
+      throw new NodeUpdateRefusal('candidate-package-failed', {
+        cause: new Error(commandText(added, 'stderr', { trim: false })),
+      });
+    input.onStage?.('compile', 'completed');
+    input.signal?.throwIfAborted();
+    await input.beforeSwitch?.();
+    input.signal?.throwIfAborted();
+    input.onStage?.('install', 'started');
+    const authorityFile = path.join(input.scratchRoot, 'expected-authority.json');
+    if (input.authority)
+      await writeFileAtomic(authorityFile, JSON.stringify(input.authority), {
+        mode: 0o600,
+      });
+    const cancellationFile = path.join(input.scratchRoot, 'cancellation.json');
+    let cancellationWrite = Promise.resolve();
+    let cancellationWriteError: unknown;
+    const cancel = () => {
+      cancellationWrite = writeFileAtomic(
+        cancellationFile,
+        JSON.stringify(
+          NodeUpdateCancellationSchema.parse({
+            schema: 'node-update-cancellation/v1',
+            requested: true,
+          }),
+        ),
+        { mode: 0o600 },
+      ).catch((error: unknown) => {
+        cancellationWriteError = error;
+      });
+    };
+    input.signal?.addEventListener('abort', cancel, { once: true });
+    if (input.signal?.aborted) cancel();
+    // Controlled cancellation waits for the installer-owned terminal transaction.
+    let applied: { ok: boolean; detail: string };
+    try {
+      const installed = await runFiniteCommand({
+        argv: [
+          runtime,
+          await candidateEntrypoint(packageRoot, 'apps-install'),
+          '--target-root',
+          input.targetRoot,
+          ...(input.authority ? ['--expected-authority', authorityFile] : []),
+          '--cancellation-file',
+          cancellationFile,
+          ...(input.homeDirectory ? ['--home-directory', input.homeDirectory] : []),
+        ],
+        cwd: packageRoot,
+        environment: { declared: env },
+        // The candidate installer finishes its own switch before it exits; nothing may outlive it.
+        descendants: 'terminate-after-leader',
+        output: { capture: { maxBytes: 1024 ** 2 } },
+        timeoutMs: NODE_UPDATE_INSTALL_TIMEOUT_MS,
+      });
+      input.onStage?.('install', 'completed');
+      if (installed.exitCode === 130) {
+        const terminal = NodeUpdateCancelledInstallSchema.parse(
+          JSON.parse(commandText(installed, 'stdout', { trim: false })),
+        );
+        if (terminal.status === 'cancelled') throw new NodeUpdateCancelled();
+      }
+      if (installed.exitCode !== 0) {
+        throw readNodeUpdateInstallFailure(installed.stdout, installed.stderr);
+      }
+      applied = {
+        ok: installed.exitCode === 0,
+        detail:
+          installed.exitCode === 0
+            ? 'candidate installation verified'
+            : 'candidate installation failed; installer recovery completed or reported failure',
+      };
+    } finally {
+      input.signal?.removeEventListener('abort', cancel);
+      await cancellationWrite;
+    }
+    if (cancellationWriteError)
+      throw new NodeUpdateRefusal('cancellation-request-failed', {
+        cause: cancellationWriteError,
+      });
+    return applied;
+  };
+}

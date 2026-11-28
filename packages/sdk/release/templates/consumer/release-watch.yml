@@ -1,0 +1,163 @@
+# A witness only: no checkout, toolchain setup, repository files or consumer
+# commands. Production attempts are the sole release verdict. GitHub Deployment
+# status can prove only that the operator did not invoke the launcher.
+name: Release watch
+run-name: release-watch · ${{ inputs.releaseName }} · ${{ inputs.invocationId }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: Exact source SHA (attribute, not correlation identity)
+        required: true
+        type: string
+      releaseName:
+        description: Human-readable release name
+        required: true
+        type: string
+      runtimeRoot:
+        description: Production runtime root
+        required: true
+        type: string
+      dispatchedAt:
+        description: Operator dispatch timestamp (display only)
+        required: true
+        type: string
+      invocationId:
+        description: Exact operator invocation UUID
+        required: true
+        type: string
+      deploymentId:
+        description: GitHub Deployment carrying typed operator status
+        required: true
+        type: string
+
+permissions:
+  contents: none
+  deployments: read
+
+concurrency:
+  group: release-watch-${{ inputs.invocationId }}
+  cancel-in-progress: false
+
+jobs:
+  watch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - name: Configure production SSH
+        env:
+          SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
+          SSH_USER: ${{ secrets.SSH_USER }}
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          SSH_KNOWN_HOSTS: ${{ secrets.SSH_KNOWN_HOSTS }}
+        run: |
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$SSH_PRIVATE_KEY" > ~/.ssh/id_ed25519
+          chmod 600 ~/.ssh/id_ed25519
+          test -n "$SSH_KNOWN_HOSTS"
+          printf '%s\n' "$SSH_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          chmod 600 ~/.ssh/known_hosts
+          printf 'Host prod\n  HostName %s\n  User %s\n  IdentityFile ~/.ssh/id_ed25519\n  StrictHostKeyChecking yes\n  ControlMaster auto\n  ControlPersist 30s\n  ControlPath ~/.ssh/control-%%C\n' \
+            "$VPS_HOST" "$SSH_USER" >> ~/.ssh/config
+
+      - name: Watch exact invocation
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          SHA: ${{ inputs.sha }}
+          INVOCATION_ID: ${{ inputs.invocationId }}
+          DEPLOYMENT_ID: ${{ inputs.deploymentId }}
+          RUNTIME_ROOT: ${{ inputs.runtimeRoot }}
+        run: |
+          set -uo pipefail
+          readonly POLL_MS=3000
+          readonly NOT_LAUNCHED_GRACE_MS=15000
+          readonly OBSERVATION_DEADLINE_MS=600000
+          attempts_dir="$RUNTIME_ROOT/state/runtime/attempts"
+          invocation_file="$RUNTIME_ROOT/state/runtime/invocations/$INVOCATION_ID.json"
+          started_ms=$(date +%s%3N)
+          deadline_ms=$((started_ms + OBSERVATION_DEADLINE_MS))
+          verdict="observation-failed"
+          attempt_file=""
+          signal_observed_at=""
+          grace_expired_at=""
+          attempt_during_grace="false"
+          log_lines=0
+
+          find_attempt() {
+            attempt_name=$(ssh prod "jq -er --arg id '$INVOCATION_ID' 'select(.schemaVersion == 1 and .invocationId == \$id and (.attemptFile | test(\"^[0-9a-f]{40}-[0-9a-f-]{36}\\\\.json$\"))) | .attemptFile' '$invocation_file'" 2>/dev/null) || return 1
+            case "$attempt_name" in
+              */*|*..*) return 1 ;;
+            esac
+            printf '%s/%s\n' "$attempts_dir" "$attempt_name"
+          }
+
+          launch_signal() {
+            gh api "repos/$REPOSITORY/deployments/$DEPLOYMENT_ID/statuses" \
+              --jq '.[0].description // ""' 2>/dev/null
+          }
+
+          while [ "$(date +%s%3N)" -lt "$deadline_ms" ]; do
+            candidate=$(find_attempt || true)
+            if [ -n "$candidate" ]; then
+              attempt_file="$candidate"
+              if [ -n "$signal_observed_at" ]; then attempt_during_grace="true"; fi
+            fi
+
+            # Production evidence wins, including during grace and after an
+            # operator-side transport/readback failure.
+            if [ -n "$attempt_file" ]; then
+              log_file="${attempt_file%.json}.log.jsonl"
+              total=$(ssh prod "wc -l < '$log_file' 2>/dev/null" || echo 0)
+              if [ "$total" -gt "$log_lines" ]; then
+                ssh prod "sed -n '$((log_lines + 1)),${total}p' '$log_file'" || true
+                log_lines="$total"
+              fi
+              status=$(ssh prod "jq -r .status '$attempt_file'" 2>/dev/null || echo running)
+              case "$status" in
+                verified|rehearsed) verdict="production-succeeded"; break ;;
+                failed) verdict="production-failed"; break ;;
+              esac
+            fi
+
+            signal=$(launch_signal || true)
+            if [ "$signal" = "devkit:launcher-not-invoked" ] && [ -z "$signal_observed_at" ]; then
+              signal_observed_at=$(date -u +%Y-%m-%dT%H:%M:%S.%3NZ)
+              grace_deadline_ms=$(( $(date +%s%3N) + NOT_LAUNCHED_GRACE_MS ))
+              grace_expired_at=$(date -u -d "@$((grace_deadline_ms / 1000))" +%Y-%m-%dT%H:%M:%SZ)
+            fi
+            if [ -n "$signal_observed_at" ] && [ "$(date +%s%3N)" -ge "$grace_deadline_ms" ]; then
+              verdict="not-launched"
+              break
+            fi
+            sleep "$((POLL_MS / 1000))"
+          done
+
+          {
+            echo "## Release $SHA — $verdict"
+            echo ""
+            echo "- invocation: \`$INVOCATION_ID\`"
+            echo "- production attempt: ${attempt_file:-not observed}"
+            # An index this release could not publish explains a missing pointer
+            # without implying a missing or failed release.
+            if [ -n "$attempt_file" ]; then
+              index_failure=$(ssh prod "jq -r '.invocationIndexFailure.detail // empty' '$attempt_file'" 2>/dev/null || true)
+              if [ -n "$index_failure" ]; then
+                echo "- invocation index failure: $index_failure"
+              fi
+            fi
+            echo "- operator signal observed: ${signal_observed_at:-no}"
+            echo "- not-launched grace: ${NOT_LAUNCHED_GRACE_MS} ms"
+            echo "- grace expired at: ${grace_expired_at:-not entered}"
+            echo "- correlated attempt appeared during grace: $attempt_during_grace"
+            echo ""
+            case "$verdict" in
+              production-succeeded) echo "✅ **production verified** by the exact correlated attempt." ;;
+              production-failed) echo "❌ **production failed** in the exact correlated attempt." ;;
+              not-launched) echo "❌ **launcher was not invoked**; production attempt did not start." ;;
+              observation-failed) echo "⚠️ **observer failed or timed out**; this asserts nothing about the release." ;;
+            esac
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          [ "$verdict" = "production-succeeded" ]

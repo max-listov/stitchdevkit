@@ -1,0 +1,25 @@
+engine biome(1.0)
+language js(typescript, jsx)
+
+// A local binding named `process` makes `process.stdout` mean two things in one
+// file, and nothing at the use site says which. A search for who touches the
+// global then answers with a subprocess, and the answer reads as a finding: one
+// such line was reported as a defect in a release engine before the file was
+// opened and the declaration — `const process = Bun.spawn(...)` — was seen.
+// A neighbouring project asked the same question of its own tree and found
+// four, one of which had already made a classification correct by luck rather
+// than by method.
+//
+// Bindings only. A parameter named `process` in a domain callback carries the
+// same ambiguity and is deliberately not caught: renaming a domain word is a
+// decision about vocabulary, and this rule is about shadowing.
+or {
+  `const process = $value` as $binding,
+  `let process = $value` as $binding,
+  `var process = $value` as $binding
+} where {
+  register_diagnostic(
+    span=$binding,
+    message="Name a subprocess `child`. A binding named `process` shadows the global, so `process.stdout` in this scope reads as the global's to every reader and every search — one such line was reported as a defect before the declaration was seen."
+  )
+}

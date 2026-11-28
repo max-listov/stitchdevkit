@@ -1,0 +1,8 @@
+# The suite's scratch is contained by the run that creates it.
+#
+# Every temporary root a test makes resolves through `os.tmpdir()`, which reads
+# TMPDIR. The gate runner already sets it to a run-owned directory; this preload
+# does the same for a bare `bun test`, so the command a person types leaves
+# nothing behind in the machine's shared /tmp. See test/scratch-preload.ts.
+[test]
+preload = ["./test/scratch-preload.ts"]

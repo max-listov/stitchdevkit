@@ -1,0 +1,193 @@
+import { z } from 'zod';
+import { UtcInstantSchema } from '../../../../src/index.ts';
+import { HostAppsConditionalReadResultSchema } from '../../host-apps/conditional-read.ts';
+import { HostAppsSnapshotSchema } from '../../host-apps/contract.ts';
+import { HostAppFailureEventSliceSchema } from '../../host-apps/contract-events.ts';
+import {
+  HOST_APPS_PRESENTATION_ASSET_READ,
+  HostAppPresentationAssetReadSchema,
+} from '../../host-apps/presentation-contract.ts';
+import { CatalogReaderCapabilitySchema } from '../../read-only/catalog-reader-contract.ts';
+import { NodeExecutionCapabilitySchema } from '../../system/execution-capability.ts';
+import {
+  NODE_DEV_STANDS_READ,
+  NodeDevStandsReadResultSchema,
+} from '../dev-stands/contract.ts';
+import {
+  NodeReleaseLogReadResultSchema,
+  NodeReleaseObservationPageSchema,
+  NodeReleaseReceiptReadResultSchema,
+} from '../observation/release-contract.ts';
+import { NodePortMapSchema } from '../port-map.ts';
+import { NodeDatabasesReadResultSchema } from '../read/databases-read.ts';
+import {
+  NodePlaneConditionalReadResultSchema,
+  NodePlaneReadResultSchema,
+} from '../read/plane-read.ts';
+import { NodeTargetsReadResultSchema } from '../read/targets-contract.ts';
+import { NodePublicationRegistrySchema } from '../release/publication-registry.ts';
+import { NodeRoutesReadResultSchema } from '../route/routes-read.ts';
+import {
+  HostAppsGzipSnapshotResponseSchema,
+  HostAppsSnapshotResponseBaseSchema,
+  ResponseBaseSchema,
+} from './node-read-response-envelope.ts';
+import { ResidentReadDiagnosticSchema } from './read-diagnostic.ts';
+
+export const MAX_RESIDENT_NODE_READ_REPLAY_BYTES = 8 * 1_048_576;
+export const MAX_RESIDENT_NODE_READ_REPLAY_RESPONSES = 128;
+export const RESIDENT_NODE_READ_REPLAY_TTL_MS = 30_000;
+
+const HostAppsSnapshotResponseSchema = HostAppsSnapshotResponseBaseSchema.extend({
+  result: z.union([HostAppsSnapshotSchema, HostAppsConditionalReadResultSchema]),
+});
+export type HostAppsSnapshotResponse = z.infer<typeof HostAppsSnapshotResponseSchema>;
+
+export const ResidentNodeReadResponseSchema = z.union([
+  ResponseBaseSchema.extend({
+    status: z.literal('ok'),
+    operation: z.literal('catalog-reader-capability'),
+    result: CatalogReaderCapabilitySchema,
+  }).strict(),
+  HostAppsSnapshotResponseSchema,
+  ResponseBaseSchema.extend({
+    status: z.literal('ok'),
+    operation: z.literal(HOST_APPS_PRESENTATION_ASSET_READ),
+    result: HostAppPresentationAssetReadSchema,
+  }).strict(),
+  ResponseBaseSchema.extend({
+    status: z.literal('ok'),
+    operation: z.literal('node-targets-read'),
+    result: NodeTargetsReadResultSchema,
+  }).strict(),
+  ResponseBaseSchema.extend({
+    status: z.literal('ok'),
+    operation: z.literal('host-app-failure-read'),
+    result: HostAppFailureEventSliceSchema,
+  }).strict(),
+  ResponseBaseSchema.extend({
+    status: z.literal('ok'),
+    operation: z.literal('node-release-observation-read'),
+    result: NodeReleaseObservationPageSchema,
+  }).strict(),
+  ResponseBaseSchema.extend({
+    status: z.literal('ok'),
+    operation: z.literal('node-plane-read'),
+    result: z.union([NodePlaneReadResultSchema, NodePlaneConditionalReadResultSchema]),
+  }).strict(),
+  ResponseBaseSchema.extend({
+    status: z.literal('ok'),
+    operation: z.literal('node-release-receipt-read'),
+    result: NodeReleaseReceiptReadResultSchema,
+  }).strict(),
+  ResponseBaseSchema.extend({
+    status: z.literal('ok'),
+    operation: z.literal('node-release-log-read'),
+    result: NodeReleaseLogReadResultSchema,
+  }).strict(),
+  ResponseBaseSchema.extend({
+    status: z.literal('ok'),
+    operation: z.literal('node-ports-read'),
+    result: NodePortMapSchema,
+  }).strict(),
+  ResponseBaseSchema.extend({
+    status: z.literal('ok'),
+    operation: z.literal('node-routes-read'),
+    result: NodeRoutesReadResultSchema,
+  }).strict(),
+  ResponseBaseSchema.extend({
+    status: z.literal('ok'),
+    operation: z.literal('node-databases-read'),
+    result: NodeDatabasesReadResultSchema,
+  }).strict(),
+  ResponseBaseSchema.extend({
+    status: z.literal('ok'),
+    operation: z.literal('node-publications-read'),
+    result: NodePublicationRegistrySchema,
+  }).strict(),
+  ResponseBaseSchema.extend({
+    status: z.literal('ok'),
+    operation: z.literal('node-execution-capability-read'),
+    result: NodeExecutionCapabilitySchema,
+  }).strict(),
+  ResponseBaseSchema.extend({
+    status: z.literal('ok'),
+    operation: z.literal(NODE_DEV_STANDS_READ),
+    result: NodeDevStandsReadResultSchema,
+  }).strict(),
+  ResponseBaseSchema.extend({
+    status: z.literal('refused'),
+    reason: z.enum(['invalid-request', 'request-id-conflict', 'request-oversized']),
+  }).strict(),
+  ResponseBaseSchema.extend({
+    status: z.literal('unavailable'),
+    reason: z.enum(['overloaded', 'operation-failed', 'response-oversized']),
+  }).strict(),
+]);
+export type ResidentNodeReadResponse = z.infer<typeof ResidentNodeReadResponseSchema>;
+
+export const ResidentNodeReadWireResponseSchema = z.union([
+  ...ResidentNodeReadResponseSchema.options,
+  HostAppsGzipSnapshotResponseSchema,
+]);
+export type ResidentNodeReadWireResponse = z.infer<
+  typeof ResidentNodeReadWireResponseSchema
+>;
+
+export const ResidentNodeReadMetricsSchema = z.strictObject({
+  schema: z.literal('resident-node-read-metrics/v1'),
+  requests: z.number().int().nonnegative(),
+  executions: z.number().int().nonnegative(),
+  replayHits: z.number().int().nonnegative(),
+  singleflightHits: z.number().int().nonnegative(),
+  evictions: z.number().int().nonnegative(),
+  overloads: z.number().int().nonnegative(),
+  activeRequests: z.number().int().nonnegative().max(8),
+  inFlightOperations: z.number().int().nonnegative().max(8),
+  retainedResponses: z.number().int().nonnegative(),
+  retainedBytes: z.number().int().nonnegative(),
+});
+export type ResidentNodeReadMetrics = z.infer<typeof ResidentNodeReadMetricsSchema>;
+
+export const ResidentNodeReadAuditRecordSchema = z.strictObject({
+  schema: z.literal('resident-node-read-audit/v1'),
+  requestId: z.uuid(),
+  operation: z.enum([
+    'catalog-reader-capability',
+    'host-apps-snapshot',
+    HOST_APPS_PRESENTATION_ASSET_READ,
+    'host-app-failure-read',
+    'node-targets-read',
+    'node-release-observation-read',
+    'node-plane-read',
+    'node-release-receipt-read',
+    'node-ports-read',
+    'node-routes-read',
+    'node-databases-read',
+    'node-publications-read',
+    'node-execution-capability-read',
+    NODE_DEV_STANDS_READ,
+    'node-release-log-read',
+    'invalid',
+  ]),
+  status: z.enum(['ok', 'refused', 'unavailable', 'replayed']),
+  /**
+   * Who asked, when the declared ingress named them; `null` when nobody did.
+   *
+   * Absence rather than an empty name, because they mean different things: a call
+   * over the local socket carries no envelope and therefore no name, while a
+   * blank would say a name arrived and was empty. Without this the cost of a read
+   * could be grouped by operation only, so a handler that is expensive could not
+   * be told from a consumer asking too often — two different owners, and neither
+   * question answerable. The ingress journal does name the caller, but under its
+   * own envelope id: measured on a live node, 37 resident records and 17 ingress
+   * records covering the same window shared not one identifier.
+   */
+  caller: z.string().min(1).max(256).nullable().default(null),
+  diagnostic: ResidentReadDiagnosticSchema.optional(),
+  durationMs: z.number().int().nonnegative(),
+  recordedAt: UtcInstantSchema,
+});
+export type ResidentNodeReadAuditRecord = z.infer<
+  typeof ResidentNodeReadAuditRecordSchema
+>;

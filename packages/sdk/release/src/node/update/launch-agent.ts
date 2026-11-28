@@ -1,0 +1,114 @@
+import path from 'node:path';
+import { shellQuote } from '../../../../src/shell-quote.ts';
+import { NodeUpdateAbsolutePathSchema } from './contract.ts';
+import {
+  NODE_UPDATE_CALENDAR_MINUTES,
+  NODE_UPDATE_LAUNCHD_LABEL,
+} from './scheduler-policy.ts';
+
+/** A plist string value: the XML characters that carry syntax meaning are escaped. */
+export function xml(value: string): string {
+  return value
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;');
+}
+
+/** launchd has no shell startup files. Bun, SSH and rsync use this explicit PATH. */
+export function nodeUpdateLaunchEnvironment(homeDirectory: string, binRoot: string) {
+  return {
+    HOME: homeDirectory,
+    PATH: [
+      binRoot,
+      path.join(homeDirectory, '.bun/bin'),
+      '/opt/homebrew/bin',
+      '/usr/local/bin',
+      '/usr/bin',
+      '/bin',
+      '/usr/sbin',
+      '/sbin',
+    ].join(':'),
+  };
+}
+
+/** What the loaded job runs: the signed bundle launcher over the stable update launcher. */
+export function nodeUpdateLaunchArguments(
+  launcher: string,
+  bundleExecutable?: string | null,
+): string[] {
+  return bundleExecutable ? [bundleExecutable, launcher] : [launcher];
+}
+
+/** The shell-only launcher form used prior to wrapping in the signed macOS bundle. */
+export function previousShellNodeUpdateLaunchArguments(launcher: string): string[] {
+  return [launcher];
+}
+
+/** The command a 0.226 agent was registered with, read to move it, never written. */
+export function previousNodeUpdateLaunchArguments(binRoot: string): string[] {
+  return [path.join(binRoot, 'devkit'), 'update', '--json'];
+}
+
+/** The launcher: deterministic from where `devkit` lives, with nothing in it an update changes. */
+export function renderNodeUpdateLauncher(input: { binRoot: string }): string {
+  NodeUpdateAbsolutePathSchema.parse(input.binRoot);
+  return [
+    '#!/bin/sh',
+    '# Written by DevKit. The scheduled job runs this file, so launchd never holds a record of a',
+    '# binary that an update replaces.',
+    `exec ${shellQuote(path.join(input.binRoot, 'devkit'))} update --json`,
+    '',
+  ].join('\n');
+}
+
+/** Calendar triggers catch a missed interval on wake; the job is a oneshot. */
+export function renderNodeUpdateLaunchAgent(input: {
+  binRoot: string;
+  homeDirectory: string;
+  /** The launcher, optional signed bundle launcher, and log path; absent renders the 0.226 form. */
+  launcher?: { path: string; log: string; bundleExecutable?: string | null };
+}): string {
+  NodeUpdateAbsolutePathSchema.parse(input.binRoot);
+  NodeUpdateAbsolutePathSchema.parse(input.homeDirectory);
+  if (input.launcher?.bundleExecutable) {
+    NodeUpdateAbsolutePathSchema.parse(input.launcher.bundleExecutable);
+  }
+  const environment = nodeUpdateLaunchEnvironment(input.homeDirectory, input.binRoot);
+  const argumentsOf = input.launcher
+    ? nodeUpdateLaunchArguments(input.launcher.path, input.launcher.bundleExecutable)
+    : previousNodeUpdateLaunchArguments(input.binRoot);
+  return [
+    '<?xml version="1.0" encoding="UTF-8"?>',
+    '<plist version="1.0"><dict>',
+    `<key>Label</key><string>${NODE_UPDATE_LAUNCHD_LABEL}</string>`,
+    '<key>ProgramArguments</key><array>',
+    ...argumentsOf.map((argument) => `<string>${xml(argument)}</string>`),
+    '</array>',
+    ...(input.launcher
+      ? [
+          `<key>StandardOutPath</key><string>${xml(input.launcher.log)}</string>`,
+          `<key>StandardErrorPath</key><string>${xml(input.launcher.log)}</string>`,
+        ]
+      : []),
+    '<key>StartCalendarInterval</key><array>',
+    ...NODE_UPDATE_CALENDAR_MINUTES.map(
+      (minute) => `<dict><key>Minute</key><integer>${minute}</integer></dict>`,
+    ),
+    '</array>',
+    // Do not recursively start another update while the installer holds admission.
+    '<key>RunAtLoad</key><false/>',
+    '<key>KeepAlive</key><false/>',
+    '<key>ProcessType</key><string>Background</string>',
+    '<key>LowPriorityIO</key><true/>',
+    `<key>WorkingDirectory</key><string>${xml(input.homeDirectory)}</string>`,
+    '<key>EnvironmentVariables</key><dict>',
+    ...Object.entries(environment).map(
+      ([key, value]) => `<key>${key}</key><string>${xml(value)}</string>`,
+    ),
+    '</dict>',
+    // runNodeUpdate persists the bounded terminal receipt and failure diagnostic.
+    '</dict></plist>',
+    '',
+  ].join('\n');
+}

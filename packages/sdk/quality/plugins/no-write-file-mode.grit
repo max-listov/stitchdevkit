@@ -1,0 +1,10 @@
+engine biome(1.0)
+language js(typescript, jsx)
+
+`writeFile($path, $data, $options)` where {
+  or {
+    and { $options <: contains `mode: $mode`, not $mode <: r"0o[0-7]00" },
+    $options <: contains JsShorthandPropertyObjectMember() as $shorthand where { $shorthand <: r"mode" }
+  },
+  register_diagnostic(span=$options, message="`writeFile`'s mode is masked by the process umask: a mode that grants the group or others can land narrower, and nothing says so. Use writeFileAtomic or writeFileAtomicSync from stitchkit/files, which set the mode on the descriptor, or, in a project that installs stitchdevkit, writeFileExactMode from stitchdevkit/fs, which creates the file no wider than the mode and gives it the exact mode before its data. Do not write first and chmod after: the data stands with the umask's rights in between. A mode for the owner alone (0o600) is not narrowed and passes as it is.")
+}

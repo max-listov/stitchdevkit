@@ -1,0 +1,10 @@
+engine biome(1.0)
+language js(typescript, jsx)
+
+or {
+  JsShorthandNamedImportSpecifier() as $specifier,
+  JsNamedImportSpecifier() as $specifier
+} where {
+  $specifier <: r".*\bSparkles(?:Icon)?\b.*",
+  register_diagnostic(span=$specifier, message="Use a domain-specific AI icon instead of Sparkles.")
+}

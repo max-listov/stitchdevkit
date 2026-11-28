@@ -1,0 +1,149 @@
+# stitchdevkit
+
+One StitchDevKit package: distribution, release operations, Quality, consumer
+receipts, self-verification and shared gate attestation.
+
+DevKit declares qualified StitchKit, Zod and Ky as ordinary dependencies. The package
+manager installs their graph; DevKit does not copy or reconstruct node_modules. Release and Quality
+are public entrypoints of this package: `stitchdevkit/release` and
+`stitchdevkit/quality`. The application helper is `stitchdevkit/runtime`.
+
+The suite installer requires a direct `stitchdevkit` `file:` declaration and receipt ownership in
+each independent installation boundary, including a workspace root. `doctor` checks the
+installed package, its own bytes against the verified suite archive, plus exact dependency versions
+and actual module resolution. Missing, overridden or shadow dependencies refuse admission.
+
+The application's StitchKit version is independent of the tool's version. No application
+StitchKit dependency is required; a different application version can coexist with the tool's version. Global package-manager
+overrides still affect dependencies and are refused when they replace a qualified tool pin. The application runtime helper is a self-contained native-free
+bundle with a structural snapshot protocol. Native programs use the packaging factory of
+the installation imported by their entrypoint. Operational release runners explicitly use
+DevKit's installation, even when application dependencies are available beside their entry.
+The public `buildReleaseArtifact` and pre-deploy check select that ownership automatically.
+Application programs use their entrypoint's installation. A bundle importing two physical
+native loaders is refused. SDK dependencies are installed normally. Self-contained operational programs package
+their own runtime inputs and native companions. Optional host tools remain the consumer's responsibility.
+
+The updater declared by package bin metadata is standalone Bun JavaScript. It runs
+from an extracted archive before consumer dependencies are installed. Its complete
+JavaScript/native output graph and third-party license notices live under `lib/` and
+are covered by the owning launcher's runtime digest.
+
+Machine-owned `.devkit` evidence is excluded from consumer formatting. `verifySelf`
+runs the consumer-owned `.devkit/gate.json` declaration at most once, binds the installed
+DevKit package to one attestation and reuses it locally while source, commands and
+runtime identity remain unchanged. This is developer feedback, not release evidence:
+the release engine always executes planned gates on the prepared immutable candidate.
+
+DevKit maintainers run gates and package the library from the repository root.
+
+Public read-only entrypoints:
+
+- `stitchdevkit-suite verify <manifest>` verifies the suite manifest, archive and artifact manifest.
+- `stitchdevkit-origin` stages, promotes, reads, materializes and revokes signed immutable
+  filesystem-origin releases containing the three-file suite plus exact source snapshot.
+- `devkit consumer-update <root> [--issuer <node>] [--align] [--dry-run] [--json]` — the installed native launcher chooses the verified target and receives an operation-bound admission from the origin owner; the issuer is the machine's own Wire node until another one is named.
+- `devkit restore <root>` puts the archive the consumer's receipt names back into `.devkit/archives/` from the machine's origin, after checking the record's signature and the bytes against the digest it signs.
+- `devkit hosted-archive <root> [--repo <owner/name>]` puts that archive into the release
+  `stitchdevkit-archive` of the consumer's own private GitHub repository, for the hosted machines
+  of that repository (see «Hosted checks» below).
+- `devkit-update [--dry-run]` — packed target/preview entrypoint; an ordinary apply runs through the native launcher.
+  adopts a promoted suite without GitHub. `--github-fallback` is explicit and recorded in receipt.
+- `devkit-doctor <consumer-root> [--suite <manifest>] [--json]` reports adoption
+  and next-update readiness.
+- `devkit-run --label <name> [--wait <seconds>] -- <command>` runs one heavy command (a full
+  gate, a whole suite) as one admitted run of the node: it takes the node's run place, runs the
+  command in the node's scope with its own output and exit code, and gives the place back. A taken
+  place is a refusal that names the holder (exit 75), or a visible queue with `--wait`.
+- `devkit-vendored [<project-root>] [--update]` reads `.devkit/vendored-archives.json`
+  (`{ "schema": "vendored-archives/v1", "archives": [{ "name", "directory", "asset": "client-{version}.tgz",
+  "source": { "kind": "github-release", "repository": "owner/repo", "checksum": { "kind": "sha256sums",
+  "file": "SHA256SUMS" } | { "kind": "asset-manifest", "suffix": ".manifest.json" } }, "companions"?: [{ "asset", "file" }] }] }`)
+  and says which vendored archive is behind the latest release of its source; `--update` downloads it
+  with `gh`, checks it against the release's sums, replaces it and points every `package.json` at it
+  (then `bun install`). Anything left behind exits 1.
+- `inspectSelf` reads consumer evidence; `inspectConsumerGateProof` says whether the gate
+  attestation still holds for the working tree; `verifySelf` executes the declared gate and binds it.
+  `candidateGateProof` says whether the attestation proves a commit; naming a product release
+  requires it, and the node's own gates still run.
+
+### A site of files
+
+A site of ready files (a landing page, documentation, a showcase) is released by the same engine
+as an application: `defineStaticSiteRelease` from `stitchdevkit/release`, exported as
+`staticSiteRelease` from `scripts/release/declaration.ts`, with the runner an application uses.
+The release runs nothing — the static supervisor, no process, one `static` target — and is
+activated by switching `<runtimeRoot>/current`; the node serves the directory through that link,
+so the request after the switch is answered from the new release. A declaration states how the directory is served as four properties
+(`root`, `cleanUrls`, `immutablePrefixes`, `notFoundPage`) and no server configuration, the
+passport places the site with a `target` and no `port`, and `createStaticSiteProbe` asks the
+node's own listener for the pages and a sample of files after the switch; a refusal returns the
+link to the release before. The site is built on the machine that releases it, from a clean
+checkout of the commit, and the node receives only the files its serving release does not hold;
+`bun scripts/release/runner.ts first-host` says, before the first release, what either machine
+still lacks and how to supply it. An artifact of such a release is made for `any` machine. The whole
+contract, and the takeover of a vhost somebody wrote by hand, is `docs/architecture/static-site-release.md`.
+
+### Hosted checks
+
+The archive is not in git, and a hosted machine (a GitHub Actions runner) has no origin and no
+approved key, so `bun install --frozen-lockfile` cannot resolve
+`file:.devkit/archives/stitchdevkit-<version>.tgz` there. The archive reaches such a machine from the
+one place it can already read, its own repository:
+
+1. On a machine with the origin, after every `devkit consumer-update` and before the push:
+   `devkit hosted-archive .`. It verifies the receipt's record and the archive as `devkit restore`
+   does and uploads the archive as an asset of the release `stitchdevkit-archive` of the
+   consumer's repository (`gh` must be signed in with write access to it). An archive the release
+   already holds is not sent again; a repository that is not private is refused
+   (`hosted-archive-repository-not-private`). Earlier archives stay in the release: a branch or
+   an older commit may still name them.
+2. Once per repository, the public key of the origin as a repository variable, so the hosted
+   machine holds the receipt to a key the commit under test cannot change:
+   `gh variable set DEVKIT_ORIGIN_PUBLIC_KEY < /etc/stitchdevkit/origin-public.pem`.
+3. In the workflow, before the install, with `GH_TOKEN: ${{ github.token }}` in the step's `env`
+   and `contents: read` among the job's permissions:
+
+```bash
+archive="$(jq -er '.archive' .devkit/dependencies.json)"
+asset="$(basename "$archive")"
+sha256="$(jq -er --arg asset "$asset" '.release.suiteAssets[] | select(.name == $asset) | .sha256' .devkit/dependencies.json)"
+mkdir -p "$(dirname "$archive")"
+gh release download stitchdevkit-archive --pattern "$asset" --dir "$(dirname "$archive")"
+echo "$sha256  $archive" | sha256sum --check --strict
+```
+
+4. After `bun install --frozen-lockfile`, with
+   `DEVKIT_ORIGIN_PUBLIC_KEY: ${{ vars.DEVKIT_ORIGIN_PUBLIC_KEY }}` in the step's `env`:
+
+```bash
+printf '%s\n' "$DEVKIT_ORIGIN_PUBLIC_KEY" > "$RUNNER_TEMP/stitchdevkit-origin-public.pem"
+bun --no-install ./node_modules/.bin/devkit-verify --trust-key "$RUNNER_TEMP/stitchdevkit-origin-public.pem" .
+```
+
+Step 3 asks for the asset by the exact name the receipt carries and holds its bytes to the digest
+the receipt's record signs, so a release that lacks the archive, or holds other bytes under its
+name, stops the run before anything is installed; no other version is taken in its place. Step 4
+checks the record's signature against the variable and the archive against the record once more
+(`release-foreign-key`, `release-signature-invalid`, `archive-mismatch`). No secret and no access
+to another repository is involved; a revocation in the origin is not visible to a hosted machine.
+
+`release:check` and a gate run work in a clone of the checkout. On a machine with no origin
+profile the clone takes the archive from the checkout, held to the same digest, so the two steps
+above are all a workflow needs; a checkout without the archive stops them with
+`devkit-archive-unavailable`.
+
+Gate attestations cover the consumer tree, declared commands, Bun version and optional
+`gate.json.runtimeProbe` output. External services and global tools are outside that identity
+unless the consumer declares a probe. Attestations have no time TTL: unchanged tree and runtime
+identity describe the same experiment. Candidate receipts keep their separate operational TTL.
+
+`gateDigest` is sha256 over every file `git ls-files --cached --others --exclude-standard` lists and `git ls-files --deleted` does not, minus the receipt and attestation files and the paths `gate.json.impact.excludedPaths` matches, in sorted path order: for each, the path, a NUL, `file` or `symlink`, a NUL, the bytes or the link target, a NUL (`gateInputDigest`). An attestation also names `source`: the commit and tree the gate started on and whether the files it reads differed from that tree (`dirty`); the digest decides reuse, `source` names it in git's terms. `candidateGateProof({ root, candidate, devkitVersion })` answers whether the attestation proves the commit `candidate`: a Quality witness of `devkitVersion`, the commands and runtime declared now, stable source, and a `gateDigest` equal to the digest of the commit's own files of a checkout of the commit (`commitGateDigest`: the same files, exclusions and order, checked out from git's objects through an index of its own, so the commit's own attributes decide line endings and filters, and neither the working tree nor the repository's index is read). It answers `proven`, or `refused` with a `code` (`absent`, `devkit-unknown`, `devkit-changed`, `commands-changed`, `runtime-changed`, `unstable`, `uncommitted`, `other-commit`, `changed`) and a `reason`; a gate that ran on uncommitted changes is named with the paths the commit lacks.
+
+Readers verify the canonical digest of the original JSON object before applying schema defaults.
+A schema 1 attestation is refused as retired, a schema 2 one reads as absent; `verifySelf` writes schema 3, and does not reuse a run Quality witnessed on another DevKit.
+
+`verifySelf` must not appear inside its own `gate.commands`; recursive entry fails immediately.
+
+Two verifiers of one consumer never run the gate together: `verifySelf` holds `<attestation>.lock`, a file that records its owner (StitchKit `withExclusiveLock`, thirty minutes of waiting). The lock of a verifier that was killed is taken over by the next one when its process is provably gone on this machine, and the gate runs once; a live or unprovable owner keeps it and the refusal names the holder. A lock directory left by a verifier of an older suite is removed only when it is empty and the process inventory finds no verifier of this root; age decides nothing, and nobody removes a lock by hand.
+An unchanged second verification returns `reused` and does not rewrite the tracked receipt.

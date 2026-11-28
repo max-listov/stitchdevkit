@@ -1,0 +1,160 @@
+import {
+  computeDevStandState,
+  inspectNodeActiveRuns,
+  measureStandActivity,
+  type StandSourceScanResult,
+  scanStandSources,
+  standSourceScanKey,
+} from './activity.ts';
+import {
+  type DevStandStatusView,
+  type NodeDevStandsReadResult,
+  NodeDevStandsReadResultSchema,
+} from './contract.ts';
+import {
+  isStandPermanent,
+  readDevStandsState,
+  readNodeDevStandsPolicy,
+  resolveDevStandsStateRoot,
+} from './policy-store.ts';
+import type { DevStandsReadCache } from './read-cache.ts';
+import {
+  inspectStandRecoverablePresence,
+  measureStandReclaimableBytes,
+} from './recoverable-paths.ts';
+import {
+  observeStandRoles,
+  type Pm2SnapshotCache,
+  type RoleControlOptions,
+} from './role-control.ts';
+
+/**
+ * Read-only observation of all dev stands declared on this node.
+ * Returns `policyConfigured: false` with an empty list when no `dev-stands.json` is present.
+ * Fails closed when `dev-stands.json` or `state.json` is malformed or unreadable.
+ */
+export async function readNodeDevStands(
+  input: {
+    profileFile?: string;
+    stateRoot?: string;
+    now?: () => Date;
+    cgroupRoot?: string;
+    ownCgroup?: string | null;
+    cache?: DevStandsReadCache;
+    roleOptions?: RoleControlOptions;
+  } = {},
+): Promise<NodeDevStandsReadResult> {
+  const nowDate = (input.now ?? (() => new Date()))();
+  const observedAt = nowDate.toISOString();
+  const policy = await readNodeDevStandsPolicy(input.profileFile);
+  if (!policy) {
+    return NodeDevStandsReadResultSchema.parse({
+      schema: 'node-dev-stands-read/v1',
+      policyConfigured: false,
+      autoParkEnabled: false,
+      observedAt,
+      stands: [],
+    });
+  }
+  const stateRoot = await resolveDevStandsStateRoot(input);
+  const storedState = await readDevStandsState(stateRoot);
+  const pm2Snapshots: Pm2SnapshotCache = input.roleOptions?.pm2Snapshots ?? new Map();
+  const sharedRoleOptions: RoleControlOptions = { ...input.roleOptions, pm2Snapshots };
+  const activeRuns = await inspectNodeActiveRuns({
+    stateRoot,
+    ...(input.profileFile ? { profileFile: input.profileFile } : {}),
+    ...(input.cgroupRoot ? { cgroupRoot: input.cgroupRoot } : {}),
+    ...(input.ownCgroup !== undefined ? { ownCgroup: input.ownCgroup } : {}),
+  });
+  const callSourceScans = new Map<string, Promise<StandSourceScanResult>>();
+  const readSources = (
+    stand: (typeof policy.stands)[number],
+  ): Promise<StandSourceScanResult> => {
+    if (input.cache) return input.cache.scanSources(stand);
+    const key = standSourceScanKey(stand);
+    const existing = callSourceScans.get(key);
+    if (existing) return existing;
+    const pending = scanStandSources(stand);
+    callSourceScans.set(key, pending);
+    return pending;
+  };
+  const stands: DevStandStatusView[] = [];
+
+  for (const stand of policy.stands) {
+    const stored = storedState.stands[stand.id];
+    const roles = await observeStandRoles(stand, sharedRoleOptions);
+    let reclaimableBytes: number | null = null;
+    let existingCount: number | null = null;
+    if (input.cache) {
+      const generation = `${stored?.lastPark?.at ?? ''}\0${stored?.lastWake?.at ?? ''}`;
+      const measured = await input.cache.measureReclaimable({ stand, generation });
+      reclaimableBytes = measured.reclaimableBytes;
+      existingCount = measured.existingCount;
+    } else {
+      try {
+        const presence = await inspectStandRecoverablePresence(
+          stand.projectRoot,
+          stand.recoverablePaths,
+        );
+        existingCount = presence.existingCount;
+        if (presence.existingCount === 0) {
+          reclaimableBytes = 0;
+        } else {
+          const measured = await measureStandReclaimableBytes(
+            stand.projectRoot,
+            stand.recoverablePaths,
+          );
+          reclaimableBytes = measured.reclaimableBytes;
+          existingCount = measured.existingCount;
+        }
+      } catch {
+        // tolerates: a tree that cannot be measured; the stand is then read as `unknown`, which is the answer.
+        reclaimableBytes = null;
+        existingCount = null;
+      }
+    }
+    const sourceScan = activeRuns.status === 'ok' ? await readSources(stand) : undefined;
+    const activity = await measureStandActivity({
+      stand,
+      stateRoot,
+      activeRuns,
+      ...(sourceScan ? { sourceScan } : {}),
+      ...(input.profileFile ? { profileFile: input.profileFile } : {}),
+      ...(input.cgroupRoot ? { cgroupRoot: input.cgroupRoot } : {}),
+      ...(input.ownCgroup !== undefined ? { ownCgroup: input.ownCgroup } : {}),
+    });
+    const computed = computeDevStandState({
+      stand,
+      stored,
+      roles,
+      recoverableExistingCount: existingCount,
+      activity,
+      defaultIdleAfterSeconds: policy.autoPark.defaultIdleAfterSeconds,
+      now: nowDate,
+    });
+    const activePin =
+      stored?.pin && Date.parse(stored.pin.until) > nowDate.getTime() ? stored.pin : null;
+    stands.push({
+      id: stand.id,
+      projectId: stand.projectId,
+      state: computed.state,
+      since: computed.since,
+      permanent: isStandPermanent(policy, stand),
+      pin: activePin,
+      reclaimableBytes,
+      lastFreedBytes: stored?.lastPark?.freedBytes ?? null,
+      lastPark: stored?.lastPark ?? null,
+      lastWake: stored?.lastWake ?? null,
+      roles,
+      activity,
+    });
+  }
+
+  return NodeDevStandsReadResultSchema.parse({
+    schema: 'node-dev-stands-read/v1',
+    policyConfigured: true,
+    autoParkEnabled: policy.autoPark.enabled,
+    observedAt,
+    stands,
+  });
+}

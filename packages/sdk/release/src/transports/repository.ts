@@ -1,0 +1,311 @@
+import { lstat, realpath } from 'node:fs/promises';
+import path from 'node:path';
+import { canonicalJson, GitShaSchema, isMissing } from '../../../src/index.ts';
+import type { ReleaseDeployConfig } from '../contract/deploy-config.ts';
+import { resolveReleaseObservationIdentity } from '../contract/observation.ts';
+import { releaseRuntimeRoot } from '../contract/project-schema.ts';
+import { DeploymentRootReadSchema } from '../deployment/roots.ts';
+import {
+  runStageCommand,
+  STAGE_COMMAND_CEILING_MS,
+  STAGE_OUTPUT_MAX_BYTES,
+  STAGE_QUERY_TIMEOUT_MS,
+} from '../engine/command.ts';
+import {
+  bundledRef,
+  verifiedBundledProductTag,
+} from '../engine/stages/product-source-bundle.ts';
+import {
+  readServingComposition,
+  SERVING_COMPOSITION_PROJECTION,
+  ServingCompositionSchema,
+} from '../plan/serving-composition.ts';
+import { readProductReleaseSource } from '../product/product-release-preflight.ts';
+import { assertReleaseMovesForward } from '../product/production-forwardness.ts';
+import {
+  type ProductionIdentity,
+  ProductionIdentitySchema,
+  productionLineagePaths,
+  readTrustedLineageAnchor,
+} from '../product/production-lineage.ts';
+import { portableNodeScript } from './portable-userland.ts';
+import { buildRemoteShellCommand } from './remote-shell.ts';
+import type { DeployMode } from './schemas.ts';
+import { SNAPSHOT_REF_PREFIX } from './snapshot-tree.ts';
+
+/**
+ * Whether the machine running the command holds production's identity itself.
+ *
+ * The hosted transport exists so that a release needs no access from the
+ * operator's machine to production: the runner's key sits in production's
+ * `authorized_keys`, the operator's need not. Reading the current runtime over
+ * ssh before the transport was chosen made that promise false. The fork was
+ * `local` against everything else, so a dispatch that would have handed the
+ * work to the runner failed before it could — with a permission error naming
+ * exactly the access the mode was chosen to avoid. Measured at a consumer: a
+ * machine whose transit to production had been dead for a day watched
+ * `--direct` fail as it should and `--actions` fail identically, so the fallback
+ * was unavailable for the same reason as the path it was meant to replace.
+ *
+ * `actions` therefore reads nothing here. The work goes to a run that checks
+ * the tree out again and re-derives the plan through this same entry — where
+ * the read happens under `dispatched`, on a machine that does hold the access.
+ * `local` deploys the machine it runs on and reads its own disk; `direct` and
+ * `dispatched` deploy production from a machine that must reach it anyway.
+ *
+ * It answers one question for two callers on purpose. A dispatcher that never
+ * read production also has no plan of its own to hold the run to, and stating
+ * that twice is how the two would drift apart.
+ */
+export function dispatcherKnowsProductionIdentity(mode: DeployMode): boolean {
+  return mode !== 'actions';
+}
+
+/** Resolve a node-owned root without building or shipping a runner. */
+export async function bindRemoteDeploymentRuntime(
+  config: ReleaseDeployConfig,
+  ssh: string,
+): Promise<ReleaseDeployConfig> {
+  if (config.project.runtimeRoot) return config;
+  const identity = resolveReleaseObservationIdentity(config.project);
+  if (!identity) throw new Error('release-remote-deployment-identity-unavailable');
+  const response = await runStageCommand({
+    command: ssh,
+    args: [
+      config.project.sshHost,
+      buildRemoteShellCommand([
+        'apps',
+        'deployment-root',
+        identity.projectId,
+        identity.deploymentId,
+        identity.environment,
+        '--json',
+      ]),
+    ],
+    cwd: config.projectRoot,
+    descendants: { leave: 'an ssh ControlPersist master serves the next connection' },
+    timeoutMs: STAGE_QUERY_TIMEOUT_MS,
+    output: { capture: { maxBytes: STAGE_OUTPUT_MAX_BYTES }, exit: 'require-zero' },
+  });
+  const placement = DeploymentRootReadSchema.parse(JSON.parse(response.stdout));
+  if (
+    canonicalJson(placement.identity) !== canonicalJson(identity) ||
+    !placement.runtimeRoot
+  )
+    throw new Error('release-remote-deployment-root-unassigned');
+  return {
+    ...config,
+    project: { ...config.project, runtimeRoot: placement.runtimeRoot },
+  };
+}
+
+export async function resolveActiveProductionSha(
+  config: ReleaseDeployConfig,
+  sshExecutable = 'ssh',
+  signal?: AbortSignal,
+): Promise<string | null> {
+  return (
+    (await readRemoteProductionIdentity(config, sshExecutable, false, signal))
+      ?.runtimeSha ?? null
+  );
+}
+
+export async function resolveProductionIdentity(
+  config: ReleaseDeployConfig,
+  sshExecutable = 'ssh',
+): Promise<ProductionIdentity | null> {
+  return readRemoteProductionIdentity(config, sshExecutable, true);
+}
+
+/** Recovery of an unbound release needs the authenticated pointer, not a future binding descriptor. */
+async function readRemoteProductionIdentity(
+  config: ReleaseDeployConfig,
+  sshExecutable: string,
+  includeComposition: boolean,
+  signal?: AbortSignal,
+): Promise<ProductionIdentity | null> {
+  const pointer = productionLineagePaths(releaseRuntimeRoot(config.project)).pointer;
+  const current = await runStageCommand({
+    command: sshExecutable,
+    args: [
+      config.project.sshHost,
+      buildRemoteShellCommand([
+        'bash',
+        '-c',
+        currentReleaseNodeScript(),
+        'release-current',
+        path.join(releaseRuntimeRoot(config.project), 'current'),
+        pointer,
+        SERVING_COMPOSITION_PROJECTION,
+        includeComposition ? 'composition' : 'identity',
+      ]),
+    ],
+    cwd: config.projectRoot,
+    descendants: {
+      leave:
+        'an ssh ControlPersist master from the operator configuration serves the next connection',
+    },
+    timeoutMs: STAGE_QUERY_TIMEOUT_MS,
+    signal,
+    output: { capture: { maxBytes: STAGE_OUTPUT_MAX_BYTES }, exit: 'judge' },
+  });
+  if (current.exitCode !== 0) {
+    throw new Error(`Production release identity is unavailable: ${current.stderr}`);
+  }
+  if (!current.stdout) return null;
+  const [identityLine, compositionLine, extraLine] = current.stdout.trim().split('\n');
+  if (extraLine !== undefined)
+    throw new Error('Production composition response is invalid');
+  const [runtimeSha, lineageAnchorSha, extra] = (identityLine ?? '').split(/\s+/u);
+  if (!runtimeSha || !lineageAnchorSha || extra !== undefined) {
+    throw new Error('Production lineage response is invalid');
+  }
+  return ProductionIdentitySchema.parse({
+    runtimeSha,
+    lineageAnchorSha,
+    ...(compositionLine
+      ? {
+          servingComposition: ServingCompositionSchema.parse(JSON.parse(compositionLine)),
+        }
+      : {}),
+  });
+}
+
+export async function resolveLocalProductionIdentity(
+  config: ReleaseDeployConfig,
+): Promise<ProductionIdentity | null> {
+  const current = path.join(releaseRuntimeRoot(config.project), 'current');
+  try {
+    const status = await lstat(current);
+    if (!status.isSymbolicLink()) {
+      throw new Error('Local production current exists but is not a symlink');
+    }
+    const runtimeSha = GitShaSchema.parse(path.basename(await realpath(current)));
+    const servingComposition = await readServingComposition(
+      releaseRuntimeRoot(config.project),
+    );
+    return ProductionIdentitySchema.parse({
+      runtimeSha,
+      ...(servingComposition ? { servingComposition } : {}),
+      lineageAnchorSha: await readTrustedLineageAnchor(
+        releaseRuntimeRoot(config.project),
+        runtimeSha,
+      ),
+    });
+  } catch (error) {
+    if (isMissing(error)) return null;
+    throw error;
+  }
+}
+
+export async function createExactSourceBundle(
+  config: ReleaseDeployConfig,
+  sha: string,
+  activeSha: string | null,
+  snapshot: { baseSha: string; parentSha: string } | null = null,
+): Promise<string> {
+  if (activeSha) {
+    await assertReleaseMovesForward({
+      repositoryRoot: config.projectRoot,
+      branch: config.project.branch,
+      activeSha: activeSha === sha ? `${activeSha}^` : activeSha,
+      targetSha: sha,
+    });
+  }
+  const bundlePath = path.join(config.artifactRoot, 'source.bundle');
+  const productRefs: string[] = [];
+  if (config.project.productRelease) {
+    if (snapshot) throw new Error('product-release-requires-committed-source');
+    const { tag } = await readProductReleaseSource({
+      repositoryRoot: config.projectRoot,
+      sha,
+      unit: config.project.productRelease.unit,
+    });
+    const ref = `refs/tags/${tag}`;
+    const tagged = await runStageCommand({
+      command: 'git',
+      args: ['rev-parse', '--verify', `${ref}^{commit}`],
+      cwd: config.projectRoot,
+      descendants: 'terminate-after-leader',
+      timeoutMs: STAGE_QUERY_TIMEOUT_MS,
+      output: { capture: { maxBytes: STAGE_OUTPUT_MAX_BYTES }, exit: 'judge' },
+    });
+    if (tagged.exitCode !== 0) throw new Error('product-tag-missing');
+    if (tagged.stdout.trim() !== sha) throw new Error('product-tag-source-mismatch');
+    productRefs.push(ref);
+  }
+  /*
+   * Snapshot bundles carry the branch base, every synthetic parent after that
+   * base, and the target. Excluding active production directly would also
+   * exclude an older branch ref that is its ancestor and make the advertised
+   * branch impossible to import. The parent of the branch base is the narrow
+   * safe boundary; a root base simply ships its complete (smallest possible)
+   * history.
+   */
+  let exclusions: string[] = [];
+  if (snapshot) {
+    const baseParent = await runStageCommand({
+      command: 'git',
+      args: ['rev-parse', `${snapshot.baseSha}^`],
+      cwd: config.projectRoot,
+      descendants: 'terminate-after-leader',
+      timeoutMs: STAGE_QUERY_TIMEOUT_MS,
+      output: { capture: { maxBytes: STAGE_OUTPUT_MAX_BYTES }, exit: 'judge' },
+    });
+    if (baseParent.exitCode === 0) exclusions = [`^${baseParent.stdout}`];
+  } else if (activeSha) {
+    exclusions = [`^${activeSha === sha ? `${activeSha}^` : activeSha}`];
+  }
+  await runStageCommand({
+    command: 'git',
+    args: [
+      'bundle',
+      'create',
+      bundlePath,
+      `refs/heads/${config.project.branch}`,
+      ...(snapshot ? [`${SNAPSHOT_REF_PREFIX}/${sha}`] : []),
+      ...productRefs,
+      ...exclusions,
+    ],
+    cwd: config.projectRoot,
+    descendants: 'terminate-after-leader',
+    output: 'operator',
+    timeoutMs: STAGE_COMMAND_CEILING_MS,
+  });
+  await runStageCommand({
+    command: 'git',
+    args: ['bundle', 'verify', bundlePath],
+    cwd: config.projectRoot,
+    descendants: 'terminate-after-leader',
+    output: 'operator',
+    timeoutMs: STAGE_COMMAND_CEILING_MS,
+  });
+  if (config.project.productRelease) {
+    const branch = config.project.branch;
+    const branchHead = await bundledRef(
+      config.projectRoot,
+      bundlePath,
+      `refs/heads/${branch}`,
+    );
+    if (!branchHead) throw new Error(`Source bundle does not contain exact ${branch}`);
+    await verifiedBundledProductTag({
+      cwd: config.projectRoot,
+      bundle: bundlePath,
+      branch,
+      branchHead,
+      sha,
+      unit: config.project.productRelease.unit,
+    });
+  }
+  return bundlePath;
+}
+
+/**
+ * What the node runs to name the serving release: `$1` the current link, `$2` the lineage pointer,
+ * `$3` the composition projection, `$4` `composition` or `identity`. Prints `<runtime> <anchor>`.
+ */
+export function currentReleaseNodeScript(): string {
+  return portableNodeScript(
+    'target="$1"; pointer="$2"; if [ -L "$target" ]; then runtime=$(basename "$(devkit_resolve_path "$target")"); elif [ ! -e "$target" ]; then exit 0; else echo "current exists but is not a symlink" >&2; exit 2; fi; anchor="$runtime"; if [ -f "$pointer" ]; then pointer_runtime=$(sed -n "1p" "$pointer"); pointer_anchor=$(sed -n "2p" "$pointer"); if [ "$pointer_runtime" = "$runtime" ]; then anchor="$pointer_anchor"; fi; fi; printf "%s %s\\n" "$runtime" "$anchor"; if [ "$4" = "composition" ] && [ -f "$target/.release.json" ]; then bun -e "$3" "$target/.release.json"; fi',
+  );
+}

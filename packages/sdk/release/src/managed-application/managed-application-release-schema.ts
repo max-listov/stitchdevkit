@@ -1,0 +1,258 @@
+import { z } from 'zod';
+import { BuildResourceLimitsSchema } from '../build/build-resource-limits.ts';
+import type { ReleaseProbe } from '../contract/adapters.ts';
+import { ManagedBootProbeSchema } from '../contract/boot-probe.ts';
+import { ManagedApplicationShutdownBudgetSchema } from '../contract/managed-application-runtime.ts';
+import { ManagedLogLifecycleSchema } from '../contract/managed-log-lifecycle.ts';
+import { NodeDirectoryCapabilitySchema } from '../contract/node-directories.ts';
+import { NodeSocketCapabilitySchema } from '../contract/node-sockets.ts';
+import { RelativePathSchema } from '../contract/paths.ts';
+import { DeploymentRouteRoleSchema } from '../contract/routing.ts';
+import {
+  DEFAULT_SYSTEMD_START_LIMIT,
+  SystemdManagedPolicySchema,
+} from '../contract/systemd-policy.ts';
+import {
+  ManagedWireServiceSchema,
+  managedWireServiceRefusals,
+} from '../node/service/managed-application-wire-service.ts';
+import {
+  ApplicationRoleSchema,
+  applicationRoleRefusals,
+  ExclusiveResourceSchema,
+  exclusiveResourceRefusals,
+  resolveApplicationRoles,
+} from './application-role.ts';
+
+const IdentifierSchema = z.string().regex(/^[a-z0-9-]+$/);
+
+/**
+ * Where the application lives, when the application is the one who knows.
+ *
+ * Optional on purpose: a deployment that names no root is given one by the node on
+ * the canonical release path, and a deployment that names its own has it imported as
+ * ownership rather than replaced. Neither case requires an existing deployment
+ * to move.
+ */
+const RuntimeRootDeclarationSchema = z.string().startsWith('/').optional();
+
+const PackageScriptSchema = z.string().regex(/^[a-zA-Z0-9:_-]+$/);
+
+const ResourceBudgetSchema = z.strictObject({
+  memoryMb: z.number().int().positive(),
+  cpuPercent: z.number().positive().max(400),
+});
+
+/*
+ * Of a managed unit's policy, two fields have exactly one permitted value and the rest were the
+ * same in every managed application measured; `killMode: 'mixed'` lets the application drain
+ * work its children are doing. A declared policy still replaces this one whole.
+ */
+const DEFAULT_MANAGED_APPLICATION_POLICY = {
+  memoryHigh: 'memory-max',
+  memorySwap: 'disabled',
+  tasksMax: 128,
+  oomPolicy: 'stop',
+  killMode: 'mixed',
+  restart: { condition: 'on-failure', delayMs: 5_000 },
+  startLimit: DEFAULT_SYSTEMD_START_LIMIT,
+} satisfies z.output<typeof SystemdManagedPolicySchema>;
+
+const DEFAULT_MANAGED_APPLICATION_SHUTDOWN = {
+  gracePeriodMs: 30_000,
+  forceTimeoutMs: 5_000,
+} satisfies z.output<typeof ManagedApplicationShutdownBudgetSchema>;
+
+const ManagedApplicationResourceLimitsSchema = z.strictObject({
+  gates: BuildResourceLimitsSchema.optional(),
+  builds: BuildResourceLimitsSchema.optional(),
+});
+
+export const ManagedApplicationReleaseDeclarationSchema = z
+  .strictObject({
+    schema: z
+      .literal('managed-application-release/v1')
+      .default('managed-application-release/v1'),
+    id: IdentifierSchema,
+    packageRoot: RelativePathSchema.default('.'),
+    entrypoint: RelativePathSchema,
+    inputs: z.array(z.string().min(1)).min(1),
+    databaseInputs: z.array(z.string().min(1)).default([]),
+    outputs: z.array(RelativePathSchema).min(1),
+    scripts: z.strictObject({
+      check: PackageScriptSchema,
+      test: PackageScriptSchema,
+      lifecycle: PackageScriptSchema,
+      build: PackageScriptSchema,
+    }),
+    /**
+     * What the application's own gates and builds need, measured by whoever owns
+     * them. Without it every managed application is admitted against the node's
+     * default class, which is sized for the heaviest build the node allows.
+     */
+    resourceLimits: ManagedApplicationResourceLimitsSchema.optional(),
+    /** Where check, lifecycle and test run; see the runtime declaration. */
+    gateExecution: z.enum(['source', 'target']).optional(),
+    runtime: z.discriminatedUnion('mode', [
+      z.strictObject({
+        mode: z.literal('pm2'),
+        runtimeRoot: RuntimeRootDeclarationSchema,
+        environmentFile: z.string().startsWith('/'),
+      }),
+      z.strictObject({
+        mode: z.literal('systemd'),
+        runtimeRoot: RuntimeRootDeclarationSchema,
+        environmentFile: z.string().startsWith('/'),
+        unit: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.@:-]*\.service$/),
+        launcher: z.string().startsWith('/'),
+        args: z.array(z.string()).default([]),
+        user: z.string().regex(/^[A-Za-z_][A-Za-z0-9_-]*$/),
+        group: z.string().regex(/^[A-Za-z_][A-Za-z0-9_-]*$/),
+        policy: SystemdManagedPolicySchema.default(DEFAULT_MANAGED_APPLICATION_POLICY),
+        logLifecycle: ManagedLogLifecycleSchema.optional(),
+        /**
+         * Node-owned sockets this application is allowed to reach.
+         *
+         * A managed unit is sandboxed: everything outside its state root is
+         * read-only, and connecting to a unix socket needs write access to
+         * its inode. So an application that published product metrics into
+         * the node's socket under PM2 went silent the day it became a managed
+         * unit, with no field to ask with. A capability is the ask — never a
+         * path, because a path in a project's declaration is a project
+         * granting itself write access wherever it likes. The node resolves
+         * the name, and the resulting `ReadWritePaths` entry is part of the
+         * unit's digest.
+         */
+        nodeSockets: z.array(NodeSocketCapabilitySchema).default([]),
+        /** Node-owned directories this application writes, by capability; never a path. */
+        nodeDirectories: z.array(NodeDirectoryCapabilitySchema).default([]),
+        /**
+         * Wire services this application serves; the node declares each once the application listens and
+         * withdraws it when the unit stops. See `ManagedWireServiceSchema`.
+         */
+        wireServices: z.array(ManagedWireServiceSchema).max(8).default([]),
+        probe: ManagedBootProbeSchema,
+      }),
+    ]),
+    resourceBudget: ResourceBudgetSchema,
+    /**
+     * The external resource this application alone may hold, such as a bot's polling session. An
+     * application of several roles declares it on the role that holds it.
+     */
+    exclusive: ExclusiveResourceSchema.optional(),
+    /**
+     * The roles this application runs, when it runs more than one.
+     *
+     * Empty means one role, described by the fields above — that is what every
+     * declaration written before this meant, and nothing about it moves. A
+     * declaration that lists roles gets one process, one supervised target, one
+     * readiness verdict and one reserved port per role, which is the shape a
+     * real application has had all along.
+     */
+    roles: z.array(ApplicationRoleSchema).default([]),
+    stateRootEnvironment: z.array(z.string().regex(/^[A-Z][A-Z0-9_]*$/)).default([]),
+    stateExporter: z
+      .enum(['stitchkit-application-snapshot/v1', 'stitchkit-managed-server/v1'])
+      .optional(),
+    shutdown: ManagedApplicationShutdownBudgetSchema.default(
+      DEFAULT_MANAGED_APPLICATION_SHUTDOWN,
+    ),
+    routes: z.array(DeploymentRouteRoleSchema).default([]),
+    /**
+     * What the release step *is*, declared as bytes rather than as a command.
+     *
+     * A free list of commands to run before activation would route around what
+     * the node already models in typed form — the database capability, the
+     * recovery policy that branches on database changes, the preflight it may
+     * skip only when impact is proven absent. A command string is executed
+     * without any of that being knowable, so this declares the engine, the root
+     * the migrations live under and the lock file, and the node reads them.
+     *
+     * The object is strict on purpose: `command` is not a field, so a free
+     * command is refused by the shape of the declaration rather than by a check
+     * somebody has to remember to write.
+     */
+    release: z
+      .strictObject({
+        migrations: z.strictObject({
+          engine: z.string().regex(/^[a-z0-9][a-z0-9-]*$/),
+          root: RelativePathSchema,
+          lockFile: RelativePathSchema,
+        }),
+      })
+      .optional(),
+  })
+  .superRefine((value, context) => {
+    if (
+      !value.outputs.some(
+        (output) =>
+          value.entrypoint === output || value.entrypoint.startsWith(`${output}/`),
+      )
+    ) {
+      context.addIssue({
+        code: 'custom',
+        path: ['entrypoint'],
+        message: 'managed application entrypoint must belong to a declared output',
+      });
+    }
+    if (new Set(value.outputs).size !== value.outputs.length) {
+      context.addIssue({
+        code: 'custom',
+        path: ['outputs'],
+        message: 'managed application outputs must be unique',
+      });
+    }
+    for (const refusal of applicationRoleRefusals({
+      roles: value.roles,
+      outputs: value.outputs,
+      supervision: value.runtime.mode,
+      routeTargetIds: value.routes.map((route) => route.targetId),
+    })) {
+      context.addIssue({ code: 'custom', path: refusal.path, message: refusal.message });
+    }
+    if (value.exclusive && value.roles.length > 0)
+      context.addIssue({
+        code: 'custom',
+        path: ['exclusive'],
+        message:
+          'an application of several roles declares its exclusive resource on the role that holds it',
+      });
+    for (const refusal of exclusiveResourceRefusals({
+      roles: resolveApplicationRoles({
+        applicationId: value.id,
+        entrypoint: value.entrypoint,
+        roles: value.roles,
+        resourceBudget: value.resourceBudget,
+        exclusive: value.exclusive,
+      }),
+      supervision: value.runtime.mode,
+    })) {
+      context.addIssue({ code: 'custom', path: refusal.path, message: refusal.message });
+    }
+    if (value.runtime.mode === 'systemd')
+      for (const refusal of managedWireServiceRefusals({
+        services: value.runtime.wireServices,
+        outputs: value.outputs,
+        roleIds: resolveApplicationRoles({
+          applicationId: value.id,
+          entrypoint: value.entrypoint,
+          roles: value.roles,
+          resourceBudget: value.resourceBudget,
+          exclusive: value.exclusive,
+        }).map((role) => role.id),
+      }))
+        context.addIssue({
+          code: 'custom',
+          path: ['runtime', ...refusal.path],
+          message: refusal.message,
+        });
+  });
+
+export type ManagedApplicationReleaseDeclaration = z.infer<
+  typeof ManagedApplicationReleaseDeclarationSchema
+>;
+
+export type ManagedApplicationReadinessProbe = Omit<
+  ReleaseProbe,
+  'id' | 'phase' | 'process'
+>;

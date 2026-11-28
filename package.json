@@ -1,0 +1,116 @@
+{
+  "name": "stitchdevkit-workspace",
+  "version": "0.293.1",
+  "private": true,
+  "type": "module",
+  "packageManager": "bun@1.4.5",
+  "workspaces": [
+    "packages/*"
+  ],
+  "scripts": {
+    "check": "devkit-run --label stitchdevkit-check --kind quality -- sh -c 'rm -rf .tsbuildinfo && bun run --workspaces --sequential check && tsc -p tsconfig.json --noEmit'",
+    "test": "devkit-run --label stitchdevkit-test --kind test -- bun scripts/coverage-floor.ts",
+    "test:workspaces": "bun run --workspaces --sequential test && bun test --isolate ./test/*.test.ts",
+    "lint": "biome check --error-on-warnings .",
+    "lint:format": "biome check --linter-enabled=false --error-on-warnings .",
+    "lint:fix": "biome check --write --error-on-warnings .",
+    "gates": "bun scripts/gates.ts",
+    "install:idempotent": "bun scripts/install-idempotence.ts",
+    "prepare:sdk": "bun scripts/prepare-sdk.ts",
+    "verify:sdk": "bun scripts/verify-sdk.ts",
+    "pack:release": "bun scripts/pack-release.ts",
+    "origin:publish": "bun scripts/origin-publish.ts",
+    "release": "bun scripts/release.ts",
+    "release:publish": "bun scripts/release-transaction.ts",
+    "release:rollback": "bun scripts/release-rollback.ts",
+    "release:mirror": "bun scripts/release-mirror.ts",
+    "release:replicate": "bun scripts/release-replicate.ts",
+    "release:ledger": "bun scripts/release-ledger.ts",
+    "release:observation": "bun scripts/release-transaction-observation.ts",
+    "release:owner-install": "bun scripts/release-owner-install.ts",
+    "release:smoke": "bun scripts/release-smoke.ts",
+    "stitchkit:latest-lane": "bun scripts/stitchkit-latest-lane.ts",
+    "biome:latest": "bun scripts/biome-latest.ts",
+    "acceptance:live-log-wire": "bun scripts/live-log-wire-acceptance.ts",
+    "status": "bun scripts/status.ts",
+    "preview:node": "bun scripts/node-console-preview.ts",
+    "docs:check": "bun scripts/docs-gate.ts",
+    "release:readiness": "bun scripts/release-readiness.ts",
+    "publication:readiness": "bun scripts/publication-readiness-audit.ts",
+    "publication:evidence-preserve": "bun scripts/private-evidence-preserve.ts",
+    "publication:snapshot": "bun scripts/public-source.ts",
+    "publication:notices": "bun scripts/dependency-inventory.ts --write",
+    "publication:notices:check": "bun scripts/dependency-inventory.ts --check",
+    "publication:stage-npm": "bun scripts/publication-guard.ts --stage-npm",
+    "publication:assemble": "bun scripts/publication-guard.ts --assemble",
+    "publication:guard": "bun scripts/publication-guard.ts --verify dist/npm-package",
+    "gen:llms": "bun scripts/gen-llms.ts",
+    "gen:llms:check": "bun scripts/gen-llms.ts --check",
+    "consumer:doctor": "bun packages/sdk/src/doctor-cli.ts",
+    "consumer:fetch": "bun scripts/consumer-fetch.ts",
+    "consumer:update": "bun scripts/consumer-update.ts",
+    "suite:verify": "bun packages/sdk/src/suite-cli.ts verify",
+    "quality:plugins": "bun packages/sdk/quality/src/semantic-cli.ts plugins .devkit/plugins",
+    "quality:policy": "bun packages/sdk/quality/src/semantic-cli.ts policy biome.json",
+    "test:runtime-generations": "bun scripts/runtime-generation-conformance.ts",
+    "test:conformance": "bun scripts/mixed-generation-conformance.ts",
+    "test:native": "bun scripts/native-conformance.ts"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.6.9",
+    "@sparticuz/chromium": "^158.0.0",
+    "@stitchwire/client": "0.31.1",
+    "@types/bun": "1.4.5",
+    "stitchdevkit": "workspace:*",
+    "jsonc-parser": "3.3.1",
+    "next": "16.4.6",
+    "playwright": "^1.65.1",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "stitchkit": "0.134.0",
+    "typescript": "7.0.2"
+  },
+  "dependencies": {
+    "zod": "^4.6.7"
+  },
+  "overrides": {
+    "stitchkit": "0.134.0"
+  },
+  "releaseUnits": [
+    {
+      "id": "devkit",
+      "kind": "suite",
+      "manifest": "package.json",
+      "changelog": "packages/sdk/CHANGELOG.md",
+      "tagPrefix": "v",
+      "shippingPaths": [
+        "packages",
+        "scripts"
+      ],
+      "targets": [
+        "linux-x64",
+        "darwin-arm64"
+      ],
+      "members": [
+        "packages/sdk/package.json"
+      ],
+      "zeroMajorBreaking": "minor"
+    },
+    {
+      "id": "sdk",
+      "kind": "package",
+      "manifest": "packages/sdk/package.json",
+      "changelog": "packages/sdk/CHANGELOG.md",
+      "tagPrefix": "v",
+      "shippingPaths": [
+        "packages/sdk"
+      ],
+      "targets": [
+        "linux-x64",
+        "darwin-arm64"
+      ],
+      "members": [],
+      "zeroMajorBreaking": "minor"
+    }
+  ]
+}

@@ -1,0 +1,118 @@
+{
+  "name": "stitchdevkit",
+  "version": "0.293.1",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/max-listov/stitchdevkit.git"
+  },
+  "packageManager": "bun@1.4.5",
+  "exports": {
+    ".": "./src/index.ts",
+    "./fs": "./src/fs-entry.ts",
+    "./primitives": "./src/primitives.ts",
+    "./canonical-json-web": "./src/canonical-json-web.ts",
+    "./release-transition": "./src/release-transition-entry.ts",
+    "./program-stitchkit": "./src/program-stitchkit.ts",
+    "./darwin-native-packaging": "./src/darwin-native-packaging.ts",
+    "./vendored-archives": "./src/vendored-archives.ts",
+    "./pm2-predecessor-maintenance": "./release/src/pm2-predecessor-maintenance.ts",
+    "./runtime": "./release/src/runtime.ts",
+    "./release": "./release/src/index.ts",
+    "./release/adapters": "./release/src/adapters/index.ts",
+    "./release/epochs": "./release/src/epochs/index.ts",
+    "./release/read-only": "./release/src/read-only.ts",
+    "./release/read-only/wire-client": "./release/src/read-only-wire.ts",
+    "./release/run-observation": "./release/src/run-observation.ts",
+    "./release/node-control": "./release/src/node-control.ts",
+    "./release/probes/mcp": "./release/src/probes/mcp.ts",
+    "./release/artifacts": "./release/src/release-artifacts.ts",
+    "./release/artifacts/browser": "./release/src/release-artifacts-browser.ts",
+    "./release/publication": "./release/src/publication/conductor.ts",
+    "./quality": "./quality/src/verdict.ts",
+    "./quality/biome": "./quality/configs/biome.json",
+    "./quality/biome-core": "./quality/configs/biome-core.json",
+    "./quality/biome-tailwind": "./quality/configs/biome-tailwind.json",
+    "./quality/plugins/*": "./quality/plugins/*.grit",
+    "./quality/passport": "./quality/src/passport-entry.ts",
+    "./quality/backlog": "./quality/src/backlog-entry.ts",
+    "./quality/backlog/browser": "./quality/src/backlog-browser-entry.ts",
+    "./quality/requirements": "./quality/src/requirements-entry.ts",
+    "./quality/policy": "./quality/src/policy-entry.ts"
+  },
+  "bin": {
+    "devkit-doctor": "./src/doctor-cli.ts",
+    "devkit-verify": "./src/consumer-verify-cli.ts",
+    "devkit-quality": "./quality/src/semantic-cli.ts",
+    "devkit-update": "./src/update-cli.ts",
+    "devkit-vendored": "./src/vendored-archives-cli.ts",
+    "devkit-run": "./release/src/node/run-place-cli.ts",
+    "devkit-apps-install": "./release/src/host-apps/install-cli.ts"
+  },
+  "entrypoints": {
+    "update": "./src/update-cli.ts",
+    "apps-install": "./release/src/host-apps/install-cli.ts",
+    "suite": "./src/suite-cli.ts",
+    "origin": "./src/release-origin-cli.ts",
+    "workload-run": "./release/src/run/workload/launch-cli.ts",
+    "workload-guard": "./release/src/run/workload/guard-cli.ts"
+  },
+  "consumerUpdate": {
+    "ownerProtocol": "v2",
+    "readsConsumersFrom": "0.234.0"
+  },
+  "files": [
+    "src",
+    "release/src",
+    "release/templates",
+    "quality/src",
+    "quality/configs",
+    "quality/plugins",
+    "CHANGELOG.md",
+    "CONSUMER_BREAKING_CHANGES.md",
+    "release/README.md",
+    "release/PM2_PREDECESSOR_MAINTENANCE.md",
+    "release/PM2_TEMPORARY_PROCESSES.md",
+    "release/DATABASE_MAINTENANCE.md",
+    "quality/README.md"
+  ],
+  "scripts": {
+    "check": "tsc -p tsconfig.json --noEmit",
+    "test": "bun test --isolate",
+    "pack:artifact": "bun src/package-cli.ts",
+    "test:conformance": "bun ../../scripts/mixed-generation-conformance.ts",
+    "test:portability": "bun test release/test/portability.test.ts"
+  },
+  "peerDependencies": {
+    "@biomejs/biome": "~2.6.2",
+    "zod": "^4.6.7"
+  },
+  "dependencies": {
+    "yaml": "2.9.1",
+    "stitchkit": "0.134.0",
+    "@stitchwire/client": "0.31.1",
+    "ky": "2.2.0",
+    "pm2-axon": "4.0.1",
+    "pm2-axon-rpc": "0.7.1",
+    "oxc-parser": "0.160.0",
+    "@modelcontextprotocol/client": "2.4.0",
+    "dotenv": "18.0.10",
+    "jsonc-parser": "3.3.1"
+  },
+  "devDependencies": {
+    "stitchkit-tui": "0.5.7"
+  },
+  "optionalDependencies": {
+    "@oxc-parser/binding-linux-x64-gnu": "0.160.0",
+    "@oxc-parser/binding-linux-x64-musl": "0.160.0",
+    "@oxc-parser/binding-darwin-arm64": "0.160.0",
+    "@oxc-parser/binding-darwin-x64": "0.160.0"
+  },
+  "peerDependenciesMeta": {
+    "@biomejs/biome": {
+      "optional": true
+    }
+  }
+}

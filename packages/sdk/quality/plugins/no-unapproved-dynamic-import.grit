@@ -1,0 +1,10 @@
+engine biome(1.0)
+language js(typescript, jsx)
+
+JsImportCallExpression() as $import where {
+  not $import <: within `dynamic($loader)` ,
+  not $import <: within `loadOnDemand($loader)` ,
+  not $import <: within `lazy($loader)` ,
+  not $import <: within `React.lazy($loader)` ,
+  register_diagnostic(span=$import, message="Use a static import; runtime import() needs an explicit operation boundary: dynamic(), React lazy() or loadOnDemand().")
+}

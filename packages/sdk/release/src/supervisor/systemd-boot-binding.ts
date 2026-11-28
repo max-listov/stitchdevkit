@@ -1,0 +1,427 @@
+import path from 'node:path';
+import { sha256Hex } from '../../../src/canonical-json.ts';
+import type { SystemdRuntimeProcessBinding } from '../contract/adapters.ts';
+import {
+  type ManagedBootProbe,
+  normalizeManagedBootProbe,
+} from '../contract/boot-probe.ts';
+import { getReleaseProcessEnvironment } from '../contract/environment.ts';
+import type {
+  ManagedApplicationRuntimeDeclaration,
+  ManagedApplicationShutdownBudget,
+} from '../contract/managed-application-runtime.ts';
+import type { ManagedLogLifecycle } from '../contract/managed-log-lifecycle.ts';
+import type { ReleaseProject } from '../contract/project.ts';
+import { getReleaseProcesses } from '../contract/project.ts';
+import { releaseRuntimeRoot } from '../contract/project-schema.ts';
+import {
+  type RuntimeOperatorLog,
+  RuntimeOperatorLogSchema,
+} from '../contract/runtime-manifest.ts';
+import {
+  type SystemdManagedPolicy,
+  systemdMemoryHighBytes,
+} from '../contract/systemd-policy.ts';
+import { resolveProcessWireServices } from '../contract/wire-kit.ts';
+import { resolveProjectDeploymentStart } from '../deployment/profile.ts';
+import { renderUnitWireServices } from '../node/service/systemd-wire-services.ts';
+import { systemdNodeAccess } from './systemd-node-access.ts';
+import {
+  assertSingleLine,
+  encodeArgv,
+  encodeEnvironment,
+  encodeScalar,
+  encodeSystemdAbsolutePath,
+} from './systemd-unit-values.ts';
+export const SYSTEMD_UNIT_ARTIFACT_DIRECTORY = '.release/systemd';
+export const DEFAULT_SYSTEMD_STOP_TIMEOUT_MS = 30_000;
+const MANAGED_APPLICATION_SHUTDOWN_SAFETY_MARGIN_MS = 5_000;
+
+/**
+ * The throttle, in the unit the declaration chose.
+ *
+ * `memory-max` keeps the megabyte form it was always rendered in, so a unit
+ * that declares no headroom produces the same bytes it did before the field
+ * could say anything else. A declared percentage renders exact bytes: rounding
+ * a fraction of a megabyte back into megabytes would move the throttle away
+ * from what was declared, and the effective-state check compares the number
+ * systemd reports against the number the declaration computed.
+ */
+function renderMemoryHigh(policy: SystemdManagedPolicy, memoryMb: number): string {
+  if (policy.memoryHigh === 'memory-max') return `${memoryMb}M`;
+  return String(systemdMemoryHighBytes(policy.memoryHigh, memoryMb * 1_048_576));
+}
+
+export function managedApplicationSystemdStopTimeoutMs(
+  shutdown: ManagedApplicationShutdownBudget,
+): number {
+  const timeoutMs =
+    shutdown.gracePeriodMs +
+    shutdown.forceTimeoutMs +
+    MANAGED_APPLICATION_SHUTDOWN_SAFETY_MARGIN_MS;
+  if (!Number.isSafeInteger(timeoutMs)) {
+    throw new Error('Managed application shutdown budget exceeds a safe integer');
+  }
+  return timeoutMs;
+}
+
+function systemdStopTimeoutMs(
+  declaration: ManagedApplicationRuntimeDeclaration | undefined,
+  processName: string,
+  declared?: number,
+): number {
+  /*
+   * The shutdown budget is the application's, so every role drains under it: matched against the
+   * first role alone, a second role's unit stopped under systemd's default and was killed mid-drain.
+   */
+  if (
+    declaration &&
+    (declaration.processName === processName ||
+      declaration.roles.some((role) => role.processName === processName))
+  ) {
+    return managedApplicationSystemdStopTimeoutMs(declaration.shutdown);
+  }
+  /*
+   * A unit declared without the managed preset has no shutdown budget to derive
+   * one from, so it states its own: an application that drains for a minute
+   * under a 30-second stop boundary is killed mid-drain on every release.
+   */
+  return declared ?? DEFAULT_SYSTEMD_STOP_TIMEOUT_MS;
+}
+
+/**
+ * The one place that decides where a revision-bound unit sends its output.
+ *
+ * Both streams go to the combined file, and the operator declaration below is
+ * computed from the same value, because two statements of one fact are free to
+ * disagree and this pair did: the unit appended to `out.log` while the manifest
+ * declared `journal`, so the slice read the journal and returned nothing but
+ * systemd's own four lines about the service.
+ *
+ * Both streams rather than one, because the alternative is a slice that shows
+ * an application living and never shows it dying: stdout carries the heartbeat,
+ * stderr carries the stack trace, and an operator who can see only the first is
+ * left exactly where this started — the process is up, and what it is doing is
+ * invisible. `combined` is the field in the contract that means both streams,
+ * and until now nothing wrote it.
+ */
+function managedUnitLogRelativePath(process: { logs: { combined: string } }): string {
+  return process.logs.combined;
+}
+
+export function managedUnitOperatorLog(process: {
+  logs: { combined: string };
+}): RuntimeOperatorLog {
+  return RuntimeOperatorLogSchema.parse({
+    kind: 'file',
+    relativePath: managedUnitLogRelativePath(process),
+  });
+}
+
+/** What a caller has to be told when its declaration names a different source. */
+export function describeOperatorLog(log: RuntimeOperatorLog): string {
+  return log.kind === 'journal' ? 'journal' : `file:${log.relativePath}`;
+}
+
+function bindingEnvironmentFile(stateRoot: string, processName: string): string {
+  return path.join(
+    stateRoot,
+    'runtime',
+    'systemd',
+    `${encodeURIComponent(processName)}.environment`,
+  );
+}
+
+interface RevisionBoundSystemdUnit {
+  processName: string;
+  unit: string;
+  artifactRelativePath: string;
+  contents: string;
+  sha256: string;
+  executable: string;
+  cwd: string;
+  launcher: string;
+  args: readonly string[];
+  environmentFile: string;
+  projectEnvironmentFile: string;
+  policy: NonNullable<SystemdRuntimeProcessBinding['boot']>['policy'];
+  /** Node-owned sockets granted to this unit, as the paths they resolved to. */
+  nodeSockets: readonly string[];
+  /** Node-owned directories granted to this unit, as the paths they resolved to. */
+  nodeDirectories: readonly string[];
+  stopTimeoutMs: number;
+  probe: ManagedBootProbe;
+  /** The source the unit actually writes, in the words the manifest declares. */
+  log: RuntimeOperatorLog;
+  logLifecycle: ManagedLogLifecycle | null;
+  logNamespace: string | null;
+  logPolicyContents: string | null;
+  logPolicySha256: string | null;
+  logPolicyArtifactRelativePath: string | null;
+}
+
+export function managedLogNamespace(unit: string): string {
+  return `devkit-${sha256Hex(unit).slice(0, 24)}`;
+}
+
+function managedJournalPolicyContents(policy: ManagedLogLifecycle): string {
+  return `${[
+    '[Journal]',
+    'Storage=persistent',
+    `Compress=${policy.compression ? 'yes' : 'no'}`,
+    `SystemMaxUse=${policy.maxUseBytes}`,
+    `MaxRetentionSec=${policy.maxRetentionSec}s`,
+    `SystemMaxFiles=${policy.retainedGenerations}`,
+    '',
+  ].join('\n')}`;
+}
+
+export function managedJournalPolicyArtifactPath(
+  releaseRoot: string,
+  unit: string,
+): string {
+  return path.join(releaseRoot, SYSTEMD_UNIT_ARTIFACT_DIRECTORY, `${unit}.journal.conf`);
+}
+
+function assertIdentity(value: string, name: string): string {
+  if (!/^[A-Za-z_][A-Za-z0-9_-]*$/.test(value)) {
+    throw new Error(`systemd ${name} must be an explicit account name`);
+  }
+  return value;
+}
+
+function assertAbsoluteExecutable(value: string): string {
+  if (!path.isAbsolute(value) || value.includes('\0') || /\r|\n/.test(value)) {
+    throw new Error('systemd launcher must be an absolute executable path');
+  }
+  return value;
+}
+
+export function revisionBoundSystemdUnitArtifactPath(
+  releaseRoot: string,
+  unit: string,
+): string {
+  return path.join(releaseRoot, SYSTEMD_UNIT_ARTIFACT_DIRECTORY, unit);
+}
+
+export function createRevisionBoundSystemdUnit(input: {
+  project: ReleaseProject;
+  releaseSha: string;
+  processName: string;
+  binding: SystemdRuntimeProcessBinding;
+  /**
+   * The ports the node issued, by declared name.
+   *
+   * They belong in the unit rather than only in the activation call, because
+   * the unit is what brings this role back after a reboot. A port that reached
+   * the process once and is missing from its unit is a role that comes up on a
+   * different port than the registry owns, the first time nobody is watching.
+   */
+  issuedPorts?: Readonly<Record<string, string>> | undefined;
+}): RevisionBoundSystemdUnit | null {
+  const boot = input.binding.boot;
+  if (!boot) return null;
+  const releaseProcess = getReleaseProcesses(input.project).find(
+    (candidate) => candidate.name === input.processName,
+  );
+  if (!releaseProcess) throw new Error(`Unknown release process: ${input.processName}`);
+  const target = input.project.runtimeManifest?.targets.find(
+    (candidate) => candidate.kind === 'systemd' && candidate.unit === input.binding.unit,
+  );
+  if (target?.kind !== 'systemd') {
+    throw new Error(
+      `Managed systemd binding has no runtime target: ${input.processName}`,
+    );
+  }
+  const releaseRoot = path.join(
+    releaseRuntimeRoot(input.project),
+    'releases',
+    input.releaseSha,
+  );
+  const cwd = path.join(releaseRoot, releaseProcess.cwd);
+  /*
+   * What this deployment starts, asked of the launcher rather than assembled
+   * here. Production and preview run the built bytes under the declared
+   * launcher; a development deployment runs the command the repository
+   * declared, and systemd needs that to be an absolute path for the same reason
+   * the launcher is one — `ExecStart` resolves nothing.
+   */
+  const start = resolveProjectDeploymentStart({
+    project: input.project,
+    entrypoint: path.join(releaseRoot, releaseProcess.executable),
+    ...(releaseProcess.args ? { args: releaseProcess.args } : {}),
+  });
+  const argv = start.declaredCommand
+    ? [assertAbsoluteExecutable(start.executable), ...start.args]
+    : [
+        assertAbsoluteExecutable(boot.launcher),
+        start.executable,
+        ...(boot.args ?? []),
+        ...start.args,
+      ];
+  for (const argument of argv) assertSingleLine(argument, 'ExecStart argument');
+  const environmentFile = bindingEnvironmentFile(
+    path.join(releaseRuntimeRoot(input.project), 'state'),
+    input.processName,
+  );
+  const releaseEnvironment = getReleaseProcessEnvironment(input.project, {
+    sha: input.releaseSha,
+    releaseRoot,
+    stateRoot: path.join(releaseRuntimeRoot(input.project), 'state'),
+    ...(input.issuedPorts ? { issuedPorts: input.issuedPorts } : {}),
+  });
+  const environment = Object.entries(releaseEnvironment)
+    .filter(
+      ([name]) =>
+        releaseProcess.stateRootEnv.includes(name) ||
+        releaseProcess.portEnv.includes(name) ||
+        name.startsWith('DEVKIT_RELEASE_'),
+    )
+    .sort(([left], [right]) => left.localeCompare(right));
+  /*
+   * AF_UNIX connect is governed by DAC, independently of a read-only mount.
+   * Socket inodes must not become bind mounts: a producer may create or replace them later.
+   * A declared
+   * capability the node cannot answer is refused here rather than left to fail
+   * inside the sandbox, where it looks like a defect in the application.
+   */
+  const access = systemdNodeAccess(input.project, boot);
+  const wire = renderUnitWireServices({
+    unit: input.binding.unit,
+    releaseRoot,
+    services: resolveProcessWireServices(
+      { releaseRoot },
+      { ...releaseProcess, wireServices: boot.wireServices ?? [] },
+    ),
+  });
+  const logLifecycle = boot.logLifecycle ?? null;
+  const logNamespace = logLifecycle ? managedLogNamespace(input.binding.unit) : null;
+  const log = logNamespace
+    ? RuntimeOperatorLogSchema.parse({ kind: 'journal', namespace: logNamespace })
+    : managedUnitOperatorLog(releaseProcess);
+  const logFile = path.join(
+    releaseRuntimeRoot(input.project),
+    'state',
+    managedUnitLogRelativePath(releaseProcess),
+  );
+  const policy = boot.policy;
+  const restartCondition = policy?.restart.condition ?? 'always';
+  const restartDelayMs = policy?.restart.delayMs ?? 2_000;
+  const stopTimeoutMs = systemdStopTimeoutMs(
+    input.project.managedApplicationRuntime,
+    input.processName,
+    boot.stopTimeoutMs,
+  );
+  const contents = `${[
+    '[Unit]',
+    `Description=${encodeScalar(`${input.project.id} ${input.processName} (${input.releaseSha})`, 'Description')}`,
+    'After=network-online.target',
+    'Wants=network-online.target',
+    /*
+     * Written even when it equals the host default, because inherited is the
+     * one thing a revision-bound unit must not be: this pair decides whether a
+     * repeated OOM kill is a gap of seconds or a permanent outage, and it used
+     * to live in a host file outside the digest.
+     */
+    ...(policy
+      ? [
+          `StartLimitIntervalSec=${policy.startLimit.intervalMs}ms`,
+          `StartLimitBurst=${policy.startLimit.burst}`,
+        ]
+      : []),
+    '',
+    '[Service]',
+    'Type=simple',
+    `User=${assertIdentity(boot.user, 'user')}`,
+    `Group=${assertIdentity(boot.group, 'group')}`,
+    `WorkingDirectory=${encodeSystemdAbsolutePath(cwd, 'WorkingDirectory')}`,
+    `EnvironmentFile=${encodeSystemdAbsolutePath(input.project.environmentFile, 'EnvironmentFile')}`,
+    `EnvironmentFile=${encodeSystemdAbsolutePath(environmentFile, 'EnvironmentFile')}`,
+    ...environment.map(
+      ([name, value]) => `Environment=${encodeEnvironment(name, value)}`,
+    ),
+    `ExecStart=${argv.map(encodeArgv).join(' ')}`,
+    ...wire.directives,
+    `Restart=${restartCondition}`,
+    `RestartSec=${restartDelayMs}ms`,
+    'KillSignal=SIGTERM',
+    ...(policy ? [`KillMode=${policy.killMode}`, `OOMPolicy=${policy.oomPolicy}`] : []),
+    `TimeoutStopSec=${stopTimeoutMs}ms`,
+    ...(policy
+      ? [`MemoryHigh=${renderMemoryHigh(policy, target.resourceBudget.memoryMb)}`]
+      : []),
+    `MemoryMax=${target.resourceBudget.memoryMb}M`,
+    ...(policy?.memorySwap === 'disabled' ? ['MemorySwapMax=0'] : []),
+    `CPUQuota=${target.resourceBudget.cpuPercent}%`,
+    ...(policy ? [`TasksMax=${policy.tasksMax}`] : []),
+    'NoNewPrivileges=true',
+    'PrivateTmp=true',
+    'ProtectSystem=strict',
+    `ReadWritePaths=${encodeSystemdAbsolutePath(path.join(releaseRuntimeRoot(input.project), 'state'), 'ReadWritePaths')}`,
+    ...access.directories.map(
+      (target) => `ReadWritePaths=${encodeSystemdAbsolutePath(target, 'ReadWritePaths')}`,
+    ),
+    ...(logNamespace
+      ? [
+          `LogNamespace=${logNamespace}`,
+          'StandardOutput=journal',
+          'StandardError=journal',
+        ]
+      : [
+          `StandardOutput=append:${encodeSystemdAbsolutePath(logFile, 'StandardOutput')}`,
+          `StandardError=append:${encodeSystemdAbsolutePath(logFile, 'StandardError')}`,
+        ]),
+    '',
+    '[Install]',
+    'WantedBy=multi-user.target',
+    '',
+  ].join('\n')}`;
+  return {
+    processName: input.processName,
+    unit: input.binding.unit,
+    artifactRelativePath: path.join(SYSTEMD_UNIT_ARTIFACT_DIRECTORY, input.binding.unit),
+    contents,
+    sha256: sha256Hex(contents),
+    executable: releaseProcess.executable,
+    cwd: releaseProcess.cwd,
+    /* What the unit will actually exec, so a reader compares one thing. */
+    launcher: argv[0] ?? boot.launcher,
+    args: argv.slice(1),
+    environmentFile: path.relative(
+      path.join(releaseRuntimeRoot(input.project), 'state'),
+      environmentFile,
+    ),
+    projectEnvironmentFile: input.project.environmentFile,
+    policy,
+    nodeSockets: access.sockets,
+    nodeDirectories: access.directories,
+    stopTimeoutMs,
+    probe: normalizeManagedBootProbe(boot.probe),
+    log,
+    logLifecycle,
+    logNamespace,
+    logPolicyContents: logLifecycle ? managedJournalPolicyContents(logLifecycle) : null,
+    logPolicySha256: logLifecycle
+      ? sha256Hex(managedJournalPolicyContents(logLifecycle))
+      : null,
+    logPolicyArtifactRelativePath: logLifecycle
+      ? path.join(SYSTEMD_UNIT_ARTIFACT_DIRECTORY, `${input.binding.unit}.journal.conf`)
+      : null,
+  };
+}
+
+export function createRevisionBoundSystemdUnits(input: {
+  project: ReleaseProject;
+  releaseSha: string;
+  /** The ports the node issued: every rendering of a unit carries them, or its digest differs. */
+  issuedPorts: Readonly<Record<string, string>> | undefined;
+}): RevisionBoundSystemdUnit[] {
+  const bindings = input.project.processSupervisor.runtimeBindings;
+  if (bindings?.kind !== 'systemd') return [];
+  return Object.entries(bindings.processes)
+    .sort(([left], [right]) => left.localeCompare(right))
+    .flatMap(([processName, binding]) => {
+      const unit = createRevisionBoundSystemdUnit({ ...input, processName, binding });
+      return unit ? [unit] : [];
+    });
+}

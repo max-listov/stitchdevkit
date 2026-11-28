@@ -1,0 +1,70 @@
+{
+  "purpose": {
+    "status": "declared",
+    "text": "Deliver the declared work item with exact release-epoch evidence"
+  },
+  "workItems": {
+    "status": "declared",
+    "items": [
+      {
+        "projectId": "example-service",
+        "repositoryId": "example/service",
+        "workItemId": "task-42",
+        "snapshot": {
+          "revision": "task-revision-2",
+          "sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+          "lifecycle": "resolved",
+          "capturedAt": "2026-08-28T00:10:00.000Z"
+        },
+        "locator": "docs/backlog/done/task-42.md",
+        "components": ["backend"],
+        "processes": ["api"]
+      }
+    ]
+  },
+  "provenance": {
+    "kind": "human-authored",
+    "declaredAt": "2026-08-28T00:12:00.000Z"
+  },
+  "schemaVersion": 2,
+  "workItemTransitions": {
+    "status": "complete",
+    "interval": {
+      "epochId": "release-epoch-42",
+      "predecessor": {
+        "schema": "release-identity/v1",
+        "sha": "1111111111111111111111111111111111111111",
+        "inputDigest": "fc4a18dd2084431bc6a2eab14dbc4b843a1f29db39c1564b2fbc8af41910b9da",
+        "digest": "911ffee1894fa9209ee4320755a4c53d0839b560874f99aba30a6fb56bd6a42e"
+      },
+      "current": {
+        "schema": "release-identity/v1",
+        "sha": "2222222222222222222222222222222222222222",
+        "inputDigest": "a8968e851c4e598e1980487415b0251d82070c1016f9903dced8cb04ef1a7f08",
+        "digest": "3f678bd4fe6111e6c5e414cf2e2df31af4d791919cc5661def74bb9598e9ea03"
+      },
+      "startedAt": "2026-08-28T00:00:00.000Z",
+      "endedAt": "2026-08-28T00:15:00.000Z"
+    },
+    "transitions": [
+      {
+        "projectId": "example-service",
+        "repositoryId": "example/service",
+        "workItemId": "task-42",
+        "kind": "resolved",
+        "occurredAt": "2026-08-28T00:05:00.000Z",
+        "snapshot": {
+          "revision": "task-revision-2",
+          "sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+        },
+        "locator": "docs/backlog/done/task-42.md",
+        "provenance": {
+          "kind": "producer-authored",
+          "sourceId": "example-work-tracker"
+        },
+        "eventId": "work-item-transition-428bbc05f8ab0b390e16dacf2bb792fbad90639e9cf9ad52f8d616f4c0f7c9eb"
+      }
+    ]
+  },
+  "digest": "4c76e3a6944801a8d635e88d6514f25bb8bcab6f7c53fd458f1bb12069ac413c"
+}

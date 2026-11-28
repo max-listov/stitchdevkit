@@ -1,0 +1,318 @@
+import { writeFile } from 'node:fs/promises';
+import path from 'node:path';
+import type { DocumentVocabulary } from '../../../quality/src/document-vocabulary.ts';
+import {
+  type EpochJournal,
+  isActiveJournal,
+  parseEpochJournal,
+} from '../../../src/epoch-journal.ts';
+import { epochJournalFileName, splitEpochId } from '../../../src/epoch-journal-header.ts';
+import type { ReleaseObservationIdentity } from '../contract/observation.ts';
+import {
+  EPOCH_BASELINE_SCHEMA,
+  type EpochBaseline,
+  type EpochOpenRequest,
+} from './baseline-contract.ts';
+import { auditNotBeforeOf } from './baseline-store.ts';
+import { EpochCliError, EXIT_REFUSED } from './cli-error.ts';
+import { JOURNAL_TEMPLATE_FILE, renderJournalTemplate } from './journal-template.ts';
+import {
+  compareJournalToBaseline,
+  describeMismatch,
+  describeProblems,
+  EPOCH_JOURNAL_DIRECTORY,
+  projectJournalVocabulary,
+} from './journals.ts';
+import { runEpochProbe } from './probe.ts';
+import { type EpochNodeClient, EpochNodeRefusal, EpochRemoteError } from './remote.ts';
+import {
+  describeResetOutcome,
+  describeResetPreview,
+  RE_PREVIEW_ADVICE,
+} from './reset-report.ts';
+
+const SUBJECT = /^[a-z][a-z0-9-]*$/;
+const DATE_LENGTH = 'YYYY-MM-DD'.length;
+
+interface EpochOpenInput {
+  client: EpochNodeClient;
+  projectRoot: string;
+  identity: ReleaseObservationIdentity;
+  journals: readonly EpochJournal[];
+  subject: string | undefined;
+  cadence: string;
+  reset: boolean;
+  confirm: string | undefined;
+  /** The project's numbers script; after a reset it must run before the epoch starts. */
+  probe: string | undefined;
+  write: (line: string) => void;
+}
+
+function chooseSubject(
+  journals: readonly EpochJournal[],
+  named: string | undefined,
+): string {
+  if (named !== undefined) {
+    if (!SUBJECT.test(named))
+      throw new EpochCliError(`--subject ${named} is not a lowercase slug`);
+    return named;
+  }
+  const known = new Set(journals.flatMap((journal) => journal.header?.subject ?? []));
+  const [only] = known;
+  if (known.size === 1 && only !== undefined) return only;
+  throw new EpochCliError(
+    known.size === 0
+      ? 'the first epoch of a project names its subject: epoch open --subject <name>'
+      : `several subjects have journals (${[...known].join(', ')}); pass --subject`,
+  );
+}
+
+/** The previous epoch of the subject must be over: closed, with its final record, so its journal is the whole history. */
+function requirePreviousClosed(
+  journals: readonly EpochJournal[],
+  subject: string,
+): string | null {
+  const own = journals.filter((journal) => journal.header?.subject === subject);
+  const stillActive = own.find(isActiveJournal);
+  if (stillActive)
+    throw new EpochCliError(
+      `${stillActive.header.epochId} is still active: close it first (header \`status: closed\` and the journal's final record section), then open the next epoch`,
+    );
+  const latest = own
+    .filter((journal) => journal.header !== null)
+    .sort(
+      (left, right) =>
+        Date.parse(right.header?.startedAt ?? '') -
+        Date.parse(left.header?.startedAt ?? ''),
+    )
+    .at(0);
+  if (!latest) return null;
+  if (latest.problems.length > 0 || !latest.finalRecord)
+    throw new EpochCliError(
+      `${latest.file} does not close its epoch properly:\n${describeProblems(latest.problems)}`,
+    );
+  return latest.header?.epochId ?? null;
+}
+
+/** Journals write whole seconds: `2026-10-05T04:28:36Z`. */
+function instantText(instant: string): string {
+  return instant.replace(/\.000Z$/, 'Z');
+}
+
+function renderJournal(input: {
+  template: string;
+  baseline: EpochBaseline;
+  /** When the release the baseline names began to serve; `null` when that is not known. */
+  releaseActivatedAt: string | null;
+  previousEpochId: string | null;
+}): string {
+  const { baseline } = input;
+  const { subject, date } = splitEpochId(baseline.epochId);
+  return renderJournalTemplate(input.template, {
+    epochId: baseline.epochId,
+    subject,
+    date,
+    startedAt: instantText(baseline.startedAt),
+    releaseSha: baseline.releaseSha,
+    releaseActivatedAt:
+      input.releaseActivatedAt === null ? '—' : instantText(input.releaseActivatedAt),
+    auditNotBefore: instantText(baseline.auditNotBefore),
+    cadence: baseline.cadence ?? '',
+    scope: baseline.scope,
+    previousEpochId: input.previousEpochId ?? '—',
+  });
+}
+
+/** The rendered journal must parse as a clean active journal that says what the host will say. */
+function requireValidJournal(
+  text: string,
+  baseline: EpochBaseline,
+  vocabulary: DocumentVocabulary,
+): void {
+  const journal = parseEpochJournal(
+    text,
+    epochJournalFileName(baseline.epochId),
+    vocabulary,
+  );
+  if (!isActiveJournal(journal) || journal.problems.length > 0)
+    throw new EpochCliError(
+      `${JOURNAL_TEMPLATE_FILE} does not produce an active journal:\n${describeProblems(journal.problems)}`,
+    );
+  const mismatches = compareJournalToBaseline(journal, baseline);
+  if (mismatches.length > 0)
+    throw new EpochCliError(
+      `${JOURNAL_TEMPLATE_FILE} writes a header that differs from the baseline: ${mismatches.map(describeMismatch).join('; ')}`,
+    );
+}
+
+/** Preview, then the confirmed reset; `null` when the logs are reset and the open may go on. */
+async function resetProjectLogs(input: EpochOpenInput): Promise<number | null> {
+  const { client, confirm, write } = input;
+  if (confirm === undefined) {
+    const preview = await client.previewReset();
+    write(describeResetPreview(preview));
+    if (preview.blocked.length === 0)
+      write(
+        `nothing is changed yet; to reset exactly these files: epoch open --reset --confirm ${preview.digest}`,
+      );
+    return EXIT_REFUSED;
+  }
+  const outcome = await client.executeReset(confirm).catch((cause: unknown) => {
+    if (!(cause instanceof EpochRemoteError)) throw cause;
+    throw new EpochCliError(
+      `the outcome of the reset is unknown (${cause.message}); ${RE_PREVIEW_ADVICE}`,
+      EXIT_REFUSED,
+      { cause },
+    );
+  });
+  write(describeResetOutcome(outcome));
+  return outcome.status === 'complete' ? null : EXIT_REFUSED;
+}
+
+/**
+ * After a reset the epoch starts only if the project answers: its numbers script, when it
+ * declares one, runs and prints. The processes' own state is checked by the node (online, not
+ * restarted); this is the project's side of readiness.
+ */
+async function requireProjectProbe(input: EpochOpenInput): Promise<void> {
+  const probe = await runEpochProbe({
+    script: input.probe,
+    projectRoot: input.projectRoot,
+  });
+  if (probe.status === 'failed')
+    throw new EpochCliError(
+      `the logs are reset but the project probe failed (${probe.reason}), so no epoch is recorded: fix the project, then run \`epoch open --reset\` again`,
+      EXIT_REFUSED,
+    );
+}
+
+const SHORT_SHA = 7;
+
+/**
+ * The node refused to record the epoch because the release it serves is no longer the one
+ * the open began with. After a reset the logs are already empty at the old release; the CLI
+ * says so and never resets again by itself.
+ */
+function servingReleaseChanged(
+  cause: unknown,
+  releaseSha: string,
+  resetDone: boolean,
+): EpochCliError | null {
+  if (
+    !(cause instanceof EpochNodeRefusal) ||
+    cause.code !== 'epoch-serving-release-changed'
+  )
+    return null;
+  const short = releaseSha.slice(0, SHORT_SHA);
+  return new EpochCliError(
+    resetDone
+      ? `${cause.message}\nthe logs were already reset while release ${short} served and the epoch is not recorded: open it again with \`epoch open\` without --reset`
+      : `${cause.message}\nthe epoch is not recorded: repeat \`epoch open\``,
+    EXIT_REFUSED,
+    { cause },
+  );
+}
+
+/**
+ * The epoch the host already holds for this subject when no journal records it: a baseline
+ * written by an earlier `open` whose journal never landed. It is completed, not replaced.
+ */
+function unjournaledBaseline(
+  journals: readonly EpochJournal[],
+  baseline: EpochBaseline | null,
+  subject: string,
+): EpochBaseline | null {
+  if (!baseline || splitEpochId(baseline.epochId).subject !== subject) return null;
+  return journals.some((journal) => journal.header?.epochId === baseline.epochId)
+    ? null
+    : baseline;
+}
+
+/**
+ * Close one epoch into the next: refuse unless the previous journal is closed, optionally
+ * reset the project logs (preview, then `--confirm <digest>`, never a prompt), record the
+ * baseline on the host and write the new journal from the project's template.
+ *
+ * Everything that can be refused is checked before the first change: the previous journal,
+ * the template and a rendering of it. The baseline is written after the reset's readiness
+ * checks, so the epoch starts when the logs are already clean and the project is up, and
+ * the journal is written last from the baseline the host answered with, so the two always
+ * say the same `startedAt`.
+ *
+ * A host that already holds this subject's baseline with no journal (the journal write
+ * failed, or the answer to the baseline write was lost) is completed: the epoch id, the
+ * release and the start come from that record, never from the host's clock now, the reset
+ * is not repeated, and only the journal is written.
+ */
+export async function openEpoch(input: EpochOpenInput): Promise<number> {
+  const { client, projectRoot, write } = input;
+  if (input.confirm !== undefined && !input.reset)
+    throw new EpochCliError('--confirm belongs to --reset');
+  const subject = chooseSubject(input.journals, input.subject);
+  const previousEpochId = requirePreviousClosed(input.journals, subject);
+  const serving = await client.subject();
+  const resumed = unjournaledBaseline(input.journals, await client.baseline(), subject);
+  const epochId =
+    resumed?.epochId ?? `${subject}/${serving.hostTime.slice(0, DATE_LENGTH)}`;
+  if (input.journals.some((journal) => journal.header?.epochId === epochId))
+    throw new EpochCliError(
+      `${epochId} already has a journal: one epoch per subject and day`,
+    );
+  const template = await Bun.file(path.join(projectRoot, JOURNAL_TEMPLATE_FILE))
+    .text()
+    .catch((cause: unknown) => {
+      throw new EpochCliError(
+        `cannot read ${JOURNAL_TEMPLATE_FILE}; lay the templates down with: epoch init`,
+        undefined,
+        { cause },
+      );
+    });
+  const request: EpochOpenRequest = {
+    epochId,
+    subject: input.identity,
+    releaseSha: resumed?.releaseSha ?? serving.releaseSha,
+    cadence: input.cadence,
+    scope: input.reset ? 'project-logs' : 'logical-boundary',
+  };
+  const provisional: EpochBaseline = resumed ?? {
+    schema: EPOCH_BASELINE_SCHEMA,
+    ...request,
+    startedAt: serving.hostTime,
+    auditNotBefore: auditNotBeforeOf(serving.hostTime),
+  };
+  const render = (baseline: EpochBaseline) =>
+    renderJournal({
+      template,
+      baseline,
+      releaseActivatedAt:
+        baseline.releaseSha === serving.releaseSha ? serving.activatedAt : null,
+      previousEpochId,
+    });
+  const vocabulary = await projectJournalVocabulary(projectRoot);
+  requireValidJournal(render(provisional), provisional, vocabulary);
+
+  if (input.reset && !resumed) {
+    const refused = await resetProjectLogs(input);
+    if (refused !== null) return refused;
+    await requireProjectProbe(input);
+  }
+  const { baseline, outcome } = await client
+    .writeBaseline(request)
+    .catch((cause: unknown) => {
+      throw (
+        servingReleaseChanged(cause, request.releaseSha, input.reset && !resumed) ?? cause
+      );
+    });
+  const text = render(baseline);
+  requireValidJournal(text, baseline, vocabulary);
+  const file = path.join(
+    projectRoot,
+    EPOCH_JOURNAL_DIRECTORY,
+    epochJournalFileName(epochId),
+  );
+  await writeFile(file, text, { flag: 'wx' });
+  write(
+    `${outcome} ${epochId} (${baseline.scope}): baseline started ${baseline.startedAt}, journal ${path.relative(projectRoot, file)}`,
+  );
+  return 0;
+}

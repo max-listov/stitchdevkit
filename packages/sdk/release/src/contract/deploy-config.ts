@@ -1,0 +1,241 @@
+import path from 'node:path';
+import type { z } from 'zod';
+import { ReleasePublicSummarySourceSchema } from '../../../src/release-transition.ts';
+import { type ComponentGraph, ComponentGraphSchema } from '../plan/component-plan.ts';
+import {
+  type OperatorDeployMode,
+  OperatorDeployModeSchema,
+} from '../transports/schemas.ts';
+import type { ReleaseProject } from './project.ts';
+
+/**
+ * Which transport a bare `bun run deploy` takes. The declaration belongs to
+ * the project: a team that wants every release visible as one GitHub Actions
+ * run declares `{ default: 'actions' }` once instead of remembering a flag on
+ * every deploy. Any other transport stays one explicit flag away.
+ */
+export interface ReleaseTransportDeclaration {
+  default: OperatorDeployMode;
+}
+
+/**
+ * Where a release's transition is delivered for the running application:
+ * a directory under the deployment's state root, one JSON file per release
+ * invocation. Declared, not assumed — a project that reads nothing gets nothing.
+ */
+export interface ReleaseTransitionDeclaration {
+  stateDirectory: string;
+  publicSummary?: z.infer<typeof ReleasePublicSummarySourceSchema>;
+}
+
+/** One validation boundary for direct configurations and managed declarations. */
+export function defineReleaseTransitionDeclaration(
+  declaration: ReleaseTransitionDeclaration,
+): ReleaseTransitionDeclaration {
+  const directory = declaration?.stateDirectory;
+  if (typeof directory !== 'string')
+    throw new Error('releaseTransition.stateDirectory is required for declared delivery');
+  if (
+    path.isAbsolute(directory) ||
+    directory.split(/[\\/]/).some((part) => part === '..' || part === '')
+  )
+    throw new Error(
+      `releaseTransition.stateDirectory must be a relative path inside the state root: ${directory}`,
+    );
+  return {
+    stateDirectory: directory,
+    ...(declaration.publicSummary === undefined
+      ? {}
+      : {
+          publicSummary: ReleasePublicSummarySourceSchema.parse(
+            declaration.publicSummary,
+          ),
+        }),
+  };
+}
+
+/**
+ * What a site's release compares before its files travel: the addresses the live site answers
+ * at must answer in the candidate, unless the declaration retires them.
+ */
+export interface ReleaseSiteAddressDeclaration {
+  retiredAddresses: readonly string[];
+}
+
+export interface ReleaseDeployConfig {
+  project: ReleaseProject;
+  projectRoot: string;
+  artifactRoot: string;
+  runnerEntrypoint: string;
+  componentGraph?: ComponentGraph;
+  transport?: ReleaseTransportDeclaration;
+  releaseTransition?: ReleaseTransitionDeclaration;
+  siteAddresses?: ReleaseSiteAddressDeclaration;
+}
+
+export interface ReleaseDeployConfigInput {
+  project: ReleaseProject;
+  projectRoot: string;
+  artifactRoot: string;
+  runnerEntrypoint: string;
+  componentGraph?: z.input<typeof ComponentGraphSchema>;
+  transport?: ReleaseTransportDeclaration;
+  releaseTransition?: ReleaseTransitionDeclaration;
+  siteAddresses?: ReleaseSiteAddressDeclaration;
+}
+
+/** Transport-only operations accept a config without a graph; a planned deploy does not. */
+export function assertSingleCommandDeployConfig(config: ReleaseDeployConfig): void {
+  if (!config.componentGraph) {
+    throw new Error(
+      'Single-command deploy requires componentGraph in ReleaseDeployConfig; no release version or tag was created',
+    );
+  }
+  defineReleaseDeployConfig(config);
+}
+
+export function defineReleaseDeployConfig(
+  config: ReleaseDeployConfigInput,
+): ReleaseDeployConfig {
+  const absolutePaths: Record<string, string> = {
+    projectRoot: config.projectRoot,
+    artifactRoot: config.artifactRoot,
+    runnerEntrypoint: config.runnerEntrypoint,
+  };
+  for (const [name, value] of Object.entries(absolutePaths)) {
+    if (!path.isAbsolute(value)) {
+      throw new Error(`Release deploy ${name} must be absolute: ${value}`);
+    }
+  }
+  const relativeEntrypoint = path.relative(config.projectRoot, config.runnerEntrypoint);
+  if (relativeEntrypoint === '..' || relativeEntrypoint.startsWith(`..${path.sep}`)) {
+    throw new Error('Release runner entrypoint must belong to the consumer project');
+  }
+  const componentGraph = config.componentGraph
+    ? ComponentGraphSchema.parse(config.componentGraph)
+    : undefined;
+  if (componentGraph) {
+    const commands = config.project.componentCommands;
+    if (!commands) {
+      throw new Error('componentGraph requires componentCommands in the release project');
+    }
+    if (config.project.database && componentGraph.databaseInputs.length === 0) {
+      throw new Error('Database-enabled release requires component databaseInputs');
+    }
+    const graphGates = new Set([
+      ...componentGraph.universalGates,
+      ...componentGraph.components.flatMap((component) => component.gates),
+    ]);
+    const graphBuilds = new Set(
+      componentGraph.components.flatMap((component) => component.builds),
+    );
+    const graphProbes = new Set([
+      ...componentGraph.universalProbes,
+      ...componentGraph.components.flatMap((component) => component.probes),
+    ]);
+    const graphProcesses = new Set(
+      componentGraph.components.flatMap((component) => component.processes),
+    );
+    const graphComponents = new Set(
+      componentGraph.components.map((component) => component.id),
+    );
+    const assertKnown = (
+      values: Set<string>,
+      known: Set<string>,
+      label: string,
+    ): void => {
+      for (const value of values) {
+        if (!known.has(value)) throw new Error(`Unknown component ${label}: ${value}`);
+      }
+    };
+    assertKnown(graphGates, new Set(Object.keys(commands.gates)), 'gate');
+    assertKnown(graphBuilds, new Set(Object.keys(commands.builds)), 'build');
+    assertKnown(
+      graphProbes,
+      new Set(config.project.probes.map((probe) => probe.id)),
+      'probe',
+    );
+    assertKnown(
+      graphProcesses,
+      new Set(config.project.processes.map((process) => process.name)),
+      'process',
+    );
+    const projectProcesses = new Set(
+      config.project.processes.map((process) => process.name),
+    );
+    for (const process of projectProcesses) {
+      if (!graphProcesses.has(process)) {
+        throw new Error(`Component graph does not own project process: ${process}`);
+      }
+    }
+    for (const provider of config.project.buildInputs) {
+      assertKnown(new Set(provider.components), graphComponents, 'build input component');
+      assertKnown(
+        new Set(provider.builds ?? []),
+        new Set(Object.keys(commands.builds)),
+        'build input build',
+      );
+    }
+    if (config.project.content) {
+      assertKnown(
+        new Set(config.project.content.components),
+        graphComponents,
+        'content component',
+      );
+      assertKnown(
+        new Set(config.project.content.buildInputProviderIds ?? []),
+        new Set(config.project.buildInputs.map((provider) => provider.id)),
+        'content build input provider',
+      );
+    }
+    for (const component of componentGraph.components) {
+      if (component.processes.length > 0 && component.outputs.length === 0) {
+        throw new Error(
+          `Component ${component.id} owns processes but declares no runtime outputs`,
+        );
+      }
+      for (const processName of component.processes) {
+        const releaseProcess = config.project.processes.find(
+          (candidate) => candidate.name === processName,
+        );
+        if (!releaseProcess) continue;
+        const declared = [...releaseProcess.outputs].sort();
+        const owned = [...component.outputs].sort();
+        if (
+          declared.length !== owned.length ||
+          declared.some((output, index) => output !== owned[index])
+        ) {
+          throw new Error(
+            `Component outputs differ from process declaration: ${processName}`,
+          );
+        }
+      }
+    }
+    for (const probe of config.project.probes) {
+      if (probe.process && !projectProcesses.has(probe.process)) {
+        throw new Error(`Probe ${probe.id} uses unknown process: ${probe.process}`);
+      }
+    }
+  }
+  const transport = config.transport
+    ? { default: OperatorDeployModeSchema.parse(config.transport.default) }
+    : undefined;
+  const releaseTransition =
+    config.releaseTransition === undefined
+      ? undefined
+      : defineReleaseTransitionDeclaration(config.releaseTransition);
+  return {
+    project: config.project,
+    projectRoot: config.projectRoot,
+    artifactRoot: config.artifactRoot,
+    runnerEntrypoint: config.runnerEntrypoint,
+    ...(componentGraph ? { componentGraph } : {}),
+    ...(transport ? { transport } : {}),
+    ...(config.siteAddresses
+      ? {
+          siteAddresses: { retiredAddresses: [...config.siteAddresses.retiredAddresses] },
+        }
+      : {}),
+    ...(releaseTransition ? { releaseTransition } : {}),
+  };
+}

@@ -1,0 +1,180 @@
+import { z } from 'zod';
+import { AbsolutePathSchema } from '../../../src/absolute-path.ts';
+import {
+  canonicalDigest,
+  GitShaSchema,
+  Sha256HexSchema,
+  UtcInstantSchema,
+} from '../../../src/index.ts';
+import { ReleaseIdentitySchema } from '../release/identity.ts';
+import {
+  RecordedReleaseUnitSchema,
+  ReleaseRelativeFileSchema,
+  ReleaseUnitKeySchema,
+  ReleaseUnitSchema,
+} from '../release/unit-contract.ts';
+import {
+  compareProductVersions,
+  ProductVersionSchema,
+  parseProductVersion,
+} from './product-version.ts';
+
+export const ProductReleaseImpactSchema = z
+  .strictObject({
+    kind: z.enum(['patch', 'minor', 'breaking']),
+    audience: z.array(z.string().trim().min(1)),
+    migration: z.string().trim(),
+  })
+  .superRefine((value, context) => {
+    if (
+      value.kind === 'breaking' &&
+      (value.audience.length === 0 || value.migration.length < 10)
+    ) {
+      context.addIssue({
+        code: 'custom',
+        message: 'breaking release requires an audience and actionable migration notes',
+      });
+    }
+  });
+
+export const ProductReleaseSchema = z
+  .strictObject({
+    schema: z.literal('product-release/v1'),
+    unit: RecordedReleaseUnitSchema,
+    version: ProductVersionSchema,
+    tag: z.string().min(1),
+    identity: ReleaseIdentitySchema,
+    shippingDigest: Sha256HexSchema,
+    notes: z.string().trim().min(10),
+    impact: ProductReleaseImpactSchema,
+  })
+  .superRefine((value, context) => {
+    if (
+      value.identity.digest !==
+      canonicalDigest({
+        sha: value.identity.sha,
+        inputDigest: value.identity.inputDigest,
+      })
+    ) {
+      context.addIssue({
+        code: 'custom',
+        path: ['identity'],
+        message: 'release identity digest mismatch',
+      });
+    }
+    if (value.tag !== `${value.unit.tagPrefix}${value.version}`) {
+      context.addIssue({
+        code: 'custom',
+        path: ['tag'],
+        message: 'product tag and manifest version differ',
+      });
+    }
+    try {
+      parseProductVersion(value.version, value.unit.versionStrategy);
+    } catch (error) {
+      context.addIssue({
+        code: 'custom',
+        path: ['version'],
+        message: error instanceof Error ? error.message : String(error),
+      });
+    }
+  });
+export type ProductRelease = z.infer<typeof ProductReleaseSchema>;
+
+const ProductOutputIdentitySchema = z.strictObject({
+  sha: GitShaSchema,
+  digest: Sha256HexSchema,
+});
+
+const ProductArtifactSchema = z.strictObject({
+  target: ReleaseUnitKeySchema,
+  platform: z.strictObject({
+    os: z.string().min(1),
+    arch: z.string().min(1),
+    runtime: z.string().min(1),
+  }),
+  outputs: z
+    .record(
+      ReleaseRelativeFileSchema,
+      z.union([
+        ProductOutputIdentitySchema,
+        z.strictObject({
+          processes: z
+            .record(ReleaseUnitKeySchema, ProductOutputIdentitySchema)
+            .refine((processes) => Object.keys(processes).length > 0),
+        }),
+      ]),
+    )
+    .refine((outputs) => Object.keys(outputs).length > 0),
+});
+export type ProductArtifact = z.infer<typeof ProductArtifactSchema>;
+
+export function productOutputForProcess(
+  outputs: ProductArtifact['outputs'],
+  output: string,
+  process: string,
+) {
+  const entry = outputs[output];
+  return entry && ('processes' in entry ? entry.processes[process] : entry);
+}
+
+export const ProductPublicationSchema = z
+  .strictObject({
+    release: ProductReleaseSchema,
+    artifacts: z.array(ProductArtifactSchema).min(1),
+    publishedAt: UtcInstantSchema,
+  })
+  .superRefine((value, context) => {
+    const targets = value.artifacts.map((artifact) => artifact.target);
+    if (
+      new Set(targets).size !== targets.length ||
+      targets.some((target) => !value.release.unit.targets.includes(target))
+    ) {
+      context.addIssue({
+        code: 'custom',
+        message: 'artifacts must name distinct declared targets',
+      });
+    }
+  });
+export type ProductPublication = z.infer<typeof ProductPublicationSchema>;
+
+export function productPublicationTargetDigest(
+  publication: ProductPublication,
+  target: string,
+): string | null {
+  const artifact = publication.artifacts.find((entry) => entry.target === target);
+  return artifact ? canonicalDigest({ release: publication.release, artifact }) : null;
+}
+
+export const ProductReleaseDeclarationSchema = z
+  .strictObject({
+    unit: ReleaseUnitSchema,
+    registryFile: AbsolutePathSchema,
+    target: ReleaseUnitKeySchema,
+  })
+  .refine((value) => value.unit.targets.includes(value.target), {
+    error: 'deployment artifact target must be declared',
+  });
+
+export function assertProductImpact(previous: string, release: ProductRelease): void {
+  if (
+    compareProductVersions(release.version, previous, release.unit.versionStrategy) <= 0
+  )
+    throw new Error('product-version-must-increase');
+  if (release.unit.versionStrategy) return;
+  const [oldMajor, oldMinor] = previous.split(/[.+-]/).slice(0, 3).map(BigInt);
+  const [major, minor] = release.version.split(/[.+-]/).slice(0, 3).map(BigInt);
+  const majorChanged = major !== oldMajor;
+  const minorChanged = minor !== oldMinor;
+  if (release.impact.kind === 'minor' && !majorChanged && !minorChanged)
+    throw new Error('minor-impact-requires-minor-bump');
+  if (
+    release.impact.kind === 'breaking' &&
+    !majorChanged &&
+    !(major === 0n && release.unit.zeroMajorBreaking === 'minor' && minorChanged)
+  ) {
+    throw new Error('breaking-impact-requires-major-bump-or-declared-zero-minor-policy');
+  }
+}
+
+export type ProductReleaseDeclaration = z.infer<typeof ProductReleaseDeclarationSchema>;

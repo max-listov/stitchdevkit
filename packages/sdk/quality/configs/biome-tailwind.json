@@ -1,0 +1,8 @@
+{
+  "root": false,
+  "css": {
+    "parser": {
+      "tailwindDirectives": true
+    }
+  }
+}

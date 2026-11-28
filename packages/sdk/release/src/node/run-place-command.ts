@@ -1,0 +1,78 @@
+import {
+  ambientEnvironmentWith,
+  type CommandEnvironment,
+  runTerminalCommand,
+} from '../../../src/index.ts';
+import type { RunProgressKind } from '../../../src/run-progress-contract.ts';
+import type { NodeRunWait } from './run-line.ts';
+import { withNodeRunPlace } from './run-place.ts';
+
+/*
+ * One command as one run of the node: the place is taken and given back by `withNodeRunPlace`,
+ * and what is started in it here is a command in this terminal.
+ */
+
+/** How long a leader has to leave after the operator's SIGTERM before it is killed. */
+const LEADER_STOP_GRACE_MS = 5_000;
+
+/** A command in the terminal of this process: its output and its exit code are its own. */
+export function runNodeRunCommand(
+  argv: readonly [string, ...string[]],
+  environment: CommandEnvironment,
+  signal?: AbortSignal,
+  cwd?: string,
+): Promise<number> {
+  return runTerminalCommand({
+    argv,
+    environment,
+    ...(cwd ? { cwd } : {}),
+    ...(signal ? { signal } : {}),
+    stop: { target: 'leader', graceMs: LEADER_STOP_GRACE_MS },
+  });
+}
+
+/**
+ * Run one command as one admitted run of this node. The answer is the command's exit code, or the
+ * refusal of a node that had no place or no memory for it; a refused command was never started.
+ */
+export async function runInNodePlace(input: {
+  label: string;
+  projectId?: string;
+  kind?: RunProgressKind;
+  argv: readonly [string, ...string[]];
+  runtimeMaxSeconds?: number;
+  wait?: NodeRunWait;
+  report?: (line: string) => void;
+  deps?: Parameters<typeof withNodeRunPlace>[0]['deps'] & {
+    execute?: typeof runNodeRunCommand;
+  };
+}): Promise<
+  { status: 'refused'; message: string } | { status: 'ran'; exitCode: number }
+> {
+  const execute = input.deps?.execute ?? runNodeRunCommand;
+  const report = input.report ?? ((line: string) => console.log(line));
+  const outcome = await withNodeRunPlace({
+    label: input.label,
+    ...(input.projectId === undefined ? {} : { projectId: input.projectId }),
+    ...(input.kind === undefined ? {} : { kind: input.kind }),
+    ...(input.runtimeMaxSeconds === undefined
+      ? {}
+      : { runtimeMaxSeconds: input.runtimeMaxSeconds }),
+    ...(input.wait ? { wait: input.wait } : {}),
+    report,
+    ...(input.deps ? { deps: input.deps } : {}),
+    inside: () => execute(input.argv, ambientEnvironmentWith({})),
+    unmanaged: ({ environment }) => {
+      report('→ this node declares no run envelope: resource limits are not applied');
+      return execute(input.argv, environment);
+    },
+    granted: (run) => {
+      const [head, ...rest] = [...run.wrapper, ...input.argv];
+      if (head === undefined) throw new Error('node-run-empty-command');
+      return execute([head, ...rest], run.environment, run.signal);
+    },
+  });
+  return outcome.status === 'refused'
+    ? outcome
+    : { status: 'ran', exitCode: outcome.value };
+}

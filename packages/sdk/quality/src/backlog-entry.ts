@@ -1,0 +1,135 @@
+/** Backlog contract inspection, stamps, participant identity, relations, plan numbers and research contracts. */
+export { inspectBacklogContract } from './backlog-contract.ts';
+export {
+  duplicatedKeys,
+  headerFindings,
+  headerShape,
+  quotedFrontmatter,
+  unquotedHeaderLine,
+} from './backlog-contract-header.ts';
+export {
+  type BacklogContractInput,
+  BacklogContractInputSchema,
+  type BacklogContractReport,
+  type BacklogContractSettings,
+  type BacklogFinding,
+  BacklogFindingSchema,
+} from './backlog-contract-schema.ts';
+export {
+  type BacklogDebtCeiling,
+  BacklogDebtCeilingSchema,
+  type BacklogDebtMeasured,
+  BacklogDebtMeasuredSchema,
+  type BacklogRatchetBreach,
+  BacklogRatchetBreachSchema,
+  type BacklogRatchetVerdict,
+  BacklogRatchetVerdictSchema,
+  evaluateBacklogRatchet,
+  measureBacklogDebt,
+} from './backlog-ratchet.ts';
+export {
+  appendParticipant,
+  declaredHeaderOrder,
+  documentStamp,
+  type StampableField,
+  StampableFieldSchema,
+  stampDocument,
+  stampFrontmatter,
+} from './document-stamp.ts';
+export {
+  DOCUMENT_TIME_ZONE_FIELD,
+  describeStampZone,
+  type OwnerFile,
+  OwnerFileSchema,
+  ownerFilePath,
+  resolveDocumentStampZone,
+  type StampEnvironment,
+  type StampZone,
+} from './document-stamp-zone.ts';
+export {
+  isModelPlaceholder,
+  isRouteKey,
+  PARTICIPANT_ROLES,
+  type Participant,
+  ParticipantFieldsSchema,
+  type ParticipantModel,
+  ParticipantModelSchema,
+  parseParticipantArgument,
+  participantForPolicy,
+  participantModelStateOf,
+  participantSchema,
+  sessionNameOf,
+} from './participant-identity.ts';
+export {
+  computeWaves,
+  countOf,
+  dependencyCycles,
+  inspectCount,
+  inspectPlanGraph,
+  inspectPlanLifecycle,
+  inspectPlanNumbers,
+  inspectWaveTable,
+  openChain,
+  type PlanCount,
+  PlanCountSchema,
+  type PlanNumbersDeclaration,
+  PlanNumbersDeclarationSchema,
+  parseWaveTable,
+  shortTaskName,
+} from './plan-numbers.ts';
+export { type PlanTask, readPlanTasks } from './plan-tasks.ts';
+export {
+  describeResearchContract,
+  inspectResearchContract,
+  inspectResearchDocument,
+} from './research-contract.ts';
+export {
+  RESEARCH_HEADER_FIELDS,
+  RESEARCH_REQUIRED_BY_KIND,
+  RESEARCH_REQUIRED_WHEN_CONCLUDED,
+  type ResearchContractReport,
+  type ResearchFinding,
+  ResearchFindingSchema,
+  type ResearchInspection,
+  type ResearchKind,
+  ResearchKindSchema,
+  type ResearchStatus,
+  ResearchStatusSchema,
+  type ResearchTake,
+  ResearchTakeSchema,
+} from './research-contract-schema.ts';
+export {
+  inspectStageScope,
+  inspectStageTree,
+  type StageScopeDeclaration,
+  StageScopeDeclarationSchema,
+} from './stage-scope.ts';
+export { inspectDocumentBody } from './task-body-document.ts';
+export {
+  type TaskFootprint,
+  TaskFootprintPathSchema,
+  TaskFootprintSchema,
+} from './task-footprint.ts';
+export {
+  inspectTaskRelationGraph,
+  type RelationDocument,
+  RelationDocumentSchema,
+  RelationGraphIssueSchema,
+  type ResolvedTaskRelation,
+  ResolvedTaskRelationSchema,
+  relationDocumentId,
+  type TaskRelationGraph,
+  TaskRelationGraphSchema,
+} from './task-relation-graph.ts';
+export {
+  readTaskRelations,
+  type TaskRelation,
+  type TaskRelationIssue,
+  TaskRelationIssueSchema,
+  TaskRelationKindSchema,
+  TaskRelationSchema,
+  type TaskRelationsResult,
+  TaskRelationsResultSchema,
+  TaskRelationTargetKindSchema,
+  TypedTaskRelationSchema,
+} from './task-relations.ts';

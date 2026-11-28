@@ -1,0 +1,848 @@
+# stitchdevkit/quality
+
+Strict reusable Biome, GritQL and semantic policy for TypeScript consumers.
+
+`stitchdevkit/quality/task-relation-graph` resolves references using indexes by
+repository and basename or full relative path. Membership cycle checks use iterative
+strongly connected components. Indexing and graph traversal take O(documents + relations)
+work, with no recursive call-depth limit. Duplicate targets remain ambiguous; an incomplete
+repository remains unresolved even when the supplied catalog happens to contain a match.
+Edges and issues retain their input order and exact source positions.
+Typed `related` entries accept optional `kind: "task" | "document"` to select one
+kind when a task and a document share a basename. Omitting it preserves ambiguity;
+same-kind duplicates remain ambiguous. Repository-qualified references use the same
+rule, and incomplete catalogs retain the selected kind in `unresolved`.
+
+`stitchdevkit/quality/participant-identity` exports `ParticipantModelSchema`, the model
+contract used by participant writers and audits. Consumer ingress uses this same schema:
+an exact runtime name is known, `""` is explicitly unknown, and absent/null values or
+placeholder prose are refused. No defaults or inference supply a model.
+`participantModelStateOf` distinguishes `known`, `unknown`, and `absent` (`undefined`);
+other invalid inputs throw. An absent state does not satisfy the required AI model field.
+Consumers replace local unknown-model spellings with the canonical empty string for new
+records, preserve source provenance and leave append-only historical journals intact.
+
+`stitchdevkit/quality/repository-content` exports `inspectRepositoryContent` and
+`verifyRepositoryContentReceipt`; the passport they read comes from
+`stitchdevkit/quality/passport`, whose schema and types live in
+`stitchdevkit/quality/passport-schema`.
+A repository states its identity, role, documentation roots, classified surfaces and the sites its
+product answers on in its passport, `.passport.json`; a checkout still carrying the name it replaces
+is refused by name and renamed by `devkit-quality passport --migrate <root>`. The read API
+returns independent content, layout, identity, build, history/publication and backup observations;
+it never builds or publishes. Build/history/backup stay unknown without matching trusted caller
+attestations. This subpath is included in the single `stitchdevkit` installation.
+Callers that own larger retained repository content may pass a bounded `budget` with
+`entries`, `bytes` and `milliseconds`; every effective limit is recorded in the receipt and
+replayed by verification. Defaults and hard ceilings are exported as
+`REPOSITORY_INSPECTION_LIMITS` and `REPOSITORY_INSPECTION_MAXIMUMS`.
+
+```json
+{
+  "extends": [
+    "stitchdevkit/quality/biome",
+    "stitchdevkit/quality/biome-tailwind"
+  ]
+}
+```
+
+`stitchdevkit/quality/biome` is the strict profile. Repositories that need to adopt the
+mandatory structural baseline before paying down unrelated historical debt extend
+`stitchdevkit/quality/biome-core` and declare `rules.biomeProfile: "core"` in
+`.passport.json`. Core owns import ordering, unused code and the correctness baseline; those
+rules cannot be disabled locally. A strict repository declares `"strict"` and keeps extending
+`stitchdevkit/quality/biome`.
+
+Both profiles accept every Biome 2.6 patch (`~2.6.2`), are proved on the latest one, and disable
+the Markdown formatter. They name no `$schema`: the project's Biome reads them through `extends`,
+and a schema URL pinned to one release would print a version mismatch on every later patch. Markdown keeps
+its authored table spacing, paragraph breaks, YAML metadata and fenced examples.
+Frontmatter parsing stays enabled, and Markdown lint is independent of formatting.
+Formatting of TypeScript and other supported source languages remains enabled.
+
+```bash
+devkit-quality policy-profile packages
+```
+
+`policy-profile` is read-only unless `--write` is supplied. It names the rules added by the
+next profile, the current violation count and every affected file. To finish a core-to-strict
+migration, extend `stitchdevkit/quality/biome`, change the passport profile to `strict`, then
+delete local copies of core rules such as `useImportsFirst`; `devkit-quality policy`
+refuses a declared profile that the resolved config does not run.
+
+The optional Tailwind preset enables only Tailwind parsing. Consumers choose exported
+plugins explicitly and keep technology-specific paths and narrow overrides in their
+own config. The `devkit-quality` CLI judges the tree on the spot and stores no report: `check`
+runs the policy, Biome, the semantic scan over `rules.scan.roots`, the TypeScript coverage of those
+roots, the import boundary and, when the passport declares its roots, the backlog.
+
+The TypeScript coverage step asks the project's own compiler (`node_modules/.bin/tsc -p <config>
+--listFilesOnly`) which files each `tsconfig.json` typechecks: every config between a file under the
+scan roots and the repository root, and the configs they reference. A `.ts`/`.tsx` file no config
+lists is refused by name — Bun runs it with its types erased, and the editor reads it without its
+runtime's types. A config the compiler refuses credits nothing, and TypeScript under the roots
+without `typescript` installed is refused.
+
+```bash
+devkit-quality check
+devkit-quality scan packages/backend/src packages/frontend/src
+devkit-quality policy --write   # remove the values that repeat the Biome preset
+```
+
+The CLI also carries the document tools a repository would otherwise reimplement. A
+backlog document's time fields are written by the command rather than by hand — the
+clock is read inside it, so there is nowhere for a number to be typed — and a handed-over
+task is asked where its result goes.
+
+```bash
+devkit-quality stamp docs/backlog/in-progress/a-task.md
+devkit-quality stamp --completed docs/backlog/done/a-task.md
+devkit-quality reply-to docs/backlog/done/a-task.md
+```
+
+`stamp` refuses rather than guesses: a repeated frontmatter key, a document with no
+header, a zone that states no numeric offset. It touches the header and never the prose.
+
+The zone of a stamp is declared, never compiled in, and found for each document in this order:
+
+1. `rules.documentTimeZone` in the passport that governs the document, found by walking up from
+   the document (its real path), not from the directory the command runs in. A repository
+   declares it when its corpus keeps a convention of its own rather than the place of whoever
+   writes it.
+2. The owner file of the account that runs the command:
+   `$XDG_CONFIG_HOME/devkit/owner.json`, or `$HOME/.config/devkit/owner.json` when
+   `XDG_CONFIG_HOME` is unset or relative, on every platform. It holds
+   `{ "schema": "devkit-owner/v1", "timeZone": "<IANA zone>" }`; other keys are passed over.
+   A move of the owner is an edit of this one file. DevKit reads it and never writes it.
+3. The zone of the system the command runs on. Its line says so and names the owner file it
+   looked for, so a server in UTC that stamps for somebody elsewhere shows it at once.
+
+A declared zone this runtime cannot read is refused where it is declared and never falls through
+to the next source: the passport is refused as `.passport.json in <root> is not a repository
+declaration: rules.documentTimeZone: …`, the owner file as `document-stamp-owner-file-invalid:
+<path>: <reason>` (not readable JSON, the wrong shape, an unreadable zone, a file that cannot be
+read), and a system that names no readable zone as `document-stamp-zone-undeclared: …`, which
+names the passport field and the owner file. The document is not touched. Each line of `stamp` names the zone and its source
+(`… = 2026-01-15 12:00 +08:00 · Australia/Perth from owner file /…/owner.json`), so a stale
+owner file on one machine shows in its first stamp. The offset is read at the stamped moment, so
+a zone with summer time gives each stamp the offset of its own date.
+
+A task that owes the body form (`rules.taskBodySince`) or mechanical evidence checks
+(`rules.taskEvidenceSince`) is read after it is stamped: a body the
+backlog check would refuse is named by line and reason on stderr and the exit code is 1, while a
+clean body prints nothing more. The time is written either way. `--completed` reads an open
+task as the closed record it is about to become, so an open box is named before the file moves
+to `done/`. A box belongs to the section of the nearest `##` above it, so one under a `###` in
+the plan is a plan item.
+
+`stitchdevkit/quality/task-category` is a browser-safe Zod contract. It exports
+`TaskCategorySchema`, the `TaskCategory` type, `TASK_CATEGORIES` and
+`TASK_CATEGORY_REPLACEMENTS`. Choose `bug` to restore a contract or diagnose a suspected
+defect, `feature` for a new capability, `improvement` for better existing behavior or code,
+`research` for an answer without an implementation promise, and `ops` for changing a live
+system or device without changing repository code. A compound task takes its main result's
+category or is split. An idea's maturity belongs to its stage rather than the category.
+
+Backlog checks validate present top-level YAML category values in `inbox`, `planned`,
+`in-progress` and `icebox`; `done` is excluded. The suite requires both category and priority
+by `updated` from `2026-11-04 00:00 +07:00`, even without a passport. A project declaration
+in `rules.requiredFields` replaces only the default with the same `field`, retaining its
+own threshold, basis, shape and stages. An optional nonempty `reason` explains the override
+in both the text and JSON report. An empty list does not disable the suite defaults.
+`created` (the default basis of an explicit declaration) asks work written from its threshold;
+`updated` asks every unclosed task edited from its threshold. A task without a readable date
+cannot prove an exemption. The finding names the vocabulary, `--write` never chooses a missing
+value, and the report prints every effective threshold and basis. The default header order
+places `category` after `order`, before `tags`.
+`backlog --write` safely replaces `fix` with `bug`; it does not infer `idea`, unknown strings
+or other YAML types, and it preserves other parsed header data.
+
+`devkit-doctor --backlogs <project-root...> [--json]` inventories missing category and
+priority across explicit roots using their declared backlog layouts. Projects are ranked by
+affected tasks; counts include old unedited tasks before their next edit and icebox, excluding
+done. JSON schema is `backlog-classification/v1`; each project has task and missing-field
+counts, or `status: unavailable`, `counts: null` and a reason if the input cannot be read.
+Missing fields alone exit 0, incomplete reading exits 1. This mode is read-only and does not
+require an adoption receipt.
+
+Task files must sit directly in one of the five canonical stage folders. Invalid locations
+report `unknown-stage-folder` and are never rewritten by backlog repair. Every Markdown file
+under `<backlogRoot>/outbox/` is refused as `outbox-canonical-path` (a folder holding none is
+passed over, since Git keeps no empty folder); canonical transfer drafts live under
+`<documentationRoot>/outbox/<recipient>/<slug>.md`. README files and canonical outbox subtrees
+are documents outside task counts and cannot be `part-of` targets; canonical outbox task drafts
+(`outbox/<recipient>/<slug>.md` under a documentation root) may declare an outgoing `part-of`
+relation to an existing task. Drafts and Markdown notes under `<documentationRoot>/outbox/<recipient>/` for
+`public-source` or `client-source` recipients (declared via `rules.outboxRecipientPolicies`,
+draft-only frontmatter `recipient-policy` — prefer `rules.outboxRecipientPolicies` and omit
+`recipient-policy` after moving a task into the recipient's backlog — repository policy,
+or paired `source`) are checked for private references and participant routing metadata
+(`outbox-private-reference`; a misspelled `recipient-policy` fails with
+`invalid-outbox-recipient-policy`), and both participant identity audit and `stamp --participant`
+apply that external visibility policy to those drafts.
+
+Declare `rules.maxInProgressPerAddress` to bound active `in-progress/` tasks per executor
+(`wip-limit-exceeded`, one finding per executor naming the tasks over the limit); without the
+declaration the rule does not run. An executor is a session: a task signed under a subagent
+marker `<address>/<worker>` counts as its own executor only when the parent session declared the
+delegation (`part-of` an active task the parent holds, or a shared `pipeline` with the parent's
+`order: 0` task), and toward the parent otherwise. One active coordinator umbrella task with live
+child tasks on other executors does not consume a sequential slot.
+
+Declare `rules.taskEvidenceSince` to enable mechanical checkbox and transfer evidence checks for
+tasks created or touched from that hour (an older record that receives a journal row after it is
+judged whole): `false-checkbox-evidence`, `evidence-paths-exist`, `broken-transfer-target`,
+`copy-paste-evidence`, `done-without-closed-boxes`, and non-blocking working-tree
+`edited-after-completed` warnings. What evidence prose means is never read: a placeholder is the
+whole field equal to a stock word of the vocabulary (`ok`, `TODO`, `n/a`) or punctuation alone, and
+work not done is written structurally, as a moved or rejected line of the vocabulary without a box —
+such a line under a tick, or opening its field, is refused. A cited path is lawful when the tree or
+the repository's Git history holds it (a path the work removed), a backlog task path resolves by name
+in any stage, and a missing path in a closed `done/` record is reported as not settleable rather than
+counted.
+
+### The vocabulary of markup
+
+The readers speak canonical keys (`plan`, `acceptance`, `done`, `verified`, `otherwise`, `rollout`,
+`moved`, `rejected`, journal `slice`, `audit`, `epochSummary`, `epochReleases`) and take the words from
+the vocabulary `.passport.json` declares as `rules.vocabulary`: a ready one (`"en"`, `"ru"`, shipped as
+data in `quality/src/locales/`) or an object of labels for a language of its own.
+`stitchdevkit/quality/document-vocabulary` resolves a declaration (`documentVocabulary`), and
+`parseTaskBody(text, vocabulary)` and `parseEpochJournal(text, file, vocabulary)` read in it. Labels and
+headings are compared NFC-normalized, and a label's colon is `:` or the full-width `：`. A repository
+whose rules read task bodies (`taskBodySince`, `taskEvidenceSince`, `implementedRoleSince`) and which
+declares no vocabulary is refused once, `vocabulary-undeclared` on `.passport.json`: with the exact
+line when every label of its tasks belongs to one ready vocabulary (`backlog --write` adds it), with
+the ready vocabularies otherwise. Refusals keep an English frame and quote the task's own labels.
+
+`rules.rawArtifactRegistry` shares the JSON file shape (`schemaVersion: 1`, optional `roots` and
+`files`) with consumer content validators (`stitchdevkit/quality/registered-raw-artifact-contract`).
+Directory `roots` belong to content validation and grant no backlog exemptions: `backlog` seals
+only exact SHA-256 `files` under `<documentationRoot>/evidence/<slug>/<name>.md` and reports
+`rawArtifactRegistryRootsIgnored` when `roots` are present.
+The former `backlogLanes` setting is refused by a repository's own check; a catalog reader
+passes it over, because the repository it reads may still be on a release that declared it.
+Hidden Markdown files use the same checks. A `.md` entry that is a symlink or another
+non-regular file is refused as `not-a-regular-file`, and a folder under a backlog root that
+holds no task is a leftover named by `unknown-stage-folder`. The same path and body checks apply to
+both ordinary and participant stamp CLI modes: they write truthful time or a participant row
+and then return exit code 1 for an invalid task location or body. Participant stage obligations
+use the declared canonical backlog, including expanded roots, rather than a folder basename.
+
+New participant rows use one schema from `stitchdevkit/quality/participant-identity`.
+`participantSchema(policy)` validates persisted rows; `participantForPolicy(fields, policy, at)`
+projects writer input to the repository policy. `appendParticipant` from
+`stitchdevkit/quality/document-stamp` reads the document passport and stamps the time; it and
+`stampDocument` take `environment`, the `XDG_CONFIG_HOME` and `HOME` of the caller's process the
+owner file is found by, or `null` to offer none. The zone and its source come back as `zone`
+(`stitchdevkit/quality/document-stamp-zone`).
+Private AI rows require `role`, `harness`, runtime `model`, `at`, and either an evidenced
+technical `address` or a known human `title`. Human rows carry `role`, `name`, and `at`, with no AI fields.
+For `public-source` and `client-source`, writers remove `address` and `title`; validators
+reject those fields in persisted rows. Neither path infers identity from a model family
+or session name. The caller supplies the exact model from its runtime; an unknown model is
+the explicit empty string `model: ''`, and a missing key or a `model:` with no value is refused
+after `rules.participantIdentitySince`.
+
+```bash
+devkit-quality stamp --participant '{"role":"implemented","harness":"Example Harness","model":"runtime-model.42","address":"peer:session/123","title":"Example session"}' docs/backlog/in-progress/a-task.md
+devkit-quality backlog . --audit-participants
+```
+
+JSON input preserves punctuation in names. Simple comma-separated `key=value` input is
+also accepted; duplicate keys are refused. Without a passport policy, stamp requires
+explicit `--participant-policy`; it cannot override a declared policy.
+Set `rules.participantIdentitySince` in `.passport.json` to adopt strict backlog validation.
+Add `rules.participantSessionNameSince` to name a session once: from that hour a private AI row
+carries `address` as a route key, `title` only when `sessionNameOf(address)` is `null` (an address
+such as `host-a:app/<uuid>` names no session), and `title` beside a named address is refused.
+The threshold uses each entry's `at`, falling back to document `created` for undated history,
+never `updated`. `JournalEntry` preserves model, address, title and human name.
+After the threshold a private row whose `address` is not a route key
+`<machine>:<session>` is refused. Machines and named sessions remain lowercase;
+`app/` accepts a lowercase UUID, optionally followed by subagent marker segments,
+or a case-sensitive OpenCode `ses_` ID with a non-empty
+ASCII alphanumeric suffix. An OpenCode native row requires `harness: OpenCode`; another
+harness with that ID, OpenCode with a UUID app ID (including a marker path), and arbitrary app IDs are refused.
+UUID marker segments match `[a-z0-9][a-z0-9._-]*` and are separated by `/`.
+Empty segments, `.` and `..` are refused. A marker records attribution under the parent;
+it does not assert an independent native child ID or delivery address. It requires a
+title under the same session-name rule and preserves all recorded fields. OpenCode
+`ses_` IDs have no marker suffix.
+`host-a:app/ses_a1b2C3d4` retains its exact bytes and requires the native session's title
+from the session-name threshold. Validation proves the recorded shape, not session
+existence or a working message route. A row is also refused when dated earlier than the
+row above it; instants are compared, so mixed offsets in one journal are fine. Thread ids and
+prose are not route keys: put the session name in `title`. Both rules use the entry's own `at`
+against the same threshold, and `stamp --participant` refuses a bad `address` before writing.
+The audit JSON (`participant-identity-audit/v1`) reports counts and per-file/entry/field
+issues, including incomplete history, without modifying documents or inferring missing facts.
+Exit 0 means no enforced violations, not that history is complete; exit 1 means enforced
+violations, and exit 2 means unreadable or policy-unknown input. Audit refuses `--write`.
+
+Run the normal full backlog check at intake and before changing an active task to `done`.
+An enforced identity issue in a declared canonical archive is reported in `unsettleable`,
+not as a request to rewrite immutable history. Its raw audit disposition, counts and strict
+audit exit code remain unchanged. Missing archived roles are also immutable observations;
+active missing roles and required completion, lifecycle and task-body checks
+still fail in archived records. A clean normal check does not certify every historical identity.
+
+Presentation-only header findings in an immutable closed record (field order, redundant
+quotes and empty reference fields) are also named in `unsettleable`. Default repair keeps
+the original bytes; an explicit passport `rules.writeStages` may authorize those repairs.
+The same findings in active records still require correction. Malformed YAML, duplicate
+keys and lifecycle contradictions remain failures in closed records too.
+
+`stitchdevkit/quality/task-body-document` checks prepared Markdown against a checkout's
+task-body contract.
+
+```ts
+import { inspectDocumentBody } from 'stitchdevkit/quality/task-body-document';
+
+const findings = await inspectDocumentBody({ root: checkout, file: destination, markdown });
+```
+
+The destination may be absolute or relative to `root`. The file and its parent directories
+may still be absent. Findings name a repository-relative path and a line in the supplied
+Markdown. Paths outside the checkout, parent components (`..`) and symbolic links below the
+checkout are refused. The call reads
+the checkout's declaration and layout and leaves the checkout untouched.
+
+`devkit-quality backlog` validates optional `footprint` as a single-line JSON object:
+
+```yaml
+footprint: {"paths":["packages/domain/**","scripts/check.ts"],"ignoredFiles":"exclude-git-ignored"}
+```
+
+Consumers import the browser-safe `TaskFootprintSchema` from
+`stitchdevkit/quality/task-footprint`. The strict object requires 1–64 paths, each 1–512
+characters: exact repository-relative paths or terminal directory `/**`. Absolute paths,
+empty/dot/dotdot segments, backslashes, control characters, `.git` segments (case-insensitive)
+and other glob syntax are rejected without normalization. `ignoredFiles` is exactly
+`exclude-git-ignored`; tracked files remain in scope. Missing footprint is valid.
+The validator performs no Git or filesystem mutation. Physical-checkout symlink resolution,
+reservations and before/after evidence belong to the consuming runtime. A declaration is not
+a sandbox, permission to commit, or proof of which actor changed a shared checkout.
+
+`devkit-quality backlog` also validates optional `release-requirements`. Every entry
+must carry exact `task`, `project`, `registry`, `package` and SemVer `version` coordinates,
+and `task` must already be an exact `depends-on` or declared legacy `blocked-by` edge.
+The field strengthens a dependency with publication identity; it never creates an implicit edge.
+
+Use the same reader in browser, server and worker code:
+
+```ts
+import { readReleaseRequirements } from 'stitchdevkit/quality/release-requirements';
+
+const result = readReleaseRequirements(`
+depends-on: acme/library:2026-09-01-feature.md
+release-requirements:
+  - task: acme/library:2026-09-01-feature.md
+    project: library
+    registry: npm
+    package: '@acme/library'
+    version: 2.0.0
+`);
+```
+
+Input is YAML frontmatter **without Markdown fences**, not a Markdown document or a file
+path. `readReleaseRequirements(frontmatter: string): ReleaseRequirementsResult` returns
+`{status: 'absent'}`, `{status: 'valid', requirements}` or `{status: 'invalid', issues}`.
+Each issue contains `reason`, `field`, `line`, `column`, `message`; positions are one-based
+within that input (add one line for an opening Markdown fence). Invalid input never returns
+partial usable coordinates. Malformed YAML is invalid, not absent.
+
+The entrypoint also exports `ReleaseRequirementSchema`, `ReleaseRequirementsIssueSchema`,
+`ReleaseRequirementsResultSchema` and their inferred types. YAML 1.2 block/flow syntax,
+quoted scalars and comments have the same meaning in all consumers. Duplicate keys,
+unresolved aliases and unknown tags fail explicitly; alias expansion is bounded.
+`depends-on` and `blocked-by` accept a string or string sequence; comma/semicolon tokens
+are split by the shared backlog-reference grammar. No repository/package-name inference
+creates an edge. Exact SemVer includes prerelease/build metadata, not ranges, tags or
+numeric prerelease identifiers with leading zeros.
+
+`stitchdevkit/quality/release-requirements-conformance` exports
+`RELEASE_REQUIREMENTS_CONFORMANCE` with synthetic input/expected cases for consumer tests.
+Both exports are browser-safe and perform no filesystem or Git operations. The YAML parser
+is a declared package dependency; consumers do not need Bun or Node globals.
+
+`check` is strictly read-only. Stale evidence fails with the canonical explicit
+`update` command; CI, rehearsal and deploy never refresh it implicitly.
+
+Preset and plugin files contain no consumer identities, paths, URLs or deployment
+topology. Distribution happens only as part of one StitchDevKit release suite.
+
+## Runtime
+
+`devkit-quality` is a Bun command. The library entries are ES modules that load and run
+under Node 24 as well as Bun: every `stitchdevkit/quality*` export imports, and
+`createQualityReport` and `verifyQualityReport` produce the same digests under both runtimes
+(the default package root is the installed one, taken from `import.meta.url`). The readers
+that parse Markdown frontmatter or read files through Bun built-ins — `Bun.YAML`, `Bun.file`,
+`Bun.Glob` in the backlog, document-stamp and research-contract modules — need Bun.
+
+## Rule links
+
+`devkit-quality rule-links [root]` reads `layout.ruleFiles` from `.passport.json` — `{ "files": ["CLAUDE.md"], "linkRoots": ["docs", "src"] }` — and requires every path a rule file quotes in backticks under one of the roots to exist. A dead one is `rule-link-missing` with its file and line; a declared rule file that is gone is `rule-file-missing`. A span with a space, `*`, `<…>`, `{…}` or `$` is a template or a command, not a path; a `:line` or `#anchor` suffix names a place inside the file. A repository that declares no rule files exits 2, so a check with nothing to read is not mistaken for a clean one.
+
+## Unused dependencies
+
+`devkit-quality unused-deps [workspace]` reports, for each package under `packages/`, the dependencies nothing references: no import, no command the dependency installs (its `bin`, read from the installed manifest) run from a script of the package or of the root, and no mention in a script or a root config. A dependency only the workspace root imports is listed as declared in the wrong package rather than as unused.
+
+## Workspace package versions
+
+`devkit-quality workspace-versions [root]` (also run automatically inside `devkit-quality check` for any repository with root `workspaces`) enforces a single product version across a monorepo: a private workspace subpackage (`"private": true`) declaring `"version"` fails the gate with its exact `package.json` path unless declared in `.passport.json` under `rules.workspaceVersions.allow` as `{ "path": "packages/cli", "reason": "..." }`. Stale allowlist entries matching no versioned workspace package also fail. A subpackage that is not private may carry `"version"` without an allowlist entry only when that version is the root's (it is the product) or it declares `publishConfig` (it is published on its own); any other versioned subpackage fails, `exports` notwithstanding. Members are read from the root's `workspaces`, so a member under `build/` or `dist/` is checked too.
+
+## Legacy Zod forms
+
+`no-legacy-zod-api` runs in the shared semantic scanner (`quality check` / `scan`). It resolves Zod imports, lexical shadowing, immutable local schema/factory aliases and supported schema-returning chains before reporting these classic API forms:
+
+| Rejected | Write instead |
+|---|---|
+| `z.nativeEnum(E)` | `z.enum(E)` |
+| `z.string().email()`, `.url()`, `.uuid()`, `.jwt()`, `.emoji()`, `.guid()`, `.nanoid()`, `.cuid2()`, `.ulid()`, `.base64()`, `.base64url()`, `.xid()`, `.ksuid()`, `.ipv4()`, `.ipv6()`, `.cidrv4()`, `.cidrv6()`, `.e164()` | the top-level `z.email()`, `z.url()`, … of the same name |
+| `z.string().uuidv4()`, `.uuidv6()`, `.uuidv7()` | `z.uuidv4()`, `z.uuidv6()`, `z.uuidv7()` |
+| `z.string().cuid()`, `z.cuid()` (CUID v1) | `z.cuid2()` |
+| `z.string().datetime()`, `.date()`, `.time()`, `.duration()` | `z.iso.datetime()`, `z.iso.date()`, `z.iso.time()`, `z.iso.duration()` |
+| `.passthrough()` | `.loose()` or `z.looseObject()` |
+| `.merge(other)` | `.extend(other.shape)` |
+| `.safe()` | `.int()` alone: it already refuses unsafe integers |
+| `.finite()` | nothing: `z.number()` refuses infinite values |
+| `.removeDefault()`, `.removeCatch()` | `.unwrap()` |
+| `.isOptional()`, `.isNullable()` | `schema.safeParse(undefined).success`, `schema.safeParse(null).success` |
+
+Not rejected, because Zod v4 does not deprecate them: `.superRefine()`, `.strip()`, `.strict()`, `z.promise()`. Provenance is file-local: schemas returned by unknown functions or imported from another application module are unknown; mutable bindings do not prove identity. `parse()`/`safeParse()` results are data, not schemas. Ordinary RPC methods, unrelated imports and shadowed bindings are not treated as Zod. The supported schema-method set is explicit; this scanner is not the TypeScript type checker.
+
+The normal consumer update removes the retired plugin reference from root/override plugin arrays and reachable consumer-owned relative `extends` presets, and moves a `no-legacy-zod-api.grit` deferral reason to the semantic rule ID inside the controlled-file transaction. Traversal is bounded to 64 configurations of at most 1 MiB each, checks physical consumer boundaries and leaves installed/generated presets untouched. Dry-run writes nothing and install failure restores the original configurations. `quality plugins` also performs the same cutover for explicit policy regeneration. Comments and unrelated plugins remain; conflicting old/new deferral reasons refuse instead of guessing. No retired Grit shim is shipped.
+
+## Ambient namespaces
+
+`no-runtime-namespace` in the shared semantic scanner accepts namespaces only in ambient context, with recursively type-only members: interfaces, type aliases, type exports and nested type-only namespaces. Ambient context includes `declare global`, explicit declarations and declaration files. Prisma JSON typing uses this common policy without a name/path exception. Value members, functions, classes, enums and executable namespaces are rejected, including inside ambient namespaces. Ordinary global and string-literal module augmentations retain their TypeScript meaning.
+
+The scan covers JavaScript/TypeScript, including module and declaration extensions in declared scan roots. The existing empty-default and catch checks retain their original non-declaration `.ts`/`.tsx` scope. Biome `noNamespace` is not enabled by the shared preset; namespace policy has one owner. Semantic rule deferrals use their IDs in `rules.deferred`, preserve the reason, and are reflected in the quality verdict.
+
+## Running tests
+
+```json
+{ "scripts": { "test": "devkit-quality test" } }
+```
+
+`devkit-quality test [paths…] [--workers N] [-- bun test arguments]` runs `bun test --parallel`
+with a worker count derived from the memory the command was given: the tightest `memory.max` on the
+process's cgroup path divided by a 384 MiB per-worker budget, then capped by cores and by the number
+of test files; with no memory limit the cap is 8. A release node runs gates in a scope with
+`MemoryMax` while `os.cpus()` still reports the whole machine, so a count taken from cores alone is
+how a suite gets killed rather than slowed. The first line on stderr names the count and what it was
+derived from; the exit code is `bun test`'s. Measured on three consumers, one file at a time against
+four workers: 30–33 s → 11.5 s, 19.2 s → 8.5 s, 8.4 s → 3.9 s, whole-tree peak 391–500 MiB.
+
+## A repository's own banned import
+
+A repository bans its own imports with `rules.boundaries.restrictedImports`, not with a
+`noRestrictedImports` override in `biome.json`: Biome replaces that rule's options on the last
+override that matches a file, so the override would erase the raw-package bans of the materialised
+`restricted-imports.json` in the files it covers. `devkit-quality policy` refuses such an
+override (`restricted-imports-overridden`).
+
+```json
+{
+  "restrictedImports": [
+    {
+      "group": ["**/shared/src/**"],
+      "message": "Import the package, not its source",
+      "except": ["packages/shared"]
+    }
+  ]
+}
+```
+
+`except` takes the paths a boundary takes (the path and everything beneath it). After changing it,
+run `bun run quality:plugins`: every override of `restricted-imports.json` then carries the own ban
+beside the DevKit ones.
+
+## Frontend query ownership
+
+A repository may declare `rules.boundaries.frontendQuery` with `version: 1`, presentation and
+owner globs, exact provider/raw-owner exceptions with reasons, query package modules and API
+client modules. `devkit-quality policy` then rejects query packages, inline query keys and
+API clients in presentation files; rejects server-state imports outside owner globs; and rejects
+missing or stale exact exceptions. Query packages are marked `owner` for reusable wrappers or
+`raw` for low-level libraries. Raw access is legal only in an exact `rawOwners` entry, so
+composite, infinite and dynamic queries stay possible without making raw access the default.
+
+```json
+{
+  "version": 1,
+  "presentation": ["src/components/**/*.tsx"],
+  "owners": ["src/queries/**/*.ts"],
+  "providers": [{ "path": "src/app/query-provider.tsx", "reason": "composition root" }],
+  "rawOwners": [{ "path": "src/queries/feed.ts", "reason": "dynamic useQueries" }],
+  "queryPackages": [
+    {
+      "module": "@tanstack/react-query",
+      "kind": "raw",
+      "providerExports": ["QueryClient", "QueryClientProvider"]
+    },
+    { "module": "react-query-kit", "kind": "owner" }
+  ],
+  "apiClients": ["@app/api"]
+}
+```
+
+## Why `useAsConstAssertion` is off
+
+The suite ships a policy plugin that refuses `as` outright, and Biome's
+`useAsConstAssertion` rewrites an annotated literal (`const read: 'read' = 'read'`) into exactly
+the `as const` the plugin then refuses. With both on, `lint:fix` cannot converge: it writes the
+violation and reports it in the same run, and the only way out is to hand-revert its own fix after
+every pass. The narrow type is still expressed — by the annotation the rule wanted to remove — so
+what is turned off is the rewrite, not the intent.
+
+### A declared bundler virtual module
+
+`rules.virtualModules` in `.passport.json` binds an exact `virtual:` specifier to real files of the
+same package boundary:
+
+```json
+{
+  "specifier": "virtual:pages",
+  "provider": "packages/web/vite-pages.ts",
+  "bundlerConfig": "packages/web/vite.config.ts",
+  "declaration": "packages/web/src/virtual.d.ts"
+}
+```
+
+`findImportBoundaryViolations(scanRoots, { root, virtualModules })` from
+`stitchdevkit/quality/import-boundary` uses the same contract as the `imports` and `check` commands.
+The schemas `VirtualModuleDeclarationSchema` and `ImportBoundaryOptionsSchema` are available through
+`stitchdevkit/quality/virtual-module-contract`. Paths are normalized and repository-relative, and
+neither the files nor their parent directories may be symlinks. The config holds a direct relative
+runtime `import` of the provider, a side-effect import included; `require`, a re-export, a dynamic
+import and a wholly type-only import do not qualify. An explicit extension is preferred; a limited
+extensionless resolution of `.ts/.tsx/.mts/.js/.mjs` and `index.ts/index.js` is supported.
+The declaration holds an exact top-level `declare module 'virtual:pages'`, with no top-level
+imports/exports: a module augmentation is not an ambient declaration. A duplicate or invalid
+entry is refused even when no import uses it. A neighbouring workspace package does not inherit the allowance.
+An unknown virtual import is refused before npm dependencies, workspace names and TypeScript aliases.
+
+The check proves the declared static link, not the bundler's execution: whether the plugin is in
+the effective config, `resolveId/load`, whether tsconfig includes the `.d.ts`, and the types of the
+exports are checked by the consumer's ordinary build/typecheck. No provider code runs during a quality check.
+
+### Historical unknowns accepted by the owner
+
+`rules.ownerAcceptedHistory` holds targeted decisions about an unknown historical author:
+
+```json
+{
+  "task": "2020-01-01-old-task.md",
+  "sha256": "<SHA256 of the task's exact bytes>",
+  "rule": "missing-required-participant-role",
+  "token": "authored",
+  "acceptedBy": "repository owner",
+  "acceptedAt": "2026-10-16T13:00:00+07:00",
+  "reason": "The historical author is unknown; the owner has finished the search",
+  "evidence": { "file": "docs/decisions/history.md", "sha256": "<SHA256 of the decision's bytes>" }
+}
+```
+
+`OwnerAcceptedHistorySchema` is exported from `stitchdevkit/quality/owner-accepted-history-contract`.
+The basename resolves to exactly one canonical task file. The task must provably precede the
+decision; impossible dates and a decision in the future are refused. For a `created` without a time,
+the upper bound of the day is taken in UTC−12; an unknown time is not turned into an invented instant.
+Regular task/evidence files with no symlink in the chain are required. The task's SHA256 binds the
+decision to all of its bytes: a change of its text, journal or lifecycle requires a new exact decision.
+A duplicate, a missing target, a stale digest or a decision without a matching authored
+finding is refused. Other rules, roles, files and new entries are not covered by the exception.
+
+`inspectBacklogContract` runs the ordinary check first. `rawFindings` keeps the original
+findings; `ownerAcceptedHistory` holds the original finding and the decision, and `findings` remains the
+actionable verdict. `outsideFindings`, `authorlessJournals`, CLI text and `backlog --report`
+keep the accepted unknown visible. The author journal, the raw corpus and the immutable archive are
+not rewritten. This is a trusted declaration of the repository owner; the digest verifies the bytes but
+does not attest a person's identity or the authenticity of their decision. Semantic `rules.deferred`
+does not replace this contract.
+
+## Plans that prove themselves
+
+Three commands point at a project's own plan. Each reads one JSON declaration
+(`--declaration <file>`, relative to the root) and exits 0 clean, 1 with findings printed one
+per line, 2 for a declaration or a file it could not read. What a project calls things stays
+in its declaration; these commands know no words of its documents.
+
+`devkit-quality plan-numbers [root]` recomputes what a plan writes by hand. A wave is the
+longest path along `depends-on` through open tasks; a closed or frozen (`icebox`) task does not
+count, a task with an `owner` stands in no wave, a cycle is a finding. A done task needs `completed` and no
+`waiting-on`; an open one has no `completed`. An open task that depends on a frozen one is a finding.
+
+```json
+{
+  "schema": "plan-numbers/v1",
+  "outside": ["2026-01-01-the-umbrella.md"],
+  "waveTables": [{ "document": "docs/PLAN.md", "header": "Wave" }],
+  "counts": [
+    {
+      "document": "docs/PLAN.md",
+      "pattern": "(\\d+) children, (\\d+) open",
+      "values": [
+        { "count": "children", "of": "2026-01-01-the-umbrella.md" },
+        { "count": "open" }
+      ]
+    }
+  ]
+}
+```
+
+`header` is the first cell of the row that begins a table; below it a row is
+`| <wave> | \`short-name\` … |`, a short name being the task file without its date and
+extension. `count` is `total`, `open`, `children` (typed `part-of` members of `of`) or `chain`
+(the open tasks `of` waits for). Each capture group of `pattern` is compared with the value at
+its position, and a sentence that is gone is a finding.
+
+`devkit-quality stage-scope [root]` checks that a tree stayed inside the authorized stage.
+The manifest stays immutable evidence: `{ "files": [{ "path", "sha256" }] }`.
+
+```json
+{
+  "schema": "stage-scope/v1",
+  "source": "../product",
+  "manifest": "docs/sources/starter-manifest.json",
+  "stage": {
+    "task": "2026-01-01-schema.md",
+    "allowed": ["packages/db/", "package.json"],    "forbidden": [".env", "ecosystem*.cjs"],
+    "local": [".env", "node_modules/", "dist/"],
+"required": ["packages/db/prisma/sales.prisma"],
+    "removed": ["packages/db/schema.prisma"],
+    "moved": [{ "from": "a.toml", "to": "packages/db/a.toml", "sameBytes": true }]
+  }
+}
+```
+
+`allowed` is a directory (a trailing `/`), a path or a glob. A manifest file outside it keeps
+its original bytes; a new file outside it is named. `forbidden` wins over `allowed`, and a
+pattern with no `/` also matches a file name at any depth, and brackets are literal, so
+`app/[locale]/` names that directory. The tree is everything on disk: what git ignores counts too,
+unless `stage.local` calls it local (`"local": [".env", "node_modules/"]`), so editing
+`.gitignore` hides nothing, and a tracked `.env` is named whatever `local` says. A nested
+repository is one entry, and a link where the manifest holds a file is a change. An empty tree
+is a finding. The stage's task must be an open task of the backlog.
+
+`devkit-quality requirements-trace [root]` proves a requirements document whole: every
+block has an entry, each entry quotes its block on the page a reader can open, and reaches a
+specification, a task and a check; each `requirements` claim of a task outside `icebox`, including
+`done`, reaches the trace. Completion preserves both directions of the check: a trace names tasks
+that claim its block, and each task's claim reaches the trace. Frozen tasks claim nothing and
+cannot cover a requirement.
+`devkit-quality requirements-index <docx> --index <file> --pages <file> [--id-prefix <prefix>] [--trace <directory>]`
+writes the two source files from the DOCX: blocks are paragraphs and table rows, pages come from
+`lastRenderedPageBreak` as Word last rendered them. A break before the first character moves
+a block to the next page.
+
+```json
+{
+  "schema": "requirements-trace/v1",
+  "index": "docs/sources/requirements-index.json",
+  "pages": "docs/sources/requirements-pages.json",
+  "trace": "docs/spec/trace",
+  "idPattern": "^R-\\d{3}$",
+  "source": "docs/sources/requirements.docx",
+  "nonRequirements": "docs/spec/non-requirement-blocks.json",
+  "specs": ["docs/spec"],
+  "specTexts": ["docs/architecture/contracts.md"],
+  "questions": { "files": ["docs/spec/open-questions.md"], "pattern": "\\bQ\\d{2}\\b" },
+  "prismaSchema": "../product/packages/db/prisma",
+  "routes": {
+    "document": "docs/spec/routes.md",
+    "pages": "../product/packages/frontend/src/app/[locale]",
+    "rootSegment": "[locale]",
+    "built": ["mock"],
+    "planned": ["planned"],
+    "listedPrefix": "admin/"
+  },
+  "operations": { "headers": ["Operation"], "contractIntro": "^Contract `(\\w+)`" }
+}
+```
+
+`trace` is a directory of JSON arrays, usually one file per domain. A block shared by two
+domains has an entry in each.
+
+```json
+{
+  "id": "R-056",
+  "quote": "a continuous fragment of the block",
+  "section": "3.3",
+  "page": 3,
+  "kind": "requirement | heading | context",
+  "disposition": "covered | open-question | client-decided | not-applicable",
+  "spec": "docs/spec/sales.md#line-price",
+  "models": ["OrderLine.snapshot"],
+  "service": "pricing.calculateLine",
+  "screen": "/admin/orders/new",
+  "task": "2026-01-01-pricing.md",
+  "alsoTasks": ["2026-01-02-composer.md"],
+  "check": "what would refute it: a scenario with a number",
+  "questions": ["Q05"]
+}
+```
+
+- `quote` is a continuous part of the block, compared with whitespace and Markdown emphasis
+  squeezed.
+- `page` comes from the pages file: `{ "pages": { "<id>": 3 }, "quotePages": { "<id>": { "<quote>": 8 } } }`.
+  `quotePages` answers for a block glued across two pages and beats `pages`.
+  `requirements-index --trace <directory>` writes it from the quotes of the trace; without
+  `--trace` it names each such block. With `source` declared, the digest, every block
+  and every page are recomputed from the document and a difference is a finding.
+- `requirement` needs `spec`, `task` and `check`; `heading` and `context` need `spec`. A paragraph
+  or table row is `heading` or `context` only with its reason in `nonRequirements`, and a heading
+  block is never `context`.
+- `task` is the main task, `alsoTasks` the others holding the block in `requirements`.
+- `open-question` and `client-decided` need `questions`.
+- `screen` is an address of the routes table; its `built` statuses have a `page.tsx`, its
+  `planned` ones have none, and each page under `listedPrefix` stands in the table.
+- `service` is a literal of the specifications or `<contract>.<operation>` from an operations
+  table.
+
+The same reads are subpaths: `stitchdevkit/quality/plan-numbers`,
+`stitchdevkit/quality/requirements-trace` with `stitchdevkit/quality/requirements-trace-contract`,
+and `stitchdevkit/quality/stage-scope`.
+
+## Diff weakening and strict signals
+
+`devkit-quality check` (and `evaluateQuality`) inspects the working-tree Git diff against `HEAD`
+for review-only (`warning`, non-blocking, deferrable via `rules.deferred`) signals:
+
+- `test-weakening-in-diff`: reports a net increase in calls through `.skip()`, `.todo()`, `.only()`,
+  `.failing()`, `.skipIf()`, `.if()`, `.runIf()`, `.todoIf()` (including chained `.each(...)` /
+  tagged-template `.each\`...\`` variants), `xtest()`, `xit()`, `xdescribe()`, `fit()`, `ftest()` or
+  `fdescribe()` in modified or added test files; a reference to such a modifier chosen at run time
+  (`const t = CI ? test.skip : test`); a deleted test file; and a test file renamed to a path no
+  test file pattern matches. Comments, string literals, `testRequiring(...)`, renames inside the
+  pattern, an unstaged move with identical bytes, untouched existing skips and removed skips produce
+  zero findings. An unstaged move with edits reads as a deletion: stage the new path to pair it.
+- `diff-weakening-not-inspected`: a changed source file over 16 MiB on either side (a vendored
+  bundle) is named instead of read, and a detector Git cannot answer reports the reason; the check
+  continues with its own verdict. The diff covers the repository outside `node_modules`, `dist`,
+  `build`, `.next` and `generated`, and exists only until the change is committed: on a clean tree
+  (a release candidate, CI) these rules have nothing to report.
+- `filter-weakening-in-diff`: reports new keys added to `.passport.json` `rules.deferred` (JSON and
+  JSONC), expanded exemption/allowlist collections (`*EXEMPTIONS*`, `*ALLOWLIST*`, `*WAIVER*`, etc.,
+  including `Object.freeze`/`Object.seal` wrappers and test guard files), and reduced regex pattern
+  counts in non-test privacy/content-audit modules. Non-Git directories and repositories with an
+  unborn `HEAD` return zero findings cleanly.
+
+Repositories that parse untrusted external payloads or run data collectors may opt into the optional
+`rules.strictSignals` profile in `.passport.json` (must declare at least one of `externalReaders` or
+`collectors`; an empty `{}` object is refused):
+
+```json
+{
+  "rules": {
+    "scan": { "roots": ["src"] },
+    "strictSignals": {
+      "externalReaders": ["src/external"],
+      "collectors": ["src/collectors"]
+    }
+  }
+}
+```
+
+- **Opt-in boundary:** repositories without `rules.strictSignals` incur zero findings from these
+  rules. Internal contracts outside the declared `externalReaders`/`collectors` prefixes and test
+  files (`*.test.*`, `*.spec.*`, `__tests__/`, even inside declared prefixes) are unaffected. The
+  profile judges JavaScript sources as well as TypeScript ones (`.ts`, `.tsx`, `.mts`, `.cts`, `.js`,
+  `.jsx`, `.mjs`, `.cjs`; never `.d.*` declarations), and a prefix that judges no non-test source
+  under `rules.scan.roots` is refused by name (`collectors[0] "src/colector"`), so a typo cannot
+  leave the profile on and silent.
+- `strict-object-on-external-reader` (blocking under `externalReaders`): refuses Zod
+  `z.strictObject()` / `strictObject()` / `.strict()` (resolved via Zod provenance, ignoring non-Zod
+  methods) so upstream field additions do not break collection. Document deliberate strict external
+  boundaries with `// strict-external: <reason>` (or a standalone JSDoc/block comment containing
+  `strict-external: <reason>`) on the same line or immediately above the declaration.
+- `unexplained-collector-fallback` (blocking under `collectors`): refuses `?? []`, `|| []`, `?? {}`,
+  `|| {}` (including parenthesized or TypeScript `as`/`satisfies` forms) and `catch` / `.catch(...)` /
+  `.then(..., onRejected)` handlers that collapse failures into `[]`, `{}`, `null`, `undefined`,
+  `void 0` or a bare `return;`, unless an attached comment says `tolerates: <reason>` (bare empty
+  `catch {}` remains owned by `silent-catch`).
+
+## Local gate freshness and paired repositories
+
+`devkit-quality gate-status [root] [--json]` compares the Git working tree of `root`
+against its local out-of-Git gate freshness receipt (`$XDG_STATE_HOME/stitchdevkit/gate-freshness/<sha256(realRoot)>.json`
+or `$HOME/.local/state/stitchdevkit/gate-freshness/<sha256(realRoot)>.json`). Full gate runs
+(`bun run gates` in `full` mode and consumer `verifySelf`, including reused attestations) write
+this receipt outside the checkout with the timestamp and per-file SHA-256 + executable-bit manifest
+proved by the gate. Any later edit, rollback, addition, deletion or executable-bit change immediately
+makes `gate-status` print `gate: STALE (N files modified since last full gate; …)` and exit `1`;
+an unchanged tree prints `gate: fresh (…)` and exits `0`; invalid arguments, non-Git directories,
+missing state roots or I/O failures exit `2`.
+
+`.passport.json` optionally declares `pairedRepos` (`{ repositoryId, relation, policy?, reason? }[]`,
+using the `RepositoryRoleSchema` vocabulary: `source`, `private-workspace`, `acceptance-stand`,
+`product-companion`) for repositories whose contracts or checks move with the declaring repository.
+A `private-workspace` pair requires `own-private` policy when specified, and public or client
+declarations cannot disclose `private-workspace` or `own-private` pairs. When declared,
+`devkit-quality backlog` and `devkit-quality check` print a non-blocking
+`paired repos:` reminder (once per run). Because `pairedRepos` is a top-level passport field
+validated strictly by `PassportCatalogSchema`, add it to a repository's `.passport.json` only after
+catalog readers run a DevKit release that recognizes it.
+
+## Participant roles
+
+`PARTICIPANT_ROLES` from `stitchdevkit/quality/participant-identity` is the closed vocabulary:
+`authored`, `edited`, `implemented`, `validated`, `led`, `handed-over`. `edited` changed the
+text without executing it; `implemented` did the work of the task. From
+`rules.implementedRoleSince`, an `implemented` row dated at that hour or later on a task in
+`inbox` or `planned` with no closed plan box, or in `done` with no outcome (no closed box and no
+moved or rejected line of the vocabulary, the answer `done-without-closed-boxes` reads too), is
+refused as `implemented-without-work`, except
+that backlog inspection permits a lawful `in-progress` → `planned` external pause carrying a
+valid machine blocker (`waiting-on`, `depends-on` or `release-requirements`). Earlier
+rows stay as written, and `stamp` refuses appending a new `implemented` row directly in `inbox`
+or `planned` before writing it.
+`rules.participantModelRequiredSince` (refining `rules.participantIdentitySince`) requires a
+non-empty exact runtime `model` on AI participant rows dated from that hour while keeping
+explicit unknown `model: ''` valid for earlier rows.
+`stamp --participant role=edited,…` adds no row when the last row is the same session's `edited`
+and moves `updated`, unless the record keeps no session address or the edit crosses a dated rule.
+
+
+### Task waits
+
+The browser-safe `stitchdevkit/quality/task-waiting-on` subpath exports `TaskWaitingOnSchema`,
+its inferred `TaskWaitingOn` type, `readTaskWaitingOn` and structured result/issue schemas.
+Pass YAML frontmatter without Markdown fences:
+
+```ts
+import { readTaskWaitingOn } from 'stitchdevkit/quality/task-waiting-on';
+
+const waits = readTaskWaitingOn(`waiting-on:
+  - who: owner
+    what: Approve the prepared result
+  - who: session
+    address: host:session
+    what: Verify the consumer path
+`);
+```
+
+`who` accepts `owner | session | event | task`; recipient and subject are trimmed. `what`
+is required, nonempty and at most 300 characters. `address`, `detail`, `since`, `recorded`
+and `until` are optional strings, with no invented values or date/address coercion.
+`detail` is at most 1000 characters. Unknown keys and wrong YAML value types are errors.
+An absent field returns `absent`; `[]` returns `valid`; null is invalid.
+
+Every accepted entry retains `{index, value}`. Each rejected entry retains `{index, raw,
+issues}`: the source fragment is text, so even cyclic YAML input produces serializable
+diagnostics. Issues contain `reason`, `path`, one-based `line`/`column`, `message` and `raw`.
+Container and YAML failures live in `errors`. A mixed list retains correct entries but
+returns `invalid`; a consumer must retain that refusal when calculating readiness.
+YAML 1.2 handles quoted keys, block/flow forms, multiline strings and bounded aliases.
+Duplicate keys, unknown tags, unresolved aliases, excessive alias expansion and multiple
+YAML documents are refused before domain interpretation.
+
+`TASK_WAITING_ON_CONFORMANCE` in `stitchdevkit/quality/task-waiting-on-conformance` is the
+shared portable corpus. The parser has no Bun, Node or filesystem requirement. Fenced
+Markdown writers use the common frontmatter splitter; prose after the closing fence is
+not another YAML document. Backlog validation points into original Markdown by adding
+that opening fence once. Invalid waits are not guessed or repaired: stamp, participant
+append (including collapsed edits) and backlog repair check source and final bytes before
+creating a temporary file. Closed records keep diagnostics in `unsettleable`.

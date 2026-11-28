@@ -1,0 +1,99 @@
+---
+title: Public publication pipeline and safeguards
+description: History-free source snapshots, runtime license notices, dist-only npm packaging, release/rollback separation, signed install and audit boundaries.
+type: architecture
+status: active
+created: 2026-11-28 08:50 +08:00
+updated: 2026-11-28 08:50 +08:00
+---
+
+# Public publication pipeline and safeguards
+
+Public publication separates what developers edit in the working repository from what ships to
+public Git, GitHub Releases and npm. Every step is fail-closed and deterministic.
+
+## 1. History-free public source snapshot
+
+`scripts/public-source.ts` builds and verifies an isolated, history-free source snapshot:
+
+```bash
+bun run publication:snapshot --out /tmp/devkit-snapshot
+bun run publication:snapshot --verify /tmp/devkit-snapshot
+```
+
+The snapshot excludes `.git`, `node_modules`, `dist`, `build`, `.tsbuildinfo`, runtime `.devkit`
+receipts, editor directories and transient test fixtures. Hidden files are refused by default
+except the explicitly allowed root configuration files (`.editorconfig`, `.gitattributes`,
+`.gitignore`, `.passport.json`), `.github/` and materialized `.devkit/plugins/`. Symlinks and
+non-regular filesystem entries are refused outright.
+
+Every included file is copied with normalized permissions (`0644` or `0755`) and recorded in sorted
+order in `SOURCE_MANIFEST.json` (`public-source-manifest/v1`) with its byte count, mode, SHA-256
+and the overall `treeSha256`. `--verify` walks the snapshot directory independently and refuses
+any missing file, extra file, `.git` directory, symlink, mode drift or digest mismatch.
+
+## 2. Runtime dependency license inventory
+
+`scripts/dependency-inventory.ts` walks every declared and transitive runtime dependency of
+`packages/sdk/package.json` inside `node_modules` and generates `THIRD_PARTY_NOTICES.txt`
+containing each package's name, version, declared license and verbatim license or notice files.
+Any missing required dependency or dependency with neither a declared license nor a license text
+file fails closed.
+
+```bash
+bun run publication:notices           # regenerate THIRD_PARTY_NOTICES.txt
+bun run publication:notices:check     # fail if THIRD_PARTY_NOTICES.txt drifted
+```
+
+## 3. Source `private: true` boundary and `dist/` packaging
+
+Both the root `package.json` and `packages/sdk/package.json` permanently declare `"private": true`,
+so an accidental `npm publish` from the source checkout fails immediately with `EPRIVATE`.
+
+`scripts/publication-guard.ts` assembles publishable artifacts strictly under `dist/`:
+
+- `bun run publication:stage-npm` builds the compiled library into `dist/npm-package/` (emitted
+  `.js` and `.d.ts` with `.js` relative specifiers — zero `.ts` import extensions — plus
+  `LICENSE`, `llms.txt` and `THIRD_PARTY_NOTICES.txt`), removes `private`, writes clean public
+  metadata (`license: "MIT"`, `author: "Max Listov"` with no email, `repository`, `homepage`,
+  `bugs`, `keywords`, `publishConfig.access: "public"`) and verifies zero `workspace:` or `file:`
+  dependency specifiers.
+- `bun run publication:assemble` packs the staged npm directory into two strictly separated sibling
+  directories under `dist/public-release/`:
+  - `release/` — public GitHub Release assets only (`stitchdevkit-<version>.tgz`,
+    `THIRD_PARTY_NOTICES.txt`, `SHA256SUMS`, and optional Ed25519 `SHA256SUMS.sig`).
+  - `rollback/` — operator-only rollback metadata (`rollback-note.json`), never uploaded to a
+    public release.
+- `verifyPublicReleaseDirectory` refuses any rollback file, private key (`*.pem`, `*.key`),
+  internal origin file, `.manifest.json` sidecar or unlisted file inside `release/`, and re-hashes
+  every asset against `SHA256SUMS`.
+
+## 4. npm OIDC publishing and signed installation
+
+- `.github/workflows/npm-publish.yml` is a manual `workflow_dispatch` workflow pinned to immutable
+  action commit SHAs. It runs in the `npm-production` GitHub Environment with `id-token: write`,
+  stages `dist/npm-package`, verifies `publication:guard` and publishes strictly from
+  `dist/npm-package` with `npm publish --provenance --access public`.
+- `contrib/install.sh` installs a verified release tarball from either a local directory (`--dir`)
+  or GitHub Releases (`--repo`, `--version`). Before extracting or installing anything, it verifies
+  the Ed25519 signature of `SHA256SUMS` against `SHA256SUMS.sig` using `openssl pkeyutl -verify`
+  and checks the archive SHA-256 against `SHA256SUMS`. Tampered archives, tampered signatures or
+  missing signature files abort with a non-zero exit code.
+
+## 5. Honest boundaries of content auditing
+
+Automated privacy scanning (`test/public-surface.test.ts` structural shape checks in this
+repository, plus any operator-owned external inventory and secret audit run against snapshots and
+`dist/`) certifies **only** the inspected text and unpacked archive bytes of the snapshot it was
+given. It explicitly does **not** certify:
+
+1. **Reachable Git history:** commits, commit author emails, reflogs, Git notes or historical
+   blobs in a private development repository. Publishing from a dirty repository requires creating
+   a fresh history-free repository from verified `public-source.ts` snapshots, never flipping
+   visibility on uncleared history.
+2. **Existing tags and remote release attachments:** historical Git tags and GitHub Release
+   source/asset archives remain reachable until removed or replaced outside the current tree.
+3. **Opaque binary or media assets:** binary images, compiled addons and compressed payloads other
+   than inspected text/WebP metadata chunks require separate review before inclusion.
+4. **External CI logs and artifacts:** workflow run logs, cached artifacts and third-party build
+   services retain whatever was printed during past runs and are outside tree/archive scanning.

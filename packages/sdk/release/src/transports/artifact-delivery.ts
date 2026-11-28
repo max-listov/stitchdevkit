@@ -1,0 +1,318 @@
+import { copyFile, mkdir, rm, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+import { z } from 'zod';
+import { GitShaSchema } from '../../../src/index.ts';
+import { shellQuote } from '../../../src/shell-quote.ts';
+import {
+  artifactFilesHeld,
+  type PortableArtifact,
+} from '../artifact/hermetic-artifact.ts';
+import type { StaticServing } from '../contract/static-site.ts';
+import {
+  runStageCommand,
+  STAGE_COMMAND_CEILING_MS,
+  STAGE_OUTPUT_MAX_BYTES,
+} from '../engine/command.ts';
+import {
+  readReleaseArtifactManifest,
+  releaseArtifactGateReceiptFile,
+  releaseArtifactManifestFile,
+  releaseHeldByNode,
+} from '../engine/release-artifact.ts';
+import {
+  judgeSiteAddresses,
+  type ServedSitePages,
+  ServedSitePagesSchema,
+  servedSitePages,
+} from '../static-site/site-addresses.ts';
+import { TRANSPORT_ARTIFACT_DIRECTORY } from './artifact-channel.ts';
+import type { TransportExecutables } from './executables.ts';
+import { portableNodeScript } from './portable-userland.ts';
+import { buildRemoteShellCommand } from './remote-shell.ts';
+import type { TransportSteps } from './transport-steps.ts';
+
+/**
+ * How the built bytes reach a node: only the files it does not hold, in one stream.
+ *
+ * The artifact used to be copied as a directory, file after file, whole on every release. A site
+ * of two thousand files and 340 MB moved at a file a second — half an hour for a release that
+ * changed one page — because each file paid its own round of the copy protocol, and the node
+ * already had all but a few of them in the release it was serving.
+ *
+ * So the transport asks first. The manifest travels alone; the node compares every file it names
+ * with the release its link points at, by length and digest, and answers with the ones it holds.
+ * The rest goes as one tar stream through one connection, whose speed is the channel's and not
+ * the count of files. The receiver then proves every byte of the release against the manifest,
+ * the delivered and the held alike, so what did not travel is trusted no more than what did.
+ */
+
+export const ArtifactHeldSchema = z.strictObject({
+  schema: z.literal('artifact-held/v2'),
+  /** The release the node compared with, or none: a first release, or the same one again. */
+  release: GitShaSchema.nullable(),
+  held: z.array(z.string().min(1)),
+  /** The pages the node serves for a site today, when the question named the site's names. */
+  served: ServedSitePagesSchema.nullable(),
+  /**
+   * The node's refusal of the release before anything travels: it sealed this commit's release for
+   * another plan (`candidate-composition-mismatch`). Absent when the node admits it.
+   */
+  refusal: z
+    .strictObject({ code: z.string().min(1), detail: z.string().min(1) })
+    .optional(),
+});
+
+/** What a site's delivery compares: its names, how its candidate serves, and what it retires. */
+export interface SiteAddressCheck {
+  domains: readonly string[];
+  /** How the candidate serves its files: its `root` is the directory of the artifact that is the site. */
+  serving: StaticServing;
+  retiredAddresses: readonly string[];
+}
+
+/**
+ * Refuse a candidate that would take an address away from the live site, before anything
+ * travels; otherwise say what it found.
+ */
+function assertSiteKeepsItsAddresses(
+  manifest: PortableArtifact,
+  site: SiteAddressCheck,
+  served: ServedSitePages | null,
+): void {
+  if (served === null)
+    throw new Error(
+      'site-addresses-unanswered: the node did not say which pages it serves for the site',
+    );
+  const prefix = `${site.serving.root.replace(/\/+$/, '')}/`;
+  const verdict = judgeSiteAddresses({
+    served,
+    candidateFiles: manifest.files
+      .filter((file) => file.path.startsWith(prefix))
+      .map((file) => file.path.slice(prefix.length)),
+    rules: site.serving,
+    retired: site.retiredAddresses,
+  });
+  if (verdict.refusal !== null) throw new Error(verdict.refusal);
+  for (const line of verdict.lines) console.log(line);
+}
+
+/** The two files that describe an artifact; they always travel, and the checksums name them. */
+export const TRANSPORT_ARTIFACT_METADATA: readonly string[] = [
+  releaseArtifactManifestFile(TRANSPORT_ARTIFACT_DIRECTORY),
+  releaseArtifactGateReceiptFile(TRANSPORT_ARTIFACT_DIRECTORY),
+];
+
+export interface ArtifactDelivery {
+  /** Paths inside the artifact that travel, in manifest order. */
+  travel: string[];
+  travelBytes: number;
+  files: number;
+  bytes: number;
+  /** The release of the node that holds the rest, when any file stays. */
+  heldIn: string | null;
+}
+
+/**
+ * The producer's half of the stream: `$1` the artifact, `$2` the NUL-separated names, `$3 $4 $5`
+ * the ssh command that unpacks on the node.
+ *
+ * The names go to tar in a file, separated by NUL: a name is any bytes but that one. Only the
+ * bytes and modes the manifest states travel, never a file's extended attributes. macOS tar
+ * (bsdtar) writes a second entry beside a file that carries them unless `COPYFILE_DISABLE` is set,
+ * and the receiver would refuse that entry as a file nobody declared; it also writes each
+ * attribute into a pax header of the file's own entry (`LIBARCHIVE.xattr.com.apple.provenance`
+ * is on every file a Mac built or downloaded), and GNU tar on the node prints a warning for every
+ * header it does not know — one line per file, two thousand in the release of a site, burying the
+ * lines a reader looks for. So bsdtar is told to write no attribute of any kind; GNU tar writes
+ * none unless asked.
+ */
+export const ARTIFACT_STREAM_SCRIPT = [
+  'set -o pipefail',
+  'attributes=()',
+  'case "$(tar --version 2>/dev/null)" in *bsdtar*) attributes=(--no-xattrs --no-mac-metadata --no-acls --no-fflags) ;; esac',
+  // biome-ignore lint/suspicious/noTemplateCurlyInString: a bash array expansion, not a template
+  'COPYFILE_DISABLE=1 tar "${attributes[@]}" -cf - -C "$1" --null -T "$2" | "$3" "$4" "$5"',
+].join('; ');
+
+/** What travels, given the files the node said it holds. */
+export function planArtifactDelivery(
+  manifest: PortableArtifact,
+  held: { release: string | null; held: readonly string[] },
+): ArtifactDelivery {
+  const stays = new Set(held.held);
+  const travel = manifest.files.filter((file) => !stays.has(file.path));
+  return {
+    travel: travel.map((file) => file.path),
+    travelBytes: travel.reduce((sum, file) => sum + file.bytes, 0),
+    files: manifest.files.length,
+    bytes: manifest.files.reduce((sum, file) => sum + file.bytes, 0),
+    heldIn: travel.length === manifest.files.length ? null : held.release,
+  };
+}
+
+const megabytes = (bytes: number) => (bytes / 1_000_000).toFixed(1);
+
+/** The line a release prints about its delivery: the numbers a slow release is read by. */
+export function describeArtifactDelivery(delivery: ArtifactDelivery): string {
+  const sent = `${delivery.travel.length} of ${delivery.files} files travel, ${megabytes(delivery.travelBytes)} of ${megabytes(delivery.bytes)} MB`;
+  return delivery.heldIn === null
+    ? `→ artifact delivery: ${sent}; the node holds none of them yet`
+    : `→ artifact delivery: ${sent}; the node holds the rest in release ${delivery.heldIn}`;
+}
+
+/**
+ * The same delivery where the node is this machine: the files its release already holds are not
+ * copied into the staging either, and the receiver takes them from that release.
+ */
+export async function deliverArtifactLocally(input: {
+  artifactRoot: string;
+  stagingRoot: string;
+  runtimeRoot: string;
+  site?: SiteAddressCheck & {
+    effectiveConfig: Parameters<typeof servedSitePages>[0]['effectiveConfig'];
+  };
+}): Promise<ArtifactDelivery> {
+  const staged = path.join(input.artifactRoot, TRANSPORT_ARTIFACT_DIRECTORY);
+  const manifest = await readReleaseArtifactManifest(staged);
+  if (input.site)
+    assertSiteKeepsItsAddresses(
+      manifest,
+      input.site,
+      await servedSitePages({
+        runtimeRoot: input.runtimeRoot,
+        domains: input.site.domains,
+        rules: input.site.serving,
+        effectiveConfig: input.site.effectiveConfig,
+      }),
+    );
+  const heldRoot = await releaseHeldByNode(
+    input.runtimeRoot,
+    manifest.identity.release.sha,
+  );
+  const delivery = planArtifactDelivery(manifest, {
+    release: heldRoot === null ? null : path.basename(heldRoot),
+    held: await artifactFilesHeld(heldRoot, manifest),
+  });
+  console.log(describeArtifactDelivery(delivery));
+  for (const name of [
+    ...TRANSPORT_ARTIFACT_METADATA,
+    ...delivery.travel.map((file) => path.join(TRANSPORT_ARTIFACT_DIRECTORY, file)),
+  ]) {
+    const destination = path.join(input.stagingRoot, name);
+    await mkdir(path.dirname(destination), { recursive: true });
+    await copyFile(path.join(input.artifactRoot, name), destination);
+  }
+  return delivery;
+}
+
+/**
+ * Carry the staged artifact to a node's staging directory over ssh.
+ *
+ * The launcher's files are already there and verified by their checksums, which is what lets the
+ * node's own runner answer the question. Nothing here writes outside the staging directory.
+ */
+export async function deliverArtifactOverSsh(input: {
+  artifactRoot: string;
+  projectRoot: string;
+  sshHost: string;
+  remoteRoot: string;
+  executables: Pick<TransportExecutables, 'ssh' | 'scp' | 'bash'>;
+  site?: SiteAddressCheck;
+  /** Where each step of the delivery is timed; by default nowhere. */
+  steps?: TransportSteps;
+  /** The description already travelled with the launcher's files; it is not sent again. */
+  descriptionStaged?: boolean;
+}): Promise<ArtifactDelivery> {
+  const time = <T>(name: string, action: () => Promise<T>): Promise<T> =>
+    input.steps ? input.steps.time(name, action) : action();
+  const staged = path.join(input.artifactRoot, TRANSPORT_ARTIFACT_DIRECTORY);
+  const remoteArtifact = `${input.remoteRoot}/${TRANSPORT_ARTIFACT_DIRECTORY}`;
+  const manifest = await readReleaseArtifactManifest(staged);
+  if (!input.descriptionStaged)
+    await time('artifact description', () =>
+      runStageCommand({
+        command: input.executables.scp,
+        args: [
+          ...TRANSPORT_ARTIFACT_METADATA.map((name) =>
+            path.join(input.artifactRoot, name),
+          ),
+          `${input.sshHost}:${remoteArtifact}/`,
+        ],
+        cwd: input.projectRoot,
+        descendants: {
+          leave:
+            'an ssh ControlPersist master from the operator configuration serves the next connection',
+        },
+        output: 'operator',
+        timeoutMs: STAGE_COMMAND_CEILING_MS,
+      }),
+    );
+  const asked = await time('artifact question', () =>
+    runStageCommand({
+      command: input.executables.ssh,
+      args: [
+        input.sshHost,
+        buildRemoteShellCommand([
+          'bash',
+          '-c',
+          portableNodeScript(
+            `cd ${input.remoteRoot} && devkit_sha256_check_quiet checksums.sha256 && bun release-runner.js artifact-held --release-artifact ${remoteArtifact} --plan-file ${input.remoteRoot}/release-plan.json${(input.site?.domains ?? []).map((domain) => ` --site-domain ${shellQuote(domain)}`).join('')}`,
+          ),
+        ]),
+      ],
+      cwd: input.projectRoot,
+      descendants: {
+        leave:
+          'an ssh ControlPersist master from the operator configuration serves the next connection',
+      },
+      timeoutMs: STAGE_COMMAND_CEILING_MS,
+      output: { capture: { maxBytes: 64 * STAGE_OUTPUT_MAX_BYTES }, exit: 'judge' },
+    }),
+  );
+  if (asked.exitCode !== 0)
+    throw new Error(
+      `artifact-held-unanswered: the node did not say which files it holds: ${asked.stderr || asked.stdout}`,
+    );
+  const answer = ArtifactHeldSchema.parse(JSON.parse(asked.stdout));
+  if (answer.refusal) throw new Error(answer.refusal.detail);
+  if (input.site) assertSiteKeepsItsAddresses(manifest, input.site, answer.served);
+  const delivery = planArtifactDelivery(manifest, answer);
+  console.log(describeArtifactDelivery(delivery));
+  if (delivery.travel.length === 0) return delivery;
+  const names = path.join(input.artifactRoot, 'release-artifact.travel');
+  await writeFile(names, delivery.travel.map((name) => `${name}\0`).join(''));
+  try {
+    await time('artifact stream', () =>
+      runStageCommand({
+        command: input.executables.bash,
+        args: [
+          '-c',
+          ARTIFACT_STREAM_SCRIPT,
+          'artifact-delivery',
+          staged,
+          names,
+          input.executables.ssh,
+          input.sshHost,
+          buildRemoteShellCommand([
+            'tar',
+            '-xf',
+            '-',
+            '--no-same-owner',
+            '-C',
+            remoteArtifact,
+          ]),
+        ],
+        cwd: input.projectRoot,
+        descendants: {
+          leave:
+            'an ssh ControlPersist master from the operator configuration serves the next connection',
+        },
+        output: 'operator',
+        timeoutMs: STAGE_COMMAND_CEILING_MS,
+      }),
+    );
+  } finally {
+    await rm(names, { force: true });
+  }
+  return delivery;
+}

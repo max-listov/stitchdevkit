@@ -1,0 +1,203 @@
+import { realpath } from 'node:fs/promises';
+import path from 'node:path';
+import { setImmediate } from 'node:timers/promises';
+import {
+  ProjectPresentationAssetError,
+  readProjectPresentationAsset,
+} from '../../../quality/src/passport-presentation.ts';
+import { withAnchoredFilePath } from '../../../src/anchored-path.ts';
+import { readBoundedRegularBytes } from '../../../src/bounded-file.ts';
+import { sha256Hex } from '../../../src/canonical-json.ts';
+import { createActiveRuntimeManifestInventoryReader } from '../read-only/active-runtime-manifest-inventory.ts';
+import {
+  presentationFromPassport,
+  RELEASE_PASSPORT_FILE,
+} from '../release/passport-read.ts';
+import { readHostAppsCatalog } from './catalog.ts';
+import type { HostAppRow } from './contract.ts';
+import type {
+  HostAppPresentation,
+  HostAppPresentationAsset,
+  HostAppPresentationAssetRead,
+} from './presentation-contract.ts';
+import { deploymentKey } from './row-projection.ts';
+
+const PASSPORT_MAX_BYTES = 1_048_576;
+
+/** The presentation an active release declares, with where its picture is read from. */
+export type ReleasePresentationRead = {
+  presentation: HostAppPresentation;
+  releaseSha: string;
+  releaseRoot: string;
+  assetPath: string | null;
+};
+
+/** The presentation of every deployment whose active release declares one, by deployment key. */
+export type HostAppsPresentations = ReadonlyMap<string, ReleasePresentationRead>;
+
+function presentationAssetRefusal(
+  error: unknown,
+): Extract<HostAppPresentationAsset, { status: 'unavailable' }>['reason'] {
+  return error instanceof ProjectPresentationAssetError
+    ? error.reason
+    : 'asset-unreadable';
+}
+
+/** What one release tree declares, or `null` when its passport declares none or cannot be read. */
+export async function readHostAppReleasePresentation(
+  runtimeRoot: string,
+  releaseSha: string,
+): Promise<ReleasePresentationRead | null> {
+  const releaseRoot = path.join(runtimeRoot, 'releases', releaseSha);
+  let written: unknown;
+  try {
+    written = JSON.parse(
+      (
+        await withAnchoredFilePath(releaseRoot, RELEASE_PASSPORT_FILE, (file) =>
+          readBoundedRegularBytes(file, PASSPORT_MAX_BYTES, { singleLink: true }),
+        )
+      ).toString('utf8'),
+    );
+  } catch {
+    // tolerates: a release tree whose passport cannot be read shows no presentation; its identity is judged elsewhere.
+    return null;
+  }
+  const declared = presentationFromPassport(written);
+  if (declared.status !== 'declared') return null;
+  const read = { releaseSha, releaseRoot, assetPath: declared.asset };
+  if (declared.asset === null)
+    return { ...read, presentation: { icon: declared.icon, asset: null } };
+  const asset = await readProjectPresentationAsset({
+    root: releaseRoot,
+    asset: declared.asset,
+    singleLink: true,
+  })
+    .then(
+      ({ bytes, mediaType }): HostAppPresentationAsset => ({
+        status: 'available',
+        sha256: sha256Hex(bytes),
+        bytes: bytes.length,
+        mediaType,
+      }),
+    )
+    .catch(
+      (error: unknown): HostAppPresentationAsset => ({
+        status: 'unavailable',
+        reason: presentationAssetRefusal(error),
+      }),
+    );
+  return { ...read, presentation: { icon: declared.icon, asset } };
+}
+
+/**
+ * The presentation of every deployment in the catalog whose active release declares one.
+ *
+ * Asked of the catalog and each deployment's active-release index, not of a snapshot: a reader that
+ * started a second ago answers the same as one that has run for a week.
+ */
+export async function readHostAppsPresentations(
+  catalogFile: string,
+): Promise<HostAppsPresentations> {
+  const catalog = await readHostAppsCatalog(catalogFile);
+  const presentations = new Map<string, ReleasePresentationRead>();
+  for (const deployment of catalog.deployments) {
+    // The configured root can be a symlink. The release directories underneath it cannot.
+    // tolerates: a deployment whose configured root cannot be opened has no readable presentation.
+    const runtimeRoot = await realpath(deployment.runtimeRoot).catch(() => null);
+    if (runtimeRoot === null) continue;
+    const inventory = await createActiveRuntimeManifestInventoryReader({ runtimeRoot })();
+    if (inventory.status !== 'ok') continue;
+    const key = deploymentKey(deployment.identity);
+    const active = inventory.deployments.find(
+      (entry) => deploymentKey(entry.manifest.identity) === key,
+    );
+    if (!active) continue;
+    const read = await readHostAppReleasePresentation(
+      runtimeRoot,
+      active.manifest.releaseSha,
+    );
+    if (read) presentations.set(key, read);
+  }
+  return presentations;
+}
+
+/**
+ * Add the active release's presentation when it belongs to the release named by the row.
+ */
+export function withHostAppPresentation(
+  row: HostAppRow,
+  presentations: HostAppsPresentations,
+): HostAppRow {
+  const read = presentations.get(deploymentKey(row.identity));
+  return read && row.releaseSha === read.releaseSha
+    ? { ...row, presentation: read.presentation }
+    : row;
+}
+
+/** The picture with `sha256`, read again from the release that declares it and checked against the sum. */
+export async function readHostAppsPresentationAsset(
+  presentations: HostAppsPresentations,
+  sha256: string,
+): Promise<HostAppPresentationAssetRead> {
+  const schema = 'host-apps-presentation-asset/v1';
+  const read = presentations
+    .values()
+    .find(
+      (entry) =>
+        entry.presentation.asset?.status === 'available' &&
+        entry.presentation.asset.sha256 === sha256,
+    );
+  if (!read || read.assetPath === null)
+    return { schema, status: 'presentation-asset-unknown', sha256 };
+  let picture: Awaited<ReturnType<typeof readProjectPresentationAsset>>;
+  try {
+    picture = await readProjectPresentationAsset({
+      root: read.releaseRoot,
+      asset: read.assetPath,
+      singleLink: true,
+    });
+  } catch (error) {
+    return {
+      schema,
+      status: 'presentation-asset-unavailable',
+      sha256,
+      reason: presentationAssetRefusal(error),
+    };
+  }
+  const { bytes, mediaType } = picture;
+  const actualSha256 = sha256Hex(bytes);
+  if (actualSha256 !== sha256)
+    return { schema, status: 'presentation-asset-digest-mismatch', sha256, actualSha256 };
+  return {
+    schema,
+    status: 'resolved',
+    sha256,
+    bytes: bytes.length,
+    mediaType,
+    base64: Buffer.from(bytes).toString('base64'),
+  };
+}
+
+/** Share a catalog pass only among callers admitted before it starts. */
+export function createHostAppsPresentationAssetReader(
+  readPresentations: () => Promise<HostAppsPresentations>,
+): (sha256: string) => Promise<HostAppPresentationAssetRead> {
+  let idle = Promise.resolve();
+  let queued: Promise<HostAppsPresentations> | undefined;
+  return async (sha256) => {
+    if (!queued) {
+      queued = idle
+        .then(() => setImmediate())
+        .then(() => {
+          queued = undefined;
+          return readPresentations();
+        });
+      // tolerates: a failed scan rejects its callers and the queue can start the next pass.
+      idle = queued.then(
+        () => undefined,
+        () => undefined,
+      );
+    }
+    return readHostAppsPresentationAsset(await queued, sha256);
+  };
+}

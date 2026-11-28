@@ -1,0 +1,206 @@
+import { describe, expect, test } from 'bun:test';
+import { parseGhHttpStatus, TRANSIENT_GH_STATUSES } from '../src/foreign-text/gh.ts';
+import { parseNginxTestFailure } from '../src/foreign-text/nginx.ts';
+import { parsePm2DeleteFailure } from '../src/foreign-text/pm2.ts';
+import { parseSshFailure } from '../src/foreign-text/ssh.ts';
+import {
+  parseProperties,
+  parsePropertyRecords,
+  scalarProperty,
+} from '../src/foreign-text/systemctl.ts';
+import { parseSystemdAnalyzeVerify } from '../src/foreign-text/systemd-analyze.ts';
+
+/*
+ * One parser per foreign tool, each proved on the text the tool really prints (positive) and
+ * on text that merely looks related (negative). A parser that said yes to everything would
+ * pass the first half; the second half is what makes it a classifier.
+ */
+
+describe('ssh', () => {
+  const POSITIVE: [string, ReturnType<typeof parseSshFailure>][] = [
+    ['host-a: Permission denied (publickey,password).', 'authentication'],
+    ['Host key verification failed.\r\n', 'host-key'],
+    [
+      '@@@@@@@@@@@@@@@@@@@@@@\n@    WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!     @\n@@@@@@@@@@@@@@@@@@@@@@\n',
+      'host-key',
+    ],
+    ['ssh: Could not resolve hostname host-a: Name or service not known', 'unreachable'],
+    ['ssh: connect to host host-a port 22: Connection refused', 'unreachable'],
+    ['ssh: connect to host host-a port 22: No route to host', 'unreachable'],
+    [
+      'rsync: [sender] link_stat "/srv/origin/channels/stable.json" failed: No such file or directory (2)',
+      'remote-path-missing',
+    ],
+    [
+      'cat: /srv/origin/channels/stable.json: No such file or directory',
+      'remote-path-missing',
+    ],
+  ];
+  for (const [text, kind] of POSITIVE)
+    test(`${kind}: ${text.slice(0, 48).replaceAll('\n', ' ')}`, () => {
+      expect(parseSshFailure(text)).toBe(kind);
+    });
+
+  test('text that names no connection reason is not classified', () => {
+    for (const text of [
+      '',
+      'rsync error: some files/attrs were not transferred (see previous errors) (code 23)',
+      'Connection to host-a closed by remote host.',
+      'Warning: Permanently added host-a (ED25519) to the list of known hosts.',
+    ])
+      expect(parseSshFailure(text)).toBeNull();
+  });
+
+  test('a refused key outranks a path message in the same output', () => {
+    expect(
+      parseSshFailure('Permission denied (publickey).\nNo such file or directory'),
+    ).toBe('authentication');
+  });
+});
+
+describe('pm2', () => {
+  test('an unknown process or namespace is already stopped', () => {
+    expect(
+      parsePm2DeleteFailure('[PM2][ERROR] Process or Namespace service-a not found'),
+    ).toBe('process-unknown');
+    expect(parsePm2DeleteFailure("[PM2][ERROR] Process 4 doesn't exist")).toBe(
+      'process-unknown',
+    );
+  });
+
+  test('a real refusal is not mistaken for an unknown process', () => {
+    for (const text of [
+      '',
+      '[PM2][ERROR] Permission denied, to give access to current user, add it to pm2 group',
+      '[PM2][ERROR] Error: connect ECONNREFUSED /var/lib/pm2/rpc.sock',
+      'Error: spawn pm2 ENOENT',
+    ])
+      expect(parsePm2DeleteFailure(text)).toBeNull();
+  });
+});
+
+describe('gh', () => {
+  test('reads the status of both shapes gh prints', () => {
+    expect(parseGhHttpStatus('gh: Not Found (HTTP 404)')).toBe(404);
+    expect(
+      parseGhHttpStatus(
+        'HTTP 502: Bad Gateway (https://api.github.com/repos/owner/repo/actions/runs/1)',
+      ),
+    ).toBe(502);
+    expect(parseGhHttpStatus('HTTP 500 from api.github.com')).toBe(500);
+  });
+
+  test('a number that is not a status, or no number, names no status', () => {
+    for (const text of [
+      '',
+      'workflow failed',
+      'run 502 failed',
+      'the build took 5000 ms',
+      'HTTP/2 is not an error',
+    ])
+      expect(parseGhHttpStatus(text)).toBeNull();
+  });
+
+  test('transient means the provider hiccuped, not that the object is absent or forbidden', () => {
+    for (const status of [429, 500, 502, 503, 504])
+      expect(TRANSIENT_GH_STATUSES.has(status)).toBe(true);
+    for (const status of [400, 401, 403, 404, 422])
+      expect(TRANSIENT_GH_STATUSES.has(status)).toBe(false);
+  });
+});
+
+describe('nginx', () => {
+  test('names the file a diagnostic points into, not the entry file', () => {
+    const output = [
+      'nginx: [emerg] invalid parameter "x" in /etc/nginx/stitchdevkit-routes/app__primary.conf:6',
+      'nginx: configuration file /etc/nginx/nginx.conf test failed',
+    ].join('\n');
+    expect(parseNginxTestFailure(output)).toEqual({
+      files: ['/etc/nginx/stitchdevkit-routes/app__primary.conf'],
+    });
+  });
+
+  test('keeps every diagnostic in order', () => {
+    const output = [
+      'nginx: [emerg] unknown directive "listn" in /etc/nginx/sites-enabled/a:3',
+      'nginx: [emerg] "server" directive is not allowed here in /etc/nginx/sites-enabled/b:1',
+    ].join('\n');
+    expect(parseNginxTestFailure(output).files).toEqual([
+      '/etc/nginx/sites-enabled/a',
+      '/etc/nginx/sites-enabled/b',
+    ]);
+  });
+
+  test('a passing test and a warning name no failing file', () => {
+    expect(
+      parseNginxTestFailure(
+        'nginx: the configuration file /etc/nginx/nginx.conf syntax is ok\nnginx: configuration file /etc/nginx/nginx.conf test is successful',
+      ),
+    ).toEqual({ files: [] });
+    expect(
+      parseNginxTestFailure(
+        'nginx: [warn] conflicting server name "x" on 0.0.0.0:80, ignored',
+      ),
+    ).toEqual({ files: [] });
+    expect(parseNginxTestFailure('')).toEqual({ files: [] });
+  });
+});
+
+describe('systemd-analyze verify', () => {
+  test('the refusals of systemd own parser are read as a rejection', () => {
+    for (const text of [
+      '/etc/systemd/system/service-a.service:7: Executable path is not absolute: bin/run',
+      'service-a.service: Failed to parse service type, ignoring: forking-ish',
+      'Failed to load unit file: bad unit file setting',
+      'service-a.service: invalid argument for Restart=',
+    ])
+      expect(parseSystemdAnalyzeVerify(text), text).toBe('parser-rejected');
+  });
+
+  test('a clean run and a warning that leaves the unit loadable are not a rejection', () => {
+    for (const text of [
+      '',
+      'service-a.service: Command bin/run is not executable: No such file or directory',
+      'Unit dependency-a.service not found, ignoring dependency',
+    ])
+      expect(parseSystemdAnalyzeVerify(text), text).toBeNull();
+  });
+});
+
+describe('systemctl show', () => {
+  const unit = [
+    'Id=service-a.service',
+    'LoadState=loaded',
+    'ActiveState=active',
+    'ExecStart={ path=/bin/a ; argv[]=/bin/a --x ; }',
+    'ExecStart={ path=/bin/b ; argv[]=/bin/b ; }',
+    'Description=a = b',
+  ].join('\n');
+
+  test('keeps every value of a repeated property and the whole value after the first =', () => {
+    const properties = parseProperties(unit);
+    expect(properties.get('ExecStart')).toHaveLength(2);
+    expect(scalarProperty(properties, 'LoadState')).toBe('loaded');
+    expect(scalarProperty(properties, 'Description')).toBe('a = b');
+  });
+
+  test('a repeated or missing property has no scalar value', () => {
+    const properties = parseProperties(unit);
+    expect(scalarProperty(properties, 'ExecStart')).toBeUndefined();
+    expect(scalarProperty(properties, 'MainPID')).toBeUndefined();
+  });
+
+  test('lines that are not properties are skipped', () => {
+    expect(parseProperties('=novalue\nnoequals\n\nLoadState=not-found').size).toBe(1);
+  });
+
+  test('records are the blank-line separated blocks', () => {
+    const records = parsePropertyRecords(
+      'Id=a.service\nLoadState=loaded\n\nId=b.service\n',
+    );
+    expect(records.map((record) => scalarProperty(record, 'Id'))).toEqual([
+      'a.service',
+      'b.service',
+    ]);
+  });
+});

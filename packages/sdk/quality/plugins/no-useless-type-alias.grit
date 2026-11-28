@@ -1,0 +1,8 @@
+engine biome(1.0)
+language js(typescript, jsx)
+
+TsTypeAliasDeclaration(binding_identifier=$alias, ty=TsReferenceType() as $target) as $declaration where {
+  not $declaration <: contains TsTypeParameters(),
+  not $target <: contains TsTypeArguments(),
+  register_diagnostic(span=$alias, message="Use the canonical type directly instead of declaring a redundant alias.")
+}

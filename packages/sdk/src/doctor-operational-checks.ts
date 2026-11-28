@@ -1,0 +1,300 @@
+import { readFile, readlink } from 'node:fs/promises';
+import path from 'node:path';
+import { z } from 'zod';
+import type { loadSelf } from './accountability/inspect.ts';
+import { metadataOutput } from './accountability/support.ts';
+import { inspectConsumerLayout } from './consumer-layout.ts';
+import { type DoctorCheck, fileState, unreadableReason } from './doctor-schema.ts';
+import { type Presence, presenceOf } from './fs-presence.ts';
+import { parseJsonOrNull } from './json-text.ts';
+import { nodeTargetRoot } from './node-target-root.ts';
+
+const PROJECT_CONFIG_MODULE = 'scripts/release/project-config.ts';
+
+/**
+ * What a failed project-declaration check says: that the declaration is missing from a
+ * project module that loaded, or that the module did not load and so nothing could be checked.
+ */
+export function missingDeclarationDetail(
+  label: string,
+  moduleLoaded: boolean,
+  module: string = PROJECT_CONFIG_MODULE,
+): string {
+  return moduleLoaded
+    ? `${label} is missing from ${module}`
+    : `${label} cannot be checked: ${module} does not load as a release project`;
+}
+
+/**
+ * Where a consumer the engine releases keeps its release project, in the order they are looked
+ * for: the module that exports `releaseProject`, and the declaration of a managed application,
+ * whose project is `managedApplicationRelease.project`, of a site of files, whose project is
+ * `staticSiteRelease.project` (or `releaseDeployConfig.project` when the declaration exports a
+ * whole deploy configuration). A consumer holds one of them.
+ */
+const RELEASE_PROJECT_MODULES: readonly string[] = [
+  PROJECT_CONFIG_MODULE,
+  'scripts/release/declaration.ts',
+];
+
+/** Reads the release project out of whichever form the module exports, in the consumer's own runtime. */
+const READ_RELEASE_PROJECT =
+  'const m=await import(process.argv[1]); const p=m.releaseProject??m.managedApplicationRelease?.project??m.staticSiteRelease?.project??m.releaseDeployConfig?.project; console.log(JSON.stringify({id:p?.id,observation:p?.observation,runtimeManifest:p?.runtimeManifest,hostApps:p?.hostApps,runtimeRoot:p?.runtimeRoot}))';
+
+/** The release project module a consumer holds, or `null` when it holds none. */
+async function releaseProjectModule(root: string): Promise<string | null> {
+  for (const module of RELEASE_PROJECT_MODULES)
+    if ((await fileState(path.join(root, module))).status !== 'absent') return module;
+  return null;
+}
+
+/** What a failed node-catalog check says, from how the catalog read ended and what it held. */
+export function catalogRowDetail(input: {
+  read: Presence<string>;
+  valid: boolean;
+}): string {
+  if (input.read.status === 'unavailable')
+    return `the node catalog cannot be read (${unreadableReason(input.read.cause)})`;
+  if (input.read.status === 'ok' && !input.valid)
+    return 'the node catalog is not a valid catalog, so its row for this deployment cannot be found';
+  return 'active deployment has no node catalog row';
+}
+
+/**
+ * What the project declares to the node — release observation, the runtime manifest, host apps
+ * registration — and, where it names a runtime root, whether the active release has its terminal
+ * receipt and a row in the node catalog.
+ */
+export async function operationalChecks(
+  root: string,
+  nodeRoot: string | undefined,
+): Promise<DoctorCheck[]> {
+  const checks: DoctorCheck[] = [];
+  /*
+   * The suite can be perfectly installed while the deployment remains absent
+   * from the node operator surface.  Load the one canonical project module and
+   * report each declaration separately; a missing manifest is not disguised as
+   * a successful dependency adoption.
+   */
+  const module = await releaseProjectModule(root);
+  const operationalRead =
+    module === null
+      ? null
+      : await metadataOutput(
+          [process.execPath, '-e', READ_RELEASE_PROJECT, path.join(root, module)],
+          root,
+        );
+  const operational =
+    operationalRead === null || operationalRead.exitCode !== 0
+      ? null
+      : z
+          .object({
+            id: z.string().min(1),
+            observation: z.object({ enabled: z.boolean() }).optional(),
+            runtimeManifest: z.unknown().optional(),
+            hostApps: z.object({ enabled: z.boolean() }).optional(),
+            runtimeRoot: z.string().startsWith('/').optional(),
+          })
+          .loose()
+          .safeParse(parseJsonOrNull(operationalRead.output));
+  const operationalChecks = [
+    {
+      id: 'release-observation',
+      present: operational?.success === true && operational.data.observation?.enabled,
+      detail: 'release observation declaration',
+    },
+    {
+      id: 'runtime-manifest',
+      present:
+        operational?.success === true && operational.data.runtimeManifest !== undefined,
+      detail: 'runtime manifest declaration',
+    },
+    {
+      id: 'host-apps-registration',
+      present: operational?.success === true && operational.data.hostApps?.enabled,
+      detail: 'host apps registration declaration',
+    },
+  ];
+  /*
+   * Those three describe a consumer the DevKit engine releases. A consumer with no release
+   * project module ships its runtime through its own pipeline (and may declare its units to the
+   * node with node-unit-declare): for it they do not apply, which is said once rather than
+   * failed three times. A module that is there and does not load is still a failure.
+   */
+  if (module === null)
+    checks.push({
+      id: 'release-engine',
+      status: 'passed',
+      blocking: false,
+      detail: `not released by the DevKit engine: there is no ${RELEASE_PROJECT_MODULES.join(' or ')}, so release observation, the runtime manifest and host apps registration do not apply`,
+    });
+  else
+    for (const check of operationalChecks) {
+      checks.push({
+        id: check.id,
+        status: check.present ? 'passed' : 'failed',
+        blocking: false,
+        detail: check.present
+          ? `${check.detail} is present`
+          : missingDeclarationDetail(check.detail, operational?.success === true, module),
+      });
+    }
+  if (operational?.success && operational.data.runtimeRoot) {
+    const runtimeRoot = operational.data.runtimeRoot;
+    const currentLink = await presenceOf(() =>
+      readlink(path.join(runtimeRoot, 'current')),
+    );
+    if (currentLink.status === 'unavailable')
+      checks.push({
+        id: 'terminal-release-receipt',
+        status: 'failed',
+        blocking: true,
+        detail: `the active release link cannot be read (${unreadableReason(currentLink.cause)}), so the terminal receipt cannot be checked`,
+      });
+    if (currentLink.status === 'ok') {
+      const current = currentLink.value;
+      const activeSha = path.basename(current);
+      const terminalReceipt = path.join(
+        operational.data.runtimeRoot,
+        'state/runtime/receipts',
+        `${activeSha}.json`,
+      );
+      const terminalState = await fileState(terminalReceipt);
+      checks.push({
+        id: 'terminal-release-receipt',
+        status: terminalState.status === 'ok' ? 'passed' : 'failed',
+        blocking: true,
+        detail:
+          terminalState.status === 'ok'
+            ? `terminal receipt exists for active ${activeSha}`
+            : terminalState.status === 'absent'
+              ? `terminal receipt is missing for active ${activeSha}`
+              : `terminal receipt for active ${activeSha} cannot be read (${unreadableReason(terminalState.cause)})`,
+      });
+      const catalogRoot = path.join(
+        nodeTargetRoot({ targetRoot: nodeRoot }),
+        'var/lib/stitchdevkit/apps',
+      );
+      const catalogRead = await presenceOf(() =>
+        readFile(path.join(catalogRoot, 'catalog.json'), 'utf8'),
+      );
+      /* A catalog that is not there, or does not parse, has no row; one that cannot be read is unknown. */
+      const catalog =
+        catalogRead.status !== 'ok'
+          ? null
+          : z
+              .object({
+                deployments: z.array(
+                  z.object({ identity: z.object({ projectId: z.string() }) }).loose(),
+                ),
+              })
+              .loose()
+              .safeParse(parseJsonOrNull(catalogRead.value));
+      const registered =
+        catalog?.success === true &&
+        catalog.data.deployments.some(
+          (deployment) => deployment.identity.projectId === operational.data.id,
+        );
+      checks.push({
+        id: 'host-apps-catalog-row',
+        status: registered ? 'passed' : 'failed',
+        blocking: true,
+        detail: registered
+          ? 'active deployment is registered in the node catalog'
+          : catalogRowDetail({ read: catalogRead, valid: catalog?.success === true }),
+      });
+    }
+  }
+  return checks;
+}
+
+/** The gate attestation is machine-local: Git does not track it. */
+export async function attestationCheck(
+  root: string,
+  attestationPath: string,
+): Promise<DoctorCheck> {
+  const attestationRelative = path.relative(root, attestationPath).replaceAll('\\', '/');
+  /*
+   * `:(literal)` and `--` because this is a consumer-declared path, not a
+   * pattern: a declaration beginning with `:` would otherwise read as pathspec
+   * magic and silence the check while the file stays committed.
+   */
+  const pathspec = ['--', `:(literal)${attestationRelative}`];
+  const inIndex = await metadataOutput(
+    ['git', 'ls-files', '--error-unmatch', ...pathspec],
+    root,
+  );
+  /* HEAD as well as the index: a staged-only `git rm --cached` still ships the
+   * file to every clone, and the next checkout restores it. */
+  const inHead = await metadataOutput(
+    ['git', 'ls-tree', '--name-only', 'HEAD', ...pathspec],
+    root,
+  );
+  const cannotJudge = inIndex.exitCode === 128;
+  const tracked = inIndex.exitCode === 0 || inHead.output.length > 0;
+  return {
+    id: 'attestation-untracked',
+    status: cannotJudge || tracked ? 'failed' : 'passed',
+    blocking: true,
+    detail: cannotJudge
+      ? `cannot judge ${attestationRelative}: ${root} is not a Git work tree`
+      : tracked
+        ? `${attestationRelative} is tracked: run git rm --cached '${attestationRelative}' and ignore it`
+        : `${attestationRelative} is machine-local`,
+  };
+}
+
+/** The release boundary follows the canonical layout. */
+export async function layoutChecks(input: {
+  root: string;
+  installRoots: readonly string[];
+  rootScripts: Record<string, string>;
+  loaded: Awaited<ReturnType<typeof loadSelf>>;
+  currentVersion: string | null;
+}): Promise<DoctorCheck[]> {
+  const { root, installRoots, rootScripts, loaded, currentVersion } = input;
+  const checks: DoctorCheck[] = [];
+  /*
+   * The release boundary is whichever managed install root is not the consumer
+   * root — derived from the receipt rather than assumed, so no directory name
+   * of any consumer appears here. A consumer that installs everything in one
+   * boundary has no separate release layout to inspect.
+   */
+  const releaseRoot = installRoots.find((installRoot) => installRoot !== root);
+  if (releaseRoot) {
+    const layoutFindings = await inspectConsumerLayout({
+      consumerRoot: root,
+      releaseRoot,
+      rootScripts,
+      version: currentVersion,
+      updaterOwnedFiles: [
+        ...loaded.dependencies.flatMap((entry) =>
+          entry.packageFiles.map((file) => path.join(root, file)),
+        ),
+        ...installRoots.map((installRoot) => path.join(installRoot, 'bun.lock')),
+      ],
+    });
+    /*
+     * Advisory while the fleet converges: these conventions make one
+     * instruction fit every consumer, but a consumer that ignores them still
+     * releases correctly. Raising them to blocking is a separate decision.
+     */
+    for (const finding of layoutFindings) {
+      checks.push({
+        id: finding.id,
+        status: 'failed',
+        blocking: finding.blocking ?? false,
+        detail: finding.detail,
+      });
+    }
+    if (layoutFindings.length === 0) {
+      checks.push({
+        id: 'layout',
+        status: 'passed',
+        blocking: false,
+        detail: 'release boundary follows the canonical layout',
+      });
+    }
+  }
+  return checks;
+}

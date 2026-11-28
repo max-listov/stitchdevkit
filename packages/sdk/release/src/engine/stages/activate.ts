@@ -1,0 +1,180 @@
+import type { PrivateRuntimeEnvironment } from '../../contract/environment.ts';
+import type { ProcessActivationEvidenceSchema } from '../../process/process-activation.ts';
+import { ProcessActivationIntentSchema } from '../../process/process-activation.ts';
+import { createReleaseLayout } from '../layout.ts';
+import { readReleaseMetadata, writeReleaseMetadata } from '../metadata.ts';
+import type { ReleaseOptions } from '../options-schema.ts';
+import { measureStageOperation } from '../stage-operations.ts';
+import { type ActivationInternal, admitActivation } from './activation-admission.ts';
+import { assertExactKeys } from './activation-bindings.ts';
+import { commitProcessActivation } from './activation-commit.ts';
+import { activationCurrent } from './activation-current.ts';
+import {
+  assertTargetBindingPolicy,
+  planActivationActions,
+  recordPreviousBindings,
+} from './activation-decisions.ts';
+import { activateFilesystemRelease } from './activation-filesystem.ts';
+import { bindActivationProcesses } from './activation-process-bindings.ts';
+import { inspectActivationProcesses } from './activation-process-state.ts';
+import { resolveActivationRouteComposition } from './activation-route-composition.ts';
+import { activateSupervisorWithHandoff } from './activation-supervisor.ts';
+import { captureLogOffsets } from './logs.ts';
+
+/**
+ * Activates a sealed release: admits it, looks at the processes, binds each to the tree it is to
+ * serve, asks the supervisor for its plan, records the intent, then commits the switch. Each phase
+ * is a module of its own; this is the order they run in. `privateEnvironment` is the snapshot of
+ * the operation that activates; the supervisor delivers it to the processes it starts, under each
+ * generation's own bindings.
+ */
+export async function activateRelease(
+  options: ReleaseOptions,
+  privateEnvironment: PrivateRuntimeEnvironment,
+  internal: ActivationInternal = {},
+): Promise<ReturnType<typeof ProcessActivationEvidenceSchema.parse>> {
+  const admission = await measureStageOperation('activation-admission', () =>
+    admitActivation(options, internal),
+  );
+  const {
+    layout,
+    metadata,
+    activeSha,
+    sameRelease,
+    targetBindingStrategy,
+    allNames,
+    selectedProcesses,
+    processOutputs,
+    planDigest,
+    previouslyVerified,
+  } = admission;
+  if (options.processMode === 'filesystem') {
+    const evidence = await measureStageOperation('filesystem-activation', () =>
+      activateFilesystemRelease({
+        options,
+        layout,
+        metadata,
+        activeSha,
+        planDigest,
+        onEvidence: internal.onEvidence,
+      }),
+    );
+    internal.onEvidence?.(evidence);
+    return evidence;
+  }
+
+  const state = await measureStageOperation('process-inspection', () =>
+    inspectActivationProcesses(options, internal, admission),
+  );
+  const bindings = await measureStageOperation('process-bindings', () =>
+    bindActivationProcesses(options, internal, admission, state),
+  );
+  assertExactKeys('Process binding', allNames, bindings);
+
+  const routeComposition = internal.automaticRecovery
+    ? null
+    : await measureStageOperation('route-composition', () =>
+        resolveActivationRouteComposition({
+          options,
+          layout,
+          bindings,
+          selectedProcesses,
+        }),
+      );
+
+  const { decisions, actions, targetBindingChange } = await measureStageOperation(
+    'action-plan',
+    () => planActivationActions(options, admission, state, bindings),
+  );
+  const previousBindings = await measureStageOperation('previous-bindings', () =>
+    recordPreviousBindings(options, admission, state),
+  );
+  assertTargetBindingPolicy(options, admission, targetBindingChange);
+
+  const { processContext, before, maintenanceQuiescence } = state;
+  const logOffsets = await measureStageOperation('log-offsets', () =>
+    captureLogOffsets(options.project, layout.stateRoot, processContext),
+  );
+  const initialLogOffsets = { ...logOffsets };
+
+  const intent = ProcessActivationIntentSchema.parse({
+    schemaVersion: 1,
+    planDigest,
+    targetBindingStrategy,
+    selectedProcesses,
+    actions,
+    decisions,
+    intendedBindings: bindings,
+    previousBindings,
+    before,
+    createdAt: new Date().toISOString(),
+  });
+  await measureStageOperation('activation-intent', () =>
+    writeReleaseMetadata(layout, {
+      ...metadata,
+      logOffsets,
+      processActivationIntent: intent,
+    }),
+  );
+
+  const { switchCurrent, restoreCurrent, isCurrentSwitched } = activationCurrent(
+    layout,
+    options.sha,
+    activeSha,
+  );
+
+  return commitProcessActivation({
+    options,
+    layout,
+    intent,
+    logOffsets,
+    processOutputs,
+    sameRelease,
+    previouslyVerified,
+    activate: (checkpoint) =>
+      activateSupervisorWithHandoff({
+        context: processContext,
+        activeLayout:
+          activeSha && activeSha !== options.sha
+            ? createReleaseLayout({ ...options, sha: activeSha })
+            : null,
+        activation: {
+          maintenanceQuiescence,
+          privateEnvironment,
+          sameRelease,
+          previouslyVerified,
+          targetBindingStrategy,
+          selectedProcesses,
+          bindings,
+          before,
+          actions,
+          predecessorReplacements: options.predecessorReplacements,
+          checkpoint,
+          beforeCandidateStart: async (names) => {
+            const successorOffsets = await captureLogOffsets(
+              options.project,
+              layout.stateRoot,
+              processContext,
+            );
+            for (const name of names) {
+              const offset = successorOffsets[name];
+              if (!offset) throw new Error(`Candidate log cursor missing: ${name}`);
+              logOffsets[name] = offset;
+            }
+            await writeReleaseMetadata(layout, {
+              ...(await readReleaseMetadata(layout)),
+              logOffsets,
+              predecessorLogOffsets: initialLogOffsets,
+            });
+          },
+          switchCurrent,
+          restoreCurrent,
+        },
+      }),
+    isCurrentSwitched,
+    automaticRecovery: internal.automaticRecovery,
+    candidateRouteCheckpoints: state.candidateRouteCheckpoints,
+    routeComposition,
+    onEvidence: internal.onEvidence,
+  });
+}

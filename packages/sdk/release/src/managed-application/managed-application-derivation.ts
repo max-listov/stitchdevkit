@@ -1,0 +1,285 @@
+import { createPm2Supervisor } from '../adapters/pm2.ts';
+import { createSystemdSupervisor } from '../adapters/systemd.ts';
+import type { SystemdSupervisorDriver } from '../adapters/systemd-host-driver.ts';
+import type { ReleaseProbe, ReleaseProcessSupervisor } from '../contract/adapters.ts';
+import type { ManagedBootProbe } from '../contract/boot-probe.ts';
+import type { ReleaseCommand } from '../contract/command-schema.ts';
+import { DEFAULT_MANAGED_LOG_LIFECYCLE } from '../contract/managed-log-lifecycle.ts';
+import type { ReleaseProjectInput } from '../contract/project.ts';
+import type { ProductionRuntimeTarget } from '../contract/runtime-manifest.ts';
+import { withWireKitProject } from '../contract/wire-kit.ts';
+import {
+  deploymentProcessPrefix,
+  type ResolvedApplicationRole,
+  resolveApplicationRoles,
+} from './application-role.ts';
+import { managedApplicationStateReleaseProbe } from './managed-application-readiness.ts';
+import type {
+  ManagedApplicationReadinessProbe,
+  ManagedApplicationReleaseDeclaration,
+} from './managed-application-release-schema.ts';
+
+/**
+ * Readiness is a property of the role, declared once.
+ *
+ * It used to be declared twice: the runtime declaration named a boot probe, and
+ * the caller passed a readiness probe beside it — two statements about one
+ * question, free to disagree. When the caller passes none, each probe is
+ * derived from what its role already declared.
+ *
+ * A role that declares no listener gets no probe at all, and that is the honest
+ * answer rather than an omission: a queue, a bot or a scheduler is a complete
+ * role, activation's own process evidence covers it, and inventing a probe
+ * would be inventing a verdict. With two HTTP roles there are two probes, each
+ * bound to the process it judges — one verdict per role, never one for the
+ * application.
+ */
+export function derivedProbes(
+  roles: readonly ResolvedApplicationRole[],
+  readiness: ManagedApplicationReadinessProbe | undefined,
+  probeIdOf: (role: ResolvedApplicationRole) => string,
+): ReleaseProbe[] {
+  const probes: ReleaseProbe[] = [];
+  for (const role of roles) {
+    /*
+     * An explicitly passed probe belongs to the role the shorthand describes.
+     * It cannot be spread across several: it verifies one thing, and which one
+     * is a question only the caller could answer.
+     */
+    const declared =
+      (role.primary ? readiness : undefined) ??
+      (role.readiness ? readinessFromDeclaration(role.readiness) : null);
+    if (!declared) continue;
+    probes.push({
+      ...declared,
+      id: probeIdOf(role),
+      phase: 'post-activation',
+      process: role.processName,
+    });
+  }
+  return probes;
+}
+
+/**
+ * The declared boot probe, read as a release probe — both forms of it.
+ *
+ * Only the HTTP form used to be derivable, because the state form needs a
+ * passport and a runtime root and those belong to the release rather than to
+ * the declaration. So a role declaring `application-state` readiness got no
+ * probe at all, and the note beside it said a caller wanting that form would
+ * pass `readiness` explicitly. On the canonical path there is no such caller.
+ * The result was that a role with no HTTP listener went through activation,
+ * restart and reconcile without the one evaluator all three exist to share.
+ *
+ * The state form resolves its binding when it is verified instead of when it is
+ * declared, which is when the release knows both. A role that declares nothing
+ * still gets nothing, and that remains the honest answer rather than an
+ * omission: activation's own process evidence covers it, and inventing a probe
+ * would be inventing a verdict.
+ */
+function readinessFromDeclaration(
+  probe: ManagedBootProbe,
+): ManagedApplicationReadinessProbe | null {
+  if (probe.kind === 'application-state') {
+    return managedApplicationStateReleaseProbe({ timeoutMs: probe.timeoutMs });
+  }
+  if (probe.kind !== 'http') return null;
+  const url = probe.url;
+  const timeoutMs = probe.timeoutMs;
+  return {
+    async verify(): Promise<undefined> {
+      const response = await fetch(url, {
+        signal: AbortSignal.timeout(timeoutMs),
+      }).catch((error: unknown) => {
+        throw new Error(
+          `managed application readiness: ${url} did not answer within ${timeoutMs}ms: ${error instanceof Error ? error.message : String(error)}`,
+        );
+      });
+      if (!response.ok) {
+        throw new Error(
+          `managed application readiness: ${url} answered ${response.status}`,
+        );
+      }
+      return undefined;
+    },
+  };
+}
+
+export function readinessProbeId(role: ResolvedApplicationRole): string {
+  return `${role.id}-readiness`;
+}
+
+/** Every role of this application, with the shorthand and the list resolved alike. */
+export function applicationRoles(
+  application: ManagedApplicationReleaseDeclaration,
+  observation?: { deploymentId: string; environment: string },
+): ResolvedApplicationRole[] {
+  return resolveApplicationRoles({
+    applicationId: application.id,
+    entrypoint: application.entrypoint,
+    roles: application.roles,
+    resourceBudget: application.resourceBudget,
+    exclusive: application.exclusive,
+    ...(observation ? { observation } : {}),
+    ...(application.runtime.mode === 'systemd'
+      ? { unit: application.runtime.unit, readiness: application.runtime.probe }
+      : {}),
+  });
+}
+
+export function managedRuntimeDeclaration(
+  application: ManagedApplicationReleaseDeclaration,
+  roles: readonly ResolvedApplicationRole[],
+) {
+  const primary = roles[0];
+  if (!primary) throw new Error('managed application must resolve at least one role');
+  return {
+    schema: 'managed-application-runtime-declaration/v1',
+    applicationId: application.id,
+    componentId: application.id,
+    processName: primary.processName,
+    packageRoot: application.packageRoot,
+    entrypoint: primary.entrypoint,
+    artifactPaths: application.outputs,
+    inputs: application.inputs,
+    runtime:
+      application.runtime.mode === 'pm2'
+        ? {
+            mode: 'pm2',
+            targetId: primary.id,
+            processName: primary.processName,
+          }
+        : { mode: 'systemd', targetId: primary.id },
+    scripts: application.scripts,
+    /* What this application's own gates and builds need, so the node is not asked
+     * to reserve for them what its heaviest build would need. */
+    ...(application.resourceLimits ? { resourceLimits: application.resourceLimits } : {}),
+    ...(application.gateExecution ? { gateExecution: application.gateExecution } : {}),
+    readinessProbeId: readinessProbeId(primary),
+    /*
+     * Named here so the passport a running process reads describes the whole
+     * application rather than only the role that happens to be first. Without
+     * it a second role could learn nothing about itself from the file the
+     * engine wrote for it.
+     */
+    roles: roles.map((role) => ({
+      id: role.id,
+      processName: role.processName,
+      entrypoint: role.entrypoint,
+      ...(role.portEnvironmentName
+        ? { portEnvironmentName: role.portEnvironmentName }
+        : {}),
+      ...(role.unit ? { unit: role.unit } : {}),
+    })),
+    ...(application.stateExporter ? { stateExporter: application.stateExporter } : {}),
+    shutdown: application.shutdown,
+    ...(application.runtime.mode === 'systemd'
+      ? {
+          logLifecycle: application.runtime.logLifecycle ?? DEFAULT_MANAGED_LOG_LIFECYCLE,
+        }
+      : {}),
+  } satisfies ReleaseProjectInput['managedApplicationRuntime'];
+}
+
+export function processSupervisor(
+  application: ManagedApplicationReleaseDeclaration,
+  roles: readonly ResolvedApplicationRole[],
+  pm2Supervisor?: ReleaseProcessSupervisor,
+  systemdDriver?: SystemdSupervisorDriver,
+  observation?: { deploymentId: string; environment: string },
+) {
+  if (application.runtime.mode === 'pm2') {
+    return pm2Supervisor ?? createPm2Supervisor({});
+  }
+  const runtime = application.runtime;
+  const wireProjectId = deploymentProcessPrefix(application.id, observation);
+  return createSystemdSupervisor({
+    processes: Object.fromEntries(
+      roles.map((role) => [
+        role.processName,
+        {
+          unit: role.unit ?? runtime.unit,
+          boot: {
+            launcher: runtime.launcher,
+            args: role.args ?? runtime.args,
+            user: runtime.user,
+            group: runtime.group,
+            policy: runtime.policy,
+            logLifecycle: runtime.logLifecycle ?? DEFAULT_MANAGED_LOG_LIFECYCLE,
+            nodeSockets: runtime.nodeSockets,
+            nodeDirectories: runtime.nodeDirectories,
+            wireServices: withWireKitProject(
+              runtime.wireServices
+                .filter(
+                  (service) => service.role === undefined || service.role === role.id,
+                )
+                .map(({ role: _role, ...service }) => service),
+              wireProjectId,
+            ),
+            probe: role.readiness ?? runtime.probe,
+          },
+        },
+      ]),
+    ),
+    ...(systemdDriver ? { driver: systemdDriver } : {}),
+  });
+}
+
+/**
+ * One target per role, because reconciliation compares desired state to running
+ * processes and a role that is not in the manifest is a process nobody misses.
+ *
+ * A role with no readiness carries no probe id: the manifest states what can be
+ * verified, and listing a probe that does not exist would make the reconciler
+ * wait for a verdict nothing will ever give.
+ */
+export function runtimeTarget(
+  application: ManagedApplicationReleaseDeclaration,
+  role: ResolvedApplicationRole,
+  probeIds: readonly string[],
+): ProductionRuntimeTarget {
+  const common = {
+    id: role.id,
+    lifecycle: 'continuous',
+    criticality: 'critical',
+    probes: [...probeIds],
+    resourceBudget: role.resourceBudget,
+  } satisfies Pick<
+    Exclude<ProductionRuntimeTarget, { kind: 'static' }>,
+    'id' | 'lifecycle' | 'criticality' | 'probes' | 'resourceBudget'
+  >;
+  if (application.runtime.mode === 'pm2') {
+    return { ...common, kind: 'pm2', processName: role.processName };
+  }
+  return {
+    ...common,
+    kind: 'systemd',
+    unit: role.unit ?? application.runtime.unit,
+    /*
+     * No log source here. Chosen here it was `journal` while the unit appended
+     * to a file, and the log slice of every managed application returned
+     * systemd's own lines and none of the application's. The engine fills it
+     * from the unit it generates, which is the half that is true.
+     */
+    operator: { app: application.id, process: role.processName },
+  };
+}
+
+/** The preset's command as a plain release command, the shape a project's `commands` take. */
+export function presetCommand(
+  definitions: Readonly<Record<string, ReleaseCommand>>,
+  ids: readonly string[],
+  suffix: string,
+): ReleaseCommand {
+  const id = ids.find((candidate) => candidate.endsWith(suffix));
+  const command = id ? definitions[id] : undefined;
+  if (!command) throw new Error(`managed application preset has no ${suffix} command`);
+  return {
+    executable: command.executable,
+    args: [...command.args],
+    ...(command.cwd && command.cwd !== '.' ? { cwd: command.cwd } : {}),
+    ...(command.buildResourceLimits
+      ? { buildResourceLimits: { ...command.buildResourceLimits } }
+      : {}),
+  };
+}
