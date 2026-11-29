@@ -1,10 +1,25 @@
 import path from 'node:path';
 import { shellQuote } from '../../../../src/shell-quote.ts';
+import { DEVKIT_BUNDLE_IDENTIFIER } from '../../host-apps/macos-bundle/paths.ts';
 import { NodeUpdateAbsolutePathSchema } from './contract.ts';
 import {
   NODE_UPDATE_CALENDAR_MINUTES,
   NODE_UPDATE_LAUNCHD_LABEL,
 } from './scheduler-policy.ts';
+
+function assertBundleIdentifierToken(value: string): string {
+  if (
+    value.length === 0 ||
+    value.includes('/') ||
+    value.includes('\\') ||
+    /\s/.test(value)
+  ) {
+    throw new Error(
+      `Invalid associatedBundleIdentifiers entry: ${JSON.stringify(value)}`,
+    );
+  }
+  return value;
+}
 
 /** A plist string value: the XML characters that carry syntax meaning are escaped. */
 export function xml(value: string): string {
@@ -66,13 +81,32 @@ export function renderNodeUpdateLauncher(input: { binRoot: string }): string {
 export function renderNodeUpdateLaunchAgent(input: {
   binRoot: string;
   homeDirectory: string;
-  /** The launcher, optional signed bundle launcher, and log path; absent renders the 0.226 form. */
-  launcher?: { path: string; log: string; bundleExecutable?: string | null };
+  /**
+   * The launcher, optional signed bundle launcher, log path, and associated bundle IDs;
+   * absent renders the 0.226 form. When `bundleExecutable` is supplied, `AssociatedBundleIdentifiers`
+   * defaults to `[DEVKIT_BUNDLE_IDENTIFIER]` unless `associatedBundleIdentifiers: null` is passed.
+   */
+  launcher?: {
+    path: string;
+    log: string;
+    bundleExecutable?: string | null;
+    associatedBundleIdentifiers?: readonly string[] | null;
+  };
 }): string {
   NodeUpdateAbsolutePathSchema.parse(input.binRoot);
   NodeUpdateAbsolutePathSchema.parse(input.homeDirectory);
   if (input.launcher?.bundleExecutable) {
     NodeUpdateAbsolutePathSchema.parse(input.launcher.bundleExecutable);
+  }
+  const associatedBundleIdentifiers =
+    input.launcher?.bundleExecutable &&
+    input.launcher.associatedBundleIdentifiers !== null
+      ? (input.launcher.associatedBundleIdentifiers ?? [DEVKIT_BUNDLE_IDENTIFIER]).map(
+          assertBundleIdentifierToken,
+        )
+      : null;
+  if (associatedBundleIdentifiers !== null && associatedBundleIdentifiers.length === 0) {
+    throw new Error('associatedBundleIdentifiers must not be empty when specified');
   }
   const environment = nodeUpdateLaunchEnvironment(input.homeDirectory, input.binRoot);
   const argumentsOf = input.launcher
@@ -82,6 +116,13 @@ export function renderNodeUpdateLaunchAgent(input: {
     '<?xml version="1.0" encoding="UTF-8"?>',
     '<plist version="1.0"><dict>',
     `<key>Label</key><string>${NODE_UPDATE_LAUNCHD_LABEL}</string>`,
+    ...(associatedBundleIdentifiers !== null
+      ? [
+          '<key>AssociatedBundleIdentifiers</key><array>',
+          ...associatedBundleIdentifiers.map((id) => `<string>${xml(id)}</string>`),
+          '</array>',
+        ]
+      : []),
     '<key>ProgramArguments</key><array>',
     ...argumentsOf.map((argument) => `<string>${xml(argument)}</string>`),
     '</array>',

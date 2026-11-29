@@ -199,6 +199,8 @@ export async function activateNodeUpdateLaunchAgent(input: {
   afterRestore?: (action: () => Promise<void>) => void;
   /** The caller is the scheduled job itself; booting it out would end the process doing the update. */
   runningAsTheJob?: boolean;
+  /** Reload an already-loaded job via `bootout + bootstrap` when the plist bytes on disk changed. */
+  reloadIfLoaded?: boolean;
   /** Current process PID for ancestor checks (defaults to `process.pid`). */
   selfPid?: number;
   /** Parent PID probe for ancestor checks (defaults to `readDarwinParentPid`). */
@@ -209,17 +211,19 @@ export async function activateNodeUpdateLaunchAgent(input: {
     capture: runStageCommand,
   };
   const before = await inspectNodeUpdateLaunchAgent({ ...input, controller });
-  if (before.status === 'scheduled') return 'scheduled';
+  const reloadingScheduled =
+    before.status === 'scheduled' && input.reloadIfLoaded === true;
+  if (before.status === 'scheduled' && !reloadingScheduled) return 'scheduled';
   if (before.status === 'conflict')
     throw new NodeUpdateRefusal('scheduler-loaded-job-conflict');
   /*
    * Nothing runs under an unlaunchable job, so removing it cannot take down its own installer. A job
-   * registered for the command of an earlier node still runs, and the process that finds it may be
-   * that very job (even when an older updater stripped `XPC_SERVICE_NAME` from child env): it cannot
-   * remove itself, so it leaves the registration for the next run from a terminal and the node reports
-   * it as stale.
+   * registered for an earlier plist (or an earlier command) still runs, and the process that finds it
+   * may be that very job (even when an older updater stripped `XPC_SERVICE_NAME` from child env): it
+   * cannot remove itself, so it leaves the registration for the next run from a terminal and the node
+   * reports it as stale.
    */
-  if (before.status === 'previous') {
+  if (before.status === 'previous' || reloadingScheduled) {
     const runningAsTheJob =
       input.runningAsTheJob === true ||
       (before.pid !== null &&
@@ -232,8 +236,10 @@ export async function activateNodeUpdateLaunchAgent(input: {
   }
   const service = `gui/${input.uid}/${NODE_UPDATE_LAUNCHD_LABEL}`;
   const previousWasLoaded =
-    before.status === 'unlaunchable' || before.status === 'previous';
-  const restorePreviousOnRollback = before.status === 'previous';
+    before.status === 'unlaunchable' ||
+    before.status === 'previous' ||
+    reloadingScheduled;
+  const restorePreviousOnRollback = before.status === 'previous' || reloadingScheduled;
   const bootoutLoaded = async (): Promise<void> => {
     const current = await readNodeUpdateLaunchAgent({ ...input, controller });
     if (current === 'conflict')

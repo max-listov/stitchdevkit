@@ -3,7 +3,7 @@ title: Observation epochs — the journal and the DevKit commands
 description: An epoch is a Markdown journal in the project repository plus one machine baseline on the host; DevKit supplies the epoch commands, the window gathered from logs, a safe reset of project logs and templates.
 status: active
 created: 2026-10-05 19:42 +07:00
-updated: 2026-11-24 23:20 +08:00
+updated: 2026-11-29 12:24 +08:00
 type: architecture
 ---
 
@@ -55,6 +55,18 @@ refusal, because a window from the wrong date gives plausible numbers about the 
 
 `epochId` is `<subject>/<YYYY-MM-DD>` by the host's date; one epoch per subject and day.
 
+**Participant attribution.** Epoch journals reuse the shared append-only `participants` contract
+(`participantSchema(policy)`) with an explicit `event` field (`open`, `slice:<N>`, `close`).
+`epoch open --participant <fields>` records the opening participant in the host baseline
+(`active.json` field `openedBy`, optional for compatibility with existing baselines) and writes
+both the frontmatter `participants` entry and the `opened by` table row. `epoch init` localizes
+the `_template-journal.md` and `_template-slice.md` headings and attribution labels
+(`opened by`, `conducted by`, `closed by`) from `rules.vocabulary`. `devkit-quality stamp --participant`
+appends slice (`event: slice:<N>`) and closing (`event: close`) entries with the owner timezone
+clock, and `devkit-quality epochs` enforces opening, per-slice and closing attribution from
+`rules.epochParticipantSince` in `.passport.json` while enforcing public/client privacy rules
+against `address`, `title` and `project` leaks.
+
 ## Commands
 
 One CLI, started from the project repository (`bun scripts/release/epoch.ts <command>`,
@@ -72,7 +84,7 @@ the contract.
 | `check` | `--json`, `--subject` | compares the journal with the host's baseline; 0 — they match, 1 — a mismatch |
 | `context` | `--json`, `--subject` | the window `[last slice, now)` for the agent; on a mismatch, a refusal with code 1 |
 | `due` | `--json`, `--subject` | whether a slice is due; a pure function of the journal and the clock, no host needed |
-| `open` | `--subject`, `--cadence P<n>D`, `--reset`, `--confirm <digest>` | closes the epoch boundary, see below |
+| `open` | `--subject`, `--cadence P<n>D`, `--reset`, `--confirm <digest>`, `--participant <fields>`, `--project <key>` | closes the epoch boundary, records optional `openedBy` in host baseline and `participants` in journal |
 | `open --adopt` | `--subject` | adopts the active journal: writes the host baseline from its header, creates no journal |
 | `init` | `--force` | puts the package's templates into the project; does not overwrite what exists without `--force` |
 
@@ -83,8 +95,9 @@ belong to the command is code 2.
 
 `open`:
 
-1. the subject's previous epoch is closed (`status: closed` and the summary section), otherwise
-   code 2;
+1. the subject's previous epoch is closed (`status: closed` and the summary section), and when
+   `rules.epochParticipantSince` applies it carries valid participant attribution including
+   `event: close`, otherwise code 2;
 2. the project's first epoch names the subject (`--subject`, a lowercase slug); after that it is
    taken from the journals; `--cadence` defaults to `P5D`;
 3. the journal template `docs/epochs/_template-journal.md` is rendered and parsed **before** the
@@ -128,8 +141,15 @@ changes nothing, an edit to the journal since then is a refusal naming the field
 `auditNotBefore`): a journal in the old form is first brought to the epoch header by hand.
 
 Journal template substitutions: `{{epochId}} {{subject}} {{date}} {{startedAt}} {{releaseSha}}
-{{releaseActivatedAt}} {{auditNotBefore}} {{cadence}} {{scope}} {{previousEpochId}}`; any other
-name is a refusal. `previousEpochId` is `—` for the first epoch.
+{{releaseActivatedAt}} {{auditNotBefore}} {{cadence}} {{scope}} {{previousEpochId}} {{openedBy}}`; any other
+name is a refusal. `previousEpochId` and `openedBy` are `—` when absent.
+
+Passing `--participant` to `epoch open` includes `openedBy` in the `baseline-write` request;
+because `EpochOpenRequestSchema` on the node is strict, update `node-epoch` on the target host
+to `0.294.0` or later (`devkit update`) before calling `epoch open --participant`. Older host
+baselines (`active.json`) without `openedBy` remain readable without migration. `devkit-quality
+stamp --participant ... docs/epochs/<journal>.md` appends slice (`event=slice:<N>`) or closing
+(`event=close`) rows and stamps `updated:` in the owner's timezone.
 
 ## Data flow
 
@@ -392,9 +412,12 @@ answer shapes (to JSON and back).
 
 1. `epoch init` — templates into the project (`docs/epochs/*`, `docs/operations/production-audit.md`,
    `docs/operations/epoch-alarm/*`, `scripts/epoch-probe.ts`, `scripts/release/epoch.ts`).
-   The templates are English, like everything DevKit ships: the journal they make is written in
-   the ready `en` vocabulary (`### Slice N`, `## Epoch releases`, `## Epoch summary`), and a
-   project that keeps its journals in another vocabulary rewrites the headings of its copy.
+   The shipped base templates are English (`### Slice N`, `## Epoch releases`, `## Epoch summary`,
+   `opened by` / `conducted by` / `closed by`); when `.passport.json` declares a non-English
+   `rules.vocabulary` (such as `ru`), `epoch init` localizes `_template-journal.md` and
+   `_template-slice.md` headings and attribution labels from that vocabulary automatically.
+   A missing `.passport.json` falls back to English templates; an unreadable or invalid
+   `.passport.json` is refused.
 2. The release project declares `epochs` (an optional field): `extraLogs` — logs the node does not
    own, and `probe` — the path to the script with the project's numbers. Both entry points read the
    one declaration: the `epoch` command of the shared runner
@@ -470,6 +493,6 @@ plausible number. A closed journal is history: the header and the summary sectio
 | `signature.ts`, `app-line.ts`, `nginx-line.ts`, `nginx-time.ts` | normalization, parsing application and nginx records, error log time by zone |
 
 The journal parser and the due computation (one `due` answer for the command and the alarm) are
-`packages/sdk/src/epoch-journal*.ts`; the format check and `--due` are
-`packages/sdk/quality/src/epoch-conformance.ts` and `epoch-due.ts`; the templates are
+`packages/sdk/src/epoch-journal*.ts`; the format check, participant attribution check and `--due` are
+`packages/sdk/quality/src/epoch-conformance.ts`, `epoch-participants.ts` and `epoch-due.ts`; the templates are
 `packages/sdk/release/templates/epochs/`.

@@ -65,6 +65,7 @@ export function inspectBacklogFile(input: {
   settings: BacklogContractSettings;
   tasks: Map<string, BacklogStage[]>;
   documents: Set<string>;
+  nonTaskDocuments?: ReadonlySet<string>;
 }): BacklogFileInspection {
   const scan = openFileScan(input);
   if (scan.location.kind === 'invalid-task')

@@ -93,6 +93,8 @@ export interface Frontmatter {
   duplicateKeys: string[];
   /** Index of the first line after the closing delimiter. */
   bodyStart: number;
+  /** Raw YAML text between the `---` delimiters, preserving structured fields such as `participants`. */
+  raw: string;
 }
 
 const FIELD_LINE = /^([A-Za-z][\w-]*):[ \t]*(.*)$/;
@@ -112,5 +114,5 @@ export function readFrontmatter(lines: readonly string[]): Frontmatter | null {
     const raw = (match?.[2] ?? '').trim();
     fields[key] = QUOTED.exec(raw)?.[2] ?? raw;
   }
-  return { fields, duplicateKeys, bodyStart: split.end + 1 };
+  return { fields, duplicateKeys, bodyStart: split.end + 1, raw: split.header };
 }

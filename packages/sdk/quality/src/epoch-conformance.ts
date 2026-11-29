@@ -10,7 +10,12 @@ import {
 import { readEpochJournals } from '../../src/epoch-journal-fs.ts';
 import { statOrNull } from '../../src/fs-presence.ts';
 import { BACKLOG_STAGES, parseBacklogReference } from './backlog-reference.ts';
+import {
+  type EpochParticipantRule,
+  inspectEpochJournalParticipants,
+} from './epoch-participants.ts';
 import { epochJournalVocabulary } from './epoch-vocabulary.ts';
+import { readPassport } from './passport.ts';
 
 /**
  * Conformance of a repository's epoch journals.
@@ -35,6 +40,7 @@ const DOCUMENTS_DIRECTORY = 'docs';
 
 type EpochFindingRule =
   | EpochProblemCode
+  | EpochParticipantRule
   | 'finding-task-missing'
   | 'finding-reference-refused'
   | 'vocabulary-undeclared';
@@ -196,10 +202,23 @@ export async function inspectEpochJournals(
   );
   const documents = await documentNames(options.root);
   for (const journal of journals) documents.add(journal.file);
+  const passport = await readPassport(options.root);
   const findings = [
     ...journals.flatMap((journal) => journal.problems),
     ...directoryProblems(journals),
   ].map(problemFinding);
+  for (const journal of journals) {
+    findings.push(
+      ...inspectEpochJournalParticipants({
+        journal,
+        policy: passport?.identity.policy,
+        since: passport?.rules?.epochParticipantSince,
+        sessionNameSince: passport?.rules?.participantSessionNameSince,
+        modelRequiredSince: passport?.rules?.participantModelRequiredSince,
+        projectSince: passport?.rules?.participantProjectSince,
+      }),
+    );
+  }
   let foreignReferences = 0;
   const active = journals.filter(isActiveJournal);
   for (const journal of active) {

@@ -1,6 +1,26 @@
 import { writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { instantOf } from '../../../quality/src/backlog-contract-corpus.ts';
+import { documentStamp } from '../../../quality/src/document-stamp.ts';
+import {
+  resolveDocumentStampZone,
+  type StampEnvironment,
+} from '../../../quality/src/document-stamp-zone.ts';
 import type { DocumentVocabulary } from '../../../quality/src/document-vocabulary.ts';
+import {
+  formatEpochParticipantSummary,
+  insertJournalParticipant,
+  inspectEpochJournalParticipants,
+} from '../../../quality/src/epoch-participants.ts';
+import {
+  type Participant,
+  parseParticipantArgument,
+  participantForPolicy,
+} from '../../../quality/src/participant-identity.ts';
+import { participantPolicyOptionsForStamp } from '../../../quality/src/participant-identity-audit.ts';
+import { readPassport } from '../../../quality/src/passport.ts';
+import { declaredLayout } from '../../../quality/src/passport-content.ts';
+import type { Passport } from '../../../quality/src/passport-schema.ts';
 import {
   type EpochJournal,
   isActiveJournal,
@@ -45,6 +65,12 @@ interface EpochOpenInput {
   confirm: string | undefined;
   /** The project's numbers script; after a reset it must run before the epoch starts. */
   probe: string | undefined;
+  /** Opening participant argument (`--participant`), formatted as JSON or key=value pairs. */
+  participant?: string;
+  /** Explicit project key override (`--project`) for cross-project epoch opens. */
+  project?: string;
+  /** Environment for resolving the owner timezone file (`$HOME/.config/devkit/owner.json`). */
+  environment?: StampEnvironment;
   write: (line: string) => void;
 }
 
@@ -67,10 +93,11 @@ function chooseSubject(
   );
 }
 
-/** The previous epoch of the subject must be over: closed, with its final record, so its journal is the whole history. */
+/** The previous epoch of the subject must be over: closed, with its final record and closing participant when enforced. */
 function requirePreviousClosed(
   journals: readonly EpochJournal[],
   subject: string,
+  passport: Passport | null,
 ): string | null {
   const own = journals.filter((journal) => journal.header?.subject === subject);
   const stillActive = own.find(isActiveJournal);
@@ -91,7 +118,120 @@ function requirePreviousClosed(
     throw new EpochCliError(
       `${latest.file} does not close its epoch properly:\n${describeProblems(latest.problems)}`,
     );
+  const participantFindings = inspectEpochJournalParticipants({
+    journal: latest,
+    policy: passport?.identity.policy,
+    since: passport?.rules?.epochParticipantSince,
+    sessionNameSince: passport?.rules?.participantSessionNameSince,
+    modelRequiredSince: passport?.rules?.participantModelRequiredSince,
+    projectSince: passport?.rules?.participantProjectSince,
+  });
+  if (participantFindings.length > 0) {
+    throw new EpochCliError(
+      `${latest.file} has invalid or incomplete participant attribution:\n${participantFindings.map((finding) => `${finding.file}: ${finding.message}`).join('\n')}`,
+    );
+  }
   return latest.header?.epochId ?? null;
+}
+
+async function resolveOpeningParticipant(input: {
+  projectRoot: string;
+  passport: Passport | null;
+  participant: string | undefined;
+  project: string | undefined;
+  hostTime: string;
+  environment: StampEnvironment;
+}): Promise<Participant | undefined> {
+  const { projectRoot, passport, participant, project, hostTime, environment } = input;
+  const since = passport?.rules?.epochParticipantSince;
+  const enforced = since !== undefined && Date.parse(hostTime) >= instantOf(since);
+  if (participant === undefined) {
+    if (project !== undefined) {
+      throw new EpochCliError('--project belongs to --participant');
+    }
+    if (enforced) {
+      throw new EpochCliError(
+        `epoch-participant-required: pass --participant to record who opened the epoch (enforced since ${since})`,
+      );
+    }
+    return undefined;
+  }
+  const policy = passport?.identity.policy;
+  if (policy === undefined) {
+    throw new EpochCliError(
+      'participant-policy-required: declare identity.policy in .passport.json before recording epoch participants',
+    );
+  }
+  let rawFields: Record<string, string>;
+  try {
+    rawFields = parseParticipantArgument(participant);
+  } catch (cause) {
+    throw new EpochCliError(
+      cause instanceof Error ? cause.message : String(cause),
+      undefined,
+      { cause },
+    );
+  }
+  if (rawFields.event !== undefined && rawFields.event !== 'open') {
+    throw new EpochCliError(
+      `epoch-participant-event-invalid: epoch open records event=open, got event=${rawFields.event}`,
+    );
+  }
+  if (
+    project !== undefined &&
+    rawFields.project !== undefined &&
+    rawFields.project !== project
+  ) {
+    throw new EpochCliError(
+      'participant-project-conflict: --project conflicts with project in --participant',
+    );
+  }
+  const fields: Record<string, string> = {
+    role: 'authored',
+    ...rawFields,
+    event: 'open',
+  };
+  if (project !== undefined) {
+    fields.project = project;
+  } else if (
+    policy === 'own-private' &&
+    fields.name === undefined &&
+    fields.project === undefined &&
+    passport?.identity.project !== undefined
+  ) {
+    fields.project = passport.identity.project;
+  }
+  const governing = passport === null ? null : { directory: projectRoot, passport };
+  const zone = await resolveDocumentStampZone({
+    file: path.join(projectRoot, JOURNAL_TEMPLATE_FILE),
+    governing,
+    environment,
+  });
+  const at = documentStamp(new Date(hostTime), zone.zone);
+  try {
+    return participantForPolicy(
+      fields,
+      policy,
+      at,
+      participantPolicyOptionsForStamp(at, {
+        ...(passport?.rules?.participantSessionNameSince === undefined
+          ? {}
+          : { sessionNameSince: passport.rules.participantSessionNameSince }),
+        ...(passport?.rules?.participantModelRequiredSince === undefined
+          ? {}
+          : { modelRequiredSince: passport.rules.participantModelRequiredSince }),
+        ...(passport?.rules?.participantProjectSince === undefined
+          ? {}
+          : { projectSince: passport.rules.participantProjectSince }),
+      }),
+    );
+  } catch (cause) {
+    throw new EpochCliError(
+      cause instanceof Error ? cause.message : String(cause),
+      undefined,
+      { cause },
+    );
+  }
 }
 
 /** Journals write whole seconds: `2026-10-05T04:28:36Z`. */
@@ -105,10 +245,11 @@ function renderJournal(input: {
   /** When the release the baseline names began to serve; `null` when that is not known. */
   releaseActivatedAt: string | null;
   previousEpochId: string | null;
+  fieldOrder?: readonly string[];
 }): string {
   const { baseline } = input;
   const { subject, date } = splitEpochId(baseline.epochId);
-  return renderJournalTemplate(input.template, {
+  const rendered = renderJournalTemplate(input.template, {
     epochId: baseline.epochId,
     subject,
     date,
@@ -120,7 +261,10 @@ function renderJournal(input: {
     cadence: baseline.cadence ?? '',
     scope: baseline.scope,
     previousEpochId: input.previousEpochId ?? '—',
+    openedBy: formatEpochParticipantSummary(baseline.openedBy),
   });
+  if (baseline.openedBy === undefined) return rendered;
+  return insertJournalParticipant(rendered, baseline.openedBy, input.fieldOrder);
 }
 
 /** The rendered journal must parse as a clean active journal that says what the host will say. */
@@ -248,10 +392,21 @@ export async function openEpoch(input: EpochOpenInput): Promise<number> {
   const { client, projectRoot, write } = input;
   if (input.confirm !== undefined && !input.reset)
     throw new EpochCliError('--confirm belongs to --reset');
+  const passport = await readPassport(projectRoot);
   const subject = chooseSubject(input.journals, input.subject);
-  const previousEpochId = requirePreviousClosed(input.journals, subject);
+  const previousEpochId = requirePreviousClosed(input.journals, subject, passport);
   const serving = await client.subject();
   const resumed = unjournaledBaseline(input.journals, await client.baseline(), subject);
+  const openedBy =
+    resumed?.openedBy ??
+    (await resolveOpeningParticipant({
+      projectRoot,
+      passport,
+      participant: input.participant,
+      project: input.project,
+      hostTime: resumed?.startedAt ?? serving.hostTime,
+      environment: input.environment ?? Bun.env,
+    }));
   const epochId =
     resumed?.epochId ?? `${subject}/${serving.hostTime.slice(0, DATE_LENGTH)}`;
   if (input.journals.some((journal) => journal.header?.epochId === epochId))
@@ -273,6 +428,7 @@ export async function openEpoch(input: EpochOpenInput): Promise<number> {
     releaseSha: resumed?.releaseSha ?? serving.releaseSha,
     cadence: input.cadence,
     scope: input.reset ? 'project-logs' : 'logical-boundary',
+    ...(openedBy === undefined ? {} : { openedBy }),
   };
   const provisional: EpochBaseline = resumed ?? {
     schema: EPOCH_BASELINE_SCHEMA,
@@ -280,6 +436,7 @@ export async function openEpoch(input: EpochOpenInput): Promise<number> {
     startedAt: serving.hostTime,
     auditNotBefore: auditNotBeforeOf(serving.hostTime),
   };
+  const fieldOrder = passport === null ? undefined : declaredLayout(passport).fieldOrder;
   const render = (baseline: EpochBaseline) =>
     renderJournal({
       template,
@@ -287,6 +444,7 @@ export async function openEpoch(input: EpochOpenInput): Promise<number> {
       releaseActivatedAt:
         baseline.releaseSha === serving.releaseSha ? serving.activatedAt : null,
       previousEpochId,
+      fieldOrder,
     });
   const vocabulary = await projectJournalVocabulary(projectRoot);
   requireValidJournal(render(provisional), provisional, vocabulary);

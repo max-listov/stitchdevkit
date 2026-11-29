@@ -4,6 +4,15 @@ import { CONSUMER_RECEIPT_PATH, type ConsumerReceipt } from './accountability/sc
 import { readConsumerOriginProfile } from './consumer-update/origin-profile.ts';
 import { assertConsumerPath, consumerPath } from './consumer-update/paths.ts';
 import { fileSha256OrNull } from './file-sha256.ts';
+import { discoverNpmDevkitDeclarations } from './installed-npm-declarations.ts';
+import {
+  type NpmInstalledRelease,
+  verifyInstalledNpmRelease,
+} from './installed-npm-release.ts';
+import {
+  InstalledReleaseRefusal,
+  type InstalledReleaseRefusalCode,
+} from './installed-release-refusal.ts';
 import { PackageArchiveNameSchema } from './package-identity.ts';
 import {
   type ReleaseOriginManifest,
@@ -15,32 +24,8 @@ import {
   verifyReleaseOriginManifestIdentity,
 } from './release-origin-record.ts';
 
-/**
- * Why an installed release is not accepted. A code per cause, so a caller and a test tell
- * "nothing to verify with" from "verified and wrong".
- */
-type InstalledReleaseRefusalCode =
-  | 'receipt-layout'
-  | 'origin-key-unavailable'
-  | 'release-record-corrupt'
-  | 'release-foreign-key'
-  | 'release-signature-invalid'
-  | 'release-revoked'
-  | 'archive-missing'
-  | 'archive-mismatch'
-  | 'pin-points-elsewhere';
-
-export class InstalledReleaseRefusal extends Error {
-  constructor(
-    readonly code: InstalledReleaseRefusalCode,
-    message: string,
-  ) {
-    super(message);
-    this.name = 'InstalledReleaseRefusal';
-  }
-}
-
-export interface InstalledRelease {
+export interface OriginInstalledRelease {
+  source: 'origin-suite';
   version: string;
   sourceSha: string;
   suiteDigest: string;
@@ -51,6 +36,8 @@ export interface InstalledRelease {
   packageFiles: string[];
   record: ReleaseOriginManifest;
 }
+
+export type InstalledRelease = OriginInstalledRelease | NpmInstalledRelease;
 
 /** The signed record a receipt carries, read as the schema's fields. */
 export function receiptRelease(receipt: ConsumerReceipt): ReleaseOriginManifest {
@@ -73,9 +60,21 @@ export function recordArchive(
   return record.suiteAssets.find((asset) => asset.name === name) ?? null;
 }
 
-async function readReceipt(root: string): Promise<ConsumerReceipt> {
+async function readOriginReceipt(
+  root: string,
+  allowNpmDiscovery: boolean,
+): Promise<
+  | { kind: 'origin'; receipt: ConsumerReceipt }
+  | { kind: 'npm'; release: NpmInstalledRelease }
+> {
   const read = await readConsumerReceipt(root);
-  if (read.status === 'ok') return read.receipt;
+  if (read.status === 'ok') return { kind: 'origin', receipt: read.receipt };
+  if (read.status === 'absent' && allowNpmDiscovery) {
+    const discovery = await discoverNpmDevkitDeclarations(root);
+    if (discovery.status === 'declared') {
+      return { kind: 'npm', release: await verifyInstalledNpmRelease(root, discovery) };
+    }
+  }
   if (read.status === 'invalid')
     throw new InstalledReleaseRefusal(
       'receipt-layout',
@@ -88,17 +87,30 @@ async function readReceipt(root: string): Promise<ConsumerReceipt> {
 }
 
 /**
- * Whether the release installed in a consumer is the release the machine approved.
+ * Whether the release installed in a consumer is accepted.
  *
- * The signed record the receipt carries is checked against the key the machine approved, a
- * revocation in the machine's origin is honoured, and the archive's bytes are held to the digest
- * the record signs. Nothing the repository could rewrite alongside the archive takes part, which
- * is the point of a pin that lives in the receipt and not in a test. A machine with no approved
- * key has nothing to check with and says so, instead of passing.
- *
- * `expiresAt` is the freshness of the channel a release is chosen from; it does not decide
- * whether an installed release is the one that was signed, and it is not read here.
+ * When `.devkit/dependencies.json` is present, verifies the signed origin record against the
+ * machine's approved key, checks origin revocation, and verifies the archive's SHA-256 digest.
+ * When `.devkit/dependencies.json` is absent and no explicit origin trust key was requested,
+ * verifies an npm-installed `stitchdevkit` consumer via exact semver pins in `package.json`,
+ * `bun.lock` integrity and `node_modules/stitchdevkit/package.json`.
  */
+export async function verifyInstalledRelease(input: {
+  root: string;
+  /** Overrides the machine's approved key, for a caller that holds one explicitly. */
+  publicKeyPem: string;
+  originRoot?: string | null;
+  /** Where the machine profile is read from, for a caller that does not own `/etc`. */
+  profileInput?: Parameters<typeof readConsumerOriginProfile>[0];
+}): Promise<OriginInstalledRelease>;
+export async function verifyInstalledRelease(input: {
+  root: string;
+  /** Overrides the machine's approved key, for a caller that holds one explicitly. */
+  publicKeyPem?: string;
+  originRoot?: string | null;
+  /** Where the machine profile is read from, for a caller that does not own `/etc`. */
+  profileInput?: Parameters<typeof readConsumerOriginProfile>[0];
+}): Promise<InstalledRelease>;
 export async function verifyInstalledRelease(input: {
   root: string;
   /** Overrides the machine's approved key, for a caller that holds one explicitly. */
@@ -108,7 +120,11 @@ export async function verifyInstalledRelease(input: {
   profileInput?: Parameters<typeof readConsumerOriginProfile>[0];
 }): Promise<InstalledRelease> {
   const root = path.resolve(input.root);
-  const receipt = await readReceipt(root);
+  const allowNpmDiscovery =
+    input.publicKeyPem === undefined && input.originRoot === undefined;
+  const resolved = await readOriginReceipt(root, allowNpmDiscovery);
+  if (resolved.kind === 'npm') return resolved.release;
+  const { receipt } = resolved;
   let publicKeyPem = input.publicKeyPem ?? null;
   let originRoot = input.originRoot ?? null;
   if (publicKeyPem === null) {
@@ -184,6 +200,7 @@ export async function verifyInstalledRelease(input: {
     );
   }
   return {
+    source: 'origin-suite',
     version: verified.version,
     sourceSha: verified.sourceSha,
     suiteDigest: verified.suiteDigest,

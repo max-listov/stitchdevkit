@@ -22,6 +22,10 @@
   <img src="./docs/brand/infographic-hero.webp" alt="One .passport.json drives quality policy, shared node queue, exact-SHA releases and live typed observation" width="100%" />
 </p>
 
+<p align="center">
+  <em>One <code>.passport.json</code> binds Biome &amp; GritQL quality gates, a single-slot shared node queue, and immutable exact-SHA releases with probes and rollback.</em>
+</p>
+
 ---
 
 ## Hand it to your coding agent
@@ -47,23 +51,11 @@ Adopt StitchDevKit in this repository: read https://raw.githubusercontent.com/ma
   <thead>
     <tr>
       <th align="center" width="25%">
-        <a href="https://github.com/max-listov/stitchmux">
-          <img src="./docs/brand/stitchmux-mark.webp" alt="StitchMux" width="60" height="60" /><br/>
-          StitchMux
-        </a><br/>
-        <sub>Agent control plane</sub>
-      </th>
-      <th align="center" width="25%">
         <a href="https://github.com/max-listov/stitchkit">
           <img src="./docs/brand/stitchkit-mark.webp" alt="StitchKit" width="60" height="60" /><br/>
           StitchKit
         </a><br/>
         <sub>Contract-first SDK</sub>
-      </th>
-      <th align="center" width="25%">
-        <img src="./docs/brand/avatar.webp" alt="StitchDevKit" width="60" height="60" /><br/>
-        StitchDevKit<br/>
-        <sub><em>This repository</em></sub>
       </th>
       <th align="center" width="25%">
         <a href="https://github.com/max-listov/stitchwire">
@@ -72,14 +64,28 @@ Adopt StitchDevKit in this repository: read https://raw.githubusercontent.com/ma
         </a><br/>
         <sub>Private node mesh</sub>
       </th>
+      <th align="center" width="25%">
+        <a href="https://github.com/max-listov/stitchmux">
+          <img src="./docs/brand/stitchmux-mark.webp" alt="StitchMux" width="60" height="60" /><br/>
+          StitchMux
+        </a><br/>
+        <sub>Agent control plane</sub>
+      </th>
+      <th align="center" width="25%">
+        <a href="https://github.com/max-listov/stitchdevkit">
+          <img src="./docs/brand/avatar.webp" alt="StitchDevKit" width="60" height="60" /><br/>
+          StitchDevKit
+        </a><br/>
+        <sub>Quality &amp; release engine</sub>
+      </th>
     </tr>
   </thead>
   <tbody>
     <tr>
-      <td align="center"><sub>Run and coordinate coding-agent sessions across repos.</sub></td>
       <td align="center"><sub>One API contract → HTTP, MCP, AI tools, CLI and client.</sub></td>
-      <td align="center"><sub>Quality gates, shared node queues and exact-SHA releases.</sub></td>
       <td align="center"><sub>Link build and runtime hosts over a private mesh.</sub></td>
+      <td align="center"><sub>Run and coordinate coding-agent sessions across repos.</sub></td>
+      <td align="center"><sub>Quality gates, shared node queues and exact-SHA releases.</sub></td>
     </tr>
   </tbody>
 </table>
@@ -90,13 +96,27 @@ Adopt StitchDevKit in this repository: read https://raw.githubusercontent.com/ma
 
 ## Docs, backlog & releases
 
+### Docs & backlog lifecycle
+
 <p align="center">
   <img src="./docs/brand/infographic-backlog.webp" alt="Docs & Backlog Lifecycle: 1. Inbox → 2. Planned → 3. In Progress → 4. Done with verified proof" width="100%" />
 </p>
 
 <p align="center">
+  <em>Tasks move through <code>inbox/</code> → <code>planned/</code> → <code>in-progress/</code> → <code>done/</code> as Markdown cards with typed frontmatter, append-only <code>participants</code> stamps and checked local links. <code>devkit-quality backlog</code> refuses any closed card with open acceptance items, missing verification proof or a directory/status mismatch (<a href="./docs/architecture/backlog-contract.md">backlog contract</a>).</em>
+</p>
+
+### Exact-SHA release lifecycle
+
+<p align="center">
   <img src="./docs/brand/infographic-release.webp" alt="Exact-SHA Release Lifecycle: 1. Build SHA → 2. Pre-Check → 3. Probe → 4. Cutover → 5. Receipt" width="100%" />
 </p>
+
+<p align="center">
+  <em>Production never mutates a live checkout in place: DevKit builds an immutable artifact pinned to an exact Git SHA, runs type and migration safety pre-checks, verifies HTTP/MCP health probes before atomic cutover, and writes a durable rollback-ready receipt (<a href="./docs/architecture/release-engine.md">release engine</a>).</em>
+</p>
+
+### What StitchDevKit enforces
 
 | Area | What StitchDevKit enforces |
 |---|---|
@@ -129,7 +149,7 @@ For verified standalone host tarball installation (verifies the Ed25519 signatur
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/max-listov/stitchdevkit/main/contrib/install.sh \
-  | bash -s -- --prefix /usr/local/lib/stitchdevkit --version v0.293.1
+  | bash -s -- --prefix /usr/local/lib/stitchdevkit --version v0.294.0
 ```
 
 ---

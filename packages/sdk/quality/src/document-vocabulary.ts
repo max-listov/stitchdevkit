@@ -68,6 +68,19 @@ export const TASK_OUTCOME_KEYS: readonly TaskOutcomeKey[] = TaskOutcomeKeySchema
 /** One spelling, or several with the one a writer uses first. */
 export type VocabularySpellings = string | readonly string[];
 
+/** Labels for epoch journal attribution rows (opening, conducting a slice, closing). */
+export interface EpochAttributionLabels {
+  readonly openedBy: string;
+  readonly conductedBy: string;
+  readonly closedBy: string;
+}
+
+const DEFAULT_EPOCH_ATTRIBUTION: EpochAttributionLabels = {
+  openedBy: 'opened by',
+  conductedBy: 'conducted by',
+  closedBy: 'closed by',
+};
+
 /** A vocabulary as it is written: a ready locale file, or a declaration in a passport. */
 export type VocabularyWords = {
   readonly [K in VocabularyLabelKey]: VocabularySpellings;
@@ -78,6 +91,8 @@ export type VocabularyWords = {
   readonly transferStopWords?: readonly string[];
   /** Phrases, matched at the start of a word, that report a model as unknown. */
   readonly absentModel?: readonly string[];
+  /** Localized labels for epoch journal attribution rows. */
+  readonly epochAttribution?: EpochAttributionLabels;
 };
 
 /** The vocabularies this package ships, by the name a passport declares them with. */
@@ -126,6 +141,12 @@ function sharedLabels(
   return shared;
 }
 
+const EpochAttributionSchema = z.strictObject({
+  openedBy: LabelSchema,
+  conductedBy: LabelSchema,
+  closedBy: LabelSchema,
+});
+
 /** A vocabulary written in a passport for a language this package does not ship. */
 export const DeclaredVocabularySchema = z
   .strictObject({
@@ -147,6 +168,7 @@ export const DeclaredVocabularySchema = z
     placeholders: WordListSchema,
     transferStopWords: WordListSchema.optional(),
     absentModel: WordListSchema.optional(),
+    epochAttribution: EpochAttributionSchema.optional(),
   })
   .superRefine((words, context) => {
     const groups: [readonly VocabularyLabelKey[], (label: string) => string][] = [
@@ -185,6 +207,7 @@ export interface DocumentVocabulary {
   readonly placeholders: ReadonlySet<string>;
   readonly transferStopWords: ReadonlySet<string>;
   readonly absentModel: readonly string[];
+  readonly epochAttribution: EpochAttributionLabels;
 }
 
 function resolve(name: string, words: VocabularyWords): DocumentVocabulary {
@@ -215,6 +238,7 @@ function resolve(name: string, words: VocabularyWords): DocumentVocabulary {
     placeholders: new Set(words.placeholders.map(fold)),
     transferStopWords: new Set((words.transferStopWords ?? []).map(fold)),
     absentModel: (words.absentModel ?? []).map(fold),
+    epochAttribution: words.epochAttribution ?? DEFAULT_EPOCH_ATTRIBUTION,
   };
 }
 

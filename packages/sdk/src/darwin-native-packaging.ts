@@ -3,10 +3,10 @@ import { createRequire } from 'node:module';
 import { createNativePackaging } from 'stitchkit/files/packaging';
 import { z } from 'zod';
 import { resolveStitchkitFromProgram } from './program-stitchkit.ts';
-import { programStitchkitImports } from './program-stitchkit-imports.ts';
 import {
   describeStitchkitInstallations,
   findStitchkitInstallations,
+  programStitchkitImports,
 } from './stitchkit-installations.ts';
 
 type NativePackagingFactory = typeof createNativePackaging;

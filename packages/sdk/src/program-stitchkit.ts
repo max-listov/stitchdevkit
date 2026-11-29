@@ -1,9 +1,10 @@
-import path from 'node:path';
 import type { BunPlugin } from 'bun';
 import { installedDependency } from './installed-dependency.ts';
-import { programStitchkitImports } from './program-stitchkit-imports.ts';
-
-type ProgramStitchkit = NonNullable<ReturnType<typeof programStitchkitImports>>;
+import type { ProgramStitchkit } from './program-stitchkit-resolve.ts';
+import {
+  programStitchkitBaseDirectory,
+  programStitchkitImports,
+} from './stitchkit-installations.ts';
 
 /** The part of a bundler's plugin builder this needs: Bun's own and the one StitchKit's packaging plugin is handed. */
 interface ResolvingBuild {
@@ -65,7 +66,9 @@ export async function programStitchkitRefusal(
   entrypoint: string,
 ): Promise<string | null> {
   const client = await installedDependency('@stitchwire/client', import.meta.dir);
-  const entry = await installedDependency('stitchkit', path.dirname(entrypoint));
+  const baseDirectory = programStitchkitBaseDirectory(entrypoint);
+  if (baseDirectory === null) return null;
+  const entry = await installedDependency('stitchkit', baseDirectory);
   if (entry === undefined) return null;
   const ranges = [
     RELEASE_STITCHKIT_RANGE,

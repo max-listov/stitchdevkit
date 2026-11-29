@@ -1,4 +1,4 @@
-import type { loadSelf } from './accountability/inspect.ts';
+import type { LoadedReleaseContext } from './accountability/inspect.ts';
 import { readConsumerReceipt } from './accountability/receipt-read.ts';
 import { committedReleasePins } from './committed-release.ts';
 import { scanConsumerReferences } from './consumer-update/stale-references.ts';
@@ -96,10 +96,17 @@ async function runtimeGraphCheck(
   };
 }
 
+const NPM_MANIFEST_REFUSAL_CODES = new Set([
+  'npm-manifest-unreadable',
+  'npm-spec-invalid',
+  'npm-version-not-exact',
+  'npm-version-mismatch',
+]);
+
 /** What the installed release is, whether the archive bears out the runtime graph, and what the last commit pins. */
 export async function installedReleaseChecks(
   root: string,
-  loaded: Awaited<ReturnType<typeof loadSelf>>,
+  loaded: LoadedReleaseContext,
 ): Promise<DoctorCheck[]> {
   const checks: DoctorCheck[] = [];
   checks.push(
@@ -108,7 +115,10 @@ export async function installedReleaseChecks(
           id: 'installed-release',
           status: 'passed',
           blocking: true,
-          detail: `release ${loaded.release.version} (${loaded.release.suiteDigest}) is the one this machine approved`,
+          detail:
+            loaded.release.source === 'origin-suite'
+              ? `release ${loaded.release.version} (${loaded.release.suiteDigest}) is the one this machine approved`
+              : `npm release ${loaded.release.version} (${loaded.release.integrity.slice(0, 20)}…) matches package.json, bun.lock and node_modules`,
         }
       : {
           id:
@@ -121,21 +131,34 @@ export async function installedReleaseChecks(
             loaded.releaseError?.message ?? 'the installed release cannot be verified',
         },
   );
-  const graph = loaded.release
-    ? await runtimeGraphCheck(root, loaded.dependencies[0]?.archivePath)
-    : null;
+  const firstDependency = loaded.dependencies[0];
+  const graph =
+    loaded.release?.source === 'origin-suite' &&
+    firstDependency?.source === 'origin-suite'
+      ? await runtimeGraphCheck(root, firstDependency.archivePath)
+      : null;
   if (graph) checks.push(graph);
+  const npmManifestFailed =
+    loaded.mode === 'npm' &&
+    loaded.releaseError !== null &&
+    NPM_MANIFEST_REFUSAL_CODES.has(loaded.releaseError.code);
   checks.push({
     id: 'managed-packages',
-    status: 'passed',
+    status: npmManifestFailed ? 'failed' : 'passed',
     blocking: true,
-    detail: `receipt owns the single StitchDevKit package ${DEVKIT_PACKAGE_NAME}`,
+    detail: npmManifestFailed
+      ? (loaded.releaseError?.message ??
+        `package manifests fail to pin ${DEVKIT_PACKAGE_NAME} from npm`)
+      : loaded.mode === 'npm'
+        ? `package manifests pin the single StitchDevKit package ${DEVKIT_PACKAGE_NAME} from npm`
+        : `receipt owns the single StitchDevKit package ${DEVKIT_PACKAGE_NAME}`,
   });
   checks.push(
     await previousReleasePinsCheck({
       root,
       receiptPath: loaded.receiptPath,
-      installedReleaseDigest: loaded.release?.releaseDigest ?? null,
+      installedReleaseDigest:
+        loaded.release?.source === 'origin-suite' ? loaded.release.releaseDigest : null,
     }),
   );
   return checks;

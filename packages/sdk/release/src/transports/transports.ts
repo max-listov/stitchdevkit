@@ -188,14 +188,16 @@ async function executeDeployTransportInner(
     const directGateRun =
       sourceGates.length > 0 && !input.snapshot && !input.artifact
         ? await gatesBesidePrewarm(
-            () =>
+            (signal) =>
               executeDirectSourceGateRun({
                 project: input.config.project,
                 projectRoot: input.config.projectRoot,
                 sha: input.sha,
                 plan: input.plan,
+                signal,
                 onTiming: (timing) => input.orchestration.push(timing),
               }).catch((cause: unknown) => {
+                if (signal.aborted && cause === signal.reason) throw cause;
                 throw new ReleaseInvocationFailure(
                   'launcher-not-invoked',
                   cause,

@@ -45,7 +45,19 @@ export async function prepareNodeUpdateLaunchAgent(input: SchedulerInstallInput)
       ...(bundleExecutable ? { bundleExecutable } : {}),
     },
   });
-  /* Earlier node plists (shell-only launcher or direct 0.226 binary) are ours to migrate. */
+  /* Earlier node plists (unattributed bundle, shell-only launcher or direct 0.226 binary) are ours to migrate. */
+  const previousBundle = bundleExecutable
+    ? renderNodeUpdateLaunchAgent({
+        binRoot: input.paths.binRoot,
+        homeDirectory,
+        launcher: {
+          path: launcher,
+          log,
+          bundleExecutable,
+          associatedBundleIdentifiers: null,
+        },
+      })
+    : null;
   const previousShell = renderNodeUpdateLaunchAgent({
     binRoot: input.paths.binRoot,
     homeDirectory,
@@ -59,10 +71,12 @@ export async function prepareNodeUpdateLaunchAgent(input: SchedulerInstallInput)
   if (
     existing !== null &&
     existing !== expected &&
+    existing !== previousBundle &&
     existing !== previousShell &&
     existing !== previousDirect
   )
     throw new NodeUpdateRefusal('scheduler-file-conflict');
+  const plistChanged = existing !== null && existing !== expected;
   const observe = {
     uid: input.uid,
     plist,
@@ -105,6 +119,7 @@ export async function prepareNodeUpdateLaunchAgent(input: SchedulerInstallInput)
           binRoot: input.paths.binRoot,
           launcher,
           ...(bundleExecutable ? { bundleExecutable } : {}),
+          ...(plistChanged ? { reloadIfLoaded: true } : {}),
           onRollback: input.onRollback,
           ...(input.afterRestore ? { afterRestore: input.afterRestore } : {}),
           runningAsTheJob:

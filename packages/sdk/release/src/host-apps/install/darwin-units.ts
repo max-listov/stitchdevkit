@@ -1,17 +1,21 @@
 import path from 'node:path';
+import { renderLaunchdPlist } from 'stitchkit/service-host';
 import { mkdirExactMode, writeFileExactMode } from '../../../../src/index.ts';
 import { NODE_ROOT_ENVIRONMENT } from '../../../../src/node-target-root.ts';
 import { CONSUMER_UPDATE_AUTHORITY_SOCKET_ENVIRONMENT } from '../../consumer-update/authority-policy.ts';
 import { NODE_OBSERVATION_SOCKET_ENV } from '../../node/observation/policy.ts';
 import type { residentInstallTransaction } from '../../node/resident/install-transaction.ts';
-import { xml } from '../../node/update/launch-agent.ts';
 import { prepareNodeUpdateLaunchAgent } from '../../node/update/scheduler-install.ts';
 import {
   RESIDENT_READ_SOCKET_ENV,
   RUNTIME_OWNER_SOCKET_ENV,
 } from '../../runtime/owner/owner-policy.ts';
-import { activateRuntimeOwnerLaunchAgent } from '../launchd.ts';
+import {
+  activateRuntimeOwnerLaunchAgent,
+  RUNTIME_OWNER_LAUNCHD_LABEL,
+} from '../launchd.ts';
 import { ensureSignedBundle } from '../macos-bundle/bundle.ts';
+import { DEVKIT_BUNDLE_IDENTIFIER } from '../macos-bundle/paths.ts';
 import type { HostAppsProfile } from '../profile.ts';
 import type {
   HostAppsInstallInput,
@@ -28,11 +32,13 @@ import type {
  * read. systemd needs no equivalent: it captures a unit's output into the journal unasked. The
  * two channels are separate files because launchd writes them separately; merging them would
  * invent a stream that does not exist. A host-shaped target root is named in the environment
- * because the agent cannot derive it.
+ * because the agent cannot derive it. When launched through the signed macOS bundle,
+ * `AssociatedBundleIdentifiers` attributes the background agent to the app bundle in Login Items.
  */
 export function renderRuntimeOwnerPlist(input: {
   executable: string;
   bundleExecutable?: string | null;
+  associatedBundleIdentifiers?: readonly string[] | null;
   paths: HostAppsPaths;
   targetRoot: string;
   outLog: string | null;
@@ -44,32 +50,28 @@ export function renderRuntimeOwnerPlist(input: {
       ? paths.bundleExecutable
       : input.bundleExecutable;
   const programArguments = launcher ? [launcher, input.executable] : [input.executable];
-  return [
-    '<?xml version="1.0" encoding="UTF-8"?>',
-    '<plist version="1.0"><dict>',
-    '<key>Label</key><string>com.stitchdevkit.runtime-owner</string>',
-    `<key>ProgramArguments</key><array>${programArguments.map((argument) => `<string>${xml(argument)}</string>`).join('')}</array>`,
-    '<key>RunAtLoad</key><true/>',
-    '<key>KeepAlive</key><true/>',
-    '<key>ThrottleInterval</key><integer>1</integer>',
-    ...(input.outLog === null
-      ? []
-      : [`<key>StandardOutPath</key><string>${xml(input.outLog)}</string>`]),
-    ...(input.errorLog === null
-      ? []
-      : [`<key>StandardErrorPath</key><string>${xml(input.errorLog)}</string>`]),
-    '<key>EnvironmentVariables</key><dict>',
-    `<key>${RESIDENT_READ_SOCKET_ENV}</key><string>${xml(paths.residentReadSocket)}</string>`,
-    `<key>${NODE_OBSERVATION_SOCKET_ENV}</key><string>${xml(paths.nodeObservationSocket)}</string>`,
-    `<key>${RUNTIME_OWNER_SOCKET_ENV}</key><string>${xml(paths.runtimeOwnerSocket)}</string>`,
-    `<key>${CONSUMER_UPDATE_AUTHORITY_SOCKET_ENVIRONMENT}</key><string>${xml(paths.consumerUpdateAuthoritySocket)}</string>`,
-    ...(targetRoot === '/'
-      ? []
-      : [`<key>${NODE_ROOT_ENVIRONMENT}</key><string>${xml(targetRoot)}</string>`]),
-    '</dict>',
-    '</dict></plist>',
-    '',
-  ].join('\n');
+  const associatedBundleIdentifiers =
+    launcher && input.associatedBundleIdentifiers !== null
+      ? [...(input.associatedBundleIdentifiers ?? [DEVKIT_BUNDLE_IDENTIFIER])]
+      : undefined;
+  const environmentVariables: Record<string, string> = {
+    [RESIDENT_READ_SOCKET_ENV]: paths.residentReadSocket,
+    [NODE_OBSERVATION_SOCKET_ENV]: paths.nodeObservationSocket,
+    [RUNTIME_OWNER_SOCKET_ENV]: paths.runtimeOwnerSocket,
+    [CONSUMER_UPDATE_AUTHORITY_SOCKET_ENVIRONMENT]: paths.consumerUpdateAuthoritySocket,
+    ...(targetRoot === '/' ? {} : { [NODE_ROOT_ENVIRONMENT]: targetRoot }),
+  };
+  return renderLaunchdPlist({
+    label: RUNTIME_OWNER_LAUNCHD_LABEL,
+    programArguments,
+    ...(associatedBundleIdentifiers !== undefined ? { associatedBundleIdentifiers } : {}),
+    runAtLoad: true,
+    keepAlive: true,
+    throttleInterval: 1,
+    ...(input.outLog === null ? {} : { standardOutPath: input.outLog }),
+    ...(input.errorLog === null ? {} : { standardErrorPath: input.errorLog }),
+    environmentVariables,
+  });
 }
 
 /**

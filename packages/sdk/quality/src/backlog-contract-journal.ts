@@ -75,7 +75,10 @@ export function handoffReferenceOf(
  * handover with no address went unnoticed by a contract that had the field in its
  * schema all along.
  */
-export type JournalEntry = Required<Participant> & { who: string };
+export type JournalEntry = Required<Omit<Participant, 'event'>> & {
+  who: string;
+  event?: string;
+};
 
 export function participantsOf(frontmatter: string): JournalEntry[] {
   let parsed: unknown;
@@ -96,6 +99,8 @@ export function participantsOf(frontmatter: string): JournalEntry[] {
     at: entry.at ?? '',
     address: entry.address ?? '',
     title: entry.title ?? '',
+    project: entry.project ?? '',
+    ...(entry.event === undefined ? {} : { event: entry.event }),
   }));
 }
 

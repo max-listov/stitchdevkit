@@ -14,8 +14,13 @@ import { devkitPackageRoot } from './package-root.ts';
 import { runTerminalCommand } from './terminal-command.ts';
 
 const USAGE =
-  'Usage: devkit-verify [--gate | --trust-key <public-key.pem>] [consumer-root]';
-const [first, ...others] = Bun.argv.slice(2);
+  'Usage: devkit-verify [--help] [--gate | --trust-key <public-key.pem>] [consumer-root]';
+const rawArgs = Bun.argv.slice(2);
+if (rawArgs.includes('--help') || rawArgs.includes('-h')) {
+  console.log(USAGE);
+  process.exit(0);
+}
+const [first, ...others] = rawArgs;
 const gate = first === '--gate';
 const trustKeyPath = first === '--trust-key' ? others[0] : undefined;
 if (first === '--trust-key' && !trustKeyPath) throw new Error(USAGE);
@@ -97,8 +102,13 @@ if (gate) {
 }
 
 /* A machine with no approved key of its own, as a hosted check is, names the key it holds the release to. */
-const { record: _record, ...release } = await verifyInstalledConsumerRelease(
+const verified = await verifyInstalledConsumerRelease(
   consumerRoot,
   trustKeyPath ? await readFile(trustKeyPath, 'utf8') : undefined,
 );
-console.log(JSON.stringify(release, null, 2));
+if (verified.source === 'origin-suite') {
+  const { record: _record, ...release } = verified;
+  console.log(JSON.stringify(release, null, 2));
+} else {
+  console.log(JSON.stringify(verified, null, 2));
+}

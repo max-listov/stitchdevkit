@@ -8,6 +8,12 @@ import {
   ReleaseUnitSchema,
 } from './unit-contract.ts';
 
+/** Maximum characters in one unit's declared release notes (`ReleaseUnitContentSchema`). */
+export const RELEASE_NOTES_MAX_CHARS = 32_768;
+
+/** Maximum serialized UTF-8 byte length of a `ReleaseContentSchema` payload. */
+export const RELEASE_CONTENT_MAX_BYTES = 65_536;
+
 const SourceFileSchema = z.strictObject({
   path: ReleaseRelativeFileSchema,
   sha256: Sha256HexSchema,
@@ -23,7 +29,7 @@ export const ReleaseUnitContentSchema = z
     notes: z.discriminatedUnion('status', [
       z.strictObject({
         status: z.literal('declared'),
-        text: z.string().trim().min(1).max(32_768),
+        text: z.string().trim().min(1).max(RELEASE_NOTES_MAX_CHARS),
       }),
       z.strictObject({ status: z.literal('empty') }),
       z.strictObject({ status: z.literal('not-declared') }),
@@ -72,7 +78,9 @@ export const ReleaseContentSchema = z
       }),
   ])
   .refine(
-    (value) => new TextEncoder().encode(JSON.stringify(value)).byteLength <= 65_536,
+    (value) =>
+      new TextEncoder().encode(JSON.stringify(value)).byteLength <=
+      RELEASE_CONTENT_MAX_BYTES,
     {
       error: 'release content exceeds its journal/command bound',
     },

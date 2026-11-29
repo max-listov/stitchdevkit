@@ -1,8 +1,15 @@
 import path from 'node:path';
 
-/** The installed provider of a standalone program, never the package download cache. */
-export function programStitchkitImports(entrypoint: string) {
-  const from = path.dirname(entrypoint);
+/** Resolved installed StitchKit provider for a standalone program build. */
+export interface ProgramStitchkit {
+  from: string;
+  manifest: string;
+  packaging: string;
+  resolve: (specifier: string) => string;
+}
+
+/** Resolve an installed StitchKit with its native packaging entrypoint from `from`. */
+export function resolveProgramStitchkitFrom(from: string): ProgramStitchkit | null {
   try {
     const manifest = Bun.resolveSync('stitchkit/package.json', from);
     if (!manifest.split(path.sep).includes('node_modules')) return null;

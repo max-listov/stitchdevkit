@@ -179,6 +179,7 @@ describe('who the result goes to', () => {
           at: '',
           address: 'peer:two',
           title: '',
+          project: '',
         },
       ]),
     ).toEqual({ status: 'address', role: 'authored', address: 'peer:two' });
@@ -197,6 +198,7 @@ describe('who the result goes to', () => {
           at: '',
           address: 'peer:three',
           title: '',
+          project: '',
         },
       ]),
     ).toEqual({
@@ -218,6 +220,7 @@ describe('who the result goes to', () => {
           at: '',
           address: 'peer:one',
           title: '',
+          project: '',
         },
         {
           role: 'handed-over',
@@ -228,6 +231,7 @@ describe('who the result goes to', () => {
           at: '',
           address: 'peer:two',
           title: '',
+          project: '',
         },
       ]),
     ).toEqual({ status: 'address', role: 'handed-over', address: 'peer:two' });

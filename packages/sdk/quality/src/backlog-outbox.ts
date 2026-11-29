@@ -140,7 +140,7 @@ export function resolveOutboxRecipientPolicy(input: {
  * Effective participant-identity policy for one document.
  *
  * An outbox draft addressed to a `public-source` or `client-source` recipient must omit
- * private routing metadata (`address`/`title`) even when staged inside an `own-private`
+ * private routing metadata (`address`/`title`/`project`) even when staged inside an `own-private`
  * repository; both the participant audit and `stamp --participant` share this resolver so
  * the two gates never contradict each other.
  */
@@ -236,23 +236,23 @@ export function inspectOutboxPrivateReferences(input: {
     const { policy } = resolved;
 
     for (const entry of participantsOf(frontmatterOf(text))) {
-      if (entry.address !== '') {
+      const privateMetadata: ReadonlyArray<{
+        field: 'address' | 'title' | 'project';
+        label: string;
+        value: string;
+      }> = [
+        { field: 'address', label: 'routing metadata', value: entry.address },
+        { field: 'title', label: 'session title', value: entry.title },
+        { field: 'project', label: 'project key', value: entry.project },
+      ];
+      for (const item of privateMetadata) {
+        if (item.value === '') continue;
         findings.push({
           file,
           line: 1,
-          token: 'participants.address',
+          token: `participants.${item.field}`,
           reason: 'outbox-private-reference',
-          hint: `outbox draft for ${policy} recipient \`${recipient}\` carries private participant routing metadata (\`address\`); strip private routing fields before publishing`,
-          repairable: false,
-        });
-      }
-      if (entry.title !== '') {
-        findings.push({
-          file,
-          line: 1,
-          token: 'participants.title',
-          reason: 'outbox-private-reference',
-          hint: `outbox draft for ${policy} recipient \`${recipient}\` carries private participant session title (\`title\`); strip private routing fields before publishing`,
+          hint: `outbox draft for ${policy} recipient \`${recipient}\` carries private participant ${item.label} (\`${item.field}\`); strip private routing fields before publishing`,
           repairable: false,
         });
       }

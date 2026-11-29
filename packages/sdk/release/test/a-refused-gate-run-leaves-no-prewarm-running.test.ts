@@ -3,9 +3,13 @@ import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
+import { until } from '../../../../test/fixtures/until.ts';
 import { defineReleaseProject } from '../src/contract/project.ts';
+import { runReleaseGateBatches } from '../src/plan/gate-execution.ts';
 import { ReleaseProgress, withReleaseProgress } from '../src/progress/progress-stream.ts';
+import { executeDirectSourceGateRun } from '../src/transports/direct-gate-evidence.ts';
 import {
+  GatesOfAFailedPrewarm,
   gatesBesidePrewarm,
   PrewarmOfARefusedRelease,
 } from '../src/transports/gates-beside-prewarm.ts';
@@ -65,7 +69,41 @@ describe('gates beside a prewarm', () => {
     ]);
   });
 
-  test('a prewarm that fails first waits for the gates, and fails the release after them', async () => {
+  test('a prewarm that fails first stops abort-aware gates and fails with the prewarm error', async () => {
+    const stopped = deferred<void>();
+    const events: string[] = [];
+    let reason: unknown = null;
+    const answered = gatesBesidePrewarm(
+      (signal) =>
+        new Promise<string>((_, fail) => {
+          signal.addEventListener('abort', () => {
+            reason = signal.reason;
+            events.push('gates stopping');
+            stopped.promise.then(() => {
+              events.push('gates stopped');
+              fail(signal.reason);
+            });
+          });
+        }),
+      () => Promise.reject(new Error('prewarm-schema-failed')),
+    ).then(
+      () => events.push('answered: released'),
+      (error: unknown) => events.push(`answered: ${String(error)}`),
+    );
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(events).toEqual(['gates stopping']);
+    expect(reason).toBeInstanceOf(GatesOfAFailedPrewarm);
+    stopped.resolve();
+    await answered;
+    expect(events).toEqual([
+      'gates stopping',
+      'gates stopped',
+      'answered: Error: prewarm-schema-failed',
+    ]);
+  });
+
+  test('a prewarm that fails first waits for gates that ignore abort, and fails the release after them', async () => {
     const gates = deferred<string>();
     const events: string[] = [];
     const answered = gatesBesidePrewarm(
@@ -171,4 +209,99 @@ describe('gates beside a prewarm', () => {
     /* No prewarm reached the node's launcher: nothing was prepared there for a refused release. */
     expect(existsSync(path.join(fixture.runtimeRoot, 'releases'))).toBe(false);
   }, 180_000);
+
+  test('aborting executeDirectSourceGateRun terminates a live source gate process cleanly', async () => {
+    const fixture = await createLoopbackDeployFixture();
+    const marker = path.join(await tempRoot('direct-gate-abort-marker-'), 'started');
+    const project = defineReleaseProject({
+      ...fixture.config.project,
+      componentCommands: {
+        builds: fixture.config.project.componentCommands?.builds ?? {},
+        gates: {
+          'service-gate': {
+            executable: 'bash',
+            args: ['-c', `touch ${JSON.stringify(marker)}; exec sleep 60`],
+            phase: 'validate',
+            dependsOn: [],
+            execution: 'source',
+          },
+        },
+      },
+    });
+    const controller = new AbortController();
+    const reason = new GatesOfAFailedPrewarm(new Error('prewarm-refused'));
+    const log = spyOn(console, 'log').mockImplementation(() => {});
+    const run = executeDirectSourceGateRun({
+      project,
+      projectRoot: fixture.projectRoot,
+      sha: fixture.sha,
+      plan: loopbackReleasePlan,
+      signal: controller.signal,
+    }).catch((cause: unknown) => cause);
+    try {
+      await until(() => existsSync(marker), 15_000);
+      controller.abort(reason);
+      const outcome = await run;
+      expect(outcome).toBe(reason);
+    } finally {
+      log.mockRestore();
+    }
+  }, 60_000);
+
+  test('runReleaseGateBatches preserves an independent gate failure when abort arrives later in the same wave', async () => {
+    const fixture = await createLoopbackDeployFixture();
+    const started = path.join(await tempRoot('gate-wave-race-'), 'slow-started');
+    const project = defineReleaseProject({
+      ...fixture.config.project,
+      componentCommands: {
+        builds: fixture.config.project.componentCommands?.builds ?? {},
+        gates: {
+          'fast-fail': {
+            executable: 'bash',
+            args: ['-c', 'echo "real gate defect" >&2; exit 1'],
+            phase: 'validate',
+            dependsOn: [],
+            execution: 'source',
+          },
+          'slow-gate': {
+            executable: 'bash',
+            args: ['-c', `touch ${JSON.stringify(started)}; exec sleep 30`],
+            phase: 'validate',
+            dependsOn: [],
+            execution: 'source',
+          },
+        },
+      },
+    });
+    const controller = new AbortController();
+    const plan = { ...loopbackReleasePlan, gates: ['fast-fail', 'slow-gate'] };
+    const progressDir = await tempRoot('gate-wave-progress-');
+    const progress = new ReleaseProgress(
+      path.join(progressDir, 'progress.ndjson'),
+      randomUUID(),
+      { write: () => {} },
+    );
+    const log = spyOn(console, 'log').mockImplementation(() => {});
+    const run = withReleaseProgress(progress, () =>
+      runReleaseGateBatches({
+        project,
+        projectRoot: fixture.projectRoot,
+        plan,
+        executing: 'source',
+        signal: controller.signal,
+      }),
+    ).catch((cause: unknown) => cause);
+    try {
+      await until(() => existsSync(started) && progress.failedGate !== null, 15_000);
+      controller.abort(new GatesOfAFailedPrewarm(new Error('secondary-prewarm')));
+      const outcome = await run;
+      expect(outcome).toBeInstanceOf(AggregateError);
+      expect(outcome instanceof Error ? outcome.message : String(outcome)).toContain(
+        'Release gate wave 1 failed',
+      );
+    } finally {
+      progress.dispose();
+      log.mockRestore();
+    }
+  }, 30_000);
 });

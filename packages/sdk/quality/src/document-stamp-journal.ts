@@ -151,11 +151,13 @@ export function repeatsLastEdit(
   if (thresholds.some((since) => precedes(last.at, since) && !precedes(at, since)))
     return false;
   return (
+    (last.event ?? '') === (next.event ?? '') &&
     last.name === (next.name ?? '') &&
     last.harness === (next.harness ?? '') &&
     last.model === (next.model ?? '') &&
     last.address === (next.address ?? '') &&
-    last.title === (next.title ?? '')
+    last.title === (next.title ?? '') &&
+    last.project === (next.project ?? '')
   );
 }
 

@@ -135,7 +135,13 @@ export {
   gateToolIdentity,
 } from './gate-attestation.ts';
 export { publishHostedArchive } from './hosted-archive.ts';
-export { InstalledReleaseRefusal, verifyInstalledRelease } from './installed-release.ts';
+export type { NpmInstalledRelease } from './installed-npm-release.ts';
+export {
+  type InstalledRelease,
+  type OriginInstalledRelease,
+  verifyInstalledRelease,
+} from './installed-release.ts';
+export { InstalledReleaseRefusal } from './installed-release-refusal.ts';
 export { parseJsonOrNull } from './json-text.ts';
 export type { PackageArtifactManifest } from './package-artifact.ts';
 export {

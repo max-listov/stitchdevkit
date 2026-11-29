@@ -1,4 +1,5 @@
 import { parseArgs } from 'node:util';
+import type { StampEnvironment } from '../../../quality/src/document-stamp-zone.ts';
 import {
   EPOCH_DUE_EXIT_CODE,
   epochDueEntry,
@@ -46,6 +47,7 @@ export interface EpochCliInput {
   /** How the node is asked; ssh to `project.sshHost` by default. */
   transport?: EpochTransport;
   now?: () => Date;
+  environment?: StampEnvironment;
   write?: (line: string) => void;
   stderr?: (line: string) => void;
 }
@@ -57,7 +59,7 @@ const COMMAND_FLAGS: Readonly<Record<string, readonly string[]>> = {
   check: ['json', 'subject'],
   context: ['json', 'subject'],
   due: ['json', 'subject'],
-  open: ['subject', 'cadence', 'reset', 'confirm', 'adopt'],
+  open: ['subject', 'cadence', 'reset', 'confirm', 'adopt', 'participant', 'project'],
   init: ['force'],
 };
 
@@ -75,6 +77,8 @@ function parseEpochArguments(args: readonly string[]) {
         confirm: { type: 'string' },
         adopt: { type: 'boolean' },
         force: { type: 'boolean' },
+        participant: { type: 'string' },
+        project: { type: 'string' },
       },
     });
     const [command, ...extra] = positionals;
@@ -142,7 +146,13 @@ export async function runEpochCli(input: EpochCliInput): Promise<number> {
         sshEpochTransport({ sshHost: input.project.sshHost, cwd: input.projectRoot }),
     });
     if (command === 'open' && values.adopt) {
-      if (values.cadence !== undefined || values.reset || values.confirm !== undefined)
+      if (
+        values.cadence !== undefined ||
+        values.reset ||
+        values.confirm !== undefined ||
+        values.participant !== undefined ||
+        values.project !== undefined
+      )
         throw new EpochCliError(
           '--adopt takes cadence and scope from the active journal; it combines with --subject only',
         );
@@ -165,6 +175,9 @@ export async function runEpochCli(input: EpochCliInput): Promise<number> {
         reset: values.reset === true,
         confirm: values.confirm,
         probe: input.project.epochs?.probe,
+        participant: values.participant,
+        project: values.project,
+        environment: input.environment,
         write,
       });
     const journal = activeJournalOf(journals, values.subject);

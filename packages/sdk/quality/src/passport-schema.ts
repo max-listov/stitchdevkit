@@ -171,6 +171,17 @@ export const PassportRulesSchema = z.strictObject({
    */
   participantModelRequiredSince: RuleSinceSchema.optional(),
   /**
+   * The hour from which a private AI participant row must carry a non-empty `project` key and
+   * opaque `*:app/<id>` addresses must carry a non-empty `title`. Needs `participantIdentitySince`.
+   */
+  participantProjectSince: RuleSinceSchema.optional(),
+  /**
+   * The hour from which epoch journals (`docs/epochs/*.md`) must carry append-only `participants`
+   * attribution for opening (`event: open`), each slice (`event: slice:<N>`) and closing
+   * (`event: close`), validated via `participantSchema(policy)`. Earlier journals stay historical.
+   */
+  epochParticipantSince: RuleSinceSchema.optional(),
+  /**
    * The hour from which a task body owes the plan-and-acceptance form:
    * boxes only in the two lists, evidence under every tick, no open box in
    * a closed record. Dated like every rule here, so history written before

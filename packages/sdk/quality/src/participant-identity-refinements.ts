@@ -10,7 +10,8 @@ export const WipLimitSchema = z.number().int().min(1).max(100);
  */
 type IdentityRefinementField =
   | 'participantSessionNameSince'
-  | 'participantModelRequiredSince';
+  | 'participantModelRequiredSince'
+  | 'participantProjectSince';
 
 const IDENTITY_REFINEMENTS: readonly { field: IdentityRefinementField; code: string }[] =
   [
@@ -22,6 +23,10 @@ const IDENTITY_REFINEMENTS: readonly { field: IdentityRefinementField; code: str
       field: 'participantModelRequiredSince',
       code: 'participant-model-required-requires-identity',
     },
+    {
+      field: 'participantProjectSince',
+      code: 'participant-project-requires-identity',
+    },
   ];
 
 /** The first refinement declared without the identity rule it refines, with its refusal. */
@@ -29,6 +34,7 @@ export function identityRefinementProblem(rules: {
   participantIdentitySince?: string | undefined;
   participantSessionNameSince?: string | undefined;
   participantModelRequiredSince?: string | undefined;
+  participantProjectSince?: string | undefined;
 }): { field: IdentityRefinementField; message: string } | null {
   if (rules.participantIdentitySince !== undefined) return null;
   for (const { field, code } of IDENTITY_REFINEMENTS)

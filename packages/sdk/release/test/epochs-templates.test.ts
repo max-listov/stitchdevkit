@@ -80,6 +80,7 @@ describe('the shipped epoch templates', () => {
       cadence: 'P5D',
       scope: 'logical-boundary',
       previousEpochId: '—',
+      openedBy: '—',
     };
     for (const previousEpochId of ['—', 'production/2026-09-24']) {
       const text = renderJournalTemplate(template, { ...values, previousEpochId });

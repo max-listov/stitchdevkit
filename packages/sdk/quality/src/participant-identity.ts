@@ -10,15 +10,26 @@ import {
 /** Raw fields are shared with the historical reader; completeness belongs to validation. */
 export const ParticipantFieldsSchema = z.strictObject({
   role: z.string(),
+  event: z.string().optional(),
   name: z.string().optional(),
   harness: z.string().optional(),
   model: z.string().nullable().optional(),
   address: z.string().optional(),
   title: z.string().optional(),
+  project: z.string().optional(),
   at: z.string(),
 });
 
 export type Participant = z.infer<typeof ParticipantFieldsSchema>;
+
+/** Valid epoch lifecycle event values carried by `participants[].event`. */
+export const EPOCH_PARTICIPANT_EVENT = /^(?:open|close|slice:[1-9]\d*)$/;
+
+/** Slice number for a valid `slice:<N>` epoch participant event, or `null` otherwise. */
+export function parseEpochSliceEvent(event: string): number | null {
+  if (!EPOCH_PARTICIPANT_EVENT.test(event) || !event.startsWith('slice:')) return null;
+  return Number(event.slice('slice:'.length));
+}
 
 /**
  * What a session did with the work, the one vocabulary every writer and reader takes.
@@ -34,7 +45,7 @@ export const PARTICIPANT_ROLES: readonly string[] = [
 ];
 
 const roles = new Set(PARTICIPANT_ROLES);
-const agentFields = ['harness', 'model', 'address', 'title'];
+const agentFields = ['harness', 'model', 'address', 'title', 'project'];
 const ParticipantArgumentSchema = z.record(z.string(), z.string());
 
 /**
@@ -170,7 +181,11 @@ export function parseParticipantArgument(value: string): Record<string, string> 
 /** One predicate for writers, consumers and audit; never infer a model or session from a name. */
 export function participantSchema(
   policy: RepositoryPolicy,
-  options: { sessionName?: boolean; requireModel?: boolean } = {},
+  options: {
+    sessionName?: boolean;
+    requireModel?: boolean;
+    requireProject?: boolean;
+  } = {},
 ) {
   RepositoryPolicySchema.parse(policy);
   return ParticipantFieldsSchema.superRefine((entry, context) => {
@@ -178,6 +193,8 @@ export function participantSchema(
       context.addIssue({ code: 'custom', path: [field], message });
     if (!roles.has(entry.role))
       issue('role', 'role must name a declared participant role');
+    if (entry.event !== undefined && !EPOCH_PARTICIPANT_EVENT.test(entry.event))
+      issue('event', 'event must be open, slice:<N> (N >= 1), or close');
     const instant = `${entry.at.slice(0, 10)}T${entry.at.slice(11, 16)}:00${entry.at.slice(17)}`;
     if (
       !WRITTEN_TIMESTAMP.test(entry.at) ||
@@ -251,9 +268,37 @@ export function participantSchema(
         'address',
         'address is required and must be a route key <machine>:<session>: a row with only a title cannot be answered or opened',
       );
-    for (const field of ['address', 'title']) {
-      const value = field === 'address' ? entry.address : entry.title;
-      if (policy !== 'own-private' && value !== undefined) {
+    if (policy === 'own-private' && entry.project !== undefined && !entry.project.trim())
+      issue('project', 'project must be a non-empty project key');
+    else if (
+      options.requireProject === true &&
+      policy === 'own-private' &&
+      !entry.project?.trim()
+    )
+      issue(
+        'project',
+        'project is required for a private AI participant from the declared participantProjectSince hour',
+      );
+    if (
+      options.requireProject === true &&
+      policy === 'own-private' &&
+      options.sessionName !== true &&
+      entry.address?.trim() &&
+      isRouteKey(entry.address) &&
+      appSessionOf(entry.address) !== null &&
+      !entry.title?.trim()
+    )
+      issue(
+        'title',
+        `title is required: ${entry.address} is an opaque app address, so the thread's name must be written in title`,
+      );
+    const privateFields: readonly ('address' | 'title' | 'project')[] = [
+      'address',
+      'title',
+      'project',
+    ];
+    for (const field of privateFields) {
+      if (policy !== 'own-private' && entry[field] !== undefined) {
         issue(field, `${field} must not appear in a public or client participant record`);
       }
     }
@@ -265,9 +310,13 @@ export function participantForPolicy(
   fields: Record<string, string>,
   policy: RepositoryPolicy,
   at: string,
-  options: { sessionName?: boolean; requireModel?: boolean } = {},
+  options: {
+    sessionName?: boolean;
+    requireModel?: boolean;
+    requireProject?: boolean;
+  } = {},
 ): Participant {
-  const { address, title, ...redacted } = fields;
+  const { address, title, project, ...redacted } = fields;
   const parsed = participantSchema(policy, options).safeParse({
     ...(policy === 'own-private' ? fields : redacted),
     at,

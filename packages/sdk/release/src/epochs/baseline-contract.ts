@@ -1,5 +1,6 @@
 import path from 'node:path';
 import { z } from 'zod';
+import { ParticipantFieldsSchema } from '../../../quality/src/participant-identity.ts';
 import { absolutePath } from '../../../src/absolute-path.ts';
 import { GitShaSchema, Sha256HexSchema, UtcInstantSchema } from '../../../src/index.ts';
 import { ReleaseObservationIdentitySchema } from '../contract/observation.ts';
@@ -31,6 +32,7 @@ export const EpochBaselineSchema = z.strictObject({
   auditNotBefore: UtcInstantSchema,
   cadence: CadenceSchema.optional(),
   scope: EpochScopeSchema,
+  openedBy: ParticipantFieldsSchema.optional(),
 });
 export type EpochBaseline = z.infer<typeof EpochBaselineSchema>;
 

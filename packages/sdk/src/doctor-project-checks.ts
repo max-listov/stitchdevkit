@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
-import type { loadSelf } from './accountability/inspect.ts';
+import type { LoadedReleaseContext } from './accountability/inspect.ts';
 import { readBoundedRegularFileOrNull } from './bounded-file.ts';
 import { resolveConsumerInstallRoots } from './consumer-install-roots.ts';
 import { inspectConsumerSdkDependencies } from './consumer-sdk-dependencies.ts';
@@ -178,13 +178,15 @@ export async function stitchkitInstallationsCheck(
 /** What the project declares of its own checks: the SDK dependencies, the Quality gate and passport, the node programs. */
 export async function projectChecks(
   root: string,
-  loaded: Awaited<ReturnType<typeof loadSelf>>,
+  loaded: LoadedReleaseContext & { attestationPath: string | null },
 ): Promise<{ checks: DoctorCheck[]; nextStep: string | undefined }> {
   const checks: DoctorCheck[] = [];
   const { nextStep, ...dependencies } = await inspectConsumerSdkDependencies(loaded);
   checks.push({ id: 'sdk-dependencies', ...dependencies });
 
-  checks.push(await qualityGateCheck(loaded.attestationPath));
+  if (loaded.attestationPath !== null) {
+    checks.push(await qualityGateCheck(loaded.attestationPath));
+  }
   const passport = await qualityPassportCheck(root);
   if (passport) checks.push(passport);
   checks.push(await shadowedNodeCommandsCheck(root));
@@ -196,7 +198,7 @@ export async function projectChecks(
 /** The package boundaries have lockfiles and the project has a command that verifies it. */
 export async function workspaceChecks(
   root: string,
-  loaded: Awaited<ReturnType<typeof loadSelf>>,
+  loaded: LoadedReleaseContext,
 ): Promise<{
   checks: DoctorCheck[];
   installRoots: readonly string[];

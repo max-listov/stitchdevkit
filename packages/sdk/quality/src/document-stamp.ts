@@ -1,7 +1,8 @@
 import path from 'node:path';
 import { z } from 'zod';
+import { readBoundedRegularFileOrNull } from '../../src/bounded-file.ts';
 import { splitFrontmatter } from '../../src/frontmatter.ts';
-import { precedes } from './backlog-contract-corpus.ts';
+import { parseJsonOrNull } from '../../src/json-text.ts';
 import { participantsOf } from './backlog-contract-journal.ts';
 import { backlogFileLocation } from './backlog-file-location.ts';
 import { effectiveDocumentParticipantPolicy } from './backlog-outbox.ts';
@@ -21,8 +22,11 @@ import {
 import { zoneOffset } from './document-time.ts';
 import { rewriteDocument } from './document-transaction.ts';
 import { declaredVocabulary } from './document-vocabulary.ts';
+import { stripJsonc } from './jsonc.ts';
 import { participantForPolicy } from './participant-identity.ts';
+import { participantPolicyOptionsForStamp } from './participant-identity-audit.ts';
 import { declaredLayout } from './passport-content.ts';
+import { PASSPORT_FILE } from './passport-schema.ts';
 import type { RepositoryPolicy } from './repository-content-contract.ts';
 import { resolveBacklogRoots, resolveDocumentationRoots } from './repository-layout.ts';
 import { DEFAULT_FIELD_ORDER } from './repository-layout-schema.ts';
@@ -49,7 +53,43 @@ import { DEFAULT_FIELD_ORDER } from './repository-layout-schema.ts';
 /** The fields this tool will write, and nothing else in a frontmatter. */
 export const StampableFieldSchema = z.enum(['updated', 'completed', 'created']);
 const JournalHeaderSchema = z.object({ participants: z.unknown().optional() });
+const CallerPassportProjectSchema = z.object({
+  identity: z.object({ project: z.string().trim().min(1) }),
+});
 export type StampableField = z.infer<typeof StampableFieldSchema>;
+
+/**
+ * Read `identity.project` from the calling checkout's `.passport.json` without failing on unrelated
+ * git remotes. Distinguishes "no caller passport found" from "caller passport exists without
+ * `identity.project`" so cross-project callers never inherit the target document's project key.
+ */
+async function readCallerPassportProject(
+  directory: string,
+): Promise<{ found: true; project: string | undefined } | { found: false }> {
+  let current = path.resolve(directory);
+  for (;;) {
+    const candidate = path.join(current, PASSPORT_FILE);
+    let text: string | null = null;
+    try {
+      text = await readBoundedRegularFileOrNull(candidate);
+    } catch {
+      // tolerates: an unreadable ambient passport outside the document checkout falls back to the document passport.
+      return { found: false };
+    }
+    if (text !== null) {
+      const parsed = CallerPassportProjectSchema.safeParse(
+        parseJsonOrNull(stripJsonc(text)),
+      );
+      return {
+        found: true,
+        project: parsed.success ? parsed.data.identity.project : undefined,
+      };
+    }
+    const parent = path.dirname(current);
+    if (parent === current) return { found: false };
+    current = parent;
+  }
+}
 
 /**
  * The fields a caller named, or a refusal that names the one this tool does not write.
@@ -246,8 +286,21 @@ export async function appendParticipant(input: {
   fieldOrder?: readonly string[];
   /** Required without a passport; cannot override the document's declared policy. */
   policy?: RepositoryPolicy;
+  /** Explicit project key override for cross-project tools (e.g. `--project <key>`). */
+  project?: string;
+  /** Calling checkout directory used to auto-populate `project` from its `.passport.json`. */
+  callerDirectory?: string;
 }): Promise<{ file: string; at: string; zone: StampZone; collapsed?: true }> {
-  const order = ['role', 'name', 'harness', 'model', 'address', 'title'];
+  const order = [
+    'role',
+    'event',
+    'name',
+    'harness',
+    'model',
+    'address',
+    'title',
+    'project',
+  ];
   const named = Object.keys(input.fields);
   if (named.length === 0) throw new Error('participant-entry-empty');
   const unknown = named.filter((key) => !order.includes(key));
@@ -315,14 +368,46 @@ export async function appendParticipant(input: {
         declared: Object.hasOwn(parsedHeader, 'participants'),
       });
       const stamp = documentStamp(input.now ?? new Date(), zone.zone);
+      let resolvedFields = input.fields;
+      if (input.project !== undefined) {
+        if (input.fields.project !== undefined && input.fields.project !== input.project)
+          throw new Error(
+            'participant-project-conflict: explicit project conflicts with project in participant fields',
+          );
+        resolvedFields = { ...input.fields, project: input.project };
+      } else if (
+        policy === 'own-private' &&
+        input.fields.name === undefined &&
+        input.fields.project === undefined
+      ) {
+        let autoProject: string | undefined;
+        if (input.callerDirectory !== undefined) {
+          const caller = await readCallerPassportProject(input.callerDirectory);
+          autoProject = caller.found ? caller.project : declaration?.identity.project;
+        } else {
+          autoProject = declaration?.identity.project;
+        }
+        if (autoProject !== undefined) {
+          resolvedFields = { ...input.fields, project: autoProject };
+        }
+      }
       /* From the declared hour the row names its session once; before it, the earlier rule stands. */
-      const sessionNameSince = declaration?.rules?.participantSessionNameSince;
-      const modelRequiredSince = declaration?.rules?.participantModelRequiredSince;
-      const identity = participantForPolicy(input.fields, policy, stamp, {
-        sessionName: sessionNameSince !== undefined && !precedes(stamp, sessionNameSince),
-        requireModel:
-          modelRequiredSince !== undefined && !precedes(stamp, modelRequiredSince),
-      });
+      const identity = participantForPolicy(
+        resolvedFields,
+        policy,
+        stamp,
+        participantPolicyOptionsForStamp(stamp, {
+          ...(declaration?.rules?.participantSessionNameSince === undefined
+            ? {}
+            : { sessionNameSince: declaration.rules.participantSessionNameSince }),
+          ...(declaration?.rules?.participantModelRequiredSince === undefined
+            ? {}
+            : { modelRequiredSince: declaration.rules.participantModelRequiredSince }),
+          ...(declaration?.rules?.participantProjectSince === undefined
+            ? {}
+            : { projectSince: declaration.rules.participantProjectSince }),
+        }),
+      );
       const location =
         governing === null || layout === null || relativeToPassport === null
           ? null
@@ -345,6 +430,8 @@ export async function appendParticipant(input: {
         declaration?.rules?.participantIdentitySince,
         declaration?.rules?.participantSessionNameSince,
         declaration?.rules?.participantModelRequiredSince,
+        declaration?.rules?.participantProjectSince,
+        declaration?.rules?.epochParticipantSince,
         declaration?.rules?.implementedRoleSince,
       ].flatMap((since) => (since === undefined ? [] : [since]));
       /*

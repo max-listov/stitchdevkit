@@ -25,6 +25,11 @@ export const ru: VocabularyWords = {
   audit: 'Аудит',
   epochSummary: ['Итог эпохи', 'Финальная запись'],
   epochReleases: 'Релизы эпохи',
+  epochAttribution: {
+    openedBy: 'открыл',
+    conductedBy: 'провёл',
+    closedBy: 'закрыл',
+  },
   placeholders: [
     'ok',
     'ок',

@@ -16,6 +16,7 @@ const JournalPlaceholderSchema = z.enum([
   'cadence',
   'scope',
   'previousEpochId',
+  'openedBy',
 ]);
 export type JournalPlaceholder = z.infer<typeof JournalPlaceholderSchema>;
 export const JOURNAL_PLACEHOLDER_NAMES: readonly JournalPlaceholder[] =

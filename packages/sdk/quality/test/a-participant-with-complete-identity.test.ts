@@ -57,7 +57,7 @@ test('the private schema retains every supplied fact for every declared role', (
     const entry = { ...full, role, at };
     expect(participantSchema('own-private').parse(entry)).toEqual(entry);
     expect(participantsOf(Bun.YAML.stringify({ participants: [entry] }))).toEqual([
-      { ...entry, who: '', name: '' },
+      { ...entry, who: '', name: '', project: '' },
     ]);
   }
 });
@@ -191,6 +191,7 @@ test('stamp round-trips exact punctuation and preserves the entire older journal
     at,
     who: '',
     name: '',
+    project: 'fixture',
   });
 });
 

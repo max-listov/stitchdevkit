@@ -9,11 +9,14 @@ import {
   readGateAttestation,
 } from '../gate-attestation.ts';
 import {
-  type InstalledRelease,
-  InstalledReleaseRefusal,
-  verifyInstalledRelease,
-} from '../installed-release.ts';
+  discoverNpmDevkitDeclarations,
+  type NpmDevkitDiscovery,
+} from '../installed-npm-declarations.ts';
+import { verifyInstalledNpmRelease } from '../installed-npm-release.ts';
+import { type InstalledRelease, verifyInstalledRelease } from '../installed-release.ts';
+import { InstalledReleaseRefusal } from '../installed-release-refusal.ts';
 import { DEVKIT_PACKAGE_NAME } from '../package-identity.ts';
+import { SemanticVersionSchema } from '../semantic-version.ts';
 import { GitShaSchema, isGitSha, Sha256HexSchema } from '../wire-primitives.ts';
 import { canonicalSourceDigest, gateInputDigest } from './digests.ts';
 import { gateLockFiles } from './gate-lock-paths.ts';
@@ -36,13 +39,24 @@ import { consumerShellCommand, json, metadataOutput, relativeFile } from './supp
  * declaration and evidence, so one repository cannot affect another's status.
  */
 
-type LoadedDependency = {
+type LoadedOriginDependency = {
+  source: 'origin-suite';
   name: string;
   packageFiles: string[];
   version: string;
   sourceSha: string;
   archivePath: string;
 };
+
+type LoadedNpmDependency = {
+  source: 'npm';
+  name: string;
+  packageFiles: string[];
+  version: string;
+  integrity: string | null;
+};
+
+type LoadedDependency = LoadedOriginDependency | LoadedNpmDependency;
 
 /** The consumer's gate as it declares it, with the absolute paths of the files that describe it. */
 export type GateDeclaration = {
@@ -53,19 +67,26 @@ export type GateDeclaration = {
   attestationPath: string;
 };
 
-export type LoadedSelf = GateDeclaration & {
-  receipt: ConsumerReceipt;
-  /** The installed release as the machine verified it, or why it could not be. */
+/** Installed-release state independent of `.devkit/gate.json`, shared by doctor and SDK checks. */
+export type LoadedReleaseContext = {
+  root: string;
+  mode: 'origin-suite' | 'npm';
+  receiptPath: string;
+  receipt: ConsumerReceipt | null;
+  /** The installed release as verified, or why it could not be. */
   release: InstalledRelease | null;
   releaseError: InstalledReleaseRefusal | null;
   dependencies: LoadedDependency[];
 };
+
+export type LoadedSelf = GateDeclaration & LoadedReleaseContext;
 
 export type DependencyStatus = {
   name: string;
   version: string | null;
   sourceSha: string | null;
   artifactSha256: string | null;
+  integrity?: string | null;
   state: ConsumerState;
   details: string[];
 };
@@ -130,7 +151,47 @@ export async function loadGateDeclaration(rootInput: string): Promise<GateDeclar
   };
 }
 
-/** Load the consumer's own receipt, declaration and the release it installs. */
+/** Load installed npm release state for a consumer without requiring `.devkit/gate.json`. */
+export async function loadNpmReleaseContext(
+  rootInput: string,
+  precomputed?: NpmDevkitDiscovery,
+): Promise<LoadedReleaseContext> {
+  const root = path.resolve(rootInput);
+  const receiptPath = relativeFile(root, CONSUMER_RECEIPT_PATH, 'receiptPath');
+  const discovery = precomputed ?? (await discoverNpmDevkitDeclarations(root));
+  let release: InstalledRelease | null = null;
+  let releaseError: InstalledReleaseRefusal | null = null;
+  try {
+    release = await verifyInstalledNpmRelease(root, discovery);
+  } catch (error) {
+    if (!(error instanceof InstalledReleaseRefusal)) throw error;
+    releaseError = error;
+  }
+  const declaredFiles =
+    discovery.status === 'declared'
+      ? discovery.declarations.map((entry) => entry.relative)
+      : ['package.json'];
+  const npmRelease = release?.source === 'npm' ? release : null;
+  return {
+    root,
+    mode: 'npm',
+    receiptPath,
+    receipt: null,
+    release,
+    releaseError,
+    dependencies: [
+      {
+        source: 'npm',
+        name: DEVKIT_PACKAGE_NAME,
+        packageFiles: npmRelease?.packageFiles ?? declaredFiles,
+        version: npmRelease?.version ?? '',
+        integrity: npmRelease?.integrity ?? null,
+      },
+    ],
+  };
+}
+
+/** Load the consumer's own receipt or npm installation, gate declaration and installed release. */
 export async function loadSelf(
   rootInput: string,
   options: { publicKeyPem?: string } = {},
@@ -138,6 +199,16 @@ export async function loadSelf(
   const declaration = await loadGateDeclaration(rootInput);
   const { root } = declaration;
   const receiptFile = await readConsumerReceiptFile(root);
+  if (receiptFile.status === 'absent' && options.publicKeyPem === undefined) {
+    const discovery = await discoverNpmDevkitDeclarations(root);
+    if (discovery.status === 'declared') {
+      const npmContext = await loadNpmReleaseContext(root, discovery);
+      return {
+        ...declaration,
+        ...npmContext,
+      };
+    }
+  }
   if (receiptFile.status !== 'ok') throw receiptFile.cause;
   const receipt = ConsumerReceiptSchema.parse(receiptFile.value);
   let release: InstalledRelease | null = null;
@@ -153,14 +224,16 @@ export async function loadSelf(
     if (!(error instanceof InstalledReleaseRefusal)) throw error;
     releaseError = error;
   }
-  const record = release?.record;
+  const record = release?.source === 'origin-suite' ? release.record : undefined;
   return {
     ...declaration,
+    mode: 'origin-suite',
     receipt,
     release,
     releaseError,
     dependencies: [
       {
+        source: 'origin-suite',
         name: DEVKIT_PACKAGE_NAME,
         packageFiles: receipt.packageFiles,
         version: record?.version ?? '',
@@ -191,24 +264,53 @@ function status(
   state: ConsumerState,
   details: string[],
 ): DependencyStatus {
+  const sourceSha =
+    loaded.source === 'origin-suite' && loaded.sourceSha !== '' ? loaded.sourceSha : null;
   return {
     name: loaded.name,
     version: loaded.version === '' ? null : loaded.version,
-    sourceSha: loaded.sourceSha === '' ? null : loaded.sourceSha,
+    sourceSha,
     artifactSha256: loaded.archiveSha256 ?? null,
+    ...(loaded.source === 'npm' ? { integrity: loaded.integrity } : {}),
     state,
     details,
   };
 }
 
 /**
- * Whether the package files point at the archive the receipt names, and the archive is the one the
- * signed record names. The verification of the record itself is `verifyInstalledRelease`.
+ * Whether the package files point at the archive the receipt names (origin-suite) or pin the exact
+ * verified semantic version (npm). The verification of the release itself is `verifyInstalledRelease`.
  */
 async function inspectDependencyArtifactBinding(
   loaded: LoadedSelf,
   dependency: LoadedDependency,
 ): Promise<string[]> {
+  if (dependency.source === 'npm') {
+    if (loaded.releaseError) return [loaded.releaseError.message];
+    const problems: string[] = [];
+    for (const packageFile of dependency.packageFiles) {
+      const packageFilePath = relativeFile(loaded.root, packageFile, 'packageFiles');
+      try {
+        const packageJson = z
+          .record(z.string(), z.unknown())
+          .parse(await json(packageFilePath));
+        const spec = packageSpec(packageJson, dependency.name);
+        if (
+          !SemanticVersionSchema.safeParse(spec).success ||
+          spec !== dependency.version
+        ) {
+          problems.push(
+            `${packageFile} declares ${dependency.name} as "${spec}", expected exact npm version ${dependency.version}`,
+          );
+        }
+      } catch (cause) {
+        problems.push(
+          `${packageFile}: ${cause instanceof Error ? cause.message : String(cause)}`,
+        );
+      }
+    }
+    return problems;
+  }
   const problems: string[] = [];
   for (const packageFile of dependency.packageFiles) {
     const packageFilePath = relativeFile(loaded.root, packageFile, 'packageFiles');
@@ -241,7 +343,8 @@ async function inspectDependency(
   const problems = await inspectDependencyArtifactBinding(loaded, dependency);
   const bound = {
     ...dependency,
-    archiveSha256: loaded.release?.archiveSha256 ?? null,
+    archiveSha256:
+      loaded.release?.source === 'origin-suite' ? loaded.release.archiveSha256 : null,
   };
   if (problems.length > 0) return status(bound, 'invalid', problems);
   /*

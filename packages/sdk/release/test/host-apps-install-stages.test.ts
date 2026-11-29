@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { mkdir, symlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { runProcess } from '../../../../test/fixtures/run-process.ts';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { renderRuntimeOwnerPlist } from '../src/host-apps/install/darwin-units.ts';
 import {
@@ -67,13 +68,26 @@ describe('the units the installer writes say what they are meant to', () => {
     expect(unit).not.toMatch(/Environment=.*[^%]%[^%]/u);
   });
 
-  test('the runtime owner agent escapes XML and lists the log files only when it has a log root', async () => {
+  test('the runtime owner agent escapes XML, emits AssociatedBundleIdentifiers for the signed bundle, and lists the log files only when it has a log root', async () => {
     const targetRoot = await tempRoot('host-apps-plist-');
     const paths = hostAppsPlatformPaths({
       platform: 'darwin',
       targetRoot,
       homeDirectory: targetRoot,
     });
+    const parsePlist = async (plistXml: string) => {
+      const child = await runProcess(
+        [
+          'python3',
+          '-c',
+          'import plistlib,json,sys; print(json.dumps(plistlib.loads(sys.stdin.buffer.read())))',
+        ],
+        process.cwd(),
+        { stdin: new TextEncoder().encode(plistXml) },
+      );
+      expect(child.exitCode, child.stderr).toBe(0);
+      return JSON.parse(child.stdout);
+    };
     const quiet = renderRuntimeOwnerPlist({
       executable: '/lib/<odd>&"name"/node-read-service',
       paths,
@@ -82,11 +96,31 @@ describe('the units the installer writes say what they are meant to', () => {
       errorLog: null,
     });
     expect(quiet).toContain('/lib/&lt;odd&gt;&amp;&quot;name&quot;/node-read-service');
-    expect(quiet).toContain(
-      `<key>ProgramArguments</key><array><string>${xml(paths.bundleExecutable ?? '')}</string><string>/lib/&lt;odd&gt;&amp;&quot;name&quot;/node-read-service</string></array>`,
-    );
+    const parsedQuiet = await parsePlist(quiet);
+    expect(parsedQuiet.Label).toBe('com.stitchdevkit.runtime-owner');
+    expect(parsedQuiet.AssociatedBundleIdentifiers).toEqual(['com.stitchdevkit.agent']);
+    expect(parsedQuiet.ProgramArguments).toEqual([
+      paths.bundleExecutable,
+      '/lib/<odd>&"name"/node-read-service',
+    ]);
+    expect(parsedQuiet.ThrottleInterval).toBe(1);
+    expect(parsedQuiet.RunAtLoad).toBe(true);
+    expect(parsedQuiet.KeepAlive).toBe(true);
     expect(quiet).not.toContain('StandardOutPath');
     expect(quiet).not.toContain('StandardErrorPath');
+
+    const direct = renderRuntimeOwnerPlist({
+      executable: '/x',
+      bundleExecutable: null,
+      paths,
+      targetRoot: '/',
+      outLog: null,
+      errorLog: null,
+    });
+    const parsedDirect = await parsePlist(direct);
+    expect(parsedDirect.ProgramArguments).toEqual(['/x']);
+    expect(parsedDirect.AssociatedBundleIdentifiers).toBeUndefined();
+
     const logged = renderRuntimeOwnerPlist({
       executable: '/x',
       paths,
@@ -94,10 +128,9 @@ describe('the units the installer writes say what they are meant to', () => {
       outLog: '/logs/out.log',
       errorLog: '/logs/err.log',
     });
-    expect(logged).toContain('<key>StandardOutPath</key><string>/logs/out.log</string>');
-    expect(logged).toContain(
-      '<key>StandardErrorPath</key><string>/logs/err.log</string>',
-    );
+    const parsedLogged = await parsePlist(logged);
+    expect(parsedLogged.StandardOutPath).toBe('/logs/out.log');
+    expect(parsedLogged.StandardErrorPath).toBe('/logs/err.log');
     expect(logged).toContain(`<string>${xml(targetRoot)}</string>`);
   });
 

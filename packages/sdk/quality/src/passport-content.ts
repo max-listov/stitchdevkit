@@ -67,6 +67,7 @@ export function backlogSettingsFromPassport(declaration: Passport): {
   participantIdentitySince?: string;
   participantSessionNameSince?: string;
   participantModelRequiredSince?: string;
+  participantProjectSince?: string;
   participantPolicy?: Passport['identity']['policy'];
   taskBodySince?: string;
   taskEvidenceSince?: string;
@@ -146,6 +147,9 @@ export function backlogSettingsFromPassport(declaration: Passport): {
       : {}),
     ...(rules?.participantModelRequiredSince
       ? { participantModelRequiredSince: rules.participantModelRequiredSince }
+      : {}),
+    ...(rules?.participantProjectSince
+      ? { participantProjectSince: rules.participantProjectSince }
       : {}),
     ...(rules?.vocabulary === undefined ? {} : { vocabulary: rules.vocabulary }),
   };

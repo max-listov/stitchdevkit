@@ -138,10 +138,27 @@ export function inspectTaskRelationGraph(input: {
           JSON.stringify([repository, targetName, entry.kind]),
         ) ?? [];
       if (matches.length !== 1) {
-        issue(
-          matches.length === 0 ? 'unknown-relation-target' : 'ambiguous-relation-target',
-          `Reference ${entry.ref} resolves to ${matches.length} documents`,
-        );
+        if (matches.length === 0) {
+          issue(
+            'unknown-relation-target',
+            `Reference ${entry.ref} resolves to 0 documents`,
+          );
+        } else {
+          const taskMatches = matches.filter((item) => item.kind === 'task');
+          const docMatches = matches.filter((item) => item.kind === 'document');
+          const disambiguatable =
+            entry.kind === undefined &&
+            taskMatches.length === 1 &&
+            docMatches.length >= 1;
+          issue(
+            'ambiguous-relation-target',
+            disambiguatable
+              ? entry.relation === 'part-of'
+                ? `Reference ${entry.ref} resolves to ${matches.length} documents (${matches.map((item) => item.file).join(', ')}); write { ref: ${entry.ref}, relation: part-of, kind: task } to select the task`
+                : `Reference ${entry.ref} resolves to ${matches.length} documents (${matches.map((item) => item.file).join(', ')}); write { ref: ${entry.ref}, relation: ${entry.relation}, kind: task } for the task or use the full document path`
+              : `Reference ${entry.ref} resolves to ${matches.length} documents`,
+          );
+        }
         continue;
       }
       const targetDocument = matches[0];

@@ -7,6 +7,7 @@ import type {
   BacklogFinding,
 } from './backlog-contract-schema.ts';
 import {
+  backlogFileLocation,
   outboxDraftLocation,
   unreadableMarkdownFinding,
 } from './backlog-file-location.ts';
@@ -93,6 +94,7 @@ function auditParticipantIdentity(
     since: settings.participantIdentitySince,
     sessionNameSince: settings.participantSessionNameSince,
     modelRequiredSince: settings.participantModelRequiredSince,
+    projectSince: settings.participantProjectSince,
   });
   const audit = scan.participantIdentity;
   audit.entries += identity.entries;
@@ -121,6 +123,7 @@ function inspectDocument(
   roots: DocumentRoots,
   file: string,
   text: string,
+  nonTaskDocuments: ReadonlySet<string>,
 ): void {
   const { settings } = roots;
   const inspected = inspectBacklogFile({
@@ -131,6 +134,7 @@ function inspectDocument(
     settings,
     tasks: roots.tasks,
     documents: roots.documents,
+    nonTaskDocuments,
   });
   if (inspected.isTask) scan.taskTexts.set(file, text);
   const outboxLocation = inspected.isTask
@@ -198,6 +202,8 @@ export async function scanBacklogDocuments(
     participantIdentity: roots.participantIdentity,
   };
   const seen = new Set<string>();
+  const collected: Array<{ file: string; absolute: string }> = [];
+  const nonTaskDocuments = new Set<string>();
   for (const scanRoot of [...roots.documentationRoots, ...roots.backlogRoots]) {
     const tree = await markdownTree(path.join(roots.root, scanRoot));
     for (const absolute of tree.unreadable) {
@@ -210,16 +216,25 @@ export async function scanBacklogDocuments(
       const file = path.relative(roots.root, absolute);
       if (seen.has(file)) continue;
       seen.add(file);
-      const bytes = await readFile(absolute);
-      const text = bytes.toString('utf8');
-      const registered = roots.rawArtifacts.get(file);
-      if (registered !== undefined) {
-        recordRawArtifact(scan, roots.settings, file, bytes, registered);
-        continue;
+      collected.push({ file, absolute });
+      if (
+        roots.rawArtifacts.has(file) ||
+        backlogFileLocation(file, roots.backlogRoots).kind !== 'task'
+      ) {
+        nonTaskDocuments.add(path.basename(file));
       }
-      auditParticipantIdentity(scan, roots, file, text);
-      inspectDocument(scan, roots, file, text);
     }
+  }
+  for (const { file, absolute } of collected) {
+    const bytes = await readFile(absolute);
+    const text = bytes.toString('utf8');
+    const registered = roots.rawArtifacts.get(file);
+    if (registered !== undefined) {
+      recordRawArtifact(scan, roots.settings, file, bytes, registered);
+      continue;
+    }
+    auditParticipantIdentity(scan, roots, file, text);
+    inspectDocument(scan, roots, file, text, nonTaskDocuments);
   }
   return scan;
 }

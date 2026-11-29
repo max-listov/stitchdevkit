@@ -22,6 +22,11 @@ export const en: VocabularyWords = {
   audit: 'Audit',
   epochSummary: ['Epoch summary', 'Final record'],
   epochReleases: 'Epoch releases',
+  epochAttribution: {
+    openedBy: 'opened by',
+    conductedBy: 'conducted by',
+    closedBy: 'closed by',
+  },
   placeholders: [
     'ok',
     'okay',

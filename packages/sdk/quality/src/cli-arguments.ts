@@ -6,6 +6,7 @@
 const FLAGS = [
   '--participant',
   '--participant-policy',
+  '--project',
   '--report',
   '--fields',
   '--keys',

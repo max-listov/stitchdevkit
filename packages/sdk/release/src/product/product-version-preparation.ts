@@ -2,10 +2,13 @@ import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
 import { CONSUMER_RECEIPT_PATH } from '../../../src/accountability/schemas.ts';
-import { canonicalJson, commandText, runFiniteCommand } from '../../../src/index.ts';
+import { canonicalJson } from '../../../src/index.ts';
 import { parseJsonOrNull } from '../../../src/json-text.ts';
-import { REPOSITORY_CONTENT_MAX_BYTES } from '../engine/command.ts';
 import { RequestedComponentsSchema } from '../plan/component-selection.ts';
+import {
+  assertCommittedReleaseContentFits,
+  assertProductReleaseContentFits,
+} from '../release/content-bounds.ts';
 import { type ReleaseUnit, ReleaseUnitSchema } from '../release/unit-contract.ts';
 import {
   changelogSectionOf,
@@ -20,6 +23,13 @@ import {
   PRODUCT_VERSION_COMMIT_FORMAT,
   productVersionCommitMessage,
 } from './product-version-commit.ts';
+import {
+  productVersionGit as git,
+  namedSources,
+  publishProductVersion as publish,
+  runProductVersionGit as run,
+  taggedCommit,
+} from './product-version-git.ts';
 
 /**
  * Names committed product source before the node's gates. An annotated tag binds the selected
@@ -66,83 +76,6 @@ function candidateTagMessage(unit: ReleaseUnit, version: string, components?: st
       );
 }
 
-interface GitResult {
-  code: number;
-  out: string;
-  error: string;
-}
-
-async function run(
-  root: string,
-  args: string[],
-  options: { trim?: boolean } = {},
-): Promise<GitResult> {
-  const result = await runFiniteCommand({
-    argv: ['git', ...args],
-    cwd: root,
-    // The version commit is authored with whatever identity the operator's git configuration
-    // gives; a declared empty environment has no HOME and no configuration to read.
-    environment: 'ambient',
-    descendants: 'terminate-after-leader',
-    output: { capture: { maxBytes: REPOSITORY_CONTENT_MAX_BYTES } },
-    timeoutMs: 60_000,
-  });
-  if (result.exitCode === null)
-    throw new Error(
-      `product-version-git-failed: git ${args[0]}: terminated by ${result.signal}`,
-    );
-  return {
-    code: result.exitCode,
-    out: commandText(result, 'stdout', { trim: options.trim ?? true }),
-    error: commandText(result, 'stderr', { trim: true }),
-  };
-}
-
-async function git(
-  root: string,
-  args: string[],
-  options: { trim?: boolean } = {},
-): Promise<string> {
-  const result = await run(root, args, options);
-  if (result.code !== 0)
-    throw new Error(`product-version-git-failed: git ${args[0]}: ${result.error}`);
-  return result.out;
-}
-
-/**
- * The commits whose proof admits a name for `head`: `head` itself, and for a version commit of
- * this unit — its tag on it, and nothing changed from its first parent but the unit's own manifest,
- * members and changelog — also that parent, whose source the version commit only numbers. Named
- * again with another composition, it is admitted by a gate of either.
- */
-async function namedSources(
-  root: string,
-  unit: ReleaseUnit,
-  head: string,
-  tagged: string | null,
-): Promise<string[]> {
-  if (tagged !== head) return [head];
-  const parent = await run(root, ['rev-parse', '--verify', '--quiet', `${head}^1`]);
-  if (parent.code !== 0) return [head];
-  const changed = (await git(root, ['diff', '--name-only', '-z', parent.out, head]))
-    .split('\0')
-    .filter(Boolean);
-  const own = new Set([...unit.members, unit.manifest, unit.changelog]);
-  return changed.length > 0 && changed.every((file) => own.has(file))
-    ? [head, parent.out]
-    : [head];
-}
-
-async function taggedCommit(root: string, tag: string): Promise<string | null> {
-  const result = await run(root, [
-    'rev-parse',
-    '--verify',
-    '--quiet',
-    `refs/tags/${tag}^{commit}`,
-  ]);
-  return result.code === 0 ? result.out : null;
-}
-
 /**
  * The commit a committed release of `head` deploys.
  *
@@ -176,82 +109,6 @@ function withVersion(text: string, from: string, to: string): string {
   const pattern = new RegExp(`("version"\\s*:\\s*")${from.replaceAll('.', '\\.')}(")`);
   if (!pattern.test(text)) throw new Error('product-version-manifest-unwritable');
   return text.replace(pattern, `$1${to}$2`);
-}
-
-async function publish(
-  root: string,
-  branch: string,
-  sha: string,
-  tag: string,
-  options?: { resume: () => Promise<void> } | { observe: true },
-): Promise<void> {
-  const remotes = (await git(root, ['remote'])).split('\n');
-  if (!remotes.includes('origin')) {
-    if (options && 'observe' in options)
-      throw new Error('product-candidate-not-published: origin is missing');
-    return;
-  }
-  const branchRef = `refs/heads/${branch}`;
-  const tagRef = `refs/tags/${tag}`;
-  const [tagObject, commit] = (
-    await git(root, ['--no-replace-objects', 'rev-parse', tagRef, `${tagRef}^{commit}`])
-  ).split('\n');
-  if (!tagObject || commit !== sha)
-    throw new Error(`product-version-tag-moved: ${tagRef} does not name ${sha}`);
-  let branchSource = sha;
-  if (options) {
-    const refs = (
-      await git(root, ['ls-remote', '--refs', 'origin', branchRef, tagRef])
-    ).split('\n');
-    const publishedBranch = refs
-      .find((row) => row.endsWith(`\t${branchRef}`))
-      ?.split('\t')[0];
-    const tagMatches = refs.includes(`${tagObject}\t${tagRef}`);
-    if ('observe' in options) {
-      if (publishedBranch !== sha || !tagMatches)
-        throw new Error(
-          `product-candidate-not-published: origin must hold ${branchRef} at ${sha} and ${tagRef} at ${tagObject}`,
-        );
-      return;
-    }
-    if (publishedBranch && publishedBranch !== sha) {
-      // A different clone may have advanced the branch since this clone last fetched.
-      const present = await run(root, [
-        '--no-replace-objects',
-        'cat-file',
-        '-e',
-        `${publishedBranch}^{commit}`,
-      ]);
-      if (present.code !== 0)
-        await git(root, [
-          'fetch',
-          '--quiet',
-          '--no-tags',
-          '--no-write-fetch-head',
-          '--refmap=',
-          'origin',
-          publishedBranch,
-        ]);
-      const descendant = await run(root, [
-        '--no-replace-objects',
-        'merge-base',
-        '--is-ancestor',
-        sha,
-        publishedBranch,
-      ]);
-      if (descendant.code === 0) branchSource = publishedBranch;
-    }
-    if (publishedBranch === branchSource && tagMatches) return;
-    await options.resume();
-  }
-  await git(root, [
-    'push',
-    '--quiet',
-    '--atomic',
-    'origin',
-    `${branchSource}:${branchRef}`,
-    `${tagObject}:${tagRef}`,
-  ]);
 }
 
 /**
@@ -369,6 +226,12 @@ export async function prepareProductReleaseVersion(input: {
     };
   }
   if (tagged === null) {
+    await assertCommittedReleaseContentFits({
+      repositoryRoot: root,
+      headSha: head,
+      unit,
+      version,
+    });
     await admit([head]);
     await git(root, ['tag', '-a', tag, '-m', message, head]);
     await publish(root, input.branch, head, tag);
@@ -425,6 +288,19 @@ export async function prepareProductReleaseVersion(input: {
       },
       by: 'naming',
     });
+  const nextManifestText = withVersion(
+    await readFile(path.join(root, unit.manifest), 'utf8'),
+    version,
+    next,
+  );
+  await assertProductReleaseContentFits({
+    repositoryRoot: root,
+    headSha: head,
+    unit,
+    version: next,
+    manifestText: nextManifestText,
+    changelogText: preparedNotes,
+  });
   await admit(await namedSources(root, unit, head, tagged));
   if (await git(root, ['status', '--porcelain', '--', ...own]))
     throw new Error(

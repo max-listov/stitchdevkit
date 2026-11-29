@@ -91,6 +91,7 @@ test('calendar plist parses as native XML, preserves spaced paths and supplies h
   );
   const parsed = JSON.parse(child.stdout);
   expect(child.exitCode).toBe(0);
+  expect(parsed.AssociatedBundleIdentifiers).toEqual(['com.stitchdevkit.agent']);
   expect(parsed.ProgramArguments).toEqual([bundleExecutable, launcher]);
   expect(parsed.StandardOutPath).toBe(log);
   expect(parsed.StandardErrorPath).toBe(log);
@@ -103,6 +104,13 @@ test('calendar plist parses as native XML, preserves spaced paths and supplies h
   expect(parsed.RunAtLoad).toBe(false);
   expect(parsed.KeepAlive).toBe(false);
   expect(parsed.EnvironmentVariables.PATH).toContain(`${homeDirectory}/.bun/bin`);
+
+  const unwrapped = renderNodeUpdateLaunchAgent({
+    homeDirectory,
+    binRoot,
+    launcher: { path: launcher, log },
+  });
+  expect(unwrapped).not.toContain('AssociatedBundleIdentifiers');
   expect(() =>
     renderNodeUpdateLaunchAgent({ homeDirectory: '/Users/bad\nname', binRoot }),
   ).toThrow();
@@ -804,4 +812,64 @@ test('rollback after terminal migration from a previous plist restores the file 
   const verbs = node.launchd.calls.map((args) => args[0]);
   expect(verbs.filter((verb) => verb === 'bootout')).toHaveLength(2);
   expect(verbs.filter((verb) => verb === 'bootstrap')).toHaveLength(2);
+});
+
+test('migrating an unattributed bundle-wrapped plist reloads launchd via bootout + bootstrap from a terminal and defers self-bootout when running as the job', async () => {
+  const node = await fixture();
+  const plistPath = node.paths.updateUnit ?? '';
+  const unattributedBundlePlist = renderNodeUpdateLaunchAgent({
+    binRoot: node.paths.binRoot,
+    homeDirectory: path.resolve(node.paths.binRoot, '../..'),
+    launcher: {
+      path: node.paths.updateLauncher ?? '',
+      log: node.paths.updateLog ?? '',
+      bundleExecutable: node.paths.bundleExecutable,
+      associatedBundleIdentifiers: null,
+    },
+  });
+  expect(unattributedBundlePlist).not.toContain('AssociatedBundleIdentifiers');
+  await mkdir(path.dirname(plistPath), { recursive: true });
+  await writeFile(plistPath, unattributedBundlePlist);
+  node.launchd.state.loaded = true;
+
+  // Read-only scheduler check flags the missing AssociatedBundleIdentifiers cleanly.
+  const beforeStatus = await readNodeUpdateScheduler({
+    platform: 'darwin',
+    targetRoot: node.targetRoot,
+    homeDirectory: node.homeDirectory,
+    capture: node.launchd.controller.capture,
+  });
+  expect(beforeStatus.status).toBe('conflict');
+  expect(beforeStatus.detail).toContain('AssociatedBundleIdentifiers');
+
+  // Running as the job itself writes the updated plist but defers bootout without killing itself.
+  const selfPrepared = await prepareNodeUpdateLaunchAgent({
+    paths: node.paths,
+    uid,
+    activate: true,
+    controller: node.launchd.controller,
+    onRollback: () => {},
+    runningAsTheJob: true,
+  });
+  const selfOutcome = await selfPrepared.activate();
+  expect(selfOutcome.status).toBe('conflict');
+  expect(selfOutcome.detail).toContain('could not boot itself out');
+  expect(node.launchd.calls.map((args) => args[0])).not.toContain('bootout');
+
+  // Restore unattributed plist and run terminal convergence: rewrites plist AND reloads via bootout + bootstrap.
+  await writeFile(plistPath, unattributedBundlePlist);
+  node.launchd.calls.splice(0);
+  const terminalResult = await node.install();
+  expect(terminalResult.status).toBe('scheduled');
+  expect(await readFile(plistPath, 'utf8')).toContain(
+    '<key>AssociatedBundleIdentifiers</key><array>\n<string>com.stitchdevkit.agent</string>\n</array>',
+  );
+  const verbs = node.launchd.calls.map((args) => args[0]);
+  expect(verbs).toContain('bootout');
+  expect(verbs).toContain('bootstrap');
+
+  // Re-running install when plist already matches performs no bootout/bootstrap.
+  node.launchd.calls.splice(0);
+  expect((await node.install()).status).toBe('scheduled');
+  expect(node.launchd.calls.every((args) => args[0] === 'print')).toBe(true);
 });

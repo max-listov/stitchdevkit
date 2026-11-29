@@ -7,7 +7,19 @@ import {
 import { doctorConsumer } from './doctor.ts';
 import { describeRunQueueScripts, inspectRunQueueScripts } from './doctor-run-queue.ts';
 
+const USAGE = [
+  'Usage:',
+  '  devkit-doctor [consumer-root] [--json] [--suite <manifest-path>]',
+  '  devkit-doctor --backlogs <project-root...> [--json]',
+  '  devkit-doctor --run-queue <project-root...> [--json]',
+  '  devkit-doctor --help',
+].join('\n');
+
 const args = Bun.argv.slice(2);
+if (args.includes('--help') || args.includes('-h')) {
+  console.log(USAGE);
+  process.exit(0);
+}
 if (args[0] === '--backlogs') {
   const roots = args.slice(1).filter((argument) => argument !== '--json');
   if (roots.length === 0 || roots.some((root) => root.startsWith('--')))

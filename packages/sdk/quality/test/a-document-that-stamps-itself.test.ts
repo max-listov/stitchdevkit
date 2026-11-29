@@ -319,7 +319,8 @@ describe('the journal row nobody types by hand', () => {
     const entry = lines.indexOf('  - role: implemented');
     expect(entry).toBeGreaterThan(lines.indexOf('    at: 2026-09-15 08:33 +07:00'));
     expect(entry).toBeLessThan(lines.indexOf('tags: [one]'));
-    expect(lines[entry + 5]).toBe('    at: 2026-09-15 13:43 +07:00');
+    expect(lines[entry + 5]).toBe('    project: test');
+    expect(lines[entry + 6]).toBe('    at: 2026-09-15 13:43 +07:00');
   });
 
   test('a later field with indented lines of its own does not swallow the row', async () => {
@@ -753,6 +754,7 @@ x
       '    model: Example model',
       '    address: dev:example',
       '    title: Example session',
+      '    project: test',
       '    at: 2026-09-15 16:22 +07:00',
       'tags: [one]',
     ]);

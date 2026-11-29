@@ -4,17 +4,29 @@ description: Self-verification, a single gate attestation and receipt schema 5 w
 type: architecture
 status: active
 created: 2026-08-09
-updated: 2026-11-24 22:58 +08:00
+updated: 2026-11-29 12:06 +08:00
 ---
 
 # Consumer accountability
 
-An installed release is verified by `verifyInstalledRelease({ root })`: the signed record in the receipt
-is checked with a key the machine approved, is not revoked, names the sha256 of the archive, and the archive in place
-matches it (`receipt-layout`, `origin-key-unavailable`, `release-record-corrupt`,
-`release-foreign-key`, `release-signature-invalid`, `release-revoked`, `archive-missing`,
-`archive-mismatch`, `pin-points-elsewhere`). The consumer's tests no longer hold a literal digest:
-the approval is a signature, not a value a person edits on every upgrade. The dependency state
+An installed release is verified by `verifyInstalledRelease({ root })` in one of two explicit modes:
+
+- **Origin-suite mode (`.devkit/dependencies.json` present):** the signed record in the receipt
+  is checked with a key the machine approved, is not revoked, names the sha256 of the archive, and the archive in place
+  matches it (`receipt-layout`, `origin-key-unavailable`, `release-record-corrupt`,
+  `release-foreign-key`, `release-signature-invalid`, `release-revoked`, `archive-missing`,
+  `archive-mismatch`, `pin-points-elsewhere`).
+- **Registry npm mode (`.devkit/dependencies.json` absent and at least one root, workspace or standalone boundary `package.json` declares `stitchdevkit` without a `file:` specifier):**
+  every declaring `package.json` (including independent non-workspace release boundaries such as `scripts/release/package.json`) must pin the same exact semantic version in one dependency section,
+  every boundary's `bun.lock` must lock that exact version in the matching section with a valid npm SRI integrity hash and no stale or conflicting copy,
+  and `node_modules/stitchdevkit/package.json` for every declaring manifest must resolve inside the consumer root and match that exact version
+  (`npm-manifest-unreadable`, `npm-spec-invalid`, `npm-version-not-exact`, `npm-version-mismatch`,
+  `npm-lockfile-missing`, `npm-lockfile-invalid`, `npm-lockfile-mismatch`, `npm-package-missing`,
+  `npm-installed-version-mismatch`). No local `.tgz` archive or `/etc/stitchdevkit/origin-profile.json` is required.
+
+The consumer's tests no longer hold a literal digest:
+the approval is a signature (in origin-suite mode) or the exact pinned semver and lockfile integrity (in npm mode),
+not a value a person edits on every upgrade. The dependency state
 in `inspectSelf` — `verified`, `stale` or `unverified` — is taken only from the local attestation
 written by a gate run.
 The updater has structured `--json` output with `result.mode`, `staleReferences` and
@@ -22,10 +34,10 @@ The updater has structured `--json` output with `result.mode`, `staleReferences`
 and approving a new digest stays a separate review, not a regex over the error text.
 
 The accountability API lives in `stitchdevkit`. The library does not know consumers:
-each consumer owns its own `.devkit/gate.json`, `.devkit/gates.json` and
-`.devkit/dependencies.json`.
+each consumer owns its own `.devkit/gate.json` and `.devkit/gates.json`, plus
+`.devkit/dependencies.json` when using `origin-suite` mode (npm consumers omit `.devkit/dependencies.json`).
 
-Of these three, two live in Git. An attestation is the result of one run in one working tree:
+Of these files, `.devkit/gate.json` (and `.devkit/dependencies.json` in `origin-suite` mode) live in Git. An attestation is the result of one run in one working tree:
 committed, it becomes a claim that every later clone inherits without running
 anything, and its timestamps turn every local run into a diff. So the declared
 `attestationPath` must be in `.gitignore`, and `consumer:doctor` refuses with a blocking finding
@@ -194,9 +206,13 @@ not in UTF-8 is named in the refusal (`gate-freshness-path-not-utf8: bad\xff.txt
 | `needs-update` | a reserved API state for a managed dependency that requires a new suite version |
 | `invalid` | the package spec, manifest or archive checksum violates the receipt contract |
 
-An artifact counts as valid only if every declared package file holds exactly one
+In `origin-suite` mode, an artifact counts as valid only if every declared package file holds exactly one
 dependency spec, it is a `file:` reference to a manifest-controlled archive, and the SHA-256
-of the archive matches the manifest.
+of the archive matches the manifest. In `npm` mode, it counts as valid only if every declaring
+`package.json` across root, workspaces and standalone boundaries pins the same exact semantic version
+in one dependency section, every boundary's `bun.lock` locks that exact version and section with a
+consistent npm SRI integrity hash, and each resolved `node_modules/stitchdevkit/package.json` inside
+the consumer root matches that exact version.
 
 `doctorConsumer` separates blocking update prerequisites from advisory target-adoption
 checks. The presence of the exact managed package set, lockfiles, the verification entrypoint and an intact

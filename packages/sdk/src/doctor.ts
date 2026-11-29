@@ -1,7 +1,12 @@
 import path from 'node:path';
 import { z } from 'zod';
-import { inspectSelf, loadSelf } from './accountability/inspect.ts';
+import {
+  inspectSelf,
+  loadNpmReleaseContext,
+  loadSelf,
+} from './accountability/inspect.ts';
 import { readConsumerReceiptFile } from './accountability/receipt-read.ts';
+import { CONSUMER_GATE_DECLARATION_PATH } from './accountability/schemas.ts';
 import {
   attestationCheck,
   layoutChecks,
@@ -12,13 +17,84 @@ import { installedReleaseChecks } from './doctor-release-checks.ts';
 import {
   type ConsumerDoctorResult,
   ConsumerDoctorResultSchema,
+  fileState,
   unreadableReason,
 } from './doctor-schema.ts';
+import {
+  discoverNpmDevkitDeclarations,
+  type NpmDevkitDiscovery,
+} from './installed-npm-declarations.ts';
+import { InstalledReleaseRefusal } from './installed-release-refusal.ts';
 import { verifyDevKitSuite } from './suite.ts';
 
 /** The optional key as the argument the readers take, so an absent one stays absent. */
 function keyOption(publicKeyPem: string | undefined): { publicKeyPem?: string } {
   return publicKeyPem === undefined ? {} : { publicKeyPem };
+}
+
+function singleDependencyVersion(
+  dependencies: ReadonlyArray<{ version: string }>,
+): string | null {
+  const versions = [
+    ...new Set(
+      dependencies.map((entry) => entry.version).filter((value) => value !== ''),
+    ),
+  ];
+  return versions.length === 1 ? (versions[0] ?? null) : null;
+}
+
+/** Run doctor checks for an npm consumer that has not declared `.devkit/gate.json` yet. */
+async function doctorNpmWithoutGate(input: {
+  root: string;
+  nodeRoot?: string;
+  discovery: NpmDevkitDiscovery;
+  gateState: Exclude<Awaited<ReturnType<typeof fileState>>, { status: 'ok' }>;
+}): Promise<ConsumerDoctorResult> {
+  const { root, nodeRoot, discovery, gateState } = input;
+  const loaded = await loadNpmReleaseContext(root, discovery);
+  const checks: ConsumerDoctorResult['checks'] = [
+    ...(await installedReleaseChecks(root, loaded)),
+  ];
+  const project = await projectChecks(root, { ...loaded, attestationPath: null });
+  checks.push(...project.checks);
+  const workspace = await workspaceChecks(root, loaded);
+  checks.push(...workspace.checks);
+  checks.push(...(await operationalChecks(root, nodeRoot)));
+  checks.push({
+    id: 'gate-declaration',
+    status: 'failed',
+    blocking: true,
+    detail:
+      gateState.status === 'absent'
+        ? `${CONSUMER_GATE_DECLARATION_PATH} is missing; declare the consumer gate commands before running devkit-verify --gate`
+        : `${CONSUMER_GATE_DECLARATION_PATH} cannot be read (${unreadableReason(gateState.cause)})`,
+  });
+  const currentVersion = singleDependencyVersion(loaded.dependencies);
+  if (workspace.installRoots.some((installRoot) => installRoot !== root)) {
+    checks.push(
+      ...(await layoutChecks({
+        root,
+        installRoots: workspace.installRoots,
+        rootScripts: workspace.rootScripts,
+        loaded,
+        currentVersion,
+      })),
+    );
+  }
+  const blockingFailure = checks.find(
+    (check) => check.blocking && check.status === 'failed',
+  );
+  return ConsumerDoctorResultSchema.parse({
+    schemaVersion: 1,
+    state: 'adopted-unverified',
+    ready: false,
+    currentVersion,
+    targetVersion: null,
+    checks,
+    nextCommand:
+      blockingFailure?.detail ??
+      `declare the consumer gate in ${CONSUMER_GATE_DECLARATION_PATH}`,
+  });
 }
 
 /** Read-only adoption and next-update readiness check for one consumer tree. */
@@ -32,7 +108,42 @@ export async function doctorConsumer(input: {
 }): Promise<ConsumerDoctorResult> {
   const root = path.resolve(input.root);
   const receiptFile = await readConsumerReceiptFile(root);
-  if (receiptFile.status !== 'ok') {
+  let npmDiscovery: NpmDevkitDiscovery | null = null;
+  if (receiptFile.status === 'absent' && input.publicKeyPem === undefined) {
+    try {
+      npmDiscovery = await discoverNpmDevkitDeclarations(root);
+    } catch (error) {
+      if (!(error instanceof InstalledReleaseRefusal)) throw error;
+      return ConsumerDoctorResultSchema.parse({
+        schemaVersion: 1,
+        state: 'adopted-unverified',
+        ready: false,
+        currentVersion: null,
+        targetVersion: null,
+        checks: [
+          {
+            id: 'installed-release',
+            status: 'failed',
+            blocking: true,
+            detail: error.message,
+          },
+        ],
+        nextCommand: error.message,
+      });
+    }
+    if (npmDiscovery.status === 'declared') {
+      const gateState = await fileState(path.join(root, CONSUMER_GATE_DECLARATION_PATH));
+      if (gateState.status !== 'ok') {
+        return await doctorNpmWithoutGate({
+          root,
+          nodeRoot: input.nodeRoot,
+          discovery: npmDiscovery,
+          gateState,
+        });
+      }
+    }
+  }
+  if (receiptFile.status !== 'ok' && npmDiscovery?.status !== 'declared') {
     return ConsumerDoctorResultSchema.parse({
       schemaVersion: 1,
       state: 'not-adopted',
@@ -54,28 +165,30 @@ export async function doctorConsumer(input: {
     });
   }
 
-  const layout = z
-    .looseObject({ schemaVersion: z.number() })
-    .safeParse(receiptFile.value);
-  if (!layout.success || layout.data.schemaVersion !== 6) {
-    return ConsumerDoctorResultSchema.parse({
-      schemaVersion: 1,
-      state: 'adopted-unverified',
-      ready: false,
-      currentVersion: null,
-      targetVersion: null,
-      checks: [
-        {
-          id: 'receipt-layout',
-          status: 'failed',
-          blocking: true,
-          detail: layout.success
-            ? `.devkit/dependencies.json is schema ${layout.data.schemaVersion}; the current layout is schema 6, written by the consumer update`
-            : '.devkit/dependencies.json is not a receipt',
-        },
-      ],
-      nextCommand: `devkit consumer-update ${root}`,
-    });
+  if (receiptFile.status === 'ok') {
+    const layout = z
+      .looseObject({ schemaVersion: z.number() })
+      .safeParse(receiptFile.value);
+    if (!layout.success || layout.data.schemaVersion !== 6) {
+      return ConsumerDoctorResultSchema.parse({
+        schemaVersion: 1,
+        state: 'adopted-unverified',
+        ready: false,
+        currentVersion: null,
+        targetVersion: null,
+        checks: [
+          {
+            id: 'receipt-layout',
+            status: 'failed',
+            blocking: true,
+            detail: layout.success
+              ? `.devkit/dependencies.json is schema ${layout.data.schemaVersion}; the current layout is schema 6, written by the consumer update`
+              : '.devkit/dependencies.json is not a receipt',
+          },
+        ],
+        nextCommand: `devkit consumer-update ${root}`,
+      });
+    }
   }
   const loaded = await loadSelf(root, keyOption(input.publicKeyPem));
   const checks: ConsumerDoctorResult['checks'] = [
@@ -89,8 +202,7 @@ export async function doctorConsumer(input: {
   checks.push(await attestationCheck(root, loaded.attestationPath));
 
   const inspection = await inspectSelf({ root, ...keyOption(input.publicKeyPem) });
-  const versions = [...new Set(loaded.dependencies.map((entry) => entry.version))];
-  const currentVersion = versions.length === 1 ? (versions[0] ?? null) : null;
+  const currentVersion = singleDependencyVersion(loaded.dependencies);
 
   /*
    * The release boundary is whichever managed install root is not the consumer

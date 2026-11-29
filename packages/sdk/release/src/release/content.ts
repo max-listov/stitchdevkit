@@ -1,9 +1,11 @@
 import { z } from 'zod';
-import { sha256Hex } from '../../../src/canonical-json.ts';
 import { commandText, GitShaSchema, runFiniteCommand } from '../../../src/index.ts';
 import { REPOSITORY_CONTENT_MAX_BYTES } from '../engine/command.ts';
 import { ProductVersionSchema, parseProductVersion } from '../product/product-version.ts';
-import { readChangelogSections } from './changelog.ts';
+import {
+  buildReleaseUnitContent,
+  ReleasePassportIdentitySchema,
+} from './content-bounds.ts';
 import {
   type ReleaseContent,
   type ReleaseContentDeclaration,
@@ -15,9 +17,6 @@ import { ReleaseUnitSchema } from './unit-contract.ts';
 const ManifestSchema = z.object({ version: ProductVersionSchema });
 const SourceDeclarationSchema = z.object({
   releaseUnits: z.array(ReleaseUnitSchema).min(1).max(32).optional(),
-});
-const PassportSchema = z.object({
-  identity: z.object({ repositoryId: z.string().min(1).max(200) }),
 });
 
 export class ReleaseContentSourceUnavailableError extends Error {
@@ -44,14 +43,6 @@ async function sourceFile(root: string, sha: string, file: string): Promise<stri
   return commandText(result, 'stdout', { trim: false });
 }
 
-function fileIdentity(file: string, bytes: string) {
-  return {
-    path: file,
-    sha256: sha256Hex(bytes),
-    bytes: Buffer.byteLength(bytes),
-  };
-}
-
 /** Freeze author-owned units from exact committed bytes, including their notes. */
 export async function readReleaseContent(input: {
   repositoryRoot: string;
@@ -60,7 +51,7 @@ export async function readReleaseContent(input: {
 }): Promise<ReleaseContent> {
   const sha = GitShaSchema.parse(input.sha);
   const declaration = ReleaseContentDeclarationSchema.parse(input.declaration);
-  const passport = PassportSchema.parse(
+  const passport = ReleasePassportIdentitySchema.parse(
     JSON.parse(await sourceFile(input.repositoryRoot, sha, '.passport.json')),
   );
   const units = await Promise.all(
@@ -78,21 +69,12 @@ export async function readReleaseContent(input: {
         if (value.version !== version)
           throw new Error(`release-content-lockstep-mismatch: ${member}`);
       }
-      const section = readChangelogSections(changelog).find(
-        (entry) => entry.version === version,
-      );
-      return {
+      return buildReleaseUnitContent({
         unit,
         version,
-        manifest: fileIdentity(unit.manifest, manifest),
-        changelog: fileIdentity(unit.changelog, changelog),
-        notes:
-          section === undefined
-            ? { status: 'not-declared' }
-            : section.notes === ''
-              ? { status: 'empty' }
-              : { status: 'declared', text: section.notes },
-      };
+        manifestText: manifest,
+        changelogText: changelog,
+      });
     }),
   );
   return ReleaseContentSchema.parse({

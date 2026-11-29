@@ -95,12 +95,12 @@ describe('every run records its boundary-verified launcher', () => {
       parent: null,
     });
 
-    const provenStitchmux = await resolveVerifiedRunLauncher({
+    const provenStitchMux = await resolveVerifiedRunLauncher({
       env: { STITCHMUX_SESSION: 'agent-2', STITCHMUX_ADDRESS: 'node-b:agent-2' },
       project: null,
       readCgroup: () => '/workload.slice/stitchmux-session-deadbeef-1.scope',
     });
-    expect(provenStitchmux).toEqual({
+    expect(provenStitchMux).toEqual({
       launcher: 'stitchmux',
       id: 'deadbeef-1',
       label: 'node-b:agent-2',

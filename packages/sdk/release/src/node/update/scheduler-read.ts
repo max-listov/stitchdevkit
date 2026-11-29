@@ -57,6 +57,18 @@ export async function readNodeUpdateScheduler(
           ...(bundleExecutable ? { bundleExecutable } : {}),
         },
       });
+      const previousBundle = bundleExecutable
+        ? renderNodeUpdateLaunchAgent({
+            binRoot: paths.binRoot,
+            homeDirectory,
+            launcher: {
+              path: launcher,
+              log,
+              bundleExecutable,
+              associatedBundleIdentifiers: null,
+            },
+          })
+        : null;
       const previousShell = renderNodeUpdateLaunchAgent({
         binRoot: paths.binRoot,
         homeDirectory,
@@ -66,6 +78,11 @@ export async function readNodeUpdateScheduler(
         binRoot: paths.binRoot,
         homeDirectory,
       });
+      if (installed === previousBundle)
+        return result(
+          'conflict',
+          'The LaunchAgent on disk lacks AssociatedBundleIdentifiers for the signed StitchDevKit bundle. Run `devkit-apps-install` from a terminal to replace it.',
+        );
       if (installed === previousDirect || installed === previousShell)
         return result(
           'conflict',

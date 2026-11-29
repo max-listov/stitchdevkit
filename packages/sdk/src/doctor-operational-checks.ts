@@ -1,7 +1,7 @@
 import { readFile, readlink } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
-import type { loadSelf } from './accountability/inspect.ts';
+import type { LoadedReleaseContext } from './accountability/inspect.ts';
 import { metadataOutput } from './accountability/support.ts';
 import { inspectConsumerLayout } from './consumer-layout.ts';
 import { type DoctorCheck, fileState, unreadableReason } from './doctor-schema.ts';
@@ -249,7 +249,7 @@ export async function layoutChecks(input: {
   root: string;
   installRoots: readonly string[];
   rootScripts: Record<string, string>;
-  loaded: Awaited<ReturnType<typeof loadSelf>>;
+  loaded: LoadedReleaseContext;
   currentVersion: string | null;
 }): Promise<DoctorCheck[]> {
   const { root, installRoots, rootScripts, loaded, currentVersion } = input;

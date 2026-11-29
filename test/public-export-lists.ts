@@ -185,6 +185,9 @@ export const CORE_ROOT: PublicList = {
   assertPackedPackageContract: null,
   assertSuiteManifestIntact: null,
   verifyInstalledRelease: null,
+  InstalledRelease: null,
+  OriginInstalledRelease: SIGNATURE_TYPE,
+  NpmInstalledRelease: SIGNATURE_TYPE,
   restoreDevkitArchive: null,
   publishHostedArchive: null,
   InstalledReleaseRefusal:

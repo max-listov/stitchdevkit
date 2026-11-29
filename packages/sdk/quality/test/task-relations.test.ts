@@ -3,6 +3,7 @@ import { mkdir, symlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { inspectBacklogContract } from '../src/backlog-contract.ts';
+import { repairBacklogContract } from '../src/backlog-contract-repair.ts';
 import { describeBacklogContract } from '../src/backlog-contract-report.ts';
 import {
   inspectTaskRelationGraph,
@@ -282,6 +283,161 @@ test('the complete backlog reader preserves kind when task and research basename
   expect(ambiguous.findings.map((finding) => finding.reason)).toEqual([
     'ambiguous-relation-target',
   ]);
+  expect(ambiguous.findings[0]?.hint).toContain(
+    `{ ref: ${b}, relation: related, kind: task }`,
+  );
+});
+
+test('stage-in-reference --write disambiguates with kind: task instead of looping into ambiguous-relation-target', async () => {
+  const root = await tempRoot('task-relation-write-loop-');
+  await mkdir(path.join(root, 'docs/backlog/in-progress'), { recursive: true });
+  await mkdir(path.join(root, 'docs/backlog/inbox'), { recursive: true });
+  await mkdir(path.join(root, 'docs/research'), { recursive: true });
+  await writeFile(
+    path.join(root, 'docs/backlog/in-progress', b),
+    '---\ntitle: Target\nstatus: in-progress\nupdated: 2026-10-01\n---\n',
+  );
+  await writeFile(path.join(root, 'docs/research', b), '---\ntitle: Research\n---\n');
+  const source = path.join(root, 'docs/backlog/inbox', a);
+  await writeFile(
+    source,
+    `---\ntitle: Followup\nstatus: inbox\nupdated: 2026-10-01\nrelated:\n  - docs/backlog/in-progress/${b}\n---\n`,
+  );
+
+  const initial = await inspectBacklogContract({ root, repositoryKey: 'owner/repo' });
+  const repaired = await repairBacklogContract({ root, report: initial });
+  expect(repaired.written).toEqual([`docs/backlog/inbox/${a}`]);
+  expect(await Bun.file(source).text()).toContain(
+    `  - { ref: ${b}, relation: related, kind: task }`,
+  );
+
+  const after = await inspectBacklogContract({ root, repositoryKey: 'owner/repo' });
+  expect(after.findings).toEqual([]);
+  expect(after.taskRelations.issues).toEqual([]);
+  expect(after.taskRelations.edges.map((edge) => edge.target)).toEqual([
+    `owner/repo:docs/backlog/in-progress/${b}`,
+  ]);
+
+  /* A second --write is a clean no-op and never breaks the disambiguated entry. */
+  const second = await repairBacklogContract({ root, report: after });
+  expect(second.written).toEqual([]);
+});
+
+test('stage-in-reference --write covers non-colliding negative control, multi-entry flow, mappings, self-keyed refs, malformed names and refuses unsafe quoted comma-scalars', async () => {
+  const c = '2026-09-03-c.md';
+  const root = await tempRoot('task-relation-write-matrix-');
+  await mkdir(path.join(root, 'docs/backlog/in-progress'), { recursive: true });
+  await mkdir(path.join(root, 'docs/backlog/inbox'), { recursive: true });
+  await mkdir(path.join(root, 'docs/research'), { recursive: true });
+  await writeFile(
+    path.join(root, 'docs/backlog/in-progress', b),
+    '---\ntitle: Target B\nstatus: in-progress\nupdated: 2026-10-01\n---\n',
+  );
+  await writeFile(
+    path.join(root, 'docs/backlog/in-progress', c),
+    '---\ntitle: Target C\nstatus: in-progress\nupdated: 2026-10-01\n---\n',
+  );
+  await writeFile(path.join(root, 'docs/research', b), '---\ntitle: Research B\n---\n');
+
+  const source = path.join(root, 'docs/backlog/inbox', a);
+
+  /* 1) Negative control: non-colliding task repairs to bare filename, never typed object. */
+  await writeFile(
+    source,
+    `---\ntitle: Plain\nstatus: inbox\nupdated: 2026-10-01\nrelated:\n  - docs/backlog/in-progress/${c}\n---\n`,
+  );
+  await repairBacklogContract({
+    root,
+    report: await inspectBacklogContract({ root, repositoryKey: 'owner/repo' }),
+  });
+  expect(await Bun.file(source).text()).toContain(`  - ${c}\n`);
+  expect(await Bun.file(source).text()).not.toContain('kind: task');
+
+  /* 2) Multi-entry flow sequence [non-colliding, colliding] settles in one pass. */
+  await writeFile(
+    source,
+    `---\ntitle: Flow\nstatus: inbox\nupdated: 2026-10-01\nrelated: [docs/backlog/in-progress/${c}, docs/backlog/in-progress/${b}]\n---\n`,
+  );
+  await repairBacklogContract({
+    root,
+    report: await inspectBacklogContract({ root, repositoryKey: 'owner/repo' }),
+  });
+  expect(await Bun.file(source).text()).toContain(
+    `related: [${c}, { ref: ${b}, relation: related, kind: task }]`,
+  );
+  expect(
+    (await inspectBacklogContract({ root, repositoryKey: 'owner/repo' })).findings,
+  ).toEqual([]);
+
+  /* 3) Block mapping with part-of + self-keyed stage path both settle in one pass. */
+  await writeFile(
+    source,
+    `---\ntitle: Mapping\nstatus: inbox\nupdated: 2026-10-01\nrelated:\n  - ref: docs/backlog/in-progress/${b}\n    relation: part-of\n  - owner/repo:docs/backlog/in-progress/${b}\n---\n`,
+  );
+  await repairBacklogContract({
+    root,
+    report: await inspectBacklogContract({ root, repositoryKey: 'owner/repo' }),
+  });
+  const mappingReport = await inspectBacklogContract({
+    root,
+    repositoryKey: 'owner/repo',
+  });
+  expect(mappingReport.findings).toEqual([]);
+  expect(mappingReport.taskRelations.issues).toEqual([]);
+
+  /* 4) Flow mapping { ref, relation: part-of } adds kind: task and settles in one pass. */
+  await writeFile(
+    source,
+    `---\ntitle: FlowMap\nstatus: inbox\nupdated: 2026-10-01\nrelated:\n  - { ref: docs/backlog/in-progress/${b}, relation: part-of }\n---\n`,
+  );
+  await repairBacklogContract({
+    root,
+    report: await inspectBacklogContract({ root, repositoryKey: 'owner/repo' }),
+  });
+  expect(
+    (await inspectBacklogContract({ root, repositoryKey: 'owner/repo' })).findings,
+  ).toEqual([]);
+
+  /* 5) Unsafe quoted comma-scalar inside flow sequence is refused without corrupting YAML. */
+  const unsafe = `---\ntitle: Quoted\nstatus: inbox\nupdated: 2026-10-01\nrelated: ["foo, docs/backlog/in-progress/${b}, bar"]\n---\n`;
+  await writeFile(source, unsafe);
+  const unsafeReport = await inspectBacklogContract({
+    root,
+    repositoryKey: 'owner/repo',
+  });
+  expect(unsafeReport.findings.some((finding) => !finding.repairable)).toBe(true);
+  await repairBacklogContract({ root, report: unsafeReport });
+  expect(await Bun.file(source).text()).toBe(unsafe);
+
+  /* 6) Missing .md (malformed-task-name) does not guess kind: task or print a stage hint. */
+  const stem = b.slice(0, -3);
+  await writeFile(
+    source,
+    `---\ntitle: Stem\nstatus: inbox\nupdated: 2026-10-01\nrelated: ${stem}\n---\n`,
+  );
+  const stemReport = await inspectBacklogContract({ root, repositoryKey: 'owner/repo' });
+  const stemFinding = stemReport.findings.find(
+    (finding) => finding.reason === 'malformed-task-name',
+  );
+  expect(stemFinding?.hint).not.toContain('stage');
+  await repairBacklogContract({ root, report: stemReport });
+  expect(await Bun.file(source).text()).toContain(`related: ${b}\n`);
+  expect(await Bun.file(source).text()).not.toContain('kind: task');
+
+  /* 7) Ambiguous part-of hint never suggests using the non-task document path. */
+  await writeFile(
+    source,
+    `---\ntitle: PartOfAmbiguous\nstatus: inbox\nupdated: 2026-10-01\nrelated:\n  - ref: ${b}\n    relation: part-of\n---\n`,
+  );
+  const partOfReport = await inspectBacklogContract({
+    root,
+    repositoryKey: 'owner/repo',
+  });
+  const partOfFinding = partOfReport.findings.find(
+    (finding) => finding.reason === 'ambiguous-relation-target',
+  );
+  expect(partOfFinding?.hint).toContain(`{ ref: ${b}, relation: part-of, kind: task }`);
+  expect(partOfFinding?.hint).not.toContain('document path');
 });
 
 test('a related file outside the corpus resolves while it exists in the repository', async () => {

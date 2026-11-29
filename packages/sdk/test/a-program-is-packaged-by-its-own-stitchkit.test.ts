@@ -2,7 +2,9 @@ import { expect, test } from 'bun:test';
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { temporaryRoots } from '../../../test/fixtures/temp-root.ts';
+import { failedReleaseResult } from '../release/src/release/result.ts';
 import { buildRuntimeProgram } from '../release/src/runtime/artifact.ts';
+import { ReleaseInvocationFailure } from '../release/src/transports/invocation-failure.ts';
 import { darwinProgramNativePackaging } from '../src/darwin-native-packaging.ts';
 
 const tempRoot = temporaryRoots();
@@ -128,4 +130,35 @@ test('an SDK import missing from the selected program provider refuses without u
       : String(refusal);
   expect(reasons).toContain('stitchkit/files');
   expect(await Bun.file(path.join(root, 'main.js')).exists()).toBe(false);
+});
+
+test('buildRuntimeProgram surfaces concrete nested failure text in AggregateError message instead of bare Bundle failed', async () => {
+  const root = await tempRoot('program-bundle-detail-');
+  const entrypoint = path.join(root, 'src/main.ts');
+  await mkdir(path.dirname(entrypoint), { recursive: true });
+  await writeFile(
+    entrypoint,
+    "import { missing } from './does-not-exist.ts';\nconsole.log(missing);\n",
+  );
+  const error = await buildRuntimeProgram({
+    entrypoint,
+    entry: 'main.js',
+    root: path.join(root, 'out'),
+  }).catch((cause: unknown) => cause);
+  expect(error).toBeInstanceOf(AggregateError);
+  expect(error instanceof Error ? error.message : String(error)).toContain(
+    'does-not-exist.ts',
+  );
+
+  /* Deploy error wrappers preserve the bundle AggregateError reason in detail output. */
+  const invocation = new ReleaseInvocationFailure('launcher-not-invoked', error);
+  expect(invocation.message).toContain('does-not-exist.ts');
+  const result = failedReleaseResult({
+    command: 'deploy',
+    sha: '0'.repeat(40),
+    transport: 'direct',
+    startedAt: new Date(),
+    error,
+  });
+  expect(result.failure?.detail).toContain('does-not-exist.ts');
 });

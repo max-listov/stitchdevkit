@@ -142,6 +142,23 @@ interface RuntimeProgramInput {
   metafile?: boolean;
 }
 
+function describeBundleFailure(logs: readonly unknown[], fallback: string): string {
+  const details = logs
+    .map((entry) => {
+      if (entry instanceof Error) return entry.message;
+      if (typeof entry === 'object' && entry !== null && 'message' in entry) {
+        const text = Reflect.get(entry, 'message');
+        if (typeof text === 'string' && text.trim().length > 0) return text;
+      }
+      return typeof entry === 'string' ? entry : '';
+    })
+    .map((line) => line.replace(/\s+/g, ' ').trim())
+    .filter(Boolean);
+  if (details.length === 0) return fallback;
+  const summary = details.slice(0, 3).join('; ');
+  return summary.includes(fallback) ? summary : `${fallback}: ${summary}`;
+}
+
 /**
  * The one compilation of a runtime program: its own StitchKit's Darwin packaging and the shared
  * naming. Whatever states the bytes of a program (its build, a digest of the runner a hosted
@@ -154,10 +171,12 @@ export async function bundleRuntimeProgram(input: RuntimeProgramInput) {
     entryPath: entry,
     directory: 'runtime-assets',
   });
-  const failed = async (logs: unknown[], message: string) =>
+  const failed = async (logs: unknown[], message: string, cause?: unknown) =>
     new AggregateError(
       logs,
-      (await programStitchkitRefusal(input.entrypoint)) ?? message,
+      (await programStitchkitRefusal(input.entrypoint)) ??
+        describeBundleFailure(logs, message),
+      cause === undefined ? undefined : { cause },
     );
   const result = await Bun.build({
     entrypoints: [input.entrypoint],
@@ -169,7 +188,7 @@ export async function bundleRuntimeProgram(input: RuntimeProgramInput) {
   }).catch(async (error: unknown) => {
     /* The bundler throws its diagnostics as one AggregateError rather than returning them. */
     if (!(error instanceof AggregateError)) throw error;
-    throw await failed(error.errors, error.message);
+    throw await failed(error.errors, error.message, error);
   });
   if (!result.success) throw await failed(result.logs, 'Runtime program build failed');
   const executable = result.outputs.find(

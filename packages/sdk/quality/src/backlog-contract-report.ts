@@ -182,7 +182,7 @@ export function describeBacklogContract(report: BacklogContractReport): string {
    * repository's own key three of them cannot be asked at all, and a report
    * that stays silent about that reads as though they were asked and passed.
    */
-  const participantSummary = `\n   participant identity: policy ${report.participantIdentity.policy ?? 'undeclared'}, since ${report.participantIdentity.since ?? 'audit only'}${report.participantIdentity.sessionNameSince === null ? '' : `, session name once since ${report.participantIdentity.sessionNameSince}`}${report.participantIdentity.modelRequiredSince === null ? '' : `, non-empty model since ${report.participantIdentity.modelRequiredSince}`}; ${report.participantIdentity.entries} entries, ${report.participantIdentity.complete} complete, ${report.participantIdentity.incomplete} incomplete, ${report.participantIdentity.unknown} unknown`;
+  const participantSummary = `\n   participant identity: policy ${report.participantIdentity.policy ?? 'undeclared'}, since ${report.participantIdentity.since ?? 'audit only'}${report.participantIdentity.sessionNameSince === null ? '' : `, session name once since ${report.participantIdentity.sessionNameSince}`}${report.participantIdentity.modelRequiredSince === null ? '' : `, non-empty model since ${report.participantIdentity.modelRequiredSince}`}${report.participantIdentity.projectSince === null ? '' : `, project since ${report.participantIdentity.projectSince}`}; ${report.participantIdentity.entries} entries, ${report.participantIdentity.complete} complete, ${report.participantIdentity.incomplete} incomplete, ${report.participantIdentity.unknown} unknown`;
   const rawRootsNote =
     report.rawArtifactRegistryRootsIgnored === 0
       ? ''

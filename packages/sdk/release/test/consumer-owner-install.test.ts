@@ -233,7 +233,7 @@ test('projected host installation emits a controller descriptor bound to install
   /* The resident's environment, in the unit this host's service manager reads. */
   const environment = (name: string, value: string) =>
     process.platform === 'darwin'
-      ? `<key>${name}</key><string>${value}</string>`
+      ? `<key>${name}</key>\n      <string>${value}</string>`
       : `Environment="${name}=${value}"`;
   expect(unit).toContain(
     environment(
@@ -353,9 +353,14 @@ test('Darwin issuer installation projects its separate socket without extending 
   if (!receipt.readServiceUnit) throw new Error('Projected Darwin resident unit missing');
   const plist = await readFile(receipt.readServiceUnit, 'utf8');
   expect(plist).toContain(
-    `<key>${CONSUMER_UPDATE_AUTHORITY_SOCKET_ENVIRONMENT}</key><string>${paths.consumerUpdateAuthoritySocket}</string>`,
+    '<key>AssociatedBundleIdentifiers</key>\n    <array>\n      <string>com.stitchdevkit.agent</string>\n    </array>',
   );
-  expect(plist).toContain(`<key>${NODE_ROOT_ENVIRONMENT}</key><string>${root}</string>`);
+  expect(plist).toContain(
+    `<key>${CONSUMER_UPDATE_AUTHORITY_SOCKET_ENVIRONMENT}</key>\n      <string>${paths.consumerUpdateAuthoritySocket}</string>`,
+  );
+  expect(plist).toContain(
+    `<key>${NODE_ROOT_ENVIRONMENT}</key>\n      <string>${root}</string>`,
+  );
   expect((await stat(receipt.readServiceUnit)).mode & 0o777).toBe(0o644);
 });
 

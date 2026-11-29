@@ -1,5 +1,5 @@
 import path from 'node:path';
-import type { LoadedSelf } from './accountability/inspect.ts';
+import type { LoadedReleaseContext } from './accountability/inspect.ts';
 import { sdkDependencyPins, sdkPeerRanges } from './consumer-dependency-overrides.ts';
 import { resolveConsumerInstallRoots } from './consumer-install-roots.ts';
 import {
@@ -22,7 +22,10 @@ import {
   installedSdk,
 } from './installed-sdk-provider.ts';
 import { DEVKIT_PACKAGE_NAME } from './package-identity.ts';
-import { packageSupplyOf } from './package-supply-contract.ts';
+import {
+  assertPackageManagerSupply,
+  packageSupplyOf,
+} from './package-supply-contract.ts';
 import {
   assertFrozenPackageContract,
   assertPackedPackageContract,
@@ -65,9 +68,159 @@ interface SdkDependencyCheck {
   nextStep?: string;
 }
 
-/** Every declaring boundary loads archive-owned SDK bytes and its qualified tool dependencies. */
+/** Shared verification of installed SDK bytes (optional), dependency pins and peer-sharing across every boundary. */
+async function verifyInstalledSdkPinsAndPeers(input: {
+  items: ReadonlyArray<{ name: string; packageFile: string; nextSpec: string }>;
+  packageRoots: ReadonlyMap<string, string>;
+  resolvedSdks: ReadonlyArray<{
+    item: { name: string; packageFile: string };
+    sdk: Awaited<ReturnType<typeof installedSdk>>;
+  }>;
+  sdkPeers: Readonly<Record<string, string>>;
+  bunExecutable: string;
+  frozenRoot?: string;
+}): Promise<number> {
+  const checked = new Set<string>();
+  const boundariesShared = new Set<string>();
+  const peerNames = new Set(Object.keys(input.sdkPeers));
+  for (const { item, sdk } of input.resolvedSdks) {
+    if (!checked.has(sdk.root)) {
+      if (input.frozenRoot !== undefined) {
+        await assertInstalledSdkFiles(sdk.root, input.frozenRoot);
+      }
+      await assertInstalledSdkDependencyPins(sdk.root, sdk.metadata, input.bunExecutable);
+      checked.add(sdk.root);
+    }
+    const boundary = input.packageRoots.get(item.packageFile);
+    if (boundary === undefined || boundariesShared.has(boundary)) continue;
+    boundariesShared.add(boundary);
+    // The SDK's side alone cannot show a second copy: it is the application's requesters that reach it.
+    const requesters = await declaringManifests({
+      boundary,
+      declaringFiles: input.items
+        .filter((other) => input.packageRoots.get(other.packageFile) === boundary)
+        .map((other) => other.packageFile),
+      packageContents: {},
+      peerNames: Object.keys(input.sdkPeers),
+    });
+    // Only a manifest that declares a peer itself can hold its own copy; one that declares the SDK alone resolves none.
+    await assertApplicationSharesPeers({
+      sdkRoot: sdk.root,
+      metadata: sdk.metadata,
+      requesters: requesters
+        .filter((manifest) =>
+          Object.values(manifest.sections).some((entries) =>
+            Object.keys(entries ?? {}).some((name) => peerNames.has(name)),
+          ),
+        )
+        .map((manifest) => path.dirname(manifest.file)),
+      bunExecutable: input.bunExecutable,
+    });
+  }
+  return checked.size;
+}
+
+function unjudgedImportsSuffix(
+  root: string,
+  applicationImports: ApplicationImportScan | undefined,
+): string {
+  return applicationImports?.judged === false
+    ? `; the application's imports were not judged: ${root} is not a Git work tree`
+    : '';
+}
+
+async function assertNpmConsumerSdkDependencies(
+  loaded: LoadedReleaseContext,
+  version: string,
+  bunExecutable: string,
+): Promise<SdkDependencyCheck> {
+  const artifact = loaded.dependencies.find(
+    (entry) => entry.name === DEVKIT_PACKAGE_NAME,
+  );
+  if (artifact?.source !== 'npm')
+    throw new Error('DevKit npm package absent from consumer declarations');
+  if (loaded.dependencies.length !== 1)
+    throw new Error(
+      `devkit-sdk-package-set-invalid: current supply contains only ${DEVKIT_PACKAGE_NAME}`,
+    );
+  const items = artifact.packageFiles.map((relative) => ({
+    name: artifact.name,
+    packageFile: path.resolve(loaded.root, relative),
+    nextSpec: version,
+  }));
+  const topology = await resolveConsumerInstallRoots(
+    loaded.root,
+    items.map((item) => item.packageFile),
+  );
+  let sdkDependencies: Readonly<Record<string, string>> | null = null;
+  let sdkPeers: Readonly<Record<string, string>> | null = null;
+  const resolvedSdks: Array<{
+    item: (typeof items)[number];
+    sdk: Awaited<ReturnType<typeof installedSdk>>;
+  }> = [];
+
+  for (const item of items) {
+    const sdk = await installedSdk(
+      item.name,
+      path.dirname(item.packageFile),
+      bunExecutable,
+    );
+    if (sdk.metadata.name !== item.name || sdk.metadata.version !== version)
+      throw new Error(`devkit-sdk-installed-identity-mismatch: ${item.packageFile}`);
+    const supply = packageSupplyOf(sdk.metadata);
+    if (supply === 'unclassified')
+      throw new Error(
+        `devkit-package-supply-unclassified: DevKit ${version} does not declare the current supply`,
+      );
+    assertPackageManagerSupply(sdk.metadata);
+    const currentDeps = sdkDependencyPins(sdk.metadata);
+    const currentPeers = sdkPeerRanges(sdk.metadata);
+    if (sdkDependencies === null || sdkPeers === null) {
+      sdkDependencies = currentDeps;
+      sdkPeers = currentPeers;
+    } else if (
+      JSON.stringify(currentDeps) !== JSON.stringify(sdkDependencies) ||
+      JSON.stringify(currentPeers) !== JSON.stringify(sdkPeers)
+    ) {
+      throw new Error(`devkit-sdk-installed-identity-mismatch: ${item.packageFile}`);
+    }
+    resolvedSdks.push({ item, sdk });
+  }
+  if (sdkDependencies === null || sdkPeers === null) {
+    throw new Error('DevKit npm package absent from consumer declarations');
+  }
+
+  await assertConsumerSdkTopology({
+    items,
+    packageRoots: topology.packageRoots,
+    packageContents: {},
+    sdkDependencies,
+    sdkPeers,
+  });
+  const applicationImports = await findUndeclaredSdkImports({
+    consumerRoot: loaded.root,
+    sdkDependencies,
+  });
+  assertNoUndeclaredSdkImports(applicationImports);
+
+  const installationCount = await verifyInstalledSdkPinsAndPeers({
+    items,
+    packageRoots: topology.packageRoots,
+    resolvedSdks,
+    sdkPeers,
+    bunExecutable,
+  });
+
+  return {
+    status: 'passed',
+    blocking: false,
+    detail: `DevKit npm SDK contract, dependency pins and the application's copy of its peers verified in ${installationCount} installation(s)${unjudgedImportsSuffix(loaded.root, applicationImports)}`,
+  };
+}
+
+/** Every declaring boundary loads verified SDK bytes and its qualified tool dependencies. */
 export async function assertConsumerSdkDependencies(
-  loaded: LoadedSelf,
+  loaded: LoadedReleaseContext,
   bunExecutable = process.execPath,
 ): Promise<SdkDependencyCheck> {
   if (loaded.releaseError || !loaded.release)
@@ -75,10 +228,14 @@ export async function assertConsumerSdkDependencies(
       `Installed release invalid: ${loaded.releaseError?.message ?? 'verification unavailable'}`,
     );
   const release = loaded.release;
+  if (release.source === 'npm') {
+    return await assertNpmConsumerSdkDependencies(loaded, release.version, bunExecutable);
+  }
   const artifact = loaded.dependencies.find(
     (entry) => entry.name === DEVKIT_PACKAGE_NAME,
   );
-  if (!artifact) throw new Error('DevKit package absent from receipt');
+  if (artifact?.source !== 'origin-suite')
+    throw new Error('DevKit package absent from receipt');
   const version = release.version;
   const supply = packageSupplyOf(await readPackedPackageManifest(artifact.archivePath));
   if (supply === 'unclassified')
@@ -106,8 +263,7 @@ export async function assertConsumerSdkDependencies(
     archivePath: artifact.archivePath,
     expectedSha256: release.archiveSha256,
   });
-  const checked = new Set<string>();
-  const boundariesShared = new Set<string>();
+  let installationCount = 0;
   let applicationImports: ApplicationImportScan | undefined;
   try {
     const verified = await assertFrozenPackageContract({
@@ -129,6 +285,10 @@ export async function assertConsumerSdkDependencies(
       sdkDependencies,
     });
     assertNoUndeclaredSdkImports(applicationImports);
+    const resolvedSdks: Array<{
+      item: (typeof items)[number];
+      sdk: Awaited<ReturnType<typeof installedSdk>>;
+    }> = [];
     for (const item of items) {
       const sdk = await installedSdk(
         item.name,
@@ -137,54 +297,28 @@ export async function assertConsumerSdkDependencies(
       );
       if (sdk.metadata.name !== item.name || sdk.metadata.version !== version)
         throw new Error(`devkit-sdk-installed-identity-mismatch: ${item.packageFile}`);
-      if (!checked.has(sdk.root)) {
-        await assertInstalledSdkFiles(sdk.root, frozen.root);
-        await assertInstalledSdkDependencyPins(sdk.root, sdk.metadata, bunExecutable);
-        checked.add(sdk.root);
-      }
-      const boundary = topology.packageRoots.get(item.packageFile);
-      if (boundary === undefined || boundariesShared.has(boundary)) continue;
-      boundariesShared.add(boundary);
-      // The SDK's side alone cannot show a second copy: it is the application's requesters that reach it.
-      const requesters = await declaringManifests({
-        boundary,
-        declaringFiles: items
-          .filter((other) => topology.packageRoots.get(other.packageFile) === boundary)
-          .map((other) => other.packageFile),
-        packageContents: {},
-        peerNames: Object.keys(sdkPeers),
-      });
-      // Only a manifest that declares a peer itself can hold its own copy; one that declares the SDK alone resolves none.
-      const peerNames = new Set(Object.keys(sdkPeers));
-      await assertApplicationSharesPeers({
-        sdkRoot: sdk.root,
-        metadata: sdk.metadata,
-        requesters: requesters
-          .filter((manifest) =>
-            Object.values(manifest.sections).some((entries) =>
-              Object.keys(entries ?? {}).some((name) => peerNames.has(name)),
-            ),
-          )
-          .map((manifest) => path.dirname(manifest.file)),
-        bunExecutable,
-      });
+      resolvedSdks.push({ item, sdk });
     }
+    installationCount = await verifyInstalledSdkPinsAndPeers({
+      items,
+      packageRoots: topology.packageRoots,
+      resolvedSdks,
+      sdkPeers,
+      bunExecutable,
+      frozenRoot: frozen.root,
+    });
   } finally {
     await frozen.scratch.release();
   }
   return {
     status: 'passed',
     blocking: false,
-    detail: `DevKit SDK bytes, dependency pins and the application's copy of its peers verified in ${checked.size} installation(s)${
-      applicationImports?.judged === false
-        ? `; the application's imports were not judged: ${loaded.root} is not a Git work tree`
-        : ''
-    }`,
+    detail: `DevKit SDK bytes, dependency pins and the application's copy of its peers verified in ${installationCount} installation(s)${unjudgedImportsSuffix(loaded.root, applicationImports)}`,
   };
 }
 
 export async function inspectConsumerSdkDependencies(
-  loaded: LoadedSelf,
+  loaded: LoadedReleaseContext,
   bunExecutable = process.execPath,
 ): Promise<SdkDependencyCheck> {
   try {

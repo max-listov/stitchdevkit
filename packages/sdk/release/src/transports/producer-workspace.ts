@@ -31,7 +31,12 @@ const LFS_POINTER_MAX_BYTES = 1024;
 const LFS_POINTER =
   /^version https:\/\/git-lfs\.github\.com\/spec\/v1\noid sha256:[0-9a-f]{64}\nsize \d+\n$/;
 
-async function git(cwd: string, args: string[], maxBytes = STAGE_OUTPUT_MAX_BYTES) {
+async function git(
+  cwd: string,
+  args: string[],
+  maxBytes = STAGE_OUTPUT_MAX_BYTES,
+  signal?: AbortSignal,
+) {
   return (
     await runStageCommand({
       command: 'git',
@@ -40,6 +45,7 @@ async function git(cwd: string, args: string[], maxBytes = STAGE_OUTPUT_MAX_BYTE
       pathPolicy: 'bounded-system',
       descendants: 'terminate-after-leader',
       timeoutMs: STAGE_QUERY_TIMEOUT_MS,
+      ...(signal ? { signal } : {}),
       output: { capture: { maxBytes }, exit: 'require-zero' },
     })
   ).stdout;
@@ -85,7 +91,9 @@ export async function checkoutExactCommit(input: {
   projectRoot: string;
   workspace: string;
   sha: string;
+  signal?: AbortSignal;
 }): Promise<void> {
+  input.signal?.throwIfAborted();
   await runStageCommand({
     command: 'git',
     args: ['clone', '--shared', '--no-checkout', input.projectRoot, input.workspace],
@@ -94,17 +102,26 @@ export async function checkoutExactCommit(input: {
     descendants: 'terminate-after-leader',
     output: 'operator',
     timeoutMs: STAGE_COMMAND_CEILING_MS,
+    ...(input.signal ? { signal: input.signal } : {}),
   });
+  input.signal?.throwIfAborted();
   const lfsStore = path.join(
-    await git(input.projectRoot, [
-      'rev-parse',
-      '--path-format=absolute',
-      '--git-common-dir',
-    ]),
+    await git(
+      input.projectRoot,
+      ['rev-parse', '--path-format=absolute', '--git-common-dir'],
+      STAGE_OUTPUT_MAX_BYTES,
+      input.signal,
+    ),
     'lfs',
   );
   if ((await orNullWhenAbsent(() => lstat(lfsStore)))?.isDirectory())
-    await git(input.workspace, ['config', 'lfs.storage', lfsStore]);
+    await git(
+      input.workspace,
+      ['config', 'lfs.storage', lfsStore],
+      STAGE_OUTPUT_MAX_BYTES,
+      input.signal,
+    );
+  input.signal?.throwIfAborted();
   await runStageCommand({
     command: 'git',
     args: ['checkout', '--detach', input.sha],
@@ -113,6 +130,7 @@ export async function checkoutExactCommit(input: {
     descendants: 'terminate-after-leader',
     output: 'operator',
     timeoutMs: STAGE_COMMAND_CEILING_MS,
+    ...(input.signal ? { signal: input.signal } : {}),
   });
 }
 
@@ -130,8 +148,11 @@ export async function installAndGenerate(input: {
   workspace: string;
   /** The state names of the candidate's own root (`gateStateEnvironment`), which its gates get too. */
   stateEnvironment: Record<string, string>;
+  signal?: AbortSignal;
 }): Promise<ExecutedCommandWitness | null> {
+  input.signal?.throwIfAborted();
   await restoreDevkitArchive({ root: input.workspace, clonedFrom: input.projectRoot });
+  input.signal?.throwIfAborted();
   await runDisposableInstall(
     {
       ...resolveReleaseCommand(
@@ -141,10 +162,13 @@ export async function installAndGenerate(input: {
       descendants: 'terminate-after-leader',
       output: 'operator',
       timeoutMs: STAGE_COMMAND_CEILING_MS,
+      ...(input.signal ? { signal: input.signal } : {}),
     },
     input.workspace,
   );
+  input.signal?.throwIfAborted();
   await input.project.runtime.assertCurrent(input.workspace);
+  input.signal?.throwIfAborted();
   return input.project.commands.generate
     ? await runCommandWithWitness({
         ...resolveReleaseCommand(input.workspace, input.project.commands.generate),
@@ -152,6 +176,7 @@ export async function installAndGenerate(input: {
         descendants: 'terminate-after-leader',
         output: 'operator',
         timeoutMs: STAGE_COMMAND_CEILING_MS,
+        ...(input.signal ? { signal: input.signal } : {}),
       })
     : null;
 }

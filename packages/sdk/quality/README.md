@@ -238,7 +238,7 @@ owner file is found by, or `null` to offer none. The zone and its source come ba
 (`stitchdevkit/quality/document-stamp-zone`).
 Private AI rows require `role`, `harness`, runtime `model`, `at`, and either an evidenced
 technical `address` or a known human `title`. Human rows carry `role`, `name`, and `at`, with no AI fields.
-For `public-source` and `client-source`, writers remove `address` and `title`; validators
+For `public-source` and `client-source`, writers remove `address`, `title` and `project`; validators
 reject those fields in persisted rows. Neither path infers identity from a model family
 or session name. The caller supplies the exact model from its runtime; an unknown model is
 the explicit empty string `model: ''`, and a missing key or a `model:` with no value is refused
@@ -257,7 +257,7 @@ Add `rules.participantSessionNameSince` to name a session once: from that hour a
 carries `address` as a route key, `title` only when `sessionNameOf(address)` is `null` (an address
 such as `host-a:app/<uuid>` names no session), and `title` beside a named address is refused.
 The threshold uses each entry's `at`, falling back to document `created` for undated history,
-never `updated`. `JournalEntry` preserves model, address, title and human name.
+never `updated`. `JournalEntry` preserves model, address, title, project, optional epoch `event` (`open` | `slice:<N>` | `close`) and human name.
 After the threshold a private row whose `address` is not a route key
 `<machine>:<session>` is refused. Machines and named sessions remain lowercase;
 `app/` accepts a lowercase UUID, optionally followed by subagent marker segments,
@@ -802,6 +802,15 @@ or `planned` before writing it.
 `rules.participantModelRequiredSince` (refining `rules.participantIdentitySince`) requires a
 non-empty exact runtime `model` on AI participant rows dated from that hour while keeping
 explicit unknown `model: ''` valid for earlier rows.
+`rules.participantProjectSince` (refining `rules.participantIdentitySince`) requires a non-empty
+`project` key on private AI participant rows and a non-empty `title` on opaque `*:app/<id>`
+addresses from that hour while keeping earlier rows historical. `stamp --participant` auto-populates
+`project` from `.passport.json` `identity.project` (preferring the caller's checkout passport when
+present without inheriting the target document's project, accepting `--project <key>` for cross-project
+tools) and strips `address`, `title` and `project` on public/client policies. It also accepts epoch
+lifecycle events (`event=open|slice:<N>|close`) on `docs/epochs/*.md` journals and updates `updated:`
+with the real owner-timezone stamp.
+In `DEFAULT_FIELD_ORDER`, `requested-by` stands immediately after `completed` and before `participants`.
 `stamp --participant role=edited,…` adds no row when the last row is the same session's `edited`
 and moves `updated`, unless the record keeps no session address or the edit crosses a dated rule.
 

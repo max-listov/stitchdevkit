@@ -8,6 +8,7 @@ import {
 import { workspaceManifestFiles } from './consumer-install-roots.ts';
 import { isMissing } from './fs-presence.ts';
 import { DEVKIT_PACKAGE_NAME } from './package-identity.ts';
+import { SemanticVersionSchema } from './semantic-version.ts';
 
 const MANIFEST_MAX_BYTES = 1_048_576;
 
@@ -111,13 +112,16 @@ export async function assertConsumerSdkTopology(input: {
       section?.[DEVKIT_PACKAGE_NAME] === undefined ? [] : [section[DEVKIT_PACKAGE_NAME]],
     );
     const spec = specs[0];
-    if (
-      specs.length !== 1 ||
-      !spec?.startsWith('file:') ||
-      !item.nextSpec.startsWith('file:') ||
-      path.resolve(path.dirname(manifest), spec.slice(5)) !==
-        path.resolve(path.dirname(manifest), item.nextSpec.slice(5))
-    )
+    const matchesFileSpec =
+      spec?.startsWith('file:') &&
+      item.nextSpec.startsWith('file:') &&
+      path.resolve(path.dirname(manifest), spec.slice(5)) ===
+        path.resolve(path.dirname(manifest), item.nextSpec.slice(5));
+    const matchesExactNpmSpec =
+      spec !== undefined &&
+      SemanticVersionSchema.safeParse(item.nextSpec).success &&
+      spec === item.nextSpec;
+    if (specs.length !== 1 || (!matchesFileSpec && !matchesExactNpmSpec))
       throw new Error(`devkit-sdk-declaration-mismatch: ${manifest}`);
   }
   for (const [root, declaringFiles] of roots) {

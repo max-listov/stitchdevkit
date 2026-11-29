@@ -20,7 +20,9 @@ scope: "{{scope}}"
 | subject | `{{subject}}` |
 | started | `{{startedAt}}` |
 | SHA at start | `{{releaseSha}}` |
-| opened by | `{{scope}}` (`logical-boundary` — a boundary that removes no logs, `project-logs` — the project logs were physically reset) |
+| boundary | `{{scope}}` (`logical-boundary` — a boundary that removes no logs, `project-logs` — the project logs were physically reset) |
+| opened by | {{openedBy}} |
+| closed by | — |
 | slice cadence | `{{cadence}}` |
 | first slice not before | `{{auditNotBefore}}` |
 | previous epoch | {{previousEpochId}} |
@@ -34,3 +36,4 @@ scope: "{{scope}}"
 ## Slices
 
 Slices are appended below in the format of `_template-slice.md`; the rules are in `README.md`.
+When closing the epoch, set `status: closed`, fill `closed by` above, append `## Epoch summary`, and record the closing participant in frontmatter with `devkit-quality stamp --participant '{"role":"edited","event":"close",...}'`.

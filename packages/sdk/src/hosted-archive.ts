@@ -100,6 +100,10 @@ export async function publishHostedArchive(input: {
       'hosted-archive-receipt-absent: this checkout has no schema 6 receipt, so it names no archive',
     );
   const installed = await verifyInstalledRelease({ root, ...binding });
+  if (installed.source !== 'origin-suite')
+    throw new Error(
+      'hosted-archive-receipt-absent: hosted archive publication applies only to origin-suite receipts',
+    );
   const gh = ghIn(input.gh ?? 'gh', root);
   const repository = RepositorySchema.safeParse(
     parseJsonOrNull(

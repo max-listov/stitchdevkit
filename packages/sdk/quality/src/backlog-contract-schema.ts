@@ -117,6 +117,7 @@ export const BacklogContractInputSchema = z.strictObject({
   participantIdentitySince: RuleSinceSchema.optional(),
   participantSessionNameSince: RuleSinceSchema.optional(),
   participantModelRequiredSince: RuleSinceSchema.optional(),
+  participantProjectSince: RuleSinceSchema.optional(),
   participantPolicy: RepositoryPolicySchema.optional(),
   rawArtifactRegistry: RepositoryRelativePathSchema.optional(),
   /**

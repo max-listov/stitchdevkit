@@ -37,12 +37,16 @@ export const runStamp: CliCommand = async (context) => {
    * `at` never is.
    */
   const participant = context.options.get('--participant');
+  const project = context.options.get('--project');
+  if (participant === undefined && project !== undefined) {
+    return refuse(context, '--project is only valid with --participant', 2);
+  }
   if (participant !== undefined) {
     const file = context.paths[0];
     if (context.paths.length !== 1 || file === undefined) {
       return refuse(
         context,
-        'Usage: devkit-quality stamp --participant role=implemented,harness=<harness>,model=<runtime-model>,address=<route>[,title=<thread-name, only when the address names no session>] <document>',
+        'Usage: devkit-quality stamp --participant role=implemented,harness=<harness>,model=<runtime-model>,address=<route>[,title=<thread-name, only when the address names no session>][,project=<project-key>][,event=open|slice:<N>|close] [--project <project-key>] <document>',
         2,
       );
     }
@@ -52,6 +56,8 @@ export const runStamp: CliCommand = async (context) => {
         file: resolvePath(context, file),
         fields: parseParticipantArgument(participant),
         environment,
+        callerDirectory: context.cwd,
+        ...(project === undefined ? {} : { project }),
         ...(policy === undefined ? {} : { policy: RepositoryPolicySchema.parse(policy) }),
       });
       context.out(

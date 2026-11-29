@@ -86,6 +86,8 @@ export interface EpochJournal {
   file: string;
   /** Null when the header is absent or invalid; `problems` says which. */
   header: EpochHeader | null;
+  /** Raw YAML frontmatter between `---` fences, or null when no frontmatter exists. */
+  frontmatter: string | null;
   releases: EpochRelease[];
   slices: EpochSlice[];
   finalRecord: boolean;
@@ -210,6 +212,7 @@ export function parseEpochJournal(
     return {
       file,
       header: null,
+      frontmatter: null,
       releases: [],
       slices: [],
       finalRecord: false,
@@ -262,7 +265,15 @@ export function parseEpochJournal(
       });
     }
   }
-  return { file, header, releases, slices, finalRecord, problems };
+  return {
+    file,
+    header,
+    frontmatter: frontmatter.raw,
+    releases,
+    slices,
+    finalRecord,
+    problems,
+  };
 }
 
 /** The instant of the newest slice, or null when none has been written. */

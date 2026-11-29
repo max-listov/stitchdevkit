@@ -74,6 +74,7 @@ export async function inspectBacklogContract(
     since: parsed.participantIdentitySince ?? null,
     sessionNameSince: parsed.participantSessionNameSince ?? null,
     modelRequiredSince: parsed.participantModelRequiredSince ?? null,
+    projectSince: parsed.participantProjectSince ?? null,
     entries: 0,
     complete: 0,
     incomplete: 0,

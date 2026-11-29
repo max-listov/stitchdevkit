@@ -4,10 +4,32 @@ description: One self-contained DevKit artifact and an atomic update of its inst
 type: architecture
 status: active
 created: 2026-08-09
-updated: 2026-11-24 23:29 +08:00
+updated: 2026-11-29 12:06 +08:00
 ---
 
 # Consumer adoption and updates
+
+## Registry npm adoption
+
+A consumer that installs the public `stitchdevkit` package from npm pins an exact semantic version in
+its root, workspace and standalone boundary `package.json` manifests (for example `scripts/release/package.json`
+— no range specifiers such as `^` or `~`, and no version skew across manifests), commits `bun.lock` for
+every boundary with npm SRI integrity hashes, and declares its local gate in `.devkit/gate.json` without
+`.devkit/dependencies.json`, vendored `.tgz` archives or a machine origin profile
+(`/etc/stitchdevkit/origin-profile.json`). When migrating an existing `origin-suite` consumer to public npm,
+remove `.devkit/dependencies.json` (and any retired `.devkit/archives/`): while `.devkit/dependencies.json`
+remains present, `verifyInstalledRelease` keeps the repository in `origin-suite` mode.
+
+In this mode:
+
+- `devkit-verify [consumer-root]` validates the exact semver pins across declaring manifests, `bun.lock`
+  resolution and SRI integrity, and installed `node_modules/stitchdevkit/package.json` versions;
+- `devkit-verify --gate [consumer-root]` runs the gate declared in `.devkit/gate.json` and records a
+  local schema-3 attestation;
+- `devkit-doctor [consumer-root] [--json]` checks `installed-release`, `sdk-dependencies` (package-manager
+  supply contract, dependency overrides, peer sharing, and pinned tool dependencies), lockfiles, gate
+  declaration and operational declarations without requiring `.devkit/dependencies.json`. Both
+  `devkit-doctor --help` and `devkit-verify --help` print usage and exit `0`.
 
 ## The standard command
 

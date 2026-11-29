@@ -29,12 +29,40 @@ export type ParticipantIdentityAudit = {
   sessionNameSince: string | null;
   /** The hour from which an AI participant row must carry a non-empty `model`, or null. */
   modelRequiredSince: string | null;
+  /** The hour from which a private AI participant row must carry `project` (and `title` for opaque app addresses), or null. */
+  projectSince: string | null;
   entries: number;
   complete: number;
   incomplete: number;
   unknown: number;
   issues: ParticipantIdentityIssue[];
 };
+
+/** Compute active participant schema options for one stamp against declared cutoff timestamps. */
+export function participantPolicyOptionsForStamp(
+  stamp: string | null,
+  cutoffs: {
+    sessionNameSince?: string;
+    modelRequiredSince?: string;
+    projectSince?: string;
+  },
+): {
+  sessionName: boolean;
+  requireModel: boolean;
+  requireProject: boolean;
+} {
+  return {
+    sessionName:
+      cutoffs.sessionNameSince !== undefined &&
+      !(stamp !== null && precedes(stamp, cutoffs.sessionNameSince)),
+    requireModel:
+      cutoffs.modelRequiredSince !== undefined &&
+      !(stamp !== null && precedes(stamp, cutoffs.modelRequiredSince)),
+    requireProject:
+      cutoffs.projectSince !== undefined &&
+      !(stamp !== null && precedes(stamp, cutoffs.projectSince)),
+  };
+}
 
 /** Audit has no repairs, no clock and no inferred historical identities. */
 export function inspectParticipantIdentity(input: {
@@ -44,12 +72,14 @@ export function inspectParticipantIdentity(input: {
   since?: string;
   sessionNameSince?: string;
   modelRequiredSince?: string;
+  projectSince?: string;
 }): ParticipantIdentityAudit {
   const report: ParticipantIdentityAudit = {
     policy: input.policy ?? null,
     since: input.since ?? null,
     sessionNameSince: input.sessionNameSince ?? null,
     modelRequiredSince: input.modelRequiredSince ?? null,
+    projectSince: input.projectSince ?? null,
     entries: 0,
     complete: 0,
     incomplete: 0,
@@ -105,16 +135,19 @@ export function inspectParticipantIdentity(input: {
     const disposition = dispositionFor(recorded);
     const instant = at !== undefined && TIMESTAMP.test(at) ? instantOf(at) : Number.NaN;
     /* A row is judged by the rule in force at its own date; the earlier rule still stands before it. */
-    const sessionName =
-      input.sessionNameSince !== undefined &&
-      !(recorded !== null && precedes(recorded, input.sessionNameSince));
-    const requireModel =
-      input.modelRequiredSince !== undefined &&
-      !(recorded !== null && precedes(recorded, input.modelRequiredSince));
+    const policyOptions = participantPolicyOptionsForStamp(recorded, {
+      ...(input.sessionNameSince === undefined
+        ? {}
+        : { sessionNameSince: input.sessionNameSince }),
+      ...(input.modelRequiredSince === undefined
+        ? {}
+        : { modelRequiredSince: input.modelRequiredSince }),
+      ...(input.projectSince === undefined ? {} : { projectSince: input.projectSince }),
+    });
     const parsed =
       input.policy === undefined
         ? null
-        : participantSchema(input.policy, { sessionName, requireModel }).safeParse(entry);
+        : participantSchema(input.policy, policyOptions).safeParse(entry);
     const found: RowIssue[] =
       parsed === null
         ? [

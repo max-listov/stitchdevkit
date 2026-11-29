@@ -65,7 +65,7 @@ export const tg: VocabularyWords = {
 /** The spelling a writer uses for a key of a declared vocabulary. */
 export function written(words: VocabularyWords, key: keyof VocabularyWords): string {
   const value = words[key];
-  return typeof value === 'string' ? value : (value?.[0] ?? '');
+  return typeof value === 'string' ? value : Array.isArray(value) ? (value[0] ?? '') : '';
 }
 
 /** A whole task in one language; the moved line and a field label are typed in decomposed form. */

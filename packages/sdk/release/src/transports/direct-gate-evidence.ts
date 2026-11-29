@@ -95,9 +95,12 @@ export async function executeDirectSourceGateRun(input: {
   onTiming?: (timing: DirectSourceGateRun['timing']) => void;
   /** Where declared gate caches live between runs; this user's local-check state by default. */
   gateCacheStateRoot?: string;
+  /** Stops the local source gates when a parallel prewarm has already refused the release. */
+  signal?: AbortSignal;
 }): Promise<DirectSourceGateRun | null> {
   const declared = partitionReleaseGatesByExecution(input.project, input.plan).source;
   if (declared.length === 0) return null;
+  input.signal?.throwIfAborted();
   activeReleaseProgress()?.enter('local');
   /*
    * The workspace is a full clone plus its own installed dependencies — 2.7 and
@@ -182,6 +185,7 @@ export async function assertGateWorkspaceFits(input: {
   scratch: string;
   sha: string;
   freeBytes?: (directory: string) => Promise<number>;
+  signal?: AbortSignal;
 }): Promise<void> {
   const listing = (
     await runStageCommand({
@@ -190,6 +194,7 @@ export async function assertGateWorkspaceFits(input: {
       cwd: input.projectRoot,
       descendants: 'terminate-after-leader',
       timeoutMs: STAGE_QUERY_TIMEOUT_MS,
+      ...(input.signal ? { signal: input.signal } : {}),
       output: {
         capture: { maxBytes: REPOSITORY_CONTENT_MAX_BYTES },
         exit: 'require-zero',
@@ -225,7 +230,9 @@ async function directSourceGateRun(input: {
   scratch: string;
   operations: SourceGateOperation[];
   gateCacheStateRoot?: string;
+  signal?: AbortSignal;
 }): Promise<Omit<DirectSourceGateRun, 'timing'>> {
+  input.signal?.throwIfAborted();
   const workspace = path.join(input.scratch, 'workspace');
   /* The scratch goes with the run, and the gates' state with it. */
   const stateRoot = path.join(input.scratch, 'state');
@@ -235,30 +242,38 @@ async function directSourceGateRun(input: {
     input.operations,
     'workspace-prepare',
     async () => {
+      input.signal?.throwIfAborted();
       await assertGateWorkspaceFits({
         projectRoot: input.projectRoot,
         scratch: input.scratch,
         sha: input.sha,
+        ...(input.signal ? { signal: input.signal } : {}),
       });
+      input.signal?.throwIfAborted();
       await checkoutExactCommit({
         projectRoot: input.projectRoot,
         workspace,
         sha: input.sha,
+        ...(input.signal ? { signal: input.signal } : {}),
       });
+      input.signal?.throwIfAborted();
       return installAndGenerate({
         project: input.project,
         projectRoot: input.projectRoot,
         workspace,
         stateEnvironment,
+        ...(input.signal ? { signal: input.signal } : {}),
       });
     },
   );
+  input.signal?.throwIfAborted();
   const execution = await gatedWithToolCaches({
     ...input,
     workspace,
     generated,
     stateEnvironment,
   });
+  input.signal?.throwIfAborted();
   return {
     gates: [...execution.gates],
     execution,
@@ -292,6 +307,7 @@ async function gatedWithToolCaches(input: {
   generated: ExecutedCommandWitness | null;
   gateCacheStateRoot?: string;
   stateEnvironment: Record<string, string>;
+  signal?: AbortSignal;
 }): Promise<ExecutedGateEvidence> {
   const gates = (alreadyExecuted: readonly NonNullable<typeof input.generated>[]) =>
     measureSourceGate(input.operations, 'gate-execution', () =>
@@ -301,6 +317,7 @@ async function gatedWithToolCaches(input: {
         plan: input.plan,
         executing: 'source',
         env: input.stateEnvironment,
+        ...(input.signal ? { signal: input.signal } : {}),
         ...(alreadyExecuted.length ? { alreadyExecuted } : {}),
       }),
     );
@@ -316,55 +333,60 @@ async function gatedWithToolCaches(input: {
       .parse(await Bun.file(path.join(devkitPackageRoot, 'package.json')).json()).version
   }`;
   let held = false;
-  const cached = holdLocalCheckState(stateRoot, async () => {
-    held = true;
-    const restored = await measureSourceGate(
-      input.operations,
-      'gate-cache-restore',
-      () =>
-        restoreGateCaches({
-          project: input.project,
-          releaseRoot: input.workspace,
-          stateRoot,
-          runnerSha256: suite,
-          planKind: input.plan.kind,
-          plannedGates: partitionReleaseGatesByExecution(input.project, input.plan)
-            .source,
-        }),
-      (outcomes) => outcomes.map(describeGateCacheOutcome).join(', ') || null,
-    );
-    /* An attempted restore can replace workspace files; the generate witness is then void. */
-    const execution = await gates(
-      input.generated && restored.every((outcome) => outcome.skipped)
-        ? [input.generated]
-        : [],
-    );
-    /*
-     * The gates have passed, and the cache is an accelerator kept in the operator's home: a full
-     * disk there, or another release of the project publishing the same entry at this moment,
-     * costs the next run its warm start and never this release its verdict.
-     */
-    await measureSourceGate(
-      input.operations,
-      'gate-cache-save',
-      () =>
-        saveGateCaches({
-          project: input.project,
-          releaseRoot: input.workspace,
-          stateRoot,
-          runnerSha256: suite,
-        }).then(
-          () => null,
-          (error: unknown) => (error instanceof Error ? error.message : String(error)),
-        ),
-      (failure) => (failure === null ? null : `not saved: ${failure}`),
-    );
-    return execution;
-  });
+  const cached = holdLocalCheckState(
+    stateRoot,
+    async () => {
+      held = true;
+      const restored = await measureSourceGate(
+        input.operations,
+        'gate-cache-restore',
+        () =>
+          restoreGateCaches({
+            project: input.project,
+            releaseRoot: input.workspace,
+            stateRoot,
+            runnerSha256: suite,
+            planKind: input.plan.kind,
+            plannedGates: partitionReleaseGatesByExecution(input.project, input.plan)
+              .source,
+          }),
+        (outcomes) => outcomes.map(describeGateCacheOutcome).join(', ') || null,
+      );
+      /* An attempted restore can replace workspace files; the generate witness is then void. */
+      const execution = await gates(
+        input.generated && restored.every((outcome) => outcome.skipped)
+          ? [input.generated]
+          : [],
+      );
+      input.signal?.throwIfAborted();
+      /*
+       * The gates have passed, and the cache is an accelerator kept in the operator's home: a full
+       * disk there, or another release of the project publishing the same entry at this moment,
+       * costs the next run its warm start and never this release its verdict.
+       */
+      await measureSourceGate(
+        input.operations,
+        'gate-cache-save',
+        () =>
+          saveGateCaches({
+            project: input.project,
+            releaseRoot: input.workspace,
+            stateRoot,
+            runnerSha256: suite,
+          }).then(
+            () => null,
+            (error: unknown) => (error instanceof Error ? error.message : String(error)),
+          ),
+        (failure) => (failure === null ? null : `not saved: ${failure}`),
+      );
+      return execution;
+    },
+    input.signal,
+  );
   try {
     return await cached;
   } catch (error) {
-    if (held) throw error;
+    if (held || input.signal?.aborted) throw error;
     /* The state could not be held (a removal has its lock): the gates run cold, as before caches. */
     console.log(
       `→ gate caches not used: ${error instanceof Error ? error.message : String(error)}`,

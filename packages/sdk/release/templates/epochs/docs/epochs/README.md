@@ -125,13 +125,16 @@ the backlog stages.
 
 On the owner's word "we start a new epoch":
 
-1. Close the current journal: `status: closed` in the header and a `## Epoch summary` section — the
-   summary of the **whole** epoch, not of its last window. Until the previous epoch is closed,
-   `epoch open` refuses.
-2. Run `epoch open` (the project's first epoch — `epoch open --subject <name>`; `--cadence P<days>D`
-   changes the cadence, `P5D` by default). The command writes the reference point on the host,
-   keeps the previous one under the name of the closed epoch and creates the journal from
-   `_template-journal.md`. One epoch per subject and day.
+1. Close the current journal: `status: closed` in the header, record the closing participant
+   (`devkit-quality stamp --participant 'role=edited,event=close,...' docs/epochs/<journal>.md`),
+   and add a `## Epoch summary` section — the summary of the **whole** epoch, not of its last
+   window. Until the previous epoch is closed (and carries valid participant attribution when
+   `rules.epochParticipantSince` is set), `epoch open` refuses.
+2. Run `epoch open --participant 'role=authored,...'` (the project's first epoch —
+   `epoch open --subject <name> --participant '...'`; `--cadence P<days>D` changes the cadence,
+   `P5D` by default; `--project <key>` overrides the project key). The command writes the reference
+   point (with `openedBy`) on the host, keeps the previous one under the name of the closed epoch
+   and creates the journal from `_template-journal.md`. One epoch per subject and day.
 
 Running `epoch open` again for the same epoch with the same fields moves nothing; with other fields
 it refuses and names them: an open epoch does not change the point its window is counted from.
@@ -149,8 +152,10 @@ from the journal alone.
 
 ### Close
 
-Only on the owner's word: `status: closed` and a `## Epoch summary` section (`## Final record` is
-accepted too).
+Only on the owner's word: `status: closed`, a closing participant entry (`event=close` via
+`devkit-quality stamp --participant`), and a `## Epoch summary` section (`## Final record` is
+accepted too). Each slice likewise records its conductor (`event=slice:<N>` via
+`devkit-quality stamp --participant`).
 
 ### Logical boundary and physical reset
 
@@ -196,7 +201,7 @@ the answer to "a month clean already". Records older than `startedAt` are not co
 | `epoch status` | epoch and release age, slices, the next due date, `days clean` |
 | `epoch check` | reconciles the journal header with the reference point on the host |
 | `epoch context` | the window data for the agent (Markdown, `--json` — data) |
-| `epoch open [--reset [--confirm <digest>]]` | closes the boundary, writes the point and the journal |
+| `epoch open [--participant <fields>] [--project <key>] [--reset [--confirm <digest>]]` | closes the boundary, writes the point (`openedBy`) and the journal |
 | `epoch due` | whether a slice is due (exit code 10 — due) |
 | `epoch init` | lays these templates into the project |
 

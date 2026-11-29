@@ -1,7 +1,13 @@
 import { constants } from 'node:fs';
-import { copyFile, mkdir, readdir } from 'node:fs/promises';
+import { copyFile, mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import {
+  type DocumentVocabulary,
+  declaredVocabulary,
+  writtenLabel,
+} from '../../../quality/src/document-vocabulary.ts';
+import { readPassport } from '../../../quality/src/passport.ts';
 import { EpochCliError } from './cli-error.ts';
 
 /**
@@ -31,11 +37,34 @@ const SCRIPT_LINES = ['status', 'context', 'open', 'check', 'due'].map(
   (command) => `  "epoch:${command}": "bun scripts/release/epoch.ts ${command}"`,
 );
 
+function localizeEpochTemplate(
+  relative: string,
+  text: string,
+  vocabulary: DocumentVocabulary,
+): string {
+  if (relative === 'docs/epochs/_template-journal.md') {
+    return text
+      .replace('| opened by |', `| ${vocabulary.epochAttribution.openedBy} |`)
+      .replace('| closed by |', `| ${vocabulary.epochAttribution.closedBy} |`)
+      .replace('## Epoch releases', `## ${writtenLabel(vocabulary, 'epochReleases')}`)
+      .replace('## Epoch summary', `## ${writtenLabel(vocabulary, 'epochSummary')}`)
+      .replace('`closed by`', `\`${vocabulary.epochAttribution.closedBy}\``);
+  }
+  if (relative === 'docs/epochs/_template-slice.md') {
+    return text
+      .replace('### Slice N —', `### ${writtenLabel(vocabulary, 'slice')} N —`)
+      .replace('| conducted by |', `| ${vocabulary.epochAttribution.conductedBy} |`);
+  }
+  return text;
+}
+
 /**
  * Copy the shipped templates into the project, never over a file that exists: an existing
- * file is reported as kept unless `force` asks for it to be replaced. What is wired by hand
- * (the entry file, the package scripts) is printed, because only the project knows where
- * its release declaration is.
+ * file is reported as kept unless `force` asks for it to be replaced. When `.passport.json`
+ * declares a non-English vocabulary (such as `ru`), the journal and slice templates receive the
+ * vocabulary's headings and attribution labels (`opened by`, `conducted by`, `closed by`).
+ * What is wired by hand (the entry file, the package scripts) is printed, because only the
+ * project knows where its release declaration is.
  */
 export async function initEpochTemplates(input: {
   projectRoot: string;
@@ -44,15 +73,28 @@ export async function initEpochTemplates(input: {
   templateRoot?: string;
 }): Promise<number> {
   const root = input.templateRoot ?? SHIPPED_EPOCH_TEMPLATES;
+  const passport = await readPassport(input.projectRoot);
+  const vocabulary = declaredVocabulary(passport?.rules?.vocabulary);
+  const localize = vocabulary !== null && vocabulary.name !== 'en';
   for (const relative of await templateFiles(root)) {
+    const source = path.join(root, relative);
     const target = path.join(input.projectRoot, relative);
     await mkdir(path.dirname(target), { recursive: true });
     try {
-      await copyFile(
-        path.join(root, relative),
-        target,
-        input.force ? 0 : constants.COPYFILE_EXCL,
-      );
+      if (
+        localize &&
+        (relative === 'docs/epochs/_template-journal.md' ||
+          relative === 'docs/epochs/_template-slice.md')
+      ) {
+        const rendered = localizeEpochTemplate(
+          relative,
+          await readFile(source, 'utf8'),
+          vocabulary,
+        );
+        await writeFile(target, rendered, { flag: input.force ? 'w' : 'wx' });
+      } else {
+        await copyFile(source, target, input.force ? 0 : constants.COPYFILE_EXCL);
+      }
       input.write(`wrote ${relative}`);
     } catch (error) {
       if (!(error instanceof Error && 'code' in error && error.code === 'EEXIST'))

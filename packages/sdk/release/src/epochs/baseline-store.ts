@@ -27,6 +27,7 @@ const STATED_FIELDS: readonly EpochBaselineField[] = [
   'releaseSha',
   'startedAt',
   'auditNotBefore',
+  'openedBy',
 ];
 /** No audit before two days of data: the floor under an unscheduled slice. */
 const AUDIT_NOT_BEFORE_DAYS = 2;

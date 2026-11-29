@@ -33,6 +33,8 @@ export interface FileScan {
   readonly settings: BacklogContractSettings;
   readonly tasks: Map<string, BacklogStage[]>;
   readonly documents: Set<string>;
+  /** Basenames of non-task documents under documentation roots (and raw artifacts) that can collide with a task basename. */
+  readonly nonTaskDocuments: ReadonlySet<string>;
   /** The document as the repairs leave it; lanes rewrite entries in place. */
   readonly lines: string[];
   readonly frontmatter: string;
@@ -72,6 +74,7 @@ export function openFileScan(input: {
   settings: BacklogContractSettings;
   tasks: Map<string, BacklogStage[]>;
   documents: Set<string>;
+  nonTaskDocuments?: ReadonlySet<string>;
 }): FileScan {
   const { file, text, backlogRoots } = input;
   const findings: BacklogFinding[] = [];
@@ -81,6 +84,7 @@ export function openFileScan(input: {
   const isTask = location.kind === 'task';
   return {
     ...input,
+    nonTaskDocuments: input.nonTaskDocuments ?? new Set<string>(),
     lines: text.split('\n'),
     frontmatter: frontmatterOf(text),
     inClosedRecord,
