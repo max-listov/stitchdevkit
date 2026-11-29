@@ -2,6 +2,16 @@
 
 This register records every breaking change between published minor versions of `stitchdevkit`.
 
+## 0.295.0 → 0.296.0
+
+Adds the lightweight `stitchdevkit/release/npm` subpath for npm Trusted Publishing and SLSA v1 provenance verification, and rewrites `contrib/install.sh` in strict POSIX `sh` with self-contained production dependency installation.
+
+| Area | Now | What to do when upgrading |
+|---|---|---|
+| `stitchdevkit/release/npm` | New additive subpath exporting `publishTrustedNpmPackages`, `verifyTrustedNpmPackages`, `waitForNpmVisibility`, `inspectRegistryPackage`, `assertNpmProvenanceStatement` and typed Zod schemas/errors | No action required for existing consumers; repositories adopting npm Trusted Publishing can import directly from `stitchdevkit/release/npm` under both Bun and pure Node ESM |
+| `contrib/install.sh` | Runs under strict POSIX `/bin/sh` (`dash`, macOS `sh`, `bash`), installs production dependencies via `bun install --production --no-save --ignore-scripts --prefer-offline` before atomic swap, tracks `.install-state` for fast-path idempotency/repair, and refuses `--base-url` userinfo credentials | Pass `--no-install-deps` only in offline environments that intentionally skip installing `node_modules`; existing `--json` consumers now receive strictly one JSON line on stdout |
+| `NodeQueueSnapshotSchema` (`readNodeQueue`) | `unavailable` snapshots add optional `detail?: string` carrying the exact unreadable file path and field/IO cause, and `readNodeRunPolicy`/`readNodeRunQueuePolicy` no longer parse unrelated `apps-profile.json` sections | Consumers validating `NodeQueueSnapshot` with a strict local schema should accept optional `detail`; `readNodeQueue()` / `readNodeRunProgress()` now stay readable across future `apps-profile.json` fields |
+
 ## 0.294.1 → 0.295.0
 
 Signed public GitHub Releases node auto-update, signed `manifest.json` + attached `install.sh` contract, `devkit status --json` unconfigured installation state, removal of `.devkit/dependencies.json` from default managed-application `candidate.identityFiles`, stricter pre-deploy detection of deleted identity files, authenticated prior wire-kit rollback in systemd, fallback presentation reads on unsettled inventory, multi-release `devkit-vendored` filtering, nginx log-generation cutover resealing, and `recover-unsettled-activation` operator recovery.

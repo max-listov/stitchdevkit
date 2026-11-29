@@ -8,7 +8,6 @@ import type {
   RunProgressKind,
   RunProgressVisibility,
 } from '../../../src/run-progress-contract.ts';
-import { readHostAppsProfile } from '../host-apps/profile.ts';
 import { resolveHostAppsProfileFile } from '../host-apps/profile-location.ts';
 import { admitRun, type RunAdmissionOutcome } from '../run/admission.ts';
 import { enterRunQueue } from '../run/admission-queue.ts';
@@ -23,6 +22,7 @@ import { liveRunScopes } from '../run/scope-census.ts';
 import { RunWorkloadError } from '../run/workload/errors.ts';
 import { measureWorkloadMemory } from '../run/workload/headroom.ts';
 import { ownCgroup } from '../system/cgroup-memory.ts';
+import { formatPolicyIoDetail, readNodeProfileStateRoot } from './profile-state-root.ts';
 import { readNodeRunPriorities, runPriorityOf } from './run-priorities.ts';
 import { type NodeRunQueuePolicy, readNodeRunQueuePolicy } from './run-queue-policy.ts';
 
@@ -45,37 +45,60 @@ interface NodeRunPolicy {
 /**
  * The node's run policy, and where its runs register.
  *
- * Beside the profile rather than inside it. The profile is parsed strictly by
- * every engine that reads it, including the older ones consumers carry, so a
- * field added there — where runs register, which slice they live in — is not an
- * option to them but an unknown key that rejects the whole profile. A node
- * without the file declares no policy; a file that does not parse is refused by
- * name, never read as «no policy».
+ * Beside the profile rather than inside it: the envelope file is read first so
+ * unrelated or newer fields in `apps-profile.json` never blind run-policy or
+ * queue observers. When `run-envelope.json` is absent, this returns `null`
+ * without reading the profile; when `policy.admissionRoot` is declared, the
+ * profile is not read either. Only when `policy.admissionRoot` is omitted does
+ * this read `stateRoot` minimally from the sibling profile. A present policy
+ * file (or needed `stateRoot`) that does not parse is refused by name with the
+ * file path and failing field, never read as «no policy».
  */
 export async function readNodeRunPolicy(
   profileFile?: string,
 ): Promise<NodeRunPolicy | null> {
-  const profile = await readNodeProfile(profileFile);
-  if (!profile) return null;
-  const policyDirectory = path.dirname(
-    await resolveHostAppsProfileFile(profileFile ? { profileFile } : {}),
+  const resolvedProfileFile = await resolveHostAppsProfileFile(
+    profileFile ? { profileFile } : {},
   );
+  const policyDirectory = path.dirname(resolvedProfileFile);
   const file = path.join(policyDirectory, NODE_RUN_ENVELOPE_FILE);
   const raw = await readFile(file, 'utf8').catch((error: unknown) => {
     if (isMissing(error)) return null;
-    throw new RunWorkloadError('run-envelope-unreadable', 'node policy IO failed', {
-      cause: error,
-    });
+    throw new RunWorkloadError(
+      'run-envelope-unreadable',
+      `node policy IO failed for ${file} (${formatPolicyIoDetail(error)})`,
+      { cause: error },
+    );
   });
   if (raw === null) return null;
-  const parsed = NodeRunEnvelopeFileSchema.safeParse(parseJsonOrNull(raw));
-  if (!parsed.success)
-    throw new Error(
-      `run-envelope-unreadable: ${file} is not a node-run-envelope/v2 document: ${parsed.error.issues
+  const parsedJson = parseJsonOrNull(raw);
+  if (parsedJson === null) {
+    throw new RunWorkloadError('run-envelope-unreadable', `${file} is not valid JSON`);
+  }
+  const parsed = NodeRunEnvelopeFileSchema.safeParse(parsedJson);
+  if (!parsed.success) {
+    throw new RunWorkloadError(
+      'run-envelope-unreadable',
+      `${file} is not a node-run-envelope/v2 document: ${parsed.error.issues
         .map((issue) => `${issue.path.join('.') || '(root)'} ${issue.message}`)
         .join('; ')}`,
     );
-  return { policy: parsed.data.policy, stateRoot: profile.stateRoot, policyDirectory };
+  }
+  const { policy } = parsed.data;
+  if (policy.admissionRoot !== undefined) {
+    return { policy, stateRoot: policy.admissionRoot, policyDirectory };
+  }
+  const stateRoot = await readNodeProfileStateRoot(
+    resolvedProfileFile,
+    'run-envelope-unreadable',
+  );
+  if (stateRoot === null) {
+    throw new RunWorkloadError(
+      'run-envelope-unreadable',
+      `node profile ${resolvedProfileFile} is missing and ${file} declares no policy.admissionRoot`,
+    );
+  }
+  return { policy, stateRoot, policyDirectory };
 }
 
 /**
@@ -290,19 +313,4 @@ export async function enterNodeRunQueue(input: {
     ...(input.kind ? { kind: input.kind } : {}),
     ...(input.signal ? { signal: input.signal } : {}),
   });
-}
-
-async function readNodeProfile(profileFile?: string) {
-  return await readHostAppsProfile(profileFile ? { profileFile } : {}).catch(
-    (error: unknown) => {
-      if (isMissing(error)) return null;
-      throw new RunWorkloadError(
-        'run-envelope-unreadable',
-        'node profile cannot be read',
-        {
-          cause: error,
-        },
-      );
-    },
-  );
 }

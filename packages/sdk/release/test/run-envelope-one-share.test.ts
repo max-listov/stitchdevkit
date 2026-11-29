@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
+import { HostAppsProfileSchema } from '../src/host-apps/profile.ts';
 import { NODE_RUN_ENVELOPE_FILE, readNodeRunPolicy } from '../src/node/run-policy.ts';
 import { RunEnvelopePolicySchema, resolveRunEnvelope } from '../src/run/envelope.ts';
 import { baseProfile, stagedProfile } from './fixtures/node-profile-file.ts';
@@ -228,12 +229,22 @@ describe('the node policy file is read as v2 and nothing else', () => {
     await expect(readNodeRunPolicy(v1)).rejects.toThrow(
       /run-envelope-unreadable:.*not a node-run-envelope\/v2 document/s,
     );
-    await expect(
-      stagedProfile({
-        ...baseProfile,
-        runEnvelope: { budget: BUDGET, concurrentRuns: 1, machineSharePercent: 60 },
-      }).then(readNodeRunPolicy),
-    ).rejects.toThrow('run-envelope-unreadable');
+    const legacyProfile = {
+      ...baseProfile,
+      runEnvelope: { budget: BUDGET, concurrentRuns: 1, machineSharePercent: 60 },
+    };
+    expect(HostAppsProfileSchema.safeParse(legacyProfile).success).toBe(false);
+    const legacyProfileFile = await stagedProfile(legacyProfile);
+    await writeFile(
+      path.join(path.dirname(legacyProfileFile), NODE_RUN_ENVELOPE_FILE),
+      JSON.stringify({
+        schema: 'node-run-envelope/v2',
+        policy: { budget: BUDGET, concurrentRuns: 1 },
+      }),
+    );
+    await expect(readNodeRunPolicy(legacyProfileFile)).rejects.toThrow(
+      /run-envelope-unreadable:.*runEnvelope/s,
+    );
   });
 
   test('an unknown file version is refused', async () => {

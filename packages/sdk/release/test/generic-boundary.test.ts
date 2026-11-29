@@ -61,11 +61,15 @@ describe('generic package boundary', () => {
   test('core source names no consumer host', async () => {
     const repositoryRoot = path.resolve(import.meta.dir, '..');
     const allowedHosts = new Set([
+      'actions.github.io',
       'api.example.invalid',
       'api.github.com',
       'biomejs.dev',
       'example.invalid',
       'github.com',
+      'in-toto.io',
+      'registry.npmjs.org',
+      'slsa.dev',
     ]);
     for (const file of await textFiles(repositoryRoot)) {
       if (isAdapterLayer(repositoryRoot, file)) continue;

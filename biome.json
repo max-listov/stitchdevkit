@@ -45,6 +45,7 @@
         "packages/sdk/release/src/index.ts",
         "packages/sdk/release/src/adapters/index.ts",
         "packages/sdk/release/src/epochs/index.ts",
+        "packages/sdk/release/src/npm/index.ts",
         "packages/sdk/release/src/read-only.ts",
         "packages/sdk/release/src/read-only-wire.ts",
         "packages/sdk/release/src/run-observation.ts",

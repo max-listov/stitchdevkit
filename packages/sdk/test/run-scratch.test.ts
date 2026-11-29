@@ -329,6 +329,12 @@ describe('no run writes its scratch outside the root it owns', () => {
      * against debris that is not measurable.
      */
     'packages/sdk/quality/src/declared-requirements-shapes.ts',
+    /*
+     * Pure-Node ESM lightweight subpath (`stitchdevkit/release/npm`): cannot
+     * pull in `run-scratch.ts` (`bun:ffi` / `Bun.*`), and cleans up its 0o700
+     * isolated verification directory inside `try/catch` with `AggregateError`.
+     */
+    'packages/sdk/release/src/npm/verify.ts',
   ];
 
   /** A file takes tmp scratch when it names both the maker and the place. */

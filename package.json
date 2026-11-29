@@ -1,6 +1,6 @@
 {
   "name": "stitchdevkit-workspace",
-  "version": "0.295.0",
+  "version": "0.296.0",
   "private": true,
   "type": "module",
   "packageManager": "bun@1.4.5",
@@ -44,6 +44,7 @@
     "publication:stage-npm": "bun scripts/publication-guard.ts --stage-npm",
     "publication:assemble": "bun scripts/publication-guard.ts --assemble",
     "publication:guard": "bun scripts/publication-guard.ts --verify dist/npm-package",
+    "publication:verify-npm": "bun scripts/verify-npm-publication.ts",
     "gen:llms": "bun scripts/gen-llms.ts",
     "gen:llms:check": "bun scripts/gen-llms.ts --check",
     "consumer:doctor": "bun packages/sdk/src/doctor-cli.ts",

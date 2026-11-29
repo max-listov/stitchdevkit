@@ -10,9 +10,9 @@ import {
 } from '../../../src/node-target-root.ts';
 import { osAccountOf } from '../../../src/os-account.ts';
 import type { RunProgressVisibility } from '../../../src/run-progress-contract.ts';
-import { readHostAppsProfile } from '../host-apps/profile.ts';
 import { resolveHostAppsProfileFile } from '../host-apps/profile-location.ts';
 import { RunWorkloadError } from '../run/workload/errors.ts';
+import { formatPolicyIoDetail, readNodeProfileStateRoot } from './profile-state-root.ts';
 
 /** Optional lightweight file-lock run queue configuration (no systemd/cgroup required). */
 export const NODE_RUN_QUEUE_POLICY_FILE = 'run-queue-policy.json';
@@ -53,12 +53,23 @@ export async function accountRunQueueStateRoot(
 async function readQueuePolicyAt(file: string): Promise<NodeRunQueuePolicyFile | null> {
   const raw = await readFile(file, 'utf8').catch((error: unknown) => {
     if (isMissing(error)) return null;
-    throw new RunWorkloadError('run-queue-policy-unreadable', 'queue policy IO failed', {
-      cause: error,
-    });
+    throw new RunWorkloadError(
+      'run-queue-policy-unreadable',
+      `queue policy IO failed for ${file} (${formatPolicyIoDetail(error)})`,
+      {
+        cause: error,
+      },
+    );
   });
   if (raw === null) return null;
-  const parsed = NodeRunQueuePolicyFileSchema.safeParse(parseJsonOrNull(raw));
+  const parsedJson = parseJsonOrNull(raw);
+  if (parsedJson === null) {
+    throw new RunWorkloadError(
+      'run-queue-policy-unreadable',
+      `${file} is not valid JSON`,
+    );
+  }
+  const parsed = NodeRunQueuePolicyFileSchema.safeParse(parsedJson);
   if (!parsed.success) {
     throw new RunWorkloadError(
       'run-queue-policy-unreadable',
@@ -112,13 +123,13 @@ export async function readNodeRunQueuePolicy(
     const policyFile = path.join(policyDirectory, NODE_RUN_QUEUE_POLICY_FILE);
     const parsed = await readQueuePolicyAt(policyFile);
     if (parsed === null) return null;
-    // tolerates: queue-only hosts do not require an apps-profile.json beside run-queue-policy.json.
-    const profile = await readHostAppsProfile({ profileFile: resolvedProfile }).catch(
-      () => null,
-    );
+    const stateRoot =
+      parsed.stateRoot ??
+      (await readNodeProfileStateRoot(resolvedProfile, 'run-queue-policy-unreadable')) ??
+      policyDirectory;
     return {
       concurrentRuns: parsed.concurrentRuns,
-      stateRoot: parsed.stateRoot ?? profile?.stateRoot ?? policyDirectory,
+      stateRoot,
       policyFile,
       policyDirectory,
       visibility: process.platform === 'darwin' ? 'private' : 'group',
@@ -147,15 +158,14 @@ export async function readNodeRunQueuePolicy(
     const policyFile = path.join(policyDirectory, NODE_RUN_QUEUE_POLICY_FILE);
     const parsed = await readQueuePolicyAt(policyFile);
     if (parsed !== null) {
-      // tolerates: queue-only nodes may ship run-queue-policy.json without apps-profile.json.
-      const profile = await readHostAppsProfile({ profileFile }).catch(() => null);
-      const fallbackState =
-        profile?.stateRoot ??
+      const stateRoot =
+        parsed.stateRoot ??
+        (await readNodeProfileStateRoot(profileFile, 'run-queue-policy-unreadable')) ??
         (await accountRunQueueStateRoot(environment)) ??
         policyDirectory;
       return {
         concurrentRuns: parsed.concurrentRuns,
-        stateRoot: parsed.stateRoot ?? fallbackState,
+        stateRoot,
         policyFile,
         policyDirectory,
         visibility: process.platform === 'darwin' ? 'private' : 'group',

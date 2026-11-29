@@ -406,5 +406,6 @@ export const RELEASE_SUBPATHS: PublicList = {
   './probes/mcp': null,
   './artifacts': null,
   './artifacts/browser': null,
+  './npm': null,
   './publication': null,
 };

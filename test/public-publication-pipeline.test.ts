@@ -6,6 +6,7 @@ import {
   mkdir,
   readdir,
   readFile,
+  rm,
   symlink,
   writeFile,
 } from 'node:fs/promises';
@@ -273,17 +274,31 @@ describe('public publication pipeline', () => {
     expect(stagedManifest.author).toBe('Max Listov');
     expect(stagedManifest.publishConfig.access).toBe('public');
 
-    // ShellCheck + live positive & negative controls for contrib/install.sh.
+    // ShellCheck (-s sh) + syntax + live positive & negative controls for contrib/install.sh.
     const installScript = path.join(REPOSITORY_ROOT, 'contrib/install.sh');
+    const shSyntax = await runProcess(['/bin/sh', '-n', installScript], REPOSITORY_ROOT);
+    expect(shSyntax.exitCode, shSyntax.stderr).toBe(0);
+    if (Bun.which('dash')) {
+      const dashSyntax = await runProcess(['dash', '-n', installScript], REPOSITORY_ROOT);
+      expect(dashSyntax.exitCode, dashSyntax.stderr).toBe(0);
+    }
     if (Bun.which('shellcheck')) {
-      const checked = await runProcess(['shellcheck', installScript], REPOSITORY_ROOT);
+      const checked = await runProcess(
+        ['shellcheck', '-s', 'sh', installScript],
+        REPOSITORY_ROOT,
+      );
       expect(checked.exitCode, checked.stderr).toBe(0);
     }
 
     const prefix = path.join(root, 'installed');
     const binDir = path.join(root, 'bin');
+    const isolatedNodeRoot = path.join(root, 'isolated-node');
+    const isolatedHome = path.join(root, 'isolated-home');
+    await mkdir(isolatedNodeRoot, { recursive: true });
+    await mkdir(isolatedHome, { recursive: true });
     const okInstall = await runProcess(
       [
+        '/bin/sh',
         installScript,
         '--dir',
         buildB.releaseDir,
@@ -297,22 +312,65 @@ describe('public publication pipeline', () => {
         '--json',
       ],
       root,
+      {
+        timeoutMs: 120_000,
+        environmentWith: { DEVKIT_NODE_ROOT: isolatedNodeRoot },
+      },
     );
     expect(okInstall.exitCode, okInstall.stderr).toBe(0);
     expect(await Bun.file(path.join(prefix, 'package/package.json')).exists()).toBe(true);
+    expect(await Bun.file(path.join(prefix, '.install-state')).exists()).toBe(true);
     expect(await Bun.file(path.join(binDir, 'devkit')).exists()).toBe(true);
-    const firstJson = JSON.parse(okInstall.stdout.trim().split('\n').at(-1) ?? '{}');
+    expect(
+      (await readdir(path.join(prefix, 'package/node_modules'))).length,
+    ).toBeGreaterThan(0);
+    // Strict whole-stdout JSON parse proves bun install output never leaks onto stdout.
+    const firstJson = JSON.parse(okInstall.stdout.trim());
     expect(firstJson).toMatchObject({
       tool: 'stitchdevkit',
       previousVersion: null,
       installedVersion: buildB.version,
       changed: true,
       path: path.join(binDir, 'devkit'),
+      configured: false,
+      warnings: [],
     });
 
-    // Idempotent repeat reports changed: false and preserves installed version.
+    // Self-contained shim runs devkit --version and devkit status --json with isolated HOME and node root.
+    const shimVersion = await runProcess(
+      [path.join(binDir, 'devkit'), '--version'],
+      root,
+      {
+        environmentWith: {
+          DEVKIT_NODE_ROOT: isolatedNodeRoot,
+          HOME: isolatedHome,
+        },
+      },
+    );
+    expect(shimVersion.exitCode, shimVersion.stderr).toBe(0);
+    expect(shimVersion.stdout.trim()).toBe(`devkit ${buildB.version}`);
+
+    const shimStatus = await runProcess(
+      [path.join(binDir, 'devkit'), 'status', '--json'],
+      root,
+      {
+        environmentWith: {
+          DEVKIT_NODE_ROOT: isolatedNodeRoot,
+          HOME: isolatedHome,
+        },
+      },
+    );
+    expect(shimStatus.exitCode, shimStatus.stderr).toBe(0);
+    expect(JSON.parse(shimStatus.stdout.trim())).toMatchObject({
+      binaryVersion: buildB.version,
+      configured: false,
+      installationState: 'installed-unconfigured',
+    });
+
+    // Idempotent repeat under bash takes the fast path, reports changed: false and preserves installed version.
     const repeatInstall = await runProcess(
       [
+        'bash',
         installScript,
         '--dir',
         buildB.releaseDir,
@@ -326,9 +384,10 @@ describe('public publication pipeline', () => {
         '--json',
       ],
       root,
+      { environmentWith: { DEVKIT_NODE_ROOT: isolatedNodeRoot } },
     );
     expect(repeatInstall.exitCode, repeatInstall.stderr).toBe(0);
-    const repeatJson = JSON.parse(repeatInstall.stdout.trim().split('\n').at(-1) ?? '{}');
+    const repeatJson = JSON.parse(repeatInstall.stdout.trim());
     expect(repeatJson).toMatchObject({
       tool: 'stitchdevkit',
       previousVersion: buildB.version,
@@ -336,19 +395,112 @@ describe('public publication pipeline', () => {
       changed: false,
     });
 
-    // Non-interactive uninstall cleanly removes package and managed shim.
+    // Missing node_modules is honestly repaired (changed: true) rather than falsely skipped.
+    await rm(path.join(prefix, 'package/node_modules'), { recursive: true, force: true });
+    const repairInstall = await runProcess(
+      [
+        '/bin/sh',
+        installScript,
+        '--dir',
+        buildB.releaseDir,
+        '--pubkey',
+        pubKeyPath,
+        '--prefix',
+        prefix,
+        '--bin-dir',
+        binDir,
+        '--no-install-bun',
+        '--json',
+      ],
+      root,
+      {
+        timeoutMs: 120_000,
+        environmentWith: { DEVKIT_NODE_ROOT: isolatedNodeRoot },
+      },
+    );
+    expect(repairInstall.exitCode, repairInstall.stderr).toBe(0);
+    expect(JSON.parse(repairInstall.stdout.trim())).toMatchObject({
+      tool: 'stitchdevkit',
+      previousVersion: buildB.version,
+      installedVersion: buildB.version,
+      changed: true,
+    });
+    expect(
+      (await readdir(path.join(prefix, 'package/node_modules'))).length,
+    ).toBeGreaterThan(0);
+
+    // Failed dependency install exits 1, leaves no staging/backup leftovers and keeps the working install intact.
+    await rm(path.join(prefix, '.install-state'), { force: true });
+    const emptyBunCache = path.join(root, 'empty-bun-cache');
+    await mkdir(emptyBunCache, { recursive: true });
+    const failedDepsInstall = await runProcess(
+      [
+        '/bin/sh',
+        installScript,
+        '--dir',
+        buildB.releaseDir,
+        '--pubkey',
+        pubKeyPath,
+        '--prefix',
+        prefix,
+        '--bin-dir',
+        binDir,
+        '--no-install-bun',
+        '--json',
+      ],
+      root,
+      {
+        timeoutMs: 120_000,
+        environmentWith: {
+          DEVKIT_NODE_ROOT: isolatedNodeRoot,
+          BUN_INSTALL_CACHE_DIR: emptyBunCache,
+          BUN_CONFIG_REGISTRY: 'http://127.0.0.1:1',
+        },
+      },
+    );
+    expect(failedDepsInstall.exitCode).toBe(1);
+    expect(failedDepsInstall.stderr).toContain(
+      'failed to install StitchDevKit runtime dependencies',
+    );
+    expect(
+      (await readdir(prefix)).filter(
+        (name) => name.includes('.staging.') || name.includes('.backup.'),
+      ),
+    ).toEqual([]);
+    const shimAfterRollback = await runProcess(
+      [path.join(binDir, 'devkit'), '--version'],
+      root,
+      {
+        environmentWith: {
+          DEVKIT_NODE_ROOT: isolatedNodeRoot,
+          HOME: isolatedHome,
+        },
+      },
+    );
+    expect(shimAfterRollback.exitCode, shimAfterRollback.stderr).toBe(0);
+    expect(shimAfterRollback.stdout.trim()).toBe(`devkit ${buildB.version}`);
+
+    // Non-interactive uninstall cleanly removes package, install state and managed shim.
     const uninstallRun = await runProcess(
-      [installScript, '--uninstall', '--prefix', prefix, '--bin-dir', binDir, '--json'],
+      [
+        '/bin/sh',
+        installScript,
+        '--uninstall',
+        '--prefix',
+        prefix,
+        '--bin-dir',
+        binDir,
+        '--json',
+      ],
       root,
     );
     expect(uninstallRun.exitCode, uninstallRun.stderr).toBe(0);
     expect(await Bun.file(path.join(prefix, 'package/package.json')).exists()).toBe(
       false,
     );
+    expect(await Bun.file(path.join(prefix, '.install-state')).exists()).toBe(false);
     expect(await Bun.file(path.join(binDir, 'devkit')).exists()).toBe(false);
-    const uninstallJson = JSON.parse(
-      uninstallRun.stdout.trim().split('\n').at(-1) ?? '{}',
-    );
+    const uninstallJson = JSON.parse(uninstallRun.stdout.trim());
     expect(uninstallJson).toMatchObject({
       tool: 'stitchdevkit',
       previousVersion: buildB.version,
@@ -359,6 +511,7 @@ describe('public publication pipeline', () => {
     // Negative control 0: unsupported platform refuses with exit code 2.
     const badPlatform = await runProcess(
       [
+        '/bin/sh',
         installScript,
         '--dir',
         buildB.releaseDir,
@@ -373,6 +526,29 @@ describe('public publication pipeline', () => {
     expect(badPlatform.exitCode).toBe(2);
     expect(badPlatform.stderr).toContain('unsupported platform');
 
+    // Negative control 0b: --base-url authority with userinfo bypass is refused with exit code 2.
+    const userinfoBypassUrl = [
+      'http://',
+      '127.0.0.1:80',
+      '@example.invalid/release',
+    ].join('');
+    const badBaseUrl = await runProcess(
+      [
+        '/bin/sh',
+        installScript,
+        '--base-url',
+        userinfoBypassUrl,
+        '--allow-loopback-http',
+        '--pubkey',
+        pubKeyPath,
+        '--prefix',
+        path.join(root, 'p0b'),
+      ],
+      root,
+    );
+    expect(badBaseUrl.exitCode).toBe(2);
+    expect(badBaseUrl.stderr).toContain('userinfo');
+
     // Negative control 1: tampered signature fails install.sh with exit code 3.
     const badSigDir = path.join(root, 'bad-sig-release');
     await cp(buildB.releaseDir, badSigDir, { recursive: true });
@@ -381,6 +557,7 @@ describe('public publication pipeline', () => {
     await writeFile(path.join(badSigDir, 'SHA256SUMS.sig'), sigBytes);
     const badSig = await runProcess(
       [
+        '/bin/sh',
         installScript,
         '--dir',
         badSigDir,
@@ -404,6 +581,7 @@ describe('public publication pipeline', () => {
     );
     const badArchive = await runProcess(
       [
+        '/bin/sh',
         installScript,
         '--dir',
         badArchiveDir,
@@ -495,6 +673,7 @@ describe('public publication pipeline', () => {
         "import { readTaskWaitingOn } from 'stitchdevkit/quality/backlog/browser';",
         "import { PassportSchema } from 'stitchdevkit/quality/passport';",
         "import { createHttpProbe } from 'stitchdevkit/release';",
+        "import { assertNpmProvenanceStatement, encodeRegistryPackageSegment, formatNpmPurl, publishTrustedNpmPackages, sha512Integrity, verifyTrustedNpmPackages } from 'stitchdevkit/release/npm';",
         "import { readNodeQueue } from 'stitchdevkit/release/run-observation';",
         "import { ReleaseTransitionSchema } from 'stitchdevkit/release-transition';",
         "import { applicationStateRoot } from 'stitchdevkit/runtime';",
@@ -508,6 +687,12 @@ describe('public publication pipeline', () => {
         '  readTaskWaitingOn,',
         '  PassportSchema,',
         '  createHttpProbe,',
+        '  assertNpmProvenanceStatement,',
+        '  encodeRegistryPackageSegment,',
+        '  formatNpmPurl,',
+        '  publishTrustedNpmPackages,',
+        '  sha512Integrity,',
+        '  verifyTrustedNpmPackages,',
         '  readNodeQueue,',
         '  ReleaseTransitionSchema,',
         '  applicationStateRoot,',
@@ -595,6 +780,7 @@ describe('public publication pipeline', () => {
         "import { readTaskWaitingOn } from 'stitchdevkit/quality/backlog/browser';",
         "import { PassportSchema } from 'stitchdevkit/quality/passport';",
         "import { createHttpProbe } from 'stitchdevkit/release';",
+        "import { encodeRegistryPackageSegment, formatNpmPurl, sha512Integrity } from 'stitchdevkit/release/npm';",
         "import { readNodeQueue } from 'stitchdevkit/release/run-observation';",
         "import { ReleaseTransitionSchema } from 'stitchdevkit/release-transition';",
         "import { applicationStateRoot } from 'stitchdevkit/runtime';",
@@ -606,6 +792,9 @@ describe('public publication pipeline', () => {
         "assert.equal(readTaskWaitingOn('').status, 'absent');",
         "assert.equal(typeof PassportSchema.safeParse, 'function');",
         "assert.equal(typeof createHttpProbe, 'function');",
+        "assert.equal(encodeRegistryPackageSegment('@scope/pkg'), '@scope%2Fpkg');",
+        "assert.equal(formatNpmPurl('@scope/pkg', '1.2.3'), 'pkg:npm/%40scope/pkg@1.2.3');",
+        "assert.equal(sha512Integrity(Buffer.from('abc')).startsWith('sha512-'), true);",
         "assert.equal(typeof readNodeQueue, 'function');",
         "assert.equal(typeof ReleaseTransitionSchema.safeParse, 'function');",
         "assert.equal(typeof applicationStateRoot, 'function');",
@@ -620,29 +809,42 @@ describe('public publication pipeline', () => {
   }, 180_000);
 
   test('every JSON import inside packages/sdk source carries an import attribute for Node ESM', async () => {
+    const listed = await requireProcess(
+      [
+        'git',
+        'ls-files',
+        '-z',
+        '--cached',
+        '--others',
+        '--exclude-standard',
+        '--',
+        'packages/sdk',
+      ],
+      REPOSITORY_ROOT,
+    );
+    const sourceFiles = listed
+      .split('\0')
+      .filter(
+        (relative) =>
+          relative.endsWith('.ts') &&
+          !relative.includes('/test/') &&
+          !relative.includes('/node_modules/'),
+      );
+    expect(sourceFiles.length).toBeGreaterThan(100);
     const missing: string[] = [];
-    async function walk(directory: string): Promise<void> {
-      for (const entry of await readdir(directory, { withFileTypes: true })) {
-        const full = path.join(directory, entry.name);
-        if (entry.isDirectory()) {
-          if (entry.name === 'node_modules' || entry.name === 'test') continue;
-          await walk(full);
-        } else if (entry.isFile() && entry.name.endsWith('.ts')) {
-          const text = await readFile(full, 'utf8');
-          const lines = text.split('\n');
-          for (let index = 0; index < lines.length; index++) {
-            const line = lines[index] ?? '';
-            if (
-              /^\s*import\s+.+\s+from\s+['"][^'"]+\.json['"]/.test(line) &&
-              !/\bwith\s*\{\s*type\s*:\s*['"]json['"]\s*\}/.test(line)
-            ) {
-              missing.push(`${path.relative(REPOSITORY_ROOT, full)}:${index + 1}`);
-            }
-          }
+    for (const relative of sourceFiles) {
+      const text = await readFile(path.join(REPOSITORY_ROOT, relative), 'utf8');
+      const lines = text.split('\n');
+      for (let index = 0; index < lines.length; index++) {
+        const line = lines[index] ?? '';
+        if (
+          /^\s*import\s+.+\s+from\s+['"][^'"]+\.json['"]/.test(line) &&
+          !/\bwith\s*\{\s*type\s*:\s*['"]json['"]\s*\}/.test(line)
+        ) {
+          missing.push(`${relative}:${index + 1}`);
         }
       }
     }
-    await walk(path.join(REPOSITORY_ROOT, 'packages/sdk'));
     expect(missing).toEqual([]);
   });
 });

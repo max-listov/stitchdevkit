@@ -1,6 +1,6 @@
 {
   "name": "stitchdevkit",
-  "version": "0.295.0",
+  "version": "0.296.0",
   "private": true,
   "type": "module",
   "license": "MIT",
@@ -30,6 +30,7 @@
     "./release/probes/mcp": "./release/src/probes/mcp.ts",
     "./release/artifacts": "./release/src/release-artifacts.ts",
     "./release/artifacts/browser": "./release/src/release-artifacts-browser.ts",
+    "./release/npm": "./release/src/npm/index.ts",
     "./release/publication": "./release/src/publication/conductor.ts",
     "./quality": "./quality/src/verdict.ts",
     "./quality/biome": "./quality/configs/biome.json",

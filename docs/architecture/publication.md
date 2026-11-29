@@ -4,7 +4,7 @@ description: History-free source snapshots, runtime license notices, dist-only n
 type: architecture
 status: active
 created: 2026-11-28 08:50 +08:00
-updated: 2026-11-28 08:50 +08:00
+updated: 2026-11-29 22:14 +08:00
 ---
 
 # Public publication pipeline and safeguards
@@ -88,22 +88,59 @@ so an accidental `npm publish` from the source checkout fails immediately with `
   action commit SHAs. It runs in the `npm-production` GitHub Environment with `id-token: write`,
   stages `dist/npm-package`, verifies `publication:guard` and publishes strictly from
   `dist/npm-package` with `npm publish --provenance --access public`.
-- `contrib/install.sh` (also attached as `install.sh` to each GitHub Release) is strictly
+- `stitchdevkit/release/npm` provides the shared, lightweight npm Trusted Publishing and provenance
+  verification contract for single-package and multi-package releases (compatible with both Bun and
+  pure Node ESM without pulling in the release engine, `bun:ffi` or quality modules):
+  - `publishTrustedNpmPackages` verifies GitHub OIDC publish context (`GITHUB_ACTIONS`,
+    `ACTIONS_ID_TOKEN_REQUEST_URL`, `ACTIONS_ID_TOKEN_REQUEST_TOKEN`) and refuses ambient
+    `NODE_AUTH_TOKEN` / `NPM_TOKEN`, pre-checks every subject before publishing any tarball (idempotently
+    skipping already-verified matching tarballs and refusing `metadata-only` or `tarball-mismatch`
+    drift), publishes sealed `.tgz` archives with `--provenance --access public`, and waits until
+    all three registry visibility surfaces converge (`waitForNpmVisibility`: version document with
+    tarball integrity, abbreviated packument `Accept: application/vnd.npm.install-v1+json`, and
+    exactly one SLSA v1 `application/vnd.in-toto+json` attestation).
+  - `verifyTrustedNpmPackages` verifies published packages from any machine with zero npm tokens:
+    it waits on the three visibility surfaces, checks `_npmUser.trustedPublisher.id === 'github'`,
+    `dist.attestations.provenance.predicateType`, canonical `dist.attestations.url` (including
+    scoped `@scope%2fpkg` / `@scope%2Fpkg` normalization), and the decoded SLSA v1 in-toto
+    statement (`subject` PURL + `sha512`, `workflow.repository`, `workflow.ref`, `workflow.path`,
+    same-element `resolvedDependencies` binding, `github-hosted` builder and anchored
+    `invocationId`), then installs into an isolated `0o700` scratch directory with `--registry`,
+    empty `--userconfig`, rotating `--cache` (retrying only exact-subject `ETARGET` via
+    `foreign-text/npm.ts`) and runs `npm audit signatures` once over the verified set.
+    `TrustedNpmSourceSchema` defaults `workflowRef` to `refs/tags/<tag>` for tag-checked-out
+    workflows and accepts an explicit `workflowRef` (such as `refs/heads/main`) for workflows
+    dispatched on a branch ref.
+  - `bun run publication:verify-npm` (`scripts/verify-npm-publication.ts`) runs the verifier against
+    a sealed local `.tgz` archive and emits a JSON summary (accepting `--archive`, `--version`,
+    `--sha`, `--tag`, `--name`, `--repository`, `--workflow-path`, `--workflow-ref`, `--registry`,
+    `--no-wait`).
+- `contrib/install.sh` (also attached as `install.sh` to each GitHub Release) is written in strict
+  POSIX `sh` (`#!/bin/sh`, `set -eu`, clean under `shellcheck -s sh` and `dash -n`), is strictly
   non-interactive and supports `darwin-arm64`, `darwin-x64`, `linux-arm64` and `linux-x64`
-  (exiting `2` with an explicit reason on unsupported platforms). Key flags:
+  (exiting `2` with an explicit reason on unsupported platforms or `--base-url` userinfo bypasses).
+  Key flags:
   - `--version <X.Y.Z|vX.Y.Z>` (default: latest release via HTTPS redirect, avoiding API limits),
   - `--dir <release-dir>` (offline local release directory),
   - `--pubkey <file>` (override pinned key),
   - `--no-install-bun` (never downloads or executes a Bun installer),
-  - `--json` (prints one JSON summary line `{ tool, previousVersion, installedVersion, changed, path, configured, warnings }` on stdout),
-  - `--uninstall` (non-interactive removal of the installed package and managed `devkit` shim).
+  - `--no-install-deps` (skip `bun install --production` inside the staged package; by default,
+    when Bun is available, `install.sh` populates `node_modules` via
+    `bun install --production --no-save --ignore-scripts --prefer-offline` inside a same-filesystem
+    staging directory `$PREFIX/.package.staging.<pid>` with output routed to a temporary log so
+    `--json` stdout stays pure JSON),
+  - `--json` (prints one pure JSON summary line `{ tool, previousVersion, installedVersion, changed, path, configured, warnings }` on stdout),
+  - `--uninstall` (non-interactive removal of the installed package, `.install-state` and managed `devkit` shim).
 - Before downloading or extracting any archive, `install.sh` fetches `SHA256SUMS` and
   `SHA256SUMS.sig` over HTTPS (`--proto '=https' --proto-redir '=https'`), verifies the Ed25519
   signature via Bun/Node `node:crypto` (falling back to OpenSSL 3+ only when Bun/Node are absent,
-  never relying on stock macOS LibreSSL `-rawin`), verifies the archive SHA-256, and swaps
-  `package/` + `~/.local/bin/devkit` atomically with rollback on failure. Exit codes: `0` success
-  or idempotent no-op, `1` local error, `2` usage or unsupported platform, `3` network, signature
-  or checksum verification failure.
+  never relying on stock macOS LibreSSL `-rawin`), checks `$PREFIX/.install-state` plus intact
+  shim and `node_modules` for fast-path idempotency (honestly repairing missing dependencies or
+  stale shims with `changed: true`), verifies the archive SHA-256, and swaps
+  `package/` + `~/.local/bin/devkit` atomically on the same filesystem with backup/rollback on
+  failure. Exit codes: `0` success or idempotent no-op, `1` local or dependency-install error,
+  `2` usage, `--base-url` validation or unsupported platform, `3` network, signature or checksum
+  verification failure.
 - Read-only status probes: `devkit --version` prints the binary version immediately without
   starting any daemon, and `devkit status --json` distinguishes `installed-unconfigured` (binary
   installed without a host profile or update source) from `installed-configured` and

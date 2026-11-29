@@ -3,16 +3,16 @@ import { chmod, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { type ParseError, parse } from 'jsonc-parser';
 import { requireExitZero, runFiniteCommand, withRunScratch } from 'stitchdevkit';
+import { Sha512IntegritySchema, sha512Integrity } from 'stitchdevkit/release/npm';
 import { z } from 'zod';
 import { TAR_ENVIRONMENT, TAR_EXECUTABLE } from '../packages/sdk/src/command.ts';
 
 const REQUEST_TIMEOUT_MS = 30_000;
 const ARCHIVE_MAX_BYTES = 64 * 1024 * 1024;
 const TOTAL_ARCHIVE_MAX_BYTES = 512 * 1024 * 1024;
-const INTEGRITY = /^sha512-[A-Za-z0-9+/]{86}==$/;
 const MetadataSchema = z.object({ name: z.string(), version: z.string() });
 const RegistrySchema = MetadataSchema.extend({
-  dist: z.object({ tarball: z.url(), integrity: z.string().regex(INTEGRITY) }),
+  dist: z.object({ tarball: z.url(), integrity: Sha512IntegritySchema }),
 });
 type RegistryRequest = (url: URL, options: RequestInit) => Promise<Response>;
 
@@ -31,7 +31,7 @@ function lockedPackages(text: string): Map<string, string> {
   for (const entry of Object.values(lock.packages)) {
     const [identity, , , integrity] = entry;
     if (typeof identity !== 'string' || typeof integrity !== 'string') continue;
-    if (!INTEGRITY.test(integrity)) continue;
+    if (!Sha512IntegritySchema.safeParse(integrity).success) continue;
     const previous = identities.get(identity);
     if (previous !== undefined && previous !== integrity)
       throw new Error('publication-upstream-lock-identity-conflict');
@@ -140,9 +140,7 @@ export async function withPublishedDependencyBytes<T>(
             ARCHIVE_MAX_BYTES,
             request,
           );
-          if (
-            `sha512-${createHash('sha512').update(bytes).digest('base64')}` !== integrity
-          )
+          if (sha512Integrity(bytes) !== integrity)
             throw new Error('publication-upstream-archive-integrity-mismatch');
           archiveBytes += bytes.byteLength;
           if (archiveBytes > TOTAL_ARCHIVE_MAX_BYTES)

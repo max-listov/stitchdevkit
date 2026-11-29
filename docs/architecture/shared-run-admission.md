@@ -4,7 +4,7 @@ description: One node slot, workload lifetime and enforcement envelope for all c
 type: architecture
 status: active
 created: 2026-10-01 22:54 +07:00
-updated: 2026-11-28 18:12 +08:00
+updated: 2026-11-29 23:28 +08:00
 ---
 
 # Shared admission of resource-bounded runs
@@ -254,8 +254,9 @@ A display reads the whole line as one answer, `readNodeQueue()` from
 `stitchdevkit/release/run-observation`: `ok` with the holders (each carrying its admission `id`,
 `project`, `scope`, typed `kind` and boundary-verified `launchedBy`) and the waiters by `position`
 (each carrying its planned `scope` once chosen, or `null` before then, typed `kind` and
-`launchedBy`), `unmanaged` for a node with no run policy, `unavailable` with the file that could
-not be read — never an empty line in its place (`NodeQueueSnapshotSchema`). Every admitted run
+`launchedBy`), `unmanaged` for a node with no run policy, `unavailable` with the reason and
+diagnostic `detail` (naming the unreadable file path and failing field) — never an empty line in
+its place (`NodeQueueSnapshotSchema`). Every admitted run
 place resolves one `devkit-run-<12hex>.scope` unit and records it in `run-places/<admissionId>.json`,
 in the `systemd-run` wrapper and in `DEVKIT_RUN_PROGRESS`, while holder `launchedBy`/`kind`
 live in `run-places/launcher-<admissionId>.json` and waiter metadata live in
@@ -634,16 +635,24 @@ size/quota, and a share skipped when it cannot be computed is a share nobody obs
 
 ## The node policy beside the profile
 
-The node profile (`apps-profile.json`) is read strictly by every engine installed on the node; a key
-that an engine does not know rejects the whole profile. So the run policy lies beside the profile, in
-`run-envelope.json`, in the single form `node-run-envelope/v2`. There is one share —
-`placement.slicePercent`: it divides the memory and the CPU of the layer equally. Without it the CPU
-budget is compared with the whole machine, and memory is not checked.
+The node profile (`apps-profile.json`) is read strictly by host management commands, so the run
+policy lies beside the profile in `run-envelope.json`, in the single form `node-run-envelope/v2`.
+`readNodeRunPolicy()` reads `run-envelope.json` first and does not open the profile when
+`run-envelope.json` is absent (allowing `resolveNodeQueueState()` to fall through cleanly to
+`run-queue-policy.json` on macOS or queue-only hosts) or when `policy.admissionRoot` is already
+declared. Only when `policy.admissionRoot` (or `stateRoot` in `run-queue-policy.json`) is omitted
+does the policy reader extract `stateRoot` from the sibling profile using a minimal
+forward-compatible schema (`schema: 'host-apps-profile/v1'` and absolute `stateRoot`), ignoring
+unknown keys and future union variants in unrelated profile sections while still refusing broken
+JSON, IO failures, missing/relative `stateRoot` or the retired `runEnvelope` field with the exact
+file path and failing field. There is one share — `placement.slicePercent`: it divides the memory
+and the CPU of the layer equally. Without it the CPU budget is compared with the whole machine, and
+memory is not checked.
 
 A node without a policy file does not declare one. A file that does not parse refuses by name
 (`run-envelope-unreadable`), rather than being read as "there is no policy". This applies both to a
-`node-run-envelope/v1` file and to a v2 file with `machineSharePercent`. A profile with a `runEnvelope`
-field also refuses: the profile has no such field.
+`node-run-envelope/v1` file and to a v2 file with `machineSharePercent`. A profile with a retired
+`runEnvelope` field is refused by `HostAppsProfileSchema` and by the minimal `stateRoot` reader.
 
 ### Where the policy files on a node come from
 

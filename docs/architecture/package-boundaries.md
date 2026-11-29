@@ -4,7 +4,7 @@ description: One self-contained package, separate public APIs and explicit insta
 type: architecture
 status: active
 created: 2026-08-09
-updated: 2026-11-24 22:56 +08:00
+updated: 2026-11-29 22:14 +08:00
 ---
 
 # Package boundaries
@@ -20,6 +20,7 @@ updated: 2026-11-24 22:56 +08:00
 | An adapter or probe | `stitchdevkit/release/adapters` (including `createSystemdSupervisor`), `/probes`, `/probes/mcp` |
 | A node operator | `stitchdevkit/release/node-control/revision-publication`, `/node-control/route-logging` |
 | A consumer's release publication engine | `stitchdevkit/release/publication` (`conductPublication`, `commandPublicationJournal`, `conductedStagesFrom`, `ConductedPublication`, `ConductedStage`) |
+| npm Trusted Publishing & provenance verification | `stitchdevkit/release/npm` (`publishTrustedNpmPackages`, `verifyTrustedNpmPackages`, `waitForNpmVisibility`, `inspectRegistryPackage`, `assertNpmProvenanceStatement`) |
 | Running a finite workload | `stitchdevkit/release/run-workload`; the process-slot level (`admitRun`, `releaseRun`, `envelopedRunCommand`) is the root |
 | Log epochs | `stitchdevkit/release/epochs`, `stitchdevkit/epoch-journal` |
 | Verifying the delivery | `stitchdevkit`: `verifyInstalledRelease` (the signed record and the archive), `devkit restore` |
@@ -311,7 +312,8 @@ across a process boundary). The detector is checked by a positive and a negative
 
 **The text of a foreign process is read by one parser per tool**, `packages/sdk/release/src/foreign-text/`:
 `ssh.ts` (ssh and rsync), `pm2.ts` (`pm2 delete` of an unknown process), `gh.ts` (the HTTP status from a
-`gh` error), `nginx.ts` (the files the diagnostics of `nginx -t` point at), `systemctl.ts`
+`gh` error), `nginx.ts` (the files the diagnostics of `nginx -t` point at), `npm.ts` (subject vs
+foreign `ETARGET` classification from `npm install`), `systemctl.ts`
 (`systemctl show`: `Name=value`), `systemd-analyze.ts` (a unit parser refusal). Each has a test on the
 tool's real text and on a similar-looking neighbouring text it must not accept
 (`foreign-text-parsers.test.ts`). Where there is a structured answer, text is not read: a file's absence

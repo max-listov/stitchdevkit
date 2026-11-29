@@ -47,6 +47,8 @@ const SUBPATH_DESCRIPTIONS: Readonly<Record<string, string>> = {
     'Changelog parser, release content, task-result publication, consumer-update contracts and maintenance conformance',
   './release/artifacts/browser':
     'Browser-safe release content contracts and changelog parser (zero Node or native parser imports)',
+  './release/npm':
+    'Lightweight npm Trusted Publishing OIDC publish, 3-surface visibility barrier and SLSA v1 provenance verification',
   './release/publication': 'Publication conductor and structured stage journal',
   './quality': 'Programmatic quality verdict (evaluateQuality)',
   './quality/biome': 'Strict Biome configuration preset',

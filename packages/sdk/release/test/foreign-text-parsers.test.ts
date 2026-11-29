@@ -1,6 +1,10 @@
 import { describe, expect, test } from 'bun:test';
 import { parseGhHttpStatus, TRANSIENT_GH_STATUSES } from '../src/foreign-text/gh.ts';
 import { parseNginxTestFailure } from '../src/foreign-text/nginx.ts';
+import {
+  formatNpmCommandOutput,
+  parseNpmInstallFailure,
+} from '../src/foreign-text/npm.ts';
 import { parsePm2DeleteFailure } from '../src/foreign-text/pm2.ts';
 import { parseSshFailure } from '../src/foreign-text/ssh.ts';
 import {
@@ -202,5 +206,58 @@ describe('systemctl show', () => {
       'a.service',
       'b.service',
     ]);
+  });
+});
+
+describe('npm install failure parser', () => {
+  test('classifies exact subject ETARGET across npm 11 and legacy npm formats', () => {
+    const npm11 = [
+      'npm error code ETARGET',
+      'npm error notarget No matching version found for @example/client@0.32.1.',
+      'npm error notarget In most cases you or one of your dependencies are requesting',
+    ].join('\n');
+    expect(
+      parseNpmInstallFailure(npm11, ['example-pkg@1.2.0', '@example/client@0.32.1']),
+    ).toEqual({
+      kind: 'subject-etarget',
+      targetSpec: '@example/client@0.32.1',
+    });
+
+    const legacy = [
+      'npm ERR! code ETARGET',
+      'npm ERR! notarget No matching version found for example-pkg@1.2.0',
+    ].join('\n');
+    expect(parseNpmInstallFailure(legacy, ['example-pkg@1.2.0'])).toEqual({
+      kind: 'subject-etarget',
+      targetSpec: 'example-pkg@1.2.0',
+    });
+  });
+
+  test('distinguishes foreign, substring-similar and prerelease ETARGET from requested subjects', () => {
+    for (const badSpec of [
+      'other-example-pkg@1.2.0',
+      'example-pkg@1.2.0-rc.1',
+      'transitive-dep@9.0.0',
+    ]) {
+      const text = `npm error code ETARGET\nnpm error notarget No matching version found for ${badSpec}.`;
+      expect(parseNpmInstallFailure(text, ['example-pkg@1.2.0'])).toEqual({
+        kind: 'foreign-etarget',
+        targetSpec: badSpec,
+      });
+    }
+  });
+
+  test('leaves non-ETARGET errors unclassified and trims diagnostic output safely', () => {
+    expect(
+      parseNpmInstallFailure('npm error code E403\nnpm error 403 Forbidden', [
+        'example-pkg@1.2.0',
+      ]),
+    ).toEqual({ kind: 'other', targetSpec: null });
+    expect(parseNpmInstallFailure('', ['example-pkg@1.2.0'])).toEqual({
+      kind: 'other',
+      targetSpec: null,
+    });
+    expect(formatNpmCommandOutput('', '')).toBe('no output');
+    expect(formatNpmCommandOutput('out-line', 'err-line')).toBe('err-line\nout-line');
   });
 });

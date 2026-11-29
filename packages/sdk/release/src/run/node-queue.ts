@@ -88,6 +88,7 @@ export const NodeQueueSnapshotSchema = z.discriminatedUnion('status', [
     status: z.literal('unavailable'),
     observedAt: UtcInstantSchema,
     reason: NodeQueueUnavailableReasonSchema,
+    detail: z.string().min(1).optional(),
   }),
 ]);
 export type NodeQueueSnapshot = z.infer<typeof NodeQueueSnapshotSchema>;
@@ -97,35 +98,57 @@ export async function readNodeQueue(
   input: { profileFile?: string; now?: () => Date } & ProcessInstanceProbe = {},
 ): Promise<NodeQueueSnapshot> {
   const observedAt = (input.now ?? (() => new Date()))().toISOString();
-  const unavailable = (reason: z.infer<typeof NodeQueueUnavailableReasonSchema>) =>
-    NodeQueueSnapshotSchema.parse({ status: 'unavailable', observedAt, reason });
-  // tolerates: an unreadable policy is answered as unavailable, never as a node without a line
-  const node = await resolveNodeQueueState(input.profileFile).catch(() => undefined);
-  if (node === undefined) return unavailable('policy-unreadable');
+  const unavailable = (
+    reason: z.infer<typeof NodeQueueUnavailableReasonSchema>,
+    error?: unknown,
+  ) => {
+    const detail =
+      error === undefined
+        ? undefined
+        : error instanceof Error
+          ? error.message
+          : String(error);
+    return NodeQueueSnapshotSchema.parse({
+      status: 'unavailable',
+      observedAt,
+      reason,
+      ...(detail && detail.length > 0 ? { detail } : {}),
+    });
+  };
+  let node: Awaited<ReturnType<typeof resolveNodeQueueState>>;
+  try {
+    node = await resolveNodeQueueState(input.profileFile);
+  } catch (error) {
+    return unavailable('policy-unreadable', error);
+  }
   if (node === null)
     return NodeQueueSnapshotSchema.parse({ status: 'unmanaged', observedAt });
   const stateRoot = node.stateRoot;
-  // tolerates: a registry that cannot be read is answered as unavailable, never as no holders
-  const registry = await readRunAdmissions(stateRoot).catch(() => null);
-  if (registry === null) return unavailable('registry-unreadable');
-  // tolerates: a line that cannot be read is answered as unavailable, never as nobody waiting
-  const waiters = await readRunWaiters(stateRoot, input).catch(() => null);
-  if (waiters === null) return unavailable('queue-unreadable');
+  let registry: Awaited<ReturnType<typeof readRunAdmissions>>;
+  try {
+    registry = await readRunAdmissions(stateRoot);
+  } catch (error) {
+    return unavailable('registry-unreadable', error);
+  }
+  let waiters: Awaited<ReturnType<typeof readRunWaiters>>;
+  try {
+    waiters = await readRunWaiters(stateRoot, input);
+  } catch (error) {
+    return unavailable('queue-unreadable', error);
+  }
   const holders: NodeQueueHolder[] = [];
   for (const entry of registry.admissions) {
     const leaseState = await probeRunHolderLease(stateRoot, entry.admissionId);
     if (leaseState === 'released') continue;
     if (!(await admissionProcessIsHeld(entry, input))) continue;
-    // tolerates: a record that cannot be read is answered as unavailable, never as a place without an owner
-    const place = await readRunPlaceRecord(stateRoot, entry.admissionId).catch(
-      () => undefined,
-    );
-    // tolerates: an unreadable launcher sidecar is answered as unavailable, never silently null
-    const launcher = await readRunLauncherRecord(stateRoot, entry.admissionId).catch(
-      () => undefined,
-    );
-    if (place === undefined || launcher === undefined)
-      return unavailable('registry-unreadable');
+    let place: Awaited<ReturnType<typeof readRunPlaceRecord>>;
+    let launcher: Awaited<ReturnType<typeof readRunLauncherRecord>>;
+    try {
+      place = await readRunPlaceRecord(stateRoot, entry.admissionId);
+      launcher = await readRunLauncherRecord(stateRoot, entry.admissionId);
+    } catch (error) {
+      return unavailable('registry-unreadable', error);
+    }
     holders.push({
       id: entry.admissionId,
       label: entry.label,
@@ -144,9 +167,12 @@ export async function readNodeQueue(
   }
   const queueWaiters: NodeQueueWaiter[] = [];
   for (const [index, waiter] of waiters.entries()) {
-    // tolerates: an unreadable waiter sidecar is answered as unavailable, never silently empty
-    const meta = await readRunWaiterMeta(stateRoot, waiter.waitId).catch(() => undefined);
-    if (meta === undefined) return unavailable('queue-unreadable');
+    let meta: Awaited<ReturnType<typeof readRunWaiterMeta>>;
+    try {
+      meta = await readRunWaiterMeta(stateRoot, waiter.waitId);
+    } catch (error) {
+      return unavailable('queue-unreadable', error);
+    }
     queueWaiters.push({
       position: index + 1,
       label: waiter.label,
