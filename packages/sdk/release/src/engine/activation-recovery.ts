@@ -206,7 +206,7 @@ export async function recoverFailedActivation({
     } catch (recoveryError) {
       requireManualRecovery(
         'rollback-incomplete',
-        `Automatic rollback to ${previousSha} did not complete, so the host may hold the new release activated beside a previous supervisor that is still bound. Reconcile the supervisor first, then roll back or verify explicitly — the failure below says which step stopped.`,
+        `Automatic rollback to ${previousSha} did not complete, so the host may hold the new release activated beside a previous supervisor that is still bound. Reconcile the supervisor and run \`recover-unsettled-activation\` (if the serving processes are healthy) or \`deploy --rollback <sha>\` explicitly — the failure below says which step stopped.`,
       );
       failures.push(recoveryError);
     }

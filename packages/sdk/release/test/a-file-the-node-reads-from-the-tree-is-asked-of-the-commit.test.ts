@@ -77,4 +77,9 @@ test('a file the candidate names and the repository lacks refuses the release be
     candidate: { ...project.candidate, identityFiles: ['scripts/release'] },
   });
   expect(await releaseTreeFilesMissing(root, withDirectory)).toEqual([]);
+  /* Deleting a committed identity file from the working tree is caught before commit too. */
+  await rm(path.join(root, 'scripts/release/bun.lock'));
+  await expect(runPreDeployChecks(config, () => {})).rejects.toThrow(
+    'release-tree-file-missing: the commit holds no scripts/release/bun.lock, which the node reads',
+  );
 });

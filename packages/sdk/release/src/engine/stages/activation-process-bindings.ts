@@ -1,5 +1,6 @@
 import { canonicalJson } from '../../../../src/index.ts';
 import { getReleaseProcessBindingEnvironment } from '../../contract/environment.ts';
+import { readPriorReleaseEnvironmentPrefix } from '../../contract/release-environment-prefix.ts';
 import type { ReleaseProcessBinding } from '../../process/process-binding.ts';
 import { assertBindingRoot } from '../../process/process-binding.ts';
 import { createRevisionBoundSystemdUnit } from '../../supervisor/systemd-boot-binding.ts';
@@ -86,6 +87,12 @@ async function recordedRollbackBinding(
 function newReleaseBinding(inputs: BindingInputs, name: string): ReleaseProcessBinding {
   const { options, internal, admission, state, targetOutputTrees } = inputs;
   const { layout, metadata, processOutputs } = admission;
+  const recoverySnapshot = state.recoverySnapshots[name];
+  const allowPriorManifestKey =
+    internal.automaticRecovery &&
+    recoverySnapshot?.releaseSha === options.sha &&
+    recoverySnapshot.releaseEnvironment !== undefined &&
+    readPriorReleaseEnvironmentPrefix(recoverySnapshot.releaseEnvironment) !== null;
   const releaseEnvironment = getReleaseProcessBindingEnvironment(
     options.project,
     name,
@@ -101,9 +108,9 @@ function newReleaseBinding(inputs: BindingInputs, name: string): ReleaseProcessB
         processName: name,
         binding: systemdBinding,
         issuedPorts: options.nodeIssuedPorts,
+        ...(allowPriorManifestKey ? { allowPriorManifestKey: true } : {}),
       })
     : null;
-  const recoverySnapshot = state.recoverySnapshots[name];
   if (
     internal.automaticRecovery &&
     managedUnit &&

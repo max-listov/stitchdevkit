@@ -41,6 +41,11 @@ import {
   assemblePublicRelease,
   assertPublishableManifest,
   assertSourceManifestsPrivate,
+  PUBLIC_RELEASE_INSTALLER_FILE,
+  PUBLIC_RELEASE_KEY_ID,
+  PUBLIC_RELEASE_MANIFEST_FILE,
+  PUBLIC_RELEASE_PLATFORMS,
+  PublicReleaseManifestSchema,
   stagePublicNpmPackage,
   verifyPublicReleaseDirectory,
 } from '../scripts/publication-guard.ts';
@@ -218,17 +223,32 @@ describe('public publication pipeline', () => {
       privateKeyPem,
     });
 
-    // Two independent builds produce identical archive SHA-256.
+    // Two independent builds produce identical archive SHA-256 and deterministic manifest.json.
     expect(buildA.tarballSha256).toBe(buildB.tarballSha256);
+    expect(await readFile(buildA.manifestPath, 'utf8')).toBe(
+      await readFile(buildB.manifestPath, 'utf8'),
+    );
+    const parsedManifest = PublicReleaseManifestSchema.parse(
+      JSON.parse(await readFile(buildA.manifestPath, 'utf8')),
+    );
+    expect(parsedManifest.keyId).toBe(PUBLIC_RELEASE_KEY_ID);
+    expect(parsedManifest.platforms).toEqual([...PUBLIC_RELEASE_PLATFORMS]);
+    expect(parsedManifest.artifacts.map((artifact) => artifact.name)).toContain(
+      PUBLIC_RELEASE_INSTALLER_FILE,
+    );
 
     // Public release dir holds only public assets; rollback note sits strictly under rollback/.
     const releaseAssets = (await readdir(buildA.releaseDir)).sort();
-    expect(releaseAssets).toEqual([
-      'SHA256SUMS',
-      'SHA256SUMS.sig',
-      THIRD_PARTY_NOTICES_FILE,
-      path.basename(buildA.tarballPath),
-    ]);
+    expect(releaseAssets).toEqual(
+      [
+        'SHA256SUMS',
+        'SHA256SUMS.sig',
+        THIRD_PARTY_NOTICES_FILE,
+        PUBLIC_RELEASE_INSTALLER_FILE,
+        PUBLIC_RELEASE_MANIFEST_FILE,
+        path.basename(buildA.tarballPath),
+      ].sort(),
+    );
     expect(
       await Bun.file(path.join(buildA.rollbackDir, 'rollback-note.json')).exists(),
     ).toBe(true);
@@ -261,6 +281,7 @@ describe('public publication pipeline', () => {
     }
 
     const prefix = path.join(root, 'installed');
+    const binDir = path.join(root, 'bin');
     const okInstall = await runProcess(
       [
         installScript,
@@ -270,13 +291,89 @@ describe('public publication pipeline', () => {
         pubKeyPath,
         '--prefix',
         prefix,
+        '--bin-dir',
+        binDir,
+        '--no-install-bun',
+        '--json',
       ],
       root,
     );
     expect(okInstall.exitCode, okInstall.stderr).toBe(0);
     expect(await Bun.file(path.join(prefix, 'package/package.json')).exists()).toBe(true);
+    expect(await Bun.file(path.join(binDir, 'devkit')).exists()).toBe(true);
+    const firstJson = JSON.parse(okInstall.stdout.trim().split('\n').at(-1) ?? '{}');
+    expect(firstJson).toMatchObject({
+      tool: 'stitchdevkit',
+      previousVersion: null,
+      installedVersion: buildB.version,
+      changed: true,
+      path: path.join(binDir, 'devkit'),
+    });
 
-    // Negative control 1: tampered signature fails install.sh.
+    // Idempotent repeat reports changed: false and preserves installed version.
+    const repeatInstall = await runProcess(
+      [
+        installScript,
+        '--dir',
+        buildB.releaseDir,
+        '--pubkey',
+        pubKeyPath,
+        '--prefix',
+        prefix,
+        '--bin-dir',
+        binDir,
+        '--no-install-bun',
+        '--json',
+      ],
+      root,
+    );
+    expect(repeatInstall.exitCode, repeatInstall.stderr).toBe(0);
+    const repeatJson = JSON.parse(repeatInstall.stdout.trim().split('\n').at(-1) ?? '{}');
+    expect(repeatJson).toMatchObject({
+      tool: 'stitchdevkit',
+      previousVersion: buildB.version,
+      installedVersion: buildB.version,
+      changed: false,
+    });
+
+    // Non-interactive uninstall cleanly removes package and managed shim.
+    const uninstallRun = await runProcess(
+      [installScript, '--uninstall', '--prefix', prefix, '--bin-dir', binDir, '--json'],
+      root,
+    );
+    expect(uninstallRun.exitCode, uninstallRun.stderr).toBe(0);
+    expect(await Bun.file(path.join(prefix, 'package/package.json')).exists()).toBe(
+      false,
+    );
+    expect(await Bun.file(path.join(binDir, 'devkit')).exists()).toBe(false);
+    const uninstallJson = JSON.parse(
+      uninstallRun.stdout.trim().split('\n').at(-1) ?? '{}',
+    );
+    expect(uninstallJson).toMatchObject({
+      tool: 'stitchdevkit',
+      previousVersion: buildB.version,
+      installedVersion: null,
+      changed: true,
+    });
+
+    // Negative control 0: unsupported platform refuses with exit code 2.
+    const badPlatform = await runProcess(
+      [
+        installScript,
+        '--dir',
+        buildB.releaseDir,
+        '--pubkey',
+        pubKeyPath,
+        '--prefix',
+        path.join(root, 'p0'),
+      ],
+      root,
+      { environmentWith: { DEVKIT_INSTALL_PLATFORM: 'freebsd-x64' } },
+    );
+    expect(badPlatform.exitCode).toBe(2);
+    expect(badPlatform.stderr).toContain('unsupported platform');
+
+    // Negative control 1: tampered signature fails install.sh with exit code 3.
     const badSigDir = path.join(root, 'bad-sig-release');
     await cp(buildB.releaseDir, badSigDir, { recursive: true });
     const sigBytes = Buffer.from(await readFile(path.join(badSigDir, 'SHA256SUMS.sig')));
@@ -294,10 +391,10 @@ describe('public publication pipeline', () => {
       ],
       root,
     );
-    expect(badSig.exitCode).not.toBe(0);
+    expect(badSig.exitCode).toBe(3);
     expect(badSig.stderr).toContain('signature verification failed');
 
-    // Negative control 2: tampered archive with valid SHA256SUMS.sig fails install.sh.
+    // Negative control 2: tampered archive with valid SHA256SUMS.sig fails install.sh with exit code 3.
     const badArchiveDir = path.join(root, 'bad-archive-release');
     await cp(buildB.releaseDir, badArchiveDir, { recursive: true });
     const archiveCopy = path.join(badArchiveDir, path.basename(buildB.tarballPath));
@@ -317,7 +414,7 @@ describe('public publication pipeline', () => {
       ],
       root,
     );
-    expect(badArchive.exitCode).not.toBe(0);
+    expect(badArchive.exitCode).toBe(3);
     expect(badArchive.stderr).toContain('checksum mismatch');
   }, 180_000);
 

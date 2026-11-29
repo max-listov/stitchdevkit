@@ -6,6 +6,9 @@ import {
   mkdirExactMode,
   writeFileExactMode,
 } from 'stitchdevkit';
+import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
+import packageMetadata from '../../package.json' with { type: 'json' };
+import { runDevkitCli } from '../src/devkit-cli.ts';
 import { hostAppsPlatformPaths } from '../src/host-apps/paths.ts';
 import { readPm2HostInventory } from '../src/host-apps/pm2/inventory.ts';
 import { HostAppsProfileSchema } from '../src/host-apps/profile.ts';
@@ -36,6 +39,8 @@ async function stageNodeProfile(targetRoot: string) {
     mode: 0o600,
   });
 }
+
+const tempRoot = temporaryRoots();
 
 const NO_CONSUMER_UPDATES = async () =>
   ConsumerUpdateOwnerStatusSchema.parse({
@@ -120,4 +125,30 @@ test('pm2 inventory distinguishes a failed capture, a nonzero exit and unparseab
   expect(
     await readPm2HostInventory({ command: 'pm2', capture: capture(0, '[]') }),
   ).toMatchObject({ status: 'ok', processes: [] });
+});
+
+test('devkit status distinguishes an unconfigured fresh install from a configured node and --version answers read-only', async () => {
+  const freshRoot = await tempRoot('fresh-unconfigured-');
+  const status = await readNodeUpdateStatus({
+    platform: 'linux',
+    targetRoot: freshRoot,
+    consumerUpdates: NO_CONSUMER_UPDATES,
+  });
+  expect(status.binaryVersion).toBe(packageMetadata.version);
+  expect(status.installedVersion).toBeNull();
+  expect(status.source).toBeNull();
+  expect(status.configured).toBe(false);
+  expect(status.installationState).toBe('installed-unconfigured');
+  expect(status.selfVerification).toBe('not-installed');
+
+  const lines: string[] = [];
+  const started = performance.now();
+  const code = await runDevkitCli({
+    args: ['--version'],
+    stdout: (text) => lines.push(text),
+    stderr: () => {},
+  });
+  expect(code).toBe(0);
+  expect(lines.join('').trim()).toContain(packageMetadata.version);
+  expect(performance.now() - started).toBeLessThan(1000);
 });

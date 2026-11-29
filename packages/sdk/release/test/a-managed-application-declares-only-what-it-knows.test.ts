@@ -148,12 +148,7 @@ const longForm = (): DefineManagedApplicationReleaseInput => ({
     },
     candidate: {
       ttlSeconds: 86_400,
-      identityFiles: [
-        'bun.lock',
-        'scripts/release/bun.lock',
-        '.devkit/gate.json',
-        '.devkit/dependencies.json',
-      ],
+      identityFiles: ['bun.lock', 'scripts/release/bun.lock', '.devkit/gate.json'],
     },
     impact: { ignoredPaths: ['docs/**', 'README.md'] },
     runtimeErrorSignals,
@@ -315,7 +310,12 @@ describe('the default candidate identity', () => {
     expect(Object.keys(await hashIdentityFiles(root, [...identityFiles])).sort()).toEqual(
       [...identityFiles].sort(),
     );
-    expect(identityFiles).toContain('.devkit/dependencies.json');
+    expect(identityFiles).toEqual([
+      'bun.lock',
+      'scripts/release/bun.lock',
+      '.devkit/gate.json',
+    ]);
+    expect(identityFiles).not.toContain('.devkit/dependencies.json');
     /* The negative control: the directory the old default named does not exist in that layout. */
     await expect(hashIdentityFiles(root, ['vendor/stitchdevkit'])).rejects.toThrow(
       'release-tree-file-missing: vendor/stitchdevkit is named by candidate.identityFiles',

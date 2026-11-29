@@ -62,6 +62,7 @@ describe('generic package boundary', () => {
     const repositoryRoot = path.resolve(import.meta.dir, '..');
     const allowedHosts = new Set([
       'api.example.invalid',
+      'api.github.com',
       'biomejs.dev',
       'example.invalid',
       'github.com',

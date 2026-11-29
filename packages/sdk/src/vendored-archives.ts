@@ -59,6 +59,8 @@ const VendoredArchiveSchema = z.strictObject({
   source: z.strictObject({
     kind: z.literal('github-release'),
     repository: z.string().regex(/^[\w.-]+\/[\w.-]+$/),
+    /** Optional release tag prefix (e.g. `client-v`) for multi-product repositories. */
+    tagPrefix: z.string().min(1).optional(),
     checksum: ChecksumSchema,
   }),
   /**
@@ -90,6 +92,8 @@ export interface ReleaseListing {
 /** How the command reaches the releases; the production one is `gh`, a test passes its own. */
 export interface ReleaseSource {
   latest(repository: string): Promise<ReleaseListing>;
+  /** Optional multi-release listing used when filtering by tag prefix or matching asset name. */
+  list?(repository: string, limit?: number): Promise<readonly ReleaseListing[]>;
   /** Download the named assets of a release into `directory`. */
   download(input: {
     repository: string;
@@ -131,6 +135,25 @@ export const githubReleaseSource: ReleaseSource = {
         ),
       );
     return { tag: listing.tagName, assets: listing.assets.map((asset) => asset.name) };
+  },
+  async list(repository, limit = 20) {
+    const rows = z
+      .array(
+        z.object({
+          tag_name: z.string().min(1),
+          draft: z.boolean().optional(),
+          assets: z.array(z.object({ name: z.string() })),
+        }),
+      )
+      .parse(
+        JSON.parse(await gh(['api', `repos/${repository}/releases?per_page=${limit}`])),
+      );
+    return rows
+      .filter((row) => row.draft !== true)
+      .map((row) => ({
+        tag: row.tag_name,
+        assets: row.assets.map((asset) => asset.name),
+      }));
   },
   async download({ repository, tag, assets, directory }) {
     await gh([
@@ -181,7 +204,11 @@ export type VendoredArchiveState =
       latest: string | null;
       tag: string;
     }
-  | { status: 'no-release-asset'; tag: string };
+  | {
+      status: 'no-release-asset';
+      tag: string;
+      availableAssets?: readonly string[];
+    };
 
 export interface VendoredArchiveReport {
   archive: VendoredArchive;
@@ -219,7 +246,60 @@ async function vendoredVersions(root: string, archive: VendoredArchive) {
   });
 }
 
-/** Where each declared archive stands against the latest release of its source. */
+function offeredVersionInRelease(
+  archive: VendoredArchive,
+  release: ReleaseListing,
+): string | undefined {
+  return release.assets
+    .map((name) => versionOf(archive.asset, name))
+    .filter((version): version is string => version !== null)
+    .sort(compareVersions)
+    .at(-1);
+}
+
+async function resolveReleaseForArchive(
+  source: ReleaseSource,
+  archive: VendoredArchive,
+): Promise<{
+  release: ReleaseListing;
+  offered: string | undefined;
+  availableAssets: readonly string[];
+}> {
+  const { repository, tagPrefix } = archive.source;
+  const latest = await source.latest(repository);
+  const latestMatchesPrefix = !tagPrefix || latest.tag.startsWith(tagPrefix);
+  const latestOffered = latestMatchesPrefix
+    ? offeredVersionInRelease(archive, latest)
+    : undefined;
+  if (latestOffered !== undefined) {
+    return { release: latest, offered: latestOffered, availableAssets: [] };
+  }
+  if (source.list) {
+    const listed = await source.list(repository);
+    const matchingPrefix = tagPrefix
+      ? listed.filter((candidate) => candidate.tag.startsWith(tagPrefix))
+      : listed;
+    for (const candidate of matchingPrefix) {
+      const candidateOffered = offeredVersionInRelease(archive, candidate);
+      if (candidateOffered !== undefined) {
+        return { release: candidate, offered: candidateOffered, availableAssets: [] };
+      }
+    }
+    const representative = matchingPrefix[0] ?? latest;
+    return {
+      release: representative,
+      offered: undefined,
+      availableAssets: representative.assets.filter((name) => name.endsWith('.tgz')),
+    };
+  }
+  return {
+    release: latest,
+    offered: undefined,
+    availableAssets: latest.assets.filter((name) => name.endsWith('.tgz')),
+  };
+}
+
+/** Where each declared archive stands against the latest matching release of its source. */
 export async function inspectVendoredArchives(input: {
   root: string;
   source?: ReleaseSource;
@@ -232,14 +312,19 @@ export async function inspectVendoredArchives(input: {
   const source = input.source ?? githubReleaseSource;
   return await Promise.all(
     declaration.archives.map(async (archive): Promise<VendoredArchiveReport> => {
-      const release = await source.latest(archive.source.repository);
-      const offered = release.assets
-        .map((name) => versionOf(archive.asset, name))
-        .filter((version): version is string => version !== null)
-        .sort(compareVersions)
-        .at(-1);
+      const { release, offered, availableAssets } = await resolveReleaseForArchive(
+        source,
+        archive,
+      );
       if (offered === undefined)
-        return { archive, state: { status: 'no-release-asset', tag: release.tag } };
+        return {
+          archive,
+          state: {
+            status: 'no-release-asset',
+            tag: release.tag,
+            ...(availableAssets.length > 0 ? { availableAssets } : {}),
+          },
+        };
       const found = await vendoredVersions(input.root, archive);
       if (found.length !== 1 || !found[0])
         return {
@@ -281,8 +366,13 @@ export function describeVendoredArchive(report: VendoredArchiveReport): string {
       return pendingMove(archive, state) === null
         ? `✗ ${where} ${archive.directory} holds ${state.found.join(', ')}: keep one`
         : `✗ ${where} ${archive.directory} holds ${state.found.join(', ')}: an update stopped before it finished; run with --update to finish it`;
-    case 'no-release-asset':
-      return `✗ ${where} release ${state.tag} has no asset matching ${archive.asset}`;
+    case 'no-release-asset': {
+      const hint =
+        state.availableAssets && state.availableAssets.length > 0
+          ? ` (found .tgz assets: ${state.availableAssets.join(', ')})`
+          : '';
+      return `✗ ${where} release ${state.tag} has no asset matching ${archive.asset}${hint}`;
+    }
   }
 }
 

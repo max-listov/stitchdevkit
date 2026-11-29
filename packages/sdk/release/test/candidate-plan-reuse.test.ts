@@ -279,6 +279,7 @@ describe('the options deploy accepts', () => {
     '<old-sha>:<new-sha>': `${'a'.repeat(40)}:${'b'.repeat(40)}`,
     '<name>': 'backend',
     '<scope>': 'catalog',
+    '<address>': '/retired/',
   };
 
   /*

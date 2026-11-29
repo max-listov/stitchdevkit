@@ -497,30 +497,97 @@ export async function deployProject(
       restoresSources: !artifact && !producerBuilds,
       ...(executables?.ssh ? { ssh: executables.ssh } : {}),
     });
+  const result = await dispatchDeployTransport({
+    config: withOneShotRetiredAddresses(config, request.retiredAddresses),
+    producerBuilds,
+    artifact,
+    invocationId,
+    sha: targetSha,
+    activeSha: lineageAnchorSha,
+    lineageAnchorSha: lineageAnchorSha ?? undefined,
+    plan,
+    request,
+    startedAt,
+    orchestration,
+    releaseIntent,
+    predecessorReplacements,
+    replacedPaths,
+    snapshot,
+    executables,
+  });
+  return ReleaseCommandResultSchema.parse(result);
+}
+
+function dispatchDeployTransport(input: {
+  config: ReleaseDeployConfig;
+  producerBuilds: boolean;
+  artifact: ReleaseDeployArtifact | undefined;
+  invocationId: string;
+  sha: string;
+  activeSha: string | null;
+  lineageAnchorSha: string | undefined;
+  plan: ComponentReleasePlan;
+  request: DeployRequest;
+  startedAt: Date;
+  orchestration: ReleaseOrchestrationTiming[];
+  releaseIntent: ReleaseIntentDeclaration | undefined;
+  predecessorReplacements:
+    | ReturnType<typeof Pm2PredecessorReplacementRequestsSchema.parse>
+    | undefined;
+  replacedPaths: string[];
+  snapshot: { baseSha: string; parentSha: string; branch: string } | null | undefined;
+  executables: { ssh?: string; scp?: string; gh?: string } | undefined;
+}): Promise<ReleaseCommandResult> {
   const transport = (carried: ReleaseDeployArtifact | undefined) =>
     executeDeployTransport({
-      config,
-      invocationId,
-      sha: targetSha,
-      activeSha: lineageAnchorSha,
-      lineageAnchorSha: lineageAnchorSha ?? undefined,
-      plan,
-      mode: request.mode,
-      startedAt,
-      orchestration,
-      planIntent: deployPlanIntentArgument(request),
-      releaseIntent,
-      ...(predecessorReplacements ? { predecessorReplacements } : {}),
-      replacedPaths,
-      ...(snapshot ? { snapshot } : {}),
-      ...(request.gateEvidencePath ? { gateEvidencePath: request.gateEvidencePath } : {}),
-      ...(executables ? { executables } : {}),
+      config: input.config,
+      invocationId: input.invocationId,
+      sha: input.sha,
+      activeSha: input.activeSha,
+      lineageAnchorSha: input.lineageAnchorSha,
+      plan: input.plan,
+      mode: input.request.mode,
+      startedAt: input.startedAt,
+      orchestration: input.orchestration,
+      planIntent: deployPlanIntentArgument(input.request),
+      releaseIntent: input.releaseIntent,
+      ...(input.predecessorReplacements
+        ? { predecessorReplacements: input.predecessorReplacements }
+        : {}),
+      replacedPaths: input.replacedPaths,
+      ...(input.snapshot ? { snapshot: input.snapshot } : {}),
+      ...(input.request.gateEvidencePath
+        ? { gateEvidencePath: input.request.gateEvidencePath }
+        : {}),
+      ...(input.executables ? { executables: input.executables } : {}),
       ...(carried ? { artifact: carried } : {}),
     });
-  const result = producerBuilds
-    ? await withProducedArtifact({ config, sha: targetSha, plan }, transport)
-    : await transport(artifact);
-  return ReleaseCommandResultSchema.parse(result);
+  return input.producerBuilds
+    ? withProducedArtifact(
+        { config: input.config, sha: input.sha, plan: input.plan },
+        transport,
+      )
+    : transport(input.artifact);
+}
+
+function withOneShotRetiredAddresses(
+  config: ReleaseDeployConfig,
+  retiredAddresses: readonly string[] | undefined,
+): ReleaseDeployConfig {
+  if (!retiredAddresses || retiredAddresses.length === 0) return config;
+  if (!config.siteAddresses) {
+    throw new Error(
+      'site-retire-address-requires-static-site: --retire-address applies only to static-site releases',
+    );
+  }
+  const mergedRetired = [
+    ...new Set([...config.siteAddresses.retiredAddresses, ...retiredAddresses]),
+  ].sort();
+  console.log(`→ one-shot retired site address(es): ${retiredAddresses.join(', ')}`);
+  return {
+    ...config,
+    siteAddresses: { retiredAddresses: mergedRetired },
+  };
 }
 
 async function readReleaseIntent(filePath: string): Promise<ReleaseIntentDeclaration> {

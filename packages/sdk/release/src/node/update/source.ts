@@ -5,6 +5,11 @@ import { copyHttpNodeUpdateSource } from './source-http.ts';
 import { copyLocalNodeUpdateSource } from './source-local.ts';
 import { copyRemoteNodeUpdateSource } from './source-ssh.ts';
 
+export type SignedOriginNodeUpdateSource = Exclude<
+  NodeUpdateSource,
+  { kind: 'github-releases' }
+>;
+
 /** A temporary selected store isolates check and install from a moving producer head. */
 export async function freezeNodeUpdateSource(input: {
   source: NodeUpdateSource;
@@ -33,6 +38,10 @@ export async function freezeNodeUpdateSource(input: {
           ...input,
           source: input.source,
           signal,
+        });
+      case 'github-releases':
+        throw new NodeUpdateRefusal('source-verification', {
+          qualifier: 'unsupported-origin-source',
         });
     }
   } catch (error) {

@@ -52,6 +52,17 @@ export const NodeUpdateSourceSchema = z.discriminatedUnion('kind', [
     url: z.url({ protocol: /^https?$/ }).max(2048),
     ...TransferBudgetSchema,
   }),
+  /* Signed public GitHub Releases verified against an Ed25519 SHA256SUMS.sig key. */
+  z.strictObject({
+    kind: z.literal('github-releases'),
+    repository: z.string().regex(/^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/),
+    publicKeyFile: NodeUpdateAbsolutePathSchema.optional(),
+    apiBaseUrl: z
+      .url({ protocol: /^https?$/ })
+      .max(2048)
+      .optional(),
+    ...TransferBudgetSchema,
+  }),
 ]);
 export type NodeUpdateSource = z.infer<typeof NodeUpdateSourceSchema>;
 
@@ -64,6 +75,8 @@ export function describeNodeUpdateSource(source: NodeUpdateSource): string {
       return `${source.host}:${source.root}`;
     case 'local':
       return source.root;
+    case 'github-releases':
+      return `github-releases:${source.repository}`;
   }
 }
 

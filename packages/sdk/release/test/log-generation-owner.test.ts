@@ -128,4 +128,82 @@ test('a crash after durable rotation intent blocks replay and shared rotation is
       reopen: async () => {},
     }),
   ).rejects.toThrow('cannot mutate shared security');
+  /* Even with explicit reseal mode, a pending rotation must refuse reconciliation. */
+  await expect(
+    initializeOwnedLogGenerations({
+      ...binding,
+      configDigest: 'b'.repeat(64),
+      onOwnerBindingChange: 'reseal',
+    }),
+  ).rejects.toThrow('ambiguous owner action');
+});
+
+test('explicit reseal archives superseded ledger on intentional configDigest/path cutover while default refuses', async () => {
+  const root = await tempRoot('generation-reseal-');
+  const firstFile = path.join(root, 'access-a.log');
+  const secondFile = path.join(root, 'access-b.log');
+  await writeFile(firstFile, 'first-log-line\n');
+  await writeFile(secondFile, 'second-log-line\n');
+  const baseSource = {
+    sourceId: 'nginx-access-cutover',
+    kind: 'access',
+    scope: 'project',
+    owner: 'node-owned',
+    writerId: 'nginx-example',
+    file: firstFile,
+    format: 'combined',
+    semanticRevision: 'nginx-route-logs-v1',
+    resetCapability: 'preserve-inode',
+    retentionSeconds: 864000,
+    maxGenerations: 16,
+    maxBytes: 1048576,
+    mode: 0o640,
+    uid: process.getuid?.() ?? 0,
+    gid: process.getgid?.() ?? 0,
+  };
+  const sourceA = DeploymentRouteLogSourceSchema.parse(baseSource);
+  const sourceB = DeploymentRouteLogSourceSchema.parse({
+    ...baseSource,
+    file: secondFile,
+  });
+  const stateRoot = path.join(root, 'state');
+  let now = new Date('2026-01-01T00:00:00.000Z');
+  const firstState = await initializeOwnedLogGenerations({
+    source: sourceA,
+    stateRoot,
+    configDigest: 'a'.repeat(64),
+    now: () => now,
+  });
+  expect(firstState.revision).toBe(0);
+
+  now = new Date('2026-01-01T00:05:00.000Z');
+  /* Default binding check still refuses unannounced drift. */
+  await expect(
+    initializeOwnedLogGenerations({
+      source: sourceB,
+      stateRoot,
+      configDigest: 'b'.repeat(64),
+      now: () => now,
+    }),
+  ).rejects.toThrow('binding changed');
+
+  /* Explicit cutover reseal archives old ledger and opens fresh frontier with incremented revision. */
+  const resealed = await initializeOwnedLogGenerations({
+    source: sourceB,
+    stateRoot,
+    configDigest: 'b'.repeat(64),
+    now: () => now,
+    onOwnerBindingChange: 'reseal',
+  });
+  expect(resealed.revision).toBe(1);
+  expect(resealed.configDigest).toBe('b'.repeat(64));
+  expect(resealed.generations).toHaveLength(1);
+  expect(resealed.generations[0]?.file).toBe(secondFile);
+
+  const supersededPath = `${ownedLogStateFile(stateRoot, sourceA.sourceId)}.superseded-0.json`;
+  const archived = OwnedLogGenerationStateSchema.parse(
+    JSON.parse(await readFile(supersededPath, 'utf8')),
+  );
+  expect(archived.revision).toBe(0);
+  expect(archived.configDigest).toBe('a'.repeat(64));
 });

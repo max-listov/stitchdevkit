@@ -3,7 +3,7 @@ title: Updating DevKit with one command
 description: Operator commands, the declared delivery source and the verified installation of the node's signed surface.
 status: active
 created: 2026-10-02 21:27 +07:00
-updated: 2026-11-25 15:07 +08:00
+updated: 2026-11-29 18:13 +08:00
 type: architecture
 ---
 
@@ -39,6 +39,12 @@ lines without terminal control codes. Help/version work without an installed nod
 The signature is verified by the machine's active DevKit binding. A separate field
 `HostAppsProfile.surfaceUpdateSource` declares where the bytes are delivered from. Delivery does
 not assign a new trust key and gives the carrier no authority to sign a release.
+
+For signed public GitHub Releases (`SHA256SUMS` + Ed25519 `SHA256SUMS.sig`, verified with the embedded release key or an explicit `--public-key` file, without requiring an `origin-profile.json`):
+
+```bash
+devkit source --github-releases max-listov/stitchdevkit
+```
 
 For a signed store served as static files over HTTPS:
 

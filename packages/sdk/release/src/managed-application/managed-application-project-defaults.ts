@@ -1,7 +1,4 @@
-import {
-  CONSUMER_GATE_DECLARATION_PATH,
-  CONSUMER_RECEIPT_PATH,
-} from '../../../src/accountability/schemas.ts';
+import { CONSUMER_GATE_DECLARATION_PATH } from '../../../src/accountability/schemas.ts';
 import { createBunRuntimeAdapter } from '../adapters/bun-runtime.ts';
 import type { ReleaseProjectInput } from '../contract/project.ts';
 
@@ -49,7 +46,6 @@ export const MANAGED_APPLICATION_PROJECT_DEFAULTS: ManagedApplicationProjectDefa
       'bun.lock',
       'scripts/release/bun.lock',
       CONSUMER_GATE_DECLARATION_PATH,
-      CONSUMER_RECEIPT_PATH,
     ],
   },
   impact: { ignoredPaths: ['docs/**', 'README.md'] },

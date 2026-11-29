@@ -52,6 +52,7 @@ export async function verifyInstalledRouteLogging(input: {
         inventory,
         ownership: input.ownership,
       }),
+      onOwnerBindingChange: 'reseal',
       ...(input.now ? { now: input.now } : {}),
     });
   }

@@ -2,6 +2,17 @@
 
 This register records every breaking change between published minor versions of `stitchdevkit`.
 
+## 0.294.1 → 0.295.0
+
+Signed public GitHub Releases node auto-update, signed `manifest.json` + attached `install.sh` contract, `devkit status --json` unconfigured installation state, removal of `.devkit/dependencies.json` from default managed-application `candidate.identityFiles`, stricter pre-deploy detection of deleted identity files, authenticated prior wire-kit rollback in systemd, fallback presentation reads on unsettled inventory, multi-release `devkit-vendored` filtering, nginx log-generation cutover resealing, and `recover-unsettled-activation` operator recovery.
+
+| Area | Now | What to do when upgrading |
+|---|---|---|
+| `MANAGED_APPLICATION_PROJECT_DEFAULTS.candidate.identityFiles` | Defaults to `['bun.lock', 'scripts/release/bun.lock', '.devkit/gate.json']` (no longer includes `.devkit/dependencies.json`) | Legacy `origin-suite` repositories that still want `.devkit/dependencies.json` hashed into candidate identity declare it explicitly in `candidate.identityFiles`; npm-mode repositories no longer need a manual override |
+| `releaseTreeFilesNotCommitted` (`release:check`) | Refuses committed `candidate.identityFiles` entries that have been deleted from the working tree before commit | Keep every declared `candidate.identityFiles` file present in the working tree, or remove the file from `candidate.identityFiles` in the same change |
+| `NodeUpdateSourceSchema` (`devkit source`) | Adds `kind: 'github-releases'` (`devkit source --github-releases <owner/repo> [--public-key <file>]`), verified via `SHA256SUMS` + Ed25519 `SHA256SUMS.sig` without requiring `/etc/stitchdevkit/origin-profile.json` | Narrow on `source.kind` if switching exhaustively over `NodeUpdateSource`; configure public hosts once with `devkit source --github-releases max-listov/stitchdevkit` |
+| `NodeUpdateStatusSchema` (`devkit status --json`) | Adds `binaryVersion`, `configured` and `installationState` (`installed-unconfigured \| installed-configured \| installed-degraded`), and tolerates a missing host profile on binary-only installs | Consumers parsing `node-update-status/v1` with a strict schema must accept the three new fields |
+
 ## 0.293.1 → 0.294.0
 
 Public npm consumer verification, participant project attribution, higher header placement of `requested-by` and epoch participant journals.

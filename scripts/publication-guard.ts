@@ -1,5 +1,6 @@
-import { createHash, sign } from 'node:crypto';
+import { createHash, createPublicKey, sign } from 'node:crypto';
 import {
+  chmod,
   copyFile,
   cp,
   lstat,
@@ -10,13 +11,68 @@ import {
   writeFile,
 } from 'node:fs/promises';
 import path from 'node:path';
-import { commandText, isMissing, requireExitZero, runFiniteCommand } from 'stitchdevkit';
+import {
+  commandText,
+  isMissing,
+  requireExitZero,
+  runFiniteCommand,
+  Sha256HexSchema,
+} from 'stitchdevkit';
 import { z } from 'zod';
+import { DEFAULT_GITHUB_RELEASE_PUBLIC_KEY_PEM } from '../packages/sdk/release/src/node/update/source-github-releases.ts';
 import { prepareLibraryPackage } from '../packages/sdk/src/package-library.ts';
 import {
   renderWorkspaceThirdPartyNotices,
   THIRD_PARTY_NOTICES_FILE,
 } from './dependency-inventory.ts';
+
+/** Stable identifier of the pinned Ed25519 public release signing key. */
+export const PUBLIC_RELEASE_KEY_ID = 'stitchdevkit-release-2026-ed25519';
+
+/** Pinned Ed25519 SPKI public key matching `contrib/install.sh` and `devkit source --github-releases`. */
+export const PUBLIC_RELEASE_PUBLIC_KEY_PEM = DEFAULT_GITHUB_RELEASE_PUBLIC_KEY_PEM;
+
+/** Public key rotation policy published in every signed `manifest.json`. */
+export const PUBLIC_RELEASE_KEY_ROTATION_POLICY =
+  'Dual-signed overlap across at least one minor release before retiring a keyId; public key pins are published in README.md and signed manifest.json.';
+
+/** Public release platform matrix supported by `install.sh` and `manifest.json`. */
+export const PUBLIC_RELEASE_PLATFORMS: readonly (
+  | 'darwin-arm64'
+  | 'darwin-x64'
+  | 'linux-arm64'
+  | 'linux-x64'
+)[] = ['darwin-arm64', 'darwin-x64', 'linux-arm64', 'linux-x64'];
+
+export const PUBLIC_RELEASE_MANIFEST_FILE = 'manifest.json';
+export const PUBLIC_RELEASE_INSTALLER_FILE = 'install.sh';
+
+export const PublicReleasePlatformSchema = z.enum([
+  'darwin-arm64',
+  'darwin-x64',
+  'linux-arm64',
+  'linux-x64',
+]);
+
+export const PublicReleaseManifestArtifactSchema = z.strictObject({
+  name: z.string().min(1),
+  kind: z.enum(['package-archive', 'installer', 'notices']),
+  sha256: Sha256HexSchema,
+  bytes: z.number().int().nonnegative(),
+  platforms: z.array(PublicReleasePlatformSchema).min(1),
+});
+
+export const PublicReleaseManifestSchema = z.strictObject({
+  schema: z.literal('stitch-release-manifest/v1'),
+  tool: z.literal('stitchdevkit'),
+  version: z.string().min(1),
+  tag: z.string().regex(/^v[0-9]+\.[0-9]+\.[0-9]+/),
+  keyId: z.string().min(1),
+  publicKeyPem: z.string().includes('BEGIN PUBLIC KEY'),
+  keyRotationPolicy: z.string().min(1),
+  platforms: z.array(PublicReleasePlatformSchema).min(1),
+  artifacts: z.array(PublicReleaseManifestArtifactSchema).min(1),
+});
 
 /** Canonical public metadata applied only inside the assembled `dist/npm-package/` directory. */
 export const PUBLIC_PACKAGE_METADATA = {
@@ -187,11 +243,14 @@ export async function assemblePublicRelease(input: {
   repositoryRoot: string;
   outputRoot: string;
   privateKeyPem?: string;
+  keyId?: string;
 }): Promise<{
   releaseDir: string;
   rollbackDir: string;
   tarballPath: string;
   tarballSha256: string;
+  manifestPath: string;
+  installerPath: string;
   checksumsPath: string;
   signaturePath: string | null;
   version: string;
@@ -229,13 +288,72 @@ export async function assemblePublicRelease(input: {
   requireExitZero(packed, 'bun pm pack for public release');
   const tarballName = path.basename(commandText(packed, 'stdout', { trim: true }));
   const tarballPath = path.join(releaseDir, tarballName);
-  const tarballSha256 = sha256Hex(await readFile(tarballPath));
+  const tarballBytes = await readFile(tarballPath);
+  const tarballSha256 = sha256Hex(tarballBytes);
 
   const notices = await renderWorkspaceThirdPartyNotices(repositoryRoot);
   const noticesPath = path.join(releaseDir, THIRD_PARTY_NOTICES_FILE);
   await writeFile(noticesPath, notices.content);
+  const noticesBytes = await readFile(noticesPath);
+  const noticesSha256 = sha256Hex(noticesBytes);
 
-  const hashedAssets = [tarballName, THIRD_PARTY_NOTICES_FILE].sort();
+  const installerPath = path.join(releaseDir, PUBLIC_RELEASE_INSTALLER_FILE);
+  await copyFile(path.join(repositoryRoot, 'contrib/install.sh'), installerPath);
+  await chmod(installerPath, 0o755);
+  const installerBytes = await readFile(installerPath);
+  const installerSha256 = sha256Hex(installerBytes);
+
+  const publicKeyPem =
+    input.privateKeyPem !== undefined
+      ? String(
+          createPublicKey(input.privateKeyPem).export({
+            type: 'spki',
+            format: 'pem',
+          }),
+        ).trim()
+      : PUBLIC_RELEASE_PUBLIC_KEY_PEM.trim();
+  const manifest = PublicReleaseManifestSchema.parse({
+    schema: 'stitch-release-manifest/v1',
+    tool: 'stitchdevkit',
+    version: staged.version,
+    tag: `v${staged.version}`,
+    keyId: input.keyId ?? PUBLIC_RELEASE_KEY_ID,
+    publicKeyPem,
+    keyRotationPolicy: PUBLIC_RELEASE_KEY_ROTATION_POLICY,
+    platforms: [...PUBLIC_RELEASE_PLATFORMS],
+    artifacts: [
+      {
+        name: tarballName,
+        kind: 'package-archive',
+        sha256: tarballSha256,
+        bytes: tarballBytes.length,
+        platforms: [...PUBLIC_RELEASE_PLATFORMS],
+      },
+      {
+        name: PUBLIC_RELEASE_INSTALLER_FILE,
+        kind: 'installer',
+        sha256: installerSha256,
+        bytes: installerBytes.length,
+        platforms: [...PUBLIC_RELEASE_PLATFORMS],
+      },
+      {
+        name: THIRD_PARTY_NOTICES_FILE,
+        kind: 'notices',
+        sha256: noticesSha256,
+        bytes: noticesBytes.length,
+        platforms: [...PUBLIC_RELEASE_PLATFORMS],
+      },
+    ],
+  });
+  const manifestPath = path.join(releaseDir, PUBLIC_RELEASE_MANIFEST_FILE);
+  await writeFile(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
+
+  const hashedAssets = [
+    tarballName,
+    PUBLIC_RELEASE_INSTALLER_FILE,
+    PUBLIC_RELEASE_MANIFEST_FILE,
+    THIRD_PARTY_NOTICES_FILE,
+  ].sort();
   const checksumLines = await Promise.all(
     hashedAssets.map(async (asset) => {
       const digest = sha256Hex(await readFile(path.join(releaseDir, asset)));
@@ -278,6 +396,8 @@ export async function assemblePublicRelease(input: {
     rollbackDir,
     tarballPath,
     tarballSha256,
+    manifestPath,
+    installerPath,
     checksumsPath,
     signaturePath,
     version: staged.version,
@@ -309,11 +429,35 @@ export async function verifyPublicReleaseDirectory(input: {
   if (!files.includes('SHA256SUMS')) {
     throw new Error('publication-guard-missing-sha256sums');
   }
+  if (!files.includes(PUBLIC_RELEASE_MANIFEST_FILE)) {
+    throw new Error(`publication-guard-missing-${PUBLIC_RELEASE_MANIFEST_FILE}`);
+  }
+  if (!files.includes(PUBLIC_RELEASE_INSTALLER_FILE)) {
+    throw new Error(`publication-guard-missing-${PUBLIC_RELEASE_INSTALLER_FILE}`);
+  }
   if (!files.includes(THIRD_PARTY_NOTICES_FILE)) {
     throw new Error(`publication-guard-missing-${THIRD_PARTY_NOTICES_FILE}`);
   }
   if (input.expectSignature && !files.includes('SHA256SUMS.sig')) {
     throw new Error('publication-guard-missing-signature');
+  }
+
+  const manifest = PublicReleaseManifestSchema.parse(
+    JSON.parse(
+      await readFile(path.join(releaseDir, PUBLIC_RELEASE_MANIFEST_FILE), 'utf8'),
+    ),
+  );
+  for (const artifact of manifest.artifacts) {
+    if (!files.includes(artifact.name)) {
+      throw new Error(`publication-guard-manifest-missing-artifact: ${artifact.name}`);
+    }
+    const bytes = await readFile(path.join(releaseDir, artifact.name));
+    if (bytes.length !== artifact.bytes) {
+      throw new Error(`publication-guard-manifest-size-mismatch: ${artifact.name}`);
+    }
+    if (sha256Hex(bytes) !== artifact.sha256) {
+      throw new Error(`publication-guard-manifest-digest-mismatch: ${artifact.name}`);
+    }
   }
 
   const checksums = (await readFile(path.join(releaseDir, 'SHA256SUMS'), 'utf8'))

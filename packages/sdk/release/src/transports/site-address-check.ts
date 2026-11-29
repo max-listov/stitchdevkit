@@ -13,6 +13,7 @@ import type { SiteAddressCheck } from './artifact-delivery.ts';
  */
 export function siteAddressCheckOf(
   config: ReleaseDeployConfig,
+  oneShotRetiredAddresses: readonly string[] = [],
 ): SiteAddressCheck | undefined {
   const serving = staticServingOf(config.project);
   if (!config.siteAddresses || serving === null) return undefined;
@@ -21,5 +22,14 @@ export function siteAddressCheckOf(
     throw new Error(
       `site-addresses-domain-undeclared: ${path.join(config.projectRoot, RELEASE_PASSPORT_FILE)} places the site's static target on no domain for its environment, so the node cannot be asked which pages it serves under the site's names`,
     );
-  return { domains, serving, retiredAddresses: config.siteAddresses.retiredAddresses };
+  const retiredAddresses =
+    oneShotRetiredAddresses.length === 0
+      ? config.siteAddresses.retiredAddresses
+      : [
+          ...new Set([
+            ...config.siteAddresses.retiredAddresses,
+            ...oneShotRetiredAddresses,
+          ]),
+        ].sort();
+  return { domains, serving, retiredAddresses };
 }

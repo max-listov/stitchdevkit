@@ -1,4 +1,4 @@
-import { realpath } from 'node:fs/promises';
+import { realpath, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { setImmediate } from 'node:timers/promises';
 import {
@@ -8,6 +8,9 @@ import {
 import { withAnchoredFilePath } from '../../../src/anchored-path.ts';
 import { readBoundedRegularBytes } from '../../../src/bounded-file.ts';
 import { sha256Hex } from '../../../src/canonical-json.ts';
+import { isMissing } from '../../../src/fs-presence.ts';
+import { RELEASE_CURRENT_LINK } from '../contract/static-site.ts';
+import { getActiveReleaseSha } from '../engine/layout.ts';
 import { createActiveRuntimeManifestInventoryReader } from '../read-only/active-runtime-manifest-inventory.ts';
 import {
   presentationFromPassport,
@@ -89,8 +92,41 @@ export async function readHostAppReleasePresentation(
   return { ...read, presentation: { icon: declared.icon, asset } };
 }
 
+const ZERO_RELEASE_SHA = '0'.repeat(40);
+
 /**
- * The presentation of every deployment in the catalog whose active release declares one.
+ * Fallback release SHA for presentation reads when active-manifest inventory is unsettled
+ * or missing: prefer the live `current` link target, then the latest catalog release.
+ */
+export async function resolveFallbackPresentationReleaseSha(
+  runtimeRoot: string,
+  releases: ReadonlyArray<{ releaseSha: string }>,
+): Promise<string | null> {
+  const currentLink = path.join(runtimeRoot, RELEASE_CURRENT_LINK);
+  const releasesRoot = path.join(runtimeRoot, 'releases');
+  try {
+    const sha = await getActiveReleaseSha({ currentLink, releasesRoot });
+    if (sha !== null) {
+      const directory = await realpath(currentLink);
+      if (
+        directory === path.join(releasesRoot, sha) &&
+        (await stat(directory)).isDirectory()
+      ) {
+        return sha;
+      }
+    }
+  } catch (error) {
+    // tolerates: a missing or unreadable current link falls back to the last catalog release.
+    if (!isMissing(error)) {
+      return releases.at(-1)?.releaseSha ?? null;
+    }
+  }
+  return releases.at(-1)?.releaseSha ?? null;
+}
+
+/**
+ * The presentation of every deployment in the catalog whose active release (or served/latest
+ * release when active-manifest inventory is unsettled) declares one.
  *
  * Asked of the catalog and each deployment's active-release index, not of a snapshot: a reader that
  * started a second ago answers the same as one that has run for a week.
@@ -106,30 +142,34 @@ export async function readHostAppsPresentations(
     const runtimeRoot = await realpath(deployment.runtimeRoot).catch(() => null);
     if (runtimeRoot === null) continue;
     const inventory = await createActiveRuntimeManifestInventoryReader({ runtimeRoot })();
-    if (inventory.status !== 'ok') continue;
     const key = deploymentKey(deployment.identity);
-    const active = inventory.deployments.find(
-      (entry) => deploymentKey(entry.manifest.identity) === key,
-    );
-    if (!active) continue;
-    const read = await readHostAppReleasePresentation(
-      runtimeRoot,
-      active.manifest.releaseSha,
-    );
+    const active =
+      inventory.status === 'ok'
+        ? inventory.deployments.find(
+            (entry) => deploymentKey(entry.manifest.identity) === key,
+          )
+        : undefined;
+    const releaseSha =
+      active?.manifest.releaseSha ??
+      (await resolveFallbackPresentationReleaseSha(runtimeRoot, deployment.releases));
+    if (!releaseSha) continue;
+    const read = await readHostAppReleasePresentation(runtimeRoot, releaseSha);
     if (read) presentations.set(key, read);
   }
   return presentations;
 }
 
 /**
- * Add the active release's presentation when it belongs to the release named by the row.
+ * Add the release's presentation when it belongs to the release named by the row, or when the
+ * row carries the unsettled zero SHA and the presentation was read from the served/latest release.
  */
 export function withHostAppPresentation(
   row: HostAppRow,
   presentations: HostAppsPresentations,
 ): HostAppRow {
   const read = presentations.get(deploymentKey(row.identity));
-  return read && row.releaseSha === read.releaseSha
+  return read &&
+    (row.releaseSha === read.releaseSha || row.releaseSha === ZERO_RELEASE_SHA)
     ? { ...row, presentation: read.presentation }
     : row;
 }

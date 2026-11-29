@@ -79,9 +79,11 @@ describe('a scratch owner is the process that was recorded, not whoever holds it
       pid: process.pid,
       process: self,
     });
+    const earlierStartId =
+      BigInt(self.startId) > 1n ? String(BigInt(self.startId) - 1n) : '1';
     const reused = await plant(base, 'lane-reused', {
       pid: process.pid,
-      process: { ...self, startId: `${self.startId}-earlier` },
+      process: { ...self, startId: earlierStartId },
     });
     const otherBoot = await plant(base, 'lane-other-boot', {
       pid: process.pid,
@@ -89,7 +91,7 @@ describe('a scratch owner is the process that was recorded, not whoever holds it
     });
     const gone = await plant(base, 'lane-gone', { pid: NO_SUCH_PID, process: self });
 
-    const swept = await sweepRunScratch({ prefix: 'lane', base, graceMs: 0 });
+    const swept = await sweepRunScratch({ prefix: 'lane', base, graceMs: 60_000 });
 
     expect(swept.map((entry) => entry.directory).sort()).toEqual(
       [gone, otherBoot, reused].sort(),

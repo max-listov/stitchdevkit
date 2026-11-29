@@ -2,8 +2,10 @@ import { homedir } from 'node:os';
 import path from 'node:path';
 import { createManagedFileBoundary, ManagedFileError } from 'stitchkit/files';
 import { z } from 'zod';
+import packageMetadata from '../../../../package.json' with { type: 'json' };
 import {
   ConsumerUpdateOwnerStatusSchema,
+  isMissing,
   readConsumerUpdateOwnerStatus,
 } from '../../../../src/index.ts';
 import { nodeTargetRoot } from '../../../../src/node-target-root.ts';
@@ -31,6 +33,16 @@ import { verifyInstalledNodeSurface } from './verification.ts';
 
 export const NodeUpdateStatusSchema = z.strictObject({
   schema: z.literal('node-update-status/v1'),
+  /** Version of the executing `devkit` CLI binary itself. */
+  binaryVersion: z.string().min(1),
+  /** Whether the host runtime surface and update source are configured and verified. */
+  configured: z.boolean(),
+  /** Distinguishes a binary-only/unconfigured install from a configured resident node surface. */
+  installationState: z.enum([
+    'installed-unconfigured',
+    'installed-configured',
+    'installed-degraded',
+  ]),
   installedVersion: z.string().nullable(),
   freshness: NodeEngineFreshnessSchema,
   hold: NodeSurfaceHoldSchema.nullable(),
@@ -82,7 +94,11 @@ export async function readNodeUpdateStatus(
         ...(input.signal ? { signal: input.signal } : {}),
       }),
       readNodeSurfaceHold(paths.stateRoot),
-      readHostAppsProfile({ profileFile: paths.profileFile }),
+      readHostAppsProfile({ profileFile: paths.profileFile }).catch((error: unknown) => {
+        // tolerates: missing host-apps profile on a fresh or binary-only machine where the node surface is not configured yet.
+        if (isMissing(error)) return null;
+        throw error;
+      }),
       readNodeUpdateScheduler(where),
     ]);
   input.signal?.throwIfAborted();
@@ -143,12 +159,27 @@ export async function readNodeUpdateStatus(
     input.signal,
   );
   input.signal?.throwIfAborted();
+  const source = profile?.surfaceUpdateSource ?? null;
+  const configured =
+    profile !== null &&
+    source !== null &&
+    installedVersion !== null &&
+    selfVerification === 'verified';
+  const installationState =
+    selfVerification === 'failed'
+      ? 'installed-degraded'
+      : configured
+        ? 'installed-configured'
+        : 'installed-unconfigured';
   return NodeUpdateStatusSchema.parse({
     schema: 'node-update-status/v1',
+    binaryVersion: packageMetadata.version,
+    configured,
+    installationState,
     installedVersion,
     freshness,
     hold,
-    source: profile.surfaceUpdateSource ?? null,
+    source,
     automaticUpdates,
     selfVerification,
     ...(selfVerificationFailure === undefined ? {} : { selfVerificationFailure }),

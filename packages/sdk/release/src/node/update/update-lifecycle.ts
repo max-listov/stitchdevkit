@@ -13,7 +13,6 @@ import {
   type NodeUpdateRequest,
   type NodeUpdateResult,
   NodeUpdateResultSchema,
-  type NodeUpdateSource,
   type NodeUpdateStage,
 } from './contract.ts';
 import { recordNodeUpdateFailure } from './failure-records.ts';
@@ -23,6 +22,8 @@ import { NODE_UPDATE_TAIL_STEP_MS, type NodeUpdateTailStep } from './operation-b
 import type { PreviousWritersOptions } from './previous-writers.ts';
 import { NodeUpdateRefusal } from './refusal.ts';
 import { boundNodeUpdateLog } from './scheduled-log.ts';
+import type { SignedOriginNodeUpdateSource } from './source.ts';
+import type { GithubReleasesNodeUpdateSource } from './source-github-releases.ts';
 import {
   CandidateStepTimedOut,
   type verifyInstalledNodeSurface,
@@ -184,11 +185,16 @@ export async function preflightNodeUpdate(input: {
 }): Promise<
   | { early: NodeUpdateResult }
   | {
+      authority: 'github-releases';
+      source: GithubReleasesNodeUpdateSource;
+    }
+  | {
+      authority: 'signed-origin';
       binding: Extract<
         Awaited<ReturnType<typeof readConsumerOriginProfile>>,
         { status: 'installed' }
       >;
-      source: NodeUpdateSource;
+      source: SignedOriginNodeUpdateSource;
     }
 > {
   const { request, updateInput, state, paths, where, signal } = input;
@@ -211,28 +217,47 @@ export async function preflightNodeUpdate(input: {
       ),
     };
   const binding = await readConsumerOriginProfile(where);
-  if (binding.status !== 'installed')
-    return {
-      early: buildNodeUpdateResult(
-        state,
-        'unbound',
-        `signed authority binding is ${binding.status}`,
-      ),
-    };
-  const profile = await readHostAppsProfile({ profileFile: paths.profileFile });
-  const source =
-    profile.surfaceUpdateSource ??
-    (updateInput.sourcePolicy === 'bound-store'
-      ? ({ kind: 'local', root: binding.profile.originRoot } satisfies NodeUpdateSource)
-      : undefined);
-  if (!source)
-    return {
-      early: buildNodeUpdateResult(
-        state,
-        'incomplete-source',
-        'No update delivery source is declared. Configure it once with devkit source.',
-      ),
-    };
+  let githubSource: GithubReleasesNodeUpdateSource | null = null;
+  let originSource: SignedOriginNodeUpdateSource | undefined;
+  if (binding.status !== 'installed') {
+    // tolerates: an unbound machine without an apps profile remains unbound.
+    const profile = await readHostAppsProfile({ profileFile: paths.profileFile }).catch(
+      () => null,
+    );
+    if (profile?.surfaceUpdateSource?.kind === 'github-releases') {
+      githubSource = profile.surfaceUpdateSource;
+    } else {
+      return {
+        early: buildNodeUpdateResult(
+          state,
+          'unbound',
+          `signed authority binding is ${binding.status}`,
+        ),
+      };
+    }
+  } else {
+    const profile = await readHostAppsProfile({ profileFile: paths.profileFile });
+    if (profile.surfaceUpdateSource?.kind === 'github-releases') {
+      githubSource = profile.surfaceUpdateSource;
+    } else {
+      originSource =
+        profile.surfaceUpdateSource ??
+        (updateInput.sourcePolicy === 'bound-store'
+          ? ({
+              kind: 'local',
+              root: binding.profile.originRoot,
+            } satisfies SignedOriginNodeUpdateSource)
+          : undefined);
+      if (!originSource)
+        return {
+          early: buildNodeUpdateResult(
+            state,
+            'incomplete-source',
+            'No update delivery source is declared. Configure it once with devkit source.',
+          ),
+        };
+    }
+  }
   if (
     request.mode === 'apply' &&
     where.platform !== 'darwin' &&
@@ -253,7 +278,19 @@ export async function preflightNodeUpdate(input: {
     });
   }
   signal.throwIfAborted();
-  return { binding, source };
+  if (githubSource !== null) {
+    return { authority: 'github-releases', source: githubSource };
+  }
+  if (binding.status !== 'installed' || !originSource) {
+    return {
+      early: buildNodeUpdateResult(
+        state,
+        'incomplete-source',
+        'No update delivery source is declared. Configure it once with devkit source.',
+      ),
+    };
+  }
+  return { authority: 'signed-origin', binding, source: originSource };
 }
 
 export async function recordAndClassifyNodeUpdateRejection(input: {

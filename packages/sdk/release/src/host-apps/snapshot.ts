@@ -33,6 +33,7 @@ import { pm2ObservationFailure } from './pm2/observation-failure.ts';
 import {
   type ReleasePresentationRead,
   readHostAppReleasePresentation,
+  resolveFallbackPresentationReleaseSha,
   withHostAppPresentation,
 } from './presentation.ts';
 import {
@@ -370,15 +371,41 @@ async function ownedUnitRows(
   }
 }
 
+async function recordFallbackPresentation(
+  pass: SnapshotPass,
+  deployment: CatalogDeployment,
+  resolvedRuntimeRoot: string | null,
+): Promise<void> {
+  if (resolvedRuntimeRoot === null) return;
+  const fallbackSha = await resolveFallbackPresentationReleaseSha(
+    resolvedRuntimeRoot,
+    deployment.releases,
+  );
+  if (!fallbackSha) return;
+  const presentation = await readHostAppReleasePresentation(
+    resolvedRuntimeRoot,
+    fallbackSha,
+  );
+  if (presentation)
+    pass.presentations.set(deploymentKey(deployment.identity), presentation);
+}
+
 /** The rows of one catalog deployment, added to the pass. */
 async function deploymentRows(
   reader: HostAppsSnapshotReader,
   pass: SnapshotPass,
   { deployment, inventory, resolvedRuntimeRoot }: DeploymentInventory,
 ): Promise<void> {
-  if (inventory.status !== 'ok') return unreadableRows(pass, deployment, inventory);
+  if (inventory.status !== 'ok') {
+    unreadableRows(pass, deployment, inventory);
+    await recordFallbackPresentation(pass, deployment, resolvedRuntimeRoot);
+    return;
+  }
   const active = activeOf(inventory, deployment);
-  if (inactiveRows(pass, deployment, inventory, active) || !active) return;
+  if (inactiveRows(pass, deployment, inventory, active) || !active) {
+    await recordFallbackPresentation(pass, deployment, resolvedRuntimeRoot);
+    return;
+  }
   const passport = active.manifest.managedApplicationRuntime;
   const runtimeRoot = resolvedRuntimeRoot ?? deployment.runtimeRoot;
   const [declaredBindings, applicationProjection, presentation] = await Promise.all([

@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { GitShaSchema } from '../../../src/index.ts';
 import { ReleaseInvocationIdSchema } from '../engine/schema-core.ts';
 import { RequestedComponentsSchema } from '../plan/component-selection.ts';
+import { SiteAddressSchema } from '../probes/static-site.ts';
 import { ReleaseUsageError } from '../runner/release-usage-error.ts';
 
 /*
@@ -42,6 +43,18 @@ export const DeployRequestSchema = z
         }
       })
       .optional(),
+    retiredAddresses: z
+      .array(SiteAddressSchema)
+      .superRefine((values, context) => {
+        const canonical = [...new Set(values)].sort();
+        if (canonical.some((value, index) => value !== values[index])) {
+          context.addIssue({
+            code: 'custom',
+            message: 'retired addresses must be canonical',
+          });
+        }
+      })
+      .optional(),
     dirty: z.boolean().default(false),
     repairHistory: z.boolean().default(false),
     reanchorHistory: z
@@ -67,6 +80,7 @@ export const DeployRequestSchema = z
         request.forceFull ||
         request.components ||
         request.contentOverwriteScopes ||
+        request.retiredAddresses ||
         request.gateEvidencePath ||
         request.prewarmEvidencePath ||
         request.releaseIntentFile ||
@@ -113,7 +127,10 @@ export const DeployRequestSchema = z
         message: 'prewarm evidence accompanies only a dispatched deploy',
       });
     }
-    if (request.rollbackSha && (request.forceFull || request.components)) {
+    if (
+      request.rollbackSha &&
+      (request.forceFull || request.components || request.retiredAddresses)
+    ) {
       context.addIssue({
         code: 'custom',
         path: ['rollbackSha'],
@@ -299,6 +316,11 @@ export const DEPLOY_OPTIONS: ReadonlyArray<{
     takes: '<scope>',
     does: 'permit overwriting one content scope',
   },
+  {
+    flag: '--retire-address',
+    takes: '<address>',
+    does: 'retire one live static-site address for this release only; repeat for multiple',
+  },
 ]);
 
 /** The help text, rendered from the same declaration the parser is held to. */
@@ -344,6 +366,7 @@ export function parseDeployRequest(
   let dirty = false;
   let repairHistory = false;
   const contentOverwriteScopes: string[] = [];
+  const retiredAddresses: string[] = [];
   let reanchorHistory: { oldSha: string; replacementSha: string } | undefined;
   let json = false;
   let invocationId: string | undefined;
@@ -443,6 +466,11 @@ export function parseDeployRequest(
           .parse(value),
       );
       index += 1;
+    } else if (argument === '--retire-address') {
+      const value = argv[index + 1];
+      if (!value) throw new Error('--retire-address requires a site address path');
+      retiredAddresses.push(SiteAddressSchema.parse(value));
+      index += 1;
     } else if (/^[0-9a-f]{7,40}$/i.test(argument ?? '')) {
       /*
        * `deploy <sha>` reads as "release this commit", and deploy does not: it releases the
@@ -469,6 +497,9 @@ export function parseDeployRequest(
     ...(components.length > 0 ? { components: [...new Set(components)].sort() } : {}),
     ...(contentOverwriteScopes.length > 0
       ? { contentOverwriteScopes: [...new Set(contentOverwriteScopes)].sort() }
+      : {}),
+    ...(retiredAddresses.length > 0
+      ? { retiredAddresses: [...new Set(retiredAddresses)].sort() }
       : {}),
     dirty,
     repairHistory,

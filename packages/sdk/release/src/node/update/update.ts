@@ -19,6 +19,7 @@ import {
   type NodeUpdateResult,
   type NodeUpdateStage,
 } from './contract.ts';
+import { executeGithubReleasesUpdate } from './github-releases-update.ts';
 import { readNodeSurfaceHold } from './hold.ts';
 import {
   type NodeUpdateDeadlineContext,
@@ -68,16 +69,28 @@ async function executeNodeUpdateBody(input: {
     signal,
   });
   if ('early' in preflight) return preflight.early;
-  const { binding, source } = preflight;
-  if (updateInput.deadlineMs === undefined && source.timeoutMs !== undefined) {
+  if (updateInput.deadlineMs === undefined && preflight.source.timeoutMs !== undefined) {
     deadline.extendDeadline(
       resolveNodeUpdateDeadlineMs({
         mode: request.mode,
-        sourceTimeoutMs: source.timeoutMs,
+        sourceTimeoutMs: preflight.source.timeoutMs,
       }),
     );
   }
   emit('preflight', 'completed');
+  if (preflight.authority === 'github-releases') {
+    return executeGithubReleasesUpdate({
+      source: preflight.source,
+      request,
+      updateInput,
+      state,
+      paths,
+      where,
+      emit,
+      signal,
+    });
+  }
+  const { binding, source } = preflight;
   let unregisterOuterScratch: (() => void) | undefined;
   try {
     return await withRunScratch(

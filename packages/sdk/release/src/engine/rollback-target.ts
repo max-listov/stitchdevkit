@@ -5,7 +5,7 @@ import {
   rollbackIdentityRefusal,
 } from '../release/sealed-identity.ts';
 import { createReleaseLayout, getActiveReleaseSha, pathExists } from './layout.ts';
-import { readReleaseMetadata } from './metadata.ts';
+import { activationIsSettled, readReleaseMetadata } from './metadata.ts';
 import type { ReleaseOptions } from './options-schema.ts';
 
 /** Judge a retained target against the serving identity before reading its Git passport. */
@@ -19,7 +19,7 @@ export async function validateRollbackTarget(options: ReleaseOptions): Promise<v
     throw new Error('Rollback target metadata SHA mismatch');
   }
   const currentSha = await getActiveReleaseSha(layout);
-  if (currentSha === options.sha) {
+  if (currentSha === options.sha && activationIsSettled(metadata)) {
     throw new Error(`Rollback target is already active: ${options.sha}`);
   }
   // A retained runner declares its old identity; the serving seal is the authority.

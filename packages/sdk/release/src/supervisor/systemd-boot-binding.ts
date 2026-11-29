@@ -218,6 +218,11 @@ export function createRevisionBoundSystemdUnit(input: {
    * different port than the registry owns, the first time nobody is watching.
    */
   issuedPorts?: Readonly<Record<string, string>> | undefined;
+  /**
+   * Permit the prior package-manifest `wireService` key only when restoring an
+   * authenticated prior-prefix predecessor during rollback or recovery.
+   */
+  allowPriorManifestKey?: boolean | undefined;
 }): RevisionBoundSystemdUnit | null {
   const boot = input.binding.boot;
   if (!boot) return null;
@@ -290,7 +295,10 @@ export function createRevisionBoundSystemdUnit(input: {
     unit: input.binding.unit,
     releaseRoot,
     services: resolveProcessWireServices(
-      { releaseRoot },
+      {
+        releaseRoot,
+        ...(input.allowPriorManifestKey ? { allowPriorManifestKey: true } : {}),
+      },
       { ...releaseProcess, wireServices: boot.wireServices ?? [] },
     ),
   });

@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { createManagedFileBoundary } from 'stitchkit/files';
 import { z } from 'zod';
 import {
   compareSemanticVersions,
@@ -10,7 +11,9 @@ import {
 import { nodeTargetRoot } from '../../../../src/node-target-root.ts';
 import { ReleaseVersionSchema } from '../../../../src/release-version.ts';
 import { hostAppsPlatformPaths } from '../../host-apps/paths.ts';
+import { readHostAppsProfile } from '../../host-apps/profile.ts';
 import { readInstalledAppsVersion } from '../commands/export-inventory.ts';
+import { NodeUpdateResultSchema } from './contract.ts';
 
 export const NodeEngineFreshnessSchema = z.strictObject({
   schema: z.literal('node-engine-freshness/v1'),
@@ -23,6 +26,72 @@ export const NodeEngineFreshnessSchema = z.strictObject({
   detail: z.string().min(1),
 });
 export type NodeEngineFreshness = z.infer<typeof NodeEngineFreshnessSchema>;
+
+async function readGithubReleasesFreshness(input: {
+  installedVersion: string | null;
+  repository: string;
+  stateRoot: string;
+  checkedAt: string;
+  signal?: AbortSignal;
+}): Promise<NodeEngineFreshness> {
+  // tolerates: no update check has run yet or the receipt is unreadable; freshness stays unavailable without network I/O.
+  const receipt = await createManagedFileBoundary({
+    root: input.stateRoot,
+    maxReadBytes: 262_144,
+  })
+    .then((boundary) =>
+      boundary.read('node-update.json', {
+        rejectSymlinks: true,
+        singleLink: true,
+        stable: true,
+        ...(input.signal ? { signal: input.signal } : {}),
+      }),
+    )
+    .then((file) =>
+      NodeUpdateResultSchema.parse(
+        JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(file.bytes)),
+      ),
+    )
+    .catch((error: unknown) => {
+      if (input.signal?.aborted) throw error;
+      return null;
+    });
+  const authority = receipt?.available ?? receipt?.target ?? null;
+  if (
+    !authority ||
+    !receipt ||
+    !['current', 'updated', 'available', 'origin-behind'].includes(receipt.status)
+  ) {
+    return NodeEngineFreshnessSchema.parse({
+      schema: 'node-engine-freshness/v1',
+      status: 'unavailable',
+      installedVersion: input.installedVersion,
+      authorityVersion: null,
+      authorityRevision: null,
+      authorityReleaseDigest: null,
+      checkedAt: input.checkedAt,
+      detail: `configured for signed GitHub Releases (${input.repository}); run devkit update --check to query the latest signed release`,
+    });
+  }
+  const order =
+    input.installedVersion === null
+      ? -1
+      : compareSemanticVersions(input.installedVersion, authority.version);
+  const status = order === 0 ? 'current' : order < 0 ? 'behind' : 'ahead';
+  return NodeEngineFreshnessSchema.parse({
+    schema: 'node-engine-freshness/v1',
+    status,
+    installedVersion: input.installedVersion,
+    authorityVersion: authority.version,
+    authorityRevision: authority.revision,
+    authorityReleaseDigest: authority.releaseDigest,
+    checkedAt: receipt.checkedAt,
+    detail:
+      input.installedVersion === null
+        ? `no engine is installed; last verified signed GitHub release (${input.repository}) offers ${authority.version}`
+        : `${input.installedVersion} is ${status} relative to last verified signed GitHub release ${authority.version} (${input.repository})`,
+  });
+}
 
 /** Compare installed bytes with the signed authority without applying the answer. */
 export async function readNodeEngineFreshness(
@@ -47,9 +116,26 @@ export async function readNodeEngineFreshness(
     targetRoot: nodeTargetRoot(input),
   };
   const checkedAt = (input.now ?? new Date()).toISOString();
+  const paths = hostAppsPlatformPaths(where);
   const installedVersion = await readInstalledAppsVersion(
-    input.libraryRoot ?? hostAppsPlatformPaths(where).libraryRoot,
+    input.libraryRoot ?? paths.libraryRoot,
   );
+  // tolerates: a node without an apps profile falls back to origin-profile resolution.
+  const appsProfile = await readHostAppsProfile({ profileFile: paths.profileFile }).catch(
+    (error: unknown) => {
+      if (input.signal?.aborted) throw error;
+      return null;
+    },
+  );
+  if (appsProfile?.surfaceUpdateSource?.kind === 'github-releases') {
+    return readGithubReleasesFreshness({
+      installedVersion,
+      repository: appsProfile.surfaceUpdateSource.repository,
+      stateRoot: paths.stateRoot,
+      checkedAt,
+      ...(input.signal ? { signal: input.signal } : {}),
+    });
+  }
   const profile = await readConsumerOriginProfile(where);
   if (profile.status === 'missing') {
     return NodeEngineFreshnessSchema.parse({

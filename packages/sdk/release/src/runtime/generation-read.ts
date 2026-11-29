@@ -211,6 +211,29 @@ export async function readRuntimeGenerationInventory(
 }
 
 /**
+ * True when `binding.releaseEnvironment` carries a prior release environment prefix that
+ * matches the retained `.release.json` record for `binding.sha`.
+ */
+export async function hasAuthenticatedPriorReleasePrefix(
+  processName: string,
+  binding: Pick<ReleaseProcessBinding, 'sha' | 'releaseRoot' | 'releaseEnvironment'>,
+): Promise<boolean> {
+  const priorPrefix = binding.releaseEnvironment
+    ? readPriorReleaseEnvironmentPrefix(binding.releaseEnvironment)
+    : null;
+  if (priorPrefix === null) return false;
+  const retained = await readRetainedRelease(binding.releaseRoot);
+  const saved = retained?.processActivation?.bindings[processName];
+  return (
+    retained?.sha === binding.sha &&
+    saved?.sha === binding.sha &&
+    saved.releaseRoot === binding.releaseRoot &&
+    saved.releaseEnvironment !== undefined &&
+    readPriorReleaseEnvironmentPrefix(saved.releaseEnvironment) === priorPrefix
+  );
+}
+
+/**
  * The environment a bound process was started with: its own recorded generation, or the one the
  * release that bound it retains when the binding predates recording it.
  */
@@ -225,22 +248,10 @@ export async function exactEnvironment(
   const generation =
     binding.runtimeGeneration ??
     (await readRuntimeGeneration(context, processName, binding));
-  const priorPrefix = binding.releaseEnvironment
-    ? readPriorReleaseEnvironmentPrefix(binding.releaseEnvironment)
-    : null;
-  let allowPriorReleasePrefix = false;
-  if (priorPrefix !== null) {
-    const retained = await readRetainedRelease(binding.releaseRoot);
-    const saved = retained?.processActivation?.bindings[processName];
-    if (
-      retained?.sha === binding.sha &&
-      saved?.sha === binding.sha &&
-      saved.releaseRoot === binding.releaseRoot &&
-      saved.releaseEnvironment !== undefined &&
-      readPriorReleaseEnvironmentPrefix(saved.releaseEnvironment) === priorPrefix
-    )
-      allowPriorReleasePrefix = true;
-  }
+  const allowPriorReleasePrefix = await hasAuthenticatedPriorReleasePrefix(
+    processName,
+    binding,
+  );
   return generationEnvironment(
     context,
     processName,

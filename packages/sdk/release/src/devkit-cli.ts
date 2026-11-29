@@ -32,6 +32,7 @@ import {
   renderNodeUpdateResult,
   renderNodeUpdateStatus,
 } from './node/update/presentation.ts';
+import { normalizeGithubRepository } from './node/update/source-github-releases.ts';
 import { nodeUpdateHttpBase } from './node/update/source-http.ts';
 import { NodeUpdateStatusSchema, readNodeUpdateStatus } from './node/update/status.ts';
 import { runNodeUpdate } from './node/update/update.ts';
@@ -72,6 +73,11 @@ const SourceInputSchema = z
       .url({ protocol: /^https?$/ })
       .max(2048)
       .optional(),
+    'github-releases': z
+      .string()
+      .regex(/^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/)
+      .optional(),
+    'public-key': NodeUpdateAbsolutePathSchema.optional(),
   })
   .superRefine((input, context) => {
     if ((input['ssh-host'] === undefined) !== (input['ssh-root'] === undefined))
@@ -79,10 +85,19 @@ const SourceInputSchema = z
         code: 'custom',
         message: 'ssh-host and ssh-root are given together',
       });
-    if ([input.local, input['ssh-host'], input.url].filter(Boolean).length > 1)
+    if (input['public-key'] !== undefined && input['github-releases'] === undefined)
       context.addIssue({
         code: 'custom',
-        message: 'give one source: local, ssh or url',
+        message: 'public-key is only used with github-releases',
+      });
+    if (
+      [input.local, input['ssh-host'], input.url, input['github-releases']].filter(
+        Boolean,
+      ).length > 1
+    )
+      context.addIssue({
+        code: 'custom',
+        message: 'give one source: local, ssh, url or github-releases',
       });
   });
 /** A plan file is a few entries per project; anything larger is not one. */
@@ -224,25 +239,35 @@ export async function runDevkitCli(input: {
     defineCliCommand({
       name: 'source',
       description:
-        'Declare the delivery once: --url <HTTPS address of the store>, --local /store or --ssh-host HOST --ssh-root /store. Without flags, show the source.',
+        'Declare the delivery once: --github-releases <owner/repo> [--public-key <file>], --url <HTTPS address of the store>, --local /store or --ssh-host HOST --ssh-root /store. Without flags, show the source.',
       input: SourceInputSchema,
       output: NodeUpdateSourceResultSchema,
       handler: ({ input: options }) =>
         configureNodeUpdateSource({
           ...input.location,
-          ...(options.url
-            ? { source: { kind: 'http', url: nodeUpdateHttpBase(options.url).href } }
-            : options.local
-              ? { source: { kind: 'local', root: options.local } }
-              : options['ssh-host'] && options['ssh-root']
-                ? {
-                    source: {
-                      kind: 'ssh',
-                      host: options['ssh-host'],
-                      root: options['ssh-root'],
-                    },
-                  }
-                : {}),
+          ...(options['github-releases']
+            ? {
+                source: {
+                  kind: 'github-releases',
+                  repository: normalizeGithubRepository(options['github-releases']),
+                  ...(options['public-key']
+                    ? { publicKeyFile: options['public-key'] }
+                    : {}),
+                },
+              }
+            : options.url
+              ? { source: { kind: 'http', url: nodeUpdateHttpBase(options.url).href } }
+              : options.local
+                ? { source: { kind: 'local', root: options.local } }
+                : options['ssh-host'] && options['ssh-root']
+                  ? {
+                      source: {
+                        kind: 'ssh',
+                        host: options['ssh-host'],
+                        root: options['ssh-root'],
+                      },
+                    }
+                  : {}),
         }),
       present: ({ result, options }) =>
         options.json

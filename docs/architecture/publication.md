@@ -60,25 +60,54 @@ so an accidental `npm publish` from the source checkout fails immediately with `
   dependency specifiers.
 - `bun run publication:assemble` packs the staged npm directory into two strictly separated sibling
   directories under `dist/public-release/`:
-  - `release/` — public GitHub Release assets only (`stitchdevkit-<version>.tgz`,
-    `THIRD_PARTY_NOTICES.txt`, `SHA256SUMS`, and optional Ed25519 `SHA256SUMS.sig`).
+  - `release/` — public GitHub Release assets only (`stitchdevkit-<version>.tgz`, `install.sh`,
+    `manifest.json`, `THIRD_PARTY_NOTICES.txt`, `SHA256SUMS`, and optional Ed25519 `SHA256SUMS.sig`).
   - `rollback/` — operator-only rollback metadata (`rollback-note.json`), never uploaded to a
     public release.
+- `manifest.json` (`stitch-release-manifest/v1`) declares `tool`, `version`, `tag`, `keyId`,
+  `publicKeyPem`, `keyRotationPolicy`, supported `platforms` (`darwin-arm64`, `darwin-x64`,
+  `linux-arm64`, `linux-x64`), and every release artifact's `name`, `kind`, `sha256`, `bytes`, and
+  `platforms`. Both `manifest.json` and `install.sh` are listed in `SHA256SUMS` and covered by
+  `SHA256SUMS.sig`.
 - `verifyPublicReleaseDirectory` refuses any rollback file, private key (`*.pem`, `*.key`),
-  internal origin file, `.manifest.json` sidecar or unlisted file inside `release/`, and re-hashes
-  every asset against `SHA256SUMS`.
+  internal origin file, `.manifest.json` sidecar or unlisted file inside `release/`, validates
+  `manifest.json` against its artifacts on disk, and re-hashes every asset against `SHA256SUMS`.
 
-## 4. npm OIDC publishing and signed installation
+## 4. npm OIDC publishing, signing key pin and installer contract
 
+- **Pinned release signing key (`keyId: stitchdevkit-release-2026-ed25519`):**
+
+  ```text
+  -----BEGIN PUBLIC KEY-----
+  MCowBQYDK2VwAyEAOVrFh/nmG6zF3h77cA9CNVjP3Y96frJxSjaG4L5qd4w=
+  -----END PUBLIC KEY-----
+  ```
+
+  Rotation policy: dual-signed overlap across at least one minor release before retiring a `keyId`.
 - `.github/workflows/npm-publish.yml` is a manual `workflow_dispatch` workflow pinned to immutable
   action commit SHAs. It runs in the `npm-production` GitHub Environment with `id-token: write`,
   stages `dist/npm-package`, verifies `publication:guard` and publishes strictly from
   `dist/npm-package` with `npm publish --provenance --access public`.
-- `contrib/install.sh` installs a verified release tarball from either a local directory (`--dir`)
-  or GitHub Releases (`--repo`, `--version`). Before extracting or installing anything, it verifies
-  the Ed25519 signature of `SHA256SUMS` against `SHA256SUMS.sig` using `openssl pkeyutl -verify`
-  and checks the archive SHA-256 against `SHA256SUMS`. Tampered archives, tampered signatures or
-  missing signature files abort with a non-zero exit code.
+- `contrib/install.sh` (also attached as `install.sh` to each GitHub Release) is strictly
+  non-interactive and supports `darwin-arm64`, `darwin-x64`, `linux-arm64` and `linux-x64`
+  (exiting `2` with an explicit reason on unsupported platforms). Key flags:
+  - `--version <X.Y.Z|vX.Y.Z>` (default: latest release via HTTPS redirect, avoiding API limits),
+  - `--dir <release-dir>` (offline local release directory),
+  - `--pubkey <file>` (override pinned key),
+  - `--no-install-bun` (never downloads or executes a Bun installer),
+  - `--json` (prints one JSON summary line `{ tool, previousVersion, installedVersion, changed, path, configured, warnings }` on stdout),
+  - `--uninstall` (non-interactive removal of the installed package and managed `devkit` shim).
+- Before downloading or extracting any archive, `install.sh` fetches `SHA256SUMS` and
+  `SHA256SUMS.sig` over HTTPS (`--proto '=https' --proto-redir '=https'`), verifies the Ed25519
+  signature via Bun/Node `node:crypto` (falling back to OpenSSL 3+ only when Bun/Node are absent,
+  never relying on stock macOS LibreSSL `-rawin`), verifies the archive SHA-256, and swaps
+  `package/` + `~/.local/bin/devkit` atomically with rollback on failure. Exit codes: `0` success
+  or idempotent no-op, `1` local error, `2` usage or unsupported platform, `3` network, signature
+  or checksum verification failure.
+- Read-only status probes: `devkit --version` prints the binary version immediately without
+  starting any daemon, and `devkit status --json` distinguishes `installed-unconfigured` (binary
+  installed without a host profile or update source) from `installed-configured` and
+  `installed-degraded`.
 
 ## 5. Honest boundaries of content auditing
 

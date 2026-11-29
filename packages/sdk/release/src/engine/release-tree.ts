@@ -224,17 +224,25 @@ export interface UncommittedTreeFile {
   state: 'absent' | 'ignored' | 'uncommitted';
 }
 
-/** Each requirement the commit lacks, with where it stands in the working tree. */
+/** Each requirement the commit or working tree lacks, with where it stands in the working tree. */
 export async function releaseTreeFilesNotCommitted(
   root: string,
   project: ReleaseProject,
 ): Promise<UncommittedTreeFile[]> {
+  const required = [
+    ...new Set([
+      ...releaseTreeRequirements(project),
+      ...(await workingTreePresentationAsset(root)),
+    ]),
+  ];
+  const missingFromHead = new Set(await releaseTreeFilesMissing(root, project));
   const files: UncommittedTreeFile[] = [];
-  for (const file of await releaseTreeFilesMissing(root, project)) {
+  for (const file of required) {
     if (!(await pathExists(path.join(root, file)))) {
       files.push({ file, state: 'absent' });
       continue;
     }
+    if (!missingFromHead.has(file)) continue;
     const ignored = await runStageCommand({
       command: 'git',
       args: ['check-ignore', '--quiet', '--', file],

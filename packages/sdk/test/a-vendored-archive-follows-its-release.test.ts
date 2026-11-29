@@ -364,7 +364,91 @@ describe('a vendored archive follows its release', () => {
         (report) => describeVendoredArchive(report),
       ),
     ).toEqual([
-      '✗ ui kit (owner/kit) release v7.0.0 has no asset matching kit-{version}.tgz',
+      '✗ ui kit (owner/kit) release v7.0.0 has no asset matching kit-{version}.tgz (found .tgz assets: other.tgz)',
+    ]);
+  });
+
+  test('a multi-product repository falls back to recent releases filtered by tagPrefix and matching asset', async () => {
+    const taggedClient = {
+      ...client,
+      companions: [],
+      source: {
+        ...client.source,
+        tagPrefix: 'client-v',
+      },
+    };
+    const root = await project([taggedClient], {
+      'vendor/service/service-client-0.3.0.tgz': 'old client',
+      'package.json': JSON.stringify({
+        dependencies: { client: 'file:vendor/service/service-client-0.3.0.tgz' },
+      }),
+    });
+    const downloadedTags: string[] = [];
+    const source: ReleaseSource = {
+      async latest() {
+        return { tag: 'server-v2.0.0', assets: ['service-server-2.0.0.tgz'] };
+      },
+      async list() {
+        return [
+          { tag: 'server-v2.0.0', assets: ['service-server-2.0.0.tgz'] },
+          /* Wrong tag prefix despite having a matching asset name — must be ignored when tagPrefix is set. */
+          { tag: 'other-v9.9.9', assets: ['service-client-9.9.9.tgz'] },
+          {
+            tag: 'client-v0.4.0',
+            assets: ['service-client-0.4.0.tgz', 'SHA256SUMS'],
+          },
+        ];
+      },
+      async download({ tag, assets, directory }) {
+        downloadedTags.push(tag);
+        const files: Record<string, string> = {
+          'service-client-0.4.0.tgz': 'new client 0.4.0',
+          SHA256SUMS: `${sha256('new client 0.4.0')}  service-client-0.4.0.tgz\n`,
+        };
+        for (const asset of assets) {
+          const bytes = files[asset];
+          if (bytes === undefined) throw new Error(`missing asset ${asset}`);
+          await writeFile(path.join(directory, asset), bytes);
+        }
+      },
+    };
+    const before = await inspectVendoredArchives({ root, source });
+    expect(before.map(describeVendoredArchive)).toEqual([
+      '✗ service client (owner/service) 0.3.0 is behind 0.4.0 (release client-v0.4.0): run with --update',
+    ]);
+    const updates = await updateVendoredArchives({ root, source });
+    expect(updates).toEqual([
+      {
+        name: 'service client',
+        from: 'service-client-0.3.0.tgz',
+        to: 'service-client-0.4.0.tgz',
+        manifests: ['package.json'],
+      },
+    ]);
+    expect(downloadedTags).toEqual(['client-v0.4.0']);
+
+    /* Without tagPrefix, falls back across releases by asset name alone. */
+    const untaggedRoot = await project([{ ...client, companions: [] }], {
+      'vendor/service/service-client-0.3.0.tgz': 'old',
+    });
+    const untaggedSource: ReleaseSource = {
+      async latest() {
+        return { tag: 'server-v2.0.0', assets: ['service-server-2.0.0.tgz'] };
+      },
+      async list() {
+        return [
+          { tag: 'server-v2.0.0', assets: ['service-server-2.0.0.tgz'] },
+          { tag: 'sdk-v0.4.0', assets: ['service-client-0.4.0.tgz', 'SHA256SUMS'] },
+        ];
+      },
+      async download() {},
+    };
+    const untaggedReport = await inspectVendoredArchives({
+      root: untaggedRoot,
+      source: untaggedSource,
+    });
+    expect(untaggedReport.map(describeVendoredArchive)).toEqual([
+      '✗ service client (owner/service) 0.3.0 is behind 0.4.0 (release sdk-v0.4.0): run with --update',
     ]);
   });
 

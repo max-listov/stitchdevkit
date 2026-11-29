@@ -10,7 +10,9 @@ import {
   STAGE_OUTPUT_MAX_BYTES,
   STAGE_QUERY_TIMEOUT_MS,
 } from '../engine/command.ts';
+import { ReleaseRetentionMetadataSchema } from '../engine/evidence-schema.ts';
 import { releaseRunnersRoot } from '../engine/layout.ts';
+import { activationIsSettled } from '../engine/metadata.ts';
 import { ReleaseAttemptSchema } from '../engine/outcome-schema.ts';
 import { ReleaseInvocationIdSchema } from '../engine/schema-core.ts';
 import { activeReleaseProgress } from '../progress/progress-stream.ts';
@@ -64,7 +66,10 @@ export async function rollbackProject(
   const activeSha = await resolveActiveProductionSha(config, ssh);
   if (!activeSha)
     throw new Error('Rollback requires an active release; production is empty');
-  if (activeSha === targetSha)
+  if (
+    activeSha === targetSha &&
+    !(await isServingReleaseUnsettled(config, ssh, targetSha))
+  )
     throw new Error(await alreadyActiveRefusal(config, ssh, targetSha));
 
   const request = RollbackRequestSchema.parse({
@@ -205,6 +210,27 @@ async function assertRetainedRollbackTarget(
     throw new Error(
       `rollback-target-runner-missing: ${request.sha} has no persisted runner on the node. Use a retained release with a runner, or release a forward commit.`,
     );
+}
+
+async function isServingReleaseUnsettled(
+  config: ReleaseDeployConfig,
+  ssh: string,
+  targetSha: string,
+): Promise<boolean> {
+  const file = path.join(
+    releaseRuntimeRoot(config.project),
+    'releases',
+    targetSha,
+    '.release.json',
+  );
+  // tolerates: unreadable or missing metadata on the node; treated as settled so refusal stays conservative.
+  const raw = await readReleaseEvidenceFile({ config, ssh, mode: 'direct', file }).catch(
+    () => null,
+  );
+  const parsed = ReleaseRetentionMetadataSchema.safeParse(
+    raw === null ? null : parseJsonOrNull(raw),
+  );
+  return parsed.success && !activationIsSettled(parsed.data);
 }
 
 async function alreadyActiveRefusal(

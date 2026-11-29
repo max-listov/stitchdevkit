@@ -22,6 +22,12 @@ export interface OwnedLogGenerationBinding {
   stateRoot: string;
   source: OwnedLogSource;
   configDigest: string;
+  /**
+   * How `initializeOwnedLogGenerations` handles a changed `configDigest` or `writerId` when no
+   * rotation is pending: `'refuse'` (default) rejects drift; `'reseal'` archives the superseded
+   * ledger and starts a fresh frontier (used after verified route-logging policy cutover).
+   */
+  onOwnerBindingChange?: 'refuse' | 'reseal';
   now?: () => Date;
 }
 function now(binding: OwnedLogGenerationBinding): string {
@@ -53,8 +59,43 @@ export async function initializeOwnedLogGenerations(
   return withKernelFileLock(`${file}.lock`, async () => {
     const existing = await readOwnedLogState(file);
     if (existing) {
-      assertBinding(existing, binding);
-      return existing;
+      if (existing.pending)
+        throw new Error('ambiguous owner action requires reconciliation');
+      const capturedAt = now(binding);
+      if (Date.parse(capturedAt) < Date.parse(existing.capturedAt))
+        throw new Error('generation owner clock moved backwards');
+      if (existing.sourceId !== binding.source.sourceId)
+        throw new Error('generation owner binding changed');
+      const bindingChanged =
+        existing.configDigest !== binding.configDigest ||
+        existing.writerRevision !== binding.source.writerId;
+      if (!bindingChanged) return existing;
+      if (binding.onOwnerBindingChange !== 'reseal') {
+        throw new Error('generation owner binding changed');
+      }
+      /* Archive the superseded ledger beside it before sealing a new cutover frontier. */
+      await writeOwnedLogState(`${file}.superseded-${existing.revision}.json`, existing);
+      const generation = await snapshotOwnedGeneration({
+        file: binding.source.file,
+        ordinal: 0,
+        sourceId: binding.source.sourceId,
+        sealed: false,
+        maxBytes: binding.source.maxBytes,
+      });
+      const resealed: OwnedLogGenerationState = {
+        schema: 'owned-log-generations/v1',
+        sourceId: binding.source.sourceId,
+        configDigest: binding.configDigest,
+        writerRevision: binding.source.writerId,
+        startedAt: capturedAt,
+        capturedAt,
+        retiredBefore: capturedAt,
+        revision: existing.revision + 1,
+        generations: [generation],
+        pending: null,
+      };
+      await writeOwnedLogState(file, resealed);
+      return resealed;
     }
     const generation = await snapshotOwnedGeneration({
       file: binding.source.file,
