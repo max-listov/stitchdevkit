@@ -17,7 +17,7 @@ import type { Pm2PredecessorMaintenanceRequest } from './pm2-predecessor-mainten
 import { maintenanceSupport } from './pm2-predecessor-maintenance-support.ts';
 import { capturePm2PredecessorResources } from './pm2-predecessor-resources.ts';
 import { requiredPm2StopTimeoutMs } from './pm2-predecessor-stop-timeout.ts';
-import { Pm2StopRowSchema, stopInstanceDigest } from './pm2-stop-instance.ts';
+import { parsePm2StopRow, stopInstanceDigest } from './pm2-stop-instance.ts';
 
 export async function maintenanceScope() {
   const identity = await readPm2ManagerIdentity();
@@ -90,7 +90,7 @@ export async function maintenancePredecessors(
     };
     if (!hasProvenPm2BootDefinition(context, normalized, binding))
       throw new Error(`pm2-maintenance-definition-drift: ${name}`);
-    const row = Pm2StopRowSchema.parse(app);
+    const row = parsePm2StopRow(app);
     const declaredTimeoutMs = requiredPm2StopTimeoutMs(
       'activation',
       generation.process,

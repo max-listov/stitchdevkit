@@ -22,7 +22,7 @@ import { mutateProcesses } from './pm2-mutation.ts';
 import { readAuthenticatedPm2PredecessorBinding } from './pm2-predecessor-binding.ts';
 import { assertPm2ReplacementResourcesReleased } from './pm2-replacement-probe.ts';
 import { reservePm2ReplacementRecovery } from './pm2-replacement-recovery.ts';
-import { Pm2StopRowSchema, stopInstanceDigest } from './pm2-stop-instance.ts';
+import { parsePm2StopRow, stopInstanceDigest } from './pm2-stop-instance.ts';
 
 type PredecessorReady = (input: {
   name: string;
@@ -170,7 +170,7 @@ async function restoreOwned(input: {
       app.pid !== 0 ||
       app.pm2_env.status !== 'stopped' ||
       !stop.instanceDigest ||
-      stopInstanceDigest(Pm2StopRowSchema.parse(app)) !== stop.instanceDigest ||
+      stopInstanceDigest(parsePm2StopRow(app)) !== stop.instanceDigest ||
       !sameProcessStartTime(captured, live) ||
       !hasProvenPm2BootDefinition(context, app, binding)
     )
@@ -203,7 +203,7 @@ async function restoreOwned(input: {
         : liveRow?.pid !== 0 ||
           liveRow.pm2_env.status !== 'stopped' ||
           !stop.instanceDigest ||
-          stopInstanceDigest(Pm2StopRowSchema.parse(liveRow)) !== stop.instanceDigest
+          stopInstanceDigest(parsePm2StopRow(liveRow)) !== stop.instanceDigest
     )
       throw new Error(`pm2-predecessor-restore-instance-drift: ${stop.name}`);
     for (const name of names.filter(

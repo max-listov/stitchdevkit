@@ -15,7 +15,9 @@ import { readApps } from './pm2-inspection.ts';
 import { readAuthenticatedPm2PredecessorBinding } from './pm2-predecessor-binding.ts';
 import {
   type Pm2StopRow,
-  Pm2StopRowSchema,
+  pm2StopRowReleaseRoot,
+  pm2StopRowReleaseSha,
+  safeParsePm2StopRow,
   stopInstanceDigest,
 } from './pm2-stop-instance.ts';
 
@@ -67,7 +69,7 @@ export async function verifyPm2PredecessorStopTimeouts(input: {
       successor.process,
     );
     if (required === undefined) continue;
-    const parsed = Pm2StopRowSchema.safeParse(app);
+    const parsed = safeParsePm2StopRow(app);
     const row = parsed.success ? parsed.data : undefined;
     const record: ProcessPredecessorStopTimeout = {
       name,
@@ -113,8 +115,8 @@ export async function verifyPm2PredecessorStopTimeouts(input: {
       before.runtimeGeneration?.digest !== generation.digest ||
       generation.stateRoot !== input.context.stateRoot ||
       generation.process.name !== name ||
-      generation.sha !== row.pm2_env.DEVKIT_RELEASE_SHA ||
-      generation.releaseRoot !== row.pm2_env.DEVKIT_RELEASE_ROOT
+      generation.sha !== pm2StopRowReleaseSha(row) ||
+      generation.releaseRoot !== pm2StopRowReleaseRoot(row)
     ) {
       refuse(
         'pm2-predecessor-stop-timeout-instance-unproven',
@@ -181,7 +183,7 @@ export async function assertPm2PredecessorStopTimeoutsUnchanged(input: {
   }
   for (const [name, expected] of Object.entries(input.rows)) {
     const record = input.evidence.find((entry) => entry.name === name);
-    const current = Pm2StopRowSchema.safeParse(apps.find((entry) => entry.name === name));
+    const current = safeParsePm2StopRow(apps.find((entry) => entry.name === name));
     const owner = record?.instance
       ? await probeProcessOwner(expected.pid, record.instance)
       : undefined;

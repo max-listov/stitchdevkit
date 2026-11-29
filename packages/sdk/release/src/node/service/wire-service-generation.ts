@@ -2,6 +2,7 @@ import { lstat } from 'node:fs/promises';
 import path from 'node:path';
 import { canonicalDigest, lstatOrNull, mkdirExactMode } from '../../../../src/index.ts';
 import type { ReleaseProcessContext } from '../../contract/adapters.ts';
+import { readPriorReleaseEnvironmentPrefix } from '../../contract/release-environment-prefix.ts';
 import { resolveProcessWireServices } from '../../contract/wire-kit.ts';
 import type { WireService } from '../../contract/wire-service.ts';
 import { hashOutputTrees } from '../../engine/candidate.ts';
@@ -49,7 +50,13 @@ export async function resolveGenerationWireServices(
   const name = generation.process.name;
   assertRuntimeGeneration(generation, name, binding, stateRoot);
   if (!generation.process.wireServices?.length) return [];
-  const services = resolveProcessWireServices(generation, generation.process);
+  const allowPriorManifestKey =
+    binding.releaseEnvironment !== undefined &&
+    readPriorReleaseEnvironmentPrefix(binding.releaseEnvironment) !== null;
+  const services = resolveProcessWireServices(
+    { releaseRoot: generation.releaseRoot, allowPriorManifestKey },
+    generation.process,
+  );
   const outputs = Object.keys(binding.outputs);
   if (
     !outputs.length ||

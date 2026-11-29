@@ -18,7 +18,7 @@ import {
 } from './pm2-mutation.ts';
 import { resolvePm2PredecessorReplacements } from './pm2-predecessor-replacement.ts';
 import { verifyPm2PredecessorStopTimeouts } from './pm2-predecessor-stop-timeout.ts';
-import { Pm2StopRowSchema } from './pm2-stop-instance.ts';
+import { parsePm2StopRow, safeParsePm2StopRow } from './pm2-stop-instance.ts';
 import { resolvePm2StopPolicies } from './pm2-stop-policy.ts';
 
 /** What the activation has decided to change, before it changes anything. */
@@ -126,8 +126,8 @@ function expectedStopInstances(
           plan.stopTimeoutInstances[app.name] ||
           requiresPm2StopBarrier(plan.stopProcesses, undefined)
         )
-          return [[app.name, Pm2StopRowSchema.parse(app)]];
-        const parsed = Pm2StopRowSchema.safeParse(app);
+          return [[app.name, parsePm2StopRow(app)]];
+        const parsed = safeParsePm2StopRow(app);
         return parsed.success ? [[app.name, parsed.data]] : [];
       }),
   );

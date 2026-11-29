@@ -1,5 +1,4 @@
 import path from 'node:path';
-import { isGitSha } from '../../../src/index.ts';
 import type { ReleaseProcessContext } from '../contract/adapters.ts';
 import {
   type ManagedBootProbe,
@@ -7,6 +6,10 @@ import {
 } from '../contract/boot-probe.ts';
 import { getReleaseProcessBindingEnvironment } from '../contract/environment.ts';
 import { getReleaseProcesses } from '../contract/project.ts';
+import {
+  readObservedReleaseBinding,
+  releaseEnvironmentNames,
+} from '../contract/release-environment-prefix.ts';
 import { assertPreManagedSystemdRelease } from '../managed-application/historical-release-identity.ts';
 import {
   type ReleaseProcessBinding,
@@ -17,7 +20,10 @@ import {
   captureGenerationEnvironment,
   generationEnvironment,
 } from '../runtime/generation.ts';
-import { readRuntimeGeneration } from '../runtime/generation-read.ts';
+import {
+  readBoundGeneration,
+  readRuntimeGeneration,
+} from '../runtime/generation-read.ts';
 import {
   assertBindingPaths,
   assertSnapshotBinding,
@@ -52,21 +58,17 @@ async function snapshot(
     (candidate) => candidate.name === processName,
   );
   const runtime = observation.runtime;
-  const releaseSha = runtime?.environment.DEVKIT_RELEASE_SHA;
-  const releaseRoot = runtime?.environment.DEVKIT_RELEASE_ROOT;
-  if (
-    !releaseProcess ||
-    !runtime ||
-    !releaseSha ||
-    !isGitSha(releaseSha) ||
-    !releaseRoot ||
-    !path.isAbsolute(releaseRoot)
-  ) {
+  const observedBinding = runtime
+    ? readObservedReleaseBinding(runtime.environment)
+    : null;
+  if (!releaseProcess || !runtime || !observedBinding) {
     return null;
   }
+  const { sha: releaseSha, releaseRoot, canonical, prefix } = observedBinding;
+  const names = releaseEnvironmentNames(prefix);
   if (
     context.project.managedApplicationRuntime &&
-    !runtime.environment.DEVKIT_RELEASE_IDENTITY_FILE
+    !runtime.environment[names.identityFile]
   ) {
     await assertPreManagedSystemdRelease({
       project: context.project,
@@ -76,15 +78,31 @@ async function snapshot(
       unit: observation.unit,
     });
   }
-  const generation = await readRuntimeGeneration(context, processName, {
-    sha: releaseSha,
-    releaseRoot,
-  });
-  const expected = generationEnvironment(context, processName, {
-    sha: releaseSha,
-    releaseRoot,
-    runtimeGeneration: generation,
-  });
+  const resolved = canonical
+    ? (() => {
+        return readRuntimeGeneration(context, processName, {
+          sha: releaseSha,
+          releaseRoot,
+        }).then((generation) => ({
+          generation,
+          expected: generationEnvironment(context, processName, {
+            sha: releaseSha,
+            releaseRoot,
+            runtimeGeneration: generation,
+          }),
+        }));
+      })()
+    : readBoundGeneration(
+        context,
+        processName,
+        { sha: releaseSha, releaseRoot },
+        undefined,
+        { priorReleasePrefix: prefix },
+      ).then(({ generation, bindingEnvironment }) => ({
+        generation,
+        expected: bindingEnvironment,
+      }));
+  const { generation, expected } = await resolved;
   const canonicalEnvironment = Object.entries(expected).every(
     ([name, value]) => runtime.environment[name] === value,
   );
@@ -128,6 +146,7 @@ async function snapshot(
       context,
       generation,
       runtime.environment,
+      canonical ? undefined : { allowPriorReleasePrefix: true },
     ),
     ...(observation.definitionSha256
       ? { supervisorDefinitionSha256: observation.definitionSha256 }

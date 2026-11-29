@@ -42,7 +42,11 @@ import type {
   Pm2ResourceClosure,
 } from './pm2-resource-contract.ts';
 import { pm2ResourceClosureOwner } from './pm2-resource-owner.ts';
-import { Pm2StopRowSchema, stopInstanceDigest } from './pm2-stop-instance.ts';
+import {
+  parsePm2StopRow,
+  safeParsePm2StopRow,
+  stopInstanceDigest,
+} from './pm2-stop-instance.ts';
 import { capturePm2StopLog } from './pm2-stop-log.ts';
 import { resolvePm2StopPolicies } from './pm2-stop-policy.ts';
 import { preparePm2WireServices } from './pm2-wire-services.ts';
@@ -213,10 +217,8 @@ export async function quiescePm2Maintenance(
   const entered = await readApps(context.project);
   for (const names of waves)
     for (const name of names) {
-      const admitted = Pm2StopRowSchema.safeParse(apps.find((app) => app.name === name));
-      const current = Pm2StopRowSchema.safeParse(
-        entered.find((app) => app.name === name),
-      );
+      const admitted = safeParsePm2StopRow(apps.find((app) => app.name === name));
+      const current = safeParsePm2StopRow(entered.find((app) => app.name === name));
       if (
         !admitted.success ||
         !current.success ||
@@ -235,7 +237,7 @@ export async function quiescePm2Maintenance(
       const binding = bindings.get(name);
       if (!snapshot || !binding)
         throw new Error(`pm2-maintenance-predecessor-unproven: ${name}`);
-      const row = Pm2StopRowSchema.parse(apps.find((app) => app.name === name));
+      const row = parsePm2StopRow(apps.find((app) => app.name === name));
       const resources = await capturePm2PredecessorResources(row.pid);
       captured.push({ name, wave, snapshot, row, binding, resources });
     }
@@ -263,9 +265,7 @@ export async function quiescePm2Maintenance(
     });
     const fresh = await readApps(context.project);
     for (const entry of captured) {
-      const current = Pm2StopRowSchema.parse(
-        fresh.find((app) => app.name === entry.name),
-      );
+      const current = parsePm2StopRow(fresh.find((app) => app.name === entry.name));
       if (
         canonicalJson(await maintenanceInstance(entry.row.pid)) !==
           canonicalJson(entry.resources.leader.instance) ||
@@ -280,9 +280,7 @@ export async function quiescePm2Maintenance(
     if (wire) {
       const current = await readApps(context.project);
       for (const entry of captured) {
-        const row = Pm2StopRowSchema.parse(
-          current.find((app) => app.name === entry.name),
-        );
+        const row = parsePm2StopRow(current.find((app) => app.name === entry.name));
         if (
           row.pid !== entry.row.pid ||
           stopInstanceDigest(row) !== stopInstanceDigest(entry.row)
@@ -295,7 +293,7 @@ export async function quiescePm2Maintenance(
     const stopped = await readApps(context.project);
     const entries: Pm2MaintenanceQuiescence['entries'] = {};
     for (const entry of captured) {
-      const row = Pm2StopRowSchema.parse(stopped.find((app) => app.name === entry.name));
+      const row = parsePm2StopRow(stopped.find((app) => app.name === entry.name));
       const exit = await journal.readExit(entry.name, entry.row.pm_id);
       const exact = stopInstanceDigest(row) === stopInstanceDigest(entry.row);
       const clean = permitsStopExit({

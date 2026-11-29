@@ -15,7 +15,7 @@ import { readAuthenticatedPm2PredecessorBinding } from './pm2-predecessor-bindin
 import { assertPm2PredecessorResourcesStillReleased } from './pm2-predecessor-resources.ts';
 import { verifyPm2PredecessorStopTimeouts } from './pm2-predecessor-stop-timeout.ts';
 import { pm2ResourceClosureOwner } from './pm2-resource-owner.ts';
-import { Pm2StopRowSchema, stopInstanceDigest } from './pm2-stop-instance.ts';
+import { parsePm2StopRow, stopInstanceDigest } from './pm2-stop-instance.ts';
 import { resolvePm2StopPolicies } from './pm2-stop-policy.ts';
 
 function assertQuiescenceContext(
@@ -65,7 +65,7 @@ export async function assertPm2QuiescedEntry(
   if (canonicalJson(policies[name] ?? null) !== canonicalJson(entry.stop.policy ?? null))
     throw new Error(`pm2-maintenance-quiescence-policy-changed: ${name}`);
   const apps = await readApps(context.project);
-  const row = Pm2StopRowSchema.parse(apps.find((app) => app.name === name));
+  const row = parsePm2StopRow(apps.find((app) => app.name === name));
   const observed = (await snapshots(context, apps))[name];
   if (
     row.pid !== 0 ||

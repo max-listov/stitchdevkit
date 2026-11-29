@@ -18,7 +18,7 @@ import { capturePm2PredecessorResources } from './pm2-predecessor-resources.ts';
 import { probePm2ReplacementResources } from './pm2-replacement-probe.ts';
 import {
   type Pm2StopRow,
-  Pm2StopRowSchema,
+  parsePm2StopRow,
   stopInstanceDigest,
 } from './pm2-stop-instance.ts';
 
@@ -65,7 +65,7 @@ export async function capturePm2PredecessorReplacement(
   const apps = await readApps(context.project);
   const snapshot = (await snapshots(context, apps))[input.processName];
   await assertGeneration(context, input, snapshot);
-  const row = Pm2StopRowSchema.parse(apps.find((app) => app.name === input.processName));
+  const row = parsePm2StopRow(apps.find((app) => app.name === input.processName));
   const resources = await capturePm2PredecessorResources(row.pid);
   return Pm2PredecessorReplacementRequestSchema.parse({
     ...input,

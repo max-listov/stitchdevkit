@@ -4,7 +4,7 @@ description: One-command exact-SHA state machine, immutable outputs and recovery
 type: architecture
 status: active
 created: 2026-08-09
-updated: 2026-11-24 22:50 +08:00
+updated: 2026-11-29 16:29 +08:00
 ---
 
 # Release engine
@@ -1833,14 +1833,27 @@ file with byte-for-byte expected content. A symlink to identical external bytes 
 engine-owned artifact.
 
 The first engine activation may find an existing PM2 registration with the same declared name but
-no `DEVKIT_RELEASE_SHA` and no `DEVKIT_RELEASE_ROOT`. That exact all-absent state is an unbound legacy
-registration: inspection keeps registration truth for planning, emits no invented binding
-snapshot, and selects `reconcile/definition-drift`. The explicit `disruptive` lifecycle then
-deletes it, starts the canonical definition and verifies the resulting SHA/root/cwd/executable and
-logs. One field without the other, an invalid SHA, a relative root or a duplicate managed name is
-corrupt metadata and fails before mutation. `zero-downtime` cannot adopt an unknown previous
-binding truthfully and is refused until one disruptive reconcile has established canonical
-metadata; subsequent activations use the normal strict handoff/reload/skip rules.
+no `DEVKIT_RELEASE_SHA` and no `DEVKIT_RELEASE_ROOT`. When the live process carries no complete
+prior engine binding triplet, that exact all-absent state is an unbound legacy registration:
+inspection keeps registration truth for planning, emits no invented binding snapshot, and selects
+`reconcile/definition-drift`. The explicit `disruptive` lifecycle then deletes it, starts the
+canonical definition and verifies the resulting SHA/root/cwd/executable and logs. One canonical
+field without the other, an invalid SHA, a relative root, multiple complete prior prefixes or a
+duplicate managed name is corrupt metadata and fails before mutation. `zero-downtime` cannot adopt
+an unknown previous binding truthfully and is refused until one disruptive reconcile has established
+canonical metadata; subsequent activations use the normal strict handoff/reload/skip rules.
+
+When an existing PM2 or systemd predecessor was started under a prior uppercase engine environment
+prefix (`<PREFIX>_RELEASE_SHA`, `<PREFIX>_RELEASE_ROOT`, `<PREFIX>_RELEASE_STATE_ROOT`, and
+optionally `<PREFIX>_RELEASE_IDENTITY_FILE`), inspection authenticates that exact prefix against
+the predecessor's retained `.release.json` (`runtimeGenerations` and `processActivation.bindings`)
+rather than treating the process as unbound. A prior prefix without a matching retained release
+record is refused. Authenticated prior-prefix predecessors retain their generation proof for
+Wire-service withdrawal (including wire-kit packages declaring a single prior namespace key in their
+retained `package.json`), stop-timeout verification, stop-exit policies and rollback, while planning
+always marks them non-canonical so forward activation reconciles them onto `DEVKIT_RELEASE_*` and
+verifies canonical `DEVKIT_RELEASE_*` readback. New candidates always emit and require canonical
+`DEVKIT_RELEASE_*` variables and `stitchdevkit.wireService` kit manifests.
 
 A project chooses one typed target-binding strategy for both forward activation and rollback:
 

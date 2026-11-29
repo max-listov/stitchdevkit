@@ -5,7 +5,11 @@ import { sameInstance } from '../process/process-binding.ts';
 import { quiescenceCandidateBindingsDigest } from '../supervisor/pm2-maintenance-quiescence-contract.ts';
 import { preparePm2ApplicationActivation } from './pm2-activation-context.ts';
 import type { Pm2ActivationRun, Pm2PriorState } from './pm2-activation-run.ts';
-import { hasProvenPm2BootDefinition, isEngineBoundPm2App } from './pm2-definition.ts';
+import {
+  hasProvenPm2BootDefinition,
+  isEngineBoundPm2App,
+  pm2ReleaseBinding,
+} from './pm2-definition.ts';
 import { assertCanonicalRuntimeBinding, readApps, snapshots } from './pm2-inspection.ts';
 import { assertPm2MaintenanceQuiesced } from './pm2-maintenance-quiescence-read.ts';
 import { preparePm2WireServices } from './pm2-wire-services.ts';
@@ -32,11 +36,12 @@ function bindingChange(run: Pm2ActivationRun, appByName: Pm2PriorState['appByNam
   const targetBindingChange = Object.entries(input.actions).some(([name, action]) => {
     const app = appByName.get(name);
     const intendedSha = input.bindings[name]?.sha;
+    const binding = app ? pm2ReleaseBinding(app) : null;
     return (
       action === 'reconcile' &&
       app !== undefined &&
       intendedSha !== undefined &&
-      (!isEngineBoundPm2App(app) || app.pm2_env.DEVKIT_RELEASE_SHA !== intendedSha)
+      (!binding?.canonical || binding.sha !== intendedSha)
     );
   });
   return { firstAdoptions, targetBindingChange };
@@ -81,6 +86,9 @@ function assertBootDefinitionsProven(
         sha: value.releaseSha,
         releaseRoot: value.releaseRoot,
         runtimeGeneration: value.runtimeGeneration,
+        ...(value.releaseEnvironment
+          ? { releaseEnvironment: value.releaseEnvironment }
+          : {}),
         outputs: {},
       })
     )

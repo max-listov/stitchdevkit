@@ -1,7 +1,7 @@
 import { realpath } from 'node:fs/promises';
 import type { ReleaseProcessContext } from '../contract/adapters.ts';
-import { RELEASE_IDENTITY_FILE_ENV } from '../contract/environment.ts';
 import type { ReleaseProject } from '../contract/project.ts';
+import { releaseEnvironmentNames } from '../contract/release-environment-prefix.ts';
 import { runStageCommand } from '../engine/command.ts';
 import { parsePm2Jlist } from '../foreign-text/pm2.ts';
 import {
@@ -18,9 +18,9 @@ import {
 } from '../runtime/generation-read.ts';
 import {
   isCanonicalPm2App,
-  isEngineBoundPm2App,
   type Pm2App,
   parseManagedPm2Apps,
+  pm2ReleaseBinding,
 } from './pm2-definition.ts';
 import { pm2JlistCommand } from './pm2-jlist-command.ts';
 import { pm2Entry } from './pm2-launch.ts';
@@ -46,16 +46,18 @@ function withObservedIdentityFile(
   generation: RuntimeGeneration,
   proven: Record<string, string>,
   app: Pm2App,
+  prefix: string,
 ): Record<string, string> {
-  const identityFile = app.pm2_env[RELEASE_IDENTITY_FILE_ENV];
+  const identityKey = releaseEnvironmentNames(prefix).identityFile;
+  const identityFile = app.pm2_env[identityKey];
   if (
     generation.managedIdentity ||
-    proven[RELEASE_IDENTITY_FILE_ENV] !== undefined ||
+    proven[identityKey] !== undefined ||
     typeof identityFile !== 'string' ||
     identityFile.length === 0
   )
     return proven;
-  return { ...proven, [RELEASE_IDENTITY_FILE_ENV]: identityFile };
+  return { ...proven, [identityKey]: identityFile };
 }
 
 async function snapshot(
@@ -63,10 +65,12 @@ async function snapshot(
   app: Pm2App,
   expected?: ReleaseProcessBinding,
 ): Promise<ReleaseProcessSnapshot | null> {
-  if (!isEngineBoundPm2App(app)) return null;
+  const releaseBinding = pm2ReleaseBinding(app);
+  if (!releaseBinding) return null;
+  const priorReleasePrefix = releaseBinding.canonical ? undefined : releaseBinding.prefix;
   const actualBinding: ReleaseProcessBinding = {
-    sha: app.pm2_env.DEVKIT_RELEASE_SHA,
-    releaseRoot: app.pm2_env.DEVKIT_RELEASE_ROOT,
+    sha: releaseBinding.sha,
+    releaseRoot: releaseBinding.releaseRoot,
     outputs: {},
   };
   const { generation, bindingEnvironment } = await readBoundGeneration(
@@ -74,6 +78,7 @@ async function snapshot(
     app.name,
     actualBinding,
     expected,
+    priorReleasePrefix ? { priorReleasePrefix } : undefined,
   );
   actualBinding.runtimeGeneration = generation;
   /*
@@ -82,13 +87,19 @@ async function snapshot(
    * value of its own: a generation that does not manage it has no record of it, so the process
    * names it, and the contract accepts only one bounded file inside that very release.
    */
-  const proven = withObservedIdentityFile(generation, bindingEnvironment, app);
+  const proven = withObservedIdentityFile(
+    generation,
+    bindingEnvironment,
+    app,
+    releaseBinding.prefix,
+  );
   const releaseEnvironment = captureGenerationEnvironment(
     context,
     generation,
     Object.fromEntries(
       Object.entries(proven).filter(([name, value]) => app.pm2_env[name] === value),
     ),
+    priorReleasePrefix ? { allowPriorReleasePrefix: true } : undefined,
   );
   actualBinding.releaseEnvironment = proven;
   if (generation.process.osIdentity && app.pid > 0 && app.pm2_env.status === 'online')
@@ -101,8 +112,8 @@ async function snapshot(
     status: app.pm2_env.status,
     cwd: app.pm2_env.pm_cwd,
     executable: pm2Entry(app.pm2_env, generation.boot),
-    releaseSha: app.pm2_env.DEVKIT_RELEASE_SHA,
-    releaseRoot: app.pm2_env.DEVKIT_RELEASE_ROOT,
+    releaseSha: releaseBinding.sha,
+    releaseRoot: releaseBinding.releaseRoot,
     runtimeGeneration: generation,
     releaseEnvironment,
     definitionCanonical: isCanonicalPm2App(context, app, actualBinding),

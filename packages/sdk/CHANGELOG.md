@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.294.1 (2026-11-29)
+
+- Adopt live PM2 and systemd predecessors bound under a prior uppercase `<PREFIX>_RELEASE_*` environment prefix during the first release on `stitchdevkit`, authenticating the prefix strictly against the predecessor's retained `.release.json` (`runtimeGenerations` and `processActivation.bindings`) so Wire-service withdrawal, `stopTimeoutMs` verification, `stopExitPolicy` enforcement and rollback succeed without manual intervention while forward planning always forces `reconcile` onto canonical `DEVKIT_RELEASE_*`.
+- Support resolving `wireService` declarations from a single prior namespace key in a retained historical release's installed wire-kit `package.json` while continuing to require `stitchdevkit.wireService` for new candidates.
+
 ## 0.294.0 (2026-11-29)
 
 - Support public npm-installed `stitchdevkit` consumers in `verifyInstalledRelease`, `verifyInstalledConsumerRelease`, `devkit-verify` (including `devkit-verify --gate`), `devkit-doctor` and `assertConsumerSdkDependencies` without requiring `.devkit/dependencies.json`, vendored `.tgz` archives or `/etc/stitchdevkit/origin-profile.json`, verifying exact semver pins across root, workspace and standalone boundary manifests (such as `scripts/release/package.json`), every boundary's `bun.lock` (`lockfileVersion >= 0`, matching section, no stale entries, consistent SRI integrity hash), and installed `node_modules/stitchdevkit/package.json` versions inside the consumer root; add `--help` / `-h` usage output to `devkit-doctor` and `devkit-verify`.

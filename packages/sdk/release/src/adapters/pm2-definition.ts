@@ -4,6 +4,11 @@ import { absolutePath } from '../../../src/absolute-path.ts';
 import { GitShaSchema } from '../../../src/index.ts';
 import type { ReleaseProcessContext } from '../contract/adapters.ts';
 import { getReleaseProcesses, type ReleaseProject } from '../contract/project.ts';
+import {
+  type ObservedReleaseBinding,
+  readObservedReleaseBinding,
+  readPriorReleaseEnvironmentPrefix,
+} from '../contract/release-environment-prefix.ts';
 import type { ReleaseProcessBinding } from '../process/process-binding.ts';
 import {
   assertRuntimeGeneration,
@@ -45,6 +50,16 @@ const EngineBoundPm2AppSchema = z.object({
   }),
 });
 
+const PriorEngineBoundPm2AppSchema = z.object({
+  name: z.string(),
+  pm_id: z.number().int().nonnegative().optional(),
+  pid: z.number(),
+  pm2_env: Pm2EnvironmentSchema.extend({
+    DEVKIT_RELEASE_SHA: z.undefined().optional(),
+    DEVKIT_RELEASE_ROOT: z.undefined().optional(),
+  }),
+});
+
 const UnboundPm2AppSchema = z.object({
   name: z.string(),
   pm_id: z.number().int().nonnegative().optional(),
@@ -56,14 +71,24 @@ const UnboundPm2AppSchema = z.object({
   }),
 });
 
-type EngineBoundPm2App = z.infer<typeof EngineBoundPm2AppSchema>;
+type EngineBoundPm2App = {
+  name: string;
+  pm_id?: number | undefined;
+  pid: number;
+  pm2_env: z.infer<typeof Pm2EnvironmentSchema> & {
+    DEVKIT_RELEASE_SHA?: string | undefined;
+    DEVKIT_RELEASE_ROOT?: string | undefined;
+  };
+};
 export type Pm2App = EngineBoundPm2App | z.infer<typeof UnboundPm2AppSchema>;
 
+/** Read canonical or complete prior-prefix release binding metadata from a PM2 row. */
+export function pm2ReleaseBinding(app: Pm2App): ObservedReleaseBinding | null {
+  return readObservedReleaseBinding(app.pm2_env);
+}
+
 export function isEngineBoundPm2App(app: Pm2App): app is EngineBoundPm2App {
-  return (
-    typeof app.pm2_env.DEVKIT_RELEASE_SHA === 'string' &&
-    typeof app.pm2_env.DEVKIT_RELEASE_ROOT === 'string'
-  );
+  return pm2ReleaseBinding(app) !== null;
 }
 
 const NamedPm2RecordSchema = z.looseObject({ name: z.string() });
@@ -90,7 +115,10 @@ export function parseManagedPm2Apps(project: ReleaseProject, raw: unknown): Pm2A
         `Partial DevKit release binding metadata on PM2 process: ${app.name}`,
       );
     }
-    return hasSha ? EngineBoundPm2AppSchema.parse(app) : UnboundPm2AppSchema.parse(app);
+    if (hasSha) return EngineBoundPm2AppSchema.parse(app);
+    return readPriorReleaseEnvironmentPrefix(envelope.pm2_env) !== null
+      ? PriorEngineBoundPm2AppSchema.parse(app)
+      : UnboundPm2AppSchema.parse(app);
   });
 }
 
@@ -98,6 +126,7 @@ function expectedDefinition(
   context: ReleaseProcessContext,
   processName: string,
   binding: ReleaseProcessBinding,
+  allowPriorReleasePrefix = false,
 ) {
   const generation = binding.runtimeGeneration
     ? assertRuntimeGeneration(
@@ -113,7 +142,12 @@ function expectedDefinition(
   const releaseProcess = generation.process;
   return {
     ...generation.boot,
-    stateEnvironment: generationEnvironment(context, processName, binding),
+    stateEnvironment: generationEnvironment(
+      context,
+      processName,
+      binding,
+      allowPriorReleasePrefix ? { allowPriorReleasePrefix: true } : undefined,
+    ),
     stopTimeoutMs: releaseProcess.stopTimeoutMs,
     restart: pm2RestartPolicy(releaseProcess.restart),
     osIdentity: releaseProcess.osIdentity,
@@ -132,8 +166,14 @@ export function hasProvenPm2BootDefinition(
     outputs: {},
   },
 ): boolean {
-  if (!isEngineBoundPm2App(app)) return false;
-  const definition = expectedDefinition(context, app.name, binding);
+  const appBinding = pm2ReleaseBinding(app);
+  if (!appBinding) return false;
+  const allowPrior =
+    !appBinding.canonical &&
+    binding.releaseEnvironment !== undefined &&
+    readPriorReleaseEnvironmentPrefix(binding.releaseEnvironment) === appBinding.prefix;
+  if (!appBinding.canonical && !allowPrior) return false;
+  const definition = expectedDefinition(context, app.name, binding, allowPrior);
   const launch = pm2Launch(definition);
   /* PM2 keeps a value an ecosystem file wrote as a number as that number: compare its text. */
   const stateEnvironmentMatches = Object.entries(definition.stateEnvironment).every(
@@ -191,12 +231,13 @@ export function isStructurallyCanonical(
   context: ReleaseProcessContext,
   app: Pm2App,
 ): boolean {
-  if (!isEngineBoundPm2App(app)) return false;
+  const appBinding = pm2ReleaseBinding(app);
+  if (!appBinding?.canonical) return false;
   const releaseProcess = getReleaseProcesses(context.project).find(
     (candidate) => candidate.name === app.name,
   );
   if (!releaseProcess) return false;
-  const entry = path.join(app.pm2_env.DEVKIT_RELEASE_ROOT, releaseProcess.executable);
+  const entry = path.join(appBinding.releaseRoot, releaseProcess.executable);
   /* Either launch form: a generation started as a command runs the interpreter with the entry. */
   const runsEntry =
     app.pm2_env.pm_exec_path === entry ||
@@ -205,8 +246,7 @@ export function isStructurallyCanonical(
       app.pm2_env.args?.[releaseProcess.interpreterArgs?.length ?? 0] === entry);
   return (
     hasCanonicalPm2LogWriter(app.pm2_env) &&
-    app.pm2_env.pm_cwd ===
-      path.join(app.pm2_env.DEVKIT_RELEASE_ROOT, releaseProcess.cwd) &&
+    app.pm2_env.pm_cwd === path.join(appBinding.releaseRoot, releaseProcess.cwd) &&
     runsEntry &&
     app.pm2_env.pm_out_log_path ===
       path.join(context.stateRoot, releaseProcess.logs.out) &&

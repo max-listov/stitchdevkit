@@ -12,7 +12,7 @@ import type { GenerationWireServiceDriver } from '../node/service/generation-dri
 import { generationWireServices } from '../node/service/wire-service-generation.ts';
 import { pm2CliEnvironment } from '../supervisor/pm2-home.ts';
 import { savePm2Dump } from '../supervisor/pm2-save.ts';
-import { isEngineBoundPm2App } from './pm2-definition.ts';
+import { isEngineBoundPm2App, pm2ReleaseBinding } from './pm2-definition.ts';
 import { readPm2Environment } from './pm2-environment.ts';
 import { assertInitialArtifacts } from './pm2-initial-artifacts.ts';
 import { checkpoint, checkpointPath, persist } from './pm2-initial-checkpoint.ts';
@@ -20,7 +20,7 @@ import type { InitialPm2Checkpoint } from './pm2-initial-contract.ts';
 import { verifyInitialState } from './pm2-initial-state.ts';
 import { readApps, snapshots } from './pm2-inspection.ts';
 import { readAuthenticatedPm2PredecessorBinding } from './pm2-predecessor-binding.ts';
-import { Pm2StopRowSchema, stopInstanceDigest } from './pm2-stop-instance.ts';
+import { parsePm2StopRow, stopInstanceDigest } from './pm2-stop-instance.ts';
 import {
   checkGenerationWireServices,
   snapshotWireServices,
@@ -97,7 +97,7 @@ export async function recoverInitialPm2(
   for (const app of current) {
     const original = saved.processes.find((entry) => entry.name === app.name);
     if (isEngineBoundPm2App(app)) {
-      if (app.pm2_env.DEVKIT_RELEASE_SHA !== context.sha)
+      if (pm2ReleaseBinding(app)?.sha !== context.sha)
         throw new Error('Initial recovery refuses a different managed generation');
     } else if (
       !original ||
@@ -143,8 +143,8 @@ export async function recoverInitialPm2(
   if (wire.length) {
     const fresh = await readApps(context.project);
     for (const name of changed) {
-      const before = Pm2StopRowSchema.parse(current.find((app) => app.name === name));
-      const after = Pm2StopRowSchema.parse(fresh.find((app) => app.name === name));
+      const before = parsePm2StopRow(current.find((app) => app.name === name));
+      const after = parsePm2StopRow(fresh.find((app) => app.name === name));
       if (
         before.pid !== after.pid ||
         stopInstanceDigest(before) !== stopInstanceDigest(after)
@@ -159,9 +159,7 @@ export async function recoverInitialPm2(
         'delete',
         ...changed.map((name) =>
           wire.length
-            ? String(
-                Pm2StopRowSchema.parse(current.find((app) => app.name === name)).pm_id,
-              )
+            ? String(parsePm2StopRow(current.find((app) => app.name === name)).pm_id)
             : name,
         ),
       ],
