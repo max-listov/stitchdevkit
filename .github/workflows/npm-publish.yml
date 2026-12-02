@@ -67,11 +67,13 @@ jobs:
         with:
           bun-version: 1.4.5
 
+      # No `registry-url`: with one, setup-node writes an .npmrc and exports a placeholder
+      # NODE_AUTH_TOKEN, and trusted publication refuses any ambient token. npm reaches the public
+      # registry by default and authenticates with the job's OIDC identity.
       - name: Setup Node.js for npm OIDC provenance
         uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
         with:
           node-version: 24
-          registry-url: https://registry.npmjs.org
 
       - name: Verify tag matches package version
         env:

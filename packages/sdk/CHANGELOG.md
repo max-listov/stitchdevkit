@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.298.1 (2026-12-02)
+
+- Publish the signed archive to npm: `npm-publish.yml` no longer gives `actions/setup-node` a `registry-url`, whose placeholder `NODE_AUTH_TOKEN` made trusted publication refuse the job (`oidc-context-invalid`), so 0.298.0 was tagged and assembled but never reached npm; this version carries everything listed under 0.298.0.
+
 ## 0.298.0 (2026-12-02)
 
 - Release DevKit itself through the public path with one command, `bun run release <version> [--message <file>]` (`scripts/release.ts`, `scripts/release/`): a candidate commit made from the working tree, the node's full gate and a clean-runner workflow (`ci.yml`) proving that candidate at the same time, the release commit, annotated tag and atomic push, the signed assets as a draft GitHub Release, the same signed archive published to npm by `npm-publish.yml` on the tag's own ref, verification of both from the outside, the release made public, and the publishing node updated; every stage passes over what an earlier run did, and each transition is written to the node's publication journal.

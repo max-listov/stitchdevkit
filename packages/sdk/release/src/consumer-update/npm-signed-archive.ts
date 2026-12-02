@@ -34,7 +34,7 @@ export interface SignedNpmArchive {
  *
  * The signature covered the version only: `SHA256SUMS` lists the GitHub Release archive, and the
  * archive npm served was checked against the registry's own integrity and the lockfile, so an
- * archive replaced in the registry installed with a valid signature in hand. Since 0.298.0 npm
+ * archive replaced in the registry installed with a valid signature in hand. Since 0.298.1 npm
  * serves the signed archive byte for byte; the updater downloads it, compares its SHA-256 with the
  * signed digest, and its SHA-512 with the integrity the registry declares — which is the one
  * `bun install` then writes to `bun.lock`, compared again after the install.
