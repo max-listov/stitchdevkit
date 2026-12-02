@@ -27,8 +27,8 @@ records, preserve source provenance and leave append-only historical journals in
 `stitchdevkit/quality/passport`, whose schema and types live in
 `stitchdevkit/quality/passport-schema`.
 A repository states its identity, role, documentation roots, classified surfaces and the sites its
-product answers on in its passport, `.passport.json`; a checkout still carrying the name it replaces
-is refused by name and renamed by `devkit-quality passport --migrate <root>`. The read API
+product answers on in its passport, `.passport.json`; a checkout still carrying a superseded name
+is refused by name rather than defaulted. The read API
 returns independent content, layout, identity, build, history/publication and backup observations;
 it never builds or publishes. Build/history/backup stay unknown without matching trusted caller
 attestations. This subpath is included in the single `stitchdevkit` installation.

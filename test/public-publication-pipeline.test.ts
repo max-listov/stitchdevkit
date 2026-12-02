@@ -23,6 +23,11 @@ import { planDeploymentRoute } from 'stitchdevkit/release/node-control';
 import { createNodeReadOnlyClient } from 'stitchdevkit/release/read-only';
 import { createNodeObservationWireDelivery } from 'stitchdevkit/release/read-only/wire-client';
 import { ReleaseTransitionSchema } from 'stitchdevkit/release-transition';
+import {
+  RELEASE_KEYS_FILE,
+  RELEASE_KEYS_SIG_FILE,
+  signReleaseKeyRing,
+} from '../packages/sdk/release/src/node/update/release-key-ring.ts';
 import { withCompilerSlot } from '../packages/sdk/src/compiler-admission.ts';
 import { compilerThreadArguments } from '../packages/sdk/src/compiler-threads.ts';
 import {
@@ -50,6 +55,7 @@ import {
   stagePublicNpmPackage,
   verifyPublicReleaseDirectory,
 } from '../scripts/publication-guard.ts';
+import { runReleaseKeyRingCli } from '../scripts/release-key-ring.ts';
 import { requireProcess, runProcess } from './fixtures/run-process.ts';
 import { temporaryRoots } from './fixtures/temp-root.ts';
 
@@ -217,11 +223,13 @@ describe('public publication pipeline', () => {
       repositoryRoot: REPOSITORY_ROOT,
       outputRoot: path.join(root, 'build-a'),
       privateKeyPem,
+      publicKeyPem,
     });
     const buildB = await assemblePublicRelease({
       repositoryRoot: REPOSITORY_ROOT,
       outputRoot: path.join(root, 'build-b'),
       privateKeyPem,
+      publicKeyPem,
     });
 
     // Two independent builds produce identical archive SHA-256 and deterministic manifest.json.
@@ -260,6 +268,7 @@ describe('public publication pipeline', () => {
       verifyPublicReleaseDirectory({
         releaseDir: buildA.releaseDir,
         expectSignature: true,
+        publicKeyPem,
       }),
     ).rejects.toThrow('publication-guard-rollback-artifact-in-public-release');
 
@@ -847,4 +856,133 @@ describe('public publication pipeline', () => {
     }
     expect(missing).toEqual([]);
   });
+
+  test('assemblePublicRelease attaches verified release-keys.json and refuses revoked signing keys', async () => {
+    const root = await tempRoot('pub-key-ring-');
+    const rootPair = generateKeyPairSync('ed25519');
+    const activePair = generateKeyPairSync('ed25519');
+    const revokedPair = generateKeyPairSync('ed25519');
+    const signed = signReleaseKeyRing({
+      ring: {
+        schema: 'stitch-release-keys/v1',
+        tool: 'stitchdevkit',
+        repository: 'max-listov/stitchdevkit',
+        version: 1,
+        issuedAt: '2025-01-01T00:00:00Z',
+        expiresAt: '2029-01-01T00:00:00Z',
+        keys: [
+          {
+            keyId: 'active-key',
+            publicKeyPem: String(
+              activePair.publicKey.export({ type: 'spki', format: 'pem' }),
+            ),
+            notBefore: '2025-01-01T00:00:00Z',
+            notAfter: '2028-12-31T00:00:00Z',
+            status: 'active',
+          },
+          {
+            keyId: 'revoked-key',
+            publicKeyPem: String(
+              revokedPair.publicKey.export({ type: 'spki', format: 'pem' }),
+            ),
+            notBefore: '2025-01-01T00:00:00Z',
+            notAfter: '2028-12-31T00:00:00Z',
+            status: 'revoked',
+          },
+        ],
+        revokedKeyIds: ['revoked-key'],
+      },
+      rootPrivateKeyPem: String(
+        rootPair.privateKey.export({ type: 'pkcs8', format: 'pem' }),
+      ),
+    });
+    const ringPath = path.join(root, RELEASE_KEYS_FILE);
+    const ringSigPath = path.join(root, RELEASE_KEYS_SIG_FILE);
+    await writeFile(ringPath, signed.ringText, 'utf8');
+    await writeFile(ringSigPath, signed.signatureBytes);
+
+    const rootPublicKeyPem = String(
+      rootPair.publicKey.export({ type: 'spki', format: 'pem' }),
+    );
+    // Positive control: active key + rootPublicKeyPem succeeds and writes both ring files into release/.
+    const ok = await assemblePublicRelease({
+      repositoryRoot: REPOSITORY_ROOT,
+      outputRoot: path.join(root, 'ok-dist'),
+      privateKeyPem: String(
+        activePair.privateKey.export({ type: 'pkcs8', format: 'pem' }),
+      ),
+      keyRingPath: ringPath,
+      keyRingSignaturePath: ringSigPath,
+      rootPublicKeyPem,
+    });
+    expect(await Bun.file(path.join(ok.releaseDir, RELEASE_KEYS_FILE)).exists()).toBe(
+      true,
+    );
+    expect(await Bun.file(path.join(ok.releaseDir, RELEASE_KEYS_SIG_FILE)).exists()).toBe(
+      true,
+    );
+
+    // Negative control: revoked signing key is refused against the verified key ring.
+    await expect(
+      assemblePublicRelease({
+        repositoryRoot: REPOSITORY_ROOT,
+        outputRoot: path.join(root, 'revoked-dist'),
+        privateKeyPem: String(
+          revokedPair.privateKey.export({ type: 'pkcs8', format: 'pem' }),
+        ),
+        keyRingPath: ringPath,
+        keyRingSignaturePath: ringSigPath,
+        rootPublicKeyPem,
+      }),
+    ).rejects.toThrow('key-revoked');
+
+    // Exercise scripts/release-key-ring.ts CLI in-process (sign, verify, and usage exit 2).
+    const cliDir = path.join(root, 'key-ring-cli');
+    await mkdir(cliDir, { recursive: true });
+    const rawRingFile = path.join(root, 'raw-ring.json');
+    const rootPrivFile = path.join(root, 'root-priv.pem');
+    const rootPubFile = path.join(root, 'root-pub.pem');
+    await writeFile(rawRingFile, signed.ringText, 'utf8');
+    await writeFile(
+      rootPrivFile,
+      String(rootPair.privateKey.export({ type: 'pkcs8', format: 'pem' })),
+      'utf8',
+    );
+    await writeFile(
+      rootPubFile,
+      String(rootPair.publicKey.export({ type: 'spki', format: 'pem' })),
+      'utf8',
+    );
+    const out: string[] = [];
+    const err: string[] = [];
+    expect(
+      await runReleaseKeyRingCli(
+        ['sign', '--ring', rawRingFile, '--root-key', rootPrivFile, '--out-dir', cliDir],
+        { stdout: (line) => out.push(line), stderr: (line) => err.push(line) },
+      ),
+    ).toBe(0);
+    expect(
+      await runReleaseKeyRingCli(
+        [
+          'verify',
+          '--dir',
+          cliDir,
+          '--root-pubkey',
+          rootPubFile,
+          '--repo',
+          'max-listov/stitchdevkit',
+          '--now',
+          '2026-05-01T00:00:00Z',
+        ],
+        { stdout: (line) => out.push(line), stderr: (line) => err.push(line) },
+      ),
+    ).toBe(0);
+    expect(
+      await runReleaseKeyRingCli(['unknown'], {
+        stdout: () => {},
+        stderr: (line) => err.push(line),
+      }),
+    ).toBe(2);
+    expect(out.join('\n')).toContain('"status": "verified"');
+  }, 120_000);
 });

@@ -29,7 +29,6 @@ const SWITCHES = [
   '--help',
   '--completed',
   '--created',
-  '--migrate',
   '--audit-participants',
   '--due',
   '--json',

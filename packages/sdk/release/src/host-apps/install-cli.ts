@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { z } from 'zod';
 import { absolutePath } from '../../../src/absolute-path.ts';
 import { devkitPackageRoot } from '../../../src/package-root.ts';
+import { Sha256HexSchema } from '../../../src/wire-primitives.ts';
 import { ConsumerUpdateIssuerProfileSchema } from '../consumer-update/issuer-contract.ts';
 import { withDiagnosticCommandOutput } from '../engine/command-output.ts';
 import { ReleaseNodeIdSchema } from '../node/identity.ts';
@@ -78,6 +79,8 @@ const InstallOptionsSchema = z
     signingIdentity: z.string().optional(),
     /** Force rebuilding and re-signing `StitchDevKit.app` even when current. */
     forceBundle: z.literal(true).optional(),
+    /** Dedicated `<version>-dev.<shortHash>` generation slot for tree dev delivery. */
+    devBuildHash: Sha256HexSchema.optional(),
   })
   .refine(
     (parsed) => (parsed.originRoot === undefined) === (parsed.trustKey === undefined),
@@ -127,6 +130,7 @@ export function parseHostAppsInstallOptions(args: string[]) {
       values.consumerUpdateIssuerDeclaration = value;
     else if (flag === '--exposure-addresses') values.exposureAddresses = value;
     else if (flag === '--signing-identity') values.signingIdentity = value;
+    else if (flag === '--dev-build-hash') values.devBuildHash = value;
     else throw new Error(`Unknown apps installer option: ${flag}`);
   }
   return InstallOptionsSchema.parse(values);
@@ -202,6 +206,7 @@ export async function runHostAppsInstallCli(input: {
           ? { signingIdentity: parsed.signingIdentity }
           : {}),
         ...(parsed.forceBundle ? { forceBundle: true } : {}),
+        ...(parsed.devBuildHash ? { devBuildHash: parsed.devBuildHash } : {}),
         ...(parsed.originRoot && parsed.trustKey
           ? {
               originBinding: {

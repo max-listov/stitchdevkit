@@ -1,12 +1,9 @@
 /**
- * What every status line is, and how a question reaches a node.
+ * What every status line is, and how a question runs on the observed node.
  *
- * The shape of a line lived twice — once in `status.ts` and once in
- * `status-channel.ts`, identical but for a `readonly` — and the way to read a
- * file on a declared replica lived inside the channel reader as four inline
- * `ssh` arguments. Neither was a problem while there was one reader; the second
- * reader is what makes it one, because a third copy is how two lines about the
- * same fleet start disagreeing about what `unknown` means.
+ * Sharing `Line`, `FleetNode`, `ReadCommand` and `readOnNode` across every status
+ * reader keeps one definition of what `unknown` means and one door for running
+ * local shell probes.
  */
 
 /**
@@ -28,33 +25,21 @@ export type ReadCommand = (
   options?: { privileged?: boolean },
 ) => Promise<{ code: number | null; out: string }>;
 
-/**
- * A node this project answers for.
- *
- * `host` absent means this machine — the publisher — and it is absent rather
- * than set to a local name, because "no hop" and "a hop to something called
- * localhost" are different commands with different failure modes.
- */
+/** A node this status command observes. */
 export type FleetNode = {
   readonly label: string;
-  readonly host?: string;
 };
 
 /**
- * Run one read on a node, local or remote, through the same door.
+ * Run one local shell probe on the observed node.
  *
- * `BatchMode` so a host that would prompt fails instead of hanging a command
- * whose whole promise is answering in about a second, and a connect timeout for
- * the same reason. The command is shell text because that is what the far side
- * has: `readlink`, `test -f` and `cat` are three questions and a node answers
- * them in its own shell either way.
+ * The command is shell text: `readlink`, `test -f` and `cat` are three
+ * questions answered in one privileged `sh -c` invocation.
  */
 export async function readOnNode(
   run: ReadCommand,
-  node: FleetNode,
+  _node: FleetNode,
   command: string,
 ): Promise<{ code: number | null; out: string }> {
-  return node.host === undefined
-    ? run(['sh', '-c', command], { privileged: true })
-    : run(['ssh', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=4', node.host, command]);
+  return run(['sh', '-c', command], { privileged: true });
 }

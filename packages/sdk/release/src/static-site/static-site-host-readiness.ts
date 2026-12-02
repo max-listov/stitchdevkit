@@ -25,6 +25,7 @@ import {
 } from '../node/route/predecessor-parity.ts';
 import { resolveRouteExposure } from '../node/route/render.ts';
 import { readProductReleaseRegistry } from '../product/product-release-registry.ts';
+import { gitVersionCheck } from '../system/git-version.ts';
 
 /**
  * Whether a node is ready for the first release of a site, asked of the node itself.
@@ -42,6 +43,7 @@ const StaticSiteHostCheckSchema = z.strictObject({
     'gate-declaration',
     'ignored-artifacts',
     'git-lfs',
+    'git-version',
     'release-tree',
     'node-tools',
     'repository',
@@ -407,6 +409,7 @@ export async function inspectStaticSiteHost(input: {
   const surface = input.surface ?? (await installedRouteSurface(input.profileFile));
   const checks = [
     await repositoryCheck(path.resolve(input.project.repositoryRoot)),
+    await gitVersionCheck(),
     await runtimeRootCheck(runtimeRoot),
     await servedDirectoryCheck(runtimeRoot),
     await domainGrantCheck({

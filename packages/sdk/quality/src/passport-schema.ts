@@ -99,26 +99,16 @@ export const PASSPORT_FILE = '.passport.json';
  * declaration" as "this repository declares nothing", applies defaults and
  * reports green over requirements that have simply vanished.
  *
- * `.repository.json` is the newest of them and the only one whose content is
- * unchanged, so it is the only one whose migration is a command rather than an
- * instruction. It is listed here for the same reason as the other two: a fleet of
- * around forty repositories cannot be renamed in one commit, and the ones not yet
- * renamed must be told rather than defaulted.
+ * `.repository.json` is the newest of them and uses the same schema as
+ * `.passport.json`, so any remaining checkout only needs to rename it manually to
+ * `.passport.json`. It is listed here for the same reason as the other two: any
+ * repository still carrying an old name is refused rather than silently defaulted.
  */
 export const SUPERSEDED_PASSPORT_FILES: readonly string[] = [
   '.backlog-contract.json',
   'quality.config.json',
   '.repository.json',
 ];
-
-/**
- * The superseded names whose content moves across unchanged, by rename alone.
- *
- * Kept apart from the list above because the two cases owe a reader different
- * things: a file whose fields have to be redistributed owes a mapping, and a file
- * that is only called something else owes one command.
- */
-export const RENAMED_PASSPORT_FILES: readonly string[] = ['.repository.json'];
 
 /** The rules a repository declares about itself; a repository judges its own document by exactly these. */
 export const PassportRulesSchema = z.strictObject({

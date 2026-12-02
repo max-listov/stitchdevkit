@@ -2,7 +2,6 @@ import { createManagedFileBoundary, ManagedFileError } from 'stitchkit/files';
 import { z } from 'zod';
 import { GitShaSchema } from '../../../src/index.ts';
 import type { ReleaseProcessContext } from '../contract/adapters.ts';
-import { readPriorReleaseEnvironmentPrefix } from '../contract/release-environment-prefix.ts';
 import {
   type ReleaseProcessBinding,
   ReleaseProcessBindingMapSchema,
@@ -82,22 +81,16 @@ function bindingEnvironmentOf(
   generation: RuntimeGeneration,
   retained: RetainedRelease | null,
   expected?: ReleaseProcessBinding,
-  priorReleasePrefix?: string,
 ): Record<string, string> {
   const matches = (binding: ReleaseProcessBinding | undefined) =>
     binding?.sha === generation.sha && binding.releaseRoot === generation.releaseRoot;
-  const expectedMatches =
-    matches(expected) &&
-    expected?.releaseEnvironment !== undefined &&
-    (priorReleasePrefix === undefined ||
-      readPriorReleaseEnvironmentPrefix(expected.releaseEnvironment) ===
-        priorReleasePrefix);
-  const binding = expectedMatches
-    ? expected
-    : [
-        retained?.processActivationIntent?.intendedBindings[generation.process.name],
-        retained?.processActivation?.bindings[generation.process.name],
-      ].find(matches);
+  const binding =
+    matches(expected) && expected?.releaseEnvironment !== undefined
+      ? expected
+      : [
+          retained?.processActivationIntent?.intendedBindings[generation.process.name],
+          retained?.processActivation?.bindings[generation.process.name],
+        ].find(matches);
   if (
     binding?.runtimeGeneration &&
     binding.runtimeGeneration.digest !== generation.digest
@@ -105,28 +98,14 @@ function bindingEnvironmentOf(
     throw new Error(
       `Runtime binding declaration provenance differs: ${generation.process.name}`,
     );
-  if (priorReleasePrefix !== undefined) {
-    if (
-      !binding?.releaseEnvironment ||
-      readPriorReleaseEnvironmentPrefix(binding.releaseEnvironment) !== priorReleasePrefix
-    )
-      throw new Error(
-        `Historical release binding prefix is unproven: ${generation.process.name}`,
-      );
-  }
-  return generationEnvironment(
-    context,
-    generation.process.name,
-    {
-      sha: generation.sha,
-      releaseRoot: generation.releaseRoot,
-      runtimeGeneration: generation,
-      ...(binding?.releaseEnvironment
-        ? { releaseEnvironment: binding.releaseEnvironment }
-        : {}),
-    },
-    priorReleasePrefix ? { allowPriorReleasePrefix: true } : undefined,
-  );
+  return generationEnvironment(context, generation.process.name, {
+    sha: generation.sha,
+    releaseRoot: generation.releaseRoot,
+    runtimeGeneration: generation,
+    ...(binding?.releaseEnvironment
+      ? { releaseEnvironment: binding.releaseEnvironment }
+      : {}),
+  });
 }
 
 async function readJson(root: string, relative: string): Promise<unknown> {
@@ -164,24 +143,15 @@ export async function readBoundGeneration(
   name: string,
   binding: { sha: string; releaseRoot: string },
   expected?: ReleaseProcessBinding,
-  options?: { priorReleasePrefix?: string },
 ): Promise<{
   generation: RuntimeGeneration;
   bindingEnvironment: Record<string, string>;
 }> {
   const retained = await readRetainedRelease(binding.releaseRoot);
-  if (options?.priorReleasePrefix && !retained)
-    throw new Error(`Historical runtime generation is unproven: ${binding.sha}: ${name}`);
   const generation = generationOf(context, name, binding, retained);
   return {
     generation,
-    bindingEnvironment: bindingEnvironmentOf(
-      context,
-      generation,
-      retained,
-      expected,
-      options?.priorReleasePrefix,
-    ),
+    bindingEnvironment: bindingEnvironmentOf(context, generation, retained, expected),
   };
 }
 
@@ -211,29 +181,6 @@ export async function readRuntimeGenerationInventory(
 }
 
 /**
- * True when `binding.releaseEnvironment` carries a prior release environment prefix that
- * matches the retained `.release.json` record for `binding.sha`.
- */
-export async function hasAuthenticatedPriorReleasePrefix(
-  processName: string,
-  binding: Pick<ReleaseProcessBinding, 'sha' | 'releaseRoot' | 'releaseEnvironment'>,
-): Promise<boolean> {
-  const priorPrefix = binding.releaseEnvironment
-    ? readPriorReleaseEnvironmentPrefix(binding.releaseEnvironment)
-    : null;
-  if (priorPrefix === null) return false;
-  const retained = await readRetainedRelease(binding.releaseRoot);
-  const saved = retained?.processActivation?.bindings[processName];
-  return (
-    retained?.sha === binding.sha &&
-    saved?.sha === binding.sha &&
-    saved.releaseRoot === binding.releaseRoot &&
-    saved.releaseEnvironment !== undefined &&
-    readPriorReleaseEnvironmentPrefix(saved.releaseEnvironment) === priorPrefix
-  );
-}
-
-/**
  * The environment a bound process was started with: its own recorded generation, or the one the
  * release that bound it retains when the binding predates recording it.
  */
@@ -248,17 +195,8 @@ export async function exactEnvironment(
   const generation =
     binding.runtimeGeneration ??
     (await readRuntimeGeneration(context, processName, binding));
-  const allowPriorReleasePrefix = await hasAuthenticatedPriorReleasePrefix(
-    processName,
-    binding,
-  );
-  return generationEnvironment(
-    context,
-    processName,
-    {
-      ...binding,
-      runtimeGeneration: generation,
-    },
-    allowPriorReleasePrefix ? { allowPriorReleasePrefix: true } : undefined,
-  );
+  return generationEnvironment(context, processName, {
+    ...binding,
+    runtimeGeneration: generation,
+  });
 }

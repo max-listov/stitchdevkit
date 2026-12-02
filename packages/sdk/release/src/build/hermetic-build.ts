@@ -1,6 +1,9 @@
-import { readdir, stat } from 'node:fs/promises';
+import { lstat, realpath, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { orNullWhenAbsent, readTextOrNull } from '../../../src/index.ts';
+import { compareCodeUnits } from '../artifact/artifact-path.ts';
+import { walkOutputTree } from '../artifact/output-tree-walk.ts';
+import { assertPortableArtifactFileBudget } from '../artifact/portable-artifact-limits.ts';
 import {
   type BuildBound,
   DEFAULT_HERMETIC_BUILD_BOUNDS,
@@ -162,16 +165,34 @@ export function distinctivePlaceValues(
   return Object.entries(binding)
     .filter(([, value]) => value.length >= MINIMUM_DISTINCTIVE_LENGTH)
     .map(([name, value]) => ({ name, value }))
-    .sort((left, right) => left.name.localeCompare(right.name));
+    .sort((left, right) => compareCodeUnits(left.name, right.name));
 }
 
-export async function collectFiles(root: string, within = ''): Promise<string[]> {
-  const entries = await readdir(path.join(root, within), { withFileTypes: true });
+export async function collectFiles(
+  root: string,
+  within = '',
+  options?: { maxFiles?: number | undefined; outputs?: readonly string[] | undefined },
+): Promise<string[]> {
+  const resolvedRoot = (await lstat(root)).isSymbolicLink() ? await realpath(root) : root;
+  const maxFiles = options?.maxFiles;
   const files: string[] = [];
-  for (const entry of entries) {
-    const relative = path.join(within, entry.name);
-    if (entry.isDirectory()) files.push(...(await collectFiles(root, relative)));
-    else if (entry.isFile()) files.push(relative);
+  const { truncated } = await walkOutputTree({
+    root: resolvedRoot,
+    startPaths: [within],
+    maxEntries: maxFiles,
+    includeSymlinks: false,
+    onEntry: (entry) => {
+      if (entry.kind === 'file') {
+        files.push(entry.path);
+      }
+    },
+  });
+  if (maxFiles !== undefined) {
+    assertPortableArtifactFileBudget(files, {
+      maxFiles,
+      outputs: options?.outputs,
+      truncated,
+    });
   }
   return files.sort();
 }

@@ -4,7 +4,7 @@ description: Manifest-authorized host inventory, observation, logs, reconciliati
 type: architecture
 status: active
 created: 2026-08-23
-updated: 2026-11-24 22:48 +08:00
+updated: 2026-12-01 23:27 +08:00
 ---
 
 # Host applications operator surface
@@ -904,12 +904,9 @@ not tied to `systemd`, because a node on transitional PM2 runs on top of real sy
 mode would leave such a node without updates. The timer belongs to the platform, not to how the node
 supervises what runs on it: its surface does not become foreign because its deployments belong to PM2.
 
-A machine can also be bound without reinstallation: `node-origin-replica --bind` makes the accepted store
-the machine's declared authority. Binding through the installer means recompiling fifteen
-binaries — minutes on a small node — to write one small file, and an operator postpones such an expensive
-mechanism; that is exactly what the unbound state of the whole fleet looked like. The refusal is the same
-as the installer's: a store offering less than the build already running is not bound without
-`--allow-behind-origin`.
+A machine configures its signed public release source without reinstallation via
+`devkit source --github-releases <owner/repo>`, after which `devkit update` and the scheduled timer
+verify `SHA256SUMS` + `SHA256SUMS.sig` and upgrade the node surface in place.
 
 `node-plane-read` reports the lag beside which build the node carries, so "the node is eight
 minors behind" is visible from an ordinary read, not from comparing `ls` on two machines.

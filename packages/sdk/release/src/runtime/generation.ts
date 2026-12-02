@@ -6,12 +6,9 @@ import {
   captureReleaseProcessBindingEnvironment,
   getReleaseProcessBindingEnvironment,
   MANAGED_APPLICATION_RUNTIME_IDENTITY_RELATIVE_PATH,
+  RELEASE_IDENTITY_FILE_ENV,
 } from '../contract/environment.ts';
 import type { ReleaseProject } from '../contract/project.ts';
-import {
-  CANONICAL_RELEASE_ENV_NAMES,
-  resolveReleaseEnvironmentNames,
-} from '../contract/release-environment-prefix.ts';
 import { resolveProjectDeploymentStart } from '../deployment/profile.ts';
 import {
   ContentSchema,
@@ -104,7 +101,6 @@ export function generationEnvironment(
     runtimeGeneration?: RuntimeGeneration;
     releaseEnvironment?: Readonly<Record<string, string>>;
   },
-  options?: { allowPriorReleasePrefix?: boolean },
 ): Record<string, string> {
   const generation = binding.runtimeGeneration
     ? assertRuntimeGeneration(binding.runtimeGeneration, name, binding, context.stateRoot)
@@ -112,14 +108,10 @@ export function generationEnvironment(
       ? createRuntimeGeneration(context, name)
       : null;
   if (!generation) throw new Error(`Historical runtime generation is unproven: ${name}`);
-  const allowPrior = options?.allowPriorReleasePrefix === true;
-  const names = binding.releaseEnvironment
-    ? resolveReleaseEnvironmentNames(binding.releaseEnvironment, allowPrior)
-    : CANONICAL_RELEASE_ENV_NAMES;
   if (
     generation.managedIdentity &&
     binding.releaseEnvironment &&
-    binding.releaseEnvironment[names.identityFile] !==
+    binding.releaseEnvironment[RELEASE_IDENTITY_FILE_ENV] !==
       path.join(binding.releaseRoot, MANAGED_APPLICATION_RUNTIME_IDENTITY_RELATIVE_PATH)
   )
     throw new Error('Managed historical release identity path differs');
@@ -134,7 +126,7 @@ export function generationEnvironment(
   if (
     generation.managedIdentity &&
     binding.releaseEnvironment &&
-    !binding.releaseEnvironment[names.identityFile]
+    !binding.releaseEnvironment[RELEASE_IDENTITY_FILE_ENV]
   )
     throw new Error('Managed historical release identity environment is missing');
   if (binding.releaseEnvironment)
@@ -148,11 +140,10 @@ export function generationEnvironment(
         name,
         input,
         binding.releaseEnvironment,
-        { allowPriorReleasePrefix: allowPrior },
       )
     : getReleaseProcessBindingEnvironment(project, name, input);
   if (generation.managedIdentity)
-    environment[names.identityFile] = path.join(
+    environment[RELEASE_IDENTITY_FILE_ENV] = path.join(
       binding.releaseRoot,
       MANAGED_APPLICATION_RUNTIME_IDENTITY_RELATIVE_PATH,
     );
@@ -163,11 +154,11 @@ export function captureGenerationEnvironment(
   context: ReleaseProcessContext,
   generation: RuntimeGeneration,
   observed: Readonly<Record<string, unknown>>,
-  options?: { allowPriorReleasePrefix?: boolean },
 ): Record<string, string> {
-  const allowPrior = options?.allowPriorReleasePrefix === true;
-  const names = resolveReleaseEnvironmentNames(observed, allowPrior);
-  if (generation.managedIdentity && typeof observed[names.identityFile] !== 'string')
+  if (
+    generation.managedIdentity &&
+    typeof observed[RELEASE_IDENTITY_FILE_ENV] !== 'string'
+  )
     throw new Error('Managed historical release identity environment is missing');
   const captured = captureReleaseProcessBindingEnvironment(
     generationProject(context, generation),
@@ -178,7 +169,6 @@ export function captureGenerationEnvironment(
       stateRoot: generation.stateRoot,
     },
     observed,
-    { allowPriorReleasePrefix: allowPrior },
   );
   return captured;
 }

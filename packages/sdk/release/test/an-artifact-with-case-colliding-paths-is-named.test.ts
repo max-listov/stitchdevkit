@@ -2,12 +2,14 @@ import { describe, expect, test } from 'bun:test';
 import { mkdir, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
+import {
+  caseCollisions,
+  directoryIsCaseInsensitive,
+} from '../src/artifact/artifact-case-collisions.ts';
 import { computeArtifactIdentity } from '../src/artifact/hermetic-artifact.ts';
 import { createReleaseLayout } from '../src/engine/layout.ts';
 import {
   adoptReleaseArtifact,
-  caseCollisions,
-  directoryIsCaseInsensitive,
   packReleaseArtifact,
 } from '../src/engine/release-artifact.ts';
 import { prepareRelease } from '../src/engine/stages/prepare.ts';

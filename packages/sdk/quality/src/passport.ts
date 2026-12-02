@@ -13,7 +13,6 @@ import {
   type Passport,
   PassportCatalogSchema,
   PassportSchema,
-  RENAMED_PASSPORT_FILES,
   SUPERSEDED_PASSPORT_FILES,
 } from './passport-schema.ts';
 
@@ -66,22 +65,6 @@ export function supersededRefusal(input: {
       `${input.root} states itself twice: ${PASSPORT_FILE} and ${input.superseded.join(' and ')}.`,
       `Only ${PASSPORT_FILE} is read. Move anything the old file still declares — layout roots, surfaces, rules — into it, then delete the old file.`,
       'Left in place it reads as configuration and is not, which is the state this refusal exists to end.',
-    ].join('\n');
-  const renamedOnly = input.superseded.every((name) =>
-    RENAMED_PASSPORT_FILES.includes(name),
-  );
-  /*
-   * A file that only changed its name owes one command, not a mapping. Told to
-   * redistribute fields that are already where they belong, a reader edits a
-   * correct document — and the fleet this refusal is written for holds around forty
-   * of them, on three machines, none of which a single commit can reach.
-   */
-  if (renamedOnly)
-    return [
-      `${input.superseded.join(' and ')} in ${input.root} ${input.superseded.length > 1 ? 'are' : 'is'} no longer read: the document is now ${PASSPORT_FILE}.`,
-      'Nothing inside it changes. Rename it, in this repository:',
-      `  devkit-quality passport --migrate ${input.root}`,
-      'The command refuses rather than guesses when both names are present, and reads the result back before it reports.',
     ].join('\n');
   return [
     `${input.superseded.join(' and ')} in ${input.root} ${input.superseded.length > 1 ? 'are' : 'is'} no longer read.`,

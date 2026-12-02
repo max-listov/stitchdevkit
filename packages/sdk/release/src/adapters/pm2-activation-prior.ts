@@ -41,7 +41,7 @@ function bindingChange(run: Pm2ActivationRun, appByName: Pm2PriorState['appByNam
       action === 'reconcile' &&
       app !== undefined &&
       intendedSha !== undefined &&
-      (!binding?.canonical || binding.sha !== intendedSha)
+      (!binding || binding.sha !== intendedSha)
     );
   });
   return { firstAdoptions, targetBindingChange };

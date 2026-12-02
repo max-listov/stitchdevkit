@@ -8,7 +8,7 @@ import { temporaryRoots } from './fixtures/temp-root.ts';
 const tempRoot = temporaryRoots();
 
 test('catalog smoke requires a valid snapshot, not a successful wrapper or version', async () => {
-  const nodes = [{ label: 'owner' }, { label: 'replica', host: 'fixture' }];
+  const nodes = [{ label: 'owner' }, { label: 'secondary' }];
   const out = JSON.stringify({
     schema: 'host-apps-snapshot/v2',
     catalogRevision: 42,

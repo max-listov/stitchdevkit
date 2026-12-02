@@ -7,7 +7,6 @@ import { getReleaseProcesses, type ReleaseProject } from '../contract/project.ts
 import {
   type ObservedReleaseBinding,
   readObservedReleaseBinding,
-  readPriorReleaseEnvironmentPrefix,
 } from '../contract/release-environment-prefix.ts';
 import type { ReleaseProcessBinding } from '../process/process-binding.ts';
 import {
@@ -50,16 +49,6 @@ const EngineBoundPm2AppSchema = z.object({
   }),
 });
 
-const PriorEngineBoundPm2AppSchema = z.object({
-  name: z.string(),
-  pm_id: z.number().int().nonnegative().optional(),
-  pid: z.number(),
-  pm2_env: Pm2EnvironmentSchema.extend({
-    DEVKIT_RELEASE_SHA: z.undefined().optional(),
-    DEVKIT_RELEASE_ROOT: z.undefined().optional(),
-  }),
-});
-
 const UnboundPm2AppSchema = z.object({
   name: z.string(),
   pm_id: z.number().int().nonnegative().optional(),
@@ -71,18 +60,10 @@ const UnboundPm2AppSchema = z.object({
   }),
 });
 
-type EngineBoundPm2App = {
-  name: string;
-  pm_id?: number | undefined;
-  pid: number;
-  pm2_env: z.infer<typeof Pm2EnvironmentSchema> & {
-    DEVKIT_RELEASE_SHA?: string | undefined;
-    DEVKIT_RELEASE_ROOT?: string | undefined;
-  };
-};
+type EngineBoundPm2App = z.infer<typeof EngineBoundPm2AppSchema>;
 export type Pm2App = EngineBoundPm2App | z.infer<typeof UnboundPm2AppSchema>;
 
-/** Read canonical or complete prior-prefix release binding metadata from a PM2 row. */
+/** Read canonical `DEVKIT_RELEASE_*` binding metadata from a PM2 row. */
 export function pm2ReleaseBinding(app: Pm2App): ObservedReleaseBinding | null {
   return readObservedReleaseBinding(app.pm2_env);
 }
@@ -115,10 +96,7 @@ export function parseManagedPm2Apps(project: ReleaseProject, raw: unknown): Pm2A
         `Partial DevKit release binding metadata on PM2 process: ${app.name}`,
       );
     }
-    if (hasSha) return EngineBoundPm2AppSchema.parse(app);
-    return readPriorReleaseEnvironmentPrefix(envelope.pm2_env) !== null
-      ? PriorEngineBoundPm2AppSchema.parse(app)
-      : UnboundPm2AppSchema.parse(app);
+    return hasSha ? EngineBoundPm2AppSchema.parse(app) : UnboundPm2AppSchema.parse(app);
   });
 }
 
@@ -126,7 +104,6 @@ function expectedDefinition(
   context: ReleaseProcessContext,
   processName: string,
   binding: ReleaseProcessBinding,
-  allowPriorReleasePrefix = false,
 ) {
   const generation = binding.runtimeGeneration
     ? assertRuntimeGeneration(
@@ -142,12 +119,7 @@ function expectedDefinition(
   const releaseProcess = generation.process;
   return {
     ...generation.boot,
-    stateEnvironment: generationEnvironment(
-      context,
-      processName,
-      binding,
-      allowPriorReleasePrefix ? { allowPriorReleasePrefix: true } : undefined,
-    ),
+    stateEnvironment: generationEnvironment(context, processName, binding),
     stopTimeoutMs: releaseProcess.stopTimeoutMs,
     restart: pm2RestartPolicy(releaseProcess.restart),
     osIdentity: releaseProcess.osIdentity,
@@ -166,14 +138,8 @@ export function hasProvenPm2BootDefinition(
     outputs: {},
   },
 ): boolean {
-  const appBinding = pm2ReleaseBinding(app);
-  if (!appBinding) return false;
-  const allowPrior =
-    !appBinding.canonical &&
-    binding.releaseEnvironment !== undefined &&
-    readPriorReleaseEnvironmentPrefix(binding.releaseEnvironment) === appBinding.prefix;
-  if (!appBinding.canonical && !allowPrior) return false;
-  const definition = expectedDefinition(context, app.name, binding, allowPrior);
+  if (!pm2ReleaseBinding(app)) return false;
+  const definition = expectedDefinition(context, app.name, binding);
   const launch = pm2Launch(definition);
   /* PM2 keeps a value an ecosystem file wrote as a number as that number: compare its text. */
   const stateEnvironmentMatches = Object.entries(definition.stateEnvironment).every(
@@ -232,7 +198,7 @@ export function isStructurallyCanonical(
   app: Pm2App,
 ): boolean {
   const appBinding = pm2ReleaseBinding(app);
-  if (!appBinding?.canonical) return false;
+  if (!appBinding) return false;
   const releaseProcess = getReleaseProcesses(context.project).find(
     (candidate) => candidate.name === app.name,
   );

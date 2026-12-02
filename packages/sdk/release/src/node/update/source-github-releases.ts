@@ -8,6 +8,18 @@ import { DEVKIT_PACKAGE_NAME, packageArchiveName } from '../../../../src/index.t
 import { ReleaseVersionSchema } from '../../../../src/release-version.ts';
 import { NODE_UPDATE_TRANSFER_TIMEOUT_MS, type NodeUpdateSource } from './contract.ts';
 import { NodeUpdateRefusal } from './refusal.ts';
+import {
+  DEFAULT_GITHUB_RELEASE_ROOT_PUBLIC_KEY_PEM,
+  RELEASE_KEYS_FILE,
+  RELEASE_KEYS_SIG_FILE,
+  readReleaseKeyRingFloor,
+  selectVerifiedReleaseSigningKey,
+  verifySignedReleaseKeyRing,
+} from './release-key-ring.ts';
+import {
+  assertAllowedFetchUrl,
+  fetchBoundedWithRedirects,
+} from './source-github-releases-http.ts';
 import { nodeUpdateHttpBase } from './source-http.ts';
 import { NODE_UPDATE_METADATA_MAX_BYTES } from './source-metadata.ts';
 
@@ -25,7 +37,6 @@ export const DEFAULT_GITHUB_RELEASE_PUBLIC_KEY_PEM = [
 export const DEFAULT_GITHUB_RELEASES_API_BASE = 'https://api.github.com';
 const PUBLIC_KEY_MAX_BYTES = 64 * 1024;
 const SIGNATURE_MAX_BYTES = 4 * 1024;
-const MAX_REDIRECTS = 5;
 const GITHUB_REPOSITORY_PATTERN = /^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/;
 const SHA256_LINE_PATTERN = /^([a-f0-9]{64})[ \t]+\*?([^\r\n]+)$/;
 
@@ -54,98 +65,26 @@ export interface VerifiedGithubReleaseHead {
   readonly archiveUrl: URL;
   readonly archiveBytes: number | null;
   readonly metadataBytes: number;
+  readonly keyRing?: {
+    readonly version: number;
+    readonly ringSha256: string;
+    readonly rootKeyFingerprint: string;
+    readonly verifiedKeyId: string;
+  };
 }
 
-function isLoopbackHost(hostname: string): boolean {
-  return ['127.0.0.1', '[::1]', 'localhost'].includes(hostname);
-}
-
-function assertAllowedFetchUrl(url: URL, allowLoopbackHttp: boolean): URL {
-  if (url.username || url.password) {
+async function resolveGithubReleaseRootPublicKeyPem(
+  rootPublicKeyFile?: string,
+): Promise<string | null> {
+  if (!rootPublicKeyFile) return DEFAULT_GITHUB_RELEASE_ROOT_PUBLIC_KEY_PEM;
+  try {
+    return await readBoundedRegularFile(rootPublicKeyFile, PUBLIC_KEY_MAX_BYTES);
+  } catch (error) {
     throw new NodeUpdateRefusal('source-verification', {
-      qualifier: 'unsafe-url',
-      cause: new Error(`refusing URL with credentials: ${url.origin}${url.pathname}`),
+      qualifier: 'invalid-public-key',
+      cause: error,
     });
   }
-  if (url.protocol === 'https:') return url;
-  if (allowLoopbackHttp && url.protocol === 'http:' && isLoopbackHost(url.hostname)) {
-    return url;
-  }
-  throw new NodeUpdateRefusal('source-verification', {
-    qualifier: 'insecure-transport',
-    cause: new Error(`refusing non-HTTPS release URL: ${url.href}`),
-  });
-}
-
-async function fetchBoundedWithRedirects(input: {
-  url: URL;
-  maxBytes: number;
-  allowLoopbackHttp: boolean;
-  accept?: string;
-  signal: AbortSignal;
-}): Promise<Uint8Array> {
-  let current = assertAllowedFetchUrl(input.url, input.allowLoopbackHttp);
-  let response: Response | null = null;
-  for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
-    try {
-      response = await fetch(current, {
-        signal: input.signal,
-        redirect: 'manual',
-        headers: {
-          'User-Agent': 'stitchdevkit-node-update',
-          ...(input.accept ? { Accept: input.accept } : {}),
-        },
-      });
-    } catch (error) {
-      if (input.signal.aborted) throw error;
-      throw new NodeUpdateRefusal('source-read-failed', { cause: error });
-    }
-    if ([301, 302, 303, 307, 308].includes(response.status)) {
-      const location = response.headers.get('location');
-      await response.body?.cancel();
-      if (!location || hop === MAX_REDIRECTS) {
-        throw new NodeUpdateRefusal('source-read-failed', {
-          cause: new Error(`redirect refused or limit exceeded for ${current.href}`),
-        });
-      }
-      current = assertAllowedFetchUrl(
-        new URL(location, current),
-        input.allowLoopbackHttp && current.protocol === 'http:',
-      );
-      continue;
-    }
-    break;
-  }
-  if (!response) throw new NodeUpdateRefusal('source-read-failed');
-  if (response.status === 404) {
-    await response.body?.cancel();
-    throw new NodeUpdateRefusal('source-missing', {
-      cause: new Error(`${current.href} answered 404`),
-    });
-  }
-  if (!response.ok || !response.body) {
-    await response.body?.cancel();
-    throw new NodeUpdateRefusal('source-read-failed', {
-      cause: new Error(`${current.href} answered ${response.status}`),
-    });
-  }
-  const declared = Number(response.headers.get('content-length') ?? Number.NaN);
-  if (declared > input.maxBytes) {
-    await response.body.cancel();
-    throw new NodeUpdateRefusal('transfer-budget-exceeded');
-  }
-  const chunks: Uint8Array[] = [];
-  let bytes = 0;
-  for await (const chunk of response.body) {
-    input.signal.throwIfAborted();
-    bytes += chunk.byteLength;
-    if (bytes > input.maxBytes) {
-      await response.body.cancel();
-      throw new NodeUpdateRefusal('transfer-budget-exceeded');
-    }
-    chunks.push(chunk);
-  }
-  return Buffer.concat(chunks);
 }
 
 /** Parse a verified `SHA256SUMS` file and reject unsafe filenames or conflicting duplicates. */
@@ -244,6 +183,8 @@ export function normalizeGithubRepository(repository: string): string {
  */
 export async function readGithubReleaseHead(input: {
   source: GithubReleasesNodeUpdateSource;
+  stateRoot?: string;
+  now?: Date;
   signal?: AbortSignal;
 }): Promise<VerifiedGithubReleaseHead> {
   input.signal?.throwIfAborted();
@@ -257,9 +198,15 @@ export async function readGithubReleaseHead(input: {
   );
   const signal = input.signal ? AbortSignal.any([input.signal, deadline]) : deadline;
   try {
-    const publicKeyPem = await resolveGithubReleasePublicKeyPem(
-      input.source.publicKeyFile,
-    );
+    const floor = input.stateRoot ? await readReleaseKeyRingFloor(input.stateRoot) : null;
+    if (floor !== null && input.source.publicKeyFile !== undefined) {
+      throw new NodeUpdateRefusal('source-verification', {
+        qualifier: 'key-ring-downgrade-refused',
+        cause: new Error(
+          'cannot override a latched release key-ring floor with a static publicKeyFile',
+        ),
+      });
+    }
     const metadataBytes = await fetchBoundedWithRedirects({
       url: new URL(`repos/${repository}/releases/latest`, apiBase),
       maxBytes: NODE_UPDATE_METADATA_MAX_BYTES,
@@ -301,6 +248,27 @@ export async function readGithubReleaseHead(input: {
         ),
       });
     }
+
+    const keyRingAsset = assetByName.get(RELEASE_KEYS_FILE);
+    const keyRingSigAsset = assetByName.get(RELEASE_KEYS_SIG_FILE);
+    if (Boolean(keyRingAsset) !== Boolean(keyRingSigAsset)) {
+      throw new NodeUpdateRefusal('source-verification', {
+        qualifier: 'invalid-key-ring',
+        cause: new Error(
+          `release ${release.tag_name} carries only one half of ${RELEASE_KEYS_FILE} / ${RELEASE_KEYS_SIG_FILE}`,
+        ),
+      });
+    }
+    const requireKeyRing = input.source.rootPublicKeyFile !== undefined || floor !== null;
+    if (requireKeyRing && (!keyRingAsset || !keyRingSigAsset)) {
+      throw new NodeUpdateRefusal('source-verification', {
+        qualifier: floor !== null ? 'key-ring-downgrade-refused' : 'key-ring-missing',
+        cause: new Error(
+          `release ${release.tag_name} is missing required ${RELEASE_KEYS_FILE} and ${RELEASE_KEYS_SIG_FILE}`,
+        ),
+      });
+    }
+
     const [sumsBytes, signatureBytes] = await Promise.all([
       fetchBoundedWithRedirects({
         url: new URL(sumsAsset.browser_download_url),
@@ -315,11 +283,78 @@ export async function readGithubReleaseHead(input: {
         signal,
       }),
     ]);
-    const checksums = verifyGithubReleaseChecksums({
-      sumsBytes,
-      signatureBytes,
-      publicKeyPem,
-    });
+
+    let extraMetadataBytes = 0;
+    let checksums: Map<string, string>;
+    let keyRingResult: VerifiedGithubReleaseHead['keyRing'];
+
+    if (keyRingAsset && keyRingSigAsset && input.source.publicKeyFile === undefined) {
+      const rootPublicKeyPem = await resolveGithubReleaseRootPublicKeyPem(
+        input.source.rootPublicKeyFile,
+      );
+      if (rootPublicKeyPem === null) {
+        if (requireKeyRing) {
+          throw new NodeUpdateRefusal('source-verification', {
+            qualifier: 'root-public-key-required',
+          });
+        }
+        const publicKeyPem = await resolveGithubReleasePublicKeyPem();
+        checksums = verifyGithubReleaseChecksums({
+          sumsBytes,
+          signatureBytes,
+          publicKeyPem,
+        });
+      } else {
+        const [ringBytes, ringSigBytes] = await Promise.all([
+          fetchBoundedWithRedirects({
+            url: new URL(keyRingAsset.browser_download_url),
+            maxBytes: NODE_UPDATE_METADATA_MAX_BYTES,
+            allowLoopbackHttp,
+            signal,
+          }),
+          fetchBoundedWithRedirects({
+            url: new URL(keyRingSigAsset.browser_download_url),
+            maxBytes: SIGNATURE_MAX_BYTES,
+            allowLoopbackHttp,
+            signal,
+          }),
+        ]);
+        extraMetadataBytes = ringBytes.byteLength + ringSigBytes.byteLength;
+        const verifiedRing = verifySignedReleaseKeyRing({
+          ringBytes,
+          signatureBytes: ringSigBytes,
+          rootPublicKeyPem,
+          repository,
+          ...(input.now ? { now: input.now } : {}),
+          floor,
+        });
+        const matched = selectVerifiedReleaseSigningKey({
+          sumsBytes,
+          signatureBytes,
+          verifiedRing,
+          ...(input.now ? { now: input.now } : {}),
+        });
+        checksums = parseSignedSha256Sums(
+          new TextDecoder('utf-8', { fatal: true }).decode(sumsBytes),
+        );
+        keyRingResult = {
+          version: verifiedRing.ring.version,
+          ringSha256: verifiedRing.ringSha256,
+          rootKeyFingerprint: verifiedRing.rootKeyFingerprint,
+          verifiedKeyId: matched.keyId,
+        };
+      }
+    } else {
+      const publicKeyPem = await resolveGithubReleasePublicKeyPem(
+        input.source.publicKeyFile,
+      );
+      checksums = verifyGithubReleaseChecksums({
+        sumsBytes,
+        signatureBytes,
+        publicKeyPem,
+      });
+    }
+
     const archiveSha256 = checksums.get(archiveName);
     if (!archiveSha256) {
       throw new NodeUpdateRefusal('source-verification', {
@@ -340,7 +375,11 @@ export async function readGithubReleaseHead(input: {
       archiveUrl,
       archiveBytes: archiveAsset.size ?? null,
       metadataBytes:
-        metadataBytes.byteLength + sumsBytes.byteLength + signatureBytes.byteLength,
+        metadataBytes.byteLength +
+        sumsBytes.byteLength +
+        signatureBytes.byteLength +
+        extraMetadataBytes,
+      ...(keyRingResult ? { keyRing: keyRingResult } : {}),
     };
   } catch (error) {
     if (deadline.aborted && !input.signal?.aborted) {

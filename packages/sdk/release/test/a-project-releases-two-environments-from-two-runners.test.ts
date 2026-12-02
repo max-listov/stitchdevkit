@@ -65,11 +65,15 @@ const managedApplicationRelease = defineManagedApplicationRelease(managedInput);
 
 const readyHostDriver: ManagedApplicationFirstHostDriver = {
   observePath: async (target) => ({
-    kind: target.endsWith('/env') || target.endsWith('.env') ? 'file' : 'directory',
+    kind:
+      target.endsWith('/env') || target.endsWith('.env') || target.endsWith('.json')
+        ? 'file'
+        : 'directory',
     symbolicLink: false,
   }),
   executable: async () => true,
   bareRepository: async () => 'bare',
+  productReleaseRegistry: async () => ({ status: 'ok', publications: 0 }),
 };
 
 describe('a project releases two environments from two runners', () => {

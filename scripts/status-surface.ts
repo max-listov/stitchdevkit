@@ -182,10 +182,10 @@ export function interpretNodeAnswer(out: string): {
  * The owner readers are judged by a rule the node itself carries rather than by
  * a list of which machine is the publisher: the three commands read the owner
  * profile and cannot work without it, so a node holding that profile owes them
- * at the published version and a node without it owes their absence. Measured on
- * a production replica: a 1.1 GB reader surface from 0.18.11, three names in
- * `/usr/local/bin`, and a raw stack trace when called — a command a node
- * publishes must either work or not exist.
+ * at the published version and a node without it owes their absence. Observed on
+ * a non-publisher production host: a 1.1 GB reader surface from 0.18.11, three
+ * names in `/usr/local/bin`, and a raw stack trace when called — a command a
+ * node publishes must either work or not exist.
  */
 export async function readSurfaces(
   run: ReadCommand,

@@ -4,7 +4,5 @@ import { loadOnDemand } from '../../src/load-on-demand.ts';
 
 export const epochsLane = () => loadOnDemand(() => import('./epoch-conformance.ts'));
 export const epochDueLane = () => loadOnDemand(() => import('./epoch-due.ts'));
-export const passportMigrationLane = () =>
-  loadOnDemand(() => import('./passport-migration.ts'));
 export const declaredRequirementsLane = () =>
   loadOnDemand(() => import('./declared-requirements.ts'));

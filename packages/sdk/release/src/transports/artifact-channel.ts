@@ -89,7 +89,7 @@ export async function transportArtifactFiles(
       readdir(stagingRoot, { withFileTypes: true, recursive: true }),
     )) ?? [];
   return entries
-    .filter((entry) => entry.isFile())
+    .filter((entry) => entry.isFile() || entry.isSymbolicLink())
     .map((entry) =>
       path.join(
         TRANSPORT_ARTIFACT_DIRECTORY,

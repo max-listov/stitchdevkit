@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { absolutePath } from '../../../src/absolute-path.ts';
 import { canonicalDigest, GitShaSchema, Sha256HexSchema } from '../../../src/index.ts';
 import { ArtifactIdentitySchema } from '../artifact/hermetic-artifact.ts';
+import { CANONICAL_RELEASE_ENV_NAMES } from '../contract/release-environment-prefix.ts';
 import { RuntimeGenerationSchema } from '../runtime/generation-contract.ts';
 
 export const ProcessNameSchema = z.string().min(1);
@@ -13,12 +14,7 @@ const ReleaseEnvironmentValueSchema = z
   .refine((value) => !/[\0\r\n]/.test(value), {
     error: 'release environment values cannot contain control line breaks',
   });
-const FixedReleaseEnvironmentNames = new Set([
-  'DEVKIT_RELEASE_SHA',
-  'DEVKIT_RELEASE_ROOT',
-  'DEVKIT_RELEASE_STATE_ROOT',
-  'DEVKIT_RELEASE_IDENTITY_FILE',
-]);
+const FixedReleaseEnvironmentNames = new Set<string>(CANONICAL_RELEASE_ENV_NAMES.all);
 const ReleaseEnvironmentSchema = z
   .record(ReleaseEnvironmentNameSchema, ReleaseEnvironmentValueSchema)
   .superRefine((value, context) => {

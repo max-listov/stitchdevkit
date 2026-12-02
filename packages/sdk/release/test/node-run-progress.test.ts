@@ -10,7 +10,7 @@ import {
 import { observeProcessInstance, type ProcessInstance } from 'stitchkit/process';
 import { requireProcessSync, runProcess } from '../../../../test/fixtures/run-process.ts';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
-import { until } from '../../../../test/fixtures/until.ts';
+import { until, untilRead } from '../../../../test/fixtures/until.ts';
 import { runSemanticCli } from '../../quality/src/cli-run.ts';
 import { devkitPackageRoot } from '../../src/package-root.ts';
 import { openRunProgress } from '../../src/run-progress.ts';
@@ -331,6 +331,7 @@ describe('node run progress observation (run-progress/v1)', () => {
       'semantic scan',
       'typescript coverage',
       'import boundary',
+      'evidence',
     ]);
 
     /* Negative control: a broken TypeScript coverage file fails `typescript coverage` and records it. */
@@ -359,6 +360,7 @@ describe('node run progress observation (run-progress/v1)', () => {
       'semantic scan',
       'typescript coverage',
       'import boundary',
+      'evidence',
     ]);
 
     /* Fix the config and run again: previousSuccess still comes from run 1, not the failed run 2. */
@@ -435,7 +437,13 @@ describe('node run progress observation (run-progress/v1)', () => {
         15_000,
         'wave 1 gate started',
       );
-      const duringWave1 = await readNodeRunProgress({ profileFile });
+      /* Progress is flushed after the gate starts, so the reader waits for the step it names. */
+      const duringWave1 = await untilRead(
+        () => readNodeRunProgress({ profileFile }),
+        (read) => read.status === 'ok' && read.runs[0]?.currentStep?.name === 'lint',
+        15_000,
+        'wave 1 progress names lint',
+      );
       expect(duringWave1.status).toBe('ok');
       if (duringWave1.status !== 'ok') return;
       expect(duringWave1.runs).toHaveLength(1);
@@ -462,7 +470,12 @@ describe('node run progress observation (run-progress/v1)', () => {
         'wave 2 gate started',
       );
 
-      const duringWave2 = await readNodeRunProgress({ profileFile });
+      const duringWave2 = await untilRead(
+        () => readNodeRunProgress({ profileFile }),
+        (read) => read.status === 'ok' && read.runs[0]?.currentStep?.name === 'e2e',
+        15_000,
+        'wave 2 progress names e2e',
+      );
       expect(duringWave2.status).toBe('ok');
       if (duringWave2.status !== 'ok') return;
       const wave2Run = duringWave2.runs[0];

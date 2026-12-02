@@ -59,22 +59,26 @@ if (args[0] === '--run-queue') {
  * always run from inside the consumer, and demanding the path there was the
  * quickest way to fail on the very first call.
  */
-const positional = args[0];
-const root = positional && !positional.startsWith('--') ? positional : '.';
+let positional: string | undefined;
 let suiteManifestPath: string | undefined;
 let json = false;
-for (let index = root === positional ? 1 : 0; index < args.length; index += 1) {
+for (let index = 0; index < args.length; index += 1) {
   const argument = args[index];
   if (argument === '--json') {
     json = true;
   } else if (argument === '--suite' && !suiteManifestPath) {
     suiteManifestPath = args[index + 1];
-    if (!suiteManifestPath) throw new Error('--suite requires a manifest path');
+    if (!suiteManifestPath || suiteManifestPath.startsWith('-')) {
+      throw new Error('--suite requires a manifest path');
+    }
     index += 1;
+  } else if (argument && !argument.startsWith('-') && !positional) {
+    positional = argument;
   } else {
     throw new Error(`Unknown argument: ${argument}`);
   }
 }
+const root = positional ?? '.';
 const result = await doctorConsumer({ root, suiteManifestPath });
 if (json) {
   console.log(JSON.stringify(result, null, 2));

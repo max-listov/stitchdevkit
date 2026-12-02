@@ -5,6 +5,7 @@ import { NODE_RUN_ENVIRONMENT } from '../../packages/sdk/src/node-run-environmen
 import { type GateBudgetMode, readGateBudgetMode } from '../gate-budget-line.ts';
 import { runInRecordedScope } from '../gate-scope.ts';
 import { nameScopeOutOfMemory } from '../gate-scope-memory.ts';
+import { withGateUmask } from '../gate-umask.ts';
 import type { TransactionContext } from './context.ts';
 import { gateOwnerWatchWrapper } from './gate-owner-watch.ts';
 import { GATE_COMMAND_TIMEOUT_MS } from './host-command.ts';
@@ -121,114 +122,120 @@ export async function runGates(
   workspace: string,
   logs: string,
 ): Promise<TimedGates> {
-  const gateScope = await tx.environment.gateScope();
-  /* The scope's first process watches this controller, so a controller killed outright does not leave its gates running. */
-  const scopeWrapper =
-    gateScope.scope === null
-      ? gateScope.wrapper
-      : [
-          ...gateScope.wrapper,
-          ...gateOwnerWatchWrapper({
-            owner: await captureCaller(process.pid),
-            records: path.join(tx.profile.stateRoot, RELEASE_MEMORY_PAUSES),
-            scope: gateScope.scope,
-          }),
-        ];
-  const startedAt = performance.now();
-  const commands: TimedGateCommand[] = [];
-  let budgetMode: GateBudgetMode | null = null;
-  const timed = async (index: number, gate: GateCommand, beside: boolean) => {
-    const startedAt = performance.now();
-    const output = await run(index, gate);
-    commands.push({
-      name: gate.argv.join(' '),
-      seconds: (performance.now() - startedAt) / 1_000,
-      beside,
-    });
-    if (gate.scoped) budgetMode = readGateBudgetMode(output);
-  };
-  const run = (index: number, gate: GateCommand) => {
-    const gateEnvironment: Record<string, string> = {
-      ...(gate.scoped && gateScope.held
-        ? { [NODE_RUN_ENVIRONMENT]: JSON.stringify(gateScope.held) }
-        : {}),
-      ...(gate.scoped && gateScope.progressEnvironment
-        ? gateScope.progressEnvironment
-        : {}),
-    };
-    const command = (wrapper: readonly string[]) =>
-      tx.environment.host({
-        timeoutMs: GATE_COMMAND_TIMEOUT_MS,
-        argv: [...gate.argv],
-        cwd: workspace,
-        user: gate.rootController ? 'root' : tx.profile.gateUser,
-        logFile: gateLogFile(logs, index),
-        ...(gate.scoped ? { wrapper } : {}),
-        ...(Object.keys(gateEnvironment).length > 0
-          ? { environment: gateEnvironment }
-          : {}),
-      });
-    /*
-     * The scope root opened around the gates ends with them, however they end; a failure in it
-     * says first whether the scope ran out of memory, because then the tests it names were
-     * stopped, not failed.
-     */
-    return gate.scoped
-      ? runInRecordedScope({
-          recordFile: path.join(tx.root, 'gate-scope.json'),
-          scope: gateScope.scope,
-          action: () =>
-            nameScopeOutOfMemory({
+  return await withGateUmask(async () => {
+    const gateScope = await tx.environment.gateScope();
+    /* The scope's first process watches this controller, so a controller killed outright does not leave its gates running. */
+    const scopeWrapper =
+      gateScope.scope === null
+        ? gateScope.wrapper
+        : [
+            ...gateScope.wrapper,
+            ...gateOwnerWatchWrapper({
+              owner: await captureCaller(process.pid),
+              records: path.join(tx.profile.stateRoot, RELEASE_MEMORY_PAUSES),
               scope: gateScope.scope,
-              memoryMb: gateScope.memoryMb,
-              /* A cancelled release ends at once; what it did not read it says it did not read. */
-              read: (scope, since) =>
-                tx.environment.signal?.aborted
-                  ? Promise.resolve({
-                      status: 'unread',
-                      detail: 'the release was cancelled before the journal was read',
-                    })
-                  : tx.environment.scopeMemory(scope, since),
-              action: () => command(scopeWrapper),
             }),
-        })
-      : command([]);
-  };
-  const started = new Set<number>();
-  for (const [index, gate] of GATE_COMMANDS.entries()) {
-    if (started.has(index)) continue;
-    tx.environment.signal?.throwIfAborted();
-    const beside: [number, GateCommand][] = [];
-    if (gate.scoped)
-      for (const [later, companion] of GATE_COMMANDS.entries()) {
-        if (later <= index || companion.besideGatesMemoryMb === undefined) continue;
-        const refusal = await tx.environment.roomBesideGates(
-          companion.besideGatesMemoryMb,
-        );
-        const name = companion.argv.join(' ');
-        if (refusal !== null) {
-          console.error(
-            describeAfterGates({
-              name,
-              refusal,
-              elapsedSeconds: tx.environment.elapsedSeconds(),
-              seconds: SMOKE_AFTER_GATES_SECONDS,
-            }),
+          ];
+    const startedAt = performance.now();
+    const commands: TimedGateCommand[] = [];
+    let budgetMode: GateBudgetMode | null = null;
+    const timed = async (index: number, gate: GateCommand, beside: boolean) => {
+      const startedAt = performance.now();
+      const output = await run(index, gate);
+      commands.push({
+        name: gate.argv.join(' '),
+        seconds: (performance.now() - startedAt) / 1_000,
+        beside,
+      });
+      if (gate.scoped) budgetMode = readGateBudgetMode(output);
+    };
+    const run = (index: number, gate: GateCommand) => {
+      const gateEnvironment: Record<string, string> = {
+        ...(gate.scoped && gateScope.held
+          ? { [NODE_RUN_ENVIRONMENT]: JSON.stringify(gateScope.held) }
+          : {}),
+        ...(gate.scoped && gateScope.progressEnvironment
+          ? gateScope.progressEnvironment
+          : {}),
+      };
+      const command = (wrapper: readonly string[]) =>
+        tx.environment.host({
+          timeoutMs: GATE_COMMAND_TIMEOUT_MS,
+          argv: [...gate.argv],
+          cwd: workspace,
+          user: gate.rootController ? 'root' : tx.profile.gateUser,
+          logFile: gateLogFile(logs, index),
+          ...(gate.scoped ? { wrapper } : {}),
+          ...(Object.keys(gateEnvironment).length > 0
+            ? { environment: gateEnvironment }
+            : {}),
+        });
+      /*
+       * The scope root opened around the gates ends with them, however they end; a failure in it
+       * says first whether the scope ran out of memory, because then the tests it names were
+       * stopped, not failed.
+       */
+      return gate.scoped
+        ? runInRecordedScope({
+            recordFile: path.join(tx.root, 'gate-scope.json'),
+            scope: gateScope.scope,
+            action: () =>
+              nameScopeOutOfMemory({
+                scope: gateScope.scope,
+                memoryMb: gateScope.memoryMb,
+                /* A cancelled release ends at once; what it did not read it says it did not read. */
+                read: (scope, since) =>
+                  tx.environment.signal?.aborted
+                    ? Promise.resolve({
+                        status: 'unread',
+                        detail: 'the release was cancelled before the journal was read',
+                      })
+                    : tx.environment.scopeMemory(scope, since),
+                action: () => command(scopeWrapper),
+              }),
+          })
+        : command([]);
+    };
+    const started = new Set<number>();
+    for (const [index, gate] of GATE_COMMANDS.entries()) {
+      if (started.has(index)) continue;
+      tx.environment.signal?.throwIfAborted();
+      const beside: [number, GateCommand][] = [];
+      if (gate.scoped)
+        for (const [later, companion] of GATE_COMMANDS.entries()) {
+          if (later <= index || companion.besideGatesMemoryMb === undefined) continue;
+          const refusal = await tx.environment.roomBesideGates(
+            companion.besideGatesMemoryMb,
           );
-          continue;
+          const name = companion.argv.join(' ');
+          if (refusal !== null) {
+            console.error(
+              describeAfterGates({
+                name,
+                refusal,
+                elapsedSeconds: tx.environment.elapsedSeconds(),
+                seconds: SMOKE_AFTER_GATES_SECONDS,
+              }),
+            );
+            continue;
+          }
+          console.error(`→ ${name} runs beside the gates`);
+          started.add(later);
+          beside.push([later, companion]);
         }
-        console.error(`→ ${name} runs beside the gates`);
-        started.add(later);
-        beside.push([later, companion]);
-      }
-    const outcomes = await Promise.allSettled([
-      timed(index, gate, false),
-      ...beside.map(([later, companion]) => timed(later, companion, true)),
-    ]);
-    for (const outcome of outcomes)
-      if (outcome.status === 'rejected') throw outcome.reason;
-  }
-  return { budgetMode, commands, wallSeconds: (performance.now() - startedAt) / 1_000 };
+      const outcomes = await Promise.allSettled([
+        timed(index, gate, false),
+        ...beside.map(([later, companion]) => timed(later, companion, true)),
+      ]);
+      for (const outcome of outcomes)
+        if (outcome.status === 'rejected') throw outcome.reason;
+    }
+    return {
+      budgetMode,
+      commands,
+      wallSeconds: (performance.now() - startedAt) / 1_000,
+    };
+  });
 }
 
 /** One entry per gate command: the command, the digest of its log and the log's size. */

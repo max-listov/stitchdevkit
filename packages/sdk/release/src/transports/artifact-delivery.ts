@@ -1,4 +1,12 @@
-import { copyFile, mkdir, rm, writeFile } from 'node:fs/promises';
+import {
+  copyFile,
+  lstat,
+  mkdir,
+  readlink,
+  rm,
+  symlink,
+  writeFile,
+} from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
 import { GitShaSchema } from '../../../src/index.ts';
@@ -134,19 +142,27 @@ export const ARTIFACT_STREAM_SCRIPT = [
   'COPYFILE_DISABLE=1 tar "${attributes[@]}" -cf - -C "$1" --null -T "$2" | "$3" "$4" "$5"',
 ].join('; ');
 
-/** What travels, given the files the node said it holds. */
+/** What travels, given the files and symlinks the node said it holds. */
 export function planArtifactDelivery(
   manifest: PortableArtifact,
   held: { release: string | null; held: readonly string[] },
 ): ArtifactDelivery {
   const stays = new Set(held.held);
-  const travel = manifest.files.filter((file) => !stays.has(file.path));
+  const travelFiles = manifest.files.filter((file) => !stays.has(file.path));
+  const travelSymlinks = (manifest.symlinks ?? []).filter(
+    (link) => !stays.has(link.path),
+  );
+  const totalEntries = manifest.files.length + (manifest.symlinks?.length ?? 0);
+  const travel = [
+    ...travelFiles.map((file) => file.path),
+    ...travelSymlinks.map((link) => link.path),
+  ];
   return {
-    travel: travel.map((file) => file.path),
-    travelBytes: travel.reduce((sum, file) => sum + file.bytes, 0),
-    files: manifest.files.length,
+    travel,
+    travelBytes: travelFiles.reduce((sum, file) => sum + file.bytes, 0),
+    files: totalEntries,
     bytes: manifest.files.reduce((sum, file) => sum + file.bytes, 0),
-    heldIn: travel.length === manifest.files.length ? null : held.release,
+    heldIn: travel.length === totalEntries ? null : held.release,
   };
 }
 
@@ -198,9 +214,15 @@ export async function deliverArtifactLocally(input: {
     ...TRANSPORT_ARTIFACT_METADATA,
     ...delivery.travel.map((file) => path.join(TRANSPORT_ARTIFACT_DIRECTORY, file)),
   ]) {
+    const source = path.join(input.artifactRoot, name);
     const destination = path.join(input.stagingRoot, name);
     await mkdir(path.dirname(destination), { recursive: true });
-    await copyFile(path.join(input.artifactRoot, name), destination);
+    if ((await lstat(source)).isSymbolicLink()) {
+      await rm(destination, { recursive: true, force: true });
+      await symlink(await readlink(source), destination);
+    } else {
+      await copyFile(source, destination);
+    }
   }
   return delivery;
 }

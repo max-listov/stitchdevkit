@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import type { Stats } from 'node:fs';
-import { copyFile, cp, lstat, mkdir, readFile, readlink } from 'node:fs/promises';
+import { chmod, copyFile, cp, lstat, mkdir, readFile, readlink } from 'node:fs/promises';
 import path from 'node:path';
 import {
   commandText,
@@ -10,6 +10,7 @@ import {
   runFiniteCommand,
 } from 'stitchdevkit';
 import { trackedFiles } from '../packages/sdk/src/accountability/digests.ts';
+import { withGateUmask } from './gate-umask.ts';
 
 /**
  * The tree a gate run proves, taken once at its start.
@@ -76,53 +77,68 @@ export async function takeGateSnapshot(input: {
 }): Promise<GateSnapshot> {
   const checkout = path.resolve(input.checkout);
   const target = path.resolve(input.target);
-  await git(path.dirname(target), [
-    'clone',
-    '--shared',
-    '--no-checkout',
-    '--quiet',
-    checkout,
-    target,
-  ]);
-  const gitDirectory = (await git(checkout, ['rev-parse', '--absolute-git-dir'])).trim();
-  await copyFile(path.join(gitDirectory, 'index'), path.join(target, '.git/index'));
-  for (const file of await trackedFiles(checkout)) {
-    const from = path.join(checkout, file);
-    const to = path.join(target, file);
-    /*
-     * The checkout may be edited while this runs: a file listed and then removed (the temporary
-     * half of a rename-into-place edit) is simply not part of the copy, whose own fingerprint
-     * then says exactly what was proved.
-     */
-    const found = await lstat(from).catch((error: unknown) => {
-      if (isMissing(error)) return null;
-      throw error;
-    });
-    if (!found) continue;
-    await mkdir(path.dirname(to), { recursive: true });
-    if (found.isSymbolicLink()) await cp(from, to, { verbatimSymlinks: true });
-    else
-      await copyFile(from, to).catch((error: unknown) => {
-        if (!isMissing(error)) throw error;
+  return await withGateUmask(async () => {
+    await git(path.dirname(target), [
+      'clone',
+      '--shared',
+      '--no-checkout',
+      '--quiet',
+      checkout,
+      target,
+    ]);
+    const gitDirectory = (
+      await git(checkout, ['rev-parse', '--absolute-git-dir'])
+    ).trim();
+    const targetIndex = path.join(target, '.git/index');
+    await copyFile(path.join(gitDirectory, 'index'), targetIndex);
+    await chmod(targetIndex, 0o644);
+    for (const file of await trackedFiles(checkout)) {
+      const from = path.join(checkout, file);
+      const to = path.join(target, file);
+      /*
+       * The checkout may be edited while this runs: a file listed and then removed (the temporary
+       * half of a rename-into-place edit) is simply not part of the copy, whose own fingerprint
+       * then says exactly what was proved.
+       */
+      const found = await lstat(from).catch((error: unknown) => {
+        if (isMissing(error)) return null;
+        throw error;
       });
-  }
-  const untouched = await trackedState(target);
-  const install = await runFiniteCommand({
-    argv: [process.execPath, 'install', '--frozen-lockfile'],
-    cwd: target,
-    environment: 'ambient',
-    descendants: 'terminate-after-leader',
-    output: { capture: { maxBytes: 4 * 1024 * 1024 } },
-    timeoutMs: 300_000,
-  });
-  requireExitZero(install, 'bun install in the gate snapshot');
-  const installed = await trackedState(target);
-  const changed = [...installed].filter(([file, state]) => untouched.get(file) !== state);
-  if (changed.length > 0)
-    throw new Error(
-      `gate-snapshot-install-changed-tracked: the install changed ${changed.map(([file]) => file).join(', ')}; commit what it writes (a bin's mode, a lockfile) so an install leaves the tree as it is`,
+      if (!found) continue;
+      await mkdir(path.dirname(to), { recursive: true });
+      if (found.isSymbolicLink()) await cp(from, to, { verbatimSymlinks: true });
+      else {
+        let copied = true;
+        await copyFile(from, to).catch((error: unknown) => {
+          if (isMissing(error)) {
+            copied = false;
+            return;
+          }
+          throw error;
+        });
+        if (copied) await chmod(to, found.mode & 0o111 ? 0o755 : 0o644);
+      }
+    }
+    const untouched = await trackedState(target);
+    const install = await runFiniteCommand({
+      argv: [process.execPath, 'install', '--frozen-lockfile'],
+      cwd: target,
+      environment: 'ambient',
+      descendants: 'terminate-after-leader',
+      output: { capture: { maxBytes: 4 * 1024 * 1024 } },
+      timeoutMs: 300_000,
+    });
+    requireExitZero(install, 'bun install in the gate snapshot');
+    const installed = await trackedState(target);
+    const changed = [...installed].filter(
+      ([file, state]) => untouched.get(file) !== state,
     );
-  return { root: target, fingerprint: await gateTreeFingerprint(target) };
+    if (changed.length > 0)
+      throw new Error(
+        `gate-snapshot-install-changed-tracked: the install changed ${changed.map(([file]) => file).join(', ')}; commit what it writes (a bin's mode, a lockfile) so an install leaves the tree as it is`,
+      );
+    return { root: target, fingerprint: await gateTreeFingerprint(target) };
+  });
 }
 
 /** What Git tracks of a file besides its bytes — whether it is executable — with its size for the bytes. */

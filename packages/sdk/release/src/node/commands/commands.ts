@@ -151,11 +151,6 @@ export const NODE_COMMANDS = literalTable({
     source: 'release/src/node/update/surface-update-cli.js',
     effect: 'mutate',
   },
-  originReplica: {
-    command: 'node-origin-replica',
-    source: 'release/src/node/update/origin-replica-cli.js',
-    effect: 'mutate',
-  },
   /*
    * A publication has no node — it goes to a registry, from CI — so this is not
    * a node command in the sense the others are. It is installed on nodes all

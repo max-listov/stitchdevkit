@@ -73,7 +73,6 @@ export {
   PassportCatalogSchema,
   PassportRulesSchema,
   PassportSchema,
-  RENAMED_PASSPORT_FILES,
   retiredFieldOrderMigration,
   SUPERSEDED_PASSPORT_FILES,
 } from './passport-schema.ts';

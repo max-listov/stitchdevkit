@@ -4,7 +4,7 @@ description: A signed content-addressed origin for GitHub-independent delivery o
 type: architecture
 status: active
 created: 2026-08-22
-updated: 2026-11-25 06:40 +08:00
+updated: 2026-12-01 23:27 +08:00
 ---
 
 # Internal release origin
@@ -130,13 +130,12 @@ bun run release <version>
 It refuses if the tree is dirty or `package.json` names another version, and then in order
 performs: `sudo bun scripts/release-seal.ts <HEAD> <version>` — sealing the root-owned profile with a
 check of the checkout version, one copy of the previous profile in `.bak` (each seal replaces it; there are
-no versions in the name) and an atomic replacement; `release:publish`; an independent owner approval;
-`release:replicate`; `release:owner-install`; a push of the branch and the tag;
-`release:mirror`; `status`. A failure of a mandatory stage stops the release and names the stage;
-only the mirror is an optional witness. The final status is mandatory: bad and unknown
-do not allow finishing the release wave successfully. A verified transaction confirms the publication,
-not the convergence of the whole fleet. Status checks the versions of the installed surfaces and runs a
-bounded `apps list --json` through the real resident/catalog on every declared node.
+no versions in the name) and an atomic replacement; `release:publish`; `release:owner-install`; a push of the
+branch and the tag; `release:mirror`; `reclaim`; `status`. A failure of a mandatory stage stops the release
+and names the stage; only the mirror and reclaim are optional witnesses. The final status is mandatory: bad
+and unknown do not allow finishing the release wave successfully. A verified transaction confirms the
+publication, not the convergence of the whole fleet. Status checks the publisher's channel, installed
+surfaces and bounded `apps list --json` through the real resident/catalog.
 All stages are idempotent:
 sealing the same SHA and version is a no-op, a repeated publication returns the already verified receipt, so
 after the cause is fixed the command is repeated whole. A fixed commit of the same version
@@ -260,46 +259,10 @@ would assemble one channel out of two chains — the failure would surface later
 nothing about the machine having its own store. Removing the old one is a decision on somebody's production
 host, so it is named and left to a person.
 
-Distribution is done by `bun run release:replicate`: the publishing machine pushes the store to the declared
-replicas. The staging on a replica starts empty every time and is assembled in two passes. Objects go first,
-by `rsync -rlpgoD --size-only --link-dest=<originRoot>/objects`: an object is named by its digest, so a name
-and a size the store already holds are those bytes and cost a hard link, whatever time the store gave the file
-when it copied it. The rest of the tree (channels, manifests, revocations) is small and goes by
-`rsync -a --link-dest=<originRoot>`. After adoption the staging is deleted. Adoption reads the
-staging and copies into the store, so shared inodes are not written through; `stagingRoot` must be a path
-separate from the store with a parent.
-
-The replica runs the owner source installer only on an approval (`node-owner-source-approval/v1`)
-that names its bytes, and the carrier does not issue such an approval. It is frozen by the release owner
-with the `approve` stage (`scripts/release-owner-approval.ts`): it reads the just-signed origin
-with its trust key, refuses if the channel head is not the sealed version or was not built from the
-sealed candidate, and puts `owner-approval.json` and the `owner-installer.tgz` it names beside the
-transaction record (`<stateRoot>/<version>/`). The `replicate` stage reads them with the `--owner-frozen` flag;
-a manual call still names the `--owner-approval`/`--owner-installer` pair explicitly.
-The direction is a fact of reachability, not a preference: the publishing machine can open a session to the
-nodes, the nodes cannot open one to it, and a pull scheme would work on the machines that need it least. The
-list of hosts lives on the machine (`/etc/stitchdevkit/replicas.json`), not in the repository: a list of hosts
-in the sources is wrong from the first move.
-
-A node without incoming SSH can be declared in the optional `pullReplicas`:
-`{ "socketPath": "/run/owner-wire.sock", "timeoutMs": 50000, "nodes": ["portable-node"] }`.
-This is the publisher's configuration, separate from the SSH `replicas` list. The `replicate` stage calls
-exactly `devkit-update` at each such node through the installed Wire client; paths,
-shell and additional arguments are absent from the declaration. The node uses its own
-source, trust key, native updater and check of the signed origin. The answer is accepted
-only when the version and the release digest match the independently frozen owner approval,
-with a confirmed plane version and an inventory without errors. The publication itself is already sealed
-before this call; a successful repeat of the same version is idempotent.
-
-`offline` gives a separate `deferred`: online delivery is not claimed; after returning
-the node catches up by its own installed schedule. A timeout with an unknown
-outcome, a policy refusal, a truncated answer and a different digest are stage errors, without a blind
-repeat. `--no-update` does not call pull nodes. A time of up to a minute is checked for an available
-node, not promised for a sleeping laptop.
-
-The trust key is carried over only with an explicit `--install-trust-key` — a root
-of trust delivered by the same carrier as the data is a root of trust only because
-somebody decided so.
+Remote nodes update from signed GitHub Releases: each node configures the source once via
+`devkit source --github-releases <owner/repo>` and updates itself through `devkit update` and its
+scheduled update timer (`SHA256SUMS` + Ed25519 `SHA256SUMS.sig`). `replicateReleaseOrigin` verifies
+local or offline origin copies against an explicit public key.
 
 ## Revocation, retention and recovery
 

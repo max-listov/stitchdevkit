@@ -3,7 +3,7 @@ title: Updating DevKit with one command
 description: Operator commands, the declared delivery source and the verified installation of the node's signed surface.
 status: active
 created: 2026-10-02 21:27 +07:00
-updated: 2026-11-29 18:13 +08:00
+updated: 2026-12-01 20:30 +08:00
 type: architecture
 ---
 
@@ -40,11 +40,18 @@ The signature is verified by the machine's active DevKit binding. A separate fie
 `HostAppsProfile.surfaceUpdateSource` declares where the bytes are delivered from. Delivery does
 not assign a new trust key and gives the carrier no authority to sign a release.
 
-For signed public GitHub Releases (`SHA256SUMS` + Ed25519 `SHA256SUMS.sig`, verified with the embedded release key or an explicit `--public-key` file, without requiring an `origin-profile.json`):
+For signed public GitHub Releases (`SHA256SUMS` + Ed25519 `SHA256SUMS.sig`, verified with the embedded release key, an explicit `--public-key` file, or an offline `--root-public-key` file for `release-keys.json` rotation — without requiring an `origin-profile.json`):
 
 ```bash
 devkit source --github-releases max-listov/stitchdevkit
+devkit source --github-releases max-listov/stitchdevkit --root-public-key /etc/stitchdevkit/root-public.pem
 ```
+
+Enable `--root-public-key` only after updating the node and strict profile readers to a release
+that accepts `rootPublicKeyFile`. Pull-only status observation (`devkit status --json`,
+`node-update-status/v1`) surfaces the verified key-ring state (`keyRing` / `keyRingFailure`) and any
+active tree dev build (`devBuild` / `devBuildFailure`) without introducing an outbound push channel
+to external control planes.
 
 For a signed store served as static files over HTTPS:
 

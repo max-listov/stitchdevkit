@@ -2,6 +2,7 @@ import type { TargetBindingStrategy } from '../../../src/release-availability.ts
 import type { ReleaseObservationIdentity } from '../contract/observation.ts';
 import { ReleaseInvocationFailure } from '../transports/invocation-failure.ts';
 import { LauncherObservationError } from '../transports/launcher-observation.ts';
+import { wrapReleaseCanonicalJsonError } from './canonical-json-refusal.ts';
 import {
   type MirrorOutcome,
   type ReleaseCommandResult,
@@ -233,7 +234,6 @@ export function failedReleaseResult(input: {
   targetBindingStrategy?: TargetBindingStrategy;
 }): ReleaseCommandResult {
   const finishedAt = new Date();
-  const detail = input.error instanceof Error ? input.error.message : String(input.error);
   const outcome =
     input.error instanceof ReleaseInvocationFailure ? input.error.outcome : undefined;
   const observedAttempt = outcome?.attempt;
@@ -267,6 +267,16 @@ export function failedReleaseResult(input: {
     origin?.sha === input.sha && origin.invocationId === input.invocationId
       ? origin
       : undefined;
+  const failureStage = attempt?.stage ?? observedStage ?? correlatedOrigin?.stage ?? null;
+  const wrappedError = wrapReleaseCanonicalJsonError(cause, {
+    stage: failureStage ?? input.command,
+  });
+  const detail =
+    wrappedError !== cause && wrappedError instanceof Error
+      ? wrappedError.message
+      : input.error instanceof Error
+        ? input.error.message
+        : String(input.error);
   return ReleaseCommandResultSchema.parse({
     schemaVersion: 4,
     command: input.command,
@@ -339,7 +349,7 @@ export function failedReleaseResult(input: {
       : {}),
     failure: {
       kind: 'command',
-      stage: attempt?.stage ?? observedStage ?? correlatedOrigin?.stage ?? null,
+      stage: failureStage,
       detail,
       ...(engineDetail ? { engineDetail } : {}),
     },

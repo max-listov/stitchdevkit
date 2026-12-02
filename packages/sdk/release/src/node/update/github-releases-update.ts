@@ -1,14 +1,20 @@
 import path from 'node:path';
-import { compareSemanticVersions, withRunScratch } from '../../../../src/index.ts';
+import { withRunScratch } from '../../../../src/index.ts';
 import { inspectNodeConsumerUpdateController } from '../../consumer-update/controller-install.ts';
 import type { hostAppsPlatformPaths } from '../../host-apps/paths.ts';
 import { describeFailure } from '../../terminal/failure-text.ts';
 import { readInstalledAppsVersion } from '../commands/export-inventory.ts';
 import { nodeSurfaceApply } from './apply.ts';
 import type { NodeUpdateRequest, NodeUpdateResult, NodeUpdateStage } from './contract.ts';
+import {
+  cleanupDevGenerations,
+  decideNodeUpdateWithDevBuild,
+  removeNodeDevBuild,
+} from './dev-build.ts';
 import { readNodeSurfaceHold } from './hold.ts';
 import { awaitPreviousGenerationQuiescence } from './previous-writers.ts';
 import { NodeUpdateRefusal } from './refusal.ts';
+import { writeReleaseKeyRingFloor } from './release-key-ring.ts';
 import {
   type GithubReleasesNodeUpdateSource,
   materializeGithubReleaseSuite,
@@ -47,7 +53,12 @@ export async function executeGithubReleasesUpdate(input: {
   const verifySurface = updateInput.verify ?? verifyInstalledNodeSurface;
 
   emit('delivery', 'started');
-  const head = await readGithubReleaseHead({ source, signal });
+  const head = await readGithubReleaseHead({
+    source,
+    stateRoot: paths.stateRoot,
+    ...(updateInput.now ? { now: updateInput.now } : {}),
+    signal,
+  });
   if (!state.abandoned) state.transferredBytes = head.metadataBytes;
   emit('delivery', 'completed', head.metadataBytes);
 
@@ -61,26 +72,19 @@ export async function executeGithubReleasesUpdate(input: {
   emit('verification', 'completed');
 
   const installedVersion = state.fromVersion;
-  const order =
-    installedVersion === null
-      ? 1
-      : compareSemanticVersions(head.version, installedVersion);
-
-  if (order < 0) {
-    return buildNodeUpdateResult(
-      state,
-      'origin-behind',
-      `signed GitHub Releases (${head.repository}) offers ${head.version}, which is behind installed ${installedVersion}`,
-    );
+  const decision = await decideNodeUpdateWithDevBuild({
+    paths,
+    installedVersion,
+    availableVersion: head.version,
+    offeredLabel: `${head.tagName} (${head.repository})`,
+    authorityLabel: `signed GitHub Releases (${head.repository})`,
+  });
+  if (decision.status === 'origin-behind' || decision.status === 'unavailable') {
+    return buildNodeUpdateResult(state, decision.status, decision.detail);
   }
 
-  let needsInstall = order > 0;
-  let detail =
-    installedVersion === null
-      ? `no surface is installed yet; ${head.version} is available from ${head.repository}`
-      : order > 0
-        ? `${installedVersion} -> ${head.version} (${head.repository})`
-        : `installed ${installedVersion} matches signed GitHub release ${head.tagName} (${head.repository})`;
+  let needsInstall = decision.status === 'updated';
+  let detail = decision.detail;
 
   if (!needsInstall) {
     const controller = await inspectNodeConsumerUpdateController(paths, signal);
@@ -99,6 +103,17 @@ export async function executeGithubReleasesUpdate(input: {
         });
         if (!state.abandoned) state.proof = verified;
         emit('self-verification', 'completed');
+        if (request.mode === 'apply' && head.keyRing) {
+          await writeReleaseKeyRingFloor(paths.stateRoot, {
+            schema: 'stitch-release-key-ring-floor/v1',
+            repository: head.repository,
+            rootKeyFingerprint: head.keyRing.rootKeyFingerprint,
+            version: head.keyRing.version,
+            ringSha256: head.keyRing.ringSha256,
+            verifiedKeyId: head.keyRing.verifiedKeyId,
+            recordedAt: (updateInput.now ?? new Date()).toISOString(),
+          });
+        }
         return buildNodeUpdateResult(state, 'current', detail, 'verified');
       } catch (error) {
         if (
@@ -218,6 +233,19 @@ export async function executeGithubReleasesUpdate(input: {
         });
         if (!state.abandoned) state.proof = verified;
         emit('self-verification', 'completed');
+        await removeNodeDevBuild(paths.stateRoot);
+        await cleanupDevGenerations(paths.libraryRoot);
+        if (head.keyRing) {
+          await writeReleaseKeyRingFloor(paths.stateRoot, {
+            schema: 'stitch-release-key-ring-floor/v1',
+            repository: head.repository,
+            rootKeyFingerprint: head.keyRing.rootKeyFingerprint,
+            version: head.keyRing.version,
+            ringSha256: head.keyRing.ringSha256,
+            verifiedKeyId: head.keyRing.verifiedKeyId,
+            recordedAt: (updateInput.now ?? new Date()).toISOString(),
+          });
+        }
         return buildNodeUpdateResult(state, 'updated', detail, 'verified');
       },
     );

@@ -24,6 +24,7 @@ export type NodeSurfaceApply = (input: {
   scratchRoot: string;
   targetRoot: string;
   authority?: NodeUpdateAuthority;
+  devBuildHash?: string;
   homeDirectory?: string;
   signal?: AbortSignal;
   onStage?: (stage: NodeUpdateStage, state: 'started' | 'completed') => void;
@@ -126,6 +127,7 @@ export function nodeSurfaceApply(runtime: string): NodeSurfaceApply {
           '--target-root',
           input.targetRoot,
           ...(input.authority ? ['--expected-authority', authorityFile] : []),
+          ...(input.devBuildHash ? ['--dev-build-hash', input.devBuildHash] : []),
           '--cancellation-file',
           cancellationFile,
           ...(input.homeDirectory ? ['--home-directory', input.homeDirectory] : []),

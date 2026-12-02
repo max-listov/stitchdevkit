@@ -27,7 +27,7 @@ import { prunePrepareCache, savePrepareCache } from '../engine/prepare-cache-sav
 import { measureReleaseTreeFootprint } from '../engine/release-tree-footprint.ts';
 import { batchReleaseBuilds } from '../plan/component-plan.ts';
 import { runEveryReleaseGate } from '../plan/gate-execution.ts';
-import { gibibytes } from '../terminal/gibibytes.ts';
+import { humanBytes } from '../terminal/gibibytes.ts';
 import { captureTree } from '../transports/snapshot-tree.ts';
 import { holdLocalCheckState, localCheckCacheRoot } from './local-check-cache.ts';
 import { observeLocalIndex } from './local-check-index.ts';
@@ -70,6 +70,16 @@ type LocalCheckResult = {
  * it reaches every run rather than the one whose author remembered.
  */
 const SCRATCH_PREFIX = 'devkit-local-check';
+
+/** Formats the local-check release space line using MiB for small candidates and GiB from 0.1 GiB up. */
+export function formatReleaseSpaceLine(releaseSpace: {
+  candidateBytes: number;
+  projectFloorBytes: number | null;
+  requiredFreeBytes: number;
+}): string {
+  const { candidateBytes, projectFloorBytes, requiredFreeBytes } = releaseSpace;
+  return `→ release space: the candidate takes about ${humanBytes(candidateBytes)}${projectFloorBytes === null ? '' : ` and the project keeps ${humanBytes(projectFloorBytes)} free`}; have at least ${humanBytes(requiredFreeBytes)} free on the node before releasing, more if the node's profile declares a larger floor`;
+}
 
 /**
  * Exercise current owner bytes in an isolated dependency tree. This function
@@ -347,9 +357,7 @@ async function checkLocalCandidate(
       projectFloorBytes,
       requiredFreeBytes: candidateBytes + (projectFloorBytes ?? 0),
     };
-    console.log(
-      `→ release space: the candidate takes about ${gibibytes(candidateBytes)}${projectFloorBytes === null ? '' : ` and the project keeps ${gibibytes(projectFloorBytes)} free`}; have at least ${gibibytes(releaseSpace.requiredFreeBytes)} free on the node before releasing, more if the node's profile declares a larger floor`,
-    );
+    console.log(formatReleaseSpaceLine(releaseSpace));
     const result: LocalCheckResult = {
       kind: 'local-check',
       transferable: false,

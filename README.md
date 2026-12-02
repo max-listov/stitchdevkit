@@ -37,7 +37,7 @@ Adopt StitchDevKit in this repository: read https://raw.githubusercontent.com/ma
 ```
 
 > [!TIP]
-> **LLM-native by design:** [`llms.txt`](./llms.txt) maps all 31 entrypoints, 7 CLIs and 35 architecture specs · [`AGENTS.md`](./AGENTS.md) & [`CLAUDE.md`](./CLAUDE.md) encode every invariant · `devkit-doctor --json` returns machine-readable diagnostics.
+> **LLM-native by design:** [`llms.txt`](./llms.txt) maps all 32 entrypoints, 7 CLIs and 36 architecture specs · [`AGENTS.md`](./AGENTS.md) & [`CLAUDE.md`](./CLAUDE.md) encode every invariant · `devkit-doctor --json` returns machine-readable diagnostics.
 
 ---
 
@@ -151,6 +151,19 @@ For verified standalone host tarball installation (verifies the Ed25519 signatur
 curl -fsSL https://raw.githubusercontent.com/max-listov/stitchdevkit/main/contrib/install.sh \
   | bash -s -- --prefix /usr/local/lib/stitchdevkit --version v0.294.0
 ```
+
+### Release signing key
+
+GitHub Release `SHA256SUMS` files are signed with Ed25519 (`SHA256SUMS.sig`) using the pinned release key (`keyId: stitchdevkit-release-2026-ed25519`):
+
+```text
+-----BEGIN PUBLIC KEY-----
+MCowBQYDK2VwAyEAOVrFh/nmG6zF3h77cA9CNVjP3Y96frJxSjaG4L5qd4w=
+-----END PUBLIC KEY-----
+```
+
+- **Rotation policy:** Dual-signed overlap across at least one minor release before retiring a `keyId`; public key pins are published in `README.md` and signed `manifest.json`.
+- **Offline root key ring (`stitch-release-keys/v1`):** Releases can also ship a paired `release-keys.json` + `release-keys.json.sig` signed by an offline Ed25519 root key. Pass `--root-pubkey <file>` to [`contrib/install.sh`](./contrib/install.sh) or `--root-public-key <file>` to `devkit source --github-releases` to verify key expiry, revocation, repository binding and (on `devkit update` apply) an anti-rollback floor; see [`docs/architecture/publication.md`](docs/architecture/publication.md) for the full contract.
 
 ---
 
@@ -297,7 +310,7 @@ Signed host tarball install: [`contrib/install.sh`](./contrib/install.sh) · [`d
 | **Operating & hacking** | [Vision](./docs/VISION.md) · [Boundaries](docs/architecture/package-boundaries.md) · [Release Engine](docs/architecture/release-engine.md) · [Control Plane](docs/architecture/node-control-plane.md) · [`CONTRIBUTING.md`](./CONTRIBUTING.md) · [`CLAUDE.md`](./CLAUDE.md) |
 
 <details>
-<summary>Full architecture &amp; decision reference (35 architecture docs + ADR)</summary>
+<summary>Full architecture &amp; decision reference (36 architecture docs + ADR)</summary>
 
 #### Quality, passports & repository contracts
 - [`passport.md`](docs/architecture/passport.md) — Current shape of `.passport.json`, naming history and schema/reader boundary
@@ -315,6 +328,7 @@ Signed host tarball install: [`contrib/install.sh`](./contrib/install.sh) · [`d
 - [`node-control-plane.md`](docs/architecture/node-control-plane.md) — Node-local releases, immutable serving, environment placement, routing inventory and federated actions
 - [`node-owned-logging.md`](docs/architecture/node-owned-logging.md) — Route declarations, effective-context verification, writer receipts and scanner migration
 - [`node-update.md`](docs/architecture/node-update.md) — `devkit update`, automatic Linux/macOS schedules, progress, JSON and preview
+- [`dev-delivery.md`](docs/architecture/dev-delivery.md) — Fast reversible working-tree dev delivery (`dev:deliver`, `dev:restore`, `dev:status`) with client-node isolation
 - [`release-observation.md`](docs/architecture/release-observation.md) — Stable identity, durable journal, lifecycle events, verdicts and external availability evidence
 - [`application-lifecycle-evidence.md`](docs/architecture/application-lifecycle-evidence.md) — Correlated stop-to-ready attestations independent of supervisor timing
 

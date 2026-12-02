@@ -52,17 +52,28 @@ export const NodeUpdateSourceSchema = z.discriminatedUnion('kind', [
     url: z.url({ protocol: /^https?$/ }).max(2048),
     ...TransferBudgetSchema,
   }),
-  /* Signed public GitHub Releases verified against an Ed25519 SHA256SUMS.sig key. */
-  z.strictObject({
-    kind: z.literal('github-releases'),
-    repository: z.string().regex(/^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/),
-    publicKeyFile: NodeUpdateAbsolutePathSchema.optional(),
-    apiBaseUrl: z
-      .url({ protocol: /^https?$/ })
-      .max(2048)
-      .optional(),
-    ...TransferBudgetSchema,
-  }),
+  /* Signed public GitHub Releases verified against an Ed25519 SHA256SUMS.sig key or signed key ring. */
+  z
+    .strictObject({
+      kind: z.literal('github-releases'),
+      repository: z.string().regex(/^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/),
+      publicKeyFile: NodeUpdateAbsolutePathSchema.optional(),
+      rootPublicKeyFile: NodeUpdateAbsolutePathSchema.optional(),
+      apiBaseUrl: z
+        .url({ protocol: /^https?$/ })
+        .max(2048)
+        .optional(),
+      ...TransferBudgetSchema,
+    })
+    .superRefine((value, context) => {
+      if (value.publicKeyFile !== undefined && value.rootPublicKeyFile !== undefined) {
+        context.addIssue({
+          code: 'custom',
+          path: ['rootPublicKeyFile'],
+          message: 'publicKeyFile and rootPublicKeyFile are mutually exclusive',
+        });
+      }
+    }),
 ]);
 export type NodeUpdateSource = z.infer<typeof NodeUpdateSourceSchema>;
 

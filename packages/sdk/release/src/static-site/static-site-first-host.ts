@@ -40,6 +40,7 @@ async function nodeChecks(
   config: ReleaseDeployConfig,
   domains: readonly string[],
   executables: { ssh?: string; scp?: string } | undefined,
+  prepare: boolean,
 ): Promise<StaticSiteHostCheck[]> {
   const head = (
     await runStageCommand({
@@ -51,6 +52,18 @@ async function nodeChecks(
       output: { capture: { maxBytes: STAGE_OUTPUT_MAX_BYTES }, exit: 'require-zero' },
     })
   ).stdout;
+  if (prepare) {
+    const prepared = await runServingRunner({
+      config,
+      sha: head,
+      command: buildRemoteShellCommand(['prepare-first-host']),
+      lock: true,
+      purpose: 'first-host prepare',
+      ...(executables ? { executables } : {}),
+    });
+    if (prepared.exitCode !== 0)
+      throw new Error(`first-host-prepare-failed: ${prepared.stderr || prepared.stdout}`);
+  }
   const asked = await runServingRunner({
     config,
     sha: head,
@@ -75,7 +88,8 @@ async function nodeChecks(
  *
  * The question is answered by the release's own runner, staged on the node exactly as a deploy
  * stages it and removed afterwards: the node reads its own profile, its own nginx and its own
- * disk, with the code that will later install the route. Nothing on the node is changed.
+ * disk, with the code that will later install the route. Nothing on the node is changed unless
+ * `--prepare` is passed to create the bare repository and empty product release registry.
  */
 export async function runStaticSiteFirstHostCommand(input: {
   config: ReleaseDeployConfig;
@@ -83,8 +97,12 @@ export async function runStaticSiteFirstHostCommand(input: {
   executables?: { ssh?: string; scp?: string };
   write?: (line: string) => void;
 }): Promise<StaticSiteHostReadiness> {
-  if ((input.args ?? []).length > 0)
-    throw new Error('static site first-host command accepts no paths or commands');
+  const args = input.args ?? [];
+  const prepare = args.length === 1 && args[0] === '--prepare';
+  if (args.length > 0 && !prepare)
+    throw new Error(
+      'static site first-host command accepts no paths or commands (only optional --prepare)',
+    );
   const { config } = input;
   const domains = declaredSiteDomains(config);
   if (domains.length === 0)
@@ -126,7 +144,7 @@ export async function runStaticSiteFirstHostCommand(input: {
             remediation: `Install ${absent.join(', ') || 'bun, git and tar'} on ${config.project.sshHost} where a non-interactive shell finds them`,
           },
         ]
-      : await nodeChecks(config, domains, input.executables);
+      : await nodeChecks(config, domains, input.executables, prepare);
   const checks = [...producer, ...node];
   const readiness = StaticSiteHostReadinessSchema.parse({
     schema: 'static-site-host-readiness/v1',

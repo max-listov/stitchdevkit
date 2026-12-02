@@ -9,10 +9,7 @@ import {
 } from '../process/process-activation.ts';
 import type { ProcessActivationOperationTiming } from '../process/process-activation-stop.ts';
 import { sameInstance } from '../process/process-binding.ts';
-import {
-  exactEnvironment,
-  hasAuthenticatedPriorReleasePrefix,
-} from '../runtime/generation-read.ts';
+import { exactEnvironment } from '../runtime/generation-read.ts';
 import { createRevisionBoundSystemdUnit } from '../supervisor/systemd-boot-binding.ts';
 import type {
   SystemdUnitInstallCheckpoint,
@@ -94,17 +91,12 @@ async function writeUnitsAndBindings(
       if (!driver.installUnit) {
         throw new Error(`Systemd driver cannot install managed unit: ${unit}`);
       }
-      const allowPriorManifestKey = await hasAuthenticatedPriorReleasePrefix(
-        name,
-        binding,
-      );
       const desired = createRevisionBoundSystemdUnit({
         project: context.project,
         releaseSha: context.sha,
         processName: name,
         binding: processBinding,
         ...(context.issuedPorts ? { issuedPorts: context.issuedPorts } : {}),
-        ...(allowPriorManifestKey ? { allowPriorManifestKey: true } : {}),
       });
       if (!desired) throw new Error(`Managed systemd unit is missing: ${unit}`);
       activation.installedUnits.set(

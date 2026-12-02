@@ -1,10 +1,10 @@
 ---
 title: Repository passport
-description: The current form of `.passport.json` — what it holds, why the document is called a passport, how the former name moves over and where the boundary between the schema and the reading lies.
+description: The current form of `.passport.json` — what it holds, why the document is called a passport, why superseded filenames are refused and where the boundary between the schema and the reading lies.
 type: architecture
 status: active
 created: 2026-09-15
-updated: 2026-11-25 15:56 +08:00
+updated: 2026-12-01 23:27 +08:00
 ---
 
 # Repository passport
@@ -21,25 +21,15 @@ collector, the hub, the content inspection and the release read.
 The name stays hidden (`.passport.json`): it is metadata of the checkout root, and its place is
 among the other dotfiles, not on the first screen of the README.
 
-### Moving the former name
+### Superseded file names
 
-`.repository.json` is on the list of names that are **not read**, and it is the only one whose
-content moves over unchanged — which is why its refusal names a command rather than a map of fields:
+`.repository.json`, `.backlog-contract.json` and `quality.config.json` are on `SUPERSEDED_PASSPORT_FILES`
+and are **refused rather than read**. Every repository declares itself solely in `.passport.json`.
 
-```
-devkit-quality passport --migrate <repository root>
-```
-
-The command renames the file, compares the sha256 before and after, reads the passport back and only
-then reports. Without `--migrate` it says what it would do and touches nothing. Both names side by
-side are a refusal: which of the two documents is the passport is for a person to decide. The command
-does not touch the git index — the rename is visible in `git status`, and the owner commits it.
-
-The reason the former name is not read for a single day: the accepted form of compatibility here is a
-second name for one thing, which is exactly the defect the document was rid of. Silently reading the
-old name is more dangerous than a refusal: three readers treat "no declaration" as "the repository
-declares nothing", apply the defaults and report green over rules that have simply stopped being
-read.
+Superseded filenames are refused rather than dual-read: compatibility by dual-reading creates a second
+name for one thing, which is the defect the passport exists to end. Silently ignoring a superseded name is
+more dangerous than refusing it: readers treat "no declaration" as defaults and report green over rules that
+stopped being read.
 
 ## What the file answers
 
@@ -142,7 +132,7 @@ compared with:
 - `created` (the default) — the field must be carried by work written from the threshold on; the old
   backlog stays as it was;
 - `updated` — the field must be carried by every open task edited from the threshold on, so it
-  reaches the old backlog with each edit; a closed task is no longer edited and is not
+  reaches the old backlog with each edit; a closed task is never edited and is not
   asked.
 
 A task without the date the basis reads falls under the rule: nothing places it before the

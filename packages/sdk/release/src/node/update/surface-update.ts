@@ -3,7 +3,6 @@ import { writeFileAtomic } from 'stitchkit/files';
 import { z } from 'zod';
 import type { ReleaseOriginReadOutcome, RunScratch } from '../../../../src/index.ts';
 import {
-  compareSemanticVersions,
   materializeReleaseOriginSuite,
   mkdirExactMode,
   readConsumerOriginProfile,
@@ -21,6 +20,11 @@ import { readInstalledAppsVersion } from '../commands/export-inventory.ts';
 import { withNodeStateLock } from '../state-lock.ts';
 import { type NodeSurfaceApply, nodeSurfaceApply } from './apply.ts';
 import type { NodeUpdateStage } from './contract.ts';
+import {
+  cleanupDevGenerations,
+  decideNodeUpdateWithDevBuild,
+  removeNodeDevBuild,
+} from './dev-build.ts';
 import {
   type NodeSurfaceHold,
   NodeSurfaceHoldReadError,
@@ -72,11 +76,6 @@ export const NodeSurfaceUpdateSchema = z.strictObject({
 });
 export type NodeSurfaceUpdate = z.infer<typeof NodeSurfaceUpdateSchema>;
 
-/** The surface runs the version the authority offers: it moved there, or was already there. */
-export function nodeSurfaceConverged(update: NodeSurfaceUpdate): boolean {
-  return update.status === 'updated' || update.status === 'current';
-}
-
 export function nodeSurfaceUpdatePath(stateRoot: string): string {
   return path.join(path.resolve(stateRoot), 'surface-update.json');
 }
@@ -89,33 +88,6 @@ async function writeJsonAtomically(target: string, value: unknown): Promise<void
 interface UpdateDecision {
   status: NodeSurfaceUpdate['status'];
   detail: string;
-}
-
-/** The part that decides, kept apart from the part that installs. */
-function decide(input: {
-  installedVersion: string | null;
-  availableVersion: string;
-}): UpdateDecision {
-  if (input.installedVersion === null) {
-    return { status: 'updated', detail: 'no surface is installed yet' };
-  }
-  const order = compareSemanticVersions(input.availableVersion, input.installedVersion);
-  if (order === 0) {
-    return {
-      status: 'current',
-      detail: `installed ${input.installedVersion} is what the authority offers`,
-    };
-  }
-  if (order < 0) {
-    return {
-      status: 'origin-behind',
-      detail: `the authority offers ${input.availableVersion}, which is behind the installed ${input.installedVersion}`,
-    };
-  }
-  return {
-    status: 'updated',
-    detail: `${input.installedVersion} -> ${input.availableVersion}`,
-  };
 }
 
 export async function updateNodeSurface(input: {
@@ -272,7 +244,11 @@ export async function updateNodeSurfaceUnderAdmission(
     });
   }
   const availableVersion = head.manifest.version;
-  let decision = decide({ installedVersion, availableVersion });
+  let decision: UpdateDecision = await decideNodeUpdateWithDevBuild({
+    paths: { libraryRoot, stateRoot },
+    installedVersion,
+    availableVersion,
+  });
   /*
    * The version is the one offered, and the program that runs a consumer update is not the one the
    * node recorded: the runtime was replaced under it. Only the installer records it, so the release
@@ -425,6 +401,8 @@ export async function updateNodeSurfaceUnderAdmission(
           ...(input.homeDirectory ? { homeDirectory: input.homeDirectory } : {}),
         });
         input.onStage?.('self-verification', 'completed');
+        await removeNodeDevBuild(stateRoot);
+        await cleanupDevGenerations(libraryRoot);
         const result = NodeSurfaceUpdateSchema.parse({
           ...answer({
             status: 'updated',

@@ -314,6 +314,7 @@ describe('golden managed application release', () => {
       ['runtime-root', 'conflicting'],
       ['state-root', 'missing'],
       ['executables', 'missing'],
+      ['git-version', 'ready'],
       ['supervisor-binding', 'ready'],
     ]);
     expect(

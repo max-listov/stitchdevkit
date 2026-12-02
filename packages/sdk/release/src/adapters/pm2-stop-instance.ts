@@ -1,18 +1,10 @@
 import { z } from 'zod';
 import { canonicalDigest } from '../../../src/index.ts';
-import { readObservedReleaseBinding } from '../contract/release-environment-prefix.ts';
-
-const PriorReleaseBindingSchema = z.strictObject({
-  prefix: z.string().min(1),
-  sha: z.string().min(1),
-  releaseRoot: z.string().min(1),
-});
 
 export const Pm2StopRowSchema = z.object({
   name: z.string(),
   pid: z.number().int().nonnegative(),
   pm_id: z.number().int().nonnegative(),
-  priorReleaseBinding: PriorReleaseBindingSchema.optional(),
   pm2_env: z.object({
     status: z.string(),
     exit_code: z.number().int().nullable().optional(),
@@ -30,41 +22,20 @@ export const Pm2StopRowSchema = z.object({
 });
 export type Pm2StopRow = z.infer<typeof Pm2StopRowSchema>;
 
-const RawStopRowEnvelopeSchema = z.looseObject({
-  priorReleaseBinding: z.unknown().optional(),
-  pm2_env: z.looseObject({}),
-});
-
-/** Attach a complete prior-prefix release binding from raw `pm2_env` before stripping unknown keys. */
-function withPriorReleaseBinding(raw: unknown): unknown {
-  const envelope = RawStopRowEnvelopeSchema.safeParse(raw);
-  if (!envelope.success || envelope.data.priorReleaseBinding !== undefined) return raw;
-  const observed = readObservedReleaseBinding(envelope.data.pm2_env);
-  if (!observed || observed.canonical) return raw;
-  return {
-    ...envelope.data,
-    priorReleaseBinding: {
-      prefix: observed.prefix,
-      sha: observed.sha,
-      releaseRoot: observed.releaseRoot,
-    },
-  };
-}
-
 export function parsePm2StopRow(raw: unknown): Pm2StopRow {
-  return Pm2StopRowSchema.parse(withPriorReleaseBinding(raw));
+  return Pm2StopRowSchema.parse(raw);
 }
 
 export function safeParsePm2StopRow(raw: unknown) {
-  return Pm2StopRowSchema.safeParse(withPriorReleaseBinding(raw));
+  return Pm2StopRowSchema.safeParse(raw);
 }
 
 export function pm2StopRowReleaseSha(row: Pm2StopRow): string | undefined {
-  return row.pm2_env.DEVKIT_RELEASE_SHA ?? row.priorReleaseBinding?.sha;
+  return row.pm2_env.DEVKIT_RELEASE_SHA;
 }
 
 export function pm2StopRowReleaseRoot(row: Pm2StopRow): string | undefined {
-  return row.pm2_env.DEVKIT_RELEASE_ROOT ?? row.priorReleaseBinding?.releaseRoot;
+  return row.pm2_env.DEVKIT_RELEASE_ROOT;
 }
 
 export function stopInstanceDigest(row: Pm2StopRow): string {
@@ -73,7 +44,6 @@ export function stopInstanceDigest(row: Pm2StopRow): string {
     name: row.name,
     pmId: row.pm_id,
     definition,
-    ...(row.priorReleaseBinding ? { priorReleaseBinding: row.priorReleaseBinding } : {}),
   });
 }
 

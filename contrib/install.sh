@@ -29,6 +29,7 @@ Options:
   --prefix <dir>            Install root (default: ~/.local/share/stitchdevkit)
   --bin-dir <dir>           Shim directory for `devkit` (default: ~/.local/bin, or <prefix>/bin when --prefix is set alone)
   --pubkey <file>           Ed25519 SPKI public key PEM override (default: pinned key, or DEVKIT_RELEASE_PUBKEY_FILE)
+  --root-pubkey <file>      Offline Ed25519 root public key PEM for signed release-keys.json rotation (or DEVKIT_RELEASE_ROOT_PUBKEY_FILE)
   --repo <owner/name>       GitHub repository (default: max-listov/stitchdevkit)
   --no-install-bun          Never install Bun automatically (default behavior; warns if Bun is absent)
   --no-install-deps         Skip installing package production dependencies into <prefix>/package/node_modules
@@ -39,6 +40,7 @@ EOF
 }
 
 PUBKEY="${DEVKIT_RELEASE_PUBKEY_FILE:-}"
+ROOT_PUBKEY="${DEVKIT_RELEASE_ROOT_PUBKEY_FILE:-}"
 PREFIX=""
 PREFIX_EXPLICIT=0
 BIN_DIR=""
@@ -57,6 +59,11 @@ while [ "$#" -gt 0 ]; do
     --pubkey)
       [ "$#" -ge 2 ] || { echo "error: --pubkey requires a value" >&2; exit 2; }
       PUBKEY="$2"
+      shift 2
+      ;;
+    --root-pubkey)
+      [ "$#" -ge 2 ] || { echo "error: --root-pubkey requires a value" >&2; exit 2; }
+      ROOT_PUBKEY="$2"
       shift 2
       ;;
     --prefix)
@@ -306,8 +313,16 @@ if [ "$UNINSTALL" -eq 1 ]; then
   exit 0
 fi
 
+if [ -n "$PUBKEY" ] && [ -n "$ROOT_PUBKEY" ]; then
+  echo "error: pass either --pubkey or --root-pubkey, not both" >&2
+  exit 2
+fi
 if [ -n "$PUBKEY" ] && [ ! -f "$PUBKEY" ]; then
   echo "error: Ed25519 public key file not found: $PUBKEY" >&2
+  exit 2
+fi
+if [ -n "$ROOT_PUBKEY" ] && [ ! -f "$ROOT_PUBKEY" ]; then
+  echo "error: Ed25519 root public key file not found: $ROOT_PUBKEY" >&2
   exit 2
 fi
 if [ -n "$LOCAL_DIR" ] && [ -n "$VERSION" ]; then
@@ -352,6 +367,135 @@ curl_fetch() {
       exit 3
     fi
   fi
+}
+
+# Fetch an optional asset: returns 0 if downloaded, 1 if HTTP 404, exits 3 on any other error.
+curl_fetch_optional() {
+  _cfo_url="$1"
+  _cfo_dest="$2"
+  _cfo_code=""
+  if [ "$ALLOW_LOOPBACK_HTTP" -eq 1 ] && [ -n "$BASE_URL_OVERRIDE" ]; then
+    _cfo_code="$(curl --proto '=https,=http' --proto-redir '=https,=http' -sSL -o "$_cfo_dest" -w '%{http_code}' "$_cfo_url")" || {
+      rm -f "$_cfo_dest"
+      echo "error: failed to download $_cfo_url" >&2
+      exit 3
+    }
+  else
+    _cfo_code="$(curl --proto '=https' --proto-redir '=https' -sSL -o "$_cfo_dest" -w '%{http_code}' "$_cfo_url")" || {
+      rm -f "$_cfo_dest"
+      echo "error: failed to download $_cfo_url" >&2
+      exit 3
+    }
+  fi
+  if [ "$_cfo_code" = "200" ]; then
+    return 0
+  fi
+  rm -f "$_cfo_dest"
+  if [ "$_cfo_code" = "404" ]; then
+    return 1
+  fi
+  echo "error: unexpected HTTP $_cfo_code fetching $_cfo_url" >&2
+  exit 3
+}
+
+verify_key_ring_and_signature() {
+  _vkr_ring="$1"
+  _vkr_ring_sig="$2"
+  _vkr_root_pub="$3"
+  _vkr_sums="$4"
+  _vkr_sums_sig="$5"
+  _vkr_repo="$6"
+  _vkr_now="${DEVKIT_KEY_RING_NOW:-}"
+  _vkr_script='
+    const crypto = require("node:crypto");
+    const fs = require("node:fs");
+    const [ringPath, ringSigPath, rootPubPath, sumsPath, sumsSigPath, expectedRepo, nowOverride] = process.argv.slice(1);
+    const fail = (msg) => { process.stderr.write("error: " + msg + "\n"); process.exit(3); };
+    const ringBytes = fs.readFileSync(ringPath);
+    const ringSig = fs.readFileSync(ringSigPath);
+    const rootPub = fs.readFileSync(rootPubPath, "utf8");
+    const sumsBytes = fs.readFileSync(sumsPath);
+    const sumsSig = fs.readFileSync(sumsSigPath);
+    let rootKey;
+    try {
+      rootKey = crypto.createPublicKey(rootPub);
+      if (rootKey.asymmetricKeyType !== "ed25519") fail("root key is not ed25519");
+    } catch { fail("invalid root public key"); }
+    if (!crypto.verify(null, ringBytes, rootKey, ringSig)) {
+      fail("Ed25519 signature verification failed for release-keys.json.sig");
+    }
+    let ring;
+    try { ring = JSON.parse(ringBytes.toString("utf8")); } catch { fail("invalid release-keys.json"); }
+    if (!ring || typeof ring !== "object" || ring.schema !== "stitch-release-keys/v1" || ring.tool !== "stitchdevkit") {
+      fail("invalid release-keys.json schema");
+    }
+    if (!Number.isInteger(ring.version) || ring.version <= 0) {
+      fail("invalid release-keys.json version");
+    }
+    if (ring.repository !== expectedRepo) {
+      fail("release-keys.json repository mismatch (got " + ring.repository + ", expected " + expectedRepo + ")");
+    }
+    const nowMs = nowOverride ? Date.parse(nowOverride) : Date.now();
+    if (!Number.isFinite(nowMs)) fail("invalid DEVKIT_KEY_RING_NOW timestamp");
+    const issuedMs = Date.parse(ring.issuedAt);
+    const expiresMs = Date.parse(ring.expiresAt);
+    if (!Number.isFinite(issuedMs) || !Number.isFinite(expiresMs) || issuedMs >= expiresMs) {
+      fail("invalid release-keys.json validity window");
+    }
+    if (nowMs < issuedMs) fail("release-keys.json is not yet valid");
+    if (nowMs > expiresMs) fail("release-keys.json has expired");
+    if (!Array.isArray(ring.keys) || ring.keys.length === 0) fail("release-keys.json has no keys");
+    if (!Array.isArray(ring.revokedKeyIds)) fail("release-keys.json revokedKeyIds must be an array");
+    const revoked = new Set();
+    for (const id of ring.revokedKeyIds) {
+      if (typeof id !== "string" || id.length === 0) fail("invalid entry in release-keys.json revokedKeyIds");
+      revoked.add(id);
+    }
+    const seenKeyIds = new Set();
+    for (const entry of ring.keys) {
+      if (!entry || typeof entry !== "object" || typeof entry.keyId !== "string" || entry.keyId.length === 0) {
+        fail("release-keys.json contains a key with missing keyId");
+      }
+      if (seenKeyIds.has(entry.keyId)) fail("duplicate keyId in release-keys.json: " + entry.keyId);
+      seenKeyIds.add(entry.keyId);
+      if (entry.status !== "active" && entry.status !== "revoked") {
+        fail("invalid key status in release-keys.json for " + entry.keyId);
+      }
+    }
+    let matchedFailure = null;
+    for (const entry of ring.keys) {
+      let ok = false;
+      try {
+        const pub = crypto.createPublicKey(entry.publicKeyPem);
+        if (pub.asymmetricKeyType === "ed25519") ok = crypto.verify(null, sumsBytes, pub, sumsSig);
+      } catch { ok = false; }
+      if (!ok) continue;
+      if (entry.status !== "active" || revoked.has(entry.keyId)) {
+        matchedFailure = matchedFailure || ("signing key " + entry.keyId + " is revoked");
+        continue;
+      }
+      const nb = Date.parse(entry.notBefore);
+      const na = Date.parse(entry.notAfter);
+      if (!Number.isFinite(nb) || !Number.isFinite(na) || nb >= na) {
+        matchedFailure = matchedFailure || ("signing key " + entry.keyId + " has invalid validity window");
+        continue;
+      }
+      if (nowMs < nb) { matchedFailure = matchedFailure || ("signing key " + entry.keyId + " is not yet valid"); continue; }
+      if (nowMs > na) { matchedFailure = matchedFailure || ("signing key " + entry.keyId + " has expired"); continue; }
+      process.exit(0);
+    }
+    fail(matchedFailure || "SHA256SUMS.sig does not match any active key in release-keys.json");
+  '
+  if command -v bun >/dev/null 2>&1; then
+    bun -e "$_vkr_script" "$_vkr_ring" "$_vkr_ring_sig" "$_vkr_root_pub" "$_vkr_sums" "$_vkr_sums_sig" "$_vkr_repo" "$_vkr_now"
+    return $?
+  fi
+  if command -v node >/dev/null 2>&1; then
+    node -e "$_vkr_script" "$_vkr_ring" "$_vkr_ring_sig" "$_vkr_root_pub" "$_vkr_sums" "$_vkr_sums_sig" "$_vkr_repo" "$_vkr_now"
+    return $?
+  fi
+  echo "error: Bun or Node is required to verify signed release-keys.json key rings" >&2
+  return 3
 }
 
 verify_ed25519_signature() {
@@ -487,6 +631,7 @@ if [ -z "$PUBKEY" ]; then
   printf '%s\n' "$DEFAULT_RELEASE_PUBLIC_KEY_PEM" > "$PUBKEY"
 fi
 
+HAS_KEY_RING=0
 if [ -n "$LOCAL_DIR" ]; then
   if [ ! -d "$LOCAL_DIR" ]; then
     echo "error: release directory does not exist: $LOCAL_DIR" >&2
@@ -498,6 +643,19 @@ if [ -n "$LOCAL_DIR" ]; then
   fi
   cp "$LOCAL_DIR/SHA256SUMS" "$WORKDIR/SHA256SUMS"
   cp "$LOCAL_DIR/SHA256SUMS.sig" "$WORKDIR/SHA256SUMS.sig"
+  _kr_json_present=0
+  _kr_sig_present=0
+  [ -f "$LOCAL_DIR/release-keys.json" ] && _kr_json_present=1
+  [ -f "$LOCAL_DIR/release-keys.json.sig" ] && _kr_sig_present=1
+  if [ "$_kr_json_present" -ne "$_kr_sig_present" ]; then
+    echo "error: incomplete key ring in $LOCAL_DIR (release-keys.json and release-keys.json.sig must both be present)" >&2
+    exit 3
+  fi
+  if [ "$_kr_json_present" -eq 1 ]; then
+    cp "$LOCAL_DIR/release-keys.json" "$WORKDIR/release-keys.json"
+    cp "$LOCAL_DIR/release-keys.json.sig" "$WORKDIR/release-keys.json.sig"
+    HAS_KEY_RING=1
+  fi
 else
   if ! command -v curl >/dev/null 2>&1; then
     echo "error: curl is required for GitHub Releases download" >&2
@@ -525,12 +683,43 @@ else
   fi
   curl_fetch "$BASE_URL/SHA256SUMS" "$WORKDIR/SHA256SUMS"
   curl_fetch "$BASE_URL/SHA256SUMS.sig" "$WORKDIR/SHA256SUMS.sig"
+  if [ -n "$ROOT_PUBKEY" ]; then
+    curl_fetch "$BASE_URL/release-keys.json" "$WORKDIR/release-keys.json"
+    curl_fetch "$BASE_URL/release-keys.json.sig" "$WORKDIR/release-keys.json.sig"
+    HAS_KEY_RING=1
+  else
+    _kr_json_present=0
+    _kr_sig_present=0
+    if curl_fetch_optional "$BASE_URL/release-keys.json" "$WORKDIR/release-keys.json"; then
+      _kr_json_present=1
+    fi
+    if curl_fetch_optional "$BASE_URL/release-keys.json.sig" "$WORKDIR/release-keys.json.sig"; then
+      _kr_sig_present=1
+    fi
+    if [ "$_kr_json_present" -ne "$_kr_sig_present" ]; then
+      echo "error: incomplete key ring at $BASE_URL (release-keys.json and release-keys.json.sig must both be present)" >&2
+      exit 3
+    fi
+    if [ "$_kr_json_present" -eq 1 ]; then
+      HAS_KEY_RING=1
+    fi
+  fi
 fi
 
 # 1. Verify Ed25519 signature over SHA256SUMS BEFORE downloading or trusting any release archive.
-if ! verify_ed25519_signature "$WORKDIR/SHA256SUMS" "$WORKDIR/SHA256SUMS.sig" "$PUBKEY"; then
-  echo "error: Ed25519 signature verification failed for SHA256SUMS.sig (keyId: $DEFAULT_RELEASE_KEY_ID)" >&2
-  exit 3
+if [ -n "$ROOT_PUBKEY" ]; then
+  if [ "$HAS_KEY_RING" -ne 1 ]; then
+    echo "error: --root-pubkey requires release-keys.json and release-keys.json.sig" >&2
+    exit 3
+  fi
+  if ! verify_key_ring_and_signature "$WORKDIR/release-keys.json" "$WORKDIR/release-keys.json.sig" "$ROOT_PUBKEY" "$WORKDIR/SHA256SUMS" "$WORKDIR/SHA256SUMS.sig" "$REPO"; then
+    exit 3
+  fi
+else
+  if ! verify_ed25519_signature "$WORKDIR/SHA256SUMS" "$WORKDIR/SHA256SUMS.sig" "$PUBKEY"; then
+    echo "error: Ed25519 signature verification failed for SHA256SUMS.sig (keyId: $DEFAULT_RELEASE_KEY_ID)" >&2
+    exit 3
+  fi
 fi
 
 TARBALL_NAME="$(awk '/\.tgz$/ { print $2; exit }' "$WORKDIR/SHA256SUMS")"

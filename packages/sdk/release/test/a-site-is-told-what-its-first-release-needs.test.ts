@@ -85,6 +85,7 @@ test('a node with nothing prepared is told every gap at once, with what to run',
     ),
   ).toEqual({
     repository: 'missing',
+    'git-version': 'ready',
     'runtime-root': 'missing',
     'domain-grant': 'missing',
     'route-logging': 'ready',
@@ -126,7 +127,7 @@ test('a hand-written vhost is named with its digest, and the grant that takes it
     ready.checks
       .filter((check) => check.id !== 'served-directory')
       .map((check) => check.status),
-  ).toEqual(['ready', 'ready', 'ready', 'ready']);
+  ).toEqual(['ready', 'ready', 'ready', 'ready', 'ready']);
   expect(ready.checks.find((check) => check.id === 'domain-grant')?.detail).toBe(
     `landing.invalid is granted to this deployment, taking over ${handWritten} with nothing it did lost`,
   );

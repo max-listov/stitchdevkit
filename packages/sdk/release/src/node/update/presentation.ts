@@ -114,6 +114,16 @@ export function renderNodeUpdateStatus(status: NodeUpdateStatus): string {
     `Updates: ${status.hold ? `held · ${sanitizeTerminalText(status.hold.reason)}` : 'allowed'}\n` +
     `Automatic updates: ${automaticState(status.automaticUpdates)}\n` +
     `Last result: ${status.lastUpdate?.status ?? status.lastReceipt}${status.lastReceiptFailure ? ` (${sanitizeTerminalText(status.lastReceiptFailure)})` : ''}\n` +
+    (status.keyRing
+      ? `Release key ring: v${status.keyRing.version} · key ${sanitizeTerminalText(status.keyRing.verifiedKeyId)}\n`
+      : status.keyRingFailure
+        ? `Release key ring: unreadable (${sanitizeTerminalText(status.keyRingFailure)})\n`
+        : '') +
+    (status.devBuild
+      ? `Dev build: ${sanitizeTerminalText(status.devBuild.generationName)} · hash ${status.devBuild.buildHash.slice(0, 12)} · previous release ${status.devBuild.previousReleaseVersion ?? 'none'} (restore: bun run dev:restore)\n`
+      : status.devBuildFailure
+        ? `Dev build: unreadable (${sanitizeTerminalText(status.devBuildFailure)})\n`
+        : '') +
     (status.consumerUpdateController?.status === 'stale'
       ? `Consumer update: the controller is stale · ${sanitizeTerminalText(status.consumerUpdateController.detail ?? '')}\n`
       : '')

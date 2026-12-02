@@ -10,7 +10,6 @@ import {
   readNodeSurfaceHold,
   releaseNodeSurfaceHold,
 } from '../src/node/update/hold.ts';
-import { runNodeOriginReplica } from '../src/node/update/origin-replica-cli.ts';
 import {
   nodeSurfaceUpdatePath,
   updateNodeSurface,
@@ -425,87 +424,6 @@ describe('a node that notices a release', () => {
 
     expect(result.status).toBe('unavailable');
     expect(result.resolvesFrom).toBe('signed-origin');
-  });
-});
-
-/**
- * Getting a machine its store and its authority in one step.
- *
- * Binding through the installer means recompiling fifteen standalone binaries —
- * minutes on a small node — in order to write one small file, and a mechanism
- * that expensive is one an operator postpones. Every machine in the measured
- * fleet was unbound, which is what postponing it looks like.
- */
-describe('a machine that receives a store and adopts it', () => {
-  test('adoption binds the machine and the update then has an authority', async () => {
-    const machine = await createUpdateNode('1.0.0');
-    const delivered = path.join(machine.root, 'delivered');
-    await offerUpdateRelease({
-      root: machine.root,
-      originRoot: delivered,
-      privateKeyPem: machine.privateKeyPem,
-      publicKeyPem: machine.publicKeyPem,
-      version: '2.0.0',
-    });
-    let printed = '';
-
-    await runNodeOriginReplica({
-      args: [
-        '--from',
-        delivered,
-        '--to',
-        machine.originRoot,
-        '--trust-key',
-        machine.publicKeyPath,
-        '--bind',
-      ],
-      platform: 'linux',
-      targetRoot: machine.targetRoot,
-      write: (value) => {
-        printed = value;
-      },
-    });
-
-    const answer = JSON.parse(printed);
-    expect(answer.status).toBe('replicated');
-    expect(answer.binding.status).toBe('bound');
-    /* And the node that had no authority a moment ago now has one to update from. */
-    const result = await updateNodeSurface({
-      ...updateNodeLocation(machine),
-      dryRun: true,
-    });
-    expect(result.status).toBe('available');
-    expect(result.availableVersion).toBe('2.0.0');
-  });
-
-  /* The same refusal the installer applies, in the cheaper place. */
-  test('adopting a store that offers less than the node runs does not bind it', async () => {
-    const machine = await createUpdateNode('9.0.0');
-    const delivered = path.join(machine.root, 'delivered');
-    await offerUpdateRelease({
-      root: machine.root,
-      originRoot: delivered,
-      privateKeyPem: machine.privateKeyPem,
-      publicKeyPem: machine.publicKeyPem,
-      version: '2.0.0',
-    });
-
-    await expect(
-      runNodeOriginReplica({
-        args: [
-          '--from',
-          delivered,
-          '--to',
-          machine.originRoot,
-          '--trust-key',
-          machine.publicKeyPath,
-          '--bind',
-        ],
-        platform: 'linux',
-        targetRoot: machine.targetRoot,
-        write: () => undefined,
-      }),
-    ).rejects.toThrow('behind');
   });
 });
 

@@ -4,7 +4,7 @@ description: The format of the single lockstep wave of StitchDevKit and the fail
 type: architecture
 status: active
 created: 2026-08-09
-updated: 2026-11-27 17:37 +08:00
+updated: 2026-12-01 23:27 +08:00
 ---
 
 # Release suite
@@ -286,8 +286,8 @@ only by the owner transaction; GitHub remains a mirror and a CI witness.
 
 ## Release steps: what each one closes and what is decided
 
-A release is `bun run release <version>` (the stages `seal`, `publish`, `push-branch`, `push-tag`, `approve`,
-`replicate`, `owner-install`, `mirror`, `status`), and `publish` is a transaction with nine recorded states.
+A release is `bun run release <version>` (the stages `seal`, `publish`, `owner-install`, `push-branch`,
+`push-tag`, `mirror`, `reclaim`, `status`), and `publish` is a transaction with nine recorded states.
 The table names each step, the threat it closes and the decision. The decision is `keep` if the step is
 checked by the release's consumers or it alone holds its boundary, `simplified` if what was superfluous was
 its repetition.
@@ -316,7 +316,6 @@ its repetition.
 | signed receipt | attestation of the gates' digest, idempotent repeat | keep: the digest is part of the signed statement |
 | reclaim scratch | growth of the state root | keep |
 | `push-branch`, `push-tag` | durability of the release | keep |
-| `release:replicate` | nodes without a fresh signed store | keep; the publisher's surface update runs beside the replicas |
 | `release:owner-install` | the installed readers lag behind the suite | keep |
 | `release:mirror` | a witness for consumers without an origin profile | keep: the GitHub path is reachable, see below |
 | `status` | the final summary | keep |
@@ -339,15 +338,6 @@ uses the system `runuser` to hand ordinary stages to gateUser.
 The one-off clone gets local `gc.auto=0`, `maintenance.auto=false`, `gc.autoDetach=false` before the first fetch. The tag fetch explicitly uses `--no-auto-maintenance`. A resumed workspace passes the exact-candidate/real `.git` verification before the clone-local policy is changed; the primary/global config does not change.
 
 Before the ownership handoff there are no Git GC/maintenance locks; on Linux two process snapshots alternate with three lock checks, to see a fork during daemonization without `gc.pid`. The check distinguishes a Git subcommand from an ordinary argument with the text `gc`. The root release owner checks the processes of all users; an unprivileged fixture checks its own user's. A live or unverified lock, an active process and an unavailable measurement yield a refusal before the handoff: foreign locks are not deleted and processes are not terminated. The policy prevents automatic maintenance of the runner-owned clone, not an arbitrary manual `git gc --force`.
-
-### The publisher's update beside the replicas
-
-The update of the publisher's own surface (`node-surface-update`) reads the store the replicas copy from,
-and writes nothing into it. It starts together with the replicas. The result: the replicas in the declared
-order, then the publisher; a failed replica does not hinder the publisher's update, and a replica that
-throws an exception raises it after the publisher's update has finished
-(`scripts/release-replicate.ts`, `runReplication`). The gain is the publisher's update time, which is not
-added to the replicas' time.
 
 ### Side records of a transition and their readers
 
@@ -384,7 +374,7 @@ The transaction holds the `gates-passed` state, so they are passed separately an
 
 ```bash
 bun run release <version> --gates-only --message <file> --work-items <file>   # candidate from the working tree, release work items as a note, seal, the root gate controller with ordinary stages under the gate account, stop at gates-passed
-bun run release <version>                                 # adopt: the branch to the same commit; seal without changes, tag, origin, channel, replicate, owner-install, mirror, status
+bun run release <version>                                 # adopt: the branch to the same commit; seal without changes, tag, origin, channel, owner-install, push, mirror, reclaim, status
 ```
 
 The order: the command → the commit → the release, where the commit is the `adopt` stage of the second run.

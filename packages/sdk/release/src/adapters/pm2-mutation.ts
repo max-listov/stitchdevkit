@@ -124,21 +124,12 @@ export async function mutateProcesses(input: {
           input.context.stateRoot,
         )
       : await readRuntimeGeneration(input.context, name, binding);
-    const allowsPriorPrefix =
-      input.restoresPredecessor === true ||
-      input.context.activation?.purpose === 'rollback' ||
-      input.context.activation?.purpose === 'recovery';
     const processEnvironment = pm2ProcessEnvironment({
       privateEnvironment: input.privateEnvironment,
-      generationEnvironment: generationEnvironment(
-        input.context,
-        name,
-        {
-          ...binding,
-          runtimeGeneration: generation,
-        },
-        allowsPriorPrefix ? { allowPriorReleasePrefix: true } : undefined,
-      ),
+      generationEnvironment: generationEnvironment(input.context, name, {
+        ...binding,
+        runtimeGeneration: generation,
+      }),
       activationEnvironment: input.activationEnvironment,
     });
     const launch = pm2Launch(generation.boot);

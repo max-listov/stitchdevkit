@@ -782,4 +782,51 @@ describe('npm-installed stitchdevkit verification and doctor', () => {
       expect(withKey.ready).toBeFalse();
     }
   });
+
+  test('devkit-doctor CLI accepts positional root before or after flags and refuses extra positional arguments', async () => {
+    const repo = await createNpmConsumer();
+    const rootFirst = await runProcess(
+      [process.execPath, DOCTOR_CLI, '.', '--json'],
+      repo,
+      {
+        timeoutMs: 30_000,
+      },
+    );
+    const flagFirst = await runProcess(
+      [process.execPath, DOCTOR_CLI, '--json', '.'],
+      repo,
+      {
+        timeoutMs: 30_000,
+      },
+    );
+    expect(rootFirst.exitCode, rootFirst.stderr).toBe(0);
+    expect(flagFirst.exitCode, flagFirst.stderr).toBe(0);
+    expect(JSON.parse(flagFirst.stdout)).toEqual(JSON.parse(rootFirst.stdout));
+
+    const explicitPathAfterFlag = await runProcess(
+      [process.execPath, DOCTOR_CLI, '--json', repo],
+      SDK_DIR,
+      { timeoutMs: 30_000 },
+    );
+    expect(explicitPathAfterFlag.exitCode, explicitPathAfterFlag.stderr).toBe(0);
+    expect(JSON.parse(explicitPathAfterFlag.stdout)).toEqual(
+      JSON.parse(rootFirst.stdout),
+    );
+
+    const extraPositional = await runProcess(
+      [process.execPath, DOCTOR_CLI, '--json', '.', 'extra-root'],
+      repo,
+      { timeoutMs: 30_000 },
+    );
+    expect(extraPositional.exitCode).not.toBe(0);
+    expect(extraPositional.stderr).toContain('Unknown argument: extra-root');
+
+    const missingSuitePath = await runProcess(
+      [process.execPath, DOCTOR_CLI, '--suite', '--json'],
+      repo,
+      { timeoutMs: 30_000 },
+    );
+    expect(missingSuitePath.exitCode).not.toBe(0);
+    expect(missingSuitePath.stderr).toContain('--suite requires a manifest path');
+  });
 });

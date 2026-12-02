@@ -4,7 +4,7 @@ description: History-free source snapshots, runtime license notices, dist-only n
 type: architecture
 status: active
 created: 2026-11-28 08:50 +08:00
-updated: 2026-11-29 22:14 +08:00
+updated: 2026-12-02 01:34 +08:00
 ---
 
 # Public publication pipeline and safeguards
@@ -72,6 +72,9 @@ so an accidental `npm publish` from the source checkout fails immediately with `
 - `verifyPublicReleaseDirectory` refuses any rollback file, private key (`*.pem`, `*.key`),
   internal origin file, `.manifest.json` sidecar or unlisted file inside `release/`, validates
   `manifest.json` against its artifacts on disk, and re-hashes every asset against `SHA256SUMS`.
+- `SHA256SUMS.sig` is verified against the pinned release key (or `--pubkey <file>`) both when
+  `--assemble --sign` writes it and when `--verify` reads it; a signing key whose public half is
+  neither the pinned key nor a key of the verified `release-keys.json` ring is refused.
 
 ## 4. npm OIDC publishing, signing key pin and installer contract
 
@@ -84,6 +87,24 @@ so an accidental `npm publish` from the source checkout fails immediately with `
   ```
 
   Rotation policy: dual-signed overlap across at least one minor release before retiring a `keyId`.
+- **Offline root key rotation (`stitch-release-keys/v1`):**
+  Releases can ship a paired `release-keys.json` + `release-keys.json.sig` (signed by an offline
+  Ed25519 root key that never resides on online CI). Each key entry declares `keyId`,
+  `publicKeyPem`, `notBefore`, `notAfter`, and `status` (`active | revoked`), alongside
+  `repository`, `version`, `issuedAt`, `expiresAt`, and `revokedKeyIds`.
+  - Operators generate and verify key rings offline via `scripts/release-key-ring.ts` (`sign` / `verify`)
+    and attach them with `scripts/publication-guard.ts --assemble --key-ring … --key-ring-sig … --root-pubkey …`.
+  - Nodes configured with `devkit source --github-releases <owner/repo> --root-public-key <file>`
+    verify `release-keys.json.sig` first during `devkit update`, reject
+    expired/not-yet-valid/revoked keys and tampered lists (`key-expired`, `key-revoked`,
+    `key-ring-expired`, `invalid-key-ring-signature`), and persist an anti-rollback + latching floor
+    in `<stateRoot>/release-key-ring-floor.json` (on `apply`, never `--check`) so stripping or
+    rolling back `release-keys.json` fails closed (`key-ring-downgrade-refused`, `key-ring-rollback`).
+    The stateless installer `contrib/install.sh --root-pubkey <file>` verifies the same signed
+    `release-keys.json` + `release-keys.json.sig` bundle before extraction without persisting a floor.
+  - Until an operator pins a live offline root key, the built-in default root key remains `null` and
+    existing pinned-key releases continue to verify without `release-keys.json` unless `--root-public-key`
+    or a latched floor is active.
 - `.github/workflows/npm-publish.yml` is a manual `workflow_dispatch` workflow pinned to immutable
   action commit SHAs. It runs in the `npm-production` GitHub Environment with `id-token: write`,
   stages `dist/npm-package`, verifies `publication:guard` and publishes strictly from
@@ -122,7 +143,8 @@ so an accidental `npm publish` from the source checkout fails immediately with `
   Key flags:
   - `--version <X.Y.Z|vX.Y.Z>` (default: latest release via HTTPS redirect, avoiding API limits),
   - `--dir <release-dir>` (offline local release directory),
-  - `--pubkey <file>` (override pinned key),
+  - `--pubkey <file>` (override pinned release signing key),
+  - `--root-pubkey <file>` (verify signed `release-keys.json` + `release-keys.json.sig` offline root key ring),
   - `--no-install-bun` (never downloads or executes a Bun installer),
   - `--no-install-deps` (skip `bun install --production` inside the staged package; by default,
     when Bun is available, `install.sh` populates `node_modules` via

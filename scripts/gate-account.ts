@@ -62,6 +62,21 @@ export async function gateAccountIds(
 }
 
 /**
+ * The unprivileged account the root gate controller demotes ordinary stages to: the node's
+ * declared `gateUser`, or the invoking `SUDO_USER` when no release owner profile exists.
+ */
+export async function resolveGateAccount(
+  environment: Readonly<Record<string, string | undefined>> = Bun.env,
+): Promise<{ account: string; owner: { uid: number; gid: number } } | null> {
+  const sudoAccount = environment.SUDO_USER;
+  const account =
+    (await declaredGateAccount()) ??
+    (sudoAccount && sudoAccount !== 'root' ? sudoAccount : null);
+  if (account === null) return null;
+  return { account, owner: await gateAccountIds(account) };
+}
+
+/**
  * Give the gate account the run's scratch, and a home of its own inside it.
  *
  * By the account's numeric user and primary group, never `<account>:<account>`: a primary group

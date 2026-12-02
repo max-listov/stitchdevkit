@@ -1,5 +1,6 @@
 import path from 'node:path';
 import { lstatOrNull, mkdirExactMode, withFileFence } from 'stitchdevkit';
+import { withGateUmask } from '../gate-umask.ts';
 import { admitTransaction } from './admission.ts';
 import { createTransactionContext } from './context.ts';
 import type { ReleaseOwnerProfile, ReleaseTransactionOutcome } from './contract.ts';
@@ -35,49 +36,51 @@ export async function runCanonicalRelease(
   environment: TransactionEnvironment = productionEnvironment(),
   options: TransactionOptions & { fence?: typeof withFileFence } = {},
 ): Promise<ReleaseTransactionOutcome> {
-  const profile =
-    suppliedProfile ?? (await readOwnerProfile(undefined, environment.ownerUid));
-  const tx = createTransactionContext(profile, environment);
-  const admitted = await admitTransaction(tx, options);
-  if ('status' in admitted) return admitted;
-  environment.signal?.throwIfAborted();
-  await mkdirExactMode(tx.root, { mode: 0o751, recursive: true });
-  await ensureGateWorkspaceAncestors(
-    [path.dirname(profile.stateRoot), profile.stateRoot, tx.root],
-    environment.ownerUid,
-  );
-  const dirBefore = await lstatOrNull(tx.root);
-  if (dirBefore === null || !dirBefore.isDirectory()) {
-    throw new Error(
-      `release-transaction-root-missing: ${tx.root} disappeared before lock acquisition`,
+  return await withGateUmask(async () => {
+    const profile =
+      suppliedProfile ?? (await readOwnerProfile(undefined, environment.ownerUid));
+    const tx = createTransactionContext(profile, environment);
+    const admitted = await admitTransaction(tx, options);
+    if ('status' in admitted) return admitted;
+    environment.signal?.throwIfAborted();
+    await mkdirExactMode(tx.root, { mode: 0o751, recursive: true });
+    await ensureGateWorkspaceAncestors(
+      [path.dirname(profile.stateRoot), profile.stateRoot, tx.root],
+      environment.ownerUid,
     );
-  }
-  environment.signal?.throwIfAborted();
-  const fence = options.fence ?? withFileFence;
-  const fenced = await fence({
-    lockFile: path.join(tx.root, 'transaction.lock'),
-    /* The node's reconciler and a status read ask whether this lock is free, and hold it while they ask. */
-    waitMs: CONTROLLER_FENCE_WAIT_MS,
-    action: async (): Promise<ReleaseTransactionOutcome> => {
-      const dirLive = await lstatOrNull(tx.root);
-      if (
-        dirLive === null ||
-        !dirLive.isDirectory() ||
-        dirLive.dev !== dirBefore.dev ||
-        dirLive.ino !== dirBefore.ino
-      ) {
-        throw new Error(
-          `release-transaction-root-moved: ${tx.root} changed before lock verification`,
-        );
-      }
-      try {
-        return await driveTransaction(tx, admitted.publicKeyPem, options);
-      } catch (error) {
-        return await recordTransactionFailure(tx, error);
-      }
-    },
+    const dirBefore = await lstatOrNull(tx.root);
+    if (dirBefore === null || !dirBefore.isDirectory()) {
+      throw new Error(
+        `release-transaction-root-missing: ${tx.root} disappeared before lock acquisition`,
+      );
+    }
+    environment.signal?.throwIfAborted();
+    const fence = options.fence ?? withFileFence;
+    const fenced = await fence({
+      lockFile: path.join(tx.root, 'transaction.lock'),
+      /* The node's reconciler and a status read ask whether this lock is free, and hold it while they ask. */
+      waitMs: CONTROLLER_FENCE_WAIT_MS,
+      action: async (): Promise<ReleaseTransactionOutcome> => {
+        const dirLive = await lstatOrNull(tx.root);
+        if (
+          dirLive === null ||
+          !dirLive.isDirectory() ||
+          dirLive.dev !== dirBefore.dev ||
+          dirLive.ino !== dirBefore.ino
+        ) {
+          throw new Error(
+            `release-transaction-root-moved: ${tx.root} changed before lock verification`,
+          );
+        }
+        try {
+          return await driveTransaction(tx, admitted.publicKeyPem, options);
+        } catch (error) {
+          return await recordTransactionFailure(tx, error);
+        }
+      },
+    });
+    if (fenced.acquired) return fenced.value;
+    environment.signal?.throwIfAborted();
+    return await recordFencedController(tx);
   });
-  if (fenced.acquired) return fenced.value;
-  environment.signal?.throwIfAborted();
-  return await recordFencedController(tx);
 }

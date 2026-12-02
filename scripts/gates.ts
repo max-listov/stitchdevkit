@@ -1,5 +1,4 @@
-import { readFile, writeFile } from 'node:fs/promises';
-import path from 'node:path';
+import { readFile } from 'node:fs/promises';
 import {
   ambientEnvironmentWith,
   type CommandEnvironment,
@@ -7,33 +6,21 @@ import {
   describeSweptRunScratch,
   runFiniteCommand,
   runTerminalCommand,
-  signalExitStatus,
   withRunScratch,
 } from 'stitchdevkit';
 import type { HeldNodeRun } from 'stitchdevkit/release';
 import { ownCgroup } from 'stitchdevkit/release';
 import { openRunProgress } from '../packages/sdk/src/run-progress.ts';
 import { GATE_SCRATCH_ENVIRONMENT } from './coverage-test-run.ts';
-import {
-  asGateAccount,
-  copyLooseObjects,
-  declaredGateAccount,
-  gateAccountIds,
-  handToGateAccount,
-} from './gate-account.ts';
+import { asGateAccount, resolveGateAccount } from './gate-account.ts';
 import { type GateBudgetMode, gateBudgetLine } from './gate-budget-line.ts';
-import { captureWholeRunProof, recordWholeRunProof } from './gate-freshness-receipt.ts';
+import { recordWholeRunProof } from './gate-freshness-receipt.ts';
 import { enterGateRun } from './gate-run-admission.ts';
 import { gateRuntimeRefusal, readGateRuntime } from './gate-runtime.ts';
-import {
-  describeGateSelection,
-  GATE_SELECTION_FILE_ENVIRONMENT,
-  type GateSelection,
-  resolveGateSelection,
-} from './gate-selection.ts';
-import { REPOSITORY_GATE_SELECTION_RULES } from './gate-selection-rules.ts';
-import { describeSnapshotAgreement, takeGateSnapshot } from './gate-snapshot.ts';
-import { stageLineWriter } from './gate-stage-output.ts';
+import { GATE_SELECTION_FILE_ENVIRONMENT, type GateSelection } from './gate-selection.ts';
+import { describeSnapshotAgreement } from './gate-snapshot.ts';
+import { prepareGateWorkspace, runOverlappingStage } from './gate-stage-execution.ts';
+import { withGateUmask } from './gate-umask.ts';
 import {
   formatWaveUsage,
   measuredWave,
@@ -324,41 +311,6 @@ export async function runGateStages(
 }
 
 /**
- * A stage that runs beside others writes its output marked by line; a stage alone uses the
- * terminal itself. It runs in a group of its own, so that its end is the end of everything it
- * started, and the operator's Ctrl-C, which the terminal gives to the gate alone, stops it here.
- */
-async function runOverlapping(
-  entry: GateStage,
-  environment: ReturnType<typeof ambientEnvironmentWith>,
-  cwd: string,
-): Promise<number> {
-  const out = stageLineWriter(entry.name, (line) => process.stdout.write(line));
-  const err = stageLineWriter(entry.name, (line) => process.stderr.write(line));
-  const ending = new AbortController();
-  const end = () => ending.abort(new Error('gate-stage-caller-terminated'));
-  const signals: NodeJS.Signals[] = ['SIGINT', 'SIGTERM', 'SIGHUP'];
-  for (const signal of signals) process.on(signal, end);
-  try {
-    const outcome = await runFiniteCommand({
-      argv: entry.argv,
-      cwd,
-      environment,
-      descendants: 'terminate-after-leader',
-      output: {
-        stream: (bytes, channel) => (channel === 'stdout' ? out : err).write(bytes),
-      },
-      signal: ending.signal,
-    });
-    return outcome.exitCode ?? signalExitStatus(outcome.signal);
-  } finally {
-    out.end();
-    err.end();
-    for (const signal of signals) process.off(signal, end);
-  }
-}
-
-/**
  * The whole run, inside the place `enterGateRun` took for it: every stage runs in the one
  * scope that was opened, with the one admission and headroom check that preceded it.
  *
@@ -380,21 +332,18 @@ async function runAllStages(
     return 1;
   }
   /* As the release proves it: the node's gate account, when a release owner declares one. */
-  const sudoAccount = Bun.env.SUDO_USER;
-  const account =
-    (await declaredGateAccount()) ??
-    (sudoAccount && sudoAccount !== 'root' ? sudoAccount : null);
-  if (account === null) {
+  const resolved = await resolveGateAccount(Bun.env);
+  if (resolved === null) {
     console.error(
       'gate-account-required: declare an unprivileged gateUser or invoke the root controller through sudo from the developer account',
     );
     return 1;
   }
-  const owner = account ? await gateAccountIds(account) : null;
+  const { account, owner } = resolved;
   return await withRunScratch(
     {
       prefix: 'gates',
-      ...(owner ? { owner } : {}),
+      owner,
       ...(held?.scratchBytes ? { ceilingBytes: held.scratchBytes } : {}),
       onSweep: (swept) => console.log(`→ ${describeSweptRunScratch(swept)}`),
     },
@@ -406,37 +355,13 @@ async function runAllStages(
         console.error(unformatted);
         return 1;
       }
-      const snapshot = await takeGateSnapshot({
-        checkout,
-        target: path.join(scratch.root, 'tree'),
-      });
-      console.log(`→ gate snapshot ${snapshot.fingerprint.slice(0, 12)} of ${checkout}`);
-      /* Decided once, from the checkout and its release tags, and handed to every stage as a file. */
-      const scope = await resolveGateSelection({
-        root: checkout,
-        rules: REPOSITORY_GATE_SELECTION_RULES,
-      });
-      const scopeFile = path.join(scratch.root, 'gate-selection.json');
-      await writeFile(scopeFile, JSON.stringify(scope));
-      console.log(describeGateSelection(scope));
-      /* Before the snapshot changes hands: root reads it while root still owns it. */
-      const proof = await captureWholeRunProof({
-        scope,
-        checkout,
-        snapshotRoot: snapshot.root,
-        environment: Bun.env,
-      });
-      const runAs = account
-        ? await copyLooseObjects({ checkout, snapshot: snapshot.root }).then(
-            async () => ({
-              account,
-              ...(await handToGateAccount({ scratch: scratch.root, account })),
-            }),
-          )
-        : null;
-      if (runAs) console.log(`→ stages run as the gate account ${runAs.account}`);
-      const descriptor = path.join(scratch.root, 'prepared-sdk', 'prepared-sdk.json');
-      const runtime = await readGateRuntime();
+      const { snapshot, scope, scopeFile, proof, runAs, descriptor, runtime } =
+        await prepareGateWorkspace({
+          checkout,
+          scratchRoot: scratch.root,
+          account,
+          environment: Bun.env,
+        });
       const runProgress = await openRunProgress({
         kind: 'gate',
         label: 'stitchdevkit-gates',
@@ -457,12 +382,11 @@ async function runAllStages(
               [GATE_SELECTION_FILE_ENVIRONMENT]: scopeFile,
               ...(entry.usesPreparedSdk ? { DEVKIT_TEST_PREPARED_SDK: descriptor } : {}),
             });
-            const stage =
-              runAs && !entry.requiresRoot
-                ? { ...entry, argv: asGateAccount(entry.argv, runAs) }
-                : entry;
+            const stage = !entry.requiresRoot
+              ? { ...entry, argv: asGateAccount(entry.argv, runAs) }
+              : entry;
             return overlapping
-              ? runOverlapping(stage, environment, snapshot.root)
+              ? runOverlappingStage(stage, environment, snapshot.root)
               : runTerminalCommand({ argv: stage.argv, cwd: snapshot.root, environment });
           },
           () => runScopePeakBytes(),
@@ -524,12 +448,14 @@ async function runAllStages(
   );
 }
 
-if (import.meta.main) {
+/* The controller runs under `GATE_UMASK`, so every stage inherits 022, not a private shell umask. */
+if (import.meta.main)
   process.exit(
-    await enterGateRun({
-      label: 'stitchdevkit-gates',
-      script: import.meta.path,
-      run: runAllStages,
-    }),
+    await withGateUmask(() =>
+      enterGateRun({
+        label: 'stitchdevkit-gates',
+        script: import.meta.path,
+        run: runAllStages,
+      }),
+    ),
   );
-}

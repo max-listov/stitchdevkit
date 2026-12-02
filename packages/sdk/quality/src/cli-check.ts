@@ -14,6 +14,7 @@ import {
   describeFailure,
   refuse,
 } from './cli-context.ts';
+import { runEvidence } from './cli-evidence.ts';
 import { runImports } from './cli-imports.ts';
 import { runPolicy } from './cli-policy.ts';
 import { printFindings } from './cli-scan.ts';
@@ -124,8 +125,9 @@ async function witnessGateRun(context: CliContext): Promise<number> {
  * What runs is declared by the repository's passport and not by a script that was copied into it:
  * the shared policy when it declares one, Biome, the semantic scan of the roots it declares, that
  * every TypeScript file under them is typechecked by a `tsconfig.json`, the import boundary over
- * those roots, and the backlog when it declares backlog roots. Nothing is written — a stored
- * verdict goes stale with every edit and changes in half of a project's commits.
+ * those roots, the evidence contract over the documentation roots, and the backlog when it declares
+ * backlog roots. Nothing is written — a stored verdict goes stale with every edit and changes in
+ * half of a project's commits.
  */
 export const runCheck: CliCommand = async (context) => {
   const argumentRefusal = checkArgumentRefusal(context);
@@ -206,6 +208,10 @@ export const runCheck: CliCommand = async (context) => {
       name: 'backlog',
       run: (inner) => asStep(runBacklog, inner, { paths: [] }),
     });
+  steps.push({
+    name: 'evidence',
+    run: (inner) => asStep(runEvidence, inner, { paths: [] }),
+  });
   const progress = await openRunProgress({
     kind: 'quality',
     label: 'quality-check',

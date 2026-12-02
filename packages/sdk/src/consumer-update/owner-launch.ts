@@ -75,7 +75,9 @@ export async function prepareConsumerUpdateTarget(
   const profile = await readConsumerOriginProfile(context.profileInput);
   if (profile.status !== 'installed')
     throw new Error(
-      "Consumer update requires this machine's independently approved signed origin profile",
+      profile.status === 'corrupt'
+        ? `Consumer update signed origin profile is corrupt (${profile.detail} at ${profile.profilePath})`
+        : "Consumer update requires this machine's independently approved signed origin profile (or configure public signed GitHub Releases via `devkit source --github-releases max-listov/stitchdevkit`)",
     );
   const origin = await readReleaseOrigin({
     originRoot: profile.profile.originRoot,

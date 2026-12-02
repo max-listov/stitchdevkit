@@ -1,6 +1,5 @@
 import type { ReleaseProcessSupervisor } from '../contract/adapters.ts';
 import { getReleaseProcesses } from '../contract/project.ts';
-import { readPriorReleaseEnvironmentPrefix } from '../contract/release-environment-prefix.ts';
 import type { ReleaseProcessDecision } from '../process/process-binding.ts';
 import { managedLogNamespace } from '../supervisor/systemd-boot-binding.ts';
 import { selectActivationDecision } from './activation-decision.ts';
@@ -94,17 +93,13 @@ export function createSystemdSupervisor(config: {
           decisions[name] = { action: 'skip', reason: 'unselected' };
           continue;
         }
-        const canonicalPrefix =
-          value?.releaseEnvironment === undefined ||
-          readPriorReleaseEnvironmentPrefix(value.releaseEnvironment) === null;
         decisions[name] = selectActivationDecision({
           sameRelease: input.sameRelease,
           previouslyVerified: input.previouslyVerified,
           registered: observation.loadState === 'loaded',
           healthy: observation.state === 'active' && value?.status === 'online',
-          structurallyCanonical: value?.definitionCanonical === true && canonicalPrefix,
+          structurallyCanonical: value?.definitionCanonical === true,
           targetCanonical:
-            canonicalPrefix &&
             value?.releaseSha === binding.sha &&
             value.releaseRoot === binding.releaseRoot,
         });

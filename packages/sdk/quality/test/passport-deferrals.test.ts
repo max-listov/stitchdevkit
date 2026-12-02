@@ -4,7 +4,6 @@ import path from 'node:path';
 import { requireProcessSync } from '../../../../test/fixtures/run-process.ts';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { readPassport } from '../src/passport.ts';
-import { migratePassport } from '../src/passport-migration.ts';
 
 const tempRoot = temporaryRoots();
 
@@ -28,11 +27,4 @@ test('a declaration still carrying rules.adoption is an unrecognised key, which 
   /* The control: the same declaration without it reads. */
   const clean = await repository({ biomeProfile: 'strict' });
   expect((await readPassport(clean))?.rules?.biomeProfile).toBe('strict');
-});
-
-test('a declaration without rules.adoption is left alone', async () => {
-  const root = await repository({ biomeProfile: 'strict' });
-  expect(migratePassport({ root, write: true })).toMatchObject({
-    status: 'already-migrated',
-  });
 });

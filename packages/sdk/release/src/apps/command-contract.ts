@@ -7,6 +7,11 @@ import { ReleaseObservationIdentitySchema } from '../contract/observation.ts';
 import { type HostAppsSnapshot, HostAppsSnapshotSchema } from '../host-apps/contract.ts';
 import { HostAppsEventSchema } from '../host-apps/contract-events.ts';
 import type { createHostAppsOperator } from '../host-apps/operator.ts';
+import {
+  GitVersionCapabilitySchema,
+  inspectGitVersionOutput,
+  readGitVersionOutput,
+} from '../system/git-version.ts';
 
 function metricEvidenceIssues(snapshot: HostAppsSnapshot) {
   return snapshot.rows.flatMap((row) =>
@@ -34,6 +39,7 @@ export const HostAppsDoctorSchema = z.strictObject({
   schema: z.literal('host-apps-doctor/v1'),
   status: z.enum(['ok', 'degraded']),
   catalogRevision: z.number().int().nonnegative(),
+  git: GitVersionCapabilitySchema,
   errors: HostAppsSnapshotSchema.shape.errors,
   unresolvedRestartIntents: z.array(z.string()),
   metricEvidence: z.array(
@@ -76,21 +82,30 @@ export const HostAppsDoctorSchema = z.strictObject({
  * red for a state the contract declares would teach ignoring the next red.
  */
 export async function hostAppsDoctor(
-  operator: ReturnType<typeof createHostAppsOperator>,
+  operator: Pick<
+    ReturnType<typeof createHostAppsOperator>,
+    'snapshot' | 'eventEvidence' | 'pendingRestartIntents' | 'releasesOfAnotherIdentity'
+  >,
+  options?: { gitVersion?: () => Promise<string | null> },
 ): Promise<z.infer<typeof HostAppsDoctorSchema>> {
   const snapshot = await operator.snapshot();
   const eventEvidence = await operator.eventEvidence();
   const intents = new Set(await operator.pendingRestartIntents());
+  const git = inspectGitVersionOutput(
+    await (options?.gitVersion ?? (() => readGitVersionOutput()))(),
+  );
   return HostAppsDoctorSchema.parse({
     schema: 'host-apps-doctor/v1',
     status:
       snapshot.outcome === 'ok' &&
       eventEvidence.status === 'ok' &&
+      git.status === 'supported' &&
       snapshot.rows.every((row) => row.state === 'running' || row.state === 'retired') &&
       intents.size === 0
         ? 'ok'
         : 'degraded',
     catalogRevision: snapshot.catalogRevision,
+    git,
     errors: snapshot.errors,
     unresolvedRestartIntents: [...intents].sort(),
     metricEvidence: metricEvidenceIssues(snapshot),

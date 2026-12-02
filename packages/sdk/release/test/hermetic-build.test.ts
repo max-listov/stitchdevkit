@@ -10,11 +10,12 @@ import {
   type PortableArtifact,
   PortableArtifactSchema,
   packPortableArtifact,
-  verifyPortableArtifact,
 } from '../src/artifact/hermetic-artifact.ts';
+import { verifyPortableArtifact } from '../src/artifact/portable-artifact-verification.ts';
 import { BUILD_IN_PLACE_BOUNDARY } from '../src/build/build-mode.ts';
 import {
   assertDeclaredBuildInputs,
+  collectFiles,
   describeBuildInputVerdict,
   distinctivePlaceValues,
   HERMETIC_BUILD_BASE_NAMES,
@@ -172,6 +173,62 @@ describe('hermetic build', () => {
     expect(distinctivePlaceValues(binding).map((entry) => entry.name)).toEqual([
       'STATE_ROOT',
     ]);
+    /* Code-unit order is locale-independent across mixed case and underscores. */
+    expect(
+      distinctivePlaceValues({
+        a_val: '12345678',
+        B_VAL: '12345678',
+        aB_val: '12345678',
+      }).map((entry) => entry.name),
+    ).toEqual(['B_VAL', 'aB_val', 'a_val']);
+  });
+
+  test('collectFiles follows a symlinked root directory without following nested symlinks', async () => {
+    const base = await tempRoot('devkit-collect-files-root-link-');
+    const realRoot = path.join(base, 'real');
+    const outsideDir = path.join(base, 'outside');
+    await mkdir(path.join(realRoot, 'sub'), { recursive: true });
+    await mkdir(outsideDir, { recursive: true });
+    await writeFile(path.join(realRoot, 'a.js'), 'export const a = 1;\n');
+    await writeFile(
+      path.join(realRoot, 'sub/b.js'),
+      `const root = "${binding.STATE_ROOT}";\n`,
+    );
+    await writeFile(path.join(outsideDir, 'secret.js'), 'export const secret = 1;\n');
+    await symlink(outsideDir, path.join(realRoot, 'nested-dir-link'));
+    await symlink(
+      path.join(outsideDir, 'secret.js'),
+      path.join(realRoot, 'nested-file-link.js'),
+    );
+
+    const rootLink = path.join(base, 'link');
+    await symlink('real', rootLink);
+
+    /* Positive control: symlinked root yields the same files as the real directory. */
+    const fromReal = await collectFiles(realRoot);
+    const fromLink = await collectFiles(rootLink);
+    expect(fromReal).toEqual(['a.js', 'sub/b.js']);
+    expect(fromLink).toEqual(fromReal);
+    expect(
+      await assertDeclaredBuildInputs({
+        mode: 'portable-artifact',
+        artifactRoot: rootLink,
+        binding,
+        declaredNames: ['PORT', 'STATE_ROOT'],
+      }),
+    ).toMatchObject({
+      reason: 'place-value-in-artifact',
+      input: 'STATE_ROOT',
+    });
+
+    /* Negative controls: nested symlinks are not followed, and a broken root link fails with ENOENT. */
+    expect(fromLink).not.toContain('nested-dir-link/secret.js');
+    expect(fromLink).not.toContain('nested-file-link.js');
+    expect(await collectFiles(realRoot, 'nested-dir-link')).toEqual([]);
+
+    const brokenLink = path.join(base, 'broken-link');
+    await symlink('does-not-exist', brokenLink);
+    await expect(collectFiles(brokenLink)).rejects.toMatchObject({ code: 'ENOENT' });
   });
 
   /*

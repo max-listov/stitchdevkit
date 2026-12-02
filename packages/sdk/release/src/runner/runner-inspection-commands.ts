@@ -16,6 +16,7 @@ import {
 import { assertCanonicalRuntimeRoot } from '../engine/runtime-root-canonical.ts';
 import { assertSealedPlanFits } from '../engine/sealed-plan-admission.ts';
 import { installedEffectiveConfig } from '../engine/stages/activate-routes.ts';
+import { prepareFirstHostNode } from '../node/first-host-prepare.ts';
 import {
   appendObservationEvent,
   compactObservationJournal,
@@ -266,6 +267,14 @@ export const INSPECTION_COMMANDS: Readonly<Record<string, RunnerCommand>> = {
     if (domains.length === 0)
       throw new Error('site-readiness --domain requires the names of the site');
     console.log(JSON.stringify(await inspectStaticSiteHost({ project, domains })));
+  },
+  /*
+   * Idempotent first-host provisioning: bare repository, runtime/state roots and empty product registry.
+   * Lives in `INSPECTION_COMMANDS` so `runner.ts` resolves the node-assigned runtime root; callers must
+   * hold the deployment lock (e.g. `runServingRunner({ lock: true })`) so it cannot race a release.
+   */
+  'prepare-first-host': async ({ project }) => {
+    console.log(JSON.stringify(await prepareFirstHostNode({ project })));
   },
   'control-status': async ({ project }) => {
     console.log(

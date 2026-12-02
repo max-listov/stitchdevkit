@@ -20,6 +20,7 @@ import {
   TraceEntrySchema,
   type TraceWorld,
 } from './requirements-trace-contract.ts';
+import { readRoutePages } from './requirements-trace-route-pages.ts';
 import {
   inspectRoutes,
   parseApiOperations,
@@ -83,21 +84,23 @@ async function readRouteRows(
   const text = await readFile(path.join(root, routes.document), 'utf8');
   const rows = parseRoutes(text, [...routes.built, ...routes.planned]);
   if (routes.pages === undefined) return { rows, findings: [] };
-  const listing = await readdir(path.join(root, routes.pages), { recursive: true });
-  const pages = new Set(
-    listing.filter((file) => file === 'page.tsx' || file.endsWith('/page.tsx')),
-  );
+  const { pages, conflicts } = await readRoutePages(path.join(root, routes.pages));
   return {
     rows,
-    findings: inspectRoutes({
-      rows,
-      pages,
-      built: routes.built,
-      planned: routes.planned,
-      label: routes.document,
-      ...(routes.rootSegment === undefined ? {} : { rootSegment: routes.rootSegment }),
-      ...(routes.listedPrefix === undefined ? {} : { listedPrefix: routes.listedPrefix }),
-    }),
+    findings: [
+      ...conflicts.map((conflict) => `${routes.pages}: ${conflict}`),
+      ...inspectRoutes({
+        rows,
+        pages,
+        built: routes.built,
+        planned: routes.planned,
+        label: routes.document,
+        ...(routes.rootSegment === undefined ? {} : { rootSegment: routes.rootSegment }),
+        ...(routes.listedPrefix === undefined
+          ? {}
+          : { listedPrefix: routes.listedPrefix }),
+      }),
+    ],
   };
 }
 

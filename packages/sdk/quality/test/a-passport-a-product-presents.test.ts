@@ -1,24 +1,18 @@
 import { describe, expect, test } from 'bun:test';
-import { createHash } from 'node:crypto';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import { writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { DEVKIT_REPOSITORY } from '../../src/consumer-update/fetch.ts';
 import { devkitPackageRoot } from '../../src/package-root.ts';
 import { readPassport } from '../src/passport.ts';
-import {
-  describePassportMigration,
-  migratePassport,
-  PassportMigrationRefusal,
-} from '../src/passport-migration.ts';
 import { PASSPORT_FILE } from '../src/passport-schema.ts';
 
 const LEGACY_FILE = '.repository.json';
 
 const tempRoot = temporaryRoots();
 
-/* A real declaration, with the sections the rename must carry across untouched. */
+/* A real declaration, with the sections the passport contract holds. */
 const declaration = JSON.stringify(
   {
     schemaVersion: 1,
@@ -40,102 +34,26 @@ const declaration = JSON.stringify(
 );
 
 async function checkout(files: Record<string, string>): Promise<string> {
-  const root = await tempRoot('passport-migration-');
+  const root = await tempRoot('passport-refusal-');
   for (const [name, content] of Object.entries(files))
     await writeFile(path.join(root, name), content);
   return root;
 }
 
-const sha = (file: string) =>
-  createHash('sha256').update(readFileSync(file)).digest('hex');
-
 /**
- * The document is the passport now, and the name it left behind is refused by name.
- *
- * A fleet of around forty repositories cannot be renamed in one commit, so the
- * interesting case is the one in between: a checkout that upgraded the tooling and
- * still carries the old name. Read silently as "this repository declares nothing",
- * it would take every default and report green over rules that had simply stopped
- * being read — which is why the refusal, and why the refusal names the command.
+ * The document is the passport now, and superseded names are refused by name rather than
+ * silently falling back to defaults.
  */
 describe('a passport, and the name it replaces', () => {
-  test('the legacy name alone is refused, and the refusal names the command that fixes it', async () => {
+  test('the legacy name alone is refused instead of falling back to defaults', async () => {
     const root = await checkout({ [LEGACY_FILE]: declaration });
 
     await expect(readPassport(root)).rejects.toThrow(
       /\.repository\.json[\s\S]*no longer read[\s\S]*\.passport\.json/,
     );
-    await expect(readPassport(root)).rejects.toThrow(/devkit-quality passport --migrate/);
-    /*
-     * And it says the content stays put: told to redistribute fields that are
-     * already where they belong, a reader edits a correct document.
-     */
-    await expect(readPassport(root)).rejects.toThrow(/Nothing inside it changes/);
-  });
-
-  test('the migration renames it, byte for byte, and reads the passport back', async () => {
-    const root = await checkout({ [LEGACY_FILE]: declaration });
-    const before = sha(path.join(root, LEGACY_FILE));
-
-    const migration = migratePassport({ root, write: true });
-
-    expect(migration.status).toBe('migrated');
-    expect(existsSync(path.join(root, LEGACY_FILE))).toBe(false);
-    expect(sha(path.join(root, PASSPORT_FILE))).toBe(before);
-    expect(readFileSync(path.join(root, PASSPORT_FILE), 'utf8')).toBe(declaration);
-    /* The repository now reads: identity, product name and both sites survive. */
-    const passport = await readPassport(root);
-    expect(passport?.identity.productName).toBe('The Thing');
-    expect(passport?.domain?.sites?.map((site) => site.environment)).toEqual([
-      'production',
-      'development',
-    ]);
-    expect(describePassportMigration(migration, true)).toContain('content unchanged');
-  });
-
-  test('without --migrate it says what it would do and touches nothing', async () => {
-    const root = await checkout({ [LEGACY_FILE]: declaration });
-
-    const migration = migratePassport({ root, write: false });
-
-    expect(existsSync(path.join(root, LEGACY_FILE))).toBe(true);
-    expect(existsSync(path.join(root, PASSPORT_FILE))).toBe(false);
-    expect(describePassportMigration(migration, false)).toContain('would rename');
-  });
-
-  test('both names present is a person, not a guess', async () => {
-    const root = await checkout({
-      [LEGACY_FILE]: declaration,
-      [PASSPORT_FILE]: declaration.replace('The Thing', 'The Other Thing'),
-    });
-
-    expect(() => migratePassport({ root, write: true })).toThrow(
-      PassportMigrationRefusal,
-    );
-    expect(() => migratePassport({ root, write: true })).toThrow(
-      /carries both \.passport\.json and \.repository\.json/,
-    );
-    /* Neither file is touched by the refusal. */
-    expect(readFileSync(path.join(root, PASSPORT_FILE), 'utf8')).toContain(
-      'The Other Thing',
-    );
-  });
-
-  test('a checkout already migrated, and one with nothing to migrate, are different answers', async () => {
-    const migrated = await checkout({ [PASSPORT_FILE]: declaration });
-    const neither = await checkout({});
-
-    expect(migratePassport({ root: migrated, write: true }).status).toBe(
-      'already-migrated',
-    );
-    expect(migratePassport({ root: neither, write: true }).status).toBe('no-passport');
   });
 
   test('this repository states itself in a passport, and keeps no copy under the old name', async () => {
-    /*
-     * The gate against a half-finished rename at home: the fleet is told to move,
-     * and the first repository that owes the move is this one.
-     */
     const root = path.resolve(devkitPackageRoot, '../..');
     expect(existsSync(path.join(root, PASSPORT_FILE))).toBe(true);
     expect(existsSync(path.join(root, LEGACY_FILE))).toBe(false);

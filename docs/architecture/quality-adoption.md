@@ -4,7 +4,7 @@ description: How a consumer connects the Biome preset, GritQL plugins, semantic 
 type: architecture
 status: active
 created: 2026-08-09
-updated: 2026-11-24 23:00 +08:00
+updated: 2026-12-01 20:52 +08:00
 ---
 
 # Quality adoption
@@ -414,6 +414,7 @@ by hand: `rm .devkit/quality.json` and `bun pm pkg delete 'scripts.quality:updat
 | `biome` | the project's Biome over its tree (run from the project's installation) | the project's Biome configuration |
 | `semantic scan` | blocking findings of the semantic rules | `rules.scan.roots` (mandatory; without them the refusal names the line to add) |
 | `import boundary` | every bare import is declared | the dependencies of the project's packages |
+| `evidence` | every `<docs>/evidence/<task>/` carries `evidence.json` (`version: 3`) with a matching backlog task and no legacy `<docs>/proof-of-work/` exists | `layout.documentationRoots` and `layout.backlogRoots` (defaults to `docs` and `docs/backlog`) |
 | `backlog` | the backlog contract | only if `layout.backlogRoots` is declared |
 
 Every step prints a line with its outcome; the first refusal names the step. The same findings are returned
@@ -471,6 +472,21 @@ Public subpaths:
 
 The declaration schema is published by one module: a consumer parses `.passport.json` with
 the canon, not with its own copy.
+
+## Evidence folder structure check (`devkit-quality evidence`)
+
+`devkit-quality evidence [paths...]` verifies structural integrity of task evidence across all
+declared documentation roots (`layout.documentationRoots`, defaulting to `docs`) and runs
+automatically as a step of `devkit-quality check`:
+
+- every `<docs>/evidence/<task>/` subfolder must contain a regular `evidence.json` file that parses
+  as a JSON object with numeric `"version": 3`;
+- every `<docs>/evidence/<task>/` folder name must match a backlog task `<task>.md` in any
+  canonical stage (`inbox`, `planned`, `in-progress`, `icebox`, `done`) of the corresponding backlog;
+- symlinks inside `<docs>/evidence/` and legacy `<docs>/proof-of-work/` directories are refused.
+
+Detailed manifest payload validation (rounds, shots, captions, size limits) stays outside DevKit;
+repositories with no `evidence/` or `proof-of-work/` directories pass cleanly.
 
 The package contains no consumer fixtures, names, paths, URLs or deployment topology.
 Consumer parity and project-specific suppressions stay in the consumer repository.

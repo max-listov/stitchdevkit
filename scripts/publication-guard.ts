@@ -1,11 +1,9 @@
-import { createHash, createPublicKey, sign } from 'node:crypto';
 import {
   chmod,
   copyFile,
   cp,
   lstat,
   mkdir,
-  readdir,
   readFile,
   rm,
   writeFile,
@@ -25,6 +23,12 @@ import {
   renderWorkspaceThirdPartyNotices,
   THIRD_PARTY_NOTICES_FILE,
 } from './dependency-inventory.ts';
+import {
+  finalizeVerifiedPublicRelease,
+  githubRepositoryFromUrl,
+  prepareReleaseSigningAuthority,
+  verifyReleaseDirectoryAssets,
+} from './publication-release-verification.ts';
 
 /** Stable identifier of the pinned Ed25519 public release signing key. */
 export const PUBLIC_RELEASE_KEY_ID = 'stitchdevkit-release-2026-ed25519';
@@ -37,22 +41,17 @@ export const PUBLIC_RELEASE_KEY_ROTATION_POLICY =
   'Dual-signed overlap across at least one minor release before retiring a keyId; public key pins are published in README.md and signed manifest.json.';
 
 /** Public release platform matrix supported by `install.sh` and `manifest.json`. */
-export const PUBLIC_RELEASE_PLATFORMS: readonly (
-  | 'darwin-arm64'
-  | 'darwin-x64'
-  | 'linux-arm64'
-  | 'linux-x64'
-)[] = ['darwin-arm64', 'darwin-x64', 'linux-arm64', 'linux-x64'];
-
-export const PUBLIC_RELEASE_MANIFEST_FILE = 'manifest.json';
-export const PUBLIC_RELEASE_INSTALLER_FILE = 'install.sh';
-
-export const PublicReleasePlatformSchema = z.enum([
+export const PUBLIC_RELEASE_PLATFORMS: readonly [
   'darwin-arm64',
   'darwin-x64',
   'linux-arm64',
   'linux-x64',
-]);
+] = ['darwin-arm64', 'darwin-x64', 'linux-arm64', 'linux-x64'];
+
+export const PUBLIC_RELEASE_MANIFEST_FILE = 'manifest.json';
+export const PUBLIC_RELEASE_INSTALLER_FILE = 'install.sh';
+
+export const PublicReleasePlatformSchema = z.enum(PUBLIC_RELEASE_PLATFORMS);
 
 export const PublicReleaseManifestArtifactSchema = z.strictObject({
   name: z.string().min(1),
@@ -104,6 +103,11 @@ export const PUBLIC_PACKAGE_METADATA = {
   },
 };
 
+/** Canonical `<owner>/<repo>` slug derived from the package publication repository URL. */
+export const PUBLIC_RELEASE_REPOSITORY = githubRepositoryFromUrl(
+  PUBLIC_PACKAGE_METADATA.repository.url,
+);
+
 const SourceManifestSchema = z.object({
   name: z.string().min(1),
   version: z.string().min(1),
@@ -123,20 +127,6 @@ const PublicManifestSchema = z.object({
   optionalDependencies: z.record(z.string(), z.string()).optional(),
   peerDependencies: z.record(z.string(), z.string()).optional(),
 });
-
-const FORBIDDEN_PUBLIC_RELEASE_PATTERNS: ReadonlyArray<{
-  rule: string;
-  pattern: RegExp;
-}> = [
-  { rule: 'rollback-artifact-in-public-release', pattern: /rollback/i },
-  { rule: 'private-key-in-public-release', pattern: /\.(?:pem|key|p12)$/i },
-  { rule: 'internal-origin-in-public-release', pattern: /(?:^|[-_])origin(?:[-_.]|$)/i },
-  { rule: 'internal-manifest-in-public-release', pattern: /\.manifest\.json$/i },
-];
-
-function sha256Hex(bytes: Uint8Array | string): string {
-  return createHash('sha256').update(bytes).digest('hex');
-}
 
 /** Verify all source manifests keep `private: true` so accidental `npm publish` from source fails with `EPRIVATE`. */
 export async function assertSourceManifestsPrivate(
@@ -181,11 +171,29 @@ export async function assertPublishableManifest(
   return manifest;
 }
 
+async function isRegularFile(filePath: string): Promise<boolean> {
+  return await lstat(filePath).then(
+    (info) => info.isFile(),
+    (error: unknown) => {
+      if (isMissing(error)) return false;
+      throw error;
+    },
+  );
+}
+
+async function readOptionalFlagFile(
+  flags: ReadonlyMap<string, string>,
+  flag: string,
+): Promise<string | undefined> {
+  const filePath = flags.get(flag);
+  return filePath !== undefined ? await readFile(filePath, 'utf8') : undefined;
+}
+
 /** Assemble a clean, publishable npm package directory in `outputDir` without touching source manifests. */
 export async function stagePublicNpmPackage(input: {
   repositoryRoot: string;
   outputDir: string;
-}): Promise<{ packageDir: string; version: string; name: string }> {
+}): Promise<{ packageDir: string; version: string; name: string; repository: string }> {
   const repositoryRoot = path.resolve(input.repositoryRoot);
   const outputDir = path.resolve(input.outputDir);
   await assertSourceManifestsPrivate(repositoryRoot);
@@ -202,14 +210,7 @@ export async function stagePublicNpmPackage(input: {
 
   for (const file of ['LICENSE', 'llms.txt']) {
     const source = path.join(repositoryRoot, file);
-    const exists = await lstat(source).then(
-      (info) => info.isFile(),
-      (error: unknown) => {
-        if (isMissing(error)) return false;
-        throw error;
-      },
-    );
-    if (exists) await copyFile(source, path.join(outputDir, file));
+    if (await isRegularFile(source)) await copyFile(source, path.join(outputDir, file));
   }
   const notices = await renderWorkspaceThirdPartyNotices(repositoryRoot);
   await writeFile(path.join(outputDir, THIRD_PARTY_NOTICES_FILE), notices.content);
@@ -232,7 +233,12 @@ export async function stagePublicNpmPackage(input: {
   };
   await writeFile(stagedManifestPath, `${JSON.stringify(publicManifest, null, 2)}\n`);
   const verified = await assertPublishableManifest(outputDir);
-  return { packageDir: outputDir, version: verified.version, name: verified.name };
+  return {
+    packageDir: outputDir,
+    version: verified.version,
+    name: verified.name,
+    repository: githubRepositoryFromUrl(verified.repository.url),
+  };
 }
 
 /**
@@ -243,7 +249,13 @@ export async function assemblePublicRelease(input: {
   repositoryRoot: string;
   outputRoot: string;
   privateKeyPem?: string;
+  publicKeyPem?: string;
   keyId?: string;
+  keyRingPath?: string;
+  keyRingSignaturePath?: string;
+  rootPublicKeyPem?: string;
+  repository?: string;
+  now?: Date;
 }): Promise<{
   releaseDir: string;
   rollbackDir: string;
@@ -253,18 +265,34 @@ export async function assemblePublicRelease(input: {
   installerPath: string;
   checksumsPath: string;
   signaturePath: string | null;
+  keyRingPath: string | null;
+  keyRingSignaturePath: string | null;
   version: string;
 }> {
   const repositoryRoot = path.resolve(input.repositoryRoot);
   const outputRoot = path.resolve(input.outputRoot);
+  const loadedRing = await prepareReleaseSigningAuthority({
+    repository: input.repository ?? PUBLIC_RELEASE_REPOSITORY,
+    defaultPublicKeyPem: PUBLIC_RELEASE_PUBLIC_KEY_PEM,
+    privateKeyPem: input.privateKeyPem,
+    pinnedPublicKeyPem: input.publicKeyPem,
+    keyRingPath: input.keyRingPath,
+    keyRingSignaturePath: input.keyRingSignaturePath,
+    rootPublicKeyPem: input.rootPublicKeyPem,
+    now: input.now,
+  });
+
   const stagedDir = path.join(outputRoot, 'npm-package');
   const releaseDir = path.join(outputRoot, 'release');
   const rollbackDir = path.join(outputRoot, 'rollback');
-
-  await rm(releaseDir, { recursive: true, force: true });
-  await rm(rollbackDir, { recursive: true, force: true });
-  await mkdir(releaseDir, { recursive: true });
-  await mkdir(rollbackDir, { recursive: true });
+  await Promise.all([
+    rm(releaseDir, { recursive: true, force: true }),
+    rm(rollbackDir, { recursive: true, force: true }),
+  ]);
+  await Promise.all([
+    mkdir(releaseDir, { recursive: true }),
+    mkdir(rollbackDir, { recursive: true }),
+  ]);
 
   const staged = await stagePublicNpmPackage({ repositoryRoot, outputDir: stagedDir });
   const packed = await runFiniteCommand({
@@ -288,265 +316,174 @@ export async function assemblePublicRelease(input: {
   requireExitZero(packed, 'bun pm pack for public release');
   const tarballName = path.basename(commandText(packed, 'stdout', { trim: true }));
   const tarballPath = path.join(releaseDir, tarballName);
-  const tarballBytes = await readFile(tarballPath);
-  const tarballSha256 = sha256Hex(tarballBytes);
 
   const notices = await renderWorkspaceThirdPartyNotices(repositoryRoot);
-  const noticesPath = path.join(releaseDir, THIRD_PARTY_NOTICES_FILE);
-  await writeFile(noticesPath, notices.content);
-  const noticesBytes = await readFile(noticesPath);
-  const noticesSha256 = sha256Hex(noticesBytes);
+  await writeFile(path.join(releaseDir, THIRD_PARTY_NOTICES_FILE), notices.content);
 
   const installerPath = path.join(releaseDir, PUBLIC_RELEASE_INSTALLER_FILE);
   await copyFile(path.join(repositoryRoot, 'contrib/install.sh'), installerPath);
   await chmod(installerPath, 0o755);
-  const installerBytes = await readFile(installerPath);
-  const installerSha256 = sha256Hex(installerBytes);
 
-  const publicKeyPem =
-    input.privateKeyPem !== undefined
-      ? String(
-          createPublicKey(input.privateKeyPem).export({
-            type: 'spki',
-            format: 'pem',
-          }),
-        ).trim()
-      : PUBLIC_RELEASE_PUBLIC_KEY_PEM.trim();
-  const manifest = PublicReleaseManifestSchema.parse({
-    schema: 'stitch-release-manifest/v1',
-    tool: 'stitchdevkit',
-    version: staged.version,
-    tag: `v${staged.version}`,
-    keyId: input.keyId ?? PUBLIC_RELEASE_KEY_ID,
-    publicKeyPem,
-    keyRotationPolicy: PUBLIC_RELEASE_KEY_ROTATION_POLICY,
-    platforms: [...PUBLIC_RELEASE_PLATFORMS],
-    artifacts: [
-      {
-        name: tarballName,
-        kind: 'package-archive',
-        sha256: tarballSha256,
-        bytes: tarballBytes.length,
-        platforms: [...PUBLIC_RELEASE_PLATFORMS],
-      },
-      {
-        name: PUBLIC_RELEASE_INSTALLER_FILE,
-        kind: 'installer',
-        sha256: installerSha256,
-        bytes: installerBytes.length,
-        platforms: [...PUBLIC_RELEASE_PLATFORMS],
-      },
-      {
-        name: THIRD_PARTY_NOTICES_FILE,
-        kind: 'notices',
-        sha256: noticesSha256,
-        bytes: noticesBytes.length,
-        platforms: [...PUBLIC_RELEASE_PLATFORMS],
-      },
-    ],
-  });
-  const manifestPath = path.join(releaseDir, PUBLIC_RELEASE_MANIFEST_FILE);
-  await writeFile(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
-
-  const hashedAssets = [
-    tarballName,
-    PUBLIC_RELEASE_INSTALLER_FILE,
-    PUBLIC_RELEASE_MANIFEST_FILE,
-    THIRD_PARTY_NOTICES_FILE,
-  ].sort();
-  const checksumLines = await Promise.all(
-    hashedAssets.map(async (asset) => {
-      const digest = sha256Hex(await readFile(path.join(releaseDir, asset)));
-      return `${digest}  ${asset}`;
-    }),
-  );
-  const checksumsText = `${checksumLines.join('\n')}\n`;
-  const checksumsPath = path.join(releaseDir, 'SHA256SUMS');
-  await writeFile(checksumsPath, checksumsText);
-
-  let signaturePath: string | null = null;
-  if (input.privateKeyPem !== undefined) {
-    const signature = sign(null, Buffer.from(checksumsText, 'utf8'), input.privateKeyPem);
-    signaturePath = path.join(releaseDir, 'SHA256SUMS.sig');
-    await writeFile(signaturePath, signature);
-  }
-
-  /* Operator-only rollback pointer lives strictly in rollback/, never inside release/. */
-  await writeFile(
-    path.join(rollbackDir, 'rollback-note.json'),
-    `${JSON.stringify(
-      {
-        schema: 'public-release-rollback-note/v1',
-        package: staged.name,
-        version: staged.version,
-        tarball: tarballName,
-        tarballSha256,
-      },
-      null,
-      2,
-    )}\n`,
-  );
-
-  await verifyPublicReleaseDirectory({
+  const finalized = await finalizeVerifiedPublicRelease({
     releaseDir,
-    expectSignature: signaturePath !== null,
+    rollbackDir,
+    packageName: staged.name,
+    version: staged.version,
+    tarballName,
+    manifestFile: PUBLIC_RELEASE_MANIFEST_FILE,
+    installerFile: PUBLIC_RELEASE_INSTALLER_FILE,
+    noticesFile: THIRD_PARTY_NOTICES_FILE,
+    keyId: input.keyId ?? PUBLIC_RELEASE_KEY_ID,
+    defaultPublicKeyPem: PUBLIC_RELEASE_PUBLIC_KEY_PEM,
+    pinnedPublicKeyPem: input.publicKeyPem,
+    keyRotationPolicy: PUBLIC_RELEASE_KEY_ROTATION_POLICY,
+    platforms: PUBLIC_RELEASE_PLATFORMS,
+    repository: input.repository ?? staged.repository,
+    privateKeyPem: input.privateKeyPem,
+    loadedRing,
+    now: input.now,
+    parseManifest: (raw) => PublicReleaseManifestSchema.parse(raw),
   });
   return {
     releaseDir,
     rollbackDir,
     tarballPath,
-    tarballSha256,
-    manifestPath,
     installerPath,
-    checksumsPath,
-    signaturePath,
     version: staged.version,
+    ...finalized,
   };
 }
 
-/** Verify `releaseDir` contains only expected public release assets with valid SHA256SUMS and no rollback/internal files. */
+/** Verify `releaseDir` contains only expected public release assets with valid SHA256SUMS, signature, signed key ring and no rollback/internal files. */
 export async function verifyPublicReleaseDirectory(input: {
   releaseDir: string;
   expectSignature?: boolean;
+  publicKeyPem?: string;
+  rootPublicKeyPem?: string;
+  repository?: string;
+  now?: Date;
 }): Promise<{ assets: string[] }> {
-  const releaseDir = path.resolve(input.releaseDir);
-  const entries = (await readdir(releaseDir, { withFileTypes: true })).sort((a, b) =>
-    a.name.localeCompare(b.name),
-  );
-  const files: string[] = [];
-  for (const entry of entries) {
-    if (!entry.isFile() || entry.isSymbolicLink()) {
-      throw new Error(`publication-guard-non-file-in-release: ${entry.name}`);
-    }
-    for (const check of FORBIDDEN_PUBLIC_RELEASE_PATTERNS) {
-      if (check.pattern.test(entry.name)) {
-        throw new Error(`publication-guard-${check.rule}: ${entry.name}`);
+  return await verifyReleaseDirectoryAssets({
+    releaseDir: input.releaseDir,
+    expectSignature: input.expectSignature,
+    repository: input.repository ?? PUBLIC_RELEASE_REPOSITORY,
+    pinnedPublicKeyPem: input.publicKeyPem,
+    rootPublicKeyPem: input.rootPublicKeyPem,
+    now: input.now,
+    manifestFile: PUBLIC_RELEASE_MANIFEST_FILE,
+    installerFile: PUBLIC_RELEASE_INSTALLER_FILE,
+    noticesFile: THIRD_PARTY_NOTICES_FILE,
+    parseManifest: (raw) => PublicReleaseManifestSchema.parse(raw),
+  });
+}
+
+function parseCliFlags(
+  args: readonly string[],
+  flagHelp: Readonly<Record<string, string>>,
+): { positional: string[]; flags: Map<string, string> } {
+  const positional: string[] = [];
+  const flags = new Map<string, string>();
+  for (let index = 0; index < args.length; index++) {
+    const value = args[index];
+    if (value && Object.hasOwn(flagHelp, value)) {
+      const next = args[index + 1];
+      if (!next) {
+        console.error(flagHelp[value]);
+        process.exit(2);
       }
-    }
-    files.push(entry.name);
-  }
-
-  if (!files.includes('SHA256SUMS')) {
-    throw new Error('publication-guard-missing-sha256sums');
-  }
-  if (!files.includes(PUBLIC_RELEASE_MANIFEST_FILE)) {
-    throw new Error(`publication-guard-missing-${PUBLIC_RELEASE_MANIFEST_FILE}`);
-  }
-  if (!files.includes(PUBLIC_RELEASE_INSTALLER_FILE)) {
-    throw new Error(`publication-guard-missing-${PUBLIC_RELEASE_INSTALLER_FILE}`);
-  }
-  if (!files.includes(THIRD_PARTY_NOTICES_FILE)) {
-    throw new Error(`publication-guard-missing-${THIRD_PARTY_NOTICES_FILE}`);
-  }
-  if (input.expectSignature && !files.includes('SHA256SUMS.sig')) {
-    throw new Error('publication-guard-missing-signature');
-  }
-
-  const manifest = PublicReleaseManifestSchema.parse(
-    JSON.parse(
-      await readFile(path.join(releaseDir, PUBLIC_RELEASE_MANIFEST_FILE), 'utf8'),
-    ),
-  );
-  for (const artifact of manifest.artifacts) {
-    if (!files.includes(artifact.name)) {
-      throw new Error(`publication-guard-manifest-missing-artifact: ${artifact.name}`);
-    }
-    const bytes = await readFile(path.join(releaseDir, artifact.name));
-    if (bytes.length !== artifact.bytes) {
-      throw new Error(`publication-guard-manifest-size-mismatch: ${artifact.name}`);
-    }
-    if (sha256Hex(bytes) !== artifact.sha256) {
-      throw new Error(`publication-guard-manifest-digest-mismatch: ${artifact.name}`);
+      flags.set(value, path.resolve(next));
+      index++;
+    } else if (value && !value.startsWith('--')) {
+      positional.push(value);
+    } else {
+      console.error(`Unknown argument: ${value}`);
+      process.exit(2);
     }
   }
-
-  const checksums = (await readFile(path.join(releaseDir, 'SHA256SUMS'), 'utf8'))
-    .split('\n')
-    .map((line) => line.trim())
-    .filter(Boolean);
-  const listed = new Set<string>();
-  for (const line of checksums) {
-    const match = /^([0-9a-f]{64}) {2}(.+)$/.exec(line);
-    if (!match) throw new Error(`publication-guard-malformed-checksum: ${line}`);
-    const [, expectedDigest = '', filename = ''] = match;
-    if (filename.includes('/') || filename.includes('..')) {
-      throw new Error(`publication-guard-unsafe-checksum-path: ${filename}`);
-    }
-    const actualDigest = sha256Hex(await readFile(path.join(releaseDir, filename)));
-    if (actualDigest !== expectedDigest) {
-      throw new Error(`publication-guard-checksum-mismatch: ${filename}`);
-    }
-    listed.add(filename);
-  }
-
-  const allowedUnlisted = new Set(['SHA256SUMS', 'SHA256SUMS.sig']);
-  for (const file of files) {
-    if (!listed.has(file) && !allowedUnlisted.has(file)) {
-      throw new Error(`publication-guard-unlisted-release-asset: ${file}`);
-    }
-  }
-  return { assets: files };
+  return { positional, flags };
 }
 
 if (import.meta.main) {
-  const args = Bun.argv.slice(2);
+  const [command, ...rest] = Bun.argv.slice(2);
   const repositoryRoot = path.resolve(import.meta.dir, '..');
-  const command = args[0];
   if (command === '--stage-npm') {
-    const outputDir = path.resolve(repositoryRoot, args[1] ?? 'dist/npm-package');
+    const outputDir = path.resolve(repositoryRoot, rest[0] ?? 'dist/npm-package');
     const staged = await stagePublicNpmPackage({ repositoryRoot, outputDir });
     console.log(
       `✓ staged public npm package ${staged.name}@${staged.version}: ${staged.packageDir}`,
     );
   } else if (command === '--assemble') {
-    let outputArg = 'dist/public-release';
-    let signKeyPath: string | null = null;
-    for (let index = 1; index < args.length; index++) {
-      const value = args[index];
-      if (value === '--sign') {
-        const next = args[index + 1];
-        if (!next) {
-          console.error('--sign requires a path to an Ed25519 private key PEM file');
-          process.exit(2);
-        }
-        signKeyPath = path.resolve(next);
-        index++;
-      } else if (value && !value.startsWith('--')) {
-        outputArg = value;
-      } else {
-        console.error(`Unknown argument: ${value}`);
-        process.exit(2);
-      }
-    }
-    const outputRoot = path.resolve(repositoryRoot, outputArg);
-    const privateKeyPem =
-      signKeyPath !== null ? await readFile(signKeyPath, 'utf8') : undefined;
+    const { positional, flags } = parseCliFlags(rest, {
+      '--sign': '--sign requires a path to an Ed25519 private key PEM file',
+      '--pubkey': '--pubkey requires a path to an Ed25519 public key PEM',
+      '--key-ring': '--key-ring requires a path to release-keys.json',
+      '--key-ring-sig': '--key-ring-sig requires a path to release-keys.json.sig',
+      '--root-pubkey': '--root-pubkey requires a path to an Ed25519 root public key PEM',
+    });
+    const outputRoot = path.resolve(
+      repositoryRoot,
+      positional[0] ?? 'dist/public-release',
+    );
+    const [privateKeyPem, publicKeyPem, rootPublicKeyPem] = await Promise.all([
+      readOptionalFlagFile(flags, '--sign'),
+      readOptionalFlagFile(flags, '--pubkey'),
+      readOptionalFlagFile(flags, '--root-pubkey'),
+    ]);
+    const keyRingPath = flags.get('--key-ring');
+    const keyRingSignaturePath = flags.get('--key-ring-sig');
     const result = await assemblePublicRelease({
       repositoryRoot,
       outputRoot,
       ...(privateKeyPem !== undefined ? { privateKeyPem } : {}),
+      ...(publicKeyPem !== undefined ? { publicKeyPem } : {}),
+      ...(keyRingPath !== undefined ? { keyRingPath } : {}),
+      ...(keyRingSignaturePath !== undefined ? { keyRingSignaturePath } : {}),
+      ...(rootPublicKeyPem !== undefined ? { rootPublicKeyPem } : {}),
     });
     console.log(
       `✓ assembled public release ${result.version}: ${result.releaseDir} (sha256 ${result.tarballSha256}${result.signaturePath ? ', signed' : ''})`,
     );
   } else if (command === '--verify') {
     await assertSourceManifestsPrivate(repositoryRoot);
-    const targetDir = args[1] ? path.resolve(repositoryRoot, args[1]) : null;
-    if (targetDir !== null) {
-      const hasPackageJson = await lstat(path.join(targetDir, 'package.json')).then(
-        (info) => info.isFile(),
-        (error: unknown) => {
-          if (isMissing(error)) return false;
-          throw error;
-        },
-      );
-      if (hasPackageJson) await assertPublishableManifest(targetDir);
-      else await verifyPublicReleaseDirectory({ releaseDir: targetDir });
+    const { positional, flags } = parseCliFlags(rest, {
+      '--pubkey': '--pubkey requires a path to an Ed25519 public key PEM',
+      '--root-pubkey': '--root-pubkey requires a path to an Ed25519 root public key PEM',
+    });
+    if (positional.length > 1) {
+      console.error(`Unknown argument: ${positional[1]}`);
+      process.exit(2);
+    }
+    const targetDir = positional[0] ? path.resolve(repositoryRoot, positional[0]) : null;
+    const [publicKeyPem, rootPublicKeyPem] = await Promise.all([
+      readOptionalFlagFile(flags, '--pubkey'),
+      readOptionalFlagFile(flags, '--root-pubkey'),
+    ]);
+    if (
+      targetDir === null ||
+      (await isRegularFile(path.join(targetDir, 'package.json')))
+    ) {
+      if (rootPublicKeyPem !== undefined) {
+        throw new Error(
+          'publication-guard-unexpected-root-public-key: --root-pubkey applies only to a public release directory',
+        );
+      }
+      if (publicKeyPem !== undefined) {
+        throw new Error(
+          'publication-guard-unexpected-public-key: --pubkey applies only to a public release directory',
+        );
+      }
+      if (targetDir !== null) await assertPublishableManifest(targetDir);
+    } else {
+      await verifyPublicReleaseDirectory({
+        releaseDir: targetDir,
+        ...(publicKeyPem !== undefined ? { publicKeyPem } : {}),
+        ...(rootPublicKeyPem !== undefined ? { rootPublicKeyPem } : {}),
+      });
     }
     console.log('✓ publication guard passed');
   } else {
     console.error(
-      'Usage: bun scripts/publication-guard.ts (--stage-npm [dir] | --assemble [dir] | --verify [dir])',
+      'Usage: bun scripts/publication-guard.ts (--stage-npm [dir] | --assemble [dir] | --verify [dir] [--pubkey <pub.pem> | --root-pubkey <root.pem>])',
     );
     process.exit(2);
   }

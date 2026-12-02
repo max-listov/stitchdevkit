@@ -5,6 +5,7 @@ import type { ReleaseDeployConfig } from '../contract/deploy-config.ts';
 import type { ComponentReleasePlan } from '../plan/component-plan-contract.ts';
 import type { ExecutedGateEvidence } from '../plan/gate-execution.ts';
 import { activeReleaseProgress } from '../progress/progress-stream.ts';
+import { wrapReleaseCanonicalJsonError } from '../release/canonical-json-refusal.ts';
 import type { ReleaseIntentDeclaration } from '../release/intent-evidence.ts';
 import {
   type ReleaseCommandResult,
@@ -132,6 +133,8 @@ async function executeDeployTransportInner(
     const stageStartedAt = new Date();
     try {
       return await action();
+    } catch (error) {
+      throw wrapReleaseCanonicalJsonError(error, { stage: id });
     } finally {
       const stageFinishedAt = new Date();
       input.orchestration.push({

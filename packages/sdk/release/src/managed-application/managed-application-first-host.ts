@@ -10,6 +10,10 @@ import {
   UtcInstantSchema,
 } from '../../../src/index.ts';
 import { releaseRuntimeRoot } from '../contract/project-schema.ts';
+import { FirstHostPrepareResultSchema } from '../node/first-host-prepare.ts';
+import { readProductReleaseRegistry } from '../product/product-release-registry.ts';
+import { gitVersionCheck, readGitVersionOutput } from '../system/git-version.ts';
+import { prepareManagedApplicationFirstHost } from './managed-application-first-host-prepare.ts';
 import type { ManagedApplicationRelease } from './managed-application-release.ts';
 
 const CheckStatusSchema = z.enum(['ready', 'missing', 'conflicting']);
@@ -21,7 +25,9 @@ const ManagedApplicationFirstHostCheckSchema = z.strictObject({
     'runtime-root',
     'state-root',
     'executables',
+    'git-version',
     'supervisor-binding',
+    'product-release-registry',
   ]),
   status: CheckStatusSchema,
   detail: z.string().min(1),
@@ -33,7 +39,8 @@ const ManagedApplicationFirstHostReadinessSchema = z.strictObject({
   applicationId: z.string().regex(/^[a-z0-9-]+$/),
   status: CheckStatusSchema,
   checkedAt: UtcInstantSchema,
-  checks: z.array(ManagedApplicationFirstHostCheckSchema).length(6),
+  checks: z.array(ManagedApplicationFirstHostCheckSchema).min(7),
+  preparation: FirstHostPrepareResultSchema.optional(),
 });
 
 type ManagedApplicationFirstHostCheck = z.infer<
@@ -52,6 +59,12 @@ export interface ManagedApplicationFirstHostDriver {
   observePath(target: string): Promise<PathObservation>;
   executable(name: string): Promise<boolean>;
   bareRepository(repositoryRoot: string): Promise<'bare' | 'not-bare' | 'unavailable'>;
+  gitVersion?: () => Promise<string | null>;
+  productReleaseRegistry?: (
+    registryFile: string,
+  ) => Promise<
+    { status: 'ok'; publications: number } | { status: 'unknown'; reason: string }
+  >;
 }
 
 async function observePath(target: string): Promise<PathObservation> {
@@ -107,8 +120,25 @@ async function bareRepository(
   }
 }
 
+async function productReleaseRegistryObserver(
+  registryFile: string,
+): Promise<
+  { status: 'ok'; publications: number } | { status: 'unknown'; reason: string }
+> {
+  const state = await readProductReleaseRegistry(registryFile);
+  return state.status === 'ok'
+    ? { status: 'ok', publications: state.publications.length }
+    : state;
+}
+
 function defaultDriver(): ManagedApplicationFirstHostDriver {
-  return { observePath, executable, bareRepository };
+  return {
+    observePath,
+    executable,
+    bareRepository,
+    gitVersion: () => readGitVersionOutput(),
+    productReleaseRegistry: productReleaseRegistryObserver,
+  };
 }
 
 function pathCheck(input: {
@@ -256,6 +286,45 @@ function supervisorCheck(
       };
 }
 
+async function productRegistryCheck(
+  registryFile: string,
+  driver: ManagedApplicationFirstHostDriver,
+): Promise<ManagedApplicationFirstHostCheck> {
+  const observation = await driver.observePath(registryFile);
+  if (observation.kind === 'missing') {
+    return {
+      id: 'product-release-registry',
+      status: 'missing',
+      detail: `Product release registry is missing at ${registryFile}`,
+      remediation: `Run \`first-host --prepare\` on this node to create ${registryFile} (empty product-release-registry/v1 JSON)`,
+    };
+  }
+  if (observation.kind !== 'file' || observation.symbolicLink) {
+    return {
+      id: 'product-release-registry',
+      status: 'conflicting',
+      detail: `Product release registry at ${registryFile} is not a regular non-symlink file`,
+      remediation: `Replace ${registryFile} with a valid product-release-registry/v1 file or remove it and run \`first-host --prepare\``,
+    };
+  }
+  const inspect = driver.productReleaseRegistry ?? productReleaseRegistryObserver;
+  const registry = await inspect(registryFile);
+  if (registry.status === 'unknown') {
+    return {
+      id: 'product-release-registry',
+      status: 'conflicting',
+      detail: `Product release registry at ${registryFile} is invalid: ${registry.reason}`,
+      remediation: `Repair ${registryFile} as a valid product-release-registry/v1 document`,
+    };
+  }
+  return {
+    id: 'product-release-registry',
+    status: 'ready',
+    detail: `Product release registry at ${registryFile} is valid (${registry.publications} publication(s))`,
+    remediation: null,
+  };
+}
+
 export async function inspectManagedApplicationFirstHost(input: {
   release: ManagedApplicationRelease;
   driver?: ManagedApplicationFirstHostDriver;
@@ -264,20 +333,25 @@ export async function inspectManagedApplicationFirstHost(input: {
   const driver = input.driver ?? defaultDriver();
   const project = input.release.project;
   const stateRoot = path.join(releaseRuntimeRoot(project), 'state');
-  const [environment, repository, runtimeRoot, state, executables] = await Promise.all([
-    driver.observePath(project.environmentFile),
-    driver.observePath(project.repositoryRoot),
-    driver.observePath(releaseRuntimeRoot(project)),
-    driver.observePath(stateRoot),
-    executableCheck(input.release, driver),
-  ]);
+  const [environment, repository, runtimeRoot, state, executables, gitVersion] =
+    await Promise.all([
+      driver.observePath(project.environmentFile),
+      driver.observePath(project.repositoryRoot),
+      driver.observePath(releaseRuntimeRoot(project)),
+      driver.observePath(stateRoot),
+      executableCheck(input.release, driver),
+      gitVersionCheck({
+        hasGit: () => driver.executable('git'),
+        ...(driver.gitVersion ? { readVersion: driver.gitVersion } : {}),
+      }),
+    ]);
   const repositoryCheck = pathCheck({
     id: 'repository',
     observation: repository,
     expected: 'directory',
     readyDetail: 'Declared repository root exists',
     missingDetail: 'Trusted bare repository is missing',
-    missingRemediation: `Create and authorize the bare production repository at ${project.repositoryRoot}`,
+    missingRemediation: `Run \`first-host --prepare\` on this node (or create the bare production repository at ${project.repositoryRoot})`,
   });
   if (repositoryCheck.status === 'ready') {
     const bare = await driver.bareRepository(project.repositoryRoot);
@@ -293,6 +367,9 @@ export async function inspectManagedApplicationFirstHost(input: {
       repositoryCheck.detail = 'Trusted bare production repository is readable';
     }
   }
+  const productRegistry = project.productRelease
+    ? await productRegistryCheck(project.productRelease.registryFile, driver)
+    : null;
   const checks = [
     pathCheck({
       id: 'environment-file',
@@ -309,7 +386,7 @@ export async function inspectManagedApplicationFirstHost(input: {
       expected: 'directory',
       readyDetail: 'Persistent runtime root is present',
       missingDetail: 'Persistent runtime root is missing',
-      missingRemediation: `Provision the declared runtime directory at ${releaseRuntimeRoot(project)}`,
+      missingRemediation: `Run \`first-host --prepare\` or provision the declared runtime directory at ${releaseRuntimeRoot(project)}`,
     }),
     pathCheck({
       id: 'state-root',
@@ -317,10 +394,12 @@ export async function inspectManagedApplicationFirstHost(input: {
       expected: 'directory',
       readyDetail: 'Persistent release state root is present',
       missingDetail: 'Persistent release state root is missing',
-      missingRemediation: `Provision the release state directory at ${stateRoot}`,
+      missingRemediation: `Run \`first-host --prepare\` or provision the release state directory at ${stateRoot}`,
     }),
     executables,
+    gitVersion,
     supervisorCheck(input.release),
+    ...(productRegistry ? [productRegistry] : []),
   ];
   const status = checks.some((check) => check.status === 'conflicting')
     ? 'conflicting'
@@ -343,12 +422,23 @@ export async function runManagedApplicationFirstHostCommand(input: {
   now?: () => Date;
   write?: (line: string) => void;
 }): Promise<ManagedApplicationFirstHostReadiness> {
-  if ((input.args ?? []).length > 0) {
+  const args = input.args ?? [];
+  const prepare = args.length === 1 && args[0] === '--prepare';
+  if (args.length > 0 && !prepare) {
     throw new Error(
-      'managed application first-host command accepts no paths or commands',
+      'managed application first-host command accepts no paths or commands (only optional --prepare)',
     );
   }
-  const result = await inspectManagedApplicationFirstHost(input);
+  const preparation = prepare
+    ? await prepareManagedApplicationFirstHost({
+        project: input.release.project,
+        ...(input.driver?.gitVersion ? { gitVersion: input.driver.gitVersion } : {}),
+      })
+    : undefined;
+  const inspected = await inspectManagedApplicationFirstHost(input);
+  const result = preparation
+    ? ManagedApplicationFirstHostReadinessSchema.parse({ ...inspected, preparation })
+    : inspected;
   (input.write ?? console.log)(JSON.stringify(result));
   return result;
 }

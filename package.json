@@ -1,6 +1,6 @@
 {
   "name": "stitchdevkit-workspace",
-  "version": "0.296.0",
+  "version": "0.297.0",
   "private": true,
   "type": "module",
   "packageManager": "bun@1.4.5",
@@ -24,7 +24,6 @@
     "release:publish": "bun scripts/release-transaction.ts",
     "release:rollback": "bun scripts/release-rollback.ts",
     "release:mirror": "bun scripts/release-mirror.ts",
-    "release:replicate": "bun scripts/release-replicate.ts",
     "release:ledger": "bun scripts/release-ledger.ts",
     "release:observation": "bun scripts/release-transaction-observation.ts",
     "release:owner-install": "bun scripts/release-owner-install.ts",
@@ -33,6 +32,9 @@
     "biome:latest": "bun scripts/biome-latest.ts",
     "acceptance:live-log-wire": "bun scripts/live-log-wire-acceptance.ts",
     "status": "bun scripts/status.ts",
+    "dev:deliver": "bun scripts/dev-delivery.ts deliver",
+    "dev:restore": "bun scripts/dev-delivery.ts restore",
+    "dev:status": "bun scripts/dev-delivery.ts status",
     "preview:node": "bun scripts/node-console-preview.ts",
     "docs:check": "bun scripts/docs-gate.ts",
     "release:readiness": "bun scripts/release-readiness.ts",
@@ -68,14 +70,14 @@
     "playwright": "^1.65.1",
     "react": "19.3.1",
     "react-dom": "19.3.1",
-    "stitchkit": "0.134.0",
+    "stitchkit": "0.136.1",
     "typescript": "7.0.2"
   },
   "dependencies": {
     "zod": "^4.6.7"
   },
   "overrides": {
-    "stitchkit": "0.134.0"
+    "stitchkit": "0.136.1"
   },
   "releaseUnits": [
     {

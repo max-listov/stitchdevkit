@@ -1,17 +1,5 @@
-import { randomUUID } from 'node:crypto';
-import {
-  copyFile,
-  cp,
-  link,
-  lstat,
-  mkdir,
-  realpath,
-  rm,
-  stat,
-  writeFile,
-} from 'node:fs/promises';
+import { copyFile, link, lstat, mkdir, realpath, rm, symlink } from 'node:fs/promises';
 import path from 'node:path';
-import { isMissing } from '../../../src/fs-presence.ts';
 import {
   canonicalDigest,
   mkdirExactMode,
@@ -19,20 +7,32 @@ import {
   readTextOrNull,
   writeFileExactMode,
 } from '../../../src/index.ts';
+import { checkArtifactCaseCollisions } from '../artifact/artifact-case-collisions.ts';
 import {
   type ArtifactGateReceipt,
   ArtifactGateReceiptSchema,
   judgeArtifactGateReceipt,
 } from '../artifact/artifact-gate-receipt.ts';
+import {
+  isNestedWithinDeclaredDirectories,
+  normalizeArtifactPosixPath,
+} from '../artifact/artifact-path.ts';
+import {
+  copyOutputPreservingInternalSymlinks,
+  validateReleaseRootForAdoption,
+} from '../artifact/artifact-symlinks.ts';
 import { gatedOutputsDigest } from '../artifact/gated-outputs.ts';
 import {
-  type ArtifactFileSource,
   type ArtifactIdentity,
   type PortableArtifact,
   PortableArtifactSchema,
   packPortableArtifact,
-  verifyPortableArtifact,
 } from '../artifact/hermetic-artifact.ts';
+import {
+  type ArtifactFileSource,
+  type ArtifactSymlinkSource,
+  verifyPortableArtifact,
+} from '../artifact/portable-artifact-verification.ts';
 import { RELEASE_CURRENT_LINK } from '../contract/static-site.ts';
 import { type ExecutedGateEvidence, sealed } from '../plan/gate-execution.ts';
 import { buildInputDigest, type ReleaseIdentity } from '../release/identity.ts';
@@ -135,22 +135,38 @@ export async function packReleaseArtifact(input: {
   await assertOutputsUnchanged(releaseRoot, vouched, 'before packing');
   await rm(input.artifactRoot, { recursive: true, force: true });
   await mkdirExactMode(input.artifactRoot, { mode: 0o750, recursive: true });
+  const declaredDirectories: string[] = [];
   for (const output of vouched.names) {
     const source = path.join(releaseRoot, output);
-    const present = await orNullWhenAbsent(() => stat(source));
+    const present = await orNullWhenAbsent(() => lstat(source));
     if (!present) throw new Error(`release-artifact-output-missing: ${output}`);
-    const destination = path.join(input.artifactRoot, output);
-    await mkdir(path.dirname(destination), { recursive: true });
-    /*
-     * Symlinks are dereferenced on the way in and refused on the way out: an
-     * artifact that points somewhere is not an artifact that contains something.
-     */
-    await cp(source, destination, { recursive: true, dereference: true });
+    const normalized = normalizeArtifactPosixPath(output);
+    if (present.isDirectory() && normalized.length > 0) {
+      declaredDirectories.push(normalized);
+    }
+  }
+  const copiedOutputs = new Set<string>();
+  for (const output of vouched.names) {
+    const normalized = normalizeArtifactPosixPath(output);
+    if (
+      copiedOutputs.has(normalized) ||
+      isNestedWithinDeclaredDirectories(normalized, declaredDirectories)
+    ) {
+      continue;
+    }
+    copiedOutputs.add(normalized);
+    await copyOutputPreservingInternalSymlinks({
+      sourceRoot: releaseRoot,
+      destinationRoot: input.artifactRoot,
+      relative: output,
+      declaredOutputs: vouched.names,
+    });
   }
   await assertOutputsUnchanged(releaseRoot, vouched, 'after they were copied');
   const manifest = await packPortableArtifact({
     artifactRoot: input.artifactRoot,
     identity: input.identity,
+    outputs: vouched.names,
     ...(input.buildInputFingerprints
       ? { buildInputFingerprints: input.buildInputFingerprints }
       : {}),
@@ -289,48 +305,11 @@ interface ReleaseArtifactVerificationInput {
   heldRoot?: string | null | undefined;
 }
 
-/**
- * Whether two names that differ only by case are one file here, asked of the filesystem itself.
- *
- * APFS and HFS+ are case-insensitive by default and can be formatted otherwise, and a Linux
- * filesystem can be made insensitive per directory, so the operating system's name answers
- * nothing: a file is written under one spelling and looked up under the other.
- */
-export async function directoryIsCaseInsensitive(directory: string): Promise<boolean> {
-  const name = `.DevKit-Case-Probe-${randomUUID()}`;
-  const written = path.join(directory, name);
-  await writeFile(written, '');
-  try {
-    await stat(path.join(directory, name.toLowerCase()));
-    return true;
-  } catch (error) {
-    /* Only an absent other spelling answers "sensitive"; any other failure is not an answer. */
-    if (isMissing(error)) return false;
-    throw error;
-  } finally {
-    await rm(written, { force: true });
-  }
-}
-
-/**
- * The manifest paths that are one name to a case-insensitive filesystem, in groups. APFS also
- * treats the composed and decomposed spellings of a character as one name, so the fold
- * normalizes before it lowers.
- */
-export function caseCollisions(paths: readonly string[]): string[][] {
-  const byFolded = new Map<string, string[]>();
-  for (const file of paths) {
-    const folded = file.normalize('NFD').toLowerCase();
-    byFolded.set(folded, [...(byFolded.get(folded) ?? []), file]);
-  }
-  return [...byFolded.values()].filter((group) => group.length > 1);
-}
-
 /** Read compatibility and producer evidence without changing a candidate. */
 export async function verifyReleaseArtifact(
   input: ReleaseArtifactVerificationInput,
 ): Promise<ReleaseArtifactAdoption> {
-  return withVerifiedReleaseArtifact(input, async () => {});
+  return withVerifiedReleaseArtifact(input, async () => undefined);
 }
 
 /**
@@ -400,19 +379,35 @@ async function placeArtifactFile(
 export async function adoptReleaseArtifact(
   input: ReleaseArtifactVerificationInput & { releaseRoot: string },
 ): Promise<ReleaseArtifactAdoption> {
-  return withVerifiedReleaseArtifact(input, async (sources) => {
+  return withVerifiedReleaseArtifact(input, async ({ sources, symlinks }) => {
+    const refusal = await validateReleaseRootForAdoption({
+      releaseRoot: input.releaseRoot,
+      filePaths: sources.map((source) => source.path),
+      symlinks,
+    });
+    if (refusal !== null) return refusal;
     for (const source of sources) {
       const destination = path.join(input.releaseRoot, source.path);
       await mkdir(path.dirname(destination), { recursive: true });
       await rm(destination, { recursive: true, force: true });
       await placeArtifactFile(source, destination, input.runsNothing === true);
     }
+    for (const linkEntry of symlinks) {
+      const destination = path.join(input.releaseRoot, linkEntry.path);
+      await mkdir(path.dirname(destination), { recursive: true });
+      await rm(destination, { recursive: true, force: true });
+      await symlink(linkEntry.target, destination);
+    }
+    return undefined;
   });
 }
 
 async function withVerifiedReleaseArtifact(
   input: ReleaseArtifactVerificationInput,
-  action: (sources: readonly ArtifactFileSource[]) => Promise<void>,
+  action: (verified: {
+    sources: readonly ArtifactFileSource[];
+    symlinks: readonly ArtifactSymlinkSource[];
+  }) => Promise<{ reason: string; detail: string } | undefined>,
 ): Promise<ReleaseArtifactAdoption> {
   const manifest = await readReleaseArtifactManifest(input.artifactRoot);
   const foreign = foreignReleaseIdentity({
@@ -446,18 +441,17 @@ async function withVerifiedReleaseArtifact(
    * Written to a case-insensitive directory, two such files become one, and the verifier then
    * reports a digest mismatch: safe, and unreadable. Asked first, it is named.
    */
-  const collisions = caseCollisions(manifest.files.map((file) => file.path));
-  if (
-    collisions.length > 0 &&
-    (await (input.caseInsensitive ?? directoryIsCaseInsensitive)(
-      path.dirname(path.resolve(input.artifactRoot)),
-    ))
-  )
-    return {
-      status: 'refused',
-      reason: 'case-colliding-paths',
-      detail: `the artifact holds paths that differ only by case (${collisions.map((group) => group.join(' / ')).join('; ')}), and this host's filesystem stores them as one file; build the artifact without such paths`,
-    };
+  const caseCollisionRefusal = await checkArtifactCaseCollisions({
+    paths: [
+      ...manifest.files.map((file) => file.path),
+      ...(manifest.symlinks ?? []).map((linkEntry) => linkEntry.path),
+    ],
+    directory: path.dirname(path.resolve(input.artifactRoot)),
+    caseInsensitive: input.caseInsensitive,
+  });
+  if (caseCollisionRefusal !== null) {
+    return { status: 'refused', ...caseCollisionRefusal };
+  }
   /*
    * The tree is verified where it arrived. It used to be copied beside itself first, so that the
    * two files describing it could be removed from the copy: an artifact of several hundred
@@ -476,6 +470,12 @@ async function withVerifiedReleaseArtifact(
   if (verdict.status === 'refused') {
     return { status: 'refused', reason: verdict.reason, detail: verdict.detail };
   }
-  await action(verdict.sources);
+  const actionRefusal = await action({
+    sources: verdict.sources,
+    symlinks: verdict.symlinks,
+  });
+  if (actionRefusal) {
+    return { status: 'refused', ...actionRefusal };
+  }
   return { status: 'adopted', manifest, receipt: gates.receipt };
 }

@@ -3,6 +3,7 @@ import path from 'node:path';
 import { z } from 'zod';
 import { isMissing } from '../../../../src/fs-presence.ts';
 import { presenceOf } from '../../../../src/index.ts';
+import { parseNodeGenerationName } from '../update/dev-build.ts';
 import {
   NODE_COMMANDS,
   nodeCommandPaths,
@@ -122,7 +123,7 @@ export async function readInstalledAppsVersion(
   });
   if (resolved === null) return null;
   const name = path.basename(resolved);
-  return /^[0-9]+\.[0-9]+\.[0-9]+$/.test(name) ? name : null;
+  return parseNodeGenerationName(name)?.version ?? null;
 }
 
 /**

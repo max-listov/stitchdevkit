@@ -31,7 +31,7 @@ export function presentConsumerUpdate(result: ConsumerUpdateRunResult): string {
   const changes = result.changes
     ? `${describeConsumerChanges(result.changes).split('\n').map(sanitizeTerminalText).join('\n')}\n`
     : '';
-  return `${result.status} · ${result.suite?.version ?? 'version undetermined'}\n${sanitizeTerminalText(result.detail)}\n${changes}`;
+  return `${result.status} · ${result.suite?.version ?? result.npmRelease?.version ?? 'version undetermined'}\n${sanitizeTerminalText(result.detail)}\n${changes}`;
 }
 
 export function consumerUpdateCliCommands(input: {
@@ -44,7 +44,7 @@ export function consumerUpdateCliCommands(input: {
   return [
     defineCliCommand({
       name: 'consumer-update',
-      description: `Update a consumer through the verified target updater and the native owner: <root>; the issuing node is this machine's Wire node, and --issuer WIRE_NODE_ID is needed only to name another. A first installation without --install declares the ownership of one root (stitchdevkit in the devDependencies of the root package.json); --install FILE names several boundaries: {"schemaVersion":1,"packages":[{"name":"stitchdevkit","packageFile":"<path>/package.json","section":"dependencies|devDependencies"}]}. A first installation needs the repository's gate declaration (${CONSUMER_GATE_DECLARATION_PATH}): devkit gate-declaration writes it. --version X.Y.Z selects a release the machine's origin serves: a consumer of the layout before 0.227 is first moved by the last release that reads it (0.227.6). --check (alias --dry-run) builds the plan without writing.`,
+      description: `Update a consumer through either public npm (on machines configured with \`devkit source --github-releases <owner/repo>\` without \`origin-profile.json\`) or the verified target updater and native owner: <root>; the issuing node is this machine's Wire node, and --issuer WIRE_NODE_ID is needed only to name another. A first installation without --install declares the ownership of one root (stitchdevkit in the devDependencies of the root package.json); --install FILE names several boundaries: {"schemaVersion":1,"packages":[{"name":"stitchdevkit","packageFile":"<path>/package.json","section":"dependencies|devDependencies"}]}. A first installation needs the repository's gate declaration (${CONSUMER_GATE_DECLARATION_PATH}): devkit gate-declaration writes it. --version X.Y.Z selects a release the machine's origin serves: a consumer of the layout before 0.227 is first moved by the last release that reads it (0.227.6). --check (alias --dry-run) builds the plan without writing.`,
       input: ConsumerUpdateRunRequestSchema,
       output: ConsumerUpdateRunResultSchema,
       handler: ({ input: request }) =>

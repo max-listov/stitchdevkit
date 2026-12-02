@@ -1,47 +1,25 @@
 import { z } from 'zod';
-import {
-  type ArtifactIdentity,
-  artifactTargetMismatch,
-} from '../artifact/hermetic-artifact.ts';
-import { resolveBuildMode } from '../build/build-mode.ts';
-import {
-  BUILD_ENFORCEMENT_PLATFORM,
-  type BuildResourceRefusal,
-  buildResourceEnforcementRefusal,
-} from '../build/build-resource-enforcement.ts';
+import type { ArtifactIdentity } from '../artifact/hermetic-artifact.ts';
 import { readBuildResourcePolicy } from '../build/build-resource-policy.ts';
-import type { ReleaseCommand } from '../contract/command-schema.ts';
 import type { ReleaseProject } from '../contract/project.ts';
-import { anchoredCopyRefusal } from '../engine/stages/prepare-tree.ts';
 import { resolveHostAppsProfileFile } from '../host-apps/profile-location.ts';
-
-/**
- * How firmly a host holds one boundary of the work it runs.
- *
- * `enforced`: the operating system's resource manager holds it and stops the work at the line.
- * `watched`: the engine or the supervisor looks and acts afterwards, so a process can exceed the
- * number in between. `unavailable`: nothing on this host holds or watches it. A boundary that
- * cannot be held is reported, never written off as met.
- */
-const ResourceEnforcementSchema = z.enum(['enforced', 'watched', 'unavailable']);
-
-const RuntimeBoundsSchema = z.strictObject({
-  memory: ResourceEnforcementSchema,
-  cpu: ResourceEnforcementSchema,
-  processTree: ResourceEnforcementSchema,
-});
-
-const BuildBoundsSchema = RuntimeBoundsSchema.extend({
-  scratch: ResourceEnforcementSchema,
-  wallTime: ResourceEnforcementSchema,
-});
-
-const RefusedSchema = z.strictObject({
-  status: z.literal('refused'),
-  /** The code the engine itself refuses with, so the answer before a write is the answer after it. */
-  refusal: z.string().min(1),
-  detail: z.string().min(1),
-});
+import {
+  BuildBoundsSchema,
+  evaluateArtifactDelivery,
+  evaluateDetachedDelivery,
+  evaluateSourceBuild,
+  hostBoundaries,
+  RefusedSchema,
+  RuntimeBoundsSchema,
+  reusedOutputCopy,
+  runtimeBounds,
+  sourceBuildBounds,
+} from './execution-capability-rules.ts';
+import {
+  GitVersionCapabilitySchema,
+  readGitVersionOutput,
+  resolveGitCapability,
+} from './git-version.ts';
 
 /**
  * What one host can carry of a release, asked before anything is written.
@@ -62,6 +40,8 @@ export const ExecutionCapabilitySchema = z.strictObject({
   supervisor: z.string().min(1),
   /** Whether the node declares the policy that sizes and holds a build. */
   nodeBuildPolicy: z.enum(['declared', 'not-configured']),
+  /** Whether the host's `git` meets `MINIMUM_GIT_VERSION` for worktree inventory. */
+  git: GitVersionCapabilitySchema,
   /** What the supervisor holds for the deployed process, whichever way the release arrived. */
   runtime: RuntimeBoundsSchema,
   sourceBuild: z.discriminatedUnion('status', [
@@ -108,6 +88,7 @@ export const NodeExecutionCapabilitySchema = z.strictObject({
   schema: z.literal('node-execution-capability/v1'),
   host: ExecutionCapabilitySchema.shape.host,
   nodeBuildPolicy: ExecutionCapabilitySchema.shape.nodeBuildPolicy,
+  git: GitVersionCapabilitySchema,
   launcherToolGaps: z.array(z.string().min(1)),
   runtimeBySupervisor: z.strictObject({
     systemd: RuntimeBoundsSchema,
@@ -135,67 +116,6 @@ function currentExecutionHost(): ExecutionHost {
   };
 }
 
-type RuntimeBounds = z.infer<typeof RuntimeBoundsSchema>;
-type BuildBounds = z.infer<typeof BuildBoundsSchema>;
-
-const NO_RUNTIME_BOUNDS: RuntimeBounds = {
-  memory: 'unavailable',
-  cpu: 'unavailable',
-  processTree: 'unavailable',
-};
-
-/**
- * What the supervisor holds for the process it runs.
- *
- * A systemd unit sets MemoryMax, CPUQuota and TasksMax and kills its whole control group. PM2 has a
- * restart policy on resident memory, which looks and then restarts, and no CPU or process-tree
- * bound at all. A supervisor that cannot run on this platform holds nothing here.
- */
-function runtimeBounds(supervisor: string, platform: NodeJS.Platform): RuntimeBounds {
-  if (supervisor === 'systemd' && platform === BUILD_ENFORCEMENT_PLATFORM)
-    return { memory: 'enforced', cpu: 'enforced', processTree: 'enforced' };
-  if (supervisor === 'pm2')
-    return { memory: 'watched', cpu: 'unavailable', processTree: 'unavailable' };
-  return NO_RUNTIME_BOUNDS;
-}
-
-/** The commands the node runs to produce a release from source. */
-function sourceBuildCommands(project: ReleaseProject): ReleaseCommand[] {
-  const { install, generate, build, gates } = project.commands;
-  return [
-    install,
-    ...(generate ? [generate] : []),
-    gates,
-    build,
-    ...Object.values(project.componentCommands?.gates ?? {}),
-    ...Object.values(project.componentCommands?.builds ?? {}),
-  ];
-}
-
-/** The gates that read the database run on the receiver whichever way the release arrived. */
-function databaseGateCommands(project: ReleaseProject): ReleaseCommand[] {
-  return Object.values(project.componentCommands?.gates ?? {}).filter((gate) =>
-    gate.reads?.includes('database'),
-  );
-}
-
-function enforcementRefusal(
-  commands: readonly ReleaseCommand[],
-  host: ExecutionHost,
-  nodePolicy: boolean,
-): BuildResourceRefusal | null {
-  for (const command of commands) {
-    const refusal = buildResourceEnforcementRefusal({
-      platform: host.platform,
-      nodePolicy,
-      limits: command.buildResourceLimits !== undefined,
-      resourceClass: command.buildResourceClass !== undefined,
-    });
-    if (refusal) return refusal;
-  }
-  return null;
-}
-
 /**
  * What the shell launcher that takes an artifact needs of its host, as the tools that can do each job.
  *
@@ -221,33 +141,6 @@ export function launcherToolGaps(has: (tool: string) => boolean): string[] {
   return LAUNCHER_NEEDS.filter((entry) => !entry.met(has)).map((entry) => entry.need);
 }
 
-const REFUSAL_DETAIL: Record<BuildResourceRefusal, (host: ExecutionHost) => string> = {
-  'build-resource-enforcement-unsupported-platform': (host) =>
-    `${host.platform} has no cgroup resource manager, so the memory, CPU and process-tree bounds the node holds a build to cannot be held here; the bounds are not dropped`,
-  'build-resource-limits-requires-node-policy': () =>
-    'a command declares build resource limits and this node declares no build resource policy to hold them',
-  'build-resource-class-requires-node-policy': () =>
-    'a command names a build resource class and this node declares no build resource policy to resolve it',
-};
-
-/** A node with a build policy on Linux: the cgroup holds the work, and no disk ceiling exists. */
-const SCOPE_HELD: BuildBounds = {
-  memory: 'enforced',
-  cpu: 'enforced',
-  processTree: 'enforced',
-  scratch: 'unavailable',
-  wallTime: 'enforced',
-};
-
-/** No policy to hold a build: nothing bounds it but the engine's own deadline on each command. */
-const UNBOUNDED: BuildBounds = {
-  memory: 'unavailable',
-  cpu: 'unavailable',
-  processTree: 'unavailable',
-  scratch: 'unavailable',
-  wallTime: 'watched',
-};
-
 /**
  * The capability of a host for a project, as a pure function of facts it is given.
  *
@@ -259,6 +152,8 @@ export function describeExecutionCapability(input: {
   project: ReleaseProject;
   host: ExecutionHost;
   nodeBuildPolicy: boolean;
+  /** Raw `git --version` output from the host, `null` if unreadable; omitted reports `git.status: 'unknown'`. */
+  gitVersion?: string | null | undefined;
   /** What the launcher needs and the host lacks, from `launcherToolGaps`; none by default. */
   missingLauncherTools?: readonly string[] | undefined;
   /** The artifact about to be delivered, when one is in hand; its target is judged against the host. */
@@ -268,41 +163,25 @@ export function describeExecutionCapability(input: {
 }): ExecutionCapability {
   const { project, host } = input;
   const supervisor = project.processSupervisor.id;
-  const sourceRefusal = enforcementRefusal(
-    sourceBuildCommands(project),
-    host,
-    input.nodeBuildPolicy,
-  );
-  const sourceBuild: ExecutionCapability['sourceBuild'] = sourceRefusal
-    ? {
-        status: 'refused',
-        refusal: sourceRefusal,
-        detail: REFUSAL_DETAIL[sourceRefusal](host),
-      }
-    : {
-        status: 'supported',
-        bounds:
-          input.nodeBuildPolicy && host.platform === BUILD_ENFORCEMENT_PLATFORM
-            ? SCOPE_HELD
-            : UNBOUNDED,
-      };
+  const git = resolveGitCapability(input.gitVersion);
   return {
     schema: 'execution-capability/v1',
     host,
     supervisor,
     nodeBuildPolicy: input.nodeBuildPolicy ? 'declared' : 'not-configured',
+    git,
     runtime: runtimeBounds(supervisor, host.platform),
-    sourceBuild,
-    artifactDelivery: artifactDelivery({ ...input, supervisor }),
-    detachedDelivery:
-      (input.detachedReleaseManager ?? host.platform === BUILD_ENFORCEMENT_PLATFORM)
-        ? { status: 'supported' }
-        : {
-            status: 'refused',
-            refusal: 'release-detach-unsupported',
-            detail:
-              'this host has neither systemd-run nor launchd to own a release beyond the connection that starts it; a release here runs in the foreground',
-          },
+    sourceBuild: evaluateSourceBuild({
+      project,
+      host,
+      nodeBuildPolicy: input.nodeBuildPolicy,
+      git,
+    }),
+    artifactDelivery: evaluateArtifactDelivery({ ...input, supervisor, git }),
+    detachedDelivery: evaluateDetachedDelivery(
+      host.platform,
+      input.detachedReleaseManager,
+    ),
     reusedOutputCopy: reusedOutputCopy(host.platform),
     boundaries: hostBoundaries(host.platform),
   };
@@ -312,115 +191,52 @@ export function describeExecutionCapability(input: {
 export function describeNodeExecutionCapability(input: {
   host: ExecutionHost;
   nodeBuildPolicy: boolean;
+  /** Raw `git --version` output from the host, `null` if unreadable; omitted reports `git.status: 'unknown'`. */
+  gitVersion?: string | null | undefined;
   missingLauncherTools?: readonly string[] | undefined;
   detachedReleaseManager?: boolean | undefined;
 }): NodeExecutionCapability {
   const { host } = input;
-  const reused = reusedOutputCopy(host.platform);
+  const git = resolveGitCapability(input.gitVersion);
   return {
     schema: 'node-execution-capability/v1',
     host,
     nodeBuildPolicy: input.nodeBuildPolicy ? 'declared' : 'not-configured',
+    git,
     launcherToolGaps: [...(input.missingLauncherTools ?? [])],
     runtimeBySupervisor: {
       systemd: runtimeBounds('systemd', host.platform),
       pm2: runtimeBounds('pm2', host.platform),
     },
-    sourceBuildBounds:
-      input.nodeBuildPolicy && host.platform === BUILD_ENFORCEMENT_PLATFORM
-        ? SCOPE_HELD
-        : UNBOUNDED,
-    detachedDelivery:
-      (input.detachedReleaseManager ?? host.platform === BUILD_ENFORCEMENT_PLATFORM)
-        ? { status: 'supported' }
-        : {
-            status: 'refused',
-            refusal: 'release-detach-unsupported',
-            detail:
-              'this host has neither systemd-run nor launchd to own a release beyond the connection that starts it; a release here runs in the foreground',
-          },
-    reusedOutputCopy: reused,
+    sourceBuildBounds: sourceBuildBounds(host.platform, input.nodeBuildPolicy),
+    detachedDelivery: evaluateDetachedDelivery(
+      host.platform,
+      input.detachedReleaseManager,
+    ),
+    reusedOutputCopy: reusedOutputCopy(host.platform),
     boundaries: hostBoundaries(host.platform),
   };
 }
 
-function reusedOutputCopy(
-  platform: NodeJS.Platform,
-): ExecutionCapability['reusedOutputCopy'] {
-  const refusal = anchoredCopyRefusal(platform);
-  return refusal ? { status: 'refused', ...refusal } : { status: 'supported' };
-}
-
-/**
- * The properties a Linux node keeps and this platform keeps more weakly.
- *
- * Named by what the platform lacks, not by what was tested: `fsync` on APFS reaches the drive's
- * cache and only `F_FULLFSYNC` reaches the medium, which the engine does not issue; the writer
- * of an nginx route log is found through `/proc`, which only Linux has.
- */
-function hostBoundaries(platform: NodeJS.Platform): ExecutionCapability['boundaries'] {
-  if (platform === BUILD_ENFORCEMENT_PLATFORM) return [];
-  return [
-    {
-      id: 'durable-write-reaches-drive-cache',
-      detail:
-        'a durable write is fsync, which on this platform reaches the drive cache and not the medium (no F_FULLFSYNC); a power loss can undo the last one',
-    },
-    {
-      id: 'route-log-writer-unresolved',
-      detail:
-        'the process writing an nginx route log is identified through /proc, which this platform lacks, so the writer check reports unresolved and never verified',
-    },
-  ];
-}
-
-function artifactDelivery(input: {
-  project: ReleaseProject;
-  host: ExecutionHost;
-  nodeBuildPolicy: boolean;
-  supervisor: string;
-  missingLauncherTools?: readonly string[] | undefined;
-  artifact?: ArtifactIdentity | undefined;
-}): ExecutionCapability['artifactDelivery'] {
-  const { project, host } = input;
-  if (resolveBuildMode(project) !== 'portable-artifact')
-    return {
-      status: 'refused',
-      refusal: 'artifact-channel-requires-portable-build',
-      detail: 'this project builds in place, so its bytes are not portable to a receiver',
-    };
-  if (input.supervisor === 'systemd' && host.platform !== BUILD_ENFORCEMENT_PLATFORM)
-    return {
-      status: 'refused',
-      refusal: 'supervisor-unsupported-on-platform',
-      detail: `the systemd supervisor runs only on ${BUILD_ENFORCEMENT_PLATFORM}; this host is ${host.platform}`,
-    };
-  if (input.missingLauncherTools && input.missingLauncherTools.length > 0)
-    return {
-      status: 'refused',
-      refusal: 'launcher-tools-missing',
-      detail: `the launcher that takes an artifact on this host needs ${input.missingLauncherTools.join('; ')}, which this host lacks`,
-    };
-  const mismatch = input.artifact
-    ? artifactTargetMismatch(input.artifact, {
-        ...host,
-        runsNothing: project.processes.length === 0,
-      })
-    : null;
-  if (mismatch !== null)
-    return { status: 'refused', refusal: 'platform-mismatch', detail: mismatch };
-  const gateRefusal = enforcementRefusal(
-    databaseGateCommands(project),
-    host,
-    input.nodeBuildPolicy,
+async function readHostCapabilityFacts(input: {
+  profileFile?: string | undefined;
+  host?: ExecutionHost | undefined;
+  gitVersion?: string | null | undefined;
+}) {
+  const profile = await resolveHostAppsProfileFile(
+    input.profileFile ? { profileFile: input.profileFile } : {},
   );
-  if (gateRefusal)
-    return {
-      status: 'refused',
-      refusal: gateRefusal,
-      detail: `${REFUSAL_DETAIL[gateRefusal](host)}; the receiver still runs the gates that read the database`,
-    };
-  return { status: 'supported' };
+  return {
+    host: input.host ?? currentExecutionHost(),
+    nodeBuildPolicy: (await readBuildResourcePolicy(profile)) !== null,
+    gitVersion:
+      input.gitVersion === undefined ? await readGitVersionOutput() : input.gitVersion,
+    missingLauncherTools: launcherToolGaps((tool) => Bun.which(tool) !== null),
+    /* What owns a detached release here: systemd-run on Linux, launchd on macOS. */
+    detachedReleaseManager:
+      Bun.which('systemd-run') !== null ||
+      (process.platform === 'darwin' && Bun.which('launchctl') !== null),
+  };
 }
 
 /** The capability of this host for a project: its platform and whether the node declares a build policy. */
@@ -430,38 +246,24 @@ export async function readExecutionCapability(input: {
   /** The node profile whose neighbour holds the build policy; absent means this host's own. */
   profileFile?: string | undefined;
   host?: ExecutionHost | undefined;
+  gitVersion?: string | null | undefined;
 }): Promise<ExecutionCapability> {
-  const profile = await resolveHostAppsProfileFile(
-    input.profileFile ? { profileFile: input.profileFile } : {},
-  );
   return describeExecutionCapability({
     project: input.project,
-    host: input.host ?? currentExecutionHost(),
-    nodeBuildPolicy: (await readBuildResourcePolicy(profile)) !== null,
-    missingLauncherTools: launcherToolGaps((tool) => Bun.which(tool) !== null),
     artifact: input.artifact,
-    /* What owns a detached release here: systemd-run on Linux, launchd on macOS. */
-    detachedReleaseManager:
-      Bun.which('systemd-run') !== null ||
-      (process.platform === 'darwin' && Bun.which('launchctl') !== null),
+    ...(await readHostCapabilityFacts(input)),
   });
 }
 
 /** The capability of this host, gathered from the machine and the node profile; no project is asked. */
 export async function readNodeExecutionCapability(
-  input: { profileFile?: string | undefined; host?: ExecutionHost | undefined } = {},
+  input: {
+    profileFile?: string | undefined;
+    host?: ExecutionHost | undefined;
+    gitVersion?: string | null | undefined;
+  } = {},
 ): Promise<NodeExecutionCapability> {
-  const profile = await resolveHostAppsProfileFile(
-    input.profileFile ? { profileFile: input.profileFile } : {},
-  );
-  return describeNodeExecutionCapability({
-    host: input.host ?? currentExecutionHost(),
-    nodeBuildPolicy: (await readBuildResourcePolicy(profile)) !== null,
-    missingLauncherTools: launcherToolGaps((tool) => Bun.which(tool) !== null),
-    detachedReleaseManager:
-      Bun.which('systemd-run') !== null ||
-      (process.platform === 'darwin' && Bun.which('launchctl') !== null),
-  });
+  return describeNodeExecutionCapability(await readHostCapabilityFacts(input));
 }
 
 /**

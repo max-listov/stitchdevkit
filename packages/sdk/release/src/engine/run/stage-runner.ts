@@ -1,6 +1,7 @@
 import path from 'node:path';
 import { isMissing } from '../../../../src/fs-presence.ts';
 import { withBuildResources } from '../../build/build-resource-stage.ts';
+import { wrapReleaseCanonicalJsonError } from '../../release/canonical-json-refusal.ts';
 import {
   attemptLogFileName,
   type ReleaseLogArtifactEvidence,
@@ -251,8 +252,9 @@ export async function runStage<T>(
     return result;
   } catch (error) {
     stageFailed = true;
-    stageLog?.failure(describeAttemptFailure(error));
-    throw error;
+    const wrapped = wrapReleaseCanonicalJsonError(error, { stage: name });
+    stageLog?.failure(describeAttemptFailure(wrapped));
+    throw wrapped;
   } finally {
     await context.runProgress?.finishStep(name, stageFailed ? 'failed' : 'passed');
     const stageFinishedAt = new Date();

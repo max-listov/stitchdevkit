@@ -4,9 +4,9 @@ import { runCheck } from './cli-check.ts';
 import { type CliCommand, CliExit, type ProcessEnvironment } from './cli-context.ts';
 import { runDeclaredRequirements } from './cli-declared-requirements.ts';
 import { runEpochs } from './cli-epochs.ts';
+import { runEvidence } from './cli-evidence.ts';
 import { runGateStatus } from './cli-gate-status.ts';
 import { runImports } from './cli-imports.ts';
-import { runPassport } from './cli-passport.ts';
 import {
   runPlanNumbers,
   runRequirementsIndex,
@@ -38,11 +38,11 @@ const OPERATIONS: Record<string, CliCommand> = {
   'workspace-versions': runWorkspaceVersions,
   'rule-links': runRuleLinks,
   backlog: runBacklog,
+  evidence: runEvidence,
   epochs: runEpochs,
   'declared-requirements': runDeclaredRequirements,
   'reply-to': runReplyTo,
   stamp: runStamp,
-  passport: runPassport,
   'plan-numbers': runPlanNumbers,
   'requirements-index': runRequirementsIndex,
   'requirements-trace': runRequirementsTrace,

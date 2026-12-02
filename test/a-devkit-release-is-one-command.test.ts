@@ -141,8 +141,6 @@ describe('the release stages', () => {
     expect(stages.map((stage) => stage.name)).toEqual([
       'seal',
       'publish',
-      'approve',
-      'replicate',
       'owner-install',
       'push-branch',
       'push-tag',
@@ -207,29 +205,23 @@ describe('the release stages', () => {
       codes[byCommand.get(command.join(' ')) ?? ''] ?? 0;
   };
 
-  test('a Git push refusal cannot hold back delivery of the already verified origin', async () => {
+  test('a Git push refusal cannot hold back owner installation of the already verified origin', async () => {
     const outcome = await runReleaseStages(stages, exitCodes({ 'push-branch': 1 }));
     expect(outcome.status).toBe('failed');
     expect(outcome.failedStage).toBe('push-branch');
-    expect(outcome.stages.find((stage) => stage.name === 'replicate')?.status).toBe(
-      'passed',
-    );
-    expect(outcome.stages.find((stage) => stage.name === 'approve')?.status).toBe(
+    expect(outcome.stages.find((stage) => stage.name === 'owner-install')?.status).toBe(
       'passed',
     );
   });
 
-  test.each(['publish', 'approve'])(
-    'a failed %s never starts node delivery',
-    async (failedStage) => {
-      const outcome = await runReleaseStages(stages, exitCodes({ [failedStage]: 1 }));
-      expect(outcome.status).toBe('failed');
-      expect(outcome.failedStage).toBe(failedStage);
-      expect(outcome.stages.find((stage) => stage.name === 'replicate')?.status).toBe(
-        'skipped',
-      );
-    },
-  );
+  test('a failed publish never starts owner installation', async () => {
+    const outcome = await runReleaseStages(stages, exitCodes({ publish: 1 }));
+    expect(outcome.status).toBe('failed');
+    expect(outcome.failedStage).toBe('publish');
+    expect(outcome.stages.find((stage) => stage.name === 'owner-install')?.status).toBe(
+      'skipped',
+    );
+  });
 
   test('a failed publish pushes nothing', async () => {
     const outcome = await runReleaseStages(stages, exitCodes({ publish: 1 }));
@@ -239,15 +231,13 @@ describe('the release stages', () => {
   });
 
   test('stop at the first failed stage and name it; the verified tag is still pushed', async () => {
-    const outcome = await runReleaseStages(stages, exitCodes({ replicate: 1 }));
+    const outcome = await runReleaseStages(stages, exitCodes({ 'owner-install': 1 }));
     expect(outcome.status).toBe('failed');
-    expect(outcome.failedStage).toBe('replicate');
+    expect(outcome.failedStage).toBe('owner-install');
     expect(outcome.stages.map((stage) => `${stage.name}:${stage.status}`)).toEqual([
       'seal:passed',
       'publish:passed',
-      'approve:passed',
-      'replicate:failed',
-      'owner-install:skipped',
+      'owner-install:failed',
       'push-branch:passed',
       'push-tag:passed',
       'mirror:skipped',

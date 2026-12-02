@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
 import { ProjectPresentationSchema } from '../../../quality/src/passport-presentation-schema.ts';
@@ -30,15 +30,6 @@ import {
  */
 export const RELEASE_PASSPORT_FILE = '.passport.json';
 
-/**
- * The name the passport left behind, named in the refusal and never read.
- *
- * A consumer upgrading the suite has a tree that still carries the old name, and
- * "the passport is absent" is true and useless there — the document is right next
- * to it. Absent for the right reason and absent because it is called something
- * else are different states, and the second one has a command that fixes it.
- */
-const RENAMED_PASSPORT_FILE = '.repository.json';
 const DeclaredRepositoryKeySchema = z.object({
   identity: z.object({ repositoryId: z.string().min(1).max(200) }),
 });
@@ -72,11 +63,8 @@ function readReleasePassportJson(file: string): unknown {
   try {
     text = readFileSync(file, 'utf8');
   } catch {
-    const renamed = path.join(path.dirname(file), RENAMED_PASSPORT_FILE);
     throw new Error(
-      existsSync(renamed)
-        ? `runtime-manifest-repository-undeclared: ${file} is absent, and ${renamed} is the name it replaces. Rename it — devkit-quality passport --migrate ${path.dirname(file)} — and release again; nothing inside the document changes.`
-        : `runtime-manifest-repository-undeclared: ${file} is absent, so this release cannot say which repository it came out of. Declare it as identity.repositoryId; the release will not substitute the project name.`,
+      `runtime-manifest-repository-undeclared: ${file} is absent, so this release cannot say which repository it came out of. Declare it as identity.repositoryId; the release will not substitute the project name.`,
     );
   }
   try {

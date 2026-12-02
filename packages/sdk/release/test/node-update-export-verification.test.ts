@@ -76,15 +76,13 @@ test('a healthy apps answer proves current only with the complete same-generatio
     version,
     resident: 'not-declared',
   });
-  const command = path.join(paths.binRoot, 'node-origin-replica');
+  const command = path.join(paths.binRoot, 'node-policy');
   await rm(command);
   /* The candidate no longer exports the command: the updater's own list still names it, and is not the authority. */
   const withoutCommand = await readNodeExportInventory(paths.binRoot);
   await answer({
     ...withoutCommand,
-    entries: withoutCommand.entries.filter(
-      (entry) => entry.command !== 'node-origin-replica',
-    ),
+    entries: withoutCommand.entries.filter((entry) => entry.command !== 'node-policy'),
   });
   expect(await verifyInstalledNodeSurface(input)).toMatchObject({ version });
   /* The candidate exports it and the link is missing: refused. */

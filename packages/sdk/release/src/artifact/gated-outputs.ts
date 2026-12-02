@@ -1,8 +1,17 @@
-import { readdir, readFile } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { sha256Hex } from '../../../src/canonical-json.ts';
-import { statOrNull } from '../../../src/fs-presence.ts';
-import { canonicalDigest } from '../../../src/index.ts';
+import { canonicalDigestForRelease } from '../release/canonical-json-refusal.ts';
+import {
+  assertArtifactSymlinkAllowed,
+  findSymlinkAncestor,
+  formatPortableSymlinkRefusal,
+} from './artifact-symlinks.ts';
+import { walkOutputTree } from './output-tree-walk.ts';
+import {
+  assertPortableArtifactFileBudget,
+  PORTABLE_ARTIFACT_MAX_FILES,
+} from './portable-artifact-limits.ts';
 
 /**
  * The bytes of the outputs a gate run vouches for, as one digest.
@@ -12,38 +21,93 @@ import { canonicalDigest } from '../../../src/index.ts';
  * bytes. The run now digests the outputs it is asked to vouch for when it ends, and the packer
  * digests them again around its copy: a byte that moved in between is a refusal, not a receipt.
  *
- * Links are followed, as the packer's copy follows them, so the digest is of what is packed.
- * An output that is absent is recorded as absent, so a run on a tree that never built one
- * still says so and the packer names the missing output when it copies.
+ * Relative symlinks whose targets remain inside the declared outputs are recorded by their link
+ * target without dereferencing, preserving isolated package layouts (such as Next standalone under
+ * Bun's isolated linker); absolute or escaping symlinks are refused with guidance to use
+ * `build-in-place`. Entry counts are checked against `PORTABLE_ARTIFACT_MAX_FILES` before any file
+ * is read or hashed.
  */
 export async function gatedOutputsDigest(
   root: string,
   outputs: readonly string[],
 ): Promise<string> {
-  const files: Array<
-    { path: string; sha256: string; bytes: number } | { path: string; absent: true }
+  const declaredOutputs = [...new Set(outputs)].sort();
+  for (const output of declaredOutputs) {
+    const ancestor = await findSymlinkAncestor({ relativePath: output, root });
+    if (ancestor !== null) {
+      throw new Error(
+        formatPortableSymlinkRefusal({
+          linkPath: output,
+          reason: 'symlink-ancestor',
+          ancestor,
+        }),
+      );
+    }
+  }
+
+  const discovered: Array<
+    | { kind: 'file'; path: string }
+    | { kind: 'symlink'; path: string; target: string }
+    | { kind: 'absent'; path: string }
   > = [];
-  const visit = async (relative: string): Promise<void> => {
-    const absolute = path.join(root, relative);
-    const found = await statOrNull(absolute);
-    /* An output that is not there is part of the answer; the packer names it when it copies. */
-    if (found === null) {
-      files.push({ path: relative, absent: true });
-      return;
+  const countedPaths: string[] = [];
+
+  const { truncated } = await walkOutputTree({
+    root,
+    startPaths: declaredOutputs,
+    maxEntries: PORTABLE_ARTIFACT_MAX_FILES,
+    allowAbsent: true,
+    onEntry: async (entry) => {
+      /* An output that is not there is part of the answer; the packer names it when it copies. */
+      if (entry.kind === 'absent') {
+        discovered.push({ kind: 'absent', path: entry.path });
+        return;
+      }
+      if (entry.kind === 'special') {
+        throw new Error(`gated-output-not-a-file: ${entry.path}`);
+      }
+      if (entry.kind === 'symlink') {
+        await assertArtifactSymlinkAllowed({
+          linkPath: entry.path,
+          target: entry.target,
+          root,
+          declaredOutputs,
+        });
+        countedPaths.push(entry.path);
+        discovered.push({ kind: 'symlink', path: entry.path, target: entry.target });
+        return;
+      }
+      countedPaths.push(entry.path);
+      discovered.push({ kind: 'file', path: entry.path });
+    },
+  });
+
+  assertPortableArtifactFileBudget(countedPaths, {
+    maxFiles: PORTABLE_ARTIFACT_MAX_FILES,
+    outputs: declaredOutputs,
+    truncated,
+  });
+
+  const files: Array<
+    | { path: string; sha256: string; bytes: number }
+    | { path: string; symlink: string }
+    | { path: string; absent: true }
+  > = [];
+  for (const entry of discovered) {
+    if (entry.kind === 'absent') {
+      files.push({ path: entry.path, absent: true });
+      continue;
     }
-    if (found.isDirectory()) {
-      for (const name of (await readdir(absolute)).sort())
-        await visit(path.join(relative, name));
-      return;
+    if (entry.kind === 'symlink') {
+      files.push({ path: entry.path, symlink: entry.target });
+      continue;
     }
-    if (!found.isFile()) throw new Error(`gated-output-not-a-file: ${relative}`);
-    const bytes = await readFile(absolute);
+    const bytes = await readFile(path.join(root, entry.path));
     files.push({
-      path: relative,
+      path: entry.path,
       sha256: sha256Hex(bytes),
       bytes: bytes.byteLength,
     });
-  };
-  for (const output of [...new Set(outputs)].sort()) await visit(output);
-  return canonicalDigest(files);
+  }
+  return canonicalDigestForRelease(files, { subject: 'gated-outputs file list' });
 }

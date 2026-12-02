@@ -122,9 +122,8 @@ describe('a node says what it exports', () => {
      */
     expect(nodeReadCommandNames()).toContain('publication-runs-read');
     expect(nodeReadCommandNames()).not.toContain('publication-observe');
-    /* Installing a surface and adopting a store are the strongest mutations here. */
+    /* Installing a surface is one of the strongest mutations here. */
     expect(nodeReadCommandNames()).not.toContain('node-surface-update');
-    expect(nodeReadCommandNames()).not.toContain('node-origin-replica');
     /* Publishing a declaration writes two files and edits the node's wire config. */
     expect(nodeReadCommandNames()).not.toContain('node-service-declare');
     expect(nodeReadCommandNames()).not.toContain('node-service-withdraw');
@@ -147,7 +146,6 @@ describe('a node says what it exports', () => {
       'node-dev-stand',
       'node-epoch',
       'node-log-rotate',
-      'node-origin-replica',
       'node-policy',
       'node-service-declare',
       'node-service-withdraw',

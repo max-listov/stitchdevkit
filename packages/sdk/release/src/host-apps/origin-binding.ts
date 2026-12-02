@@ -217,7 +217,7 @@ export function describeOriginBehindInstalled(lag: {
   return (
     `! this machine now runs ${lag.installed} and its bound origin knows ${lag.origin}: ` +
     'the signed copy is behind what is installed, so nothing here resolves the installed ' +
-    'release from it. Deliver a newer store and take it with `node-origin-replica --bind`.'
+    'release from it. Configure signed GitHub Releases with `devkit source --github-releases` or run `devkit update`.'
   );
 }
 

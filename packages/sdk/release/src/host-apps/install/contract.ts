@@ -35,6 +35,8 @@ export type HostAppsInstallInput = {
   homeDirectory?: string;
   surfaceUpdateSource?: NodeUpdateSource;
   expectedAuthority?: NodeUpdateAuthority;
+  /** Install into a dedicated `<version>-dev.<shortHash>` generation slot without touching signed generations. */
+  devBuildHash?: string;
   verifyCandidate?: typeof verifyInstalledNodeSurface;
   signal?: AbortSignal;
   onSwitch?: () => void;

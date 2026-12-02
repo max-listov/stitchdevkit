@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { z } from 'zod';
 import { canonicalJson, durableFiles } from '../../../src/index.ts';
+import { canonicalJsonForRelease } from '../release/canonical-json-refusal.ts';
 import { ReleaseUnitKeySchema } from '../release/unit-contract.ts';
 import { withKernelFileLock } from '../system/kernel-file-lock.ts';
 import {
@@ -64,7 +65,7 @@ function serializeProductReleaseRegistry(
           schema: 'product-release-registry/v1',
           publications,
         };
-  return `${canonicalJson(body)}\n`;
+  return `${canonicalJsonForRelease(body, { subject: 'product-release-registry' })}\n`;
 }
 
 export async function readProductReleaseRegistryState(file: string): Promise<

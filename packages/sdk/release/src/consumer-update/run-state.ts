@@ -4,6 +4,7 @@ import type {
   createConsumerUpdateLaunch,
   deliverConsumerUpdateAdmission,
   prepareConsumerUpdateTarget,
+  readConsumerOriginProfile,
   readConsumerUpdateLease,
   readInstalledConsumerUpdateController,
   readOriginHostLabel,
@@ -15,6 +16,7 @@ import {
   ConsumerUpdateRunRequestSchema,
 } from '../../../src/index.ts';
 import type { readHostAppsProfile } from '../host-apps/profile.ts';
+import type { readGithubReleaseHead } from '../node/update/source-github-releases.ts';
 import type { ConsumerChanges } from './breaking-changes.ts';
 import type { ConsumerUpdateChild, startConsumerUpdateChild } from './child.ts';
 import {
@@ -46,6 +48,10 @@ export interface ConsumerUpdateRunInput {
   deliver?: typeof deliverConsumerUpdateAdmission;
   readController?: typeof readInstalledConsumerUpdateController;
   readProfile?: typeof readHostAppsProfile;
+  readOriginProfile?: typeof readConsumerOriginProfile;
+  readGithubHead?: typeof readGithubReleaseHead;
+  bunExecutable?: string;
+  npmRegistry?: string;
   readOriginHost?: typeof readOriginHostLabel;
   readOriginIssuer?: typeof readOriginIssuerNode;
   wire?: (options: Parameters<typeof createWireClient>[0]) => ConsumerUpdateWire;
@@ -65,6 +71,7 @@ export interface ConsumerUpdateRun {
   release: (() => Promise<void>) | undefined;
   wire: ConsumerUpdateWire | undefined;
   suite: ConsumerUpdateRunResult['suite'];
+  npmRelease: ConsumerUpdateRunResult['npmRelease'];
   issuerNode: string | null;
   /** What changes for the consumer on the way to the target; null until it is known. */
   changes: ConsumerChanges | null;
@@ -85,6 +92,7 @@ export function openConsumerUpdateRun(input: ConsumerUpdateRunInput): ConsumerUp
     release: undefined,
     wire: undefined,
     suite: null,
+    npmRelease: undefined,
     issuerNode: request.issuer ?? null,
     changes: null,
     completed: false,
@@ -116,6 +124,7 @@ export function runResult(
     launchId: run.launchId,
     workerPid: run.child?.pid ?? null,
     suite: run.suite,
+    ...(run.npmRelease ? { npmRelease: run.npmRelease } : {}),
     ...(run.changes ? { changes: run.changes } : {}),
     outcome,
     exitCode: run.exitCode,

@@ -1,10 +1,9 @@
 import { expect, test } from 'bun:test';
-import { rm, writeFile } from 'node:fs/promises';
+import { writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import {
   PASSPORT_FILE,
   PassportSchema,
-  RENAMED_PASSPORT_FILES,
   readPassport,
 } from 'stitchdevkit/quality/passport';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
@@ -94,33 +93,6 @@ test('an absent declaration and a keyless one are both refused by file name', as
   );
 });
 
-/**
- * Both duplicated strings, held by the same gate as the field path.
- *
- * The document's name is written twice for the reason above, and its previous name
- * a third time — here, so a release into a tree that has not been renamed yet says
- * so instead of reporting an absent passport beside a present document. Three
- * literals in two packages is exactly the drift this file exists to refuse, so the
- * owner's constants are the authority and this reads them.
- */
-test('the release names the passport, and its previous name, as the owner does', async () => {
+test('the release names the passport as the owner does', () => {
   expect(RELEASE_PASSPORT_FILE).toBe(PASSPORT_FILE);
-
-  const root = await tempRoot('stitchdevkit-release-renamed-');
-  for (const legacy of RENAMED_PASSPORT_FILES) {
-    await writeFile(
-      path.join(root, legacy),
-      '{"schemaVersion":1,"identity":{"repositoryId":"owner/repo"}}\n',
-    );
-
-    /* Named, with the command, rather than reported as an absence. */
-    expect(() => releaseRepositoryId(root)).toThrow(path.join(root, legacy));
-    expect(() => releaseRepositoryId(root)).toThrow('devkit-quality passport --migrate');
-    /* And still refused: the old name is never read, only named. */
-    expect(() => releaseRepositoryId(root)).toThrow(
-      'runtime-manifest-repository-undeclared',
-    );
-
-    await rm(path.join(root, legacy));
-  }
 });

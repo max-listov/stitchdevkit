@@ -3,11 +3,7 @@ import { RELEASE_STATE_ROOT_ENV } from '../../../src/application-state-root.ts';
 import { wireServiceSocketPath } from '../node/service/wire-service-socket.ts';
 import type { ReleaseCommand } from './command-schema.ts';
 import type { ReleaseProject } from './project.ts';
-import {
-  CANONICAL_RELEASE_ENV_NAMES,
-  type ReleaseEnvironmentNames,
-  resolveReleaseEnvironmentNames,
-} from './release-environment-prefix.ts';
+import { CANONICAL_RELEASE_ENV_NAMES } from './release-environment-prefix.ts';
 import { resolveProcessWireServices } from './wire-kit.ts';
 
 export const RELEASE_SHA_ENV = CANONICAL_RELEASE_ENV_NAMES.sha;
@@ -122,12 +118,8 @@ export function getReleaseProcessEnvironment(
 function processWireServices(
   releaseProcess: ReleaseProject['processes'][number],
   input: ReleaseBinding,
-  allowPriorManifestKey = false,
 ) {
-  return resolveProcessWireServices(
-    { releaseRoot: input.releaseRoot, allowPriorManifestKey },
-    releaseProcess,
-  );
+  return resolveProcessWireServices({ releaseRoot: input.releaseRoot }, releaseProcess);
 }
 
 /** Every name a process binding may carry: the engine's own, the process's declared ones and the project's issued ones. */
@@ -135,15 +127,14 @@ function bindingEnvironmentNames(
   project: ReleaseProject,
   releaseProcess: ReleaseProject['processes'][number],
   input: ReleaseBinding,
-  names: ReleaseEnvironmentNames = CANONICAL_RELEASE_ENV_NAMES,
 ): Set<string> {
   return new Set<string>([
-    ...names.all,
+    ...CANONICAL_RELEASE_ENV_NAMES.all,
     ...releaseProcess.stateRootEnv,
     ...Object.keys(releaseProcess.statePathsEnv),
     ...releaseProcess.portEnv,
     ...Object.keys(releaseProcess.environment ?? {}),
-    ...processWireServices(releaseProcess, input, !names.canonical).map(
+    ...processWireServices(releaseProcess, input).map(
       (service) => service.socketEnvironment,
     ),
     ...(project.environmentNames?.database ?? []),
@@ -181,18 +172,13 @@ export function assertReleaseProcessBindingEnvironment(
   processName: string,
   input: ReleaseBinding,
   environment: Readonly<Record<string, string>>,
-  options?: { allowPriorReleasePrefix?: boolean },
 ): Record<string, string> {
   const releaseProcess = project.processes.find(
     (candidate) => candidate.name === processName,
   );
   if (!releaseProcess) throw new Error(`Unknown release process: ${processName}`);
-  const names = resolveReleaseEnvironmentNames(
-    environment,
-    options?.allowPriorReleasePrefix === true,
-  );
-  const allowed = bindingEnvironmentNames(project, releaseProcess, input, names);
-  for (const service of processWireServices(releaseProcess, input, !names.canonical)) {
+  const allowed = bindingEnvironmentNames(project, releaseProcess, input);
+  for (const service of processWireServices(releaseProcess, input)) {
     if (
       environment[service.socketEnvironment] !==
       wireServiceSocketPath({ ...input, process: processName, service })
@@ -206,13 +192,13 @@ export function assertReleaseProcessBindingEnvironment(
       throw new Error(`Release binding environment name is not declared: ${name}`);
     }
   }
-  if (environment[names.sha] !== input.sha) {
+  if (environment[RELEASE_SHA_ENV] !== input.sha) {
     throw new Error('Release binding environment SHA differs from its binding');
   }
-  if (environment[names.root] !== input.releaseRoot) {
+  if (environment[RELEASE_ROOT_ENV] !== input.releaseRoot) {
     throw new Error('Release binding environment root differs from its binding');
   }
-  if (environment[names.stateRoot] !== input.stateRoot) {
+  if (environment[RELEASE_STATE_ROOT_ENV] !== input.stateRoot) {
     throw new Error('Release binding state root differs from the runtime state root');
   }
   for (const [name, value] of Object.entries(releaseProcess.environment ?? {})) {
@@ -257,7 +243,7 @@ export function assertReleaseProcessBindingEnvironment(
       );
     }
   }
-  const identityFile = environment[names.identityFile];
+  const identityFile = environment[RELEASE_IDENTITY_FILE_ENV];
   if (project.managedApplicationRuntime && !identityFile) {
     throw new Error('Managed application runtime identity environment is missing');
   }
@@ -283,30 +269,19 @@ export function captureReleaseProcessBindingEnvironment(
   processName: string,
   input: ReleaseBinding,
   observed: Readonly<Record<string, unknown>>,
-  options?: { allowPriorReleasePrefix?: boolean },
 ): Record<string, string> {
   const releaseProcess = project.processes.find(
     (candidate) => candidate.name === processName,
   );
   if (!releaseProcess) throw new Error(`Unknown release process: ${processName}`);
-  const envNames = resolveReleaseEnvironmentNames(
-    observed,
-    options?.allowPriorReleasePrefix === true,
-  );
-  const names = bindingEnvironmentNames(project, releaseProcess, input, envNames);
+  const names = bindingEnvironmentNames(project, releaseProcess, input);
   const captured = Object.fromEntries(
     [...names].flatMap((name) => {
       const value = observed[name];
       return typeof value === 'string' ? [[name, value]] : [];
     }),
   );
-  return assertReleaseProcessBindingEnvironment(
-    project,
-    processName,
-    input,
-    captured,
-    options,
-  );
+  return assertReleaseProcessBindingEnvironment(project, processName, input, captured);
 }
 
 export function resolveReleaseCommand(root: string, command: ReleaseCommand) {

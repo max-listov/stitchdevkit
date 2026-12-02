@@ -2,6 +2,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { INSTALLED_COMMANDS } from '../node/commands/commands.ts';
 import { residentInstallTransaction } from '../node/resident/install-transaction.ts';
+import { formatDevGenerationName } from '../node/update/dev-build.ts';
 import { NodeUpdateRefusal } from '../node/update/refusal.ts';
 import { withKernelFileLock } from '../system/kernel-file-lock.ts';
 import type {
@@ -140,13 +141,16 @@ async function installHostAppsUnderLock(
     currentCommands: currentCommandNames(),
     multicallBinary: NODE_MULTICALL_BINARY,
   });
-  const versionRoot = path.join(libraryRoot, version);
+  const generationName = input.devBuildHash
+    ? formatDevGenerationName(version, input.devBuildHash)
+    : version;
+  const versionRoot = path.join(libraryRoot, generationName);
   const executable = path.join(versionRoot, 'apps');
   await ensureGenerationBinary({
     installer: input,
     surface: SURFACE,
     libraryRoot,
-    version,
+    version: generationName,
     versionRoot,
     executable,
   });

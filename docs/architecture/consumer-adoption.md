@@ -4,7 +4,7 @@ description: One self-contained DevKit artifact and an atomic update of its inst
 type: architecture
 status: active
 created: 2026-08-09
-updated: 2026-11-29 12:06 +08:00
+updated: 2026-12-01 20:20 +08:00
 ---
 
 # Consumer adoption and updates
@@ -29,7 +29,16 @@ In this mode:
 - `devkit-doctor [consumer-root] [--json]` checks `installed-release`, `sdk-dependencies` (package-manager
   supply contract, dependency overrides, peer sharing, and pinned tool dependencies), lockfiles, gate
   declaration and operational declarations without requiring `.devkit/dependencies.json`. Both
-  `devkit-doctor --help` and `devkit-verify --help` print usage and exit `0`.
+  `devkit-doctor --help` and `devkit-verify --help` print usage and exit `0`;
+- `devkit consumer-update [consumer-root] [--version X.Y.Z] [--check]` on a host configured with
+  `surfaceUpdateSource.kind === 'github-releases'` and no local `origin-profile.json` resolves the
+  target version from `--version` or the Ed25519-verified GitHub Release head, atomically migrates
+  legacy `origin-suite` manifests (retiring `.devkit/dependencies.json` and the receipt-owned archive
+  while refusing unowned files in `.devkit/archives/`) or updates existing npm exact pins, runs
+  `bun install` + `--frozen-lockfile` under `.devkit/update.lock` with full rollback on failure,
+  verifies via `verifyInstalledRelease` and `assertConsumerSdkDependencies`, and reports
+  `npmRelease` (`{ version, integrity }`) in `consumer-update-run/v1`. A corrupt `origin-profile.json`
+  always fails closed without falling back to public npm.
 
 ## The standard command
 

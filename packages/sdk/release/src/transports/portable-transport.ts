@@ -1,6 +1,6 @@
 import { readFile, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { canonicalJson, orNullWhenAbsent } from '../../../src/index.ts';
+import { orNullWhenAbsent } from '../../../src/index.ts';
 import {
   buildReleaseArtifact,
   releaseArtifactFiles,
@@ -19,6 +19,7 @@ import { ReleaseControlStatusSchema } from '../engine/control.ts';
 import type { RevisionPublicationReceiptContext } from '../node/revision/revision-contract.ts';
 import type { ComponentReleasePlan } from '../plan/component-plan-contract.ts';
 import type { ExecutedGateEvidence } from '../plan/gate-execution.ts';
+import { canonicalJsonForRelease } from '../release/canonical-json-refusal.ts';
 import type { ReleaseIntentDeclaration } from '../release/intent-evidence.ts';
 import {
   type Pm2PredecessorReplacementRequest,
@@ -88,7 +89,9 @@ export async function preparePortableArtifact(input: {
         path.join(input.config.artifactRoot, 'release-runner.js'),
       ),
     });
-    gateEvidenceBytes = Buffer.from(`${canonicalJson(evidence)}\n`);
+    gateEvidenceBytes = Buffer.from(
+      `${canonicalJsonForRelease(evidence, { subject: 'direct-gate-evidence', stage: 'artifact' })}\n`,
+    );
   }
   await createExactSourceBundle(
     input.config,
@@ -100,7 +103,7 @@ export async function preparePortableArtifact(input: {
   );
   await writeFile(
     path.join(input.config.artifactRoot, 'release-plan.json'),
-    `${canonicalJson(input.plan)}\n`,
+    `${canonicalJsonForRelease(input.plan, { subject: 'release-plan', stage: 'artifact' })}\n`,
   );
   if (gateEvidenceBytes) {
     await writeFile(
@@ -111,19 +114,19 @@ export async function preparePortableArtifact(input: {
   if (input.publication) {
     await writeFile(
       path.join(input.config.artifactRoot, 'publication.json'),
-      `${canonicalJson(input.publication)}\n`,
+      `${canonicalJsonForRelease(input.publication, { subject: 'publication', stage: 'artifact' })}\n`,
     );
   }
   if (input.releaseIntent) {
     await writeFile(
       path.join(input.config.artifactRoot, 'release-intent.json'),
-      `${canonicalJson(input.releaseIntent)}\n`,
+      `${canonicalJsonForRelease(input.releaseIntent, { subject: 'release-intent', stage: 'artifact' })}\n`,
     );
   }
   if (predecessorReplacements) {
     await writeFile(
       path.join(input.config.artifactRoot, 'predecessor-replacements.json'),
-      `${canonicalJson(predecessorReplacements)}\n`,
+      `${canonicalJsonForRelease(predecessorReplacements, { subject: 'predecessor-replacements', stage: 'artifact' })}\n`,
     );
   }
   const staging = input.artifact

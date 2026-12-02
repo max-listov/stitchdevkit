@@ -1,8 +1,8 @@
 import path from 'node:path';
 import { applyEdits, modify, parse } from 'jsonc-parser';
 import { READY_VOCABULARY_NAMES } from '../../quality/src/document-vocabulary.ts';
+import { owedVocabularyDeclaration } from '../../quality/src/owed-vocabulary-declaration.ts';
 import { parsePassport } from '../../quality/src/passport.ts';
-import { owedVocabularyDeclaration } from '../../quality/src/passport-migration.ts';
 import {
   PASSPORT_FILE,
   retiredFieldOrderMigration,

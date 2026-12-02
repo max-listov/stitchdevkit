@@ -6,11 +6,7 @@ import { isMissing } from './fs-presence.ts';
 /** A budget or snapshot refusal owned here, distinct from an operating-system errno. */
 export class BoundedFileReadError extends Error {}
 
-/**
- * Nonblocking descriptor-bound bytes: non-files and a growing file cannot escape the budget.
- * The owner bootstrap embeds this function by source (`scripts/release-owner-bootstrap.ts`), so
- * it names only `open`, `constants`, `BoundedFileReadError` and `fileChangedDuringRead`.
- */
+/** Nonblocking descriptor-bound bytes: non-files and a growing file cannot escape the budget. */
 export async function readBoundedRegularBytes(
   file: string,
   maxBytes = 262_144,

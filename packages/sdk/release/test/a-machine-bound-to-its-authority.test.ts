@@ -307,7 +307,7 @@ describe('a machine that has walked past its own origin', () => {
     expect(sentence).toContain('0.118.0');
     expect(sentence).toContain('0.125.0');
     /* And it says what to do, because a notice nobody can act on is noise. */
-    expect(sentence).toContain('node-origin-replica --bind');
+    expect(sentence).toContain('devkit source --github-releases');
   });
 
   test('an origin at or ahead of the install says nothing, and neither does no origin', () => {

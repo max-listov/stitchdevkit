@@ -3,11 +3,11 @@ import { RELEASE_CALLERS_ENV } from './release-transaction/lifetime.ts';
 /**
  * One DevKit release as one command, over the steps an operator used to run by hand.
  *
- * A verified release is not finished until it is pushed, replicated, installed
- * for the owner and mirrored, and every one of those was a separate command
- * someone had to remember in order. Each stage here is the same command with
- * the same guards; this only fixes their order and stops at the first one that
- * fails, naming it — except the push of a published version, which still runs.
+ * A verified release is not finished until it is installed for the owner, pushed
+ * and mirrored, and every one of those was a separate command someone had to
+ * remember in order. Each stage here is the same command with the same guards;
+ * this only fixes their order and stops at the first one that fails, naming it —
+ * except the push of a published version, which still runs.
  * The mirror is a witness rather than authority, so its failure is reported
  * without undoing a verified release.
  */
@@ -18,8 +18,8 @@ export type ReleaseStage = {
   optional?: boolean;
   /**
    * Runs once the named stage passed, even when a later stage failed: pushing the verified
-   * commit and tag is durability, and a replica that refused delivery must not leave the
-   * published version on this machine alone.
+   * commit and tag is durability, and a later local failure must not leave the published
+   * version on this machine alone.
    */
   runsOncePassed?: string;
 };
@@ -93,12 +93,6 @@ export function releaseStages(input: {
       ),
     },
     { name: 'publish', command: privileged('bun', 'run', 'release:publish') },
-    /* The owner freezes what replicas may install; the carrier then only reads it. */
-    { name: 'approve', command: privileged('bun', 'scripts/release-owner-approval.ts') },
-    {
-      name: 'replicate',
-      command: privileged('bun', 'run', 'release:replicate', '--owner-frozen'),
-    },
     { name: 'owner-install', command: privileged('bun', 'run', 'release:owner-install') },
     // Signed-origin delivery does not wait for the source mirror's availability.
     {

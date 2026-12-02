@@ -9,12 +9,12 @@ import {
   readlinkOrNull,
   runFiniteCommand,
 } from '../../../../src/index.ts';
-import { RELEASE_VERSION_PATTERN } from '../../../../src/release-version.ts';
 import { NODE_COMMANDS } from '../../node/commands/commands.ts';
 import {
   INTERNAL_NODE_MULTICALL_COMMAND,
   NODE_WORKLOAD_GUARD_COMMAND,
 } from '../../node/commands/multicall-commands.ts';
+import { isNodeGenerationName } from '../../node/update/dev-build.ts';
 import { NodeUpdateRefusal } from '../../node/update/refusal.ts';
 import type { HostAppsInstallInput, HostAppsPaths, SurfaceBinary } from './contract.ts';
 
@@ -70,7 +70,7 @@ export async function retiredManagedCommandLinks(input: {
       path.resolve(input.binRoot, installedTarget),
     );
     const parts = relative.split(path.sep);
-    if (parts.length !== 2 || !RELEASE_VERSION_PATTERN.test(parts[0] ?? '')) continue;
+    if (parts.length !== 2 || !isNodeGenerationName(parts[0] ?? '')) continue;
     const managedTarget = path.join(input.libraryRoot, parts[0] ?? '', parts[1] ?? '');
     if ((await readlinkOrNull(managedTarget)) !== input.multicallBinary) continue;
     retired.push(installedLink);

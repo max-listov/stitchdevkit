@@ -2,7 +2,7 @@ import { realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { sleepAbortable } from '../../../../src/abortable-sleep.ts';
 import { isMissing } from '../../../../src/fs-presence.ts';
-import { RELEASE_VERSION_PATTERN } from '../../../../src/release-version.ts';
+import { isNodeGenerationName } from './dev-build.ts';
 import {
   defaultProcessTable,
   PROCESS_TABLE_READ_BUDGET_MS,
@@ -57,7 +57,7 @@ function inPreviousGeneration(
   return roots.some((root) => {
     if (!candidate.startsWith(`${root}${path.sep}`)) return false;
     const generation = candidate.slice(root.length + 1).split(path.sep)[0] ?? '';
-    return RELEASE_VERSION_PATTERN.test(generation) && generation !== targetVersion;
+    return isNodeGenerationName(generation) && generation !== targetVersion;
   });
 }
 
@@ -78,8 +78,7 @@ function lineInPreviousGeneration(
     for (let at = line.indexOf(prefix); at !== -1; at = line.indexOf(prefix, at + 1)) {
       if (at > 0 && line[at - 1] !== ' ') continue;
       const generation = /^[^/ ]*/.exec(line.slice(at + prefix.length))?.[0] ?? '';
-      if (RELEASE_VERSION_PATTERN.test(generation) && generation !== targetVersion)
-        return true;
+      if (isNodeGenerationName(generation) && generation !== targetVersion) return true;
     }
     return false;
   });

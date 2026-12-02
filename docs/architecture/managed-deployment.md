@@ -4,7 +4,7 @@ description: One declaration, verified producer artifacts and exact runtime bind
 type: architecture
 status: active
 created: 2026-10-12 10:55 +07:00
-updated: 2026-11-24 23:02 +08:00
+updated: 2026-12-01 19:05 +08:00
 ---
 
 # The single managed deployment contract
@@ -244,10 +244,14 @@ Before the first command:
   (`domain.placement.{ports,routes}.notApplicable`).
 - `entrypoint` is an executable program: the supervisor starts it as is, without an interpreter.
 - The node has an environment file, a state root `<runtimeRoot>/state`, a bare repository
-  `<runtimeRoot>/repo.git` with the project's branch and
+  `<runtimeRoot>/repo.git` with the project's branch, `git >= 2.36.0` (required for
+  `git worktree list --porcelain -z`), an initialized product release registry when
+  `productRelease` is declared, and
   a build resource policy (`build-resources.json` beside the node profile): the build of a managed
   application declares resource limits, and a node without a policy refuses before prepare.
-  `first-host` checks these facts before the transport.
+  `first-host`, `explain` and `apps doctor` check the `git` version before release
+  (`git-version-unsupported`), and `first-host --prepare` provisions the runtime/state roots,
+  bare repository and empty product release registry in one idempotent step.
 
 On a Mac — the same commands, with what Darwin supports (verified by a run on Darwin arm64 2026-10-13):
 
@@ -366,6 +370,17 @@ is supplied by the node, and a build on the producer does not see it), and only 
 deploy of a clean commit. A caller that builds the bytes itself still passes them as the
 last argument: `deployProject(config, request, executables, observer, artifact)`;
 then there is no build on the producer.
+
+Declared `outputs` carry only built runtime outputs and must never include a full `node_modules` tree.
+Portable artifact entry counts are checked against `PORTABLE_ARTIFACT_MAX_FILES` (100,000 entries) before
+hashing: oversized outputs are refused as `portable-artifact-too-many-files` with the entry count, limit
+and largest outputs by count. Relative symlinks whose targets stay strictly within the declared outputs
+(such as Next standalone trees produced under Bun's isolated linker) are preserved as symlinks, covered by
+`contentDigest`, carried in the delivery stream and recreated on adoption; absolute symlinks or symlinks
+resolving outside the declared outputs are refused as `symlink-in-artifact` with guidance to narrow outputs
+or switch to `buildMode: 'build-in-place'`. Applications that depend on an unbundled workspace `node_modules`
+tree or external symlinks use `buildMode: 'build-in-place'`. Any canonical JSON limit error during release
+stages is wrapped as `release-canonical-json-limit` naming the serialized subject and stage.
 
 Delivery sends only what the node does not have. First the artifact description and the gate
 receipt travel; the runner on the node compares each file of the description with the release

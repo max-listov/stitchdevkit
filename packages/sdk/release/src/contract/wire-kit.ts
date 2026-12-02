@@ -72,39 +72,6 @@ const KitPackageSchema = z.looseObject({
   stitchdevkit: z.object({ wireService: z.unknown() }).partial().optional(),
 });
 
-const PRIOR_KIT_MANIFEST_KEY_PATTERN = /^[a-z0-9][a-z0-9-]*$/;
-
-/**
- * Resolve a wire-kit declaration from its package manifest, allowing a single prior
- * tool-namespace key only when inspecting an authenticated historical release.
- */
-function declaredWireServiceManifest(
-  pkg: z.infer<typeof KitPackageSchema>,
-  label: string,
-  allowPriorManifestKey: boolean,
-): unknown {
-  if (pkg.stitchdevkit?.wireService !== undefined) return pkg.stitchdevkit.wireService;
-  if (!allowPriorManifestKey) return undefined;
-  const priorMatches: unknown[] = [];
-  for (const [key, value] of Object.entries(pkg)) {
-    if (key === 'stitchdevkit' || !PRIOR_KIT_MANIFEST_KEY_PATTERN.test(key)) continue;
-    if (
-      typeof value === 'object' &&
-      value !== null &&
-      !Array.isArray(value) &&
-      Object.hasOwn(value, 'wireService')
-    ) {
-      const candidate = Reflect.get(value, 'wireService');
-      if (candidate !== undefined) priorMatches.push(candidate);
-    }
-  }
-  if (priorMatches.length > 1)
-    throw new Error(
-      `wire-kit-manifest-ambiguous: ${label} declares multiple prior wireService manifests`,
-    );
-  return priorMatches[0];
-}
-
 export interface WireKit {
   name: string;
   version: string;
@@ -117,20 +84,14 @@ export interface WireKit {
  * The kit as installed for the package at `from`, looked up the way Node resolves it, but never above
  * `boundary`: the release a generation runs is the only authority on which kit it serves.
  */
-export function readWireKit(
-  kit: string,
-  from: string,
-  boundary: string,
-  options?: { allowPriorManifestKey?: boolean },
-): WireKit {
+export function readWireKit(kit: string, from: string, boundary: string): WireKit {
   const relative = path.relative(boundary, from);
   if (relative.startsWith('..') || path.isAbsolute(relative))
     throw new Error(`wire-kit-outside-release: ${from} is not inside ${boundary}`);
   let directory = from;
   for (;;) {
     const file = path.join(directory, 'node_modules', kit, 'package.json');
-    if (existsSync(file))
-      return parseWireKit(kit, file, options?.allowPriorManifestKey === true);
+    if (existsSync(file)) return parseWireKit(kit, file);
     if (directory === boundary)
       throw new Error(
         `wire-kit-not-installed: ${kit} is not installed for ${relative || '.'} of the release`,
@@ -139,12 +100,12 @@ export function readWireKit(
   }
 }
 
-function parseWireKit(kit: string, file: string, allowPriorManifestKey = false): WireKit {
+function parseWireKit(kit: string, file: string): WireKit {
   const pkg = KitPackageSchema.parse(JSON.parse(readFileSync(file, 'utf8')));
   const label = `${kit}@${pkg.version}`;
   if (pkg.name !== kit)
     throw new Error(`wire-kit-name-differs: ${file} is ${pkg.name}, not ${kit}`);
-  const declared = declaredWireServiceManifest(pkg, label, allowPriorManifestKey);
+  const declared = pkg.stitchdevkit?.wireService;
   if (declared === undefined)
     throw new Error(
       `wire-kit-manifest-absent: ${label} declares no stitchdevkit.wireService`,
@@ -214,7 +175,7 @@ export interface ResolvedWireKitService {
  * is the same at start, declaration and withdrawal.
  */
 export function resolveProcessWireServices(
-  input: { releaseRoot: string; allowPriorManifestKey?: boolean },
+  input: { releaseRoot: string },
   process: WireServiceProcess,
 ): WireService[] {
   return resolveProcessWireKits(input, process).map((entry) =>
@@ -224,7 +185,7 @@ export function resolveProcessWireServices(
 
 /** As `resolveProcessWireServices`, keeping the installed kit beside each service it resolved. */
 export function resolveProcessWireKits(
-  input: { releaseRoot: string; allowPriorManifestKey?: boolean },
+  input: { releaseRoot: string },
   process: WireServiceProcess,
 ): Array<WireService | ResolvedWireKitService> {
   return (process.wireServices ?? []).map((request) => {
@@ -240,7 +201,6 @@ export function resolveProcessWireKits(
       boundary: path.resolve(input.releaseRoot),
       home: () => wireKitHome(process),
       owner: process.name,
-      allowPriorManifestKey: input.allowPriorManifestKey,
     });
   });
 }
@@ -258,11 +218,8 @@ export function resolveWireKitService(input: {
   home: () => string;
   /** Who the service is for, named in a refusal. */
   owner: string;
-  allowPriorManifestKey?: boolean;
 }): ResolvedWireKitService {
-  const kit = readWireKit(input.kit, input.from, input.boundary, {
-    allowPriorManifestKey: input.allowPriorManifestKey,
-  });
+  const kit = readWireKit(input.kit, input.from, input.boundary);
   const id = `${input.projectId}.${kit.manifest.serviceSuffix}`;
   const home = input.home();
   const service = WireServiceSchema.safeParse({

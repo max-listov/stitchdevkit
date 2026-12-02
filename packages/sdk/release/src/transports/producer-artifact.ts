@@ -20,6 +20,7 @@ import { gateStateEnvironment } from '../engine/gate-state.ts';
 import type { ComponentReleasePlan } from '../plan/component-plan-contract.ts';
 import { executeOwnedReleaseGates } from '../plan/gate-execution.ts';
 import { activeReleaseProgress } from '../progress/progress-stream.ts';
+import { wrapReleaseCanonicalJsonError } from '../release/canonical-json-refusal.ts';
 import { computeReleaseIdentity } from '../release/identity.ts';
 import { assertGateWorkspaceFits } from './direct-gate-evidence.ts';
 import {
@@ -98,74 +99,78 @@ export async function withProducedArtifact<T>(
         },
       },
       async (scratch) => {
-        const workspace = path.join(scratch.root, 'workspace');
-        await assertGateWorkspaceFits({
-          projectRoot,
-          scratch: scratch.root,
-          sha: input.sha,
-        });
-        await checkoutExactCommit({ projectRoot, workspace, sha: input.sha });
-        const pointers = await lfsPointersIn(workspace);
-        if (pointers.length > 0)
-          throw new Error(
-            `release-candidate-holds-lfs-pointers: ${pointers.length} file(s) of ${input.sha} are Git LFS pointers and not the objects they name: ${pointers.slice(0, NAMED_POINTERS).join(', ')}${pointers.length > NAMED_POINTERS ? ` and ${pointers.length - NAMED_POINTERS} more` : ''}. Install git-lfs on this machine and run \`git lfs pull\` in the checkout, so the objects are on its disk; nothing was built.`,
-          );
-        const stateRoot = path.join(scratch.root, 'state');
-        await mkdirExactMode(stateRoot, { mode: 0o750, recursive: true });
-        const stateEnvironment = gateStateEnvironment({ project, stateRoot });
-        const generated = await installAndGenerate({
-          project,
-          projectRoot,
-          workspace,
-          stateEnvironment,
-        });
-        const buildMode = resolveBuildMode(project);
-        const batches = resolveReleaseBuildBatches(project, input.plan);
-        const bounds = await resolveDeclaredBuildBounds({
-          declared: project.buildBounds ?? DEFAULT_HERMETIC_BUILD_BOUNDS,
-          building: batches.length > 0,
-        });
-        await runReleaseBuildWaves({
-          root: workspace,
-          batches,
-          environment: hermeticBuildEnvironment({
-            declared: project.environmentNames?.required ?? [],
-            values: {},
-            ambient: Bun.env,
-          }),
-          buildMode,
-          wrapper: bounds.wrapper,
-        });
-        const gates = await executeOwnedReleaseGates({
-          project,
-          projectRoot: workspace,
-          plan: input.plan,
-          reading: 'artifact',
-          env: stateEnvironment,
-          ...(generated ? { alreadyExecuted: [generated] } : {}),
-        });
-        const buildInputFingerprints = input.plan.buildInputFingerprints ?? {};
-        /* Files a node serves are the same bytes on every machine; bytes that run are made for one. */
-        const target =
-          project.processes.length === 0
-            ? {
-                platform: ARTIFACT_TARGET_ANY,
-                arch: ARTIFACT_TARGET_ANY,
-                runtimeVersion: ARTIFACT_TARGET_ANY,
-              }
-            : {
-                platform: process.platform,
-                arch: process.arch,
-                runtimeVersion: `bun-${Bun.version}`,
-              };
-        return use({
-          identity: computeArtifactIdentity({
-            release: computeReleaseIdentity({ sha: input.sha, buildInputFingerprints }),
-            ...target,
-          }),
-          buildInputFingerprints,
-          gates,
-        });
+        try {
+          const workspace = path.join(scratch.root, 'workspace');
+          await assertGateWorkspaceFits({
+            projectRoot,
+            scratch: scratch.root,
+            sha: input.sha,
+          });
+          await checkoutExactCommit({ projectRoot, workspace, sha: input.sha });
+          const pointers = await lfsPointersIn(workspace);
+          if (pointers.length > 0)
+            throw new Error(
+              `release-candidate-holds-lfs-pointers: ${pointers.length} file(s) of ${input.sha} are Git LFS pointers and not the objects they name: ${pointers.slice(0, NAMED_POINTERS).join(', ')}${pointers.length > NAMED_POINTERS ? ` and ${pointers.length - NAMED_POINTERS} more` : ''}. Install git-lfs on this machine and run \`git lfs pull\` in the checkout, so the objects are on its disk; nothing was built.`,
+            );
+          const stateRoot = path.join(scratch.root, 'state');
+          await mkdirExactMode(stateRoot, { mode: 0o750, recursive: true });
+          const stateEnvironment = gateStateEnvironment({ project, stateRoot });
+          const generated = await installAndGenerate({
+            project,
+            projectRoot,
+            workspace,
+            stateEnvironment,
+          });
+          const buildMode = resolveBuildMode(project);
+          const batches = resolveReleaseBuildBatches(project, input.plan);
+          const bounds = await resolveDeclaredBuildBounds({
+            declared: project.buildBounds ?? DEFAULT_HERMETIC_BUILD_BOUNDS,
+            building: batches.length > 0,
+          });
+          await runReleaseBuildWaves({
+            root: workspace,
+            batches,
+            environment: hermeticBuildEnvironment({
+              declared: project.environmentNames?.required ?? [],
+              values: {},
+              ambient: Bun.env,
+            }),
+            buildMode,
+            wrapper: bounds.wrapper,
+          });
+          const gates = await executeOwnedReleaseGates({
+            project,
+            projectRoot: workspace,
+            plan: input.plan,
+            reading: 'artifact',
+            env: stateEnvironment,
+            ...(generated ? { alreadyExecuted: [generated] } : {}),
+          });
+          const buildInputFingerprints = input.plan.buildInputFingerprints ?? {};
+          /* Files a node serves are the same bytes on every machine; bytes that run are made for one. */
+          const target =
+            project.processes.length === 0
+              ? {
+                  platform: ARTIFACT_TARGET_ANY,
+                  arch: ARTIFACT_TARGET_ANY,
+                  runtimeVersion: ARTIFACT_TARGET_ANY,
+                }
+              : {
+                  platform: process.platform,
+                  arch: process.arch,
+                  runtimeVersion: `bun-${Bun.version}`,
+                };
+          return await use({
+            identity: computeArtifactIdentity({
+              release: computeReleaseIdentity({ sha: input.sha, buildInputFingerprints }),
+              ...target,
+            }),
+            buildInputFingerprints,
+            gates,
+          });
+        } catch (error) {
+          throw wrapReleaseCanonicalJsonError(error, { stage: 'producer-artifact' });
+        }
       },
     ),
   );

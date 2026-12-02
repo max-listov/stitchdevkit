@@ -276,7 +276,7 @@ function releaseProjectUsage(runner = RELEASE_RUNNER_PATH): string {
     '  check        committed source, generated evidence and the packaging of the runner',
     '  bundle       build the runner bundle the node executes',
     '  adopt        read the installed package and the declaration of a managed application; writes nothing',
-    '  first-host   read-only readiness of the node before the first release',
+    '  first-host   read-only readiness of the node before the first release (--prepare creates bare repo and product registry)',
     '  deploy       release the committed HEAD; deploy --help lists its options',
     '               deploy verify, deploy --rollback <retained SHA>, deploy result, deploy cancel, deploy gc',
     '  epoch        observation epochs: status, check, context, open, due, init',

@@ -22,11 +22,16 @@ import {
   NodeUpdateResultSchema,
   NodeUpdateSourceSchema,
 } from './contract.ts';
+import { inspectNodeDevBuildStatus, NodeDevBuildRecordSchema } from './dev-build.ts';
 import {
   NodeEngineFreshnessSchema,
   readNodeEngineFreshness,
 } from './engine-freshness.ts';
 import { NodeSurfaceHoldSchema, readNodeSurfaceHold } from './hold.ts';
+import {
+  inspectReleaseKeyRingStatus,
+  ReleaseKeyRingStatusSchema,
+} from './release-key-ring.ts';
 import { NodeUpdateSchedulerSchema } from './scheduler-contract.ts';
 import { readNodeUpdateScheduler } from './scheduler-read.ts';
 import { verifyInstalledNodeSurface } from './verification.ts';
@@ -67,6 +72,14 @@ export const NodeUpdateStatusSchema = z.strictObject({
       detail: z.string().optional(),
     })
     .optional(),
+  /** Last verified signed release key-ring floor, when key-ring rotation is active. */
+  keyRing: ReleaseKeyRingStatusSchema.nullable().optional(),
+  /** Why `keyRing` could not be read from the node state root. */
+  keyRingFailure: z.string().optional(),
+  /** Active tree dev-delivery build installed on this owned node, or null for signed releases. */
+  devBuild: NodeDevBuildRecordSchema.nullable().optional(),
+  /** Why `devBuild` could not be read from the node state root. */
+  devBuildFailure: z.string().optional(),
 });
 
 export async function readNodeUpdateStatus(
@@ -158,6 +171,8 @@ export async function readNodeUpdateStatus(
     paths,
     input.signal,
   );
+  const keyRingState = await inspectReleaseKeyRingStatus(paths.stateRoot);
+  const devBuildState = await inspectNodeDevBuildStatus(paths.stateRoot);
   input.signal?.throwIfAborted();
   const source = profile?.surfaceUpdateSource ?? null;
   const configured =
@@ -189,5 +204,13 @@ export async function readNodeUpdateStatus(
     ...(lastReceiptFailure === undefined ? {} : { lastReceiptFailure }),
     consumerUpdates,
     consumerUpdateController,
+    keyRing: keyRingState.keyRing,
+    ...(keyRingState.keyRingFailure === undefined
+      ? {}
+      : { keyRingFailure: keyRingState.keyRingFailure }),
+    devBuild: devBuildState.devBuild,
+    ...(devBuildState.devBuildFailure === undefined
+      ? {}
+      : { devBuildFailure: devBuildState.devBuildFailure }),
   });
 }

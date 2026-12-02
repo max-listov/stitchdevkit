@@ -329,7 +329,9 @@ export function ignoreLine(text: string, line: string): string {
  * against itself. The command is the suite's own, run on the installed binary: a project's script
  * name for it is theirs, and a project that has dropped the script still needs the files moved.
  */
-async function qualityPluginsCommandIn(consumerRoot: string): Promise<string | null> {
+export async function qualityPluginsCommandIn(
+  consumerRoot: string,
+): Promise<string | null> {
   const present = await stat(path.join(consumerRoot, '.devkit/plugins')).then(
     (entry) => entry.isDirectory(),
     (error: unknown) => {

@@ -6,7 +6,6 @@ import { parseArguments } from '../src/cli-arguments.ts';
 import { auditExitCode } from '../src/cli-backlog-report.ts';
 import { runSemanticCli } from '../src/cli-run.ts';
 import type { ParticipantIdentityIssue } from '../src/participant-identity-audit.ts';
-import { PASSPORT_FILE, RENAMED_PASSPORT_FILES } from '../src/passport-schema.ts';
 import { templateNames } from '../src/policy-plugins.ts';
 import { ownerEnvironment } from './fixtures/owner-zone.ts';
 
@@ -83,7 +82,7 @@ describe('the command line as a whole', () => {
       const result = await cli(argv, root);
       expect(result.code).toBe(2);
       expect(result.err).toContain(
-        'Usage: devkit-quality <scan|check|imports|policy|policy-profile|plugins|unused-deps|workspace-versions|rule-links|backlog|epochs|declared-requirements|reply-to|stamp|passport|plan-numbers|requirements-index|requirements-trace|stage-scope|gate-status|test>',
+        'Usage: devkit-quality <scan|check|imports|policy|policy-profile|plugins|unused-deps|workspace-versions|rule-links|backlog|evidence|epochs|declared-requirements|reply-to|stamp|plan-numbers|requirements-index|requirements-trace|stage-scope|gate-status|test>',
       );
     }
   });
@@ -330,49 +329,7 @@ x
   });
 });
 
-describe('passport, declared-requirements and epochs', () => {
-  const VALID_PASSPORT = `${JSON.stringify({ schemaVersion: 1, identity: { repositoryId: 'owner/fixture' } })}\n`;
-
-  test('passport reports a repository that has none, and reads each root it is given', async () => {
-    const empty = await project({});
-    const result = await cli(['passport'], empty);
-    expect(result.code).toBe(0);
-    expect(result.out).toBe(`${empty}: no passport and no name it replaces`);
-    const other = await project({});
-    expect((await cli(['passport', other, empty], empty)).out.split('\n')).toHaveLength(
-      2,
-    );
-  });
-
-  test('passport reports a legacy name by default and renames it only with --migrate', async () => {
-    const [legacy] = RENAMED_PASSPORT_FILES;
-    if (legacy === undefined)
-      throw new Error('the package declares a renamed passport name');
-    const root = await project({ [legacy]: VALID_PASSPORT });
-    const report = await cli(['passport'], root);
-    expect(report.code).toBe(0);
-    expect(await readdir(root)).toContain(legacy);
-    const migrated = await cli(['passport', '--migrate'], root);
-    expect(migrated.code).toBe(0);
-    expect(await readdir(root)).toContain(PASSPORT_FILE);
-    expect(await readdir(root)).not.toContain(legacy);
-    expect((await cli(['passport'], root)).out).toContain('already');
-  });
-
-  test('a repository that holds both names is refused once, with the root named by the refusal itself', async () => {
-    const [legacy] = RENAMED_PASSPORT_FILES;
-    if (legacy === undefined)
-      throw new Error('the package declares a renamed passport name');
-    const root = await project({
-      [legacy]: VALID_PASSPORT,
-      [PASSPORT_FILE]: VALID_PASSPORT,
-    });
-    const result = await cli(['passport'], root);
-    expect(result.code).toBe(1);
-    expect(result.err.startsWith(`${root} carries both`)).toBeTrue();
-    expect(result.err).not.toContain(`${root}: ${root}`);
-  });
-
+describe('declared-requirements and epochs', () => {
   test('declared-requirements distinguishes an absent declaration from the suite defaults', async () => {
     const root = await project({});
     expect(await cli(['declared-requirements'], root)).toMatchObject({

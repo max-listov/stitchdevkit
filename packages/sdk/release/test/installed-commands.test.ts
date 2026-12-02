@@ -123,11 +123,6 @@ describe('every installed command answers when it is run', () => {
      */
     'node-unit-declare': ['--remove', 'example/nothing', '--check'],
     /*
-     * With no `--from`, adoption is a read of what the authority holds. An
-     * isolated node is unbound, so it says so and copies nothing.
-     */
-    'node-origin-replica': [],
-    /*
      * No operation named, so what is proven is that the entry point lists its
      * operations and writes nothing.
      */

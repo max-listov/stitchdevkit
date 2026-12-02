@@ -78,6 +78,7 @@ const SourceInputSchema = z
       .regex(/^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/)
       .optional(),
     'public-key': NodeUpdateAbsolutePathSchema.optional(),
+    'root-public-key': NodeUpdateAbsolutePathSchema.optional(),
   })
   .superRefine((input, context) => {
     if ((input['ssh-host'] === undefined) !== (input['ssh-root'] === undefined))
@@ -89,6 +90,16 @@ const SourceInputSchema = z
       context.addIssue({
         code: 'custom',
         message: 'public-key is only used with github-releases',
+      });
+    if (input['root-public-key'] !== undefined && input['github-releases'] === undefined)
+      context.addIssue({
+        code: 'custom',
+        message: 'root-public-key is only used with github-releases',
+      });
+    if (input['public-key'] !== undefined && input['root-public-key'] !== undefined)
+      context.addIssue({
+        code: 'custom',
+        message: 'public-key and root-public-key are mutually exclusive',
       });
     if (
       [input.local, input['ssh-host'], input.url, input['github-releases']].filter(
@@ -239,7 +250,7 @@ export async function runDevkitCli(input: {
     defineCliCommand({
       name: 'source',
       description:
-        'Declare the delivery once: --github-releases <owner/repo> [--public-key <file>], --url <HTTPS address of the store>, --local /store or --ssh-host HOST --ssh-root /store. Without flags, show the source.',
+        'Declare the delivery once: --github-releases <owner/repo> [--public-key <file> | --root-public-key <file>], --url <HTTPS address of the store>, --local /store or --ssh-host HOST --ssh-root /store. Without flags, show the source.',
       input: SourceInputSchema,
       output: NodeUpdateSourceResultSchema,
       handler: ({ input: options }) =>
@@ -252,6 +263,9 @@ export async function runDevkitCli(input: {
                   repository: normalizeGithubRepository(options['github-releases']),
                   ...(options['public-key']
                     ? { publicKeyFile: options['public-key'] }
+                    : {}),
+                  ...(options['root-public-key']
+                    ? { rootPublicKeyFile: options['root-public-key'] }
                     : {}),
                 },
               }

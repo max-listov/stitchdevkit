@@ -1,5 +1,6 @@
 import { mkdir, rm } from 'node:fs/promises';
 import path from 'node:path';
+import { withGateUmask } from '../gate-umask.ts';
 import type { TransactionContext } from './context.ts';
 import { reclaimFinishedScratch } from './scratch-reclaim.ts';
 import { verifyCandidateWorkspace } from './workspace-integrity.ts';
@@ -37,91 +38,97 @@ export async function assertCandidateWorkspace(
  * verifier would refuse costs the clone and not the gates.
  */
 export async function ensureCandidateWorktree(tx: TransactionContext): Promise<string> {
-  const { profile, shell } = tx;
-  const reclaimed = await reclaimFinishedScratch(profile);
-  if (reclaimed.length > 0) {
-    console.log(
-      `→ reclaimed ${reclaimed.length} scratch director(ies) from finished transactions: ${reclaimed
-        .map((target) => path.relative(profile.stateRoot, target))
-        .join(', ')}`,
-    );
-  }
-  const workspace = path.join(tx.root, 'workspace');
-  const gateHome = path.join(tx.root, 'gate-home');
-  await mkdir(gateHome, { recursive: true });
-  await shell.handToGateUser(gateHome);
-  await shell.gateUser(
-    ['git', 'config', '--global', '--replace-all', 'safe.directory', workspace],
-    gateHome,
-  );
-  // Local transport opens .git directly when the root controller clones this gate-user tree.
-  await shell.gateUser(
-    [
-      'git',
-      'config',
-      '--global',
-      '--add',
-      'safe.directory',
-      path.join(workspace, '.git'),
-    ],
-    gateHome,
-  );
-  /*
-   * git answers a missing workspace and an unreadable one with the same refusal, and either
-   * way no answer means there is nothing of this transaction's to protect: the clone below
-   * replaces whatever directory is there. An answer is a workspace that exists, and it is
-   * reused only when it is the sealed candidate and still verifies; a workspace that holds
-   * another commit, or this one with its bytes changed, is kept as it is and the
-   * transaction refuses, because rebuilding it would erase what changed it.
-   */
-  // tolerates: no answer means no workspace of this transaction's to protect, as the comment above states; the clone below replaces the directory.
-  const head = await shell
-    .gateUser(['git', 'rev-parse', '--verify', 'HEAD^{commit}'], workspace)
-    .catch((error: unknown) => {
-      if (tx.environment.signal?.aborted) throw error;
-      return null;
-    });
-  if (head === profile.candidateSha) {
-    const refusal = await assertCandidateWorkspace(tx, workspace).then(
-      () => null,
-      (cause: unknown) => cause,
-    );
-    if (refusal === null) {
-      await disableWorkspaceMaintenance(shell, workspace);
-      return workspace;
+  return await withGateUmask(async () => {
+    const { profile, shell } = tx;
+    const reclaimed = await reclaimFinishedScratch(profile);
+    if (reclaimed.length > 0) {
+      console.log(
+        `→ reclaimed ${reclaimed.length} scratch director(ies) from finished transactions: ${reclaimed
+          .map((target) => path.relative(profile.stateRoot, target))
+          .join(', ')}`,
+      );
     }
-    throw new Error(
-      `Transaction workspace no longer verifies as the sealed candidate: ${refusal instanceof Error ? refusal.message : String(refusal)}`,
-      { cause: refusal },
+    const workspace = path.join(tx.root, 'workspace');
+    const gateHome = path.join(tx.root, 'gate-home');
+    await mkdir(gateHome, { recursive: true });
+    await shell.handToGateUser(gateHome);
+    await shell.gateUser(
+      ['git', 'config', '--global', '--replace-all', 'safe.directory', workspace],
+      gateHome,
     );
-  }
-  if (head !== null) throw new Error('Transaction workspace points to another candidate');
-  // tolerates: the workspace is no registered worktree on a first run; the `rm` below removes the directory either way.
-  await shell
-    .root(['git', 'worktree', 'remove', '--force', workspace], profile.repositoryRoot)
-    .catch((error: unknown) => {
-      if (tx.environment.signal?.aborted) throw error;
-      return null;
-    });
-  await rm(workspace, { recursive: true, force: true });
-  await shell.root(
-    [
-      'git',
-      'clone',
-      ...WORKSPACE_GIT_CONFIG.flatMap((setting) => ['--config', setting]),
-      '--local',
-      '--no-hardlinks',
-      '--no-checkout',
+    // Local transport opens .git directly when the root controller clones this gate-user tree.
+    await shell.gateUser(
+      [
+        'git',
+        'config',
+        '--global',
+        '--add',
+        'safe.directory',
+        path.join(workspace, '.git'),
+      ],
+      gateHome,
+    );
+    /*
+     * git answers a missing workspace and an unreadable one with the same refusal, and either
+     * way no answer means there is nothing of this transaction's to protect: the clone below
+     * replaces whatever directory is there. An answer is a workspace that exists, and it is
+     * reused only when it is the sealed candidate and still verifies; a workspace that holds
+     * another commit, or this one with its bytes changed, is kept as it is and the
+     * transaction refuses, because rebuilding it would erase what changed it.
+     */
+    // tolerates: no answer means no workspace of this transaction's to protect, as the comment above states; the clone below replaces the directory.
+    const head = await shell
+      .gateUser(['git', 'rev-parse', '--verify', 'HEAD^{commit}'], workspace)
+      .catch((error: unknown) => {
+        if (tx.environment.signal?.aborted) throw error;
+        return null;
+      });
+    if (head === profile.candidateSha) {
+      const refusal = await assertCandidateWorkspace(tx, workspace).then(
+        () => null,
+        (cause: unknown) => cause,
+      );
+      if (refusal === null) {
+        await disableWorkspaceMaintenance(shell, workspace);
+        return workspace;
+      }
+      throw new Error(
+        `Transaction workspace no longer verifies as the sealed candidate: ${refusal instanceof Error ? refusal.message : String(refusal)}`,
+        { cause: refusal },
+      );
+    }
+    if (head !== null)
+      throw new Error('Transaction workspace points to another candidate');
+    // tolerates: the workspace is no registered worktree on a first run; the `rm` below removes the directory either way.
+    await shell
+      .root(['git', 'worktree', 'remove', '--force', workspace], profile.repositoryRoot)
+      .catch((error: unknown) => {
+        if (tx.environment.signal?.aborted) throw error;
+        return null;
+      });
+    await rm(workspace, { recursive: true, force: true });
+    await shell.root(
+      [
+        'git',
+        'clone',
+        ...WORKSPACE_GIT_CONFIG.flatMap((setting) => ['--config', setting]),
+        '--local',
+        '--no-hardlinks',
+        '--no-checkout',
+        profile.repositoryRoot,
+        workspace,
+      ],
       profile.repositoryRoot,
+    );
+    await assertWorkspaceMaintenanceIdle(workspace);
+    await shell.handToGateUser(workspace);
+    await shell.gateUser(
+      ['git', 'checkout', '--detach', profile.candidateSha],
       workspace,
-    ],
-    profile.repositoryRoot,
-  );
-  await assertWorkspaceMaintenanceIdle(workspace);
-  await shell.handToGateUser(workspace);
-  await shell.gateUser(['git', 'checkout', '--detach', profile.candidateSha], workspace);
-  await assertCandidateWorkspace(tx, workspace);
-  return workspace;
+    );
+    await assertCandidateWorkspace(tx, workspace);
+    return workspace;
+  });
 }
 
 /**

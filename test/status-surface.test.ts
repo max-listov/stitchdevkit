@@ -196,43 +196,41 @@ test('one answer carries six facts, and an unreadable manifest claims nothing', 
   });
 });
 
-test('the reader asks the publisher without a hop and every replica with one', async () => {
-  const calls: string[][] = [];
+test('the reader asks the publisher locally with privileged sh', async () => {
+  const calls: Array<{ argv: string[]; privileged?: boolean }> = [];
   const lines = await readSurfaces(
-    async (argv) => {
-      calls.push([...argv]);
-      const owner = argv[0] === 'sh' ? 'yes' : 'no';
+    async (argv, options) => {
+      calls.push({
+        argv: [...argv],
+        ...(options ? { privileged: options.privileged } : {}),
+      });
       return {
         code: 0,
         out: [
           'apps=/usr/local/lib/stitchdevkit/apps/1.2.3',
           'appsPresent=/usr/local/lib/stitchdevkit/apps/1.2.3',
-          owner === 'yes'
-            ? 'readers=/usr/local/lib/stitchdevkit/release-observation/1.2.3'
-            : 'readers=',
-          owner === 'yes'
-            ? 'readersPresent=/usr/local/lib/stitchdevkit/release-observation/1.2.3'
-            : 'readersPresent=',
-          owner === 'yes' ? 'claim={"version":"1.2.3"}' : 'claim=',
-          `owner=${owner}`,
+          'readers=/usr/local/lib/stitchdevkit/release-observation/1.2.3',
+          'readersPresent=/usr/local/lib/stitchdevkit/release-observation/1.2.3',
+          'claim={"version":"1.2.3"}',
+          'owner=yes',
         ].join('\n'),
       };
     },
     {
       published: '1.2.3',
-      nodes: [{ label: 'publisher' }, { label: 'remote', host: 'h' }],
+      nodes: [{ label: 'publisher' }],
     },
   );
   expect(lines.map((line) => line.state)).toEqual(['ok', 'ok']);
-  expect(calls[0]?.[0]).toBe('sh');
-  expect(calls[1]?.slice(0, 2)).toEqual(['ssh', '-o']);
-  expect(calls[1]?.at(-2)).toBe('h');
+  expect(calls).toHaveLength(1);
+  expect(calls[0]?.argv.slice(0, 2)).toEqual(['sh', '-c']);
+  expect(calls[0]?.privileged).toBe(true);
 });
 
 test('a node that answers with a failure code is unknown in both rows', async () => {
   const lines = await readSurfaces(async () => ({ code: 255, out: '' }), {
     published: '1.2.3',
-    nodes: [{ label: 'remote', host: 'h' }],
+    nodes: [{ label: 'remote' }],
   });
   expect(lines.map((line) => line.state)).toEqual(['unknown', 'unknown']);
   expect(lines[0]?.detail).toBe('remote: node did not answer');

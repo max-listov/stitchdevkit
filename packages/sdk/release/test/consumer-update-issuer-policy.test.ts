@@ -20,6 +20,15 @@ async function observePolicy(issuer?: string, failure?: string) {
     consumerUpdate: (input) =>
       runConsumerUpdate({
         ...input,
+        readOriginProfile: async () => ({
+          status: 'installed',
+          profile: {
+            schema: 'consumer-origin-profile/v1',
+            originRoot: '/srv/origin',
+            publicKeyPath: '/etc/stitchdevkit/origin.pub',
+          },
+          publicKeyPem: 'fixture-public-key',
+        }),
         readOriginIssuer: async () => {
           policyReads++;
           if (failure) throw new Error(failure);

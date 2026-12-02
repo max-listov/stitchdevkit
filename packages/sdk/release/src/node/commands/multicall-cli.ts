@@ -112,12 +112,6 @@ const RUNNERS: Readonly<Record<NodeMulticallCommand, NodeCommandRunner>> = {
     (await loadOnDemand(() => import('../unit-declare-cli.ts'))).runNodeUnitDeclare({
       args,
     }),
-  'node-origin-replica': async (args) =>
-    (
-      await loadOnDemand(() => import('../update/origin-replica-cli.ts'))
-    ).runNodeOriginReplica({
-      args,
-    }),
   'publication-observe': async (args) =>
     (
       await loadOnDemand(() => import('../../publication/observe-cli.ts'))

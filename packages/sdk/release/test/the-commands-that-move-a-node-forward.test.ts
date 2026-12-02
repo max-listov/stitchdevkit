@@ -1,26 +1,15 @@
 import { describe, expect, test } from 'bun:test';
-import { mkdir, writeFile } from 'node:fs/promises';
-import path from 'node:path';
-import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
-import { runNodeOriginReplica } from '../src/node/update/origin-replica-cli.ts';
 import type { NodeSurfaceUpdate } from '../src/node/update/surface-update.ts';
 import { runNodeSurfaceUpdate } from '../src/node/update/surface-update-cli.ts';
 
 /**
- * The two commands as commands, not as the functions inside them.
+ * The surface update command as a command, not as the function inside it.
  *
  * Two shipped commands were once compiled into binaries with no entry point at
  * all: they printed nothing, exited zero, and every test pointed at the
  * exported function inside. A function is not a command, and the argument
  * handling between them is exactly where that gap lives.
  */
-const tempRoot = temporaryRoots();
-
-async function machine(): Promise<string> {
-  const root = await tempRoot('devkit-node-commands-');
-  await mkdir(path.join(root, 'etc/stitchdevkit'), { recursive: true });
-  return root;
-}
 
 describe('the command that updates the surface', () => {
   test.each(['failed', 'unavailable', 'current', 'updated'] satisfies Array<
@@ -133,117 +122,5 @@ describe('the command that updates the surface', () => {
         },
       }),
     ).rejects.toThrow('opposites');
-  });
-});
-
-describe('the command that adopts a store', () => {
-  test('an unbound machine with no key named says so and copies nothing', async () => {
-    const targetRoot = await machine();
-    let printed = '';
-
-    await runNodeOriginReplica({
-      args: [],
-      platform: 'linux',
-      targetRoot,
-      write: (value) => {
-        printed = value;
-      },
-    });
-
-    const answer = JSON.parse(printed);
-    expect(answer.status).toBe('unbound');
-    expect(answer.detail).toContain('--trust-key');
-  });
-
-  /**
-   * The bootstrap case. A machine with no store cannot be bound to one, so the
-   * first adoption has to work before any binding exists — otherwise the only
-   * machines that can receive a replica are the ones that already have one.
-   */
-  test('an unbound machine adopting a tree needs somewhere to put it', async () => {
-    const targetRoot = await machine();
-    const key = path.join(targetRoot, 'etc/stitchdevkit/origin-public.pem');
-    await writeFile(
-      key,
-      '-----BEGIN PUBLIC KEY-----\nfixture\n-----END PUBLIC KEY-----\n',
-    );
-
-    await expect(
-      runNodeOriginReplica({
-        args: ['--from', '/srv/staging', '--trust-key', key],
-        platform: 'linux',
-        targetRoot,
-        write: () => undefined,
-      }),
-    ).rejects.toThrow('--to');
-  });
-
-  test('a relative path is refused before anything is read', async () => {
-    const targetRoot = await machine();
-    const key = path.join(targetRoot, 'etc/stitchdevkit/origin-public.pem');
-    await writeFile(
-      key,
-      '-----BEGIN PUBLIC KEY-----\nfixture\n-----END PUBLIC KEY-----\n',
-    );
-
-    await expect(
-      runNodeOriginReplica({
-        args: ['--from', 'staging', '--to', '/srv/origin', '--trust-key', key],
-        platform: 'linux',
-        targetRoot,
-        write: () => undefined,
-      }),
-    ).rejects.toThrow('absolute');
-  });
-
-  /* Binding through the installer means recompiling fifteen binaries to write one file. */
-  test('binding is available without reinstalling the surface', async () => {
-    const targetRoot = await machine();
-    const key = path.join(targetRoot, 'etc/stitchdevkit/origin-public.pem');
-    await writeFile(
-      key,
-      '-----BEGIN PUBLIC KEY-----\nfixture\n-----END PUBLIC KEY-----\n',
-    );
-    /* No `--from`, so nothing is adopted and nothing is bound either. */
-    let printed = '';
-
-    await runNodeOriginReplica({
-      args: ['--to', path.join(targetRoot, 'srv/origin'), '--trust-key', key, '--bind'],
-      platform: 'linux',
-      targetRoot,
-      write: (value) => {
-        printed = value;
-      },
-    });
-
-    expect(JSON.parse(printed).status).toBe('read');
-    expect(
-      await Bun.file(
-        path.join(targetRoot, 'etc/stitchdevkit/origin-profile.json'),
-      ).exists(),
-    ).toBe(false);
-  });
-
-  test('with a key and a target it reports what the store holds', async () => {
-    const targetRoot = await machine();
-    const key = path.join(targetRoot, 'etc/stitchdevkit/origin-public.pem');
-    await writeFile(
-      key,
-      '-----BEGIN PUBLIC KEY-----\nfixture\n-----END PUBLIC KEY-----\n',
-    );
-    let printed = '';
-
-    await runNodeOriginReplica({
-      args: ['--to', path.join(targetRoot, 'srv/origin'), '--trust-key', key],
-      platform: 'linux',
-      targetRoot,
-      write: (value) => {
-        printed = value;
-      },
-    });
-
-    const answer = JSON.parse(printed);
-    expect(answer.status).toBe('read');
-    expect(answer.freshness.status).toBe('absent');
   });
 });

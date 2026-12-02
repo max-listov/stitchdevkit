@@ -8,6 +8,7 @@ import {
   ConsumerUpdateApplyOutcomeSchema,
   ConsumerUpdateSuiteIdentitySchema,
 } from '../../../src/index.ts';
+import { ReleaseVersionSchema } from '../../../src/release-version.ts';
 import { ConsumerChangesSchema } from './breaking-changes.ts';
 
 export const ConsumerUpdateRunResultSchema = z.strictObject({
@@ -30,6 +31,13 @@ export const ConsumerUpdateRunResultSchema = z.strictObject({
   launchId: z.uuid().nullable(),
   workerPid: z.number().int().positive().nullable(),
   suite: ConsumerUpdateSuiteIdentitySchema.nullable(),
+  /** Target package identity when updated through the public npm / signed GitHub Releases path. */
+  npmRelease: z
+    .strictObject({
+      version: ReleaseVersionSchema,
+      integrity: z.string().min(1).nullable(),
+    })
+    .optional(),
   changes: ConsumerChangesSchema.optional(),
   outcome: ConsumerUpdateApplyOutcomeSchema.nullable(),
   exitCode: z.number().int(),

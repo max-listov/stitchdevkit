@@ -177,7 +177,7 @@ export async function assertReleaseRepository(repositoryRoot: string): Promise<v
   const entry = await orNullWhenAbsent(() => stat(repositoryRoot));
   if (!entry?.isDirectory())
     throw new Error(
-      `release-repository-missing: ${repositoryRoot} does not exist on this node; a release fetches its source into the project's trusted bare repository there — create it once (git init --bare ${repositoryRoot}) and release again`,
+      `release-repository-missing: ${repositoryRoot} does not exist on this node; a release fetches its source into the project's trusted bare repository there — run \`first-host --prepare\` (or git init --bare ${repositoryRoot}) once and release again`,
     );
 }
 

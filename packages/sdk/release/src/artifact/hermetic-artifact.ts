@@ -1,18 +1,20 @@
-import { lstat } from 'node:fs/promises';
+import { lstat, readlink } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
-import {
-  canonicalDigest,
-  fileSha256,
-  orNullWhenAbsent,
-  Sha256HexSchema,
-} from '../../../src/index.ts';
-import { collectFiles } from '../build/hermetic-build.ts';
+import { fileSha256, orNullWhenAbsent, Sha256HexSchema } from '../../../src/index.ts';
+import { canonicalDigestForRelease } from '../release/canonical-json-refusal.ts';
 import { type ReleaseIdentity, ReleaseIdentitySchema } from '../release/identity.ts';
+import { isNormalisedArtifactRelativePath } from './artifact-path.ts';
 import {
-  collectHashableFiles,
-  describeUnhashableEntry,
-} from '../system/hashable-files.ts';
+  assertArtifactSymlinksAllowed,
+  findSymlinkAncestor,
+  isRelativeArtifactSymlinkWithinRoot,
+} from './artifact-symlinks.ts';
+import {
+  assertPortableArtifactFileBudget,
+  collectPortableArtifactEntries,
+  PORTABLE_ARTIFACT_MAX_FILES,
+} from './portable-artifact-limits.ts';
 
 /**
  * Release identity says the code is the same; artifact identity says the bytes
@@ -49,12 +51,15 @@ export function computeArtifactIdentity(input: {
   arch: string;
   runtimeVersion: string;
 }): ArtifactIdentity {
-  const digest = canonicalDigest({
-    release: input.release.digest,
-    platform: input.platform,
-    arch: input.arch,
-    runtimeVersion: input.runtimeVersion,
-  });
+  const digest = canonicalDigestForRelease(
+    {
+      release: input.release.digest,
+      platform: input.platform,
+      arch: input.arch,
+      runtimeVersion: input.runtimeVersion,
+    },
+    { subject: 'artifact-identity' },
+  );
   return ArtifactIdentitySchema.parse({
     schema: 'artifact-identity/v1',
     release: input.release,
@@ -65,66 +70,141 @@ export function computeArtifactIdentity(input: {
   });
 }
 
-/** Relative, inside the root, and free of the tricks that leave it. */
+/** Relative, normalised, inside the root, and free of the tricks that leave it. */
 const ArtifactFilePathSchema = z
   .string()
   .min(1)
-  .refine((value) => !path.isAbsolute(value), 'artifact paths are relative to the root')
+  .refine(
+    (value) =>
+      !path.isAbsolute(value) &&
+      !path.posix.isAbsolute(value) &&
+      !value.startsWith('\\') &&
+      !/^[A-Za-z]:/.test(value),
+    'artifact paths are relative to the root',
+  )
   .refine(
     (value) => !value.split(/[\\/]/).includes('..'),
     'artifact paths cannot climb out of the root',
   )
-  .refine((value) => !value.includes('\u0000'), 'artifact paths cannot contain NUL');
+  .refine((value) => !value.includes('\u0000'), 'artifact paths cannot contain NUL')
+  .refine(
+    isNormalisedArtifactRelativePath,
+    'artifact paths must be normalised relative POSIX paths without empty, . or .. segments',
+  );
 
-export const PortableArtifactSchema = z.strictObject({
-  schema: z.literal('portable-artifact/v1'),
-  identity: ArtifactIdentitySchema,
-  files: z
-    .array(
-      z.strictObject({
-        /*
-         * A relative path that cannot leave the root. The verifier joins
-         * this onto the artifact root, so an unconstrained string is a write
-         * and a read anywhere the process can reach.
-         */
-        path: ArtifactFilePathSchema,
-        sha256: Sha256HexSchema,
-        bytes: z.number().int().nonnegative(),
+/** Relative symlink whose target stays strictly within the artifact root. */
+const ArtifactSymlinkSchema = z
+  .strictObject({
+    path: ArtifactFilePathSchema,
+    target: z
+      .string()
+      .min(1)
+      .refine((value) => !value.includes('\u0000'), 'symlink targets cannot contain NUL'),
+  })
+  .refine(
+    (entry) => isRelativeArtifactSymlinkWithinRoot(entry.path, entry.target),
+    'artifact symlinks must be relative and remain inside the artifact root',
+  );
+
+export const PortableArtifactSchema = z
+  .strictObject({
+    schema: z.literal('portable-artifact/v1'),
+    identity: ArtifactIdentitySchema,
+    files: z
+      .array(
+        z.strictObject({
+          /*
+           * A relative path that cannot leave the root. The verifier joins
+           * this onto the artifact root, so an unconstrained string is a write
+           * and a read anywhere the process can reach.
+           */
+          path: ArtifactFilePathSchema,
+          sha256: Sha256HexSchema,
+          bytes: z.number().int().nonnegative(),
+        }),
+      )
+      .min(1)
+      .superRefine((files, context) => {
+        const paths = files.map((file) => file.path);
+        if (new Set(paths).size !== paths.length) {
+          context.addIssue({
+            code: 'custom',
+            message: 'a portable artifact names each file once',
+          });
+        }
+        const canonical = [...paths].sort();
+        if (canonical.some((value, index) => value !== paths[index])) {
+          context.addIssue({
+            code: 'custom',
+            message: 'portable artifact files must be canonically sorted',
+          });
+        }
       }),
-    )
-    .min(1)
-    .superRefine((files, context) => {
-      const paths = files.map((file) => file.path);
-      if (new Set(paths).size !== paths.length) {
+    /**
+     * Relative symlinks that remain inside the artifact root (for example
+     * isolated package layouts such as Next standalone under Bun). Omitted when
+     * the artifact contains only regular files.
+     */
+    symlinks: z
+      .array(ArtifactSymlinkSchema)
+      .superRefine((symlinks, context) => {
+        const paths = symlinks.map((link) => link.path);
+        if (new Set(paths).size !== paths.length) {
+          context.addIssue({
+            code: 'custom',
+            message: 'a portable artifact names each symlink once',
+          });
+        }
+        const canonical = [...paths].sort();
+        if (canonical.some((value, index) => value !== paths[index])) {
+          context.addIssue({
+            code: 'custom',
+            message: 'portable artifact symlinks must be canonically sorted',
+          });
+        }
+      })
+      .optional(),
+    /** Digest over the file (and optional symlink) list; two equal manifests name identical bytes. */
+    contentDigest: Sha256HexSchema,
+    /**
+     * The declared build inputs this artifact was made from, by provider id.
+     *
+     * The identity above already commits to their digest, so this adds no
+     * authority — it makes a refusal *nameable*. "release-identity-mismatch"
+     * with two hex strings tells an operator that something is wrong and
+     * nothing about what; "the input `content` differs" tells them where to
+     * look. A receiving node checks the list against `identity.release.inputDigest`
+     * before believing a word of it.
+     */
+    buildInputFingerprints: z.record(z.string().min(1), Sha256HexSchema).default({}),
+  })
+  .superRefine((artifact, context) => {
+    if (!artifact.symlinks || artifact.symlinks.length === 0) return;
+    const filePaths = new Set(artifact.files.map((file) => file.path));
+    for (const link of artifact.symlinks) {
+      if (filePaths.has(link.path)) {
         context.addIssue({
           code: 'custom',
-          message: 'a portable artifact names each file once',
+          message: `portable artifact path ${link.path} cannot be both a file and a symlink`,
         });
       }
-      const canonical = [...paths].sort();
-      if (canonical.some((value, index) => value !== paths[index])) {
-        context.addIssue({
-          code: 'custom',
-          message: 'portable artifact files must be canonically sorted',
-        });
-      }
-    }),
-  /** Digest over the file list; two equal manifests name identical bytes. */
-  contentDigest: Sha256HexSchema,
-  /**
-   * The declared build inputs this artifact was made from, by provider id.
-   *
-   * The identity above already commits to their digest, so this adds no
-   * authority — it makes a refusal *nameable*. "release-identity-mismatch"
-   * with two hex strings tells an operator that something is wrong and
-   * nothing about what; "the input `content` differs" tells them where to
-   * look. A receiving node checks the list against `identity.release.inputDigest`
-   * before believing a word of it.
-   */
-  buildInputFingerprints: z.record(z.string().min(1), Sha256HexSchema).default({}),
-});
+    }
+  });
 
 export type PortableArtifact = z.infer<typeof PortableArtifactSchema>;
+
+export function portableArtifactContentDigest(
+  manifest: Pick<PortableArtifact, 'files' | 'symlinks'>,
+): string {
+  return manifest.symlinks && manifest.symlinks.length > 0
+    ? canonicalDigestForRelease(
+        { files: manifest.files, symlinks: manifest.symlinks },
+        { subject: 'portable-artifact file and symlink list' },
+      )
+    : canonicalDigestForRelease(manifest.files, {
+        subject: 'portable-artifact file list',
+      });
+}
 
 /** Describe built bytes so another node can prove it received exactly them. */
 export async function packPortableArtifact(input: {
@@ -132,9 +212,33 @@ export async function packPortableArtifact(input: {
   identity: ArtifactIdentity;
   /** The declared inputs behind `identity.release`, so a refusal can name one. */
   buildInputFingerprints?: Readonly<Record<string, string>> | undefined;
+  /** Declared outputs for attributing file-count overflow refusals. */
+  outputs?: readonly string[] | undefined;
+  /** Maximum entry count admitted before hashing; defaults to `PORTABLE_ARTIFACT_MAX_FILES`. */
+  maxFiles?: number | undefined;
 }): Promise<PortableArtifact> {
+  const maxFiles = input.maxFiles ?? PORTABLE_ARTIFACT_MAX_FILES;
+  const scanned = await collectPortableArtifactEntries(input.artifactRoot, { maxFiles });
+  if (scanned.special !== null) {
+    throw new Error(
+      `unhashable-entry-in-artifact: ${scanned.special} is not a regular file: there is nothing stable to hash`,
+    );
+  }
+  assertPortableArtifactFileBudget(
+    [...scanned.files, ...scanned.symlinks.map((entry) => entry.path)],
+    {
+      maxFiles,
+      outputs: input.outputs,
+      truncated: scanned.truncated,
+    },
+  );
+  await assertArtifactSymlinksAllowed({
+    symlinks: scanned.symlinks,
+    root: input.artifactRoot,
+    declaredOutputs: input.outputs,
+  });
   const files: PortableArtifact['files'] = [];
-  for (const relative of await collectFiles(input.artifactRoot)) {
+  for (const relative of scanned.files) {
     const file = path.join(input.artifactRoot, relative);
     files.push({
       path: relative,
@@ -142,39 +246,16 @@ export async function packPortableArtifact(input: {
       bytes: (await lstat(file)).size,
     });
   }
+  const symlinks = scanned.symlinks.length > 0 ? scanned.symlinks : undefined;
   return PortableArtifactSchema.parse({
     schema: 'portable-artifact/v1',
     identity: input.identity,
     files,
-    contentDigest: canonicalDigest(files),
+    ...(symlinks ? { symlinks } : {}),
+    contentDigest: portableArtifactContentDigest({ files, symlinks }),
     buildInputFingerprints: input.buildInputFingerprints ?? {},
   });
 }
-
-/** Where the bytes of one file of an artifact were found on the receiving node. */
-export interface ArtifactFileSource {
-  path: string;
-  /** `delivered`: it travelled; `held`: a release this node already has holds the same bytes. */
-  from: 'delivered' | 'held';
-  file: string;
-}
-
-type PortableArtifactVerdict =
-  | { status: 'accepted'; sources: readonly ArtifactFileSource[] }
-  | {
-      status: 'refused';
-      reason:
-        | 'platform-mismatch'
-        | 'file-missing'
-        | 'digest-mismatch'
-        | 'held-file-changed'
-        | 'extra-file'
-        | 'manifest-digest-mismatch'
-        | 'path-escapes-root'
-        | 'symlink-in-artifact'
-        | 'unhashable-entry-in-artifact';
-      detail: string;
-    };
 
 /**
  * Whether a directory of this node holds the bytes one file of an artifact names, at the same path.
@@ -186,14 +267,31 @@ export async function nodeHoldsArtifactFile(
   heldRoot: string,
   file: PortableArtifact['files'][number],
 ): Promise<boolean> {
+  if ((await findSymlinkAncestor({ relativePath: file.path, root: heldRoot })) !== null) {
+    return false;
+  }
   const held = path.join(heldRoot, file.path);
   const metadata = await orNullWhenAbsent(() => lstat(held));
   if (!metadata?.isFile() || metadata.size !== file.bytes) return false;
   return (await fileSha256(held)) === file.sha256;
 }
 
+/** Whether a directory of this node holds the exact declared relative symlink at the same path. */
+export async function nodeHoldsArtifactSymlink(
+  heldRoot: string,
+  link: NonNullable<PortableArtifact['symlinks']>[number],
+): Promise<boolean> {
+  if ((await findSymlinkAncestor({ relativePath: link.path, root: heldRoot })) !== null) {
+    return false;
+  }
+  const held = path.join(heldRoot, link.path);
+  const metadata = await orNullWhenAbsent(() => lstat(held));
+  if (!metadata?.isSymbolicLink()) return false;
+  return (await readlink(held)) === link.target;
+}
+
 /**
- * The files of an artifact a directory of this node already holds, so they need not travel.
+ * The files and symlinks of an artifact a directory of this node already holds, so they need not travel.
  *
  * One answer for the transport that asks before it sends and for the receiver that fills the
  * release: both read the same directory by the same comparison.
@@ -206,6 +304,8 @@ export async function artifactFilesHeld(
   const held: string[] = [];
   for (const file of manifest.files)
     if (await nodeHoldsArtifactFile(heldRoot, file)) held.push(file.path);
+  for (const link of manifest.symlinks ?? [])
+    if (await nodeHoldsArtifactSymlink(heldRoot, link)) held.push(link.path);
   return held;
 }
 
@@ -241,100 +341,4 @@ export function artifactTargetMismatch(
   )
     return null;
   return `artifact is ${identity.platform}/${identity.arch} on ${identity.runtimeVersion}; this node is ${node.platform}/${node.arch} on ${node.runtimeVersion}`;
-}
-
-/**
- * The receiving end. It checks the bytes it was given and never reaches for the
- * source they were made from — that is the whole difference between this and
- * building again.
- *
- * A file that did not travel is looked for in `heldRoot`, a release this node already has: the
- * transport leaves out what the node holds, and the node proves it holds it by the same digest a
- * delivered file is proven by. Every byte of the release is hashed here, wherever it came from.
- * The tree is read where it lies: `besides` names the files at its root that describe the
- * artifact and are not part of it.
- */
-export async function verifyPortableArtifact(input: {
-  artifactRoot: string;
-  manifest: PortableArtifact;
-  platform: string;
-  arch: string;
-  runtimeVersion: string;
-  runsNothing?: boolean;
-  heldRoot?: string | null;
-  besides?: readonly string[];
-}): Promise<PortableArtifactVerdict> {
-  const identity = input.manifest.identity;
-  const mismatch = artifactTargetMismatch(identity, input);
-  if (mismatch !== null) {
-    return { status: 'refused', reason: 'platform-mismatch', detail: mismatch };
-  }
-  /*
-   * The manifest is checked against itself before it is trusted about anything
-   * else: a digest that does not describe the list it travels with cannot be
-   * evidence that the list is intact.
-   */
-  const contentDigest = canonicalDigest(input.manifest.files);
-  if (contentDigest !== input.manifest.contentDigest) {
-    return {
-      status: 'refused',
-      reason: 'manifest-digest-mismatch',
-      detail: `file list hashes to ${contentDigest}, not ${input.manifest.contentDigest}`,
-    };
-  }
-  const root = path.resolve(input.artifactRoot);
-  const heldRoot = input.heldRoot ?? null;
-  const declared = new Set(input.manifest.files.map((file) => file.path));
-  const sources: ArtifactFileSource[] = [];
-  for (const file of input.manifest.files) {
-    const target = path.resolve(root, file.path);
-    if (target !== root && !target.startsWith(`${root}${path.sep}`)) {
-      return { status: 'refused', reason: 'path-escapes-root', detail: file.path };
-    }
-    const metadata = await orNullWhenAbsent(() => lstat(target));
-    if (metadata?.isSymbolicLink()) {
-      return { status: 'refused', reason: 'symlink-in-artifact', detail: file.path };
-    }
-    if (metadata?.isFile()) {
-      const sha256 = await fileSha256(target);
-      if (sha256 !== file.sha256) {
-        return {
-          status: 'refused',
-          reason: 'digest-mismatch',
-          detail: `${file.path} hashes to ${sha256}, not ${file.sha256}`,
-        };
-      }
-      sources.push({ path: file.path, from: 'delivered', file: target });
-      continue;
-    }
-    if (heldRoot === null) {
-      return { status: 'refused', reason: 'file-missing', detail: file.path };
-    }
-    if (!(await nodeHoldsArtifactFile(heldRoot, file))) {
-      return {
-        status: 'refused',
-        reason: 'held-file-changed',
-        detail: `${file.path} did not travel, and ${heldRoot} does not hold its bytes: the release this node serves changed after the transport asked what it holds; run the release again`,
-      };
-    }
-    sources.push({ path: file.path, from: 'held', file: path.join(heldRoot, file.path) });
-  }
-  const besides = new Set(input.besides ?? []);
-  const present = await collectHashableFiles(input.artifactRoot);
-  if (present.unhashable) {
-    return {
-      status: 'refused',
-      reason:
-        present.unhashable.kind === 'symlink'
-          ? 'symlink-in-artifact'
-          : 'unhashable-entry-in-artifact',
-      detail: describeUnhashableEntry(present.unhashable),
-    };
-  }
-  for (const relative of present.files) {
-    if (!declared.has(relative) && !besides.has(relative)) {
-      return { status: 'refused', reason: 'extra-file', detail: relative };
-    }
-  }
-  return { status: 'accepted', sources };
 }
