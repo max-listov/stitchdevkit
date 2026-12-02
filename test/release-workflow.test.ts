@@ -1,7 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
-import { appendMirrorAttempt } from '../scripts/release-mirror-contract.ts';
 import {
   floatingActions,
   readWorkflow,
@@ -11,7 +10,6 @@ import {
 } from './fixtures/workflow.ts';
 
 const ciPath = path.resolve(import.meta.dir, '../.github/workflows/ci.yml');
-const mirrorPath = path.resolve(import.meta.dir, '../.github/workflows/mirror.yml');
 const stitchkitLatestPath = path.resolve(
   import.meta.dir,
   '../.github/workflows/stitchkit-latest.yml',
@@ -41,7 +39,11 @@ async function expectPinnedActions(workflowPath: string): Promise<void> {
 }
 
 describe('DevKit release workflows', () => {
-  test('optional CI runs by manual workflow_dispatch without push or pull_request triggers', async () => {
+  /*
+   * A release is proved twice at once: the node's full gate and this clean runner. The lane holds
+   * what the node cannot prove and nothing the node already does, so it is never the slower half.
+   */
+  test('the clean-runner lane runs by dispatch on the candidate, checks and installs the packed archive, and does not repeat the gates', async () => {
     const workflow = await readWorkflow(ciPath);
 
     /* The events it listens to, by name: manual dispatch only. */
@@ -49,15 +51,15 @@ describe('DevKit release workflows', () => {
     const text = stringsIn(workflow);
     expect(text.filter((value) => value.includes('github.ref'))).toEqual([]);
     expect(text.filter((value) => value.includes('github.event_name'))).toEqual([]);
-    const steps = stepsOf(workflow);
-    const gateCommand = 'sudo env "PATH=$PATH" bun run gates';
-    expect(steps.filter((step) => step.run === gateCommand)).toHaveLength(1);
-    const pm2 = steps.findIndex((step) =>
-      /^bun install --global pm2@\d+\.\d+\.\d+$/.test(step.run ?? ''),
+    const steps = stepsOf(workflow).map((step) => step.run ?? '');
+    expect(steps.filter((run) => run.includes('bun run gates'))).toEqual([]);
+    for (const command of ['bun run check', 'bun run lint', 'bun run release:smoke'])
+      expect(steps.filter((run) => run === command)).toHaveLength(1);
+    const pm2 = steps.findIndex((run) =>
+      /^bun install --global pm2@\d+\.\d+\.\d+$/.test(run),
     );
     expect(pm2).toBeGreaterThanOrEqual(0);
-    expect(pm2).toBeLessThan(steps.findIndex((step) => step.run === gateCommand));
-    expect(steps.filter((step) => step.run === 'bun run release:smoke')).toHaveLength(1);
+    expect(pm2).toBeLessThan(steps.indexOf('bun run release:smoke'));
     await expectPinnedActions(ciPath);
   });
 
@@ -80,73 +82,40 @@ describe('DevKit release workflows', () => {
     expect(floatingActions(await readWorkflow(ciPath))).toEqual([]);
   });
 
-  test('external workflow is a post-verdict mirror, never the canonical transaction', async () => {
-    const workflow = await readWorkflow(mirrorPath);
-    const shell = shellOf(workflow);
-
-    expect(workflow.name).toBe('Mirror canonical release');
-    expect(Object.keys(workflow.on)).toEqual(['workflow_dispatch']);
-    expect(JSON.stringify(workflow.on)).toContain('receipt_digest');
-    expect(shell).not.toContain('bun run gates');
-    expect(shell).not.toContain('check-runs');
-    expect(stepsOf(workflow).filter((step) => step.name === 'Promote release')).toEqual(
-      [],
-    );
-    expect(shell).toContain('git ls-remote --tags origin "refs/tags/$' + '{tag}"');
-    expect(shell).not.toContain('git tag -a');
-    expect(shell).not.toContain('gh release create');
-    /*
-     * The tag is read back with git rather than through the REST API: the same
-     * token whose push had just succeeded was refused the read, which left a
-     * tag with no release behind it.
-     */
-    expect(shell).not.toContain('git/ref/tags/');
-    expect(shell).toContain('test "$(git cat-file -t "refs/tags/$' + '{tag}")" = tag');
-    expect(shell).toContain(
-      'test "$(git rev-parse "refs/tags/$' + '{tag}^{commit}")" = "$CANDIDATE_SHA"',
-    );
-    expect(shell).toContain('[[ "$RECEIPT_DIGEST" =~ ^[0-9a-f]{64}$ ]]');
-    expect(shell).toContain('test "$(find "$download_root"');
-    await expectPinnedActions(mirrorPath);
-  });
-
-  test('mirror retries retain typed bounded history and converge exactly', () => {
-    const pending = appendMirrorAttempt({
-      previous: null,
-      status: 'mirror-pending',
-      version: '0.17.18',
-      receiptDigest: 'a'.repeat(64),
-      tagObject: 'b'.repeat(40),
-      startedAt: '2026-08-23T10:00:00.000Z',
-      finishedAt: '2026-08-23T10:00:01.000Z',
-      message: 'forge unavailable',
-    });
-    expect(pending.nextRetryAt).toBe('2026-08-23T10:00:31.000Z');
-    const mirrored = appendMirrorAttempt({
-      previous: pending,
-      status: 'mirrored',
-      version: '0.17.18',
-      receiptDigest: 'a'.repeat(64),
-      tagObject: 'b'.repeat(40),
-      startedAt: '2026-08-23T10:00:31.000Z',
-      finishedAt: '2026-08-23T10:00:35.000Z',
-    });
-    expect(mirrored.status).toBe('mirrored');
-    expect(mirrored.nextRetryAt).toBeNull();
-    expect(mirrored.attempts).toHaveLength(2);
-  });
-
-  test('npm OIDC publication workflow is manual, pinned, targets npm-production and publishes only from dist/npm-package', async () => {
+  /*
+   * npm publishes the archive the release signed, not one the workflow packed: the two used to
+   * differ byte for byte, so the signature covered a file no npm consumer installed. The run is
+   * on the tag's own ref, which is what makes the provenance name the tag.
+   */
+  test('npm OIDC publication workflow is manual, pinned, runs on the tag and publishes the signed archive of the draft release', async () => {
     const workflow = await readWorkflow(npmPublishPath);
     const shell = shellOf(workflow);
     expect(Object.keys(workflow.on)).toEqual(['workflow_dispatch']);
     const text = await readFile(npmPublishPath, 'utf8');
     expect(text).toContain('environment: npm-production');
     expect(text).toContain('id-token: write');
-    expect(text).toContain('working-directory: dist/npm-package');
-    expect(shell).toContain('npm publish --provenance --access public');
-    expect(shell).toContain('bun run publication:stage-npm');
-    expect(shell).toContain('bun run publication:guard');
+    /* A draft is readable only with write access, and the job that has it runs no repository code. */
+    expect(Object.keys(workflow.jobs)).toEqual(['release', 'publish']);
+    const retrieving = stepsOf(workflow).filter((step) =>
+      (step.run ?? '').includes('gh release download'),
+    );
+    expect(retrieving).toHaveLength(1);
+    expect(shell).toContain('test "$GITHUB_REF" = "refs/tags/$TAG"');
+    expect(shell).toContain(
+      'gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir release',
+    );
+    const steps = stepsOf(workflow).map((step) => step.run ?? '');
+    const guard = steps.indexOf('bun run publication:guard-release');
+    const publish = steps.findIndex((run) =>
+      run.includes(
+        'bun scripts/release/npm-publish.ts dist/public-release/release "$TAG"',
+      ),
+    );
+    expect(guard).toBeGreaterThanOrEqual(0);
+    expect(publish).toBeGreaterThan(guard);
+    /* The publisher passes over a version already there; a bare `npm publish` fails on it. */
+    expect(shell).not.toContain('npm publish');
+    expect(shell).not.toContain('publication:stage-npm');
     await expectPinnedActions(npmPublishPath);
   });
 
@@ -166,9 +135,7 @@ test('a workflow runs package scripts that exist, without repeating the subcomma
     await readFile(path.resolve(import.meta.dir, '../package.json'), 'utf8'),
   ).scripts;
   const workflow = (
-    await Promise.all(
-      [ciPath, mirrorPath, npmPublishPath].map((file) => readFile(file, 'utf8')),
-    )
+    await Promise.all([ciPath, npmPublishPath].map((file) => readFile(file, 'utf8')))
   ).join('\n');
   const runs = [...workflow.matchAll(/\bbun run ([\w:.-]+)((?: [^\n]*)?)/g)];
   expect(runs.length).toBeGreaterThan(0);

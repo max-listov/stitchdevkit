@@ -16,13 +16,10 @@ async function machine() {
   const root = await tempRoot('status-footprint-');
   const temporary = path.join(root, 'tmp');
   const cache = path.join(root, 'cache/stitchdevkit');
-  const transactions = path.join(root, 'transactions');
   await Promise.all(
-    [temporary, cache, transactions].map((directory) =>
-      mkdir(directory, { recursive: true }),
-    ),
+    [temporary, cache].map((directory) => mkdir(directory, { recursive: true })),
   );
-  return { root, places: { temporary, cache, transactions } };
+  return { root, places: { temporary, cache } };
 }
 
 test('the footprint counts what a run left and not what else lives in the temporary directory', async () => {
@@ -51,7 +48,7 @@ test('the footprint counts what a run left and not what else lives in the tempor
   expect(line.state).toBe('ok');
   expect(line.detail).toStartWith('run roots 1 (');
   expect(line.detail).toContain('install debris 1 (');
-  expect(line.detail).toContain('release transactions 0.00 GiB');
+  expect(line.detail).toContain('cache 0.00 GiB');
   // The unrelated megabyte is outside the figure: both entries together are far under it.
   expect(line.detail).not.toContain('0.01 GiB');
 });
@@ -73,17 +70,9 @@ test('a place that cannot be measured makes the line unknown, never a smaller nu
   ).toMatchObject({ state: 'unknown', detail: 'temporary unreadable' });
 });
 
-test('a machine without a release owner says its transactions are not located', async () => {
-  const { places } = await machine();
-  const line = await readFootprint({ ...places, transactions: null });
-  expect(line.state).toBe('ok');
-  expect(line.detail).toContain('release transactions not located');
-});
-
 test('the places follow the cache home the environment names', () => {
-  expect(footprintPlaces({ XDG_CACHE_HOME: '/srv/cache' }, '/srv/tx')).toMatchObject({
+  expect(footprintPlaces({ XDG_CACHE_HOME: '/srv/cache' })).toMatchObject({
     cache: '/srv/cache/stitchdevkit',
-    transactions: '/srv/tx',
   });
 });
 
@@ -108,7 +97,6 @@ test('an account’s scratch root is counted by the runs inside it, and a root t
   });
   if (footprint.state !== 'ok') throw new Error('expected a measured footprint');
   expect(footprint.runs.bytes).toBeGreaterThanOrEqual(4096);
-  expect(footprint.transactions).toMatchObject({ bytes: expect.any(Number) });
   const line = await readFootprint(places);
   expect(line.detail).toStartWith('run roots 2 (');
   expect(line.detail).toContain('1 scratch root(s) not readable here, not counted');

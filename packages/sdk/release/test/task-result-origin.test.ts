@@ -5,7 +5,6 @@ import path from 'node:path';
 import {
   canonicalDigest,
   generateReleaseOriginIdentity,
-  publishReleaseOriginVersion,
   readReleaseOrigin,
   readReleaseOriginPrivateKey,
   readReleaseOriginPublicKey,
@@ -18,6 +17,7 @@ import {
 import { writeNativeTaskResultSuite } from '../../../../test/fixtures/native-task-result-suite.ts';
 import { requireProcess } from '../../../../test/fixtures/run-process.ts';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
+import { publishReleaseOriginVersion } from '../../src/release-origin-publish.ts';
 import {
   appendPublicationEvent,
   type PublicationRunDeclaration,

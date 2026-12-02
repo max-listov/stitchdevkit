@@ -11,6 +11,12 @@ import {
 import { readRunWaiters } from './admission-queue.ts';
 import { probeRunHolderLease } from './queue-lease.ts';
 import {
+  RunInitiatorSchema,
+  type RunOrigin,
+  RunTaskSchema,
+  readRunOrigin,
+} from './run-origin.ts';
+import {
   readRunLauncherRecord,
   readRunPlaceRecord,
   readRunWaiterMeta,
@@ -39,6 +45,10 @@ export const NodeQueueHolderSchema = z.strictObject({
   launchedBy: WorkOwnerSchema.nullable(),
   /** Typed workload kind (`gate`, `build`, `test`, `acceptance`, `verify`, `quality`, `release`), or `null` when undeclared. */
   kind: RunProgressKindSchema.nullable(),
+  /** The task the run is for, as its caller named it; `null` when it named none. */
+  task: RunTaskSchema.nullable(),
+  /** The session that started the run and how far that is proven; `null` for a run from a bare shell. */
+  initiator: RunInitiatorSchema.nullable(),
 });
 export type NodeQueueHolder = z.infer<typeof NodeQueueHolderSchema>;
 
@@ -61,6 +71,8 @@ export const NodeQueueWaiterSchema = z.strictObject({
   launchedBy: WorkOwnerSchema.nullable(),
   /** Typed workload kind declared by the waiting run, or `null` when undeclared. */
   kind: RunProgressKindSchema.nullable(),
+  task: RunTaskSchema.nullable(),
+  initiator: RunInitiatorSchema.nullable(),
 });
 export type NodeQueueWaiter = z.infer<typeof NodeQueueWaiterSchema>;
 
@@ -143,9 +155,11 @@ export async function readNodeQueue(
     if (!(await admissionProcessIsHeld(entry, input))) continue;
     let place: Awaited<ReturnType<typeof readRunPlaceRecord>>;
     let launcher: Awaited<ReturnType<typeof readRunLauncherRecord>>;
+    let origin: RunOrigin;
     try {
       place = await readRunPlaceRecord(stateRoot, entry.admissionId);
       launcher = await readRunLauncherRecord(stateRoot, entry.admissionId);
+      origin = await readRunOrigin(stateRoot, entry.admissionId);
     } catch (error) {
       return unavailable('registry-unreadable', error);
     }
@@ -163,13 +177,16 @@ export async function readNodeQueue(
           : null,
       launchedBy: launcher?.launchedBy ?? null,
       kind: launcher?.kind ?? null,
+      ...origin,
     });
   }
   const queueWaiters: NodeQueueWaiter[] = [];
   for (const [index, waiter] of waiters.entries()) {
     let meta: Awaited<ReturnType<typeof readRunWaiterMeta>>;
+    let origin: RunOrigin;
     try {
       meta = await readRunWaiterMeta(stateRoot, waiter.waitId);
+      origin = await readRunOrigin(stateRoot, waiter.waitId);
     } catch (error) {
       return unavailable('queue-unreadable', error);
     }
@@ -184,6 +201,7 @@ export async function readNodeQueue(
       scope: meta?.scope ? { unit: meta.scope.unit, manager: meta.scope.manager } : null,
       launchedBy: meta?.launchedBy ?? null,
       kind: meta?.kind ?? null,
+      ...origin,
     });
   }
   return NodeQueueSnapshotSchema.parse({

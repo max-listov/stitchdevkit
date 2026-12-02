@@ -22,6 +22,7 @@ import {
   readGithubReleaseHead,
 } from '../node/update/source-github-releases.ts';
 import { readConsumerInstallDeclaration } from './install-declaration.ts';
+import type { SignedNpmArchive } from './npm-signed-archive.ts';
 import type { ConsumerUpdateRun } from './run-state.ts';
 
 export type DependencySection =
@@ -42,6 +43,8 @@ export interface ConsumerNpmPlan {
   consumerRoot: string;
   installedVersion: string | null;
   targetVersion: string;
+  /** What the signed release lists for `targetVersion`; the npm archive must be these bytes. */
+  signedArchive: SignedNpmArchive;
   manifestUpdates: Array<{
     file: string;
     relative: string;
@@ -220,15 +223,19 @@ export async function buildNpmUpdatePlan(
     }
   }
 
-  const targetVersion =
-    request.version ??
-    (
-      await (input.readGithubHead ?? readGithubReleaseHead)({
-        source: githubSource,
-        ...(stateRoot ? { stateRoot } : {}),
-        ...(input.signal ? { signal: input.signal } : {}),
-      })
-    ).version;
+  /* A named version is read from its own signed release, as the latest is: the signature is what the install is bound to. */
+  const head = await (input.readGithubHead ?? readGithubReleaseHead)({
+    source: githubSource,
+    ...(request.version ? { version: request.version } : {}),
+    ...(stateRoot ? { stateRoot } : {}),
+    ...(input.signal ? { signal: input.signal } : {}),
+  });
+  const targetVersion = head.version;
+  const signedArchive: SignedNpmArchive = {
+    version: head.version,
+    archiveName: head.archiveName,
+    sha256: head.archiveSha256,
+  };
 
   if (
     installedVersion !== null &&
@@ -265,6 +272,7 @@ export async function buildNpmUpdatePlan(
     consumerRoot,
     installedVersion,
     targetVersion,
+    signedArchive,
     manifestUpdates,
     installRoots,
     retireReceiptPath,

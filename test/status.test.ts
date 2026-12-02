@@ -1,16 +1,12 @@
 import { describe, expect, test } from 'bun:test';
 import { writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { withFileFence } from '../packages/sdk/src/file-fence.ts';
 import {
   disk,
-  inFlight,
   interpretDisk,
   interpretTag,
-  interpretTransactions,
   interpretTree,
   tag,
-  transactionControllerNote,
   tree,
 } from '../scripts/status.ts';
 import { requireProcess } from './fixtures/run-process.ts';
@@ -23,66 +19,6 @@ const tempRoot = temporaryRoots();
  * green: a check that quietly answers "ok" to a question it could not ask is
  * worse than no check at all, and every line here is written against that.
  */
-describe('what counts as a transaction still in flight', () => {
-  test('the published version itself does, because its own run may not have finished', () => {
-    expect(inFlight('0.81.22', '0.81.22')).toBe(true);
-  });
-
-  test('a newer version does', () => {
-    expect(inFlight('0.82.0', '0.81.22')).toBe(true);
-    expect(inFlight('1.0.0', '0.81.22')).toBe(true);
-  });
-
-  /* The negative half, and the one that was wrong: history is not work. */
-  test('anything the channel has left behind does not', () => {
-    expect(inFlight('0.17.18', '0.81.22')).toBe(false);
-    expect(inFlight('0.81.21', '0.81.22')).toBe(false);
-    expect(inFlight('0.80.9', '0.81.22')).toBe(false);
-  });
-
-  test('a name that is not a version describes no transaction', () => {
-    expect(inFlight('observation', '0.81.22')).toBe(false);
-    expect(inFlight('abandoned-0.81.0-f4c71e2c', '0.81.22')).toBe(false);
-    expect(inFlight('failed-0.19.0-d461fd1', '0.81.22')).toBe(false);
-    expect(inFlight('0.17.18.failed-eb7383806e66', '0.81.22')).toBe(false);
-  });
-});
-
-describe('a transaction verdict names the version that stopped', () => {
-  test('nothing in flight is not the same sentence as everything verified', () => {
-    expect(interpretTransactions([], '0.81.22').detail).toBe('nothing in flight');
-    expect(interpretTransactions(['0.81.22: release-verified'], '0.81.22')).toEqual({
-      subject: 'release',
-      state: 'ok',
-      detail: '1 at or past 0.81.22, all verified',
-    });
-  });
-
-  test('an unfinished one is named rather than counted', () => {
-    const line = interpretTransactions(
-      ['0.81.22: release-verified', '0.81.23: gates-running'],
-      '0.81.22',
-    );
-    expect(line.state).toBe('bad');
-    expect(line.detail).toBe('0.81.23: gates-running');
-  });
-});
-
-describe('an unfinished transaction says whether anything still runs it', () => {
-  test('a lock nobody holds is a stopped transaction, a held one is running, an unreadable one is said', async () => {
-    const lockFile = path.join(await tempRoot('status-controller-'), 'transaction.lock');
-    expect(await transactionControllerNote(lockFile)).toContain('no controller runs it');
-    const held = await withFileFence({
-      lockFile,
-      action: () => transactionControllerNote(lockFile),
-    });
-    expect(held).toEqual({ acquired: true, value: '' });
-    expect(
-      await transactionControllerNote(path.join(lockFile, 'not-a-directory')),
-    ).toContain('whether a controller runs it is unreadable');
-  });
-});
-
 describe('what a tree and its remote say', () => {
   test('a clean tree that matches its remote is green', () => {
     expect(interpretTree({ porcelain: '', head: 'abc1234', counts: '0\t0' })).toEqual([

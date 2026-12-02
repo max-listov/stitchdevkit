@@ -16,8 +16,10 @@ const ARCHIVE = '.devkit/archives/stitchdevkit-0.234.0.tgz';
 
 /**
  * A project whose receipt is committed and whose archive lies in the checkout outside git, on a
- * machine whose node root holds no origin profile: a hosted machine after the step that downloads
- * the archive. Its one gate passes only where the candidate holds the archive.
+ * machine that holds no origin profile: a hosted machine after the step that downloads the
+ * archive. Its one gate passes only where the candidate holds the archive. The machine is a root
+ * of this file's own, because the run's node root is shared and another file's profile there
+ * made this one read a foreign origin.
  */
 async function hostedProject() {
   const suite = await createSuiteFixture(tempRoot);
@@ -59,21 +61,29 @@ async function hostedProject() {
       },
     },
   });
-  return { root, project };
+  return {
+    root,
+    project,
+    profileInput: { targetRoot: await tempRoot('no-origin-machine-') },
+  };
 }
 
 describe('a local check on a machine with no origin', () => {
   test('passes with the archive its checkout was given', async () => {
-    const { root, project } = await hostedProject();
-    const result = await runLocalReleaseCheck({ project, projectRoot: root });
+    const { root, project, profileInput } = await hostedProject();
+    const result = await runLocalReleaseCheck({
+      project,
+      projectRoot: root,
+      profileInput,
+    });
     expect(result).toMatchObject({ kind: 'local-check', untrackedFiles: 0 });
   });
 
   test('says the archive is missing where the checkout was given none', async () => {
-    const { root, project } = await hostedProject();
+    const { root, project, profileInput } = await hostedProject();
     await rm(path.join(root, ARCHIVE));
-    await expect(runLocalReleaseCheck({ project, projectRoot: root })).rejects.toThrow(
-      'devkit-archive-unavailable: this machine has no origin',
-    );
+    await expect(
+      runLocalReleaseCheck({ project, projectRoot: root, profileInput }),
+    ).rejects.toThrow('devkit-archive-unavailable: this machine has no origin');
   });
 });

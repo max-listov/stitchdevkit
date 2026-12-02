@@ -13,10 +13,7 @@ import {
   publicationEventId,
 } from '../src/publication/observation.ts';
 import { runPublicationObserve } from '../src/publication/observe-cli.ts';
-import {
-  describePublicationRun,
-  projectPublicationEventsFromTransaction,
-} from '../src/publication/projection.ts';
+import { describePublicationRun } from '../src/publication/projection.ts';
 import { readPublicationRuns } from '../src/publication/runs-read.ts';
 import { runPublicationRunsRead } from '../src/publication/runs-read-cli.ts';
 
@@ -422,89 +419,6 @@ describe('a publication run reaches the ledger', () => {
     const byRegistry = new Map(page2.runs.map((run) => [run.identity.registry, run]));
     expect(byRegistry.get('github-release')?.state).toBe('verified');
     expect(byRegistry.get('npm')?.state).toBe('verified');
-  });
-});
-
-/**
- * A tool cannot ask its consumers to publish their runs somewhere it does not
- * publish its own. The canonical transaction has recorded nine stages with
- * timestamps since the day it was written, in a lane the ledger never read.
- */
-describe('this project puts its own releases on the same page', () => {
-  test('the canonical transaction projects into publication events', () => {
-    const planned = [
-      'candidate-sealed',
-      'gates-running',
-      'gates-passed',
-      'tagged',
-      'origin-staged',
-      'version-published',
-      'channel-promoted',
-      'origin-verified',
-      'release-verified',
-    ];
-
-    const events = projectPublicationEventsFromTransaction({
-      identity: {
-        schemaVersion: 1,
-        kind: 'publication',
-        projectId: 'example-project',
-        registry: 'internal-origin',
-        packageName: 'suite',
-      },
-      events: [
-        {
-          invocationId: RUN,
-          version: '0.50.0',
-          candidateSha: SHA,
-          stage: 'gates-running',
-          occurredAt: '2026-08-26T08:00:00.000Z',
-          plannedStages: planned,
-          terminalOutcome: null,
-        },
-        {
-          invocationId: RUN,
-          version: '0.50.0',
-          candidateSha: SHA,
-          stage: 'release-verified',
-          occurredAt: '2026-08-26T08:05:00.000Z',
-          plannedStages: planned,
-          terminalOutcome: 'release-verified',
-        },
-      ],
-    });
-
-    expect(events[0]?.payload.state).toBe('running');
-    expect(events[0]?.payload.transitionOrdinal).toBe(2);
-    expect(events[1]?.payload.state).toBe('verified');
-    expect(events[1]?.payload.tag).toBe('v0.50.0');
-    /* Not a registry it does not use. */
-    expect(events[1]?.observation.registry).toBe('internal-origin');
-  });
-
-  test('a transaction that failed projects as failed, not as still running', () => {
-    const events = projectPublicationEventsFromTransaction({
-      identity: {
-        schemaVersion: 1,
-        kind: 'publication',
-        projectId: 'example-project',
-        registry: 'internal-origin',
-        packageName: 'suite',
-      },
-      events: [
-        {
-          invocationId: RUN,
-          version: '0.50.0',
-          candidateSha: SHA,
-          stage: 'gates-running',
-          occurredAt: '2026-08-26T08:00:00.000Z',
-          plannedStages: ['candidate-sealed', 'gates-running'],
-          terminalOutcome: 'failed',
-        },
-      ],
-    });
-
-    expect(events[0]?.payload.state).toBe('failed');
   });
 });
 

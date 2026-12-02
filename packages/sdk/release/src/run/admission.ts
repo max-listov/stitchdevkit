@@ -24,7 +24,7 @@ import {
   observeAdmissionProcess,
   type ProcessInstanceProbe,
 } from './admission-process.ts';
-import { readRunWaiters } from './admission-queue.ts';
+import { ageRunWaiters } from './admission-queue.ts';
 import { RunBudgetSchema } from './envelope.ts';
 import { type RunScopeStop, stopRunEnvelopeScope } from './envelope-stop.ts';
 import {
@@ -32,6 +32,7 @@ import {
   probeRunHolderLease,
   removeRunHolderLease,
 } from './queue-lease.ts';
+import { type RunInitiator, runInitiatorOf } from './run-origin.ts';
 import {
   type RunPlaceOwner,
   readRunPlaceRecord,
@@ -309,6 +310,10 @@ export async function admitRun(input: {
   launchedBy?: WorkOwner | null;
   /** Typed workload kind (`gate`, `build`, `test`, `acceptance`, `verify`, `quality`, `release`). */
   kind?: RunProgressKind | null;
+  /** The task the run is for, as its caller names it (`run-origin/v1`). */
+  task?: string | null;
+  /** Who started the run, when the caller resolved it; the proven launcher otherwise. */
+  initiator?: RunInitiator | null;
   /** Test override for stopping an orphaned `run-places` scope when its owner PID has died. */
   stopRunPlaceScope?: StopRunPlaceScope;
 }): Promise<RunAdmissionOutcome> {
@@ -358,7 +363,7 @@ export async function admitRun(input: {
         detail: `this node admits ${input.concurrentRuns} concurrent run(s) and is holding that many; the policy that names the number is the same one that sizes each run's budget. ${occupied}${unregistered}`,
       } satisfies RunAdmissionOutcome;
     }
-    const line = await readRunWaiters(input.stateRoot, input);
+    const line = await ageRunWaiters(input.stateRoot, input);
     const first = line[0];
     if (first && first.waitId !== input.waitId) {
       await writeRunAdmissions(input.stateRoot, living);
@@ -446,12 +451,19 @@ export async function admitRun(input: {
       if (input.place)
         await writeRunPlaceRecord(input.stateRoot, admissionId, input.place);
       const launcherProject = input.place ? undefined : input.project;
-      if (input.launchedBy || input.kind || launcherProject !== undefined)
-        await writeRunLauncherRecord(input.stateRoot, admissionId, {
-          ...(launcherProject === undefined ? {} : { project: launcherProject }),
-          ...(input.launchedBy ? { launchedBy: input.launchedBy } : {}),
-          ...(input.kind ? { kind: input.kind } : {}),
-        });
+      const origin = {
+        task: input.task ?? null,
+        initiator:
+          input.initiator === undefined
+            ? runInitiatorOf(input.launchedBy, {})
+            : input.initiator,
+      };
+      await writeRunLauncherRecord(input.stateRoot, admissionId, {
+        ...(launcherProject === undefined ? {} : { project: launcherProject }),
+        ...(input.launchedBy ? { launchedBy: input.launchedBy } : {}),
+        ...(input.kind ? { kind: input.kind } : {}),
+        ...(origin.task === null && origin.initiator === null ? {} : { origin }),
+      });
       await writeRunAdmissions(input.stateRoot, [...living, entry]);
       if (input.signal?.aborted) {
         await writeRunAdmissions(input.stateRoot, living);

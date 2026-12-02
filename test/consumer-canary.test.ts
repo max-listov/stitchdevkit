@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
+import { beforeAll, describe, expect, test } from 'bun:test';
 import { mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import {
@@ -19,10 +19,7 @@ import { applyPlanUnderTest } from '../packages/sdk/test/fixtures/apply-plan.ts'
 import type { TestOrigin } from '../packages/sdk/test/fixtures/signed-origin.ts';
 import { readSuiteManifest } from '../scripts/suite-manifest.ts';
 import { json } from './fixtures/consumer-canary-suite.ts';
-import {
-  createCanaryWorld,
-  removeCanaryProfile,
-} from './fixtures/consumer-canary-world.ts';
+import { createCanaryWorld } from './fixtures/consumer-canary-world.ts';
 import { requireProcess, runProcess } from './fixtures/run-process.ts';
 import { temporaryRoots } from './fixtures/temp-root.ts';
 import { withReleasedInstallCache } from './fixtures/test-install-cache.ts';
@@ -37,8 +34,6 @@ let consumerRoot = '';
 
 /** The origin that signed the three suites, and the record of the one the consumer starts on. */
 let origin: TestOrigin;
-
-let profileFile = '';
 
 /** The binding every plan, check and verification here reads the release by. */
 const binding = () => ({ ...origin.binding });
@@ -58,15 +53,11 @@ async function digestOrNull(file: string): Promise<string | null> {
 }
 
 beforeAll(async () => {
-  ({ suiteManifestPath, upgradeSuiteManifestPath, consumerRoot, origin, profileFile } =
-    await createCanaryWorld({ tempRoot, upgrade: true, nodeProfile: true }));
+  ({ suiteManifestPath, upgradeSuiteManifestPath, consumerRoot, origin } =
+    await createCanaryWorld({ tempRoot, upgrade: true }));
   // Three exact-source packs include the complete bundled/native closure. Their
   // aggregate setup uses the canonical test bound; each subprocess stays bounded.
 }, 300_000);
-
-afterAll(async () => {
-  await removeCanaryProfile({ profileFile });
-});
 
 const rootPackagePath = () => path.join(consumerRoot, 'package.json');
 

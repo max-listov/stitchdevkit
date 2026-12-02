@@ -7,9 +7,28 @@ import { commandText, runFiniteCommand } from '../src/command.ts';
 const tempRoot = temporaryRoots();
 const CLI = path.join(import.meta.dir, '../src/update-cli.ts');
 
+/*
+ * An explicit origin, so the machine's own profile is not asked for: the subject here is the
+ * consumer's receipt, and a tag with an origin is resolved without reading either of them.
+ */
 async function update(consumerRoot: string) {
+  const origin = await tempRoot('devkit-update-origin-');
+  const trustKey = path.join(origin, 'public.pem');
+  await writeFile(trustKey, 'not read before the receipt is\n');
   const outcome = await runFiniteCommand({
-    argv: [process.execPath, CLI, consumerRoot, '--dry-run', '--json', '--tag', 'v9.0.0'],
+    argv: [
+      process.execPath,
+      CLI,
+      consumerRoot,
+      '--dry-run',
+      '--json',
+      '--tag',
+      'v9.0.0',
+      '--origin',
+      origin,
+      '--trust-key',
+      trustKey,
+    ],
     environment: 'ambient',
     descendants: 'terminate-after-leader',
     output: { capture: { maxBytes: 262_144 } },

@@ -32,7 +32,6 @@ beforeAll(async () => {
   ({ temporaryRoot, suiteManifestPath, consumerRoot, origin } = await createCanaryWorld({
     tempRoot,
     upgrade: false,
-    nodeProfile: false,
   }));
 }, 300_000);
 

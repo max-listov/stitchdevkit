@@ -1,14 +1,10 @@
 import { describe, expect, test } from 'bun:test';
-import { mkdir, readdir, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { requireProcessSync } from '../../../test/fixtures/run-process.ts';
 import { temporaryRoots } from '../../../test/fixtures/temp-root.ts';
 import { updaterDelegation } from '../src/consumer-update/bootstrap.ts';
-import {
-  DEVKIT_REPOSITORY,
-  fetchSuite,
-  resolveLatestSuiteTag,
-} from '../src/consumer-update/fetch.ts';
+import { fetchSuite } from '../src/consumer-update/fetch.ts';
 import {
   formatConsumerUpdateOutcome,
   formatConsumerUpdateSummary,
@@ -27,7 +23,7 @@ import {
   fileSha256,
   SuiteVerificationResultSchema,
 } from '../src/index.ts';
-import { textOutcome } from './fixtures/command-outcome.ts';
+import { createTestOrigin, publishSuite } from './fixtures/signed-origin.ts';
 
 const tempRoot = temporaryRoots();
 
@@ -69,6 +65,25 @@ async function stageSuite(staging: string, version: string) {
     `${JSON.stringify(suite, null, 2)}\n`,
   );
   return suite;
+}
+
+/**
+ * A signed origin holding a suite of each version, in order, and the binding a fetch reads it by.
+ * A suite comes only from a signed origin, so every fetch here names one.
+ */
+async function originWith(...versions: string[]) {
+  const origin = await createTestOrigin();
+  const suites = [];
+  for (const version of versions) {
+    const source = path.join(await temporary(), `suite-${version}`);
+    await mkdir(source, { recursive: true });
+    suites.push(await stageSuite(source, version));
+    await publishSuite(
+      origin,
+      path.join(source, `stitchdevkit-${version}.manifest.json`),
+    );
+  }
+  return { binding: origin.binding, suites };
 }
 
 const RESULT = ConsumerUpdateResultSchema.parse({
@@ -143,61 +158,22 @@ const PLAN = {
 };
 
 describe('consumer update command', () => {
-  test('reads the newest published tag', async () => {
-    expect(
-      await resolveLatestSuiteTag({
-        execute: async () =>
-          textOutcome({ exitCode: 0, stdout: '[{"tagName":"v0.2.28"}]' }),
-      }),
-    ).toBe('v0.2.28');
-  });
-
-  /*
-   * The command runs inside a consumer, where an unauthenticated `gh` is an
-   * ordinary state. It has to say what to do about it rather than surface a
-   * parse failure.
-   */
-  test('explains an unreadable release list instead of failing obscurely', async () => {
-    await expect(
-      resolveLatestSuiteTag({
-        repository: 'owner/name',
-        execute: async () => textOutcome({ exitCode: 1, stderr: 'gh: not logged in' }),
-      }),
-    ).rejects.toThrow('Authenticate gh, or pass an explicit tag');
-    await expect(
-      resolveLatestSuiteTag({
-        repository: 'owner/name',
-        execute: async () => textOutcome({ exitCode: 0, stdout: '[]' }),
-      }),
-    ).rejects.toThrow('No published release found');
-  });
-
   /*
    * A dry run fetches into the same default staging an apply then uses, so the
    * documented two-phase flow leaves the directory populated between phases.
    * Content that verifies as exactly the requested suite is byte-for-byte what
-   * a fresh download would produce; anything else keeps the refusal.
+   * a fresh copy would produce; anything else keeps the refusal.
    */
   test('reuses a staging directory holding exactly the verified suite', async () => {
-    const staging = await temporary();
-    const suite = await stageSuite(staging, '0.2.30');
+    const { binding, suites } = await originWith('0.2.30', '0.2.31');
+    const staging = path.join(await temporary(), 'staging');
 
-    /* No gh on this path: a reused staging must not touch the network. */
-    const fetched = await fetchSuite({ tag: 'v0.2.30', staging });
+    const first = await fetchSuite({ tag: 'v0.2.30', staging, ...binding });
+    const fetched = await fetchSuite({ tag: 'v0.2.30', staging, ...binding });
     expect(fetched.suite.version).toBe('0.2.30');
-    expect(fetched.suite.suiteDigest).toBe(suite.suiteDigest);
-    const explicitFallback = await fetchSuite({
-      tag: 'v0.2.30',
-      staging,
-      originRoot: path.join(path.dirname(staging), 'unavailable-origin'),
-      publicKeyPem: 'not-read-for-a-missing-release',
-      githubFallback: true,
-    });
-    expect(explicitFallback.origin).toEqual({
-      kind: 'github-release',
-      repository: DEVKIT_REPOSITORY,
-      fallbackFromInternal: true,
-    });
+    expect(fetched.suite.suiteDigest).toBe(suites[0]?.suiteDigest ?? '');
+    expect(fetched.origin).toEqual(first.origin);
+    expect(fetched.origin.kind).toBe('internal');
 
     /*
      * The wrong tag over the same bytes is not the requested suite — and the
@@ -205,10 +181,10 @@ describe('consumer update command', () => {
      * both, so a stale staging path was reported the way tampered bytes are,
      * and a reader went looking for an integrity problem that was not there.
      */
-    await expect(fetchSuite({ tag: 'v0.2.31', staging })).rejects.toThrow(
+    await expect(fetchSuite({ tag: 'v0.2.31', staging, ...binding })).rejects.toThrow(
       'holds a verified suite of another version',
     );
-    await expect(fetchSuite({ tag: 'v0.2.31', staging })).rejects.toThrow(
+    await expect(fetchSuite({ tag: 'v0.2.31', staging, ...binding })).rejects.toThrow(
       'holds 0.2.30, and v0.2.31 was requested',
     );
   });
@@ -218,12 +194,12 @@ describe('consumer update command', () => {
    * explicit maintainer opt-in because older updaters reject that companion.
    */
   test('a fetched suite contains exactly the single package assets', async () => {
-    const staging = await temporary();
-    const suite = await stageSuite(staging, '0.2.30');
+    const { binding, suites } = await originWith('0.2.30');
+    const staging = path.join(await temporary(), 'staging');
 
-    const fetched = await fetchSuite({ tag: 'v0.2.30', staging });
+    const fetched = await fetchSuite({ tag: 'v0.2.30', staging, ...binding });
 
-    expect(fetched.suite.suiteDigest).toBe(suite.suiteDigest);
+    expect(fetched.suite.suiteDigest).toBe(suites[0]?.suiteDigest ?? '');
     expect(fetched.suite.packages.map((entry) => entry.name)).toEqual(['stitchdevkit']);
     expect((await readdir(staging)).sort()).toEqual([
       'stitchdevkit-0.2.30.manifest.json',
@@ -233,10 +209,10 @@ describe('consumer update command', () => {
   });
 
   test('the maintainer flow asks for the provenance and gets it beside the suite', async () => {
-    const staging = await temporary();
-    await stageSuite(staging, '0.2.30');
+    const { binding } = await originWith('0.2.30');
+    const staging = path.join(await temporary(), 'staging');
 
-    await fetchSuite({ tag: 'v0.2.30', staging, recordOrigin: true });
+    await fetchSuite({ tag: 'v0.2.30', staging, recordOrigin: true, ...binding });
 
     expect((await readdir(staging)).sort()).toEqual([
       'stitchdevkit-0.2.30.manifest.json',
@@ -248,11 +224,11 @@ describe('consumer update command', () => {
 
   /* And a second run over what the first left still reuses it, either way. */
   test('a second fetch over its own verified staging reuses it', async () => {
-    const staging = await temporary();
-    await stageSuite(staging, '0.2.30');
+    const { binding } = await originWith('0.2.30');
+    const staging = path.join(await temporary(), 'staging');
 
-    await fetchSuite({ tag: 'v0.2.30', staging, recordOrigin: true });
-    const again = await fetchSuite({ tag: 'v0.2.30', staging });
+    await fetchSuite({ tag: 'v0.2.30', staging, recordOrigin: true, ...binding });
+    const again = await fetchSuite({ tag: 'v0.2.30', staging, ...binding });
 
     expect(again.suite.version).toBe('0.2.30');
   });
@@ -260,25 +236,40 @@ describe('consumer update command', () => {
   /*
    * A suite directory holds exactly one version. Downloading beside an
    * installed suite would break verification of both, so the destination is
-   * refused before any network call happens.
+   * refused before the origin is read.
    */
-  test('refuses to download into a vendored suite', async () => {
+  test('refuses to fetch into a vendored suite', async () => {
     const root = await temporary();
     const vendor = path.join(root, 'vendor', 'stitchdevkit');
     await mkdir(vendor, { recursive: true });
-    await expect(fetchSuite({ tag: 'v0.2.28', staging: vendor })).rejects.toThrow(
-      'Refusing to fetch into a vendor directory',
-    );
+    await expect(
+      fetchSuite({
+        tag: 'v0.2.28',
+        staging: vendor,
+        originRoot: path.join(root, 'no-origin'),
+        publicKeyPem: 'not-read-before-the-refusal',
+      }),
+    ).rejects.toThrow('Refusing to fetch into a vendor directory');
   });
 
   test('refuses a staging directory that already holds something', async () => {
-    const root = await temporary();
-    const staging = path.join(root, 'staging');
+    const { binding } = await originWith('0.2.28');
+    const staging = path.join(await temporary(), 'staging');
     await mkdir(staging, { recursive: true });
     await writeFile(path.join(staging, 'leftover.tgz'), 'old');
-    await expect(fetchSuite({ tag: 'v0.2.28', staging })).rejects.toThrow(
+    await expect(fetchSuite({ tag: 'v0.2.28', staging, ...binding })).rejects.toThrow(
       'is not a readable v0.2.28 suite',
     );
+  });
+
+  /* The public GitHub Release holds the npm archive, not a suite: there is no second place to read one. */
+  test('a tag the signed origin does not hold is refused by the origin', async () => {
+    const { binding } = await originWith('0.2.30');
+    const staging = path.join(await temporary(), 'staging');
+    await expect(fetchSuite({ tag: 'v0.2.29', staging, ...binding })).rejects.toThrow(
+      'Internal release origin refused v0.2.29',
+    );
+    await expect(stat(staging)).rejects.toThrow('ENOENT');
   });
 
   /*

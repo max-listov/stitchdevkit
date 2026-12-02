@@ -272,8 +272,7 @@ describe('a swallowed failure names what it tolerates', () => {
     expect(isSource('packages/sdk/release/src/engine/gc.ts')).toBe(true);
     expect(isSource('packages/sdk/release/test/gc.test.ts')).toBe(false);
     expect(isSource(path.join('scripts', 'gates.ts'))).toBe(true);
-    expect(isSource('scripts/release-transaction/engine.ts')).toBe(true);
-    expect(isSource('scripts/release-mirror.ts')).toBe(true);
+    expect(isSource('scripts/release-stages.ts')).toBe(true);
     expect(isSource('test/fixtures/run-process.ts')).toBe(false);
   });
 });

@@ -5,28 +5,34 @@ import { MaintenancePm2ConfigSchema } from './maintenance-pm2-config.ts';
 
 type MaintenancePm2Case = z.infer<typeof MaintenancePm2ConfigSchema>['fault'];
 
+/** How many files the native maintenance cases are spread over. */
+export const MAINTENANCE_PM2_PART_COUNT = 6;
+
 /**
- * The maintenance cases in three parts of about the same length, one file each.
+ * The maintenance cases in six parts of about the same length, one file each.
  *
  * All of them ran one after another inside one test: 176 s, one worker of the lane for the whole
- * of it. In two halves they took 151 s and 140 s of a whole gate run, in both lanes, and were the
- * longest files of both: once its other files are spread over its workers, a lane ends with its
- * longest file. The transitions the cases timed came to 70 s and 54 s of those halves; the rest,
- * about nine seconds a case, is each case's own fixture and bootstrap. Every third case to a part
- * gives transitions of 40 s, 31 s and 53 s by the same times, and the third part, which holds two
- * of the long ones (`lifecycle`, `browser`), has five cases where the others have six: about a
- * hundred seconds a part. The parts use separate runners and PM2 homes; the lane builds their
- * common Next application with the dependencies it installed.
+ * of it. In two halves they took 151 s and 140 s of a whole gate run, and in three parts, every
+ * third case to a part, 106 s to 118 s in both lanes — still the longest file of each, and a lane
+ * ends with its longest file once its other files are spread over its workers. About nine seconds
+ * a case is its own fixture and bootstrap and the rest its timed transitions, so every sixth case
+ * to a part gives three cases a part (two in the last), and the two long ones (`lifecycle`,
+ * `browser`) fall in different parts. The parts use separate runners and PM2 homes; the lane builds
+ * their common Next application with the dependencies it installed.
  */
-export const MAINTENANCE_PM2_PARTS: readonly [
-  readonly MaintenancePm2Case[],
-  readonly MaintenancePm2Case[],
-  readonly MaintenancePm2Case[],
-] = [
-  MaintenancePm2ConfigSchema.shape.fault.options.filter((_, index) => index % 3 === 0),
-  MaintenancePm2ConfigSchema.shape.fault.options.filter((_, index) => index % 3 === 1),
-  MaintenancePm2ConfigSchema.shape.fault.options.filter((_, index) => index % 3 === 2),
-];
+export const MAINTENANCE_PM2_PARTS: readonly (readonly MaintenancePm2Case[])[] =
+  Array.from({ length: MAINTENANCE_PM2_PART_COUNT }, (_, part) =>
+    MaintenancePm2ConfigSchema.shape.fault.options.filter(
+      (_, index) => index % MAINTENANCE_PM2_PART_COUNT === part,
+    ),
+  );
+
+/** The cases of one part, refused by name for a part that does not exist. */
+export function maintenancePm2Cases(part: number): readonly MaintenancePm2Case[] {
+  const cases = MAINTENANCE_PM2_PARTS[part];
+  if (!cases) throw new Error(`maintenance-pm2-part-unknown: ${part}`);
+  return cases;
+}
 
 interface FixtureOutcome {
   exitCode: number | null;
@@ -40,7 +46,7 @@ interface FixtureOutcome {
  * test support, so this module is the same file in the source tree and in an installed lane.
  */
 export async function runMaintenancePm2Part(input: {
-  part: 0 | 1 | 2;
+  part: number;
   pm2Home: string;
   repositoryRoot: string;
   scoped: (
@@ -53,7 +59,7 @@ export async function runMaintenancePm2Part(input: {
     options: { environmentWith: Record<string, string>; timeoutMs: number },
   ) => Promise<FixtureOutcome>;
 }): Promise<void> {
-  const cases = MAINTENANCE_PM2_PARTS[input.part];
+  const cases = maintenancePm2Cases(input.part);
   const environmentWith = {
     PM2_HOME: input.pm2Home,
     DEVKIT_MAINTENANCE_PM2_CASES: JSON.stringify(cases),

@@ -6,12 +6,12 @@ import {
   DEVKIT_PACKAGE_NAME,
   type DevKitPackageName,
   fileSha256,
-  publishReleaseOriginVersion,
   stageReleaseOrigin,
-  updateReleaseOriginChannel,
 } from 'stitchdevkit';
 import { verifyReviewTreePackageArtifact } from '../../../src/package-artifact.ts';
 import { devkitPackageRoot } from '../../../src/package-root.ts';
+import { publishReleaseOriginVersion } from '../../../src/release-origin-publish.ts';
+import { updateReleaseOriginChannel } from '../../../test/fixtures/release-origin-channel.ts';
 import type { createUpdateNode } from './node-update-origin.ts';
 
 /** Real review-tree bytes, signed only by this test's disposable authority. */

@@ -3,7 +3,6 @@ import path from 'node:path';
 import { commandText, runFiniteCommand } from 'stitchdevkit';
 import { cyrillicListLines, splitListLines } from './changelog-lint.ts';
 import { type LockfileVersionDrift, lockfileVersionDrift } from './lockfile-versions.ts';
-import { publicationIdentityFromDeclaration } from './release-transaction/publication-identity.ts';
 import { SHIPPING_PATHS } from './shipping-paths.ts';
 
 /**
@@ -23,7 +22,6 @@ import { SHIPPING_PATHS } from './shipping-paths.ts';
  * repository with no tags has nothing to compare and says so.
  */
 const BREAKING_REGISTER = 'packages/sdk/CONSUMER_BREAKING_CHANGES.md';
-const DECLARATION_FILE = '.passport.json';
 const CHANGELOGS = ['packages/sdk/CHANGELOG.md'];
 
 export interface ReleaseReadiness {
@@ -35,8 +33,6 @@ export interface ReleaseReadiness {
   movedPaths: string[];
   /** Changelogs that do not yet name the declared version. */
   silentChangelogs: string[];
-  /** Why the declaration cannot name this publication's project, when it cannot. */
-  unnamedPublication: string | null;
   /**
    * True when the version changes shape for a consumer and the register does
    * not say what they will see.
@@ -137,20 +133,6 @@ export async function inspectReleaseReadiness(root: string): Promise<ReleaseRead
     breaksConsumers(previousVersion, version) &&
     !registeredVersions(register).includes(version);
 
-  /*
-   * The declaration is asked here, early, for the fact the release depends on.
-   * It answers two steps away otherwise: `identity.project` went missing from
-   * this repository's own declaration and the first thing to say so was five
-   * ledger tests deep in the suite, none of which named the field or the file.
-   * A gate that already reads this version's paperwork is the cheap place to ask.
-   */
-  let unnamedPublication: string | null = null;
-  try {
-    await publicationIdentityFromDeclaration(root);
-  } catch (error) {
-    unnamedPublication = error instanceof Error ? error.message : String(error);
-  }
-
   const tagged = await git(root, ['rev-parse', '--verify', `refs/tags/${tag}^{commit}`]);
   if (!tagged.ok) {
     return {
@@ -159,7 +141,6 @@ export async function inspectReleaseReadiness(root: string): Promise<ReleaseRead
       published: false,
       movedPaths: [],
       silentChangelogs,
-      unnamedPublication,
       unregisteredBreak,
       previousVersion,
       splitChangelogs,
@@ -183,7 +164,6 @@ export async function inspectReleaseReadiness(root: string): Promise<ReleaseRead
     published: true,
     movedPaths: changed.out.split('\n').filter(Boolean),
     silentChangelogs,
-    unnamedPublication,
     unregisteredBreak,
     previousVersion,
     splitChangelogs,
@@ -193,7 +173,6 @@ export async function inspectReleaseReadiness(root: string): Promise<ReleaseRead
 }
 
 export function releaseReadinessFailed(readiness: ReleaseReadiness): boolean {
-  if (readiness.unnamedPublication !== null) return true;
   if (readiness.unregisteredBreak) return true;
   if (
     readiness.splitChangelogs.length > 0 ||
@@ -217,13 +196,6 @@ export function releaseReadinessFailed(readiness: ReleaseReadiness): boolean {
  */
 export function describeReleaseReadiness(readiness: ReleaseReadiness): string[] {
   const refusals: string[][] = [];
-  if (readiness.unnamedPublication !== null) {
-    refusals.push([
-      'this repository cannot say which project its publication belongs to:',
-      `  ${readiness.unnamedPublication}`,
-      `\n❌ the answer lives in ${DECLARATION_FILE}, and a release reports itself under a product. Asked here rather than in the suite, because when the field went missing the first thing to notice was five ledger tests that named neither the field nor the file.`,
-    ]);
-  }
   if (readiness.unregisteredBreak) {
     refusals.push([
       `${readiness.previousVersion} → ${readiness.version} changes what a consumer meets, and ${BREAKING_REGISTER} does not mention it:`,

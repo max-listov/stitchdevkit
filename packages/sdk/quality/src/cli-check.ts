@@ -5,6 +5,7 @@ import { NativeCommandError, runNativeCommand } from 'stitchkit/process';
 import { recordQualityWitness } from '../../src/accountability/gate-witness.ts';
 import { devkitVersion } from '../../src/devkit-version.ts';
 import { openRunProgress } from '../../src/run-progress.ts';
+import { checkChangelogs } from './changelog-check.ts';
 import { checkArgumentRefusal } from './check-arguments.ts';
 import { runBacklog } from './cli-backlog.ts';
 import {
@@ -125,8 +126,8 @@ async function witnessGateRun(context: CliContext): Promise<number> {
  * What runs is declared by the repository's passport and not by a script that was copied into it:
  * the shared policy when it declares one, Biome, the semantic scan of the roots it declares, that
  * every TypeScript file under them is typechecked by a `tsconfig.json`, the import boundary over
- * those roots, the evidence contract over the documentation roots, and the backlog when it declares
- * backlog roots. Nothing is written — a stored verdict goes stale with every edit and changes in
+ * those roots, the evidence contract over the documentation roots, the backlog when it declares
+ * backlog roots, and every tracked `CHANGELOG.md` by the release engine's own reader. Nothing is written — a stored verdict goes stale with every edit and changes in
  * half of a project's commits.
  */
 export const runCheck: CliCommand = async (context) => {
@@ -211,6 +212,25 @@ export const runCheck: CliCommand = async (context) => {
   steps.push({
     name: 'evidence',
     run: (inner) => asStep(runEvidence, inner, { paths: [] }),
+  });
+  steps.push({
+    name: 'changelog',
+    run: async (inner) => {
+      let checked: Awaited<ReturnType<typeof checkChangelogs>>;
+      try {
+        checked = await checkChangelogs(inner.cwd);
+      } catch (error) {
+        inner.err(describeFailure(error));
+        return 1;
+      }
+      for (const finding of checked.findings)
+        inner.err(`${finding.file}:${finding.line}: ${finding.message}`);
+      if (checked.findings.length > 0) return 1;
+      inner.out(
+        `✅ changelog: ${checked.files} file(s) read as the release engine reads them`,
+      );
+      return 0;
+    },
   });
   const progress = await openRunProgress({
     kind: 'quality',

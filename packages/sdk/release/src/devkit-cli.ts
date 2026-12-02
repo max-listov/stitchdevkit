@@ -165,7 +165,7 @@ export async function runDevkitCli(input: {
     if (runArgs.length === 1 && (runArgs[0] === '--help' || runArgs[0] === '-h')) {
       cancellation.dispose();
       stdout(
-        'Usage: devkit run --label <name> [--project <id>] [--kind <quality|gate|verify|release|build|test|acceptance>] [--wait <seconds> | --no-wait | --observe-only] (--plan <file.json|-> | -- <command> [arguments…])\n',
+        'Usage: devkit run --label <name> --kind <quality|gate|verify|release|build|test|acceptance> [--project <id>] [--task <reference>] [--attempts <2-5>] [--wait <seconds> | --no-wait | --observe-only] (--plan <file.json|-> | -- <command> [arguments…])\n',
       );
       return 0;
     }
@@ -372,6 +372,7 @@ export async function runDevkitCli(input: {
       commandSettings: {
         hold: { positionals: ['reason'] },
         'consumer-update': { positionals: ['root'] },
+        'dependency-store': { positionals: ['root'] },
         'gate-declaration': { positionals: ['root'] },
         restore: { positionals: ['root'] },
       },

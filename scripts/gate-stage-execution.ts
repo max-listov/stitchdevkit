@@ -6,7 +6,7 @@ import {
   signalExitStatus,
 } from 'stitchdevkit';
 import { copyLooseObjects, handToGateAccount } from './gate-account.ts';
-import { captureWholeRunProof } from './gate-freshness-receipt.ts';
+import { captureRunProof } from './gate-freshness-receipt.ts';
 import { readGateRuntime } from './gate-runtime.ts';
 import { describeGateSelection, resolveGateSelection } from './gate-selection.ts';
 import { REPOSITORY_GATE_SELECTION_RULES } from './gate-selection-rules.ts';
@@ -74,8 +74,7 @@ export async function prepareGateWorkspace(input: {
   await writeFile(scopeFile, JSON.stringify(scope));
   console.log(describeGateSelection(scope));
   /* Before the snapshot changes hands: root reads it while root still owns it. */
-  const proof = await captureWholeRunProof({
-    scope,
+  const proof = await captureRunProof({
     checkout: input.checkout,
     snapshotRoot: snapshot.root,
     environment: input.environment,

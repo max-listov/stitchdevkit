@@ -3,13 +3,11 @@ import { mkdir, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { splitListLines } from '../scripts/changelog-lint.ts';
 import { lockfileVersionDrift } from '../scripts/lockfile-versions.ts';
-import { runRelease } from '../scripts/release.ts';
 import {
   commitViolations,
   inspectReleaseDiscipline,
   releaseDisciplineRefusal,
 } from '../scripts/release-discipline.ts';
-import { assertCandidateFit } from '../scripts/release-transaction/candidate-preflight.ts';
 import { git } from './fixtures/git.ts';
 import { temporaryRoots } from './fixtures/temp-root.ts';
 
@@ -149,64 +147,6 @@ describe('release commit discipline', () => {
     expect(inspected).toMatchObject({ range: 'v1.0.0..HEAD', commits: 1 });
     /* The first commit of the fixture is a conventional one, but a bad one before the tag is out of range. */
     expect(counter).toBeGreaterThan(0);
-  });
-
-  /*
-   * The commit rules are asked once, by the transaction (`release:publish preflight` below),
-   * which every release reaches. The conveyor does not ask them a second time: a release with a
-   * commit the rules refuse still starts its first stage, and it is the transaction that stops it.
-   */
-  test('bun run release does not ask the commit rules itself: its first stage runs', async () => {
-    const root = await repository();
-    await commit(root, 'tweak things', bump);
-    expect(await releaseDisciplineRefusal(root, '1.0.1')).toContain(
-      '[commit-subject-format]',
-    );
-    const ran: string[] = [];
-    const outcome = await runRelease({
-      version: '1.0.1',
-      root,
-      run: async (command) => {
-        ran.push(command.join(' '));
-        return 0;
-      },
-    });
-    expect(outcome).toMatchObject({ status: 'released' });
-    expect(ran[0]).toContain('release-seal.ts');
-  });
-});
-
-describe('release:publish preflight', () => {
-  const candidate = async (root: string) => ({
-    candidateSha: await git(root, 'rev-parse', 'HEAD'),
-    version: '1.0.1',
-    repositoryRoot: root,
-  });
-  const run = (root: string) => async (argv: string[]) => git(root, ...argv.slice(1));
-
-  test('the sealed candidate of well-formed commits passes', async () => {
-    const root = await repository();
-    await commit(root, 'chore(release): bump the suite to 1.0.1', bump);
-    await assertCandidateFit(await candidate(root), run(root));
-  });
-
-  test('a commit the discipline refuses stops the transaction before any workspace exists', async () => {
-    const root = await repository();
-    await commit(root, 'tweak things', bump);
-    await expect(assertCandidateFit(await candidate(root), run(root))).rejects.toThrow(
-      /release-commit-discipline[\s\S]*\[commit-subject-format\]/,
-    );
-  });
-
-  test('a candidate that is not the bump commit is refused', async () => {
-    const root = await repository();
-    await commit(root, 'chore(release): bump the suite to 1.0.1', bump);
-    await commit(root, 'fix(a): reject an empty manifest before packing', {
-      'packages/a/a.ts': '2\n',
-    });
-    await expect(assertCandidateFit(await candidate(root), run(root))).rejects.toThrow(
-      '[release-commit-is-the-bump]',
-    );
   });
 });
 

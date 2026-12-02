@@ -12,11 +12,7 @@ import {
 } from './consumer-update/bootstrap.ts';
 import { parseConsumerUpdaterCli } from './consumer-update/cli-contract.ts';
 import { fatalReport } from './consumer-update/fatal-report.ts';
-import {
-  fetchSuite,
-  resolveLatestOriginSuiteTag,
-  resolveLatestSuiteTag,
-} from './consumer-update/fetch.ts';
+import { fetchSuite, resolveLatestOriginSuiteTag } from './consumer-update/fetch.ts';
 import { inspectGateAttestation } from './consumer-update/gate-attestation-state.ts';
 import { ConsumerInstallDeclarationSchema } from './consumer-update/install.ts';
 import {
@@ -59,11 +55,9 @@ const {
   consumerRoot,
   tag,
   staging,
-  repository,
   originRoot,
   trustKeyPath,
   expectedSuiteDigest,
-  githubFallback,
   allowDowngrade,
   dryRun,
   json,
@@ -99,10 +93,9 @@ if (ownerLaunch) {
 }
 if (!dryRun) {
   /* An apply the owning command can carry out is passed to it; options only the standalone updater reads are not. */
-  const standaloneOnly =
-    staging || repository || originRoot || trustKeyPath || expectedSuiteDigest;
+  const standaloneOnly = staging || originRoot || trustKeyPath || expectedSuiteDigest;
   const handoff: OwnerHandoffOutcome =
-    standaloneOnly || githubFallback || allowDowngrade
+    standaloneOnly || allowDowngrade
       ? { status: 'no-owning-command' }
       : await handOffApplyToOwningCommand({
           consumerRoot,
@@ -129,13 +122,11 @@ const resolution = await resolveUpdateTarget({
   ...(tag ? { explicitTag: tag } : {}),
   ...(originRoot ? { explicitOriginRoot: originRoot } : {}),
   ...(publicKeyPem ? { explicitPublicKeyPem: publicKeyPem } : {}),
-  ...(githubFallback ? { allowMirrorFallback: true } : {}),
   resolveSignedOrigin: (binding) =>
     resolveLatestOriginSuiteTag({
       ...binding,
       ...(expectedSuiteDigest ? { expectedSuiteDigest } : {}),
     }),
-  resolveMirror: () => resolveLatestSuiteTag(repository ? { repository } : {}),
 });
 const resolvedTag = resolution.tag;
 
@@ -186,17 +177,14 @@ if (verdict.status === 'downgrade-refused') {
   else console.error(`✗ ${describeDowngradeRefusal(verdict)}`);
   process.exit(1);
 }
-if (resolution.detail) progress(`→ ${resolution.detail}`);
 progress(`→ ${resolvedTag} resolved from ${resolution.provenance}`);
 
 const fetched = await fetchSuite({
   tag: resolvedTag,
   ...(staging ? { staging } : {}),
-  ...(repository ? { repository } : {}),
-  ...(resolution.originRoot ? { originRoot: resolution.originRoot } : {}),
-  ...(resolution.publicKeyPem ? { publicKeyPem: resolution.publicKeyPem } : {}),
+  originRoot: resolution.originRoot,
+  publicKeyPem: resolution.publicKeyPem,
   ...(expectedSuiteDigest ? { expectedSuiteDigest } : {}),
-  ...(githubFallback ? { githubFallback: true } : {}),
 });
 
 /*
@@ -233,11 +221,9 @@ if (
         resolvedTag,
         '--staging',
         fetched.staging,
-        ...(repository ? ['--repo', repository] : []),
         ...(originRoot ? ['--origin', originRoot] : []),
         ...(trustKeyPath ? ['--trust-key', trustKeyPath] : []),
         ...(expectedSuiteDigest ? ['--digest', expectedSuiteDigest] : []),
-        ...(githubFallback ? ['--github-fallback'] : []),
         ...(allowDowngrade ? ['--allow-downgrade'] : []),
         ...(dryRun ? ['--dry-run'] : []),
         ...(json ? ['--json'] : []),

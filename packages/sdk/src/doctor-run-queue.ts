@@ -225,7 +225,7 @@ async function inspectProject(root: string): Promise<RunQueueProjectReport> {
         command,
         severity: 'error',
         reason: 'unwrapped-heavy-script',
-        hint: `wrap "${script}" with devkit-run or devkit run --label <name> -- …`,
+        hint: `wrap "${script}" with devkit-run or devkit run --label <name> --kind <kind> -- …`,
       });
     }
     return {

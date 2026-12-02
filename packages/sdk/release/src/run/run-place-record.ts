@@ -9,6 +9,7 @@ import {
   type RunProgressKind,
   RunProgressKindSchema,
 } from '../../../src/run-progress-contract.ts';
+import { type RunOrigin, removeRunOrigin, writeRunOrigin } from './run-origin.ts';
 import { RunScopeUnitSchema } from './workload/scope.ts';
 
 /**
@@ -138,12 +139,14 @@ export async function writeRunLauncherRecord(
     project?: string | null;
     launchedBy?: WorkOwner;
     kind?: RunProgressKind;
+    origin?: RunOrigin;
   },
 ): Promise<void> {
   if (
     meta.project === undefined &&
     meta.launchedBy === undefined &&
-    meta.kind === undefined
+    meta.kind === undefined &&
+    meta.origin === undefined
   )
     return;
   const file = runLauncherFile(stateRoot, admissionId);
@@ -151,6 +154,7 @@ export async function writeRunLauncherRecord(
     mode: runPlacesDirMode(),
     recursive: true,
   });
+  if (meta.origin) await writeRunOrigin(stateRoot, admissionId, meta.origin);
   await writeFileAtomic(
     file,
     `${JSON.stringify(
@@ -188,6 +192,7 @@ export async function removeRunLauncherRecord(
   admissionId: string,
 ): Promise<void> {
   await rm(runLauncherFile(stateRoot, admissionId), { force: true });
+  await removeRunOrigin(stateRoot, admissionId);
 }
 
 /** Written beside `run-queue/v1` so older readers of the queue never see unknown keys. */
@@ -198,12 +203,14 @@ export async function writeRunWaiterMeta(
     scope?: z.input<typeof RunWaiterScopeSchema>;
     launchedBy?: WorkOwner;
     kind?: RunProgressKind;
+    origin?: RunOrigin;
   },
 ): Promise<void> {
   if (
     meta.scope === undefined &&
     meta.launchedBy === undefined &&
-    meta.kind === undefined
+    meta.kind === undefined &&
+    meta.origin === undefined
   )
     return;
   const file = runWaiterMetaFile(stateRoot, waitId);
@@ -211,6 +218,7 @@ export async function writeRunWaiterMeta(
     mode: runPlacesDirMode(),
     recursive: true,
   });
+  if (meta.origin) await writeRunOrigin(stateRoot, waitId, meta.origin);
   await writeFileAtomic(
     file,
     `${JSON.stringify(
@@ -248,4 +256,5 @@ export async function removeRunWaiterMeta(
   waitId: string,
 ): Promise<void> {
   await rm(runWaiterMetaFile(stateRoot, waitId), { force: true });
+  await removeRunOrigin(stateRoot, waitId);
 }

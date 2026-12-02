@@ -34,6 +34,8 @@ import {
   verifyInstalledRelease,
 } from '../../../src/index.ts';
 import type { GithubReleasesNodeUpdateSource } from '../node/update/source-github-releases.ts';
+import { pruneDependencyStore } from './dependency-store.ts';
+import { DEFAULT_NPM_REGISTRY, verifySignedNpmArchive } from './npm-signed-archive.ts';
 import {
   assertNoLeftoverNpmBackup,
   type CreatedNpmUpdateBackup,
@@ -88,6 +90,12 @@ async function applyNpmTransaction(
   plan: ConsumerNpmPlan,
   options: { bunExecutable: string; registry?: string; signal?: AbortSignal },
 ): Promise<{ integrity: string }> {
+  /* Before anything changes: the archive the registry serves is the signed one, or nothing is installed. */
+  const signedIntegrity = await verifySignedNpmArchive({
+    signed: plan.signedArchive,
+    registry: options.registry ?? DEFAULT_NPM_REGISTRY,
+    ...(options.signal ? { signal: options.signal } : {}),
+  });
   const scratch = await acquireRunScratch({ prefix: 'consumer-npm-update' });
   const snapshotFiles = [
     ...plan.manifestUpdates.map((entry) => entry.file),
@@ -151,12 +159,19 @@ async function applyNpmTransaction(
         ...(options.registry ? { registry: options.registry } : {}),
         ...(options.signal ? { signal: options.signal } : {}),
       });
+      /* The isolated linker keeps every version it ever installed; what this install no longer names goes. */
+      await pruneDependencyStore({ root: installRoot });
     }
 
     const verified = await verifyInstalledRelease({ root: plan.consumerRoot });
     if (verified.source !== 'npm' || verified.version !== plan.targetVersion) {
       throw new Error(
         `consumer-update-npm-verification-mismatch: expected npm ${plan.targetVersion}, got ${verified.source} ${verified.version}`,
+      );
+    }
+    if (verified.integrity !== signedIntegrity) {
+      throw new Error(
+        `consumer-update-npm-lock-integrity-mismatch: bun.lock records ${verified.integrity} for ${DEVKIT_PACKAGE_NAME}@${plan.targetVersion}, and the signed archive is ${signedIntegrity}; the install was rolled back`,
       );
     }
     const loaded = await loadSelf(plan.consumerRoot);

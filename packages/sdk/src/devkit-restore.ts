@@ -65,6 +65,12 @@ export async function restoreDevkitArchive(input: {
   binding?: Partial<ReleaseBinding>;
   /** The checkout `root` was cloned from. */
   clonedFrom?: string;
+  /**
+   * The machine whose origin profile is read, as a filesystem prefix; this machine by default.
+   * A caller that describes another machine (a node root of its own) names it here, so the answer
+   * «this machine has no origin» never depends on a directory other runs share.
+   */
+  profileInput?: Parameters<typeof machineHasOrigin>[1];
 }): Promise<DevkitRestoreOutcome> {
   const root = path.resolve(input.root);
   const receipt = await readReceiptOrNull(root);
@@ -86,7 +92,10 @@ export async function restoreDevkitArchive(input: {
   await assertConsumerPath(root, archive, 'archive');
   if ((await fileSha256OrNull(archive, { currentPath: true })) === recorded.sha256)
     return { status: 'current', archive, version, sha256: recorded.sha256 };
-  if (input.clonedFrom !== undefined && !(await machineHasOrigin(input.binding))) {
+  if (
+    input.clonedFrom !== undefined &&
+    !(await machineHasOrigin(input.binding, input.profileInput))
+  ) {
     const owner = path.resolve(input.clonedFrom);
     const held = consumerPath(owner, receipt.archive, 'archive');
     await assertConsumerPath(owner, held, 'archive');
@@ -101,6 +110,7 @@ export async function restoreDevkitArchive(input: {
   const { binding, source } = await readConsumerArchiveFromOrigin(
     requirement,
     input.binding,
+    input.profileInput,
   );
   await copyArchive(source, archive, recorded.sha256);
   await verifyInstalledRelease({

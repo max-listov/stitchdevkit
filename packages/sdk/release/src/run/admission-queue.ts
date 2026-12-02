@@ -15,6 +15,7 @@ import {
   type ProcessInstanceProbe,
 } from './admission-process.ts';
 import { RunBudgetSchema } from './envelope.ts';
+import { type RunInitiator, runInitiatorOf } from './run-origin.ts';
 import { removeRunWaiterMeta, writeRunWaiterMeta } from './run-place-record.ts';
 import { RunWorkloadError } from './workload/errors.ts';
 import type { RunScopeUnitSchema } from './workload/scope.ts';
@@ -142,6 +143,41 @@ export async function readRunWaiters(
   return orderRunWaiters(await living(await readQueue(stateRoot), probe));
 }
 
+/**
+ * How long a run is passed by later arrivals of a higher priority before it stops being passed.
+ *
+ * Priorities alone starve: while the first project keeps arriving, a run of any other never reaches
+ * the head of the line and ends on its own wait limit. After this long its entry takes the highest
+ * priority, so it stands behind the runs that waited longer than it and ahead of everyone who came
+ * later, whatever their project. The entry itself is rewritten, because every DevKit installed on the
+ * node orders the line by what the file says: a rule kept in one version's code would give two
+ * versions two different heads of one line.
+ */
+export const RUN_WAITER_AGING_SECONDS = 1_800;
+/** The priority an aged waiter takes: the highest a node can name (`run-priorities.json`). */
+export const RUN_WAITER_AGED_PRIORITY = 100;
+
+/**
+ * The line as it is admitted from, with every waiter that has aged raised in the file. Called under
+ * the admission lock by the admission that reads the line.
+ */
+export async function ageRunWaiters(
+  stateRoot: string,
+  probe: ProcessInstanceProbe & { now?: () => Date } = {},
+): Promise<RunWaiter[]> {
+  const now = (probe.now ?? (() => new Date()))().getTime();
+  const alive = await living(await readQueue(stateRoot), probe);
+  const aged = alive.map((waiter) =>
+    waiter.priority < RUN_WAITER_AGED_PRIORITY &&
+    now - Date.parse(waiter.waitingSince) >= RUN_WAITER_AGING_SECONDS * 1_000
+      ? { ...waiter, priority: RUN_WAITER_AGED_PRIORITY }
+      : waiter,
+  );
+  if (aged.some((waiter, index) => waiter !== alive[index]))
+    await writeQueue(stateRoot, aged);
+  return orderRunWaiters(aged);
+}
+
 /** Stand in line: written under the admission lock, dead entries removed in the same step. */
 export async function enterRunQueue(
   input: {
@@ -154,6 +190,9 @@ export async function enterRunQueue(
     priority?: number;
     launchedBy?: WorkOwner | null;
     kind?: RunProgressKind | null;
+    task?: string | null;
+    /** Who started the run, when the caller resolved it; the proven launcher otherwise. */
+    initiator?: RunInitiator | null;
     pid?: number;
     now?: () => Date;
     signal?: AbortSignal;
@@ -185,13 +224,19 @@ export async function enterRunQueue(
       if (!aliveIds.has(entry.waitId))
         await removeRunWaiterMeta(input.stateRoot, entry.waitId);
     }
-    if (input.workload || input.launchedBy || input.kind) {
-      await writeRunWaiterMeta(input.stateRoot, waiter.waitId, {
-        ...(input.workload ? { scope: input.workload } : {}),
-        ...(input.launchedBy ? { launchedBy: input.launchedBy } : {}),
-        ...(input.kind ? { kind: input.kind } : {}),
-      });
-    }
+    const origin = {
+      task: input.task ?? null,
+      initiator:
+        input.initiator === undefined
+          ? runInitiatorOf(input.launchedBy, {})
+          : input.initiator,
+    };
+    await writeRunWaiterMeta(input.stateRoot, waiter.waitId, {
+      ...(input.workload ? { scope: input.workload } : {}),
+      ...(input.launchedBy ? { launchedBy: input.launchedBy } : {}),
+      ...(input.kind ? { kind: input.kind } : {}),
+      ...(origin.task === null && origin.initiator === null ? {} : { origin }),
+    });
     await writeQueue(input.stateRoot, [...alive, waiter]);
   });
   return {

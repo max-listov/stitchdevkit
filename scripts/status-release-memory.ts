@@ -7,7 +7,6 @@ import {
 } from '../packages/sdk/release/src/node/memory/stand-pause.ts';
 import { releaseMemoryListDrift } from '../packages/sdk/release/src/node/policy/release-memory-contract.ts';
 import { readNodeRunPolicy } from '../packages/sdk/release/src/node/run-policy.ts';
-import { ownerStateRoot } from './status-footprint.ts';
 import type { Line } from './status-line.ts';
 
 /** The drift of this machine's own list; a machine that names no stands has none. */
@@ -24,12 +23,24 @@ async function machineListDrift() {
  * interrupted release brings them back without waiting for the next release. Only the release
  * owner (root) holds the records and the stands.
  */
+/** Where this node records the stands a run paused: under its run admission root. */
+async function nodePauseRecords(): Promise<string | null> {
+  // tolerates: a node without a run-envelope policy pauses nothing, so it has no records to read.
+  const nodePolicy = await readNodeRunPolicy().catch(() => null);
+  return nodePolicy === null
+    ? null
+    : path.join(
+        nodePolicy.policy.admissionRoot ?? nodePolicy.stateRoot,
+        RELEASE_MEMORY_PAUSES,
+      );
+}
+
 export async function releaseMemoryLine(
   input: {
     uid?: number;
-    stateRoot?: string | null;
+    /** The pause records; `null` on a node that keeps none. Read from the node policy by default. */
+    records?: string | null;
     recover?: typeof recoverReleaseMemoryPause;
-    /** Where the list of stands and PM2 have parted; read from this machine by default. */
     drift?: () => Promise<{ absent: string[]; unlisted: string[]; said: string } | null>;
   } = {},
 ): Promise<Line> {
@@ -37,42 +48,21 @@ export async function releaseMemoryLine(
     return {
       subject: 'release memory',
       state: 'unknown',
-      detail: 'read as the release owner',
+      detail: 'read as root: PM2 stands and their pause records are root-owned',
     };
-  const stateRoot =
-    input.stateRoot === undefined ? await ownerStateRoot() : input.stateRoot;
-  if (stateRoot === null)
+  const records = input.records === undefined ? await nodePauseRecords() : input.records;
+  if (records === null)
     return {
       subject: 'release memory',
-      state: 'unknown',
-      detail: 'no release owner profile',
+      state: 'ok',
+      detail: 'this node declares no run policy, so no run pauses a stand',
     };
   const said: string[] = [];
   try {
-    const ownerRecords = path.join(stateRoot, RELEASE_MEMORY_PAUSES);
-    const recover = input.recover ?? recoverReleaseMemoryPause;
-    const started = await recover({
-      records: ownerRecords,
+    const started = await (input.recover ?? recoverReleaseMemoryPause)({
+      records,
       report: (line) => said.push(line.replace(/^→ release memory: /, '')),
     });
-    if (input.recover === undefined) {
-      // tolerates: node without a configured run-envelope policy; only the release-owner pause directory is checked.
-      const nodePolicy = await readNodeRunPolicy().catch(() => null);
-      const nodeRecords = nodePolicy
-        ? path.join(
-            nodePolicy.policy.admissionRoot ?? nodePolicy.stateRoot,
-            RELEASE_MEMORY_PAUSES,
-          )
-        : null;
-      if (nodeRecords !== null && nodeRecords !== ownerRecords) {
-        started.push(
-          ...(await recover({
-            records: nodeRecords,
-            report: (line) => said.push(line.replace(/^→ release memory: /, '')),
-          })),
-        );
-      }
-    }
     const drift = await (input.drift ?? machineListDrift)();
     const stands =
       said.length > 0

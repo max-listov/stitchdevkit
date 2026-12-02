@@ -104,7 +104,18 @@ test('nested stages share one parent while independent runs with the same name h
 test('CLI writes the project while it runs and preserves its own exit code on failure', async () => {
   const directory = path.join(await roots('named-run-cli-'), 'runs');
   const exit = await runNodePlaceCli(
-    ['--label', 'check', '--project', 'named-project', '--', '/bin/sh', '-c', 'exit 23'],
+    [
+      '--label',
+      'check',
+      '--kind',
+      'test',
+      '--project',
+      'named-project',
+      '--',
+      '/bin/sh',
+      '-c',
+      'exit 23',
+    ],
     (input) =>
       runInNodePlace({
         ...input,

@@ -3,7 +3,6 @@ import { chmod, chown, lstat, mkdir, symlink, writeFile } from 'node:fs/promises
 import path from 'node:path';
 import { mkdirExactMode } from 'stitchdevkit/fs';
 import { z } from 'zod';
-import { runHostCommand } from '../scripts/release-transaction/host-command.ts';
 import { missingFrom, needs, testRequiring } from './fixtures/native-required.ts';
 import { requireProcess, runProcess, runProcessSync } from './fixtures/run-process.ts';
 import { temporaryRoots } from './fixtures/temp-root.ts';
@@ -16,9 +15,6 @@ import { temporaryRoots } from './fixtures/temp-root.ts';
  */
 
 const privileged = testRequiring(missingFrom(needs.linux(), needs.root()));
-const hostCommand = testRequiring(
-  missingFrom(needs.linux(), needs.root(), needs.command('runuser')),
-);
 const tempRoot = temporaryRoots();
 
 /** The developer: the kernel's overflow account, which owns nothing of its own. */
@@ -28,16 +24,16 @@ const source = (file: string) => JSON.stringify(path.join(repository, file));
 
 /** What `scripts/gates.ts` does with a green whole run, then the question root asks after it. */
 const GATE_PROGRAM = `
-import { captureWholeRunProof, recordWholeRunProof } from ${source('scripts/gate-freshness-receipt.ts')};
+import { captureRunProof, recordRunProof } from ${source('scripts/gate-freshness-receipt.ts')};
 import { inspectGateFreshness } from ${source('packages/sdk/src/gate-freshness.ts')};
 const [checkout, home] = process.argv.slice(2);
 const accountOf = async (uid) => {
   if (uid !== ${OWNER.uid}) throw new Error('asked for uid ' + uid);
   return { home, gid: ${OWNER.gid} };
 };
-const proof = await captureWholeRunProof({ scope: { mode: 'full' }, checkout, snapshotRoot: checkout, environment: Bun.env });
+const proof = await captureRunProof({ checkout, snapshotRoot: checkout, environment: Bun.env });
 if (proof === null) throw new Error('a whole run proved nothing');
-const recorded = await recordWholeRunProof({ checkout, proof, environment: Bun.env, accountOf });
+const recorded = await recordRunProof({ scope: { mode: 'full' }, checkout, proof, environment: Bun.env, accountOf });
 const asRoot = recorded.written ? (await inspectGateFreshness({ root: checkout, environment: Bun.env, accountOf })).status : null;
 console.log(JSON.stringify({ recorded, asRoot }));
 `;
@@ -198,50 +194,4 @@ privileged(
     );
   },
   120_000,
-);
-
-hostCommand(
-  "the release runs the gates with the receipt waived, so a candidate's copy leaves none behind",
-  async () => {
-    const root = await tempRoot('gate-freshness-host-command-');
-    expect(
-      await runHostCommand({
-        user: 'root',
-        cwd: root,
-        timeoutMs: 10_000,
-        argv: ['sh', '-c', 'printf %s "$DEVKIT_GATE_SKIP_FRESHNESS_RECEIPT"'],
-      }),
-    ).toBe('1');
-  },
-);
-
-hostCommand(
-  'a gate run as an account is told the run place the release holds, and nothing else comes through',
-  async () => {
-    const root = await tempRoot('gate-held-run-host-command-');
-    const held = JSON.stringify({
-      unit: 'devkit-run-0123456789ab.scope',
-      manager: 'system',
-      scratchBytes: 1,
-      cpuPercent: 100,
-    });
-    expect(
-      await runHostCommand({
-        user: 'root',
-        cwd: root,
-        timeoutMs: 10_000,
-        environment: { DEVKIT_NODE_RUN: held },
-        /* A variable the controller has and did not hand over (`TERM`) reads empty. */
-        argv: ['sh', '-c', 'printf %s "$DEVKIT_NODE_RUN|$TERM"'],
-      }),
-    ).toBe(`${held}|`);
-    await expect(
-      runHostCommand({
-        cwd: root,
-        timeoutMs: 10_000,
-        environment: { DEVKIT_NODE_RUN: held },
-        argv: ['true'],
-      }),
-    ).rejects.toThrow('only to a command it runs as an account');
-  },
 );

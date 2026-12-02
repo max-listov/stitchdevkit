@@ -4,6 +4,9 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { acquireRunScratch } from '../packages/sdk/src/run-scratch.ts';
 import { createInstallCacheOwner } from './fixtures/install-cache-owner.ts';
+import { refuseTheWholeSuiteOutsideAPlace } from './run-place-required.ts';
+
+await refuseTheWholeSuiteOutsideAPlace();
 
 /**
  * Give a bare `bun test` the same contained scratch the gates already give it.

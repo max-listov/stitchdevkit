@@ -1,5 +1,4 @@
 import { describe, expect, test } from 'bun:test';
-import { createHash } from 'node:crypto';
 import {
   mkdir,
   readdir,
@@ -12,16 +11,7 @@ import {
 } from 'node:fs/promises';
 import path from 'node:path';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
-import {
-  DEVKIT_PACKAGE_NAME,
-  requireExitZero,
-  runFiniteCommand,
-} from '../../src/index.ts';
-import {
-  CURRENT_PACKAGE_SUPPLY,
-  PACKAGE_IMPORT_INVENTORY,
-  PACKED_UPDATER_BIN,
-} from '../../src/package-supply-contract.ts';
+import { DEVKIT_PACKAGE_NAME } from '../../src/index.ts';
 import { createNpmUpdateBackup } from '../src/consumer-update/npm-update-backup.ts';
 import {
   NPM_UPDATE_BACKUP_JOURNAL_FILE,
@@ -31,6 +21,7 @@ import {
 } from '../src/consumer-update/npm-update-backup-inspect.ts';
 import { runConsumerUpdate } from '../src/consumer-update/run.ts';
 import type { HostAppsProfile } from '../src/host-apps/profile.ts';
+import { startLocalNpmRegistry } from './fixtures/npm-release-registry.ts';
 
 const tempRoot = temporaryRoots();
 
@@ -41,89 +32,6 @@ const writeNested = async (file: string, content: string): Promise<void> => {
 
 function manifestJson(name: string, spec: string): string {
   return `${JSON.stringify({ name, private: true, devDependencies: { [DEVKIT_PACKAGE_NAME]: spec } }, null, 2)}\n`;
-}
-
-async function startLocalNpmRegistry(
-  workRoot: string,
-  versions: readonly string[],
-): Promise<{ url: string; close: () => void }> {
-  const tarballs = new Map<string, { bytes: Uint8Array; integrity: string }>();
-  for (const version of versions) {
-    const pkgDir = path.join(workRoot, `pkg-${version}`);
-    await mkdir(path.join(pkgDir, 'lib/entrypoints'), { recursive: true });
-    await writeFile(
-      path.join(pkgDir, 'package.json'),
-      `${JSON.stringify({
-        name: DEVKIT_PACKAGE_NAME,
-        version,
-        type: 'module',
-        main: './index.js',
-        entrypoints: { update: PACKED_UPDATER_BIN },
-        devkitSupply: CURRENT_PACKAGE_SUPPLY,
-        dependencies: {},
-      })}\n`,
-    );
-    await writeFile(
-      path.join(pkgDir, 'index.js'),
-      `export const version = '${version}';\n`,
-    );
-    await writeFile(path.join(pkgDir, 'lib/entrypoints/update.js'), '// updater stub\n');
-    await writeFile(
-      path.join(pkgDir, PACKAGE_IMPORT_INVENTORY),
-      `${JSON.stringify({ schema: 'devkit-package-imports/v1', imports: {} })}\n`,
-    );
-    const packed = await runFiniteCommand({
-      argv: ['bun', 'pm', 'pack', '--destination', workRoot, '--quiet'],
-      cwd: pkgDir,
-      environment: 'ambient',
-      descendants: 'terminate-after-leader',
-      output: { capture: { maxBytes: 1024 * 1024 } },
-      timeoutMs: 60_000,
-    });
-    requireExitZero(packed, 'pack fake devkit');
-    const bytes = new Uint8Array(
-      await readFile(path.join(workRoot, `${DEVKIT_PACKAGE_NAME}-${version}.tgz`)),
-    );
-    const integrity = `sha512-${createHash('sha512').update(bytes).digest('base64')}`;
-    tarballs.set(version, { bytes, integrity });
-  }
-  const server = Bun.serve({
-    hostname: '127.0.0.1',
-    port: 0,
-    fetch(request) {
-      const url = new URL(request.url);
-      const base = `http://127.0.0.1:${server.port}`;
-      if (url.pathname === `/${DEVKIT_PACKAGE_NAME}`) {
-        const versionsMap: Record<string, unknown> = {};
-        for (const [version, entry] of tarballs) {
-          versionsMap[version] = {
-            name: DEVKIT_PACKAGE_NAME,
-            version,
-            dependencies: {},
-            dist: {
-              tarball: `${base}/tarballs/${DEVKIT_PACKAGE_NAME}-${version}.tgz`,
-              integrity: entry.integrity,
-            },
-          };
-        }
-        return Response.json({
-          name: DEVKIT_PACKAGE_NAME,
-          'dist-tags': { latest: versions.at(-1) },
-          versions: versionsMap,
-        });
-      }
-      const match = /^\/tarballs\/stitchdevkit-([0-9]+\.[0-9]+\.[0-9]+)\.tgz$/.exec(
-        url.pathname,
-      );
-      const entry = match?.[1] ? tarballs.get(match[1]) : undefined;
-      return entry
-        ? new Response(Buffer.from(entry.bytes), {
-            headers: { 'content-type': 'application/gzip' },
-          })
-        : new Response('not found', { status: 404 });
-    },
-  });
-  return { url: `http://127.0.0.1:${server.port}`, close: () => server.stop(true) };
 }
 
 async function createConsumerFixture(prefix: string, name: string, spec: string) {
@@ -203,11 +111,18 @@ describe('devkit consumer-update npm crash recovery', () => {
       'example-crash-recovery',
       '0.296.0',
     );
-    const registry = await startLocalNpmRegistry(fx.registryRoot, ['0.296.0', '0.297.0']);
+    const registry = await startLocalNpmRegistry(
+      fx.registryRoot,
+      ['0.296.0', '0.297.0'],
+      {
+        unlisted: ['0.299.0'],
+      },
+    );
     try {
       const initial = await runConsumerUpdate({
         ...fx.common,
         request: { root: fx.consumerRoot, version: '0.296.0' },
+        readGithubHead: registry.githubHead('0.296.0'),
         npmRegistry: registry.url,
       });
       expect(initial.status).toBe('applied');
@@ -237,6 +152,7 @@ describe('devkit consumer-update npm crash recovery', () => {
       const preview = await runConsumerUpdate({
         ...fx.common,
         request: { root: fx.consumerRoot, check: true, version: '0.297.0' },
+        readGithubHead: registry.githubHead('0.296.0'),
         npmRegistry: registry.url,
       });
       expect(preview.status).toBe('failed');
@@ -255,6 +171,7 @@ describe('devkit consumer-update npm crash recovery', () => {
       const failedNext = await runConsumerUpdate({
         ...fx.common,
         request: { root: fx.consumerRoot, version: '0.299.0' },
+        readGithubHead: registry.githubHead('0.296.0'),
         npmRegistry: registry.url,
         onDiagnostic: (line) => diagnostics.push(line),
       });
@@ -290,6 +207,7 @@ describe('devkit consumer-update npm crash recovery', () => {
       const recoveredAndApplied = await runConsumerUpdate({
         ...fx.common,
         request: { root: fx.consumerRoot, version: '0.297.0' },
+        readGithubHead: registry.githubHead('0.296.0'),
         npmRegistry: registry.url,
       });
       expect(recoveredAndApplied.status).toBe('applied');
@@ -322,7 +240,9 @@ describe('devkit consumer-update npm crash recovery', () => {
       'export const fromOrigin = true;\n',
     );
 
-    const registry = await startLocalNpmRegistry(fx.registryRoot, ['0.296.0']);
+    const registry = await startLocalNpmRegistry(fx.registryRoot, ['0.296.0'], {
+      unlisted: ['0.299.0'],
+    });
     try {
       await simulateMidInstallCrash({
         consumerRoot: fx.consumerRoot,
@@ -340,6 +260,7 @@ describe('devkit consumer-update npm crash recovery', () => {
       const failed = await runConsumerUpdate({
         ...fx.common,
         request: { root: fx.consumerRoot, version: '0.299.0' },
+        readGithubHead: registry.githubHead('0.296.0'),
         npmRegistry: registry.url,
       });
       expect(failed.status).toBe('failed');
@@ -363,6 +284,7 @@ describe('devkit consumer-update npm crash recovery', () => {
       const migrated = await runConsumerUpdate({
         ...fx.common,
         request: { root: fx.consumerRoot, version: '0.296.0' },
+        readGithubHead: registry.githubHead('0.296.0'),
         npmRegistry: registry.url,
       });
       expect(migrated.status).toBe('applied');
@@ -384,7 +306,13 @@ describe('devkit consumer-update npm crash recovery', () => {
     const externalDir = path.join(fx.workRoot, 'external-target');
     await writeNested(path.join(externalDir, 'keep.txt'), 'do-not-touch');
 
-    const registry = await startLocalNpmRegistry(fx.registryRoot, ['0.296.0', '0.297.0']);
+    const registry = await startLocalNpmRegistry(
+      fx.registryRoot,
+      ['0.296.0', '0.297.0'],
+      {
+        unlisted: ['0.299.0'],
+      },
+    );
     try {
       const legacyBackup = path.join(
         fx.consumerRoot,
@@ -400,6 +328,7 @@ describe('devkit consumer-update npm crash recovery', () => {
         const result = await runConsumerUpdate({
           ...fx.common,
           request: { root: fx.consumerRoot, version: '0.297.0', check },
+          readGithubHead: registry.githubHead('0.296.0'),
           npmRegistry: registry.url,
         });
         expect(result.status).toBe('failed');
@@ -486,6 +415,7 @@ describe('devkit consumer-update npm crash recovery', () => {
       const applied = await runConsumerUpdate({
         ...fx.common,
         request: { root: fx.consumerRoot, version: '0.297.0' },
+        readGithubHead: registry.githubHead('0.296.0'),
         npmRegistry: registry.url,
       });
       expect(applied.status).toBe('applied');

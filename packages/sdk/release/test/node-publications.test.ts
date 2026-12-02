@@ -3,12 +3,12 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { RESIDENT_READ_OPERATIONS } from '../src/node/read/plane-manifest.ts';
+import { readNodePublications } from '../src/node/release/publication-registry.ts';
 import {
   type NodePublication,
   RETAINED_PUBLICATIONS,
-  readNodePublications,
   recordNodePublication,
-} from '../src/node/release/publication-registry.ts';
+} from './fixtures/node-publication-record.ts';
 
 const tempRoot = temporaryRoots();
 

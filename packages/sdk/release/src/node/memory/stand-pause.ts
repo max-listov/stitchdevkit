@@ -155,13 +155,10 @@ export async function onlineNonPausableStands(
   return await control.online(candidates);
 }
 
-/** Returns this process owes the stands it paused, settled by `restoreReleaseMemory` or `restore()`. */
-const owed: (() => Promise<void>)[] = [];
-let restoration: Promise<void> | undefined;
-
 /**
- * Pause the declared stands that run now; returns both the paused stand names and an idempotent
- * `restore` callback bound to the same process-level return queue settled by `restoreReleaseMemory`.
+ * Pause the declared stands that run now; returns the paused stand names and the `restore` that
+ * starts them again. `restore` runs once however often and from wherever it is called: a signal
+ * handler and a `finally` that both return the stands wait for the same return.
  */
 export async function pauseStandsForRun(input: {
   memory: ReleaseMemory;
@@ -199,33 +196,12 @@ export async function pauseStandsForRun(input: {
     })();
     return settled;
   };
-  owed.push(runRestore);
   await control.stop(paused);
   for (const name of paused)
     input.report(
       `→ release memory: paused ${name} — ${input.memory.pausePm2.find((entry) => entry.name === name)?.reason ?? ''}`,
     );
-  return {
-    paused,
-    restore: async () => {
-      const index = owed.indexOf(runRestore);
-      if (index !== -1) owed.splice(index, 1);
-      await runRestore();
-    },
-  };
-}
-
-/**
- * Pause the declared stands that run now; they come back through `restoreReleaseMemory`.
- */
-export async function pauseForRelease(input: {
-  memory: ReleaseMemory;
-  pm2?: Pm2Control;
-  report: (line: string) => void;
-  records: string;
-}): Promise<string[]> {
-  const session = await pauseStandsForRun(input);
-  return session.paused;
+  return { paused, restore: runRestore };
 }
 
 /** Whether the recorded process still runs: the same process, gone, or not known. */
@@ -319,21 +295,4 @@ export async function recoverReleaseMemoryPause(input: {
     );
   }
   return started;
-}
-
-/** Start again everything this process paused; each return runs once. */
-export async function restoreReleaseMemory(): Promise<void> {
-  if (restoration) return restoration;
-  restoration = Promise.resolve().then(async () => {
-    for (;;) {
-      const restore = owed.shift();
-      if (!restore) return;
-      await restore();
-    }
-  });
-  try {
-    await restoration;
-  } finally {
-    restoration = undefined;
-  }
 }

@@ -105,7 +105,6 @@ export async function prepareConsumerUpdateTarget(
     defaultOrigin: 'installed',
     originRoot: profile.profile.originRoot,
     publicKeyPem: profile.publicKeyPem,
-    detail: null,
   } satisfies Parameters<typeof classifyUpdateTarget>[0]['resolution'];
   const verdict = classifyUpdateTarget({
     installedVersion,

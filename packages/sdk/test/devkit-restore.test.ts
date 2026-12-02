@@ -183,13 +183,19 @@ test('on a machine with no origin a clone takes the archive its checkout was giv
   );
   expect(await Bun.file(path.join(candidate, archive)).exists()).toBeFalse();
 
-  /* No binding is given and the run's node root holds no profile: this machine has no origin. */
-  await expect(restoreDevkitArchive({ root: candidate })).rejects.toThrow(
+  /*
+   * No binding is given and the machine holds no profile: it has no origin. The machine is a root
+   * of this test's own: the run's node root is shared, and another file's profile there made this
+   * one read a foreign origin.
+   */
+  const profileInput = { targetRoot: path.join(elsewhere, 'machine') };
+  await expect(restoreDevkitArchive({ root: candidate, profileInput })).rejects.toThrow(
     'origin-key-unavailable',
   );
   const taken = await restoreDevkitArchive({
     root: candidate,
     clonedFrom: fixture.consumerRoot,
+    profileInput,
   });
   expect(taken.status).toBe('restored');
   expect(await readFile(path.join(candidate, archive))).toEqual(
@@ -204,11 +210,19 @@ test('on a machine with no origin a clone takes the archive its checkout was giv
   );
   await writeFile(path.join(fixture.consumerRoot, archive), 'substituted');
   await expect(
-    restoreDevkitArchive({ root: second, clonedFrom: fixture.consumerRoot }),
+    restoreDevkitArchive({
+      root: second,
+      clonedFrom: fixture.consumerRoot,
+      profileInput,
+    }),
   ).rejects.toThrow('is not the archive release 0.234.0 signs for');
   await rm(path.join(fixture.consumerRoot, archive));
   await expect(
-    restoreDevkitArchive({ root: second, clonedFrom: fixture.consumerRoot }),
+    restoreDevkitArchive({
+      root: second,
+      clonedFrom: fixture.consumerRoot,
+      profileInput,
+    }),
   ).rejects.toThrow('devkit-archive-unavailable: this machine has no origin');
   expect(await Bun.file(path.join(second, archive)).exists()).toBeFalse();
 });

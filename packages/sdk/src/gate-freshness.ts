@@ -355,12 +355,15 @@ export async function captureGateFreshnessProof(input: {
 }
 
 /**
- * Writes the full-gate receipt of `root` from what its green gate proved, and answers the line its
- * caller prints. A receipt that cannot be written is said and never turns the gate red.
+ * Writes the gate receipt of `root` from what its green gate proved, and answers the line its
+ * caller prints. `mode` says what the run owed: `full` by default, `selective` for a run that
+ * proved the tests its change can reach. A receipt that cannot be written is said and never turns
+ * the gate red.
  */
 export async function recordGateFreshnessProof(input: {
   root: string;
   proof: GateFreshnessProof;
+  mode?: GateFreshnessMode;
   environment: Readonly<Record<string, string | undefined>>;
   now?: Date;
   /** The account database; a test names homes of its own instead of real accounts' ones. */
@@ -375,7 +378,7 @@ export async function recordGateFreshnessProof(input: {
     const { receiptPath } = await recordGateFreshnessReceipt({
       root: input.root,
       snapshot: input.proof.snapshot,
-      mode: 'full',
+      mode: input.mode ?? 'full',
       environment: input.environment,
       ...(input.now === undefined ? {} : { now: input.now }),
       ...(input.accountOf === undefined ? {} : { accountOf: input.accountOf }),

@@ -1,4 +1,7 @@
-# Manual OIDC npm publication from the staged dist/npm-package directory.
+# Manual OIDC npm publication of the signed archive of a GitHub Release.
+# `bun run release` dispatches it on the tag's own ref, so the provenance names the tag, and it
+# publishes the archive whose SHA-256 the release signed rather than packing one of its own.
+# The release is still a draft at this point: it is made public only after npm serves these bytes.
 # Configure the npm Trusted Publisher for:
 #   repository: max-listov/stitchdevkit
 #   workflow: npm-publish.yml
@@ -13,16 +16,39 @@ on:
         required: true
         type: string
 
-permissions:
-  contents: read
+permissions: {}
 
 concurrency:
   group: npm-publish-${{ inputs.tag }}
   cancel-in-progress: false
 
 jobs:
+  release:
+    # A draft release is visible only with write access. This job runs no repository code.
+    timeout-minutes: 5
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Retrieve the signed release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          test "$GITHUB_REF" = "refs/tags/$TAG"
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir release
+
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: signed-release
+          path: release
+          if-no-files-found: error
+          retention-days: 1
+
   publish:
-    timeout-minutes: 20
+    needs: release
+    timeout-minutes: 45
     runs-on: ubuntu-latest
     environment: npm-production
     permissions:
@@ -51,24 +77,27 @@ jobs:
         env:
           TAG: ${{ inputs.tag }}
         run: |
-          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
           VERSION="${TAG#v}"
           test "$(jq -r .version package.json)" = "$VERSION"
           test "$(jq -r .version packages/sdk/package.json)" = "$VERSION"
+          test "$GITHUB_REF" = "refs/tags/$TAG"
 
       - run: bun install --frozen-lockfile
-      - run: bun run check
-      - run: bun run lint
-      - run: bun run publication:notices:check
-      - run: bun run publication:stage-npm
-      - run: bun run publication:guard
 
-      - name: Publish staged package with npm OIDC provenance
-        working-directory: dist/npm-package
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
+        with:
+          name: signed-release
+          path: dist/public-release/release
+
+      - run: bun run publication:guard-release
+
+      - name: Publish the signed archive with npm OIDC provenance
+        env:
+          TAG: ${{ inputs.tag }}
         run: |
           NPM_MAJOR="$(npm --version | cut -d. -f1)"
           if [ "$NPM_MAJOR" -lt 11 ]; then
             echo "::error::npm 11.5+ is required for OIDC trusted publishing"
             exit 1
           fi
-          npm publish --provenance --access public
+          bun scripts/release/npm-publish.ts dist/public-release/release "$TAG"

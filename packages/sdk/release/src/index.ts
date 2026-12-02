@@ -126,10 +126,7 @@ export type { ReleaseVerification } from './engine/evidence-schema.ts';
 export { ReleaseVerificationSchema } from './engine/evidence-schema.ts';
 export { resolveNodeBinding } from './engine/node-binding.ts';
 export { resolveReleasePlannedStages } from './engine/planned-stages.ts';
-export {
-  packReleaseArtifact,
-  verifyReleaseArtifact,
-} from './engine/release-artifact.ts';
+export { packReleaseArtifact, verifyReleaseArtifact } from './engine/release-artifact.ts';
 export type { ReleaseVerificationOperation } from './engine/verification-operation.ts';
 export { ReleaseVerificationOperationSchema } from './engine/verification-operation.ts';
 export { installHostApps } from './host-apps/install.ts';
@@ -154,7 +151,6 @@ export {
   defineManagedApplicationRelease,
 } from './managed-application/managed-application-release.ts';
 export { type HeldNodeRun, heldNodeRun } from './node/held-run.ts';
-export { appendObservationEvent } from './node/observation/observation-journal.ts';
 export type {
   NodeReleaseSourceEvidence,
   ObservationSourceEvidence,
@@ -184,7 +180,6 @@ export {
 } from './node/observation/source-evidence-verification.ts';
 export type { NodeIdentityLineagePage } from './node/read/identity-lineage-contract.ts';
 export { NodeIdentityLineagePageSchema } from './node/read/identity-lineage-contract.ts';
-export { recordNodePublication } from './node/release/publication-registry.ts';
 export {
   type NodeRouteDomainPolicy,
   NodeRouteDomainPolicySchema,
@@ -198,15 +193,11 @@ export {
   type GrantedNodeRun,
   type NodeRunPlace,
   type RunScope,
-  stopRunScopeAfter,
   withNodeRunPlace,
 } from './node/run-place.ts';
 export { runInNodePlace, runNodeRunCommand } from './node/run-place-command.ts';
-export {
-  nodeRunAdmission,
-  nodeRunEnvelope,
-  readNodeRunPolicy,
-} from './node/run-policy.ts';
+export { nodeRunAdmission } from './node/run-policy.ts';
+export { admitScriptRun } from './node/script-run.ts';
 export { wireServiceFailureOf } from './node/service/wire-service-failure.ts';
 export type { ComponentGraph } from './plan/component-plan.ts';
 export { ComponentGraphSchema, planComponentRelease } from './plan/component-plan.ts';
@@ -286,21 +277,15 @@ export {
 export type { PublicationRunsPage } from './publication/observation-contract.ts';
 export { PublicationRunsPageSchema } from './publication/observation-contract.ts';
 export { defaultPublicationRoot } from './publication/observe-cli.ts';
-export {
-  describePublicationRun,
-  projectPublicationEventsFromTransaction,
-  publicationFailureDetail,
-} from './publication/projection.ts';
 export { readPublicationRuns } from './publication/runs-read.ts';
 export { summarizeAvailabilitySamples } from './release/availability.ts';
 export {
-  readDeclaredReleaseContent,
-  readProductReleaseContent,
-  readReleaseContent,
-} from './release/content.ts';
+  type HttpAvailabilityTarget,
+  httpAvailabilityMeasurement,
+  sampleHttpTargets,
+} from './release/availability-http.ts';
+export { readProductReleaseContent, readReleaseContent } from './release/content.ts';
 export {
-  assertReleaseContentIdentity,
-  assertReleaseContentNotes,
   type ReleaseContent,
   type ReleaseContentDeclaration,
   ReleaseContentDeclarationSchema,
@@ -308,11 +293,6 @@ export {
   type ReleaseUnitContent,
   ReleaseUnitContentSchema,
 } from './release/content-contract.ts';
-export {
-  measureReleaseHeadroom,
-  releaseHeadroomRefusal,
-  releaseHeadroomRequirement,
-} from './release/headroom.ts';
 export { computeReleaseIdentity } from './release/identity.ts';
 export type {
   ReleaseIntentEvidence,

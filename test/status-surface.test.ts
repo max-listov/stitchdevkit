@@ -3,152 +3,83 @@ import {
   interpretNodeAnswer,
   interpretSurface,
   readSurfaces,
-  type SurfaceReading,
 } from '../scripts/status-surface.ts';
 
-const serving = (label: string, installed: string): SurfaceReading => ({
-  label,
-  installed,
-  expected: '1.2.3',
-  present: true,
+/*
+ * The surface line answers «what does this node run», against what DevKit published. A node a
+ * version behind is the fault this line exists for; a link that resolves to nothing is the same
+ * fault wearing a version number.
+ */
+test('nodes at the published version read green, grouped by version', () => {
+  expect(
+    interpretSurface({
+      subject: 'apps',
+      readings: [
+        { label: 'publisher', installed: '1.2.3', expected: '1.2.3', present: true },
+        { label: 'remote', installed: '1.2.3', expected: '1.2.3', present: true },
+      ],
+    }),
+  ).toEqual({ subject: 'apps', state: 'ok', detail: '1.2.3 on publisher, remote' });
 });
 
-test('a surface every node serves at the published version is one short line', () => {
-  const line = interpretSurface({
+test('a node behind the published version, without a surface, or with a dangling link is bad', () => {
+  expect(
+    interpretSurface({
+      subject: 'apps',
+      readings: [
+        { label: 'publisher', installed: '1.2.2', expected: '1.2.3', present: true },
+      ],
+    }),
+  ).toEqual({ subject: 'apps', state: 'bad', detail: 'publisher 1.2.2, expected 1.2.3' });
+  expect(
+    interpretSurface({
+      subject: 'apps',
+      readings: [{ label: 'publisher', installed: null, expected: '1.2.3' }],
+    }),
+  ).toEqual({
     subject: 'apps',
-    readings: [serving('publisher', '1.2.3'), serving('remote', '1.2.3')],
+    state: 'bad',
+    detail: 'publisher has none, expected 1.2.3',
   });
-  expect(line.state).toBe('ok');
-  expect(line.detail).toBe('1.2.3 on publisher, remote');
-});
-
-test('a node behind the published version is named, and so is what it owes', () => {
-  const line = interpretSurface({
+  expect(
+    interpretSurface({
+      subject: 'apps',
+      readings: [
+        { label: 'publisher', installed: '1.2.3', expected: '1.2.3', present: false },
+      ],
+    }),
+  ).toEqual({
     subject: 'apps',
-    readings: [serving('publisher', '1.2.3'), serving('remote', '1.2.2')],
+    state: 'bad',
+    detail: 'publisher resolves to 1.2.3, and nothing is there',
   });
-  expect(line.state).toBe('bad');
-  expect(line.detail).toBe('remote 1.2.2, expected 1.2.3');
 });
 
-test('a surface that is simply not there is a fault, never an absence of news', () => {
-  const line = interpretSurface({
-    subject: 'apps',
-    readings: [{ label: 'remote', installed: null, expected: '1.2.3' }],
-  });
-  expect(line.state).toBe('bad');
-  expect(line.detail).toBe('remote has none, expected 1.2.3');
-});
-
-test('owner commands on a node with no owner profile are a fault of the other kind', () => {
-  const line = interpretSurface({
-    subject: 'readers',
-    readings: [
-      { label: 'publisher', installed: '1.2.3', expected: '1.2.3' },
-      { label: 'remote', installed: '0.18.11', expected: null },
-    ],
-  });
-  expect(line.state).toBe('bad');
-  expect(line.detail).toBe(
-    'remote carries 0.18.11 it cannot serve: no owner profile on that node',
-  );
-});
-
-test('two nodes owing different things do not share one trailing expectation', () => {
-  const line = interpretSurface({
-    subject: 'readers',
-    readings: [
-      { label: 'publisher', installed: '1.2.2', expected: '1.2.3' },
-      { label: 'remote', installed: '0.18.11', expected: null },
-    ],
-  });
-  expect(line.detail).toBe(
-    'publisher 1.2.2, expected 1.2.3; remote carries 0.18.11 it cannot serve: no owner profile on that node',
-  );
-});
-
-test('absence is reported as absence when absence is what the node owes', () => {
-  const line = interpretSurface({
-    subject: 'readers',
-    readings: [
-      { label: 'publisher', installed: '1.2.3', expected: '1.2.3' },
-      { label: 'remote', installed: null, expected: null },
-    ],
-  });
-  expect(line.state).toBe('ok');
-  expect(line.detail).toBe('1.2.3 on publisher; none on remote');
-});
-
-test('a set whose own manifest disagrees with the link it is reached through is bad', () => {
-  const line = interpretSurface({
-    subject: 'readers',
-    readings: [
-      { label: 'publisher', installed: '1.2.3', expected: '1.2.3', claimed: '1.2.2' },
-    ],
-  });
-  expect(line.state).toBe('bad');
-  expect(line.detail).toBe(
-    'publisher resolves to 1.2.3 and the set there calls itself 1.2.2',
-  );
-});
-
-test('a node that could not be asked is unknown, and a fault outranks it', () => {
-  const unreadable: SurfaceReading = {
+test('a node that could not be asked is unknown, a fault outranks it, and no node is unknown', () => {
+  const silent = {
     label: 'remote',
     installed: null,
     expected: null,
     unreadable: 'node did not answer',
   };
-  const quiet = interpretSurface({
+  expect(interpretSurface({ subject: 'apps', readings: [silent] })).toEqual({
     subject: 'apps',
-    readings: [serving('publisher', '1.2.3'), unreadable],
+    state: 'unknown',
+    detail: 'remote: node did not answer',
   });
-  expect(quiet.state).toBe('unknown');
-  expect(quiet.detail).toBe('remote: node did not answer');
-  const loud = interpretSurface({
+  expect(
+    interpretSurface({
+      subject: 'apps',
+      readings: [
+        { label: 'publisher', installed: '1.2.2', expected: '1.2.3', present: true },
+        silent,
+      ],
+    }),
+  ).toEqual({
     subject: 'apps',
-    readings: [serving('publisher', '1.2.2'), unreadable],
+    state: 'bad',
+    detail: 'publisher 1.2.2, expected 1.2.3; remote: node did not answer',
   });
-  expect(loud.state).toBe('bad');
-  expect(loud.detail).toContain('remote: node did not answer');
-});
-
-test('a node ahead of the published version is a fault too, not a bonus', () => {
-  const line = interpretSurface({
-    subject: 'apps',
-    readings: [serving('publisher', '1.2.3'), serving('remote', '1.3.0')],
-  });
-  expect(line.state).toBe('bad');
-  expect(line.detail).toBe('remote 1.3.0, expected 1.2.3');
-});
-
-test('a link that names a generation nobody kept is never green', () => {
-  const line = interpretSurface({
-    subject: 'apps',
-    readings: [
-      { label: 'remote', installed: '1.2.3', expected: '1.2.3', present: false },
-    ],
-  });
-  expect(line.state).toBe('bad');
-  expect(line.detail).toBe('remote resolves to 1.2.3, and nothing is there');
-});
-
-test('a dangling link is read as dangling rather than as the version it names', () => {
-  const answer = interpretNodeAnswer(
-    [
-      'apps=/usr/local/lib/stitchdevkit/apps/1.2.3',
-      'appsPresent=',
-      'readers=',
-      'readersPresent=',
-      'claim=',
-      'owner=no',
-    ].join('\n'),
-  );
-  expect(answer.apps).toBe('1.2.3');
-  expect(answer.appsPresent).toBe(false);
-});
-
-test('no node to ask is not a green surface', () => {
   expect(interpretSurface({ subject: 'apps', readings: [] })).toEqual({
     subject: 'apps',
     state: 'unknown',
@@ -156,43 +87,23 @@ test('no node to ask is not a green surface', () => {
   });
 });
 
-test('one answer carries six facts, and an unreadable manifest claims nothing', () => {
+test('one answer carries the link, whether it lands, and that the node answered at all', () => {
   expect(
     interpretNodeAnswer(
       [
         'apps=/usr/local/lib/stitchdevkit/apps/1.2.3',
         'appsPresent=/usr/local/lib/stitchdevkit/apps/1.2.3',
-        'readers=/usr/local/lib/stitchdevkit/release-observation/1.2.3',
-        'readersPresent=/usr/local/lib/stitchdevkit/release-observation/1.2.3',
-        'claim={"schema":"release-owner-command-set/v1","version":"1.2.3"}',
-        'owner=yes',
+        'answered=yes',
       ].join('\n'),
     ),
-  ).toEqual({
-    apps: '1.2.3',
-    appsPresent: true,
-    readers: '1.2.3',
-    readersPresent: true,
-    claim: '1.2.3',
-    owner: true,
-  });
+  ).toEqual({ apps: '1.2.3', appsPresent: true, answered: true });
   expect(
-    interpretNodeAnswer(['apps=', 'readers=', 'claim=not json', 'owner=no'].join('\n')),
-  ).toEqual({
-    apps: null,
-    appsPresent: false,
-    readers: null,
-    readersPresent: false,
-    claim: null,
-    owner: false,
-  });
+    interpretNodeAnswer(['apps=', 'appsPresent=', 'answered=yes'].join('\n')),
+  ).toEqual({ apps: null, appsPresent: false, answered: true });
   expect(interpretNodeAnswer('')).toEqual({
     apps: null,
     appsPresent: false,
-    readers: null,
-    readersPresent: false,
-    claim: null,
-    owner: null,
+    answered: false,
   });
 });
 
@@ -209,31 +120,31 @@ test('the reader asks the publisher locally with privileged sh', async () => {
         out: [
           'apps=/usr/local/lib/stitchdevkit/apps/1.2.3',
           'appsPresent=/usr/local/lib/stitchdevkit/apps/1.2.3',
-          'readers=/usr/local/lib/stitchdevkit/release-observation/1.2.3',
-          'readersPresent=/usr/local/lib/stitchdevkit/release-observation/1.2.3',
-          'claim={"version":"1.2.3"}',
-          'owner=yes',
+          'answered=yes',
         ].join('\n'),
       };
     },
-    {
-      published: '1.2.3',
-      nodes: [{ label: 'publisher' }],
-    },
+    { published: '1.2.3', nodes: [{ label: 'publisher' }] },
   );
-  expect(lines.map((line) => line.state)).toEqual(['ok', 'ok']);
+  expect(lines).toEqual([{ subject: 'apps', state: 'ok', detail: '1.2.3 on publisher' }]);
   expect(calls).toHaveLength(1);
   expect(calls[0]?.argv.slice(0, 2)).toEqual(['sh', '-c']);
   expect(calls[0]?.privileged).toBe(true);
 });
 
-test('a node that answers with a failure code is unknown in both rows', async () => {
-  const lines = await readSurfaces(async () => ({ code: 255, out: '' }), {
-    published: '1.2.3',
-    nodes: [{ label: 'remote' }],
-  });
-  expect(lines.map((line) => line.state)).toEqual(['unknown', 'unknown']);
-  expect(lines[0]?.detail).toBe('remote: node did not answer');
+test('a node that fails, or prints nothing, is unknown and never a missing surface', async () => {
+  for (const reply of [
+    { code: 255, out: '' },
+    { code: 0, out: '' },
+  ]) {
+    const lines = await readSurfaces(async () => reply, {
+      published: '1.2.3',
+      nodes: [{ label: 'remote' }],
+    });
+    expect(lines).toEqual([
+      { subject: 'apps', state: 'unknown', detail: 'remote: node did not answer' },
+    ]);
+  }
 });
 
 test('no published version means no hop is taken and nothing reads green', async () => {
@@ -246,6 +157,7 @@ test('no published version means no hop is taken and nothing reads green', async
     { published: null, nodes: [{ label: 'publisher' }] },
   );
   expect(asked).toBe(0);
-  expect(lines.map((line) => line.state)).toEqual(['unknown', 'unknown']);
-  expect(lines[0]?.detail).toBe('published version unreadable');
+  expect(lines).toEqual([
+    { subject: 'apps', state: 'unknown', detail: 'published version unreadable' },
+  ]);
 });

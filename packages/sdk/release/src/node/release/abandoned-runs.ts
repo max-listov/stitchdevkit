@@ -7,16 +7,11 @@ import {
   type AbandonedAttemptPaths,
   closeAbandonedAttempts,
 } from '../../engine/abandoned-attempt.ts';
-import type { StageCapture } from '../../engine/command.ts';
 import { ReleaseAttemptSchema } from '../../engine/outcome-schema.ts';
 import {
   type NodeObservationSource,
   readNodeObservationSources,
 } from '../observation/release-exporter.ts';
-import {
-  AbandonedReleaseTransactionSchema,
-  reconcileAbandonedReleaseTransactions,
-} from './abandoned-release-transactions.ts';
 
 /**
  * Where the run's own engine keeps the pointer to its latest attempt.
@@ -94,9 +89,6 @@ const NodeAbandonedRunsResultSchema = z.strictObject({
       ),
     }),
   ),
-  releaseTransactions: z.array(AbandonedReleaseTransactionSchema).optional(),
-  /** Dead release transactions may be waiting and were not judged; the reason, as the node read it. */
-  releaseTransactionsNotExamined: z.string().min(1).max(512).optional(),
 });
 type NodeAbandonedRunsResult = z.infer<typeof NodeAbandonedRunsResultSchema>;
 
@@ -131,11 +123,6 @@ export async function closeNodeAbandonedRuns(input: {
   dryRun?: boolean;
   sources?: readonly NodeObservationSource[];
   now?: () => Date;
-  releaseOwnerProfileFile?: string | null;
-  targetRoot?: string;
-  publicationRoot?: string;
-  expectedOwnerUid?: number;
-  captureScope?: StageCapture;
 }): Promise<NodeAbandonedRunsResult> {
   const dryRun = input.dryRun ?? false;
   const selector = input.selector ?? null;
@@ -181,38 +168,11 @@ export async function closeNodeAbandonedRuns(input: {
       })),
     });
   }
-  const shouldInspectReleaseTransactions =
-    selector === null &&
-    (input.releaseOwnerProfileFile !== undefined || input.sources === undefined);
-  const reconciliation = shouldInspectReleaseTransactions
-    ? await reconcileAbandonedReleaseTransactions({
-        ...(input.releaseOwnerProfileFile !== undefined
-          ? { releaseOwnerProfileFile: input.releaseOwnerProfileFile }
-          : {}),
-        ...(input.targetRoot ? { targetRoot: input.targetRoot } : {}),
-        ...(input.publicationRoot ? { publicationRoot: input.publicationRoot } : {}),
-        ...(input.stateRoot ? { nodeStateRoot: input.stateRoot } : {}),
-        ...(input.expectedOwnerUid !== undefined
-          ? { expectedOwnerUid: input.expectedOwnerUid }
-          : {}),
-        dryRun,
-        ...(input.now ? { now: input.now } : {}),
-        ...(input.captureScope ? { captureScope: input.captureScope } : {}),
-      })
-    : { transactions: [], notExamined: null };
-  const releaseTransactions = reconciliation.transactions;
-  closedRuns += releaseTransactions.length;
   return NodeAbandonedRunsResultSchema.parse({
     schema: 'node-abandoned-runs/v1',
     dryRun,
     inspectedDeployments: selected.length,
     closedRuns,
     deployments,
-    ...(releaseTransactions.length > 0 || shouldInspectReleaseTransactions
-      ? { releaseTransactions }
-      : {}),
-    ...(reconciliation.notExamined === null
-      ? {}
-      : { releaseTransactionsNotExamined: reconciliation.notExamined.slice(0, 512) }),
   });
 }

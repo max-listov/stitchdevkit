@@ -1,0 +1,151 @@
+import { afterEach, expect, test } from 'bun:test';
+import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
+import {
+  type DefineManagedApplicationReleaseInput,
+  defineManagedApplicationRelease,
+} from '../src/managed-application/managed-application-release.ts';
+import { runReleaseProjectCommand } from '../src/release/project-command.ts';
+import {
+  type ReleaseCommandResult,
+  ReleaseCommandResultSchema,
+} from '../src/release/result-schema.ts';
+
+const tempRoot = temporaryRoots();
+/** Bun does not reset an exit status assigned `undefined`, so a test that sets one puts back `0`. */
+const CLEAN_EXIT_CODE = 0;
+afterEach(() => {
+  process.exitCode = CLEAN_EXIT_CODE;
+});
+
+const releaseInput: DefineManagedApplicationReleaseInput = {
+  application: {
+    id: 'small-worker',
+    entrypoint: 'dist/index.js',
+    inputs: ['src/**', 'package.json', 'bun.lock'],
+    outputs: ['dist'],
+    scripts: { check: 'check', test: 'test', lifecycle: 'lifecycle', build: 'build' },
+    resourceLimits: { gates: { memoryMb: 2048 }, builds: { memoryMb: 512 } },
+    runtime: {
+      mode: 'systemd',
+      runtimeRoot: '/srv/small-worker',
+      environmentFile: '/etc/small-worker/env',
+      unit: 'small-worker.service',
+      launcher: '/usr/local/bin/bun',
+      user: 'worker',
+      group: 'worker',
+      probe: { kind: 'application-state', timeoutMs: 30_000 },
+    },
+    resourceBudget: { memoryMb: 200, cpuPercent: 100 },
+    stateExporter: 'stitchkit-application-snapshot/v1',
+  },
+  project: {
+    productRelease: {
+      unit: {
+        shippingPaths: ['bun.lock', 'package.json', 'scripts', 'src'],
+        versionStrategy: { kind: 'calendar', timeZone: 'UTC' },
+      },
+    },
+    branch: 'main',
+    sshHost: 'release-host',
+    stateDirectories: ['data', 'logs', 'runtime'],
+    runtimeErrorSignals: { errorLog: [], combinedLog: ['"level":"error"'] },
+  },
+};
+const managedApplicationRelease = defineManagedApplicationRelease(releaseInput);
+
+function deployed(status: 'succeeded' | 'failed'): ReleaseCommandResult {
+  const at = '2026-12-02T08:00:00.000Z';
+  return ReleaseCommandResultSchema.parse({
+    schemaVersion: 4,
+    command: 'deploy',
+    status,
+    sha: 'a'.repeat(40),
+    transport: 'direct',
+    runId: null,
+    startedAt: at,
+    finishedAt: at,
+    durationMs: 0,
+    orchestration: [],
+    unattributedOrchestration: [],
+    stages: [],
+    cleanup: null,
+    freshVerification: null,
+    verificationOperations: [],
+    activationOperations: [],
+    plan: null,
+    candidate: null,
+    processActions: {},
+    processDecisions: {},
+    serviceAvailability: {
+      status: 'not-measured',
+      targetBindingStrategy: 'disruptive',
+      interruptionMs: null,
+    },
+    publication: null,
+    probes: {},
+    reportPaths: [],
+    failure: null,
+    slo: { budget: 'full', limitMs: 1, durationMs: 0, breached: false },
+  });
+}
+
+/*
+ * Products kept a deploy entry of their own only to act around the engine: check binaries the
+ * checkout must hold before, publish a CLI or tell a search engine after. The one runner takes
+ * both from the declaration.
+ */
+test('a check before deploy runs with its arguments, and refusing it stops the deploy', async () => {
+  const projectRoot = await tempRoot('deploy-hooks-before-');
+  const seen: string[][] = [];
+  let deploys = 0;
+  await expect(
+    runReleaseProjectCommand({
+      declaration: {
+        managedApplicationRelease,
+        beforeDeploy: ({ args }) => {
+          seen.push([...args]);
+          throw new Error('checkout-binaries-missing: bin/tool');
+        },
+      },
+      projectRoot,
+      args: ['deploy', '--dry-run'],
+      deps: {
+        deploy: async () => {
+          deploys += 1;
+          return deployed('succeeded');
+        },
+      },
+    }),
+  ).rejects.toThrow('checkout-binaries-missing');
+  expect(seen).toEqual([['--dry-run']]);
+  expect(deploys).toBe(0);
+});
+
+test('the step after deploy runs only after a verified one, and its failure is the exit status', async () => {
+  const projectRoot = await tempRoot('deploy-hooks-after-');
+  const after: string[] = [];
+  const declaration = {
+    managedApplicationRelease,
+    afterVerifiedDeploy: async ({ result }: { result: ReleaseCommandResult }) => {
+      after.push(result.status);
+      throw new Error('cli-publication-failed: channel unreachable');
+    },
+  };
+  await runReleaseProjectCommand({
+    declaration,
+    projectRoot,
+    args: ['deploy'],
+    deps: { deploy: async () => deployed('failed') },
+  });
+  expect(after).toEqual([]);
+  expect(process.exitCode).toBe(CLEAN_EXIT_CODE);
+
+  await runReleaseProjectCommand({
+    declaration,
+    projectRoot,
+    args: ['deploy'],
+    deps: { deploy: async () => deployed('succeeded') },
+  });
+  expect(after).toEqual(['succeeded']);
+  expect(process.exitCode).toBe(1);
+});

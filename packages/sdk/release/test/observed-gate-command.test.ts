@@ -15,7 +15,15 @@ const roots = temporaryRoots();
 const budget = { memoryMb: 7_168, cpuPercent: 200, scratchMb: 1_024 };
 
 function startGate(root: string, argv: readonly string[]) {
-  const args = ['--observe-only', '--label', 'project-gate', '--', ...argv];
+  const args = [
+    '--observe-only',
+    '--label',
+    'project-gate',
+    '--kind',
+    'test',
+    '--',
+    ...argv,
+  ];
   const environment = { ...Bun.env };
   delete environment.DEVKIT_NAMED_RUN;
   delete environment.DEVKIT_NODE_RUN;
@@ -154,6 +162,8 @@ test('an admitted run stopped by SIGTERM returns 143 like an observed one', asyn
   const args = [
     '--label',
     'project-suite',
+    '--kind',
+    'test',
     '--',
     '/bin/sh',
     '-c',

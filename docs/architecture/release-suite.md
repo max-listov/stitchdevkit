@@ -1,10 +1,10 @@
 ---
 title: Release suite
-description: The format of the single lockstep wave of StitchDevKit and the fail-closed rules for building it.
+description: The format of the single lockstep wave of StitchDevKit, the fail-closed rules for building it and the stages that publish it.
 type: architecture
 status: active
 created: 2026-08-09
-updated: 2026-12-01 23:27 +08:00
+updated: 2026-12-02 13:10 +08:00
 ---
 
 # Release suite
@@ -28,15 +28,15 @@ The result is one tgz, one `<archive>.manifest.json` and one
 SHA, the version, the exact file names, the SHA-256 of each tgz and package manifest, and the
 canonical digest of the whole composition.
 A missing package, version/tag drift, source-SHA drift or a checksum mismatch forbids the
-release. The digest detects a desynchronization, but is not a digital signature itself. The GitHub
-Release uses repository permissions as the mirror trust boundary. GitHub-independent delivery
-uses the [`Internal release origin`](release-origin.md): a signed Ed25519 manifest binds the same
-suite, source snapshot and content-addressed objects to an explicit trusted public key. A registry is
-not used.
+release. The digest detects a desynchronization, but is not a digital signature itself.
+GitHub-independent delivery uses the [`Internal release origin`](release-origin.md): a signed Ed25519
+manifest binds the same suite, source snapshot and content-addressed objects to an explicit trusted
+public key, and `bun run origin:publish` writes a packed suite into one. The origin uses no registry.
 
-CI runs the root gates on push/PR as a witness. The canonical owner transaction works independently of
-Actions; the optional mirror publishes one GitHub Release with the three files of the current suite.
-Package-specific tags and partial releases are not supported.
+DevKit's own public release (`bun run release`, section "Publishing a release") ships a different
+set: the signed public assets of [publication](publication.md) (`stitchdevkit-<version>.tgz`,
+`install.sh`, `manifest.json`, `THIRD_PARTY_NOTICES.txt`, `SHA256SUMS`, `SHA256SUMS.sig`) in a GitHub
+Release, and the same archive on npm. Package-specific tags and partial releases are not supported.
 
 The DevKit library keeps the ordinary bare imports of its dependencies: each is declared, this
 is checked at packing (JS and declarations) and recorded in `lib/package-imports.json`.
@@ -108,13 +108,11 @@ A release is one commit that carries the tag, and honest messages before it. The
 a prepared release and never rewrite history; a refusal names the rule and the way to
 fix it.
 
-**The rules are asked once — by the transaction.** `releaseDisciplineRefusal` (`scripts/release-discipline.ts`)
-is called from the `release:publish` preflight (`scripts/release-transaction/candidate-preflight.ts`, after
-the check of the version and of the sealed candidate matching HEAD), before the workspace is created and
-before the first install or gate. Every release goes through the transaction, so `bun run release <version>`
-does not ask the rules separately: its first stage `seal` starts even on a release with a bad commit, and the
-transaction stops it. The commits between the previous `v*` tag (reachable from HEAD) and HEAD are checked,
-without merge commits:
+**The rules are asked once — by the `tag` stage.** `releaseDisciplineRefusal` (`scripts/release-discipline.ts`)
+judges commits, so it is asked once the release commit exists: the `tag` stage of `bun run release` asks it
+after both proofs and before it makes a new tag. A refusal stops the release there, with the branch moved
+on this machine and nothing pushed or published. The commits between the previous `v*` tag (reachable
+from HEAD) and HEAD are checked, without merge commits:
 
 - `commit-subject-format`: subject `<type>(<scope>): <result>`, type is feat/fix/test/docs/
   chore/refactor/perf/build/ci;
@@ -124,15 +122,15 @@ without merge commits:
 - `commit-body-required`: a commit that changes files in more than one `packages/<name>/` has a body;
 - `commit-no-attribution`: neither a trailer `Co-Authored-By`/`Assisted-by`/`Generated-by`/`<agent>-session`,
   nor a "Generated with" line;
-- `release-commit-is-the-bump`: the transaction puts the tag on HEAD, so HEAD must be the commit
-  that changes `version` in `package.json`. The transaction creates the tag; the check only makes sure it
+- `release-commit-is-the-bump`: the `tag` stage puts the tag on HEAD, so HEAD must be the commit
+  that changes `version` in `package.json`. The stage creates the tag; the check only makes sure it
   will land on the bump.
 
-A refusal is the outcome `failed` at the `candidate-sealed` boundary with the text
-`release-commit-discipline: …` and the rule names. These rules are not part of `bun run gates`: gates run
-on a tree whose commits do not exist yet, while the rule judges the commits after the last tag. The same
-question is asked by `bun scripts/release-discipline.ts` without starting a release: that way a bad subject
-is found before `seal`, not after it.
+A refusal fails the `tag` stage with the text `release-commit-discipline: …` and the rule names. These
+rules are not part of `bun run gates`: gates run on a tree whose commits do not exist yet, while the rule
+judges the commits after the last tag. The same question is asked of the committed history by
+`bun scripts/release-discipline.ts` without starting a release; the message of a candidate that is not
+committed yet is judged only at `tag`.
 
 **In `bun run release:readiness`** (part of the gates; the version from `package.json` is checked, history
 is not touched):
@@ -170,7 +168,7 @@ The absence of Linux, root, systemd or PM2 is a named refusal before packing. CI
 installs PM2 and passes one PATH to the controller and the unprivileged stages.
 The native stage uses the same run envelope and scratch ceiling with a watchdog and a stop.
 It also checks a real root snapshot of another Unix user's checkout through the
-transaction HOME, the preservation of bytes/index/modes, the handoff to gateUser and the refusal of a
+gate account's HOME, the preservation of bytes/index/modes, the handoff to gateUser and the refusal of a
 neighbouring checkout.
 
 Other tests with special requirements use `testRequiring` and
@@ -209,7 +207,7 @@ of the first failed stage in declaration order.
 | 4 | `verify:sdk` | Proves that the archive still describes the tree it was packed from. |
 
 A new root test helper goes both into `SHARED_TEST_SUPPORT_FILES` of the installed lane and into the
-`SHARED_MODULES` registry of the uniqueness check. Before seal,
+`SHARED_MODULES` registry of the uniqueness check. Before a release,
 `test/a-test-support-module-exists-once.test.ts` is run: the presence of a copied file without
 a check of the shared registry does not confirm that the test support is complete.
 
@@ -223,7 +221,7 @@ which the tree changed is rejected whole, rather than passing on an archive of o
 
 After the run a table `stage — seconds — code — scope memory peak` and the wall are printed; the stages of one
 wave overlap, so the wall is smaller than the sum of the rows. The peak is taken from `memory.peak` of the
-run scope the gates run in (only the transaction and a local run under an envelope with placement open such a
+run scope the gates run in (only a run under an envelope with placement opens such a
 scope; outside it the column says `not measured here`). `memory.peak` is cumulative and is not reset between
 stages, so it names the wave at which the peak was first reached, not the consumption of each stage. The
 `test` stage prints `suite timing:` — the sum of file times from JUnit, the wall, the effective parallelism and
@@ -242,9 +240,9 @@ memory. The operator sets the number for one command through `DEVKIT_TEST_WORKER
 only lowers their share.
 
 The wave 3 lanes wait for what they start (PM2, systemd, Next, Chromium), so they get `LANE_WORKERS_PER_CORE`
-(4/3) workers per envelope core: 16 on 12 cores. The native lane gets 3/8 of them by its share of file time
-(6), the installed lane the rest (10). Outside an envelope the lanes share `DEFAULT_TEST_WORKERS` (3 and 5). A
-lane ends with its longest file, so long native runs are split into files: maintenance into three
+(5/3) workers per envelope core: 20 on 12 cores. The native lane gets 3/8 of them by its share of file time
+(8), the installed lane the rest (12). Outside an envelope the lanes share `DEFAULT_TEST_WORKERS` (3 and 5). A
+lane ends with its longest file, so long native runs are split into files: maintenance into six
 parts (`MAINTENANCE_PM2_PARTS`), the managed deployment recipe into the recipe and a release of two
 environments.
 
@@ -264,151 +262,136 @@ The rules of the worker count and the stage order:
   and the same memory and do not shorten the wall, but raise the memory peak.
 - **Coverage costs almost nothing**, so it always runs. File isolation (`--isolate`) costs about a tenth
   of the time and stays: without it a test depends on the state of a neighbouring file of the same worker.
-- **The gate does not stand on the hot path of a release.** It is run before the commit
-  (`--gates-only --message`, section "A release in two steps"), and the release continues from `gates-passed`.
+- **The gate proves the candidate before it is committed, beside the clean runner.** A receipt of a whole
+  gate already run on the same tree is reused, so a gate the operator ran is not run again by the release
+  (section "Publishing a release").
 
-## Promotion transaction
+## Publishing a release
 
-Publication begins through `bun run release:publish` and a root-owned sealed profile. Fixed local
-gates run through a root controller in a transaction-owned exact-SHA local clone with no shared object files;
-ordinary stages use the unprivileged gate account; native and packed native qualification retain root
-before a deterministic annotated-tag CAS. The owner
-then signs and publishes immutable version bytes, advances a monotonic signed channel under an
-exclusive fence, independently reads the origin and writes a signed durable receipt.
+DevKit publishes itself with `bun run release <version> [--message <file>] [--work-items <file>]`
+(`scripts/release.ts`, the stages in `scripts/release/`). The work items (a JSON list of
+`ReleaseWorkItemReference`) travel in the publication's release intent, sealed with the message as its
+purpose, so a consumer's `requires: work-item` resolves from the publication journal and not from a letter;
+a list that is missing or not of that shape refuses the release before any stage. A candidate commit is proved twice at once, committed, tagged and pushed;
+its signed assets become a draft GitHub Release; npm publishes the same signed archive; both are checked
+from the outside; the release is made public; and this node updates to it. Each stage is also a command
+of its own, `bun scripts/release/stage.ts <stage> <version>`, and passes over what an earlier run already
+did, so a release that stopped is run again from the top.
 
-Crash resume verifies predecessor boundaries and never overwrites immutable tag/version/history
-bytes. GitHub `.github/workflows/mirror.yml` is post-verdict: it carries the canonical receipt
-digest, verifies the annotated remote tag and downloads the exact current three-asset set again. Its failure
-leaves the signed internal release available.
+A machine that publishes DevKit declares `/etc/stitchdevkit/release-publisher.json`
+(`release-publisher/v1`: `gateUser`, the account the ordinary gate stages run as, and `signingKey`, the
+absolute path of the Ed25519 private key PEM). Without it the release refuses before any stage with
+`release-publisher-profile-missing` (`scripts/release/publisher.ts`).
 
-The low-level `origin:publish` remains a compatibility/admin surface. The canonical release verdict is issued
-only by the owner transaction; GitHub remains a mirror and a CI witness.
+### What each stage closes
 
-## Release steps: what each one closes and what is decided
-
-A release is `bun run release <version>` (the stages `seal`, `publish`, `owner-install`, `push-branch`,
-`push-tag`, `mirror`, `reclaim`, `status`), and `publish` is a transaction with nine recorded states.
-The table names each step, the threat it closes and the decision. The decision is `keep` if the step is
-checked by the release's consumers or it alone holds its boundary, `simplified` if what was superfluous was
-its repetition.
-
-| Step | Threat it closes | Decision |
+| Stage | Threat it closes | Where |
 |---|---|---|
-| `bun run release` preflight: the version equals `package.json`, the tree is clean | releasing something other than what you see | keep |
-| commit rules (`candidate-preflight`) | a history with bad subjects; not integrity | simplified: asked once, by the transaction |
-| `seal` (`release-seal.ts`) | the candidate is chosen by a root file, not by the caller; identity for resume | keep; the previous profile is one `.bak` copy |
-| headroom | a release on a node without memory or disk | keep |
-| the installation policy (directories, keys, the gate account) | substitution of a directory or a symlink under root files | keep: the root/gate-user boundary |
-| identity preflight, `loadSigner` | working without a key, a key that does not pair with the trusted one | keep |
-| `assertCandidateFit`, stale profile | a profile of the wrong commit | keep |
-| fence + loading the state with a check of the journal chain | two controllers; resume after a failure | keep |
-| clone of the exact SHA under the gate account | gates on a dirty or foreign tree | keep |
-| workspace check after the clone | a clone the check will not accept costs a clone, not the gates | keep: before foreign code runs the state has not changed yet, so the next check does not replace it |
-| workspace check after the gates, before the signer | gate code substituted tracked bytes before pack | keep: the only protection of "what was packed is what was committed" |
-| workspace check after the tag sync | the same as the check after the gates | simplified: the fetch carries one explicit ref and does not change what the check sees, so it would see the same state |
-| `bun run gates`: the root controller and the unprivileged ordinary stages | unverified code in the release | keep |
-| `release:smoke` | the packed suite does not install or does not run | keep |
-| annotated tag (`git mktag`, CAS on the ref) | the tag points at other bytes | keep |
-| pack, source archive, signed stage | substitution or corruption of the suite at the consumer | keep: the signature and the digest are checked by consumers |
-| version publication | atomicity of the immutable version | keep |
-| channel promote under the fence | a channel rollback, a race | keep: the statement is checked by consumers |
-| independent read of the origin, materialize the suite | corruption of the written origin | keep: the same readers as the consumers' |
-| signed receipt | attestation of the gates' digest, idempotent repeat | keep: the digest is part of the signed statement |
-| reclaim scratch | growth of the state root | keep |
-| `push-branch`, `push-tag` | durability of the release | keep |
-| `release:owner-install` | the installed readers lag behind the suite | keep |
-| `release:mirror` | a witness for consumers without an origin profile | keep: the GitHub path is reachable, see below |
-| `status` | the final summary | keep |
-| `release:rollback` (outside a release) | a channel rollback | keep: an emergency valve at no cost |
+| preflight | releasing a version the tree does not claim; a machine that does not publish DevKit | `scripts/release.ts` |
+| `candidate` | proving one tree and committing another; a red found after the commit | `candidate.ts`, `tree-stages.ts` |
+| `ci` | a release that only works on the node that built it | `evidence.ts`: dispatches `.github/workflows/ci.yml` |
+| `gates` | unverified code in the release | `tree-stages.ts`: `bun run gates`, or its fresh receipt |
+| `evidence` | tagging before the clean runner said green | `evidence.ts` |
+| `commit` | a release commit that is not the proved tree | `candidate.ts` (`adoptCandidate`) |
+| `tag` | a tag on unproved bytes, a moved published tag, a history with bad subjects | `tree-stages.ts`, `scripts/release-discipline.ts` |
+| `push` | a release that exists on one disk | `tree-stages.ts` |
+| `assemble` | two signatures over two builds of one tag | `publication-stages.ts` |
+| `github-release` | a half-uploaded release; a public release rewritten | `publication-stages.ts` |
+| `npm` | npm serving an archive other than the signed one | `publication-stages.ts`, `npm-publish.ts` |
+| `verify` | a release nobody checked the way a consumer gets it | `publication-stages.ts` |
+| `publish-release` | a rollout before npm serves the same bytes | `publication-stages.ts` |
+| `node-update` | the publishing node left on the previous version | `publication-stages.ts`; optional, a failure is reported and the release stands |
+| `status` | the final summary | `scripts/status.ts` |
 
-The order inside the transaction is set in `transaction-stages.ts` (`driveTransaction`) and pinned by behaviour
-in `test/release-transaction-engine.test.ts`: the clone, the three gate commands, the workspace check, reading
-the signing key, the tag, the exact workspace check before setting up the tag fetch, pack. A mutation of the
-order turns exactly this test red.
+### The candidate is proved before it is committed
 
-### Automatic Git maintenance in the release workspace
+The gates take almost all of a release, and a red found there must not cost a commit. The candidate is
+the working tree as Git would commit it with everything added, computed in a copy of the index so the
+operator's index is never touched, and made into a commit object whose parent is HEAD with the message
+from `--message`. It is pinned at `refs/devkit/prepared-candidate` and pushed as the branch
+`release-candidate/<version>-<sha12>`; HEAD, the branch and the index do not move.
 
-The transaction's separate `gate-home` allows Git exactly two paths: the verified workspace
-and its own `.git`. The root controller reads the first as the working tree, and Git's local
-transport reads the second when creating the snapshot. A repeated preparation replaces this list;
-host/user Git config does not change, other checkouts stay untrusted.
-The fixed PATH of child commands includes `/usr/sbin` and `/sbin`: the root controller
-uses the system `runuser` to hand ordinary stages to gateUser.
+`commit` moves the branch to that same commit by compare-and-swap from HEAD and sets the index to its
+tree. It is refused with `release-candidate-moved` unless the candidate is still exactly the working
+tree on top of HEAD: an edit after the proofs means proving again. A release run again on the same
+tree keeps the candidate it already made, so the proofs it has still count. On a clean tree the
+candidate is HEAD itself. After `push` the candidate branches of the version are deleted: they were
+proposals, and the tag is the answer.
 
-The one-off clone gets local `gc.auto=0`, `maintenance.auto=false`, `gc.autoDetach=false` before the first fetch. The tag fetch explicitly uses `--no-auto-maintenance`. A resumed workspace passes the exact-candidate/real `.git` verification before the clone-local policy is changed; the primary/global config does not change.
+### Two proofs at the same time
 
-Before the ownership handoff there are no Git GC/maintenance locks; on Linux two process snapshots alternate with three lock checks, to see a fork during daemonization without `gc.pid`. The check distinguishes a Git subcommand from an ordinary argument with the text `gc`. The root release owner checks the processes of all users; an unprivileged fixture checks its own user's. A live or unverified lock, an active process and an unavailable measurement yield a refusal before the handoff: foreign locks are not deleted and processes are not terminated. The policy prevents automatic maintenance of the runner-owned clone, not an arbitrary manual `git gc --force`.
+A tag needs both, and `tag` asks for both itself:
 
-### Side records of a transition and their readers
+- **The node's gate**, `bun run gates`, proves the exact tree with the checks that cannot leave the
+  node (the native lanes, the installed lane, coverage floors). The gate decides what the tree owes,
+  every test for a minor version and the tests the change can reach for a patch, and a green run
+  leaves a freshness receipt under that mode, bound to file content, so a gate already run on this
+  tree is not run again. The release accepts either mode; `devkit-quality gate-status` asks for a
+  whole gate.
+- **The clean runner**, `.github/workflows/ci.yml` dispatched on the candidate branch, runs
+  `bun run check`, `bun run lint` and `bun run release:smoke`. It proves what the node cannot: a
+  checkout with nothing else on the disk, and the packed archive as a consumer installs it.
 
-At each of the nine transitions four records are written, at a completion without a verdict three more. A
-record stays as long as it has a reader; there is no record without a reader.
+`ci` starts the clean runner and does not wait; `gates` runs meanwhile; `evidence` then waits for the
+clean runner. The full gate stays on the node, so the clean runner is never the slower half, and asking
+for both costs no time over the gate. A green or running clean-runner run of the same commit is kept; a
+red one is started again, because a release run again is the operator saying the cause is gone.
 
-| Record | Who reads it | Decision |
-|---|---|---|
-| `state.json` | loading the state on resume, reading the recorded state on a failure, `status` | keep |
-| `journal/<revision>.json` | the chain check on every resume | keep |
-| capture in the observation lane | `release:observation read`, `receipt-read`, `log-read` | keep |
-| the publication projection into the operator journal | the readers of the observation journal (`readObservationJournal`) | keep |
-| `controller-outcomes/<digest>.json` (on a completion without a verdict) | the observation lane's reconcile builds terminal events from them | keep |
-| `failures/<time>-<uuid>.json` (on `failed`) | only the operator: the only place where the cause of the failure is recorded (observation records carry the stage and the outcome, not the text) | keep: there is no machine reader, but without it the cause is lost |
-| the record in the node's publication registry | `node-publications-read` of the node's resident reader | keep |
+### Draft, npm, verification, then public
 
-The profile copy `.bak` is read by nothing and is kept as the only trace of the previous profile; it is one and
-is replaced by every seal, so the directory does not grow.
+`assemble` builds and signs the public assets once per tag (`publication-guard.ts --assemble --sign
+<key>`, then `--verify`), from the release commit; a tree changed since refuses. When the forge already
+holds a complete signed set for the tag, that set is taken back instead of rebuilt, because a second
+build is a second signature over bytes nobody proved equal.
 
-### Why `release:mirror` stays
+`github-release` creates the GitHub Release as a draft with those assets and the version's changelog
+notes. A draft holding other bytes is an upload that stopped half way and is replaced whole; a public
+release that differs is never touched (`release-assets-diverged`).
 
-`fetchSuite` (`consumer-update/fetch.ts`) without an origin downloads the suite through `gh release download`
-(provenance record `github-release`), and `resolveUpdateTarget` (`consumer-update/update-target.ts`) hands
-the mirror to every machine that has no installed origin profile or has a damaged one, and to any machine with
-an explicit `--github-fallback`. These branches are pinned by `packages/sdk/test/update-target.test.ts` and
-`packages/sdk/test/consumer-update-command.test.ts`. As long as a consumer can end up on such a machine, the
-mirror is the only source, and the `mirror` stage is the price of that source. The mirror can be removed only
-after these branches are deleted.
+`npm` dispatches `.github/workflows/npm-publish.yml` on the tag's own ref, so the provenance names
+`refs/tags/v<version>`. Its `release` job downloads the draft's assets; its `publish` job checks them with
+`bun run publication:guard-release` and runs `bun scripts/release/npm-publish.ts`, which publishes that
+signed archive through `publishTrustedNpmPackages`. npm therefore serves the bytes the release signed:
+`npm view stitchdevkit@<version> dist.integrity` is the integrity of the release's
+`stitchdevkit-<version>.tgz`.
 
-### A release in two steps: the gates and the rest
+`verify` downloads the release from GitHub and checks it under the pinned key, then checks with
+`verifyTrustedNpmPackages` that npm serves that archive with provenance from the tag and its commit.
+Only then does `publish-release` make the draft the public, latest release. Nodes update from the latest
+public GitHub Release, so making it public is a rollout, and it must not begin before npm serves the
+same bytes. A release that stopped between npm and the public release is what `bun run status` names as
+a `channel` line in `bad`: the latest GitHub Release and npm `latest` differ.
 
-The gates under the gate account take almost all of a release's time (the `publish` stage).
-The transaction holds the `gates-passed` state, so they are passed separately and before the release commit:
+### Records of a run
 
-```bash
-bun run release <version> --gates-only --message <file> --work-items <file>   # candidate from the working tree, release work items as a note, seal, the root gate controller with ordinary stages under the gate account, stop at gates-passed
-bun run release <version>                                 # adopt: the branch to the same commit; seal without changes, tag, origin, channel, owner-install, push, mirror, reclaim, status
-```
+`bun run release` writes the run transition by transition to the node's publication journal through
+`conductPublication` (`stitchdevkit/release/publication`), the conductor a consumer's publication uses
+([release-observation.md](release-observation.md)). A failed transition carries the stage's command and
+exit code; the cause is the stage's own output above it. A transition the journal refuses is counted
+(`journalFailures`) and said, and does not stop the release.
 
-The order: the command → the commit → the release, where the commit is the `adopt` stage of the second run.
+### The consumer updater reads only a signed origin
 
-- **The candidate from the working tree** (`scripts/release-candidate.ts`). The tree git would commit
-  after `git add --all` is computed in a copy of the index, so the operator's index does not change. From it
-  a commit object is made with HEAD as its parent and the message from `--message`, pinned by the ref
-  `refs/devkit/prepared-candidate`. HEAD, the branch and the working tree stay in place. The
-  transaction's clone (`git clone --local`) gets this object together with the rest.
-- **Admission.** Under `gates-only` the transaction accepts a candidate that is not equal to HEAD only if it
-  is the pinned commit whose parent is HEAD. A profile left over from a previous release points at an
-  ancestor of HEAD and does not meet this condition. The commit rules (`release-discipline`, including
-  `release-commit-is-the-bump`) are checked on the candidate itself before the gates. So a wrong message
-  or a version the commit does not change surfaces before the commit, not on the third release attempt.
-- **The release.** `bun run release <version>` on a dirty tree continues only if the pinned
-  candidate still equals the working tree on top of HEAD. The `adopt` stage moves the branch to it
-  by compare-and-swap from HEAD and sets the index to its tree. What was released stops
-  showing as both staged and unstaged, and the ref is removed. An edit after the gates yields the refusal
-  `release-candidate-moved`, and the tree is gated again. On a clean tree `--gates-only` gates HEAD itself.
+`fetchSuite` (`consumer-update/fetch.ts`) copies a suite from a signed origin and nowhere else, and
+`resolveUpdateTarget` (`consumer-update/update-target.ts`) refuses a machine with no usable origin
+profile and no `--origin` with `origin-unavailable`, before anything is fetched. The updater once read
+a suite from a GitHub Release as well, but the public release holds the signed npm archive and its
+checksums, never the three-file suite (`verifyPublicReleaseDirectory` refuses a `.manifest.json`
+sidecar there), so that path could only fail after the download. A project that installs DevKit from
+npm updates it with its package manager. The refusals are pinned by
+`packages/sdk/test/update-target.test.ts` and `packages/sdk/test/consumer-update-command.test.ts`.
 
-The second run continues from the tag and does not repeat the gates: verified by the engine test
-(`test/release-transaction-engine.test.ts`, "a run asked to stop after the gates") and by the test
-`test/a-release-is-gated-before-it-is-committed.test.ts`. The release time after the gates is the sum of
-the other stages.
+Nodes do not take this path: `devkit update` reads the signed public assets of the latest GitHub
+Release ([node-update.md](node-update.md)).
 
 ### How release time is measured
 
-Release time is the sum of the stages' `durationMs` in the final JSON of `bun run release`. Measuring the
-next release:
+Release time is the sum of the stages' durations in the final JSON of `bun run release` (`durations`,
+milliseconds per stage). Measuring the next release:
 
 ```bash
 bun run release <version> 2>&1 | tee release-<version>.log
-awk '/^\{$/{buf=""} {buf=buf $0 "\n"} /^\}$/{last=buf} END{printf "%s", last}' release-<version>.log | jq '[.stages[].durationMs] | add'
+awk '/^\{$/{buf=""} {buf=buf $0 "\n"} /^\}$/{last=buf} END{printf "%s", last}' release-<version>.log | jq '[.durations[]] | add'
 ```
 
-The seconds of the transaction are the differences of `recordedAt` of neighbouring records of
-`release-transactions/<version>/journal/*.json`.
+The release has no time budget of its own; the gates keep theirs (`GATE_BUDGET_SECONDS`).

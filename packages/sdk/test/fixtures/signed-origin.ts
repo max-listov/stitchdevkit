@@ -9,9 +9,9 @@ import {
   readReleaseOriginPrivateKey,
   readReleaseOriginPublicKey,
   releaseOriginKeyId,
-  signReleaseOriginValue,
   stageReleaseOrigin,
 } from '../../src/index.ts';
+import { signReleaseOriginValue } from '../../src/release-origin-identity.ts';
 import type { ReleaseBinding } from '../../src/signed-release-record.ts';
 
 const tempRoot = temporaryRoots();

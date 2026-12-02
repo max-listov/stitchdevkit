@@ -15,6 +15,7 @@ import {
   consumerUpdateIssuerProfileFromOptions,
 } from './authority-configure.ts';
 import { describeConsumerChanges } from './breaking-changes.ts';
+import { DependencyStorePruneSchema, pruneDependencyStore } from './dependency-store.ts';
 import {
   GateDeclarationRequestSchema,
   GateDeclarationResultSchema,
@@ -74,6 +75,27 @@ export function consumerUpdateCliCommands(input: {
         options.json
           ? `${JSON.stringify(result)}\n`
           : `✓ ${sanitizeTerminalText(result.file)}: ${result.commands.map(sanitizeTerminalText).join(', ')}\n`,
+    }),
+    defineCliCommand({
+      name: 'dependency-store',
+      description:
+        'Remove from node_modules/.bun the package versions bun.lock no longer names and no link reaches: [root] [--check]. The isolated linker keeps every version it ever installed.',
+      input: z.strictObject({
+        root: z.string().min(1).optional(),
+        check: z.boolean().optional(),
+      }),
+      output: DependencyStorePruneSchema,
+      handler: ({ input: request }) =>
+        pruneDependencyStore({
+          root: request.root ?? process.cwd(),
+          ...(request.check ? { check: true } : {}),
+        }),
+      present: ({ result, options }) =>
+        options.json
+          ? `${JSON.stringify(result)}\n`
+          : result.skipped !== null
+            ? `Nothing examined: ${result.skipped === 'no-store' ? 'no node_modules/.bun here' : 'no bun.lock to read the store against'}.\n`
+            : `✓ ${result.applied ? 'Removed' : 'Would remove'} ${result.removed.length} package version(s), ${result.kept} kept.\n`,
     }),
     defineCliCommand({
       name: 'restore',

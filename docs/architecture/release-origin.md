@@ -4,43 +4,10 @@ description: A signed content-addressed origin for GitHub-independent delivery o
 type: architecture
 status: active
 created: 2026-08-22
-updated: 2026-12-01 23:27 +08:00
+updated: 2026-12-02 13:10 +08:00
 ---
 
 # Internal release origin
-
-## The bounded internal-release operator
-
-Internal package publication uses the existing runtime-owner transport:
-`jobs` → `job-start` → `job-status` / `job-observe`. This is not an application `publish`.
-`declareInternalReleaseJob` and `InternalReleaseJobRequestSchema` live in the internal module
-`src/node/job/internal-release-job.ts`, which is compiled into the node binary.
-
-The owner install declares the job `publish-internal-release` with the fixed executable
-`/usr/local/bin/stitchdevkit-release-operator`. The catalog reports only parameters and limits,
-not a command, paths or a signing key. The arguments: `action` (`start`, `retry`, `resume`) and
-`profile-revision` — the only allowed SHA256 of the current sealed owner profile.
-Seal updates this digest; the resident reads the current declarations before accepting and executing.
-The CLI re-checks the digest and calls the same `runCanonicalRelease`: gates, signature,
-transaction fence and the independent receipt check are not replaced by another publisher.
-
-`start` requires an absent transaction state; `retry` and `resume` require a state of the same
-version/SHA. A preflight refusal before the state appears is repeated through `start`, not `retry`.
-The same `requestId` + selector + arguments return the existing job; a change of the payload
-with the same id gives `idempotency-conflict`. Admission is serialized by a kernel lock; losing the
-request index does not lose the durable record. A restart of the owner marks the job interrupted rather
-than repeating the publication automatically: continuing needs a new requestId with `resume`.
-
-The caller must have transport grants for `jobs`, `job-start`, `job-status`, and if needed
-`job-observe` / `job-cancel`; owner grants — `runtime-read` and `runtime-job` with the target
-`publish-internal-release`. Write authorization checks exactly the job name. Seal/installer do not
-add callers automatically. Neither the version, nor the source SHA, nor a host root is accepted from the UI:
-a new candidate is sealed in advance by the owner.
-
-The job status is the state of execution, not a publication verdict. The outcome is read through the existing
-owner observation/receipt readers; a release counts as published only by an independently
-verified `release-verified` receipt. Timeout/cancel stops the process group with SIGTERM,
-then SIGKILL; the memory reservation is admission, not a hard memory cap.
 
 ## Boundary
 
@@ -50,7 +17,7 @@ adds delivery provenance and does not replace package manifests, the consumer re
 
 The origin is an ordinary owner-controlled filesystem root. A production target sees it as a local read-only
 directory or a mounted/replicated volume; the code assumes no URL, GitHub API, registry protocol,
-SSH or shell. The GitHub Release remains a mirror and can be chosen only explicitly.
+SSH or shell. To a reader of the origin a GitHub Release is a mirror, chosen only explicitly.
 
 ## Layout and identity
 
@@ -103,89 +70,32 @@ an ordinary update, without a bridge for every node.
 No refusal writes into the consumer. Suite materialization is first assembled and checked in a sibling
 temporary directory, then published by a rename. The source snapshot is copied through a temporary file.
 
-## Canonical owner transaction
+## Writing an origin
 
-The root-owned `/etc/stitchdevkit/release-owner.json` pins the candidate SHA/version, the timestamps,
-the origin/state roots, the gate user and the producer. This is an installation policy, not product source:
-schema v2 accepts a canonical checkout only under `/home`, `/opt` or `/srv`, an immutable origin under `/srv` or
-`/var/lib`, the transaction state under `/var/lib`, and keys only under `/etc`. The gate account must be
-an existing non-root account; the checkout belongs to it or to root, the authority roots and the key
-directories must be canonical, root-owned and not group/world-writable. The public key cannot be
-writable by the group/others, and the private key is additionally not readable by them. Only
-schema v2 is read: a profile of another version refuses with `release-owner-profile-migration-required`
-naming the only edit (`schemaVersion` → `2`, the other fields the same). Two installations use the same
-product bytes with different root-owned policy files and do not acquire each other's identity. The public
-command accepts no scripts, paths or keys:
+`bun run origin:publish` writes one tagged DevKit version into an origin:
 
 ```bash
-bun run release:publish
+bun run origin:publish <origin-root> --private-key <pem> --producer <id> \
+  --tag vX.Y.Z --expires <ISO> --retention <ISO>
 ```
 
-The whole release is one operator command from the canonical checkout after the commit:
+It packs the suite of the exact tag (`pack:release`), archives the source of the tag with
+`git archive`, stages both under the producer's key (`stageReleaseOrigin`) and promotes the staged
+manifest onto `stable` (`promoteReleaseOrigin`), which checks it under the public half of the same key.
+The command accepts no other source: the suite, the source and the version all come from the tag.
+DevKit's own public release does not write an origin; it publishes signed GitHub Release assets and
+npm ([release-suite.md](release-suite.md), "Publishing a release").
 
-```bash
-bun run release <version>
-```
+## Trust root
 
-It refuses if the tree is dirty or `package.json` names another version, and then in order
-performs: `sudo bun scripts/release-seal.ts <HEAD> <version>` — sealing the root-owned profile with a
-check of the checkout version, one copy of the previous profile in `.bak` (each seal replaces it; there are
-no versions in the name) and an atomic replacement; `release:publish`; `release:owner-install`; a push of the
-branch and the tag; `release:mirror`; `reclaim`; `status`. A failure of a mandatory stage stops the release
-and names the stage; only the mirror and reclaim are optional witnesses. The final status is mandatory: bad
-and unknown do not allow finishing the release wave successfully. A verified transaction confirms the
-publication, not the convergence of the whole fleet. Status checks the publisher's channel, installed
-surfaces and bounded `apps list --json` through the real resident/catalog.
-All stages are idempotent:
-sealing the same SHA and version is a no-op, a repeated publication returns the already verified receipt, so
-after the cause is fixed the command is repeated whole. A fixed commit of the same version
-is sealed anew: the previous attempt is first set aside by the standard `release:publish abandon`,
-which refuses (`release-attempt-published`) if it has already released a tag, a suite or a channel —
-a published version is never sealed behind another commit, and on a refusal the profile does not change.
-An attempt set aside closes its run in the publication journal with the outcome `superseded`.
-An attempt of a previous version that the profile no longer names is set aside by
-`release:publish abandon <version>`.
+A producer key is not created or rotated automatically. Before the first publication a recoverable
+rotation is allowed only when the origin is empty and a filesystem scan finds no consumer copies of the
+previous public key. The producer keeps the previous public key and a root-owned transition statement
+with the old/new `keyId`, the reason and the first effective channel revision; the new revision then
+cryptographically pins the new producer key. After the first publication an ordinary rotation requires a
+separate signed continuity contract and cannot use this bootstrap procedure.
 
-Explicit rollback uses a separate root-owned `/etc/stitchdevkit/release-rollback.json` request and
-the argument-free `bun run release:rollback`. It can select only an exact retained signed release,
-requires a bounded reason and sealed timestamps, appends a signed `rollback` channel revision and
-stores an immutable rollback receipt. Caller-selected version, digest, path or command is absent.
-
-An installed schema v1 is read compatibly and normalized to v2 only in memory. The next standard
-operator installation writes v2; a package update does not rewrite the live policy by itself. Recovery
-first restores the protected directories/ownership and the same sealed profile, then repeats the
-argument-free transaction. Moving a policy between installations or placing a mutable
-origin/state inside the checkout is not allowed.
-
-The engine checks the matching root-owned Ed25519 private key before mutation, creates a transaction-owned
-local clone without shared Git objects and makes a detached checkout of the exact SHA, runs the fixed
-install/gates/smoke as the declared unprivileged gate account, creates an annotated tag
-through a deterministic tag object + compare-and-set, builds the suite/source, publishes the immutable
-version and the signed channel, and independently re-reads the origin. The state, bounded logs and the signed
-receipt live in `/var/lib/stitchdevkit/release-transactions/<version>/`. A missing matching private key
-gives `identity-incomplete`: the trust root is not created or rotated automatically.
-
-The transaction is a list of stages in `scripts/release-transaction/`, not one function.
-`engine.ts` (`runCanonicalRelease(profile?, environment)`) accepts the candidate (`admission.ts`),
-makes the state directory traversable for the gate account, takes the fence and hands control to
-`transaction-stages.ts` (`driveTransaction`): replay of a ready receipt, `candidate-workspace.ts` (the clone
-and the workspace check), `gate-run.ts` (the three gate commands and their logs), `annotated-tag.ts`,
-`origin-stages.ts` (pack, stage, publish, promote, the independent read), `receipt-issue.ts`. Outcomes
-without a verdict are written by `terminal-records.ts`, the signature and the keys by `signing-identity.ts`,
-the check of a ready receipt by `receipt-verification.ts` (`release:mirror` calls it too). Everything the
-stages take from the machine lies in one `TransactionEnvironment` (`environment.ts`): the owner's uid, the
-record roots, three questions to the node (headroom, installation policy, gate scope) and `host` — the only
-door for every subprocess command (`host-command.ts`). A test substitutes a temporary layout and a recording
-host, and the transaction runs unchanged (`test/release-transaction-engine.test.ts`). `release:mirror` is
-built the same way: `release-mirror.ts` returns the profile, `release-mirror-run.ts`
-(`runOwnerMirror(profile, deps)`) does the work.
-
-The bootstrap exception requires a separate explicit owner authorization before mutation. Before the first
-publication a recoverable rotation is allowed only when the origin is empty and a filesystem scan finds no
-consumer copies of the previous public key. The owner keeps the previous public key and a root-owned
-transition statement with the old/new `keyId`, the reason and the first effective channel revision; the new
-revision then cryptographically pins the new producer key. After the first publication an ordinary rotation
-requires a separate signed continuity contract and cannot use the bootstrap procedure.
+## Reading an origin without GitHub
 
 Production/consumer fetch without GitHub:
 
@@ -197,9 +107,9 @@ devkit-update /path/to/consumer --dry-run \
   --digest <expected-suite-digest>
 ```
 
-Without `--tag` the signed `stable` is read. `--github-fallback` is a separate explicit decision;
-the fallback is recorded as `github-release` with `fallbackFromInternal: true`. Without the flag an internal
-refusal ends the command before the consumer transaction.
+Without `--tag` the signed `stable` is read. An internal refusal ends the command before the consumer
+transaction; there is no other place a suite is read from. A receipt written by an earlier updater
+that took a suite from a GitHub Release still reads, with the origin it recorded (`github-release`).
 
 An updater released before the signed channel statement appeared cannot interpret the new
 `channels/stable.json`: this is a protocol boundary, not damage to the suite. A managed consumer first
@@ -271,90 +181,17 @@ release digest. After that new reads return `revoked`; objects are not deleted u
 `retentionUntil`. Automatic deletion is absent on purpose: retention is a minimum, not
 a promise to destroy audit evidence.
 
-The transaction state root lives by a different rule, because it keeps not the publication but its trace.
-A finished transaction keeps its record — journal, state, bounded logs, receipt and `mirror.json` —
-and gives back its scratch: the local clone, the gate HOME and the three read-backs with which the origin,
-staging and mirror were checked. Each read-back proved exactly one step, the proof is recorded as a comparison
-of digests, and the compared bytes are content-addressed in the origin; a fourth copy adds nothing to the receipt.
-The `assets` are given back after `mirror.json`; for an owner without a mirror and for an archived attempt, at once.
-A repeated mirror materializes the exact-version suite from verified signed-origin objects,
-so deleting the transaction assets does not change the ability to verify and deliver again.
-The temporary staging/download copies of each mirror run are deleted in its `finally`.
-The sweep runs at the start of the next transaction, so it is paid for by the run that needs the
-space. Measured on this project: 176 verified transactions held 1.06 GB of copies against 83 MB of clone
-and cache that the previous sweep already took — the named part stopped growing, the unnamed one
-became the growth.
-
 A backup is a filesystem snapshot/copy of the whole origin root together with the public key. The private key
 is kept and backed up separately. A restore counts as successful only after a `stitchdevkit-origin read` of the
 exact version + expected digest and a materialization/verification of the suite and the source. The release
 smoke performs this cycle on an isolated copy of the origin; the absence of GitHub credentials and network
 calls on the read path is the normal mode.
 
-The GitHub workflow `mirror.yml` runs only after `release-verified`, gets the canonical receipt
-digest and checks the remote annotated tag and the three exact assets. A mirror outage does not roll back the
-internal release and can be reconciled later.
+## Owner transaction records
 
-The repository `CI` workflow is likewise an optional witness: it runs for pull requests or explicit
-manual dispatch only. A push to `main` does not allocate a GitHub runner, and provider billing or
-capacity failures therefore cannot impersonate a canonical release failure. Signed internal-origin
-publication, stable promotion and verification do not consume a GitHub Actions verdict.
+DevKit no longer reads the records a root-owned owner transaction left on a node: no node carries an
+owner profile any more, the publishing node holds no such records, and the reader, its contract and the
+closure of a dead transaction in `node-abandoned-runs` were removed in 0.298.0.
 
-The owner-side `bun run release:mirror` first re-checks the signed receipt/internal origin,
-pushes the exact local annotated tag object, publishes the exact three assets and keeps a durable
-`mirror-pending|mirrored`. The workflow only re-checks the already created mirror and never creates
-a tag object of its own.
-
-## Bounded owner observation
-
-Canonical transaction transitions additionally project into an append-only owner lane beneath
-`<stateRoot>/observation/`. Every event carries an opaque `crt1_*` cursor, global owner sequence,
-invocation/version/SHA/intent identity, exact transition lineage, immutable planned stages and only
-the digests known at that stage. `eventKind: transition|terminal|mirror` makes terminal facts and
-mirror projection revisions distinct from the canonical stage transition they reference.
-Controller `identity-incomplete|failed|fenced` outcomes are stored
-durably beside their transaction and reconciled into the same lane. Observation failure is recorded
-best-effort and never changes tag, origin, channel or receipt verdict.
-
-The DEV installation compiles the owner reader into one immutable versioned command set and moves
-its `current` link atomically. Each fixed command reads `/etc/stitchdevkit/release-owner.json`;
-callers cannot select a root, version, repository, key, path or command:
-
-```bash
-stitchdevkit-release-observation-read [--after CRT1] [--limit 50] [--max-bytes 262144]
-stitchdevkit-release-receipt-read --cursor CRT1 --digest SHA256 --invocation UUID
-stitchdevkit-release-log-read --cursor CRT1 --digest SHA256 --invocation UUID
-```
-
-The same owner installation publishes `stitchdevkit-release-operator` for declared internal-release jobs.
-`bun run release:owner-install` is the argument-free root boundary that publishes these exact names
-under `/usr/local/bin`; repository scripts remain implementation entrypoints, not a transport API.
-
-That boundary stays OUTSIDE the canonical transaction, and the project status is what watches it.
-Compiling the owner commands is work the release verdict does not depend on: a reading surface
-cannot make a published suite more or less verified, so a transaction that could fail there would
-fail for a reason unrelated to what it decides. And the failure the step actually has is not
-forgetting — it is forgetting silently: 0.93.0 shipped while `current` stayed on the generation
-before it for forty-four hours, and every line of the status command read `ok` because none of them
-looked at an installed generation. A manual step a machine reports on is a different thing from a
-manual step nobody measures.
-
-So the surface is declared by two rules a node answers for itself, and `bun run status` asks both.
-A node holding `/etc/stitchdevkit/release-owner.json` owes these owner commands at the published
-channel version — the published version and not the working tree's, because between releases the
-tree is deliberately ahead of the fleet. A node that does not hold that profile owes their absence:
-the commands read it and cannot run without it, so publishing their names there leaves entries
-in `/usr/local/bin` that answer a caller with a stack trace. Both states are compared against what
-`current` resolves to rather than against the newest version directory, and against what the
-installed set says about itself in `installation.json` — a directory name is a claim, and a claim
-that disagrees with its own manifest is reported rather than believed.
-
-Timeline reads are bounded by items and bytes and return typed `ok|expired-cursor|gap|
-corrupt-record|unavailable`. Receipt reads correlate the retained event with exact invocation,
-digest and channel evidence before returning either historical receipt v1 or current receipt v2.
-Log reads resolve only one of the three fixed gate commands from the event's signed v2 evidence,
-verify stored digest, and page bytes that were redacted before bounded durable retention, with an
-opaque resume cursor. Mirror state is
-an orthogonal `disabled|mirror-pending|mirrored|mirror-failed` projection and never changes
-`release-verified`; every retry has a distinct projection digest, so pending/failure cannot hide a
-later verified mirror.
+DevKit's own release writes no such records. It writes its runs to the publication journal
+through `conductPublication`, like any publisher ([release-observation.md](release-observation.md)).

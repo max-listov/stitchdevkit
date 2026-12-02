@@ -37,7 +37,7 @@ export {
   overranCommandBound,
 } from './command-error.ts';
 export { extractTargetUpdater } from './consumer-update/bootstrap.ts';
-export { DEVKIT_REPOSITORY, fetchSuite } from './consumer-update/fetch.ts';
+export { fetchSuite } from './consumer-update/fetch.ts';
 export {
   type ConsumerInstallDeclaration,
   ConsumerInstallDeclarationSchema,
@@ -103,6 +103,7 @@ export {
 export { consumerUpdaterRuntimeDigest } from './consumer-update/updater-runtime-digest.ts';
 export { ACTION_REQUIRED_EXIT } from './consumer-update/worker-outcome.ts';
 export { verifyInstalledConsumerRelease } from './consumer-verify.ts';
+export { DEVKIT_REPOSITORY } from './devkit-repository.ts';
 export { restoreDevkitArchive } from './devkit-restore.ts';
 export {
   createDirectoryByteMeasurement,
@@ -111,7 +112,6 @@ export {
 export { durableFiles } from './durable-file.ts';
 export { mkdirExactMode } from './exact-mode-directory.ts';
 export { writeFileExactMode } from './exact-mode-file.ts';
-export { withFileFence } from './file-fence.ts';
 export { fileSha256 } from './file-sha256.ts';
 export {
   ignoreMissing,
@@ -151,10 +151,7 @@ export {
   verifyPackageArtifact,
 } from './package-artifact.ts';
 export type { DevKitPackageName } from './package-identity.ts';
-export {
-  DEVKIT_PACKAGE_NAME,
-  DevKitPackageNameSchema,
-} from './package-identity.ts';
+export { DEVKIT_PACKAGE_NAME, DevKitPackageNameSchema } from './package-identity.ts';
 export {
   assertPackedPackageContract,
   type WorkspacePackage,
@@ -169,7 +166,6 @@ export {
   readProcess,
   statDescriptor,
 } from './process-descriptors.ts';
-export { updateReleaseOriginChannel } from './release-origin-channel.ts';
 export { verifyReleaseOriginChannelStatement } from './release-origin-channel-identity.ts';
 export {
   type ReleaseOriginChannelStatement,
@@ -187,18 +183,12 @@ export {
   readReleaseOriginPublicKey,
   releaseOriginKeyId,
   releaseOriginPublicKey,
-  signReleaseOriginValue,
-  verifyReleaseOriginValue,
 } from './release-origin-identity.ts';
 export {
   materializeReleaseOriginSource,
   materializeReleaseOriginSuite,
 } from './release-origin-materialize.ts';
-export {
-  promoteReleaseOrigin,
-  publishReleaseOriginVersion,
-  stageReleaseOrigin,
-} from './release-origin-publish.ts';
+export { promoteReleaseOrigin, stageReleaseOrigin } from './release-origin-publish.ts';
 export { readReleaseOrigin } from './release-origin-read.ts';
 export { verifyReleaseOriginManifestIdentity } from './release-origin-record.ts';
 export {
@@ -209,29 +199,6 @@ export {
   readOriginRevisionFloor,
   replicateReleaseOrigin,
 } from './release-origin-replica.ts';
-export type {
-  ReleaseReceiptContent,
-  ReleaseTransactionCursor,
-  ReleaseTransactionPlannedStages,
-  ReleaseTransactionStage,
-} from './release-transaction-observation-contract.ts';
-export {
-  type CanonicalReleaseTransactionEvent,
-  CanonicalReleaseTransactionEventSchema,
-  type CanonicalReleaseTransactionReadOutcome,
-  CanonicalReleaseTransactionReadOutcomeSchema,
-  RELEASE_TRANSACTION_STAGES,
-  type ReleaseReceipt,
-  ReleaseReceiptContentSchema,
-  ReleaseReceiptSchema,
-  ReleaseTransactionCursorSchema,
-  type ReleaseTransactionLogReadOutcome,
-  ReleaseTransactionLogReadOutcomeSchema,
-  ReleaseTransactionPlannedStagesSchema,
-  type ReleaseTransactionReceiptReadOutcome,
-  ReleaseTransactionReceiptReadOutcomeSchema,
-  ReleaseTransactionStageSchema,
-} from './release-transaction-observation-contract.ts';
 export { acquireRunScratch, type RunScratch, withRunScratch } from './run-scratch.ts';
 export {
   type RunScratchCleanupOperation,

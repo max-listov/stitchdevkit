@@ -102,6 +102,8 @@ describe('the node queue is read as one answer', () => {
           scope: { unit: 'devkit-run-0123456789ab.scope', manager: 'system' },
           launchedBy: null,
           kind: null,
+          task: null,
+          initiator: null,
         },
       ],
       waiters: [
@@ -116,6 +118,8 @@ describe('the node queue is read as one answer', () => {
           scope: { unit: 'devkit-run-fedcba987654.scope', manager: 'system' },
           launchedBy: null,
           kind: null,
+          task: null,
+          initiator: null,
         },
         {
           position: 2,
@@ -128,6 +132,8 @@ describe('the node queue is read as one answer', () => {
           scope: null,
           launchedBy: null,
           kind: null,
+          task: null,
+          initiator: null,
         },
       ],
     });
@@ -179,6 +185,8 @@ describe('the node queue is read as one answer', () => {
         scope: null,
         launchedBy: null,
         kind: null,
+        task: null,
+        initiator: null,
       },
     ]);
     await older.release();

@@ -3,7 +3,6 @@ import os from 'node:os';
 import path from 'node:path';
 import { measureDirectoryBytes } from '../packages/sdk/src/directory-bytes.ts';
 import { isMissing } from '../packages/sdk/src/fs-presence.ts';
-import { readOwnerProfile } from './release-transaction/owner-profile.ts';
 import type { Line } from './status-line.ts';
 
 /**
@@ -24,13 +23,11 @@ const ACCOUNT_ROOT = /^stitchdevkit-(?:\d+|user)$/;
 export type FootprintPlaces = {
   readonly temporary: string;
   readonly cache: string;
-  readonly transactions: string | null;
 };
 
 /** Where this machine keeps what DevKit writes outside the checkout. */
 export function footprintPlaces(
   environment: Readonly<Record<string, string | undefined>> = Bun.env,
-  transactions: string | null = null,
 ): FootprintPlaces {
   return {
     temporary: os.tmpdir(),
@@ -38,18 +35,7 @@ export function footprintPlaces(
       environment.XDG_CACHE_HOME ?? path.join(os.homedir(), '.cache'),
       'stitchdevkit',
     ),
-    transactions,
   };
-}
-
-/** The release transactions' state root from the sealed owner profile; `null` where this machine has none. */
-export async function ownerStateRoot(): Promise<string | null> {
-  try {
-    return (await readOwnerProfile()).stateRoot;
-  } catch {
-    // tolerates: a machine that is not a release owner has no profile; the line then says the root is not located.
-    return null;
-  }
 }
 
 /** How the bytes of one place are taken; injected so a place that cannot be measured can be shown. */
@@ -117,8 +103,6 @@ export type Footprint =
       /** Other packages' extraction leftovers in the same directory: not DevKit's, named so they are not hidden. */
       readonly foreignInstallDebris: FootprintPart;
       readonly cache: { readonly bytes: number };
-      /** `null` where this machine has no release owner and its transactions are not located. */
-      readonly transactions: { readonly bytes: number } | null;
     }
   | {
       readonly schema: 'devkit-footprint/v1';
@@ -186,22 +170,17 @@ export async function measureFootprint(
       path.join(places.temporary, name),
     );
   }
-  const [runBytes, debrisBytes, foreignBytes, cacheBytes, transactionBytes] =
-    await Promise.all([
-      bytesOf(measure, found.runs),
-      bytesOf(measure, own),
-      bytesOf(measure, foreign),
-      bytesOf(measure, [places.cache]),
-      places.transactions === null
-        ? Promise.resolve(0)
-        : bytesOf(measure, [places.transactions]),
-    ]);
+  const [runBytes, debrisBytes, foreignBytes, cacheBytes] = await Promise.all([
+    bytesOf(measure, found.runs),
+    bytesOf(measure, own),
+    bytesOf(measure, foreign),
+    bytesOf(measure, [places.cache]),
+  ]);
   if (
     runBytes === null ||
     debrisBytes === null ||
     foreignBytes === null ||
-    cacheBytes === null ||
-    transactionBytes === null
+    cacheBytes === null
   )
     return unknown('size unmeasurable');
   return {
@@ -215,7 +194,6 @@ export async function measureFootprint(
     installDebris: { count: own.length, bytes: debrisBytes },
     foreignInstallDebris: { count: foreign.length, bytes: foreignBytes },
     cache: { bytes: cacheBytes },
-    transactions: places.transactions === null ? null : { bytes: transactionBytes },
   };
 }
 
@@ -225,7 +203,7 @@ const gibibytes = (bytes: number) => `${(bytes / 1024 ** 3).toFixed(2)} GiB`;
  * What DevKit occupies on this machine outside the checkout, in one line.
  *
  * The temporary directory is counted by what a run left in it (its own roots and DevKit's Bun extraction
- * directories; other packages' are reported apart), not by what else lives there; the cache and the release transactions are counted whole.
+ * directories; other packages' are reported apart), not by what else lives there; the cache is counted whole.
  * A place that cannot be measured makes the line `unknown`, never a smaller number.
  */
 export async function readFootprint(
@@ -244,9 +222,6 @@ export async function readFootprint(
         ]
       : []),
     `cache ${gibibytes(footprint.cache.bytes)}`,
-    footprint.transactions === null
-      ? 'release transactions not located'
-      : `release transactions ${gibibytes(footprint.transactions.bytes)}`,
     ...(footprint.unreadableRoots.length > 0
       ? [
           `${footprint.unreadableRoots.length} scratch root(s) not readable here, not counted`,
@@ -266,9 +241,7 @@ if (import.meta.main) {
     console.error('usage: bun scripts/status-footprint.ts --json');
     process.exit(64);
   }
-  const footprint = await measureFootprint(
-    footprintPlaces(Bun.env, await ownerStateRoot()),
-  );
+  const footprint = await measureFootprint(footprintPlaces(Bun.env));
   console.log(JSON.stringify(footprint));
   process.exit(footprint.state === 'ok' ? 0 : 2);
 }

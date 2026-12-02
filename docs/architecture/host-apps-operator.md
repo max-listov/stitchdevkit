@@ -384,6 +384,16 @@ capture time and bounded sample window where meaningful. Evidence explains absen
 unsupported cumulative PM2 counter does not by itself degrade a healthy application. The TUI detail
 and `apps doctor --json` expose the same typed explanation.
 
+The next release proves the serving generation by hashing its output trees against the binding
+recorded at activation, and refuses at `activate` when they differ. `apps doctor` asks the same
+question before then without reading a byte: `outputsWrittenAfterActivation` names every serving
+output tree with entries whose change time is later than the release record (`.release.json`),
+which activation writes last, with the count and the directories that took most of the writes,
+and the doctor status is `degraded` while one is named. Declared `runtimeStatePaths` are left out,
+as the hash leaves them out. A runtime that writes inside its output (Next.js image cache) declares
+that path in `runtimeStatePaths`; the refusal at `activate` names the same tree
+(`pm2-predecessor-binding-unproven: <process>; output tree changed since activation: <output>`).
+
 `apps logs` resolves its selector only against targets in the current active runtime manifests of
 the fixed host catalog. Retired targets, historical owned units and caller-provided unit/path/command
 values never become log authority. The resolved declaration selects either the exact unit journal

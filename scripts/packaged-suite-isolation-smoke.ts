@@ -6,7 +6,7 @@ import {
   type PackagedCommandResult,
   requirePackagedCommand,
 } from './packaged-command.ts';
-import { redactReleaseLog } from './release-transaction/io.ts';
+import { redactReleaseLog } from './release-log-redaction.ts';
 
 function doctorDiagnostic(result: PackagedCommandResult): string {
   return [

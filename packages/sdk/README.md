@@ -48,10 +48,10 @@ Public read-only entrypoints:
   `stitchdevkit-archive` of the consumer's own private GitHub repository, for the hosted machines
   of that repository (see «Hosted checks» below).
 - `devkit-update [--dry-run]` — packed target/preview entrypoint; an ordinary apply runs through the native launcher.
-  adopts a promoted suite without GitHub. `--github-fallback` is explicit and recorded in receipt.
+  adopts a promoted suite from the machine's signed origin; a machine without one is refused with `origin-unavailable`.
 - `devkit-doctor <consumer-root> [--suite <manifest>] [--json]` reports adoption
   and next-update readiness.
-- `devkit-run --label <name> [--wait <seconds>] -- <command>` runs one heavy command (a full
+- `devkit-run --label <name> --kind <kind> [--task <reference>] [--attempts <n>] [--wait <seconds>] -- <command>` runs one heavy command (a full
   gate, a whole suite) as one admitted run of the node: it takes the node's run place, runs the
   command in the node's scope with its own output and exit code, and gives the place back. A taken
   place is a refusal that names the holder (exit 75), or a visible queue with `--wait`.

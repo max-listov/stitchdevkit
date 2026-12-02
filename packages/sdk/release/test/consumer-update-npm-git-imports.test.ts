@@ -1,5 +1,4 @@
 import { describe, expect, test } from 'bun:test';
-import { createHash } from 'node:crypto';
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
@@ -12,16 +11,12 @@ import {
   runFiniteCommand,
 } from '../../src/index.ts';
 import {
-  CURRENT_PACKAGE_SUPPLY,
-  PACKAGE_IMPORT_INVENTORY,
-  PACKED_UPDATER_BIN,
-} from '../../src/package-supply-contract.ts';
-import {
   commitAndRemoveNpmUpdateBackup,
   createNpmUpdateBackup,
 } from '../src/consumer-update/npm-update-backup.ts';
 import { runConsumerUpdate } from '../src/consumer-update/run.ts';
 import type { HostAppsProfile } from '../src/host-apps/profile.ts';
+import { startLocalNpmRegistry } from './fixtures/npm-release-registry.ts';
 
 const tempRoot = temporaryRoots();
 const SDK_DEP_NAME = 'example-sdk-dep';
@@ -42,130 +37,6 @@ async function runGit(cwd: string, args: readonly string[]): Promise<void> {
     timeoutMs: 60_000,
   });
   requireExitZero(result, `git ${args.join(' ')}`);
-}
-
-async function packTarball(
-  workRoot: string,
-  pkgDir: string,
-  tarballName: string,
-): Promise<{ bytes: Uint8Array; integrity: string }> {
-  const packed = await runFiniteCommand({
-    argv: ['bun', 'pm', 'pack', '--destination', workRoot, '--quiet'],
-    cwd: pkgDir,
-    environment: 'ambient',
-    descendants: 'terminate-after-leader',
-    output: { capture: { maxBytes: 1024 * 1024 } },
-    timeoutMs: 60_000,
-  });
-  requireExitZero(packed, `pack ${tarballName}`);
-  const bytes = new Uint8Array(await readFile(path.join(workRoot, tarballName)));
-  const integrity = `sha512-${createHash('sha512').update(bytes).digest('base64')}`;
-  return { bytes, integrity };
-}
-
-async function startRegistryWithSdkDependencies(
-  workRoot: string,
-  devkitVersions: readonly string[],
-): Promise<{ url: string; close: () => void }> {
-  const packages = new Map<
-    string,
-    Map<
-      string,
-      { bytes: Uint8Array; integrity: string; dependencies: Record<string, string> }
-    >
-  >();
-
-  for (const depName of [SDK_DEP_NAME, APP_DEP_NAME]) {
-    const pkgDir = path.join(workRoot, `pkg-${depName}`);
-    await writeNested(
-      path.join(pkgDir, 'package.json'),
-      `${JSON.stringify({ name: depName, version: '1.0.0', type: 'module', main: './index.js' })}\n`,
-    );
-    await writeFile(path.join(pkgDir, 'index.js'), `export const dep = '${depName}';\n`);
-    const packed = await packTarball(workRoot, pkgDir, `${depName}-1.0.0.tgz`);
-    packages.set(depName, new Map([['1.0.0', { ...packed, dependencies: {} }]]));
-  }
-
-  const devkitMap = new Map<
-    string,
-    { bytes: Uint8Array; integrity: string; dependencies: Record<string, string> }
-  >();
-  for (const version of devkitVersions) {
-    const pkgDir = path.join(workRoot, `pkg-devkit-${version}`);
-    await writeNested(
-      path.join(pkgDir, 'package.json'),
-      `${JSON.stringify({
-        name: DEVKIT_PACKAGE_NAME,
-        version,
-        type: 'module',
-        main: './index.js',
-        entrypoints: { update: PACKED_UPDATER_BIN },
-        devkitSupply: CURRENT_PACKAGE_SUPPLY,
-        dependencies: { [SDK_DEP_NAME]: '1.0.0' },
-      })}\n`,
-    );
-    await writeFile(
-      path.join(pkgDir, 'index.js'),
-      `export const version = '${version}';\n`,
-    );
-    await writeNested(
-      path.join(pkgDir, 'lib/entrypoints/update.js'),
-      '// updater stub\n',
-    );
-    await writeFile(
-      path.join(pkgDir, PACKAGE_IMPORT_INVENTORY),
-      `${JSON.stringify({ schema: 'devkit-package-imports/v1', imports: {} })}\n`,
-    );
-    const packed = await packTarball(
-      workRoot,
-      pkgDir,
-      `${DEVKIT_PACKAGE_NAME}-${version}.tgz`,
-    );
-    devkitMap.set(version, {
-      ...packed,
-      dependencies: { [SDK_DEP_NAME]: '1.0.0' },
-    });
-  }
-  packages.set(DEVKIT_PACKAGE_NAME, devkitMap);
-
-  const server = Bun.serve({
-    hostname: '127.0.0.1',
-    port: 0,
-    fetch(request) {
-      const url = new URL(request.url);
-      const base = `http://127.0.0.1:${server.port}`;
-      const pkgName = url.pathname.slice(1);
-      const versionMap = packages.get(pkgName);
-      if (versionMap) {
-        const versions: Record<string, unknown> = {};
-        let latest = '';
-        for (const [version, entry] of versionMap) {
-          latest = version;
-          versions[version] = {
-            name: pkgName,
-            version,
-            dependencies: entry.dependencies,
-            dist: {
-              tarball: `${base}/tarballs/${pkgName}-${version}.tgz`,
-              integrity: entry.integrity,
-            },
-          };
-        }
-        return Response.json({ name: pkgName, 'dist-tags': { latest }, versions });
-      }
-      const match = /^\/tarballs\/([a-z0-9-]+)-([0-9]+\.[0-9]+\.[0-9]+)\.tgz$/.exec(
-        url.pathname,
-      );
-      const entry =
-        match?.[1] && match[2] ? packages.get(match[1])?.get(match[2]) : undefined;
-      return entry
-        ? new Response(Buffer.from(entry.bytes), {
-            headers: { 'content-type': 'application/gzip' },
-          })
-        : new Response('not found', { status: 404 });
-    },
-  });
-  return { url: `http://127.0.0.1:${server.port}`, close: () => server.stop(true) };
 }
 
 describe('devkit consumer-update npm backup isolation in Git repositories', () => {
@@ -255,10 +126,10 @@ describe('devkit consumer-update npm backup isolation in Git repositories', () =
     }
     await commitAndRemoveNpmUpdateBackup(consumerRoot, probeBackup.backupRoot);
 
-    const registry = await startRegistryWithSdkDependencies(registryRoot, [
-      '0.296.0',
-      '0.297.0',
-    ]);
+    const registry = await startLocalNpmRegistry(registryRoot, ['0.296.0', '0.297.0'], {
+      plainPackages: [SDK_DEP_NAME, APP_DEP_NAME],
+      devkitDependencies: { [SDK_DEP_NAME]: '1.0.0' },
+    });
     const profile: HostAppsProfile = {
       schema: 'host-apps-profile/v1',
       mode: 'pm2',
@@ -279,6 +150,7 @@ describe('devkit consumer-update npm backup isolation in Git repositories', () =
         profilePath: path.join(workRoot, 'missing-origin.json'),
       }),
       readProfile: async () => profile,
+      readGithubHead: registry.githubHead('0.297.0'),
       npmRegistry: registry.url,
     };
 

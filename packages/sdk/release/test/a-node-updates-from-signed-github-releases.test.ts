@@ -47,7 +47,10 @@ function createSignedGithubReleaseFixture(input: {
     fetch(request): Response {
       const url = new URL(request.url);
       const base = `http://127.0.0.1:${server.port}`;
-      if (url.pathname === '/repos/example/devkit/releases/latest') {
+      if (
+        url.pathname === '/repos/example/devkit/releases/latest' ||
+        url.pathname === `/repos/example/devkit/releases/tags/v${input.version}`
+      ) {
         const assets = [
           {
             name: 'SHA256SUMS',
@@ -358,6 +361,33 @@ describe('node auto-update from signed GitHub Releases', () => {
         source: insecureSource,
       }),
     ).rejects.toThrow('node-update-source-insecure');
+  });
+
+  /* A consumer update to a named version is bound to that version's own signed release. */
+  test('a named version is read from its own release tag, and a tag that is not there is refused', async () => {
+    const fixture = createSignedGithubReleaseFixture({ version: '0.295.0' });
+    try {
+      const root = await tempRoot('github-release-tag-');
+      const publicKeyFile = path.join(root, 'release-public.pem');
+      await writeFile(publicKeyFile, fixture.publicKeyPem);
+      const source = NodeUpdateSourceSchema.parse({
+        kind: 'github-releases',
+        repository: 'example/devkit',
+        apiBaseUrl: fixture.apiBaseUrl,
+        publicKeyFile,
+      });
+      if (source.kind !== 'github-releases') throw new Error('expected github-releases');
+      const head = await readGithubReleaseHead({ source, version: '0.295.0' });
+      expect({ version: head.version, sha256: head.archiveSha256 }).toEqual({
+        version: '0.295.0',
+        sha256: fixture.archiveSha256,
+      });
+      await expect(readGithubReleaseHead({ source, version: '0.296.0' })).rejects.toThrow(
+        'source-missing',
+      );
+    } finally {
+      fixture.server.stop(true);
+    }
   });
 
   test('devkit source CLI configures --github-releases', async () => {

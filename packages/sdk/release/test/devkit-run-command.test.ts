@@ -33,6 +33,8 @@ describe('host devkit run subcommand', () => {
         'run',
         '--label',
         'lib-verify',
+        '--kind',
+        'test',
         '--project',
         'sample-lib',
         '--',
@@ -48,6 +50,8 @@ describe('host devkit run subcommand', () => {
     expect(received).toEqual([
       '--label',
       'lib-verify',
+      '--kind',
+      'test',
       '--project',
       'sample-lib',
       '--',

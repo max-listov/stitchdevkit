@@ -40,10 +40,11 @@ export async function resolveReleaseBinding(
  */
 export async function machineHasOrigin(
   explicit: Partial<ReleaseBinding> = {},
+  profileInput: Parameters<typeof readConsumerOriginProfile>[0] = {},
 ): Promise<boolean> {
   if (explicit.originRoot !== undefined && explicit.publicKeyPem !== undefined)
     return true;
-  return (await readConsumerOriginProfile()).status !== 'missing';
+  return (await readConsumerOriginProfile(profileInput)).status !== 'missing';
 }
 
 /**

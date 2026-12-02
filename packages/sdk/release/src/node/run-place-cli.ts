@@ -7,30 +7,33 @@ import {
 import { TerminalCommandSignal } from '../../../src/terminal-command.ts';
 import { withNamedRun } from '../run/named-run.ts';
 import { NodeNamedRunSchema } from '../run/named-run-contract.ts';
+import { describeOutsideQueue, type OutsideQueueEntry } from '../run/outside-queue.ts';
+import { watchOutsideQueue } from '../run/outside-queue-watch.ts';
+import { RunTaskSchema } from '../run/run-origin.ts';
 import type { NodeRunWait } from './run-line.ts';
 import { NodeRunInterruptedError } from './run-place.ts';
 import { runInNodePlace, runNodeRunCommand } from './run-place-command.ts';
 import { readRunStepPlan, runStepPlanInNodePlace } from './run-step-plan.ts';
+import {
+  RUN_REFUSED_EXIT as REFUSED_EXIT,
+  RUN_RUNTIME_MAX_SECONDS as RUNTIME_MAX_SECONDS,
+} from './script-run.ts';
 
 const USAGE =
-  'Usage: devkit-run --label <name> [--kind <quality|gate|verify|release|build|test|acceptance>] [--project <id>] [--wait <seconds> | --no-wait | --observe-only] (--plan <file.json|-> | -- <command> [arguments…])\nNote: omit --project inside a repository with .passport.json — DevKit reads identity.project automatically.';
+  'Usage: devkit-run --label <name> --kind <quality|gate|verify|release|build|test|acceptance> [--project <id>] [--task <reference>] [--attempts <2-5>] [--wait <seconds> | --no-wait | --observe-only] (--plan <file.json|-> | -- <command> [arguments…])\nNote: omit --project inside a repository with .passport.json — DevKit reads identity.project automatically.';
 
 /** A command line that names no run: the caller's error, told apart from the command's own code. */
 const USAGE_EXIT = 64;
-/**
- * The node had no place or no memory for the run, and the command was never started. The code is
- * the conventional "try again later", so a script tells a refused run from a failed one.
- */
-const REFUSED_EXIT = 75;
 /** The run was interrupted from the terminal while it waited for its place: what a shell reports for SIGINT. */
 const INTERRUPTED_EXIT = 130;
-/** Long enough for any suite, short enough that a forgotten scope does not outlive the day. */
-const RUNTIME_MAX_SECONDS = 7_200;
 
 interface RunArguments {
   label: string;
   projectId?: string;
-  kind?: RunProgressKind;
+  kind: RunProgressKind;
+  task?: string;
+  /** How many times the command may run; each attempt after a failure stands in the line again. */
+  attempts?: number;
   observeOnly?: true;
   wait?: NodeRunWait;
   planPath?: string;
@@ -51,6 +54,8 @@ export function parseRunArguments(args: readonly string[]): RunArguments {
   let label: string | undefined;
   let projectId: string | undefined;
   let kind: RunProgressKind | undefined;
+  let task: string | undefined;
+  let attempts: number | undefined;
   let planPath: string | undefined;
   let observeOnly = false;
   let wait: NodeRunWait | undefined;
@@ -87,6 +92,18 @@ export function parseRunArguments(args: readonly string[]): RunArguments {
         continue;
       }
     }
+    if (
+      name === '--task' &&
+      value !== undefined &&
+      RunTaskSchema.safeParse(value).success
+    ) {
+      task = value;
+      continue;
+    }
+    if (name === '--attempts' && value !== undefined && /^[2-5]$/u.test(value)) {
+      attempts = Number(value);
+      continue;
+    }
     if (name === '--plan' && value !== undefined && value.length > 0) {
       planPath = value;
       continue;
@@ -97,10 +114,20 @@ export function parseRunArguments(args: readonly string[]): RunArguments {
       continue;
     }
     throw new Error(
-      `${USAGE}\nrefused: ${[name, value].filter((part) => part !== undefined).join(' ')}; --label and --project use lower-case letters, digits and hyphens, --kind is one of ${RunProgressKindSchema.options.join('|')}, --wait is a whole number of seconds`,
+      `${USAGE}\nrefused: ${[name, value].filter((part) => part !== undefined).join(' ')}; --label and --project use lower-case letters, digits and hyphens, --kind is one of ${RunProgressKindSchema.options.join('|')}, --task is a reference without spaces, --attempts is 2 to 5, --wait is a whole number of seconds`,
     );
   }
   if (label === undefined) throw new Error(`${USAGE}\n--label names the run`);
+  /*
+   * A run without a kind reads as a faceless «run» to whoever watches the node, and the question
+   * «what is this and who started it» was answered by walking the process tree.
+   */
+  if (kind === undefined)
+    throw new Error(
+      `run-kind-missing: --kind says what the run is, one of ${RunProgressKindSchema.options.join('|')}\n${USAGE}`,
+    );
+  if (attempts !== undefined && (planPath !== undefined || observeOnly))
+    throw new Error(`${USAGE}\n--attempts repeats a command that holds a place`);
   if (observeOnly && wait)
     throw new Error(
       `${USAGE}\n--observe-only takes no place, so it neither waits nor refuses`,
@@ -114,7 +141,9 @@ export function parseRunArguments(args: readonly string[]): RunArguments {
     return {
       label,
       ...(projectId ? { projectId } : {}),
-      ...(kind ? { kind } : {}),
+      kind,
+      ...(task ? { task } : {}),
+      ...(attempts ? { attempts } : {}),
       ...(observeOnly ? { observeOnly: true } : {}),
       ...(wait ? { wait } : {}),
       argv: [head, ...rest],
@@ -123,7 +152,8 @@ export function parseRunArguments(args: readonly string[]): RunArguments {
   return {
     label,
     ...(projectId ? { projectId } : {}),
-    ...(kind ? { kind } : {}),
+    kind,
+    ...(task ? { task } : {}),
     ...(observeOnly ? { observeOnly: true } : {}),
     ...(wait ? { wait } : {}),
     planPath,
@@ -147,11 +177,12 @@ export async function runNodePlaceCli(
     console.error(error instanceof Error ? error.message : String(error));
     return USAGE_EXIT;
   }
-  const { label, projectId, kind } = parsed;
+  const { label, projectId, kind, task } = parsed;
   const identity = {
     label,
     ...(projectId === undefined ? {} : { projectId }),
-    ...(kind === undefined ? {} : { kind }),
+    kind,
+    ...(task === undefined ? {} : { task }),
   };
   // The command owns stdout. Runner diagnostics go to stderr in either mode.
   const report = (line: string) => console.error(line);
@@ -169,7 +200,7 @@ export async function runNodePlaceCli(
       const outcome = await runStepPlanInNodePlace({
         plan,
         label,
-        kind: kind ?? 'gate',
+        kind,
         ...(projectId === undefined ? {} : { projectId }),
         ...(parsed.observeOnly ? { observeOnly: true } : {}),
         ...(parsed.wait ? { wait: parsed.wait } : {}),
@@ -195,18 +226,45 @@ export async function runNodePlaceCli(
         },
         ({ environment }) => runNodeRunCommand(argv, environment),
       );
-    const outcome = await run({
-      ...identity,
-      argv,
-      runtimeMaxSeconds: RUNTIME_MAX_SECONDS,
-      ...(parsed.wait ? { wait: parsed.wait } : {}),
-      report,
-    });
-    if (outcome.status === 'refused') {
-      console.error(outcome.message);
-      return REFUSED_EXIT;
+    /* Measured from the moment the command starts, not while it waits for its place. */
+    let outside: OutsideQueueEntry[] | undefined;
+    const execute: typeof runNodeRunCommand = async (...command) => {
+      const watch = await watchOutsideQueue();
+      try {
+        return await runNodeRunCommand(...command);
+      } finally {
+        outside = await watch?.stop();
+      }
+    };
+    /*
+     * A retry inside one place holds it between the attempts: measured, a place held 52 minutes for
+     * 30 minutes of build while another project's gate waited 34. Each attempt is its own run, so
+     * the place goes back when the command ends and the next attempt stands in the line again.
+     */
+    const attempts = parsed.attempts ?? 1;
+    for (let attempt = 1; ; attempt++) {
+      let outcome: Awaited<ReturnType<typeof run>>;
+      try {
+        outcome = await run({
+          ...identity,
+          argv,
+          runtimeMaxSeconds: RUNTIME_MAX_SECONDS,
+          ...(parsed.wait ? { wait: parsed.wait } : {}),
+          report,
+          deps: { execute },
+        });
+      } finally {
+        reportOutsideQueue(outside, report);
+      }
+      if (outcome.status === 'refused') {
+        console.error(outcome.message);
+        return REFUSED_EXIT;
+      }
+      if (outcome.exitCode === 0 || attempt >= attempts) return outcome.exitCode;
+      report(
+        `→ attempt ${attempt} of ${attempts} exited ${outcome.exitCode}; the place is given back and attempt ${attempt + 1} stands in the line again`,
+      );
     }
-    return outcome.exitCode;
   } catch (error) {
     /* SIGTERM or SIGHUP to this runner stopped the command: the code a shell reports for it, in either mode. */
     if (error instanceof TerminalCommandSignal) return signalExitStatus(error.signal);
@@ -217,6 +275,19 @@ export async function runNodePlaceCli(
     );
     return INTERRUPTED_EXIT;
   }
+}
+
+/**
+ * What ran outside the queue while this run did. Said on every outcome: a timeout reads it as the
+ * cause, and a pass that ran beside it reads it as a measurement taken on a busy node.
+ */
+function reportOutsideQueue(
+  found: readonly OutsideQueueEntry[] | undefined,
+  report: (line: string) => void,
+): void {
+  if (!found || found.length === 0) return;
+  report('→ outside the queue while this ran, heavy work held no run place:');
+  for (const line of describeOutsideQueue(found)) report(`  ${line}`);
 }
 
 if (import.meta.main) process.exit(await runNodePlaceCli(Bun.argv.slice(2)));

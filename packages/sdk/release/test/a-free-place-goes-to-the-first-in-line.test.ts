@@ -54,6 +54,8 @@ async function nodeWithLine(alive: Set<number>) {
       concurrentRuns: 1,
       label,
       ...(waitId === undefined ? {} : { waitId }),
+      /* Ten minutes after the earliest wait below began: nobody has stood long enough to age. */
+      now: () => new Date('2026-11-28T00:10:00Z'),
       ...probe,
     });
   return { root, probe, wait, admit };

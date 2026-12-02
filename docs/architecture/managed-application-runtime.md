@@ -77,6 +77,13 @@ engine as before. No module is loaded by a path computed at run time. A project 
 `runner.ts`. The runner stays because the node executes a bundle that must import the declaration
 statically, and its directory is what marks a change as a change to the release control plane.
 
+What a project does around its deploy is declared beside it, not in a deploy entry of its own:
+`beforeDeploy({ args, projectRoot })` runs before `deploy` starts, with the deploy's arguments, and
+throwing refuses the deploy (binaries the checkout must hold); `afterVerifiedDeploy({ result,
+projectRoot })` runs once a deploy has succeeded and been verified (publishing a CLI, telling a search
+engine), and its failure is the command's exit status 1 with its message while the release stands. A
+step that must not fail the run catches its own error.
+
 ## Runtime modes
 
 - `pm2` binds one exact declared PM2 target and process name. It permits adoption without a

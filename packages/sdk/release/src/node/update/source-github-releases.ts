@@ -178,11 +178,14 @@ export function normalizeGithubRepository(repository: string): string {
 }
 
 /**
- * Fetch the latest GitHub Release metadata and verify `SHA256SUMS` against `SHA256SUMS.sig`
- * using the trusted Ed25519 public key. Does not download the release archive.
+ * Fetch the latest GitHub Release metadata, or that of `version` when one is named, and verify
+ * `SHA256SUMS` against `SHA256SUMS.sig` using the trusted Ed25519 public key. Does not download
+ * the release archive.
  */
 export async function readGithubReleaseHead(input: {
   source: GithubReleasesNodeUpdateSource;
+  /** A release other than the latest: its tag `v<version>` is read and must carry that version. */
+  version?: string;
   stateRoot?: string;
   now?: Date;
   signal?: AbortSignal;
@@ -208,7 +211,12 @@ export async function readGithubReleaseHead(input: {
       });
     }
     const metadataBytes = await fetchBoundedWithRedirects({
-      url: new URL(`repos/${repository}/releases/latest`, apiBase),
+      url: new URL(
+        input.version === undefined
+          ? `repos/${repository}/releases/latest`
+          : `repos/${repository}/releases/tags/v${input.version}`,
+        apiBase,
+      ),
       maxBytes: NODE_UPDATE_METADATA_MAX_BYTES,
       allowLoopbackHttp,
       accept: 'application/vnd.github+json',
@@ -236,6 +244,11 @@ export async function readGithubReleaseHead(input: {
       });
     }
     const version = parsedVersion.data;
+    if (input.version !== undefined && version !== input.version)
+      throw new NodeUpdateRefusal('source-verification', {
+        qualifier: 'invalid-release-metadata',
+        cause: new Error(`release ${release.tag_name} answered for v${input.version}`),
+      });
     const archiveName = packageArchiveName(DEVKIT_PACKAGE_NAME, version);
     const assetByName = new Map(release.assets.map((asset) => [asset.name, asset]));
     const sumsAsset = assetByName.get('SHA256SUMS');

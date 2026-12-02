@@ -91,6 +91,8 @@ export async function runLocalReleaseCheck(input: {
   projectRoot: string;
   /** Tests may isolate cache state; consumer CLI never supplies this. */
   localStateRoot?: string;
+  /** The machine whose origin profile decides where a clone's archive comes from; this machine by default. */
+  profileInput?: Parameters<typeof restoreDevkitArchive>[0]['profileInput'];
   signal?: AbortSignal;
   /**
    * `node`: build in the frame the node declares for releases, when this process can open it.
@@ -252,7 +254,11 @@ async function checkLocalCandidate(
       timeoutMs: STAGE_COMMAND_CEILING_MS,
     });
     await linkOwnerLocalEnvironment(input.project, ownerRoot, candidate);
-    await restoreDevkitArchive({ root: candidate, clonedFrom: ownerRoot });
+    await restoreDevkitArchive({
+      root: candidate,
+      clonedFrom: ownerRoot,
+      ...(input.profileInput === undefined ? {} : { profileInput: input.profileInput }),
+    });
 
     const localStateRoot =
       input.localStateRoot ?? path.join(localCheckCacheRoot(), input.project.id);

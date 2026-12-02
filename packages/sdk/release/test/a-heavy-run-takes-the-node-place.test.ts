@@ -438,6 +438,8 @@ describe('the devkit-run command line', () => {
       parseRunArguments([
         '--label',
         'suite',
+        '--kind',
+        'test',
         '--wait',
         '900',
         '--',
@@ -447,47 +449,154 @@ describe('the devkit-run command line', () => {
       ]),
     ).toEqual({
       label: 'suite',
+      kind: 'test',
       wait: { seconds: 900 },
       argv: ['bun', 'test', '--wait'],
     });
   });
 
+  test('a run that names no kind is refused before it stands in any line', async () => {
+    expect(() => parseRunArguments(['--label', 'suite', '--', 'true'])).toThrow(
+      'run-kind-missing: --kind says what the run is, one of quality|gate|verify|release|build|test|acceptance',
+    );
+    let asked = 0;
+    expect(
+      await runNodePlaceCli(['--label', 'suite', '--', 'true'], async () => {
+        asked += 1;
+        return { status: 'ran', exitCode: 0 };
+      }),
+    ).toBe(64);
+    expect(asked).toBe(0);
+    expect(
+      parseRunArguments([
+        '--label',
+        'suite',
+        '--kind',
+        'build',
+        '--task',
+        'example:2026-01-01-a-task.md',
+        '--attempts',
+        '3',
+        '--',
+        'true',
+      ]),
+    ).toEqual({
+      label: 'suite',
+      kind: 'build',
+      task: 'example:2026-01-01-a-task.md',
+      attempts: 3,
+      argv: ['true'],
+    });
+  });
+
+  test('each attempt of a failing command is a run of its own', async () => {
+    const asked: unknown[] = [];
+    const codes = [65, 65, 0];
+    expect(
+      await runNodePlaceCli(
+        ['--label', 'build', '--kind', 'build', '--attempts', '3', '--', 'make'],
+        async (input) => {
+          asked.push({ label: input.label, kind: input.kind, argv: input.argv });
+          return { status: 'ran', exitCode: codes.shift() ?? 0 };
+        },
+      ),
+    ).toBe(0);
+    /* Three runs, so three times in the node's line: the place is free between them. */
+    expect(asked).toHaveLength(3);
+    const refusedAfterFailure = [65];
+    expect(
+      await runNodePlaceCli(
+        ['--label', 'build', '--kind', 'build', '--attempts', '2', '--', 'make'],
+        async () => {
+          const code = refusedAfterFailure.shift();
+          return code === undefined
+            ? { status: 'refused', message: 'run-admission-full: …' }
+            : { status: 'ran', exitCode: code };
+        },
+      ),
+    ).toBe(75);
+  });
+
   test('observation is an option of the runner only before the separator', () => {
     expect(
-      parseRunArguments(['--observe-only', '--label', 'gate', '--', 'bun', '--wait']),
-    ).toEqual({ label: 'gate', observeOnly: true, argv: ['bun', '--wait'] });
+      parseRunArguments([
+        '--observe-only',
+        '--label',
+        'gate',
+        '--kind',
+        'test',
+        '--',
+        'bun',
+        '--wait',
+      ]),
+    ).toEqual({
+      label: 'gate',
+      kind: 'test',
+      observeOnly: true,
+      argv: ['bun', '--wait'],
+    });
     expect(
-      parseRunArguments(['--label', 'suite', '--', 'bun', '--observe-only']),
-    ).toEqual({ label: 'suite', argv: ['bun', '--observe-only'] });
+      parseRunArguments([
+        '--label',
+        'suite',
+        '--kind',
+        'test',
+        '--',
+        'bun',
+        '--observe-only',
+      ]),
+    ).toEqual({ label: 'suite', kind: 'test', argv: ['bun', '--observe-only'] });
   });
 
   test.each([
     [['bun', 'test'], 'the command follows "--"'],
-    [['--label', 'suite', '--'], 'no command follows "--"'],
+    [['--label', 'suite', '--kind', 'test', '--'], 'no command follows "--"'],
     [['--', 'bun'], '--label names the run'],
-    [['--label', 'Suite!', '--', 'bun'], 'refused: --label Suite!'],
-    [['--label', 'suite', '--wait', 'soon', '--', 'bun'], 'refused: --wait soon'],
+    [['--label', 'Suite!', '--kind', 'test', '--', 'bun'], 'refused: --label Suite!'],
     [
-      ['--label', 'suite', '--observe-only', '--wait', '60', '--', 'bun'],
+      ['--label', 'suite', '--kind', 'test', '--wait', 'soon', '--', 'bun'],
+      'refused: --wait soon',
+    ],
+    [
+      [
+        '--label',
+        'suite',
+        '--kind',
+        'test',
+        '--observe-only',
+        '--wait',
+        '60',
+        '--',
+        'bun',
+      ],
       '--observe-only takes no place',
     ],
-    [['--label', 'suite', '--no-wait', '--wait', '60', '--', 'bun'], 'one choice'],
+    [
+      ['--label', 'suite', '--kind', 'test', '--no-wait', '--wait', '60', '--', 'bun'],
+      'one choice',
+    ],
   ])('%j is a usage error', (args, reason) => {
     expect(() => parseRunArguments(args)).toThrow(reason);
   });
 
   test("a refused run exits 75, the command's own code passes through", async () => {
     expect(
-      await runNodePlaceCli(['--label', 'suite', '--', 'bun'], async () => ({
-        status: 'refused',
-        message: FULL,
-      })),
+      await runNodePlaceCli(
+        ['--label', 'suite', '--kind', 'test', '--', 'bun'],
+        async () => ({
+          status: 'refused',
+          message: FULL,
+        }),
+      ),
     ).toBe(75);
     expect(
-      await runNodePlaceCli(['--label', 'suite', '--', 'bun'], async () => ({
-        status: 'ran',
-        exitCode: 9,
-      })),
+      await runNodePlaceCli(
+        ['--label', 'suite', '--kind', 'test', '--', 'bun'],
+        async () => ({
+          status: 'ran',
+          exitCode: 9,
+        }),
+      ),
     ).toBe(9);
     expect(await runNodePlaceCli(['bun'])).toBe(64);
   });
@@ -495,14 +604,14 @@ describe('the devkit-run command line', () => {
   test('an interruption in the line for the place exits 130, and any other failure stays a failure', async () => {
     expect(
       await runNodePlaceCli(
-        ['--label', 'suite', '--wait', '60', '--', 'bun'],
+        ['--label', 'suite', '--kind', 'test', '--wait', '60', '--', 'bun'],
         async () => {
           throw new NodeRunInterruptedError();
         },
       ),
     ).toBe(130);
     await expect(
-      runNodePlaceCli(['--label', 'suite', '--', 'bun'], async () => {
+      runNodePlaceCli(['--label', 'suite', '--kind', 'test', '--', 'bun'], async () => {
         throw new Error('node-run-interrupted');
       }),
     ).rejects.toThrow('node-run-interrupted');

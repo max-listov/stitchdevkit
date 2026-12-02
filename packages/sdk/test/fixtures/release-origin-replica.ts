@@ -7,12 +7,12 @@ import {
   type DevKitPackageName,
   fileSha256,
   generateReleaseOriginIdentity,
-  publishReleaseOriginVersion,
   readReleaseOriginPrivateKey,
   readReleaseOriginPublicKey,
   stageReleaseOrigin,
-  updateReleaseOriginChannel,
 } from '../../src/index.ts';
+import { publishReleaseOriginVersion } from '../../src/release-origin-publish.ts';
+import { updateReleaseOriginChannel } from './release-origin-channel.ts';
 
 /** The replicas this module hands out are removed after the test that asked for them. */
 const tempRoot = temporaryRoots();

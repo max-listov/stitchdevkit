@@ -31,8 +31,14 @@ In this mode:
   declaration and operational declarations without requiring `.devkit/dependencies.json`. Both
   `devkit-doctor --help` and `devkit-verify --help` print usage and exit `0`;
 - `devkit consumer-update [consumer-root] [--version X.Y.Z] [--check]` on a host configured with
-  `surfaceUpdateSource.kind === 'github-releases'` and no local `origin-profile.json` resolves the
-  target version from `--version` or the Ed25519-verified GitHub Release head, atomically migrates
+  `surfaceUpdateSource.kind === 'github-releases'` and no local `origin-profile.json` reads the
+  Ed25519-verified GitHub Release of `--version` (its tag `v<version>`) or the latest one, and
+  installs only the archive that release signed: before anything changes it downloads the registry's
+  archive for that version and refuses it as `consumer-update-npm-archive-not-signed` unless its
+  SHA-256 is the one in the signed `SHA256SUMS` (and as `consumer-update-npm-integrity-mismatch`
+  unless its SHA-512 is the integrity the registry declares), and after the install it refuses a
+  `bun.lock` whose integrity is not that archive's (`consumer-update-npm-lock-integrity-mismatch`,
+  rolled back). It then atomically migrates
   legacy `origin-suite` manifests (retiring `.devkit/dependencies.json` and the receipt-owned archive
   while refusing unowned files in `.devkit/archives/`) or updates existing npm exact pins, runs
   `bun install` + `--frozen-lockfile` under `.devkit/update.lock` with full rollback on failure,
@@ -564,9 +570,9 @@ devkit-update /path/to/consumer \
   --digest <expected-suite-digest> --dry-run
 ```
 
-The GitHub Release remains an explicit mirror. `--github-fallback` allows the fallback separately and
-writes it into the consumer receipt; without this flag any internal-origin refusal stops the update
-before consumer mutation.
+A suite comes only from a signed origin: any internal-origin refusal stops the update before consumer
+mutation. The public GitHub Release holds the signed npm archive and never a suite, so it is not a
+second place to read one.
 
 ### Default origin profile
 
@@ -606,7 +612,7 @@ The maintainer-side low-level path separates fetching a suite from its preview. 
 a locally packed or already downloaded suite; apply goes through the native owner:
 
 ```bash
-bun run consumer:fetch vX.Y.Z
+bun run consumer:fetch vX.Y.Z --origin /srv/stitchdevkit-origin --trust-key /etc/stitchdevkit/origin-public.pem
 bun run consumer:update /path/to/consumer --suite /tmp/devkit-vX.Y.Z/stitchdevkit-X.Y.Z.manifest.json --dry-run
 ```
 
@@ -901,7 +907,7 @@ A maintainer can separately look at the plan of a suite already lying on disk
 (usually one just packed from this checkout). These commands do not apply the update:
 
 ```bash
-bun run consumer:fetch vX.Y.Z
+bun run consumer:fetch vX.Y.Z --origin /srv/stitchdevkit-origin --trust-key /etc/stitchdevkit/origin-public.pem
 bun run consumer:update /path/to/consumer --suite /tmp/devkit-vX.Y.Z/stitchdevkit-X.Y.Z.manifest.json --dry-run
 ```
 
@@ -985,3 +991,21 @@ confirm a foreign production contract on the consumer's behalf.
 The full production-release adoption contract, lifecycle, transports, probes, immutable
 runner delivery, parity gate and recovery policy are described in
 [`release-adoption.md`](./release-adoption.md).
+
+## The dependency store holds only what is installed
+
+Bun's isolated linker keeps one directory per package version under `node_modules/.bun` and never
+removes one: after an update of a dependency both versions stay, through a frozen reinstall too
+(Bun 1.4.5). On a node that takes a new version of a dependency every day the store is mostly
+history: measured in one project, 6.7 GiB in 1021 entries no lockfile names against 2.2 GiB
+installed.
+
+`devkit dependency-store [root] [--check]` removes that history, and `devkit consumer-update` does
+the same after its install. An entry goes only when both are true: `bun.lock` does not name its
+package at its version, and no link reaches it — from the `node_modules` of the project or of a
+workspace package, from the store's hoisted links, or from an entry that is itself kept. Either
+alone is not enough: a source the lockfile writes in another form (a git repository, a tarball) is
+kept by the link that installs it, and a link nobody cleaned is not what makes a version
+installed. `--check` reports what would go and removes nothing; a project without an isolated
+store or without a lockfile is left alone, because without a lockfile nothing says what is
+installed.

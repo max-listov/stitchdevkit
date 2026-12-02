@@ -4,7 +4,7 @@ description: Stable identity, durable journal, lifecycle events, verified verdic
 type: architecture
 status: active
 created: 2026-08-22
-updated: 2026-11-28 10:40 +08:00
+updated: 2026-12-02 13:10 +08:00
 ---
 
 # Release observation
@@ -125,23 +125,20 @@ failure after it is not rolled back at all, because a published version is not w
 the next one. This is the opposite of a deployment in reversibility, not a part of it.
 
 **The stages are declared by the run, not by a vocabulary.** At one consumer a publication is `gate · commit · push ·
-certify · tag · publish · attest`; at DevKit itself `candidate-sealed … release-verified`, nine
-stages with no overlap. Any closed enum that fits one lies about the other; a page
+certify · tag · publish · attest`; at DevKit itself `candidate · ci · gates · evidence · commit · tag ·
+push · assemble · github-release · npm · verify · publish-release · node-update · status`, fourteen
+stages of which three share a name with the other list. Any closed enum that fits one lies about the other; a page
 that draws the list the run declared is strictly better informed than a page that draws a list
 it assumed.
 
 **The run says why it failed and what it was released for.** A transition carries `detail` (up to 512
 characters, `PUBLICATION_STAGE_DETAIL_MAX`) — the publisher's words about the stage; the reader folds it
-into `stages[].detail`. The DevKit release transaction puts `publicationFailureDetail(message)` into a
-failed transition: the failed command and the names of the failed tests, or the first line of another
-refusal. The full cause stays in the transaction's `failures/` and in the `node-publications/v1` row
-(`detail`, up to 2000 characters). Every transition also carries `releaseIntent` — a declaration of the
-same shape as an application release's `release-intent`: the goal is the message of the candidate commit
-(`--gates-only --message`), the work items are the `--work-items` note on the candidate: `declared` with
-the list, `none` with an empty list. The release backlog lies outside this repository, so the list is
-declared by the operator, and a message without it is an argument-parsing refusal; without a note (a
-clean-tree release without a message) the work items are `not-provided`
-(`scripts/release-transaction/publication-intent.ts`).
+into `stages[].detail`. `conductPublication` puts `publicationFailureDetail(message)` into a failed
+transition; in DevKit's own release (`bun run release`) the message is the stage's command and its exit
+code, and the cause is the stage's own output. A transition may also carry `releaseIntent` — a
+declaration of the same shape as an application release's `release-intent`: the goal and the work
+items the run was released for (`declared` with the list, `none` with an empty list, `not-provided`).
+DevKit's own release declares none.
 The transition schema is strict: a reader older than 0.205.0 skips a transition with these fields.
 
 `publication-observe` is the write entry point: one transition per call, so that a run in flight is seen as
@@ -191,19 +188,13 @@ and carries the CI run as evidence.
 A run's duration is a sum of what was measured, or nothing. A partial sum presented as a total looks like
 an answer and is one only by accident.
 
-The canonical DevKit transaction projects every saved transition into the same journal at once:
-the tool cannot ask consumers to publish their runs where it does not publish its own.
-The projection claims nothing new — every field is taken from state already written by the canonical
-transaction, and a repeat after resume has the same event id and appends nothing. Unavailability of
-the operator journal does not change the release authority; post-release verification still requires
-that the terminal run be readable from the unified ledger.
+DevKit's own release writes every transition into the same journal as it happens, through
+`conductPublication` (`stitchdevkit/release/publication`), the conductor a consumer's publication
+uses: the tool cannot ask consumers to publish their runs where it does not publish its own. A
+transition the journal refuses is counted (`journalFailures`) and said, and does not stop the release.
 
-`bun run release:ledger` remains a bounded repair/backfill for historical transactions. The ordinary
-release conveyor does not call it and does not scan the whole history for the sake of one new transition.
-
-Backfill is a secondary reading of history: the canonical lane does not keep everything the publishing
-transaction knew (for example, the release intent), and a record in the journal may have been made under a
-previous publication identity, a previous payload format, or twice within milliseconds. So a transition
+An import of recorded history meets records made under a previous publication identity, a previous
+payload format, or twice within milliseconds. So a transition
 the journal already holds under the same event id is recognized by the facts of the transition — run,
 commit, moment, version, tag, stage, state, place in the plan — and stays as written; observations of one
 transition are grouped by event id, and a new one is written by the first. A record with other facts is
@@ -632,6 +623,14 @@ downtime; incomplete windows and observer errors keep `interruptionMs: null`. Th
 requires ready + unready counts to equal the total sample count, intervals to be chronological and
 inside coverage, and `interruptionMs` to equal their exact duration sum.
 
+A project whose public path is a set of HTTP addresses does not write the sampler:
+`httpAvailabilityMeasurement({ probeId, targets: [{ id, url, status?, body? }], sampleIntervalMs, preWindowMs, postWindowMs, timeoutMs, requestTimeoutMs? })`
+from `stitchdevkit/release` samples every target in parallel, uncached and without following redirects,
+each request under its own deadline (700 ms when not named), and is `ready` when each answers the
+expected status (200) and, when `body` is a schema, a JSON body it accepts; otherwise the reason names
+each failing target with its status or the class of the transport failure. `sampleHttpTargets` is the
+same sample for a project that reads that health between releases.
+
 A sampler answers `'ready' | 'unready'` or `{ status, reason }`. The reason is the probe's own
 account of the failure, bounded at 200 characters and four per outage, deduplicated and taken from
 the onset; it is attached to the interval it explains and discarded beside `ready`, where it would
@@ -691,13 +690,14 @@ heartbeat events and remains ordinary emptiness.
 
 ## Owner suite publication lane
 
-The application-deployment journal above is separate from canonical StitchDevKit suite
-publication. Owner publication uses the exported `canonical-release-transaction-event/v1`
-contract and fixed `release:observation` readers documented in
-[`release-origin.md`](release-origin.md). Both lanes are evidence-only and use opaque cursors, but
-their identities and receipts are never interchangeable: application events bind an attempt and
-production project, while owner events bind the suite transaction invocation, candidate SHA and
-signed internal-origin channel.
+The application-deployment journal above is separate from the records of a root-owned owner
+transaction that publishes a suite into an internal origin. Those use the exported
+`canonical-release-transaction-event/v1` contract, and a node reads what such a transaction left
+([`release-origin.md`](release-origin.md), "Owner transaction records on a node"). Both lanes are
+evidence-only and use opaque cursors, but their identities and receipts are never interchangeable:
+application events bind an attempt and production project, while owner events bind the suite
+transaction invocation, candidate SHA and signed internal-origin channel. DevKit's own release
+writes to the publication journal, not to the owner lane.
 
 ## Node delivery index
 

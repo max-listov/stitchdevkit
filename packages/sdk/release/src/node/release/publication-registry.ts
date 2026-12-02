@@ -1,14 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
-import { writeFileAtomic } from 'stitchkit/files';
 import { z } from 'zod';
-import {
-  canonicalJson,
-  GitShaSchema,
-  mkdirExactMode,
-  parseJsonOrNull,
-  presenceOf,
-} from '../../../../src/index.ts';
+import { GitShaSchema, parseJsonOrNull, presenceOf } from '../../../../src/index.ts';
 
 /**
  * The suite's own publications, on the node that produced them.
@@ -31,7 +24,7 @@ import {
  * the interesting half: a publication that stops at a boundary is the thing
  * nobody could see without reading files as root.
  */
-const NodePublicationSchema = z.strictObject({
+export const NodePublicationSchema = z.strictObject({
   version: z.string().min(1),
   candidateSha: GitShaSchema,
   channel: z.string().min(1),
@@ -46,8 +39,6 @@ const NodePublicationSchema = z.strictObject({
   /** Why it stopped, when it stopped. Empty is a publication that did not. */
   detail: z.string().optional(),
 });
-export type NodePublication = z.infer<typeof NodePublicationSchema>;
-
 export const NodePublicationRegistrySchema = z.strictObject({
   schema: z.literal('node-publications/v1'),
   revision: z.number().int().nonnegative(),
@@ -61,10 +52,7 @@ const EMPTY: NodePublicationRegistry = {
   publications: [],
 };
 
-/** How many publications the node keeps. A feed, not an archive. */
-export const RETAINED_PUBLICATIONS = 50;
-
-function nodePublicationRegistryFile(stateRoot: string): string {
+export function nodePublicationRegistryFile(stateRoot: string): string {
   if (!path.isAbsolute(stateRoot)) throw new Error('node state root must be absolute');
   return path.join(stateRoot, 'runtime', 'publications.json');
 }
@@ -87,34 +75,4 @@ export async function readNodePublications(
   const parsed = NodePublicationRegistrySchema.safeParse(parseJsonOrNull(read.value));
   if (!parsed.success) throw new Error(`node-publication-registry-corrupt: ${target}`);
   return parsed.data;
-}
-
-/**
- * Record one publication, newest first, replacing the row for a version that is
- * being attempted again.
- *
- * Replacing rather than appending is what makes the feed readable: a version
- * retried after a corrected candidate has one outcome, not a pile of attempts
- * whose order a reader has to reconstruct.
- */
-export async function recordNodePublication(input: {
-  stateRoot: string;
-  publication: NodePublication;
-}): Promise<NodePublicationRegistry> {
-  const current = await readNodePublications(input.stateRoot);
-  const publications = [
-    NodePublicationSchema.parse(input.publication),
-    ...current.publications.filter(
-      (entry) => entry.version !== input.publication.version,
-    ),
-  ].slice(0, RETAINED_PUBLICATIONS);
-  const next = NodePublicationRegistrySchema.parse({
-    schema: 'node-publications/v1',
-    revision: current.revision + 1,
-    publications,
-  });
-  const target = nodePublicationRegistryFile(input.stateRoot);
-  await mkdirExactMode(path.dirname(target), { mode: 0o750, recursive: true });
-  await writeFileAtomic(target, `${canonicalJson(next)}\n`, { mode: 0o644 });
-  return next;
 }

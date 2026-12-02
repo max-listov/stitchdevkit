@@ -9,20 +9,18 @@ import {
 import { consumerReleaseTooOld } from './receipt-layout.ts';
 
 /** Where the proposed suite came from. Never inferred, always carried. */
-export type UpdateTargetProvenance = 'explicit-tag' | 'signed-origin' | 'mirror';
+export type UpdateTargetProvenance = 'explicit-tag' | 'signed-origin';
 
-/** Why the machine is or is not bound to a signed origin. */
-type DefaultOriginState = 'installed' | 'explicit' | 'missing' | 'corrupt';
+/** Whose binding names the signed origin: the machine's profile, or the command's arguments. */
+type DefaultOriginState = 'installed' | 'explicit';
 
 export interface UpdateTargetResolution {
   tag: string;
   version: string;
   provenance: UpdateTargetProvenance;
   defaultOrigin: DefaultOriginState;
-  originRoot: string | null;
-  publicKeyPem: string | null;
-  /** Present when the machine is bound but the binding could not be honoured. */
-  detail: string | null;
+  originRoot: string;
+  publicKeyPem: string;
 }
 
 type DowngradeVerdict =
@@ -110,12 +108,29 @@ export async function readConsumerSuiteIdentity(
 }
 
 /**
- * Choose where the default update reads from, and say so out loud.
+ * The sentence for a machine with no usable signed origin.
+ *
+ * A suite comes only from a signed origin: the public GitHub Release holds the
+ * npm archive, not a suite, so there is nowhere else to read one from.
+ */
+function noOriginRefusal(
+  outcome: Exclude<ConsumerOriginProfileOutcome, { status: 'installed' }>,
+): Error {
+  const why =
+    outcome.status === 'corrupt'
+      ? `the signed origin profile cannot be used: ${outcome.detail} (${outcome.profilePath})`
+      : `this machine has no signed origin profile at ${outcome.profilePath}`;
+  return new Error(
+    `origin-unavailable: ${why}. Install one, or pass --origin with --trust-key; a project that installs DevKit from npm updates it with its package manager.`,
+  );
+}
+
+/**
+ * Choose where the update reads from, and say so out loud.
  *
  * The order is fixed: an exact tag wins, then an explicitly passed origin, then
- * the machine's own origin profile, then the mirror. Every branch reports which
- * one answered, because the failure this exists to prevent looked exactly like
- * success.
+ * the machine's own origin profile. Every branch reports which one answered,
+ * because the failure this exists to prevent looked exactly like success.
  */
 export async function resolveUpdateTarget(input: {
   explicitTag?: string | undefined;
@@ -125,106 +140,54 @@ export async function resolveUpdateTarget(input: {
     originRoot: string;
     publicKeyPem: string;
   }) => Promise<string>;
-  resolveMirror: () => Promise<string>;
-  allowMirrorFallback?: boolean;
   profile?: () => Promise<ConsumerOriginProfileOutcome>;
 }): Promise<UpdateTargetResolution> {
   const tagVersion = (tag: string): string => (tag.startsWith('v') ? tag.slice(1) : tag);
-  if (input.explicitTag) {
-    if (input.explicitOriginRoot) {
-      return {
-        tag: input.explicitTag,
-        version: tagVersion(input.explicitTag),
-        provenance: 'explicit-tag',
-        defaultOrigin: 'explicit',
-        originRoot: input.explicitOriginRoot,
-        publicKeyPem: input.explicitPublicKeyPem ?? null,
-        detail: null,
-      };
-    }
-    /*
-     * A tag names the version, not where to fetch it. Without an origin it came
-     * from the public mirror even on a machine whose signed origin profile holds
-     * that exact tag — and the delegating updater passes exactly that: the tag
-     * its own resolution found in the profile, and no origin. So one command
-     * resolved from the signed origin, fetched from the mirror, and recorded a
-     * `github-release` receipt.
-     */
+  const explicit =
+    input.explicitOriginRoot && input.explicitPublicKeyPem
+      ? { originRoot: input.explicitOriginRoot, publicKeyPem: input.explicitPublicKeyPem }
+      : null;
+  /*
+   * A tag names the version, not where to fetch it: the delegating updater passes
+   * the tag its own resolution found in the profile, and no origin, so the
+   * machine's binding is where it is read from.
+   */
+  const bound = async (): Promise<{
+    binding: { originRoot: string; publicKeyPem: string };
+    defaultOrigin: DefaultOriginState;
+  }> => {
+    if (explicit) return { binding: explicit, defaultOrigin: 'explicit' };
     const outcome = await (input.profile ?? readConsumerOriginProfile)();
+    if (outcome.status !== 'installed') throw noOriginRefusal(outcome);
+    return {
+      binding: {
+        originRoot: outcome.profile.originRoot,
+        publicKeyPem: outcome.publicKeyPem,
+      },
+      defaultOrigin: 'installed',
+    };
+  };
+  const { binding, defaultOrigin } = await bound();
+  if (input.explicitTag) {
     return {
       tag: input.explicitTag,
       version: tagVersion(input.explicitTag),
       provenance: 'explicit-tag',
-      defaultOrigin: outcome.status === 'installed' ? 'installed' : 'explicit',
-      originRoot: outcome.status === 'installed' ? outcome.profile.originRoot : null,
-      publicKeyPem: outcome.status === 'installed' ? outcome.publicKeyPem : null,
-      detail: null,
+      defaultOrigin,
+      ...binding,
     };
   }
-  if (input.explicitOriginRoot && input.explicitPublicKeyPem) {
-    const binding = {
-      originRoot: input.explicitOriginRoot,
-      publicKeyPem: input.explicitPublicKeyPem,
-    };
-    try {
-      const tag = await input.resolveSignedOrigin(binding);
-      return {
-        tag,
-        version: tagVersion(tag),
-        provenance: 'signed-origin',
-        defaultOrigin: 'explicit',
-        originRoot: binding.originRoot,
-        publicKeyPem: binding.publicKeyPem,
-        detail: null,
-      };
-    } catch (error) {
-      if (!input.allowMirrorFallback) throw error;
-      const tag = await input.resolveMirror();
-      return {
-        tag,
-        version: tagVersion(tag),
-        provenance: 'mirror',
-        defaultOrigin: 'explicit',
-        originRoot: binding.originRoot,
-        publicKeyPem: binding.publicKeyPem,
-        detail: `signed origin unavailable: ${error instanceof Error ? error.message : String(error)}`,
-      };
-    }
-  }
-  const outcome = await (input.profile ?? readConsumerOriginProfile)();
-  if (outcome.status === 'installed') {
-    const binding = {
-      originRoot: outcome.profile.originRoot,
-      publicKeyPem: outcome.publicKeyPem,
-    };
-    /*
-     * A bound machine never falls through to the mirror on its own. The
-     * operator said where releases come from; an unavailable origin is a
-     * failure to report, not a reason to read somewhere else.
-     */
-    const tag = await input.resolveSignedOrigin(binding);
-    return {
-      tag,
-      version: tagVersion(tag),
-      provenance: 'signed-origin',
-      defaultOrigin: 'installed',
-      originRoot: binding.originRoot,
-      publicKeyPem: binding.publicKeyPem,
-      detail: null,
-    };
-  }
-  const tag = await input.resolveMirror();
+  /*
+   * The operator said where releases come from; an unavailable origin is a
+   * failure to report, not a reason to read somewhere else.
+   */
+  const tag = await input.resolveSignedOrigin(binding);
   return {
     tag,
     version: tagVersion(tag),
-    provenance: 'mirror',
-    defaultOrigin: outcome.status,
-    originRoot: null,
-    publicKeyPem: null,
-    detail:
-      outcome.status === 'corrupt'
-        ? `${outcome.detail} (${outcome.profilePath})`
-        : `no signed origin profile at ${outcome.profilePath}`,
+    provenance: 'signed-origin',
+    defaultOrigin,
+    ...binding,
   };
 }
 
@@ -278,14 +241,10 @@ export function describeDowngradeRefusal(verdict: {
   const source =
     verdict.provenance === 'signed-origin'
       ? 'the signed stable channel'
-      : verdict.provenance === 'mirror'
-        ? 'the public mirror'
-        : 'the exact tag you passed';
+      : 'the exact tag you passed';
   const remediation =
-    verdict.provenance === 'mirror' && verdict.defaultOrigin !== 'installed'
-      ? `\n  No signed origin profile is installed on this machine, so ${source} answered. Install one, or pass --origin with --trust-key.`
-      : verdict.provenance === 'explicit-tag'
-        ? '\n  Pass --allow-downgrade together with the exact tag to state the intent.'
-        : `\n  ${source} is behind this consumer. Publish the newer suite, or state an explicit downgrade intent.`;
+    verdict.provenance === 'explicit-tag'
+      ? '\n  Pass --allow-downgrade together with the exact tag to state the intent.'
+      : `\n  ${source} is behind this consumer. Publish the newer suite, or state an explicit downgrade intent.`;
   return `downgrade-refused: installed ${verdict.installedVersion}, ${source} resolved ${verdict.targetVersion}${verdict.channelVersion && verdict.channelVersion !== verdict.targetVersion ? ` (it offers ${verdict.channelVersion})` : ''}.${remediation}`;
 }

@@ -3,7 +3,7 @@ import { existsSync } from 'node:fs';
 import { writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
-import { DEVKIT_REPOSITORY } from '../../src/consumer-update/fetch.ts';
+import { DEVKIT_REPOSITORY } from '../../src/devkit-repository.ts';
 import { devkitPackageRoot } from '../../src/package-root.ts';
 import { readPassport } from '../src/passport.ts';
 import { PASSPORT_FILE } from '../src/passport-schema.ts';

@@ -29,6 +29,7 @@ import { ReleaseUsageError } from '../runner/release-usage-error.ts';
 import { isReleaseEngineCommand, runReleaseEngineCli } from '../runner/runner.ts';
 import { runStaticSiteFirstHostCommand } from '../static-site/static-site-first-host.ts';
 import type { StaticSiteRelease } from '../static-site/static-site-release.ts';
+import type { ReleaseCommandResult } from './result-schema.ts';
 
 /** The entry the node executes, relative to the project root: the file that calls this module. */
 const RELEASE_RUNNER_PATH = 'scripts/release/runner.ts';
@@ -155,6 +156,23 @@ interface ReleaseProjectDeclaration {
   releaseDeployConfig?: ReleaseDeployConfig;
   /** A desktop application this project signs, notarizes and publishes from the operator's Mac. */
   desktopRelease?: DesktopRelease;
+  /**
+   * What the project checks before `deploy` starts, with the deploy's own arguments: a binary the
+   * checkout must hold, a credential the release will need. Throwing refuses the deploy.
+   */
+  beforeDeploy?: (input: {
+    args: readonly string[];
+    projectRoot: string;
+  }) => void | Promise<void>;
+  /**
+   * What the project does once a deploy has succeeded and been verified: publish its CLI, tell a
+   * search engine. The release already stands; throwing makes the command exit 1 with its message.
+   * A step that must not fail the run catches its own error.
+   */
+  afterVerifiedDeploy?: (input: {
+    result: ReleaseCommandResult;
+    projectRoot: string;
+  }) => Promise<void>;
 }
 
 /**
@@ -246,6 +264,8 @@ export async function runReleaseProjectCommand(input: {
   write?: (line: string) => void;
   /** Where a refusal of the command line goes; standard error by default. */
   writeError?: (text: string) => void;
+  /** The deploy itself; the engine's own by default. */
+  deps?: { deploy?: typeof runDeployCli };
 }): Promise<void> {
   const write = input.write ?? console.log;
   const writeError = input.writeError ?? console.error;
@@ -295,6 +315,7 @@ async function dispatchReleaseProjectCommand(input: {
   artifactRoot?: string;
   usage: string;
   write?: (line: string) => void;
+  deps?: { deploy?: typeof runDeployCli };
 }): Promise<void> {
   const { declaration, projectRoot } = input;
   const deployOptions: ReleaseDeployConfigOptions = {
@@ -345,7 +366,22 @@ async function dispatchReleaseProjectCommand(input: {
   const config = releaseDeployConfigOf(declaration, projectRoot, deployOptions);
   await assertRunnerEntrypointInsideProject(config.projectRoot, config.runnerEntrypoint);
   if (command === 'deploy') {
-    await runDeployCli(config, rest);
+    await declaration.beforeDeploy?.({ args: rest, projectRoot });
+    const result = await (input.deps?.deploy ?? runDeployCli)(config, rest);
+    if (
+      declaration.afterVerifiedDeploy &&
+      result?.command === 'deploy' &&
+      result.status === 'succeeded'
+    ) {
+      try {
+        await declaration.afterVerifiedDeploy({ result, projectRoot });
+      } catch (error) {
+        console.error(
+          `after-verified-deploy failed: ${error instanceof Error ? error.message : String(error)}`,
+        );
+        process.exitCode = 1;
+      }
+    }
     return;
   }
   if (command === 'bundle') {

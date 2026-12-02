@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { mkdir, rm, writeFile } from 'node:fs/promises';
+import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import {
   breaksConsumers,
@@ -195,48 +195,7 @@ describe('a version that changes shape must say so where consumers look', () => 
   });
 });
 
-describe('the product a release reports itself under', () => {
-  test('a suite whose declaration does not name one is refused here, by name', async () => {
-    /*
-     * The field went missing from this repository's own declaration and the first
-     * thing to say so was five ledger tests deep in the suite, none of which named
-     * the field or the file. Readiness already reads this version's paperwork, so
-     * it is the cheap place to ask — one line, naming both.
-     */
-    const root = await publishedSuite('1.2.3');
-    await rm(path.join(root, '.passport.json'));
-    const readiness = await inspectReleaseReadiness(root);
-    expect(readiness.unnamedPublication).toContain('declares no .passport.json');
-    expect(releaseReadinessFailed(readiness)).toBe(true);
-    expect(describeReleaseReadiness(readiness).join('\n')).toContain(
-      'cannot say which project its publication belongs to',
-    );
-  });
-
-  test('a product key written as a repository key is refused as the wrong shape', async () => {
-    const root = await publishedSuite('1.2.3');
-    await writeFile(
-      path.join(root, '.passport.json'),
-      `${JSON.stringify(
-        {
-          schemaVersion: 1,
-          identity: { repositoryId: 'owner/suite', project: 'owner/suite' },
-        },
-        null,
-        2,
-      )}\n`,
-    );
-    const readiness = await inspectReleaseReadiness(root);
-    expect(readiness.unnamedPublication).toContain('carries no slash');
-    expect(releaseReadinessFailed(readiness)).toBe(true);
-  });
-
-  test('a declaration that names a product says nothing about readiness', async () => {
-    const root = await publishedSuite('1.2.3');
-    const readiness = await inspectReleaseReadiness(root);
-    expect(readiness.unnamedPublication).toBeNull();
-  });
-
+describe('the paperwork a release carries', () => {
   test('refuses an entry split by a blank line and a lock that lags the manifests', async () => {
     const root = await publishedSuite('1.2.3');
     expect(releaseReadinessFailed(await inspectReleaseReadiness(root))).toBe(false);

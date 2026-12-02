@@ -42,10 +42,6 @@ const ALLOWED: ReadonlyMap<string, string> = new Map([
     'test/stale-references.test.ts',
     'comment describing stale package script references to retired scopes',
   ],
-  [
-    'test/release-task-results-resume.test.ts',
-    'negative control asserting mismatched scoped package archive fails resume',
-  ],
   ['CLAUDE.md', 'historical incident note naming the former packages/release path'],
   [
     'scripts/coverage-floor.ts',

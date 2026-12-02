@@ -1,11 +1,10 @@
 #!/usr/bin/env bun
 import path from 'node:path';
-import { withFileFence } from '../packages/sdk/src/file-fence.ts';
-import { RELEASE_VERSION_PATTERN } from '../packages/sdk/src/release-version.ts';
 import { readCatalogs } from './status-catalog.ts';
 import { readChannels } from './status-channel.ts';
-import { footprintPlaces, ownerStateRoot, readFootprint } from './status-footprint.ts';
+import { footprintPlaces, readFootprint } from './status-footprint.ts';
 import type { Line } from './status-line.ts';
+import { outsideQueueLine } from './status-outside-queue.ts';
 import { releaseMemoryLine } from './status-release-memory.ts';
 import { run } from './status-run.ts';
 import { readSurfaces } from './status-surface.ts';
@@ -171,105 +170,6 @@ export function interpretTag(input: {
 }
 
 /**
- * Whether a transaction directory can still describe work in flight.
- *
- * Only a version the channel has not published can be: everything older is
- * archaeology, and the first version of this counted nine directories from
- * four months ago as unfinished work — the red that can never go green this
- * command exists to prevent. Names that are not versions at all (an
- * observation directory, an abandoned or failed run) describe no transaction.
- */
-export function inFlight(name: string, published: string): boolean {
-  if (!RELEASE_VERSION_PATTERN.test(name)) return false;
-  const order = (version: string) =>
-    version.split('.').map((part) => Number.parseInt(part, 10));
-  const [a = 0, b = 0, c = 0] = order(name);
-  const [x = 0, y = 0, z = 0] = order(published);
-  return a > x || (a === x && (b > y || (b === y && c >= z)));
-}
-
-/**
- * Whether a release transaction is in flight, and where it stopped.
- *
- * Only a transaction for a version the channel has not published can be in
- * flight; everything older is archaeology. The first version of this line
- * counted nine directories from four months ago as unfinished work, which is
- * the same failure it exists to catch — a red that can never go green teaches
- * a reader to stop looking.
- */
-async function transaction(published: string): Promise<Line> {
-  const listing = await run(['ls', '-1', '/var/lib/stitchdevkit/release-transactions'], {
-    privileged: true,
-  });
-  if (listing.code !== 0) {
-    return {
-      subject: 'release',
-      state: 'unknown',
-      detail: 'transaction state unreadable',
-    };
-  }
-  const live = listing.out.split('\n').filter((name) => inFlight(name, published));
-  const states = await Promise.all(
-    live.map(async (version) => {
-      const state = await run(
-        ['cat', `/var/lib/stitchdevkit/release-transactions/${version}/state.json`],
-        { privileged: true },
-      );
-      if (state.code !== 0) return `${version}: unreadable`;
-      const name = String(JSON.parse(state.out).state);
-      if (name === 'release-verified') return `${version}: ${name}`;
-      return `${version}: ${name}${await transactionControllerNote(
-        `/var/lib/stitchdevkit/release-transactions/${version}/transaction.lock`,
-      )}`;
-    }),
-  );
-  return interpretTransactions(states, published);
-}
-
-/**
- * Whether a controller still holds an unfinished transaction. A running controller holds
- * `transaction.lock` for its whole life and the kernel drops it when the controller dies, so a
- * lock this read can take is a transaction nobody is running: its state is where it stopped, not
- * where it is.
- */
-export async function transactionControllerNote(
-  lockFile: string,
-  fence: typeof withFileFence = withFileFence,
-): Promise<string> {
-  try {
-    const free = await fence({ lockFile, action: async () => true });
-    return free.acquired
-      ? ' — no controller runs it; the next release of this version or `bun run release:publish abandon <version>` settles it'
-      : '';
-  } catch (error) {
-    return ` (whether a controller runs it is unreadable: ${error instanceof Error ? error.message : String(error)})`;
-  }
-}
-
-/**
- * Whether anything the channel has not published is still unfinished.
- *
- * Named rather than counted: a count rises during a rollout and falls after
- * it without ever saying which version stopped where.
- */
-export function interpretTransactions(
-  states: readonly string[],
-  published: string,
-): Line {
-  const unfinished = states.filter((line) => !line.endsWith(': release-verified'));
-  return unfinished.length === 0
-    ? {
-        subject: 'release',
-        state: 'ok',
-        detail:
-          states.length === 0
-            ? 'nothing in flight'
-            : `${states.length} at or past ${published}, all verified`,
-      }
-    : { subject: 'release', state: 'bad', detail: unfinished.join('; ') };
-}
-
-/**
  * Room to publish. A release writes objects, and a full disk fails it late.
  *
  * Given its filesystem so the reading can be exercised: `--output=avail,pcent`
@@ -320,32 +220,22 @@ if (import.meta.main) {
     treeLines,
     tagLine,
     channelState,
-    transactionLine,
     surfaceLines,
     diskLine,
     footprintLine,
     catalogLine,
     releaseMemoryState,
+    outsideQueueState,
   ] = await Promise.all([
     tree(),
     tag(version.detail),
     channels,
-    channels.then(({ published }): Promise<Line> | Line =>
-      published === null
-        ? {
-            subject: 'release',
-            state: 'unknown',
-            detail: 'published version unreadable',
-          }
-        : transaction(published),
-    ),
     channels.then(({ published, nodes }) => readSurfaces(run, { published, nodes })),
     disk(),
-    ownerStateRoot().then((stateRoot) =>
-      readFootprint(footprintPlaces(Bun.env, stateRoot)),
-    ),
+    readFootprint(footprintPlaces(Bun.env)),
     channels.then(({ nodes }) => readCatalogs(run, nodes)),
     releaseMemoryLine(),
+    outsideQueueLine(),
   ]);
 
   const lines = [
@@ -353,12 +243,12 @@ if (import.meta.main) {
     ...treeLines,
     tagLine,
     ...channelState.lines,
-    transactionLine,
     ...surfaceLines,
     catalogLine,
     diskLine,
     footprintLine,
     releaseMemoryState,
+    outsideQueueState,
   ];
   const elapsed = ((Bun.nanoseconds() - started) / 1_000_000).toFixed(0);
   for (const line of lines) {

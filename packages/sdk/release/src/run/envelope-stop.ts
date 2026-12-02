@@ -200,29 +200,6 @@ export async function reconcileRunScopeState(input: {
   return { last, queries, deadlineExpired: true };
 }
 
-/** Read-only liveness check for a recorded run scope; fails closed as `unreadable`. */
-export async function observeRunEnvelopeScope(input: {
-  unit: string;
-  manager?: RunEnvelopeManager;
-  capture?: StageCapture;
-}): Promise<'gone' | 'live' | 'unreadable'> {
-  if (!RunScopeNameSchema.safeParse(input.unit).success) return 'unreadable';
-  const manager = input.manager ?? 'user';
-  const capture = input.capture ?? runStageCommand;
-  const observation = await observeScopeCommand(manager, capture, [
-    'show',
-    input.unit,
-    `--property=${SCOPE_STATE_PROPERTIES.join(',')}`,
-  ]);
-  if (observation.result === null) return 'unreadable';
-  if (scopeIsTerminal(observation.result.exitCode, observation.result.stdout))
-    return 'gone';
-  if (observation.result.exitCode !== 0) return 'unreadable';
-  const properties = scopeStateProperties(observation.result.stdout);
-  if (properties === null) return 'unreadable';
-  return scalarProperty(properties, 'LoadState') === 'loaded' ? 'live' : 'unreadable';
-}
-
 /** Kill a named owned scope; teardown always requires terminal manager state and an empty cgroup. */
 export async function stopRunEnvelopeScope(input: {
   unit: string;

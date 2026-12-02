@@ -322,7 +322,9 @@ setInterval(()=>{},1000);
         });
         expect(error.cause.cause).toBeInstanceOf(Error);
         if (!(error.cause.cause instanceof Error)) throw error.cause.cause;
-        expect(error.cause.cause.message).toBe('pm2-predecessor-binding-unproven: web');
+        expect(error.cause.cause.message).toStartWith(
+          'pm2-predecessor-binding-unproven: web; ',
+        );
       } else {
         expect(error.result.interruptionMs).toBeNull();
       }

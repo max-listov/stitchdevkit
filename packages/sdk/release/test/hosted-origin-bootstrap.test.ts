@@ -1,12 +1,13 @@
 import { expect, test } from 'bun:test';
 import { rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { promoteReleaseOrigin, updateReleaseOriginChannel } from 'stitchdevkit';
+import { promoteReleaseOrigin } from 'stitchdevkit';
 import {
   publishedAt,
   releaseOriginFixture,
   stagedOrigin,
 } from '../../../../test/fixtures/release-origin-suite.ts';
+import { updateReleaseOriginChannel } from '../../test/fixtures/release-origin-channel.ts';
 import { bootstrapHostedConsumerOrigin } from '../src/transports/hosted-origin.ts';
 
 test('hosted bootstrap accepts independently pinned origin and refuses foreign trust or coordinates', async () => {

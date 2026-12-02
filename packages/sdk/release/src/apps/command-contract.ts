@@ -8,6 +8,16 @@ import { type HostAppsSnapshot, HostAppsSnapshotSchema } from '../host-apps/cont
 import { HostAppsEventSchema } from '../host-apps/contract-events.ts';
 import type { createHostAppsOperator } from '../host-apps/operator.ts';
 import {
+  OutputWrittenAfterActivationSchema,
+  outputsWrittenAfterActivation,
+} from '../host-apps/output-writes.ts';
+import { readNodeRunPolicy } from '../node/run-policy.ts';
+import {
+  measureOutsideQueue,
+  OutsideQueueEntrySchema,
+  readOutsideQueuePolicy,
+} from '../run/outside-queue.ts';
+import {
   GitVersionCapabilitySchema,
   inspectGitVersionOutput,
   readGitVersionOutput,
@@ -72,7 +82,53 @@ export const HostAppsDoctorSchema = z.strictObject({
       reason: z.literal('sealed-under-another-identity'),
     }),
   ),
+  /**
+   * Serving output trees written after activation. The next release refuses to prove such a
+   * predecessor at `activate`; the doctor names the tree while the remedy is still cheap.
+   */
+  outputsWrittenAfterActivation: z.array(OutputWrittenAfterActivationSchema),
+  /**
+   * Heavy work holding no place in the node's run queue, measured over the window the node
+   * declares; `not-declared` where it declares no queue or no `outside-queue.json`.
+   */
+  outsideQueue: z.discriminatedUnion('status', [
+    z.strictObject({ status: z.literal('not-declared') }),
+    z.strictObject({ status: z.literal('unreadable'), reason: z.string().min(1) }),
+    z.strictObject({
+      status: z.literal('measured'),
+      windowSeconds: z.number().int().positive(),
+      cpuPercent: z.number().int().positive(),
+      entries: z.array(OutsideQueueEntrySchema),
+    }),
+  ]),
 });
+
+/** The node's queue and what it calls heavy outside it, measured once. */
+async function outsideQueueOfNode(
+  measure: typeof measureOutsideQueue,
+): Promise<z.infer<typeof HostAppsDoctorSchema>['outsideQueue']> {
+  let node: Awaited<ReturnType<typeof readNodeRunPolicy>>;
+  let policy: Awaited<ReturnType<typeof readOutsideQueuePolicy>> = null;
+  try {
+    node = await readNodeRunPolicy();
+    if (node?.policy.placement)
+      policy = await readOutsideQueuePolicy(node.policyDirectory);
+  } catch (error) {
+    /* A policy the doctor cannot read is a finding of its own, not a doctor that stops answering. */
+    return {
+      status: 'unreadable',
+      reason: error instanceof Error ? error.message : String(error),
+    };
+  }
+  const slice = node?.policy.placement?.slice;
+  if (!slice || policy === null) return { status: 'not-declared' };
+  return {
+    status: 'measured',
+    windowSeconds: policy.windowSeconds,
+    cpuPercent: policy.cpuPercent,
+    entries: await measure({ policy, slice }),
+  };
+}
 /**
  * The doctor's answer, built once for the command and the tool alike.
  *
@@ -86,11 +142,18 @@ export async function hostAppsDoctor(
     ReturnType<typeof createHostAppsOperator>,
     'snapshot' | 'eventEvidence' | 'pendingRestartIntents' | 'releasesOfAnotherIdentity'
   >,
-  options?: { gitVersion?: () => Promise<string | null> },
+  options?: {
+    gitVersion?: () => Promise<string | null>;
+    measureOutsideQueue?: typeof measureOutsideQueue;
+  },
 ): Promise<z.infer<typeof HostAppsDoctorSchema>> {
   const snapshot = await operator.snapshot();
   const eventEvidence = await operator.eventEvidence();
   const intents = new Set(await operator.pendingRestartIntents());
+  const written = await outputsWrittenAfterActivation(snapshot);
+  const outsideQueue = await outsideQueueOfNode(
+    options?.measureOutsideQueue ?? measureOutsideQueue,
+  );
   const git = inspectGitVersionOutput(
     await (options?.gitVersion ?? (() => readGitVersionOutput()))(),
   );
@@ -101,7 +164,10 @@ export async function hostAppsDoctor(
       eventEvidence.status === 'ok' &&
       git.status === 'supported' &&
       snapshot.rows.every((row) => row.state === 'running' || row.state === 'retired') &&
-      intents.size === 0
+      intents.size === 0 &&
+      written.length === 0 &&
+      (outsideQueue.status === 'not-declared' ||
+        (outsideQueue.status === 'measured' && outsideQueue.entries.length === 0))
         ? 'ok'
         : 'degraded',
     catalogRevision: snapshot.catalogRevision,
@@ -115,6 +181,8 @@ export async function hostAppsDoctor(
         reason: 'sealed-under-another-identity',
       }),
     ),
+    outputsWrittenAfterActivation: written,
+    outsideQueue,
   });
 }
 

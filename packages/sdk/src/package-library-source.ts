@@ -1,4 +1,4 @@
-import { cp, lstat, mkdir, readdir } from 'node:fs/promises';
+import { chmod, cp, lstat, mkdir, readdir } from 'node:fs/promises';
 import path from 'node:path';
 
 async function assertLibrarySource(source: string, ancestor = false): Promise<void> {
@@ -48,4 +48,25 @@ export async function stageLibrarySource(input: {
         return true;
       },
     });
+  await recordModesAsGitDoes(input.staged);
+}
+
+/**
+ * Give every staged file the mode Git records for it: executable or not, nothing else.
+ *
+ * A checkout edited from a shell with a private umask holds `rwx------` and `rw-------` files
+ * that Git calls the same as `rwxr-xr-x` and `rw-r--r--`. Copied as they are, they reach the
+ * archive unreadable to every other account, and the packed bin contract refuses a tree whose
+ * commit is fine: measured on a checkout whose seven CLI sources were 0700, `doctor-cli.js`
+ * failed `must be one executable regular file` outside the gate and passed inside it, where
+ * the snapshot already writes 755 and 644.
+ */
+async function recordModesAsGitDoes(directory: string): Promise<void> {
+  await chmod(directory, 0o755);
+  for (const entry of await readdir(directory, { withFileTypes: true })) {
+    const file = path.join(directory, entry.name);
+    if (entry.isDirectory()) await recordModesAsGitDoes(file);
+    else if (entry.isFile())
+      await chmod(file, (await lstat(file)).mode & 0o111 ? 0o755 : 0o644);
+  }
 }

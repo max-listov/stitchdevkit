@@ -6,14 +6,14 @@ import {
   type DevKitPackageName,
   fileSha256,
   generateReleaseOriginIdentity,
-  publishReleaseOriginVersion,
   readReleaseOriginPrivateKey,
   readReleaseOriginPublicKey,
   stageReleaseOrigin,
-  updateReleaseOriginChannel,
   writeConsumerOriginProfile,
 } from 'stitchdevkit';
 import { temporaryRoots } from '../../../../../test/fixtures/temp-root.ts';
+import { publishReleaseOriginVersion } from '../../../src/release-origin-publish.ts';
+import { updateReleaseOriginChannel } from '../../../test/fixtures/release-origin-channel.ts';
 
 /** The nodes this module hands out are removed after the test that asked for them. */
 const tempRoot = temporaryRoots();

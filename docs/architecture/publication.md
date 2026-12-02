@@ -4,7 +4,7 @@ description: History-free source snapshots, runtime license notices, dist-only n
 type: architecture
 status: active
 created: 2026-11-28 08:50 +08:00
-updated: 2026-12-02 01:34 +08:00
+updated: 2026-12-02 13:10 +08:00
 ---
 
 # Public publication pipeline and safeguards
@@ -106,9 +106,15 @@ so an accidental `npm publish` from the source checkout fails immediately with `
     existing pinned-key releases continue to verify without `release-keys.json` unless `--root-public-key`
     or a latched floor is active.
 - `.github/workflows/npm-publish.yml` is a manual `workflow_dispatch` workflow pinned to immutable
-  action commit SHAs. It runs in the `npm-production` GitHub Environment with `id-token: write`,
-  stages `dist/npm-package`, verifies `publication:guard` and publishes strictly from
-  `dist/npm-package` with `npm publish --provenance --access public`.
+  action commit SHAs, which `bun run release` dispatches on the tag's own ref while the GitHub
+  Release of that tag is still a draft. Its `release` job (`contents: write`, because a draft is
+  visible only with write access, and no repository code) downloads the draft's signed assets. Its
+  `publish` job runs in the `npm-production` GitHub Environment with `id-token: write`, checks out
+  the exact tag, verifies those assets with `bun run publication:guard-release` and runs
+  `bun scripts/release/npm-publish.ts`, which publishes the signed `stitchdevkit-<version>.tgz`
+  through `publishTrustedNpmPackages` instead of packing another. npm therefore serves the bytes the
+  release signed, with provenance naming `refs/tags/v<version>`, and the release is made public only
+  after `verify` has checked both ([release-suite.md](release-suite.md), "Publishing a release").
 - `stitchdevkit/release/npm` provides the shared, lightweight npm Trusted Publishing and provenance
   verification contract for single-package and multi-package releases (compatible with both Bun and
   pure Node ESM without pulling in the release engine, `bun:ffi` or quality modules):

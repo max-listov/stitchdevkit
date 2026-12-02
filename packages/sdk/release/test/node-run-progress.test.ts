@@ -332,6 +332,7 @@ describe('node run progress observation (run-progress/v1)', () => {
       'typescript coverage',
       'import boundary',
       'evidence',
+      'changelog',
     ]);
 
     /* Negative control: a broken TypeScript coverage file fails `typescript coverage` and records it. */
@@ -361,6 +362,7 @@ describe('node run progress observation (run-progress/v1)', () => {
       'typescript coverage',
       'import boundary',
       'evidence',
+      'changelog',
     ]);
 
     /* Fix the config and run again: previousSuccess still comes from run 1, not the failed run 2. */

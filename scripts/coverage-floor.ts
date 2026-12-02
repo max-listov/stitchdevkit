@@ -124,14 +124,6 @@ export const SUBPROCESS_ENTRY_POINTS = [
   'scripts/consumer-fetch.ts',
   'scripts/consumer-update.ts',
   'scripts/origin-publish.ts',
-  /* Privileged owner transaction processes are exercised as machine-level commands. */
-  'scripts/release-mirror.ts',
-  'scripts/release-transaction-observation.ts',
-  'scripts/release-rollback.ts',
-  'scripts/release-transaction.ts',
-  'scripts/release-transaction/engine.ts',
-  /* Compiled and exercised with invalid inputs by internal-release-operator.test.ts. */
-  'scripts/release-operator-cli.ts',
   /* This gate: it runs the suite, so the suite cannot import it. */
   'scripts/coverage-floor.ts',
   /* Runs an install and reads git state; it gates the suite rather than joining it. */

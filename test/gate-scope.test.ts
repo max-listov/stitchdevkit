@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { readFile, writeFile } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { stopRunScopeAfter } from '../packages/sdk/release/src/node/run-place.ts';
 import {
@@ -7,11 +7,7 @@ import {
   runEnvelopeUnitName,
 } from '../packages/sdk/release/src/run/envelope.ts';
 import { stopRunEnvelopeScope } from '../packages/sdk/release/src/run/envelope-stop.ts';
-import {
-  type GateScope,
-  reapRecordedGateScope,
-  runInRecordedScope,
-} from '../scripts/gate-scope.ts';
+import type { GateScope } from '../scripts/gate-scope.ts';
 import {
   AVAILABLE_RUN_MANAGER,
   MISSING_RUN_MANAGER,
@@ -122,129 +118,6 @@ describe('the scope a run opened is stopped on every outcome of the run', () => 
     expect(value).toBe('held');
     expect(stopped).toEqual([]);
   });
-});
-
-describe('a scope a killed transaction left behind is stopped by the next one', () => {
-  async function recordFile(): Promise<string> {
-    return path.join(await tempRoot('devkit-gate-scope-record-'), 'gate-scope.json');
-  }
-
-  test('the recorded unit is stopped by name and the record is gone', async () => {
-    const file = await recordFile();
-    await writeFile(file, JSON.stringify(SCOPE));
-    const { stopped, stop } = recordingStop({ status: 'stopped', unit: SCOPE.unit });
-    expect(await reapRecordedGateScope(file, stop)).toEqual(SCOPE);
-    expect(stopped).toEqual([SCOPE]);
-    expect(await Bun.file(file).exists()).toBe(false);
-  });
-
-  test('no record means nothing is stopped', async () => {
-    const { stopped, stop } = recordingStop({ status: 'stopped', unit: SCOPE.unit });
-    expect(await reapRecordedGateScope(await recordFile(), stop)).toBeNull();
-    expect(stopped).toEqual([]);
-  });
-
-  test('a record that cannot be read stops the transaction instead of being read as no record', async () => {
-    const file = await recordFile();
-    await writeFile(file, '{"unit": "not a scope"}');
-    const { stopped, stop } = recordingStop({ status: 'stopped', unit: SCOPE.unit });
-    await expect(reapRecordedGateScope(file, stop)).rejects.toThrow();
-    expect(stopped).toEqual([]);
-    expect(await Bun.file(file).exists()).toBe(true);
-  });
-
-  test('a leftover that cannot be stopped keeps its record', async () => {
-    const file = await recordFile();
-    await writeFile(file, JSON.stringify(SCOPE));
-    const { stop } = recordingStop({
-      status: 'unstoppable',
-      unit: SCOPE.unit,
-      detail: 'the manager refused',
-    });
-    await expect(reapRecordedGateScope(file, stop)).rejects.toThrow(
-      'run-scope-unstoppable',
-    );
-    expect(await Bun.file(file).exists()).toBe(true);
-  });
-
-  test('the scope is on record while the run works and not after, whatever the run did', async () => {
-    const file = await recordFile();
-    const { stop } = recordingStop({ status: 'stopped', unit: SCOPE.unit });
-    let during: unknown = null;
-    await runInRecordedScope({
-      recordFile: file,
-      scope: SCOPE,
-      stop,
-      action: async () => {
-        during = JSON.parse(await readFile(file, 'utf8'));
-      },
-    });
-    expect(during).toEqual(SCOPE);
-    expect(await Bun.file(file).exists()).toBe(false);
-    await expect(
-      runInRecordedScope({
-        recordFile: file,
-        scope: SCOPE,
-        stop,
-        action: async () => {
-          throw new Error('the suite failed');
-        },
-      }),
-    ).rejects.toThrow('the suite failed');
-    expect(await Bun.file(file).exists()).toBe(false);
-  });
-
-  test('a node that opens no scope writes no record', async () => {
-    const file = await recordFile();
-    await runInRecordedScope({
-      recordFile: file,
-      scope: null,
-      action: async () => {
-        expect(await Bun.file(file).exists()).toBe(false);
-      },
-    });
-  });
-
-  test.each(['refused', 'unavailable'])(
-    'an %s teardown preserves the exact record and blocks another run until reaping succeeds',
-    async (failure) => {
-      const file = await recordFile();
-      const expected = `${JSON.stringify(SCOPE)}\n`;
-      const stop = async (scope: GateScope) => {
-        if (failure === 'unavailable') throw new Error('Manager unavailable');
-        return {
-          status: 'unstoppable',
-          unit: scope.unit,
-          detail: 'Still active',
-        } satisfies Awaited<ReturnType<typeof stopRunEnvelopeScope>>;
-      };
-      await expect(
-        runInRecordedScope({
-          recordFile: file,
-          scope: SCOPE,
-          stop,
-          action: async () => 7,
-        }),
-      ).rejects.toThrow();
-      expect(await readFile(file, 'utf8')).toBe(expected);
-      let started = false;
-      await expect(
-        runInRecordedScope({
-          recordFile: file,
-          scope: SCOPE,
-          stop,
-          action: async () => {
-            started = true;
-          },
-        }),
-      ).rejects.toThrow();
-      expect(started).toBe(false);
-      expect(await readFile(file, 'utf8')).toBe(expected);
-      const recovered = recordingStop({ status: 'stopped', unit: SCOPE.unit });
-      expect(await reapRecordedGateScope(file, recovered.stop)).toEqual(SCOPE);
-      expect(await Bun.file(file).exists()).toBe(false);
-    },
-  );
 });
 
 /**

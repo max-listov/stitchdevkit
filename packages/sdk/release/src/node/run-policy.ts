@@ -18,6 +18,7 @@ import {
   resolveRunEnvelope,
 } from '../run/envelope.ts';
 import { resolveVerifiedRunLauncher } from '../run/launcher-origin.ts';
+import { runInitiatorOf } from '../run/run-origin.ts';
 import { liveRunScopes } from '../run/scope-census.ts';
 import { RunWorkloadError } from '../run/workload/errors.ts';
 import { measureWorkloadMemory } from '../run/workload/headroom.ts';
@@ -166,6 +167,7 @@ export async function nodeRunAdmission(
     launchedBy?: WorkOwner | null;
     /** Typed workload kind declared by the run. */
     kind?: RunProgressKind | null;
+    task?: string | null;
   } = { label: 'run' },
 ): Promise<RunAdmissionOutcome | null> {
   input.signal?.throwIfAborted();
@@ -190,7 +192,9 @@ export async function nodeRunAdmission(
     label: input.label,
     ...(input.waitId === undefined ? {} : { waitId: input.waitId }),
     ...(launchedBy ? { launchedBy } : {}),
+    initiator: runInitiatorOf(launchedBy),
     ...(input.kind ? { kind: input.kind } : {}),
+    ...(input.task ? { task: input.task } : {}),
     ...(envelope.status === 'bounded'
       ? {
           place: {
@@ -285,6 +289,7 @@ export async function enterNodeRunQueue(input: {
   workload?: { unit: string; manager: 'user' | 'system' };
   launchedBy?: WorkOwner | null;
   kind?: RunProgressKind | null;
+  task?: string | null;
   profileFile?: string;
   signal?: AbortSignal;
 }): Promise<{ waitId: string; leave: () => Promise<void> } | null> {
@@ -310,7 +315,9 @@ export async function enterNodeRunQueue(input: {
     ...(envelope?.status === 'bounded' ? { budget: envelope.budget } : {}),
     ...(input.workload ? { workload: input.workload } : {}),
     ...(launchedBy ? { launchedBy } : {}),
+    initiator: runInitiatorOf(launchedBy),
     ...(input.kind ? { kind: input.kind } : {}),
+    ...(input.task ? { task: input.task } : {}),
     ...(input.signal ? { signal: input.signal } : {}),
   });
 }

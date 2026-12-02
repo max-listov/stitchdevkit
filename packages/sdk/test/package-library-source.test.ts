@@ -1,5 +1,13 @@
 import { expect, test } from 'bun:test';
-import { mkdir, readdir, readFile, symlink, writeFile } from 'node:fs/promises';
+import {
+  chmod,
+  mkdir,
+  readdir,
+  readFile,
+  stat,
+  symlink,
+  writeFile,
+} from 'node:fs/promises';
 import net from 'node:net';
 import path from 'node:path';
 import { temporaryRoots } from '../../../test/fixtures/temp-root.ts';
@@ -54,6 +62,28 @@ test('library staging copies its declared sources while an unrelated build socke
       socket.close((error) => (error ? reject(error) : resolve())),
     );
   }
+});
+
+test('a source written under a private umask is staged with the modes Git records', async () => {
+  const root = await tempRoot('devkit-library-modes-');
+  const packageRoot = path.join(root, 'source');
+  const staged = path.join(root, 'staged');
+  await mkdir(path.join(packageRoot, 'src/nested'), { recursive: true });
+  await writeFile(
+    path.join(packageRoot, 'package.json'),
+    '{"name":"fixture","files":["src"]}',
+  );
+  await writeFile(path.join(packageRoot, 'src/cli.ts'), '#!/usr/bin/env bun\n');
+  await writeFile(path.join(packageRoot, 'src/nested/plain.ts'), 'export {};\n');
+  await chmod(path.join(packageRoot, 'src/cli.ts'), 0o700);
+  await chmod(path.join(packageRoot, 'src/nested/plain.ts'), 0o600);
+  await chmod(path.join(packageRoot, 'src/nested'), 0o700);
+  await stageLibrarySource({ packageRoot, staged, files: ['src'] });
+  const mode = async (file: string) => (await stat(path.join(staged, file))).mode & 0o777;
+  expect(await mode('src/cli.ts')).toBe(0o755);
+  expect(await mode('src/nested/plain.ts')).toBe(0o644);
+  expect(await mode('src/nested')).toBe(0o755);
+  expect(await mode('package.json')).toBe(0o644);
 });
 
 test.each(['.', '..', '../outside', 'absolute'])(

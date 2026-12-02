@@ -1,131 +1,18 @@
 import { describe, expect, test } from 'bun:test';
-import { createHash } from 'node:crypto';
 import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { CONSUMER_UPDATE_LOCK_FILE } from '../../src/consumer-update/owner-state.ts';
-import {
-  ACTION_REQUIRED_EXIT,
-  DEVKIT_PACKAGE_NAME,
-  requireExitZero,
-  runFiniteCommand,
-} from '../../src/index.ts';
-import {
-  CURRENT_PACKAGE_SUPPLY,
-  PACKAGE_IMPORT_INVENTORY,
-  PACKED_UPDATER_BIN,
-} from '../../src/package-supply-contract.ts';
+import { ACTION_REQUIRED_EXIT, DEVKIT_PACKAGE_NAME } from '../../src/index.ts';
 import { presentConsumerUpdate } from '../src/consumer-update/cli.ts';
 import { runConsumerUpdate } from '../src/consumer-update/run.ts';
 import type { HostAppsProfile } from '../src/host-apps/profile.ts';
 import { readNodeProfileStateRoot } from '../src/node/profile-state-root.ts';
 import { readNodeRunPolicy } from '../src/node/run-policy.ts';
 import { readNodeRunQueuePolicy } from '../src/node/run-queue-policy.ts';
+import { startLocalNpmRegistry } from './fixtures/npm-release-registry.ts';
 
 const tempRoot = temporaryRoots();
-
-async function packFakeDevkitTarball(
-  workRoot: string,
-  version: string,
-): Promise<{ tarballBytes: Uint8Array; integrity: string; tarballName: string }> {
-  const pkgDir = path.join(workRoot, `pkg-${version}`);
-  await mkdir(path.join(pkgDir, 'lib/entrypoints'), { recursive: true });
-  await writeFile(
-    path.join(pkgDir, 'package.json'),
-    `${JSON.stringify(
-      {
-        name: DEVKIT_PACKAGE_NAME,
-        version,
-        type: 'module',
-        main: './index.js',
-        entrypoints: { update: PACKED_UPDATER_BIN },
-        devkitSupply: CURRENT_PACKAGE_SUPPLY,
-        dependencies: {},
-      },
-      null,
-      2,
-    )}\n`,
-    'utf8',
-  );
-  await writeFile(
-    path.join(pkgDir, 'index.js'),
-    `export const version = '${version}';\n`,
-  );
-  await writeFile(path.join(pkgDir, 'lib/entrypoints/update.js'), '// updater stub\n');
-  await writeFile(
-    path.join(pkgDir, PACKAGE_IMPORT_INVENTORY),
-    `${JSON.stringify({ schema: 'devkit-package-imports/v1', imports: {} })}\n`,
-  );
-  const packed = await runFiniteCommand({
-    argv: ['bun', 'pm', 'pack', '--destination', workRoot, '--quiet'],
-    cwd: pkgDir,
-    environment: 'ambient',
-    descendants: 'terminate-after-leader',
-    output: { capture: { maxBytes: 1024 * 1024 } },
-    timeoutMs: 60_000,
-  });
-  requireExitZero(packed, 'pack fake devkit');
-  const tarballName = `${DEVKIT_PACKAGE_NAME}-${version}.tgz`;
-  const tarballBytes = new Uint8Array(await readFile(path.join(workRoot, tarballName)));
-  const sha512 = createHash('sha512').update(tarballBytes).digest('base64');
-  return { tarballBytes, integrity: `sha512-${sha512}`, tarballName };
-}
-
-async function startLocalNpmRegistry(
-  workRoot: string,
-  versions: readonly string[],
-): Promise<{ url: string; close: () => void }> {
-  const tarballs = new Map<string, { bytes: Uint8Array; integrity: string }>();
-  for (const version of versions) {
-    const packed = await packFakeDevkitTarball(workRoot, version);
-    tarballs.set(version, { bytes: packed.tarballBytes, integrity: packed.integrity });
-  }
-  const server = Bun.serve({
-    hostname: '127.0.0.1',
-    port: 0,
-    fetch(request) {
-      const url = new URL(request.url);
-      const base = `http://127.0.0.1:${server.port}`;
-      if (url.pathname === `/${DEVKIT_PACKAGE_NAME}`) {
-        const versionsMap: Record<string, unknown> = {};
-        for (const [version, entry] of tarballs) {
-          versionsMap[version] = {
-            name: DEVKIT_PACKAGE_NAME,
-            version,
-            dependencies: {},
-            dist: {
-              tarball: `${base}/tarballs/${DEVKIT_PACKAGE_NAME}-${version}.tgz`,
-              integrity: entry.integrity,
-            },
-          };
-        }
-        return Response.json({
-          name: DEVKIT_PACKAGE_NAME,
-          'dist-tags': { latest: versions.at(-1) },
-          versions: versionsMap,
-        });
-      }
-      const match = /^\/tarballs\/stitchdevkit-([0-9]+\.[0-9]+\.[0-9]+)\.tgz$/.exec(
-        url.pathname,
-      );
-      if (match?.[1]) {
-        const entry = tarballs.get(match[1]);
-        if (entry) {
-          return new Response(Buffer.from(entry.bytes), {
-            headers: { 'content-type': 'application/gzip' },
-          });
-        }
-      }
-      return new Response('not found', { status: 404 });
-    },
-  });
-  return {
-    url: `http://127.0.0.1:${server.port}`,
-    close: () => {
-      server.stop(true);
-    },
-  };
-}
 
 function makeGithubHostProfile(stateRoot: string): HostAppsProfile {
   return {
@@ -204,16 +91,7 @@ describe('devkit consumer-update on github-releases machines without origin-prof
       const commonInput = {
         readOriginProfile: missingOrigin,
         readProfile: async () => makeGithubHostProfile(stateRoot),
-        readGithubHead: async () => ({
-          repository: 'example/stitchdevkit',
-          tagName: 'v0.296.0',
-          version: '0.296.0',
-          archiveName: 'stitchdevkit-0.296.0.tgz',
-          archiveSha256: 'a'.repeat(64),
-          archiveUrl: new URL('https://example.invalid/stitchdevkit-0.296.0.tgz'),
-          archiveBytes: 100,
-          metadataBytes: 100,
-        }),
+        readGithubHead: registry.githubHead('0.296.0'),
         npmRegistry: registry.url,
       };
 
@@ -263,16 +141,7 @@ describe('devkit consumer-update on github-releases machines without origin-prof
         ...commonInput,
         readGithubHead: async (headInput) => {
           receivedStateRoot = headInput.stateRoot;
-          return {
-            repository: 'max-listov/stitchdevkit',
-            tagName: 'v0.297.0',
-            version: '0.297.0',
-            archiveName: 'stitchdevkit-0.297.0.tgz',
-            archiveSha256: 'a'.repeat(64),
-            archiveUrl: new URL('https://example.invalid/stitchdevkit-0.297.0.tgz'),
-            archiveBytes: 10,
-            metadataBytes: 10,
-          };
+          return registry.githubHead('0.297.0')(headInput);
         },
         request: { root: consumerRoot, check: true },
       });
@@ -342,7 +211,9 @@ describe('devkit consumer-update on github-releases machines without origin-prof
     });
     await mkdir(stateRoot, { recursive: true });
 
-    const registry = await startLocalNpmRegistry(registryRoot, ['0.296.0']);
+    const registry = await startLocalNpmRegistry(registryRoot, ['0.296.0'], {
+      unlisted: ['0.299.0'],
+    });
     try {
       const legacyArchiveRel = '.devkit/archives/stitchdevkit-0.294.1.tgz';
       await writeFile(path.join(consumerRoot, legacyArchiveRel), 'legacy-bytes');
@@ -390,6 +261,7 @@ describe('devkit consumer-update on github-releases machines without origin-prof
           profilePath: path.join(workRoot, 'missing-origin.json'),
         }),
         readProfile: async () => makeGithubHostProfile(stateRoot),
+        readGithubHead: registry.githubHead('0.296.0'),
         npmRegistry: registry.url,
       });
       expect(failed.status).toBe('failed');
@@ -417,6 +289,7 @@ describe('devkit consumer-update on github-releases machines without origin-prof
           profilePath: path.join(workRoot, 'missing-origin.json'),
         }),
         readProfile: async () => makeGithubHostProfile(stateRoot),
+        readGithubHead: registry.githubHead('0.296.0'),
         npmRegistry: registry.url,
       });
       expect(migrated.status).toBe('applied');
@@ -429,6 +302,7 @@ describe('devkit consumer-update on github-releases machines without origin-prof
           profilePath: path.join(workRoot, 'missing-origin.json'),
         }),
         readProfile: async () => makeGithubHostProfile(stateRoot),
+        readGithubHead: registry.githubHead('0.296.0'),
         npmRegistry: registry.url,
       });
       expect(failedUpgrade.status).toBe('failed');
@@ -451,7 +325,9 @@ describe('devkit consumer-update on github-releases machines without origin-prof
     await mkdir(path.join(consumerRoot, '.devkit/archives'), { recursive: true });
     await mkdir(stateRoot, { recursive: true });
 
-    const registry = await startLocalNpmRegistry(registryRoot, ['0.296.0']);
+    const registry = await startLocalNpmRegistry(registryRoot, ['0.296.0'], {
+      unlisted: ['0.299.0'],
+    });
     try {
       const legacyArchiveRel = '.devkit/archives/stitchdevkit-0.294.1.tgz';
       await writeFile(path.join(consumerRoot, legacyArchiveRel), 'legacy-bytes');
@@ -499,6 +375,7 @@ describe('devkit consumer-update on github-releases machines without origin-prof
           profilePath: path.join(workRoot, 'missing-origin.json'),
         }),
         readProfile: async () => makeGithubHostProfile(stateRoot),
+        readGithubHead: registry.githubHead('0.296.0'),
         npmRegistry: registry.url,
       });
       expect(unowned.status).toBe('failed');
@@ -515,6 +392,7 @@ describe('devkit consumer-update on github-releases machines without origin-prof
           profilePath: path.join(workRoot, 'missing-origin.json'),
         }),
         readProfile: async () => makeGithubHostProfile(stateRoot),
+        readGithubHead: registry.githubHead('0.296.0'),
         npmRegistry: registry.url,
       });
       expect(stale.status).toBe('applied-action-required');
@@ -623,7 +501,9 @@ describe('devkit consumer-update on github-releases machines without origin-prof
       )}\n`,
     );
 
-    const registry = await startLocalNpmRegistry(registryRoot, ['0.296.0', '0.297.0']);
+    const registry = await startLocalNpmRegistry(registryRoot, ['0.296.0', '0.297.0'], {
+      unlisted: ['0.299.0'],
+    });
     let lockHeldAtCanonicalPath = false;
     try {
       const missingOrigin = async (): Promise<{
@@ -638,20 +518,11 @@ describe('devkit consumer-update on github-releases machines without origin-prof
         request: { root: consumerRoot },
         readOriginProfile: missingOrigin,
         readProfile: async () => makeGithubHostProfile(stateRoot),
-        readGithubHead: async () => {
+        readGithubHead: async (headInput) => {
           lockHeldAtCanonicalPath = await Bun.file(
             path.join(consumerRoot, CONSUMER_UPDATE_LOCK_FILE),
           ).exists();
-          return {
-            repository: 'example/stitchdevkit',
-            tagName: 'v0.296.0',
-            version: '0.296.0',
-            archiveName: 'stitchdevkit-0.296.0.tgz',
-            archiveSha256: 'a'.repeat(64),
-            archiveUrl: new URL('https://example.invalid/stitchdevkit-0.296.0.tgz'),
-            archiveBytes: 100,
-            metadataBytes: 100,
-          };
+          return registry.githubHead('0.296.0')(headInput);
         },
         npmRegistry: registry.url,
       });
@@ -663,6 +534,7 @@ describe('devkit consumer-update on github-releases machines without origin-prof
         request: { root: consumerRoot, version: '0.297.0' },
         readOriginProfile: missingOrigin,
         readProfile: async () => makeGithubHostProfile(stateRoot),
+        readGithubHead: registry.githubHead('0.296.0'),
         npmRegistry: registry.url,
       });
       expect(upgraded.status).toBe('applied');
@@ -674,7 +546,7 @@ describe('devkit consumer-update on github-releases machines without origin-prof
         ),
       ).toEqual([]);
 
-      /* Plant a sentinel inside node_modules, capture exact bun.lock/package.json, then shut down the registry. */
+      /* Plant a sentinel inside node_modules, capture exact bun.lock/package.json, then make the registry unreachable to the installer. */
       await mkdir(path.join(consumerRoot, 'node_modules/offline-sentinel'), {
         recursive: true,
       });
@@ -689,14 +561,18 @@ describe('devkit consumer-update on github-releases machines without origin-prof
         'utf8',
       );
 
-      /* Shut down registry so neither install nor rollback can reach any network endpoint. */
-      registry.close();
+      /*
+       * The signed archive is proved first, so the registry still answers that; the install then
+       * finds it unreachable, and the rollback needs no network at all.
+       */
+      registry.refuseInstaller = true;
 
       /* Negative control: failing install with bun.lock present rolls back node_modules completely offline. */
       const failedOffline = await runConsumerUpdate({
         request: { root: consumerRoot, version: '0.299.0' },
         readOriginProfile: missingOrigin,
         readProfile: async () => makeGithubHostProfile(stateRoot),
+        readGithubHead: registry.githubHead('0.296.0'),
         npmRegistry: registry.url,
       });
       expect(failedOffline.status).toBe('failed');
@@ -719,6 +595,84 @@ describe('devkit consumer-update on github-releases machines without origin-prof
           'utf8',
         ),
       ).toContain('offlineRestored = true');
+    } finally {
+      registry.close();
+    }
+  });
+
+  /*
+   * The signature covered the version only: npm's archive was checked against the registry's own
+   * integrity, so an archive replaced in the registry installed with a valid signature in hand.
+   */
+  test('installs only the archive the release signed: a replaced registry archive is refused before anything changes', async () => {
+    const workRoot = await tempRoot('consumer-npm-signed-archive-');
+    const consumerRoot = path.join(workRoot, 'consumer');
+    const stateRoot = path.join(workRoot, 'state');
+    await mkdir(path.join(consumerRoot, '.devkit'), { recursive: true });
+    await mkdir(stateRoot, { recursive: true });
+    await writeFile(
+      path.join(consumerRoot, '.devkit/gate.json'),
+      JSON.stringify({
+        schemaVersion: 1,
+        commands: ['bun --version'],
+        attestationPath: '.devkit/gate-attestation.json',
+      }),
+    );
+    await writeFile(
+      path.join(consumerRoot, 'package.json'),
+      JSON.stringify({
+        name: 'example-signed-archive',
+        private: true,
+        devDependencies: { [DEVKIT_PACKAGE_NAME]: '0.296.0' },
+      }),
+    );
+    const registry = await startLocalNpmRegistry(path.join(workRoot, 'registry'), [
+      '0.296.0',
+      '0.297.0',
+    ]);
+    try {
+      const common = {
+        readOriginProfile: async (): Promise<{
+          status: 'missing';
+          profilePath: string;
+        }> => ({
+          status: 'missing',
+          profilePath: path.join(workRoot, 'missing-origin.json'),
+        }),
+        readProfile: async () => makeGithubHostProfile(stateRoot),
+        readGithubHead: registry.githubHead('0.297.0'),
+        npmRegistry: registry.url,
+      };
+      /* Positive control: the signed archive installs, and bun.lock records its integrity. */
+      const signed = await runConsumerUpdate({
+        ...common,
+        request: { root: consumerRoot, version: '0.296.0' },
+      });
+      expect({ status: signed.status, detail: signed.detail }).toMatchObject({
+        status: 'applied',
+      });
+      const packageBefore = await readFile(
+        path.join(consumerRoot, 'package.json'),
+        'utf8',
+      );
+      const lockBefore = await readFile(path.join(consumerRoot, 'bun.lock'), 'utf8');
+      expect(lockBefore).toContain(signed.npmRelease?.integrity ?? 'no integrity');
+
+      /* The registry is consistent with itself: only the signature tells the bytes apart. */
+      registry.replaceArchive('0.297.0', new TextEncoder().encode('a replaced archive'));
+      const replaced = await runConsumerUpdate({
+        ...common,
+        request: { root: consumerRoot },
+      });
+      expect(replaced.status).toBe('failed');
+      expect(replaced.detail).toContain('consumer-update-npm-archive-not-signed');
+      expect(replaced.detail).toContain('stitchdevkit-0.297.0.tgz');
+      expect(await readFile(path.join(consumerRoot, 'package.json'), 'utf8')).toBe(
+        packageBefore,
+      );
+      expect(await readFile(path.join(consumerRoot, 'bun.lock'), 'utf8')).toBe(
+        lockBefore,
+      );
     } finally {
       registry.close();
     }

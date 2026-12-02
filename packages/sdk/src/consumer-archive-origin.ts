@@ -46,8 +46,9 @@ export function consumerArchiveRequirement(root: string, receipt: ConsumerReceip
 export async function readConsumerArchiveFromOrigin(
   requirement: ConsumerArchiveRequirement,
   explicitBinding?: Partial<ReleaseBinding>,
+  profileInput: Parameters<typeof resolveReleaseBinding>[1] = {},
 ) {
-  const binding = await resolveReleaseBinding(explicitBinding);
+  const binding = await resolveReleaseBinding(explicitBinding, profileInput);
   const { version, recordDigest, archiveName } = requirement;
   const { raw, manifest } = await readSignedReleaseRecord({ version, binding });
   if (canonicalDigest(raw) !== recordDigest)

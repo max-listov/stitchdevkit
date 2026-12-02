@@ -29,7 +29,7 @@ import { enterGateRun } from './gate-run-admission.ts';
 import { readGateSelection } from './gate-selection.ts';
 import { describeSuiteTiming, junitFileTimes } from './junit-summary.ts';
 import { nativeConformanceMissing } from './native-conformance.ts';
-import { redactReleaseLog } from './release-transaction/io.ts';
+import { redactReleaseLog } from './release-log-redaction.ts';
 import {
   INSTALLED_TIMINGS_FILE,
   INSTALLED_TIMINGS_OUT_ENVIRONMENT,

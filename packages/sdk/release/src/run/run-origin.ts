@@ -1,0 +1,87 @@
+import { readFile, rm } from 'node:fs/promises';
+import path from 'node:path';
+import { writeFileAtomic } from 'stitchkit/files';
+import type { WorkOwner } from 'stitchkit/service-host/work';
+import { z } from 'zod';
+import { isMissing } from '../../../src/fs-presence.ts';
+
+/** The task a run is for, as its caller names it: a reference an observer shows, never resolved here. */
+export const RunTaskSchema = z
+  .string()
+  .min(1)
+  .max(200)
+  .regex(/^\S+$/u, 'a task reference has no whitespace');
+
+/**
+ * Who started a run, and how far that is proven.
+ *
+ * `boundary`: the session's variable named it and the kernel placed the process inside that
+ * session's scope (`resolveVerifiedRunLauncher`). `environment`: only the variable named it, which
+ * is all a host without control groups can offer; a process started from another session's shell
+ * inherits that session's variable, so this is what the caller says, shown as such.
+ */
+export const RunInitiatorSchema = z.strictObject({
+  address: z.string().min(1).max(120),
+  proof: z.enum(['boundary', 'environment']),
+});
+export type RunInitiator = z.infer<typeof RunInitiatorSchema>;
+
+/**
+ * Why a run exists, beside the place it holds or waits for: its task and who started it.
+ *
+ * A file of its own (`origin-<id>.json` under `run-places/`), for the reason every record there is
+ * one: the launcher and waiter records are read strictly by every DevKit installed on the node, and
+ * a key an older one does not know would make the whole line unreadable to it.
+ */
+const RunOriginRecordSchema = z.strictObject({
+  schema: z.literal('run-origin/v1'),
+  id: z.uuid(),
+  task: RunTaskSchema.nullable(),
+  initiator: RunInitiatorSchema.nullable(),
+});
+export type RunOrigin = Omit<z.infer<typeof RunOriginRecordSchema>, 'schema' | 'id'>;
+
+/** The session that started this process: proven by its boundary, else named by its environment, else nobody. */
+export function runInitiatorOf(
+  launchedBy: WorkOwner | null | undefined,
+  environment: Readonly<Record<string, string | undefined>> = Bun.env,
+): RunInitiator | null {
+  if (launchedBy) return { address: launchedBy.label, proof: 'boundary' };
+  const address = environment.STITCHMUX_ADDRESS?.trim().slice(0, 120);
+  return address ? { address, proof: 'environment' } : null;
+}
+
+function runOriginFile(stateRoot: string, id: string): string {
+  return path.join(stateRoot, 'run-places', `origin-${z.uuid().parse(id)}.json`);
+}
+
+/** Written beside the launcher or waiter record of the same id, in the directory that record made. */
+export async function writeRunOrigin(
+  stateRoot: string,
+  id: string,
+  origin: RunOrigin,
+): Promise<void> {
+  if (origin.task === null && origin.initiator === null) return;
+  await writeFileAtomic(
+    runOriginFile(stateRoot, id),
+    `${JSON.stringify(RunOriginRecordSchema.parse({ schema: 'run-origin/v1', id, ...origin }), null, 2)}\n`,
+    { mode: 0o640, durability: 'directory' },
+  );
+}
+
+/** The origin of a holder or a waiter; a run that named none has neither a task nor an initiator. */
+export async function readRunOrigin(stateRoot: string, id: string): Promise<RunOrigin> {
+  const raw = await readFile(runOriginFile(stateRoot, id), 'utf8').catch(
+    (error: unknown) => {
+      if (isMissing(error)) return null;
+      throw error;
+    },
+  );
+  if (raw === null) return { task: null, initiator: null };
+  const { task, initiator } = RunOriginRecordSchema.parse(JSON.parse(raw));
+  return { task, initiator };
+}
+
+export async function removeRunOrigin(stateRoot: string, id: string): Promise<void> {
+  await rm(runOriginFile(stateRoot, id), { force: true });
+}

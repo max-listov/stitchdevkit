@@ -1,34 +1,23 @@
 import { cp, mkdir, readdir } from 'node:fs/promises';
 import path from 'node:path';
-import { isMissing, requireExitZero, runFiniteCommand } from 'stitchdevkit';
-import { hostAppsPlatformPaths } from 'stitchdevkit/release';
-import { readOwnerProfile } from './release-transaction/owner-profile.ts';
+import { requireExitZero, runFiniteCommand } from 'stitchdevkit';
+import { readReleasePublisherProfile } from './release/publisher.ts';
 
 /**
  * The account the gate stages run as, so a local gate proves what the release proves.
  *
  * The root controller retains its privilege for the mandatory native and packed native lanes and hands ordinary
- * stages to this account. Local gates and the release transaction use the same controller, so
- * permissions, package resolution and fixture ownership are tested under the same identity.
+ * stages to this account. The gates an operator runs and the gates a release runs are the same
+ * command, so permissions, package resolution and fixture ownership are tested under one identity.
  */
 export async function declaredGateAccount(
   deps: {
     uid?: () => number;
-    readProfile?: (file: string) => Promise<{ gateUser: string }>;
+    readProfile?: () => Promise<{ gateUser: string } | null>;
   } = {},
 ): Promise<string | null> {
   if ((deps.uid ?? (() => process.getuid?.() ?? -1))() !== 0) return null;
-  try {
-    const profile = path.join(
-      path.dirname(hostAppsPlatformPaths({}).profileFile),
-      'release-owner.json',
-    );
-    const { gateUser } = await (deps.readProfile ?? readOwnerProfile)(profile);
-    return gateUser === 'root' ? null : gateUser;
-  } catch (error) {
-    if (isMissing(error)) return null;
-    throw error;
-  }
+  return (await (deps.readProfile ?? readReleasePublisherProfile)())?.gateUser ?? null;
 }
 
 /**
@@ -63,7 +52,7 @@ export async function gateAccountIds(
 
 /**
  * The unprivileged account the root gate controller demotes ordinary stages to: the node's
- * declared `gateUser`, or the invoking `SUDO_USER` when no release owner profile exists.
+ * declared `gateUser`, or the invoking `SUDO_USER` when the machine declares no publisher profile.
  */
 export async function resolveGateAccount(
   environment: Readonly<Record<string, string | undefined>> = Bun.env,

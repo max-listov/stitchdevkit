@@ -285,6 +285,7 @@ bun run gates                                         # full snapshot gate with 
 Source manifests keep `"private": true` so accidental `npm publish` from source fails with `EPRIVATE`; publishable artifacts are assembled strictly inside `dist/`.
 
 ```bash
+bun run release <version> --message <file>                  # publish DevKit: prove, tag, sign, GitHub Release, npm
 bun run pack:release dist/release v<version>                 # pack clean tree into archive + manifests
 devkit consumer-update /path/to/consumer --issuer <origin>   # update an adopted consumer checkout
 bun run publication:snapshot --out /tmp/devkit-snapshot      # deterministic history-free source snapshot
@@ -335,7 +336,7 @@ Signed host tarball install: [`contrib/install.sh`](./contrib/install.sh) · [`d
 #### Release engine & delivery targets
 - [`release-engine.md`](docs/architecture/release-engine.md) — State machine and core/integration boundary
 - [`release-adoption.md`](docs/architecture/release-adoption.md) — Full integration of release tooling into a consumer repository
-- [`release-origin.md`](docs/architecture/release-origin.md) — Canonical owner transaction, signed origin and bounded observation
+- [`release-origin.md`](docs/architecture/release-origin.md) — Signed content-addressed origin, its writer, readers and replicas
 - [`release-acceleration.md`](docs/architecture/release-acceleration.md) — Parallel dependency waves, persistent caches and selective activation without dropping gates
 - [`release-cards.md`](docs/architecture/release-cards.md) — Terminal release transitions as typed data, thin formatters and atomic incident journal
 - [`product-release.md`](docs/architecture/product-release.md) — Release unit versioning, immutable delivery and observable placement
@@ -351,7 +352,7 @@ Signed host tarball install: [`contrib/install.sh`](./contrib/install.sh) · [`d
 
 #### Packaging, adoption & publication
 - [`package-boundaries.md`](docs/architecture/package-boundaries.md) — Separate APIs of one package and installation boundaries
-- [`release-suite.md`](docs/architecture/release-suite.md) — Packer, manifests, integrity and trust root
+- [`release-suite.md`](docs/architecture/release-suite.md) — Packer, manifests, integrity and the stages that publish DevKit
 - [`consumer-adoption.md`](docs/architecture/consumer-adoption.md) — Suite updater and transactional rollback
 - [`publication.md`](docs/architecture/publication.md) — History-free source snapshots, license notices, dist-only npm packaging and signed installs
 - [`publication-readiness.md`](docs/architecture/publication-readiness.md) — Separating reusable source bytes from private evidence and history review

@@ -494,6 +494,8 @@ describe('typed run kinds, declarative step plans and progress summaries', () =>
       parseRunArguments([
         '--label',
         'app-both',
+        '--kind',
+        'test',
         '--plan',
         '/tmp/plan.json',
         '--',

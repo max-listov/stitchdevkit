@@ -23,7 +23,9 @@ import {
 import { verifyHeldQueueRun } from '../run/held-queue-run.ts';
 import { resolveVerifiedRunLauncher } from '../run/launcher-origin.ts';
 import { type UnmanagedNodeRun, withNamedRun } from '../run/named-run.ts';
+import { runInitiatorOf } from '../run/run-origin.ts';
 import { ownCgroup } from '../system/cgroup-memory.ts';
+import type { RunDiskGuard } from './disk-guard.ts';
 import {
   type HeldNodeRun,
   type HeldQueueRun,
@@ -35,6 +37,7 @@ import {
   type RunPlaceHeadroomDeps,
 } from './memory/run-headroom.ts';
 import { RELEASE_MEMORY_PAUSES } from './memory/stand-pause.ts';
+import { nodeRunDiskGuard } from './run-disk-guard.ts';
 import {
   admissionWaitsOut,
   type BusyAttempt,
@@ -200,6 +203,7 @@ async function askForNodeRunPlace(input: {
   project?: string | null;
   /** Typed workload kind (`gate`, `build`, `test`, `acceptance`, `verify`, `quality`, `release`). */
   kind?: RunProgressKind | null;
+  task?: string | null;
   /** Optional profile file override; defaults to the host's ambient node profile. */
   profileFile?: string;
   signal?: AbortSignal;
@@ -225,7 +229,9 @@ async function askForNodeRunPlace(input: {
       holderLease: true,
       ...(input.waitId === undefined ? {} : { waitId: input.waitId }),
       ...(launchedBy ? { launchedBy } : {}),
+      initiator: runInitiatorOf(launchedBy),
       ...(input.kind ? { kind: input.kind } : {}),
+      ...(input.task ? { task: input.task } : {}),
       ...(input.signal ? { signal: input.signal } : {}),
     });
     if (admission.status === 'refused') {
@@ -266,6 +272,7 @@ async function askForNodeRunPlace(input: {
     ...(input.profileFile === undefined ? {} : { profileFile: input.profileFile }),
     ...(input.project === undefined ? {} : { project: input.project }),
     ...(input.kind ? { kind: input.kind } : {}),
+    ...(input.task ? { task: input.task } : {}),
     ...(input.waitId === undefined ? {} : { waitId: input.waitId }),
     ...(input.signal ? { signal: input.signal } : {}),
   });
@@ -368,6 +375,7 @@ export async function takeNodeRunPlace(input: {
   project?: string | null;
   /** Typed workload kind declared by the run. */
   kind?: RunProgressKind | null;
+  task?: string | null;
   /**
    * `caller`: the place is taken without asking the machine's memory, which the caller judges
    * itself once it holds the place — a release frees memory by pausing stands, and may pause them
@@ -403,6 +411,7 @@ export async function takeNodeRunPlace(input: {
         ...(waitId === undefined ? {} : { waitId }),
         project,
         ...(input.kind ? { kind: input.kind } : {}),
+        ...(input.task ? { task: input.task } : {}),
         ...(input.headroom ? { headroom: input.headroom } : {}),
         ...(input.headroomDeps ? { headroomDeps: input.headroomDeps } : {}),
         ...(input.profileFile === undefined ? {} : { profileFile: input.profileFile }),
@@ -420,6 +429,7 @@ export async function takeNodeRunPlace(input: {
         waitSeconds,
         project,
         ...(input.kind ? { kind: input.kind } : {}),
+        ...(input.task ? { task: input.task } : {}),
         ...(input.profileFile === undefined ? {} : { profileFile: input.profileFile }),
         ...(plannedScope === undefined ? {} : { workload: plannedScope }),
         ...(input.signal ? { signal: input.signal } : {}),
@@ -487,6 +497,8 @@ export async function withNodeRunPlace<T>(input: {
   projectId?: string;
   /** Typed workload kind (`gate`, `build`, `test`, `acceptance`, `verify`, `quality`, `release`). */
   kind?: RunProgressKind;
+  /** The task the run is for, as the caller names it. */
+  task?: string;
   runtimeMaxSeconds?: number;
   wait?: NodeRunWait;
   /** Where the lines about the envelope, the place and the queue go; standard output by default. */
@@ -505,6 +517,7 @@ export async function withNodeRunPlace<T>(input: {
       wait?: NodeRunWait;
       project?: string | null;
       kind?: RunProgressKind | null;
+      task?: string | null;
       profileFile?: string;
       signal?: AbortSignal;
       report?: (line: string) => void;
@@ -513,6 +526,8 @@ export async function withNodeRunPlace<T>(input: {
     namedRunDirectory?: string;
     /** Ctrl-C of this process by default. */
     interrupts?: NodeRunInterrupts;
+    /** The disk guard of this run; the node's own by default, `null` for none. */
+    disk?: RunDiskGuard | null;
   };
 }): Promise<{ status: 'refused'; message: string } | { status: 'done'; value: T }> {
   const held = (input.deps?.held ?? heldNodeRun)();
@@ -547,13 +562,22 @@ export async function withNodeRunPlace<T>(input: {
     process.on('SIGTERM', terminate);
     process.on('SIGHUP', terminate);
   }
+  const report = input.report ?? ((line: string) => console.log(line));
+  const disk =
+    input.deps?.disk === undefined
+      ? await nodeRunDiskGuard(input.projectId ?? null, input.deps?.profileFile)
+      : input.deps.disk;
   try {
+    /* Before the line: a run that would be refused for the disk does not wait an hour to learn it. */
+    const full = await disk?.refusal();
+    if (full) return { status: 'refused', message: full };
     const taken = await (input.deps?.take ?? takeNodeRunPlace)({
       label: input.label,
       ...withRuntime(input.runtimeMaxSeconds),
       ...(input.wait ? { wait: input.wait } : {}),
       ...(input.projectId ? { project: input.projectId } : {}),
       ...(input.kind ? { kind: input.kind } : {}),
+      ...(input.task ? { task: input.task } : {}),
       ...(input.deps?.profileFile === undefined
         ? {}
         : { profileFile: input.deps.profileFile }),
@@ -643,7 +667,16 @@ export async function withNodeRunPlace<T>(input: {
       return { status: 'done', value };
     } finally {
       teardownPhase = true;
-      await taken.release();
+      /* While the place is still held: nobody else of this project starts a build in between. */
+      try {
+        await disk?.afterRun(report);
+      } catch (error) {
+        report(
+          `→ build directories were not measured: ${error instanceof Error ? error.message : String(error)}`,
+        );
+      } finally {
+        await taken.release();
+      }
     }
   } finally {
     interrupts.off(interrupt);

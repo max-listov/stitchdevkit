@@ -4,7 +4,7 @@ description: One node slot, workload lifetime and enforcement envelope for all c
 type: architecture
 status: active
 created: 2026-10-01 22:54 +07:00
-updated: 2026-11-29 23:28 +08:00
+updated: 2026-12-02 13:10 +08:00
 ---
 
 # Shared admission of resource-bounded runs
@@ -24,9 +24,6 @@ it lives in `stitchdevkit/release/run-workload`.
 | API | Purpose |
 |---|---|
 | `runNodeWorkload({...})` | Run a finite disposable payload through the shared admission, headroom, guard and cgroup; hold the slot until the tree is proven stopped |
-| `readNodeRunPolicy(profileFile?)` | Read the node-owned budget, placement and the shared admission root |
-| `nodeRunEnvelope(profileFile?)` | Check the policy and the native enforcement capability; get a wrapper/unit/manager or a refusal |
-| `measureReleaseHeadroom(root, {slice, own})`, `releaseHeadroomRequirement(budget)`, `releaseHeadroomRefusal(...)` | Check the measured memory/disk residual budgets before the payload; do not add up the ancestors' residuals |
 | `nodeRunAdmission({label, profileFile?, signal?, waitMs?})` | Atomically take a shared slot; the default lock wait is 10 seconds |
 | `admitRun({stateRoot, concurrentRuns, label, signal?, waitMs?})` | The same implementation for a caller with an already resolved node context |
 | `envelopedRunCommand({wrapper, command, args})` | Apply the envelope to the real payload argv |
@@ -130,7 +127,7 @@ once.
 | the place is free and nobody waits | the run goes | the run goes |
 | the place is taken, or another run is before this one in line | queue: a line saying whom it waits for, when that changes and once a minute; the place goes to the first in line; when the time is up, the refusal with the waiting time, code 75 | refusal `run-admission-full` or `run-admission-queued` naming the holder or the first in line, code 75 |
 | no memory for the budget, stands hold it | pauses online `pausePm2` stands from `release-memory.json`, re-measures once and restores them on any outcome (success, failure, signal); if still short with no other run active, refuses immediately naming online non-pausable stands | the same |
-| no memory (held by another run) or disk for the budget | it waits for other runs to give them back, as for the place, the place returned meanwhile | refusal `run-headroom-insufficient`, code 75 (a release transaction says `release-headroom-insufficient`) |
+| no memory (held by another run) or disk for the budget | it waits for other runs to give them back, as for the place, the place returned meanwhile | refusal `run-headroom-insufficient`, code 75 |
 | the envelope is not declared | the command runs without resource limits and registers a local named run on macOS or Linux | the same |
 
 A refused command did not run. Code 64 is a command-line error of `devkit-run` itself. A run
@@ -141,15 +138,112 @@ ends in the named unit) takes no second place: a gate inside `devkit-run` and
 it sets the variable with its own unit, so a gate that starts `devkit-run` inside declares the
 peak of its own suite, and its nested run neither waits for the node's place nor measures the node
 again (its `scratchBytes` is `null`: the release, not the scope, bounds scratch). From its own script a project calls the same through
-`runInNodePlace` from `stitchdevkit/release`.
+`runInNodePlace` from `stitchdevkit/release`. A heavy script that takes its place itself calls
+`admitScriptRun({ label, kind, task?, script: import.meta.path, interpreterArgs? })` first: inside a
+place it answers `{ status: 'inside', args }` and the script goes on with those arguments; outside
+one it runs the script again in a place and answers `{ status: 'ran', exitCode }`, the script's own
+code or 75 when the node refuses. `--wait <seconds>` is read from the script's arguments and is in
+neither `args` nor the command run again: a script started by hand inside a place still carries the
+flag, and one that reads its arguments strictly would refuse it. Products kept a copy of exactly
+this in `scripts/node-run.ts`.
+
+### What a run says about itself
+
+`devkit-run` and `devkit run` refuse a run that names no `--kind` (`run-kind-missing`, exit 64,
+with the kinds in the message) before it stands in any line: a run without one reads as a faceless
+«run» to whoever watches the node. `--task <reference>` names the task the run is for, a reference
+without spaces that DevKit stores and never resolves. Who started the run is read, not asked: a
+session whose variable names it and whose control-group scope holds the process is the initiator
+by `boundary`; where only the variable names it (a host without control groups, or a process
+outside the scope) it is the initiator by `environment`, which is what the caller says and is shown
+as such; a bare shell has none. Both travel beside the place and the wait as `run-origin/v1`
+(`run-places/origin-<id>.json`), a file of its own because the launcher and waiter records are read
+strictly by every DevKit on the node, and `readNodeQueue()` joins them to each holder and waiter as
+`task` and `initiator: { address, proof } | null`.
+
+### A retry is a run of its own
+
+`devkit-run --attempts <2-5>` runs the command again after a failure, and each attempt takes the
+place anew: the place goes back when the command ends, and the next attempt stands in the line.
+A script that retries inside one `devkit-run` holds the place between its attempts — measured, 52
+minutes of place for 30 minutes of build while another project's gate waited 34.
+
+### A long wait is not passed for ever
+
+`run-priorities.json` puts the higher priority first, and priorities alone starve: while the first
+project keeps arriving, a run of any other ends on its own wait limit. A waiter that has stood
+`RUN_WAITER_AGING_SECONDS` (30 minutes) takes the highest priority in the file, so it stands behind
+the runs that waited longer and ahead of everyone who came later. The entry itself is rewritten by
+the admission that reads the line (`ageRunWaiters`), because every DevKit installed on the node
+orders the line by what the file says; a rule kept in one version's code would give two versions
+two heads of one line.
+
+### A full disk refuses the run, and build directories have a quota
+
+A node names how full its disk may get in `disk-guard.json` beside its run policy
+(`node-disk-guard/v1`: `minFreeGb`, optional `buildDirectoryQuotaGb`). A heavy run started on a
+filesystem with less free space is refused before it stands in the line
+(`run-disk-guard-refused`), and the refusal names the threshold, the free space and the largest
+build directories the node knows, by project.
+
+A project names the directories its builds fill in `.devkit/build-directories.json`
+(`devkit-build-directories/v1`: `directories: [{ path, quotaGb? }]`, paths inside the project); a
+directory without its own quota takes the node's, else 20 GiB. The run that finishes measures them
+while it still holds its place and brings each back under its quota by removing whole entries of
+the directory, the one written longest ago first: an entry is the unit a build tool keeps apart,
+and half of one is worse than none. When another run of the same project holds a place nothing is
+removed, because its build is writing there. The sizes go to the node's record
+(`<stateRoot>/build-directories/`), which is what the refusal reads. A node without the file
+refuses nothing; a project without a declaration has nothing measured.
 
 The DevKit gate stands in the same line: `bun run gates` waits by default, `DEVKIT_GATE_WAIT_SECONDS=<seconds>`
 names another limit and `0` refuses at once. `devkit-verify --gate` is heavy work too: outside a
 run place it runs itself again through `devkit-run --label gate`, so a project's gate stands in
-the line, and the stages it starts find the place held. A release of this repository stands in the
-line before its budget's clock starts and before it pauses a stand, and holds the place to its end;
-its gates are told the place they are in (`DEVKIT_NODE_RUN` across the gate account's empty
-environment) and take no second one.
+the line, and the stages it starts find the place held. A release of this repository takes the
+node's place through its `gates` stage, which is `bun run gates`: the place is held for the gate run,
+and the stages handed to the gate account are told the place they are in (`DEVKIT_NODE_RUN` across the
+gate account's empty environment) and take no second one.
+
+### Heavy work outside the queue is seen and refused
+
+The queue counts what entered it. Work started beside it takes the same cores, and a run in the queue
+meets it only as its own timeouts: measured on a shared node, a gate failed on a native test's 10 s
+timeout while the session that started it ran thirty repetitions of another test and a probe over
+46 files outside the queue, unseen by the gate and by the queue.
+
+The node declares what counts as heavy in `outside-queue.json` beside `run-envelope.json`, a file of
+its own because every installed DevKit reads the envelope with a strict schema:
+
+```json
+{ "schema": "node-outside-queue/v1", "cpuPercent": 200, "windowSeconds": 5 }
+```
+
+`measureOutsideQueue` reads `cpu.stat` of every populated cgroup twice, a window apart: an agent
+session, a service and a login each have their own. A cgroup outside the queue at or above
+`cpuPercent` over the window (or `memoryMb`, when declared) is named with its CPU, memory and busiest
+processes (PID, CPU, command line). Run scopes (`devkit-run-*.scope` in the placement slice) and the
+build slices DevKit opens for runs (`devkitbuild*.slice`) are the queue and are left out, and so is a
+cgroup the node names in `exemptCgroups` (path prefixes): its DEV stands, which run admission already
+pauses for memory, are residents of the node rather than work started beside the queue. Three places
+say it:
+
+- `bun run status`: the line `outside the queue`, red while something is named;
+- `apps doctor --json`: `outsideQueue` (`measured` with its entries, `not-declared`, or `unreadable`
+  with the reason); the doctor is `degraded` while an entry is named;
+- `devkit-run`: it measures window after window while its command runs and, at the end, prints
+  `→ outside the queue while this ran, heavy work held no run place:` with each cgroup at its
+  busiest. A run inside another run's place leaves it to the outer one.
+
+Refused: in this repository a whole `bun test` (no file, directory or filter named) on a node with a
+run policy starts only inside a run place; outside one the test preload exits 75 with
+`test-suite-outside-the-queue`. The heavy package scripts (`test`, `check`, `test:workspaces`,
+`test:conformance`, `test:runtime-generations`, `test:native`) take their place through `devkit-run`,
+and `devkit-doctor --run-queue` flags a project's heavy script that does not.
+
+An experiment that loads the node (repetitions of a test, a probe over many files) is a run like any
+other: `devkit-run --label <name> --kind test -- <command>`. It has no kind of its own: a place
+record is read by every DevKit installed on the node, and a kind an older reader does not know would
+make it refuse the record.
 
 ### A gate whose stages take their own places
 
@@ -173,7 +267,7 @@ the admission registry. The two readers describe different lifetimes of the same
 
 ### Local observation without an envelope
 
-Place `devkit-run --label project-gate -- bun run gate:steps` around the entry point that
+Place `devkit-run --label project-gate --kind gate -- bun run gate:steps` around the entry point that
 owns all stages. In TypeScript the `unmanaged` callback of `withNodeRunPlace` owns the same
 lifetime. Run each subprocess with the callback’s `environment` (for example, pass it to
 `runNodeRunCommand`) so a nested DevKit invocation can associate its stage with the parent.
@@ -526,10 +620,10 @@ Four layers, each catches its own case:
    handler that cannot wait for `lsof` stops nothing and writes a line about it rather than staying
    silent; the asynchronous `release()` there still asks `lsof`.
 2. **The gate script** (`scripts/gate-run-admission.ts`, entry `enterGateRun`). The whole `bun run gates`
-   is one run: the controller works under root on Linux. Ordinary stages are executed as the owner
+   is one run: the controller works under root on Linux. Ordinary stages are executed as the publisher
    profile's `gateUser` or the original `SUDO_USER`; `test:native` stays under root and must execute the
    managed recipe with `DEVKIT_REQUIRE_NATIVE=1`. No Linux/root/systemd/PM2 or no ordinary gate account
-   is a named refusal, not a silent skip. The release transaction and CI use the same controller.
+   is a named refusal, not a silent skip. A release's `gates` stage runs the same command.
    The place, the memory headroom check (against the budget the run declared itself) and the scope are
    taken by the package's `withNodeRunPlace` once, before the first stage, and the script is started
    again inside the scope (`systemd-run … bun scripts/gates.ts`); all stages run in one `devkit-run-*`
@@ -543,42 +637,15 @@ Four layers, each catches its own case:
    bounds nothing. It does not call `process.exit` inside the block that holds the admission place:
    `enterGateRun` returns a code, `finally` gives the place back, SIGINT reaches `finally` and stops the
    scope, and a scope this process opened (`wrapper` non-empty) is stopped by `stopRunScopeAfter` on any
-   outcome. A scope inside which the script was started (the transaction opened it around the whole
+   outcome. A scope inside which the script was started (a caller opened it around the whole
    command) would stop the script itself too, so it is stopped by whoever opened it. Scratch
    (`coverage-floor.ts`, `withRunScratch`) stays with the stage: the disk ceiling is taken from the
    run's `scratchBytes`.
-3. **The transaction** (`scripts/release-transaction/engine.ts`). The scope around `bun run gates` (all
-   stages run in it, see layer 2) is stopped by name on any outcome (`runInRecordedScope`). The name is
-   written to `gate-scope.json` in the transaction directory before the gates start; the next transaction
-   holding the same lock (so there is no other) stops the leftover unit by the record. A record that
-   cannot be read is a refusal, not "there is no record". The answer `absent` (the unit is already gone,
-   `systemctl stop` exits with code 5) is the ordinary answer of a finished run and not a refusal; a unit
-   that cannot be stopped brings down even a green run.
-    The release controller lifetime (`scripts/release-transaction/lifetime.ts`) cancels host commands
-    on SIGINT, SIGTERM, SIGHUP or the loss of the caller's native epoch. The CLI passes the identity of
-    itself and its calling wrapper through `DEVKIT_RELEASE_CALLERS`; the controller checks them
-    together with the immediate parent. Privileged stages explicitly preserve only this key
-    through `sudo --preserve-env=DEVKIT_RELEASE_CALLERS`; the node policy must allow this
-    delivery, otherwise sudo refuses before the command. A live intermediate sudo/Bun wrapper does not
-    hide the death of the original call. The controller stays
-    on the stack until the scope is closed; only after that are the paused DEV stands returned.
-    A direct SIGKILL of the controller itself executes no cleanup in the controller. The gate scope's
-    first process (`scripts/release-transaction/gate-owner-watch.ts`) watches the controller by native
-    identity: when it is gone, it stops the gates, returns the stands the controller paused, says
-    `gate-owner-ended` and stops the scope. The recorded scope is still reaped by the next
-    transaction, systemd still bounds the duration, and `bun run status` says of an unfinished
-    transaction whose `transaction.lock` nobody holds that no controller runs it. A second signal during
-    unwind exits the controller at once and writes `release-interrupted-again`; its gates end the
-    same way. Cancellation by the caller distinguishes `release-caller-ended` (the
-    process is gone or the PID was reused) and `release-caller-unreadable` (the identity was not read).
-    A controller whose parent is PID 1 (a systemd unit, `setsid`) has no caller to observe and
-    refuses with `release-caller-lifetime-unavailable` before any work. The process's only path is
-    `runReleaseTransactionProcess` (`scripts/release-transaction/process.ts`): an interruption
-    that arrives during the work sets the exit code, one that arrives after it completed does not.
+3. **The time bound of the scope** (`scripts/gate-scope.ts`, `scripts/gate-run-admission.ts`).
    `--property=RuntimeMaxSec` is set on the scope the envelope opens for the gates
    (`GATE_RUNTIME_MAX_SECONDS` = 7200 s): a forgotten scope is bounded in time regardless of whether
-   whoever opened it is alive. The value is four times the maximum `gates-running → gates-passed`
-   interval in the journals (1781 s), see `release-suite.md`, "Cost of the gates". Support:
+   whoever opened it is alive. The value is four times the longest gate interval measured in recorded
+   release journals (1781 s), see `release-suite.md`, "Cost of the gates". Support:
    `systemd.scope(5)` on the node names `RuntimeMaxSec=` for a scope since version 244; the node runs
    systemd 255. Verified with a live scope: with a 2 s limit a unit with `sleep 120` went away by
    itself, without the limit it remained beyond a 6 s window (`run-scope-stop.test.ts`).
@@ -612,7 +679,7 @@ A reading of a live slice (4 snapshots of `memory.stat` over 37 s): `file_mapped
 than `active_file` 271–275 MB in all four, that is, under this definition `active_file` adds nothing;
 `inactive_file` 1.82–2.63 GB, `slab_reclaimable` 266–631 MB, `file_dirty` 54–111 MB. `memory.reclaim`
 was not written: the formula is verified by reading, and the check "does not promise more than the
-kernel gives back" was not performed on a real reclaim. The transaction does not write `memory.reclaim`
+kernel gives back" was not performed on a real reclaim. Admission does not write `memory.reclaim`
 (the slice belongs to the node operator, and reclaim evicts the neighbours' cache).
 
 ## Slice share (`placement.slicePercent`)
@@ -887,14 +954,12 @@ the pid is gone, another boot or the pid is taken by another process — there i
 is not established — the directory stays, and the reason is written to stderr. A run as root for a gate
 account takes scratch in that account's root (`owner`), so the account can enter it and remove the
 leftover. The project preparation cache is bounded by the project's `prepareCache.retainedEntries`, and
-the `prunePrepareCache` pass removes old entries; the scratch of a completed transaction is reclaimed by
-`scratch-reclaim`.
+the `prunePrepareCache` pass removes old entries.
 
 `bun run status` prints a `devkit footprint` line: the number and size of run directories (entries of
 the accounts' scratch roots) and of DevKit unpack directories (`.<hex>-<n>.stitchdevkit`) in the
 temporary directory (unpacks of other packages separately, `foreignInstallDebris`), the size of the
-`~/.cache/stitchdevkit` cache and the size of release transactions under the owner profile's
-`stateRoot`. A place that could not be measured makes the line `unknown`, not a smaller number.
+`~/.cache/stitchdevkit` cache. A place that could not be measured makes the line `unknown`, not a smaller number.
 The same measurement without changes on disk is returned by `bun scripts/status-footprint.ts --json`
 (schema `devkit-footprint/v1`; roots the reader cannot list are named in `unreadableRoots` and are not
 counted as empty); it has no command that deletes.

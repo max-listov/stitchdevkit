@@ -6,21 +6,40 @@ import {
   fallenAmong,
   type PausingProcess,
   type Pm2Control,
-  pauseForRelease,
+  pauseStandsForRun,
   RETURN_SETTLE_MS,
   readReleaseMemory,
   recoverReleaseMemoryPause,
-  restoreReleaseMemory,
 } from '../packages/sdk/release/src/node/memory/stand-pause.ts';
 import {
   type ReleaseMemory,
   releaseMemoryListDrift,
 } from '../packages/sdk/release/src/node/policy/release-memory-contract.ts';
-import { spawnUnderTest } from './fixtures/run-process.ts';
 import { temporaryRoots } from './fixtures/temp-root.ts';
-import { until } from './fixtures/until.ts';
 
 const tempRoot = temporaryRoots();
+
+/*
+ * A run pauses stands and returns them through its own session. The tests below speak of «the
+ * release»: one run after another in this process, each returning what it paused, in order.
+ */
+const owed: (() => Promise<void>)[] = [];
+async function pauseForRelease(
+  input: Parameters<typeof pauseStandsForRun>[0],
+): Promise<string[]> {
+  const session = await pauseStandsForRun(input);
+  if (session.paused.length > 0) owed.push(session.restore);
+  return session.paused;
+}
+let returning: Promise<void> | undefined;
+async function restoreReleaseMemory(): Promise<void> {
+  returning ??= (async () => {
+    for (let restore = owed.shift(); restore; restore = owed.shift()) await restore();
+  })().finally(() => {
+    returning = undefined;
+  });
+  await returning;
+}
 
 /** PM2 holds a stopped stand as well as a running one: `held` defaults to every stand named here. */
 function recordingPm2(
@@ -259,50 +278,6 @@ test('a machine without the file lets a release pause nothing; a malformed one i
     JSON.stringify({ schema: 'release-memory/v1', pausePm2: [{ name: 'x' }] }),
   );
   expect(() => readReleaseMemory(root)).toThrow('release-memory-unreadable');
-});
-
-test('a release ended by SIGTERM returns the stands it paused before it exits', async () => {
-  const root = await tempRoot('release-memory-signal-');
-  const calls = path.join(root, 'pm2-calls');
-  const records = path.join(root, 'pauses');
-  const ready = path.join(root, 'ready');
-  const script = path.join(root, 'release.ts');
-  await writeFile(
-    script,
-    [
-      `import { appendFileSync, writeFileSync } from 'node:fs';`,
-      `import { pauseForRelease } from ${JSON.stringify(path.join(import.meta.dir, '../packages/sdk/release/src/node/memory/stand-pause.ts'))};`,
-      `import { runWithinReleaseLifetime } from ${JSON.stringify(path.join(import.meta.dir, '../scripts/release-transaction/lifetime.ts'))};`,
-      `import { runHostCommand } from ${JSON.stringify(path.join(import.meta.dir, '../scripts/release-transaction/host-command.ts'))};`,
-      'const pm2 = {',
-      '  online: async (names) => names,',
-      '  fallen: async () => [],',
-      `  held: async () => ${JSON.stringify(memory.pausePm2.map((entry) => entry.name))},`,
-      `  stop: async (names) => appendFileSync(${JSON.stringify(calls)}, 'stop ' + names.join(',') + '\\n'),`,
-      `  start: async (names) => appendFileSync(${JSON.stringify(calls)}, 'start ' + names.join(',') + '\\n'),`,
-      '};',
-      'process.exitCode = await runWithinReleaseLifetime(async (signal) => {',
-      `await pauseForRelease({ memory: ${JSON.stringify(memory)}, pm2, report: () => {}, records: ${JSON.stringify(records)} });`,
-      `writeFileSync(${JSON.stringify(ready)}, 'ready');`,
-      `await runHostCommand({argv: ['sleep', '60'], cwd: ${JSON.stringify(root)}, timeoutMs: 90000, signal});`,
-      'return 0;',
-      '});',
-      '',
-    ].join('\n'),
-  );
-  const release = spawnUnderTest([process.execPath, script], {
-    stdout: 'ignore',
-    stderr: 'ignore',
-  });
-  await until(() => Bun.file(ready).exists(), 20_000);
-  expect(await readdir(records)).toEqual([`${release.pid}.json`]);
-  release.kill('SIGTERM');
-  expect(await release.exited).toBe(143);
-  expect((await readFile(calls, 'utf8')).trim().split('\n')).toEqual([
-    'stop stand-frontend,stand-backend',
-    'start stand-frontend,stand-backend',
-  ]);
-  expect(await returnedStands(records)).toEqual([['stand-frontend', 'stand-backend']]);
 });
 
 test('a returned stand PM2 gave up on is started once more, and named when it falls again', async () => {

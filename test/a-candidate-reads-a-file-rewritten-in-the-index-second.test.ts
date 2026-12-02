@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { utimes, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { checkoutGit, workingTreeTree } from '../scripts/release-candidate.ts';
+import { checkoutGit, workingTreeTree } from '../scripts/release/candidate.ts';
 import { git } from './fixtures/git.ts';
 import { temporaryRoots } from './fixtures/temp-root.ts';
 

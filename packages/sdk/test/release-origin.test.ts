@@ -15,16 +15,18 @@ import {
   generateReleaseOriginIdentity,
   materializeReleaseOriginSource,
   promoteReleaseOrigin,
-  publishReleaseOriginVersion,
   readReleaseOrigin,
   readReleaseOriginPublicKey,
   stageReleaseOrigin,
-  updateReleaseOriginChannel,
   verifyDevKitSuite,
-  withFileFence,
 } from '../src/index.ts';
-import { revokeReleaseOrigin } from '../src/release-origin-publish.ts';
+import {
+  publishReleaseOriginVersion,
+  revokeReleaseOrigin,
+} from '../src/release-origin-publish.ts';
 import { originReleaseManifestPath } from '../src/release-origin-storage.ts';
+import { withFileFence } from './fixtures/file-fence.ts';
+import { updateReleaseOriginChannel } from './fixtures/release-origin-channel.ts';
 
 describe('signed filesystem release origin', () => {
   test('keeps staging invisible and atomically materializes promoted suite and source', async () => {

@@ -433,6 +433,8 @@ describe('lightweight file-lock run queue without Linux cgroups', () => {
         RUN_PLACE_CLI,
         '--label',
         'unmanaged-check',
+        '--kind',
+        'test',
         '--',
         process.execPath,
         '-e',

@@ -8,13 +8,13 @@ import {
   type DevKitPackageName,
   fileSha256,
   generateReleaseOriginIdentity,
-  publishReleaseOriginVersion,
   readReleaseOrigin,
   readReleaseOriginPrivateKey,
   readReleaseOriginPublicKey,
   stageReleaseOrigin,
-  updateReleaseOriginChannel,
 } from '../src/index.ts';
+import { publishReleaseOriginVersion } from '../src/release-origin-publish.ts';
+import { updateReleaseOriginChannel } from './fixtures/release-origin-channel.ts';
 
 const tempRoot = temporaryRoots();
 const sourceSha = 'a'.repeat(40);

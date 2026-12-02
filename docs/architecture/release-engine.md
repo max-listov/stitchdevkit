@@ -213,8 +213,8 @@ checks). The run policy follows the same rule:
 where runs register for `concurrentRuns` (`admissionRoot`, writable by the gate user) and which
 systemd slice their scope lives in (`placement: { manager: "system", slice }`). A user scope lands in
 `user.slice`, which a host may cap for the people logged into it; a system placement keeps runs out
-of it. Only root opens a system scope, so the release transaction opens it around the unprivileged
-`bun run gates`, and the gate recognises the `devkit-run-*.scope` it was started in by its own cgroup
+of it. Only root opens a system scope, so a gate started as root opens it around its unprivileged
+stages, and a gate recognises the `devkit-run-*.scope` it was started in by its own cgroup
 rather than opening a second one. `placement.slicePercent` (optional) names the one share of that slice's
 memory and CPU all runs together may hold; the budget is checked against the limits the kernel reports
 and the details live in `shared-run-admission.md`, "Slice share" and "The node policy beside the profile".

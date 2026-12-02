@@ -10,7 +10,7 @@ import { runProcess } from '../../../../test/fixtures/run-process.ts';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { devkitPackageRoot } from '../../src/package-root.ts';
 import {
-  MAINTENANCE_PM2_PARTS,
+  maintenancePm2Cases,
   runMaintenancePm2Part,
 } from './fixtures/maintenance-pm2-native-part.ts';
 
@@ -18,7 +18,7 @@ const linuxTest = testRequiring(missingFrom(needs.linux(), needs.root()));
 
 const roots = temporaryRoots();
 linuxTest(
-  `real maintenance connects Next, Bun, PM2 and SQLite through the engine CLI: ${MAINTENANCE_PM2_PARTS[2].join(', ')}`,
+  `real maintenance connects Next, Bun, PM2 and SQLite through the engine CLI: ${maintenancePm2Cases(2).join(', ')}`,
   async () =>
     runMaintenancePm2Part({
       part: 2,

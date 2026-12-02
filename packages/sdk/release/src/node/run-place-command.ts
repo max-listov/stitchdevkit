@@ -39,6 +39,8 @@ export async function runInNodePlace(input: {
   label: string;
   projectId?: string;
   kind?: RunProgressKind;
+  /** The task the run is for, as the caller names it. */
+  task?: string;
   argv: readonly [string, ...string[]];
   runtimeMaxSeconds?: number;
   wait?: NodeRunWait;
@@ -55,6 +57,7 @@ export async function runInNodePlace(input: {
     label: input.label,
     ...(input.projectId === undefined ? {} : { projectId: input.projectId }),
     ...(input.kind === undefined ? {} : { kind: input.kind }),
+    ...(input.task === undefined ? {} : { task: input.task }),
     ...(input.runtimeMaxSeconds === undefined
       ? {}
       : { runtimeMaxSeconds: input.runtimeMaxSeconds }),

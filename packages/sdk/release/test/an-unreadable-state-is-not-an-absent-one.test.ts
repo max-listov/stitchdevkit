@@ -21,10 +21,7 @@ import {
   nodePlaneManifestFile,
   readNodePlaneManifest,
 } from '../src/node/read/plane-manifest.ts';
-import {
-  readNodePublications,
-  recordNodePublication,
-} from '../src/node/release/publication-registry.ts';
+import { readNodePublications } from '../src/node/release/publication-registry.ts';
 import { readNodeRouteRegistry } from '../src/node/route/registry.ts';
 import {
   nodeSurfaceFile,
@@ -32,6 +29,7 @@ import {
   readInstalledNodeSurfaceOutcome,
 } from '../src/node/update/surface.ts';
 import { readWorktreeSummary } from '../src/node/worktree/read.ts';
+import { recordNodePublication } from './fixtures/node-publication-record.ts';
 
 const temp = temporaryRoots();
 const identity: ReleaseObservationIdentity = {

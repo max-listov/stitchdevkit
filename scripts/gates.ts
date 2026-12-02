@@ -14,7 +14,7 @@ import { openRunProgress } from '../packages/sdk/src/run-progress.ts';
 import { GATE_SCRATCH_ENVIRONMENT } from './coverage-test-run.ts';
 import { asGateAccount, resolveGateAccount } from './gate-account.ts';
 import { type GateBudgetMode, gateBudgetLine } from './gate-budget-line.ts';
-import { recordWholeRunProof } from './gate-freshness-receipt.ts';
+import { recordRunProof } from './gate-freshness-receipt.ts';
 import { enterGateRun } from './gate-run-admission.ts';
 import { gateRuntimeRefusal, readGateRuntime } from './gate-runtime.ts';
 import { GATE_SELECTION_FILE_ENVIRONMENT, type GateSelection } from './gate-selection.ts';
@@ -429,7 +429,8 @@ async function runAllStages(
           return 1;
         }
         if (proof !== null) {
-          const recorded = await recordWholeRunProof({
+          const recorded = await recordRunProof({
+            scope,
             checkout,
             proof,
             environment: Bun.env,

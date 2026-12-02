@@ -162,8 +162,9 @@ test('retire refuses altered output proof and a different live binding before de
     const before = await readFile(file, 'utf8');
     const publication = await s.f.readDeclaration();
     await writeFile(file, `${before}\n// tampered immutable output\n`);
+    /* The refusal names the tree that moved and what a runtime writing inside it declares. */
     await expect(retireScopedPm2Processes(s.input)).rejects.toThrow(
-      'pm2-predecessor-binding-unproven',
+      /^pm2-predecessor-binding-unproven: \S+; output tree changed since activation: wire in \S+; a runtime that writes inside a declared output declares that path in runtimeStatePaths$/,
     );
     expect(s.deletes).toHaveLength(0);
     await writeFile(file, before);

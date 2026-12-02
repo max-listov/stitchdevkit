@@ -1,11 +1,11 @@
 import { expect, test } from 'bun:test';
 import { releaseMemoryLine } from '../scripts/status-release-memory.ts';
 
-test('only the release owner reads and returns paused stands; anyone else is told so', async () => {
+test('only root reads and returns paused stands; anyone else is told so', async () => {
   expect(await releaseMemoryLine({ uid: 1000 })).toEqual({
     subject: 'release memory',
     state: 'unknown',
-    detail: 'read as the release owner',
+    detail: 'read as root: PM2 stands and their pause records are root-owned',
   });
 });
 
@@ -13,7 +13,7 @@ test('the owner starts what a release left paused, and a pause it cannot judge i
   const said = (lines: string[], started: string[]) =>
     releaseMemoryLine({
       uid: 0,
-      stateRoot: '/srv/release-state',
+      records: '/srv/release-state/release-memory-pauses',
       recover: async (input) => {
         expect(input.records).toBe('/srv/release-state/release-memory-pauses');
         for (const line of lines) input.report(line);
@@ -65,7 +65,7 @@ test('the owner starts what a release left paused, and a pause it cannot judge i
   expect(
     await releaseMemoryLine({
       uid: 0,
-      stateRoot: '/srv/release-state',
+      records: '/srv/release-state/release-memory-pauses',
       recover: async () => {
         throw new Error('release-memory-return-failed: stand-c');
       },
@@ -78,7 +78,7 @@ test('a list that names a stand PM2 does not hold is not green, and an app the l
   const line = (absent: string[], unlisted: string[]) =>
     releaseMemoryLine({
       uid: 0,
-      stateRoot: '/srv/release-state',
+      records: '/srv/release-state/release-memory-pauses',
       recover: async () => [],
       drift: async () => ({ absent, unlisted, said: 'the list and PM2 parted' }),
     });
@@ -90,5 +90,13 @@ test('a list that names a stand PM2 does not hold is not green, and an app the l
   expect(await line([], ['stand-new'])).toMatchObject({
     state: 'ok',
     detail: 'no stand left paused by a release; the list and PM2 parted',
+  });
+});
+
+test('a node that declares no run policy pauses nothing, and says so in green', async () => {
+  expect(await releaseMemoryLine({ uid: 0, records: null })).toEqual({
+    subject: 'release memory',
+    state: 'ok',
+    detail: 'this node declares no run policy, so no run pauses a stand',
   });
 });

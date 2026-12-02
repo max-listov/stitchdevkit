@@ -103,8 +103,11 @@ export function testWorkers(
  * run a third more files at once on the same idle cores. What bounds them is memory, 3.15 GiB of
  * anonymous memory at twelve workers of the run's 7 GiB. The gate's wave line
  * (`gate-wave-usage.ts`) reports both numbers for every whole run; it is what this is lowered by.
+ * At four workers for three cores (16) a whole run of 0.298.0 kept 9 of 12 cores busy in the lanes
+ * with 4.55 GiB of anonymous memory of the run's 9 GiB, and the installed lane was its files over
+ * its workers (1360 s over 10 in 139 s): five for three gives it two more.
  */
-const LANE_WORKERS_PER_CORE = 4 / 3;
+const LANE_WORKERS_PER_CORE = 5 / 3;
 /**
  * The native lane's part of the lanes' workers: its files' share of the lanes' file time (754 s of
  * 1900 s in a whole gate run), so the two lanes end together.

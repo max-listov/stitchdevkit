@@ -181,12 +181,14 @@ trusts the checkout of the account from `SUDO_UID`.
 ### Who writes the receipt
 
 - `bun run gates` (DevKit) — after a green full run, from the snapshot taken before the stages: an edit
-  of the checkout during the run reads as stale. A selective run does not write the receipt.
+  of the checkout during the run reads as stale. A selective run writes its receipt under the mode
+  `selective`, which `gate-status` reads as stale because it asks for a whole gate, and never
+  replaces a whole receipt of the same tree.
 - `verifySelf` (`devkit-verify --gate`) — only when the gate was executed, from the tree after the
   commands. A reused attestation does not write the receipt: `gateDigest` does not account for the executable
   bit that the receipt accounts for, so a tree after `chmod` passes reuse although no gate
   saw it, and `gate-status` honestly stays `STALE`.
-- Nobody inside a release: `DEVKIT_GATE_SKIP_FRESHNESS_RECEIPT=1` (the DevKit release transaction) or
+- Nobody inside a release of a consumer: `DEVKIT_GATE_SKIP_FRESHNESS_RECEIPT=1` (a gate run in a temporary copy) or
   a set `DEVKIT_RELEASE_STATE_ROOT` (a consumer's release, an external gate) cancel the write
   (`gateFreshnessReceiptWaived`): the candidate is a temporary copy, and the receipt would name a directory
   that does not exist after the release.

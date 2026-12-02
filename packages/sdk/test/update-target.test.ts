@@ -204,14 +204,12 @@ describe('default origin profile', () => {
 
 describe('update target resolution', () => {
   const signed = (tag: string) => async () => tag;
-  const mirror = (tag: string) => async () => tag;
 
-  test('prefers the machine origin profile over the mirror', async () => {
+  test('reads the machine origin profile', async () => {
     const root = await boundMachine();
 
     const resolution = await resolveUpdateTarget({
       resolveSignedOrigin: signed('v0.18.12'),
-      resolveMirror: mirror('v0.17.16'),
       profile: () => readConsumerOriginProfile({ platform: 'linux', targetRoot: root }),
     });
 
@@ -224,25 +222,45 @@ describe('update target resolution', () => {
     });
   });
 
-  test('falls to the mirror without a profile and says why', async () => {
+  /*
+   * A suite comes only from a signed origin. The public GitHub Release holds the
+   * npm archive and never a suite, so a machine without an origin has nowhere to
+   * read one from, and is told so before anything is fetched.
+   */
+  test('a machine without a profile is refused by name, with or without a tag', async () => {
     const root = await scratch();
+    const profile = () =>
+      readConsumerOriginProfile({ platform: 'linux', targetRoot: root });
 
-    const resolution = await resolveUpdateTarget({
-      resolveSignedOrigin: signed('v0.18.12'),
-      resolveMirror: mirror('v0.17.16'),
-      profile: () => readConsumerOriginProfile({ platform: 'linux', targetRoot: root }),
-    });
-
-    expect(resolution.provenance).toBe('mirror');
-    expect(resolution.defaultOrigin).toBe('missing');
-    expect(resolution.detail).toContain('no signed origin profile at');
+    for (const explicitTag of [undefined, 'v0.14.0'])
+      await expect(
+        resolveUpdateTarget({
+          explicitTag,
+          resolveSignedOrigin: signed('v0.18.12'),
+          profile,
+        }),
+      ).rejects.toThrow(
+        /^origin-unavailable: this machine has no signed origin profile at .*origin-profile\.json\. Install one, or pass --origin with --trust-key/,
+      );
+    await expect(
+      resolveUpdateTarget({
+        resolveSignedOrigin: signed('v0.18.12'),
+        profile: async () => ({
+          status: 'corrupt',
+          profilePath: '/etc/stitchdevkit/origin-profile.json',
+          detail: 'profile content is not valid',
+        }),
+      }),
+    ).rejects.toThrow(
+      'origin-unavailable: the signed origin profile cannot be used: profile content is not valid (/etc/stitchdevkit/origin-profile.json)',
+    );
   });
 
   /*
    * A bound machine never reads somewhere else on its own: an unavailable
    * origin is a failure to report, not a reason to substitute a channel.
    */
-  test('does not substitute the mirror when a bound origin is unavailable', async () => {
+  test('an unavailable bound origin is reported, not substituted', async () => {
     const root = await boundMachine();
 
     await expect(
@@ -250,38 +268,40 @@ describe('update target resolution', () => {
         resolveSignedOrigin: async () => {
           throw new Error('Internal release origin refused stable: not-found');
         },
-        resolveMirror: mirror('v0.17.16'),
         profile: () => readConsumerOriginProfile({ platform: 'linux', targetRoot: root }),
       }),
     ).rejects.toThrow(/refused stable/);
   });
 
-  test('an exact tag wins and is marked as such', async () => {
+  test('an exact tag with an explicit origin wins and is marked as such', async () => {
     const resolution = await resolveUpdateTarget({
       explicitTag: 'v0.14.0',
+      explicitOriginRoot: '/srv/origin',
+      explicitPublicKeyPem: 'PUBLIC',
       resolveSignedOrigin: signed('v0.18.12'),
-      resolveMirror: mirror('v0.17.16'),
       profile: async () => ({ status: 'missing', profilePath: '/absent' }),
     });
 
-    expect(resolution).toMatchObject({
+    expect(resolution).toEqual({
       tag: 'v0.14.0',
+      version: '0.14.0',
       provenance: 'explicit-tag',
       defaultOrigin: 'explicit',
+      originRoot: '/srv/origin',
+      publicKeyPem: 'PUBLIC',
     });
   });
 
   /*
    * The delegating updater passes the tag its own resolution found in the
    * machine profile, and no origin. That tag is fetched from the same signed
-   * origin, not from the mirror.
+   * origin.
    */
   test('an exact tag on a bound machine is fetched from its signed origin', async () => {
     const root = await boundMachine();
     const resolution = await resolveUpdateTarget({
       explicitTag: 'v0.14.0',
       resolveSignedOrigin: signed('v0.18.12'),
-      resolveMirror: mirror('v0.17.16'),
       profile: () => readConsumerOriginProfile({ platform: 'linux', targetRoot: root }),
     });
 
@@ -289,24 +309,22 @@ describe('update target resolution', () => {
       tag: 'v0.14.0',
       provenance: 'explicit-tag',
       defaultOrigin: 'installed',
+      originRoot: '/srv/stitchdevkit-origin',
     });
-    expect(resolution.originRoot).not.toBeNull();
-    expect(resolution.publicKeyPem).not.toBeNull();
   });
 
-  test('explicit origin with fallback records that the mirror answered', async () => {
+  test('an explicit origin is asked for its channel and recorded as explicit', async () => {
     const resolution = await resolveUpdateTarget({
       explicitOriginRoot: '/srv/origin',
       explicitPublicKeyPem: 'PUBLIC',
-      allowMirrorFallback: true,
-      resolveSignedOrigin: async () => {
-        throw new Error('origin unavailable');
-      },
-      resolveMirror: mirror('v0.17.16'),
+      resolveSignedOrigin: signed('v0.18.12'),
     });
 
-    expect(resolution.provenance).toBe('mirror');
-    expect(resolution.detail).toContain('signed origin unavailable');
+    expect(resolution).toMatchObject({
+      tag: 'v0.18.12',
+      provenance: 'signed-origin',
+      defaultOrigin: 'explicit',
+    });
   });
 });
 
@@ -318,27 +336,28 @@ describe('downgrade refusal', () => {
     tag: `v${version}`,
     version,
     provenance,
-    defaultOrigin: provenance === 'explicit-tag' ? 'explicit' : 'missing',
-    originRoot: null,
-    publicKeyPem: null,
-    detail: null,
+    defaultOrigin: provenance === 'explicit-tag' ? 'explicit' : 'installed',
+    originRoot: '/srv/origin',
+    publicKeyPem: 'PUBLIC',
   });
 
-  /* The reported failure: 0.18.2 installed, stale mirror proposes 0.17.16. */
-  test('refuses a stale mirror target older than the installed suite', () => {
+  /* The reported failure: 0.18.2 installed, a channel behind it proposes 0.17.16. */
+  test('refuses a channel target older than the installed suite', () => {
     const verdict = classifyUpdateTarget({
       installedVersion: '0.18.2',
-      resolution: resolution('0.17.16', 'mirror'),
+      resolution: resolution('0.17.16', 'signed-origin'),
     });
 
     expect(verdict).toMatchObject({
       status: 'downgrade-refused',
       installedVersion: '0.18.2',
       targetVersion: '0.17.16',
-      provenance: 'mirror',
+      provenance: 'signed-origin',
     });
     if (verdict.status !== 'downgrade-refused') throw new Error('unreachable');
-    expect(describeDowngradeRefusal(verdict)).toContain('No signed origin profile');
+    expect(describeDowngradeRefusal(verdict)).toContain(
+      'the signed stable channel is behind this consumer',
+    );
   });
 
   test('a version the operator asked for is named apart from what the channel offers', () => {
@@ -385,7 +404,7 @@ describe('downgrade refusal', () => {
     expect(
       classifyUpdateTarget({
         installedVersion: null,
-        resolution: resolution('0.17.16', 'mirror'),
+        resolution: resolution('0.17.16', 'signed-origin'),
       }),
     ).toEqual({ status: 'allowed' });
   });
@@ -407,7 +426,7 @@ describe('downgrade refusal', () => {
   test('does not let intent rescue a resolved stale marker', () => {
     const verdict = classifyUpdateTarget({
       installedVersion: '0.18.2',
-      resolution: resolution('0.17.16', 'mirror'),
+      resolution: resolution('0.17.16', 'signed-origin'),
       downgradeIntent: true,
     });
 
