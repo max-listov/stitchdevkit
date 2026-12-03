@@ -4,7 +4,7 @@ description: Exact-byte compatibility admission, online/maintenance strategy and
 type: architecture
 status: active
 created: 2026-08-09
-updated: 2026-11-24 22:55 +08:00
+updated: 2026-12-03 19:58 +08:00
 ---
 
 # Migration safety
@@ -221,6 +221,86 @@ checksums through the database adapter, and the sealed maintenance transition. T
 the failed attempt UUID and the raw digests of the original maintenance, attempt, metadata and rehearsal files.
 The canonical rehearsal checksum must match the candidate digest of the original failed attempt.
 A symlink, a missing document, corruption or a foreign generation does not get success.
+
+## The default PostgreSQL implementation
+
+A project on PostgreSQL with Prisma migrations does not write the database half of the capability
+itself. `createPostgresMaintenance` (`stitchdevkit/release/adapters`, `release/src/adapters/postgres-*.ts`)
+supplies `backup`, `verifyBackup` and `verifyRecovery` with the capability's signatures, and the
+executor of the project's migration preconditions. The maintenance surface, the process supervisor,
+`inspect`, `enter`, `quiesce`, `recoverBeforeMutation` and `exit` stay the project's: projects stop
+different processes in different ways, and a surface may be a marker file or an HTTP hook.
+
+```ts
+const postgres = createPostgresMaintenance({
+  connectionVariable: 'DATABASE_URL',
+  binDirectory: '<absolute directory of psql, pg_dump and pg_restore>', // optional: PATH otherwise
+  backupDirectory: (context) => path.join(context.stateRoot, '<project-chosen directory>'),
+  prismaMigrations: { directory: '<migrations directory, relative to the release root>' },
+  requiredTableData: ['public.<table>'], // optional
+});
+
+maintenance: {
+  ...projectSurfaceAndSupervisor,
+  backup: postgres.backup,
+  async verifyBackup(context, backup) {
+    await postgres.verifyBackup(context, backup);
+    await postgres.assertPreconditions(context, PRECONDITIONS, 'stopped');
+  },
+  verifyRecovery: postgres.verifyRecovery,
+  async recoverBeforeMutation(context, previous) {
+    await restoreSurfaceAndProcesses(context, previous);
+    await postgres.discardBackup(context);
+  },
+}
+```
+
+- **Connection.** The URL is read from the release environment under the declared name and handed
+  to the client programs as libpq variables, so the password is never an argument. Ambient `PG*`
+  variables are dropped and `PGPASSFILE` points at nothing: only the URL decides the database. A
+  missing variable is `postgres-connection-undeclared`; a malformed URL is
+  `postgres-connection-invalid`, naming the part and never the URL.
+- **Backup.** A custom-format `pg_dump` into `<backupDirectory>/<sha>.dump`, created `0600` before
+  `pg_dump` writes into it, in a `0700` directory, under a partial name renamed into place. A record
+  `<sha>.dump.json` written after the rename publishes it with its size, SHA-256 and a digest of the
+  database identity (host, port, user, database, TLS mode). The evidence is `{ id: sha, digest:
+  sha256 }`. A retry with a published record returns the same evidence without a second dump; a retry
+  against another database is `postgres-backup-database-changed`. A failed or empty dump publishes
+  nothing (`postgres-backup-dump-failed`, `postgres-backup-empty`). A backup that waited through a
+  window whose writers ran again misses what they wrote: the project calls `discardBackup` in
+  `recoverBeforeMutation`, and the next window dumps again.
+- **`verifyBackup`.** The evidence must name this release (`postgres-backup-foreign-release`) and the
+  published record (`postgres-backup-evidence-mismatch`), the record this database
+  (`postgres-backup-database-changed`), and the file must still hold the recorded bytes
+  (`postgres-backup-digest-mismatch`, `postgres-backup-missing`). Then `pg_restore --list` must read
+  the whole table of contents (`postgres-backup-unreadable`) and list at least one entry
+  (`postgres-backup-empty`), and every `requiredTableData` must appear as `TABLE DATA <schema> <table>`
+  (`postgres-backup-table-data-missing`).
+- **`verifyRecovery`.** The backup is authenticated as above, without reading the database. Each
+  sealed migration must have a plain `migration.sql` in the release tree
+  (`postgres-migration-source-invalid`) and exactly one finished, not rolled back
+  `_prisma_migrations` row whose checksum is the SHA-256 of that file
+  (`postgres-recovery-migration-history-mismatch`). The expected schema is made, not described: the
+  backup is restored into a scratch database (`CREATE DATABASE … TEMPLATE template0` on the same
+  server, a name of this invocation alone) and each migration file is applied there as one `psql -c`
+  message, as Prisma sends one file. Both schemas are digested from `pg_dump --schema-only --no-owner
+  --no-acl --no-tablespaces` without the ledger table, comment lines and the per-run `\restrict`
+  lines; unequal digests, or a live schema that moved during the proof, are
+  `postgres-recovery-schema-mismatch`. The scratch database is dropped whatever happened, and one
+  that could not be dropped is said (`postgres-recovery-scratch-left`). The declared database
+  receives only reads and `pg_dump`; the connection role needs `CREATEDB` for the scratch database.
+  A project that keeps its own backup format (encrypted, with more than one database) declares
+  `retainedDump(context, backup)` instead of `backupDirectory`: it authenticates its own evidence and
+  answers the absolute path of the plain custom-format dump, and the proof runs from there; `backup`
+  and `verifyBackup` of this adapter then refuse with `postgres-declaration-invalid`.
+- **Preconditions.** The project passes its predicates: `{ id, migration, timing, sql }`, where `sql`
+  returns the rows that would make `migration` refuse. Those of migrations still pending — sealed
+  for the window and not finished in `_prisma_migrations` — run in one `REPEATABLE READ READ ONLY`
+  session under `default_transaction_read_only`, each behind its own savepoint. A predicate with rows
+  refuses; one that did not run refuses as `unknown`; a `window` predicate refuses only once the
+  writers are stopped. `assertPreconditions` throws `postgres-migration-preconditions-refused` naming
+  predicates and counts; the up to five sample rows of each stay in the answer of
+  `readPreconditions`, for the operator's terminal, because they may carry personal data.
 
 Recovery closes the public maintenance surface, checks the running inventory and runs one
 shared verifier: output identity, exact process bindings, health, DB, protected probes and a fresh

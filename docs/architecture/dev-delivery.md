@@ -83,6 +83,23 @@ bun run dev:restore --consumer <dir> --confirm
 4. Removes `<stateRoot>/dev-build.json` and all `*-dev.*` generation directories, leaving
    `devkit status --json` with `devBuild: null` and `selfVerification: "verified"`.
 
+### A release on a node that runs a dev build
+
+A release reads this node's `devkit status --json` before its first stage and says what its
+`node-update` stage will do, because a hold met only there is met after GitHub and npm have
+published (`scripts/release/node-hold.ts`):
+
+| On the node | Line before the first stage | `node-update` |
+|---|---|---|
+| a dev build of the version being released, hold created by `dev:deliver` | `node-dev-build-superseded` | runs `bun run dev:restore --local --confirm`, then `devkit update` |
+| a dev build of another version, or under a manual hold | `node-dev-build-held` | stops and names the restore command; nothing is replaced |
+| a manual hold, no dev build | `node-updates-held` | stops; the hold is the operator's |
+| nothing held | none | `devkit update` |
+
+A dev build of the released version is that version's candidate tried early, so the signed
+release supersedes it; any other build or hold is somebody's decision about the node. The node is
+not the publication: none of these refuses the release, and `node-update` stays optional.
+
 For a consumer checkout, `dev:restore --consumer <dir> --confirm` restores the backed-up
 `package.json` and `bun.lock`, removes `.devkit/dev-tarballs` and `.devkit/dev-delivery-restore.json`,
 and runs `bun install --frozen-lockfile`.

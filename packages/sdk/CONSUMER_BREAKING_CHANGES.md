@@ -2,6 +2,10 @@
 
 This register records every breaking change between published minor versions of `stitchdevkit`.
 
+## 0.299.0 → 0.300.0
+
+Adds the default PostgreSQL implementation of a maintenance window's database half, `createPostgresMaintenance` from `stitchdevkit/release/adapters`. It is new and taken only by a project that declares it: nothing a consumer already calls, declares or reads changes shape.
+
 ## 0.298.1 → 0.299.0
 
 Changes what a declared build directory that is a link means, how long a workflow run is watched, and what a release runner must bind: a runner's own `stitchdevkit` installation is named by its `bun.lock`, a project may keep only its declaration, a product version may carry several tags, DevKit enters a host over ssh only with its own options: no forwarded agent and no operator master, and a machine's zone comes from its shared zone mark.

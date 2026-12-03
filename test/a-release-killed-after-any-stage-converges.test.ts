@@ -97,6 +97,7 @@ test('a release that died in any stage is run again from the top and reaches the
       messageFile,
       root,
       publisher: async () => ({}),
+      nodeHold: async () => null,
       journal: async () => null,
       report: () => {},
       run: async (command) => {

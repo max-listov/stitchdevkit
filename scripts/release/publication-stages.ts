@@ -13,6 +13,7 @@ import {
   PUBLIC_RELEASE_KEY_ID,
   verifyPublicReleaseDirectory,
 } from '../publication-guard.ts';
+import { DEV_RESTORE_COMMAND, nodeUpdatePlan, readNodeHold } from './node-hold.ts';
 
 /**
  * The stages of a DevKit release that are DevKit's own, not the publication primitive's: the
@@ -142,14 +143,28 @@ const NodeStatusSchema = z.looseObject({
   selfVerification: z.string().nullable().optional(),
 });
 
-/** This node takes the version it published, the way every node does: from the signed release. */
+/**
+ * This node takes the version it published, the way every node does: from the signed release.
+ * A working-tree build of this version is restored to the signed release first; any other hold
+ * stops the stage with the line the release already said before its first stage (`./node-hold.ts`).
+ */
 export async function nodeUpdateStage(context: ReleaseContext): Promise<void> {
-  const located = await context.commands.capture(['sh', '-c', 'command -v devkit']);
-  if (located.exitCode !== 0) {
+  const hold = await readNodeHold(context.commands);
+  if (hold === null) {
     context.say(
       '✓ node-update: no devkit is installed on this machine, nothing to update',
     );
     return;
+  }
+  const plan = nodeUpdatePlan(hold, context.version);
+  if (plan.action === 'stop') throw new Error(plan.line);
+  if (plan.action === 'restore-then-update') {
+    context.say(plan.line);
+    const restored = await context.commands.terminal(DEV_RESTORE_COMMAND);
+    if (restored !== 0)
+      throw new Error(
+        `release-node-dev-restore-failed: ${DEV_RESTORE_COMMAND.join(' ')} exited ${restored}`,
+      );
   }
   const exitCode = await context.commands.terminal(['devkit', 'update']);
   if (exitCode !== 0)

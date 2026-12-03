@@ -1,6 +1,6 @@
 {
   "name": "stitchdevkit-workspace",
-  "version": "0.299.0",
+  "version": "0.300.0",
   "private": true,
   "type": "module",
   "packageManager": "bun@1.4.5",

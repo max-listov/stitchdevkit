@@ -76,8 +76,28 @@ export function parseCliArgs(args: readonly string[]): ParsedDevDeliveryArgs {
   };
 }
 
-if (import.meta.main) {
-  const parsed = parseCliArgs(Bun.argv.slice(2));
+/**
+ * What the command prints when it stops. A refusal is an `Error` DevKit throws on purpose, its
+ * message naming its code (`dev-delivery-outer-node-refused: …`, `Unknown option: …`); printed as
+ * an uncaught error it came under a source frame and a stack, and the code had to be found in the
+ * middle. A defect is one of JavaScript's own error types (a `TypeError` from an undefined value,
+ * a `RangeError`, …) and keeps its stack, because the line it came from is the whole diagnosis.
+ * The kind is read from the type, never from the text.
+ */
+export function refusalText(error: unknown): string | null {
+  if (!(error instanceof Error)) return null;
+  if (
+    error instanceof TypeError ||
+    error instanceof RangeError ||
+    error instanceof ReferenceError ||
+    error instanceof SyntaxError
+  )
+    return null;
+  return error.message;
+}
+
+async function main(argv: readonly string[]): Promise<void> {
+  const parsed = parseCliArgs(argv);
   if (parsed.command === 'help' || !parsed.command) {
     console.log(usage());
     process.exit(0);
@@ -194,5 +214,16 @@ if (import.meta.main) {
   } else {
     console.error(usage());
     process.exit(2);
+  }
+}
+
+if (import.meta.main) {
+  try {
+    await main(Bun.argv.slice(2));
+  } catch (error) {
+    const refusal = refusalText(error);
+    if (refusal === null) throw error;
+    console.error(refusal);
+    process.exit(1);
   }
 }

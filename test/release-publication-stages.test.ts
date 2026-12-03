@@ -678,8 +678,27 @@ describe('the release checked from the outside, then made public', () => {
 });
 
 describe('this node takes the version it published', () => {
-  const status = (installedVersion: string | null, selfVerification: string) => ({
-    stdout: JSON.stringify({ installedVersion, selfVerification }),
+  const status = (
+    installedVersion: string | null,
+    selfVerification: string,
+    held: { hold?: unknown; devBuild?: unknown } = {},
+  ) => ({
+    stdout: JSON.stringify({ installedVersion, selfVerification, hold: null, ...held }),
+  });
+  const devBuild = (baseVersion: string, holdCreatedByDevDelivery = true) => ({
+    hold: {
+      reason:
+        'dev-build 20d8cf3f1141 active; restore signed release with bun run dev:restore',
+      heldAt: '2026-01-02T07:23:54Z',
+      version: baseVersion,
+    },
+    devBuild: {
+      schema: 'node-dev-delivery/v1',
+      buildHash: '20d8cf3f1141'.padEnd(64, 'a'),
+      baseVersion,
+      installedAt: '2026-01-02T07:23:54Z',
+      holdCreatedByDevDelivery,
+    },
   });
 
   test('a machine without devkit has nothing to update', async () => {
@@ -699,6 +718,7 @@ describe('this node takes the version it published', () => {
     await nodeUpdateStage(stageContext('/checkout', good.commands));
     expect(good.asked.map((argv) => argv.join(' '))).toEqual([
       'sh -c command -v devkit',
+      'devkit status --json',
       'devkit update',
       'devkit status --json',
     ]);
@@ -710,12 +730,94 @@ describe('this node takes the version it published', () => {
         nodeUpdateStage(stageContext('/checkout', lagging.commands)),
       ).rejects.toThrow('release-node-update-unconfirmed');
     }
-    const refused = answeredCommands((argv) =>
-      startsWith(argv, 'devkit', 'update') ? { exitCode: 3 } : undefined,
-    );
+    const refused = answeredCommands((argv) => {
+      if (startsWith(argv, 'devkit', 'update')) return { exitCode: 3 };
+      return startsWith(argv, 'devkit', 'status')
+        ? status('1.0.0', 'verified')
+        : undefined;
+    });
     await expect(
       nodeUpdateStage(stageContext('/checkout', refused.commands)),
     ).rejects.toThrow('release-node-update-failed: devkit update exited 3');
+  });
+
+  test('a working-tree build of the released version is restored to the signed release first', async () => {
+    let restored = false;
+    const node = answeredCommands((argv) => {
+      if (startsWith(argv, 'bun', 'run', 'dev:restore')) restored = true;
+      if (!startsWith(argv, 'devkit', 'status')) return undefined;
+      return restored
+        ? status('1.0.1', 'verified')
+        : status('1.0.1-dev', 'verified', devBuild('1.0.1'));
+    });
+    const ctx = stageContext('/checkout', node.commands);
+    await nodeUpdateStage(ctx);
+    expect(node.asked.map((argv) => argv.join(' '))).toEqual([
+      'sh -c command -v devkit',
+      'devkit status --json',
+      'bun run dev:restore --local --confirm',
+      'devkit update',
+      'devkit status --json',
+    ]);
+    expect(ctx.said[0]).toStartWith(
+      'node-dev-build-superseded: this node runs dev build 20d8cf3f1141 of 1.0.1',
+    );
+    const failing = answeredCommands((argv) => {
+      if (startsWith(argv, 'bun', 'run', 'dev:restore')) return { exitCode: 4 };
+      return startsWith(argv, 'devkit', 'status')
+        ? status('1.0.1-dev', 'verified', devBuild('1.0.1'))
+        : undefined;
+    });
+    await expect(
+      nodeUpdateStage(stageContext('/checkout', failing.commands)),
+    ).rejects.toThrow('release-node-dev-restore-failed');
+    expect(failing.asked.some((argv) => startsWith(argv, 'devkit', 'update'))).toBe(
+      false,
+    );
+  });
+
+  test('a build of another version or a hand-set hold stops the stage and nothing is replaced', async () => {
+    const cases: [{ hold?: unknown; devBuild?: unknown }, string][] = [
+      [
+        devBuild('1.0.2'),
+        'node-dev-build-held: this node runs dev build 20d8cf3f1141 of 1.0.2',
+      ],
+      [devBuild('1.0.1', false), 'node-dev-build-held:'],
+      [
+        {
+          hold: {
+            reason: 'frozen for an audit',
+            heldAt: '2026-01-02T00:00:00Z',
+            version: '1.0.0',
+          },
+        },
+        'node-updates-held: updates on this node are held since 2026-01-02T00:00:00Z at 1.0.0: frozen for an audit',
+      ],
+    ];
+    for (const [held, line] of cases) {
+      const node = answeredCommands((argv) =>
+        startsWith(argv, 'devkit', 'status')
+          ? status('1.0.0', 'verified', held)
+          : undefined,
+      );
+      await expect(
+        nodeUpdateStage(stageContext('/checkout', node.commands)),
+      ).rejects.toThrow(line);
+      expect(node.asked.map((argv) => argv.join(' '))).toEqual([
+        'sh -c command -v devkit',
+        'devkit status --json',
+      ]);
+    }
+    const unreadable = answeredCommands((argv) =>
+      startsWith(argv, 'devkit', 'status')
+        ? { exitCode: 1, stderr: 'state root unreadable' }
+        : undefined,
+    );
+    await expect(
+      nodeUpdateStage(stageContext('/checkout', unreadable.commands)),
+    ).rejects.toThrow(
+      'node-hold-unreadable: devkit status --json exited 1: state root unreadable',
+    );
   });
 });
 

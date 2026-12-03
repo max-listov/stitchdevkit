@@ -1,5 +1,7 @@
 import { describe, expect, test } from 'bun:test';
-import { parseCliArgs } from '../scripts/dev-delivery.ts';
+import path from 'node:path';
+import { parseCliArgs, refusalText } from '../scripts/dev-delivery.ts';
+import { runProcess } from './fixtures/run-process.ts';
 
 /*
  * `bun run dev:deliver` mutates a node only with `--confirm`, and a typo must not be read as a
@@ -42,5 +44,29 @@ describe('the dev delivery command line', () => {
       'Unknown option: --confrim',
     );
     expect(() => parseCliArgs(['deliver', '--ssh'])).toThrow('Unknown option: --ssh');
+  });
+
+  test('a refusal is printed as its own line, a defect keeps its stack', async () => {
+    const refusal = new Error(
+      'Command failed (1): ssh dry-run dev build on node-a\ndev-delivery-outer-node-refused: /etc/stitch/zone says outer',
+    );
+    expect(refusalText(refusal)).toBe(refusal.message);
+    expect(refusalText(new Error('Unknown option: --confrim'))).toBe(
+      'Unknown option: --confrim',
+    );
+    expect(refusalText(new TypeError('undefined is not an object'))).toBeNull();
+    expect(refusalText('dev-delivery-outer-node-refused: not an Error')).toBeNull();
+
+    const { exitCode, stderr } = await runProcess(
+      [
+        process.execPath,
+        path.join(import.meta.dir, '../scripts/dev-delivery.ts'),
+        'deliver',
+        '--confrim',
+      ],
+      import.meta.dir,
+    );
+    expect(exitCode).toBe(1);
+    expect(stderr.trim()).toBe('Unknown option: --confrim');
   });
 });

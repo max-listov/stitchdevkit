@@ -10,6 +10,7 @@ import {
   adoptCandidate,
   checkoutGit,
 } from '../packages/sdk/release/src/library/candidate.ts';
+import type { NodeHoldStatus } from '../scripts/release/node-hold.ts';
 import {
   type ReleasePublisherProfile,
   readReleasePublisherProfile,
@@ -20,6 +21,7 @@ import {
   RELEASE_STAGE_NAMES,
 } from '../scripts/release/stage.ts';
 import {
+  nodeHoldNotice,
   parseReleaseArguments,
   releaseIntentOf,
   releasePreflightRefusal,
@@ -196,6 +198,7 @@ async function released(exit: (stage: string) => number) {
     messageFile,
     root,
     publisher: async () => ({}),
+    nodeHold: async () => null,
     journal: async (publication, transition) => {
       journal.push({ publication, transition });
       return null;
@@ -364,6 +367,7 @@ describe('what stops a release before any stage runs', () => {
       version: '1.0.1',
       root: world.root,
       publisher: async () => ({}),
+      nodeHold: async () => null,
       run: async () => 0,
     });
     if (!('refusal' in outcome)) throw new Error('expected a refusal');
@@ -404,6 +408,7 @@ describe('the work items a release resolves', () => {
       workItemsFile,
       root: world.root,
       publisher: async () => ({}),
+      nodeHold: async () => null,
       journal: async (publication) => {
         published.push(publication);
         return null;
@@ -445,5 +450,92 @@ describe('the work items a release resolves', () => {
     await expect(releaseIntentOf({ workItemsFile: invalid })).rejects.toThrow(
       'release-work-items-invalid',
     );
+  });
+});
+
+/*
+ * A node that runs a working-tree build is held against `devkit update`. A release met that hold
+ * only in `node-update`, after GitHub and npm had published, though it was on disk from the first
+ * second; the release now says it before its first stage, and says nothing on a node without one.
+ */
+describe('a hold on this node is said before the first stage', () => {
+  const devBuild = (baseVersion: string) => ({
+    hold: {
+      reason: 'dev-build active',
+      heldAt: '2026-01-02T07:23:54Z',
+      version: baseVersion,
+    },
+    devBuild: {
+      buildHash: 'b'.repeat(64),
+      baseVersion,
+      installedAt: '2026-01-02T07:23:54Z',
+      holdCreatedByDevDelivery: true,
+    },
+  });
+
+  const released = async (nodeHold: () => Promise<NodeHoldStatus | null>) => {
+    const world = await releaseRepository(await tempRoot('release-command-hold-'));
+    await writeFile(path.join(world.root, 'package.json'), '{"version":"1.0.1"}\n');
+    const said: string[] = [];
+    const outcome = await runRelease({
+      version: '1.0.1',
+      messageFile: world.messageFile,
+      root: world.root,
+      publisher: async () => ({}),
+      nodeHold,
+      journal: async () => null,
+      report: (line) => said.push(`report ${line}`),
+      run: async (command) => {
+        const stage = command[1] === 'run' ? 'status' : (command[2] ?? '');
+        said.push(`stage ${stage}`);
+        if (stage === 'commit') await adoptCandidate(checkoutGit(world.root));
+        if (stage === 'tag')
+          await git(
+            world.root,
+            'tag',
+            '-a',
+            'v1.0.1',
+            '-m',
+            'StitchDevKit 1.0.1',
+            'HEAD',
+          );
+        return 0;
+      },
+    });
+    if ('refusal' in outcome) throw new Error(outcome.refusal);
+    return said;
+  };
+
+  test('a working-tree build is named before candidate; a node without one is silent', async () => {
+    const held = await released(async () => devBuild('1.0.1'));
+    expect(held[0]).toStartWith(
+      `report node-dev-build-superseded: this node runs dev build ${'b'.repeat(12)} of 1.0.1`,
+    );
+    expect(held).toContain('stage candidate');
+    expect(
+      held.filter((line) => /^report node-(dev-build|updates-held|hold)/.test(line)),
+    ).toHaveLength(1);
+    const clean = await released(async () => ({ hold: null, devBuild: null }));
+    expect(clean).toContain('stage candidate');
+    expect(
+      clean.filter((line) => /^report node-(dev-build|updates-held|hold)/.test(line)),
+    ).toEqual([]);
+  });
+
+  test('what node-update will stop on is said too, and an unreadable node is said, not hidden', async () => {
+    expect(
+      await nodeHoldNotice({ version: '1.0.1', read: async () => devBuild('1.0.2') }),
+    ).toStartWith('node-dev-build-held:');
+    expect(await nodeHoldNotice({ version: '1.0.1', read: async () => null })).toBeNull();
+    expect(
+      await nodeHoldNotice({
+        version: '1.0.1',
+        read: async () => {
+          throw new Error(
+            'node-hold-unreadable: devkit status --json exited 1: no state',
+          );
+        },
+      }),
+    ).toBe('node-hold-unreadable: devkit status --json exited 1: no state');
   });
 });

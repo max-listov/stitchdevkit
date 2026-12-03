@@ -7,6 +7,7 @@ import {
   sealReleaseIntentDeclaration,
 } from 'stitchdevkit/release';
 import {
+  checkoutCommands,
   type LibraryReleaseStage,
   libraryReleaseStages,
   type ReleaseGit,
@@ -19,6 +20,11 @@ import type {
 import { z } from 'zod';
 import { RELEASE_VERSION_PATTERN } from '../packages/sdk/src/release-version.ts';
 import { DEVKIT_LIBRARY } from './release/devkit.ts';
+import {
+  type NodeHoldStatus,
+  nodeUpdatePlan,
+  readNodeHold,
+} from './release/node-hold.ts';
 import { requireReleasePublisherProfile } from './release/publisher.ts';
 
 const PackageSchema = z.object({ version: z.string() });
@@ -125,6 +131,27 @@ export async function releaseIntentOf(input: {
   });
 }
 
+/**
+ * The line a release says before its first stage when this node will not simply take the
+ * version: a working-tree build to be restored, or a hold `node-update` will stop on. The node is
+ * not the publication, so this never refuses the release; it makes the outcome of `node-update`
+ * known before GitHub and npm are touched rather than after.
+ */
+export async function nodeHoldNotice(input: {
+  version: string;
+  read: () => Promise<NodeHoldStatus | null>;
+}): Promise<string | null> {
+  let hold: NodeHoldStatus | null;
+  try {
+    hold = await input.read();
+  } catch (error) {
+    return error instanceof Error ? error.message : String(error);
+  }
+  if (hold === null) return null;
+  const plan = nodeUpdatePlan(hold, input.version);
+  return plan.action === 'update' ? null : plan.line;
+}
+
 /** `<version>`, optionally followed by `--message <file>`: the message of the release commit. */
 export function parseReleaseArguments(argv: readonly string[]): {
   version: string;
@@ -154,6 +181,8 @@ export async function runRelease(input: {
   workItemsFile?: string;
   root: string;
   publisher?: () => Promise<unknown>;
+  /** This node's hold against `devkit update`; the installed `devkit status` by default. */
+  nodeHold?: () => Promise<NodeHoldStatus | null>;
   git?: ReleaseGit;
   journal?: PublicationConductorJournal;
   run: (command: readonly string[]) => Promise<number>;
@@ -166,6 +195,12 @@ export async function runRelease(input: {
     ...(input.publisher === undefined ? {} : { publisher: input.publisher }),
   });
   if (refusal) return { refusal };
+  const notice = await nodeHoldNotice({
+    version: input.version,
+    read: input.nodeHold ?? (() => readNodeHold(checkoutCommands(input.root))),
+  });
+  if (notice !== null)
+    (input.report ?? ((line: string) => console.log(`→ release: ${line}`)))(notice);
   let releaseIntent: ReleaseIntentDeclaration | undefined;
   if (input.workItemsFile !== undefined) {
     try {

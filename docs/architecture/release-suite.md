@@ -305,7 +305,7 @@ absolute path of the Ed25519 private key PEM). Without it the release refuses be
 | `npm` | npm serving an archive other than the signed one | `library/forge-stages.ts`, `npm-publish.ts` |
 | `verify` | a release nobody checked the way a consumer gets it | `library/forge-stages.ts`, the pinned key in `scripts/release/publication-stages.ts` |
 | `publish-release` | a rollout before npm serves the same bytes | `library/forge-stages.ts` |
-| `node-update` | the publishing node left on the previous version | `scripts/release/publication-stages.ts`; optional, a failure is reported and the release stands |
+| `node-update` | the publishing node left on the previous version | `scripts/release/publication-stages.ts`, `scripts/release/node-hold.ts`; optional, a failure is reported and the release stands; a hold on the node is said before the first stage |
 | `status` | the final summary | `scripts/status.ts` |
 
 ### The candidate is proved before it is committed

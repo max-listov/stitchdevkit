@@ -28,6 +28,15 @@ export { capturePm2PredecessorReplacement } from './pm2-predecessor-replacement.
 export { restoreStoppedPm2Predecessors } from './pm2-predecessor-restore.ts';
 export { Pm2StopFailure } from './pm2-stop.ts';
 export { reconcilePm2TemporaryProcesses } from './pm2-temporary-reconcile.ts';
+export {
+  createPostgresMaintenance,
+  type PostgresMaintenance,
+  type PostgresMaintenanceDeclaration,
+} from './postgres-maintenance.ts';
+export type {
+  PostgresMigrationPrecondition,
+  PostgresPreconditionResult,
+} from './postgres-preconditions.ts';
 export { createStaticSupervisor } from './static.ts';
 export { createSystemdSupervisor } from './systemd.ts';
 export { systemdBindingEnvironmentFile } from './systemd-host-driver.ts';
