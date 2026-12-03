@@ -122,6 +122,8 @@ async function adoptThroughCli(
               socketPath: path.join(root, 'wire.sock'),
             },
           }),
+        /* The machine is an inner node: a test reads no zone off the host it runs on. */
+        readZone: async () => ({ zone: 'inner', file: '/fixture/etc/stitch/zone' }),
         wire: () => ({
           status: async () => ({ nodeId: 'peer-one' }),
           invokeService: async () => {

@@ -38,6 +38,10 @@ import {
 } from '../scripts/dependency-inventory.ts';
 import { renderLlmsTxt } from '../scripts/gen-llms.ts';
 import {
+  assertPublishableManifest,
+  assertSourceManifestsPrivate,
+} from '../scripts/public-npm-package.ts';
+import {
   buildPublicSourceSnapshot,
   isIncludedPublicSourcePath,
   PUBLIC_SOURCE_MANIFEST_FILE,
@@ -45,14 +49,11 @@ import {
 } from '../scripts/public-source.ts';
 import {
   assemblePublicRelease,
-  assertPublishableManifest,
-  assertSourceManifestsPrivate,
   PUBLIC_RELEASE_INSTALLER_FILE,
   PUBLIC_RELEASE_KEY_ID,
   PUBLIC_RELEASE_MANIFEST_FILE,
   PUBLIC_RELEASE_PLATFORMS,
   PublicReleaseManifestSchema,
-  stagePublicNpmPackage,
   verifyPublicReleaseDirectory,
 } from '../scripts/publication-guard.ts';
 import { runReleaseKeyRingCli } from '../scripts/release-key-ring.ts';
@@ -61,6 +62,34 @@ import { temporaryRoots } from './fixtures/temp-root.ts';
 
 const REPOSITORY_ROOT = path.resolve(import.meta.dir, '..');
 const tempRoot = temporaryRoots();
+const fileRoots = temporaryRoots({ lifetime: 'file' });
+
+const signingKeys = generateKeyPairSync('ed25519');
+const privateKeyPem = String(
+  signingKeys.privateKey.export({ type: 'pkcs8', format: 'pem' }),
+);
+const publicKeyPem = String(
+  signingKeys.publicKey.export({ type: 'spki', format: 'pem' }),
+);
+
+/**
+ * One signed public assembly, compiled for real, which the file assembles once: the determinism
+ * check compares it with a second independent one, and the clean consumer installs its archive
+ * (the archive is the same with or without a signature beside it). A run keeps compiled
+ * libraries, and a copy agrees with its original, so it never reads them.
+ */
+let firstAssembly: ReturnType<typeof assemblePublicRelease> | undefined;
+function firstPublicAssembly(): ReturnType<typeof assemblePublicRelease> {
+  firstAssembly ??= (async () =>
+    assemblePublicRelease({
+      repositoryRoot: REPOSITORY_ROOT,
+      outputRoot: path.join(await fileRoots('pub-first-assembly-'), 'build-a'),
+      privateKeyPem,
+      publicKeyPem,
+      libraryCacheRoot: null,
+    }))();
+  return firstAssembly;
+}
 
 describe('public publication pipeline', () => {
   test('consolidated task-oriented public entrypoints expose expected runtime bindings', () => {
@@ -211,25 +240,17 @@ describe('public publication pipeline', () => {
     }
 
     const root = await tempRoot('pub-guard-');
-    const keys = generateKeyPairSync('ed25519');
-    const privateKeyPem = String(
-      keys.privateKey.export({ type: 'pkcs8', format: 'pem' }),
-    );
-    const publicKeyPem = String(keys.publicKey.export({ type: 'spki', format: 'pem' }));
     const pubKeyPath = path.join(root, 'release-public.pem');
     await writeFile(pubKeyPath, publicKeyPem);
 
-    const buildA = await assemblePublicRelease({
-      repositoryRoot: REPOSITORY_ROOT,
-      outputRoot: path.join(root, 'build-a'),
-      privateKeyPem,
-      publicKeyPem,
-    });
+    // Both compile for real: a run keeps compiled libraries, and a copy agrees with its original.
+    const buildA = await firstPublicAssembly();
     const buildB = await assemblePublicRelease({
       repositoryRoot: REPOSITORY_ROOT,
       outputRoot: path.join(root, 'build-b'),
       privateKeyPem,
       publicKeyPem,
+      libraryCacheRoot: null,
     });
 
     // Two independent builds produce identical archive SHA-256 and deterministic manifest.json.
@@ -272,12 +293,10 @@ describe('public publication pipeline', () => {
       }),
     ).rejects.toThrow('publication-guard-rollback-artifact-in-public-release');
 
-    // Verify clean staged npm manifest fields.
-    const staged = await stagePublicNpmPackage({
-      repositoryRoot: REPOSITORY_ROOT,
-      outputDir: path.join(root, 'staged-npm'),
-    });
-    const stagedManifest = await assertPublishableManifest(staged.packageDir);
+    // Verify clean staged npm manifest fields: the package the assembly staged and packed.
+    const stagedManifest = await assertPublishableManifest(
+      path.join(path.dirname(buildA.releaseDir), 'npm-package'),
+    );
     expect(stagedManifest.private).toBeUndefined();
     expect(stagedManifest.license).toBe('MIT');
     expect(stagedManifest.author).toBe('Max Listov');
@@ -607,10 +626,7 @@ describe('public publication pipeline', () => {
 
   test('clean external consumer without allowImportingTsExtensions passes tsc (Bundler + NodeNext, skipLibCheck: false) and runs in Bun and Node', async () => {
     const root = await tempRoot('clean-consumer-');
-    const release = await assemblePublicRelease({
-      repositoryRoot: REPOSITORY_ROOT,
-      outputRoot: path.join(root, 'pub'),
-    });
+    const release = await firstPublicAssembly();
 
     const consumer = path.join(root, 'consumer');
     await mkdir(consumer, { recursive: true });

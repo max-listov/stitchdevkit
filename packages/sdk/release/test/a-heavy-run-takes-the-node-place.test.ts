@@ -43,7 +43,11 @@ function granted(released: string[]): Extract<NodeRunPlace, { status: 'granted' 
 }
 
 /** A node that answers what the test scripts, and a clock that moves only when the run pauses. */
-function scriptedNode(answers: readonly ('busy' | 'other-busy' | 'granted')[]) {
+/** `askMs`: what one ask of the node costs on the clock; a real ask is not instant. */
+function scriptedNode(
+  answers: readonly ('busy' | 'other-busy' | 'granted')[],
+  askMs = 0,
+) {
   let clock = 0;
   let asked = 0;
   const lines: string[] = [];
@@ -68,6 +72,7 @@ function scriptedNode(answers: readonly ('busy' | 'other-busy' | 'granted')[]) {
         ask: async () => {
           const answer = answers[Math.min(asked, answers.length - 1)];
           asked += 1;
+          clock += askMs;
           if (answer === 'granted') return granted(released);
           return {
             status: 'busy',
@@ -150,9 +155,23 @@ describe('a run that finds the place taken', () => {
     const node = scriptedNode(['busy']);
     expect(await node.take(12)).toEqual({
       status: 'refused',
-      message: `${FULL} Waited 10 s of 12 s for the place.`,
+      message: `${FULL} Waited 12 s of 12 s for the place.`,
     });
-    expect(node.asked()).toBe(3);
+    /* Asked at 0, 5, 10 and 12 s: the last part of the wait is waited too. */
+    expect(node.asked()).toBe(4);
+  });
+
+  test('a wait shorter than one poll is waited to its end, and a wait of 0 refuses at once', async () => {
+    /* An ask takes 100 ms, as on a node: the first refusal comes after the clock has moved. */
+    const short = scriptedNode(['busy'], 100);
+    expect(await short.take(5)).toEqual({
+      status: 'refused',
+      message: `${FULL} Waited 5 s of 5 s for the place.`,
+    });
+    expect(short.asked()).toBe(2);
+    const none = scriptedNode(['busy']);
+    expect(await none.take(0)).toEqual({ status: 'refused', message: FULL });
+    expect(none.asked()).toBe(1);
   });
 });
 

@@ -16,6 +16,7 @@ import { readReleaseEvidenceFile } from './outcome-read.ts';
 import { portableNodeScript } from './portable-userland.ts';
 import { buildRemoteShellCommand } from './remote-shell.ts';
 import { resolveActiveProductionSha } from './repository.ts';
+import { targetScp, targetSsh } from './target-ssh.ts';
 
 /**
  * Run one runner command on the node against the release it serves.
@@ -68,45 +69,47 @@ async function runStagedServingRunner(input: Parameters<typeof runServingRunner>
   const remoteRoot = `/tmp/stitchdevkit-release-control-${process.pid}-${randomUUID()}`;
   let cleanupSafe = true;
   await buildReleaseArtifact(config, sha);
+  const staging = await targetSsh({
+    ssh,
+    target: config.project,
+    remote: buildRemoteShellCommand(['install', '-d', '-m', '700', remoteRoot]),
+  });
   await runStageCommand({
-    command: ssh,
-    args: [
-      config.project.sshHost,
-      buildRemoteShellCommand(['install', '-d', '-m', '700', remoteRoot]),
-    ],
+    command: staging.command,
+    args: staging.args,
     cwd: config.projectRoot,
-    descendants: {
-      leave:
-        'an ssh ControlPersist master from the operator configuration serves the next connection',
-    },
+    descendants: staging.descendants,
     output: 'operator',
     timeoutMs: STAGE_COMMAND_CEILING_MS,
     signal,
   });
   try {
-    await runStageCommand({
-      command: scp,
-      args: [
-        '-r',
+    const transfer = await targetScp({
+      scp,
+      target: config.project,
+      recursive: true,
+      sources: [
         ...(await releaseArtifactTransferFiles(config.artifactRoot)).map((name) =>
           path.join(config.artifactRoot, name),
         ),
         ...(input.files ?? []),
-        `${config.project.sshHost}:${remoteRoot}/`,
       ],
+      destination: `${remoteRoot}/`,
+    });
+    await runStageCommand({
+      command: transfer.command,
+      args: transfer.args,
       cwd: config.projectRoot,
-      descendants: {
-        leave:
-          'an ssh ControlPersist master from the operator configuration serves the next connection',
-      },
+      descendants: transfer.descendants,
       output: 'operator',
       timeoutMs: STAGE_COMMAND_CEILING_MS,
       signal,
     });
     input.onInvoke?.();
-    const args = [
-      config.project.sshHost,
-      buildRemoteShellCommand([
+    const run = await targetSsh({
+      ssh,
+      target: config.project,
+      remote: buildRemoteShellCommand([
         'bash',
         '-c',
         servingRunnerNodeScript({
@@ -115,16 +118,14 @@ async function runStagedServingRunner(input: Parameters<typeof runServingRunner>
           command: input.command,
         }),
       ]),
-    ];
+    });
     if (input.answerFile) {
       cleanupSafe = false;
       await runStageCommand({
-        command: ssh,
-        args,
+        command: run.command,
+        args: run.args,
         cwd: config.projectRoot,
-        descendants: {
-          leave: 'the operator may have an ssh ControlPersist master',
-        },
+        descendants: run.descendants,
         output: 'operator',
         timeoutMs: input.timeoutMs ?? STAGE_QUERY_TIMEOUT_MS,
         signal,
@@ -139,15 +140,12 @@ async function runStagedServingRunner(input: Parameters<typeof runServingRunner>
       return { sha, exitCode: 0, stdout, stderr: '' };
     }
     const outcome = await runStageCommand({
-      command: ssh,
-      args,
+      command: run.command,
+      args: run.args,
       cwd: config.projectRoot,
       timeoutMs: input.timeoutMs ?? STAGE_QUERY_TIMEOUT_MS,
       signal,
-      descendants: {
-        leave:
-          'an ssh ControlPersist master from the operator configuration serves the next connection',
-      },
+      descendants: run.descendants,
       output: { capture: { maxBytes: STAGE_OUTPUT_MAX_BYTES }, exit: 'judge' },
     });
     return { sha, ...outcome };
@@ -168,14 +166,16 @@ async function cleanupServingRunner(input: {
   purpose: string;
 }): Promise<void> {
   const { config, ssh, remoteRoot, purpose } = input;
+  const remote = await targetSsh({
+    ssh,
+    target: config.project,
+    remote: buildRemoteShellCommand(['rm', '-rf', remoteRoot]),
+  });
   const cleanup = await runStageCommand({
-    command: ssh,
-    args: [config.project.sshHost, buildRemoteShellCommand(['rm', '-rf', remoteRoot])],
+    command: remote.command,
+    args: remote.args,
     cwd: config.projectRoot,
-    descendants: {
-      leave:
-        'an ssh ControlPersist master from the operator configuration serves the next connection',
-    },
+    descendants: remote.descendants,
     timeoutMs: STAGE_QUERY_TIMEOUT_MS,
     output: { capture: { maxBytes: STAGE_OUTPUT_MAX_BYTES }, exit: 'judge' },
   });

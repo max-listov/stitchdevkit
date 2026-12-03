@@ -4,71 +4,16 @@ import {
   runStageCommand,
   STAGE_OUTPUT_MAX_BYTES,
   STAGE_QUERY_TIMEOUT_MS,
-  type StageCapture,
 } from '../engine/command.ts';
-import { parseGhHttpStatus, TRANSIENT_GH_STATUSES } from '../foreign-text/gh.ts';
 import type { ComponentReleasePlan } from '../plan/component-plan-contract.ts';
 import type { ReleaseIntentDeclaration } from '../release/intent-evidence.ts';
 import type { TransportExecutables } from './executables.ts';
-
-export async function watchWorkflowRun(input: {
-  runId: number;
-  cwd: string;
-  gh?: string;
-  attempts?: number;
-  backoffMs?: number;
-  execute?: StageCapture;
-  sleep?: (milliseconds: number) => Promise<void>;
-}): Promise<void> {
-  const execute = input.execute ?? runStageCommand;
-  const attempts = input.attempts ?? 4;
-  const backoffMs = input.backoffMs ?? 1_000;
-  for (let attempt = 1; attempt <= attempts; attempt += 1) {
-    const result = await execute({
-      command: input.gh ?? 'gh',
-      args: ['run', 'watch', String(input.runId), '--exit-status'],
-      cwd: input.cwd,
-      descendants: 'terminate-after-leader',
-      timeoutMs: STAGE_QUERY_TIMEOUT_MS,
-      output: { capture: { maxBytes: STAGE_OUTPUT_MAX_BYTES }, exit: 'judge' },
-    });
-    if (result.stdout) console.log(result.stdout);
-    if (result.exitCode === 0) return;
-    const status = parseGhHttpStatus(`${result.stdout}\n${result.stderr}`);
-    if (status === null || !TRANSIENT_GH_STATUSES.has(status)) {
-      throw new Error(
-        `GitHub Actions run ${input.runId} failed: ${result.stderr || result.stdout}`,
-      );
-    }
-    if (attempt === attempts) {
-      throw new Error(`GitHub Actions watch exhausted for existing run ${input.runId}`);
-    }
-    await (input.sleep ?? Bun.sleep)(backoffMs * attempt);
-  }
-}
+import { parseWorkflowRunId, watchWorkflowRun } from './workflow-run.ts';
 
 export function getWorkflowRunDisplayName(sha: string, subject: string): string {
   const normalizedSubject = subject.trim();
   if (!normalizedSubject) throw new Error('Release commit subject is empty');
   return `${sha.slice(0, 7)} · ${normalizedSubject}`;
-}
-
-export function parseWorkflowRunId(output: string): number {
-  for (const token of output.split(/\s+/)) {
-    let url: URL;
-    try {
-      url = new URL(token);
-    } catch {
-      continue;
-    }
-    if (url.protocol !== 'https:' || url.hostname !== 'github.com') continue;
-    const segments = url.pathname.split('/').filter(Boolean);
-    const actionsIndex = segments.indexOf('actions');
-    if (actionsIndex < 0 || segments[actionsIndex + 1] !== 'runs') continue;
-    const runId = Number(segments[actionsIndex + 2]);
-    if (Number.isSafeInteger(runId) && runId > 0) return runId;
-  }
-  throw new Error('GitHub Actions dispatch did not return a workflow run URL');
 }
 
 /** The workflow the hosted transport dispatches, or a refusal that names why there is none. */

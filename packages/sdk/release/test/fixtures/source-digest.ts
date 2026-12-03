@@ -104,7 +104,7 @@ async function optionalFile(file: string): Promise<string[]> {
 }
 
 /** Source modules may sit below the one owning package; their directories have no manifest. */
-async function owningPackageRoot(root: string): Promise<string | null> {
+export async function owningPackageRoot(root: string): Promise<string | null> {
   let directory = path.dirname(root);
   while (true) {
     if ((await optionalFile(path.join(directory, 'package.json'))).length)

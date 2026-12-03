@@ -321,7 +321,7 @@ durability are performed. The same SHA at neighbours does not mean one claim: th
 project, the attempt UUID and the claim UUID, while the SHA remains source evidence. Different filesystem
 budgets are independent.
 
-The consumer uses the ordinary `runReleaseEngineCli` with the owning node profile;
+A runner built on `runReleaseProjectCommand` reaches the same engine commands as `release-run <command> …` (`release-run deploy --sha …` is the engine's deploy, `deploy` the operator's). The consumer uses the ordinary `runReleaseEngineCli` with the owning node profile;
 reserving disk separately or writing the registry is not needed. The engine gets the node state root
 from this authority and automatically settles its claims after success or failure, even
 if the calling process keeps living. An example call with an existing declaration:
@@ -2072,6 +2072,11 @@ and `snapshotParent`. Local capture retains the active snapshot ref beside the c
 next generation, and production cleanup removes snapshot refs only when release retention no longer
 needs them. The strict default deployments: a dirty tree without `--dirty` is an error — deploying
 half-finished work is said out loud, never accidental.
+An untracked file in a path the project declared outside every shipped byte
+(`componentGraph.ignoredPaths`, `impact.ignoredPaths`) does not make the tree dirty: the release
+builds the commit, so a task a delivery service drops into `docs/` while a release runs is not part
+of it and costs no new attestation. A changed tracked file is dirty in any path, and an untracked file
+anywhere else still refuses.
 
 **Returning from a workspace revision.** Production only ever moves forward, and a synthetic commit is not
 history. Of everything production's active release has that the release being deployed lacks,

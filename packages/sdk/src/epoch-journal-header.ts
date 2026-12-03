@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { isValidCalendarDate, parseStrictUtcInstant } from './calendar-date.ts';
 import { splitFrontmatter } from './frontmatter.ts';
 
 /**
@@ -15,7 +16,7 @@ import { splitFrontmatter } from './frontmatter.ts';
 export const EpochScopeSchema = z.enum(['logical-boundary', 'project-logs']);
 
 const INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?Z$/;
-const EPOCH_ID = /^([a-z][a-z0-9-]*)\/(\d{4}-\d{2}-\d{2})$/;
+const EPOCH_ID = /^([a-z][a-z0-9-]*)\/(\d{4})-(\d{2})-(\d{2})$/;
 /** Up to four digits of days, the same bound the host baseline keeps: a longer one overflows a date. */
 const CADENCE = /^P([1-9]\d{0,3})D$/;
 
@@ -30,11 +31,25 @@ export const HEADER_FIELD_FORMS: Readonly<Record<string, string>> = {
   scope: EpochScopeSchema.options.join(' | '),
 };
 
-const Instant = z
-  .string()
-  .regex(INSTANT)
-  .refine((value) => !Number.isNaN(Date.parse(value)), 'is not a real date');
-const EpochId = z.string().regex(EPOCH_ID);
+const Instant = z.string().superRefine((value, ctx) => {
+  if (!INSTANT.test(value)) {
+    ctx.addIssue({ code: 'custom', message: 'must match YYYY-MM-DDTHH:MM:SSZ' });
+    return;
+  }
+  if (parseStrictUtcInstant(value) === undefined) {
+    ctx.addIssue({ code: 'custom', message: 'is not a real date' });
+  }
+});
+const EpochId = z.string().superRefine((value, ctx) => {
+  const match = EPOCH_ID.exec(value);
+  if (!match) {
+    ctx.addIssue({ code: 'custom', message: 'must match <subject>/<YYYY-MM-DD>' });
+    return;
+  }
+  if (!isValidCalendarDate(Number(match[2]), Number(match[3]), Number(match[4]))) {
+    ctx.addIssue({ code: 'custom', message: 'is not a real calendar date' });
+  }
+});
 const ReleaseSha = z.string().regex(/^[0-9a-f]{7,40}$/);
 
 const ActiveHeaderSchema = z.object({

@@ -5,6 +5,7 @@ import {
   runStageCommand,
   STAGE_QUERY_TIMEOUT_MS,
 } from '../engine/command.ts';
+import { matchesReleasePath } from '../plan/release-path-pattern.ts';
 import type { ReleaseUnit } from './unit-contract.ts';
 
 const ManifestSchema = z.looseObject({ version: z.string().min(1) });
@@ -40,7 +41,7 @@ export async function classifyReleaseMetadataPaths(input: {
   const { unit } = input;
   if (!unit) return [];
   const claimedBy = (globs: readonly string[]) => (file: string) =>
-    globs.some((glob) => new Bun.Glob(glob).match(file));
+    matchesReleasePath(file, globs);
   const readAtRuntime = claimedBy(
     input.graph.components.flatMap((one) => one.runtimeInputs ?? []),
   );

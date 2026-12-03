@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { readdir, rename } from 'node:fs/promises';
+import { mkdir, readdir, rename, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { git } from '../../../../test/fixtures/git.ts';
 import { defineReleaseDeployConfig } from '../src/contract/deploy-config.ts';
@@ -32,6 +32,51 @@ describe('release repository boundary', () => {
     await Bun.write(path.join(fixture.publisherRoot, 'dirty.txt'), 'dirty\n');
     await expect(assertReleaseRepository(config)).rejects.toThrow(
       'Release repository is not clean',
+    );
+  });
+
+  test('an untracked file in a path outside every shipped byte leaves the tree clean', async () => {
+    const { fixture, config } = await createConfig();
+    const declared = defineReleaseDeployConfig({
+      ...config,
+      project: { ...config.project, impact: { ignoredPaths: ['docs/**'] } },
+    });
+    await mkdir(path.join(fixture.publisherRoot, 'docs/backlog/inbox'), {
+      recursive: true,
+    });
+    await Bun.write(
+      path.join(fixture.publisherRoot, 'docs/backlog/inbox/2026-12-03-handed-over.md'),
+      '# delivered while the release ran\n',
+    );
+    expect(await assertReleaseRepository(declared)).toBe(fixture.sha);
+    /* Negative control: the same file without the declaration still refuses. */
+    await expect(assertReleaseRepository(config)).rejects.toThrow(
+      'Release repository is not clean:\n?? docs/backlog/inbox/2026-12-03-handed-over.md',
+    );
+  });
+
+  test('an untracked file in a shipped path and a changed tracked file in an ignored one still refuse', async () => {
+    const { fixture, config } = await createConfig();
+    const declared = defineReleaseDeployConfig({
+      ...config,
+      project: { ...config.project, impact: { ignoredPaths: ['docs/**', 'scripts/**'] } },
+    });
+    await Bun.write(
+      path.join(fixture.publisherRoot, 'packages/app/new.ts'),
+      'export {};\n',
+    );
+    await expect(assertReleaseRepository(declared)).rejects.toThrow(
+      'Release repository is not clean:\n?? packages/app/new.ts',
+    );
+    await rm(path.join(fixture.publisherRoot, 'packages'), { recursive: true });
+    const tracked = (await git(fixture.publisherRoot, 'ls-files', 'scripts'))
+      .trim()
+      .split('\n')[0];
+    if (!tracked) throw new Error('the fixture tracks no file under scripts/');
+    await Bun.write(path.join(fixture.publisherRoot, tracked), '// changed\n');
+    /* A tracked change begins its porcelain line with a space: the path must come out whole. */
+    await expect(assertReleaseRepository(declared)).rejects.toThrow(
+      `Release repository is not clean:\n M ${tracked}`,
     );
   });
 

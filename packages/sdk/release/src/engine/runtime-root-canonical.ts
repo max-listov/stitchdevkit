@@ -1,6 +1,5 @@
-import { realpath } from 'node:fs/promises';
 import path from 'node:path';
-import { isMissing } from '../../../src/fs-presence.ts';
+import { resolveThroughExistingAncestor } from '../../../src/path-ancestor.ts';
 
 /**
  * Refuse a runtime root that reaches its directory through a symbolic link.
@@ -24,20 +23,4 @@ export async function assertCanonicalRuntimeRoot(runtimeRoot: string): Promise<v
     throw new Error(
       `runtime-root-not-canonical: ${declared} reaches its directory through a symbolic link and resolves to ${resolved}; the engine compares resolved paths with declared ones, so declare ${resolved} as the runtime root`,
     );
-}
-
-async function resolveThroughExistingAncestor(target: string): Promise<string> {
-  const missing: string[] = [];
-  let current = target;
-  for (;;) {
-    try {
-      return path.join(await realpath(current), ...missing.reverse());
-    } catch (error) {
-      if (!isMissing(error)) throw error;
-      const parent = path.dirname(current);
-      if (parent === current) throw error;
-      missing.push(path.basename(current));
-      current = parent;
-    }
-  }
 }

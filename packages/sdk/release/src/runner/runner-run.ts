@@ -12,6 +12,7 @@ import {
 } from '../host-apps/paths.ts';
 import { readHostAppsProfile } from '../host-apps/profile.ts';
 import { createNodeReleaseLifecycleBinding } from '../node/release/lifecycle-notifier.ts';
+import { rerunArgv } from './release-runner-program.ts';
 import type { RunnerCommand } from './runner-command.ts';
 import {
   readReleaseNodeContext,
@@ -95,8 +96,15 @@ export const runReleaseCommand: RunnerCommand = async ({
                 }
               : {}),
             verifyFresh: async () => {
-              const runnerPath = process.argv[1];
-              if (!runnerPath) throw new Error('Release runner path is unavailable');
+              /*
+               * The program running now, not the runner the configuration names: a release run
+               * executes on its node as the bundled `release-runner.js` of the artifact, while the
+               * configuration it was bundled with names the runner's source path on the machine
+               * that built it (`scripts/release/runner.ts`, generated or not), which a node does
+               * not hold.
+               */
+              const running = process.argv[1];
+              if (!running) throw new Error('Release runner path is unavailable');
               // The fresh verification is the same CLI run for its own output: it keeps the
               // operator's terminal and process group. The plan travels as a file, because one
               // argument is bounded at 128 KiB.
@@ -104,17 +112,19 @@ export const runReleaseCommand: RunnerCommand = async ({
               const planFile = path.join(scratch.root, 'release-plan.json');
               if (options.plan) await writeFile(planFile, JSON.stringify(options.plan));
               const exitCode = await runTerminalCommand({
-                argv: [
+                argv: rerunArgv(
                   process.execPath,
-                  ...(runnerPath.includes('$bunfs') ? [] : [runnerPath]),
-                  'verify-evidence',
-                  '--sha',
-                  options.sha,
-                  '--process-mode',
-                  options.processMode,
-                  ...releaseNodeContextArguments(options),
-                  ...(options.plan ? ['--plan-file', planFile] : []),
-                ],
+                  [running],
+                  [
+                    'verify-evidence',
+                    '--sha',
+                    options.sha,
+                    '--process-mode',
+                    options.processMode,
+                    ...releaseNodeContextArguments(options),
+                    ...(options.plan ? ['--plan-file', planFile] : []),
+                  ],
+                ),
                 environment: 'ambient',
               }).finally(() => scratch.release());
               if (exitCode !== 0) {

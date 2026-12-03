@@ -121,6 +121,8 @@ export const SUBPROCESS_ENTRY_POINTS = [
   'packages/sdk/release/src/run/workload/guard-cli.ts',
   /* Installed full launcher is exercised as a binary by run-workload-launch.test.ts. */
   'packages/sdk/release/src/run/workload/launch-cli.ts',
+  /* `devkit-release`: a declaration's release runs through it as a process in a-declaration-alone-releases-through-devkit-release.test.ts. */
+  'packages/sdk/release/src/runner/release-runner-cli.ts',
   'scripts/consumer-fetch.ts',
   'scripts/consumer-update.ts',
   'scripts/origin-publish.ts',
@@ -158,7 +160,6 @@ export const TYPE_ONLY_MODULES = [
   'packages/sdk/release/src/contract/project-validation-types.ts',
   'packages/sdk/release/src/host-apps/pm2/contract.ts',
   'packages/sdk/release/src/runtime/owner/owner-input.ts',
-  'packages/sdk/release/src/runner/runner-command.ts',
   'packages/sdk/release/src/runtime/operation/operation-driver.ts',
 ];
 

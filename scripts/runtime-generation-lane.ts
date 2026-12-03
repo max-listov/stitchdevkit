@@ -109,7 +109,8 @@ export const CORE_TESTS_DIRECTORY = 'core-native';
 
 /**
  * The modules the copied tests import from outside their own package: the helpers every test
- * package shares (temporary roots, the bounded process runner, `git` in a fixture repository, the privileged-test gate, the polling loop).
+ * package shares (temporary roots, the bounded process runner, `git` in a fixture repository, the privileged-test gate, the polling loop,
+ * the run's prepared SDK descriptor).
  * Relative to the repository root. A module a copied test starts to import from the root
  * `test/fixtures` is listed here, or the lane has nothing to rebind it to.
  */
@@ -121,6 +122,7 @@ export const SHARED_TEST_SUPPORT_FILES: readonly string[] = [
   'test/fixtures/native-required.ts',
   'test/fixtures/until.ts',
   'test/fixtures/fixture-timing.ts',
+  'test/fixtures/prepared-sdk.ts',
 ];
 
 /** Where the consumer keeps the copies, beside the copied tests. */

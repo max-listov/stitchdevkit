@@ -14,8 +14,8 @@ import {
   restoreControls,
   strictReplacementControls,
   survivingChild,
-  survivingListener,
 } from './pm2-predecessor-replacement-controls.ts';
+import { survivingListener } from './pm2-predecessor-replacement-listener-control.ts';
 import {
   activeRoot,
   attempt,
@@ -244,8 +244,10 @@ registerCase(
 
 registerCase('recovery', restoreControls, 120000);
 
-registerCase('child', survivingChild, 25000);
-registerCase('listener', survivingListener, 25000);
+/* Above the readiness wait of the surviving child (60 s). */
+registerCase('child', survivingChild, 90000);
+/* Above the after-stop probe's engine deadline (45 s), so a probe that gives up fails by its own name. */
+registerCase('listener', survivingListener, 120000);
 
 registerCase(
   'successor',

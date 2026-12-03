@@ -11,6 +11,8 @@ import {
   resolveLocalProductionIdentity,
   resolveProductionIdentity,
 } from '../src/transports/repository.ts';
+import { targetSsh } from '../src/transports/target-ssh.ts';
+import { openSshStandIn } from './fixtures/openssh-stand-in.ts';
 import { createReleaseFixture } from './project-fixture.ts';
 
 const tempRoot = temporaryRoots();
@@ -22,7 +24,7 @@ const tempRoot = temporaryRoots();
  */
 async function createOpenSshDeploymentIn(root: string): Promise<void> {
   const executable = path.join(root, 'ssh');
-  await writeFile(executable, '#!/usr/bin/bash\nshift\nexec /usr/bin/bash -c "$*"\n');
+  await writeFile(executable, openSshStandIn('shift\nexec /usr/bin/bash -c "$*"'));
   await chmod(executable, 0o755);
 }
 
@@ -31,8 +33,13 @@ async function deliverThroughOpenSsh(
   root: string,
   remoteCommand: string,
 ): Promise<{ exitCode: number; stdout: string; stderr: string }> {
+  const remote = await targetSsh({
+    ssh: path.join(root, 'ssh'),
+    target: { sshHost: 'host' },
+    remote: remoteCommand,
+  });
   const { exitCode, stdout, stderr } = await runProcess(
-    [path.join(root, 'ssh'), 'host', remoteCommand],
+    [remote.command, ...remote.args],
     root,
     { exact: true },
   );

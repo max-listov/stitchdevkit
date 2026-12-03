@@ -9,6 +9,7 @@ import type { runConsumerUpdate } from './consumer-update/run.ts';
 import { hostAppsPlatformPaths } from './host-apps/paths.ts';
 import { flushNodeProcessStreams } from './node/commands/answer.ts';
 import { readInstalledAppsVersion } from './node/commands/export-inventory.ts';
+import { standPausesCliCommand } from './node/memory/stand-pauses-cli.ts';
 import { runNodePlaceCli } from './node/run-place-cli.ts';
 import { nodeUpdateCancellation } from './node/update/cancellation.ts';
 import {
@@ -165,7 +166,7 @@ export async function runDevkitCli(input: {
     if (runArgs.length === 1 && (runArgs[0] === '--help' || runArgs[0] === '-h')) {
       cancellation.dispose();
       stdout(
-        'Usage: devkit run --label <name> --kind <quality|gate|verify|release|build|test|acceptance> [--project <id>] [--task <reference>] [--attempts <2-5>] [--wait <seconds> | --no-wait | --observe-only] (--plan <file.json|-> | -- <command> [arguments…])\n',
+        'Usage: devkit run --label <name> --kind <quality|gate|verify|release|build|test|acceptance> [--project <id>] [--task <reference>] [--memory-mb <mib>] [--attempts <2-5>] [--wait <seconds> | --no-wait | --observe-only] (--plan <file.json|-> | -- <command> [arguments…])\n',
       );
       return 0;
     }
@@ -354,6 +355,7 @@ export async function runDevkitCli(input: {
             ? '✓ The hold is released.\n'
             : '✓ Updates are already allowed.\n',
     }),
+    standPausesCliCommand({ location: input.location }),
   ];
   try {
     await runTerminalCli({
@@ -371,6 +373,7 @@ export async function runDevkitCli(input: {
       defaultCommand: 'status',
       commandSettings: {
         hold: { positionals: ['reason'] },
+        'stand-pauses': { positionals: ['stand'] },
         'consumer-update': { positionals: ['root'] },
         'dependency-store': { positionals: ['root'] },
         'gate-declaration': { positionals: ['root'] },

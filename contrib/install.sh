@@ -166,6 +166,10 @@ if [ -z "$PREFIX" ]; then
   PREFIX="${HOME}/.local/share/stitchdevkit"
 fi
 
+while [ "$PREFIX" != "/" ] && [ "${PREFIX%/}" != "$PREFIX" ]; do
+  PREFIX="${PREFIX%/}"
+done
+
 if [ -z "$BIN_DIR" ]; then
   if [ "$PREFIX_EXPLICIT" -eq 1 ]; then
     BIN_DIR="${PREFIX}/bin"
@@ -173,6 +177,10 @@ if [ -z "$BIN_DIR" ]; then
     BIN_DIR="${HOME}/.local/bin"
   fi
 fi
+
+while [ "$BIN_DIR" != "/" ] && [ "${BIN_DIR%/}" != "$BIN_DIR" ]; do
+  BIN_DIR="${BIN_DIR%/}"
+done
 
 json_escape() {
   _JSON_IN="$1" awk 'BEGIN {
@@ -266,9 +274,24 @@ read_package_field() {
     ' "$_rpf_file" "$_rpf_field" 2>/dev/null || true
     return 0
   fi
-  if [ "$_rpf_field" = "version" ]; then
-    sed -n 's/^[[:space:]]*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$_rpf_file" | head -n 1
-  fi
+  case "$_rpf_field" in
+    version|name)
+      _rpf_val="$(sed -n "s/^[[:space:]]*\"${_rpf_field}\"[[:space:]]*:[[:space:]]*\"\([^\"]*\)\".*/\1/p" "$_rpf_file" | head -n 1)"
+      if [ -z "$_rpf_val" ]; then
+        _rpf_val="$(_RPF_KEY="$_rpf_field" awk '
+          BEGIN { pat = "\"" ENVIRON["_RPF_KEY"] "\"[ \t]*:[ \t]*\"[^\"]*\"" }
+          match($0, pat) {
+            m = substr($0, RSTART, RLENGTH)
+            sub(/^"[^"]*"[ \t]*:[ \t]*"/, "", m)
+            sub(/"$/, "", m)
+            print m
+            exit
+          }
+        ' "$_rpf_file")"
+      fi
+      printf '%s' "$_rpf_val"
+      ;;
+  esac
 }
 
 read_state_value() {
@@ -278,28 +301,138 @@ read_state_value() {
   awk -F '=' -v k="$_rsv_key" '$1 == k { print substr($0, length(k) + 2); exit }' "$_rsv_file"
 }
 
-PREVIOUS_VERSION="$(read_package_field "$PREFIX/package/package.json" "version")"
+is_safe_rel_path() {
+  _isrp_val="$1"
+  [ -n "$_isrp_val" ] || return 1
+  case "$_isrp_val" in
+    /*|..|../*|*/..|*/../*) return 1 ;;
+  esac
+  _isrp_stripped="${_isrp_val#./}"
+  [ -n "$_isrp_stripped" ] || return 1
+  case "$_isrp_stripped" in
+    /*|..|../*|*/..|*/../*) return 1 ;;
+  esac
+  return 0
+}
+
+shim_targets_prefix() {
+  _stp_shim="$1"
+  _stp_prefix="$2"
+  [ -f "$_stp_shim" ] && [ ! -L "$_stp_shim" ] || return 1
+  _stp_quoted_prefix="$(shell_single_quote "${_stp_prefix}/package/")"
+  _STP_QUOTED_PREFIX="$_stp_quoted_prefix" awk '
+    BEGIN {
+      qp = ENVIRON["_STP_QUOTED_PREFIX"]
+      line_prefix = "exec bun " substr(qp, 1, length(qp) - 1)
+    }
+    $0 == "# stitchdevkit-install-shim" { has_marker = 1 }
+    substr($0, 1, length(line_prefix)) == line_prefix {
+      rest = substr($0, length(line_prefix) + 1)
+      if (length(rest) > 6 && substr(rest, length(rest) - 5) == "\047 \"$@\"") {
+        has_exec = 1
+      }
+    }
+    END { exit !(has_marker && has_exec) }
+  ' "$_stp_shim" 2>/dev/null
+}
+
+verify_owned_package_dir() {
+  _vopd_action="$1"
+  _vopd_dir="$2"
+  if [ -L "$_vopd_dir" ] || [ ! -d "$_vopd_dir" ]; then
+    echo "error: refusing to $_vopd_action: $_vopd_dir is not a regular directory" >&2
+    return 1
+  fi
+  if [ ! -r "$_vopd_dir" ] || [ ! -x "$_vopd_dir" ]; then
+    echo "error: refusing to $_vopd_action: $_vopd_dir is not readable" >&2
+    return 1
+  fi
+  if [ -L "$_vopd_dir/package.json" ] || [ ! -f "$_vopd_dir/package.json" ]; then
+    echo "error: refusing to $_vopd_action: $_vopd_dir does not contain a regular package.json" >&2
+    return 1
+  fi
+  if [ ! -r "$_vopd_dir/package.json" ]; then
+    echo "error: refusing to $_vopd_action: $_vopd_dir/package.json is not readable" >&2
+    return 1
+  fi
+  _vopd_pkg_name="$(read_package_field "$_vopd_dir/package.json" "name")"
+  if [ -z "$_vopd_pkg_name" ]; then
+    echo "error: refusing to $_vopd_action: $_vopd_dir/package.json has no readable package name" >&2
+    return 1
+  fi
+  if [ "$_vopd_pkg_name" != "stitchdevkit" ]; then
+    echo "error: refusing to $_vopd_action: $_vopd_dir belongs to '$_vopd_pkg_name', not 'stitchdevkit'" >&2
+    return 1
+  fi
+  return 0
+}
+
+PREVIOUS_VERSION=""
+if [ -d "$PREFIX/package" ] && [ ! -L "$PREFIX/package" ] && [ -f "$PREFIX/package/package.json" ] && [ ! -L "$PREFIX/package/package.json" ]; then
+  PREVIOUS_VERSION="$(read_package_field "$PREFIX/package/package.json" "version")"
+fi
 
 if [ "$UNINSTALL" -eq 1 ]; then
   CHANGED="false"
   SHIM_PATH="$BIN_DIR/devkit"
-  if [ -e "$PREFIX/package" ]; then
+  HAS_PACKAGE=0
+  if [ -e "$PREFIX/package" ] || [ -L "$PREFIX/package" ]; then
+    HAS_PACKAGE=1
+  fi
+  HAS_STATE=0
+  if [ -e "$PREFIX/.install-state" ] || [ -L "$PREFIX/.install-state" ]; then
+    HAS_STATE=1
+  fi
+  HAS_MATCHING_SHIM=0
+  if shim_targets_prefix "$SHIM_PATH" "$PREFIX"; then
+    HAS_MATCHING_SHIM=1
+  fi
+
+  STATE_VALID=0
+  if [ "$HAS_STATE" -eq 1 ]; then
+    if [ -L "$PREFIX/.install-state" ]; then
+      echo "error: refusing to uninstall: $PREFIX/.install-state is a symbolic link" >&2
+      exit 1
+    fi
+    if [ ! -f "$PREFIX/.install-state" ]; then
+      echo "error: refusing to uninstall: $PREFIX/.install-state is not a regular file" >&2
+      exit 1
+    fi
+    _uninstall_state_sha="$(read_state_value "$PREFIX/.install-state" "tarball_sha256")"
+    if [ -z "$_uninstall_state_sha" ]; then
+      echo "error: refusing to uninstall: $PREFIX/.install-state is missing tarball_sha256" >&2
+      exit 1
+    fi
+    STATE_VALID=1
+  fi
+
+  if [ "$HAS_PACKAGE" -eq 1 ]; then
+    verify_owned_package_dir "uninstall" "$PREFIX/package" || exit 1
+    if [ "$STATE_VALID" -ne 1 ] && [ "$HAS_MATCHING_SHIM" -ne 1 ]; then
+      echo "error: refusing to uninstall: $PREFIX/package lacks both a valid .install-state and a matching stitchdevkit shim at $SHIM_PATH" >&2
+      exit 1
+    fi
+  fi
+
+  if [ "$HAS_PACKAGE" -eq 1 ]; then
     rm -rf "${PREFIX:?}/package"
     CHANGED="true"
   fi
-  if [ -f "$PREFIX/.install-state" ]; then
+  if [ "$HAS_STATE" -eq 1 ]; then
     rm -f "$PREFIX/.install-state"
     CHANGED="true"
   fi
-  if [ -f "$SHIM_PATH" ] && grep -q 'stitchdevkit-install-shim' "$SHIM_PATH" 2>/dev/null; then
+  if [ "$HAS_MATCHING_SHIM" -eq 1 ]; then
     rm -f "$SHIM_PATH"
     CHANGED="true"
   fi
-  if [ -d "$PREFIX/bin" ]; then
-    rmdir "$PREFIX/bin" 2>/dev/null || true
-  fi
-  if [ -d "$PREFIX" ]; then
-    rmdir "$PREFIX" 2>/dev/null || true
+  if [ "$CHANGED" = "true" ]; then
+    if [ -d "$PREFIX/bin" ] && [ ! -L "$PREFIX/bin" ]; then
+      rmdir "$PREFIX/bin" 2>/dev/null || true
+    fi
+    if [ -d "$PREFIX" ] && [ ! -L "$PREFIX" ]; then
+      rmdir "$PREFIX" 2>/dev/null || true
+    fi
   fi
   if [ "$JSON_OUTPUT" -eq 1 ]; then
     emit_json_summary "$PREVIOUS_VERSION" "" "$CHANGED" "$PREFIX" "false" ""
@@ -772,17 +905,27 @@ EOF
   chmod 755 "$_rsf_target"
 }
 
+# Refuse before writing anything to PREFIX or BIN_DIR if an existing package entry is not owned by stitchdevkit.
+if [ -e "$PREFIX/package" ] || [ -L "$PREFIX/package" ]; then
+  verify_owned_package_dir "install" "$PREFIX/package" || exit 1
+fi
+
 # Fast-path idempotency check: skip download/extract/bun-install when the exact signed archive,
-# shim and required node_modules state are already intact on disk.
+# package metadata, CLI entrypoint, shim and required node_modules state are already intact on disk.
 FAST_MATCH=0
-if [ -n "$PREVIOUS_VERSION" ] && [ -f "$STATE_FILE" ] && [ -x "$SHIM_PATH" ]; then
+if [ -n "$PREVIOUS_VERSION" ] \
+  && [ -d "$PREFIX/package" ] && [ ! -L "$PREFIX/package" ] \
+  && [ -f "$PREFIX/package/package.json" ] && [ ! -L "$PREFIX/package/package.json" ] \
+  && [ -f "$STATE_FILE" ] && [ ! -L "$STATE_FILE" ] \
+  && [ -x "$SHIM_PATH" ] && [ -f "$SHIM_PATH" ] && [ ! -L "$SHIM_PATH" ]; then
+  _cur_name="$(read_package_field "$PREFIX/package/package.json" "name")"
   _state_sha="$(read_state_value "$STATE_FILE" "tarball_sha256")"
   _state_deps="$(read_state_value "$STATE_FILE" "deps_installed")"
-  if [ "$_state_sha" = "$TARBALL_SHA256" ]; then
+  if [ "$_cur_name" = "stitchdevkit" ] && [ "$_state_sha" = "$TARBALL_SHA256" ]; then
     _deps_ok=0
     if [ "$NEED_DEPS" -eq 0 ]; then
       _deps_ok=1
-    elif [ "$_state_deps" = "1" ] && [ -d "$PREFIX/package/node_modules" ]; then
+    elif [ "$_state_deps" = "1" ] && [ -d "$PREFIX/package/node_modules" ] && [ ! -L "$PREFIX/package/node_modules" ]; then
       _deps_ok=1
     fi
     if [ "$_deps_ok" -eq 1 ]; then
@@ -790,10 +933,21 @@ if [ -n "$PREVIOUS_VERSION" ] && [ -f "$STATE_FILE" ] && [ -x "$SHIM_PATH" ]; th
       if [ -z "$_cur_rel" ]; then
         _cur_rel="release/src/devkit-cli.js"
       fi
-      _check_shim="$WORKDIR/shim.expected"
-      render_shim_file "$_check_shim" "$_cur_rel"
-      if cmp -s "$_check_shim" "$SHIM_PATH" 2>/dev/null; then
-        FAST_MATCH=1
+      if is_safe_rel_path "$_cur_rel"; then
+        _entry_path="$PREFIX/package/${_cur_rel#./}"
+        if [ -f "$_entry_path" ] && [ ! -L "$_entry_path" ] && [ -r "$_entry_path" ] && [ -s "$_entry_path" ]; then
+          _check_shim="$WORKDIR/shim.expected"
+          render_shim_file "$_check_shim" "$_cur_rel"
+          if cmp -s "$_check_shim" "$SHIM_PATH" 2>/dev/null; then
+            if [ "$HAS_BUN" -eq 1 ] && [ "$NEED_DEPS" -eq 1 ]; then
+              if "$SHIM_PATH" --version >/dev/null 2>&1; then
+                FAST_MATCH=1
+              fi
+            else
+              FAST_MATCH=1
+            fi
+          fi
+        fi
       fi
     fi
   fi
@@ -838,6 +992,15 @@ else
   if [ -z "$DEVKIT_BIN_REL" ]; then
     DEVKIT_BIN_REL="release/src/devkit-cli.js"
   fi
+  if ! is_safe_rel_path "$DEVKIT_BIN_REL"; then
+    echo "error: extracted archive declares unsafe bin.devkit path: $DEVKIT_BIN_REL" >&2
+    exit 1
+  fi
+  _staged_entry="$STAGE_PKG/${DEVKIT_BIN_REL#./}"
+  if [ ! -f "$_staged_entry" ] || [ -L "$_staged_entry" ] || [ ! -s "$_staged_entry" ]; then
+    echo "error: extracted archive lacks non-empty CLI entrypoint: $DEVKIT_BIN_REL" >&2
+    exit 1
+  fi
 
   # 4. Install production dependencies inside the staged package before swapping into place.
   DEPS_INSTALLED=0
@@ -858,7 +1021,8 @@ else
   printf 'tarball_sha256=%s\ndeps_installed=%s\n' "$TARBALL_SHA256" "$DEPS_INSTALLED" > "$STATE_TMP"
 
   CHANGED="true"
-  if [ -d "$PREFIX/package" ]; then
+  if [ -e "$PREFIX/package" ] || [ -L "$PREFIX/package" ]; then
+    verify_owned_package_dir "install" "$PREFIX/package" || exit 1
     BACKUP_DIR="$PREFIX/.package.backup.$$"
     rm -rf "$BACKUP_DIR"
     mv "$PREFIX/package" "$BACKUP_DIR"

@@ -70,10 +70,7 @@ export async function prepareDeploymentCandidate(
 ): Promise<PreparedProductRelease> {
   if (request.dirty) throw new Error('Candidate preparation requires committed source');
   assertSingleCommandDeployConfig(config);
-  await assertReleaseConfigurationCommitted({
-    projectRoot: config.projectRoot,
-    runnerEntrypoint: config.runnerEntrypoint,
-  });
+  await assertReleaseConfigurationCommitted({ runner: config });
   const product = config.project.productRelease;
   if (!product)
     throw new Error('Candidate preparation requires a declared product release');

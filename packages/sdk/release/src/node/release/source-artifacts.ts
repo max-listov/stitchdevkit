@@ -66,6 +66,28 @@ export async function readNodeReleaseSourceArtifact(
   }
 }
 
+/** Atomically write one validated `node-release-source-artifact/v1` file under the shared index lock. */
+export async function writeNodeReleaseSourceArtifact(
+  stateRoot: string,
+  dedupeKey: string,
+  evidence: NodeReleaseSourceEvidence,
+): Promise<NodeReleaseSourceEvidence> {
+  const validatedKey = Sha256HexSchema.parse(dedupeKey);
+  const validatedEvidence = NodeReleaseSourceEvidenceSchema.parse(evidence);
+  const target = artifactFile(stateRoot, validatedKey);
+  await mkdirExactMode(path.dirname(target), { mode: 0o750, recursive: true });
+  await writeFileAtomic(
+    target,
+    `${canonicalJson({
+      schema: 'node-release-source-artifact/v1',
+      dedupeKey: validatedKey,
+      evidence: validatedEvidence,
+    })}\n`,
+    { mode: 0o644 },
+  );
+  return validatedEvidence;
+}
+
 /** Called under the shared index lock; the first source and projection remain authoritative. */
 export async function persistNodeReleaseSourceArtifact(
   stateRoot: string,
@@ -79,18 +101,7 @@ export async function persistNodeReleaseSourceArtifact(
       throw new Error('Node source evidence artifact collision');
     return existing;
   }
-  const target = artifactFile(stateRoot, dedupeKey);
-  await mkdirExactMode(path.dirname(target), { mode: 0o750, recursive: true });
-  await writeFileAtomic(
-    target,
-    `${canonicalJson({
-      schema: 'node-release-source-artifact/v1',
-      dedupeKey,
-      evidence: candidate,
-    })}\n`,
-    { mode: 0o644 },
-  );
-  return candidate;
+  return await writeNodeReleaseSourceArtifact(stateRoot, dedupeKey, candidate);
 }
 
 /**
@@ -107,20 +118,12 @@ async function reviewUnprovenNodeReleaseSourceArtifact(
   const held = await readNodeReleaseSourceArtifact(stateRoot, dedupeKey);
   if (held?.status !== 'unproven' || !held.source || !accepted) return;
   if (!statableProjectionDigests(held.source.record).includes(digest(accepted))) return;
-  await writeFileAtomic(
-    artifactFile(stateRoot, dedupeKey),
-    `${canonicalJson({
-      schema: 'node-release-source-artifact/v1',
-      dedupeKey,
-      evidence: NodeReleaseSourceEvidenceSchema.parse({
-        status: 'available',
-        source: held.source,
-        acceptedProjectionDigest: digest(accepted),
-        provenance: 'reconstructed',
-      }),
-    })}\n`,
-    { mode: 0o644 },
-  );
+  await writeNodeReleaseSourceArtifact(stateRoot, dedupeKey, {
+    status: 'available',
+    source: held.source,
+    acceptedProjectionDigest: digest(accepted),
+    provenance: 'reconstructed',
+  });
 }
 
 function retainedNodeReleaseSourceEvidence(input: {

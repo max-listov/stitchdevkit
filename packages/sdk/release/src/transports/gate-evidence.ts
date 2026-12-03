@@ -22,6 +22,11 @@ import {
   releaseGateDeclarationDigest,
   sealed,
 } from '../plan/gate-execution.ts';
+import {
+  boundReleaseRunnerProgram,
+  type ReleaseRunnerProgram,
+  type ReleaseRunnerSource,
+} from '../runner/release-runner-program.ts';
 import { bundleRuntimeProgram } from '../runtime/artifact.ts';
 import {
   directGateDeclarationDigest,
@@ -36,11 +41,16 @@ const HOSTED_RUNNER_ENVIRONMENT: string[] = [
   'GITHUB_WORKFLOW_REF',
 ];
 
-/** The same bundled bytes the transport publishes, even when the CLI runs TypeScript. */
-export async function hostedRunnerDigest(entrypoint: string): Promise<string> {
-  if (!entrypoint.endsWith('.ts')) return runnerDigest(entrypoint);
+/**
+ * The same bundled bytes the transport publishes, even when the CLI runs TypeScript, and for a
+ * runner DevKit generates, the bytes of that runner rather than of the program that runs it.
+ */
+export async function hostedRunnerDigest(runner: ReleaseRunnerProgram): Promise<string> {
+  if (!runner.files && !runner.entrypoint.endsWith('.ts'))
+    return runnerDigest(runner.entrypoint);
   const { executable } = await bundleRuntimeProgram({
-    entrypoint,
+    entrypoint: runner.entrypoint,
+    ...(runner.files ? { files: runner.files, graphEntry: runner.graphRoot } : {}),
     entry: 'release-runner.js',
   });
   return sha256Hex(Buffer.from(await executable.arrayBuffer()));
@@ -60,7 +70,8 @@ export async function writeTransportGateEvidence(input: {
   outputPath: string;
   project: ReleaseProject;
   execution: ExecutedGateEvidence;
-  runnerFile: string;
+  /** The runner the transport publishes: the runner file, or the one generated from the declaration. */
+  runner: ReleaseRunnerSource;
   startedAt: Date;
   environment: Record<string, string | undefined>;
 }): Promise<TransportGateEvidence> {
@@ -107,7 +118,9 @@ export async function writeTransportGateEvidence(input: {
     repositoryRoot: input.projectRoot,
     sha,
   });
-  const runnerSha256 = await hostedRunnerDigest(input.runnerFile);
+  const runnerSha256 = await hostedRunnerDigest(
+    await boundReleaseRunnerProgram(input.runner),
+  );
   const content = {
     schemaVersion: 4,
     sha,

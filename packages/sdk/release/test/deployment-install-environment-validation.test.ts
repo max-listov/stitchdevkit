@@ -9,6 +9,7 @@ import {
   mkdirExactMode,
   writeFileExactMode,
 } from 'stitchdevkit';
+import { runUnprivileged } from '../../../../test/fixtures/as-unprivileged.ts';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { sha256Hex } from '../../src/canonical-json.ts';
 import { loadOnDemand } from '../../src/load-on-demand.ts';
@@ -262,6 +263,49 @@ describe('environment content & path validation primitives', () => {
         declaredPath: underWorldWritable,
       }),
     ).rejects.toThrow(/deployment-install-environment-parent-world-writable/);
+
+    /* Missing nested directories under a canonical parent are accepted, and under a symlink refused. */
+    const nestedReal = path.join(realSub, 'missing', 'nested', 'app.env');
+    await assertDeploymentInstallEnvironmentPath({
+      targetPath: nestedReal,
+      declaredPath: nestedReal,
+    });
+    const nestedLinked = path.join(linkSub, 'missing', 'nested', 'app.env');
+    await expect(
+      assertDeploymentInstallEnvironmentPath({
+        targetPath: nestedLinked,
+        declaredPath: nestedLinked,
+      }),
+    ).rejects.toThrow(/deployment-install-environment-path-not-canonical/);
+  });
+
+  test('assertDeploymentInstallEnvironmentPath propagates EACCES rather than treating an unreadable ancestor as missing', async () => {
+    const modulePath = path.resolve(
+      import.meta.dir,
+      '../src/deployment/install-environment.ts',
+    );
+    const result = await runUnprivileged(`
+      import { chmod, mkdir } from 'node:fs/promises';
+      import path from 'node:path';
+      import { assertDeploymentInstallEnvironmentPath } from ${JSON.stringify(modulePath)};
+      const blocked = path.join(process.cwd(), 'blocked');
+      await mkdir(path.join(blocked, 'nested'), { recursive: true });
+      await chmod(blocked, 0o000);
+      try {
+        const target = path.join(blocked, 'nested', 'app.env');
+        const outcome = await assertDeploymentInstallEnvironmentPath({
+          targetPath: target,
+          declaredPath: target,
+        }).then(
+          () => ({ ok: true }),
+          (error) => ({ ok: false, code: error?.code ?? null }),
+        );
+        console.log(JSON.stringify(outcome));
+      } finally {
+        await chmod(blocked, 0o755);
+      }
+    `);
+    expect(result).toEqual({ ok: false, code: 'EACCES' });
   });
 
   test('provisionDeploymentEnvironment refuses digest mismatch, insecure pre-existing backupDir, and propagates non-missing restore errors', async () => {
@@ -341,7 +385,7 @@ describe('confirmed installation drift guard', () => {
         nodeId: envInstallNodeId,
       });
       const { runnerSha256 } = await assertReleaseConfigurationCommitted({
-        ...config,
+        runner: config,
         sha: release.sha,
       });
       if (!runnerSha256) throw new Error('runner sha missing');
@@ -438,7 +482,7 @@ describe('confirmed installation drift guard', () => {
         nodeId: envInstallNodeId,
       });
       const { runnerSha256 } = await assertReleaseConfigurationCommitted({
-        ...node.config,
+        runner: node.config,
         sha: release.sha,
       });
       if (!runnerSha256) throw new Error('runner sha missing');
@@ -633,7 +677,7 @@ describe('confirmed installation drift guard', () => {
         nodeId: envInstallNodeId,
       });
       const { runnerSha256 } = await assertReleaseConfigurationCommitted({
-        ...node.config,
+        runner: node.config,
         sha: release.sha,
       });
       if (!runnerSha256) throw new Error('runner sha missing');

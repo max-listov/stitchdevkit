@@ -247,6 +247,46 @@ describe('an application record is read through its allowlist', () => {
       'info',
     );
   });
+
+  test('impossible calendar dates and invalid offsets in app stamps never roll forward', () => {
+    expect(
+      describeAppRecord(
+        { text: '2026-02-31T10:00:00.000Z: ERROR rollover', frame: undefined },
+        'out',
+      )?.at,
+    ).toBeUndefined();
+    expect(
+      describeAppRecord(
+        { text: '2026-02-29T10:00:00.000+07:00: ERROR non-leap', frame: undefined },
+        'out',
+      )?.at,
+    ).toBeUndefined();
+    expect(
+      describeAppRecord(
+        { text: '2026-10-05T10:00:00.000+24:00: ERROR bad offset', frame: undefined },
+        'out',
+      )?.at,
+    ).toBeUndefined();
+    expect(
+      describeAppRecord(
+        {
+          text: JSON.stringify({
+            level: 'error',
+            msg: 'rollover json',
+            time: '2026-02-31T10:00:00Z',
+          }),
+          frame: undefined,
+        },
+        'out',
+      )?.at,
+    ).toBeUndefined();
+    expect(
+      describeAppRecord(
+        { text: '2024-02-29T10:00:00.000Z: ERROR leap day', frame: undefined },
+        'out',
+      )?.at,
+    ).toBe(Date.parse('2024-02-29T10:00:00.000Z'));
+  });
 });
 
 describe('nginx lines', () => {
@@ -292,6 +332,45 @@ describe('nginx lines', () => {
     expect(at('2026/07/15 12:00:00')).toBe(Date.parse('2026-07-15T16:00:00Z'));
     expect(at('2026/03/08 03:30:00')).toBe(Date.parse('2026-03-08T07:30:00Z'));
     expect(at('2026/11/01 03:30:00')).toBe(Date.parse('2026-11-01T08:30:00Z'));
+  });
+
+  test('nginx access and error lines reject impossible dates, out-of-range times and invalid offsets', () => {
+    const accessWith = (stamp: string) =>
+      parseNginxAccessLine(
+        `203.0.113.7 - - [${stamp}] "GET /api/items/42 HTTP/1.1" 503 157 "-" "curl/8"`,
+      );
+    for (const invalid of [
+      '31/Feb/2026:10:11:12 +0000',
+      '29/Feb/2026:10:11:12 +0000',
+      '05/Oct/2026:24:00:00 +0000',
+      '05/Oct/2026:10:60:00 +0000',
+      '05/Oct/2026:10:11:60 +0000',
+      '05/Oct/2026:10:11:12 +2400',
+      '05/Oct/2026:10:11:12 +0760',
+    ]) {
+      expect(accessWith(invalid)).toBeUndefined();
+    }
+    expect(accessWith('29/Feb/2024:10:11:12 +0000')?.at).toBe(
+      Date.parse('2024-02-29T10:11:12Z'),
+    );
+    expect(accessWith('28/Feb/2026:10:11:12 +0000')?.at).toBe(
+      Date.parse('2026-02-28T10:11:12Z'),
+    );
+
+    const errorWith = (stamp: string) =>
+      parseNginxErrorLine(`${stamp} [error] 12#12: *7 upstream timed out`, 'UTC');
+    for (const invalid of [
+      '2026/00/10 10:11:12',
+      '2026/13/10 10:11:12',
+      '2026/02/31 10:11:12',
+      '2026/02/29 10:11:12',
+      '2026/02/28 24:00:00',
+      '2026/02/28 10:60:00',
+      '2026/02/28 10:11:60',
+    ]) {
+      expect(errorWith(invalid)).toBeUndefined();
+    }
+    expect(errorWith('2024/02/29 10:11:12')?.at).toBe(Date.parse('2024-02-29T10:11:12Z'));
   });
 });
 

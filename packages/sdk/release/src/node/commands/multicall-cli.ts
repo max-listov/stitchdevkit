@@ -90,6 +90,10 @@ const RUNNERS: Readonly<Record<NodeMulticallCommand, NodeCommandRunner>> = {
     (await loadOnDemand(() => import('../dev-stands/cli.ts'))).runNodeDevStandCli(args),
   'node-policy': async (args) =>
     (await loadOnDemand(() => import('../policy/cli.ts'))).runNodePolicyCli({ args }),
+  'node-stand-pauses-read': async (args) =>
+    (
+      await loadOnDemand(() => import('../memory/stand-pauses-read-cli.ts'))
+    ).runNodeStandPausesRead({ args }),
   'node-wire-service-status': async (args) =>
     (
       await loadOnDemand(() => import('../service/wire-service-status-cli.ts'))

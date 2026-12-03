@@ -114,6 +114,8 @@ export async function runHostAppsCli(input: {
       'observation-cutover-recover': {
         positionals: ['receiptId', 'expectedPreviewDigest'],
       },
+      'observation-retired-source-preview': { positionals: [] },
+      'observation-retired-source-recover': { positionals: [] },
       restart: { positionals: ['target'] },
       ports: { positionals: [] },
       occupy: { positionals: [] },

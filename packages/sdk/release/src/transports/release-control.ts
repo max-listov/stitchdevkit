@@ -12,6 +12,7 @@ import {
 } from '../engine/command.ts';
 import { portableNodeScript } from './portable-userland.ts';
 import { buildRemoteShellCommand } from './remote-shell.ts';
+import { targetScp, targetSsh } from './target-ssh.ts';
 
 export async function cancelRemoteRelease(input: {
   config: ReleaseDeployConfig;
@@ -22,64 +23,66 @@ export async function cancelRemoteRelease(input: {
   const scp = input.executables?.scp ?? 'scp';
   const remoteRoot = `/tmp/stitchdevkit-release-control-${process.pid}-${Date.now()}`;
   await buildReleaseArtifact(input.config, input.sha);
+  const target = input.config.project;
+  const staging = await targetSsh({
+    ssh,
+    target,
+    remote: buildRemoteShellCommand(['install', '-d', '-m', '700', remoteRoot]),
+  });
   await runStageCommand({
-    command: ssh,
-    args: [
-      input.config.project.sshHost,
-      buildRemoteShellCommand(['install', '-d', '-m', '700', remoteRoot]),
-    ],
+    command: staging.command,
+    args: staging.args,
     cwd: input.config.projectRoot,
-    descendants: {
-      leave:
-        'an ssh ControlPersist master from the operator configuration serves the next connection',
-    },
+    descendants: staging.descendants,
     output: 'operator',
     timeoutMs: STAGE_COMMAND_CEILING_MS,
   });
   try {
+    const transfer = await targetScp({
+      scp,
+      target,
+      recursive: true,
+      sources: (await releaseArtifactTransferFiles(input.config.artifactRoot)).map(
+        (name) => path.join(input.config.artifactRoot, name),
+      ),
+      destination: `${remoteRoot}/`,
+    });
     await runStageCommand({
-      command: scp,
-      args: [
-        '-r',
-        ...(await releaseArtifactTransferFiles(input.config.artifactRoot)).map((name) =>
-          path.join(input.config.artifactRoot, name),
-        ),
-        `${input.config.project.sshHost}:${remoteRoot}/`,
-      ],
+      command: transfer.command,
+      args: transfer.args,
       cwd: input.config.projectRoot,
-      descendants: {
-        leave:
-          'an ssh ControlPersist master from the operator configuration serves the next connection',
-      },
+      descendants: transfer.descendants,
       output: 'operator',
       timeoutMs: STAGE_COMMAND_CEILING_MS,
     });
+    const cancel = await targetSsh({
+      ssh,
+      target,
+      remote: buildRemoteShellCommand([
+        'bash',
+        '-c',
+        cancelNodeScript(remoteRoot, input.sha),
+      ]),
+    });
     await runStageCommand({
-      command: ssh,
-      args: [
-        input.config.project.sshHost,
-        buildRemoteShellCommand(['bash', '-c', cancelNodeScript(remoteRoot, input.sha)]),
-      ],
+      command: cancel.command,
+      args: cancel.args,
       cwd: input.config.projectRoot,
-      descendants: {
-        leave:
-          'an ssh ControlPersist master from the operator configuration serves the next connection',
-      },
+      descendants: cancel.descendants,
       output: 'operator',
       timeoutMs: STAGE_COMMAND_CEILING_MS,
     });
   } finally {
+    const remove = await targetSsh({
+      ssh,
+      target,
+      remote: buildRemoteShellCommand(['rm', '-rf', remoteRoot]),
+    });
     const cleanup = await runStageCommand({
-      command: ssh,
-      args: [
-        input.config.project.sshHost,
-        buildRemoteShellCommand(['rm', '-rf', remoteRoot]),
-      ],
+      command: remove.command,
+      args: remove.args,
       cwd: input.config.projectRoot,
-      descendants: {
-        leave:
-          'an ssh ControlPersist master from the operator configuration serves the next connection',
-      },
+      descendants: remove.descendants,
       timeoutMs: STAGE_QUERY_TIMEOUT_MS,
       output: { capture: { maxBytes: STAGE_OUTPUT_MAX_BYTES }, exit: 'judge' },
     });

@@ -8,6 +8,11 @@ import {
   type ReleaseMemory,
   releaseMemoryListDrift,
 } from '../policy/release-memory-contract.ts';
+import type { ReleaseMemoryPauseRunContext } from './pause-records.ts';
+import {
+  describePauseInterruption,
+  type ReleaseMemoryPauseRestoreOptions,
+} from './pause-restore.ts';
 import {
   onlineNonPausableStands,
   type Pm2Control,
@@ -18,7 +23,10 @@ import {
 } from './stand-pause.ts';
 
 export type RunPlaceHeadroomOutcome =
-  | { status: 'admitted'; restore: () => Promise<void> }
+  | {
+      status: 'admitted';
+      restore: (options?: ReleaseMemoryPauseRestoreOptions) => Promise<void>;
+    }
   | { status: 'busy'; message: string; waitsFor: 'run-headroom-insufficient' }
   | { status: 'refused'; message: string };
 
@@ -69,6 +77,8 @@ export async function admitRunPlaceHeadroom(input: {
   otherRunsActive: boolean;
   report: (line: string) => void;
   measure: () => Promise<Awaited<ReturnType<typeof measureReleaseHeadroom>>>;
+  runContext?: ReleaseMemoryPauseRunContext;
+  signal?: AbortSignal;
   deps?: RunPlaceHeadroomDeps;
 }): Promise<RunPlaceHeadroomOutcome> {
   const required = releaseHeadroomRequirement(input.budget);
@@ -134,18 +144,25 @@ export async function admitRunPlaceHeadroom(input: {
   }
 
   input.report(`→ release memory: ${initialRefusal}`);
+  let lastMeasured: Awaited<ReturnType<typeof measureReleaseHeadroom>> | undefined;
   const session = await (input.deps?.pauseStands ?? pauseStandsForRun)({
     memory,
     pm2,
     report: input.report,
     records: input.recordsDirectory,
+    ...(input.runContext ? { runContext: input.runContext } : {}),
+    ...(input.signal ? { signal: input.signal } : {}),
+    stopWhen: async () => {
+      lastMeasured = await measure();
+      return lastMeasured.availableMemoryBytes >= required.memoryBytes;
+    },
   });
   const drift = await (input.deps?.drift ?? releaseMemoryListDrift)(memory, pm2);
   if (drift !== null) input.report(`→ release memory: ${drift.said}`);
 
   if (session.paused.length > 0) {
     try {
-      const afterMeasured = await measure();
+      const afterMeasured = lastMeasured ?? (await measure());
       const afterRefusal = releaseHeadroomRefusal({
         measured: afterMeasured,
         required,
@@ -177,7 +194,12 @@ export async function admitRunPlaceHeadroom(input: {
       };
     } catch (error) {
       // tolerates: stand restore failure while rethrowing the primary headroom measurement error.
-      await session.restore().catch(() => {});
+      await session
+        .restore({
+          interrupted: true,
+          detail: describePauseInterruption(error),
+        })
+        .catch(() => {});
       throw error;
     }
   }

@@ -1,16 +1,16 @@
 ---
 title: Fast reversible dev delivery from a working tree
-description: Iterating on StitchDevKit changes directly on owned hosts and consumers without full release gates, tags, npm OIDC or GitHub Releases, with strict isolation from client nodes and clean rollback.
+description: Iterating on StitchDevKit changes directly on inner nodes and consumers without full release gates, tags, npm OIDC or GitHub Releases, with strict isolation from outer nodes and clean rollback.
 type: architecture
 status: active
 created: 2026-12-01 20:35 +08:00
-updated: 2026-12-02 00:08 +08:00
+updated: 2026-12-03 11:12 +08:00
 ---
 
 # Fast reversible dev delivery
 
-Releases are savepoints and the only delivery channel for external and client hosts. For rapid
-iteration on owned hosts and local consumer checkouts, StitchDevKit provides a separate, reversible
+Releases are savepoints and the only delivery channel for outer nodes. For rapid
+iteration on inner nodes and local consumer checkouts, StitchDevKit provides a separate, reversible
 working-tree delivery loop that skips the full 10-minute gate suite, Git tags, npm OIDC and GitHub
 Releases while preserving strict isolation and verifiable rollback.
 
@@ -23,23 +23,31 @@ Releases while preserving strict isolation and verifiable rollback.
 | Read-only status | `bun run dev:status [--local]` / `devkit status --json` | Surfaces `devBuild` (`node-dev-delivery/v1`: `buildHash`, `generationName`, `previousReleaseVersion`, `holdCreatedByDevDelivery`) alongside `installedVersion` and `hold` |
 
 Without `--confirm`, `dev:deliver` and `dev:restore` perform a read-only dry-run and modify nothing.
+The host is entered like a release target, through DevKit's ssh builder: no agent, X11 or port
+forwarding, DevKit's own connection master, `BatchMode` and a 20 s connection bound
+(`managed-deployment.md`, «How DevKit enters a host over ssh»); the remote scripts reach no other host
+and need none of it.
 For `--ssh <alias>`, a dry-run copies only the bundled remote runner (not the tarball) into a
 temporary staging directory on the host, runs the same read-only guards as `--confirm`
-(`client-node` marker, `production` profile guardrail, and `dev-build.json` readability), reports
+(the zone mark, `production` profile guardrail, and `dev-build.json` readability), reports
 either `dry-run`/`already-release` or the exact refusal, writes nothing outside staging, and removes
 the staging directory on exit.
 
-## Isolation from client nodes and signed-update authority
+## Isolation from outer nodes and signed-update authority
 
 - **Unsigned by construction:** tree dev builds never receive an Ed25519 release signature, never
   touch `SHA256SUMS.sig`, `release-keys.json`, npm registries or GitHub Releases, and cannot satisfy
   `contrib/install.sh` or `devkit update`.
-- **Client-node hard stop:** presence of a separate marker file `<targetRoot>/etc/stitchdevkit/client-node`
-  or `<stateRoot>/client-node` unconditionally refuses `dev:deliver` (`dev-delivery-client-node-refused`),
-  even when `--allow-production` is passed.
-- **Production guardrail:** a host whose profile declares `environment: "production"` refuses
-  `dev:deliver` unless both `--confirm` and `--allow-production` are explicitly passed (only for
-  owned non-client hosts).
+- **Inner nodes only:** the machine's zone is read from its shared zone mark
+  `<targetRoot>/etc/stitch/zone`, one word, `inner` or `outer` (`readNodeZone`,
+  `packages/sdk/release/src/node/zone.ts`). An inner node is a machine only its owner enters; an outer
+  node is one others enter too. The zone is assigned by the owner and written onto the machine when it
+  joins the fleet, so DevKit keeps no marker of its own. `outer` refuses `dev:deliver`
+  (`dev-delivery-outer-node-refused`) even when `--allow-production` is passed, and so does a machine
+  without a zone or with a mark that is not exactly one of the two words (`node-zone-missing`,
+  `node-zone-invalid`, `node-zone-unreadable`): a default would make an outer node inner.
+- **Production guardrail:** an inner node whose profile declares `environment: "production"` refuses
+  `dev:deliver` unless both `--confirm` and `--allow-production` are explicitly passed.
 - **Dedicated generation slot:** dev installations land in `<version>-dev.<12-hex>` rather than
   overwriting `<version>`. Repeated deliveries of the same unreleased version always recompile cleanly
   and never corrupt the installed signed release.

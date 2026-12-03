@@ -37,6 +37,7 @@ import { TRANSPORT_ARTIFACT_DIRECTORY } from './artifact-channel.ts';
 import type { TransportExecutables } from './executables.ts';
 import { portableNodeScript } from './portable-userland.ts';
 import { buildRemoteShellCommand } from './remote-shell.ts';
+import { type SshTarget, targetScp, targetSsh } from './target-ssh.ts';
 import type { TransportSteps } from './transport-steps.ts';
 
 /**
@@ -121,8 +122,9 @@ export interface ArtifactDelivery {
 }
 
 /**
- * The producer's half of the stream: `$1` the artifact, `$2` the NUL-separated names, `$3 $4 $5`
- * the ssh command that unpacks on the node.
+ * The producer's half of the stream: `$1` the artifact, `$2` the NUL-separated names, `$3` and
+ * everything after it the ssh command that unpacks on the node (`targetSsh`: the executable, its
+ * options, the host and the remote command), passed on as they are.
  *
  * The names go to tar in a file, separated by NUL: a name is any bytes but that one. Only the
  * bytes and modes the manifest states travel, never a file's extended attributes. macOS tar
@@ -139,7 +141,7 @@ export const ARTIFACT_STREAM_SCRIPT = [
   'attributes=()',
   'case "$(tar --version 2>/dev/null)" in *bsdtar*) attributes=(--no-xattrs --no-mac-metadata --no-acls --no-fflags) ;; esac',
   // biome-ignore lint/suspicious/noTemplateCurlyInString: a bash array expansion, not a template
-  'COPYFILE_DISABLE=1 tar "${attributes[@]}" -cf - -C "$1" --null -T "$2" | "$3" "$4" "$5"',
+  'COPYFILE_DISABLE=1 tar "${attributes[@]}" -cf - -C "$1" --null -T "$2" | "${@:3}"',
 ].join('; ');
 
 /** What travels, given the files and symlinks the node said it holds. */
@@ -236,7 +238,7 @@ export async function deliverArtifactLocally(input: {
 export async function deliverArtifactOverSsh(input: {
   artifactRoot: string;
   projectRoot: string;
-  sshHost: string;
+  target: SshTarget;
   remoteRoot: string;
   executables: Pick<TransportExecutables, 'ssh' | 'scp' | 'bash'>;
   site?: SiteAddressCheck;
@@ -250,43 +252,43 @@ export async function deliverArtifactOverSsh(input: {
   const staged = path.join(input.artifactRoot, TRANSPORT_ARTIFACT_DIRECTORY);
   const remoteArtifact = `${input.remoteRoot}/${TRANSPORT_ARTIFACT_DIRECTORY}`;
   const manifest = await readReleaseArtifactManifest(staged);
-  if (!input.descriptionStaged)
+  if (!input.descriptionStaged) {
+    const description = await targetScp({
+      scp: input.executables.scp,
+      target: input.target,
+      sources: TRANSPORT_ARTIFACT_METADATA.map((name) =>
+        path.join(input.artifactRoot, name),
+      ),
+      destination: `${remoteArtifact}/`,
+    });
     await time('artifact description', () =>
       runStageCommand({
-        command: input.executables.scp,
-        args: [
-          ...TRANSPORT_ARTIFACT_METADATA.map((name) =>
-            path.join(input.artifactRoot, name),
-          ),
-          `${input.sshHost}:${remoteArtifact}/`,
-        ],
+        command: description.command,
+        args: description.args,
         cwd: input.projectRoot,
-        descendants: {
-          leave:
-            'an ssh ControlPersist master from the operator configuration serves the next connection',
-        },
+        descendants: description.descendants,
         output: 'operator',
         timeoutMs: STAGE_COMMAND_CEILING_MS,
       }),
     );
+  }
+  const question = await targetSsh({
+    ssh: input.executables.ssh,
+    target: input.target,
+    remote: buildRemoteShellCommand([
+      'bash',
+      '-c',
+      portableNodeScript(
+        `cd ${input.remoteRoot} && devkit_sha256_check_quiet checksums.sha256 && bun release-runner.js artifact-held --release-artifact ${remoteArtifact} --plan-file ${input.remoteRoot}/release-plan.json${(input.site?.domains ?? []).map((domain) => ` --site-domain ${shellQuote(domain)}`).join('')}`,
+      ),
+    ]),
+  });
   const asked = await time('artifact question', () =>
     runStageCommand({
-      command: input.executables.ssh,
-      args: [
-        input.sshHost,
-        buildRemoteShellCommand([
-          'bash',
-          '-c',
-          portableNodeScript(
-            `cd ${input.remoteRoot} && devkit_sha256_check_quiet checksums.sha256 && bun release-runner.js artifact-held --release-artifact ${remoteArtifact} --plan-file ${input.remoteRoot}/release-plan.json${(input.site?.domains ?? []).map((domain) => ` --site-domain ${shellQuote(domain)}`).join('')}`,
-          ),
-        ]),
-      ],
+      command: question.command,
+      args: question.args,
       cwd: input.projectRoot,
-      descendants: {
-        leave:
-          'an ssh ControlPersist master from the operator configuration serves the next connection',
-      },
+      descendants: question.descendants,
       timeoutMs: STAGE_COMMAND_CEILING_MS,
       output: { capture: { maxBytes: 64 * STAGE_OUTPUT_MAX_BYTES }, exit: 'judge' },
     }),
@@ -304,6 +306,18 @@ export async function deliverArtifactOverSsh(input: {
   const names = path.join(input.artifactRoot, 'release-artifact.travel');
   await writeFile(names, delivery.travel.map((name) => `${name}\0`).join(''));
   try {
+    const unpack = await targetSsh({
+      ssh: input.executables.ssh,
+      target: input.target,
+      remote: buildRemoteShellCommand([
+        'tar',
+        '-xf',
+        '-',
+        '--no-same-owner',
+        '-C',
+        remoteArtifact,
+      ]),
+    });
     await time('artifact stream', () =>
       runStageCommand({
         command: input.executables.bash,
@@ -313,22 +327,11 @@ export async function deliverArtifactOverSsh(input: {
           'artifact-delivery',
           staged,
           names,
-          input.executables.ssh,
-          input.sshHost,
-          buildRemoteShellCommand([
-            'tar',
-            '-xf',
-            '-',
-            '--no-same-owner',
-            '-C',
-            remoteArtifact,
-          ]),
+          unpack.command,
+          ...unpack.args,
         ],
         cwd: input.projectRoot,
-        descendants: {
-          leave:
-            'an ssh ControlPersist master from the operator configuration serves the next connection',
-        },
+        descendants: unpack.descendants,
         output: 'operator',
         timeoutMs: STAGE_COMMAND_CEILING_MS,
       }),

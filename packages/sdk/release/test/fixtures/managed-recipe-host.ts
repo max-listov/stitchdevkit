@@ -5,6 +5,7 @@ import { git } from '../../../../../test/fixtures/git.ts';
 import { requireProcess } from '../../../../../test/fixtures/run-process.ts';
 import type { TemporaryRoot } from '../../../../../test/fixtures/temp-root.ts';
 import { packDevkitArtifact } from '../../../test/fixtures/packed-devkit.ts';
+import { openSshStandIn, STAND_IN_SCP } from './openssh-stand-in.ts';
 
 /*
  * A managed application laid out the way the recipe in
@@ -26,6 +27,10 @@ export interface ManagedRecipeHost {
   root: string;
   projectRoot: string;
   runtimeRoot: string;
+  /** The staged node root (`DEVKIT_NODE_ROOT`). */
+  nodeRoot: string;
+  /** The file name of the packed DevKit under `vendor/stitchdevkit`. */
+  archive: string;
   /** The environment every recipe command runs with. */
   environment: Record<string, string>;
   /** The `apps` program a node has on its path, running the installed package's entry. */
@@ -37,18 +42,7 @@ export interface ManagedRecipeHost {
   headOfCleanTree: () => Promise<string>;
 }
 
-export const MANAGED_RECIPE_SSH = `#!/usr/bin/env bash
-set -euo pipefail
-exec bash -c "$2"
-`;
-
-export const MANAGED_RECIPE_SCP = `#!/usr/bin/env bash
-set -euo pipefail
-args=("$@")
-destination="\${args[-1]#*:}"
-unset 'args[-1]'
-cp "\${args[@]}" "$destination"
-`;
+export const MANAGED_RECIPE_SSH = openSshStandIn('exec bash -c "$2"');
 
 export const MANAGED_RECIPE_SYSTEMD_RUN = `#!/usr/bin/env bash
 set -euo pipefail
@@ -336,7 +330,7 @@ await runReleaseProjectCommand({
     })}\n`,
   );
   await executable(path.join(binRoot, 'ssh'), MANAGED_RECIPE_SSH);
-  await executable(path.join(binRoot, 'scp'), MANAGED_RECIPE_SCP);
+  await executable(path.join(binRoot, 'scp'), STAND_IN_SCP);
   await executable(path.join(binRoot, 'systemd-run'), MANAGED_RECIPE_SYSTEMD_RUN);
   /*
    * The `apps` a node has on its path. The consumer's install no longer links it into
@@ -352,6 +346,8 @@ await runReleaseProjectCommand({
     root,
     projectRoot,
     runtimeRoot,
+    nodeRoot,
+    archive,
     environment: {
       PATH: `${binRoot}${path.delimiter}${Bun.env.PATH ?? ''}`,
       PM2_HOME: input.pm2Home,

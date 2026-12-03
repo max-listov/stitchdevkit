@@ -4,7 +4,7 @@ description: One node slot, workload lifetime and enforcement envelope for all c
 type: architecture
 status: active
 created: 2026-10-01 22:54 +07:00
-updated: 2026-12-02 13:10 +08:00
+updated: 2026-12-03 14:45 +08:00
 ---
 
 # Shared admission of resource-bounded runs
@@ -19,7 +19,7 @@ an explicit refusal with a cause.
 ## Composition for SDK consumers
 
 All the listed exports are available from `stitchdevkit/release`, except `runNodeWorkload`:
-it lives in `stitchdevkit/release/run-workload`.
+it lives in `stitchdevkit/release/run-observation`.
 
 | API | Purpose |
 |---|---|
@@ -32,7 +32,7 @@ it lives in `stitchdevkit/release/run-workload`.
 For a finite workload the consumer uses the ready composition:
 
 ```ts
-import { runNodeWorkload } from 'stitchdevkit/release/run-workload';
+import { runNodeWorkload } from 'stitchdevkit/release/run-observation';
 
 const result = await runNodeWorkload({
   label: 'compile',
@@ -67,7 +67,7 @@ the consumer passes the allowed environment, including PATH for a relative execu
 `onOutput` receives the original bytes; capture can be disabled. A manifest with environment/stdin has
 mode 0600 in the owner state; secrets are not passed through argv.
 
-The guard is shipped in the package as `devkit-workload-guard`. A source Bun consumer
+The guard is shipped as the internal package entrypoint `entrypoints['workload-guard']` (not a linked `node_modules/.bin` binary). A source Bun consumer
 gets the default runner from the package. A compiled consumer passes `guardCommand` with the installed
 DevKit guard: for example, `['/usr/local/lib/stitchdevkit/apps/current/node-workload-guard']`.
 The node installer includes this internal entry in one multicall binary. An embedded `$bunfs` path
@@ -100,9 +100,16 @@ The node's place is taken not only by the DevKit gate. A project wraps its full 
 `verify`, a run of all suites) in the package's command with a typed `--kind`:
 
 ```bash
-devkit-run --label <project>-<run> --kind <quality|gate|verify|release|build|test|acceptance> -- <command> [arguments…]
+devkit-run --label <project>-<run> --kind <quality|gate|verify|release|build|test|acceptance> [--memory-mb <mib>] -- <command> [arguments…]
 devkit-run --label <project>-<run> --kind test --wait 1800 -- <command> [arguments…]
 ```
+
+Pass `--memory-mb <mib>` (or `memoryMb` in `runInNodePlace`, `withNodeRunPlace`, `takeNodeRunPlace`,
+`runStepPlanInNodePlace`, or `admitScriptRun`) when a run needs less memory than the node's full
+envelope ceiling: the narrower ceiling is enforced as `MemoryMax`, recorded in queue/admission
+budgets, and judged against live headroom so a short quality run that already fits in available
+memory never pauses development stands. Exceeding the node policy ceiling refuses with
+`run-workload-budget-exceeded`.
 
 Inside a repository with `.passport.json`, omit `--project`: DevKit reads `identity.project` from the
 nearest `.passport.json` automatically (`passportProjectOf(process.cwd())`). Keep `--project <id>`
@@ -126,7 +133,7 @@ once.
 |---|---|---|
 | the place is free and nobody waits | the run goes | the run goes |
 | the place is taken, or another run is before this one in line | queue: a line saying whom it waits for, when that changes and once a minute; the place goes to the first in line; when the time is up, the refusal with the waiting time, code 75 | refusal `run-admission-full` or `run-admission-queued` naming the holder or the first in line, code 75 |
-| no memory for the budget, stands hold it | pauses online `pausePm2` stands from `release-memory.json`, re-measures once and restores them on any outcome (success, failure, signal); if still short with no other run active, refuses immediately naming online non-pausable stands | the same |
+| no memory for the budget, stands hold it | pauses online `pausePm2` stands incrementally in declared `release-memory.json` order, stopping as soon as live headroom fits the run's memory budget, and restores them on any outcome (success, failure, signal); if still short with no other run active, refuses immediately naming online non-pausable stands | the same |
 | no memory (held by another run) or disk for the budget | it waits for other runs to give them back, as for the place, the place returned meanwhile | refusal `run-headroom-insufficient`, code 75 |
 | the envelope is not declared | the command runs without resource limits and registers a local named run on macOS or Linux | the same |
 
@@ -196,10 +203,20 @@ removed, because its build is writing there. The sizes go to the node's record
 (`<stateRoot>/build-directories/`), which is what the refusal reads. A node without the file
 refuses nothing; a project without a declaration has nothing measured.
 
+A declared path that is a link is followed (`resolveBuildDirectory`): a native build that keeps its
+output outside the checkout — a Rust `target` linked to `~/.cache/<project>-target.noindex` — is
+measured and trimmed where it is. The directory the link reaches must be inside the project or
+strictly below a user cache root (`$XDG_CACHE_HOME` or `~/.cache`, and `~/Library/Caches`); a link
+to `/`, to the home directory, to a cache root itself or anywhere else is reported as
+`build-directory-outside-allowed-roots` and nothing there is measured or removed.
+
 The DevKit gate stands in the same line: `bun run gates` waits by default, `DEVKIT_GATE_WAIT_SECONDS=<seconds>`
-names another limit and `0` refuses at once. `devkit-verify --gate` is heavy work too: outside a
-run place it runs itself again through `devkit-run --label gate`, so a project's gate stands in
-the line, and the stages it starts find the place held. A release of this repository takes the
+names another limit and `0` refuses at once. `devkit-verify --gate` is heavy work too, but reusing a run
+already recorded for the tree is not: outside a run place it first decides, reading only the tree,
+the attestation and the runtime probe, whether that run still stands, and answers `"gates": "reused"`
+without waiting. Only a gate that has to run says why (`devkit-verify: the gate runs: <reason>`) and
+runs itself again through `devkit-run --label gate`, so it stands in the line, decides again under
+the gate lock once it is admitted, and the stages it starts find the place held. A release of this repository takes the
 node's place through its `gates` stage, which is `bun run gates`: the place is held for the gate run,
 and the stages handed to the gate account are told the place they are in (`DEVKIT_NODE_RUN` across the
 gate account's empty environment) and take no second one.
@@ -364,8 +381,54 @@ earlier DevKit installations sharing the host. Direct CLI invocations of `runner
 `launchedBy` (`WorkOwnerSchema` from `stitchkit/service-host/work`) is populated only when the
 caller's boundary proves the environment claim (`STITCHKIT_WORK_ORIGIN` verified by
 `checkWorkMembership`, or session multiplexer variables inside `<launcher>-session-<id>.scope`);
-unproven variables are never recorded. Active and returning stand pauses are read through
-`readNodeMemoryPauses()` from `stitchdevkit/release/run-observation`.
+unproven variables are never recorded. Active, orphaned, and returning stand pauses plus recent
+pause history are read through `readNodeMemoryPauses()` from `stitchdevkit/release/run-observation`.
+
+### Stand pause attribution, expected return, and history
+
+When a heavy run pauses PM2 stands declared in `release-memory.json` (`pauseStandsForRun`),
+`admitRunPlaceHeadroom` pauses online stands incrementally in `pausePm2` order and stops as soon
+as live available memory covers the run's requested memory budget, leaving later stands untouched.
+The per-PID pause file `<stateRoot>/release-memory-pauses/<pid>.json` remains strictly
+`release-memory-pause/v1` with no extra keys so older DevKit installations sharing the host keep
+reading it cleanly. Attribution metadata live in the companion sidecar
+`release-memory-pauses/context/<pid>.json` (`release-memory-pause-context/v1`, mode `0640` under a
+`02770` Linux / `0750` non-Linux directory), written before each stop and bound to `<pid>.json` by
+`(pid, process, pausedAt)`. It records `admissionId`, `label`, `project`, `kind`, and per-stand
+`reasons` captured from `release-memory.json`, and is removed whenever `<pid>.json` is removed or
+swept when orphaned during `recoverReleaseMemoryPause`. Any abort signal or PM2 stop failure
+mid-pause restores the stands already stopped before propagating the error.
+
+Restoring stands (`runRestore`) checks which paused stands are already online before calling PM2 so
+a stand started manually during the pause is left running rather than restarted. If all paused
+stands are already online or have left PM2, `<pid>.json` and its context sidecar are removed at
+once instead of waiting through the 30-second settle window. Every transition appends a
+`release-memory-pause-history/v1` record (`returned`, `started-again`, `left-down`, or
+`started-externally`, with `interrupted: true` and interruption `detail` on `SIGINT`/`SIGTERM`/
+`SIGHUP`, mid-pause abort/stop failure, and `SIGKILL`/crash recovery) under a kernel file lock
+(`.history.lock`) into `release-memory-pauses/history.jsonl` (mode `0640`), pruned on write to 7
+days and at most 1,024 entries. If `pm2 start` fails during return or crash recovery, stands that
+did come up are recorded as `returned`, failed stands are recorded as `left-down`
+(`restore-start-failed` / `recovery-start-failed`) and retained in `<pid>.json` without
+`returnedAt` so observers and later recovery retry them.
+
+`readNodeMemoryPauses()` joins each record with its matched context (falling back to live queue
+holders by PID for active pauses without a sidecar), configured `pausePm2` stands, and recent
+history (`historyWindowMs`, defaulting to 24 hours). For `state: 'active'` holds only, it derives
+`expectedDurationMs` and `expectedReturnAt` from live `run-progress/v1` (`summarizeRunProgress`),
+falling back to the newest non-zero `run-progress/history` entry matching `project` and `kind`
+(only when unambiguous if `kind` is `null`); orphaned and returning holds always report `null` ETA.
+Corrupt or unreadable `release-memory.json`, pause records, context sidecars, or `history.jsonl`
+fail closed as `status: 'unavailable'`. `apps doctor` (`host-apps-doctor/v1`) includes
+`standPauses` and degrades whenever orphaned or unknown holds, unrecovered `left-down` stands, or
+unreadable pause records are present.
+
+Operators inspect current holds and history locally with
+`devkit stand-pauses [stand] [--hours <n>] [--json]` and over read-only node lanes with
+`node-stand-pauses-read [--stand <name>] [--hours <n>] [--json]` (`effect: 'read'`, zero path
+flags). Human output separates `active` holds (with expected return and a warning not to start
+manually) from `orphaned` holds (explicitly stating the pausing process exited and recovery is
+pending), `returned` settling records, and unrecovered `left-down` stands.
 
 ### Optional lightweight file-lock queue without Linux cgroups (`node-run-queue/v1`)
 
@@ -436,8 +499,8 @@ whenever a policy, directory, progress file or process probe cannot be read.
 The contract requires a node surface of version 0.191.0 or newer. A public consumer does not import
 the private SDK. The node installer ships `node-workload-run` into the shared bin root and into the
 versioned node multicall. This entry calls the same `runNodeWorkload`, the shared admission/lock and the
-co-installed guard. It has no separate policy, registry or scheduling engine. The package bin
-`devkit-workload-run` provides the same source entry for SDK installations.
+co-installed guard. It has no separate policy, registry or scheduling engine. The internal package entrypoint
+`entrypoints['workload-run']` (not linked into `node_modules/.bin`) provides the same source entry for SDK installations.
 
 Protocol discovery: `node-workload-run --describe` returns
 `node-workload-protocol/v1` with the full JSON Schema of the request/result. The call itself:

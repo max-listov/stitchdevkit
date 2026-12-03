@@ -3,7 +3,7 @@ title: Observation epochs — the journal and the DevKit commands
 description: An epoch is a Markdown journal in the project repository plus one machine baseline on the host; DevKit supplies the epoch commands, the window gathered from logs, a safe reset of project logs and templates.
 status: active
 created: 2026-10-05 19:42 +07:00
-updated: 2026-11-29 12:24 +08:00
+updated: 2026-12-03 02:34 +08:00
 type: architecture
 ---
 
@@ -31,7 +31,7 @@ is computed from the host's logs on every `context`; the outcome lives in the jo
 a heading of a single form (the `slice` label; in the `en` vocabulary
 ``### Slice N — <name>, `YYYY-MM-DDTHH:MM:SSZ` ``), and, in a closed epoch, the `epochSummary`
 section (`## Epoch summary`, or `## Final record`). There is one active epoch per subject. The
-grammar is read by one parser, `stitchdevkit/epoch-journal`; its readers are
+grammar is read by one parser in `stitchdevkit/primitives` (`parseEpochJournal`); its readers are
 `epoch status|check|context|due`, `devkit-quality epochs` and `--due`.
 
 **The heading words are the repository's vocabulary.** The parser takes them from the passport's
@@ -69,8 +69,10 @@ against `address`, `title` and `project` leaks.
 
 ## Commands
 
-One CLI, started from the project repository (`bun scripts/release/epoch.ts <command>`,
-`runEpochCli` from `stitchdevkit/release/epochs`), reaches the host over ssh to `node-epoch`.
+One CLI, started from the project repository through the project's release runner
+(`bun scripts/release/runner.ts epoch <command>`, or `devkit-release epoch <command>` for a project
+that keeps only its declaration; `runEpochCli` from `stitchdevkit/release/epochs`), reaches the host
+over ssh to `node-epoch`.
 
 The same subpath also supplies the parsing the CLI does on the host: `readEpochWindow` (the window
 by source, with `EpochWindowLimits` limits, `DEFAULT_EPOCH_WINDOW_LIMITS` by default) and
@@ -171,7 +173,10 @@ flowchart LR
 `node-epoch` answers each call with one JSON document: a result or a typed refusal
 (`node-epoch-refusal/v1` with a code from a closed list). Operations: `subject` (the release the
 node serves, the moment of activation, the node's clock), `baseline-read`, `baseline-write`,
-`window`, `reset-preview`, `reset-execute`. The request is flags (`--identity`, `--extras` and so
+`window`, `reset-preview`, `reset-execute`. `baseline-read`, `window` (before and after scanning)
+and the repository client verify `baseline.subject` against the requested deployment placement and
+refuse any mismatch with `epoch-baseline-identity-mismatch`, naming both found and requested
+placements. The request is flags (`--identity`, `--extras` and so
 on; values that are not strings are passed as JSON), the host comes after `--`, and the answer is
 checked against a schema on the repository side; an answer that does not match the operation is
 `malformed-response`. Timeouts: 30 s, and 300 s for `window` and `reset-execute`; output is at
@@ -387,7 +392,8 @@ is possible in principle (Node has no `unlinkat`); truncation has no such window
 
 `node-epoch` is a node command that runs only as root (otherwise `epoch-requires-root`): it
 changes root-owned state (the baseline, the project logs). The repository side calls it over ssh
-in `BatchMode`, and the connection to the host is `project.sshHost` from the release declaration;
+in `BatchMode`, through DevKit's ssh builder (no forwarding, DevKit's own connection master, the
+declaration's `sshAgent`), and the connection to the host is `project.sshHost` from the release declaration;
 nothing resident is started, and there is no separate writer service. The command is part of the
 node multicall and of `NODE_COMMANDS`; it is **not** part of the remote readers' read-allowlist.
 It appeared with `NodeSurface` minor 4: an older node does not have the command, and the
@@ -411,7 +417,7 @@ answer shapes (to JSON and back).
 ## Connecting a project
 
 1. `epoch init` — templates into the project (`docs/epochs/*`, `docs/operations/production-audit.md`,
-   `docs/operations/epoch-alarm/*`, `scripts/epoch-probe.ts`, `scripts/release/epoch.ts`).
+   `docs/operations/epoch-alarm/*`, `scripts/epoch-probe.ts`).
    The shipped base templates are English (`### Slice N`, `## Epoch releases`, `## Epoch summary`,
    `opened by` / `conducted by` / `closed by`); when `.passport.json` declares a non-English
    `rules.vocabulary` (such as `ru`), `epoch init` localizes `_template-journal.md` and
@@ -419,12 +425,13 @@ answer shapes (to JSON and back).
    A missing `.passport.json` falls back to English templates; an unreadable or invalid
    `.passport.json` is refused.
 2. The release project declares `epochs` (an optional field): `extraLogs` — logs the node does not
-   own, and `probe` — the path to the script with the project's numbers. Both entry points read the
-   one declaration: the `epoch` command of the shared runner
-   (`bun scripts/release/runner.ts epoch <command>`) and the thin `scripts/release/epoch.ts`, which
-   calls `runEpochCli` with this release project.
+   own, and `probe` — the path to the script with the project's numbers. The `epoch` command of the
+   project's release runner reads it from that declaration: `bun scripts/release/runner.ts epoch
+   <command>` for a project with its own runner file, `devkit-release epoch <command>` for one that
+   keeps only its declaration. There is no second entry file.
 3. `package.json` scripts: `epoch:status`, `epoch:context`, `epoch:open`, `epoch:check`,
-   `epoch:due` (`bun scripts/release/epoch.ts <command>`). `init` prints them and does not edit the
+   `epoch:due` (the runner's `epoch <command>`, as above). `init` prints them for the layout it
+   finds and does not edit the
    project's `package.json`: the file belongs to the project, and only the project knows where its
    scripts go in it. The journal format check is connected to the project's `lint` with the line
    `devkit-quality epochs .`.

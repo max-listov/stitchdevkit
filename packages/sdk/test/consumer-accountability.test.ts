@@ -448,15 +448,13 @@ describe('self accountability', () => {
 
   test('reentrant verification fails before acquiring the gate lock', async () => {
     const value = await accountabilityConsumer();
-    Bun.env.DEVKIT_VERIFY_ACTIVE = value.attestationPath;
-    try {
-      await expect(verifySelf(keyed(value))).rejects.toThrow(
-        'remove verifySelf from gate.commands',
-      );
-      expect(await Bun.file(`${value.attestationPath}.lock`).exists()).toBeFalse();
-    } finally {
-      delete Bun.env.DEVKIT_VERIFY_ACTIVE;
-    }
+    await expect(
+      verifySelf({
+        ...keyed(value),
+        environment: { ...Bun.env, DEVKIT_VERIFY_ACTIVE: value.attestationPath },
+      }),
+    ).rejects.toThrow('remove verifySelf from gate.commands');
+    expect(await Bun.file(`${value.attestationPath}.lock`).exists()).toBeFalse();
   });
 
   test('a docs-only change does not run the gate again', async () => {

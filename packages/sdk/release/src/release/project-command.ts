@@ -1,15 +1,19 @@
 import path from 'node:path';
 import { RELEASE_ARTIFACT_DIRECTORY } from '../../../src/accountability/schemas.ts';
 import { sha256Hex } from '../../../src/canonical-json.ts';
+import { RELEASE_RUNNER_PATH } from '../../../src/release-project-modules.ts';
 import {
-  assertRunnerEntrypointInsideProject,
   buildReleaseArtifact,
-  isSameOrAncestor,
-  isStrictlyInside,
   RELEASE_ARTIFACT_DEPLOYMENTS_DIRECTORY,
 } from '../artifact/bundle.ts';
 import {
+  assertRunnerEntrypointInsideProject,
+  isSameOrAncestor,
+  isStrictlyInside,
+} from '../artifact/project-containment.ts';
+import {
   defineReleaseDeployConfig,
+  type GeneratedReleaseRunner,
   type ReleaseDeployConfig,
 } from '../contract/deploy-config.ts';
 import {
@@ -25,6 +29,7 @@ import {
 } from '../managed-application/managed-application-release.ts';
 import { ComponentGraphSchema } from '../plan/component-plan.ts';
 import { runDeployCli } from '../runner/deploy.ts';
+import { releaseRunnerProgram } from '../runner/release-runner-program.ts';
 import { ReleaseUsageError } from '../runner/release-usage-error.ts';
 import { isReleaseEngineCommand, runReleaseEngineCli } from '../runner/runner.ts';
 import { runStaticSiteFirstHostCommand } from '../static-site/static-site-first-host.ts';
@@ -32,7 +37,6 @@ import type { StaticSiteRelease } from '../static-site/static-site-release.ts';
 import type { ReleaseCommandResult } from './result-schema.ts';
 
 /** The entry the node executes, relative to the project root: the file that calls this module. */
-const RELEASE_RUNNER_PATH = 'scripts/release/runner.ts';
 
 /** Optional overrides for a project that keeps more than one release runner. */
 interface ReleaseDeployConfigOptions {
@@ -40,6 +44,11 @@ interface ReleaseDeployConfigOptions {
   runner?: string | undefined;
   /** Artifact output directory (absolute or relative to `projectRoot`). */
   artifactRoot?: string | undefined;
+  /**
+   * The project keeps no runner file: the runner is generated from this declaration at the
+   * canonical runner path beside it, and this program runs it again. `devkit-release` passes it.
+   */
+  generatedRunner?: GeneratedReleaseRunner | undefined;
 }
 
 function resolveRunnerPath(
@@ -149,7 +158,7 @@ function resolveArtifactRoot(
 }
 
 /** What a project's declaration module exports; either form is enough. */
-interface ReleaseProjectDeclaration {
+export interface ReleaseProjectDeclaration {
   managedApplicationRelease?: ManagedApplicationRelease;
   /** A site of files: the same derivation, for a release that runs nothing. */
   staticSiteRelease?: StaticSiteRelease;
@@ -190,9 +199,13 @@ export function releaseDeployConfigOf(
   options?: ReleaseDeployConfigOptions,
 ): ReleaseDeployConfig {
   if (declaration.releaseDeployConfig) {
-    if (options?.runner !== undefined || options?.artifactRoot !== undefined) {
+    if (
+      options?.runner !== undefined ||
+      options?.artifactRoot !== undefined ||
+      options?.generatedRunner !== undefined
+    ) {
       throw new Error(
-        'Release declaration already exports releaseDeployConfig and cannot be combined with runner or artifactRoot overrides',
+        'Release declaration already exports releaseDeployConfig and cannot be combined with runner or artifactRoot overrides, nor with a runner generated from the declaration',
       );
     }
     return declaration.releaseDeployConfig;
@@ -207,12 +220,17 @@ export function releaseDeployConfigOf(
       'the release declaration exports none of managedApplicationRelease, staticSiteRelease and releaseDeployConfig',
     );
   }
+  if (options?.generatedRunner !== undefined && options.runner !== undefined)
+    throw new Error(
+      'a runner generated from the declaration takes the canonical runner path; it cannot be combined with a runner override',
+    );
   const { normalized, entrypoint } = resolveRunnerPath(projectRoot, options?.runner);
   return defineReleaseDeployConfig({
     project: release.project,
     projectRoot,
     artifactRoot: resolveArtifactRoot(projectRoot, normalized, options?.artifactRoot),
     runnerEntrypoint: entrypoint,
+    ...(options?.generatedRunner ? { generatedRunner: options.generatedRunner } : {}),
     componentGraph: ComponentGraphSchema.parse(release.componentGraph),
     transport: { default: 'direct' },
     ...(declaration.managedApplicationRelease?.releaseTransition
@@ -261,16 +279,20 @@ export async function runReleaseProjectCommand(input: {
   args: string[];
   runner?: string;
   artifactRoot?: string;
+  /** Set by `devkit-release`: the project keeps no runner file, and DevKit generates it. */
+  generatedRunner?: GeneratedReleaseRunner;
   write?: (line: string) => void;
   /** Where a refusal of the command line goes; standard error by default. */
   writeError?: (text: string) => void;
-  /** The deploy itself; the engine's own by default. */
-  deps?: { deploy?: typeof runDeployCli };
+  /** The operator's deploy and the engine a release run reaches; the real ones by default. */
+  deps?: { deploy?: typeof runDeployCli; engine?: typeof runReleaseEngineCli };
 }): Promise<void> {
   const write = input.write ?? console.log;
   const writeError = input.writeError ?? console.error;
   const { normalized: usageRunner } = resolveRunnerPath(input.projectRoot, input.runner);
-  const usage = releaseProjectUsage(usageRunner);
+  const usage = releaseProjectUsage(
+    input.generatedRunner ? 'devkit-release' : `bun ${usageRunner}`,
+  );
   const [command = ''] = input.args;
   if (command === '--help' || command === '-h' || command === 'help') {
     write(usage);
@@ -288,12 +310,12 @@ export async function runReleaseProjectCommand(input: {
 }
 
 /** The operator's commands, one line each: what `runner.ts --help` and a bare `runner.ts` print. */
-function releaseProjectUsage(runner = RELEASE_RUNNER_PATH): string {
+function releaseProjectUsage(program: string): string {
   return [
-    `Usage: bun ${runner} <command> [options]`,
+    `Usage: ${program} <command> [options]`,
     '',
     '  explain      the resolved declaration and what this node can execute',
-    '  check        committed source, generated evidence and the packaging of the runner',
+    '  check        gates and builds of the working tree, then what a deploy would refuse; check --help says more',
     '  bundle       build the runner bundle the node executes',
     '  adopt        read the installed package and the declaration of a managed application; writes nothing',
     '  first-host   read-only readiness of the node before the first release (--prepare creates bare repo and product registry)',
@@ -302,6 +324,8 @@ function releaseProjectUsage(runner = RELEASE_RUNNER_PATH): string {
     '  epoch        observation epochs: status, check, context, open, due, init',
     '  desktop      prepare, verify and publish a signed and notarized Mac application; desktop --help lists its options',
     '  gate         run the declared gates of this checkout',
+    '  release-run  run one engine command as a release run executes it on its node, for a fixture',
+    '               that drives the engine on an isolated node: release-run deploy --sha <sha> …',
     '',
     'The other commands of the engine are the ones a node runs against its release root.',
   ].join('\n');
@@ -313,14 +337,18 @@ async function dispatchReleaseProjectCommand(input: {
   args: string[];
   runner?: string;
   artifactRoot?: string;
+  generatedRunner?: GeneratedReleaseRunner;
   usage: string;
   write?: (line: string) => void;
-  deps?: { deploy?: typeof runDeployCli };
+  deps?: { deploy?: typeof runDeployCli; engine?: typeof runReleaseEngineCli };
 }): Promise<void> {
   const { declaration, projectRoot } = input;
   const deployOptions: ReleaseDeployConfigOptions = {
     ...(input.runner !== undefined ? { runner: input.runner } : {}),
     ...(input.artifactRoot !== undefined ? { artifactRoot: input.artifactRoot } : {}),
+    ...(input.generatedRunner !== undefined
+      ? { generatedRunner: input.generatedRunner }
+      : {}),
   };
   const [command = '', ...rest] = input.args;
   if (command === 'desktop') {
@@ -364,7 +392,34 @@ async function dispatchReleaseProjectCommand(input: {
     return;
   }
   const config = releaseDeployConfigOf(declaration, projectRoot, deployOptions);
-  await assertRunnerEntrypointInsideProject(config.projectRoot, config.runnerEntrypoint);
+  await assertRunnerEntrypointInsideProject(
+    config.projectRoot,
+    releaseRunnerProgram(config).graphRoot,
+  );
+  const runner = {
+    runnerEntrypoint: config.runnerEntrypoint,
+    ...(config.generatedRunner ? { generatedRunner: config.generatedRunner } : {}),
+  };
+  /*
+   * `deploy` here is the operator's release of HEAD; the engine has a `deploy` of its own, the one a
+   * release run executes on its node with `--sha`. A consumer's fixture that drives the real engine
+   * on an isolated node (`rehearse`, `deploy --sha …`, `verify`) reaches it by naming it a release run.
+   */
+  if (command === 'release-run') {
+    const [engineCommand = ''] = rest;
+    if (!isReleaseEngineCommand(engineCommand))
+      throw new ReleaseUsageError(
+        `release-run needs an engine command, not ${JSON.stringify(engineCommand)}`,
+        input.usage,
+      );
+    await (input.deps?.engine ?? runReleaseEngineCli)(
+      config.project,
+      config.projectRoot,
+      rest,
+      { runner },
+    );
+    return;
+  }
   if (command === 'deploy') {
     await declaration.beforeDeploy?.({ args: rest, projectRoot });
     const result = await (input.deps?.deploy ?? runDeployCli)(config, rest);
@@ -399,7 +454,5 @@ async function dispatchReleaseProjectCommand(input: {
   }
   if (!isReleaseEngineCommand(command))
     throw new ReleaseUsageError(`unknown command: ${command}`, input.usage);
-  await runReleaseEngineCli(config.project, config.projectRoot, input.args, {
-    runnerEntrypoint: config.runnerEntrypoint,
-  });
+  await runReleaseEngineCli(config.project, config.projectRoot, input.args, { runner });
 }

@@ -2559,6 +2559,157 @@ test('an example inside a fence is documentation, not a violation', async () => 
   expect((await inspectBacklogContract({ root })).findings).toEqual([]);
 });
 
+test('four-backtick and tilde fences ignore nested samples and still catch stage paths right after the closing fence', async () => {
+  const body = [
+    '---',
+    'title: Fence contract check',
+    'status: inbox',
+    'updated: 2026-10-01 00:00 +07:00',
+    '---',
+    '',
+    '````markdown',
+    '```',
+    'inbox/2026-09-01-inside-triple.md',
+    '```',
+    'docs/backlog/planned/2026-09-01-still-fenced.md',
+    '````',
+    '~~~',
+    'inbox/2026-09-01-inside-tilde.md',
+    '~~~',
+    'See `inbox/2026-09-01-after-close.md` immediately after.',
+    '',
+  ].join('\n');
+  const { root } = await backlog({
+    'docs/backlog/inbox/2026-09-01-a.md': body,
+    'docs/backlog/inbox/2026-09-01-crlf.md': body.replaceAll('\n', '\r\n'),
+  });
+  const findings = (await inspectBacklogContract({ root })).findings;
+  expect(
+    findings.map((finding) => ({
+      file: finding.file,
+      line: finding.line,
+      token: finding.token,
+      reason: finding.reason,
+    })),
+  ).toEqual([
+    {
+      file: 'docs/backlog/inbox/2026-09-01-a.md',
+      line: 16,
+      token: 'inbox/2026-09-01-after-close.md',
+      reason: 'stage-in-reference',
+    },
+    {
+      file: 'docs/backlog/inbox/2026-09-01-crlf.md',
+      line: 16,
+      token: 'inbox/2026-09-01-after-close.md',
+      reason: 'stage-in-reference',
+    },
+  ]);
+});
+
+test('markdown links inside tilde, backtick and nested fences are skipped and kept verbatim on repair while outside links are reported and repaired', async () => {
+  const link =
+    '[docs/backlog/done/2026-09-01-target.md](docs/backlog/done/2026-09-01-target.md)';
+  const fencedSection = [
+    '~~~markdown',
+    '```',
+    `Tilde example: ${link}`,
+    '```',
+    '~~~',
+    '```markdown',
+    `Triple backtick example: ${link}`,
+    '```',
+    '````markdown',
+    '```',
+    `Nested triple inside quad: ${link}`,
+    '```',
+    '~~~',
+    `Nested tilde inside quad: ${link}`,
+    '~~~',
+    `Still inside quad: ${link}`,
+    '````',
+  ].join('\n');
+  const document = [
+    '---',
+    'title: Link fence check',
+    'status: inbox',
+    'updated: 2026-10-01 00:00 +07:00',
+    '---',
+    '',
+    fencedSection,
+    `Real link outside fences: ${link}`,
+    '',
+  ].join('\n');
+  const docFile = 'docs/backlog/inbox/2026-09-01-links.md';
+  const { root, read } = await backlog({
+    'docs/backlog/done/2026-09-01-target.md': task('done'),
+    [docFile]: document,
+  });
+
+  const report = await inspectBacklogContract({ root });
+  expect(
+    report.findings.map((finding) => ({
+      file: finding.file,
+      line: finding.line,
+      token: finding.token,
+      reason: finding.reason,
+      repairable: finding.repairable,
+    })),
+  ).toEqual([
+    {
+      file: docFile,
+      line: 24,
+      token: 'docs/backlog/done/2026-09-01-target.md',
+      reason: 'stage-in-reference',
+      repairable: true,
+    },
+  ]);
+
+  expect((await repairBacklogContract({ root, report })).written).toEqual([docFile]);
+  const repaired = await read(docFile);
+  expect(repaired).toContain(fencedSection);
+  expect(repaired).toContain('Real link outside fences: `2026-09-01-target.md`');
+  expect((await inspectBacklogContract({ root })).findings).toEqual([]);
+});
+
+test('fenced YAML executor examples in a task body are neither flagged nor rewritten by the journal lane', async () => {
+  const example = [
+    '```yaml',
+    'participants:',
+    '  - role: authored',
+    '    who: Codex · GPT-5 · dev:app/1234',
+    '    address: dev:app/1234',
+    '    ref: session:dev:app/1234',
+    '```',
+  ].join('\n');
+  const docFile = 'docs/backlog/inbox/2026-09-01-journal-fence.md';
+  const { root, read } = await backlog({
+    '.passport.json': declared({
+      executorProseSince: '2026-09-01',
+    }),
+    [docFile]: [
+      '---',
+      'title: Journal fence check',
+      'status: inbox',
+      'created: 2026-10-01 00:00 +07:00',
+      'updated: 2026-10-01 00:00 +07:00',
+      'participants:',
+      '  - role: authored',
+      '    harness: Codex',
+      '    model: GPT-5',
+      '    at: 2026-10-01 00:00 +07:00',
+      '---',
+      '',
+      example,
+      '',
+    ].join('\n'),
+  });
+  const report = await inspectBacklogContract({ root });
+  expect(report.findings).toEqual([]);
+  expect(report.repairs.has(docFile)).toBe(false);
+  expect(await read(docFile)).toContain(example);
+});
+
 /*
  * A finding nobody may act on is a gate that can only be ignored: seventy-nine
  * of them appeared in this project the moment prose was read everywhere, all

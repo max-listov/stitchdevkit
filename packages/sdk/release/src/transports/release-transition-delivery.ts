@@ -13,6 +13,7 @@ import {
   productVersionsBySha,
 } from '../product/product-release-registry.ts';
 import { buildRemoteShellCommand } from './remote-shell.ts';
+import { targetSsh } from './target-ssh.ts';
 
 /**
  * Write a transition into the node's state, where the running application reads it.
@@ -56,26 +57,25 @@ export async function deliverReleaseTransition(input: {
   const attempts = input.attempts ?? 3;
   const pause = input.pause ?? ((ms: number) => Bun.sleep(ms));
   let lastFailure = '';
+  const remote = await targetSsh({
+    ssh,
+    target: input.config.project,
+    remote: buildRemoteShellCommand([
+      'bash',
+      '-c',
+      script,
+      'release-transition',
+      directory,
+      file,
+      content,
+    ]),
+  });
   for (let attempt = 1; attempt <= attempts; attempt += 1) {
     const outcome = await runStageCommand({
-      command: ssh,
-      args: [
-        input.config.project.sshHost,
-        buildRemoteShellCommand([
-          'bash',
-          '-c',
-          script,
-          'release-transition',
-          directory,
-          file,
-          content,
-        ]),
-      ],
+      command: remote.command,
+      args: remote.args,
       cwd: input.config.projectRoot,
-      descendants: {
-        leave:
-          'an ssh ControlPersist master from the operator configuration serves the next connection',
-      },
+      descendants: remote.descendants,
       timeoutMs: STAGE_QUERY_TIMEOUT_MS,
       output: { capture: { maxBytes: STAGE_OUTPUT_MAX_BYTES }, exit: 'judge' },
     });
@@ -114,24 +114,23 @@ export async function readNodeProductVersions(input: {
 }): Promise<Map<string, string>> {
   const registryFile = input.config.project.productRelease?.registryFile;
   if (!registryFile) return new Map();
+  const remote = await targetSsh({
+    ssh: input.executables?.ssh ?? 'ssh',
+    target: input.config.project,
+    remote: buildRemoteShellCommand([
+      'bash',
+      '-c',
+      'if [ -f "$1" ]; then bun -e "$2" "$1"; fi',
+      'registry',
+      registryFile,
+      PRODUCT_VERSIONS_PROJECTION,
+    ]),
+  });
   const outcome = await runStageCommand({
-    command: input.executables?.ssh ?? 'ssh',
-    args: [
-      input.config.project.sshHost,
-      buildRemoteShellCommand([
-        'bash',
-        '-c',
-        'if [ -f "$1" ]; then bun -e "$2" "$1"; fi',
-        'registry',
-        registryFile,
-        PRODUCT_VERSIONS_PROJECTION,
-      ]),
-    ],
+    command: remote.command,
+    args: remote.args,
     cwd: input.config.projectRoot,
-    descendants: {
-      leave:
-        'an ssh ControlPersist master from the operator configuration serves the next connection',
-    },
+    descendants: remote.descendants,
     timeoutMs: STAGE_QUERY_TIMEOUT_MS,
     output: { capture: { maxBytes: REPOSITORY_CONTENT_MAX_BYTES }, exit: 'judge' },
   });

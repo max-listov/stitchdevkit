@@ -144,7 +144,7 @@ describe('the launcher hands the artifact to the runner', () => {
     await Bun.write(path.join(root, 'checksums.sha256'), `${lines.join('\n')}\n`);
     await Bun.write(
       path.join(root, 'fake-bun'),
-      '#!/usr/bin/env bash\ncase "$2" in lock-file) echo "$OUTPUT.lock";; lock-wait-seconds) echo 5;; runtime-root) echo "$RUNTIME_ROOT";; *) printf "%s " "$@" >> "$OUTPUT"; printf "\\n" >> "$OUTPUT";; esac\n',
+      '#!/usr/bin/env bash\ncase "$2" in lock-file) echo "$OUTPUT.lock";; lock-wait-seconds) echo 5;; runtime-root) echo "$RUNTIME_ROOT";; launcher-settings) printf \'%s\\n5\\n%s\\n\' "$OUTPUT.lock" "$RUNTIME_ROOT";; *) printf "%s " "$@" >> "$OUTPUT"; printf "\\n" >> "$OUTPUT";; esac\n',
     );
     await chmod(path.join(root, 'fake-bun'), 0o755);
     await Bun.write(

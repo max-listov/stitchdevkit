@@ -7,14 +7,11 @@ import {
   STAGE_QUERY_TIMEOUT_MS,
 } from '../engine/command.ts';
 import { assertReleaseMovesForward } from '../product/production-forwardness.ts';
+import { matchesReleasePath } from './release-path-pattern.ts';
 
 type ReleaseImpact =
   | { decision: 'release'; changedPaths: string[] }
   | { decision: 'no-op'; changedPaths: string[] };
-
-function matchesIgnoredPath(pathname: string, patterns: string[]): boolean {
-  return patterns.some((pattern) => new Bun.Glob(pattern).match(pathname));
-}
 
 export async function analyzeReleaseImpact(input: {
   projectRoot: string;
@@ -66,7 +63,7 @@ export async function analyzeReleaseImpact(input: {
     })
   ).stdout;
   const changedPaths = output ? output.split('\n').filter(Boolean) : [];
-  if (changedPaths.every((pathname) => matchesIgnoredPath(pathname, ignoredPaths))) {
+  if (changedPaths.every((pathname) => matchesReleasePath(pathname, ignoredPaths))) {
     return { decision: 'no-op', changedPaths };
   }
   return { decision: 'release', changedPaths };

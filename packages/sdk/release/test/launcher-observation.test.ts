@@ -39,6 +39,7 @@ import {
   addLauncherGuardian,
   writeLauncherArtifact,
 } from './fixtures/launcher-artifact.ts';
+import { openSshStandIn } from './fixtures/openssh-stand-in.ts';
 
 const sha = 'a'.repeat(40);
 const tempRoot = temporaryRoots({ lifetime: 'file' });
@@ -424,7 +425,8 @@ describe('durable launcher evidence before engine admission', () => {
     });
     expect(result).toEqual(completed);
     expect(reads).toBe(7);
-    expect(now).toBe(6000);
+    /* Six waits between seven reads, each twice the last up to the second: 100+200+400+800+1000+1000. */
+    expect(now).toBe(3500);
     // Another observer recovers the same result after the first has gone away.
     expect(
       await observeDirectReleaseInvocation({
@@ -469,10 +471,36 @@ describe('durable launcher evidence before engine admission', () => {
           },
         }),
       ).rejects.toThrow('observation-unavailable');
-      expect(now).toBe(state === 'queued' ? 40_000 : 30_000);
+      /* The bound is kept: refused at the first read at or after it, never before and never a second later. */
+      if (state === 'queued') expect(now).toBe(40_000);
+      else {
+        expect(now).toBeGreaterThanOrEqual(30_000);
+        expect(now).toBeLessThan(31_000);
+      }
       expect((await observeLauncher(f.root, f.id, sha)).launcher.state).toBe('accepted');
     },
   );
+
+  test('an answer caught mid-write is read again, not taken for a lost launcher', async () => {
+    const f = await fixture();
+    await engine(f);
+    await terminal(f);
+    const completed = await observeLauncher(f.root, f.id, sha);
+    let reads = 0;
+    const result = await observeDirectReleaseInvocation({
+      ...f,
+      invocationId: f.id,
+      sha,
+      read: async () => {
+        reads += 1;
+        if (reads === 1) throw new SyntaxError('JSON Parse error: Unexpected EOF');
+        return completed;
+      },
+      sleep: async () => {},
+    });
+    expect(result).toEqual(completed);
+    expect(reads).toBe(2);
+  });
 
   test('remote reader runs the retained helper without loading the application runner', async () => {
     const f = await fixture();
@@ -480,7 +508,7 @@ describe('durable launcher evidence before engine admission', () => {
     await terminal(f);
     await rm(f.artifact, { recursive: true });
     const ssh = path.join(f.runtime, 'ssh');
-    await writeFile(ssh, '#!/bin/bash\nexec /bin/bash -c "$2"\n');
+    await writeFile(ssh, openSshStandIn('exec /bin/bash -c "$2"'));
     await chmod(ssh, 0o755);
     const result = await readRemoteLauncher({
       config: f.config,
@@ -600,6 +628,7 @@ describe('durable launcher evidence before engine admission', () => {
       sha,
       `if (Bun.argv[2] === 'lock-file') console.log(${JSON.stringify(lock)});\n` +
         "else if (Bun.argv[2] === 'lock-wait-seconds') console.log('1');\n" +
+        `else if (Bun.argv[2] === 'launcher-settings') console.log(${JSON.stringify(`${lock}\n1\n${runtime}`)});\n` +
         "else throw new Error('engine must not start');\n",
     );
     const root = await acceptLauncher(artifact, id, sha);

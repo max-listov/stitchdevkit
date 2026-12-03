@@ -1,6 +1,6 @@
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import type { ReleaseCommands, ReleaseContext } from '../../scripts/release/commands.ts';
+import type { ReleaseCommands, ReleaseContext } from 'stitchdevkit/release/library';
 import { git } from './git.ts';
 import { runProcess } from './run-process.ts';
 

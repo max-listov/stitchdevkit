@@ -8,6 +8,7 @@ import {
 import { readReleasePlacements } from '../release/passport-read.ts';
 import { buildRemoteShellCommand } from '../transports/remote-shell.ts';
 import { runServingRunner } from '../transports/serving-runner.ts';
+import { targetSsh } from '../transports/target-ssh.ts';
 import {
   describeStaticSiteHostReadiness,
   type StaticSiteHostCheck,
@@ -112,21 +113,20 @@ export async function runStaticSiteFirstHostCommand(input: {
   const producer = await inspectStaticSiteProducer(config);
   const ssh = input.executables?.ssh ?? 'ssh';
   /* The runner is run by bun; a node without it is told so before a runner is staged for nothing. */
+  const asked = await targetSsh({
+    ssh,
+    target: config.project,
+    remote: buildRemoteShellCommand([
+      'bash',
+      '-c',
+      'for tool in bun git tar; do command -v "$tool" >/dev/null || echo "$tool"; done',
+    ]),
+  });
   const tools = await runStageCommand({
-    command: ssh,
-    args: [
-      config.project.sshHost,
-      buildRemoteShellCommand([
-        'bash',
-        '-c',
-        'for tool in bun git tar; do command -v "$tool" >/dev/null || echo "$tool"; done',
-      ]),
-    ],
+    command: asked.command,
+    args: asked.args,
     cwd: config.projectRoot,
-    descendants: {
-      leave:
-        'an ssh ControlPersist master from the operator configuration serves the next connection',
-    },
+    descendants: asked.descendants,
     timeoutMs: STAGE_QUERY_TIMEOUT_MS,
     output: { capture: { maxBytes: STAGE_OUTPUT_MAX_BYTES }, exit: 'judge' },
   });

@@ -113,8 +113,7 @@ export const CORE_ROOT: PublicList = {
   ConsumerInstallDeclaration: null,
   ConsumerInstallDeclarationSchema: null,
   ConsumerReceiptSchema: null,
-  DEVKIT_ARCHIVE_DIRECTORY:
-    'the directory of the one installed archive, for a project that names the path its tooling must leave alone',
+  DEVKIT_ARCHIVE_DIRECTORY: null,
   CandidateGateProof: SIGNATURE_TYPE,
   ConsumerUpdateAdmissionRequest: null,
   ConsumerUpdateAdmissionRequestSchema: null,

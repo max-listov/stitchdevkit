@@ -5,6 +5,7 @@ import { canonicalDigest, mkdirExactMode, writeFileExactMode } from 'stitchdevki
 import { deploymentReservationRecoveryReceiptFile } from '../src/deployment/reservation-recovery-receipt.ts';
 import { hostAppsPlatformPaths } from '../src/host-apps/paths.ts';
 import { recoverServingDeploymentReservations } from '../src/transports/deployment-reservation-recovery.ts';
+import { OPENSSH_ARGV_IN_BUN, STAND_IN_SCP } from './fixtures/openssh-stand-in.ts';
 import { portNativeFixture } from './port-native-fixture.ts';
 
 test('serving transport reads the durable correction and rejects foreign receipts or a failed owner command', async () => {
@@ -26,7 +27,8 @@ test('serving transport reads the durable correction and rejects foreign receipt
   await writeFileExactMode(
     ssh,
     `#!/usr/bin/env bun
-const command=Bun.argv[3];if(!command)throw new Error('Missing SSH command');
+${OPENSSH_ARGV_IN_BUN}
+const command=openSshArgv[1];if(!command)throw new Error('Missing SSH command');
 const fault=await Bun.file(${JSON.stringify(faultFile)}).text();
 if((fault==='foreign'&&command.includes('read-deployment-reservation-recovery'))||
    (fault==='foreign-identity'&&(command.includes('recover-deployment-reservations')||command.includes('read-deployment-reservation-recovery')))){
@@ -38,11 +40,7 @@ process.exit(fault==='exit'&&command.includes('recover-deployment-reservations')
 `,
     { mode: 0o755 },
   );
-  await writeFileExactMode(
-    scp,
-    `#!/usr/bin/env bash\nset -euo pipefail\nargs=("$@")\ndestination="\${args[-1]#*:}"\nunset 'args[-1]'\ncp "\${args[@]}" "$destination"\n`,
-    { mode: 0o755 },
-  );
+  await writeFileExactMode(scp, STAND_IN_SCP, { mode: 0o755 });
   const recover = () =>
     recoverServingDeploymentReservations({
       config: {

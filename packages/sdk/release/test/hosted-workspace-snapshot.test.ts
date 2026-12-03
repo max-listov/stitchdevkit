@@ -107,7 +107,7 @@ test('the hosted checkout carries an exact workspace snapshot through prewarm, s
   const transferred = path.join(host.root, 'transferred');
   await writeFile(
     ssh,
-    `#!/usr/bin/env bash\nif [[ "$2" == *launcher-staging* ]]; then touch ${JSON.stringify(transferred)}; echo 'source transfer reached' >&2; exit 32; fi\nif [[ "$2" == *'rm'*'stitchdevkit-release-'* ]]; then exit 0; fi\nexec ${JSON.stringify(host.executables.ssh)} "$@"\n`,
+    `#!/usr/bin/env bash\nif [[ "\${!#}" == *launcher-staging* ]]; then touch ${JSON.stringify(transferred)}; echo 'source transfer reached' >&2; exit 32; fi\nif [[ "\${!#}" == *'rm'*'stitchdevkit-release-'* ]]; then exit 0; fi\nexec ${JSON.stringify(host.executables.ssh)} "$@"\n`,
   );
   await chmod(ssh, 0o700);
   await expect(

@@ -98,3 +98,37 @@ test('the command reads the declaration from the passport and refuses when there
   expect(nothing.code).toBe(2);
   expect(nothing.err).toContain('declares no layout.ruleFiles');
 });
+
+test('quoted paths inside fenced code blocks are ignored while paths outside fences keep exact line numbers', async () => {
+  const root = await repository({
+    'CLAUDE.md': [
+      '# Rules',
+      '',
+      '~~~markdown',
+      'Example: `docs/missing-tilde.md`',
+      '~~~',
+      '````markdown',
+      '```',
+      'Example: `docs/missing-nested.md`',
+      '```',
+      'Still fenced: `docs/missing-quad.md`',
+      '````',
+      'Real citation: `docs/missing-real.md` and `docs/present.md`.',
+      '',
+    ].join('\n'),
+    'docs/present.md': '# Present\n',
+  });
+  expect(
+    await inspectRuleLinks({
+      root,
+      declaration: { files: ['CLAUDE.md'], linkRoots: ['docs'] },
+    }),
+  ).toEqual([
+    {
+      file: 'CLAUDE.md',
+      line: 12,
+      link: 'docs/missing-real.md',
+      reason: 'rule-link-missing',
+    },
+  ]);
+});

@@ -8,6 +8,7 @@ import { heldNodeRun } from '../node/held-run.ts';
 import { NodeRunInterruptedError, withNodeRunPlace } from '../node/run-place.ts';
 import { runNodeRunCommand } from '../node/run-place-command.ts';
 import { verifyHeldQueueRun } from '../run/held-queue-run.ts';
+import { rerunArgv } from './release-runner-program.ts';
 
 /** Marks a re-executed runner invocation that already passed through node run admission. */
 export const RUNNER_ADMITTED_ENVIRONMENT = 'DEVKIT_RUNNER_ADMITTED';
@@ -56,7 +57,8 @@ export async function withRunnerNodeRunPlace(input: {
   projectId: string;
   command: 'release-check' | 'gate';
   args: readonly string[];
-  runnerEntrypoint?: string;
+  /** What runs this runner again (`ReleaseRunnerProgram.invocation`); the executing program by default. */
+  invocation?: readonly string[];
   action: () => Promise<void>;
   deps?: {
     env?: Readonly<Record<string, string | undefined>>;
@@ -85,11 +87,11 @@ export async function withRunnerNodeRunPlace(input: {
   }
   const report = input.deps?.report ?? ((line: string) => console.error(line));
   const execPath = input.deps?.execPath ?? process.execPath;
-  const script = input.runnerEntrypoint ?? input.deps?.mainScript ?? Bun.main;
-  const runnerArgv: [string, ...string[]] =
-    script && !script.includes('$bunfs')
-      ? [execPath, script, ...input.args]
-      : [execPath, ...input.args];
+  const runnerArgv = rerunArgv(
+    execPath,
+    input.invocation ?? [input.deps?.mainScript ?? Bun.main],
+    input.args,
+  );
   const execute = input.deps?.execute ?? runNodeRunCommand;
   try {
     const outcome = await (input.deps?.withPlace ?? withNodeRunPlace)({

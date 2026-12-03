@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { parseStrictIsoInstant } from '../../../src/calendar-date.ts';
 import { parseJsonOrNull } from '../../../src/index.ts';
 import { normalizeText, severityRank, truncateText } from './signature.ts';
 import type { EpochSeverity, EpochStream } from './window-contract.ts';
@@ -126,8 +127,7 @@ function instantOf(value: string | number | undefined): number | undefined {
         ? value * MS_PER_SECOND
         : value
       : undefined;
-  const milliseconds = Date.parse(value ?? '');
-  return Number.isFinite(milliseconds) ? milliseconds : undefined;
+  return value === undefined ? undefined : parseStrictIsoInstant(value);
 }
 
 function describeFields(fields: StructuredLine): string {

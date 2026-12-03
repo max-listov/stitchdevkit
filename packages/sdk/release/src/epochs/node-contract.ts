@@ -142,6 +142,7 @@ export const NodeEpochRefusalCodeSchema = z.enum([
   'epoch-requires-root',
   'epoch-not-open',
   'epoch-baseline-conflict',
+  'epoch-baseline-identity-mismatch',
   'epoch-reset-deploy-lock-held',
   'epoch-reset-blocked-files',
   'epoch-reset-inventory-drift',

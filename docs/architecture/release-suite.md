@@ -4,7 +4,7 @@ description: The format of the single lockstep wave of StitchDevKit, the fail-cl
 type: architecture
 status: active
 created: 2026-08-09
-updated: 2026-12-02 13:10 +08:00
+updated: 2026-12-03 02:15 +08:00
 ---
 
 # Release suite
@@ -240,8 +240,8 @@ memory. The operator sets the number for one command through `DEVKIT_TEST_WORKER
 only lowers their share.
 
 The wave 3 lanes wait for what they start (PM2, systemd, Next, Chromium), so they get `LANE_WORKERS_PER_CORE`
-(5/3) workers per envelope core: 20 on 12 cores. The native lane gets 3/8 of them by its share of file time
-(8), the installed lane the rest (12). Outside an envelope the lanes share `DEFAULT_TEST_WORKERS` (3 and 5). A
+(4/3) workers per envelope core: 16 on 12 cores. The native lane gets 3/8 of them by its share of file time
+(6), the installed lane the rest (10). Outside an envelope the lanes share `DEFAULT_TEST_WORKERS` (3 and 5). A
 lane ends with its longest file, so long native runs are split into files: maintenance into six
 parts (`MAINTENANCE_PM2_PARTS`), the managed deployment recipe into the recipe and a release of two
 environments.
@@ -269,7 +269,10 @@ The rules of the worker count and the stage order:
 ## Publishing a release
 
 DevKit publishes itself with `bun run release <version> [--message <file>] [--work-items <file>]`
-(`scripts/release.ts`, the stages in `scripts/release/`). The work items (a JSON list of
+(`scripts/release.ts`). The stages are those of the library publication primitive
+(`stitchdevkit/release/library`, [release-library.md](release-library.md)) run from DevKit's declaration,
+`scripts/release/devkit.ts`; DevKit's own stages (`assemble`, `node-update`) and its signing are in
+`scripts/release/publication-stages.ts`. The work items (a JSON list of
 `ReleaseWorkItemReference`) travel in the publication's release intent, sealed with the message as its
 purpose, so a consumer's `requires: work-item` resolves from the publication journal and not from a letter;
 a list that is missing or not of that shape refuses the release before any stage. A candidate commit is proved twice at once, committed, tagged and pushed;
@@ -285,22 +288,24 @@ absolute path of the Ed25519 private key PEM). Without it the release refuses be
 
 ### What each stage closes
 
+`library/` is `packages/sdk/release/src/library/`.
+
 | Stage | Threat it closes | Where |
 |---|---|---|
 | preflight | releasing a version the tree does not claim; a machine that does not publish DevKit | `scripts/release.ts` |
-| `candidate` | proving one tree and committing another; a red found after the commit | `candidate.ts`, `tree-stages.ts` |
-| `ci` | a release that only works on the node that built it | `evidence.ts`: dispatches `.github/workflows/ci.yml` |
-| `gates` | unverified code in the release | `tree-stages.ts`: `bun run gates`, or its fresh receipt |
-| `evidence` | tagging before the clean runner said green | `evidence.ts` |
-| `commit` | a release commit that is not the proved tree | `candidate.ts` (`adoptCandidate`) |
-| `tag` | a tag on unproved bytes, a moved published tag, a history with bad subjects | `tree-stages.ts`, `scripts/release-discipline.ts` |
-| `push` | a release that exists on one disk | `tree-stages.ts` |
-| `assemble` | two signatures over two builds of one tag | `publication-stages.ts` |
-| `github-release` | a half-uploaded release; a public release rewritten | `publication-stages.ts` |
-| `npm` | npm serving an archive other than the signed one | `publication-stages.ts`, `npm-publish.ts` |
-| `verify` | a release nobody checked the way a consumer gets it | `publication-stages.ts` |
-| `publish-release` | a rollout before npm serves the same bytes | `publication-stages.ts` |
-| `node-update` | the publishing node left on the previous version | `publication-stages.ts`; optional, a failure is reported and the release stands |
+| `candidate` | proving one tree and committing another; a red found after the commit | `library/candidate.ts`, `library/tree-stages.ts` |
+| `ci` | a release that only works on the node that built it | `library/proofs.ts`: dispatches `.github/workflows/ci.yml` (the `workflow-run` proof) |
+| `gates` | unverified code in the release | `library/proofs.ts`: `bun run gates`, or its fresh receipt (the `node-receipt` proof) |
+| `evidence` | tagging before the clean runner said green | `library/proofs.ts` |
+| `commit` | a release commit that is not the proved tree | `library/candidate.ts` (`adoptCandidate`) |
+| `tag` | a tag on unproved bytes, a moved published tag, a history with bad subjects | `library/tree-stages.ts`, `scripts/release-discipline.ts` |
+| `push` | a release that exists on one disk | `library/tree-stages.ts` |
+| `assemble` | two signatures over two builds of one tag | `scripts/release/publication-stages.ts` |
+| `github-release` | a half-uploaded release; a public release rewritten | `library/forge-stages.ts` |
+| `npm` | npm serving an archive other than the signed one | `library/forge-stages.ts`, `npm-publish.ts` |
+| `verify` | a release nobody checked the way a consumer gets it | `library/forge-stages.ts`, the pinned key in `scripts/release/publication-stages.ts` |
+| `publish-release` | a rollout before npm serves the same bytes | `library/forge-stages.ts` |
+| `node-update` | the publishing node left on the previous version | `scripts/release/publication-stages.ts`; optional, a failure is reported and the release stands |
 | `status` | the final summary | `scripts/status.ts` |
 
 ### The candidate is proved before it is committed

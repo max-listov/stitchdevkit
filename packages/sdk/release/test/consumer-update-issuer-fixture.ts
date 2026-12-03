@@ -10,6 +10,7 @@ import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { ConsumerUpdateOwnerProofSchema } from '../../src/consumer-update/owner-contract.ts';
 import type { ConsumerUpdateIssuerInput } from '../src/consumer-update/issuer.ts';
 import type { ConsumerUpdateIssuerProfile } from '../src/consumer-update/issuer-contract.ts';
+import type { NodeZone } from '../src/node/zone.ts';
 
 const tempRoot = temporaryRoots();
 
@@ -141,6 +142,11 @@ export async function consumerUpdateIssuerFixture() {
     verifyTarget: async () => {
       verifiedTargets++;
     },
+    /* The issuer stands on an inner node; a test of an outer one replaces this. */
+    readZone: async (): Promise<{ zone: NodeZone; file: string }> => ({
+      zone: 'inner',
+      file: '/fixture/etc/stitch/zone',
+    }),
   };
   return {
     input,

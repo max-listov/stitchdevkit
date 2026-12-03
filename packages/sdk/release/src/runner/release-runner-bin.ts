@@ -1,0 +1,165 @@
+import { readFile, realpath } from 'node:fs/promises';
+import path from 'node:path';
+import { z } from 'zod';
+import { devkitVersion } from '../../../src/devkit-version.ts';
+import { fileState } from '../../../src/doctor-schema.ts';
+import { verifyInstalledRelease } from '../../../src/installed-release.ts';
+import { InstalledReleaseRefusal } from '../../../src/installed-release-refusal.ts';
+import { loadOnDemand } from '../../../src/load-on-demand.ts';
+import { devkitPackageRoot } from '../../../src/package-root.ts';
+import {
+  RELEASE_PROJECT_MODULES,
+  RELEASE_RUNNER_PATH,
+  releaseProjectModule,
+} from '../../../src/release-project-modules.ts';
+import {
+  type ReleaseProjectDeclaration,
+  runReleaseProjectCommand,
+} from '../release/project-command.ts';
+
+/** A refusal of `devkit-release` before any command runs, by its code. */
+export class ReleaseRunnerRefusal extends Error {
+  constructor(
+    readonly code:
+      | 'release-declaration-missing'
+      | 'release-runner-file-present'
+      | 'release-runner-deploy-config-exported'
+      | 'release-runner-devkit-mismatch',
+    message: string,
+  ) {
+    super(`${code}: ${message}`);
+    this.name = 'ReleaseRunnerRefusal';
+  }
+}
+
+/**
+ * The project a command runs for: the nearest directory, from `cwd` up, that holds a release
+ * declaration, and that declaration. A package script runs in its package's root, and an operator
+ * may stand in a subdirectory of it.
+ */
+export async function findReleaseProject(
+  cwd: string,
+): Promise<{ projectRoot: string; declaration: string }> {
+  for (let directory = path.resolve(cwd); ; directory = path.dirname(directory)) {
+    const module = await releaseProjectModule(directory);
+    if (module !== null)
+      return { projectRoot: directory, declaration: path.join(directory, module) };
+    if (path.dirname(directory) === directory)
+      throw new ReleaseRunnerRefusal(
+        'release-declaration-missing',
+        `no ${RELEASE_PROJECT_MODULES.join(' or ')} in ${path.resolve(cwd)} or above it: devkit-release generates the runner from the project's declaration`,
+      );
+  }
+}
+
+/**
+ * A project with a runner file of its own runs that file: two entries into one release would run
+ * whichever was typed, and the runner file may do more than hand the declaration over.
+ */
+export async function assertNoRunnerFile(projectRoot: string): Promise<void> {
+  if ((await fileState(path.join(projectRoot, RELEASE_RUNNER_PATH))).status === 'absent')
+    return;
+  throw new ReleaseRunnerRefusal(
+    'release-runner-file-present',
+    `${RELEASE_RUNNER_PATH} is the release runner of this project; run it with \`bun ${RELEASE_RUNNER_PATH} <command>\`, or remove it to release from the declaration alone`,
+  );
+}
+
+const InstalledManifestSchema = z.object({ version: z.string() }).loose();
+
+/**
+ * The DevKit that runs the command is the DevKit the declaration imports, and it is the version
+ * the project pins.
+ *
+ * The runner is bundled from the declaration, so the declaration's installation is what the node
+ * executes, while every check before the bundle runs in the installation of this command. Two
+ * installations of one version are still two copies of every module (schemas, the held run, the
+ * launcher's caches); two versions are a release built by one DevKit and judged by another. And an
+ * installation that is not the pinned version is a lockfile nobody installed.
+ */
+export async function assertReleaseRunnerDevkit(input: {
+  projectRoot: string;
+  declaration: string;
+  packageRoot?: string;
+  version?: string;
+  verify?: (root: string) => Promise<{ version: string }>;
+}): Promise<void> {
+  const packageRoot = await realpath(input.packageRoot ?? devkitPackageRoot);
+  const version = input.version ?? devkitVersion();
+  let manifest: string;
+  try {
+    manifest = Bun.resolveSync(
+      'stitchdevkit/package.json',
+      path.dirname(input.declaration),
+    );
+  } catch (cause) {
+    throw new ReleaseRunnerRefusal(
+      'release-runner-devkit-mismatch',
+      `${path.relative(input.projectRoot, input.declaration)} resolves no stitchdevkit (${cause instanceof Error ? cause.message : String(cause)}), and devkit-release ${version} runs from ${packageRoot}: install stitchdevkit where the declaration imports it`,
+    );
+  }
+  const declared = await realpath(path.dirname(manifest));
+  if (declared !== packageRoot) {
+    const declaredVersion = InstalledManifestSchema.safeParse(
+      JSON.parse(await readFile(path.join(declared, 'package.json'), 'utf8')),
+    );
+    throw new ReleaseRunnerRefusal(
+      'release-runner-devkit-mismatch',
+      `the declaration imports stitchdevkit ${declaredVersion.success ? declaredVersion.data.version : '(version unreadable)'} from ${declared}, and devkit-release ${version} runs from ${packageRoot}: keep one installation (remove the other pin and its node_modules), or run the devkit-release of the installation the declaration imports`,
+    );
+  }
+  let pinned: { version: string };
+  try {
+    pinned = await (input.verify ?? ((root) => verifyInstalledRelease({ root })))(
+      input.projectRoot,
+    );
+  } catch (cause) {
+    if (!(cause instanceof InstalledReleaseRefusal)) throw cause;
+    throw new ReleaseRunnerRefusal(
+      'release-runner-devkit-mismatch',
+      `the installed stitchdevkit ${version} cannot be held to the project's pin (${cause.code}: ${cause.message})`,
+    );
+  }
+  if (pinned.version !== version)
+    throw new ReleaseRunnerRefusal(
+      'release-runner-devkit-mismatch',
+      `the project pins stitchdevkit ${pinned.version}, and the installed one that runs is ${version}: run \`bun install\``,
+    );
+}
+
+/**
+ * `devkit-release <command>`: the release runner of a project that keeps nothing but its
+ * declaration. It finds the declaration, holds the DevKit it imports to this one and to the pin,
+ * and hands the declaration, its hooks and the arguments to `runReleaseProjectCommand`, with the
+ * runner generated from the declaration in place of a runner file.
+ */
+export async function runDevkitRelease(input: {
+  cwd: string;
+  args: string[];
+  /** This program, which runs the generated runner again under the node's run place. */
+  program: string;
+  /** Where the usage goes; standard output by default. */
+  write?: (line: string) => void;
+  devkit?: Omit<
+    Parameters<typeof assertReleaseRunnerDevkit>[0],
+    'projectRoot' | 'declaration'
+  >;
+}): Promise<void> {
+  const { projectRoot, declaration } = await findReleaseProject(input.cwd);
+  await assertNoRunnerFile(projectRoot);
+  await assertReleaseRunnerDevkit({ projectRoot, declaration, ...input.devkit });
+  /* The declaration's path is known only here, at run time, and only after the DevKit it imports is held to this one. */
+  const module: ReleaseProjectDeclaration = await loadOnDemand(() => import(declaration));
+  if (module.releaseDeployConfig !== undefined)
+    throw new ReleaseRunnerRefusal(
+      'release-runner-deploy-config-exported',
+      `${path.relative(projectRoot, declaration)} exports releaseDeployConfig, which names a runner file of its own; export managedApplicationRelease or staticSiteRelease, or keep the runner file`,
+    );
+  await runReleaseProjectCommand({
+    declaration: module,
+    projectRoot,
+    args: input.args,
+    generatedRunner: { declaration, program: input.program },
+    ...(input.write ? { write: input.write } : {}),
+  });
+}

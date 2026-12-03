@@ -12,8 +12,8 @@ updated: 2026-11-24 23:16 +08:00
 | Layer | Entry | What it is |
 |---|---|---|
 | Facts | `stitchdevkit/release-transition` | `release-transition/v4`: what the release did |
-| Card | `stitchdevkit/release-transition/card` | What to tell the reader: English lines with roles, without markup and without a channel |
-| Journal | `stitchdevkit/release-transition/journal` | What must survive a restart: the release incident and the chosen card of each transition |
+| Card | `stitchdevkit/release-transition` | What to tell the reader: English lines with roles, without markup and without a channel (`describeReleaseTransition`, formatters) |
+| Journal | `stitchdevkit/release-transition` | What must survive a restart: the release incident and the chosen card of each transition (`createReleaseCardJournal`, `ReleaseCardJournalStateSchema`) |
 
 Each layer is used on its own. A project that needs only the fact reads the transition.
 A project with its own text takes the card and edits it, or builds its own presentation from the card's
@@ -30,7 +30,7 @@ import {
   describeReleaseTransition,
   formatReleaseCardPlainText,
   formatReleaseCardTelegramHtml,
-} from 'stitchdevkit/release-transition/card';
+} from 'stitchdevkit/release-transition';
 
 const card = describeReleaseTransition(transition, presentation, incident);
 ```
@@ -101,7 +101,7 @@ a line from `icon`, `label` and `text`.
 import {
   createReleaseCardJournal,
   ReleaseCardJournalStateSchema,
-} from 'stitchdevkit/release-transition/journal';
+} from 'stitchdevkit/release-transition';
 
 const journal = createReleaseCardJournal({ store, scope, presentation });
 const { key, card, replayed } = await journal.accept(transition);

@@ -14,19 +14,30 @@ const BrowserOwnerSchema = z.strictObject({
   browserStartId: z.string().regex(/^\d+$/),
   wsEndpoint: z.string(),
 });
+/**
+ * The helper that owns the browser, once it has said so. A late browser is started while its app
+ * stops, and the app's stop deadline does not wait for Chromium: the helper's record can appear after
+ * the release has already refused, so it is waited for, not read at once.
+ */
 async function browserOwner(stateRoot: string, pid: number) {
-  return BrowserOwnerSchema.parse(
-    JSON.parse(await readFile(path.join(stateRoot, `data/browser-${pid}.json`), 'utf8')),
-  );
+  const record = path.join(stateRoot, `data/browser-${pid}.json`);
+  await until(() => Bun.file(record).exists(), 60_000, `browser helper record ${record}`);
+  return BrowserOwnerSchema.parse(JSON.parse(await readFile(record, 'utf8')));
 }
+/**
+ * The late writer is started inside its app's stop and publishes its record from there, so the record
+ * can appear after the release has already refused: it is waited for, not read at once.
+ */
 export async function assertFixtureWriterAlive(stateRoot: string) {
+  const ready = path.join(stateRoot, 'data/orphan-ready.json');
+  await until(() => Bun.file(ready).exists(), 60_000, `late writer record ${ready}`);
   const orphan = Number(await readFile(path.join(stateRoot, 'data/orphan-pid'), 'utf8'));
   const writer = z
     .strictObject({
       pid: z.number().int().positive(),
       port: z.number().int().positive(),
     })
-    .parse(await Bun.file(path.join(stateRoot, 'data/orphan-ready.json')).json());
+    .parse(await Bun.file(ready).json());
   expect(writer.pid).toBe(orphan);
   const response = await fetch(`http://127.0.0.1:${writer.port}`, {
     signal: AbortSignal.timeout(2000),

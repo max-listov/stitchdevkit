@@ -17,6 +17,7 @@ import {
   removeMirrorIntent,
 } from './mirror-intent.ts';
 import { buildRemoteShellCommand } from './remote-shell.ts';
+import { targetSsh } from './target-ssh.ts';
 
 const DeploymentSchema = z.object({
   id: z.number().int().positive(),
@@ -93,18 +94,17 @@ async function remoteRead(
   script: string,
   args: string[],
 ): Promise<string> {
+  const remote = await targetSsh({
+    ssh,
+    target: config.project,
+    remote: buildRemoteShellCommand(['bash', '-c', script, 'mirror-attempts', ...args]),
+  });
   return (
     await runStageCommand({
-      command: ssh,
-      args: [
-        config.project.sshHost,
-        buildRemoteShellCommand(['bash', '-c', script, 'mirror-attempts', ...args]),
-      ],
+      command: remote.command,
+      args: remote.args,
       cwd: config.projectRoot,
-      descendants: {
-        leave:
-          'an ssh ControlPersist master from the operator configuration serves the next connection',
-      },
+      descendants: remote.descendants,
       timeoutMs: STAGE_QUERY_TIMEOUT_MS,
       output: { capture: { maxBytes: STAGE_OUTPUT_MAX_BYTES }, exit: 'require-zero' },
     })

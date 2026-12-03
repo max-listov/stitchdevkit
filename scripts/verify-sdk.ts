@@ -1,7 +1,5 @@
 import { assertPreparedSdkCurrent } from '../test/fixtures/pack-sdk-artifact.ts';
-
-/** The variable that names the descriptor of the archive the run prepared. */
-export const PREPARED_SDK_ENVIRONMENT = 'DEVKIT_TEST_PREPARED_SDK';
+import { PREPARED_SDK_ENVIRONMENT } from '../test/fixtures/prepared-sdk.ts';
 
 /**
  * The gate's `verify:sdk` stage: the archive that `prepare:sdk` packed and every later stage

@@ -71,8 +71,9 @@ async function nodeSsh(
   await writeFile(
     ssh,
     `#!/usr/bin/env bash
-printf '%s\\n' "$2" >> ${JSON.stringify(calls)}
-if [ "$2" = "'bun' '--version'" ] || [ "$2" = "bun --version" ]; then ${reply}; fi
+# The remote command is the last argument, after the options and the host.
+printf '%s\\n' "\${!#}" >> ${JSON.stringify(calls)}
+if [ "\${!#}" = "'bun' '--version'" ] || [ "\${!#}" = "bun --version" ]; then ${reply}; fi
 exec ${JSON.stringify(host.executables.ssh)} "$@"
 `,
   );

@@ -2,8 +2,16 @@ import path from 'node:path';
 import { z } from 'zod';
 import { ParticipantFieldsSchema } from '../../../quality/src/participant-identity.ts';
 import { absolutePath } from '../../../src/absolute-path.ts';
-import { GitShaSchema, Sha256HexSchema, UtcInstantSchema } from '../../../src/index.ts';
-import { ReleaseObservationIdentitySchema } from '../contract/observation.ts';
+import {
+  canonicalJson,
+  GitShaSchema,
+  Sha256HexSchema,
+  UtcInstantSchema,
+} from '../../../src/index.ts';
+import {
+  type ReleaseObservationIdentity,
+  ReleaseObservationIdentitySchema,
+} from '../contract/observation.ts';
 import { RelativePathSchema } from '../contract/paths.ts';
 import { EpochSourceKindSchema } from './window-contract.ts';
 
@@ -35,6 +43,23 @@ export const EpochBaselineSchema = z.strictObject({
   openedBy: ParticipantFieldsSchema.optional(),
 });
 export type EpochBaseline = z.infer<typeof EpochBaselineSchema>;
+
+/** Canonical placement triplet `projectId/deploymentId/environment` for diagnostics. */
+export function formatEpochSubjectIdentity(identity: ReleaseObservationIdentity): string {
+  return `${identity.projectId}/${identity.deploymentId}/${identity.environment}`;
+}
+
+/**
+ * Verifies that a baseline belongs to the requested deployment placement.
+ * Returns a detail naming both found and requested placements on mismatch, or `null` when they match.
+ */
+export function describeBaselineIdentityMismatch(
+  baseline: EpochBaseline,
+  expected: ReleaseObservationIdentity,
+): string | null {
+  if (canonicalJson(baseline.subject) === canonicalJson(expected)) return null;
+  return `active baseline ${baseline.epochId} belongs to ${formatEpochSubjectIdentity(baseline.subject)}, requested ${formatEpochSubjectIdentity(expected)}`;
+}
 
 /**
  * What a caller asks the host to record: a baseline without its schema tag. The host stamps

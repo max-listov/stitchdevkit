@@ -133,6 +133,8 @@ describe('every installed command answers when it is run', () => {
     'node-dev-stand': ['status', '--json'],
     /* Inspecting active node policy on an isolated node: prints absent files and writes nothing. */
     'node-policy': ['show'],
+    /* Read-only stand pause inspection on an isolated node: reports unmanaged and writes nothing. */
+    'node-stand-pauses-read': [],
     /* A read of retention state: an isolated node's catalog names no deployment, so no root is read. */
     'node-release-gc-status': [],
     /* Discovery is bounded and launches no workload. */

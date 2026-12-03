@@ -9,6 +9,7 @@ import {
 } from '../../../../src/index.ts';
 import { parseSshFailure, type SshFailure } from '../../foreign-text/ssh.ts';
 import { buildRemoteShellCommand } from '../../transports/remote-shell.ts';
+import { targetRsh, targetSsh } from '../../transports/target-ssh.ts';
 import { NODE_UPDATE_TRANSFER_TIMEOUT_MS, type NodeUpdateSource } from './contract.ts';
 import { NodeUpdateRefusal, type NodeUpdateRefusalCode } from './refusal.ts';
 import {
@@ -52,6 +53,9 @@ function sshSourceFailure(input: {
   });
 }
 
+/** The store is read by a node updating itself: nobody is there to answer a prompt. */
+const SOURCE_CONNECTION = { connectTimeoutSeconds: 10 };
+
 type VerifiedHead = Extract<ReleaseOriginReadOutcome, { status: 'ok' }>;
 
 async function remoteFile(input: {
@@ -62,26 +66,20 @@ async function remoteFile(input: {
 }): Promise<Uint8Array> {
   const ssh = Bun.which('ssh');
   if (!ssh) throw new NodeUpdateRefusal('ssh-unavailable');
-  const result = await runFiniteCommand({
-    argv: [
-      ssh,
-      '-o',
-      'BatchMode=yes',
-      '-o',
-      'ConnectTimeout=10',
+  const remote = await targetSsh({
+    ssh,
+    target: { sshHost: input.source.host },
+    remote: buildRemoteShellCommand([
+      '/bin/cat',
       '--',
-      input.source.host,
-      buildRemoteShellCommand([
-        '/bin/cat',
-        '--',
-        path.posix.join(input.source.root, input.relative),
-      ]),
-    ],
+      path.posix.join(input.source.root, input.relative),
+    ]),
+    headless: SOURCE_CONNECTION,
+  });
+  const result = await runFiniteCommand({
+    argv: [remote.command, ...remote.args],
     timeoutMs: input.timeoutMs,
-    descendants: {
-      leave:
-        'an ssh ControlPersist master from the operator configuration serves the next connection',
-    },
+    descendants: remote.descendants,
     output: { capture: { maxBytes: 262_144 } },
     environment: 'ambient',
     ...(input.signal ? { signal: input.signal } : {}),
@@ -157,12 +155,16 @@ export async function copyRemoteNodeUpdateSource(input: {
   const ssh = Bun.which('ssh');
   if (!ssh) throw new NodeUpdateRefusal('ssh-unavailable');
   const transfer = async (selected: string[], maxSize: number) => {
+    const shell = await targetRsh({
+      ssh,
+      target: { sshHost: input.source.host },
+      headless: SOURCE_CONNECTION,
+    });
     const result = await runFiniteCommand({
       argv: [
         rsync,
         '-r',
-        '--rsh',
-        buildRemoteShellCommand([ssh, '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=10']),
+        ...shell.args,
         '-s',
         '--copy-links',
         '--ignore-missing-args',
@@ -175,10 +177,7 @@ export async function copyRemoteNodeUpdateSource(input: {
       ],
       stdin: new TextEncoder().encode(`${selected.join('\0')}\0`),
       timeoutMs: remaining(),
-      descendants: {
-        leave:
-          'an ssh ControlPersist master from the operator configuration serves the next connection',
-      },
+      descendants: shell.descendants,
       output: { capture: { maxBytes: 65_536 } },
       environment: 'ambient',
       ...(input.signal ? { signal: input.signal } : {}),

@@ -3,27 +3,46 @@ import { createHash } from 'node:crypto';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { NPM_VISIBILITY_TIMEOUT_MS } from '../packages/sdk/release/src/library/forge-stages.ts';
 import { publishSignedArchive } from '../scripts/release/npm-publish.ts';
 import {
   assembleStage,
-  githubReleaseStage,
-  NPM_VISIBILITY_TIMEOUT_MS,
   nodeUpdateStage,
+  releaseNotes,
+} from '../scripts/release/publication-stages.ts';
+import { runReleaseStage } from '../scripts/release/stage.ts';
+import {
+  githubReleaseStage,
   npmStage,
   publishReleaseStage,
-  releaseNotes,
   verifyStage,
-} from '../scripts/release/publication-stages.ts';
+} from './fixtures/devkit-release-stages.ts';
+import { git } from './fixtures/git.ts';
 import {
   answeredCommands,
+  realCommands,
+  releaseRepository,
   type StageAnswer,
   stageContext,
   startsWith,
 } from './fixtures/release-stage-world.ts';
+import { runProcess } from './fixtures/run-process.ts';
 import { temporaryRoots } from './fixtures/temp-root.ts';
 
 const tempRoot = temporaryRoots();
 const REPOSITORY = 'owner/suite';
+const TAG_SHA = 'a'.repeat(40);
+const taggedCommands = (
+  answers: (argv: readonly string[]) => StageAnswer | undefined = () => undefined,
+) => {
+  const stage = answeredCommands((argv) =>
+    startsWith(argv, 'git', 'rev-parse') ? { stdout: TAG_SHA } : answers(argv),
+  );
+  return {
+    ...stage,
+    forgeAsked: () => stage.asked.filter((argv) => !startsWith(argv, 'git', 'rev-parse')),
+  };
+};
 const ASSETS = [
   'SHA256SUMS',
   'SHA256SUMS.sig',
@@ -94,7 +113,7 @@ describe('the signed assets as a draft GitHub Release', () => {
 
   test('a tag without a release gets a draft with every asset and the pushed tag verified', async () => {
     const root = await assembled();
-    const stage = answeredCommands((argv) =>
+    const stage = taggedCommands((argv) =>
       startsWith(argv, 'gh', 'api') ? NO_RELEASE : undefined,
     );
     await githubReleaseStage(stageContext(root, stage.commands), {
@@ -121,13 +140,13 @@ describe('the signed assets as a draft GitHub Release', () => {
   test('a release that holds exactly these bytes is left alone, draft or public', async () => {
     const root = await assembled();
     for (const isDraft of [true, false]) {
-      const stage = answeredCommands((argv) =>
+      const stage = taggedCommands((argv) =>
         startsWith(argv, 'gh', 'api') ? release(isDraft) : undefined,
       );
       await githubReleaseStage(stageContext(root, stage.commands), {
         repository: REPOSITORY,
       });
-      expect(stage.asked).toHaveLength(1);
+      expect(stage.forgeAsked()).toHaveLength(1);
     }
   });
 
@@ -135,14 +154,14 @@ describe('the signed assets as a draft GitHub Release', () => {
   test('a draft that holds anything else is replaced whole', async () => {
     const root = await assembled();
     for (const held of [release(true, ASSETS.slice(0, 4)), release(true, ASSETS, 2)]) {
-      const stage = answeredCommands((argv) =>
+      const stage = taggedCommands((argv) =>
         startsWith(argv, 'gh', 'api') ? held : undefined,
       );
       await githubReleaseStage(stageContext(root, stage.commands), {
         repository: REPOSITORY,
       });
-      expect(stage.asked.map((argv) => argv.slice(0, 3).join(' '))).toEqual([
-        'gh api repos/owner/suite/releases?per_page=100',
+      expect(stage.forgeAsked().map((argv) => argv.slice(0, 3).join(' '))).toEqual([
+        'gh api repos/owner/suite/releases?per_page=100&page=1',
         'gh release delete',
         'gh release create',
       ]);
@@ -151,7 +170,7 @@ describe('the signed assets as a draft GitHub Release', () => {
 
   test('a public release that differs is never rewritten, and an unreadable forge is not a missing release', async () => {
     const root = await assembled();
-    const diverged = answeredCommands((argv) =>
+    const diverged = taggedCommands((argv) =>
       startsWith(argv, 'gh', 'api') ? release(false, ASSETS, 2) : undefined,
     );
     await expect(
@@ -159,14 +178,103 @@ describe('the signed assets as a draft GitHub Release', () => {
         repository: REPOSITORY,
       }),
     ).rejects.toThrow('release-assets-diverged');
-    expect(diverged.asked).toHaveLength(1);
-    const unreadable = answeredCommands((argv) =>
+    expect(diverged.forgeAsked()).toHaveLength(1);
+    const unreadable = taggedCommands((argv) =>
       startsWith(argv, 'gh', 'api')
         ? { exitCode: 1, stderr: 'HTTP 502: Bad Gateway' }
         : undefined,
     );
     await expect(
       githubReleaseStage(stageContext(root, unreadable.commands), {
+        repository: REPOSITORY,
+      }),
+    ).rejects.toThrow('release-github-unreadable');
+  });
+
+  test('releases past page 1 are found by pagination (draft and public), and malformed or stalled pages refuse', async () => {
+    const root = await assembled();
+    const page1Items = Array.from({ length: 100 }, (_, index) => ({
+      id: 1000 + index,
+      tag_name: `v0.1.${index}`,
+      draft: false,
+      assets: [],
+    }));
+
+    /* Draft release #101 on page 2 with matching bytes is left alone. */
+    const draftPage2 = taggedCommands((argv) => {
+      if (argv[2] === `repos/${REPOSITORY}/releases?per_page=100&page=1`)
+        return { stdout: JSON.stringify(page1Items) };
+      if (argv[2] === `repos/${REPOSITORY}/releases?per_page=100&page=2`)
+        return {
+          stdout: JSON.stringify([
+            {
+              id: 2001,
+              tag_name: 'v1.0.1',
+              draft: true,
+              assets: ASSETS.map((name) => ({ name, digest: digest(body(name, 1)) })),
+            },
+          ]),
+        };
+      return undefined;
+    });
+    await githubReleaseStage(stageContext(root, draftPage2.commands), {
+      repository: REPOSITORY,
+    });
+    expect(draftPage2.forgeAsked()).toEqual([
+      ['gh', 'api', `repos/${REPOSITORY}/releases?per_page=100&page=1`],
+      ['gh', 'api', `repos/${REPOSITORY}/releases?per_page=100&page=2`],
+    ]);
+
+    /* Public release #101 on page 2 with diverged bytes is refused instead of creating a duplicate. */
+    const publicDivergedPage2 = taggedCommands((argv) => {
+      if (argv[2] === `repos/${REPOSITORY}/releases?per_page=100&page=1`)
+        return { stdout: JSON.stringify(page1Items) };
+      if (argv[2] === `repos/${REPOSITORY}/releases?per_page=100&page=2`)
+        return {
+          stdout: JSON.stringify([
+            {
+              id: 2002,
+              tag_name: 'v1.0.1',
+              draft: false,
+              assets: ASSETS.map((name) => ({ name, digest: digest(body(name, 2)) })),
+            },
+          ]),
+        };
+      return undefined;
+    });
+    await expect(
+      githubReleaseStage(stageContext(root, publicDivergedPage2.commands), {
+        repository: REPOSITORY,
+      }),
+    ).rejects.toThrow('release-assets-diverged');
+
+    /* Non-advancing page 2 (same IDs repeated) refuses with release-github-unreadable. */
+    const stalled = taggedCommands((argv) =>
+      startsWith(argv, 'gh', 'api') ? { stdout: JSON.stringify(page1Items) } : undefined,
+    );
+    await expect(
+      githubReleaseStage(stageContext(root, stalled.commands), {
+        repository: REPOSITORY,
+      }),
+    ).rejects.toThrow('release-github-unreadable');
+
+    /* Malformed JSON and invalid schema refuse with release-github-unreadable. */
+    const badJson = taggedCommands((argv) =>
+      startsWith(argv, 'gh', 'api') ? { stdout: '{not-json' } : undefined,
+    );
+    await expect(
+      githubReleaseStage(stageContext(root, badJson.commands), {
+        repository: REPOSITORY,
+      }),
+    ).rejects.toThrow('release-github-unreadable');
+
+    const badSchema = taggedCommands((argv) =>
+      startsWith(argv, 'gh', 'api')
+        ? { stdout: JSON.stringify({ nope: true }) }
+        : undefined,
+    );
+    await expect(
+      githubReleaseStage(stageContext(root, badSchema.commands), {
         repository: REPOSITORY,
       }),
     ).rejects.toThrow('release-github-unreadable');
@@ -277,22 +385,79 @@ describe('the assets are built and signed once per tag', () => {
     ).rejects.toThrow('release-signing-key-unreadable: /etc/example/release-private.pem');
     expect(clean.asked.some((argv) => argv.includes('--assemble'))).toBe(false);
   });
+
+  test('the single-stage assemble entry refuses clean HEAD B when tag v1.0.1 points to A, before assembling or signing', async () => {
+    const world = await releaseRepository(await tempRoot('release-stage-assemble-pin-'));
+    await git(world.root, 'add', '--all');
+    await git(world.root, 'commit', '-m', 'release A');
+    const shaA = await git(world.root, 'rev-parse', 'HEAD');
+    await git(world.root, 'tag', '-a', 'v1.0.1', '-m', 'StitchDevKit 1.0.1', shaA);
+    await writeFile(path.join(world.root, 'packages/a/a.ts'), 'clean commit B\n');
+    await git(world.root, 'add', '--all');
+    await git(world.root, 'commit', '-m', 'clean commit B');
+    const shaB = await git(world.root, 'rev-parse', 'HEAD');
+
+    /* Direct stage entry (`runReleaseStage` / `scripts/release/stage.ts`): refuses before gh or --assemble. */
+    const stageCommands = realCommands(world.root, (argv) =>
+      startsWith(argv, 'gh', 'api') ? NO_RELEASE : undefined,
+    );
+    let caught: Error | null = null;
+    try {
+      await runReleaseStage(
+        stageContext(world.root, stageCommands.commands, '1.0.1'),
+        'assemble',
+        undefined,
+      );
+    } catch (error) {
+      caught = error instanceof Error ? error : new Error(String(error));
+    }
+    expect(caught).not.toBeNull();
+    expect(caught?.message).toContain('release-candidate-moved');
+    expect(caught?.message).toContain(shaA);
+    expect(caught?.message).toContain(shaB);
+    expect(stageCommands.asked.some((argv) => argv[0] === 'gh')).toBe(false);
+    expect(stageCommands.asked.some((argv) => argv.includes('--assemble'))).toBe(false);
+
+    /* Real CLI invocation printed by release (`bun scripts/release/stage.ts assemble 1.0.1`). */
+    const stageScript = path.resolve(import.meta.dir, '../scripts/release/stage.ts');
+    const cli = await runProcess(['bun', stageScript, 'assemble', '1.0.1'], world.root);
+    expect(cli.exitCode).toBe(1);
+    expect(cli.stderr).toContain('release-candidate-moved');
+    expect(cli.stderr).toContain(shaA);
+    expect(cli.stderr).toContain(shaB);
+
+    /* Positive control: HEAD back on A passes the tag check and enters assembleStage. */
+    await git(world.root, 'checkout', '--quiet', shaA);
+    const okCommands = realCommands(world.root, (argv) => {
+      if (startsWith(argv, 'gh', 'api')) return NO_RELEASE;
+      if (startsWith(argv, 'git', 'status')) return { stdout: ' M sentinel.txt' };
+      return undefined;
+    });
+    await expect(
+      runReleaseStage(
+        stageContext(world.root, okCommands.commands, '1.0.1'),
+        'assemble',
+        undefined,
+      ),
+    ).rejects.toThrow('release-tree-dirty');
+    expect(okCommands.asked.some((argv) => startsWith(argv, 'git', 'status'))).toBe(true);
+  });
 });
 
 const RUN_URL = 'https://github.com/owner/suite/actions/runs/77';
 
 describe('npm publishes that same archive', () => {
   test('a version the registry already holds is not published again', async () => {
-    const stage = answeredCommands(() => undefined);
+    const stage = taggedCommands();
     await npmStage(stageContext('/checkout', stage.commands), {
       repository: REPOSITORY,
       published: async () => true,
     });
-    expect(stage.asked).toEqual([]);
+    expect(stage.forgeAsked()).toEqual([]);
   });
 
   test('the workflow runs on the tag’s own ref, and the run watched is the one this dispatch created', async () => {
-    const stage = answeredCommands((argv) =>
+    const stage = taggedCommands((argv) =>
       startsWith(argv, 'gh', 'workflow', 'run') ? { stdout: RUN_URL } : undefined,
     );
     const watched: number[] = [];
@@ -304,7 +469,7 @@ describe('npm publishes that same archive', () => {
         watched.push(runId);
       },
     });
-    expect(stage.asked).toEqual([
+    expect(stage.forgeAsked()).toEqual([
       [
         'gh',
         'workflow',
@@ -323,7 +488,7 @@ describe('npm publishes that same archive', () => {
   });
 
   test('a run that fails, or a dispatch that names no run, stops the release', async () => {
-    const dispatched = answeredCommands((argv) =>
+    const dispatched = taggedCommands((argv) =>
       startsWith(argv, 'gh', 'workflow', 'run') ? { stdout: RUN_URL } : undefined,
     );
     await expect(
@@ -335,7 +500,7 @@ describe('npm publishes that same archive', () => {
         },
       }),
     ).rejects.toThrow('GitHub Actions run 77 failed');
-    const silent = answeredCommands(() => undefined);
+    const silent = taggedCommands();
     await expect(
       npmStage(stageContext('/checkout', silent.commands), {
         repository: REPOSITORY,
@@ -343,6 +508,44 @@ describe('npm publishes that same archive', () => {
         watch: async () => {},
       }),
     ).rejects.toThrow('did not return a workflow run URL');
+  });
+
+  test('the default npm watch targets the declared forge repository and names the run id on failure', async () => {
+    const forgeRepo = 'declared-org/npm-forge';
+    const ok = taggedCommands((argv) =>
+      startsWith(argv, 'gh', 'workflow', 'run')
+        ? { stdout: `https://github.com/${forgeRepo}/actions/runs/77` }
+        : startsWith(argv, 'gh', 'run', 'watch')
+          ? { exitCode: 0, stdout: '' }
+          : undefined,
+    );
+    await npmStage(stageContext('/checkout', ok.commands), {
+      repository: forgeRepo,
+      published: async () => false,
+    });
+    expect(ok.asked).toContainEqual([
+      'gh',
+      'run',
+      'watch',
+      '77',
+      '--repo',
+      forgeRepo,
+      '--exit-status',
+    ]);
+
+    const failed = taggedCommands((argv) =>
+      startsWith(argv, 'gh', 'workflow', 'run')
+        ? { stdout: `https://github.com/${forgeRepo}/actions/runs/77` }
+        : startsWith(argv, 'gh', 'run', 'watch')
+          ? { exitCode: 1, stderr: 'publish step failed' }
+          : undefined,
+    );
+    await expect(
+      npmStage(stageContext('/checkout', failed.commands), {
+        repository: forgeRepo,
+        published: async () => false,
+      }),
+    ).rejects.toThrow('run 77 failed');
   });
 });
 
@@ -440,7 +643,7 @@ describe('the release checked from the outside, then made public', () => {
   });
 
   test('the verified draft is made public once, and a release that is not there is named', async () => {
-    const draft = answeredCommands((argv) =>
+    const draft = taggedCommands((argv) =>
       startsWith(argv, 'gh', 'api') ? release(true) : undefined,
     );
     await publishReleaseStage(stageContext('/checkout', draft.commands), {
@@ -456,14 +659,14 @@ describe('the release checked from the outside, then made public', () => {
       '--draft=false',
       '--latest',
     ]);
-    const open = answeredCommands((argv) =>
+    const open = taggedCommands((argv) =>
       startsWith(argv, 'gh', 'api') ? release(false) : undefined,
     );
     await publishReleaseStage(stageContext('/checkout', open.commands), {
       repository: REPOSITORY,
     });
-    expect(open.asked).toHaveLength(1);
-    const absent = answeredCommands((argv) =>
+    expect(open.forgeAsked()).toHaveLength(1);
+    const absent = taggedCommands((argv) =>
       startsWith(argv, 'gh', 'api') ? NO_RELEASE : undefined,
     );
     await expect(

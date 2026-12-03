@@ -60,6 +60,28 @@ export const DeploymentRetirementSchema = z.strictObject({
 });
 type DeploymentRetirement = z.infer<typeof DeploymentRetirementSchema>;
 
+/**
+ * Return true only when `record` proves a complete retirement of `identity`,
+ * with no stop point, a completion timestamp, and every retirement step in canonical order.
+ */
+export function isCompletedDeploymentRetirement(
+  record: DeploymentRetirement | null | undefined,
+  identity: ReleaseObservationIdentity,
+): record is DeploymentRetirement & { stoppedAt: null; completedAt: string } {
+  return (
+    record !== null &&
+    record !== undefined &&
+    record.identity.schemaVersion === identity.schemaVersion &&
+    record.identity.projectId === identity.projectId &&
+    record.identity.deploymentId === identity.deploymentId &&
+    record.identity.environment === identity.environment &&
+    record.stoppedAt === null &&
+    record.completedAt !== null &&
+    record.completed.length === DEPLOYMENT_RETIREMENT_STEPS.length &&
+    record.completed.every((step, index) => step === DEPLOYMENT_RETIREMENT_STEPS[index])
+  );
+}
+
 export interface DeploymentRetirementDriver {
   /** Stop accepting traffic first. */
   removeRoute(identity: ReleaseObservationIdentity): Promise<void>;
@@ -219,6 +241,18 @@ export function deploymentRetirementFile(
   return path.join(stateRoot, 'retirements', `${name}.json`);
 }
 
+/**
+ * The persisted retirement record could not be parsed as JSON or did not satisfy the
+ * retirement schema. Callers distinguish corruption from absence or IO failures by type,
+ * never by matching the error message.
+ */
+export class DeploymentRetirementCorruptError extends Error {
+  constructor(file: string) {
+    super(`deployment-retirement-record-corrupt: ${file}`);
+    this.name = 'DeploymentRetirementCorruptError';
+  }
+}
+
 export async function readDeploymentRetirement(
   stateRoot: string,
   identity: ReleaseObservationIdentity,
@@ -228,7 +262,7 @@ export async function readDeploymentRetirement(
   if (raw === null) return null;
   const parsed = DeploymentRetirementSchema.safeParse(parseJsonOrNull(raw));
   if (!parsed.success) {
-    throw new Error(`deployment-retirement-record-corrupt: ${file}`);
+    throw new DeploymentRetirementCorruptError(file);
   }
   return parsed.data;
 }

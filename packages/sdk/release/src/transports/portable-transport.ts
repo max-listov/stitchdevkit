@@ -45,6 +45,7 @@ import { controlStatusNodeScript } from './portable-userland.ts';
 import { buildRemoteShellCommand } from './remote-shell.ts';
 import { createExactSourceBundle } from './repository.ts';
 import { siteAddressCheckOf } from './site-address-check.ts';
+import { type SshTarget, targetSsh } from './target-ssh.ts';
 import { TransportSteps } from './transport-steps.ts';
 
 export async function preparePortableArtifact(input: {
@@ -208,7 +209,7 @@ export function ephemeralStagingRoot(): string {
 async function stageOnNode(input: {
   artifactRoot: string;
   projectRoot: string;
-  sshHost: string;
+  target: SshTarget;
   remoteRoot: string;
   names: readonly string[];
   artifactDirectory: string | null;
@@ -218,6 +219,18 @@ async function stageOnNode(input: {
   const list = path.join(input.artifactRoot, 'release-launcher.travel');
   await writeFile(list, input.names.map((name) => `${name}\0`).join(''));
   try {
+    const unpack = await targetSsh({
+      ssh: input.executables.ssh,
+      target: input.target,
+      remote: buildRemoteShellCommand([
+        'sh',
+        '-c',
+        'install -d -m 700 "$1" && { [ -z "$2" ] || install -d -m 700 "$2"; } && exec tar -xf - --no-same-owner -C "$1"',
+        'launcher-staging',
+        input.remoteRoot,
+        input.artifactDirectory ?? '',
+      ]),
+    });
     await runStageCommand({
       command: input.executables.bash,
       args: [
@@ -226,22 +239,11 @@ async function stageOnNode(input: {
         'launcher-staging',
         input.artifactRoot,
         list,
-        input.executables.ssh,
-        input.sshHost,
-        buildRemoteShellCommand([
-          'sh',
-          '-c',
-          'install -d -m 700 "$1" && { [ -z "$2" ] || install -d -m 700 "$2"; } && exec tar -xf - --no-same-owner -C "$1"',
-          'launcher-staging',
-          input.remoteRoot,
-          input.artifactDirectory ?? '',
-        ]),
+        unpack.command,
+        ...unpack.args,
       ],
       cwd: input.projectRoot,
-      descendants: {
-        leave:
-          'an ssh ControlPersist master from the operator configuration serves the next connection',
-      },
+      descendants: unpack.descendants,
       output: 'operator',
       timeoutMs: STAGE_COMMAND_CEILING_MS,
       signal: input.signal,
@@ -299,7 +301,7 @@ export async function runDirect(input: {
       stageOnNode({
         artifactRoot: input.config.artifactRoot,
         projectRoot: input.config.projectRoot,
-        sshHost: input.config.project.sshHost,
+        target: input.config.project,
         remoteRoot,
         names: carriesArtifact ? [...names, ...TRANSPORT_ARTIFACT_METADATA] : names,
         artifactDirectory: carriesArtifact
@@ -315,7 +317,7 @@ export async function runDirect(input: {
       await deliverArtifactOverSsh({
         artifactRoot: input.config.artifactRoot,
         projectRoot: input.config.projectRoot,
-        sshHost: input.config.project.sshHost,
+        target: input.config.project,
         remoteRoot,
         executables: input.executables,
         steps,
@@ -324,18 +326,21 @@ export async function runDirect(input: {
       });
     }
     signal?.throwIfAborted();
+    const control = await targetSsh({
+      ssh: input.executables.ssh,
+      target: input.config.project,
+      remote: buildRemoteShellCommand([
+        'bash',
+        '-c',
+        controlStatusNodeScript(remoteRoot),
+      ]),
+    });
     const controlStatus = await steps.time('release control', () =>
       runStageCommand({
-        command: input.executables.ssh,
-        args: [
-          input.config.project.sshHost,
-          buildRemoteShellCommand(['bash', '-c', controlStatusNodeScript(remoteRoot)]),
-        ],
+        command: control.command,
+        args: control.args,
         cwd: input.config.projectRoot,
-        descendants: {
-          leave:
-            'an ssh ControlPersist master from the operator configuration serves the next connection',
-        },
+        descendants: control.descendants,
         timeoutMs: STAGE_QUERY_TIMEOUT_MS,
         signal,
         output: { capture: { maxBytes: STAGE_OUTPUT_MAX_BYTES }, exit: 'judge' },
@@ -367,59 +372,59 @@ export async function runDirect(input: {
       throw new Error('A direct release requires an invocation ID');
     }
     signal?.throwIfAborted();
+    const launch = await targetSsh({
+      ssh: input.executables.ssh,
+      target: input.config.project,
+      remote: buildRemoteShellCommand([
+        'bash',
+        `${remoteRoot}/release-launcher.sh`,
+        ...(input.lifecycleMode === 'prewarm' ? [] : ['--detach']),
+        '--sha',
+        input.sha,
+        '--transport-run-id',
+        input.transportRunId,
+        ...(input.invocationId ? ['--invocation-id', input.invocationId] : []),
+        '--plan-file',
+        `${remoteRoot}/release-plan.json`,
+        ...(input.withGateEvidence
+          ? ['--gate-evidence-file', `${remoteRoot}/gate-evidence.json`]
+          : []),
+        ...(input.publication
+          ? ['--publication-file', `${remoteRoot}/publication.json`]
+          : []),
+        ...(input.releaseIntent
+          ? ['--release-intent-file', `${remoteRoot}/release-intent.json`]
+          : []),
+        ...(input.predecessorReplacements
+          ? [
+              '--predecessor-replacements-file',
+              `${remoteRoot}/predecessor-replacements.json`,
+            ]
+          : []),
+        ...(input.snapshot
+          ? [
+              '--snapshot-base',
+              input.snapshot.baseSha,
+              '--snapshot-parent',
+              input.snapshot.parentSha,
+            ]
+          : []),
+        ...(input.lineageAnchorSha ? ['--lineage-anchor', input.lineageAnchorSha] : []),
+        ...(input.lifecycleMode === 'prewarm' ? ['--mode', 'prewarm'] : []),
+        '--source-bundle',
+        `${remoteRoot}/source.bundle`,
+        ...(carriesArtifact
+          ? ['--release-artifact', `${remoteRoot}/${TRANSPORT_ARTIFACT_DIRECTORY}`]
+          : []),
+      ]),
+    });
     input.onLauncherInvoked?.();
     // A lost SSH acknowledgement cannot revoke production ownership.
     productionOwnsStaging = input.lifecycleMode !== 'prewarm';
     await steps.time('launch', () =>
       runStageCommand({
-        command: input.executables.ssh,
-        args: [
-          input.config.project.sshHost,
-          buildRemoteShellCommand([
-            'bash',
-            `${remoteRoot}/release-launcher.sh`,
-            ...(input.lifecycleMode === 'prewarm' ? [] : ['--detach']),
-            '--sha',
-            input.sha,
-            '--transport-run-id',
-            input.transportRunId,
-            ...(input.invocationId ? ['--invocation-id', input.invocationId] : []),
-            '--plan-file',
-            `${remoteRoot}/release-plan.json`,
-            ...(input.withGateEvidence
-              ? ['--gate-evidence-file', `${remoteRoot}/gate-evidence.json`]
-              : []),
-            ...(input.publication
-              ? ['--publication-file', `${remoteRoot}/publication.json`]
-              : []),
-            ...(input.releaseIntent
-              ? ['--release-intent-file', `${remoteRoot}/release-intent.json`]
-              : []),
-            ...(input.predecessorReplacements
-              ? [
-                  '--predecessor-replacements-file',
-                  `${remoteRoot}/predecessor-replacements.json`,
-                ]
-              : []),
-            ...(input.snapshot
-              ? [
-                  '--snapshot-base',
-                  input.snapshot.baseSha,
-                  '--snapshot-parent',
-                  input.snapshot.parentSha,
-                ]
-              : []),
-            ...(input.lineageAnchorSha
-              ? ['--lineage-anchor', input.lineageAnchorSha]
-              : []),
-            ...(input.lifecycleMode === 'prewarm' ? ['--mode', 'prewarm'] : []),
-            '--source-bundle',
-            `${remoteRoot}/source.bundle`,
-            ...(carriesArtifact
-              ? ['--release-artifact', `${remoteRoot}/${TRANSPORT_ARTIFACT_DIRECTORY}`]
-              : []),
-          ]),
-        ],
+        command: launch.command,
+        args: launch.args,
         cwd: input.config.projectRoot,
         descendants:
           input.lifecycleMode === 'prewarm'
@@ -450,24 +455,22 @@ export async function runDirect(input: {
       );
     }
   } finally {
-    const cleanup = productionOwnsStaging
-      ? null
-      : await runStageCommand({
-          command: input.executables.ssh,
-          args: [
-            input.config.project.sshHost,
-            buildRemoteShellCommand(['rm', '-rf', remoteRoot]),
-          ],
-          cwd: input.config.projectRoot,
-          descendants: {
-            leave:
-              'an ssh ControlPersist master from the operator configuration serves the next connection',
-          },
-          timeoutMs: STAGE_QUERY_TIMEOUT_MS,
-          output: { capture: { maxBytes: STAGE_OUTPUT_MAX_BYTES }, exit: 'judge' },
-        });
-    if (cleanup && cleanup.exitCode !== 0) {
-      console.error(`Remote artifact cleanup failed: ${cleanup.stderr}`);
+    if (!productionOwnsStaging) {
+      const remove = await targetSsh({
+        ssh: input.executables.ssh,
+        target: input.config.project,
+        remote: buildRemoteShellCommand(['rm', '-rf', remoteRoot]),
+      });
+      const cleanup = await runStageCommand({
+        command: remove.command,
+        args: remove.args,
+        cwd: input.config.projectRoot,
+        descendants: remove.descendants,
+        timeoutMs: STAGE_QUERY_TIMEOUT_MS,
+        output: { capture: { maxBytes: STAGE_OUTPUT_MAX_BYTES }, exit: 'judge' },
+      });
+      if (cleanup.exitCode !== 0)
+        console.error(`Remote artifact cleanup failed: ${cleanup.stderr}`);
     }
     const said = steps.describe();
     if (said !== null) console.log(said);

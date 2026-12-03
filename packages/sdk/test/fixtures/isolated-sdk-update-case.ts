@@ -18,22 +18,12 @@ import {
 } from '../../src/package-identity.ts';
 import { applyPlanUnderTest } from './apply-plan.ts';
 import { mixedRuntimeProgram } from './mixed-runtime-program.ts';
-import { qualifiedSuite } from './qualified-suite.ts';
+import { archivedQualifiedSuite } from './qualified-suite.ts';
 import {
   assertInstalledQualityConsumer,
   prepareQualityConsumer,
 } from './quality-consumer-contract.ts';
 import { createTestOrigin, publishSuite } from './signed-origin.ts';
-
-export async function archivedQualifiedSuite(root: string) {
-  try {
-    const { archives, suite, manifestPath } = await qualifiedSuite(root);
-    return { archives, suite, manifestPath };
-  } finally {
-    // These tests use the settled archives; their source installation is no longer an input.
-    await rm(path.join(root, 'source'), { recursive: true, force: true });
-  }
-}
 
 export async function packNextPatchStitchkit(
   root: string,

@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { readFile, writeFile } from 'node:fs/promises';
+import { lstat, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
 import { moduleSpecifiers } from '../packages/sdk/src/module-specifiers.ts';
@@ -80,9 +80,17 @@ describe('package entry contract', () => {
           ? [metadata.bin]
           : Object.values(metadata.bin ?? {});
       for (const target of targets) {
-        const file = path.relative(root, path.resolve(entry.directory, target));
+        const absoluteTarget = path.resolve(entry.directory, target);
+        const file = path.relative(root, absoluteTarget);
         const listed = await runProcess(['git', 'ls-files', '-s', '--', file], root);
-        if (!listed.stdout.startsWith('100755')) offenders.push(file);
+        if (listed.stdout.length > 0) {
+          if (!listed.stdout.startsWith('100755')) offenders.push(file);
+          continue;
+        }
+        /* Untracked review-tree bins are committed with their working-tree mode; verify +x on disk. */
+        // tolerates: missing bin file is treated as non-executable and recorded as an offender.
+        const stat = await lstat(absoluteTarget).catch(() => null);
+        if (!stat?.isFile() || (stat.mode & 0o111) === 0) offenders.push(file);
       }
     }
     expect(offenders).toEqual([]);

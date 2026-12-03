@@ -1,25 +1,11 @@
 #!/usr/bin/env bun
+import {
+  checkoutCommands,
+  type ReleaseContext,
+  runLibraryStage,
+} from 'stitchdevkit/release/library';
 import { z } from 'zod';
-import { PUBLIC_RELEASE_REPOSITORY } from '../publication-guard.ts';
-import { releaseDisciplineRefusal } from '../release-discipline.ts';
-import { checkoutCommands, type ReleaseContext } from './commands.ts';
-import {
-  assembleStage,
-  githubReleaseStage,
-  nodeUpdateStage,
-  npmStage,
-  publishReleaseStage,
-  verifyStage,
-} from './publication-stages.ts';
-import {
-  candidateStage,
-  ciStage,
-  commitStage,
-  evidenceStage,
-  gatesStage,
-  pushStage,
-  tagStage,
-} from './tree-stages.ts';
+import { DEVKIT_LIBRARY } from './devkit.ts';
 
 /**
  * One stage of `bun run release`, as the command the release prints before it runs it: a stage
@@ -43,50 +29,66 @@ export const ReleaseStageNameSchema = z.enum([
 export const RELEASE_STAGE_NAMES = ReleaseStageNameSchema.options;
 export type ReleaseStageName = z.infer<typeof ReleaseStageNameSchema>;
 
-const USAGE = `Usage: bun scripts/release/stage.ts <${RELEASE_STAGE_NAMES.join('|')}> <version> [--message <file>]`;
+const CANDIDATE_PINNED_STAGES = new Set<ReleaseStageName>([
+  'candidate',
+  'ci',
+  'evidence',
+  'commit',
+  'tag',
+  'push',
+]);
+const CANDIDATE_SHA_PATTERN = /^[0-9a-f]{40}$/;
+
+const USAGE = `Usage: bun scripts/release/stage.ts <${RELEASE_STAGE_NAMES.join('|')}> <version> [--message <file>] [--candidate <sha>]`;
 
 export function parseReleaseStageArguments(argv: readonly string[]): {
   stage: ReleaseStageName;
   version: string;
   messageFile?: string;
+  candidateSha?: string;
 } | null {
-  const [stage, version, flag, messageFile, ...rest] = argv;
-  if (stage === undefined || version === undefined || rest.length > 0) return null;
+  const [stage, version, ...flags] = argv;
+  if (stage === undefined || version === undefined || flags.length % 2 !== 0) return null;
   const known = RELEASE_STAGE_NAMES.find((name) => name === stage);
   if (known === undefined) return null;
-  if (flag === undefined) return { stage: known, version };
-  if (flag !== '--message' || messageFile === undefined || known !== 'candidate')
-    return null;
-  return { stage: known, version, messageFile };
+  const parsed: {
+    stage: ReleaseStageName;
+    version: string;
+    messageFile?: string;
+    candidateSha?: string;
+  } = { stage: known, version };
+  for (let index = 0; index < flags.length; index += 2) {
+    const [flag, value] = [flags[index], flags[index + 1]];
+    if (value === undefined || value.startsWith('--')) return null;
+    if (flag === '--message') {
+      if (known !== 'candidate' || parsed.messageFile !== undefined) return null;
+      parsed.messageFile = value;
+    } else if (flag === '--candidate') {
+      if (
+        !CANDIDATE_PINNED_STAGES.has(known) ||
+        parsed.candidateSha !== undefined ||
+        !CANDIDATE_SHA_PATTERN.test(value)
+      )
+        return null;
+      parsed.candidateSha = value;
+    } else {
+      return null;
+    }
+  }
+  return parsed;
 }
 
+/** One stage of DevKit's release, run by the publication primitive from DevKit's declaration. */
 export async function runReleaseStage(
   context: ReleaseContext,
   stage: ReleaseStageName,
   messageFile: string | undefined,
+  candidateSha?: string,
 ): Promise<void> {
-  const { root, version } = context;
-  const repository = PUBLIC_RELEASE_REPOSITORY;
-  if (stage === 'candidate') return await candidateStage(context, { messageFile });
-  if (stage === 'ci') return await ciStage(context, { repository });
-  if (stage === 'gates') return await gatesStage(context);
-  if (stage === 'evidence') return await evidenceStage(context, { repository });
-  if (stage === 'commit') return await commitStage(context);
-  if (stage === 'tag')
-    return await tagStage(context, {
-      repository,
-      message: `StitchDevKit ${version}`,
-      refusal: () => releaseDisciplineRefusal(root, version),
-    });
-  if (stage === 'push') return await pushStage(context);
-  if (stage === 'assemble') return await assembleStage(context, { repository });
-  if (stage === 'github-release')
-    return await githubReleaseStage(context, { repository });
-  if (stage === 'npm') return await npmStage(context, { repository });
-  if (stage === 'verify') return await verifyStage(context, { repository });
-  if (stage === 'publish-release')
-    return await publishReleaseStage(context, { repository });
-  return await nodeUpdateStage(context);
+  await runLibraryStage(DEVKIT_LIBRARY, context, stage, {
+    ...(messageFile === undefined ? {} : { messageFile }),
+    ...(candidateSha === undefined ? {} : { candidateSha }),
+  });
 }
 
 if (import.meta.main) {
@@ -107,6 +109,7 @@ if (import.meta.main) {
       },
       parsed.stage,
       parsed.messageFile,
+      parsed.candidateSha,
     );
   } catch (error) {
     console.error(

@@ -21,20 +21,6 @@ export function processNames(options: ReleaseOptions): string[] {
     .sort();
 }
 
-export function assertExactKeys(
-  label: string,
-  expected: string[],
-  value: Record<string, unknown>,
-): void {
-  const actual = Object.keys(value).sort();
-  if (
-    actual.length !== expected.length ||
-    actual.some((name, index) => name !== expected[index])
-  ) {
-    throw new Error(`${label} keys differ: ${actual.join(', ')}`);
-  }
-}
-
 export function assertSnapshotMatchesBinding(
   name: string,
   snapshot: ReleaseProcessSnapshot | undefined,

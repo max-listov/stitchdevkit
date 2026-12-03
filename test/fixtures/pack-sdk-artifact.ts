@@ -6,21 +6,13 @@ import {
   gateInputDigest,
   WorkspacePackageSchema,
 } from 'stitchdevkit';
-import { z } from 'zod';
+import type { z } from 'zod';
 import { readBoundedRegularFile } from '../../packages/sdk/src/bounded-file.ts';
 import { ReviewTreePackageArtifactManifestSchema } from '../../packages/sdk/src/package-artifact.ts';
-import { LIBRARY_EMIT_CACHE_ENVIRONMENT } from '../../packages/sdk/src/package-library-emit-cache.ts';
+import { LIBRARY_BUILD_CACHE_ENVIRONMENT } from '../../packages/sdk/src/package-library-emit-cache.ts';
 import { timedFixture } from './fixture-timing.ts';
+import { PREPARED_SDK_ENVIRONMENT, PreparedSdkSchema } from './prepared-sdk.ts';
 import { requireProcess } from './run-process.ts';
-
-const PreparedSdkSchema = z.strictObject({
-  packageRoot: z.string(),
-  sourceDigest: z.string().regex(/^[a-f0-9]{64}$/),
-  archivePath: z.string(),
-  archiveDigest: z.string().regex(/^[a-f0-9]{64}$/),
-  manifestPath: z.string(),
-  manifestDigest: z.string().regex(/^[a-f0-9]{64}$/),
-});
 
 async function sourceDigest(packageRoot: string) {
   return timedFixture('sdk-source-digest', async () =>
@@ -80,7 +72,7 @@ async function packedFresh(
     {
       timeoutMs: 120_000,
       ...(emit === 'compile'
-        ? { environmentWith: { [LIBRARY_EMIT_CACHE_ENVIRONMENT]: '' } }
+        ? { environmentWith: { [LIBRARY_BUILD_CACHE_ENVIRONMENT]: '' } }
         : {}),
     },
   );
@@ -160,7 +152,7 @@ export async function packSdkArtifact(
   mode: 'prepared' | 'fresh' = 'prepared',
 ) {
   const descriptorFile =
-    mode === 'prepared' ? Bun.env.DEVKIT_TEST_PREPARED_SDK : undefined;
+    mode === 'prepared' ? Bun.env[PREPARED_SDK_ENVIRONMENT] : undefined;
   if (!descriptorFile)
     return freshPack(packageRoot, outputRoot, mode === 'fresh' ? 'compile' : 'cached');
   const descriptor = await readDescriptor(descriptorFile);

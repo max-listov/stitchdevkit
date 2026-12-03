@@ -38,10 +38,15 @@ const RootPackageSchema = z.object({
   devDependencies: z.object({ stitchkit: ReleaseVersionSchema }),
 });
 
+/**
+ * Pack the release suite of the DevKit checkout at `root`. `libraryCacheRoot` is
+ * `buildPackageArtifact`'s: a suite that is released passes null, a test suite packs from the run.
+ */
 export async function packRelease(input: {
   root: string;
   outputRoot: string;
   expectedTag?: string;
+  libraryCacheRoot?: string | null;
 }): Promise<{ manifestPath: string; version: string }> {
   const root = path.resolve(input.root);
   const status = await gitText(['status', '--porcelain'], root);
@@ -86,6 +91,9 @@ export async function packRelease(input: {
     const artifact = await buildPackageArtifact({
       packageRoot: entry.directory,
       outputRoot: input.outputRoot,
+      ...(input.libraryCacheRoot === undefined
+        ? {}
+        : { libraryCacheRoot: input.libraryCacheRoot }),
     });
     const manifest = PackageArtifactManifestSchema.parse(
       await verifyPackageArtifact(artifact.manifestPath),
@@ -122,6 +130,11 @@ if (import.meta.main) {
   const root = path.resolve(import.meta.dir, '..');
   const outputRoot = path.resolve(root, Bun.argv[2] ?? 'dist/release');
   const expectedTag = Bun.argv[3];
-  const result = await packRelease({ root, outputRoot, expectedTag });
+  const result = await packRelease({
+    root,
+    outputRoot,
+    expectedTag,
+    libraryCacheRoot: null,
+  });
   console.log(`✓ StitchDevKit ${result.version}: ${result.manifestPath}`);
 }

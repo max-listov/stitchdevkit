@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { mkdir, readdir, symlink } from 'node:fs/promises';
 import path from 'node:path';
+import { runUnprivileged } from '../../../../test/fixtures/as-unprivileged.ts';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { defineReleaseProject } from '../src/contract/project.ts';
 import { ReleaseOptionsSchema } from '../src/engine/options-schema.ts';
@@ -30,9 +31,37 @@ describe('a runtime root reached through a symbolic link', () => {
       `runtime-root-not-canonical: ${path.join(root, 'tmp')} reaches its directory through a symbolic link and resolves to ${real}`,
     );
     /* A root not created yet is judged by the directories above it. */
+    await assertCanonicalRuntimeRoot(path.join(real, 'missing', 'nested', 'runtime'));
     await expect(
       assertCanonicalRuntimeRoot(path.join(root, 'tmp', 'app', 'runtime')),
     ).rejects.toThrow(`declare ${path.join(real, 'app', 'runtime')} as the runtime root`);
+  });
+
+  test('propagates EACCES rather than treating an unreadable ancestor as missing', async () => {
+    const modulePath = path.resolve(
+      import.meta.dir,
+      '../src/engine/runtime-root-canonical.ts',
+    );
+    const result = await runUnprivileged(`
+      import { chmod, mkdir } from 'node:fs/promises';
+      import path from 'node:path';
+      import { assertCanonicalRuntimeRoot } from ${JSON.stringify(modulePath)};
+      const blocked = path.join(process.cwd(), 'blocked');
+      await mkdir(path.join(blocked, 'nested'), { recursive: true });
+      await chmod(blocked, 0o000);
+      try {
+        const outcome = await assertCanonicalRuntimeRoot(
+          path.join(blocked, 'nested', 'runtime'),
+        ).then(
+          () => ({ ok: true }),
+          (error) => ({ ok: false, code: error?.code ?? null }),
+        );
+        console.log(JSON.stringify(outcome));
+      } finally {
+        await chmod(blocked, 0o755);
+      }
+    `);
+    expect(result).toEqual({ ok: false, code: 'EACCES' });
   });
 
   test('a release refuses it before it writes anything, and runs on the real path', async () => {

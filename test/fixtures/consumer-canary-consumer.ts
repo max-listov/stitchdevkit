@@ -263,7 +263,8 @@ export async function createConsumer(
       "runtime:createBunRuntimeAdapter({packageFile:'package.json',lockfile:'bun.lock'}),",
       'processSupervisor:createPm2Supervisor(),',
       "commands:{gates:{executable:'bun',args:['run','gate']},install:{executable:'bun',args:['run','install:boundaries']},build:{executable:'bun',args:['-e','console.log(\"canary build\")']}},",
-      "candidate:{ttlSeconds:86400,identityFiles:['bun.lock']},",
+      /* The runner takes stitchdevkit from scripts/release, whose lock the identity names (release-runner-lock-unbound). */
+      "candidate:{ttlSeconds:86400,identityFiles:['bun.lock','scripts/release/bun.lock']},",
       "runtimeErrorSignals:{errorLog:['\\\\bReferenceError\\\\b'],combinedLog:[]},",
       "processes:[{name:'fixture',cwd:'.',executable:'fixture.ts',outputs:['fixture.ts'],stateRootEnv:[],logs:{out:'logs/out.log',error:'logs/error.log',combined:'logs/combined.log'}}],",
       "probes:[],recovery:{verificationFailure:{withoutDatabaseChanges:'rollback',withDatabaseChanges:'manual'}}",

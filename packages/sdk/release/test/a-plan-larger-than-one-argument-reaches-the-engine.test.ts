@@ -26,6 +26,7 @@ const command = process.argv[2];
 if (command === 'lock-file') console.log(runtime + '/state/runtime/release.lock');
 else if (command === 'lock-wait-seconds') console.log('1');
 else if (command === 'runtime-root') console.log(runtime);
+else if (command === 'launcher-settings') console.log(runtime + '/state/runtime/release.lock\\n1\\n' + runtime);
 else {
   const args = process.argv.slice(2);
   const file = args[args.indexOf('--plan-file') + 1];

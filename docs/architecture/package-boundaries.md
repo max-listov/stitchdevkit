@@ -4,7 +4,7 @@ description: One self-contained package, separate public APIs and explicit insta
 type: architecture
 status: active
 created: 2026-08-09
-updated: 2026-11-29 22:14 +08:00
+updated: 2026-12-03 02:39 +08:00
 ---
 
 # Package boundaries
@@ -16,15 +16,16 @@ updated: 2026-11-29 22:14 +08:00
 | One managed application | `defineManagedApplicationRelease`, ordinary graph/probe/recovery declarations |
 | A multi-component release | `stitchdevkit/release`, an explicit component graph and transport |
 | A running application | `stitchdevkit/runtime`, runtime context and state publisher |
-| Observation without control | `stitchdevkit/release/read-only/*` |
-| An adapter or probe | `stitchdevkit/release/adapters` (including `createSystemdSupervisor`), `/probes`, `/probes/mcp` |
-| A node operator | `stitchdevkit/release/node-control/revision-publication`, `/node-control/route-logging` |
+| Observation without control | `stitchdevkit/release/read-only`, `stitchdevkit/release/read-only/wire-client` |
+| An adapter or probe | `stitchdevkit/release/adapters` (including `createSystemdSupervisor`), `stitchdevkit/release/probes/mcp` (and HTTP/TCP/command probes from `stitchdevkit/release`) |
+| A node operator | `stitchdevkit/release/node-control` (revision publication, routes, route logging, node jobs, runtime plans and runtime owner contracts) |
 | A consumer's release publication engine | `stitchdevkit/release/publication` (`conductPublication`, `commandPublicationJournal`, `conductedStagesFrom`, `ConductedPublication`, `ConductedStage`) |
+| A library publishing itself | `stitchdevkit/release/library` (`LibraryReleaseDeclaration`, `libraryReleaseStages`, `runLibraryStage`, `runLibraryRelease`, `libraryDeclarationRefusal`) |
 | npm Trusted Publishing & provenance verification | `stitchdevkit/release/npm` (`publishTrustedNpmPackages`, `verifyTrustedNpmPackages`, `waitForNpmVisibility`, `inspectRegistryPackage`, `assertNpmProvenanceStatement`) |
-| Running a finite workload | `stitchdevkit/release/run-workload`; the process-slot level (`admitRun`, `releaseRun`, `envelopedRunCommand`) is the root |
-| Log epochs | `stitchdevkit/release/epochs`, `stitchdevkit/epoch-journal` |
+| Running a finite workload | `stitchdevkit/release/run-observation` (`runNodeWorkload`, queue and progress snapshots); the process-slot level (`admitRun`, `releaseRun`, `envelopedRunCommand`) is in `stitchdevkit/release` |
+| Log epochs | `stitchdevkit/release/epochs`, `stitchdevkit/primitives` (`parseEpochJournal`) |
 | Verifying the delivery | `stitchdevkit`: `verifyInstalledRelease` (the signed record and the archive), `devkit restore` |
-| Backlog and declarations | `stitchdevkit/quality/backlog-contract`, `/passport` |
+| Backlog and declarations | `stitchdevkit/quality/backlog`, `stitchdevkit/quality/backlog/browser`, `stitchdevkit/quality/passport` |
 
 The managed builder does not replace a complex graph automatically: selective outputs, database
 transition, probes and recovery policy must be preserved in substance. The shared cache helper
@@ -123,7 +124,8 @@ names the signal.
 
 `leave` is set only where a command starts a helper that must outlive it, and the reason
 is written beside it: launching a detached launcher over ssh (`transports/portable-transport.ts`, the
-direct release), ssh and rsync with `ControlPersist` from the operator's configuration, `open` and
+direct release), ssh, scp and rsync whose `ControlPersist` master DevKit opens under its own control path
+(`transports/target-ssh.ts`), `open` and
 `xdg-open`, a workload under its own guard, a launcher under a guardian and the consumer update worker
 (their helpers are taken over by a lease, not by the parent). For all other launches the process group
 stops together with the leader.
@@ -413,7 +415,7 @@ spelling: some of them exist to compare against it. The detector is checked by a
 control.
 
 
-The portable passport identity is in `stitchdevkit/passport-repository-identity`.
+The portable passport identity (`PassportRepositoryIdentitySchema`) is in `stitchdevkit/primitives`.
 Quality and the node reader use one pure module through narrow internal re-exports.
 The control checks the shared schema object and the same positive/negative identity cases;
 the browser import does not reach the filesystem or the operational engine. The full passport check

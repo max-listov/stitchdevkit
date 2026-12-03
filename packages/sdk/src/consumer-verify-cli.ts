@@ -82,22 +82,31 @@ async function gateInNodeRunPlace(root: string): Promise<number> {
   });
 }
 
-if (
-  gate &&
-  Bun.env[NODE_RUN_ENVIRONMENT] === undefined &&
-  Bun.env[GATE_ADMITTED_ENVIRONMENT] !== '1'
-)
-  process.exit(await gateInNodeRunPlace(path.resolve(consumerRoot ?? process.cwd())));
-
 if (gate) {
   /* The declared gate, run once with its attestation, and what the consumer's state is afterwards. */
   const { inspectSelf } = await loadOnDemand(() => import('./accountability/inspect.ts'));
-  const { verifySelf } = await loadOnDemand(() => import('./accountability/verify.ts'));
-  const root = consumerRoot ?? process.cwd();
-  const verified = await verifySelf({ root });
-  console.log(
-    JSON.stringify({ ...verified, state: await inspectSelf({ root }) }, null, 2),
+  const { reusedGateBeforePlace, verifySelf } = await loadOnDemand(
+    () => import('./accountability/verify.ts'),
   );
+  const root = consumerRoot ?? process.cwd();
+  const report = async (verified: object) =>
+    console.log(
+      JSON.stringify({ ...verified, state: await inspectSelf({ root }) }, null, 2),
+    );
+  if (
+    Bun.env[NODE_RUN_ENVIRONMENT] === undefined &&
+    Bun.env[GATE_ADMITTED_ENVIRONMENT] !== '1'
+  ) {
+    /* Reusing a recorded run is reading: only a gate that has to run waits for the place. */
+    const reused = await reusedGateBeforePlace({ root });
+    if (reused.gates === 'reused') {
+      await report(reused);
+      process.exit(0);
+    }
+    console.error(`devkit-verify: the gate runs: ${reused.reason}`);
+    process.exit(await gateInNodeRunPlace(path.resolve(root)));
+  }
+  await report(await verifySelf({ root }));
   process.exit(0);
 }
 

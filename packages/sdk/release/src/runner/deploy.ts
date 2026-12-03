@@ -393,10 +393,7 @@ async function release(
         naming: naming.status,
       });
     } else if (!request.rollbackSha && !request.dirty) {
-      await assertReleaseConfigurationCommitted({
-        projectRoot: config.projectRoot,
-        runnerEntrypoint: config.runnerEntrypoint,
-      });
+      await assertReleaseConfigurationCommitted({ runner: config });
       await resolveRequestedPlan(config, {
         mode: request.mode,
         forceFull: request.forceFull,

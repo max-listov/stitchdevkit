@@ -10,6 +10,11 @@ import {
 import { publishedDeliveryCommit } from '../product/product-version-preparation.ts';
 
 import { hostedSnapshotSource, verifyHostedSnapshot } from './hosted-snapshot.ts';
+import {
+  describeReleaseTreeEntries,
+  releaseTreeEntries,
+  uncleanReleaseEntries,
+} from './release-tree-status.ts';
 import { captureTree, replaceSnapshotRef, SNAPSHOT_REF_PREFIX } from './snapshot-tree.ts';
 
 export interface ReleaseSource {
@@ -65,16 +70,29 @@ export async function resolveReleaseSource(
   if (!hosted && branch !== config.project.branch) {
     throw new Error(`Release branch must be ${config.project.branch}, got ${branch}`);
   }
-  const status = (
-    await runStageCommand({
-      command: gitExecutable,
-      args: ['status', '--porcelain'],
-      cwd: config.projectRoot,
-      descendants: 'terminate-after-leader',
-      timeoutMs: STAGE_QUERY_TIMEOUT_MS,
-      output: { capture: { maxBytes: STAGE_OUTPUT_MAX_BYTES }, exit: 'require-zero' },
-    })
-  ).stdout;
+  const unclean = uncleanReleaseEntries(
+    releaseTreeEntries(
+      (
+        await runStageCommand({
+          command: gitExecutable,
+          args: ['status', '--porcelain=v1', '-z', '--untracked-files=all'],
+          cwd: config.projectRoot,
+          descendants: 'terminate-after-leader',
+          timeoutMs: STAGE_QUERY_TIMEOUT_MS,
+          /* The first entry may begin with a space (` M`): trimming would shift its path. */
+          output: {
+            capture: { maxBytes: STAGE_OUTPUT_MAX_BYTES, trim: false },
+            exit: 'require-zero',
+          },
+        })
+      ).stdout,
+    ),
+    [
+      ...(config.componentGraph?.ignoredPaths ?? []),
+      ...(config.project.impact?.ignoredPaths ?? []),
+    ],
+  );
+  const status = describeReleaseTreeEntries(unclean);
   const head = GitShaSchema.parse(
     (
       await runStageCommand({

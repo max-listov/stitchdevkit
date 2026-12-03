@@ -35,7 +35,6 @@ const EXPECTED_TEMPLATES = [
   'docs/operations/epoch-alarm/epoch-alarm.timer',
   'docs/operations/production-audit.md',
   'scripts/epoch-probe.ts',
-  'scripts/release/epoch.ts',
 ];
 
 async function filesUnder(root: string): Promise<string[]> {
@@ -239,17 +238,6 @@ describe('the shipped epoch templates', () => {
         { name: 'probe.window', value: 6, unit: 'h' },
       ],
     });
-  });
-
-  test('the entry file is one call of runEpochCli', async () => {
-    const entry = await readFile(
-      path.join(SHIPPED_EPOCH_TEMPLATES, 'scripts/release/epoch.ts'),
-      'utf8',
-    );
-    expect(new Bun.Transpiler({ loader: 'ts' }).transformSync(entry)).toContain(
-      'runEpochCli',
-    );
-    expect(entry.match(/runEpochCli\(/g)).toHaveLength(1);
   });
 });
 

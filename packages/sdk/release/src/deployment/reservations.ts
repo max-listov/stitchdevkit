@@ -6,6 +6,7 @@ import type {
 import { withNodeStateLock } from '../node/state-lock.ts';
 import { DEFAULT_PREVIEW_TTL_MS } from './profile.ts';
 import {
+  activePortQuarantines,
   type DeploymentReservation,
   type DeploymentReservationOutcome,
   type DeploymentReservationRegistry,
@@ -102,7 +103,9 @@ export async function decideDeploymentPort(
     /* An external occupant owns its port as firmly as a deployment owns one. */
     ...registry.occupants.map((entry) => entry.port),
   ]);
-  const quarantined = activeQuarantine(registry, nowMs, quarantineMs);
+  const quarantined = activePortQuarantines(registry, nowMs, quarantineMs).map(
+    ({ port, releasedAt }) => ({ port, releasedAt }),
+  );
   const serving = new Set(quarantined.map((entry) => entry.port));
   /*
    * The probe decides, it does not merely get written down. Recording `occupied`
@@ -163,16 +166,6 @@ export async function decideDeploymentPort(
       quarantined,
     }),
   };
-}
-
-function activeQuarantine(
-  registry: DeploymentReservationRegistry,
-  now: number,
-  duration = registry.quarantineMs,
-) {
-  return registry.quarantined.filter(
-    (entry) => now - Date.parse(entry.releasedAt) < duration,
-  );
 }
 
 type DeploymentReservationImportOutcome =
@@ -319,7 +312,7 @@ export function decideInstallationPort(
     throw new Error(
       `deployment-install-plan-changed: port ${port} is held by a runtime lease`,
     );
-  if (activeQuarantine(registry, now.getTime()).some((entry) => entry.port === port))
+  if (activePortQuarantines(registry, now.getTime()).some((entry) => entry.port === port))
     throw new Error(`deployment-install-plan-changed: port ${port} is quarantined`);
   const otherVariable = registry.reservations.find(
     (entry) =>

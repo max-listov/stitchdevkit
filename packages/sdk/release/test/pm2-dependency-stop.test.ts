@@ -16,7 +16,7 @@ test('native private PM2 proves dependent drain, retained target and stalled-wor
         './packages/sdk/release/test/fixtures/pm2-dependency-stop.fixture.ts',
       ],
       path.resolve(devkitPackageRoot, '../..'),
-      { environmentWith, timeoutMs: 65000 },
+      { environmentWith, timeoutMs: 160_000 },
     );
     if (result.exitCode !== 0) throw nestedTestFailure(result);
     expect(result.stdout).toContain('NATIVE_PM2_DEPENDENCY_STOP_VERIFIED');
@@ -29,4 +29,4 @@ test('native private PM2 proves dependent drain, retained target and stalled-wor
   } finally {
     await runProcess(['pm2', 'kill'], process.cwd(), { environmentWith });
   }
-}, 75000);
+}, 170_000);

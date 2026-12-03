@@ -9,6 +9,7 @@ import {
 import { createFittingWireClient } from '../node/service/wire-client-socket.ts';
 import { withNodeStateLock } from '../node/state-lock.ts';
 import { readNodeUpdateStatus } from '../node/update/status.ts';
+import { assertMayCallAnotherNode, type readNodeZone } from '../node/zone.ts';
 import {
   type ConsumerUpdateIssuerProfile,
   ConsumerUpdateIssuerProfileSchema,
@@ -88,6 +89,8 @@ export interface ConsumerUpdateIssuerInput {
   readLocalStatus?: (input: { signal?: AbortSignal }) => Promise<unknown>;
   readIssuance?: typeof readConsumerUpdateIssuance;
   verifyTarget?: typeof verifyConsumerUpdateIssuerTarget;
+  /** The machine's zone, read before the issuer reads a caller on another node. */
+  readZone?: typeof readNodeZone;
 }
 
 /** Measures native owner state locally or through a fixed peer read; requests only name leases. */
@@ -123,6 +126,10 @@ export async function issueConsumerUpdateAdmission(
       input.signal?.throwIfAborted();
       return consumerUpdateProofFromStatus(input.caller, request, status);
     }
+    await assertMayCallAnotherNode({
+      operation: 'consumer-update-issuer',
+      ...(input.readZone ? { readZone: input.readZone } : {}),
+    });
     const result = await client.call(
       { to: input.caller, argv: ['devkit-status'], timeoutMs: 30_000 },
       options,

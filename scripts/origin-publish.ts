@@ -50,6 +50,7 @@ try {
     root,
     outputRoot: suiteRoot,
     expectedTag: tag,
+    libraryCacheRoot: null,
   });
   const sourceArchivePath = path.join(
     temporary,

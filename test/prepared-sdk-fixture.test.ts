@@ -3,9 +3,10 @@ import { chmod, copyFile, mkdir, readFile, symlink, writeFile } from 'node:fs/pr
 import path from 'node:path';
 import { fileSha256, gateInputDigest } from 'stitchdevkit';
 import { qualifiedSourceTree } from '../packages/sdk/test/fixtures/qualified-suite.ts';
-import { PREPARED_SDK_ENVIRONMENT, verifyPreparedSdk } from '../scripts/verify-sdk.ts';
+import { verifyPreparedSdk } from '../scripts/verify-sdk.ts';
 import { git } from './fixtures/git.ts';
 import { prepareSdkFixture } from './fixtures/pack-sdk-artifact.ts';
+import { PREPARED_SDK_ENVIRONMENT } from './fixtures/prepared-sdk.ts';
 import { runProcess } from './fixtures/run-process.ts';
 import { temporaryRoots } from './fixtures/temp-root.ts';
 

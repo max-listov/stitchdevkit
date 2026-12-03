@@ -21,10 +21,7 @@ export async function run(
       argv: [executable, ...args],
       cwd: options.cwd ?? process.cwd(),
       environment: 'ambient',
-      descendants: {
-        leave:
-          'an ssh ControlPersist master from the operator configuration serves the next connection',
-      },
+      descendants: 'terminate-after-leader',
       output: { capture: { maxBytes: QUESTION_OUTPUT_MAX_BYTES } },
       timeoutMs: QUESTION_TIMEOUT_MS,
     });

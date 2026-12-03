@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { ambientEnvironmentWith, type CommandEnvironment } from '../../src/index.ts';
+import { releaseRunnerProgram } from '../src/runner/release-runner-program.ts';
 import {
   RUNNER_ADMITTED_ENVIRONMENT,
   withRunnerNodeRunPlace,
@@ -17,7 +18,7 @@ describe('release runner check and gate commands take the shared node run place'
       projectId: 'sample-app',
       command: 'release-check',
       args: ['check'],
-      runnerEntrypoint: '/workspace/scripts/release/runner.ts',
+      invocation: ['/workspace/scripts/release/runner.ts'],
       action: async () => {
         ranInline += 1;
       },
@@ -70,6 +71,70 @@ describe('release runner check and gate commands take the shared node run place'
         [RUNNER_ADMITTED_ENVIRONMENT]: '1',
       },
     });
+  });
+
+  /*
+   * A project that keeps only its declaration has no runner file: the path its runner takes is not on
+   * disk, and the declaration only exports. Run again as either, a check would start a module that
+   * checks nothing; the program that runs it again is `devkit-release`.
+   */
+  test('a runner generated from the declaration is run again by devkit-release, not by its path', async () => {
+    const program = releaseRunnerProgram({
+      project: { candidate: { ttlSeconds: 60, identityFiles: ['bun.lock'] } },
+      projectRoot: '/workspace',
+      runnerEntrypoint: '/workspace/scripts/release/runner.ts',
+      generatedRunner: {
+        declaration: '/workspace/scripts/release/declaration.ts',
+        program:
+          '/workspace/node_modules/stitchdevkit/release/src/runner/release-runner-cli.js',
+      },
+    });
+    expect(program.invocation).toEqual([
+      '/workspace/node_modules/stitchdevkit/release/src/runner/release-runner-cli.js',
+    ]);
+    let argv: readonly string[] = [];
+    await withRunnerNodeRunPlace({
+      projectId: 'sample-app',
+      command: 'release-check',
+      args: ['check'],
+      invocation: program.invocation,
+      action: async () => {
+        throw new Error('ran inline');
+      },
+      deps: {
+        env: {},
+        cliArgv: ['/usr/bin/bun', '/workspace/node_modules/.bin/devkit-release', 'check'],
+        execPath: '/usr/bin/bun',
+        held: () => null,
+        withPlace: async (input) => ({
+          status: 'done',
+          value: await input.granted({
+            held: {
+              unit: 'u.scope',
+              manager: 'system',
+              scratchBytes: null,
+              cpuPercent: 100,
+            },
+            wrapper: [],
+            scope: { unit: 'u.scope', manager: 'system' },
+            memoryMb: 512,
+            environment: ambientEnvironmentWith({}),
+            signal: new AbortController().signal,
+          }),
+        }),
+        execute: async (command) => {
+          argv = command;
+          return 0;
+        },
+        report: () => {},
+      },
+    });
+    expect(argv).toEqual([
+      '/usr/bin/bun',
+      '/workspace/node_modules/stitchdevkit/release/src/runner/release-runner-cli.js',
+      'check',
+    ]);
+    expect(argv).not.toContain('/workspace/scripts/release/runner.ts');
   });
 
   test('runs directly without re-queuing when already inside a held run place or already admitted', async () => {

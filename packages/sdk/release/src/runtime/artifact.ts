@@ -136,10 +136,38 @@ async function writeRuntimeOutputs(root: string, rows: OutputRow[]) {
 
 interface RuntimeProgramInput {
   entrypoint: string;
+  /**
+   * Sources the bundler reads from memory, by path: an entrypoint DevKit generates is built where
+   * it would lie without being written into the project.
+   */
+  files?: Readonly<Record<string, string>>;
+  /**
+   * The file on disk the program's imports start at, when `entrypoint` is one of `files`: where
+   * its StitchKit is looked for and its graph is walked. The entrypoint itself by default.
+   */
+  graphEntry?: string;
   entry: string;
   plugins?: Bun.BunPlugin[];
   minify?: boolean;
   metafile?: boolean;
+}
+
+/**
+ * Resolves each in-memory source to itself, ahead of every other plugin. Bun 1.4.5 reads `files`
+ * for an entrypoint only while no plugin's `onResolve` matches it; StitchKit's native packaging
+ * matches every specifier (`/./`) and declines, and the bundler then looks for the entrypoint on
+ * disk, where a generated one is not (`ModuleNotFound ... (entry point)`).
+ */
+function inMemorySources(files: Readonly<Record<string, string>>): Bun.BunPlugin {
+  const paths = new Set(Object.keys(files));
+  return {
+    name: 'stitchdevkit-in-memory-sources',
+    setup(build) {
+      build.onResolve({ filter: /./ }, (args) =>
+        paths.has(args.path) ? { path: args.path } : undefined,
+      );
+    },
+  };
 }
 
 function describeBundleFailure(logs: readonly unknown[], fallback: string): string {
@@ -166,25 +194,30 @@ function describeBundleFailure(logs: readonly unknown[], fallback: string): stri
  */
 export async function bundleRuntimeProgram(input: RuntimeProgramInput) {
   const entry = RelativeFile.parse(input.entry);
+  const graphEntry = input.graphEntry ?? input.entrypoint;
   const native = darwinProgramNativePackaging({
-    entrypoint: input.entrypoint,
+    entrypoint: graphEntry,
     entryPath: entry,
     directory: 'runtime-assets',
   });
   const failed = async (logs: unknown[], message: string, cause?: unknown) =>
     new AggregateError(
       logs,
-      (await programStitchkitRefusal(input.entrypoint)) ??
-        describeBundleFailure(logs, message),
+      (await programStitchkitRefusal(graphEntry)) ?? describeBundleFailure(logs, message),
       cause === undefined ? undefined : { cause },
     );
   const result = await Bun.build({
     entrypoints: [input.entrypoint],
+    ...(input.files === undefined ? {} : { files: { ...input.files } }),
     target: 'bun',
     naming: runtimeProgramNaming(entry),
     ...(input.minify === undefined ? {} : { minify: input.minify }),
     ...(input.metafile === undefined ? {} : { metafile: input.metafile }),
-    plugins: [native.plugin, ...(input.plugins ?? [])],
+    plugins: [
+      ...(input.files === undefined ? [] : [inMemorySources(input.files)]),
+      native.plugin,
+      ...(input.plugins ?? []),
+    ],
   }).catch(async (error: unknown) => {
     /* The bundler throws its diagnostics as one AggregateError rather than returning them. */
     if (!(error instanceof AggregateError)) throw error;
@@ -204,18 +237,8 @@ export async function buildRuntimeProgram(
   input: RuntimeProgramInput & { root: string },
 ): Promise<void> {
   const { entry, native, result } = await bundleRuntimeProgram(input);
-  await mkdir(input.root, { recursive: true });
-  await physicalRuntimeRoot(input.root);
-  let rows: OutputRow[] = [];
-  try {
-    rows = await readRuntimeOutputs(input.root);
-  } catch (error) {
-    if (!isMissing(error)) throw error;
-  }
-  if (rows.some((row) => row.entry === entry))
-    throw new Error('Runtime program is already built');
   /* The bundler's files and the verified Darwin companions are one output set. */
-  const outputs = [
+  await installRuntimeOutputs(input.root, entry, [
     ...result.outputs.map((output) => ({
       path: output.path,
       size: output.size,
@@ -226,7 +249,47 @@ export async function buildRuntimeProgram(
       size: asset.bytes.byteLength,
       read: async () => Buffer.from(asset.bytes),
     })),
-  ];
+  ]);
+}
+
+/**
+ * Install a program another root already built and verified: its files and its inventory rows, with
+ * the same collision and budget refusals as a build. A process that writes the same program into
+ * many artifacts builds it once.
+ */
+export async function copyRuntimeProgram(input: {
+  from: string;
+  root: string;
+  entry: string;
+}): Promise<void> {
+  const rows = await verifyRuntimeProgram({ root: input.from, entry: input.entry });
+  await installRuntimeOutputs(
+    input.root,
+    input.entry,
+    await Promise.all(
+      rows.map(async (row) => {
+        const bytes = await runtimeBytes(input.from, row.file, 64 * 1024 * 1024);
+        return { path: row.file, size: bytes.byteLength, read: async () => bytes };
+      }),
+    ),
+  );
+}
+
+async function installRuntimeOutputs(
+  root: string,
+  entry: string,
+  outputs: readonly { path: string; size: number; read: () => Promise<Buffer> }[],
+): Promise<void> {
+  await mkdir(root, { recursive: true });
+  await physicalRuntimeRoot(root);
+  let rows: OutputRow[] = [];
+  try {
+    rows = await readRuntimeOutputs(root);
+  } catch (error) {
+    if (!isMissing(error)) throw error;
+  }
+  if (rows.some((row) => row.entry === entry))
+    throw new Error('Runtime program is already built');
   if (rows.length + outputs.length > 512)
     throw new Error('Runtime output row budget exceeded');
   if (
@@ -244,18 +307,18 @@ export async function buildRuntimeProgram(
       if (previous !== hash) throw new Error(`Runtime output collision refused: ${file}`);
       continue;
     }
-    const destination = path.join(input.root, file);
+    const destination = path.join(root, file);
     try {
       const existing = await lstat(destination);
       if (
         !existing.isFile() ||
         existing.isSymbolicLink() ||
-        digest(await runtimeBytes(input.root, file, 64 * 1024 * 1024)) !== hash
+        digest(await runtimeBytes(root, file, 64 * 1024 * 1024)) !== hash
       )
         throw new Error(`Runtime output collision refused: ${file}`);
     } catch (error) {
       if (!isMissing(error)) throw error;
-      let parent = await physicalRuntimeRoot(input.root);
+      let parent = await physicalRuntimeRoot(root);
       for (const part of file.split('/').slice(0, -1)) {
         parent = path.join(parent, part);
         await mkdir(parent).catch((cause) => {
@@ -271,7 +334,7 @@ export async function buildRuntimeProgram(
     emitted.set(file, hash);
     rows.push({ entry, file, digest: hash });
   }
-  await writeRuntimeOutputs(input.root, rows);
+  await writeRuntimeOutputs(root, rows);
 }
 
 export async function runtimeArtifactFiles(root: string): Promise<string[]> {

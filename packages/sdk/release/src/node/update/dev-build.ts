@@ -11,7 +11,6 @@ import { Sha256HexSchema, UtcInstantSchema } from '../../../../src/wire-primitiv
 import { describeFailure } from '../../terminal/failure-text.ts';
 
 export const NODE_DEV_BUILD_FILE = 'dev-build.json';
-export const CLIENT_NODE_MARKER_FILE = 'client-node';
 const DEV_BUILD_MAX_BYTES = 64 * 1024;
 
 /** Matches either a signed release generation (`X.Y.Z`) or a dev-delivered slot (`X.Y.Z-dev.<hex>`). */
@@ -247,26 +246,4 @@ export async function cleanupDevGenerations(
     removed.push(name);
   }
   return removed;
-}
-
-/**
- * Refuse dev delivery on any node carrying an explicit `client-node` marker file in either
- * `<targetRoot>/etc/stitchdevkit/client-node` or `<stateRoot>/client-node`.
- */
-export async function findClientNodeMarker(input: {
-  targetRoot: string;
-  stateRoot: string;
-}): Promise<string | null> {
-  const candidates = [
-    path.join(
-      path.resolve(input.targetRoot),
-      'etc/stitchdevkit',
-      CLIENT_NODE_MARKER_FILE,
-    ),
-    path.join(path.resolve(input.stateRoot), CLIENT_NODE_MARKER_FILE),
-  ];
-  for (const candidate of candidates) {
-    if ((await lstatOrNull(candidate)) !== null) return candidate;
-  }
-  return null;
 }

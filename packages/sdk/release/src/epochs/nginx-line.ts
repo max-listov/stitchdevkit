@@ -1,3 +1,4 @@
+import { strictUtcMs } from '../../../src/calendar-date.ts';
 import { wallClockToInstant } from './nginx-time.ts';
 import {
   NORMALIZE_INPUT_CHARS,
@@ -79,15 +80,18 @@ function routeOf(target: string): string {
   );
 }
 
-/** Wall-clock fields of a match as epoch milliseconds, as if they were UTC. */
+const MAX_OFFSET_HOURS = 23;
+const MAX_OFFSET_MINUTES = 59;
+
+/** Wall-clock fields of a match as epoch milliseconds, as if they were UTC, rejecting invalid dates/times. */
 function wallClockMs(
   fields: Readonly<Record<string, string | undefined>>,
-  monthIndex: number,
-): number {
+  month: number,
+): number | undefined {
   const { year, day, hour, minute, second } = fields;
-  return Date.UTC(
+  return strictUtcMs(
     Number(year),
-    monthIndex,
+    month,
     Number(day),
     Number(hour),
     Number(minute),
@@ -101,11 +105,16 @@ export function parseNginxAccessLine(line: string): NginxAccessEntry | undefined
   const status = Number(fields.status);
   const monthIndex = MONTHS.indexOf(fields.month ?? '');
   if (monthIndex === -1 || status < MIN_STATUS || status > MAX_STATUS) return undefined;
-  const offsetMs =
-    (Number(fields.offsetHours) * 60 + Number(fields.offsetMinutes)) * MINUTE_MS;
+  const offsetHours = Number(fields.offsetHours);
+  const offsetMinutes = Number(fields.offsetMinutes);
+  if (offsetHours > MAX_OFFSET_HOURS || offsetMinutes > MAX_OFFSET_MINUTES)
+    return undefined;
+  const wallMs = wallClockMs(fields, monthIndex + 1);
+  if (wallMs === undefined) return undefined;
+  const offsetMs = (offsetHours * 60 + offsetMinutes) * MINUTE_MS;
   const [verb = '', target = ''] = (fields.request ?? '').split(' ');
   return {
-    at: wallClockMs(fields, monthIndex) + (fields.sign === '-' ? offsetMs : -offsetMs),
+    at: wallMs + (fields.sign === '-' ? offsetMs : -offsetMs),
     status,
     method: HTTP_METHOD.test(verb) ? verb : NO_ROUTE,
     route: routeOf(target),
@@ -122,10 +131,12 @@ export function parseNginxErrorLine(
 ): NginxErrorEntry | undefined {
   const fields = ERROR_LINE.exec(line)?.groups;
   if (!fields) return undefined;
+  const wallMs = wallClockMs(fields, Number(fields.month));
+  if (wallMs === undefined) return undefined;
   const signature = normalizeText(fields.message ?? '');
   if (signature === '') return undefined;
   return {
-    at: wallClockToInstant(timeZone, wallClockMs(fields, Number(fields.month) - 1)),
+    at: wallClockToInstant(timeZone, wallMs),
     severity: ERROR_SEVERITIES.get(fields.level ?? '') ?? 'info',
     signature,
   };

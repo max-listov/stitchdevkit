@@ -1,5 +1,7 @@
+import path from 'node:path';
 import type { z } from 'zod';
 import {
+  assertPackageScripts,
   checkManagedApplicationRuntime,
   type ManagedApplicationRuntimeCheck,
 } from '../adapters/managed-application-runtime-check.ts';
@@ -25,6 +27,10 @@ import {
   readinessProbeId,
   runtimeTarget,
 } from './managed-application-derivation.ts';
+import {
+  managedApplicationPartComponents,
+  partBuildId,
+} from './managed-application-parts.ts';
 import {
   MANAGED_APPLICATION_PROJECT_DEFAULTS,
   type ManagedApplicationProjectShorthand,
@@ -98,6 +104,30 @@ export function defineManagedApplicationRelease(
   const probeIds = new Set(probes.map((probe) => probe.id));
   const declaration = managedRuntimeDeclaration(application, roles);
   const preset = createManagedApplicationRuntimeComponentPreset(declaration);
+  const parts = managedApplicationPartComponents({
+    parts: application.parts ?? [],
+    applicationPackageRoot: application.packageRoot,
+    ...(application.resourceLimits ? { resourceLimits: application.resourceLimits } : {}),
+  });
+  /*
+   * The application's own build waits for the builds of the parts it depends on, and its
+   * component is selected when one of them changes; the parts' commands sit beside its own.
+   */
+  const applicationBuildId = partBuildId(application.id);
+  const applicationBuild = preset.commands.builds[applicationBuildId];
+  if (!applicationBuild)
+    throw new Error(`managed application preset has no ${applicationBuildId} build`);
+  const componentCommands = {
+    gates: { ...preset.commands.gates, ...parts.commands.gates },
+    builds: {
+      ...preset.commands.builds,
+      [applicationBuildId]: {
+        ...applicationBuild,
+        dependsOn: (application.dependencies ?? []).map(partBuildId),
+      },
+      ...parts.commands.builds,
+    },
+  };
   const projectInput = withManagedApplicationProjectDefaults(input.project, {
     id: application.id,
     runtimeRoot: application.runtime.runtimeRoot,
@@ -145,7 +175,7 @@ export function defineManagedApplicationRelease(
       observation,
     ),
     managedApplicationRuntime: declaration,
-    componentCommands: preset.commands,
+    componentCommands,
     runtimeManifest: {
       policy: {
         mode: 'production',
@@ -234,7 +264,10 @@ export function defineManagedApplicationRelease(
     universalGates: [],
     universalProbes: [...probeIds].sort(),
     databaseInputs: application.databaseInputs,
-    components: [{ ...preset.component, probes: [] }],
+    components: [
+      { ...preset.component, dependencies: application.dependencies ?? [], probes: [] },
+      ...parts.components,
+    ],
   });
   return {
     declaration: application,
@@ -251,8 +284,21 @@ export async function adoptManagedApplicationRelease(input: {
 }): Promise<ManagedApplicationRuntimeCheck> {
   const declaration = input.release.project.managedApplicationRuntime;
   if (!declaration) throw new Error('Managed application declaration is missing');
-  return checkManagedApplicationRuntime({
+  const check = await checkManagedApplicationRuntime({
     projectRoot: input.projectRoot,
     declaration,
   });
+  /* Each part's scripts are the application's too: a part whose build is missing fails the same way. */
+  for (const part of input.release.declaration.parts ?? [])
+    await assertPackageScripts({
+      packageFile: path.join(
+        path.resolve(input.projectRoot),
+        part.packageRoot ?? input.release.declaration.packageRoot,
+        'package.json',
+      ),
+      scripts: [part.scripts.build, part.scripts.check, part.scripts.test].filter(
+        (script): script is string => script !== undefined,
+      ),
+    });
+  return check;
 }

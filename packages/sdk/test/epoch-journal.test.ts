@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import { cp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { temporaryRoots } from '../../../test/fixtures/temp-root.ts';
-import { documentVocabulary } from '../quality/src/document-vocabulary.ts';
+import { documentVocabulary, writtenLabel } from '../quality/src/document-vocabulary.ts';
 import {
   canonicalSliceHeading,
   directoryProblems,
@@ -330,4 +330,174 @@ test('a cadence too long to be a date is a header problem, and due is never comp
   expect(journal.header).toBeNull();
   expect(journal.problems.map((problem) => problem.code)).toEqual(['header-field']);
   expect(journal.problems[0]?.message).toContain('cadence');
+});
+
+const EN = documentVocabulary('en');
+const EN_RELEASES = writtenLabel(EN, 'epochReleases');
+const EN_SUMMARY = writtenLabel(EN, 'epochSummary');
+
+function englishActiveJournal(options: {
+  epochId?: string;
+  startedAt?: string;
+  auditNotBefore?: string;
+  body?: string;
+}): string {
+  return [
+    '---',
+    'status: active',
+    `epochId: ${options.epochId ?? 'production/2026-09-24'}`,
+    `startedAt: ${options.startedAt ?? '2026-09-24T04:28:36Z'}`,
+    'releaseSha: 1d641075846ae5e7ad7390a91f3e189d9815e296',
+    `auditNotBefore: ${options.auditNotBefore ?? '2026-09-26T04:28:36Z'}`,
+    'cadence: P5D',
+    'scope: logical-boundary',
+    '---',
+    '',
+    options.body ?? '',
+  ].join('\n');
+}
+
+test('impossible calendar dates are rejected in epochId, header instants, slices and release rows', () => {
+  const badEpochId = parseEpochJournal(
+    englishActiveJournal({ epochId: 'production/2026-02-31' }),
+    '2026-02-31-production.md',
+    EN,
+  );
+  expect(badEpochId.header).toBeNull();
+  expect(badEpochId.problems.map((problem) => problem.code)).toEqual(['header-field']);
+  expect(badEpochId.problems[0]?.message).toContain('epochId');
+
+  const nonLeapEpochId = parseEpochJournal(
+    englishActiveJournal({ epochId: 'production/2026-02-29' }),
+    '2026-02-29-production.md',
+    EN,
+  );
+  expect(nonLeapEpochId.header).toBeNull();
+  expect(nonLeapEpochId.problems.map((problem) => problem.code)).toEqual([
+    'header-field',
+  ]);
+  expect(nonLeapEpochId.problems[0]?.message).toContain('epochId');
+
+  const badStart = parseEpochJournal(
+    englishActiveJournal({ startedAt: '2026-02-31T04:28:36Z' }),
+    ACTIVE,
+    EN,
+  );
+  expect(badStart.header).toBeNull();
+  expect(badStart.problems.map((problem) => problem.code)).toEqual(['header-field']);
+  expect(badStart.problems[0]?.message).toContain('startedAt');
+
+  const badAuditFloor = parseEpochJournal(
+    englishActiveJournal({ auditNotBefore: '2026-02-29T04:28:36Z' }),
+    ACTIVE,
+    EN,
+  );
+  expect(badAuditFloor.header).toBeNull();
+  expect(badAuditFloor.problems.map((problem) => problem.code)).toEqual(['header-field']);
+  expect(badAuditFloor.problems[0]?.message).toContain('auditNotBefore');
+
+  const badSlice = parseEpochJournal(
+    englishActiveJournal({
+      body: '### Slice 1 — rollover check, `2026-02-31T06:10:00Z`\n',
+    }),
+    ACTIVE,
+    EN,
+  );
+  expect(badSlice.slices).toEqual([]);
+  expect(badSlice.problems.map((problem) => problem.code)).toEqual([
+    'slice-heading-unreadable',
+  ]);
+
+  const badRelease = parseEpochJournal(
+    englishActiveJournal({
+      body: [
+        `## ${EN_RELEASES}`,
+        '',
+        '| SHA | Activated |',
+        '|---|---|',
+        '| `1d641075846ae5e7ad7390a91f3e189d9815e296` | `2026-02-31T04:28:36Z` |',
+        '',
+      ].join('\n'),
+    }),
+    ACTIVE,
+    EN,
+  );
+  expect(badRelease.releases).toEqual([]);
+  expect(badRelease.problems.map((problem) => problem.code)).toEqual(['release-row']);
+});
+
+test('leap day 2024-02-29 and valid UTC precisions pass in header, slice and release row', () => {
+  const journal = parseEpochJournal(
+    englishActiveJournal({
+      epochId: 'production/2024-02-29',
+      startedAt: '2024-02-29T04:28Z',
+      auditNotBefore: '2024-03-02T04:28:36.500Z',
+      body: [
+        `## ${EN_RELEASES}`,
+        '',
+        '| SHA | Activated |',
+        '|---|---|',
+        '| `1d641075846ae5e7ad7390a91f3e189d9815e296` | `2024-02-29T04:26:37.123456Z` |',
+        '',
+        '### Slice 1 — leap day check, `2024-02-29T06:10Z`',
+        '',
+      ].join('\n'),
+    }),
+    '2024-02-29-production.md',
+    EN,
+  );
+  expect(journal.problems).toEqual([]);
+  expect(journal.header?.epochId).toBe('production/2024-02-29');
+  expect(journal.releases).toEqual([
+    {
+      sha: '1d641075846ae5e7ad7390a91f3e189d9815e296',
+      activatedAt: '2024-02-29T04:26:37.123456Z',
+    },
+  ]);
+  expect(journal.slices.map(({ n, at }) => ({ n, at }))).toEqual([
+    { n: 1, at: '2024-02-29T06:10Z' },
+  ]);
+});
+
+test('four-backtick and tilde fences hide sample slices and releases without hiding the real slice after them', () => {
+  const bodyLines = [
+    `## ${EN_RELEASES}`,
+    '',
+    '| SHA | Activated |',
+    '|---|---|',
+    '| `1d641075846ae5e7ad7390a91f3e189d9815e296` | `2026-09-24T04:26:37Z` |',
+    '',
+    '### Slice 1 — first check, `2026-09-29T06:10:00Z`',
+    '',
+    '````markdown',
+    '```',
+    '### Slice 9 — fake inside three-backtick sample, `2026-10-01T00:00:00Z`',
+    '```',
+    '| `aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa` | `2026-09-25T00:00:00Z` |',
+    `## ${EN_SUMMARY}`,
+    '````',
+    '~~~markdown',
+    '### Slice 8 — fake inside tilde fence, `2026-10-02T00:00:00Z`',
+    '~~~',
+    '### Slice 2 — real second check, `2026-10-04T06:10:00Z`',
+  ];
+  const text = englishActiveJournal({ body: bodyLines.join('\n') });
+  const journal = parseEpochJournal(text, ACTIVE, EN);
+  expect(journal.problems).toEqual([]);
+  expect(journal.finalRecord).toBe(false);
+  expect(journal.releases).toHaveLength(1);
+  expect(journal.slices.map(({ n, at, line }) => ({ n, at, line }))).toEqual([
+    { n: 1, at: '2026-09-29T06:10:00Z', line: 17 },
+    { n: 2, at: '2026-10-04T06:10:00Z', line: 29 },
+  ]);
+  if (!isActiveJournal(journal)) throw new Error('expected active journal');
+  expect(epochDueAt(journal).toISOString()).toBe('2026-10-09T06:10:00.000Z');
+
+  /* CRLF files parse identically. */
+  const crlfJournal = parseEpochJournal(text.replaceAll('\n', '\r\n'), ACTIVE, EN);
+  expect(crlfJournal.problems).toEqual([]);
+  expect(crlfJournal.slices.map(({ n, at, line }) => ({ n, at, line }))).toEqual([
+    { n: 1, at: '2026-09-29T06:10:00Z', line: 17 },
+    { n: 2, at: '2026-10-04T06:10:00Z', line: 29 },
+  ]);
 });

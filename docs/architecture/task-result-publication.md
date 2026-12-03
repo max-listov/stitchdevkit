@@ -9,7 +9,7 @@ updated: 2026-11-24 22:55 +08:00
 
 A consumer can declare that it waits for a result at handoff, when the future version
 is still unknown. One `readReleaseRequirements` from
-`stitchdevkit/quality/release-requirements` reads both modes. Exact mode keeps
+`stitchdevkit/quality/requirements` reads both modes. Exact mode keeps
 the former JSON shape `{task, project, registry, package, version}` and the exact
 version comparison. Task-result mode uses the immutable identity of the accepted implementation:
 
@@ -43,10 +43,9 @@ In task-result mode the `version` field is forbidden. Several packages are decla
 requirements, even when the implementation identity is shared. The parser supports YAML
 block/flow and keeps the former strict errors and positions.
 
-The publisher API is in `stitchdevkit/release/task-result`. It and the Quality API
-are supplied by one `stitchdevkit` installation: the shared strict schemas belong to
-`stitchdevkit/quality/task-result-contract`, the resolver to
-`stitchdevkit/quality/task-result-resolver`. No second package pin or peer range is needed.
+The publisher API is in `stitchdevkit/release/artifacts`. It and the Quality API
+are supplied by one `stitchdevkit` installation: the shared strict schemas, proof verifier and resolver all belong to
+`stitchdevkit/quality/requirements`. No second package pin or peer range is needed.
 The portable resolver uses the internal pure `canonical-json-web` module; the standalone
 `release-requirements` parser keeps a narrow graph without the operational engine. The core journal carries an optional opaque private
 mapping; the task-result API validates it before writing and reading. A missing field
@@ -75,8 +74,8 @@ The publisher performs the following order in its existing private orchestration
 import {
   observeTaskResultPublication,
   readTaskResultPublicationPage,
-} from 'stitchdevkit/release/task-result';
-import { resolveReleaseRequirements } from 'stitchdevkit/quality/task-result-resolver';
+} from 'stitchdevkit/release/artifacts';
+import { resolveReleaseRequirements } from 'stitchdevkit/quality/requirements';
 
 const verification = await observeTaskResultPublication({
   root: publisherJournalRoot,
@@ -157,11 +156,10 @@ is limited to 64 MiB, a single member to 16 MiB; a registry download to 15 secon
 Smaller budgets and an AbortSignal can be set. The parser and the resolver are checked by a browser bundle without Bun, Node and a filesystem. The browser
 resolver uses the standard WebCrypto, URL, TextEncoder and AbortSignal.
 
-`stitchdevkit/quality/task-result-proof` is one structural/content-digest check
+`verifyTaskResultProof` in `stitchdevkit/quality/requirements` is one structural/content-digest check
 for the native publisher and the portable resolver. It accepts a sync or an async SHA-256
-function. The package's native digest and the browser `stitchdevkit/canonical-json-web`
-use the single pure canonical serialization from
-`stitchdevkit/canonical-serialization`. The build digest, the generic
+function. The package's native digest (`canonicalDigest` from `stitchdevkit`) and the browser `stitchdevkit/canonical-json-web`
+use the single pure canonical serialization (`canonicalJson` from `stitchdevkit`). The build digest, the generic
 artifact binding and the publication digest are checked, including the shipping member digests, the gates,
 the registry receipt and the immutable event pointers. A changed field without the corresponding
 whole chain of digests gives `unavailable: incomplete-link`, even if the strict

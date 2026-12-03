@@ -1,4 +1,5 @@
 import type { DeploymentRouteCheckpoint } from '../../node/route/schema.ts';
+import { assertExactKeys } from '../../process/process-activation.ts';
 import type {
   ReleaseProcessBinding,
   ReleaseProcessSnapshot,
@@ -9,7 +10,6 @@ import { readReleaseMetadata } from '../metadata.ts';
 import type { ReleaseOptions } from '../options-schema.ts';
 import { releaseProcessContextFor } from '../release-process-context.ts';
 import type { ActivationAdmission, ActivationInternal } from './activation-admission.ts';
-import { assertExactKeys } from './activation-bindings.ts';
 
 function quiescenceOf(
   maintenance: Awaited<ReturnType<typeof readDatabaseMaintenanceEvidence>>,

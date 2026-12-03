@@ -1,16 +1,8 @@
-import {
-  copyFile,
-  mkdir,
-  mkdtemp,
-  readdir,
-  rename,
-  rm,
-  stat,
-  utimes,
-} from 'node:fs/promises';
+import { copyFile, mkdir, mkdtemp, readdir, rm, stat, utimes } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { runProcess } from '../../../../../test/fixtures/run-process.ts';
+import { buildOnceUnderHold, publishByRename } from '../../../src/process-hold.ts';
 import { NODE_MULTICALL_COMPILER } from '../../src/host-apps/install.ts';
 import { sourceDigest } from './source-digest.ts';
 
@@ -296,6 +288,36 @@ export async function evict(input: { root: string; incoming: boolean }): Promise
   }
 }
 
+/** One `bun build --compile` takes seconds; a holder past this has stopped. */
+const COMPILE_HOLD_LIMIT_MS = 180_000;
+
+/** Use a binary already compiled for this name: touch it and plan eviction over the rest. */
+async function reuseCompiled(root: string, cached: string): Promise<boolean> {
+  // tolerates: a name not compiled yet; false says to compile.
+  if (!(await stat(cached).catch(() => null))) return false;
+  /* Touched on use, so eviction drops what nothing has asked for. */
+  await utimes(cached, new Date(), new Date()).catch(() => undefined);
+  /*
+   * Touched first, then planned over: the entry about to be copied is the most recently used
+   * one in the directory and cannot be the entry the plan drops.
+   */
+  await evict({ root, incoming: false });
+  return true;
+}
+
+/** Compile privately and publish the binary under its name by one rename. */
+async function compileAndPublish(root: string, entrypoint: string, cached: string) {
+  await evict({ root, incoming: true });
+  const scratch = await mkdtemp(path.join(root, 'build-'));
+  try {
+    const staged = path.join(scratch, 'binary');
+    await compile(entrypoint, staged);
+    await publishByRename(staged, cached);
+  } finally {
+    await rm(scratch, { recursive: true, force: true });
+  }
+}
+
 /**
  * A `buildBinary` that compiles each entrypoint once and copies it afterwards.
  *
@@ -323,34 +345,21 @@ export function cachedBuildBinary(input: {
      */
     const digest = await sourceDigest(input.sourceRoot);
     const cached = path.join(root, `${path.basename(entrypoint, '.ts')}-${digest}.bin`);
-    const built = await stat(cached).catch(() => null);
-    if (built) {
-      /* Touched on use, so eviction below drops what nothing has asked for. */
-      await utimes(cached, new Date(), new Date()).catch(() => undefined);
-      /*
-       * Touched first, then planned over: the entry about to be copied is the
-       * most recently used one in the directory and cannot be the entry the
-       * plan drops.
-       */
-      await evict({ root, incoming: false });
-    }
-    if (!built) {
-      await mkdir(root, { recursive: true });
-      await evict({ root, incoming: true });
-      /*
-       * Built privately and published by atomic rename: several test files
-       * reach this concurrently after an edit, each builds its own, and any
-       * winner's bytes are equivalent because they came from the same sources.
-       */
-      const scratch = await mkdtemp(path.join(root, 'build-'));
-      try {
-        const staged = path.join(scratch, 'binary');
-        await compile(entrypoint, staged);
-        await rename(staged, cached);
-      } finally {
-        await rm(scratch, { recursive: true, force: true });
-      }
-    }
+    /*
+     * Several test files reach one name together after an edit: the first holds it and
+     * compiles, the others wait for the published binary (`buildOnceUnderHold`, the protocol
+     * of `publishOnce`, here for one file the eviction below counts).
+     */
+    await buildOnceUnderHold({
+      hold: `${cached}.hold`,
+      reuse: () => reuseCompiled(root, cached),
+      build: () => compileAndPublish(root, entrypoint, cached),
+      holdLimitMs: COMPILE_HOLD_LIMIT_MS,
+      expired: (holder) =>
+        new Error(
+          `compiled-binary-hold-expired: ${cached}.hold is held by ${holder ?? 'a process that named no pid'} and ${cached} was never published`,
+        ),
+    });
     await mkdir(path.dirname(destination), { recursive: true });
     await copyFile(cached, destination);
   };

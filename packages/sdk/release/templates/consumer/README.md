@@ -182,7 +182,7 @@ rewrite, and a project-owned deploy layout is preserved.
 **4. Keep the version out of the release boundary.**
 
 ```ts
-✅ identityFiles: ['bun.lock', '.devkit/dependencies.json']
+✅ identityFiles: ['bun.lock', 'scripts/release/bun.lock', '.devkit/dependencies.json']
 ❌ identityFiles: ['.devkit/archives/stitchdevkit-0.2.26.tgz']
 ```
 

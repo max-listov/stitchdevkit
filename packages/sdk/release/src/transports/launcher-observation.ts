@@ -14,6 +14,7 @@ import { releaseRuntimeRoot } from '../contract/project-schema.ts';
 import { LauncherProgressReport } from './launcher-progress-report.ts';
 import { portableNodeScript } from './portable-userland.ts';
 import { buildRemoteShellCommand } from './remote-shell.ts';
+import { targetSsh } from './target-ssh.ts';
 
 export class LauncherObservationError extends Error {
   constructor(
@@ -47,6 +48,14 @@ function refusalReason(evidence: LauncherObservation): string {
 /** What one observation may carry, stderr included: the runner bounds both streams together. */
 const OBSERVATION_MAX_BYTES = 32_768;
 
+/** The node answered more than an observation may hold: a refusal, never a node caught mid-write. */
+export class LauncherObservationOversized extends Error {
+  constructor(options: { cause: unknown }) {
+    super('launcher-observation-oversized', options);
+    this.name = 'LauncherObservationOversized';
+  }
+}
+
 export async function readRemoteLauncher(input: {
   config: ReleaseDeployConfig;
   invocationId: string;
@@ -61,27 +70,25 @@ export async function readRemoteLauncher(input: {
     input.invocationId,
   );
   try {
+    const remote = await targetSsh({
+      ssh: input.ssh,
+      target: input.config.project,
+      remote: buildRemoteShellCommand([
+        'bash',
+        '-c',
+        launcherObservationNodeScript(),
+        'launcher-observation',
+        root,
+        input.invocationId,
+        input.sha,
+        String(input.progressFrom ?? 0),
+      ]),
+    });
     const result = await runFiniteCommand({
-      argv: [
-        input.ssh,
-        input.config.project.sshHost,
-        buildRemoteShellCommand([
-          'bash',
-          '-c',
-          launcherObservationNodeScript(),
-          'launcher-observation',
-          root,
-          input.invocationId,
-          input.sha,
-          String(input.progressFrom ?? 0),
-        ]),
-      ],
+      argv: [remote.command, ...remote.args],
       cwd: input.config.projectRoot,
       environment: 'ambient',
-      descendants: {
-        leave:
-          'an ssh ControlPersist master from the operator configuration serves the next connection',
-      },
+      descendants: remote.descendants,
       output: { capture: { maxBytes: OBSERVATION_MAX_BYTES } },
       timeoutMs: input.timeoutMs,
     });
@@ -92,7 +99,7 @@ export async function readRemoteLauncher(input: {
   } catch (error) {
     if (overranCommandBound(error, 'timeout')) return null;
     if (overranCommandBound(error, 'output-budget'))
-      throw new Error('launcher-observation-oversized', { cause: error });
+      throw new LauncherObservationOversized({ cause: error });
     throw error;
   }
 }
@@ -128,6 +135,9 @@ export async function observeDirectReleaseInvocation(input: {
   }
 }
 
+/** The first wait between two reads of a launcher's evidence; it doubles up to the poll interval. */
+export const OBSERVATION_FIRST_WAIT_MS = 100;
+
 async function observeUntilVerdict(
   input: Parameters<typeof observeDirectReleaseInvocation>[0],
   report: LauncherProgressReport,
@@ -144,6 +154,14 @@ async function observeUntilVerdict(
   const interval = input.pollIntervalMs ?? 1000;
   if (!Number.isFinite(interval) || interval < 1 || interval > 10_000)
     throw new Error('invalid-observation-interval');
+  /*
+   * The wait between two reads starts short and doubles up to `interval` while nothing changes, and
+   * starts short again after the node handed over new events. A fixed second cost every release half
+   * a second on average after its verdict was already on the node; a long release still settles at
+   * one read a second.
+   */
+  const firstWait = Math.min(OBSERVATION_FIRST_WAIT_MS, interval);
+  let wait = firstWait;
   let unavailableSince: number | null = null;
   let acceptedSince: number | null = null;
   let last: LauncherObservation | null = null;
@@ -160,8 +178,16 @@ async function observeUntilVerdict(
             progressFrom: report.cursor,
           }));
       if (evidence !== null) evidence = LauncherObservationSchema.parse(evidence);
-    } catch {
-      throw new LauncherObservationError('observation-unavailable', last);
+    } catch (error) {
+      /*
+       * An answer that does not parse is the node caught mid-write, the way a non-zero exit is a
+       * node that could not answer: both are unavailable for now, inside the same 30 s. Read every
+       * 100 ms, a release finishing its evidence was caught half-written beside other runs and
+       * refused although its engine had verified. An oversized answer stays a refusal at once.
+       */
+      if (error instanceof LauncherObservationOversized)
+        throw new LauncherObservationError('observation-unavailable', last);
+      evidence = null;
     }
     if (evidence === null) {
       unavailableSince ??= now();
@@ -176,7 +202,10 @@ async function observeUntilVerdict(
       last = evidence;
       unavailableSince = null;
       // The verdict waits for every event before it: the node hands them over a window at a time.
-      if (report.take(evidence)) continue;
+      if (report.take(evidence)) {
+        wait = firstWait;
+        continue;
+      }
       if (evidence.engine?.state === 'failed')
         throw new LauncherObservationError('engine-failed', evidence);
       if (evidence.launcher.state === 'terminal') {
@@ -197,7 +226,8 @@ async function observeUntilVerdict(
       } else if (!evidence.alive)
         throw new LauncherObservationError('launcher-lost', evidence);
     }
-    await sleep(Math.min(interval, Math.max(0, deadline - now())));
+    await sleep(Math.min(wait, Math.max(0, deadline - now())));
+    wait = Math.min(interval, wait * 2);
   }
   throw new LauncherObservationError('observation-unavailable', last);
 }

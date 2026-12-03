@@ -2,6 +2,13 @@ import { readFile, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
 import { passportProjectOf } from '../release/src/product/passport-project.ts';
+import {
+  parseQueueWrapperStep,
+  type QueueWrapperInfo,
+  splitTopLevelShellSteps,
+  stripLeadingPrefixes,
+  tokenizeShellStep,
+} from './doctor-run-queue-shell.ts';
 
 const RunQueueScriptIssueReasonSchema = z.enum([
   'bypass-observe-only',
@@ -68,92 +75,223 @@ function isHeavyScriptName(name: string): boolean {
   return /^(?:check|test|build|gate|quality|verify):/u.test(name);
 }
 
-function hasQueueWrapper(command: string): boolean {
-  return (
-    /(?:^|[\s&;|(])(?:bunx\s+|bun\s+(?:--no-env-file\s+)?(?:\.\/node_modules\/\.bin\/)?)?(?:devkit-run|devkit\s+run)\b/u.test(
-      command,
-    ) || /(?:^|[\s&;|(])devkit-verify\b/u.test(command)
-  );
+/** Trivial shell plumbing and pipe sinks allowed beside an admitted step in a mixed chain. */
+const TRIVIAL_PLUMBING_COMMANDS = new Set([
+  ':',
+  '[',
+  'awk',
+  'cat',
+  'cd',
+  'chmod',
+  'cp',
+  'cut',
+  'date',
+  'echo',
+  'export',
+  'false',
+  'grep',
+  'head',
+  'jq',
+  'ln',
+  'ls',
+  'mkdir',
+  'mv',
+  'printf',
+  'pwd',
+  'rg',
+  'rm',
+  'rmdir',
+  'sed',
+  'set',
+  'sleep',
+  'sort',
+  'tail',
+  'tee',
+  'test',
+  'touch',
+  'tr',
+  'true',
+  'uniq',
+  'unset',
+  'wc',
+]);
+
+const RUNNER_SCRIPT_PATTERN = /(?:^|\/)runner\.(?:ts|js)$/u;
+const SCRIPT_FILE_PATTERN = /(?:\/|\.(?:[cm]?[jt]sx?)$)/u;
+
+type StepKind = 'admitted' | 'benign' | 'observe-only' | 'uncovered';
+
+type ClassifiedStep = {
+  kind: StepKind;
+  raw: string;
+  wrapper: QueueWrapperInfo | null;
+};
+
+type ScriptAnalysis = {
+  steps: ClassifiedStep[];
+  wrappers: QueueWrapperInfo[];
+  hasAdmittedStep: boolean;
+  hasObserveOnly: boolean;
+  uncoveredSteps: string[];
+};
+
+function firstNonFlag(tokens: readonly string[]): string | undefined {
+  return tokens.find((token) => !token.startsWith('-'));
 }
 
-function usesObserveOnly(command: string): boolean {
-  return hasQueueWrapper(command) && /(?:^|\s)--observe-only(?:\s|$)/u.test(command);
-}
-
-/** Extracts an explicit `--project` passed to `devkit-run` / `devkit run` (before `--`). */
-function extractWrapperProjectFlag(command: string): string | null {
-  const wrapperStart = command.search(/(?:^|[\s&;|(])(?:devkit-run|devkit\s+run)\b/u);
-  if (wrapperStart === -1) return null;
-  const fromWrapper = command.slice(wrapperStart);
-  const separator = fromWrapper.search(/\s--(?:\s|$)/u);
-  const wrapperSegment = separator === -1 ? fromWrapper : fromWrapper.slice(0, separator);
-  const match = wrapperSegment.match(/(?:^|\s)--project(?:=|\s+)([a-z0-9][a-z0-9-]*)/u);
-  return match?.[1] ?? null;
+function classifyBunRunStep(
+  args: readonly string[],
+  rawStep: string,
+  scripts: Readonly<Record<string, string>>,
+  seen: ReadonlySet<string>,
+): ClassifiedStep {
+  let targetIndex: number | undefined;
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i];
+    if (arg === undefined) break;
+    if (
+      arg === '--filter' ||
+      arg === '-F' ||
+      arg === '--workspaces' ||
+      arg === '--workspace' ||
+      arg.startsWith('--filter=')
+    ) {
+      return { kind: 'uncovered', raw: rawStep, wrapper: null };
+    }
+    if (arg === '--cwd' || arg === '--env-file' || arg === '--config') {
+      i += 1;
+      continue;
+    }
+    if (arg === '--') {
+      targetIndex = i + 1;
+      break;
+    }
+    if (arg.startsWith('-')) continue;
+    targetIndex = i;
+    break;
+  }
+  const target = targetIndex === undefined ? undefined : args[targetIndex];
+  if (target === undefined || targetIndex === undefined) {
+    return { kind: 'uncovered', raw: rawStep, wrapper: null };
+  }
+  if (Object.hasOwn(scripts, target)) {
+    if (seen.has(target)) return { kind: 'uncovered', raw: rawStep, wrapper: null };
+    const nextSeen = new Set(seen);
+    nextSeen.add(target);
+    const delegated = analyzeScriptCommand(scripts[target] ?? '', scripts, nextSeen);
+    if (delegated.hasObserveOnly || delegated.uncoveredSteps.length > 0) {
+      return { kind: 'uncovered', raw: rawStep, wrapper: null };
+    }
+    return {
+      kind: delegated.hasAdmittedStep ? 'admitted' : 'benign',
+      raw: rawStep,
+      wrapper: null,
+    };
+  }
+  if (SCRIPT_FILE_PATTERN.test(target)) {
+    return { kind: 'uncovered', raw: rawStep, wrapper: null };
+  }
+  return classifyCommandTokens(args.slice(targetIndex), rawStep, scripts, seen);
 }
 
 /**
- * Detects `devkit-run` / `devkit run` invocations without `--plan` that wrap a compound
- * `sh -c 'a && b'` (or `bash`/`zsh` `-c` with `&&`/`;`) command chain.
+ * Single unified classification rule for direct command invocation, unwrapped `bunx`/`bun x`
+ * calls, and `bun run <bin>` calls whose target is not in `package.json` `scripts`.
  */
-function hasCompoundShellWithoutPlan(command: string): boolean {
-  const wrapperStart = command.search(/(?:^|[\s&;|(])(?:devkit-run|devkit\s+run)\b/u);
-  if (wrapperStart === -1) return false;
-  const fromWrapper = command.slice(wrapperStart);
-  const separatorMatch = /\s--(?:\s|$)/u.exec(fromWrapper);
-  if (separatorMatch === null) return false;
-  const wrapperSegment = fromWrapper.slice(0, separatorMatch.index);
-  if (/(?:^|\s)--plan(?:=|\s)/u.test(wrapperSegment)) return false;
-  const payload = fromWrapper
-    .slice(separatorMatch.index + separatorMatch[0].length)
-    .trim();
-  const shellMatch =
-    /^(?:\/usr\/bin\/env\s+)?(?:\/(?:usr\/)?bin\/)?(?:sh|bash|zsh)\s+-(?:[A-Za-z]*c[A-Za-z]*)\s+(['"])([\s\S]+?)\1/u.exec(
-      payload,
-    );
-  const body = shellMatch?.[2];
-  if (body === undefined) return false;
-  return /\S\s*(?:&&|;)\s*\S/u.test(body);
-}
-
-function invokesSelfAdmittingRunner(command: string): boolean {
-  return /\brunner\.(?:ts|js)\s+(?:check|gate)\b/u.test(command);
-}
-
-function invokedPackageScripts(command: string): string[] {
-  const names: string[] = [];
-  for (const match of command.matchAll(/\bbun\s+run\s+([A-Za-z0-9:_-]+)/gu)) {
-    const name = match[1];
-    if (name && !name.startsWith('-')) names.push(name);
+function classifyCommandTokens(
+  effective: readonly string[],
+  rawStep: string,
+  scripts: Readonly<Record<string, string>>,
+  seen: ReadonlySet<string>,
+): ClassifiedStep {
+  const first = effective[0];
+  if (first === undefined) {
+    return { kind: 'benign', raw: rawStep, wrapper: null };
   }
-  return names;
+
+  const wrapper = parseQueueWrapperStep(effective);
+  if (wrapper !== null) {
+    return {
+      kind: wrapper.observeOnly ? 'observe-only' : 'admitted',
+      raw: rawStep,
+      wrapper,
+    };
+  }
+
+  const base = path.basename(first);
+  if (base === 'devkit-verify') {
+    return { kind: 'admitted', raw: rawStep, wrapper: null };
+  }
+  if (base === 'devkit-release') {
+    const subcommand = firstNonFlag(effective.slice(1));
+    if (subcommand === 'check' || subcommand === 'gate') {
+      return { kind: 'admitted', raw: rawStep, wrapper: null };
+    }
+  }
+  if (base === 'bun' || base === 'node') {
+    const scriptArg = effective[1];
+    const subcommand = effective[2];
+    if (
+      scriptArg !== undefined &&
+      RUNNER_SCRIPT_PATTERN.test(scriptArg) &&
+      (subcommand === 'check' || subcommand === 'gate')
+    ) {
+      return { kind: 'admitted', raw: rawStep, wrapper: null };
+    }
+  }
+  if (base === 'bun') {
+    if (effective[1] === 'run') {
+      return classifyBunRunStep(effective.slice(2), rawStep, scripts, seen);
+    }
+    if (effective[1] === '--version' || effective[1] === '-v') {
+      return { kind: 'benign', raw: rawStep, wrapper: null };
+    }
+    return { kind: 'uncovered', raw: rawStep, wrapper: null };
+  }
+  if (TRIVIAL_PLUMBING_COMMANDS.has(base)) {
+    return { kind: 'benign', raw: rawStep, wrapper: null };
+  }
+  return { kind: 'uncovered', raw: rawStep, wrapper: null };
 }
 
-function isSimpleScriptDelegation(command: string): boolean {
-  const trimmed = command.trim();
-  return /^bun\s+run\s+[A-Za-z0-9:_-]+(?:\s*&&\s*bun\s+run\s+[A-Za-z0-9:_-]+)*$/u.test(
-    trimmed,
+function classifyStep(
+  rawStep: string,
+  scripts: Readonly<Record<string, string>>,
+  seen: ReadonlySet<string>,
+): ClassifiedStep {
+  return classifyCommandTokens(
+    stripLeadingPrefixes(tokenizeShellStep(rawStep)),
+    rawStep,
+    scripts,
+    seen,
   );
 }
 
-function isAdmittedScript(
-  name: string,
+function analyzeScriptCommand(
+  command: string,
   scripts: Readonly<Record<string, string>>,
-  seen: Set<string> = new Set(),
-): boolean {
-  if (seen.has(name)) return false;
-  const command = scripts[name];
-  if (command === undefined) return false;
-  if (usesObserveOnly(command)) return false;
-  if (hasQueueWrapper(command)) return true;
-  if (invokesSelfAdmittingRunner(command)) return true;
-  if (isSimpleScriptDelegation(command)) {
-    const targets = invokedPackageScripts(command);
-    if (targets.length === 0) return false;
-    const nextSeen = new Set(seen);
-    nextSeen.add(name);
-    return targets.every((target) => isAdmittedScript(target, scripts, nextSeen));
+  seen: ReadonlySet<string>,
+): ScriptAnalysis {
+  const steps = splitTopLevelShellSteps(command).map((rawStep) =>
+    classifyStep(rawStep, scripts, seen),
+  );
+  const wrappers: QueueWrapperInfo[] = [];
+  let hasAdmittedStep = false;
+  let hasObserveOnly = false;
+  const uncoveredSteps: string[] = [];
+  for (const step of steps) {
+    if (step.wrapper !== null) wrappers.push(step.wrapper);
+    if (step.kind === 'admitted') hasAdmittedStep = true;
+    else if (step.kind === 'observe-only') hasObserveOnly = true;
+    else if (step.kind === 'uncovered') uncoveredSteps.push(step.raw);
   }
-  return false;
+  return {
+    steps,
+    wrappers,
+    hasAdmittedStep,
+    hasObserveOnly,
+    uncoveredSteps,
+  };
 }
 
 function isReleaseMetadataOnlyCheck(scriptName: string, command: string): boolean {
@@ -176,29 +314,32 @@ async function inspectProject(root: string): Promise<RunQueueProjectReport> {
     for (const [script, command] of Object.entries(scripts).sort(([a], [b]) =>
       a.localeCompare(b),
     )) {
-      if (hasQueueWrapper(command) && passportProject !== null) {
-        const declaredProject = extractWrapperProjectFlag(command);
-        if (declaredProject !== null) {
-          if (declaredProject === passportProject) {
-            findings.push({
-              script,
-              command,
-              severity: 'error',
-              reason: 'redundant-project-flag',
-              hint: `remove --project ${declaredProject} from "${script}" — DevKit reads identity.project from .passport.json automatically`,
-            });
-          } else {
-            findings.push({
-              script,
-              command,
-              severity: 'error',
-              reason: 'project-passport-mismatch',
-              hint: `--project ${declaredProject} in "${script}" contradicts .passport.json (${passportProject}); remove --project or align the passport`,
-            });
-          }
+      const analysis = analyzeScriptCommand(command, scripts, new Set([script]));
+      if (passportProject !== null) {
+        const seenProjectFindings = new Set<string>();
+        for (const wrapper of analysis.wrappers) {
+          const declaredProject = wrapper.project;
+          if (declaredProject === null) continue;
+          const reason =
+            declaredProject === passportProject
+              ? 'redundant-project-flag'
+              : 'project-passport-mismatch';
+          const key = `${reason}:${declaredProject}`;
+          if (seenProjectFindings.has(key)) continue;
+          seenProjectFindings.add(key);
+          findings.push({
+            script,
+            command,
+            severity: 'error',
+            reason,
+            hint:
+              reason === 'redundant-project-flag'
+                ? `remove --project ${declaredProject} from "${script}" — DevKit reads identity.project from .passport.json automatically`
+                : `--project ${declaredProject} in "${script}" contradicts .passport.json (${passportProject}); remove --project or align the passport`,
+          });
         }
       }
-      if (isHeavyScriptName(script) && usesObserveOnly(command)) {
+      if (isHeavyScriptName(script) && analysis.hasObserveOnly) {
         findings.push({
           script,
           command,
@@ -206,9 +347,8 @@ async function inspectProject(root: string): Promise<RunQueueProjectReport> {
           reason: 'bypass-observe-only',
           hint: `remove --observe-only so "${script}" enters the shared node queue`,
         });
-        continue;
       }
-      if (hasCompoundShellWithoutPlan(command)) {
+      if (analysis.wrappers.some((wrapper) => wrapper.compoundShellWithoutPlan)) {
         findings.push({
           script,
           command,
@@ -219,14 +359,24 @@ async function inspectProject(root: string): Promise<RunQueueProjectReport> {
       }
       if (!HEAVY_ROOT_SCRIPTS.has(script)) continue;
       if (isReleaseMetadataOnlyCheck(script, command)) continue;
-      if (isAdmittedScript(script, scripts)) continue;
-      findings.push({
-        script,
-        command,
-        severity: 'error',
-        reason: 'unwrapped-heavy-script',
-        hint: `wrap "${script}" with devkit-run or devkit run --label <name> --kind <kind> -- …`,
-      });
+      if (analysis.uncoveredSteps.length > 0) {
+        const stepList = analysis.uncoveredSteps.map((step) => `"${step}"`).join(', ');
+        findings.push({
+          script,
+          command,
+          severity: 'error',
+          reason: 'unwrapped-heavy-script',
+          hint: `wrap uncovered step(s) ${stepList} in "${script}" with devkit-run or devkit run --label <name> --kind <kind> -- …`,
+        });
+      } else if (!analysis.hasAdmittedStep && !analysis.hasObserveOnly) {
+        findings.push({
+          script,
+          command,
+          severity: 'error',
+          reason: 'unwrapped-heavy-script',
+          hint: `wrap "${script}" with devkit-run or devkit run --label <name> --kind <kind> -- …`,
+        });
+      }
     }
     return {
       root,

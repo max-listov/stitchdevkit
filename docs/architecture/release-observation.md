@@ -4,7 +4,7 @@ description: Stable identity, durable journal, lifecycle events, verified verdic
 type: architecture
 status: active
 created: 2026-08-22
-updated: 2026-12-02 13:10 +08:00
+updated: 2026-12-03 13:15 +08:00
 ---
 
 # Release observation
@@ -605,7 +605,7 @@ Both old address and cursor must be retained as expired, their original opaque b
 and the exact current owner record must reproduce `sourceDigest`. The result preserves the
 requested reference and returns `node-release-artifact-relocation/v1` with the old and current
 addresses. Foreign identity, cursor, log/receipt digest or source cannot obtain relocation.
-These pure request/proof schemas are exported by `stitchdevkit/release/read-only/contracts`.
+These pure request/proof schemas (`NodeReleaseArtifactOriginSchema`, `NodeReleaseArtifactRelocationSchema`) are exported by `stitchdevkit/release/read-only`.
 
 Publication producers retain the first occurrence timestamp when retrying the same transition.
 Task-result publication retries compare every frozen build and registry binding, retain the first
@@ -752,7 +752,12 @@ The boundary is never derived from a timestamp alone. A damaged event, a foreign
 proof or unknown index fields give a typed `refused`.
 
 Execute takes the locks in the order catalog → owner journal → node index and recomputes the preview.
-A change of any input gives `stale-preview`. The result is published by one fsync/atomic rename of the
+A change of any input gives `stale-preview`. Before publishing the updated index, execute validates
+every recovered event against any existing `source-evidence/<dedupeKey>.json` artifact (refusing on a
+digest conflict before writing anything) and atomically writes the missing or reconstructed source
+evidence from the exact raw owner journal record, so `node-release-observation-read` with
+`includeSourceEvidence: true` and `verifyNodeSourceEvidence` succeed immediately without waiting for a
+separate reconcile pass. The result is published by one fsync/atomic rename of the
 index: a failure before the rename leaves the previous index, after it an entirely new one exists. A
 control turns into the original event with the same sequence/cursor, keeping the original control in
 `recovery`. If the event is already in the index, the control stays as a resolved audit record and no
@@ -760,10 +765,39 @@ longer blocks reading; the reader passes it without delivering the event again. 
 checkpoints, the owner journal and the original cutover receipt are not rewritten. A repeated execute
 without new changes returns `unchanged`.
 
+When a deployment was renamed by moving its runtime journal and retiring the old identity without an
+identity-cutover receipt, the retained prefix of `source-identity-mismatch` controls is recovered by the
+paired owner commands:
+
+```bash
+apps observation-retired-source-preview \
+  --source-project OLD_PROJECT --source-deployment DEPLOYMENT --source-environment ENV \
+  --target-project NEW_PROJECT --target-deployment DEPLOYMENT --target-environment ENV
+apps observation-retired-source-recover \
+  --source-project OLD_PROJECT --source-deployment DEPLOYMENT --source-environment ENV \
+  --target-project NEW_PROJECT --target-deployment DEPLOYMENT --target-environment ENV \
+  --request-id REQUEST_UUID --expected-preview-digest PREVIEW_DIGEST
+```
+
+Preview and execute take locks in the same catalog → owner journal → node index order and read the
+source's retirement receipt without acquiring the retirement lock. Recovery requires the target to be in
+the catalog, the source to be absent from the catalog with a complete deployment retirement receipt
+covering every retirement step, an inactive and unaccepted source checkpoint whose `ownerCursor` pins
+`throughCursor`, a target checkpoint already at or past `throughCursor` on the resolved target runtime
+root, and the retained owner journal prefix through `throughCursor` whose every record belongs to the
+source identity and occurred at or before `retirement.completedAt`. Historical retained events rebound to
+the target root accept projections matching `statableProjectionDigests`. Any record carrying the retired
+source identity after `throughCursor` remains `source-identity-mismatch`. Source evidence artifacts are
+validated and persisted before the atomic index replacement using the same schema and conflict rules as
+cutover recovery.
+
 Recovery restores only proven identity-mismatch controls. Retention gaps and other
 damage stay visible. The owner journal is bounded to 100 000 retained entries per preview;
-exceeding it does not turn into partial success. The proof of the old boundary is kept in the index
-and used after a restart. Before recovery all writers of this index must support 0.169.0:
+exceeding it does not turn into partial success. For cutover recovery, the proof of the old boundary is
+kept in the index (`state.cutoverHistory`) and used after a restart. Retired-source recovery writes no
+extra boundary field into `index.json` (preserving compatibility with existing node readers) and relies
+on the target checkpoint's `ownerCursor >= throughCursor` and the resolved controls across restarts.
+Before recovery all writers of this index must support 0.169.0:
 older writers drop fields unknown to them when writing. Production recovery and the check of
 consumer cursor movement are performed after this version is installed; a local preview does not replace
 them.

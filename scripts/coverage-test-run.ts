@@ -15,7 +15,7 @@ import {
   summarizeCompilerSlotLog,
 } from '../packages/sdk/src/compiler-admission.ts';
 import { COMPILER_THREADS_ENVIRONMENT } from '../packages/sdk/src/compiler-threads.ts';
-import { LIBRARY_EMIT_CACHE_ENVIRONMENT } from '../packages/sdk/src/package-library-emit-cache.ts';
+import { LIBRARY_BUILD_CACHE_ENVIRONMENT } from '../packages/sdk/src/package-library-emit-cache.ts';
 import { RUN_PROGRESS_ENVIRONMENT } from '../packages/sdk/src/run-progress-contract.ts';
 import { timedFixture } from '../test/fixtures/fixture-timing.ts';
 import { failedTestDiagnostics } from './coverage-failures.ts';
@@ -103,11 +103,12 @@ export function testWorkers(
  * run a third more files at once on the same idle cores. What bounds them is memory, 3.15 GiB of
  * anonymous memory at twelve workers of the run's 7 GiB. The gate's wave line
  * (`gate-wave-usage.ts`) reports both numbers for every whole run; it is what this is lowered by.
- * At four workers for three cores (16) a whole run of 0.298.0 kept 9 of 12 cores busy in the lanes
- * with 4.55 GiB of anonymous memory of the run's 9 GiB, and the installed lane was its files over
- * its workers (1360 s over 10 in 139 s): five for three gives it two more.
+ * Five for three (20) was measured and is not used: the lanes took the same 155-160 s as at
+ * sixteen, and with eight native workers the native negative controls that race real PM2, cgroup
+ * and Chromium timing admitted what they refuse in two whole runs of six (an occupied predecessor
+ * port, an unknown cgroup member during maintenance).
  */
-const LANE_WORKERS_PER_CORE = 5 / 3;
+const LANE_WORKERS_PER_CORE = 4 / 3;
 /**
  * The native lane's part of the lanes' workers: its files' share of the lanes' file time (754 s of
  * 1900 s in a whole gate run), so the two lanes end together.
@@ -234,14 +235,15 @@ export function isolatedTestEnvironment(
           DEVKIT_NODE_ROOT: path.join(scratchRoot, 'node-root'),
           DEVKIT_REFUSE_REAL_NODE_ROOT: '1',
           /*
-           * One compilation per library input for the whole run; named by content, dies with it.
-           * Inside the gates the run is the gate run: `prepare:sdk` has already compiled the library
-           * every qualified pack of the same source compiles, and a stage's own empty cache made each
-           * of those compile it again (measured: a pack took 13 s cold and 5.4 s warm).
+           * One compilation per library input and one preparation per library tree for the whole
+           * run; named by content, dies with it. Inside the gates the run is the gate run:
+           * `prepare:sdk` has already prepared the library every qualified pack of the same source
+           * prepares, and a stage's own empty cache made each of those compile it again (measured:
+           * a pack took 13 s cold and 5.4 s warm, and 0.7 s once the preparation was kept too).
            */
-          [LIBRARY_EMIT_CACHE_ENVIRONMENT]: path.join(
+          [LIBRARY_BUILD_CACHE_ENVIRONMENT]: path.join(
             base[GATE_SCRATCH_ENVIRONMENT] || scratchRoot,
-            'library-emit-cache',
+            'library-build-cache',
           ),
           /*
            * The compilers of the whole gate run share its places, whichever stage or worker starts

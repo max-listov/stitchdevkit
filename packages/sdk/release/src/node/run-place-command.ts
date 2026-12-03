@@ -41,6 +41,8 @@ export async function runInNodePlace(input: {
   kind?: RunProgressKind;
   /** The task the run is for, as the caller names it. */
   task?: string;
+  /** Optional smaller memory ceiling in MiB (bounded by the node envelope policy). */
+  memoryMb?: number;
   argv: readonly [string, ...string[]];
   runtimeMaxSeconds?: number;
   wait?: NodeRunWait;
@@ -58,6 +60,7 @@ export async function runInNodePlace(input: {
     ...(input.projectId === undefined ? {} : { projectId: input.projectId }),
     ...(input.kind === undefined ? {} : { kind: input.kind }),
     ...(input.task === undefined ? {} : { task: input.task }),
+    ...(input.memoryMb === undefined ? {} : { memoryMb: input.memoryMb }),
     ...(input.runtimeMaxSeconds === undefined
       ? {}
       : { runtimeMaxSeconds: input.runtimeMaxSeconds }),

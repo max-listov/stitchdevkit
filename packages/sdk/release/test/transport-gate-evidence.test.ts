@@ -401,7 +401,11 @@ describe('transport gate evidence', () => {
           projectRoot: fixture.publisherRoot,
           executing: 'source',
         }),
-        runnerFile: import.meta.path,
+        runner: {
+          project,
+          projectRoot: fixture.publisherRoot,
+          runnerEntrypoint: import.meta.path,
+        },
         startedAt: new Date(),
         environment: {},
       }),
@@ -416,7 +420,11 @@ describe('transport gate evidence', () => {
         projectRoot: fixture.publisherRoot,
         executing: 'source',
       }),
-      runnerFile: import.meta.path,
+      runner: {
+        project,
+        projectRoot: fixture.publisherRoot,
+        runnerEntrypoint: import.meta.path,
+      },
       startedAt: new Date(),
       environment: HOSTED_ENVIRONMENT,
     });

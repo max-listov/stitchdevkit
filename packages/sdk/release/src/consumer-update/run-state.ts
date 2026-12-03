@@ -17,6 +17,7 @@ import {
 } from '../../../src/index.ts';
 import type { readHostAppsProfile } from '../host-apps/profile.ts';
 import type { readGithubReleaseHead } from '../node/update/source-github-releases.ts';
+import type { readNodeZone } from '../node/zone.ts';
 import type { ConsumerChanges } from './breaking-changes.ts';
 import type { ConsumerUpdateChild, startConsumerUpdateChild } from './child.ts';
 import {
@@ -55,6 +56,8 @@ export interface ConsumerUpdateRunInput {
   readOriginHost?: typeof readOriginHostLabel;
   readOriginIssuer?: typeof readOriginIssuerNode;
   wire?: (options: Parameters<typeof createWireClient>[0]) => ConsumerUpdateWire;
+  /** The machine's zone, read before an issuer on another node is asked. */
+  readZone?: typeof readNodeZone;
   spawn?: typeof startConsumerUpdateChild;
   /** The pause before an issuer that asked to be asked again is; cancellation ends it. */
   pause?: (ms: number, signal?: AbortSignal) => Promise<void>;

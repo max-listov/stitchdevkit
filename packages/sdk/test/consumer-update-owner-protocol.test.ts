@@ -11,6 +11,7 @@ import {
 import {
   assertTargetReadsConsumer,
   type ConsumerUpdateDeclaration,
+  ConsumerUpdateDeclarationSchema,
   MINIMUM_CONSUMER_RELEASE,
   type OwnerProtocol,
   ownerProtocolOf,
@@ -19,6 +20,7 @@ import {
   AuthorPackageSchema,
   packedPackageMetadata,
 } from '../src/packed-package-metadata.ts';
+import { ReleaseVersionSchema } from '../src/release-version.ts';
 import { CURRENT_OWNER_PROTOCOL } from './fixtures/current-owner-protocol.ts';
 import { Frozen0234AdmissionResponseSchema } from './fixtures/frozen-owner-reader-0-234-0.ts';
 
@@ -83,6 +85,44 @@ test.each([
 ])('a declaration this controller cannot read is no protocol: %j', (declaration) => {
   expect(ownerProtocolOf({ version: '0.239.0', archive: { declaration } })).toBeNull();
 });
+
+test.each(['0.0.0', '1.2.3', '0.299.0'])(
+  'valid release version %s passes ReleaseVersionSchema and ConsumerUpdateDeclarationSchema',
+  (version) => {
+    expect(ReleaseVersionSchema.safeParse(version).success).toBe(true);
+    const declaration = { ownerProtocol: 'v2', readsConsumersFrom: version };
+    const parsed = ConsumerUpdateDeclarationSchema.safeParse(declaration);
+    expect(parsed.success).toBe(true);
+    expect(ownerProtocolOf({ version: '0.299.0', archive: { declaration } })).toEqual({
+      ownerProtocol: 'v2',
+      readsConsumersFrom: version,
+    });
+  },
+);
+
+test.each([
+  '01.2.3',
+  '1.02.3',
+  '1.2.03',
+  '00.0.0',
+  '1.2.3-rc.1',
+  '1.2.3+build.1',
+  '1.2.3-alpha.1+001',
+])(
+  'non-canonical release version %s fails ConsumerUpdateDeclarationSchema at readsConsumersFrom before compatibility comparison',
+  (version) => {
+    expect(ReleaseVersionSchema.safeParse(version).success).toBe(false);
+    const declaration = { ownerProtocol: 'v2', readsConsumersFrom: version };
+    const parsed = ConsumerUpdateDeclarationSchema.safeParse(declaration);
+    expect(parsed.success).toBe(false);
+    if (!parsed.success) {
+      expect(parsed.error.issues.map((issue) => issue.path)).toContainEqual([
+        'readsConsumersFrom',
+      ]);
+    }
+    expect(ownerProtocolOf({ version: '0.299.0', archive: { declaration } })).toBeNull();
+  },
+);
 
 test('a declaration is the answer for the release that makes it, over the frozen record', () => {
   const declaration: ConsumerUpdateDeclaration = {

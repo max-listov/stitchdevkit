@@ -2,14 +2,8 @@ import path from 'node:path';
 import { z } from 'zod';
 import { RELEASE_STATE_ROOT_ENV } from '../application-state-root.ts';
 import { ambientEnvironmentWith } from '../command.ts';
-import { devkitVersion } from '../devkit-version.ts';
 import { readTextOrNull } from '../fs-presence.ts';
-import {
-  type GateAttestation,
-  gateReuseRefusal,
-  publishGateAttestation,
-  readGateAttestation,
-} from '../gate-attestation.ts';
+import { type GateAttestation, publishGateAttestation } from '../gate-attestation.ts';
 import {
   captureGateFreshnessProof,
   type GateFreshnessProof,
@@ -23,8 +17,9 @@ import { gateSource } from './attestation-check.ts';
 import { gateInputDigest } from './digests.ts';
 import { VERIFY_ACTIVE_ENV, withGateLock } from './gate-lock.ts';
 import { gateLockPath } from './gate-lock-paths.ts';
+import { excludedFromDigest, gateReuseDecision } from './gate-reuse.ts';
 import { openGateRun } from './gate-witness.ts';
-import { currentGateToolIdentity, excludedFromDigest, loadSelf } from './inspect.ts';
+import { type LoadedSelf, loadSelf } from './inspect.ts';
 import { consumerShellCommand } from './support.ts';
 
 const PassportProjectSchema = z.object({
@@ -77,6 +72,55 @@ export type VerifySelfResult = {
   dependencies: string[];
 };
 
+/** The consumer's gate declaration and installed release, refused before anything runs. */
+async function loadVerifiable(input: {
+  root: string;
+  publicKeyPem?: string;
+  environment?: Readonly<Record<string, string | undefined>>;
+}): Promise<LoadedSelf> {
+  const loaded = await loadSelf(
+    input.root,
+    input.publicKeyPem === undefined ? {} : { publicKeyPem: input.publicKeyPem },
+  );
+  if (loaded.releaseError) {
+    throw new Error(`Installed release is not accepted: ${loaded.releaseError.message}`);
+  }
+  if ((input.environment ?? Bun.env)[VERIFY_ACTIVE_ENV] === loaded.attestationPath) {
+    throw new Error(
+      'verifySelf cannot run from its own declared gate; remove verifySelf from gate.commands because the outer verification already executes that gate',
+    );
+  }
+  return loaded;
+}
+
+const REUSED_REASON = 'gate inputs, commands and runtime are unchanged';
+
+/**
+ * Whether a recorded run already stands for this tree, decided before anything waits for the node's
+ * run place: reusing it is reading, not a heavy run. Nothing is written and no lock is taken; a run
+ * that is needed is started through the place, and that run decides again under the gate lock.
+ */
+export async function reusedGateBeforePlace(input: {
+  root: string;
+  publicKeyPem?: string;
+}): Promise<ReusedGate | { gates: 'needs-run'; reason: string }> {
+  const loaded = await loadVerifiable(input);
+  const decision = await gateReuseDecision(loaded);
+  if (decision.refusal !== null) return { gates: 'needs-run', reason: decision.refusal };
+  return reusedGate(loaded, decision.attestation);
+}
+
+type ReusedGate = VerifySelfResult & { gates: 'reused' };
+
+function reusedGate(loaded: LoadedSelf, attestation: GateAttestation): ReusedGate {
+  return {
+    gates: 'reused',
+    reason: REUSED_REASON,
+    gateDigest: attestation.gateDigest,
+    dependencies: loaded.dependencies.map((entry) => entry.name),
+  };
+}
+
 /**
  * Run this consumer's gate at most once and record the run on this machine.
  *
@@ -95,20 +139,8 @@ export async function verifySelf(input: {
   environment?: Readonly<Record<string, string | undefined>>;
 }): Promise<VerifySelfResult> {
   const environment = input.environment ?? Bun.env;
-  const loaded = await loadSelf(
-    input.root,
-    input.publicKeyPem === undefined ? {} : { publicKeyPem: input.publicKeyPem },
-  );
-  if (loaded.releaseError) {
-    throw new Error(`Installed release is not accepted: ${loaded.releaseError.message}`);
-  }
-  if (Bun.env[VERIFY_ACTIVE_ENV] === loaded.attestationPath) {
-    throw new Error(
-      'verifySelf cannot run from its own declared gate; remove verifySelf from gate.commands because the outer verification already executes that gate',
-    );
-  }
+  const loaded = await loadVerifiable(input);
   const excludedPaths = excludedFromDigest(loaded);
-  const toolIdentity = await currentGateToolIdentity(loaded);
 
   return withGateLock(
     {
@@ -117,29 +149,13 @@ export async function verifySelf(input: {
       attestationPath: loaded.attestationPath,
     },
     async () => {
-      const gateDigest = await gateInputDigest({
-        root: loaded.root,
-        excludedPaths,
-        excludedPatterns: loaded.gate.impact.excludedPaths,
-      });
-      const stored = await readGateAttestation(loaded.attestationPath);
-      const refusal = gateReuseRefusal({
-        attestation: stored,
-        gateDigest,
-        commands: loaded.gate.commands,
-        toolIdentity,
-        devkitVersion: devkitVersion(),
-      });
+      const decision = await gateReuseDecision(loaded);
+      if (decision.refusal === null) return reusedGate(loaded, decision.attestation);
+      const { gateDigest, refusal, toolIdentity } = decision;
 
       let attestation: GateAttestation;
-      let gates: VerifySelfResult['gates'];
-      let reason: string;
       let proof: GateFreshnessProof | null = null;
-      if (refusal === null && stored) {
-        attestation = stored;
-        gates = 'reused';
-        reason = 'gate inputs, commands and runtime are unchanged';
-      } else {
+      {
         const startedAt = new Date().toISOString();
         /* Where the gate starts, named in git's terms beside the digest that decides reuse. */
         const source = await gateSource({
@@ -251,8 +267,6 @@ export async function verifySelf(input: {
           await run.close();
           await ownScratch?.release();
         }
-        gates = 'executed';
-        reason = refusal ?? 'no attestation recorded yet';
       }
 
       if (proof !== null) {
@@ -266,8 +280,8 @@ export async function verifySelf(input: {
       }
 
       return {
-        gates,
-        reason,
+        gates: 'executed',
+        reason: refusal,
         gateDigest: attestation.gateDigest,
         dependencies: loaded.dependencies.map((entry) => entry.name),
       };

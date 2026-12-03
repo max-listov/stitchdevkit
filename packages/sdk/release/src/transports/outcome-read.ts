@@ -13,6 +13,7 @@ import {
 } from '../engine/outcome-schema.ts';
 import { buildRemoteShellCommand } from './remote-shell.ts';
 import type { DeployMode } from './schemas.ts';
+import { targetSsh } from './target-ssh.ts';
 
 export async function readReleaseEvidenceFile(input: {
   config: ReleaseDeployConfig;
@@ -21,15 +22,17 @@ export async function readReleaseEvidenceFile(input: {
   ssh: string;
 }): Promise<string> {
   if (input.mode === 'local') return readFile(input.file, 'utf8');
+  const remote = await targetSsh({
+    ssh: input.ssh,
+    target: input.config.project,
+    remote: buildRemoteShellCommand(['cat', input.file]),
+  });
   return (
     await runStageCommand({
-      command: input.ssh,
-      args: [input.config.project.sshHost, buildRemoteShellCommand(['cat', input.file])],
+      command: remote.command,
+      args: remote.args,
       cwd: input.config.projectRoot,
-      descendants: {
-        leave:
-          'an ssh ControlPersist master from the operator configuration serves the next connection',
-      },
+      descendants: remote.descendants,
       timeoutMs: STAGE_QUERY_TIMEOUT_MS,
       output: { capture: { maxBytes: STAGE_OUTPUT_MAX_BYTES }, exit: 'require-zero' },
     })

@@ -13,6 +13,7 @@ import {
   type ObservationJournalRecord,
   readObservationJournal,
 } from '../observation-journal.ts';
+import type { ObservationSourceRecord } from '../observation-source-evidence.ts';
 import { digest, identityKey } from '../release-identity.ts';
 import type {
   ObservationCutoverHistory,
@@ -31,19 +32,30 @@ export class CutoverReceiptLimitError extends Error {
   }
 }
 
-export async function readCutoverJournal(
-  runtimeRoot: string,
-): Promise<ObservationJournalRecord[]> {
+export async function readCutoverJournalWithSources(runtimeRoot: string): Promise<{
+  records: ObservationJournalRecord[];
+  sourceRecords: ObservationSourceRecord[];
+}> {
   const records: ObservationJournalRecord[] = [];
+  const sourceRecords: ObservationSourceRecord[] = [];
   let afterCursor: string | null = null;
   while (true) {
     const page = await readObservationJournal({ runtimeRoot, afterCursor, limit: 500 });
     if (page.status !== 'ok') throw new Error(`cutover-journal-${page.status}`);
+    if (page.sourceRecords.length !== page.records.length)
+      throw new Error('cutover-journal-source-record-missing');
     records.push(...page.records);
+    sourceRecords.push(...page.sourceRecords);
     if (records.length > 100_000) throw new Error('cutover-journal-too-large');
-    if (page.complete) return records;
+    if (page.complete) return { records, sourceRecords };
     afterCursor = page.nextCursor;
   }
+}
+
+export async function readCutoverJournal(
+  runtimeRoot: string,
+): Promise<ObservationJournalRecord[]> {
+  return (await readCutoverJournalWithSources(runtimeRoot)).records;
 }
 
 export async function readIdentityCutoverReceipts(

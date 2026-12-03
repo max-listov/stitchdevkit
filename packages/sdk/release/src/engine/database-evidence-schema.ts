@@ -164,7 +164,15 @@ export const DatabaseMutationEvidenceSchema = z.object({
    */
   restorePoint: z.string().min(1).nullable().default(null),
   safety: z.array(MigrationSafetyEvidenceSchema).nullable().default(null),
-  maintenance: DatabaseMaintenanceEvidenceSchema.nullable().default(null),
+  /**
+   * The maintenance an attempt or a result archived, read as the journal reads it: its process
+   * proofs are opaque. They were judged when the release ran, by the rules of the engine that ran
+   * it, and an archive is history a node keeps for its retention — never a proof that authorizes
+   * anything now. Reading them by today's contract made one record of November, written in
+   * `pm2-maintenance-quiescence/v1`, and eight later ones whose stop evidence predates today's rules
+   * refuse the whole PM2 history of a node.
+   */
+  maintenance: DatabaseMaintenanceJournalSchema.nullable().default(null),
   transition: DatabaseTransitionPlanSchema.nullable().default(null),
   seedExecuted: z.boolean(),
   mutationPossible: z.boolean(),

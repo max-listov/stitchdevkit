@@ -3,13 +3,8 @@ import { z } from 'zod';
 import { GitShaSchema } from '../../../src/index.ts';
 import type { ReleaseDeployConfig } from '../contract/deploy-config.ts';
 import { releaseRuntimeRoot } from '../contract/project-schema.ts';
-import {
-  runStageCommand,
-  STAGE_OUTPUT_MAX_BYTES,
-  STAGE_QUERY_TIMEOUT_MS,
-} from '../engine/command.ts';
 import { ReleaseAttemptSchema } from '../engine/outcome-schema.ts';
-import { buildRemoteShellCommand } from './remote-shell.ts';
+import { readReleaseEvidenceFile } from './outcome-read.ts';
 import { runServingRunner } from './serving-runner.ts';
 
 const ServingReleaseVerificationSchema = z.strictObject({
@@ -57,19 +52,7 @@ export async function verifyServingRelease(input: {
   );
   const attempt = ReleaseAttemptSchema.safeParse(
     JSON.parse(
-      (
-        await runStageCommand({
-          command: ssh,
-          args: [config.project.sshHost, buildRemoteShellCommand(['cat', attemptPath])],
-          cwd: config.projectRoot,
-          descendants: {
-            leave:
-              'an ssh ControlPersist master from the operator configuration serves the next connection',
-          },
-          timeoutMs: STAGE_QUERY_TIMEOUT_MS,
-          output: { capture: { maxBytes: STAGE_OUTPUT_MAX_BYTES }, exit: 'require-zero' },
-        })
-      ).stdout,
+      await readReleaseEvidenceFile({ config, ssh, mode: 'direct', file: attemptPath }),
     ),
   );
   const ours =

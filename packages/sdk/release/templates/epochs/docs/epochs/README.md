@@ -206,7 +206,8 @@ the answer to "a month clean already". Records older than `startedAt` are not co
 | `epoch init` | lays these templates into the project |
 
 They run through the project scripts `epoch:status`, `epoch:context`, `epoch:open`, `epoch:check`,
-`epoch:due` (`bun scripts/release/epoch.ts <command>`). `devkit-quality epochs .` checks the
+`epoch:due` (`bun scripts/release/runner.ts epoch <command>`, or `devkit-release epoch <command>`
+for a project that keeps only its declaration). `devkit-quality epochs .` checks the
 format of the journals.
 
 ## Epochs

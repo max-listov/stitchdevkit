@@ -4,7 +4,7 @@ description: One declaration, verified producer artifacts and exact runtime bind
 type: architecture
 status: active
 created: 2026-10-12 10:55 +07:00
-updated: 2026-12-01 19:05 +08:00
+updated: 2026-12-03 03:10 +08:00
 ---
 
 # The single managed deployment contract
@@ -144,6 +144,60 @@ says nothing about their host, so they ask on their side. The receiver still exe
 gates that read the database, and their bounds take part in the delivery decision: a node without a build
 policy refuses such a gate with limits before `migrate`, not after the database has changed.
 
+## How DevKit enters a host over ssh
+
+Every `ssh`, `scp` and `rsync --rsh` DevKit starts — to the release target (`project.sshHost`), to the
+node an epoch command asks, to the signed store a node updates from, to the node a development build is
+delivered to (`scripts/dev-delivery`) — takes its options from one builder,
+`transports/target-ssh.ts`. The executable is still the caller's (`TransportExecutables` is where a test
+puts its stand-in); the options follow it and come before `--` and the host, so a command line value
+wins over whatever the machine's `~/.ssh/config` says for that host: ssh keeps the first value it obtains,
+and the command line is read first.
+
+- Forwarding is refused on every call: `ForwardAgent=no`, `ForwardX11=no`, `ClearAllForwardings=yes`,
+  `GSSAPIDelegateCredentials=no` and `Tunnel=no` (`ClearAllForwardings` removes `LocalForward`,
+  `RemoteForward` and `DynamicForward`; the agent, X11, delegated Kerberos credentials and the tun device
+  have options of their own). A target may belong to somebody else, and an agent forwarded to it lets root
+  there use every key the agent holds, on every machine those keys open, for as long as the session lasts.
+- DevKit multiplexes on its own masters only: `ControlMaster=auto`, `ControlPersist=120` and a
+  `ControlPath` in `/tmp/stitchdevkit-<uid>/ssh` (created `0700`; a link or another account's directory
+  is refused). A client that joins an existing master gets that master's session, so a master an
+  operator opened with agent forwarding hands the agent to a call that says `ForwardAgent=no` (proved on
+  a loopback sshd by `a-release-target-gets-no-forwarded-agent.test.ts`), and a master opened with the
+  operator's agent would let a release that is meant to use its own key ride on that authentication.
+  The directory is under `/tmp`, not the platform's temporary directory, because a unix socket path is
+  limited to about a hundred bytes. The repeated calls of one release reuse DevKit's master, which closes
+  itself two minutes after its last session; `scp` gives its own ssh `-oControlMaster=no` first, so it
+  joins that master and never opens one.
+- Every DevKit master authenticates on its own: no operator master stands in for it any more. An agent
+  must be connected when DevKit opens one, and a passphrase or a security key's touch is asked then. A
+  headless call (`BatchMode=yes`: an epoch command, a node update, a development delivery) cannot ask at
+  all and fails where it used to ride on a master the operator had opened.
+- `sshAgent: 'none'` in the release declaration adds `IdentityAgent=none`: no agent authenticates
+  DevKit to the target, so a release does not depend on whoever has an agent connected to the machine.
+  The machine's `Host` entry for the target must then name the key, with `IdentityFile` and
+  `IdentitiesOnly yes`; without them ssh offers the account's default `~/.ssh/id_*` instead, and the
+  release enters with whichever of those the target accepts. The key's path is a fact of the machine and
+  stays in its `Host` entry; the declaration holds only the policy. Absent, an agent may still
+  authenticate DevKit. A master opened with an agent is never shared with a call that refuses one: the
+  policy is part of the socket's name (`a-declared-agent-policy-reaches-the-ssh-a-release-starts.test.ts`
+  follows the field from a parsed declaration to the argv of a transport).
+- A hop the `Host` entry names (`ProxyJump`, `ProxyCommand`) is a second ssh OpenSSH starts with that
+  hop's own `Host` options, not DevKit's. It opens no session, so nothing is forwarded to it; but whether
+  it authenticates with an agent, and whether it joins an operator's master to the hop, is that entry's
+  decision: a target with `sshAgent: 'none'` behind a hop gives the hop its own `IdentityFile` and
+  `IdentityAgent none`.
+
+A step on the target that itself relied on the forwarded agent (a `git pull` over ssh on the server, run
+by a consumer's own script) no longer has one; such a host needs a key of its own for that step.
+`test/a-release-target-is-entered-only-through-one-ssh-builder.test.ts` reads the package sources and
+the repository's scripts and refuses, outside the builder, the shapes that start ssh, scp or sftp by
+hand: an executable or argv element that names one of them or the ssh host, shell text that runs one in
+an argv, the first argument of `spawn`/`exec*`/`execFile*`/`fork`, a name bound to such a value in the
+same file, rsync's `--rsh`, `-e` and `RSYNC_RSH`, and git's `GIT_SSH`, `GIT_SSH_COMMAND` and
+`core.sshCommand`. A value that arrives through a parameter or from another module is judged where it is
+written, not where it is used.
+
 ## Roles
 
 An application of several processes declares `roles[]`: a role has its own `entrypoint`, port name
@@ -225,9 +279,15 @@ The project keeps two things: a statically imported declaration (`scripts/releas
 `defineManagedApplicationRelease`) and a runner (`scripts/release/runner.ts`) that passes it
 and the arguments to `runReleaseProjectCommand` from `stitchdevkit/release`. The release tooling lives in
 `scripts/release` with its own `package.json` and `bun.lock`, and the DevKit archive lies in
-`.devkit/archives` outside git: the candidate identity by default is `bun.lock`, `scripts/release/bun.lock`,
-`.devkit/gate.json` and `.devkit/dependencies.json` (the receipt with the version and the archive digest). A
-project without `scripts/release` or without these files declares its own `candidate.identityFiles`. The
+`.devkit/archives` outside git. The candidate identity by default is `bun.lock` and `.devkit/gate.json`; a
+project whose release tooling is a package of its own names that package's lock too
+(`candidate.identityFiles: ['bun.lock', 'scripts/release/bun.lock', ...]`). The node executes the runner
+bundled with the DevKit that lock installs, so a build refuses a runner whose DevKit installation's lock
+the identity leaves out, before anything is built (`release-runner-lock-unbound`, naming the lock to add).
+That lock is the nearest `bun.lock` from the installation up to the project root: a Bun workspace
+installs a member's own `node_modules` from the workspace's one lock, so that lock is the one named.
+A project without these files declares its own `candidate.identityFiles`. A project that keeps only its
+declaration follows the second recipe below. The
 files the node reads from the release tree — the identity files and the runtime adapter's manifest with
 its lockfile (`releaseTreeRequirements`) — are asked of the commit before the release: `release:check`
 refuses with `release-tree-file-missing` with the names of files that are neither in the commit nor in the
@@ -409,6 +469,65 @@ identity with proofs of mutable source. Consumer adoption deletes nothing at the
 its shell deploys and owner declarations stay its files, and a script that ran a removed DevKit file
 is named by doctor with a command for deletion (`consumer-adoption.md`); immutable evidence is kept. Native
 Mac qualification uses owned fixtures without live credentials.
+
+## The recipe through the declaration alone
+
+A project can keep nothing in `scripts/release` but its declaration (`scripts/release/declaration.ts`, or
+`scripts/release/project-config.ts`): no runner file, no release package and no second lock. The
+`devkit-release` program of the installed package generates the runner, the same one call of
+`runReleaseProjectCommand` with the declaration, at the canonical path `scripts/release/runner.ts` in
+memory. It is bundled from there, so the artifact, the release control plane (`scripts/release/**`) and the
+runner the node executes are what they are for a runner file; the commit comparison before a deploy judges
+the declaration and what it imports, and a hosted gate attests the bytes of the generated runner, not of
+`devkit-release`. `release-tree-file-missing`, the candidate identity and the release steps are those of
+the recipe above.
+
+Before the first command:
+
+- The root `package.json` depends on `stitchdevkit`, and `bun.lock` at the root is its only lock:
+  `install:boundaries` is `bun install --frozen-lockfile`, `release:check` is `devkit-release check`, and
+  `candidate.identityFiles` names `bun.lock`.
+- The pin is verifiable: `.devkit/dependencies.json` signed by an origin this machine approves, or an exact
+  npm version. `devkit-release` runs only when the `stitchdevkit` the declaration imports is the installation
+  it runs from, at the version the project pins; otherwise it refuses before any command
+  (`release-runner-devkit-mismatch`, with the two installations or the two versions).
+- `devkit-release` refuses a project that still has `scripts/release/runner.ts` (`release-runner-file-present`:
+  that runner is the project's) and a declaration that exports `releaseDeployConfig`
+  (`release-runner-deploy-config-exported`: it names a runner file of its own).
+- A move from the first layout is one commit: the runner file, `scripts/release/package.json`, its lock and
+  its `node_modules` removed, `stitchdevkit` added to the root, and the identity without
+  `scripts/release/bun.lock`. A rollback across the move runs the retained release's own runner.
+
+`check` and `gate` take the node's run place themselves: run outside one, `devkit-release` runs itself
+again inside the place, and its exit code is the check's.
+
+1. Look at the resolved declaration and this node's `executionCapability`.
+
+   ```bash
+   bun devkit-release explain
+   ```
+
+2. Check the committed source, the generated evidence and the packing of the generated runner.
+
+   ```bash
+   bun devkit-release check
+   ```
+
+3. Release the committed revision.
+
+   ```bash
+   bun devkit-release deploy
+   ```
+
+4. Return a retained release by its SHA, including one released with a runner file.
+
+   ```bash
+   bun devkit-release deploy --rollback <retained-sha>
+   ```
+
+The other commands of the runner (`bundle`, `adopt`, `first-host`, `deploy verify`, `epoch`) are the same
+words after `devkit-release`. `release/test/a-project-moves-to-the-declaration-alone-and-back.test.ts` runs these commands as written
+on the recipe's fixture project after it moves to this layout.
 
 ## Several environments of one application on one node
 

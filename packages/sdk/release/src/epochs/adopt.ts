@@ -48,7 +48,7 @@ export async function adoptEpoch(input: EpochAdoptInput): Promise<number> {
     scope: header.scope,
   };
   const { baseline, outcome } = await input.client.writeBaseline(request);
-  const mismatches = compareJournalToBaseline(journal, baseline);
+  const mismatches = compareJournalToBaseline(journal, baseline, input.identity);
   if (mismatches.length > 0) {
     input.write(
       `adopted ${header.epochId} but the baseline differs from the journal: ${mismatches.map(describeMismatch).join('; ')}`,

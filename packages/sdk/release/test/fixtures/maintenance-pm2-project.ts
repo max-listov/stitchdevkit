@@ -10,6 +10,13 @@ import {
   type MaintenancePm2Config,
   MaintenancePm2ConfigSchema,
 } from './maintenance-pm2-config.ts';
+import { publishReadinessSource } from './pm2-fixture-readiness.ts';
+
+/** A writer started inside its app's stop: it serves, then says where, through the shared writer. */
+const lateWriterSource = `const fs=require('node:fs');
+${publishReadinessSource}
+const server=Bun.serve({hostname:'127.0.0.1',port:0,fetch:()=>new Response('writer')});
+publishReadiness(process.argv[1],{pid:process.pid,port:server.port});`;
 
 /**
  * A released port is free for anyone until the release binds it, and on a host whose ephemeral
@@ -89,7 +96,7 @@ ${
     ? `async function startBrowser(){
 const browserReady=path.join(state,'data/browser-'+process.pid+'.json');
 const browserHelper=Bun.spawn([process.execPath,'-e',${JSON.stringify(browserWorker)},browserReady],{detached:true,stdin:'ignore',stdout:'ignore',stderr:'inherit'});
-const browserDeadline=Date.now()+10000;
+const browserDeadline=Date.now()+60000;
 while(!fs.existsSync(browserReady)){if(Date.now()>browserDeadline)throw new Error('Browser helper did not become ready');await Bun.sleep(20);}
 return browserHelper;
 }
@@ -103,9 +110,9 @@ process.on('SIGINT',async()=>{
  if(fault==='sigkill') return;
  if(fault==='group-remains'||fault==='late-detached') {
   const ready=path.join(state,'data/orphan-ready.json');
-  const child=Bun.spawn([process.execPath,'-e',"const fs=require('node:fs');const server=Bun.serve({hostname:'127.0.0.1',port:0,fetch:()=>new Response('writer')});fs.writeFileSync(process.argv[1],JSON.stringify({pid:process.pid,port:server.port}));",ready],{detached:fault==='late-detached',stdout:'ignore',stderr:'ignore'});
+  const child=Bun.spawn([process.execPath,'-e',${JSON.stringify(lateWriterSource)},ready],{detached:fault==='late-detached',stdout:'ignore',stderr:'ignore'});
   fs.writeFileSync(path.join(state,'data/orphan-pid'),String(child.pid));
-  const deadline=Date.now()+5000;while(!fs.existsSync(ready)){if(Date.now()>deadline)throw new Error('Late writer readiness timed out');await Bun.sleep(10);}
+  const deadline=Date.now()+60000;while(!fs.existsSync(ready)){if(Date.now()>deadline)throw new Error('Late writer readiness timed out');await Bun.sleep(10);}
  }
  ${lateBrowser ? "if(fault==='late-browser')await startBrowser();" : ''}
  ${browser ? "if(browserHelper.exitCode===null)browserHelper.kill('SIGTERM');await browserHelper.exited;" : ''}

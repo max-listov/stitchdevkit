@@ -8,16 +8,14 @@ import {
 } from '../plan/component-plan-contract.ts';
 import { executeEveryReleaseGate, executeReleaseGates } from '../plan/gate-execution.ts';
 import { writeTransportGateEvidence } from '../transports/gate-evidence.ts';
-import type { RunnerCommand } from './runner-command.ts';
+import { releaseRunnerProgram } from './release-runner-program.ts';
+import { type RunnerCommand, runnerOfContext } from './runner-command.ts';
 import { withRunnerNodeRunPlace } from './runner-run-place.ts';
 
 /** `gate`: run the project's gates here, and write transport evidence when a deploy asked for it. */
-export const runGate: RunnerCommand = async ({
-  project,
-  projectRoot,
-  args,
-  capabilities,
-}) => {
+export const runGate: RunnerCommand = async (context) => {
+  const { project, projectRoot, args } = context;
+  const runner = { project, projectRoot, ...runnerOfContext(context) };
   let plan: ComponentReleasePlan | null = null;
   let evidenceOut: string | undefined;
   let excludedGates: string[] = [];
@@ -43,9 +41,7 @@ export const runGate: RunnerCommand = async ({
     projectId: project.id,
     command: 'gate',
     args,
-    ...(capabilities.runnerEntrypoint
-      ? { runnerEntrypoint: capabilities.runnerEntrypoint }
-      : {}),
+    invocation: releaseRunnerProgram(runner).invocation,
     action: async () => {
       const startedAt = new Date();
       await project.runtime.assertCurrent(path.resolve(projectRoot));
@@ -76,9 +72,9 @@ export const runGate: RunnerCommand = async ({
           outputPath: evidenceOut,
           project,
           execution,
-          runnerFile: process.argv[1] ?? import.meta.path,
+          runner,
           startedAt,
-          environment: Bun.env,
+          environment: { ...(context.capabilities.environment ?? Bun.env) },
         });
       }
     },

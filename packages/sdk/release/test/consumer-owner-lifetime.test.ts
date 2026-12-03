@@ -56,6 +56,8 @@ console.log(${JSON.stringify(JSON.stringify({ result: consumerOwnerOutcomeFixtur
       workerExecutable: process.execPath,
       workerExecutableDigest: 'a'.repeat(64),
     }),
+    /* The machine is an inner node: a test reads no zone off the host it runs on. */
+    readZone: async () => ({ zone: 'inner', file: '/fixture/etc/stitch/zone' }),
     wire: () => ({
       status: async () => ({ nodeId: 'peer-one' }),
       invokeService: async () => ({
@@ -287,4 +289,47 @@ test('an applied run the issuer refuses still names its route from the register 
     target: update.target,
     entries: [{ from: '0.0.1', to: update.target, text: 'Rename it.' }],
   });
+});
+
+test('on an outer node an update asks no issuer on another node: refused before a launch or a call', async () => {
+  const fixture = await lifetimeFixture();
+  const wire = fixture.input.wire;
+  if (!wire) throw new Error('fixture Wire factory missing');
+  let calls = 0;
+  fixture.input.wire = (options) => ({
+    ...wire(options),
+    invokeService: async () => {
+      calls++;
+      throw new Error('an outer node called another node');
+    },
+  });
+  let launches = 0;
+  fixture.input.createLaunch = async () => {
+    launches++;
+    throw new Error('an outer node launched an update meant for another node');
+  };
+  fixture.input.readZone = async () => ({
+    zone: 'outer',
+    file: '/fixture/etc/stitch/zone',
+  });
+  const result = await runConsumerUpdate(fixture.input);
+  expect(result.status).toBe('failed');
+  expect(result.detail).toBe(
+    'consumer-update-outer-node-refused: /fixture/etc/stitch/zone says outer; an outer node answers the inner nodes and publishes its own topic, and calls no other node through the wire',
+  );
+  expect([calls, launches, fixture.state().spawned]).toEqual([0, 0, false]);
+});
+
+test('on an outer node the own node is still its issuer, and asking it reads no zone', async () => {
+  const fixture = await lifetimeFixture();
+  fixture.input.request = { ...fixture.input.request, issuer: 'peer-one' };
+  let zoneReads = 0;
+  fixture.input.readZone = async () => {
+    zoneReads++;
+    return { zone: 'outer', file: '/fixture/etc/stitch/zone' };
+  };
+  const result = await runConsumerUpdate(fixture.input);
+  expect(result.status).toBe('applied');
+  expect(result.issuer).toBe('peer-one');
+  expect(zoneReads).toBe(0);
 });

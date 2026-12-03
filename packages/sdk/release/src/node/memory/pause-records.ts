@@ -1,8 +1,31 @@
-import { readFile, rm } from 'node:fs/promises';
+import { rm } from 'node:fs/promises';
+import path from 'node:path';
 import { writeFileAtomic } from 'stitchkit/files';
 import { ProcessInstanceSchema, probeProcessOwner } from 'stitchkit/process';
 import { z } from 'zod';
+import {
+  BoundedFileReadError,
+  readBoundedRegularBytes,
+} from '../../../../src/bounded-file.ts';
+import { mkdirExactMode } from '../../../../src/exact-mode-directory.ts';
+import { lstatOrNull, orNullWhenAbsent } from '../../../../src/fs-presence.ts';
+import {
+  type RunProgressKind,
+  RunProgressKindSchema,
+} from '../../../../src/run-progress-contract.ts';
 import { UtcInstantSchema } from '../../../../src/wire-primitives.ts';
+import {
+  type NodeMemoryPauseHistoryEntry,
+  NodeMemoryPauseHistoryEntrySchema,
+  type NodeMemoryPauseOutcome,
+  tryAppendPauseHistory,
+} from './pause-history.ts';
+
+/** Subdirectory under `<records>` holding per-PID pause attribution sidecars (`context/<pid>.json`). */
+export const PAUSE_CONTEXT_DIRECTORY = 'context';
+
+const MAX_PAUSE_RECORD_BYTES = 256 * 1_024;
+const MAX_PAUSE_CONTEXT_BYTES = 256 * 1_024;
 
 /**
  * What a run or release paused, written before the first stop and marked returned after the stands
@@ -26,6 +49,189 @@ export const ReleaseMemoryPauseSchema = z.strictObject({
   startedOnceMore: z.boolean().optional(),
 });
 export type ReleaseMemoryPause = z.infer<typeof ReleaseMemoryPauseSchema>;
+
+/** Run identity metadata passed into stand pausing so observers can name who paused a stand. */
+export interface ReleaseMemoryPauseRunContext {
+  admissionId: string | null;
+  label: string | null;
+  project: string | null;
+  kind: RunProgressKind | null;
+}
+
+const ReleaseMemoryPauseContextSchema = z.strictObject({
+  schema: z.literal('release-memory-pause-context/v1'),
+  pid: z.number().int().positive(),
+  process: ProcessInstanceSchema,
+  pausedAt: UtcInstantSchema,
+  admissionId: z.uuid().nullable(),
+  label: z.string().min(1).nullable(),
+  project: z.string().min(1).nullable(),
+  kind: RunProgressKindSchema.nullable(),
+  reasons: z.record(z.string().min(1), z.string()),
+});
+export type ReleaseMemoryPauseContext = z.infer<typeof ReleaseMemoryPauseContextSchema>;
+
+/** Typed failure thrown when `<pid>.json` cannot be read or fails regular-file/schema validation. */
+export class PauseRecordReadError extends Error {
+  constructor(
+    readonly reason: 'records-unreadable' | 'record-invalid',
+    message: string,
+    options?: { cause?: unknown },
+  ) {
+    super(message, options);
+    this.name = 'PauseRecordReadError';
+  }
+}
+
+/** Typed failure thrown when `context/<pid>.json` cannot be read or fails schema validation. */
+export class PauseContextReadError extends Error {
+  constructor(
+    readonly reason: 'records-unreadable' | 'record-invalid',
+    message: string,
+    options?: { cause?: unknown },
+  ) {
+    super(message, options);
+    this.name = 'PauseContextReadError';
+  }
+}
+
+function pauseContextFile(records: string, pid: number): string {
+  return path.join(records, PAUSE_CONTEXT_DIRECTORY, `${pid}.json`);
+}
+
+function pauseContextMatches(
+  context: ReleaseMemoryPauseContext,
+  pause: ReleaseMemoryPause,
+): boolean {
+  return (
+    context.pid === pause.pid &&
+    context.pausedAt === pause.pausedAt &&
+    context.process.platform === pause.process.platform &&
+    context.process.bootId === pause.process.bootId &&
+    context.process.namespace === pause.process.namespace &&
+    context.process.startId === pause.process.startId
+  );
+}
+
+/** Write the companion pause context sidecar atomically before writing `<pid>.json`. */
+export async function writePauseContext(
+  records: string,
+  context: ReleaseMemoryPauseContext,
+): Promise<void> {
+  const mode = process.platform === 'linux' ? 0o2770 : 0o750;
+  await mkdirExactMode(path.join(records, PAUSE_CONTEXT_DIRECTORY), {
+    mode,
+    recursive: true,
+  });
+  await writeFileAtomic(
+    pauseContextFile(records, context.pid),
+    `${JSON.stringify(ReleaseMemoryPauseContextSchema.parse(context))}\n`,
+    { mode: 0o640, durability: 'directory' },
+  );
+}
+
+/** Remove the companion pause context sidecar for `pid` when its `<pid>.json` is removed. */
+export async function removePauseContext(records: string, pid: number): Promise<void> {
+  await rm(pauseContextFile(records, pid), { force: true });
+}
+
+/**
+ * Read and validate one context sidecar file at `file`.
+ * Returns `null` when absent (including concurrent unlink); throws `PauseContextReadError` on
+ * permission errors, non-regular files, oversized files, invalid UTF-8, or schema violations.
+ */
+export async function readPauseContextFileOrNull(
+  file: string,
+): Promise<ReleaseMemoryPauseContext | null> {
+  let metadata: Awaited<ReturnType<typeof lstatOrNull>>;
+  try {
+    metadata = await lstatOrNull(file);
+  } catch (cause) {
+    throw new PauseContextReadError(
+      'records-unreadable',
+      `cannot inspect ${file}: ${cause instanceof Error ? cause.message : String(cause)}`,
+      { cause },
+    );
+  }
+  if (metadata === null) return null;
+  if (!metadata.isFile()) {
+    throw new PauseContextReadError(
+      'records-unreadable',
+      `${file} is not a regular file`,
+    );
+  }
+  let bytes: Buffer | null;
+  try {
+    bytes = await orNullWhenAbsent(() =>
+      readBoundedRegularBytes(file, MAX_PAUSE_CONTEXT_BYTES, { sharedInode: true }),
+    );
+  } catch (cause) {
+    if (cause instanceof BoundedFileReadError) {
+      throw new PauseContextReadError('record-invalid', `${file}: ${cause.message}`, {
+        cause,
+      });
+    }
+    throw new PauseContextReadError(
+      'records-unreadable',
+      `${file}: ${cause instanceof Error ? cause.message : String(cause)}`,
+      { cause },
+    );
+  }
+  if (bytes === null) return null;
+  try {
+    const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+    return ReleaseMemoryPauseContextSchema.parse(JSON.parse(text));
+  } catch (cause) {
+    throw new PauseContextReadError(
+      'record-invalid',
+      `${file}: ${cause instanceof Error ? cause.message : String(cause)}`,
+      { cause },
+    );
+  }
+}
+
+/**
+ * Read `<records>/context/<pid>.json` bound to `pause` by `(pid, process, pausedAt)`.
+ * Missing or mismatched sidecars return `null`; permission errors, non-regular files and corrupt
+ * JSON/schema throw `PauseContextReadError` so observers fail closed.
+ */
+export async function readPauseContext(
+  records: string,
+  pause: ReleaseMemoryPause,
+): Promise<ReleaseMemoryPauseContext | null> {
+  const parsed = await readPauseContextFileOrNull(pauseContextFile(records, pause.pid));
+  if (parsed === null) return null;
+  return pauseContextMatches(parsed, pause) ? parsed : null;
+}
+
+/** Assemble a validated pause history journal entry for a subset of stands from a pause record. */
+export function buildPauseHistoryEntry(input: {
+  pause: ReleaseMemoryPause;
+  context: ReleaseMemoryPauseContext | null;
+  stands: readonly string[];
+  endedAt: string;
+  interrupted: boolean;
+  outcome: NodeMemoryPauseOutcome;
+  detail: string | null;
+}): NodeMemoryPauseHistoryEntry {
+  return NodeMemoryPauseHistoryEntrySchema.parse({
+    schema: 'release-memory-pause-history/v1',
+    pid: input.pause.pid,
+    admissionId: input.context?.admissionId ?? null,
+    label: input.context?.label ?? null,
+    project: input.context?.project ?? null,
+    kind: input.context?.kind ?? null,
+    stands: input.stands.map((name) => ({
+      name,
+      reason: input.context?.reasons[name] ?? null,
+    })),
+    pausedAt: input.pause.pausedAt,
+    endedAt: input.endedAt,
+    interrupted: input.interrupted,
+    outcome: input.outcome,
+    detail: input.detail,
+  });
+}
 
 /** Minimal PM2 control surface needed to judge and restore paused stands. */
 export interface PauseRecordPm2 {
@@ -70,16 +276,64 @@ export async function writePause(
   );
 }
 
-/** A pause record as written, or a refusal that names the file and what to do with it. */
-export async function readReleaseMemoryPause(
+/**
+ * Read one `<pid>.json` pause record, returning `null` when it vanished concurrently (`ENOENT`).
+ * Non-regular, oversized, invalid UTF-8, or schema-invalid records fail closed with
+ * `PauseRecordReadError('record-invalid', ...)`; permission and I/O failures fail with
+ * `PauseRecordReadError('records-unreadable', ...)`.
+ */
+export async function readReleaseMemoryPauseOrNull(
   record: string,
-): Promise<ReleaseMemoryPause> {
+): Promise<ReleaseMemoryPause | null> {
+  const unreadable = (
+    reason: 'records-unreadable' | 'record-invalid',
+    detail: string,
+    cause?: unknown,
+  ) =>
+    new PauseRecordReadError(
+      reason,
+      `release-memory-pause-unreadable: ${record} (${detail}); start the stands it names with pm2 and remove it`,
+      cause === undefined ? undefined : { cause },
+    );
+
+  let metadata: Awaited<ReturnType<typeof lstatOrNull>>;
   try {
-    return ReleaseMemoryPauseSchema.parse(JSON.parse(await readFile(record, 'utf8')));
+    metadata = await lstatOrNull(record);
   } catch (cause) {
-    throw new Error(
-      `release-memory-pause-unreadable: ${record} (${cause instanceof Error ? cause.message : String(cause)}); start the stands it names with pm2 and remove it`,
-      { cause },
+    throw unreadable(
+      'records-unreadable',
+      cause instanceof Error ? cause.message : String(cause),
+      cause,
+    );
+  }
+  if (metadata === null) return null;
+  if (!metadata.isFile()) {
+    throw unreadable('record-invalid', 'not a regular file');
+  }
+  let bytes: Buffer | null;
+  try {
+    bytes = await orNullWhenAbsent(() =>
+      readBoundedRegularBytes(record, MAX_PAUSE_RECORD_BYTES, { sharedInode: true }),
+    );
+  } catch (cause) {
+    if (cause instanceof BoundedFileReadError) {
+      throw unreadable('record-invalid', cause.message, cause);
+    }
+    throw unreadable(
+      'records-unreadable',
+      cause instanceof Error ? cause.message : String(cause),
+      cause,
+    );
+  }
+  if (bytes === null) return null;
+  try {
+    const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+    return ReleaseMemoryPauseSchema.parse(JSON.parse(text));
+  } catch (cause) {
+    throw unreadable(
+      'record-invalid',
+      cause instanceof Error ? cause.message : String(cause),
+      cause,
     );
   }
 }
@@ -103,7 +357,9 @@ export async function pausingProcess(
  */
 export async function settleReturnedStands(input: {
   record: string;
+  records?: string;
   pause: ReleaseMemoryPause;
+  context?: ReleaseMemoryPauseContext | null;
   returnedAt: string;
   control: Pick<PauseRecordPm2, 'fallen' | 'start'>;
   report: (line: string) => void;
@@ -124,12 +380,37 @@ export async function settleReturnedStands(input: {
     );
     return [];
   }
+  const records = input.records ?? path.dirname(input.record);
   if (fallen.length === 0) {
     await rm(input.record, { force: true });
+    await removePauseContext(records, input.pause.pid);
     return [];
   }
+  const context =
+    input.context !== undefined
+      ? input.context
+      : // tolerates: corrupt pause context sidecar must not block settling a returned stand.
+        await readPauseContext(records, input.pause).catch(() => null);
+  const nowIso = new Date(input.now).toISOString();
   if (input.pause.startedOnceMore) {
+    await tryAppendPauseHistory(
+      records,
+      [
+        buildPauseHistoryEntry({
+          pause: input.pause,
+          context,
+          stands: fallen,
+          endedAt: nowIso,
+          interrupted: false,
+          outcome: 'left-down',
+          detail: 'fell-again-after-retry',
+        }),
+      ],
+      input.report,
+      { nowMs: input.now },
+    );
     await rm(input.record, { force: true });
+    await removePauseContext(records, input.pause.pid);
     input.report(
       `→ release memory: ${fallen.join(', ')} left down — a release returned them at ${input.pause.returnedAt}, they fell, and one more start did not keep them up; read their pm2 logs`,
     );
@@ -138,16 +419,50 @@ export async function settleReturnedStands(input: {
   try {
     await input.control.start(fallen);
   } catch (cause) {
+    const causeMessage = cause instanceof Error ? cause.message : String(cause);
+    await tryAppendPauseHistory(
+      records,
+      [
+        buildPauseHistoryEntry({
+          pause: input.pause,
+          context,
+          stands: fallen,
+          endedAt: nowIso,
+          interrupted: false,
+          outcome: 'left-down',
+          detail: `retry-start-failed: ${causeMessage}`,
+        }),
+      ],
+      input.report,
+      { nowMs: input.now },
+    );
     await rm(input.record, { force: true });
+    await removePauseContext(records, input.pause.pid);
     input.report(
-      `→ release memory: ${fallen.join(', ')} left down — a release returned them at ${input.returnedAt}, they fell, and PM2 refused to start them once more (${cause instanceof Error ? cause.message : String(cause)}); read their pm2 logs`,
+      `→ release memory: ${fallen.join(', ')} left down — a release returned them at ${input.returnedAt}, they fell, and PM2 refused to start them once more (${causeMessage}); read their pm2 logs`,
     );
     return [];
   }
+  await tryAppendPauseHistory(
+    records,
+    [
+      buildPauseHistoryEntry({
+        pause: input.pause,
+        context,
+        stands: fallen,
+        endedAt: nowIso,
+        interrupted: false,
+        outcome: 'started-again',
+        detail: null,
+      }),
+    ],
+    input.report,
+    { nowMs: input.now },
+  );
   await writePause(input.record, {
     ...input.pause,
     stands: fallen,
-    returnedAt: new Date(input.now).toISOString(),
+    returnedAt: nowIso,
     startedOnceMore: true,
   });
   input.report(

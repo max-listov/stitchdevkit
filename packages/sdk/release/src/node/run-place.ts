@@ -33,6 +33,10 @@ import {
   NODE_RUN_QUEUE_ENVIRONMENT,
 } from './held-run.ts';
 import {
+  describePauseInterruption,
+  type ReleaseMemoryPauseRestoreOptions,
+} from './memory/pause-restore.ts';
+import {
   admitRunPlaceHeadroom,
   type RunPlaceHeadroomDeps,
 } from './memory/run-headroom.ts';
@@ -151,7 +155,7 @@ export type NodeRunPlace =
       progressVisibility?: RunProgressVisibility;
       /** The project attributed to this place, forwarded to executors inside it. */
       project?: string | null;
-      release: () => Promise<void>;
+      release: (options?: ReleaseMemoryPauseRestoreOptions) => Promise<void>;
     };
 
 /**
@@ -191,6 +195,7 @@ async function askForNodeRunPlace(input: {
   label: string;
   runtimeMaxSeconds?: number;
   cpuWeight?: number;
+  memoryMb?: number;
   unit?: string;
   onScope?: (scope: { unit: string; manager: 'user' | 'system' }) => void;
   /** This run's entry in the node's line, once it stands in it. */
@@ -212,6 +217,7 @@ async function askForNodeRunPlace(input: {
   const envelope = await nodeRunEnvelope(input.profileFile, {
     ...withRuntime(input.runtimeMaxSeconds),
     ...(input.cpuWeight === undefined ? {} : { cpuWeight: input.cpuWeight }),
+    ...(input.memoryMb === undefined ? {} : { memoryMb: input.memoryMb }),
     ...(input.unit === undefined ? {} : { unit: input.unit }),
   });
   if (envelope === null) {
@@ -282,7 +288,8 @@ async function askForNodeRunPlace(input: {
       : { status: 'refused', message: describeRunAdmission(admission) };
   const policy = await readNodeRunPolicy(input.profileFile);
   const stateRoot = policy ? (policy.policy.admissionRoot ?? policy.stateRoot) : null;
-  let restoreStands: () => Promise<void> = async () => {};
+  let restoreStands: (options?: ReleaseMemoryPauseRestoreOptions) => Promise<void> =
+    async () => {};
   if (input.headroom !== 'caller' && envelope.wrapper.length > 0) {
     let outcome: Awaited<ReturnType<typeof admitRunPlaceHeadroom>>;
     try {
@@ -295,6 +302,13 @@ async function askForNodeRunPlace(input: {
         report: input.report,
         measure: () =>
           measureReleaseHeadroom(os.tmpdir(), slice ? { slice, own: ownCgroup() } : {}),
+        runContext: {
+          admissionId: admission?.admissionId ?? null,
+          label: input.label,
+          project: input.project ?? null,
+          kind: input.kind ?? null,
+        },
+        ...(input.signal ? { signal: input.signal } : {}),
         ...(input.headroomDeps ? { deps: input.headroomDeps } : {}),
       });
     } catch (error) {
@@ -330,11 +344,11 @@ async function askForNodeRunPlace(input: {
     ...(admission ? { admissionId: admission.admissionId } : {}),
     ...(stateRoot ? { progressRoot: path.join(stateRoot, 'run-progress') } : {}),
     project: input.project ?? null,
-    release: async () => {
+    release: async (options) => {
       let restoreError: unknown;
       let releaseError: unknown;
       try {
-        await restoreStands();
+        await restoreStands(options);
       } catch (error) {
         restoreError = error;
       }
@@ -370,6 +384,7 @@ export async function takeNodeRunPlace(input: {
   label: string;
   runtimeMaxSeconds?: number;
   cpuWeight?: number;
+  memoryMb?: number;
   wait?: NodeRunWait;
   /** The project the run stands in line for, by which the node orders it; the passport of the working directory when not named. */
   project?: string | null;
@@ -417,6 +432,7 @@ export async function takeNodeRunPlace(input: {
         ...(input.profileFile === undefined ? {} : { profileFile: input.profileFile }),
         ...withRuntime(input.runtimeMaxSeconds),
         ...(input.cpuWeight === undefined ? {} : { cpuWeight: input.cpuWeight }),
+        ...(input.memoryMb === undefined ? {} : { memoryMb: input.memoryMb }),
         ...(plannedScope === undefined ? {} : { unit: plannedScope.unit }),
         onScope: (scope) => {
           plannedScope ??= scope;
@@ -430,6 +446,7 @@ export async function takeNodeRunPlace(input: {
         project,
         ...(input.kind ? { kind: input.kind } : {}),
         ...(input.task ? { task: input.task } : {}),
+        ...(input.memoryMb === undefined ? {} : { memoryMb: input.memoryMb }),
         ...(input.profileFile === undefined ? {} : { profileFile: input.profileFile }),
         ...(plannedScope === undefined ? {} : { workload: plannedScope }),
         ...(input.signal ? { signal: input.signal } : {}),
@@ -499,6 +516,8 @@ export async function withNodeRunPlace<T>(input: {
   kind?: RunProgressKind;
   /** The task the run is for, as the caller names it. */
   task?: string;
+  /** Optional smaller memory ceiling in MiB (bounded by the node envelope policy). */
+  memoryMb?: number;
   runtimeMaxSeconds?: number;
   wait?: NodeRunWait;
   /** Where the lines about the envelope, the place and the queue go; standard output by default. */
@@ -514,6 +533,7 @@ export async function withNodeRunPlace<T>(input: {
     take?: (input: {
       label: string;
       runtimeMaxSeconds?: number;
+      memoryMb?: number;
       wait?: NodeRunWait;
       project?: string | null;
       kind?: RunProgressKind | null;
@@ -574,6 +594,7 @@ export async function withNodeRunPlace<T>(input: {
     const taken = await (input.deps?.take ?? takeNodeRunPlace)({
       label: input.label,
       ...withRuntime(input.runtimeMaxSeconds),
+      ...(input.memoryMb === undefined ? {} : { memoryMb: input.memoryMb }),
       ...(input.wait ? { wait: input.wait } : {}),
       ...(input.projectId ? { project: input.projectId } : {}),
       ...(input.kind ? { kind: input.kind } : {}),
@@ -604,6 +625,8 @@ export async function withNodeRunPlace<T>(input: {
         ),
       };
     }
+    let interruptionReason: unknown;
+    let wasInterrupted = false;
     try {
       interrupted.signal.throwIfAborted();
       const scope: RunScope | null =
@@ -665,8 +688,29 @@ export async function withNodeRunPlace<T>(input: {
         input.deps?.stop,
       );
       return { status: 'done', value };
+    } catch (error) {
+      if (
+        error instanceof TerminalCommandSignal ||
+        error instanceof NodeRunInterruptedError
+      ) {
+        wasInterrupted = true;
+        interruptionReason = error;
+      }
+      throw error;
     } finally {
       teardownPhase = true;
+      const releaseOptions: ReleaseMemoryPauseRestoreOptions | undefined = interrupted
+        .signal.aborted
+        ? {
+            interrupted: true,
+            detail: describePauseInterruption(interrupted.signal.reason),
+          }
+        : wasInterrupted
+          ? {
+              interrupted: true,
+              detail: describePauseInterruption(interruptionReason),
+            }
+          : undefined;
       /* While the place is still held: nobody else of this project starts a build in between. */
       try {
         await disk?.afterRun(report);
@@ -675,7 +719,7 @@ export async function withNodeRunPlace<T>(input: {
           `→ build directories were not measured: ${error instanceof Error ? error.message : String(error)}`,
         );
       } finally {
-        await taken.release();
+        await taken.release(releaseOptions);
       }
     }
   } finally {

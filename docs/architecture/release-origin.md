@@ -176,13 +176,13 @@ local or offline origin copies against an explicit public key.
 
 ## Revocation, retention and recovery
 
-`stitchdevkit-origin revoke` creates a signed immutable marker only for an existing verified
+The internal `origin` package entrypoint (`entrypoints.origin` -> `revoke`, not linked into `node_modules/.bin`) creates a signed immutable marker only for an existing verified
 release digest. After that new reads return `revoked`; objects are not deleted until
 `retentionUntil`. Automatic deletion is absent on purpose: retention is a minimum, not
 a promise to destroy audit evidence.
 
 A backup is a filesystem snapshot/copy of the whole origin root together with the public key. The private key
-is kept and backed up separately. A restore counts as successful only after a `stitchdevkit-origin read` of the
+is kept and backed up separately. A restore counts as successful only after a read (`readReleaseOrigin` from `stitchdevkit`, or `entrypoints.origin` -> `read`) of the
 exact version + expected digest and a materialization/verification of the suite and the source. The release
 smoke performs this cycle on an isolated copy of the origin; the absence of GitHub credentials and network
 calls on the read path is the normal mode.

@@ -5,7 +5,20 @@ import {
   documentVocabulary,
   writtenLabel,
 } from '../../quality/src/document-vocabulary.ts';
-import type { EpochOpenRequest } from '../src/epochs/baseline-contract.ts';
+import type { ReleaseObservationIdentity } from '../src/contract/observation.ts';
+import type { EpochBaseline, EpochOpenRequest } from '../src/epochs/baseline-contract.ts';
+import { activeBaselineFile, readActiveBaseline } from '../src/epochs/baseline-store.ts';
+import {
+  activeJournalOf,
+  compareJournalToBaseline,
+  loadEpochJournals,
+} from '../src/epochs/journals.ts';
+import { identity } from './epochs-host-fixture.ts';
+import {
+  callNodeEpoch,
+  inProcessTransport,
+  stagedNodeEnvironment,
+} from './epochs-node-fixture.ts';
 import { ACTIVE_JOURNAL, runEpoch, stageFixtureEpoch } from './epochs-project-fixture.ts';
 
 /* Non-Latin samples are built from code points, so this file itself speaks English. */
@@ -124,5 +137,216 @@ describe('epoch status', () => {
     const run = await runEpoch({ project, environment, args: ['status'] });
     expect(run.stdout).toContain('days clean unknown (no baseline on the host)');
     expect(run.stdout).toContain('DIFFER: baseline');
+  });
+
+  test('does not read or report foreign metrics when the host baseline already disagrees with the journal', async () => {
+    const { project, environment } = await stage({
+      baseline: { epochId: 'production/2026-10-05', cadence: 'P7D' },
+    });
+    const run = await runEpoch({
+      project,
+      environment,
+      args: ['status', '--json'],
+      now: new Date('2026-10-05T04:28:36Z'),
+    });
+    expect(run.exitCode).toBe(0);
+    expect(run.operations).not.toContain('window');
+    expect(JSON.parse(run.stdout)).toMatchObject({
+      daysClean: null,
+      daysCleanUnknown: 'host baseline does not match the journal',
+      gaps: [],
+      mismatches: expect.arrayContaining([
+        expect.objectContaining({
+          field: 'epochId',
+          journal: 'production/2026-09-24',
+          host: 'production/2026-10-05',
+        }),
+        expect.objectContaining({ field: 'cadence', journal: 'P5D', host: 'P7D' }),
+      ]),
+    });
+  });
+
+  test('hides foreign metrics when the host baseline rotates between baseline-read and window', async () => {
+    const { node, project, environment } = await stage();
+    const baseTransport = inProcessTransport(environment);
+    const rotatedStart = new Date('2026-10-05T01:00:00Z');
+    const run = await runEpoch({
+      project,
+      environment,
+      args: ['status', '--json'],
+      now: new Date('2026-10-05T04:28:36Z'),
+      transport: async (request) => {
+        if (request.op === 'window') {
+          await callNodeEpoch(stagedNodeEnvironment(node, { now: () => rotatedStart }), {
+            op: 'baseline-write',
+            request: {
+              epochId: 'production/2026-10-05',
+              subject: identity,
+              releaseSha: node.subject.releaseSha,
+              cadence: 'P5D',
+              scope: 'project-logs',
+            },
+          });
+        }
+        return baseTransport(request);
+      },
+    });
+    expect(run.exitCode).toBe(0);
+    expect(run.operations).toEqual(['subject', 'baseline-read', 'window']);
+    const status = JSON.parse(run.stdout);
+    expect(status.daysClean).toBeNull();
+    expect(status.daysCleanUnknown).toContain('changed before the window was read');
+    expect(status.gaps).toEqual([]);
+    expect(status.mismatches).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          field: 'epochId',
+          journal: 'production/2026-09-24',
+          host: 'production/2026-10-05',
+        }),
+        expect.objectContaining({ field: 'startedAt' }),
+      ]),
+    );
+  });
+});
+
+describe('baseline placement identity verification', () => {
+  const NOW = new Date('2026-10-05T04:28:36Z');
+
+  test('check, context and status refuse active.json for a foreign deploymentId, projectId or environment, and pass for matching placement', async () => {
+    const { node, project, environment } = await stage();
+    const probeMarker = path.join(project.root, 'probe-ran.marker');
+    await writeFile(
+      path.join(project.root, 'epoch-probe.ts'),
+      `await Bun.write(${JSON.stringify(probeMarker)}, 'ran'); console.log(JSON.stringify({ metrics: [{ name: 'foreign', value: 1, unit: 'count' }] }));`,
+    );
+    const file = activeBaselineFile(node.runtimeRoot);
+    const original = await readActiveBaseline(node.runtimeRoot);
+    if (!original) throw new Error('expected staged baseline');
+    const cases: readonly ReleaseObservationIdentity[] = [
+      { ...identity, deploymentId: 'other-placement' },
+      { ...identity, projectId: 'other-app' },
+      { ...identity, environment: 'staging' },
+    ];
+    for (const foreign of cases) {
+      await writeFile(file, `${JSON.stringify({ ...original, subject: foreign })}\n`);
+      const found = `${foreign.projectId}/${foreign.deploymentId}/${foreign.environment}`;
+      const expected = `${identity.projectId}/${identity.deploymentId}/${identity.environment}`;
+      for (const command of ['check', 'context', 'status']) {
+        const run = await runEpoch({
+          project,
+          environment,
+          args: [command],
+          now: NOW,
+          epochs: { probe: 'epoch-probe.ts' },
+        });
+        expect(run.exitCode).toBe(1);
+        expect(run.stderr).toContain('epoch-baseline-identity-mismatch');
+        expect(run.stderr).toContain(found);
+        expect(run.stderr).toContain(expected);
+        expect(run.stdout).toBe('');
+        expect(run.operations).not.toContain('window');
+        expect(run.stderr).not.toContain('no baseline on the host');
+        expect(run.stderr).not.toContain('no active epoch');
+      }
+    }
+    expect(await Bun.file(probeMarker).exists()).toBe(false);
+
+    /* Positive control: matching placement identity preserves normal answers for all three commands. */
+    await writeFile(file, `${JSON.stringify(original)}\n`);
+    const checkOk = await runEpoch({ project, environment, args: ['check'], now: NOW });
+    expect(checkOk.exitCode).toBe(0);
+    expect(checkOk.stdout).toContain('matches the host baseline');
+
+    const statusOk = await runEpoch({ project, environment, args: ['status'], now: NOW });
+    expect(statusOk.exitCode).toBe(0);
+    expect(statusOk.stdout).toContain('journal matches the host baseline');
+
+    const contextOk = await runEpoch({
+      project,
+      environment,
+      args: ['context'],
+      now: NOW,
+      epochs: { probe: 'epoch-probe.ts' },
+    });
+    expect(contextOk.exitCode).toBe(0);
+    expect(contextOk.stdout).toContain('# Epoch context: production/2026-09-24');
+    expect(await Bun.file(probeMarker).exists()).toBe(true);
+  });
+
+  test('context and status refuse when baseline placement identity swaps between baseline-read and window', async () => {
+    const { node, project, environment } = await stage();
+    const file = activeBaselineFile(node.runtimeRoot);
+    const original = await readActiveBaseline(node.runtimeRoot);
+    if (!original) throw new Error('expected staged baseline');
+    const foreign: ReleaseObservationIdentity = {
+      ...identity,
+      deploymentId: 'other-placement',
+    };
+    const baseTransport = inProcessTransport(environment);
+    for (const command of ['context', 'status']) {
+      await writeFile(file, `${JSON.stringify(original)}\n`);
+      const run = await runEpoch({
+        project,
+        environment,
+        args: [command, '--json'],
+        now: NOW,
+        transport: async (request) => {
+          if (request.op === 'window') {
+            await writeFile(
+              file,
+              `${JSON.stringify({ ...original, subject: foreign })}\n`,
+            );
+          }
+          return baseTransport(request);
+        },
+      });
+      expect(run.exitCode).toBe(1);
+      expect(run.stderr).toContain('epoch-baseline-identity-mismatch');
+      expect(run.stderr).toContain('sample-app/other-placement/production');
+      expect(run.stderr).toContain('sample-app/primary/production');
+      expect(run.stdout).toBe('');
+    }
+  });
+
+  test('client and compareJournalToBaseline also reject a foreign baseline returned by a transport', async () => {
+    const { node, project, environment } = await stage();
+    const original = await readActiveBaseline(node.runtimeRoot);
+    if (!original) throw new Error('expected staged baseline');
+    const foreignBaseline: EpochBaseline = {
+      ...original,
+      subject: { ...identity, deploymentId: 'other-placement' },
+    };
+    const journal = activeJournalOf(await loadEpochJournals(project.root));
+    expect(compareJournalToBaseline(journal, original, identity)).toEqual([]);
+    expect(compareJournalToBaseline(journal, foreignBaseline, identity)).toEqual([
+      {
+        field: 'subject',
+        journal: 'sample-app/primary/production',
+        host: 'sample-app/other-placement/production',
+      },
+    ]);
+
+    const baseTransport = inProcessTransport(environment);
+    for (const command of ['check', 'context', 'status']) {
+      const run = await runEpoch({
+        project,
+        environment,
+        args: [command, '--json'],
+        now: NOW,
+        transport: async (request) => {
+          const response = await baseTransport(request);
+          if (response.schema === 'node-epoch-baseline/v1')
+            return { ...response, baseline: foreignBaseline };
+          if (response.schema === 'node-epoch-window/v1')
+            return { ...response, baseline: foreignBaseline };
+          return response;
+        },
+      });
+      expect(run.exitCode).toBe(1);
+      expect(run.stderr).toContain('epoch-baseline-identity-mismatch');
+      expect(run.stderr).toContain('sample-app/other-placement/production');
+      expect(run.stdout).toBe('');
+    }
   });
 });

@@ -97,7 +97,10 @@ async function resolveInstall(
     throw new Error('deployment-install-publication-target-missing');
   const sha = release.identity.sha;
   await assertRequestedCommit({ project, sha, snapshotBase: null, snapshotParent: null });
-  const { runnerSha256 } = await assertReleaseConfigurationCommitted({ ...config, sha });
+  const { runnerSha256 } = await assertReleaseConfigurationCommitted({
+    runner: config,
+    sha,
+  });
   if (!runnerSha256) throw new Error('deployment-install-runner-digest-unavailable');
   const passport = await readReleasePassportAtSha({
     repositoryRoot: project.repositoryRoot,

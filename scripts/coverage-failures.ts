@@ -1,3 +1,28 @@
+/** A line that states an error: Bun's `error:` line, a named `…Error:` and an explicit cause. */
+const ERROR_LINE = /^\s*(?:error:|[A-Za-z]*Error\b:?|cause:|caused by\b)/i;
+const KEPT_ERROR_LINES_MAX_BYTES = 2048;
+
+/**
+ * The error lines of the part a bounded diagnostic leaves out. A nested failure (a native
+ * qualifier's own refusal, the members of an `AggregateError`) is printed between the first
+ * assertion and the last frame, so the head and the tail alone dropped exactly the cause.
+ */
+function errorLinesOf(middle: string): string {
+  const kept: string[] = [];
+  let bytes = 0;
+  for (const line of middle.split('\n')) {
+    if (!ERROR_LINE.test(line)) continue;
+    const size = Buffer.byteLength(line) + 1;
+    if (bytes + size > KEPT_ERROR_LINES_MAX_BYTES) {
+      kept.push('[more error lines truncated]');
+      break;
+    }
+    kept.push(line);
+    bytes += size;
+  }
+  return kept.join('\n');
+}
+
 /** Failed assertions must remain in the retained tail after verbose test output. */
 export function failedTestDiagnostics(junit: string): string {
   const quote = String.fromCharCode(34);
@@ -19,7 +44,7 @@ export function failedTestDiagnostics(junit: string): string {
       .replaceAll('&lt;', '<')
       .replaceAll('&gt;', '>')
       .replaceAll('&amp;', '&');
-  // 64 × 2 KiB fits comfortably inside the publisher's 1 MiB retained log tail.
+  // 64 × 4 KiB (2 KiB of head and tail, at most 2 KiB of error lines) fits inside the 1 MiB log tail.
   const displayed = failures.slice(0, 64).map((failure) => {
     const decoded = decode(failure);
     if (Buffer.byteLength(decoded) <= 2048) return decoded;
@@ -30,7 +55,11 @@ export function failedTestDiagnostics(junit: string): string {
     let tailStart = bytes.length - 1024;
     while (continuation(bytes[headEnd])) headEnd -= 1;
     while (continuation(bytes[tailStart])) tailStart += 1;
-    return `${bytes.toString('utf8', 0, headEnd)}\n[truncated]\n${bytes.toString('utf8', tailStart)}`;
+    const errors = errorLinesOf(bytes.toString('utf8', headEnd, tailStart));
+    const marker = errors
+      ? `\n[truncated; its error lines:]\n${errors}\n[end of truncated error lines]\n`
+      : '\n[truncated]\n';
+    return `${bytes.toString('utf8', 0, headEnd)}${marker}${bytes.toString('utf8', tailStart)}`;
   });
   return `JUnit failures: ${failures.length}; displayed: ${displayed.length}\n${displayed.join('\n\n')}`;
 }

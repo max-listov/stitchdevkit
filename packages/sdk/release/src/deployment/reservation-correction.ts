@@ -1,5 +1,6 @@
 import { canonicalDigest, canonicalJson } from '../../../src/index.ts';
 import {
+  activePortQuarantines,
   type DeploymentReservationRegistry,
   DeploymentReservationRegistrySchema,
 } from './reservation-contract.ts';
@@ -54,11 +55,7 @@ export function buildReservationCorrection(input: {
       ) ||
       registry.occupants.some((entry) => ports.includes(entry.port)) ||
       registry.runtimeLeases.some((entry) => ports.includes(entry.port)) ||
-      registry.quarantined.some(
-        (entry) =>
-          entry.port === to &&
-          Date.now() - Date.parse(entry.releasedAt) < registry.quarantineMs,
-      )
+      activePortQuarantines(registry, Date.now()).some((entry) => entry.port === to)
     )
       throw new Error(`reservation-recovery-port-owned: ${variable}`);
     changes.push({ variable, from: owned.port, to });

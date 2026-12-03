@@ -24,10 +24,10 @@ import {
   productVersionCommitMessage,
 } from './product-version-commit.ts';
 import {
-  productVersionGit as git,
   namedSources,
-  publishProductVersion as publish,
-  runProductVersionGit as run,
+  productVersionGit,
+  publishProductVersion,
+  runProductVersionGit,
   taggedCommit,
 } from './product-version-git.ts';
 
@@ -126,7 +126,12 @@ async function servingRelation(
 ): Promise<SupersededVersion['serving']> {
   if (!serving?.known) return { relation: 'unknown' };
   if (serving.sha === null) return { relation: 'none' };
-  const ancestry = await run(root, ['merge-base', '--is-ancestor', commit, serving.sha]);
+  const ancestry = await runProductVersionGit(root, [
+    'merge-base',
+    '--is-ancestor',
+    commit,
+    serving.sha,
+  ]);
   if (ancestry.code === 0) return { relation: 'contains', sha: serving.sha };
   if (ancestry.code === 1) return { relation: 'lacks', sha: serving.sha };
   return { relation: 'unknown' };
@@ -156,19 +161,19 @@ export async function prepareProductReleaseVersion(input: {
 }): Promise<ProductVersionPreparation> {
   const unit = ReleaseUnitSchema.parse(input.unit);
   const root = input.repositoryRoot;
-  const current = await git(root, ['rev-parse', '--abbrev-ref', 'HEAD']);
+  const current = await productVersionGit(root, ['rev-parse', '--abbrev-ref', 'HEAD']);
   if (current !== input.branch)
     throw new Error(
       `product-version-wrong-branch: releases are named on ${input.branch}, not ${current}`,
     );
-  const head = await git(root, ['rev-parse', 'HEAD']);
+  const head = await productVersionGit(root, ['rev-parse', 'HEAD']);
   if (input.expectedHead !== undefined && head !== input.expectedHead)
     throw new Error('product-version-head-moved: the checkout changed after planning');
   const admit = async (sources: readonly string[]) => {
     await input.admitNaming(sources);
     const [branch, sha] = await Promise.all([
-      git(root, ['rev-parse', '--abbrev-ref', 'HEAD']),
-      git(root, ['rev-parse', 'HEAD']),
+      productVersionGit(root, ['rev-parse', '--abbrev-ref', 'HEAD']),
+      productVersionGit(root, ['rev-parse', 'HEAD']),
     ]);
     if (branch !== input.branch || sha !== head)
       throw new Error('product-version-head-moved: the checkout changed before naming');
@@ -184,7 +189,11 @@ export async function prepareProductReleaseVersion(input: {
   const tagMessage =
     tagged === null
       ? null
-      : await git(root, ['for-each-ref', '--format=%(contents)', `refs/tags/${tag}`]);
+      : await productVersionGit(root, [
+          'for-each-ref',
+          '--format=%(contents)',
+          `refs/tags/${tag}`,
+        ]);
   const sameComposition = tagMessage === message;
   /*
    * The tag's delivery is the one this release would deliver: nothing it ships changed since. The
@@ -212,9 +221,9 @@ export async function prepareProductReleaseVersion(input: {
     preparedComponents === undefined ? {} : { components: preparedComponents };
   if (tagged !== null && sameDelivery && selectionMatches) {
     if (input.requirePublished)
-      await publish(root, input.branch, tagged, tag, { observe: true });
+      await publishProductVersion(root, input.branch, tagged, [tag], { observe: true });
     else if (!input.requirePrepared)
-      await publish(root, input.branch, tagged, tag, {
+      await publishProductVersion(root, input.branch, tagged, [tag], {
         resume: async () => admit(await namedSources(root, unit, tagged, tagged)),
       });
     return {
@@ -233,8 +242,8 @@ export async function prepareProductReleaseVersion(input: {
       version,
     });
     await admit([head]);
-    await git(root, ['tag', '-a', tag, '-m', message, head]);
-    await publish(root, input.branch, head, tag);
+    await productVersionGit(root, ['tag', '-a', tag, '-m', message, head]);
+    await publishProductVersion(root, input.branch, head, [tag]);
     return { status: 'tagged', version, tag, sha: head };
   }
 
@@ -246,12 +255,14 @@ export async function prepareProductReleaseVersion(input: {
   const own = [...unit.members, unit.manifest, unit.changelog];
   if (own.includes(CONSUMER_RECEIPT_PATH))
     throw new Error('product-version-cannot-rewrite-consumer-receipt');
-  const dirty = await git(root, ['status', '--porcelain', '--', ...own]);
+  const dirty = await productVersionGit(root, ['status', '--porcelain', '--', ...own]);
   if (dirty)
     throw new Error(
       `product-version-files-uncommitted: ${own.join(', ')} have uncommitted changes`,
     );
-  const published = (await git(root, ['tag', '--list', `${unit.tagPrefix}*`]))
+  const published = (
+    await productVersionGit(root, ['tag', '--list', `${unit.tagPrefix}*`])
+  )
     .split('\n')
     .filter(Boolean)
     .map((name) => name.slice(unit.tagPrefix.length))
@@ -302,13 +313,13 @@ export async function prepareProductReleaseVersion(input: {
     changelogText: preparedNotes,
   });
   await admit(await namedSources(root, unit, head, tagged));
-  if (await git(root, ['status', '--porcelain', '--', ...own]))
+  if (await productVersionGit(root, ['status', '--porcelain', '--', ...own]))
     throw new Error(
       `product-version-files-uncommitted: ${own.join(', ')} changed before naming`,
     );
   const writes: [string, string][] = [[changelog, preparedNotes]];
   const [sourceCommit, subject, ...trailer] = (
-    await git(
+    await productVersionGit(
       root,
       [
         '--no-replace-objects',
@@ -337,12 +348,12 @@ export async function prepareProductReleaseVersion(input: {
     writes.push([absolute, withVersion(await readFile(absolute, 'utf8'), version, next)]);
   }
   for (const [file, text] of writes) await writeFile(file, text);
-  await git(root, ['commit', '--quiet', '-m', commitMessage, '--', ...own]);
-  const sha = await git(root, ['rev-parse', 'HEAD']);
+  await productVersionGit(root, ['commit', '--quiet', '-m', commitMessage, '--', ...own]);
+  const sha = await productVersionGit(root, ['rev-parse', 'HEAD']);
   // The version commit stands on the admitted source; one on a HEAD that moved since is not named.
   const [parent, receiptChanges] = await Promise.all([
-    git(root, ['rev-parse', `${sha}^1`]),
-    git(root, [
+    productVersionGit(root, ['rev-parse', `${sha}^1`]),
+    productVersionGit(root, [
       '--no-replace-objects',
       'diff',
       '--name-only',
@@ -361,7 +372,7 @@ export async function prepareProductReleaseVersion(input: {
       `product-version-consumer-receipt-changed: the version commit ${sha.slice(0, 12)} changed ${CONSUMER_RECEIPT_PATH} and is untagged and unpublished`,
     );
   const nextTag = `${unit.tagPrefix}${next}`;
-  await git(root, [
+  await productVersionGit(root, [
     'tag',
     '-a',
     nextTag,
@@ -369,6 +380,6 @@ export async function prepareProductReleaseVersion(input: {
     candidateTagMessage(unit, next, input.invocationComponents),
     sha,
   ]);
-  await publish(root, input.branch, sha, nextTag);
+  await publishProductVersion(root, input.branch, sha, [nextTag]);
   return { status: 'bumped', version: next, tag: nextTag, sha, previousVersion: version };
 }

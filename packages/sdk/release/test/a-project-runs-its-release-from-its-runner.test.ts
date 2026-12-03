@@ -252,6 +252,28 @@ describe('a project runs its release from its runner', () => {
       'error: Unknown deploy option: --nonesuch\n\nUsage: deploy [options]',
     );
 
+    /* `check` reads its own command line in the engine, so the engine answers its help too. */
+    const printed: string[] = [];
+    const log = spyOn(console, 'log').mockImplementation((...line: unknown[]) => {
+      printed.push(line.join(' '));
+    });
+    try {
+      const checkHelp = await run(['check', '--help']);
+      expect(checkHelp.exitCode).toBe(0);
+      expect(checkHelp.error).toBe('');
+      expect(printed.join('\n')).toStartWith('Usage: check\n');
+      expect(printed.join('\n')).toContain(
+        'every declared gate and every declared build',
+      );
+      const checkOption = await run(['check', '--nonesuch']);
+      expect(checkOption.exitCode).toBe(2);
+      expect(checkOption.error).toStartWith(
+        'error: check accepts no options: --nonesuch\n\nUsage: check',
+      );
+    } finally {
+      log.mockRestore();
+    }
+
     /* The control: a failure that is not about the command line still throws, as it did. */
     await expect(
       runReleaseProjectCommand({ declaration: {}, projectRoot, args: ['explain'] }),

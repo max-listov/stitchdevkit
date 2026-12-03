@@ -3,6 +3,7 @@ import { AppError } from 'stitchkit/contract';
 import { z } from 'zod';
 import { absolutePath } from '../../../src/absolute-path.ts';
 import { GitShaSchema } from '../../../src/index.ts';
+import { UtcInstantSchema } from '../../../src/wire-primitives.ts';
 import { ReleaseObservationIdentitySchema } from '../contract/observation.ts';
 import { type HostAppsSnapshot, HostAppsSnapshotSchema } from '../host-apps/contract.ts';
 import { HostAppsEventSchema } from '../host-apps/contract-events.ts';
@@ -12,6 +13,10 @@ import {
   outputsWrittenAfterActivation,
 } from '../host-apps/output-writes.ts';
 import { readNodeRunPolicy } from '../node/run-policy.ts';
+import {
+  readNodeMemoryPauses,
+  unresolvedLeftDownStands,
+} from '../run/node-memory-pauses.ts';
 import {
   measureOutsideQueue,
   OutsideQueueEntrySchema,
@@ -101,6 +106,32 @@ export const HostAppsDoctorSchema = z.strictObject({
       entries: z.array(OutsideQueueEntrySchema),
     }),
   ]),
+  /**
+   * Release-memory stand pause state on this node. Active holds are normal while a run executes;
+   * orphaned/unknown holds, unrecovered `left-down` stands or unreadable pause records degrade
+   * doctor status so a stand left stopped never goes unnoticed.
+   */
+  standPauses: z.discriminatedUnion('status', [
+    z.strictObject({ status: z.literal('unmanaged') }),
+    z.strictObject({
+      status: z.literal('unavailable'),
+      reason: z.string().min(1),
+      detail: z.string().min(1),
+    }),
+    z.strictObject({
+      status: z.literal('ok'),
+      activeStands: z.array(z.string().min(1)),
+      orphanedStands: z.array(z.string().min(1)),
+      unknownStands: z.array(z.string().min(1)),
+      unrecoveredStands: z.array(
+        z.strictObject({
+          name: z.string().min(1),
+          endedAt: UtcInstantSchema,
+          detail: z.string().min(1).nullable(),
+        }),
+      ),
+    }),
+  ]),
 });
 
 /** The node's queue and what it calls heavy outside it, measured once. */
@@ -129,6 +160,41 @@ async function outsideQueueOfNode(
     entries: await measure({ policy, slice }),
   };
 }
+function uniqueSortedStands(
+  entries: ReadonlyArray<{ stands: readonly string[] }>,
+): string[] {
+  return [...new Set(entries.flatMap((entry) => entry.stands))].sort();
+}
+
+async function standPausesOfNode(
+  readPauses: typeof readNodeMemoryPauses,
+): Promise<z.infer<typeof HostAppsDoctorSchema>['standPauses']> {
+  const snapshot = await readPauses();
+  if (snapshot.status === 'unmanaged') return { status: 'unmanaged' };
+  if (snapshot.status === 'unavailable') {
+    return {
+      status: 'unavailable',
+      reason: snapshot.reason,
+      detail: snapshot.detail,
+    };
+  }
+  return {
+    status: 'ok',
+    activeStands: uniqueSortedStands(
+      snapshot.pauses.filter((pause) => pause.state === 'active'),
+    ),
+    orphanedStands: uniqueSortedStands(
+      snapshot.pauses.filter((pause) => pause.state === 'orphaned'),
+    ),
+    unknownStands: uniqueSortedStands(
+      snapshot.pauses.filter((pause) => pause.state === 'unknown'),
+    ),
+    unrecoveredStands: unresolvedLeftDownStands(snapshot.history).map(
+      ({ name, endedAt, detail }) => ({ name, endedAt, detail }),
+    ),
+  };
+}
+
 /**
  * The doctor's answer, built once for the command and the tool alike.
  *
@@ -145,6 +211,7 @@ export async function hostAppsDoctor(
   options?: {
     gitVersion?: () => Promise<string | null>;
     measureOutsideQueue?: typeof measureOutsideQueue;
+    readMemoryPauses?: typeof readNodeMemoryPauses;
   },
 ): Promise<z.infer<typeof HostAppsDoctorSchema>> {
   const snapshot = await operator.snapshot();
@@ -154,6 +221,15 @@ export async function hostAppsDoctor(
   const outsideQueue = await outsideQueueOfNode(
     options?.measureOutsideQueue ?? measureOutsideQueue,
   );
+  const standPauses = await standPausesOfNode(
+    options?.readMemoryPauses ?? readNodeMemoryPauses,
+  );
+  const standPausesHealthy =
+    standPauses.status === 'unmanaged' ||
+    (standPauses.status === 'ok' &&
+      standPauses.orphanedStands.length === 0 &&
+      standPauses.unknownStands.length === 0 &&
+      standPauses.unrecoveredStands.length === 0);
   const git = inspectGitVersionOutput(
     await (options?.gitVersion ?? (() => readGitVersionOutput()))(),
   );
@@ -167,7 +243,8 @@ export async function hostAppsDoctor(
       intents.size === 0 &&
       written.length === 0 &&
       (outsideQueue.status === 'not-declared' ||
-        (outsideQueue.status === 'measured' && outsideQueue.entries.length === 0))
+        (outsideQueue.status === 'measured' && outsideQueue.entries.length === 0)) &&
+      standPausesHealthy
         ? 'ok'
         : 'degraded',
     catalogRevision: snapshot.catalogRevision,
@@ -183,6 +260,7 @@ export async function hostAppsDoctor(
     ),
     outputsWrittenAfterActivation: written,
     outsideQueue,
+    standPauses,
   });
 }
 

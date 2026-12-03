@@ -7,7 +7,7 @@ hostname-, path- or consumer-specific release logic.
 
 Typed production release engine behind one consumer-owned command:
 
-Isolated capability tests use `stitchdevkit/release/maintenance-conformance`;
+Isolated capability tests use `stitchdevkit/release/artifacts` (`migrateRelease`, `prepareDatabaseMaintenance`, `readDatabaseMaintenanceEvidence`);
 the executable boundaries and safety limits are described in
 [database maintenance](./DATABASE_MAINTENANCE.md).
 
@@ -454,7 +454,7 @@ transport:
 
 ```ts
 import { verifyCompatibleRuntimeManifestInventory } from
-  'stitchdevkit/release/read-only/verification';
+  'stitchdevkit/release/read-only/wire-client';
 
 const verified = verifyCompatibleRuntimeManifestInventory(receivedJson);
 if (verified.status !== 'ok') {
@@ -929,10 +929,10 @@ authority. A prepared runtime manifest carries the resulting
 transitional only: discovery remains read-only and never becomes production desired state.
 
 `releaseTransition` is opt-in and is forwarded by the standard runner. An application reads the
-transition files with its own inbox. `stitchdevkit/release-transition/card` turns a transition
+transition files with its own inbox. `stitchdevkit/release-transition` turns a transition
 into a card of plain localized lines (`describeReleaseTransition`) with formatters for Telegram
-HTML and plain text, and `stitchdevkit/release-transition/journal` keeps the release incident and
-the card of every transition across restarts (`createReleaseCardJournal`). Both import only Zod:
+HTML and plain text, and keeps the release incident and
+the card of every transition across restarts (`createReleaseCardJournal`). It imports only Zod:
 no release engine, no application framework, no channel. The
 [release card](../../../docs/architecture/release-cards.md) document describes the card, the
 journal, and the delivery an application owns.
@@ -1197,7 +1197,7 @@ placement, TLS/includes, body limits and per-role proxy policies belong to the n
 policy. Domains outside that set stay unmanaged. Enabling an include root is not acceptance of
 every handwritten vhost. A consumer still declares its own routes and external TLS paths.
 
-The public `stitchdevkit/release/node-control/routes` surface exports declaration, rendering,
+The public `stitchdevkit/release/node-control` surface exports route declaration, rendering,
 apply/restore and `withNodeRouteReloadLock(stateRoot, action)`. Application-owned upstream
 handoffs take that same node lock around their own config test and reload. The API serializes
 reloads; it does not take ownership of a consumer's candidate handoff.
@@ -1219,8 +1219,11 @@ the node's memory budget or lets a protected control-plane score reach an unboun
 Changelog content is independent of publication authority:
 
 ```ts
-import { readChangelogSections, ChangelogReadError } from 'stitchdevkit/release/changelog';
-import { ChangelogSectionSchema } from 'stitchdevkit/release/changelog/contracts';
+import {
+  ChangelogReadError,
+  ChangelogSectionSchema,
+  readChangelogSections,
+} from 'stitchdevkit/release/artifacts/browser';
 
 const sections = readChangelogSections(exactSourceMarkdown);
 const history = ChangelogSectionSchema.array().parse(sections);
@@ -1233,7 +1236,7 @@ metadata remains absent; `created: null` is unknown and `created: []` is an expl
 Delivered and created refs may overlap. Count completed work from `delivered.inclusion`, not by
 adding both lists. Duplicate versions, blocks, mapping keys and list refs, invalid values and
 unclosed fences throw `ChangelogReadError` with structured `issues` (reason, version, line,
-column, field). The contracts subpath is browser-safe and imports no YAML or runtime modules.
+column, field). The `stitchdevkit/release/artifacts/browser` subpath is browser-safe and imports no Node or runtime modules (the same symbols are also re-exported from `stitchdevkit/release/artifacts`).
 These are historical source notes, not delivered receipts or changes measured over an epoch.
 
 ### Probe request headers
@@ -1327,7 +1330,7 @@ fields is `runtime` to the engine: import the package by its name, never a file 
 
 ### Published task results
 
-The optional `stitchdevkit/release/task-result` API freezes accepted identities and
+The optional task-result API in `stitchdevkit/release/artifacts` freezes accepted identities and
 shipping member digests against the actual native package before publication. HTTP
 registry observations and signed filesystem origins share the same proof and
 browser-safe resolver. `verifyPublishedOriginTaskResults` independently reads the

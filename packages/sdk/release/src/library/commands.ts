@@ -1,7 +1,7 @@
-import { commandText, runFiniteCommand, runTerminalCommand } from 'stitchdevkit';
+import { commandText, runFiniteCommand, runTerminalCommand } from '../../../src/index.ts';
 
 /**
- * The commands a stage of a DevKit release runs, behind one seam: a stage reads the answer of a
+ * The commands a stage of a library release runs, behind one seam: a stage reads the answer of a
  * bounded command, or hands the terminal to a command whose output is the operator's.
  */
 export interface ReleaseCommands {
@@ -14,11 +14,13 @@ export interface ReleaseCommands {
   terminal(argv: readonly [string, ...string[]]): Promise<number>;
 }
 
-/** One release: the checkout, the version, the tag that names it. */
+/**
+ * One release: the checkout, the version, the tag a stage acts on. A release of several tags runs
+ * a stage that acts on a tag once per tag, each time with that tag here.
+ */
 export interface ReleaseContext {
   root: string;
   version: string;
-  /** The tag of this release, `v<version>` for a repository that releases one package. */
   tag: string;
   commands: ReleaseCommands;
   say(line: string): void;

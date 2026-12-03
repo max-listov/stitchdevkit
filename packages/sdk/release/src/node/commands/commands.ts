@@ -140,6 +140,12 @@ export const NODE_COMMANDS = literalTable({
     source: 'release/src/node/policy/cli.js',
     effect: 'mutate',
   },
+  /* Report active, orphaned, and settling stand pauses plus recent pause history; reads only. */
+  standPauses: {
+    command: 'node-stand-pauses-read',
+    source: 'release/src/node/memory/stand-pauses-read-cli.js',
+    effect: 'read',
+  },
   /* What the retention of this node's release trees is doing; reads only. */
   releaseGcStatus: {
     command: 'node-release-gc-status',

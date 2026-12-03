@@ -13,15 +13,14 @@ import { ReleaseCommandResultSchema } from '../src/release/result-schema.ts';
 import {
   assertPlanExecutedAsRequested,
   getWorkflowRunDisplayName,
-  parseWorkflowRunId,
   requireDeclaredWorkflow,
-  watchWorkflowRun,
 } from '../src/transports/actions.ts';
 import {
   deployPlanIntentArgument,
   parseDeployRequest,
   parsePlanRequest,
 } from '../src/transports/schemas.ts';
+import { parseWorkflowRunId, watchWorkflowRun } from '../src/transports/workflow-run.ts';
 import { addLauncherGuardian } from './fixtures/launcher-artifact.ts';
 
 const tempRoot = temporaryRoots();
@@ -342,7 +341,7 @@ describe('single-command deploy transports', () => {
     await Bun.write(path.join(root, 'checksums.sha256'), `${checksumLines.join('\n')}\n`);
     await Bun.write(
       path.join(root, 'fake-bun'),
-      '#!/usr/bin/env bash\ncase "$2" in lock-file) echo "$OUTPUT.lock";; lock-wait-seconds) echo 5;; runtime-root) echo "$RUNTIME_ROOT";; *) printf "%s " "$@" >> "$OUTPUT"; printf "\\n" >> "$OUTPUT";; esac\n',
+      '#!/usr/bin/env bash\ncase "$2" in lock-file) echo "$OUTPUT.lock";; lock-wait-seconds) echo 5;; runtime-root) echo "$RUNTIME_ROOT";; launcher-settings) printf \'%s\\n5\\n%s\\n\' "$OUTPUT.lock" "$RUNTIME_ROOT";; *) printf "%s " "$@" >> "$OUTPUT"; printf "\\n" >> "$OUTPUT";; esac\n',
     );
     await chmod(path.join(root, 'fake-bun'), 0o755);
     await Bun.write(
@@ -459,6 +458,7 @@ case "$2" in
   lock-file) echo "$OUTPUT.lock" ;;
   lock-wait-seconds) echo 5 ;;
   runtime-root) echo "$RUNTIME_ROOT" ;;
+  launcher-settings) printf '%s\\n5\\n%s\\n' "$OUTPUT.lock" "$RUNTIME_ROOT" ;;
   auto) printf '%s\n' "$*" > "$OUTPUT.args"; printf '%s' "\${HOME:-}" > "$OUTPUT.home"; printf '%s|%s' "\${DEVKIT_NODE_ROOT:-}" "\${PM2_HOME:-}" > "$OUTPUT.scope"; touch "$OUTPUT.started"; sleep 3; touch "$OUTPUT.finished" ;;
 esac
 `,

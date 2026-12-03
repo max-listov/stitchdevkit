@@ -1,6 +1,6 @@
 {
   "name": "stitchdevkit",
-  "version": "0.298.1",
+  "version": "0.299.0",
   "private": true,
   "type": "module",
   "license": "MIT",
@@ -30,6 +30,7 @@
     "./release/probes/mcp": "./release/src/probes/mcp.ts",
     "./release/artifacts": "./release/src/release-artifacts.ts",
     "./release/artifacts/browser": "./release/src/release-artifacts-browser.ts",
+    "./release/library": "./release/src/library/index.ts",
     "./release/npm": "./release/src/npm/index.ts",
     "./release/publication": "./release/src/publication/conductor.ts",
     "./quality": "./quality/src/verdict.ts",
@@ -50,7 +51,9 @@
     "devkit-update": "./src/update-cli.ts",
     "devkit-vendored": "./src/vendored-archives-cli.ts",
     "devkit-run": "./release/src/node/run-place-cli.ts",
-    "devkit-apps-install": "./release/src/host-apps/install-cli.ts"
+    "devkit-apps-install": "./release/src/host-apps/install-cli.ts",
+    "devkit-release": "./release/src/runner/release-runner-cli.ts",
+    "devkit-artifact-gate": "./release/src/artifact-channel/gate-cli.ts"
   },
   "entrypoints": {
     "update": "./src/update-cli.ts",
@@ -92,12 +95,12 @@
   },
   "dependencies": {
     "yaml": "2.9.1",
-    "stitchkit": "0.136.1",
-    "@stitchwire/client": "0.31.1",
+    "stitchkit": "0.136.5",
+    "@stitchwire/client": "0.33.0",
     "ky": "2.2.0",
     "pm2-axon": "4.0.1",
     "pm2-axon-rpc": "0.7.1",
-    "oxc-parser": "0.160.0",
+    "oxc-parser": "0.161.0",
     "@modelcontextprotocol/client": "2.4.0",
     "dotenv": "18.0.10",
     "jsonc-parser": "3.3.1"
@@ -106,10 +109,10 @@
     "stitchkit-tui": "0.5.10"
   },
   "optionalDependencies": {
-    "@oxc-parser/binding-linux-x64-gnu": "0.160.0",
-    "@oxc-parser/binding-linux-x64-musl": "0.160.0",
-    "@oxc-parser/binding-darwin-arm64": "0.160.0",
-    "@oxc-parser/binding-darwin-x64": "0.160.0"
+    "@oxc-parser/binding-linux-x64-gnu": "0.161.0",
+    "@oxc-parser/binding-linux-x64-musl": "0.161.0",
+    "@oxc-parser/binding-darwin-arm64": "0.161.0",
+    "@oxc-parser/binding-darwin-x64": "0.161.0"
   },
   "peerDependenciesMeta": {
     "@biomejs/biome": {

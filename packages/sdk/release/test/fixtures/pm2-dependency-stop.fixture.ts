@@ -116,7 +116,8 @@ setInterval(() => {}, 1000);
       (await content(file('backend-port'))) !== null &&
       (await content(file('web-port'))) !== null &&
       (await content(file('worker-ready'))) !== null,
-    8000,
+    /* A bound for the fact, not a clock: a loaded gate node started this stand in more than 5 s. */
+    30_000,
     'stand did not become ready',
   );
   const before = await supervisor.inspect(context);
@@ -172,7 +173,7 @@ setInterval(() => {}, 1000);
             return false;
           }
         },
-        5000,
+        30_000,
         'new generation did not restore HTTP listeners',
       );
       // sleeps: observe five further sampler intervals after HTTP recovery.
@@ -250,4 +251,4 @@ test('real PM2 dependency drain and failed worker barrier', async () => {
   await scenario(false);
   await scenario(true);
   console.log('NATIVE_PM2_DEPENDENCY_STOP_VERIFIED');
-}, 60000);
+}, 150_000);

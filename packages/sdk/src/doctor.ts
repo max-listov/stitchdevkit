@@ -70,17 +70,15 @@ async function doctorNpmWithoutGate(input: {
         : `${CONSUMER_GATE_DECLARATION_PATH} cannot be read (${unreadableReason(gateState.cause)})`,
   });
   const currentVersion = singleDependencyVersion(loaded.dependencies);
-  if (workspace.installRoots.some((installRoot) => installRoot !== root)) {
-    checks.push(
-      ...(await layoutChecks({
-        root,
-        installRoots: workspace.installRoots,
-        rootScripts: workspace.rootScripts,
-        loaded,
-        currentVersion,
-      })),
-    );
-  }
+  checks.push(
+    ...(await layoutChecks({
+      root,
+      installRoots: workspace.installRoots,
+      rootScripts: workspace.rootScripts,
+      loaded,
+      currentVersion,
+    })),
+  );
   const blockingFailure = checks.find(
     (check) => check.blocking && check.status === 'failed',
   );
@@ -203,23 +201,15 @@ export async function doctorConsumer(input: {
 
   const inspection = await inspectSelf({ root, ...keyOption(input.publicKeyPem) });
   const currentVersion = singleDependencyVersion(loaded.dependencies);
-
-  /*
-   * The release boundary is whichever managed install root is not the consumer
-   * root — derived from the receipt rather than assumed, so no directory name
-   * of any consumer appears here. A consumer that installs everything in one
-   * boundary has no separate release layout to inspect.
-   */
-  if (workspace.installRoots.some((installRoot) => installRoot !== root))
-    checks.push(
-      ...(await layoutChecks({
-        root,
-        installRoots: workspace.installRoots,
-        rootScripts: workspace.rootScripts,
-        loaded,
-        currentVersion,
-      })),
-    );
+  checks.push(
+    ...(await layoutChecks({
+      root,
+      installRoots: workspace.installRoots,
+      rootScripts: workspace.rootScripts,
+      loaded,
+      currentVersion,
+    })),
+  );
   const target = input.suiteManifestPath
     ? await verifyDevKitSuite(input.suiteManifestPath)
     : null;

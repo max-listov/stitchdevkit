@@ -6,9 +6,21 @@ import {
   withHostAppsCatalogLock,
 } from '../../../host-apps/catalog.ts';
 import { HostAppsIdentityCutoverReceiptSchema } from '../../../host-apps/identity-cutover-contract.ts';
+import {
+  readNodeReleaseSourceArtifact,
+  writeNodeReleaseSourceArtifact,
+} from '../../release/source-artifacts.ts';
 import { withObservationJournalLock } from '../observation-journal.ts';
+import {
+  type NodeReleaseSourceEvidence,
+  NodeReleaseSourceEvidenceSchema,
+  type ObservationSourceEvidence,
+  observationSourceEvidence,
+} from '../observation-source-evidence.ts';
+import { digest } from '../release-identity.ts';
 import { readState, withObservationIndexLock, writeState } from '../release-state.ts';
-import { readCutoverJournal } from './observation-cutover-history.ts';
+import { statableProjectionDigests } from '../source-evidence-verification.ts';
+import { readCutoverJournalWithSources } from './observation-cutover-history.ts';
 import {
   type ObservationCutoverRecoveryExecuteRequest,
   ObservationCutoverRecoveryExecuteRequestSchema,
@@ -19,10 +31,83 @@ import {
 } from './observation-cutover-recovery-contract.ts';
 import {
   planObservationCutoverRecovery,
+  type RecoveredSourceArtifact,
   type RecoveryPlan,
 } from './observation-cutover-recovery-plan.ts';
 
 type RecoveryLocation = { catalogFile: string; stateRoot: string };
+
+type PreparedSourceArtifactWrite = {
+  dedupeKey: string;
+  evidence: NodeReleaseSourceEvidence;
+};
+
+/**
+ * Validate every recovered record against any existing immutable source-evidence artifact
+ * before writing anything to disk. Any digest conflict or corrupt existing artifact refuses
+ * cleanly before `beforeCommit` and before mutating either `source-evidence/` or `index.json`.
+ */
+export async function prepareRecoveredSourceArtifacts(
+  stateRoot: string,
+  artifacts: readonly RecoveredSourceArtifact[],
+): Promise<
+  { status: 'ok'; writes: PreparedSourceArtifactWrite[] } | { status: 'conflict' }
+> {
+  const writes: PreparedSourceArtifactWrite[] = [];
+  for (const item of artifacts) {
+    let expectedSource: ObservationSourceEvidence;
+    let existing: NodeReleaseSourceEvidence | null;
+    try {
+      expectedSource = observationSourceEvidence(item.sourceRecord);
+      existing = await readNodeReleaseSourceArtifact(stateRoot, item.dedupeKey);
+    } catch {
+      return { status: 'conflict' };
+    }
+    if (!existing) {
+      writes.push({
+        dedupeKey: item.dedupeKey,
+        evidence: NodeReleaseSourceEvidenceSchema.parse({
+          status: 'available',
+          source: expectedSource,
+          acceptedProjectionDigest: digest(item.event),
+          provenance: 'captured',
+        }),
+      });
+      continue;
+    }
+    if (existing.source?.digest !== expectedSource.digest) {
+      return { status: 'conflict' };
+    }
+    if (existing.status === 'unproven') {
+      writes.push({
+        dedupeKey: item.dedupeKey,
+        evidence: NodeReleaseSourceEvidenceSchema.parse({
+          status: 'available',
+          source: expectedSource,
+          acceptedProjectionDigest: digest(item.event),
+          provenance: 'reconstructed',
+        }),
+      });
+    } else if (
+      !statableProjectionDigests(expectedSource.record).includes(
+        existing.acceptedProjectionDigest,
+      )
+    ) {
+      return { status: 'conflict' };
+    }
+  }
+  return { status: 'ok', writes };
+}
+
+/** Atomically persist prepared source-evidence artifacts under the observation index lock. */
+export async function persistPreparedSourceArtifacts(
+  stateRoot: string,
+  writes: readonly PreparedSourceArtifactWrite[],
+): Promise<void> {
+  for (const item of writes) {
+    await writeNodeReleaseSourceArtifact(stateRoot, item.dedupeKey, item.evidence);
+  }
+}
 
 async function withRecoveryPlan<T>(
   input: RecoveryLocation & { request: ObservationCutoverRecoveryRequest },
@@ -71,15 +156,16 @@ async function withRecoveryPlan<T>(
         if (loaded.unknownKeys.length)
           return { status: 'refused', reason: 'state-newer-than-reader' };
         // tolerates: a journal that cannot be read in full; the recovery refuses as an invalid source record and acts on nothing it did not read.
-        const journal = await readCutoverJournal(receipt.targetRuntimeRoot).catch(
-          () => null,
-        );
-        if (!journal) return { status: 'refused', reason: 'source-record-invalid' };
+        const journalRead = await readCutoverJournalWithSources(
+          receipt.targetRuntimeRoot,
+        ).catch(() => null);
+        if (!journalRead) return { status: 'refused', reason: 'source-record-invalid' };
         const plan = planObservationCutoverRecovery({
           catalog,
           state: loaded.state,
           receipt,
-          journal,
+          journal: journalRead.records,
+          sourceRecords: journalRead.sourceRecords,
         });
         return 'preview' in plan ? action(plan) : plan;
       }),
@@ -92,7 +178,15 @@ export async function previewObservationCutoverRecovery(
     request: ObservationCutoverRecoveryRequest;
   },
 ): Promise<ObservationCutoverRecoveryPreview> {
-  return withRecoveryPlan(input, async (plan) => plan.preview);
+  return withRecoveryPlan<ObservationCutoverRecoveryPreview>(input, async (plan) => {
+    const prepared = await prepareRecoveredSourceArtifacts(
+      input.stateRoot,
+      plan.recoveredArtifacts,
+    );
+    if (prepared.status !== 'ok')
+      return { status: 'refused', reason: 'source-record-invalid' };
+    return plan.preview;
+  });
 }
 
 export async function executeObservationCutoverRecovery(
@@ -102,7 +196,7 @@ export async function executeObservationCutoverRecovery(
   },
 ): Promise<ObservationCutoverRecoveryResult> {
   const request = ObservationCutoverRecoveryExecuteRequestSchema.parse(input.request);
-  return withRecoveryPlan(
+  return withRecoveryPlan<ObservationCutoverRecoveryResult>(
     { ...input, request: { receiptId: request.receiptId } },
     async (plan) => {
       if (!plan.preview.changes)
@@ -113,7 +207,14 @@ export async function executeObservationCutoverRecovery(
         };
       if (plan.preview.digest !== request.expectedPreviewDigest)
         return { status: 'stale-preview' };
+      const prepared = await prepareRecoveredSourceArtifacts(
+        input.stateRoot,
+        plan.recoveredArtifacts,
+      );
+      if (prepared.status !== 'ok')
+        return { status: 'refused', reason: 'source-record-invalid' };
       await input.beforeCommit?.();
+      await persistPreparedSourceArtifacts(input.stateRoot, prepared.writes);
       await writeState(input.stateRoot, plan.state);
       return {
         status: 'recovered',

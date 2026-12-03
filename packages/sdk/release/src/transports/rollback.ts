@@ -29,6 +29,7 @@ import {
 } from './rollback-contract.ts';
 import { readRollbackCommandResult } from './rollback-result.ts';
 import { runServingRunner } from './serving-runner.ts';
+import { targetSsh } from './target-ssh.ts';
 
 export class RollbackOutcomeUnavailable extends Error {
   constructor(
@@ -195,14 +196,16 @@ async function assertRetainedRollbackTarget(
     request.sha,
     'checksums.sha256',
   );
+  const remote = await targetSsh({
+    ssh,
+    target: config.project,
+    remote: buildRemoteShellCommand(['test', '-f', runner]),
+  });
   const present = await runStageCommand({
-    command: ssh,
-    args: [config.project.sshHost, buildRemoteShellCommand(['test', '-f', runner])],
+    command: remote.command,
+    args: remote.args,
     cwd: config.projectRoot,
-    descendants: {
-      leave:
-        'an ssh ControlPersist master from the operator configuration serves the next connection',
-    },
+    descendants: remote.descendants,
     timeoutMs: STAGE_QUERY_TIMEOUT_MS,
     output: { capture: { maxBytes: STAGE_OUTPUT_MAX_BYTES }, exit: 'judge' },
   });
@@ -266,23 +269,22 @@ async function readOptionalRemoteFile(
   ssh: string,
   file: string,
 ): Promise<string> {
+  const remote = await targetSsh({
+    ssh,
+    target: config.project,
+    remote: buildRemoteShellCommand([
+      'bash',
+      '-c',
+      'if [ -f "$1" ]; then cat "$1"; fi',
+      'rollback-evidence',
+      file,
+    ]),
+  });
   const result = await runStageCommand({
-    command: ssh,
-    args: [
-      config.project.sshHost,
-      buildRemoteShellCommand([
-        'bash',
-        '-c',
-        'if [ -f "$1" ]; then cat "$1"; fi',
-        'rollback-evidence',
-        file,
-      ]),
-    ],
+    command: remote.command,
+    args: remote.args,
     cwd: config.projectRoot,
-    descendants: {
-      leave:
-        'an ssh ControlPersist master from the operator configuration serves the next connection',
-    },
+    descendants: remote.descendants,
     timeoutMs: STAGE_QUERY_TIMEOUT_MS,
     output: { capture: { maxBytes: STAGE_OUTPUT_MAX_BYTES }, exit: 'judge' },
   });

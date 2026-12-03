@@ -98,7 +98,11 @@ export async function runReleaseSmoke(
   try {
     const packed =
       options.suiteManifestPath === undefined
-        ? await packRelease({ root, outputRoot: path.join(temporaryRoot, 'release') })
+        ? await packRelease({
+            root,
+            outputRoot: path.join(temporaryRoot, 'release'),
+            libraryCacheRoot: null,
+          })
         : await reusePackedSuite(root, path.resolve(options.suiteManifestPath));
     const outputRoot = path.dirname(packed.manifestPath);
     const suite = await verifyDevKitSuite(packed.manifestPath);

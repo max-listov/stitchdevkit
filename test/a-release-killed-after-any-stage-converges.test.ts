@@ -1,8 +1,13 @@
 import { expect, test } from 'bun:test';
 import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import {
+  adoptCandidate,
+  checkoutGit,
+} from '../packages/sdk/release/src/library/candidate.ts';
 import { RELEASE_STAGE_NAMES, type ReleaseStageName } from '../scripts/release/stage.ts';
 import { runRelease } from '../scripts/release.ts';
+import { git } from './fixtures/git.ts';
 import { releaseRepository } from './fixtures/release-stage-world.ts';
 import { temporaryRoots } from './fixtures/temp-root.ts';
 
@@ -97,7 +102,11 @@ test('a release that died in any stage is run again from the top and reaches the
       run: async (command) => {
         const stage = command[1] === 'run' ? 'status' : (command[2] ?? '');
         ran.push(stage);
-        return stage === dies ? 143 : 0;
+        if (stage === dies) return 143;
+        if (stage === 'commit') await adoptCandidate(checkoutGit(root));
+        if (stage === 'tag' && (await git(root, 'tag', '-l', 'v1.0.1')) === '')
+          await git(root, 'tag', '-a', 'v1.0.1', '-m', 'StitchDevKit 1.0.1', 'HEAD');
+        return 0;
       },
     });
     if ('refusal' in outcome) throw new Error(outcome.refusal);

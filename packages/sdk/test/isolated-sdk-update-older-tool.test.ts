@@ -12,11 +12,9 @@ import {
 } from '../src/consumer-update/install.ts';
 import { DEVKIT_PACKAGE_NAME, type DevKitPackageName } from '../src/package-identity.ts';
 import { applyPlanUnderTest } from './fixtures/apply-plan.ts';
-import {
-  archivedQualifiedSuite,
-  packNextPatchStitchkit,
-} from './fixtures/isolated-sdk-update-case.ts';
+import { packNextPatchStitchkit } from './fixtures/isolated-sdk-update-case.ts';
 import { mixedRuntimeProgram } from './fixtures/mixed-runtime-program.ts';
+import { archivedQualifiedSuite } from './fixtures/qualified-suite.ts';
 import { createTestOrigin, publishSuite } from './fixtures/signed-origin.ts';
 
 const tempRoot = temporaryRoots();

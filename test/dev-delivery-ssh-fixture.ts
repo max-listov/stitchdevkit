@@ -4,6 +4,10 @@ import { NODE_MULTICALL_BINARY } from '../packages/sdk/release/src/host-apps/ins
 import { hostAppsPlatformPaths } from '../packages/sdk/release/src/host-apps/paths.ts';
 import type { NodeUpdateResult } from '../packages/sdk/release/src/node/update/contract.ts';
 import { formatDevGenerationName } from '../packages/sdk/release/src/node/update/dev-build.ts';
+import {
+  openSshStandIn,
+  STAND_IN_SCP,
+} from '../packages/sdk/release/test/fixtures/openssh-stand-in.ts';
 import { sha256Hex } from '../packages/sdk/src/canonical-json.ts';
 import {
   commandText,
@@ -15,6 +19,7 @@ import {
   buildSshRemoteRunner,
   SSH_REMOTE_RUNNER_FILE,
 } from '../scripts/dev-delivery/ssh-scripts.ts';
+import { writeNodeZone } from './fixtures/node-zone.ts';
 
 const REPOSITORY_ROOT = path.resolve(import.meta.dir, '..');
 
@@ -114,6 +119,8 @@ export async function createLocalSshNodeFixture(workRoot: string, version = '0.2
   await mkdir(homeDirectory, { recursive: true });
   await mkdir(binDir, { recursive: true });
   await mkdir(remoteTmpRoot, { recursive: true });
+  /* The node is an inner one; a test that needs another zone writes it over this mark. */
+  await writeNodeZone(targetRoot, 'inner\n');
 
   const paths = hostAppsPlatformPaths({
     platform: process.platform,
@@ -151,51 +158,27 @@ export async function createLocalSshNodeFixture(workRoot: string, version = '0.2
   const sshCommand = path.join(binDir, 'ssh');
   await writeFile(
     sshCommand,
-    [
-      '#!/bin/sh',
-      'set -eu',
-      'while [ "$#" -gt 0 ]; do',
-      '  case "$1" in',
-      '    -o) shift 2 ;;',
-      '    --) shift; break ;;',
-      '    *) break ;;',
-      '  esac',
-      'done',
-      'HOST="$1"; shift',
-      'CMD="$*"',
-      `REMOTE_TMP=${JSON.stringify(remoteTmpRoot)}`,
-      'case "$CMD" in',
-      '  "mktemp -d /tmp/stitchdevkit-devbuild-XXXXXX")',
-      '    mktemp -d "$REMOTE_TMP/stitchdevkit-devbuild-XXXXXX"',
-      '    ;;',
-      '  *)',
-      '    exec /bin/sh -c "$CMD"',
-      '    ;;',
-      'esac',
-    ].join('\n'),
+    openSshStandIn(
+      [
+        'HOST="$1"; shift',
+        'CMD="$*"',
+        `REMOTE_TMP=${JSON.stringify(remoteTmpRoot)}`,
+        'case "$CMD" in',
+        '  "mktemp -d /tmp/stitchdevkit-devbuild-XXXXXX")',
+        '    mktemp -d "$REMOTE_TMP/stitchdevkit-devbuild-XXXXXX"',
+        '    ;;',
+        '  *)',
+        '    exec /bin/sh -c "$CMD"',
+        '    ;;',
+        'esac',
+      ].join('\n'),
+    ),
     'utf8',
   );
   await chmod(sshCommand, 0o755);
 
   const scpCommand = path.join(binDir, 'scp');
-  await writeFile(
-    scpCommand,
-    [
-      '#!/bin/sh',
-      'set -eu',
-      'while [ "$#" -gt 0 ]; do',
-      '  case "$1" in',
-      '    -o) shift 2 ;;',
-      '    --) shift; break ;;',
-      '    *) break ;;',
-      '  esac',
-      'done',
-      'SRC="$1"',
-      `DST="\${2#*:}"`,
-      'cp "$SRC" "$DST"',
-    ].join('\n'),
-    'utf8',
-  );
+  await writeFile(scpCommand, STAND_IN_SCP, 'utf8');
   await chmod(scpCommand, 0o755);
 
   const devkitCommand = path.join(binDir, 'devkit');

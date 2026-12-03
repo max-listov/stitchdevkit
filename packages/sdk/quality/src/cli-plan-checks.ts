@@ -1,16 +1,20 @@
-import { readFile, rename, writeFile } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { z } from 'zod';
 import { sha256Hex } from '../../src/canonical-json.ts';
+import { statOrNull } from '../../src/fs-presence.ts';
+import { resolveThroughExistingAncestor } from '../../src/path-ancestor.ts';
 import {
   type CliCommand,
   type CliContext,
+  CliExit,
   describeFailure,
   refuse,
   resolvePath,
 } from './cli-context.ts';
 import { inspectPlanNumbers, PlanNumbersDeclarationSchema } from './plan-numbers.ts';
 import { blocksOfDocx, quotePagesOf } from './requirements-docx.ts';
+import { writeRequirementsOutputs } from './requirements-output-pair.ts';
 import { RequirementsTraceDeclarationSchema } from './requirements-trace-contract.ts';
 import {
   inspectRequirementsTrace,
@@ -106,12 +110,6 @@ export const runStageScope: CliCommand = async (context) => {
   );
 };
 
-async function writeJson(file: string, value: unknown): Promise<void> {
-  const temporary = `${file}.${process.pid}.tmp`;
-  await writeFile(temporary, `${JSON.stringify(value, null, 2)}\n`);
-  await rename(temporary, file);
-}
-
 /**
  * `requirements-index <docx> --index <file> --pages <file> [--trace <directory>]`: the two files
  * the trace reads. A page break inside a block needs the quotes of the trace to place, so without
@@ -128,22 +126,77 @@ export const runRequirementsIndex: CliCommand = async (context) => {
       2,
     );
   try {
-    const bytes = await readFile(resolvePath(context, source));
+    const canonicalSource = await resolveThroughExistingAncestor(
+      resolvePath(context, source),
+    );
+    const canonicalIndex = await resolveThroughExistingAncestor(
+      resolvePath(context, index),
+    );
+    const canonicalPages = await resolveThroughExistingAncestor(
+      resolvePath(context, pages),
+    );
+    if (canonicalSource === canonicalIndex)
+      return refuse(
+        context,
+        `index output ${index} resolves to the input document ${source}`,
+        2,
+      );
+    if (canonicalSource === canonicalPages)
+      return refuse(
+        context,
+        `pages output ${pages} resolves to the input document ${source}`,
+        2,
+      );
+    if (canonicalIndex === canonicalPages)
+      return refuse(
+        context,
+        `index output ${index} and pages output ${pages} resolve to the same path`,
+        2,
+      );
+    const indexStat = await statOrNull(canonicalIndex);
+    if (indexStat?.isDirectory())
+      return refuse(context, `index output ${index} is a directory`, 2);
+    const pagesStat = await statOrNull(canonicalPages);
+    if (pagesStat?.isDirectory())
+      return refuse(context, `pages output ${pages} is a directory`, 2);
+    const bytes = await readFile(canonicalSource);
     const blocks = blocksOfDocx(bytes, context.options.get('--id-prefix') ?? 'R');
     const trace = context.options.get('--trace');
     const quotePages =
       trace === undefined
         ? {}
         : quotePagesOf(blocks, await readTraceEntries(resolvePath(context, trace)));
-    await writeJson(resolvePath(context, index), {
-      schemaVersion: 1,
-      source: path.basename(source),
-      sha256: sha256Hex(bytes),
-      blocks: blocks.map(({ id, section, kind, text }) => ({ id, section, kind, text })),
-    });
-    await writeJson(resolvePath(context, pages), {
-      pages: Object.fromEntries(blocks.map(({ id, page }) => [id, page])),
-      ...(Object.keys(quotePages).length > 0 ? { quotePages } : {}),
+    const indexPayload = `${JSON.stringify(
+      {
+        schemaVersion: 1,
+        source: path.basename(source),
+        sha256: sha256Hex(bytes),
+        blocks: blocks.map(({ id, section, kind, text }) => ({
+          id,
+          section,
+          kind,
+          text,
+        })),
+      },
+      null,
+      2,
+    )}\n`;
+    const pagesPayload = `${JSON.stringify(
+      {
+        pages: Object.fromEntries(blocks.map(({ id, page }) => [id, page])),
+        ...(Object.keys(quotePages).length > 0 ? { quotePages } : {}),
+      },
+      null,
+      2,
+    )}\n`;
+    await writeRequirementsOutputs({
+      indexPath: canonicalIndex,
+      pagesPath: canonicalPages,
+      indexLabel: index,
+      pagesLabel: pages,
+      indexPayload,
+      pagesPayload,
+      pagesMode: pagesStat === null ? 0o644 : pagesStat.mode & 0o777,
     });
     const split = blocks.filter((block) => block.breaks.length > 0);
     context.out(`${blocks.length} blocks`);
@@ -154,6 +207,7 @@ export const runRequirementsIndex: CliCommand = async (context) => {
         );
     return 0;
   } catch (error) {
+    if (error instanceof CliExit) throw error;
     return refuse(context, `${source}: ${describeFailure(error)}`, 2);
   }
 };

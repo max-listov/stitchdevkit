@@ -5,8 +5,8 @@ import { gateInputDigest } from '../../../src/accountability/digests.ts';
 import {
   currentGateToolIdentity,
   excludedFromDigest,
-  loadGateDeclaration,
-} from '../../../src/accountability/inspect.ts';
+} from '../../../src/accountability/gate-reuse.ts';
+import { loadGateDeclaration } from '../../../src/accountability/inspect.ts';
 import { devkitVersion } from '../../../src/devkit-version.ts';
 import {
   type GateAttestation,

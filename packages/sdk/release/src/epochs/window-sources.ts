@@ -27,10 +27,20 @@ function unlistedFor(inventory: LogInventory, origin: string): string[] {
 export function windowSources(inventory: LogInventory): EpochSourceSpec[] {
   const combined = inventory.files
     .filter((file) => file.kind === 'pm2-combined')
-    .map((file) => file.path);
+    .map((file) => ({
+      origin: file.origin,
+      dir: path.dirname(file.path),
+      path: file.path,
+    }));
   const repeatsCombined = (file: LogFile) =>
     file.kind === 'pm2-combined' ||
-    combined.some((active) => isPm2Rotation(path.basename(file.path), active));
+    (file.kind === 'pm2-rotation' &&
+      combined.some(
+        (active) =>
+          active.origin === file.origin &&
+          active.dir === path.dirname(file.path) &&
+          isPm2Rotation(path.basename(file.path), active.path),
+      ));
   const sources = new Map<string, EpochSourceSpec>(
     inventory.sources.map(({ origin, kind }) => [
       origin,

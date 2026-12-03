@@ -1,5 +1,5 @@
 import { constants } from 'node:fs';
-import { open, realpath, unlink } from 'node:fs/promises';
+import { open, unlink } from 'node:fs/promises';
 import path from 'node:path';
 import { writeFileAtomic } from 'stitchkit/files';
 import { sha256Hex } from '../../../src/canonical-json.ts';
@@ -9,6 +9,7 @@ import {
   mkdirExactMode,
   orNullWhenAbsent,
 } from '../../../src/index.ts';
+import { resolveThroughExistingAncestor } from '../../../src/path-ancestor.ts';
 import {
   PRIVATE_RUNTIME_ENVIRONMENT_MAX_BYTES,
   validatePrivateRuntimeEnvironmentContent,
@@ -67,22 +68,6 @@ export async function readBoundedEnvironmentStdin(
     offset += chunk.byteLength;
   }
   return combined;
-}
-
-async function resolveThroughExistingAncestor(target: string): Promise<string> {
-  const missing: string[] = [];
-  let current = target;
-  for (;;) {
-    try {
-      return path.join(await realpath(current), ...missing.reverse());
-    } catch (error) {
-      if (!isMissing(error)) throw error;
-      const parent = path.dirname(current);
-      if (parent === current) throw error;
-      missing.push(path.basename(current));
-      current = parent;
-    }
-  }
 }
 
 async function findNearestExistingDirectory(

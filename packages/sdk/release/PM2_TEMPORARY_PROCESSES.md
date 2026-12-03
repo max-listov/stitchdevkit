@@ -63,7 +63,7 @@ const response = await client.call(nodeReadRequest({
 ```
 
 The public schemas and their paired types are in
-`stitchdevkit/release/read-only/contracts`:
+`stitchdevkit/release/read-only`:
 `Pm2TemporaryProcessReadInputSchema`, `Pm2TemporaryProcessHistoryRecordSchema`,
 `Pm2TemporaryProcessPageSchema`. The pure contract does not load the operational engine.
 

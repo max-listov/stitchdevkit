@@ -4,7 +4,7 @@ description: How DevKit builds, signs, notarizes, verifies and prepares for the 
 type: architecture
 status: active
 created: 2026-11-22 08:24 +08:00
-updated: 2026-11-24 22:53 +08:00
+updated: 2026-12-03 18:10 +08:00
 ---
 
 # Releasing a desktop application for macOS
@@ -43,6 +43,10 @@ export const desktopRelease = defineDesktopRelease({
   build: ({ version, channelUrl }) => ({
     argv: ['bun', 'run', 'tauri', 'build', '--bundles', 'app', '--config', JSON.stringify({ version /* , updater endpoint from channelUrl */ })],
   }),
+  smoke: ({ executablePath, home }) => ({
+    argv: ['bun', 'scripts/release-smoke.ts', executablePath],
+    timeoutMs: 120_000,
+  }),
   publish: async ({ receipt, packagePath }) => { /* upload to the project's own channel */ },
 });
 ```
@@ -54,6 +58,10 @@ export const desktopRelease = defineDesktopRelease({
 - The update channel is only https and not this machine: a build that looks for updates on itself
   or without TLS can no longer be fixed by an update.
 - `build` is the project's command; DevKit passes it the version, the channel's name and its address.
+- `smoke` is the project's start of the application unpacked from its update package. It exits zero
+  once the application is up, by whatever that means for it (a health answer of its runtime, a ready
+  line of its window, no process left after a kill). DevKit hands it the `.app`, its main executable
+  and an empty home, and runs it offline (section «Offline start»).
 
 ## `desktop prepare`
 
@@ -65,8 +73,9 @@ The order of steps:
 
 1. Checks that need no build: macOS, a known channel, an `--output` directory without a receipt,
    the update key in place, a clean tree (the commit is remembered), the identity in the keychain
-   (`security find-identity`), the notarization profile (`notarytool history`). A refusal here costs
-   seconds, not a build.
+   (`security find-identity`), the notarization profile (`notarytool history`), and the offline
+   profile holding on this machine (section «Offline start»). A refusal here costs seconds, not a
+   build.
 2. The build; the bundle's version (`CFBundleShortVersionString`) must match the requested one.
 3. Signing with `codesign --force --timestamp --options runtime --entitlements …` from the inside
    out: the nested binaries, the deepest first, then the bundle. A container signed before its
@@ -86,12 +95,13 @@ The order of steps:
    `--no-mac-metadata --no-xattrs` and `COPYFILE_DISABLE=1` (a stray `._` file inside the bundle breaks
    the signature after unpacking; GNU tar from the user's `PATH` does not know these flags). The package
    is unpacked the same way the updater will unpack it and verified again, as in step 5:
-   what is published is what was verified.
+   what is published is what was verified. The unpacked application then starts through the
+   project's `smoke` offline; a start that fails is a refusal, and nothing is written.
 7. A minisign signature bound to the version (`tauri signer sign --app-version`); the key is passed
    only by path, `TAURI_SIGNING_PRIVATE_KEY*` are removed from the environment.
 8. The commit has not moved; the package is written into `--output`, followed by the receipt `prepared-update.json`
-   (`desktop-prepared-update/v1`: channel, its address, version, platform, commit, sha256, size,
-   signature, `notarized`).
+   (`desktop-prepared-update/v2`: channel, its address, version, platform, commit, sha256, size,
+   signature, `notarized`, and `smoke` with how long the offline start took).
 
 The channel does not change in the process. Any refusal leaves `--output` without a receipt.
 
@@ -111,13 +121,35 @@ notation, `0.0.0.0`, `::1`, `::` and this machine's IPv4 addresses mapped into I
 `--signed-only` is a build for one's own team: signed with Developer ID, not sent to Apple, and
 notarization, staple and Gatekeeper are not checked; the receipt says `notarized: false`.
 
+## Offline start
+
+The application starts under `sandbox-exec` with a profile that denies every outbound connection
+except to this machine, and its children inherit it (`OFFLINE_SANDBOX_PROFILE`,
+`release/src/desktop/desktop-offline-smoke.ts`). Loopback stays open because an application reaches
+its own runtime and sidecars there. `HOME` and `CFFIXED_USER_HOME` name an empty directory of the
+run, so the start sees no state of the releasing user. The smoke has five minutes unless it names
+another `timeoutMs`.
+
+Before the build, the profile is proved on this machine, both ways:
+
+- `curl` to `192.0.2.1` (TEST-NET-1, routed nowhere) under the profile must be refused by the
+  sandbox, `Operation not permitted`. A timeout means the network is down rather than denied, and
+  an answer means the profile is ignored; both refuse with
+  `desktop-release-offline-profile-ineffective`, because an offline start on such a machine proves
+  nothing.
+- `curl` under the profile to a server DevKit starts on `127.0.0.1` must answer. A profile that
+  refuses loopback too refuses with `desktop-release-offline-profile-blocks-loopback`, before an
+  application fails for a reason that is not its own.
+
 ## `desktop verify` and `desktop publish`
 
 - `desktop verify --app <path> [--signed-only]` — only the check of step 5 for a finished bundle.
 - `desktop publish --receipt <prepared-update.json>` recomputes the package's sha256 and size, compares
   the receipt with the declaration and hands the package to its `publish`. The receipt must be of this application,
   with `notarized: true`, with the declaration's platform, with a channel the declaration names, and with the
-  channel address the declaration gives it; a `--signed-only` build does not go to a channel. The channel is the project's server, so DevKit does not write it; without
+  channel address the declaration gives it, with its offline start recorded; a `--signed-only` build does not go to a channel. A
+  `desktop-prepared-update/v1` receipt was prepared before the offline start was part of `prepare` and
+  refuses with `desktop-release-smoke-missing`: it is prepared again. The channel is the project's server, so DevKit does not write it; without
   `publish` the command refuses with `desktop-release-publisher-undeclared`.
   `tauriUpdateManifest({ receipt, url, publishedAt })` assembles the static `latest.json`
   of the Tauri updater for a channel that serves the file.

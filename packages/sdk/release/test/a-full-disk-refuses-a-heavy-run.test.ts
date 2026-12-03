@@ -1,5 +1,13 @@
 import { expect, test } from 'bun:test';
-import { mkdir, readdir, rm, utimes, writeFile } from 'node:fs/promises';
+import {
+  mkdir,
+  readdir,
+  realpath,
+  rm,
+  symlink,
+  utimes,
+  writeFile,
+} from 'node:fs/promises';
 import path from 'node:path';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import {
@@ -110,6 +118,67 @@ test('a build directory over its quota loses its oldest entries after the run', 
   await enforceBuildDirectoryQuotas({ ...quota, busy: false }, { measure, now });
   expect((await readdir(build)).sort()).toEqual(['middle', 'newest']);
   expect(said).toEqual([]);
+});
+
+/*
+ * A native build keeps its output outside the checkout on purpose (a 19 GiB Rust `target` linked to
+ * `~/.cache/<project>-target.noindex`). The declared path is still inside the project; the link it
+ * is followed into a directory strictly below a user cache root, and nowhere else: a quota removes
+ * whole entries of the directory it acts on.
+ */
+test('a build directory linked into a user cache is trimmed there, and a link anywhere else is refused untouched', async () => {
+  const root = await tempRoot('disk-guard-linked-project-');
+  const home = await realpath(await tempRoot('disk-guard-home-'));
+  const cache = path.join(home, '.cache');
+  const target = path.join(cache, 'app-target.noindex');
+  for (const [index, name] of ['oldest', 'middle', 'newest'].entries()) {
+    await mkdir(path.join(target, name), { recursive: true });
+    const written = new Date(Date.UTC(2026, 0, 1 + index));
+    await utimes(path.join(target, name), written, written);
+  }
+  await mkdir(path.join(root, 'native'), { recursive: true });
+  await symlink(target, path.join(root, 'native/target'));
+  await symlink(home, path.join(root, 'native/home'));
+  await symlink(cache, path.join(root, 'native/cache'));
+  const elsewhere = await realpath(await tempRoot('disk-guard-elsewhere-'));
+  await mkdir(path.join(elsewhere, 'keep'));
+  await symlink(elsewhere, path.join(root, 'native/elsewhere'));
+  const said: string[] = [];
+  const measure = async (paths: readonly string[]) =>
+    new Map(paths.map((entry) => [entry, GIB / 1024]));
+  await enforceBuildDirectoryQuotas(
+    {
+      stateRoot: await tempRoot('disk-guard-linked-state-'),
+      policyDirectory: await nodePolicy(10),
+      project: 'app-native',
+      root,
+      declared: {
+        schema: 'devkit-build-directories/v1',
+        directories: [
+          { path: 'native/target', quotaGb: 2 },
+          { path: 'native/home', quotaGb: 1 },
+          { path: 'native/cache', quotaGb: 1 },
+          { path: 'native/elsewhere', quotaGb: 1 },
+        ],
+      },
+      busy: false,
+      report: (line) => said.push(line),
+    },
+    { measure, now: () => new Date('2026-02-01T00:00:00Z'), cacheRoots: [cache] },
+  );
+  expect((await readdir(target)).sort()).toEqual(['middle', 'newest']);
+  expect(said[0]).toBe(
+    `→ build directory ${target} held 3.0 GiB of 2.0 GiB: removed its 1 oldest entry, 2.0 GiB left`,
+  );
+  expect(said.slice(1).map((line) => line.split(':')[0])).toEqual([
+    '→ build-directory-outside-allowed-roots',
+    '→ build-directory-outside-allowed-roots',
+    '→ build-directory-outside-allowed-roots',
+  ]);
+  expect(said[1]).toContain(`native/home of ${root} leads to ${home}`);
+  expect(said[2]).toContain(`leads to ${cache},`);
+  expect(await readdir(home)).toContain('.cache');
+  expect(await readdir(elsewhere)).toEqual(['keep']);
 });
 
 test('the size the node records is what the directory holds on disk', async () => {

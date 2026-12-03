@@ -4,6 +4,7 @@ import { retireVerifiedPm2StopPolicyAdoptions } from '../../adapters/pm2-stop-po
 import type { PrivateRuntimeEnvironment } from '../../contract/environment.ts';
 import type { ReleaseActivationAttempt } from '../../managed-application/application-activation-attempt.ts';
 import {
+  assertExactKeys,
   type ProcessActivationEvidence,
   validateSuccessfulProcessActivation,
 } from '../../process/process-activation.ts';
@@ -28,7 +29,7 @@ import { releaseNodeEvidence } from '../release-node-evidence.ts';
 import { type ReusedOutputBindingMap, reusedOutputForProcess } from '../reused-output.ts';
 import { measureStageOperation } from '../stage-operations.ts';
 import { readVerificationProcessContract } from '../verification-process-contract.ts';
-import { assertExactKeys, assertSnapshotMatchesBinding } from './activation-bindings.ts';
+import { assertSnapshotMatchesBinding } from './activation-bindings.ts';
 import { assertNoNewRuntimeErrors, captureLogOffsets } from './logs.ts';
 import { runProbePhase } from './preflight.ts';
 import { assertDeclaredProcessEnvironment } from './undeclared-environment.ts';

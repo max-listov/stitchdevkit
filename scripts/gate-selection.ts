@@ -152,6 +152,30 @@ const parseVersion = (text: string): [number, number] | null => {
   return match ? [Number(match[1]), Number(match[2])] : null;
 };
 
+const IS_TYPESCRIPT_SOURCE = /\.tsx?$/;
+const QUOTED_LITERAL = /'([^'\r\n]+)'|"([^"\r\n]+)"|`([^`\r\n]+)`/g;
+
+function referencesFileByPath(reader: string, source: string, target: string): boolean {
+  if (reader === target) return false;
+  const readerDir = path.posix.dirname(reader);
+  for (const match of source.matchAll(QUOTED_LITERAL)) {
+    const literal = match[1] ?? match[2] ?? match[3];
+    if (!literal || literal.startsWith('/') || literal.includes('${')) continue;
+    if (literal.startsWith('./') || literal.startsWith('../')) {
+      if (path.posix.normalize(path.posix.join(readerDir, literal)) === target)
+        return true;
+      continue;
+    }
+    if (path.posix.normalize(literal) === target) return true;
+    if (
+      literal.includes('/') &&
+      path.posix.normalize(path.posix.join(readerDir, literal)) === target
+    )
+      return true;
+  }
+  return false;
+}
+
 /**
  * Decide what a gate run of the tree owes of the tree at `root`: its working files against the newest
  * release tag HEAD descends from.
@@ -194,23 +218,34 @@ export async function resolveGateSelection(input: {
       `the imports of the tree could not be read: ${error instanceof Error ? error.message.split('\n')[0] : String(error)}`,
     );
   }
-  /* What the selection treats as changed: the changed sources, and the sources naming a changed file nothing imports. */
+  /* What the selection treats as changed: each changed file and the readers referencing it. */
   const touched = new Set<string>();
   const imported = new Set([...graph.imports.values()].flat());
+  const trackedChanges: Array<{ file: string; targets: Set<string> }> = [];
   for (const file of changed) {
     if (rules.versioned.includes(file)) {
       if (await versionOnly(root, base, file)) continue;
       return full(`${file} changed in more than its version`);
     }
-    if (graph.files.has(file) || imported.has(file)) {
-      touched.add(file);
-      continue;
+    const targets = new Set<string>();
+    if (IS_TYPESCRIPT_SOURCE.test(file)) {
+      targets.add(file);
+      for (const [reader, source] of graph.text) {
+        if (graph.imports.get(reader)?.includes(file)) continue;
+        if (referencesFileByPath(reader, source, file)) targets.add(reader);
+      }
+    } else {
+      if (graph.files.has(file) || imported.has(file)) targets.add(file);
+      for (const [reader, source] of graph.text) {
+        if (referencesFileByPath(reader, source, file)) targets.add(reader);
+      }
+      if (targets.size === 0) {
+        if (file.endsWith('.md')) continue;
+        return full(`${file} changed, and no test imports or names it`);
+      }
     }
-    const name = path.posix.basename(file);
-    const naming = [...graph.text].filter(([, source]) => source.includes(name));
-    for (const [reader] of naming) touched.add(reader);
-    if (naming.length === 0 && !file.endsWith('.md'))
-      return full(`${file} changed, and no test imports or names it`);
+    for (const target of targets) touched.add(target);
+    trackedChanges.push({ file, targets });
   }
   for (const entry of rules.machinery)
     for (const file of closureOf(graph, entry))
@@ -219,11 +254,25 @@ export async function resolveGateSelection(input: {
         rules.machineryRoots.some((prefix) => file.startsWith(prefix))
       )
         return full(`${file} is part of the gate machinery`);
-  const suite: string[] = [];
   const tests = [...graph.files].filter((file) => file.endsWith('.test.ts')).sort();
+  const testClosures = new Map<string, Set<string>>();
+  for (const test of tests) testClosures.set(test, closureOf(graph, test));
+  const reachedTests = new Set<string>();
+  for (const { file, targets } of trackedChanges) {
+    let reached = false;
+    for (const [test, closure] of testClosures) {
+      if ([...targets].some((target) => closure.has(target))) {
+        reached = true;
+        reachedTests.add(test);
+      }
+    }
+    if (!reached && !file.endsWith('.md'))
+      return full(`${file} changed, and no test reaches it`);
+  }
+  const suite: string[] = [];
   for (const test of tests) {
-    const closure = closureOf(graph, test);
-    if (rules.alwaysRun(test, closure) || [...closure].some((file) => touched.has(file)))
+    const closure = testClosures.get(test);
+    if ((closure && rules.alwaysRun(test, closure)) || reachedTests.has(test))
       suite.push(test);
   }
   const selected = new Set(suite);

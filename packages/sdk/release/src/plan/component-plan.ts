@@ -11,6 +11,7 @@ import {
   publicationOf,
   selectReleaseComponents,
 } from './component-selection.ts';
+import { matchesReleasePath } from './release-path-pattern.ts';
 
 const IdentifierSchema = z.string().regex(/^[a-z0-9-]+$/);
 const ReleaseGatePhaseSchema = z.enum(['prepare', 'validate']);
@@ -155,10 +156,6 @@ export const ComponentGraphSchema = z
     }
   });
 export type ComponentGraph = z.infer<typeof ComponentGraphSchema>;
-
-function matches(pathname: string, patterns: string[]): boolean {
-  return patterns.some((pattern) => new Bun.Glob(pattern).match(pathname));
-}
 
 function unique(values: string[]): string[] {
   return [...new Set(values)].sort();
@@ -308,7 +305,9 @@ export function planComponentRelease(input: {
       : unique(ids);
   orderReleaseGates(Object.keys(input.gateDefinitions), input.gateDefinitions);
   const effectivePaths = unique(
-    input.changedPaths.filter((pathname) => !matches(pathname, graph.ignoredPaths)),
+    input.changedPaths.filter(
+      (pathname) => !matchesReleasePath(pathname, graph.ignoredPaths),
+    ),
   );
   const adoptionPaths = unique(
     (input.adoptionPaths ?? []).filter((pathname) => effectivePaths.includes(pathname)),
@@ -329,7 +328,9 @@ export function planComponentRelease(input: {
         !adoptionPaths.includes(pathname) &&
         ((!controlPlanePaths.includes(pathname) &&
           !releaseMetadataPaths.includes(pathname)) ||
-          graph.components.some((one) => matches(pathname, one.runtimeInputs ?? []))),
+          graph.components.some((one) =>
+            matchesReleasePath(pathname, one.runtimeInputs ?? []),
+          )),
     ),
     ...Object.values(input.componentRuntimePaths ?? {}).flat(),
   ]);

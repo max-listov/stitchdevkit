@@ -1,4 +1,4 @@
-import { expect, test } from 'bun:test';
+import { expect, spyOn, test } from 'bun:test';
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { ReleaseAttemptSchema } from '../src/engine/outcome-schema.ts';
@@ -150,6 +150,116 @@ test('missing names, uninstrumented history and corrupt archives never mean reti
     status: 'unavailable',
     reason: 'history-corrupt',
   });
+});
+
+test('process proofs an earlier engine archived are read as history, and an archive that does not parse is refused by its path', async () => {
+  const f = await temporaryHistoryFixture([
+    temporaryAttempt(await completedTemporaryEvidence()),
+  ]);
+  const read = async () =>
+    (await readNodeTargets(f.catalogFile, { temporaryProcesses: request() }))
+      .temporaryProcesses;
+  expect((await read())?.status).toBe('ok');
+  /* The shape a November engine wrote: resources v1, no `released` closure, quiescence v1. */
+  const at = new Date().toISOString();
+  const inspection = {
+    surface: 'inactive',
+    processes: { service: 'stopped' },
+    details: 'quiet',
+  };
+  const historic = {
+    ...temporaryAttempt(),
+    database: {
+      mode: 'executed',
+      strategy: 'maintenance',
+      stageEntered: true,
+      pendingDetected: true,
+      pendingFingerprint: '1'.repeat(64),
+      migrationsApplied: true,
+      seedExecuted: false,
+      mutationPossible: true,
+      maintenance: {
+        capabilityId: 'maint',
+        status: 'verified',
+        processes: ['service'],
+        pendingMigrations: ['001.sql'],
+        compatibility: [{ migration: '001.sql', basis: 'sql-scan', reason: null }],
+        initialInspection: inspection,
+        lastInspection: inspection,
+        backup: { id: 'backup', digest: '2'.repeat(64) },
+        startedAt: at,
+        updatedAt: at,
+        interruptionStartedAt: at,
+        interruptionFinishedAt: at,
+        interruptionMs: 0,
+        mutationStartedAt: at,
+        failure: null,
+        processQuiescence: {
+          schema: 'pm2-maintenance-quiescence/v1',
+          entries: {
+            service: {
+              resources: { schema: 'pm2-predecessor-resources/v1', members: [] },
+              stop: {},
+            },
+          },
+        },
+      },
+    },
+  };
+  await writeFile(
+    path.join(f.attemptsRoot, `${historic.sha}-${historic.attemptId}.json`),
+    JSON.stringify(historic),
+  );
+  expect((await read())?.status).toBe('ok');
+  /* A v2 proof judged by earlier stop rules is history too: the archive does not judge it again. */
+  const earlierRules = {
+    ...historic,
+    attemptId: '00000000-0000-4000-8000-0000000000ab',
+    database: {
+      ...historic.database,
+      maintenance: {
+        ...historic.database.maintenance,
+        processQuiescence: {
+          schema: 'pm2-maintenance-quiescence/v2',
+          digest: '3'.repeat(64),
+        },
+      },
+    },
+  };
+  await writeFile(
+    path.join(f.attemptsRoot, `${earlierRules.sha}-${earlierRules.attemptId}.json`),
+    JSON.stringify(earlierRules),
+  );
+  expect((await read())?.status).toBe('ok');
+  /* What an attempt states as facts is still held to the contract, and a refusal names the file. */
+  const unreadable = {
+    ...historic,
+    attemptId: '00000000-0000-4000-8000-0000000000aa',
+    database: {
+      ...historic.database,
+      maintenance: { ...historic.database.maintenance, status: 'half-done' },
+    },
+  };
+  const unreadableFile = path.join(
+    f.attemptsRoot,
+    `${unreadable.sha}-${unreadable.attemptId}.json`,
+  );
+  await writeFile(unreadableFile, JSON.stringify(unreadable));
+  const logged: string[] = [];
+  const errors = spyOn(console, 'error').mockImplementation((...args: unknown[]) => {
+    logged.push(
+      args.map((arg) => (arg instanceof Error ? arg.message : String(arg))).join(' '),
+    );
+  });
+  try {
+    expect(await read()).toMatchObject({
+      status: 'unavailable',
+      reason: 'history-corrupt',
+    });
+  } finally {
+    errors.mockRestore();
+  }
+  expect(logged.join('\n')).toContain(`temporary-pm2-history-corrupt: ${unreadableFile}`);
 });
 
 test('a running attempt exposes the exact metadata checkpoint and an ordinary verify is not a second creation', async () => {

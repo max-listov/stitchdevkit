@@ -5,11 +5,11 @@ import { requireProcess } from '../../../../../test/fixtures/run-process.ts';
 import type { TemporaryRoot } from '../../../../../test/fixtures/temp-root.ts';
 import { packDevkitArtifact } from '../../../test/fixtures/packed-devkit.ts';
 import {
-  MANAGED_RECIPE_SCP,
   MANAGED_RECIPE_SSH,
   MANAGED_RECIPE_SYSTEMD_RUN,
   RECIPE_APPLICATION_ID,
 } from './managed-recipe-host.ts';
+import { STAND_IN_SCP } from './openssh-stand-in.ts';
 
 async function executable(file: string, content: string): Promise<void> {
   await writeFile(file, content);
@@ -305,7 +305,7 @@ await runReleaseProjectCommand({
     })}\n`,
   );
   await executable(path.join(binRoot, 'ssh'), MANAGED_RECIPE_SSH);
-  await executable(path.join(binRoot, 'scp'), MANAGED_RECIPE_SCP);
+  await executable(path.join(binRoot, 'scp'), STAND_IN_SCP);
   await executable(path.join(binRoot, 'systemd-run'), MANAGED_RECIPE_SYSTEMD_RUN);
   await executable(
     path.join(binRoot, 'apps'),

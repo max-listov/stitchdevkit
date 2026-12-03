@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, test } from 'bun:test';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
+import { OFFLINE_SANDBOX_PROFILE } from '../src/desktop/desktop-offline-smoke.ts';
 import {
   type DesktopReleaseHost,
   loadPreparedDesktopUpdate,
@@ -20,6 +21,10 @@ import type {
   DesktopStepResult,
 } from '../src/desktop/desktop-release-steps.ts';
 import { runReleaseProjectCommand } from '../src/release/project-command.ts';
+import {
+  answerOfflineSandbox,
+  type OfflineSandboxAnswers,
+} from './fixtures/offline-sandbox.ts';
 
 /*
  * A desktop release is a sequence of Apple tools, and only a Mac with a Developer ID and a notary
@@ -83,6 +88,7 @@ interface MacAnswers {
   bundleVersion: string;
   bundleExecutable: string;
   onStep?: (step: DesktopStep) => Promise<void> | void;
+  sandbox?: OfflineSandboxAnswers;
 }
 
 const defaults = (version: string): MacAnswers => ({
@@ -113,6 +119,8 @@ async function mac(overrides: Partial<MacAnswers> = {}) {
   const run = async (step: DesktopStep): Promise<DesktopStepResult> => {
     steps.push(step);
     await answers.onStep?.(step);
+    const sandboxed = await answerOfflineSandbox(step, answers.sandbox);
+    if (sandboxed) return sandboxed;
     const [tool, ...args] = step.argv;
     const last = args.at(-1) ?? '';
     if (tool === 'git') return ok(args[0] === 'rev-parse' ? `${SHA}\n` : '');
@@ -169,6 +177,9 @@ function release(overrides: Partial<DesktopReleaseInput> = {}) {
         JSON.stringify({ version, url: channelUrl }),
       ],
     }),
+    smoke: ({ executablePath }) => ({
+      argv: ['bun', 'scripts/release-smoke.ts', executablePath],
+    }),
     ...overrides,
   });
 }
@@ -213,6 +224,20 @@ describe('a desktop release', () => {
     expect(at('update package')).toBeLessThan(at('unpack update'));
     expect(order.lastIndexOf('gatekeeper')).toBeGreaterThan(at('unpack update'));
     expect(at('update signature')).toBeGreaterThan(order.lastIndexOf('gatekeeper'));
+    /* The sandbox is proved before the build, and the unpacked package starts under it before the receipt. */
+    expect(at('offline profile denies the network')).toBeLessThan(at('build'));
+    expect(at('offline profile keeps loopback')).toBeLessThan(at('build'));
+    expect(at('offline smoke')).toBeGreaterThan(order.lastIndexOf('gatekeeper'));
+    expect(at('offline smoke')).toBeLessThan(at('update signature'));
+    const smoke = host.steps.find((step) => step.name === 'offline smoke');
+    expect(smoke?.argv.slice(0, 4)).toEqual([
+      'sandbox-exec',
+      '-p',
+      OFFLINE_SANDBOX_PROFILE,
+      'bun',
+    ]);
+    expect(smoke?.argv.at(-1)).toEndWith('/unpacked/Example.app/Contents/MacOS/Example');
+    expect(smoke?.environment?.HOME).toEndWith('/smoke-home');
 
     /* Every signature carries the hardened runtime and a secure timestamp, as notarization demands. */
     for (const step of host.steps.filter((s) => s.name.startsWith('sign ')))
@@ -253,8 +278,9 @@ describe('a desktop release', () => {
     );
 
     const { receipt, packagePath } = await loadPreparedDesktopUpdate(receiptPath);
+    expect(receipt.smoke.offline).toBe(true);
     expect(receipt).toMatchObject({
-      schema: 'desktop-prepared-update/v1',
+      schema: 'desktop-prepared-update/v2',
       applicationId: 'example-desktop',
       channel: 'prod',
       version: '1.4.0',
@@ -300,6 +326,37 @@ describe('a desktop release', () => {
     ])
       expect(order).not.toContain(step);
     expect(receipt.receipt.notarized).toBe(false);
+  });
+
+  test('an application that does not start offline is not prepared, and the output stays empty', async () => {
+    const host = await mac({ sandbox: { smokeExitCode: 1 } });
+    await expect(prepare(host)).rejects.toThrow(
+      'desktop-release-step-failed: offline smoke',
+    );
+    expect(names(host.steps)).not.toContain('update signature');
+    expect(await readdir(path.join(host.projectRoot, 'out')).catch(() => [])).toEqual([]);
+  });
+
+  test('a sandbox that does not refuse the network, or refuses loopback too, stops before the build', async () => {
+    const cases: { sandbox: OfflineSandboxAnswers; refusal: string }[] = [
+      {
+        sandbox: { outside: 'down' },
+        refusal: 'desktop-release-offline-profile-ineffective',
+      },
+      {
+        sandbox: { outside: 'open' },
+        refusal: 'desktop-release-offline-profile-ineffective',
+      },
+      {
+        sandbox: { loopback: 'blocked' },
+        refusal: 'desktop-release-offline-profile-blocks-loopback',
+      },
+    ];
+    for (const { sandbox, refusal } of cases) {
+      const host = await mac({ sandbox });
+      await expect(prepare(host)).rejects.toThrow(refusal);
+      expect(names(host.steps)).not.toContain('build');
+    }
   });
 
   test('only macOS releases one', async () => {
@@ -534,6 +591,29 @@ describe('verify and publish', () => {
       }),
     ).rejects.toThrow('desktop-release-not-notarized');
 
+    /* A receipt from before the offline start, or one that does not record it, is not published. */
+    const smokeless = await mac();
+    const smokelessPath = await prepare(smokeless);
+    const prepared = JSON.parse(await readFile(smokelessPath, 'utf8'));
+    await writeFile(
+      smokelessPath,
+      JSON.stringify({ ...prepared, schema: 'desktop-prepared-update/v1' }),
+    );
+    await expect(
+      publishPreparedDesktopUpdate({
+        release: release({ publish }),
+        receiptPath: smokelessPath,
+      }),
+    ).rejects.toThrow('desktop-release-smoke-missing');
+    const { smoke: _smoke, ...unrecorded } = prepared;
+    await writeFile(smokelessPath, JSON.stringify(unrecorded));
+    await expect(
+      publishPreparedDesktopUpdate({
+        release: release({ publish }),
+        receiptPath: smokelessPath,
+      }),
+    ).rejects.toThrow('smoke');
+
     const notarizedHost = await mac();
     const receiptPath = await prepare(notarizedHost);
     const base = PreparedDesktopUpdateSchema.parse(
@@ -587,6 +667,7 @@ describe('what a declaration cannot be', () => {
     defineDesktopRelease({
       release: { ...RELEASE, ...change },
       build: () => ({ argv: ['true'] }),
+      smoke: () => ({ argv: ['true'] }),
     });
 
   test('signed by anything but a Developer ID Application identity', () => {
@@ -642,7 +723,7 @@ describe('what a declaration cannot be', () => {
   test('a channel that is not a URL is refused by name, in the declaration and in a receipt', () => {
     for (const channel of ['not a url', 'api.example.test/api', '']) {
       const judged = PreparedDesktopUpdateSchema.safeParse({
-        schema: 'desktop-prepared-update/v1',
+        schema: 'desktop-prepared-update/v2',
         applicationId: 'example-desktop',
         channel: 'prod',
         channelUrl: channel,
@@ -655,6 +736,7 @@ describe('what a declaration cannot be', () => {
         totalBytes: 12,
         signature: 'sig',
         notarized: true,
+        smoke: { offline: true, durationMs: 1200 },
       });
       expect(judged.success).toBe(false);
       expect(judged.error?.issues.map((issue) => issue.path.join('.'))).toEqual([
@@ -687,7 +769,7 @@ describe('what a declaration cannot be', () => {
       'executable names a file, not a relative directory segment',
     );
     const validReceipt = {
-      schema: 'desktop-prepared-update/v1',
+      schema: 'desktop-prepared-update/v2',
       applicationId: 'example-desktop',
       channel: 'prod',
       channelUrl: 'https://api.example.test/api',
@@ -700,6 +782,7 @@ describe('what a declaration cannot be', () => {
       totalBytes: 12,
       signature: 'sig',
       notarized: true,
+      smoke: { offline: true, durationMs: 1200 },
     };
     expect(() =>
       PreparedDesktopUpdateSchema.parse({ ...validReceipt, packageFile: '.' }),

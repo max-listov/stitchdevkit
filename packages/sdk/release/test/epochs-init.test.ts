@@ -43,10 +43,20 @@ describe('epoch init', () => {
       'wrote docs/epochs/_template-journal.md',
       'wrote scripts/epoch-probe.ts',
     ]);
+    /* A project that keeps only its declaration runs the epoch commands through devkit-release. */
+    expect(lines.join('\n')).toContain('"epoch:status": "devkit-release epoch status"');
+    expect(lines.join('\n')).not.toContain('epoch.ts');
+  });
+
+  test('a project with its own runner file is given the epoch commands of that runner', async () => {
+    const { project, lines, init } = await stage();
+    await mkdir(path.join(project, 'scripts/release'), { recursive: true });
+    await writeFile(path.join(project, 'scripts/release/runner.ts'), '// runner\n');
+    await init(false);
     expect(lines.join('\n')).toContain(
-      '"epoch:status": "bun scripts/release/epoch.ts status"',
+      '"epoch:status": "bun scripts/release/runner.ts epoch status"',
     );
-    expect(lines.join('\n')).toContain('runEpochCli');
+    expect(lines.join('\n')).not.toContain('devkit-release');
   });
 
   test('prints the package.json scripts and leaves the project package.json as it is', async () => {

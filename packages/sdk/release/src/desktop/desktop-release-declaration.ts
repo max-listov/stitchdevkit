@@ -155,6 +155,23 @@ export interface DesktopBuildCommand {
   environment?: Record<string, string>;
 }
 
+/** What the project's smoke is handed: the unpacked application, and a home of its own. */
+export interface DesktopSmokeRequest {
+  /** The `.app` unpacked from the update package, the way the updater unpacks it. */
+  appPath: string;
+  /** Its main executable, `Contents/MacOS/<executable>`. */
+  executablePath: string;
+  /** An empty home for this start; DevKit also sets it as `HOME`. */
+  home: string;
+}
+
+export interface DesktopSmokeCommand {
+  argv: [string, ...string[]];
+  environment?: Record<string, string>;
+  /** How long the start may take before it is a refusal; five minutes by default. */
+  timeoutMs?: number;
+}
+
 /** What a prepared update hands to the project's publisher. */
 export interface PreparedDesktopUpdateDelivery {
   receipt: PreparedDesktopUpdate;
@@ -162,7 +179,7 @@ export interface PreparedDesktopUpdateDelivery {
 }
 
 export const PreparedDesktopUpdateSchema = z.strictObject({
-  schema: z.literal('desktop-prepared-update/v1'),
+  schema: z.literal('desktop-prepared-update/v2'),
   applicationId: IdentifierSchema,
   channel: IdentifierSchema,
   channelUrl: ChannelUrlSchema,
@@ -181,12 +198,23 @@ export const PreparedDesktopUpdateSchema = z.strictObject({
   /** The minisign signature Tauri's updater checks, bound to the version. */
   signature: z.string().min(1),
   notarized: z.boolean(),
+  /** The unpacked package started under the offline profile, and how long the start took. */
+  smoke: z.strictObject({
+    offline: z.literal(true),
+    durationMs: z.number().int().nonnegative(),
+  }),
 });
 export type PreparedDesktopUpdate = z.infer<typeof PreparedDesktopUpdateSchema>;
 
 export interface DesktopReleaseInput {
   release: z.input<typeof DesktopReleaseDataSchema>;
   build: (request: DesktopBuildRequest) => DesktopBuildCommand;
+  /**
+   * Starts the application unpacked from its update package and exits zero once it is up. DevKit
+   * runs it under the offline profile with an empty home, after the package verifies and before
+   * the receipt exists; a release that does not start is not prepared.
+   */
+  smoke: (request: DesktopSmokeRequest) => DesktopSmokeCommand;
   /**
    * Moves a channel to a prepared update. The channel is the project's server, so DevKit does
    * not write it: it hands over bytes it has re-hashed against the receipt. Absent means the
@@ -198,6 +226,7 @@ export interface DesktopReleaseInput {
 export interface DesktopRelease {
   declaration: DesktopReleaseData;
   build: DesktopReleaseInput['build'];
+  smoke: DesktopReleaseInput['smoke'];
   publish?: DesktopReleaseInput['publish'];
 }
 
@@ -205,6 +234,7 @@ export function defineDesktopRelease(input: DesktopReleaseInput): DesktopRelease
   return {
     declaration: DesktopReleaseDataSchema.parse(input.release),
     build: input.build,
+    smoke: input.smoke,
     ...(input.publish ? { publish: input.publish } : {}),
   };
 }

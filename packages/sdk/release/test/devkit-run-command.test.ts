@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { runDevkitCli } from '../src/devkit-cli.ts';
+import { parseRunArguments } from '../src/node/run-place-cli.ts';
 
 describe('host devkit run subcommand', () => {
   test('lists run in devkit --help and prints usage for devkit run --help', async () => {
@@ -65,5 +66,49 @@ describe('host devkit run subcommand', () => {
       args: ['run', '--', 'bun', 'test'],
     });
     expect(code).toBe(64);
+  });
+
+  test('parses --memory-mb for devkit-run and rejects invalid or --observe-only combinations', () => {
+    const parsed = parseRunArguments([
+      '--label',
+      'quick-check',
+      '--kind',
+      'quality',
+      '--memory-mb',
+      '4096',
+      '--',
+      'bun',
+      'run',
+      'check',
+    ]);
+    expect(parsed.memoryMb).toBe(4096);
+
+    for (const bad of [
+      ['--label', 'quick-check', '--kind', 'quality', '--memory-mb', '0', '--', 'true'],
+      [
+        '--label',
+        'quick-check',
+        '--kind',
+        'quality',
+        '--memory-mb',
+        '-512',
+        '--',
+        'true',
+      ],
+      ['--label', 'quick-check', '--kind', 'quality', '--memory-mb', 'abc', '--', 'true'],
+      [
+        '--label',
+        'quick-check',
+        '--kind',
+        'quality',
+        '--observe-only',
+        '--memory-mb',
+        '4096',
+        '--',
+        'true',
+      ],
+    ]) {
+      expect(() => parseRunArguments(bad)).toThrow();
+    }
   });
 });

@@ -1,10 +1,12 @@
+import { canonicalJson } from '../../../src/index.ts';
 import type { ReleaseObservationIdentity } from '../contract/observation.ts';
 import { hostAppsPlatformPaths } from '../host-apps/paths.ts';
 import { describeFailure } from '../terminal/failure-text.ts';
-import type {
-  EpochBaseline,
-  ExtraLogDeclaration,
-  UnavailableLogSource,
+import {
+  describeBaselineIdentityMismatch,
+  type EpochBaseline,
+  type ExtraLogDeclaration,
+  type UnavailableLogSource,
 } from './baseline-contract.ts';
 import { EpochBaselineConflictError, readActiveBaseline } from './baseline-store.ts';
 import { collectLogInventory, nodeOwnedRouteLogs } from './log-files.ts';
@@ -152,11 +154,28 @@ async function readRuns(
   }
 }
 
+type ActiveBaselineRead =
+  | { baseline: EpochBaseline | null }
+  | { refusal: NodeEpochRefusal };
+
+/** Reads `active.json` and verifies its placement identity against the requested deployment. */
+async function readVerifiedActiveBaseline(
+  runtimeRoot: string,
+  expected: ReleaseObservationIdentity,
+): Promise<ActiveBaselineRead> {
+  const baseline = await readActiveBaseline(runtimeRoot);
+  if (!baseline) return { baseline: null };
+  const mismatch = describeBaselineIdentityMismatch(baseline, expected);
+  if (mismatch !== null)
+    return { refusal: refusal('epoch-baseline-identity-mismatch', mismatch) };
+  return { baseline };
+}
+
 async function readWindow(
   env: NodeEpochEnvironment,
   request: Extract<NodeEpochRequest, { op: 'window' }>,
   baseline: EpochBaseline,
-): Promise<NodeEpochWindowResult> {
+): Promise<NodeEpochWindowResult | NodeEpochRefusal> {
   const { subject, host } = await hostFor(env, request.identity, request.extras);
   const inventory = await collectLogInventory(host);
   const now = env.now();
@@ -172,19 +191,31 @@ async function readWindow(
     sources: windowSources(inventory),
     limits: { nginxErrorTimeZone: env.timeZone },
   });
+  const runs = await readRuns(env, request.identity, new Date(windowFrom).toISOString());
+  const resources = processResources({
+    pm2: await env.readPm2(),
+    systemd: await env.readSystemd(subject.systemdTargets),
+    subject,
+    now,
+  });
+  const current = await readVerifiedActiveBaseline(subject.runtimeRoot, request.identity);
+  if ('refusal' in current) return current.refusal;
+  if (!current.baseline || canonicalJson(current.baseline) !== canonicalJson(baseline)) {
+    return refusal(
+      'epoch-baseline-conflict',
+      current.baseline
+        ? `active baseline changed during window scan: was ${baseline.epochId} (${baseline.startedAt}), now ${current.baseline.epochId} (${current.baseline.startedAt})`
+        : `active baseline ${baseline.epochId} disappeared during window scan`,
+    );
+  }
   const hasNginx =
     host.routeLogs.length > 0 || request.extras.some((extra) => extra.kind !== 'app');
   return {
     schema: 'node-epoch-window/v1',
     baseline,
     window,
-    runs: await readRuns(env, request.identity, new Date(windowFrom).toISOString()),
-    resources: processResources({
-      pm2: await env.readPm2(),
-      systemd: await env.readSystemd(subject.systemdTargets),
-      subject,
-      now,
-    }),
+    runs,
+    resources,
     logs: {
       unavailable: hasNginx
         ? inventory.unavailable
@@ -216,13 +247,15 @@ async function dispatch(
     });
     return { schema: 'node-epoch-baseline-write/v1', open };
   }
-  const subject = await env.resolveSubject(request.identity);
-  const baseline = await readActiveBaseline(subject.runtimeRoot);
-  if (request.op === 'baseline-read')
-    return { schema: 'node-epoch-baseline/v1', baseline };
-  if (request.op === 'window') {
-    if (!baseline) return refusal('epoch-not-open', 'the node holds no epoch baseline');
-    return readWindow(env, request, baseline);
+  if (request.op === 'baseline-read' || request.op === 'window') {
+    const subject = await env.resolveSubject(request.identity);
+    const read = await readVerifiedActiveBaseline(subject.runtimeRoot, request.identity);
+    if ('refusal' in read) return read.refusal;
+    if (request.op === 'baseline-read')
+      return { schema: 'node-epoch-baseline/v1', baseline: read.baseline };
+    if (!read.baseline)
+      return refusal('epoch-not-open', 'the node holds no epoch baseline');
+    return readWindow(env, request, read.baseline);
   }
   const { host } = await hostFor(env, request.identity, request.extras);
   if (request.op === 'reset-preview')

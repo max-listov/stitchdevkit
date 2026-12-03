@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { readdir, readFile, rm, utimes, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, rm, utimes, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import {
@@ -367,4 +367,36 @@ describe('a hit consults the cache, not only a miss', () => {
     expect(remaining).toEqual(['entry-0123456789abcdef.bin', servedName].sort());
     await rm(root, { recursive: true, force: true });
   });
+});
+
+/*
+ * Several test files reach one name together after an edit. One compiles; the others wait for the
+ * binary it publishes instead of each compiling ninety-five megabytes of the same bytes. The
+ * holder here is this process, which is alive, and the binary is planted rather than compiled:
+ * a caller that compiled instead of waiting would copy a real binary, not the planted text.
+ */
+test('a name another live process is compiling is waited for, not compiled again', async () => {
+  const root = await tempRoot('devkit-cache-held-');
+  const sourceRoot = await tempRoot('devkit-cache-held-src-');
+  await writeFile(path.join(sourceRoot, 'entry.ts'), 'export const version = 1;\n');
+  const cached = path.join(root, `entry-${await sourceDigest(sourceRoot)}.bin`);
+  await mkdir(`${cached}.hold`);
+  await writeFile(path.join(`${cached}.hold`, 'pid'), String(process.pid));
+  const destination = path.join(root, 'out', 'entry');
+  const served = cachedBuildBinary({ sourceRoot, cacheRoot: root })(
+    path.join(sourceRoot, 'entry.ts'),
+    destination,
+  );
+  let settled = false;
+  const settle = () => {
+    settled = true;
+  };
+  void served.then(settle, settle);
+  // sleeps: a window in which a caller that did not wait would have started its own compilation.
+  await Bun.sleep(300);
+  expect(settled).toBe(false);
+  await writeFile(cached, 'the binary the holder published');
+  await rm(`${cached}.hold`, { recursive: true });
+  await served;
+  expect(await readFile(destination, 'utf8')).toBe('the binary the holder published');
 });

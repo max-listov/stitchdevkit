@@ -7,7 +7,7 @@ import {
   PREPARED_CANDIDATE_REF,
   prepareCandidate,
   resolveCandidate,
-} from '../scripts/release/candidate.ts';
+} from '../packages/sdk/release/src/library/candidate.ts';
 import { git } from './fixtures/git.ts';
 import { releaseRepository } from './fixtures/release-stage-world.ts';
 import { temporaryRoots } from './fixtures/temp-root.ts';

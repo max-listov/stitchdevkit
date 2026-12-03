@@ -1,7 +1,8 @@
 import { readdir, readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
-import { readdirOrEmpty } from './fs-presence.ts';
+import { isMissing, readdirOrEmpty } from './fs-presence.ts';
+import { RELEASE_RUNNER_PATH, releaseProjectModule } from './release-project-modules.ts';
 import { codeWithoutComments } from './source-comments.ts';
 
 /**
@@ -21,14 +22,18 @@ const CANONICAL_RELEASE_SCRIPTS: readonly string[] = [
   'release:check',
   'deploy',
 ];
-const CANONICAL_RELEASE_CHECK =
-  'bun run release:prepare && bun scripts/release/runner.ts check';
+/** The check of a project whose release tooling is a package of its own with its runner file. */
+const CANONICAL_RELEASE_CHECK = `bun run release:prepare && bun ${RELEASE_RUNNER_PATH} check`;
+/** The check of a project that keeps only its declaration: DevKit generates the runner. */
+const DECLARATION_RELEASE_CHECK = 'devkit-release check';
 
 const ReleaseEngineLayoutSchema = z.object({
   state: z.enum(['absent', 'adopted', 'partial']),
-  releaseCheck: z.enum(['missing', 'canonical', 'custom']),
+  releaseCheck: z.enum(['missing', 'canonical', 'declaration', 'custom']),
   hasReleasePrepare: z.boolean(),
   hasCanonicalRunner: z.boolean(),
+  hasDeclaration: z.boolean(),
+  hasReleasePackage: z.boolean(),
   missingPrerequisites: z.array(z.string().min(1)),
 });
 type ReleaseEngineLayout = z.infer<typeof ReleaseEngineLayoutSchema>;
@@ -37,6 +42,12 @@ type ReleaseEngineLayout = z.infer<typeof ReleaseEngineLayoutSchema>;
  * Classify only observable release-engine markers. A generic project-owned
  * `deploy` command is deliberately not evidence that the DevKit engine was
  * adopted.
+ *
+ * Two layouts are adopted. The release tooling as a package of its own: the canonical check, a
+ * `release:prepare` that installs it and the runner file. And the declaration alone: the check is
+ * `devkit-release check`, the project holds its declaration, and neither a runner file nor a
+ * release package, because the generated runner would compete with the one and the bin would run
+ * from the other installation.
  */
 export async function classifyReleaseEngineLayout(input: {
   consumerRoot: string;
@@ -48,25 +59,41 @@ export async function classifyReleaseEngineLayout(input: {
       ? 'missing'
       : check === CANONICAL_RELEASE_CHECK
         ? 'canonical'
-        : 'custom';
+        : check === DECLARATION_RELEASE_CHECK
+          ? 'declaration'
+          : 'custom';
   const hasReleasePrepare = Boolean(input.rootScripts['release:prepare']);
   const hasCanonicalRunner = await Bun.file(
-    path.join(input.consumerRoot, 'scripts/release/runner.ts'),
+    path.join(input.consumerRoot, RELEASE_RUNNER_PATH),
+  ).exists();
+  const hasDeclaration = (await releaseProjectModule(input.consumerRoot)) !== null;
+  const hasReleasePackage = await Bun.file(
+    path.join(input.consumerRoot, 'scripts/release/package.json'),
   ).exists();
   const hasAnyMarker =
     releaseCheck !== 'missing' || hasReleasePrepare || hasCanonicalRunner;
-  const recognizedCheck = releaseCheck === 'canonical';
-  const adopted = recognizedCheck && hasReleasePrepare && hasCanonicalRunner;
-  const missingPrerequisites = [
-    ...(recognizedCheck ? [] : ['canonical release:check']),
-    ...(hasReleasePrepare ? [] : ['release:prepare']),
-    ...(hasCanonicalRunner ? [] : ['scripts/release/runner.ts']),
-  ];
+  const missingPrerequisites =
+    releaseCheck === 'declaration'
+      ? [
+          ...(hasDeclaration
+            ? []
+            : ['scripts/release/project-config.ts or scripts/release/declaration.ts']),
+          ...(hasCanonicalRunner ? [`no ${RELEASE_RUNNER_PATH}`] : []),
+          ...(hasReleasePackage ? ['no scripts/release/package.json'] : []),
+        ]
+      : [
+          ...(releaseCheck === 'canonical' ? [] : ['canonical release:check']),
+          ...(hasReleasePrepare ? [] : ['release:prepare']),
+          ...(hasCanonicalRunner ? [] : [RELEASE_RUNNER_PATH]),
+        ];
+  const adopted = releaseCheck !== 'custom' && missingPrerequisites.length === 0;
   return ReleaseEngineLayoutSchema.parse({
     state: adopted ? 'adopted' : hasAnyMarker ? 'partial' : 'absent',
     releaseCheck,
     hasReleasePrepare,
     hasCanonicalRunner,
+    hasDeclaration,
+    hasReleasePackage,
     missingPrerequisites,
   });
 }
@@ -79,10 +106,15 @@ interface LayoutFinding {
 
 const SKIPPED_DIRECTORIES = new Set(['node_modules', '.git']);
 
+/** Every file under `root`; none when `root` is not there (a declaration-alone layout without its declaration). */
 async function walkFiles(root: string): Promise<string[]> {
   const found: string[] = [];
   const visit = async (directory: string): Promise<void> => {
-    for (const entry of await readdir(directory, { withFileTypes: true })) {
+    const entries = await readdir(directory, { withFileTypes: true }).catch((error) => {
+      if (directory === root && isMissing(error)) return [];
+      throw error;
+    });
+    for (const entry of entries) {
       if (SKIPPED_DIRECTORIES.has(entry.name)) continue;
       const absolute = path.join(directory, entry.name);
       if (entry.isDirectory()) {
@@ -171,13 +203,13 @@ export async function inspectConsumerLayout(input: {
    * instruction that is formally correct and quietly reduces the check. One
    * consumer kept its whole test suite here and nowhere else.
    */
-  const releaseCheck = input.rootScripts['release:check'];
-  if (releaseCheck && releaseCheck !== CANONICAL_RELEASE_CHECK) {
+  if (releaseLayout.releaseCheck === 'custom') {
     findings.push({
       id: 'layout-release-check-command',
       blocking: true,
       detail:
         `custom release:check is preserved; set it exactly to "${CANONICAL_RELEASE_CHECK}" ` +
+        `(or "${DECLARATION_RELEASE_CHECK}" for a project that keeps only its declaration) ` +
         'to run current bytes in the isolated DevKit candidate. Declared gates and builds now ' +
         'run from the component graph: declare anything inlined here that the graph does not ' +
         'already name, or it stops running',

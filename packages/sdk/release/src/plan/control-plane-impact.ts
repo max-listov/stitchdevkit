@@ -1,5 +1,6 @@
 import path from 'node:path';
 import { canonicalRepositoryPath } from '../system/repository-path.ts';
+import { matchesReleasePath } from './release-path-pattern.ts';
 
 export function classifyReleaseControlPlanePaths(input: {
   projectRoot: string;
@@ -14,7 +15,7 @@ export function classifyReleaseControlPlanePaths(input: {
   return [...new Set(input.changedPaths.map(canonicalRepositoryPath))]
     .filter(
       (pathname) =>
-        !input.runtimeInputs?.some((pattern) => new Bun.Glob(pattern).match(pathname)) &&
+        !matchesReleasePath(pathname, input.runtimeInputs ?? []) &&
         (directory === '.'
           ? pathname === entrypoint
           : pathname === directory || pathname.startsWith(`${directory}/`)),

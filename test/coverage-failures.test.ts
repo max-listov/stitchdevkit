@@ -52,6 +52,18 @@ test('diagnostic details use a UTF-8 byte budget without splitting characters', 
   expect(detail).not.toContain('\uFFFD');
 });
 
+test('a cause printed between the head and the tail keeps its error lines', () => {
+  const report = `<testcase name="native" file="owner.test.ts"><failure>first assertion\n${'qualifier progress\n'.repeat(5_000)}error: activation refused: port-still-listening\n    at activate (engine.ts:1:1)\n${'pm2 table row\n'.repeat(5_000)}last frame</failure></testcase>`;
+  const diagnostics = failedTestDiagnostics(report);
+  expect(diagnostics).toContain('[truncated; its error lines:]');
+  expect(diagnostics).toContain('error: activation refused: port-still-listening');
+  expect(diagnostics).not.toContain(
+    'qualifier progress\nqualifier progress\nqualifier progress\n'.repeat(40),
+  );
+  expect(diagnostics).toEndWith('last frame');
+  expect(Buffer.byteLength(diagnostics)).toBeLessThan(4400);
+});
+
 test('nested native stdout cannot hide the final cause inside a bounded diagnostic', () => {
   const report = `<testcase name="native" file="owner.test.ts"><failure>first assertion\n${'successful progress\n'.repeat(10_000)}cause: native late canary</failure></testcase>`;
   const diagnostics = failedTestDiagnostics(report);

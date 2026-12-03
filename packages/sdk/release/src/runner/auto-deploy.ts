@@ -189,11 +189,7 @@ export async function deployProject(
    * project that calls this function itself is asked here, so no entry point releases a configuration
    * that no commit holds.
    */
-  if (!request.dirty)
-    await assertReleaseConfigurationCommitted({
-      projectRoot: config.projectRoot,
-      runnerEntrypoint: config.runnerEntrypoint,
-    });
+  if (!request.dirty) await assertReleaseConfigurationCommitted({ runner: config });
   if (artifact && (request.dirty || !['direct', 'local'].includes(request.mode)))
     throw new Error('artifact-delivery-requires-committed-direct-or-local-deploy');
   /*

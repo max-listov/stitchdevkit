@@ -1,5 +1,5 @@
 import { describe, expect, spyOn, test } from 'bun:test';
-import { chmod, readdir, readFile, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { untilRead } from '../../../../test/fixtures/until.ts';
 import { observeDirectReleaseInvocation } from '../src/transports/launcher-observation.ts';
@@ -102,7 +102,7 @@ describe('deploy transport against a loopback host', () => {
     const interruptedSsh = path.join(direct.root, 'ssh-disconnect');
     await writeFile(
       interruptedSsh,
-      `#!/bin/bash\n${JSON.stringify(direct.executables.ssh)} "$@"\nresult=$?\ncase "$2" in *--detach*) exit 255;; esac\nexit "$result"\n`,
+      `#!/bin/bash\n${JSON.stringify(direct.executables.ssh)} "$@"\nresult=$?\ncase "\${!#}" in *--detach*) exit 255;; esac\nexit "$result"\n`,
     );
     await chmod(interruptedSsh, 0o755);
     await expect(
@@ -209,11 +209,10 @@ describe('deploy transport against a loopback host', () => {
 
   test('real finalization failure preserves the independently verified engine receipt', async () => {
     const direct = await fixture();
-    const runner = direct.config.runnerEntrypoint;
-    await writeFile(
-      runner,
-      `if (Bun.argv[2] === 'runtime-root') throw new Error('fixture finalization failed');\n${await readFile(runner, 'utf8')}`,
-    );
+    /* Finalization keeps the release's runner; a file where its directory belongs refuses that. */
+    const runners = path.join(direct.runtimeRoot, 'state/runtime/runners');
+    await mkdir(runners, { recursive: true });
+    await writeFile(path.join(runners, direct.sha), 'not a runner directory\n');
     await expect(
       executeDeployTransport({
         config: direct.config,

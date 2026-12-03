@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import type { ComponentGraph } from './component-plan.ts';
+import { matchesReleasePath } from './release-path-pattern.ts';
 
 const IdSchema = z.string().regex(/^[a-z0-9-]+$/);
 export const RequestedComponentsSchema = z
@@ -144,7 +145,7 @@ export function selectReleaseComponents(input: {
   let unknown = false;
   for (const pathname of input.runtimePaths) {
     const owners = input.graph.components.filter((one) =>
-      one.inputs.some((glob) => new Bun.Glob(glob).match(pathname)),
+      matchesReleasePath(pathname, one.inputs),
     );
     if (owners.length === 0) unknown = true;
     for (const owner of owners)
@@ -224,7 +225,7 @@ export function selectReleaseComponents(input: {
         const qualified = input.componentRuntimePaths?.[consumer];
         const changed = qualified
           ? qualified.some((file) =>
-              dependencyInputs(dependency).some((glob) => new Bun.Glob(glob).match(file)),
+              matchesReleasePath(file, dependencyInputs(dependency)),
             )
           : affected.has(dependency);
         if (!changed) continue;

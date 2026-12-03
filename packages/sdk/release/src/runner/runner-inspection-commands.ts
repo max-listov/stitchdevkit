@@ -58,6 +58,18 @@ export const INSPECTION_COMMANDS: Readonly<Record<string, RunnerCommand>> = {
   'runtime-root': async ({ project }) => {
     process.stdout.write(`${releaseRuntimeRoot(project)}\n`);
   },
+  /**
+   * The three scalars the launcher reads before it locks, in one load of the runner: the lock file,
+   * the lock wait in seconds and the runtime root, one per line. Three separate loads of the whole
+   * engine cost a release on its node 0.5–0.9 s, on every deploy.
+   */
+  'launcher-settings': async ({ project }) => {
+    const runtimeRoot = releaseRuntimeRoot(project);
+    await assertCanonicalRuntimeRoot(runtimeRoot);
+    process.stdout.write(
+      `${deployLockFile(runtimeRoot)}\n${project.lockWaitSeconds}\n${runtimeRoot}\n`,
+    );
+  },
   'active-runtime-manifest-read': async ({ project, args }) => {
     if (
       args.length !== 1 &&

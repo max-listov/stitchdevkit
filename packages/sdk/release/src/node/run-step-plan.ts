@@ -117,6 +117,7 @@ export async function runStepPlanInNodePlace(input: {
   label: string;
   kind: RunProgressKind;
   projectId?: string;
+  memoryMb?: number;
   observeOnly?: true;
   wait?: NodeRunWait;
   runtimeMaxSeconds: number;
@@ -161,6 +162,7 @@ export async function runStepPlanInNodePlace(input: {
     label: input.label,
     ...(input.projectId === undefined ? {} : { projectId: input.projectId }),
     kind: input.kind,
+    ...(input.memoryMb === undefined ? {} : { memoryMb: input.memoryMb }),
     runtimeMaxSeconds: input.runtimeMaxSeconds,
     ...(input.wait ? { wait: input.wait } : {}),
     report: input.report,

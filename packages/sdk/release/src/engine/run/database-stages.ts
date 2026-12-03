@@ -2,7 +2,10 @@ import { canonicalJson } from '../../../../src/index.ts';
 import { runReleaseGateBatches } from '../../plan/gate-execution.ts';
 import { ReleaseAvailabilityObserver } from '../../release/availability.ts';
 import { withStateLinksAt } from '../candidate-state.ts';
-import type { DatabaseTransitionPlan } from '../database-evidence-schema.ts';
+import type {
+  DatabaseMaintenanceEvidence,
+  DatabaseTransitionPlan,
+} from '../database-evidence-schema.ts';
 import { requireManualDatabaseRecovery } from '../database-maintenance.ts';
 import { planDatabaseTransition } from '../database-transition.ts';
 import { recordDatabaseGates } from '../metadata.ts';
@@ -54,28 +57,28 @@ export async function recordMaintenanceFailure(
   error: unknown,
 ): Promise<void> {
   const { databaseEvidence } = context;
+  /* The live journal, held by its own contract; the attempt archives it with opaque proofs. */
+  let maintenance: DatabaseMaintenanceEvidence | null;
   try {
-    databaseEvidence.maintenance = await requireManualDatabaseRecovery(
-      context.options,
-      error,
-    );
+    maintenance = await requireManualDatabaseRecovery(context.options, error);
   } catch (maintenanceError) {
-    databaseEvidence.maintenance = null;
+    maintenance = null;
     context.failures.push(maintenanceError);
   }
-  context.databaseChanged = databaseEvidence.maintenance?.mutationStartedAt !== null;
-  if (databaseEvidence.maintenance?.status === 'exited')
+  databaseEvidence.maintenance = maintenance;
+  context.databaseChanged = maintenance?.mutationStartedAt !== null;
+  if (maintenance?.status === 'exited')
     requireManualRecovery(
       context,
       'database-maintenance-exited-unverified',
       MAINTENANCE_EXITED_STEP,
     );
-  else if (databaseEvidence.maintenance)
+  else if (maintenance)
     requireManualRecovery(
       context,
       'database-maintenance-left-open',
-      databaseEvidence.maintenance.mutationStartedAt === null &&
-        databaseEvidence.maintenance.processQuiescenceFailure?.recoveryAllowed !== false
+      maintenance.mutationStartedAt === null &&
+        maintenance.processQuiescenceFailure?.recoveryAllowed !== false
         ? MAINTENANCE_LEFT_BEFORE_MUTATION_STEP
         : MAINTENANCE_LEFT_STEP,
     );

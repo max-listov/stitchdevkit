@@ -45,6 +45,8 @@ const EXEMPT: Readonly<Record<string, string>> = {
     'asserts across a process boundary that a refusal of this repository CLI names its cause in its own stderr',
   'scripts/packaged-consumer-next-smoke.ts':
     'asserts across a process boundary that a refusal of this repository CLI names its cause in its own stderr',
+  'scripts/packaged-declaration-smoke.ts':
+    'asserts across a process boundary that a refusal of this repository CLI names its cause in its own stderr',
 };
 
 const STRING_CLASSIFIERS: ReadonlySet<string> = new Set([

@@ -32,6 +32,7 @@ import { portableNodeScript } from './portable-userland.ts';
 import { buildRemoteShellCommand } from './remote-shell.ts';
 import type { DeployMode } from './schemas.ts';
 import { SNAPSHOT_REF_PREFIX } from './snapshot-tree.ts';
+import { targetSsh } from './target-ssh.ts';
 
 /**
  * Whether the machine running the command holds production's identity itself.
@@ -69,21 +70,23 @@ export async function bindRemoteDeploymentRuntime(
   if (config.project.runtimeRoot) return config;
   const identity = resolveReleaseObservationIdentity(config.project);
   if (!identity) throw new Error('release-remote-deployment-identity-unavailable');
+  const remote = await targetSsh({
+    ssh,
+    target: config.project,
+    remote: buildRemoteShellCommand([
+      'apps',
+      'deployment-root',
+      identity.projectId,
+      identity.deploymentId,
+      identity.environment,
+      '--json',
+    ]),
+  });
   const response = await runStageCommand({
-    command: ssh,
-    args: [
-      config.project.sshHost,
-      buildRemoteShellCommand([
-        'apps',
-        'deployment-root',
-        identity.projectId,
-        identity.deploymentId,
-        identity.environment,
-        '--json',
-      ]),
-    ],
+    command: remote.command,
+    args: remote.args,
     cwd: config.projectRoot,
-    descendants: { leave: 'an ssh ControlPersist master serves the next connection' },
+    descendants: remote.descendants,
     timeoutMs: STAGE_QUERY_TIMEOUT_MS,
     output: { capture: { maxBytes: STAGE_OUTPUT_MAX_BYTES }, exit: 'require-zero' },
   });
@@ -125,26 +128,25 @@ async function readRemoteProductionIdentity(
   signal?: AbortSignal,
 ): Promise<ProductionIdentity | null> {
   const pointer = productionLineagePaths(releaseRuntimeRoot(config.project)).pointer;
+  const remote = await targetSsh({
+    ssh: sshExecutable,
+    target: config.project,
+    remote: buildRemoteShellCommand([
+      'bash',
+      '-c',
+      currentReleaseNodeScript(),
+      'release-current',
+      path.join(releaseRuntimeRoot(config.project), 'current'),
+      pointer,
+      SERVING_COMPOSITION_PROJECTION,
+      includeComposition ? 'composition' : 'identity',
+    ]),
+  });
   const current = await runStageCommand({
-    command: sshExecutable,
-    args: [
-      config.project.sshHost,
-      buildRemoteShellCommand([
-        'bash',
-        '-c',
-        currentReleaseNodeScript(),
-        'release-current',
-        path.join(releaseRuntimeRoot(config.project), 'current'),
-        pointer,
-        SERVING_COMPOSITION_PROJECTION,
-        includeComposition ? 'composition' : 'identity',
-      ]),
-    ],
+    command: remote.command,
+    args: remote.args,
     cwd: config.projectRoot,
-    descendants: {
-      leave:
-        'an ssh ControlPersist master from the operator configuration serves the next connection',
-    },
+    descendants: remote.descendants,
     timeoutMs: STAGE_QUERY_TIMEOUT_MS,
     signal,
     output: { capture: { maxBytes: STAGE_OUTPUT_MAX_BYTES }, exit: 'judge' },

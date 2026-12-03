@@ -1,5 +1,5 @@
 import { constants } from 'node:fs';
-import { copyFile, mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
+import { access, copyFile, mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
@@ -8,6 +8,8 @@ import {
   writtenLabel,
 } from '../../../quality/src/document-vocabulary.ts';
 import { readPassport } from '../../../quality/src/passport.ts';
+import { isMissing } from '../../../src/fs-presence.ts';
+import { RELEASE_RUNNER_PATH } from '../../../src/release-project-modules.ts';
 import { EpochCliError } from './cli-error.ts';
 
 /**
@@ -33,9 +35,25 @@ async function templateFiles(root: string): Promise<string[]> {
   return files;
 }
 
-const SCRIPT_LINES = ['status', 'context', 'open', 'check', 'due'].map(
-  (command) => `  "epoch:${command}": "bun scripts/release/epoch.ts ${command}"`,
-);
+const EPOCH_COMMANDS = ['status', 'context', 'open', 'check', 'due'];
+
+/**
+ * The project's epoch commands run through its release runner, which reads `epochs` from the same
+ * declaration: its own runner file when it keeps one, `devkit-release` when it keeps only the
+ * declaration. No second entry file is laid down beside them.
+ */
+async function epochScriptLines(projectRoot: string): Promise<string[]> {
+  let runner = 'devkit-release';
+  try {
+    await access(path.join(projectRoot, RELEASE_RUNNER_PATH));
+    runner = `bun ${RELEASE_RUNNER_PATH}`;
+  } catch (error) {
+    if (!isMissing(error)) throw error;
+  }
+  return EPOCH_COMMANDS.map(
+    (command) => `  "epoch:${command}": "${runner} epoch ${command}"`,
+  );
+}
 
 function localizeEpochTemplate(
   relative: string,
@@ -63,8 +81,8 @@ function localizeEpochTemplate(
  * file is reported as kept unless `force` asks for it to be replaced. When `.passport.json`
  * declares a non-English vocabulary (such as `ru`), the journal and slice templates receive the
  * vocabulary's headings and attribution labels (`opened by`, `conducted by`, `closed by`).
- * What is wired by hand (the entry file, the package scripts) is printed, because only the
- * project knows where its release declaration is.
+ * What is wired by hand (the package scripts, through the project's release runner) is printed,
+ * because the project's package.json stays the project's.
  */
 export async function initEpochTemplates(input: {
   projectRoot: string;
@@ -105,11 +123,9 @@ export async function initEpochTemplates(input: {
   input.write(
     [
       'wire by hand:',
-      'scripts/release/epoch.ts, one line with your release declaration:',
-      '  process.exitCode = await runEpochCli({ project, projectRoot, args: Bun.argv.slice(2) });',
-      'logs the node does not own and the numbers script go in the declaration, field `epochs`',
-      'package.json scripts (your file stays yours; copy these):',
-      ...SCRIPT_LINES,
+      'logs the node does not own and the numbers script go in the release declaration, field `epochs`',
+      'package.json scripts, through the release runner (your file stays yours; copy these):',
+      ...(await epochScriptLines(input.projectRoot)),
     ].join('\n'),
   );
   return 0;

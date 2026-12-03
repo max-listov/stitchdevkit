@@ -48,6 +48,17 @@ passport from it. Database migration semantics remain consumer-owned, so a datab
 must explicitly declare its migration inputs. Advanced projects may continue to use the lower-level
 project, graph and adapter contracts directly; the golden builder is not a compatibility alias.
 
+An application with something no process runs — a static bundle its routes serve, a library its
+server imports — declares it under `parts`: each part has its own `id`, `inputs`, `outputs`, its
+`build` script (and optional `check` and `test`), an optional `packageRoot` and `dependencies` on
+other parts or on the application. A part becomes a component of its own with `<part>-build`, no
+process and no probe, so a change to it rebuilds it alone and restarts nothing. The application's
+own `outputs` stay the outputs of its processes and of the passport, and its own build remains
+`<id>-build`; `dependencies` on the application names the parts whose change selects its component
+too, and its build waits for theirs. A part named like the application or another part, a
+dependency on nothing declared, and an output that equals or contains another component's are
+refused. Adoption checks every part's scripts with the application's.
+
 The optional top-level `releaseTransition: { stateDirectory, publicSummary? }` declares terminal
 transition delivery beneath the deployment's persistent state root. The managed release carries
 the validated declaration into `releaseDeployConfigOf` and `runReleaseProjectCommand`; no second

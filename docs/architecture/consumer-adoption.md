@@ -4,7 +4,7 @@ description: One self-contained DevKit artifact and an atomic update of its inst
 type: architecture
 status: active
 created: 2026-08-09
-updated: 2026-12-01 20:20 +08:00
+updated: 2026-12-03 11:12 +08:00
 ---
 
 # Consumer adoption and updates
@@ -119,7 +119,7 @@ The receipt does not remember the replaced release. Pins of the previous release
 found from two sources: the working state before the update and the receipt in `HEAD`
 (`previous-release-pins` in `doctor`; the plan's `previousPins` field). A repeated run of the same
 version sees the same pins, because `HEAD` still names the previous release; after the update is
-committed, `previous-release-pins` passes. The result schema is `stitchdevkit/release/consumer-update`
+committed, `previous-release-pins` passes. The result schema is in `stitchdevkit/release/artifacts`
 (`ConsumerUpdateRunResultSchema`).
 
 **Adoption and update do not delete consumer files.** The updater removes only receipt-owned DevKit
@@ -244,6 +244,12 @@ and repeats a fresh status immediately before signing. The consumer does not cho
 key, root, executable, env or evidence path. A local update does not require a separate
 Wire shell grant for a node's call to itself.
 
+An outer node calls no other node through the wire. When its zone mark (`/etc/stitch/zone`,
+`readNodeZone`) says `outer`, `consumer-update` refuses an issuer on another node before a launch or a
+call (`consumer-update-outer-node-refused`), and an issuer there refuses to read a caller on another
+node (`consumer-update-issuer-outer-node-refused`); a machine without a zone is refused as well. The
+machine's own node remains its issuer, and asking it reads no zone.
+
 The Linux resident reads the host filesystem, including consumer roots in `/tmp` and `/var/tmp`.
 Host mounts remain read-only; the issuer's reconstruction uses scratch only
 in the verified issuer stateRoot. A refusal of a given lease is not mixed with neighbouring leases.
@@ -335,8 +341,8 @@ isolated from the filesystem merely because of the signature. The receipt
 (`consumer-update-authority/v2`) is not by itself a single-use cryptographic token: single use is
 given by the lease (generation/nonce) and its deletion after settle.
 
-The low-level SDK `ConsumerUpdateAuthorityInput`, `signConsumerUpdateAuthority`,
-`verifyConsumerUpdateAuthority` and `stitchdevkit-origin update-admission` are meant for an
+The low-level SDK `signConsumerUpdateAuthority` and
+`verifyConsumerUpdateAuthority` (from `stitchdevkit`), together with the internal `origin` package entrypoint (`entrypoints.origin` -> `update-admission`), are meant for an
 independently trusted owning policy. They produce no native proof and do not replace the standard
 launcher. `consumerUpdaterRuntimeDigest(packageRoot)` computes the exact code/native-payload tree;
 the approved origin key is set independently of the receipt. An ordinary consumer does not write such a
@@ -624,10 +630,7 @@ gh release download vX.Y.Z --repo <owner>/<mirror-repository> --dir /tmp/devkit-
 bun run suite:verify /tmp/devkit-vX.Y.Z/stitchdevkit-X.Y.Z.manifest.json
 ```
 
-The check is run from a DevKit checkout, not through `bunx` with the bin name: `stitchdevkit-suite` is
-the name of a bin of the `stitchdevkit` package, and without an installed copy `bunx` looks in the
-registry for a package with that name, that is, foreign code instead of a check. For an installed
-consumer the same bin lies at `node_modules/.bin/stitchdevkit-suite`.
+The check is run from a DevKit checkout via `bun run suite:verify` (or programmatically via `verifyDevKitSuite` from `stitchdevkit`), not through `bunx` with an internal entrypoint name: `suite` is an internal package entrypoint (`package.json` `entrypoints.suite`), not a linked `node_modules/.bin` binary, and `bunx` with an uninstalled name looks in the registry for a package with that name instead of running the local verifier.
 
 Direct `releases/download` URLs require an auth token: a private repository answers a bare `curl`
 with `404`, and that looks like a missing asset, not like a denial of access. The standard path is
@@ -687,7 +690,9 @@ commands are in [epochs.md](./epochs.md). Connecting:
 
 1. Update the nodes to `NodeSurface` minor 4 (`devkit update`): the `node-epoch` command exists only there.
 2. `epoch init` puts the templates (`docs/epochs/*`, `docs/operations/*`, `scripts/epoch-probe.ts`).
-3. `scripts/release/epoch.ts` calls `runEpochCli` with the project's release declaration; logs outside
+3. The `epoch` command of the project's release runner (`bun scripts/release/runner.ts epoch`, or
+   `devkit-release epoch` for a project that keeps only its declaration) reads the release
+   declaration; logs outside
    node-owned logging are declared as exact files in the `epochs.extraLogs` field of this declaration,
    the subject probe in `epochs.probe`. For a project whose journal is already kept, `epoch open --adopt`
    writes the reference point from the header of the active journal without creating a new one.
@@ -974,7 +979,9 @@ consumer; in the 0.227 layout there are no such pins by construction:
 
 - **Versioned file names** (`candidate.identityFiles` in `project-config.ts`, pinned names in
   parity tests) pointed at a removed name. Now the receipt is declared, not the archive:
-  `identityFiles: ['bun.lock', '.devkit/dependencies.json']`. `staleReferences` in the structured result
+  `identityFiles: ['bun.lock', 'scripts/release/bun.lock', '.devkit/dependencies.json']` (the lock of
+  every installation a runner takes `stitchdevkit` from is named, or the build refuses with
+  `release-runner-lock-unbound`). `staleReferences` in the structured result
   and in `--dry-run` still lists such lines for a project that still keeps them.
 - **Digests and identifiers** (`sha256`, `sourceSha`, `suiteDigest`, `manifestSha256`,
   pinned in tests) are no longer needed: a release is approved by the record's signature, not by a

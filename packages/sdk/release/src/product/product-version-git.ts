@@ -86,11 +86,17 @@ export async function taggedCommit(root: string, tag: string): Promise<string | 
   return result.code === 0 ? result.out : null;
 }
 
+/**
+ * The branch at `sha` and every tag of the release leave for origin in one atomic push, or none
+ * does. Each tag must name `sha`; an origin that already holds them all, or whose branch has since
+ * moved past `sha`, is left as it is when the push is resumed, and `observe` only asks whether it
+ * holds them.
+ */
 export async function publishProductVersion(
   root: string,
   branch: string,
   sha: string,
-  tag: string,
+  tags: readonly [string, ...string[]],
   options?: { resume: () => Promise<void> } | { observe: true },
 ): Promise<void> {
   const remotes = (await productVersionGit(root, ['remote'])).split('\n');
@@ -100,30 +106,40 @@ export async function publishProductVersion(
     return;
   }
   const branchRef = `refs/heads/${branch}`;
-  const tagRef = `refs/tags/${tag}`;
-  const [tagObject, commit] = (
-    await productVersionGit(root, [
-      '--no-replace-objects',
-      'rev-parse',
-      tagRef,
-      `${tagRef}^{commit}`,
-    ])
-  ).split('\n');
-  if (!tagObject || commit !== sha)
-    throw new Error(`product-version-tag-moved: ${tagRef} does not name ${sha}`);
+  const tagged: { ref: string; object: string }[] = [];
+  for (const tag of tags) {
+    const ref = `refs/tags/${tag}`;
+    const [object, commit] = (
+      await productVersionGit(root, [
+        '--no-replace-objects',
+        'rev-parse',
+        ref,
+        `${ref}^{commit}`,
+      ])
+    ).split('\n');
+    if (!object || commit !== sha)
+      throw new Error(`product-version-tag-moved: ${ref} does not name ${sha}`);
+    tagged.push({ ref, object });
+  }
   let branchSource = sha;
   if (options) {
     const refs = (
-      await productVersionGit(root, ['ls-remote', '--refs', 'origin', branchRef, tagRef])
+      await productVersionGit(root, [
+        'ls-remote',
+        '--refs',
+        'origin',
+        branchRef,
+        ...tagged.map((tag) => tag.ref),
+      ])
     ).split('\n');
     const publishedBranch = refs
       .find((row) => row.endsWith(`\t${branchRef}`))
       ?.split('\t')[0];
-    const tagMatches = refs.includes(`${tagObject}\t${tagRef}`);
+    const tagsMatch = tagged.every((tag) => refs.includes(`${tag.object}\t${tag.ref}`));
     if ('observe' in options) {
-      if (publishedBranch !== sha || !tagMatches)
+      if (publishedBranch !== sha || !tagsMatch)
         throw new Error(
-          `product-candidate-not-published: origin must hold ${branchRef} at ${sha} and ${tagRef} at ${tagObject}`,
+          `product-candidate-not-published: origin must hold ${branchRef} at ${sha} and ${tagged.map((tag) => `${tag.ref} at ${tag.object}`).join(', ')}`,
         );
       return;
     }
@@ -154,7 +170,7 @@ export async function publishProductVersion(
       ]);
       if (descendant.code === 0) branchSource = publishedBranch;
     }
-    if (publishedBranch === branchSource && tagMatches) return;
+    if (publishedBranch === branchSource && tagsMatch) return;
     await options.resume();
   }
   await productVersionGit(root, [
@@ -163,6 +179,6 @@ export async function publishProductVersion(
     '--atomic',
     'origin',
     `${branchSource}:${branchRef}`,
-    `${tagObject}:${tagRef}`,
+    ...tagged.map((tag) => `${tag.object}:${tag.ref}`),
   ]);
 }

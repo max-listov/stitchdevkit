@@ -103,7 +103,11 @@ export async function standInNodeLine<Outcome, Detail extends object = object>(i
         return attempt;
       }
       const at = now();
-      if (at + WAIT_POLL_MS > deadline)
+      /*
+       * Refused when the time is up, not one poll before it: a wait shorter than a poll was refused
+       * at its first ask ("Waited 0 s of 5 s"), and every longer one lost its last part.
+       */
+      if (at >= deadline)
         return input.refuse(
           attempt,
           seconds === 0
@@ -118,7 +122,7 @@ export async function standInNodeLine<Outcome, Detail extends object = object>(i
         );
         said = { waitsFor, at };
       }
-      await pause(WAIT_POLL_MS, input.signal);
+      await pause(Math.min(WAIT_POLL_MS, deadline - at), input.signal);
     }
   } catch (error) {
     bodyError = { value: error };

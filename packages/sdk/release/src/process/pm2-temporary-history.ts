@@ -20,9 +20,22 @@ type Reason = Extract<Pm2TemporaryProcessPage, { status: 'unavailable' }>['reaso
 export class Pm2TemporaryHistoryFailure extends Error {
   constructor(
     readonly reason: Reason,
-    options?: ErrorOptions,
+    options?: ErrorOptions & { file?: string },
   ) {
-    super(`temporary-pm2-${reason}`, options);
+    super(`temporary-pm2-${reason}${options?.file ? `: ${options.file}` : ''}`, options);
+  }
+}
+
+/**
+ * One history file read with its schema. A file that does not parse is refused by its path, because
+ * a schema error alone names fields, not the record: a node log once held thousands of `ZodError`
+ * paths into one archived attempt and nothing said which of three hundred files it was.
+ */
+function parseHistoryFile<T>(file: string, raw: string, schema: z.ZodType<T>): T {
+  try {
+    return schema.parse(JSON.parse(raw));
+  } catch (cause) {
+    throw new Pm2TemporaryHistoryFailure('history-corrupt', { cause, file });
   }
 }
 
@@ -73,9 +86,9 @@ export async function readPm2TemporaryProcessHistory(input: {
   };
   for (const file of archives) {
     const raw = await readBounded(file);
-    const attempt = ReleaseAttemptSchema.parse(JSON.parse(raw));
+    const attempt = parseHistoryFile(file, raw, ReleaseAttemptSchema);
     if (path.basename(file) !== `${attempt.sha}-${attempt.attemptId}.json`)
-      throw new Pm2TemporaryHistoryFailure('history-conflicting');
+      throw new Pm2TemporaryHistoryFailure('history-conflicting', { file });
     let activation = attempt.processActivation;
     // The running attempt's latest durable activation checkpoint lives in its candidate metadata.
     if (attempt.status === 'running') {
@@ -160,8 +173,10 @@ export async function readPm2TemporaryProcessHistory(input: {
     path.join(runtime, 'pm2-temporary-reconciliations'),
     true,
   )) {
-    const receipt = Pm2TemporaryReconciliationReceiptSchema.parse(
-      JSON.parse(await readBounded(file)),
+    const receipt = parseHistoryFile(
+      file,
+      await readBounded(file),
+      Pm2TemporaryReconciliationReceiptSchema,
     );
     if (
       path.basename(file) !== `${receipt.requestId}.json` ||
@@ -170,12 +185,17 @@ export async function readPm2TemporaryProcessHistory(input: {
       throw new Pm2TemporaryHistoryFailure('history-conflicting');
     const attempts = [];
     for (const reference of receipt.attempts) {
-      const raw = await readBounded(
-        path.join(runtime, 'attempts', `${reference.sha}-${reference.attemptId}.json`),
+      const attemptFile = path.join(
+        runtime,
+        'attempts',
+        `${reference.sha}-${reference.attemptId}.json`,
       );
+      const raw = await readBounded(attemptFile);
       if (sha256Hex(raw) !== reference.sha256)
-        throw new Pm2TemporaryHistoryFailure('history-conflicting');
-      attempts.push(ReleaseAttemptSchema.parse(JSON.parse(raw)));
+        throw new Pm2TemporaryHistoryFailure('history-conflicting', {
+          file: attemptFile,
+        });
+      attempts.push(parseHistoryFile(attemptFile, raw, ReleaseAttemptSchema));
     }
     try {
       assertPm2TemporaryReconciliationReceipt({

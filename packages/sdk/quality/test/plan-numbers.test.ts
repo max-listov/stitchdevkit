@@ -74,9 +74,89 @@ describe('wave tables', () => {
     expect(computeWaves(graph, ['2026-11-01-c.md']).has('c')).toBe(false);
   });
 
+  test('a task listed in two waves is rejected in both row orders, naming every listed wave', () => {
+    const fourThenZero =
+      '| Stage | Tasks |\n|---|---|\n| 4 | `a` |\n| 0 | `a` |\n| 1 | `b` |\n| 2 | `c` |\n';
+    const zeroThenFour =
+      '| Stage | Tasks |\n|---|---|\n| 0 | `a` |\n| 1 | `b` |\n| 2 | `c` |\n| 4 | `a` |\n';
+    expect(parseWaveTable(fourThenZero, 'Stage').get('a')).toEqual([4, 0]);
+    expect(parseWaveTable(zeroThenFour, 'Stage').get('a')).toEqual([0, 4]);
+
+    const firstFindings = inspect(fourThenZero);
+    expect(firstFindings).toContain('a is listed 2 times in the wave table (waves 4, 0)');
+    expect(firstFindings).toContain('a stands in wave 4, computed 0');
+
+    const secondFindings = inspect(zeroThenFour);
+    expect(secondFindings).toContain(
+      'a is listed 2 times in the wave table (waves 0, 4)',
+    );
+    expect(secondFindings).toContain('a stands in wave 4, computed 0');
+
+    const duplicatedSameWave =
+      '| Stage | Tasks |\n|---|---|\n| 0 | `a`<br>`a` |\n| 1 | `b` |\n| 2 | `c` |\n';
+    expect(inspect(duplicatedSameWave)).toContain(
+      'a is listed 2 times in the wave table (waves 0, 0), computed 0',
+    );
+  });
+
+  test('inspectWaveTable stays compatible with single-number wave maps', () => {
+    const singleMap = new Map([
+      ['a', 0],
+      ['b', 1],
+      ['c', 2],
+    ]);
+    expect(inspectWaveTable('doc', singleMap, waves)).toEqual([]);
+    expect(
+      inspectWaveTable('doc', new Map([...singleMap, ['c', 1]]), waves).join('\n'),
+    ).toContain('c stands in wave 1, computed 2');
+  });
+
+  test('open tasks sharing a short name across dates are disambiguated without silent overwrite', () => {
+    const first = task('2026-10-01-foo.md');
+    const second = task('2026-11-01-foo.md', ['2026-10-01-foo.md']);
+    const forward = computeWaves([first, second]);
+    const reversed = computeWaves([second, first]);
+    expect([...forward.entries()].sort()).toEqual([
+      ['2026-10-01-foo', 0],
+      ['2026-11-01-foo', 1],
+    ]);
+    expect([...reversed.entries()].sort()).toEqual([...forward.entries()].sort());
+    expect(forward.has('foo')).toBe(false);
+
+    const withClosedSameShort = computeWaves([
+      task('2026-10-01-foo.md', [], 'done'),
+      task('2026-11-01-foo.md'),
+    ]);
+    expect([...withClosedSameShort]).toEqual([['foo', 0]]);
+  });
+
   test('a cycle is reported, not numbered', () => {
     const closed = [task('a.md', ['b.md'], 'done'), task('b.md', ['a.md'], 'done')];
     expect(inspectPlanGraph(closed)).toEqual(['dependency cycle: a.md -> b.md -> a.md']);
+  });
+
+  test('wave tables inside fenced code blocks are ignored', () => {
+    const withFences = [
+      '~~~markdown',
+      '| Stage | Tasks |',
+      '|---|---|',
+      '| 9 | `fenced-tilde` |',
+      '~~~',
+      '````markdown',
+      '```',
+      '| Stage | Tasks |',
+      '|---|---|',
+      '| 8 | `fenced-nested` |',
+      '```',
+      '````',
+      '',
+      TABLE,
+    ].join('\n');
+    expect([...parseWaveTable(withFences, 'Stage')]).toEqual([
+      ['a', [0]],
+      ['b', [1]],
+      ['c', [2]],
+    ]);
   });
 });
 
@@ -270,5 +350,45 @@ describe('the command', () => {
       JSON.parse(await Bun.file(path.join(root, 'numbers.json')).text()),
     );
     expect((await inspectPlanNumbers(root, declaration)).findings).toEqual([]);
+  });
+
+  test('open tasks sharing a short name across dates reject an ambiguous wave table and pass when disambiguated', async () => {
+    const root = await tempRoot('plan-numbers-collision-');
+    const planned = path.join(root, 'docs/backlog/planned');
+    await mkdir(planned, { recursive: true });
+    const header = (extra: string) =>
+      `---\ntitle: T\nstatus: planned\ncreated: 2026-11-01 10:00 +07:00\nupdated: 2026-11-01 10:00 +07:00\n${extra}---\n`;
+    await writeFile(path.join(planned, '2026-10-01-foo.md'), header(''));
+    await writeFile(
+      path.join(planned, '2026-11-01-foo.md'),
+      header('depends-on:\n  - 2026-10-01-foo.md\n'),
+    );
+    await writeFile(
+      path.join(root, 'numbers.json'),
+      JSON.stringify({
+        schema: 'plan-numbers/v1',
+        waveTables: [{ document: 'plan.md', header: 'Stage' }],
+      }),
+    );
+
+    await writeFile(
+      path.join(root, 'plan.md'),
+      '| Stage | Tasks |\n|---|---|\n| 1 | `foo` |\n',
+    );
+    const ambiguous = await cli(root);
+    expect(ambiguous.code).toBe(1);
+    expect(ambiguous.text).toContain('2026-10-01-foo is missing from the wave table');
+    expect(ambiguous.text).toContain('2026-11-01-foo is missing from the wave table');
+    expect(ambiguous.text).toContain(
+      'foo is ambiguous across open tasks (2026-10-01-foo.md, 2026-11-01-foo.md)',
+    );
+
+    await writeFile(
+      path.join(root, 'plan.md'),
+      '| Stage | Tasks |\n|---|---|\n| 0 | `2026-10-01-foo` |\n| 1 | `2026-11-01-foo` |\n',
+    );
+    const disambiguated = await cli(root);
+    expect(disambiguated.code).toBe(0);
+    expect(disambiguated.text).toBe('plan numbers agree with the graph: 2 tasks, 2 open');
   });
 });

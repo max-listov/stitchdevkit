@@ -328,6 +328,8 @@ export const RELEASE_ROOT: PublicList = {
   DesktopReleaseInput: TYPE_BESIDE,
   DesktopBuildCommand: TYPE_BESIDE,
   DesktopBuildRequest: TYPE_BESIDE,
+  DesktopSmokeCommand: TYPE_BESIDE,
+  DesktopSmokeRequest: TYPE_BESIDE,
   PreparedDesktopUpdate: TYPE_BESIDE,
   PreparedDesktopUpdateDelivery: TYPE_BESIDE,
   PreparedDesktopUpdateSchema:
@@ -386,6 +388,59 @@ export const RELEASE_ROOT: PublicList = {
   describeExecutionCapability: EXECUTION_CAPABILITY,
   readExecutionCapability: EXECUTION_CAPABILITY,
   readNodeExecutionCapability: EXECUTION_CAPABILITY,
+  /* CLI/MCP artifact distribution channel: lag gate, isolated publication and delivery probe. */
+  ArtifactAssetMeasurement: SIGNATURE_TYPE,
+  ArtifactChannelAction: SIGNATURE_TYPE,
+  ArtifactChannelActionInput: SIGNATURE_TYPE,
+  ArtifactChannelPublication: SIGNATURE_TYPE,
+  ArtifactDeliveryProblemsInput: SIGNATURE_TYPE,
+  ArtifactGateChannelResult: SIGNATURE_TYPE,
+  ArtifactGateResult: SIGNATURE_TYPE,
+  ArtifactPublicationCommandInput: SIGNATURE_TYPE,
+  ArtifactPublicationVerdict: SIGNATURE_TYPE,
+  ArtifactPublicationVerdictInput: SIGNATURE_TYPE,
+  ArtifactPublishContext: SIGNATURE_TYPE,
+  ArtifactSecretFile: SIGNATURE_TYPE,
+  ArtifactUnpublishedState: SIGNATURE_TYPE,
+  ArtifactVersionSnapshot: SIGNATURE_TYPE,
+  CreateArtifactDeliveryProbeInput: SIGNATURE_TYPE,
+  MeasureArtifactAssetOptions: SIGNATURE_TYPE,
+  PublishArtifactOptions: SIGNATURE_TYPE,
+  PublishDeployedArtifactOptions: SIGNATURE_TYPE,
+  ReadPublishedArtifactOptions: SIGNATURE_TYPE,
+  ReleaseArtifactChannel: SIGNATURE_TYPE,
+  RunArtifactPublicationGateOptions: SIGNATURE_TYPE,
+  VerifyArtifactDeliveryInput: SIGNATURE_TYPE,
+  artifactChannelAction:
+    'pure post-activation publication decision for CLI/MCP artifact distribution channels',
+  artifactDeliveryProblems:
+    'pure integrity and archive delivery inspection over a CLI build manifest and measured assets',
+  artifactPublicationVerdict:
+    'pure publication lag gate verdict comparing candidate, deployed and published artifact versions',
+  assertOwnerOnlyFile:
+    'validates that a secret file is an absolute regular file with zero group and other permissions',
+  changedPathsSince:
+    'lists staged, unstaged and untracked non-ignored shipping source changes since a commit without touching the Git index',
+  componentShippingPaths:
+    'derives transitive shipping source paths for a component from its component graph declaration',
+  createArtifactDeliveryProbe:
+    'public-phase release probe that publishes on activation when configured and verifies live artifact delivery',
+  defineReleaseArtifactChannel:
+    'validates a CLI/MCP artifact distribution channel declaration for gate, publish and probe stages',
+  measureArtifactAsset:
+    'reads HTTP status, content type and opening magic bytes of a downloadable artifact archive',
+  publishArtifactFromRepository:
+    'publishes an artifact from an isolated repository clone at the release SHA with declared environment and owner-only secrets',
+  publishDeployedArtifact:
+    'publishes a deployed commit to its artifact channel when behind and confirms the live manifest advances',
+  readOwnerOnlySecret:
+    'reads a non-empty secret value from an owner-only regular file after permission and symlink checks',
+  readPublishedArtifact:
+    'fetches and parses a published CLI/MCP manifest with stitchkit/cli schema validation',
+  runArtifactPublicationGate:
+    'runs the artifact publication lag gate across one or more declared channels and fails closed on errors',
+  verifyArtifactDelivery:
+    'verifies live HTTP delivery of a published artifact manifest and every archive it advertises',
 };
 
 /** The `./release/` export group, with its namespace omitted from the keys. */
@@ -399,6 +454,7 @@ export const RELEASE_SUBPATHS: PublicList = {
   './probes/mcp': null,
   './artifacts': null,
   './artifacts/browser': null,
+  './library': null,
   './npm': null,
   './publication': null,
 };

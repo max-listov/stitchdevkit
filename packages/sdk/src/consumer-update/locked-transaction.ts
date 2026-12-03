@@ -1,14 +1,4 @@
-import {
-  copyFile,
-  mkdir,
-  mkdtemp,
-  readFile,
-  rename,
-  rm,
-  rmdir,
-  stat,
-  writeFile,
-} from 'node:fs/promises';
+import { copyFile, mkdir, mkdtemp, rename, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { inspectSelf, loadSelf } from '../accountability/inspect.ts';
 import { ambientEnvironmentWith, requireExitZero, runFiniteCommand } from '../command.ts';
@@ -20,63 +10,18 @@ import { verifyInstalledRelease } from '../installed-release.ts';
 import { assertPackedPackageContract } from '../packed-package.ts';
 import { verifyDevKitSuite } from '../suite.ts';
 import { INSTALL_COMMAND_TIMEOUT_MS } from './budgets.ts';
+import {
+  ensureRestoredDirectory,
+  publishCopy,
+  publishText,
+  removeEmptiedDirectories,
+  restoreTransactionFiles,
+  snapshotDirectoryModes,
+  snapshotFile,
+} from './locked-transaction-fs.ts';
 import { assertConsumerPath } from './paths.ts';
 import { assertPassportMigrated } from './plan-passport.ts';
 import type { ConsumerUpdatePlan } from './schemas.ts';
-
-type Snapshot = { file: string; content: Uint8Array | null };
-
-async function snapshot(file: string): Promise<Snapshot> {
-  const content = await readFile(file).catch((error: unknown) => {
-    if (isMissing(error)) return null;
-    throw error;
-  });
-  return { file, content };
-}
-
-async function publishText(
-  consumerRoot: string,
-  file: string,
-  content: string,
-): Promise<void> {
-  await assertConsumerPath(consumerRoot, file, 'publish path');
-  await mkdir(path.dirname(file), { recursive: true });
-  const temporary = `${file}.${process.pid}.next`;
-  try {
-    await writeFile(temporary, content);
-    await rename(temporary, file);
-  } finally {
-    await rm(temporary, { force: true });
-  }
-}
-
-async function publishCopy(
-  consumerRoot: string,
-  source: string,
-  target: string,
-): Promise<void> {
-  await assertConsumerPath(consumerRoot, target, 'publish path');
-  await mkdir(path.dirname(target), { recursive: true });
-  const temporary = `${target}.${process.pid}.next`;
-  try {
-    await copyFile(source, temporary);
-    await rename(temporary, target);
-  } finally {
-    await rm(temporary, { force: true });
-  }
-}
-
-async function restore(consumerRoot: string, snapshots: Snapshot[]): Promise<void> {
-  for (const entry of snapshots.reverse()) {
-    await assertConsumerPath(consumerRoot, entry.file, 'rollback path');
-    if (entry.content === null) {
-      await rm(entry.file, { force: true });
-    } else {
-      await mkdir(path.dirname(entry.file), { recursive: true });
-      await writeFile(entry.file, entry.content);
-    }
-  }
-}
 
 const INSTALL_OUTPUT_MAX_BYTES = 4 * 1024 * 1024;
 
@@ -107,28 +52,6 @@ async function installDependencies(
     }),
     argv.join(' '),
   );
-}
-
-/** A directory a retired file leaves empty goes with it; the consumer's root, and anything with content, stays. */
-async function removeEmptiedDirectories(
-  plan: ConsumerUpdatePlan,
-  retired: readonly string[],
-): Promise<void> {
-  const directories = new Set(retired.map((file) => path.dirname(file)));
-  for (const directory of [...directories].sort((a, b) => b.length - a.length)) {
-    if (
-      directory === plan.consumerRoot ||
-      !directory.startsWith(`${plan.consumerRoot}${path.sep}`)
-    )
-      continue;
-    await assertConsumerPath(plan.consumerRoot, directory, 'retired directory');
-    try {
-      await rmdir(directory);
-    } catch (error) {
-      const code = error instanceof Error && 'code' in error ? error.code : undefined;
-      if (code !== 'ENOTEMPTY' && !isMissing(error)) throw error;
-    }
-  }
 }
 
 /**
@@ -182,7 +105,15 @@ export async function applyLockedConsumerUpdate(
     ...plan.installRoots.map((root) => path.join(root, 'bun.lock')),
     ...plan.items.map((item) => item.targetArchive),
   ]);
-  const snapshots = await Promise.all([...controlledFiles].map(snapshot));
+  const snapshots = await Promise.all([...controlledFiles].map(snapshotFile));
+  const snapshotByFile = new Map(snapshots.map((entry) => [entry.file, entry]));
+  const directoryModes = await snapshotDirectoryModes(plan.consumerRoot, [
+    ...[...controlledFiles].map((file) => path.dirname(file)),
+    ...plan.installRoots,
+  ]);
+  const mutatedFiles = new Set<string>();
+  const createdDirectories = new Set<string>();
+  const removedDirectories = new Map<string, number>();
   const attemptedInstallRoots = new Set<string>();
   if (
     stagingBase === plan.consumerRoot ||
@@ -232,17 +163,45 @@ export async function applyLockedConsumerUpdate(
     for (const item of plan.items) {
       const staged = stagedArtifacts.get(item.name);
       if (!staged) throw new Error(`${item.name} staged artifact is unavailable`);
-      await publishCopy(plan.consumerRoot, staged, item.targetArchive);
+      mutatedFiles.add(item.targetArchive);
+      await publishCopy(
+        plan.consumerRoot,
+        staged,
+        item.targetArchive,
+        snapshotByFile.get(item.targetArchive)?.mode ?? null,
+        createdDirectories,
+      );
     }
     for (const [file, content] of Object.entries(plan.packageContents)) {
-      await publishText(plan.consumerRoot, file, content);
+      mutatedFiles.add(file);
+      await publishText(
+        plan.consumerRoot,
+        file,
+        content,
+        snapshotByFile.get(file)?.mode ?? null,
+        createdDirectories,
+      );
     }
-    await publishText(plan.consumerRoot, plan.receiptPath, plan.receiptContent);
+    mutatedFiles.add(plan.receiptPath);
+    await publishText(
+      plan.consumerRoot,
+      plan.receiptPath,
+      plan.receiptContent,
+      snapshotByFile.get(plan.receiptPath)?.mode ?? null,
+      createdDirectories,
+    );
     for (const retired of plan.retiredFiles) {
       await assertConsumerPath(plan.consumerRoot, retired, 'cleanup path');
+      mutatedFiles.add(retired);
       await rm(retired, { force: true });
     }
-    await removeEmptiedDirectories(plan, plan.retiredFiles);
+    await removeEmptiedDirectories(
+      plan,
+      plan.retiredFiles,
+      createdDirectories,
+      removedDirectories,
+      directoryModes,
+    );
     await verifyInstalledRelease({
       root: plan.consumerRoot,
       publicKeyPem: plan.publicKeyPem,
@@ -258,11 +217,13 @@ export async function applyLockedConsumerUpdate(
           await rename(target, backup);
           moved = true;
         } catch (error) {
+          /* tolerates: consumer root has no existing node_modules on initial install. */
           if (!isMissing(error)) throw error;
         }
         installedDirectories.push({ target, backup: moved ? backup : null });
       }
       attemptedInstallRoots.add(root);
+      mutatedFiles.add(path.join(root, 'bun.lock'));
       await installDependencies([bunExecutable, 'install'], root, installTemporary);
       await installDependencies(
         [bunExecutable, 'install', '--frozen-lockfile'],
@@ -291,17 +252,23 @@ export async function applyLockedConsumerUpdate(
       }
     }
   } catch (error) {
-    const recoveryErrors: unknown[] = [];
-    try {
-      await restore(plan.consumerRoot, snapshots);
-    } catch (restoreError) {
-      recoveryErrors.push(restoreError);
-    }
-    for (const directory of installedDirectories.reverse()) {
+    const recoveryErrors = await restoreTransactionFiles(
+      plan.consumerRoot,
+      snapshots,
+      mutatedFiles,
+      createdDirectories,
+      removedDirectories,
+      directoryModes,
+    );
+    for (const directory of [...installedDirectories].reverse()) {
       try {
         await rm(directory.target, { recursive: true, force: true });
         if (directory.backup) {
-          await mkdir(path.dirname(directory.target), { recursive: true });
+          await ensureRestoredDirectory(
+            plan.consumerRoot,
+            path.dirname(directory.target),
+            directoryModes,
+          );
           await rename(directory.backup, directory.target);
         }
       } catch (recoveryError) {
@@ -324,6 +291,7 @@ export async function applyLockedConsumerUpdate(
       throw new AggregateError(
         [error, ...recoveryErrors],
         `Consumer update failed and rollback was incomplete; recovery files retained at ${stagingRoot}`,
+        { cause: error },
       );
     }
     throw error;

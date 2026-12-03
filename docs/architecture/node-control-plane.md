@@ -30,7 +30,7 @@ different product claims give a conflict without choosing the first. Attribution
 the projectors in `runtime/target/attribution`.
 
 The reader checks version 1 and the shared portable identity through
-`stitchdevkit/passport-repository-identity`. The full check of layout/rules/domain
+`PassportRepositoryIdentitySchema` from `stitchdevkit/primitives`. The full check of layout/rules/domain
 belongs to Quality and is not performed by the installed node.
 
 If there is no unambiguous product claim, the nearest `.passport.json` of the actual cwd (or the compose
@@ -515,7 +515,7 @@ they never rewrite the owner response, retry an uncertain call or accept a misma
 The supported composition uses the package entrypoint, not a copied decoder:
 
 ```ts
-import { createNodeReadOnlyClient } from 'stitchdevkit/release/read-only/client';
+import { createNodeReadOnlyClient } from 'stitchdevkit/release/read-only';
 import { createNodeObservationWireDelivery } from 'stitchdevkit/release/read-only/wire-client';
 
 const observation = createNodeReadOnlyClient({
@@ -679,10 +679,9 @@ the presence of an `includeRoot` namespace, not the right to rewrite the whole n
 The route ID's name does not determine the path. Support for this field is declared by node surface 1.6;
 an old answer without the field does not prove a root route.
 
-The public SDK `stitchdevkit/release/read-only/routes` exports
-`CompatibleNodeRoutesReadResultSchema` and `CompatibleDeclaredNodeRouteSchema` together
-with the inferred types. The same contract is used by `createNodeReadOnlyClient` from
-`stitchdevkit/release/read-only/client`: additional fields are kept, a damaged
+The internal compatible routes contract (`CompatibleNodeRoutesReadResultSchema` and
+`CompatibleDeclaredNodeRouteSchema`) is enforced by `readCompatibleResidentNodeResponse` and
+`createNodeReadOnlyClient` from `stitchdevkit/release/read-only`: additional fields are kept, a damaged
 prefix refuses with the exact `result.declared.<index>.pathPrefix`. A missing prefix
 of an old answer stays `undefined`; the default `/` is applied only by the owner schema
 when reading a declaration/catalog. `declared: []` and the absence of `declared` are distinguished.

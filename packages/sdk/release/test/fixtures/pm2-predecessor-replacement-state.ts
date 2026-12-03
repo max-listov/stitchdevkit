@@ -95,7 +95,7 @@ ${
  }else{
   Bun.spawn([${JSON.stringify(childExecutable)},script],{env:{PATH:process.env.PATH},detached:true,stdin:'ignore',stdout:'ignore',stderr:Bun.file(errorFile)});
  }
- const deadline=Date.now()+5000;
+ const deadline=Date.now()+60000;
  while(!fs.existsSync(${JSON.stringify(path.join(stateRoot, 'child.json'))})){
   if(Date.now()>deadline)throw new Error('Native child readiness timed out');await Bun.sleep(10);
  }
@@ -131,15 +131,32 @@ const phase=process.argv[process.argv.indexOf('--phase')+1];
 const name=process.argv[process.argv.indexOf('--process')+1];
 fs.appendFileSync(${JSON.stringify(path.join(stateRoot, 'probe-calls.jsonl'))},JSON.stringify({phase,name,cwd:process.cwd()})+'\\n');
 if(controls.occupyAfterStop&&phase==='after-stop'){
-  fs.writeFileSync(${JSON.stringify(path.join(stateRoot, 'after-stop-reached'))},'');
+  fs.writeFileSync(${JSON.stringify(path.join(stateRoot, 'after-stop-reached'))},String(Date.now()));
   const pause=new Int32Array(new SharedArrayBuffer(4));
-  for(let i=0;i<150&&!fs.existsSync(${JSON.stringify(path.join(stateRoot, 'after-stop-occupied'))});i++) Atomics.wait(pause,0,0,10);
+  const waitMs=controls.occupyAfterStop.waitMs;
+  if(!Number.isInteger(waitMs)||waitMs<=0){console.error('after-stop probe: occupyAfterStop.waitMs is not a positive whole number of ms: '+JSON.stringify(waitMs));process.exit(4);}
+  const deadline=Date.now()+waitMs;
+  while(!fs.existsSync(${JSON.stringify(path.join(stateRoot, 'after-stop-occupied'))})){
+    if(Date.now()>deadline){
+      fs.writeFileSync(${JSON.stringify(path.join(stateRoot, 'after-stop-gave-up'))},String(Date.now()));
+      console.error('after-stop probe: the released port was not occupied within '+waitMs+' ms');
+      process.exit(3);
+    }
+    Atomics.wait(pause,0,0,10);
+  }
 }
 console.log(JSON.stringify({status:controls.blocked===phase?'active':'clear'}));
 `;
 }
 
-export async function replacementFixture(input: { shutdownError?: boolean } = {}) {
+/**
+ * `probeTimeoutMs` is the replacement probe's deadline in the engine. A control that keeps the probe
+ * waiting for something the test does names a deadline above that wait, so a loaded node turns into
+ * a slower run of the same control rather than a probe the engine cut short.
+ */
+export async function replacementFixture(
+  input: { shutdownError?: boolean; probeTimeoutMs?: number } = {},
+) {
   const f = await createReleaseFixture();
   const stateRoot = path.join(f.runtimeRoot, 'state');
   await mkdir(path.join(stateRoot, 'logs'), { recursive: true });
@@ -150,7 +167,7 @@ export async function replacementFixture(input: { shutdownError?: boolean } = {}
     predecessorReplacementProbe: {
       id: 'durable-work-v1',
       command: { executable: process.execPath, args: ['probe.js'] },
-      timeoutMs: 2000,
+      timeoutMs: input.probeTimeoutMs ?? 2000,
     },
   });
   const origin = async () =>

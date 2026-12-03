@@ -37,11 +37,10 @@ the release engine always executes planned gates on the prepared immutable candi
 
 DevKit maintainers run gates and package the library from the repository root.
 
-Public read-only entrypoints:
+Public CLI and API entrypoints:
 
-- `stitchdevkit-suite verify <manifest>` verifies the suite manifest, archive and artifact manifest.
-- `stitchdevkit-origin` stages, promotes, reads, materializes and revokes signed immutable
-  filesystem-origin releases containing the three-file suite plus exact source snapshot.
+- `devkit-verify <consumer-root> [--trust-key <file>]` verifies the installed consumer release, receipt and gate attestation.
+- Suite and origin verification/management: `verifyDevKitSuite`, `stageReleaseOrigin`, `promoteReleaseOrigin`, `readReleaseOrigin`, `materializeReleaseOriginSuite` and `materializeReleaseOriginSource` from `stitchdevkit` (in a DevKit checkout also `bun run suite:verify <manifest>`; the standalone `suite` and `origin` runners are internal `package.json` `entrypoints`, not linked into `node_modules/.bin`).
 - `devkit consumer-update <root> [--issuer <node>] [--align] [--dry-run] [--json]` — the installed native launcher chooses the verified target and receives an operation-bound admission from the origin owner; the issuer is the machine's own Wire node until another one is named.
 - `devkit restore <root>` puts the archive the consumer's receipt names back into `.devkit/archives/` from the machine's origin, after checking the record's signature and the bytes against the digest it signs.
 - `devkit hosted-archive <root> [--repo <owner/name>]` puts that archive into the release

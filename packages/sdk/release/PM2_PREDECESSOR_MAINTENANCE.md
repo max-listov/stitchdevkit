@@ -38,8 +38,7 @@ matched against the [official source](https://github.com/Unitech/pm2/tree/v7.0.4
 
 ## Native API
 
-The API is in `stitchdevkit/pm2-predecessor-maintenance`, the Zod contracts are
-in `stitchdevkit/pm2-predecessor-maintenance-contract`.
+Both the API and the Zod contracts (`Pm2PredecessorMaintenanceRequestSchema`, `Pm2PredecessorMaintenanceReceiptSchema`) are in `stitchdevkit/pm2-predecessor-maintenance`.
 
 The owner runner uses the **real** `ReleaseOptions` of the rehearsal prepared on this
 node: `command: 'deploy'`, SHA, sealed plan, `candidateDigest`, `runnerSha256`.

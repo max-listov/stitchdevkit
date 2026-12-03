@@ -8,7 +8,7 @@
 - Read [CLAUDE.md](./CLAUDE.md) and [AGENTS.md](./AGENTS.md) for engineering invariants and test rules.
 - Read [packages/sdk/CONSUMER_BREAKING_CHANGES.md](./packages/sdk/CONSUMER_BREAKING_CHANGES.md) when migrating across versions.
 
-## Public entrypoints (32)
+## Public entrypoints (33)
 
 - `stitchdevkit`: Core accountability, finite command runner, suite verification, origin receipts and consumer update primitives
 - `stitchdevkit/canonical-json-web`: Browser-safe canonical SHA-256 digest (zero node: imports)
@@ -33,6 +33,7 @@
 - `stitchdevkit/release/artifacts`: Changelog parser, release content, task-result publication, consumer-update contracts and maintenance conformance
 - `stitchdevkit/release/artifacts/browser`: Browser-safe release content contracts and changelog parser (zero Node or native parser imports)
 - `stitchdevkit/release/epochs`: Observation epoch window reader and CLI
+- `stitchdevkit/release/library`: Library publication primitive: a declaration of tags, packages, proofs and signer, its stage list, and runLibraryStage/runLibraryRelease that run the shared candidate, tag, push, GitHub Release, npm and verify stages
 - `stitchdevkit/release/node-control`: Revision publication, route fragments and logging, node jobs, runtime plans and runtime owner contracts
 - `stitchdevkit/release/npm`: Lightweight npm Trusted Publishing OIDC publish, 3-surface visibility barrier and SLSA v1 provenance verification
 - `stitchdevkit/release/probes/mcp`: Isolated MCP tool probe
@@ -43,11 +44,13 @@
 - `stitchdevkit/runtime`: Zero-weight application runtime heartbeat and release identity binding
 - `stitchdevkit/vendored-archives`: Vendored archive declaration, inspection and checksum-verified updates
 
-## CLI binaries (7)
+## CLI binaries (9)
 
 - `devkit-apps-install`
+- `devkit-artifact-gate`
 - `devkit-doctor`
 - `devkit-quality`
+- `devkit-release`
 - `devkit-run`
 - `devkit-update`
 - `devkit-vendored`
@@ -59,41 +62,43 @@
 - [examples/release-project.ts](https://github.com/max-listov/stitchdevkit/blob/main/examples/release-project.ts)
 - [examples/run-admission.ts](https://github.com/max-listov/stitchdevkit/blob/main/examples/run-admission.ts)
 
-## Architecture documentation (36)
+## Architecture documentation (38)
 
 - [docs/architecture/application-lifecycle-evidence.md](https://github.com/max-listov/stitchdevkit/blob/main/docs/architecture/application-lifecycle-evidence.md) (9.7 KB): Correlated application stop-to-ready attestations, independent of supervisor timing and sampled availability.
-- [docs/architecture/backlog-contract.md](https://github.com/max-listov/stitchdevkit/blob/main/docs/architecture/backlog-contract.md) (61.3 KB): The grammar of a reference between tasks, one checker with a repair mode, and the conformance corpus as a package export.
+- [docs/architecture/artifact-channel.md](https://github.com/max-listov/stitchdevkit/blob/main/docs/architecture/artifact-channel.md) (11.5 KB): Release primitive for CLI and local MCP artifact channels — publication lag gate, isolated post-activation publication and public-phase HTTP delivery probe from one declaration.
+- [docs/architecture/backlog-contract.md](https://github.com/max-listov/stitchdevkit/blob/main/docs/architecture/backlog-contract.md) (61.5 KB): The grammar of a reference between tasks, one checker with a repair mode, and the conformance corpus as a package export.
 - [docs/architecture/consumer-accountability.md](https://github.com/max-listov/stitchdevkit/blob/main/docs/architecture/consumer-accountability.md) (14.2 KB): Self-verification, a single gate attestation and receipt schema 5 without a consumer registry.
-- [docs/architecture/consumer-adoption.md](https://github.com/max-listov/stitchdevkit/blob/main/docs/architecture/consumer-adoption.md) (72.3 KB): One self-contained DevKit artifact and an atomic update of its installation boundaries.
-- [docs/architecture/desktop-release.md](https://github.com/max-listov/stitchdevkit/blob/main/docs/architecture/desktop-release.md) (7.7 KB): How DevKit builds, signs, notarizes, verifies and prepares for the update channel a Mac application with nested binaries, and what remains with the project.
-- [docs/architecture/dev-delivery.md](https://github.com/max-listov/stitchdevkit/blob/main/docs/architecture/dev-delivery.md) (6.2 KB): Iterating on StitchDevKit changes directly on owned hosts and consumers without full release gates, tags, npm OIDC or GitHub Releases, with strict isolation from client nodes and clean rollback.
+- [docs/architecture/consumer-adoption.md](https://github.com/max-listov/stitchdevkit/blob/main/docs/architecture/consumer-adoption.md) (73.1 KB): One self-contained DevKit artifact and an atomic update of its installation boundaries.
+- [docs/architecture/desktop-release.md](https://github.com/max-listov/stitchdevkit/blob/main/docs/architecture/desktop-release.md) (9.8 KB): How DevKit builds, signs, notarizes, verifies and prepares for the update channel a Mac application with nested binaries, and what remains with the project.
+- [docs/architecture/dev-delivery.md](https://github.com/max-listov/stitchdevkit/blob/main/docs/architecture/dev-delivery.md) (7.0 KB): Iterating on StitchDevKit changes directly on inner nodes and consumers without full release gates, tags, npm OIDC or GitHub Releases, with strict isolation from outer nodes and clean rollback.
 - [docs/architecture/dev-stands.md](https://github.com/max-listov/stitchdevkit/blob/main/docs/architecture/dev-stands.md) (8.2 KB): How a node moves dev stands between the hot, idle, cold and pinned states in one operation, frees memory and disk, and publishes the state through resident read and runtime-owner.
-- [docs/architecture/epochs.md](https://github.com/max-listov/stitchdevkit/blob/main/docs/architecture/epochs.md) (36.2 KB): An epoch is a Markdown journal in the project repository plus one machine baseline on the host; DevKit supplies the epoch commands, the window gathered from logs, a safe reset of project logs and templates.
-- [docs/architecture/host-apps-operator.md](https://github.com/max-listov/stitchdevkit/blob/main/docs/architecture/host-apps-operator.md) (87.7 KB): Manifest-authorized host inventory, observation, logs, reconciliation and exact restart through the standalone apps command.
-- [docs/architecture/managed-application-runtime.md](https://github.com/max-listov/stitchdevkit/blob/main/docs/architecture/managed-application-runtime.md) (24.0 KB): Canonical release passport, component gates and bounded application-state projection for managed StitchKit applications.
-- [docs/architecture/managed-deployment.md](https://github.com/max-listov/stitchdevkit/blob/main/docs/architecture/managed-deployment.md) (31.3 KB): One declaration, verified producer artifacts and exact runtime bindings for the supported supervisors.
+- [docs/architecture/epochs.md](https://github.com/max-listov/stitchdevkit/blob/main/docs/architecture/epochs.md) (36.8 KB): An epoch is a Markdown journal in the project repository plus one machine baseline on the host; DevKit supplies the epoch commands, the window gathered from logs, a safe reset of project logs and templates.
+- [docs/architecture/host-apps-operator.md](https://github.com/max-listov/stitchdevkit/blob/main/docs/architecture/host-apps-operator.md) (87.8 KB): Manifest-authorized host inventory, observation, logs, reconciliation and exact restart through the standalone apps command.
+- [docs/architecture/managed-application-runtime.md](https://github.com/max-listov/stitchdevkit/blob/main/docs/architecture/managed-application-runtime.md) (24.9 KB): Canonical release passport, component gates and bounded application-state projection for managed StitchKit applications.
+- [docs/architecture/managed-deployment.md](https://github.com/max-listov/stitchdevkit/blob/main/docs/architecture/managed-deployment.md) (39.4 KB): One declaration, verified producer artifacts and exact runtime bindings for the supported supervisors.
 - [docs/architecture/migration-safety.md](https://github.com/max-listov/stitchdevkit/blob/main/docs/architecture/migration-safety.md) (17.5 KB): Exact-byte compatibility admission, online/maintenance strategy and fail-closed recovery.
 - [docs/architecture/node-control-plane.md](https://github.com/max-listov/stitchdevkit/blob/main/docs/architecture/node-control-plane.md) (70.8 KB): Canonical model for node-local releases, immutable serving, environment placement, routing inventory and federated operator actions.
 - [docs/architecture/node-owned-logging.md](https://github.com/max-listov/stitchdevkit/blob/main/docs/architecture/node-owned-logging.md) (11.9 KB): Route declaration, verification of effective contexts, inventory, writer receipts, generations and a separate migration of the shared scanner protection.
-- [docs/architecture/node-update.md](https://github.com/max-listov/stitchdevkit/blob/main/docs/architecture/node-update.md) (33.9 KB): Operator commands, the declared delivery source and the verified installation of the node's signed surface.
-- [docs/architecture/package-boundaries.md](https://github.com/max-listov/stitchdevkit/blob/main/docs/architecture/package-boundaries.md) (31.7 KB): One self-contained package, separate public APIs and explicit installation boundaries.
-- [docs/architecture/passport.md](https://github.com/max-listov/stitchdevkit/blob/main/docs/architecture/passport.md) (26.2 KB): The current form of `.passport.json` — what it holds, why the document is called a passport, why superseded filenames are refused and where the boundary between the schema and the reading lies.
+- [docs/architecture/node-update.md](https://github.com/max-listov/stitchdevkit/blob/main/docs/architecture/node-update.md) (34.1 KB): Operator commands, the declared delivery source and the verified installation of the node's signed surface.
+- [docs/architecture/package-boundaries.md](https://github.com/max-listov/stitchdevkit/blob/main/docs/architecture/package-boundaries.md) (32.3 KB): One self-contained package, separate public APIs and explicit installation boundaries.
+- [docs/architecture/passport.md](https://github.com/max-listov/stitchdevkit/blob/main/docs/architecture/passport.md) (26.4 KB): The current form of `.passport.json` — what it holds, why the document is called a passport, why superseded filenames are refused and where the boundary between the schema and the reading lies.
 - [docs/architecture/product-release.md](https://github.com/max-listov/stitchdevkit/blob/main/docs/architecture/product-release.md) (26.5 KB): The release unit version, immutable delivery and observable placement on top of the Release Engine.
 - [docs/architecture/production-runtime-manifest.md](https://github.com/max-listov/stitchdevkit/blob/main/docs/architecture/production-runtime-manifest.md) (21.9 KB): Typed desired runtime state sealed into exact releases and published only after verified activation.
 - [docs/architecture/project-runs.md](https://github.com/max-listov/stitchdevkit/blob/main/docs/architecture/project-runs.md) (16.1 KB): One node-owned lifecycle for project runs, system services, native apps, open targets and the iOS Simulator.
 - [docs/architecture/publication-readiness.md](https://github.com/max-listov/stitchdevkit/blob/main/docs/architecture/publication-readiness.md) (2.7 KB): Distinguish reusable current bytes from private evidence and uncleared immutable history.
 - [docs/architecture/publication.md](https://github.com/max-listov/stitchdevkit/blob/main/docs/architecture/publication.md) (13.4 KB): History-free source snapshots, runtime license notices, dist-only npm packaging, release/rollback separation, signed install and audit boundaries.
-- [docs/architecture/quality-adoption.md](https://github.com/max-listov/stitchdevkit/blob/main/docs/architecture/quality-adoption.md) (27.8 KB): How a consumer connects the Biome preset, GritQL plugins, semantic policy and the in-place check of StitchDevKit Quality.
+- [docs/architecture/quality-adoption.md](https://github.com/max-listov/stitchdevkit/blob/main/docs/architecture/quality-adoption.md) (28.2 KB): How a consumer connects the Biome preset, GritQL plugins, semantic policy and the in-place check of StitchDevKit Quality.
 - [docs/architecture/release-acceleration.md](https://github.com/max-listov/stitchdevkit/blob/main/docs/architecture/release-acceleration.md) (11.1 KB): Reduce release latency through one job, parallel dependency waves, persistent caches and selective activation without removing gates.
 - [docs/architecture/release-adoption.md](https://github.com/max-listov/stitchdevkit/blob/main/docs/architecture/release-adoption.md) (23.4 KB): Consumer cutover to the one-command DevKit release contract and immutable production layout.
-- [docs/architecture/release-cards.md](https://github.com/max-listov/stitchdevkit/blob/main/docs/architecture/release-cards.md) (9.0 KB): A release's terminal transition as typed data without a channel, thin formatters and an atomic incident journal; delivery belongs to the application.
-- [docs/architecture/release-engine.md](https://github.com/max-listov/stitchdevkit/blob/main/docs/architecture/release-engine.md) (174.7 KB): One-command exact-SHA state machine, immutable outputs and recovery boundaries.
-- [docs/architecture/release-observation.md](https://github.com/max-listov/stitchdevkit/blob/main/docs/architecture/release-observation.md) (78.0 KB): Stable identity, durable journal, lifecycle events, verified verdicts and external availability evidence.
-- [docs/architecture/release-origin.md](https://github.com/max-listov/stitchdevkit/blob/main/docs/architecture/release-origin.md) (12.2 KB): A signed content-addressed origin for GitHub-independent delivery of the StitchDevKit suite and the source snapshot.
-- [docs/architecture/release-suite.md](https://github.com/max-listov/stitchdevkit/blob/main/docs/architecture/release-suite.md) (28.4 KB): The format of the single lockstep wave of StitchDevKit, the fail-closed rules for building it and the stages that publish it.
+- [docs/architecture/release-cards.md](https://github.com/max-listov/stitchdevkit/blob/main/docs/architecture/release-cards.md) (9.1 KB): A release's terminal transition as typed data without a channel, thin formatters and an atomic incident journal; delivery belongs to the application.
+- [docs/architecture/release-engine.md](https://github.com/max-listov/stitchdevkit/blob/main/docs/architecture/release-engine.md) (175.3 KB): One-command exact-SHA state machine, immutable outputs and recovery boundaries.
+- [docs/architecture/release-library.md](https://github.com/max-listov/stitchdevkit/blob/main/docs/architecture/release-library.md) (6.6 KB): One declaration of tags, packages, proofs, signer and order, and the shared stages that publish a library from it.
+- [docs/architecture/release-observation.md](https://github.com/max-listov/stitchdevkit/blob/main/docs/architecture/release-observation.md) (80.5 KB): Stable identity, durable journal, lifecycle events, verified verdicts and external availability evidence.
+- [docs/architecture/release-origin.md](https://github.com/max-listov/stitchdevkit/blob/main/docs/architecture/release-origin.md) (12.3 KB): A signed content-addressed origin for GitHub-independent delivery of the StitchDevKit suite and the source snapshot.
+- [docs/architecture/release-suite.md](https://github.com/max-listov/stitchdevkit/blob/main/docs/architecture/release-suite.md) (28.9 KB): The format of the single lockstep wave of StitchDevKit, the fail-closed rules for building it and the stages that publish it.
 - [docs/architecture/repository-content-evidence.md](https://github.com/max-listov/stitchdevkit/blob/main/docs/architecture/repository-content-evidence.md) (9.3 KB): Versioned quality declarations and bounded read-only receipts for explicitly classified checkout content.
 - [docs/architecture/runtime-generation.md](https://github.com/max-listov/stitchdevkit/blob/main/docs/architecture/runtime-generation.md) (21.1 KB): Each generation's own environment and boot declaration, PM2 and systemd, strict verification of the retained descriptor, and rollback.
 - [docs/architecture/selective-publication.md](https://github.com/max-listov/stitchdevkit/blob/main/docs/architecture/selective-publication.md) (5.1 KB): Publication intent, serving baselines, immutable composition and mutation boundaries for selective application releases.
-- [docs/architecture/shared-run-admission.md](https://github.com/max-listov/stitchdevkit/blob/main/docs/architecture/shared-run-admission.md) (66.6 KB): One node slot, workload lifetime and enforcement envelope for all connected launchers.
+- [docs/architecture/shared-run-admission.md](https://github.com/max-listov/stitchdevkit/blob/main/docs/architecture/shared-run-admission.md) (71.8 KB): One node slot, workload lifetime and enforcement envelope for all connected launchers.
 - [docs/architecture/static-site-release.md](https://github.com/max-listov/stitchdevkit/blob/main/docs/architecture/static-site-release.md) (23.1 KB): A release target without a process — a directory of ready files served by the node; the declaration contract, the route, activation, verification from the node and the move from a manual vhost.
 - [docs/architecture/task-result-publication.md](https://github.com/max-listov/stitchdevkit/blob/main/docs/architecture/task-result-publication.md) (11.0 KB): Immutable implementation identity, package-specific build evidence and a portable resolver of the full publication journal.

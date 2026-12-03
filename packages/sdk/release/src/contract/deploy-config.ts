@@ -62,11 +62,24 @@ export interface ReleaseSiteAddressDeclaration {
   retiredAddresses: readonly string[];
 }
 
+/**
+ * A runner DevKit generates from the project's declaration, for a project that keeps no runner
+ * file: `runnerEntrypoint` is then the path the generated runner takes beside the declaration,
+ * which is not on disk, and `program` is what runs it again (the `devkit-release` command).
+ */
+export interface GeneratedReleaseRunner {
+  /** Absolute path of the declaration module the runner imports. */
+  declaration: string;
+  /** Absolute path of the program that runs the generated runner with other arguments. */
+  program: string;
+}
+
 export interface ReleaseDeployConfig {
   project: ReleaseProject;
   projectRoot: string;
   artifactRoot: string;
   runnerEntrypoint: string;
+  generatedRunner?: GeneratedReleaseRunner;
   componentGraph?: ComponentGraph;
   transport?: ReleaseTransportDeclaration;
   releaseTransition?: ReleaseTransitionDeclaration;
@@ -78,6 +91,7 @@ export interface ReleaseDeployConfigInput {
   projectRoot: string;
   artifactRoot: string;
   runnerEntrypoint: string;
+  generatedRunner?: GeneratedReleaseRunner;
   componentGraph?: z.input<typeof ComponentGraphSchema>;
   transport?: ReleaseTransportDeclaration;
   releaseTransition?: ReleaseTransitionDeclaration;
@@ -101,6 +115,12 @@ export function defineReleaseDeployConfig(
     projectRoot: config.projectRoot,
     artifactRoot: config.artifactRoot,
     runnerEntrypoint: config.runnerEntrypoint,
+    ...(config.generatedRunner
+      ? {
+          'generatedRunner.declaration': config.generatedRunner.declaration,
+          'generatedRunner.program': config.generatedRunner.program,
+        }
+      : {}),
   };
   for (const [name, value] of Object.entries(absolutePaths)) {
     if (!path.isAbsolute(value)) {
@@ -111,6 +131,14 @@ export function defineReleaseDeployConfig(
   if (relativeEntrypoint === '..' || relativeEntrypoint.startsWith(`..${path.sep}`)) {
     throw new Error('Release runner entrypoint must belong to the consumer project');
   }
+  if (
+    config.generatedRunner &&
+    path.dirname(config.generatedRunner.declaration) !==
+      path.dirname(config.runnerEntrypoint)
+  )
+    throw new Error(
+      'A generated release runner sits beside its declaration: generatedRunner.declaration must be in the directory of runnerEntrypoint',
+    );
   const componentGraph = config.componentGraph
     ? ComponentGraphSchema.parse(config.componentGraph)
     : undefined;
@@ -229,6 +257,14 @@ export function defineReleaseDeployConfig(
     projectRoot: config.projectRoot,
     artifactRoot: config.artifactRoot,
     runnerEntrypoint: config.runnerEntrypoint,
+    ...(config.generatedRunner
+      ? {
+          generatedRunner: {
+            declaration: config.generatedRunner.declaration,
+            program: config.generatedRunner.program,
+          },
+        }
+      : {}),
     ...(componentGraph ? { componentGraph } : {}),
     ...(transport ? { transport } : {}),
     ...(config.siteAddresses

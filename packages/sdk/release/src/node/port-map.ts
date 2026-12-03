@@ -6,6 +6,7 @@ import {
 } from '../contract/observation.ts';
 import { NotApplicableDeploymentSchema } from '../contract/placement-applicability.ts';
 import {
+  activePortQuarantines,
   ExternalOccupantSchema,
   RuntimePortLeaseSchema,
 } from '../deployment/reservation-contract.ts';
@@ -59,16 +60,10 @@ export async function readNodePortMap(input: {
 }): Promise<NodePortMap> {
   const registry = await readDeploymentReservations(input.stateRoot);
   const nowMs = (input.now ?? (() => new Date()))().getTime();
-  const quarantined = registry.quarantined
-    .filter(
-      (entry) => nowMs - new Date(entry.releasedAt).getTime() < registry.quarantineMs,
-    )
-    .map((entry) => ({
-      port: entry.port,
-      availableAt: new Date(
-        new Date(entry.releasedAt).getTime() + registry.quarantineMs,
-      ).toISOString(),
-    }));
+  const quarantined = activePortQuarantines(registry, nowMs).map(({ port, until }) => ({
+    port,
+    availableAt: until,
+  }));
   const taken = new Set([
     ...registry.reservations.map((entry) => entry.port),
     ...registry.runtimeLeases.map((entry) => entry.port),

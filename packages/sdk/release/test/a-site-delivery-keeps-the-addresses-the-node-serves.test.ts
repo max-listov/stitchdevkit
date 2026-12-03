@@ -16,6 +16,7 @@ import {
 } from '../src/transports/artifact-delivery.ts';
 import { parseDeployRequest } from '../src/transports/schemas.ts';
 import { siteAddressCheckOf } from '../src/transports/site-address-check.ts';
+import { openSshStandIn } from './fixtures/openssh-stand-in.ts';
 import { runRelease } from './fixtures/release-without-pm2.ts';
 import {
   STATIC_SITE_SERVING,
@@ -264,15 +265,15 @@ test('over ssh the node is asked with the site names, and a lost address stops t
   const ssh = path.join(root, 'ssh');
   await writeFile(
     ssh,
-    [
-      '#!/bin/bash',
-      /* The node's shell parses the command line it is given; its script is the third word. */
-      'shift',
-      'eval "set -- $*"',
-      `printf '%s\\0' "$3" >> ${JSON.stringify(calls)}`,
-      `case "$3" in *artifact-held*) printf '%s\\n' ${JSON.stringify(answer)} ;; *) cat > /dev/null ;; esac`,
-      '',
-    ].join('\n'),
+    openSshStandIn(
+      [
+        /* The node's shell parses the command line it is given; its script is the third word. */
+        'shift',
+        'eval "set -- $*"',
+        `printf '%s\\0' "$3" >> ${JSON.stringify(calls)}`,
+        `case "$3" in *artifact-held*) printf '%s\\n' ${JSON.stringify(answer)} ;; *) cat > /dev/null ;; esac`,
+      ].join('\n'),
+    ),
   );
   const scp = path.join(root, 'scp');
   await writeFile(scp, '#!/bin/bash\nexit 0\n');
@@ -281,7 +282,7 @@ test('over ssh the node is asked with the site names, and a lost address stops t
     deliverArtifactOverSsh({
       artifactRoot,
       projectRoot: root,
-      sshHost: 'node.invalid',
+      target: { sshHost: 'node.invalid' },
       remoteRoot: '/tmp/stitchdevkit-release-site',
       executables: { ssh, scp, bash: 'bash' },
       site: { domains: ['site.invalid'], serving: STATIC_SITE_SERVING, retiredAddresses },

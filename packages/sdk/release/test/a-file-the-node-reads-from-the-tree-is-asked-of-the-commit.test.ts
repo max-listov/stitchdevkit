@@ -25,8 +25,8 @@ async function repository(files: readonly string[], uncommitted: readonly string
 }
 
 /*
- * A project's candidate names `scripts/release/bun.lock`, as the defaults of a managed application
- * do, and the repository has no such file. The check before the release asks the commit and names
+ * A project's candidate names `scripts/release/bun.lock`, as a project whose release tooling is a
+ * package of its own does, and the repository has no such file. The check before the release asks the commit and names
  * it, before anything is built; a file that is only in the working tree is named for the commit.
  */
 test('a file the candidate names and the repository lacks refuses the release before anything is built', async () => {

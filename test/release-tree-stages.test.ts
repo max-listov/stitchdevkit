@@ -1,9 +1,16 @@
 import { describe, expect, test } from 'bun:test';
 import { writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { checkoutGit, prepareCandidate } from '../scripts/release/candidate.ts';
 import {
   candidateBranch,
+  checkoutGit,
+  prepareCandidate,
+} from '../packages/sdk/release/src/library/candidate.ts';
+import {
+  CI_RUN_LISTING_POLL_MS,
+  CI_RUN_LISTING_WAIT_MS,
+} from '../packages/sdk/release/src/library/proofs.ts';
+import {
   candidateStage,
   ciStage,
   commitStage,
@@ -11,7 +18,7 @@ import {
   gatesStage,
   pushStage,
   tagStage,
-} from '../scripts/release/tree-stages.ts';
+} from './fixtures/devkit-release-stages.ts';
 import { git } from './fixtures/git.ts';
 import {
   answeredCommands,
@@ -21,6 +28,7 @@ import {
   stageContext,
   startsWith,
 } from './fixtures/release-stage-world.ts';
+import { requireProcessSync } from './fixtures/run-process.ts';
 import { temporaryRoots } from './fixtures/temp-root.ts';
 
 const tempRoot = temporaryRoots();
@@ -35,13 +43,33 @@ const REPOSITORY = 'owner/suite';
 
 /** The forge's answer about the clean-runner runs of a commit. */
 const ciRuns = (
-  ...runs: { status: string; conclusion: string | null }[]
+  head: string,
+  ...runs: { id?: number; status: string; conclusion: string | null }[]
 ): StageAnswer => ({
-  stdout: JSON.stringify(runs.map((run, index) => ({ databaseId: 70 + index, ...run }))),
+  stdout: JSON.stringify({
+    total_count: runs.length,
+    workflow_runs: runs.map((run, index) => ({
+      id: run.id ?? 70 + index,
+      head_sha: head,
+      status: run.status,
+      conclusion: run.conclusion,
+    })),
+  }),
 });
+const runRecord = (
+  id: number,
+  state: { status: string; conclusion: string | null },
+): StageAnswer => ({
+  stdout: JSON.stringify({ id, ...state }),
+});
+const isWorkflowRunsList = (argv: readonly string[]) =>
+  startsWith(argv, 'gh', 'api') && (argv[2] ?? '').includes('/actions/workflows/');
+const isWorkflowRunLookup = (argv: readonly string[]) =>
+  startsWith(argv, 'gh', 'api') && (argv[2] ?? '').includes('/actions/runs/');
 const GREEN = { status: 'completed', conclusion: 'success' };
 const RED = { status: 'completed', conclusion: 'failure' };
 const RUNNING = { status: 'in_progress', conclusion: null };
+const QUEUED = { status: 'queued', conclusion: null };
 const RUN_URL = 'https://github.com/owner/suite/actions/runs/91';
 
 /*
@@ -66,12 +94,58 @@ describe('the candidate and its two proofs', () => {
     expect(await git(origin, 'rev-parse', `refs/heads/${branch}`)).toBe(candidate);
   });
 
+  test('a pinned candidate refuses drift before pushing, and clean-tree commits cannot bypass the pin', async () => {
+    const { root, origin, messageFile } = await repository();
+    const prepared = await prepareCandidate(checkoutGit(root), messageFile);
+    /* File edit after preparation: candidate stage refuses before pushing any new SHA. */
+    await writeFile(path.join(root, 'packages/a/a.ts'), 'mutated\n');
+    const stage = realCommands(root);
+    await expect(
+      candidateStage(stageContext(root, stage.commands), {
+        messageFile,
+        candidateSha: prepared.sha,
+      }),
+    ).rejects.toThrow('release-candidate-moved');
+    expect(stage.asked.some((argv) => startsWith(argv, 'git', 'push'))).toBe(false);
+    expect(await git(origin, 'for-each-ref', 'refs/heads/release-candidate')).toBe('');
+
+    /* Even a clean commit to a new SHA B is refused across every pinned stage. */
+    await git(root, 'add', '--all');
+    await git(root, 'commit', '-m', 'chore(release): drifted commit');
+    const driftedHead = await git(root, 'rev-parse', 'HEAD');
+    expect(driftedHead).not.toBe(prepared.sha);
+    const ctx = stageContext(root, realCommands(root).commands);
+    await expect(
+      candidateStage(ctx, { messageFile, candidateSha: prepared.sha }),
+    ).rejects.toThrow('release-candidate-moved');
+    await expect(
+      ciStage(ctx, { repository: REPOSITORY, candidateSha: prepared.sha }),
+    ).rejects.toThrow('release-candidate-moved');
+    await expect(
+      evidenceStage(ctx, { repository: REPOSITORY, candidateSha: prepared.sha }),
+    ).rejects.toThrow('release-candidate-moved');
+    await expect(
+      commitStage(ctx, { freshness: fresh, candidateSha: prepared.sha }),
+    ).rejects.toThrow('release-candidate-moved');
+    await expect(
+      tagStage(ctx, {
+        repository: REPOSITORY,
+        message: 'StitchDevKit 1.0.1',
+        freshness: fresh,
+        candidateSha: prepared.sha,
+      }),
+    ).rejects.toThrow('release-candidate-moved');
+    await expect(pushStage(ctx, { candidateSha: prepared.sha })).rejects.toThrow(
+      'release-candidate-moved',
+    );
+  });
+
   test('the clean runner is started on the candidate branch and not waited for', async () => {
     const { root, messageFile } = await repository();
     const candidate = await prepareCandidate(checkoutGit(root), messageFile);
     const stage = realCommands(root, (argv) =>
-      startsWith(argv, 'gh', 'run', 'list')
-        ? ciRuns()
+      isWorkflowRunsList(argv)
+        ? ciRuns(candidate.sha)
         : startsWith(argv, 'gh', 'workflow', 'run')
           ? { stdout: RUN_URL }
           : undefined,
@@ -94,14 +168,18 @@ describe('the candidate and its two proofs', () => {
       false,
     );
     expect(ctx.said.at(-1)).toContain('run 91 checks');
-    expect(stage.asked.find((argv) => startsWith(argv, 'gh', 'run', 'list'))).toContain(
-      candidate.sha,
-    );
+    /* Listed via paginated REST endpoint and filtered by head_sha client-side (preserves in-progress runs). */
+    const listed = stage.asked.find((argv) => isWorkflowRunsList(argv));
+    expect(listed).toEqual([
+      'gh',
+      'api',
+      `repos/${REPOSITORY}/actions/workflows/ci.yml/runs?per_page=100&page=1`,
+    ]);
   });
 
   test('a run of this commit that is green or going is kept, and a red one is started again', async () => {
     const { root, messageFile } = await repository();
-    await prepareCandidate(checkoutGit(root), messageFile);
+    const { sha } = await prepareCandidate(checkoutGit(root), messageFile);
     const cases: readonly (readonly [typeof GREEN | typeof RUNNING, boolean])[] = [
       [GREEN, false],
       [RUNNING, false],
@@ -109,8 +187,8 @@ describe('the candidate and its two proofs', () => {
     ];
     for (const [existing, dispatched] of cases) {
       const stage = realCommands(root, (argv) =>
-        startsWith(argv, 'gh', 'run', 'list')
-          ? ciRuns(existing)
+        isWorkflowRunsList(argv)
+          ? ciRuns(sha, existing)
           : startsWith(argv, 'gh', 'workflow', 'run')
             ? { stdout: RUN_URL }
             : undefined,
@@ -150,27 +228,127 @@ describe('the candidate and its two proofs', () => {
 
   test('the release waits for the clean runner and goes on only on green', async () => {
     const { root, messageFile } = await repository();
-    await prepareCandidate(checkoutGit(root), messageFile);
-    const evidence = async (runs: StageAnswer[], watched: number[] = []) => {
+    const { sha } = await prepareCandidate(checkoutGit(root), messageFile);
+    const forSha = (...states: { status: string; conclusion: string | null }[]) =>
+      ciRuns(sha, ...states);
+    const slept: number[] = [];
+    const evidence = async (
+      runs: StageAnswer[],
+      afterWatch: StageAnswer = runRecord(70, GREEN),
+      watched: number[] = [],
+    ) => {
       const answers = [...runs];
       const stage = realCommands(root, (argv) =>
-        startsWith(argv, 'gh', 'run', 'list') ? (answers.shift() ?? ciRuns()) : undefined,
+        isWorkflowRunsList(argv)
+          ? (answers.shift() ?? forSha())
+          : isWorkflowRunLookup(argv)
+            ? afterWatch
+            : undefined,
       );
       await evidenceStage(stageContext(root, stage.commands), {
         repository: REPOSITORY,
         watch: async (runId) => {
           watched.push(runId);
         },
+        sleep: async (milliseconds) => {
+          slept.push(milliseconds);
+        },
       });
       return watched;
     };
-    expect(await evidence([ciRuns(GREEN)])).toEqual([]);
-    expect(await evidence([ciRuns(RUNNING), ciRuns(GREEN)])).toEqual([70]);
-    await expect(evidence([ciRuns()])).rejects.toThrow('release-ci-evidence-missing');
-    await expect(evidence([ciRuns(RED)])).rejects.toThrow('release-ci-red');
-    await expect(evidence([ciRuns(RUNNING), ciRuns(RED)])).rejects.toThrow(
+    expect(await evidence([forSha(GREEN)])).toEqual([]);
+    /* A run just dispatched is listed a few seconds later: the stage asks again, not refuses. */
+    slept.length = 0;
+    expect(await evidence([forSha(), forSha(), forSha(RUNNING)])).toEqual([70]);
+    expect(slept).toEqual([CI_RUN_LISTING_POLL_MS, CI_RUN_LISTING_POLL_MS]);
+    slept.length = 0;
+    expect(await evidence([forSha(RUNNING)])).toEqual([70]);
+    await expect(evidence([])).rejects.toThrow('release-ci-evidence-missing');
+    expect(slept).toHaveLength(CI_RUN_LISTING_WAIT_MS / CI_RUN_LISTING_POLL_MS);
+    await expect(evidence([forSha(RED)])).rejects.toThrow('release-ci-red');
+    await expect(evidence([forSha(RUNNING)], runRecord(70, RED))).rejects.toThrow(
       'release-ci-red: ci.yml run 70',
     );
+    /* The list holds runs of other commits, newest first; the one of this commit is still going. */
+    const mixed: StageAnswer = {
+      stdout: JSON.stringify({
+        total_count: 3,
+        workflow_runs: [
+          { id: 90, head_sha: 'f'.repeat(40), ...GREEN },
+          { id: 80, head_sha: sha, ...RUNNING },
+          { id: 60, head_sha: 'e'.repeat(40), ...RED },
+        ],
+      }),
+    };
+    expect(await evidence([mixed], runRecord(80, GREEN))).toEqual([80]);
+  });
+
+  test('watching uses the declared forge repository, preserves run id on watch failure, and reads that exact run id', async () => {
+    const { root, messageFile } = await repository();
+    const { sha } = await prepareCandidate(checkoutGit(root), messageFile);
+    const forgeRepo = 'declared-org/public-mirror';
+
+    /* Watch runs against the declared forge repository even though checkout origin is local. */
+    let listCalls = 0;
+    const stage = realCommands(root, (argv) => {
+      if (isWorkflowRunsList(argv)) {
+        listCalls += 1;
+        /* A second list call would return newer queued run 72 — proof that exact run 71 is read instead. */
+        return listCalls === 1
+          ? ciRuns(sha, { id: 71, ...RUNNING })
+          : ciRuns(sha, { id: 72, ...QUEUED }, { id: 71, ...GREEN });
+      }
+      if (startsWith(argv, 'gh', 'run', 'watch')) return { exitCode: 0, stdout: '' };
+      if (
+        argv[0] === 'gh' &&
+        argv[1] === 'api' &&
+        argv[2] === `repos/${forgeRepo}/actions/runs/71`
+      )
+        return runRecord(71, GREEN);
+      return undefined;
+    });
+    const ctx = stageContext(root, stage.commands);
+    await evidenceStage(ctx, { repository: forgeRepo });
+    expect(stage.asked).toContainEqual([
+      'gh',
+      'run',
+      'watch',
+      '71',
+      '--repo',
+      forgeRepo,
+      '--exit-status',
+    ]);
+    expect(stage.asked).toContainEqual([
+      'gh',
+      'api',
+      `repos/${forgeRepo}/actions/runs/71`,
+    ]);
+    expect(listCalls).toBe(1);
+    expect(ctx.said.at(-1)).toContain('run 71 proved');
+
+    /* Watch failure carries the watched run id. */
+    const failedWatch = realCommands(root, (argv) =>
+      isWorkflowRunsList(argv)
+        ? ciRuns(sha, { id: 71, ...RUNNING })
+        : startsWith(argv, 'gh', 'run', 'watch')
+          ? { exitCode: 1, stderr: 'job failed' }
+          : undefined,
+    );
+    await expect(
+      evidenceStage(stageContext(root, failedWatch.commands), { repository: forgeRepo }),
+    ).rejects.toThrow('run 71 failed');
+
+    const opaqueWatch = realCommands(root, (argv) =>
+      isWorkflowRunsList(argv) ? ciRuns(sha, { id: 71, ...RUNNING }) : undefined,
+    );
+    await expect(
+      evidenceStage(stageContext(root, opaqueWatch.commands), {
+        repository: forgeRepo,
+        watch: async () => {
+          throw new Error('network reset');
+        },
+      }),
+    ).rejects.toThrow('run 71');
   });
 });
 
@@ -184,9 +362,15 @@ describe('the commit, the tag and the push', () => {
     });
     return world;
   }
-  const tagging = (root: string, runs: StageAnswer = ciRuns(GREEN)) =>
+  /* The forge's runs are of the release commit, which is HEAD when the tag is asked for. */
+  const tagging = (
+    root: string,
+    states: { status: string; conclusion: string | null }[] = [GREEN],
+  ) =>
     realCommands(root, (argv) =>
-      startsWith(argv, 'gh', 'run', 'list') ? runs : undefined,
+      isWorkflowRunsList(argv)
+        ? ciRuns(requireProcessSync(['git', 'rev-parse', 'HEAD'], root), ...states)
+        : undefined,
     );
   const TAG = { repository: REPOSITORY, message: 'StitchDevKit 1.0.1', freshness: fresh };
 
@@ -218,10 +402,10 @@ describe('the commit, the tag and the push', () => {
       tagStage(stageContext(root, tagging(root).commands), { ...TAG, freshness: stale }),
     ).rejects.toThrow('release-gates-stale');
     await expect(
-      tagStage(stageContext(root, tagging(root, ciRuns(RED)).commands), TAG),
+      tagStage(stageContext(root, tagging(root, [RED]).commands), TAG),
     ).rejects.toThrow('release-ci-red');
     await expect(
-      tagStage(stageContext(root, tagging(root, ciRuns()).commands), TAG),
+      tagStage(stageContext(root, tagging(root, []).commands), TAG),
     ).rejects.toThrow('release-ci-evidence-missing');
     await expect(
       tagStage(stageContext(root, tagging(root).commands), {

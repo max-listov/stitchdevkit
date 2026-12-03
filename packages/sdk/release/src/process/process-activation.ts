@@ -227,15 +227,16 @@ export const ProcessActivationIntentSchema = z.object({
 });
 export type ProcessActivationIntent = z.infer<typeof ProcessActivationIntentSchema>;
 
-function assertExactKeys(
+export function assertExactKeys(
   label: string,
-  expected: string[],
+  expected: readonly string[],
   value: Record<string, unknown>,
 ): void {
+  const sortedExpected = [...expected].sort();
   const actual = Object.keys(value).sort();
   if (
-    actual.length !== expected.length ||
-    actual.some((name, index) => name !== expected[index])
+    actual.length !== sortedExpected.length ||
+    actual.some((name, index) => name !== sortedExpected[index])
   ) {
     throw new Error(`${label} keys differ: ${actual.join(', ')}`);
   }

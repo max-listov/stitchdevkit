@@ -5,7 +5,7 @@ import {
   commandText,
   runFiniteCommand,
   withRunScratch,
-} from 'stitchdevkit';
+} from '../../../src/index.ts';
 
 /**
  * The candidate of a release that is proved before it is committed.
@@ -22,6 +22,16 @@ import {
  * means proving again.
  */
 export const PREPARED_CANDIDATE_REF = 'refs/devkit/prepared-candidate';
+
+/** Where a candidate branch is pushed unless the library names another prefix. */
+export const CANDIDATE_BRANCH_PREFIX = 'release-candidate/';
+
+/** The branch a candidate is pushed to for a workflow run; one per candidate, never rewritten. */
+export const candidateBranch = (
+  version: string,
+  sha: string,
+  prefix: string = CANDIDATE_BRANCH_PREFIX,
+) => `${prefix}${version}-${sha.slice(0, 12)}`;
 
 const GIT_TIMEOUT_MS = 60_000;
 const GIT_OUTPUT_MAX_BYTES = 1024 * 1024;
@@ -170,11 +180,16 @@ export async function prepareCandidate(
  */
 export async function adoptCandidate(
   git: ReleaseGit,
+  expectedSha?: string,
 ): Promise<{ sha: string; adopted: boolean }> {
   const candidate = await resolveCandidate(git);
   if (candidate === null)
     throw new Error(
       'release-candidate-moved: the tree or HEAD changed after the candidate was proved; run the release again',
+    );
+  if (expectedSha !== undefined && candidate.sha !== expectedSha)
+    throw new Error(
+      `release-candidate-moved: expected candidate ${expectedSha.slice(0, 12)}, but the tree now resolves to ${candidate.sha.slice(0, 12)}; run the release again`,
     );
   if (candidate.committed) {
     const staged = await git(['diff', '--cached', '--name-only', 'HEAD']);
@@ -201,4 +216,69 @@ export async function adoptCandidate(
   await git(['update-index', '-q', '--refresh']);
   await git(['update-ref', '-d', PREPARED_CANDIDATE_REF, candidate.sha]);
   return { sha: candidate.sha, adopted: true };
+}
+
+/** The candidate of the tree as it stands, refused by name when the tree moved after it was made. */
+export async function requireCandidate(
+  git: ReleaseGit,
+  expectedSha?: string,
+): Promise<ReleaseCandidate> {
+  const candidate = await resolveCandidate(git);
+  if (candidate === null)
+    throw new Error(
+      'release-candidate-moved: the tree or HEAD changed after the candidate was made; run the release again',
+    );
+  if (expectedSha !== undefined && candidate.sha !== expectedSha)
+    throw new Error(
+      `release-candidate-moved: expected candidate ${expectedSha.slice(0, 12)}, but the tree now resolves to ${candidate.sha.slice(0, 12)}; run the release again`,
+    );
+  return candidate;
+}
+
+const COMMIT_SHA_PATTERN = /^[0-9a-f]{40}$/;
+
+/**
+ * Verify that `HEAD` still resolves to the commit of every release tag (and, when supplied by a
+ * full release run, the pinned candidate SHA). Enforced before every post-push stage so assembly,
+ * signing and publication cannot read a moved checkout.
+ */
+export async function requireHeadAtReleaseTags(
+  git: ReleaseGit,
+  tags: readonly string[],
+  expectedSha?: string,
+): Promise<string> {
+  const head = await git(['rev-parse', 'HEAD']);
+  if (!COMMIT_SHA_PATTERN.test(head))
+    throw new Error(
+      `release-candidate-moved: git rev-parse HEAD did not return a commit SHA (got ${JSON.stringify(head)})`,
+    );
+  for (const tag of tags) {
+    let tagged: string;
+    try {
+      tagged = await git([
+        'rev-parse',
+        '--verify',
+        '--quiet',
+        `refs/tags/${tag}^{commit}`,
+      ]);
+    } catch (cause) {
+      throw new Error(
+        `release-candidate-moved: release tag ${tag} could not be resolved (HEAD is ${head}); run the release again`,
+        { cause },
+      );
+    }
+    if (!COMMIT_SHA_PATTERN.test(tagged))
+      throw new Error(
+        `release-candidate-moved: release tag ${tag} did not resolve to a commit SHA (got ${JSON.stringify(tagged)}, HEAD is ${head}); run the release again`,
+      );
+    if (head !== tagged)
+      throw new Error(
+        `release-candidate-moved: HEAD is ${head}, but release tag ${tag} points to ${tagged}; run the release again`,
+      );
+  }
+  if (expectedSha !== undefined && head !== expectedSha)
+    throw new Error(
+      `release-candidate-moved: HEAD is ${head}, but this release was pinned to ${expectedSha}; run the release again`,
+    );
+  return head;
 }

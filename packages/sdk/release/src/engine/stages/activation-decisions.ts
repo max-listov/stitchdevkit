@@ -1,9 +1,10 @@
+import { assertExactKeys } from '../../process/process-activation.ts';
 import type { ReleaseProcessBinding } from '../../process/process-binding.ts';
 import { createReleaseLayout, pathExists } from '../layout.ts';
 import { readReleaseMetadata } from '../metadata.ts';
 import type { ReleaseOptions } from '../options-schema.ts';
 import type { ActivationAdmission } from './activation-admission.ts';
-import { assertExactKeys, deriveObservedBindings } from './activation-bindings.ts';
+import { deriveObservedBindings } from './activation-bindings.ts';
 import type { ActivationProcessState } from './activation-process-state.ts';
 
 /** What the supervisor will do to each process, and whether any of them changes the target it serves. */

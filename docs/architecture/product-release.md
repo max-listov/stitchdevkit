@@ -340,7 +340,7 @@ Regressions: `packages/sdk/release/test/product-release.test.ts` and
 
 ## Description of the source release
 
-`ReleaseContentSchema` (`stitchdevkit/release/release-content/contracts`) keeps the
+`ReleaseContentSchema` (`stitchdevkit/release/artifacts` and browser-safe `stitchdevkit/release/artifacts/browser`) keeps the
 description of the source release separately from `ProductPublicationSchema`: the first answers
 what the author releases; the second, which immutable artifacts are published and deployed.
 The version number, the source SHA and the release unit are shared; the description does not replace runtime

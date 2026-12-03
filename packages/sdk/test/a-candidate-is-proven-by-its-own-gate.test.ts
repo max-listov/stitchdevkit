@@ -6,10 +6,8 @@ import { temporaryRoots } from '../../../test/fixtures/temp-root.ts';
 import { attestGate, declareGate } from '../release/test/fixtures/attested-gate.ts';
 import { candidateGateProof } from '../src/accountability/attestation-check.ts';
 import { commitGateDigest, gateInputDigest } from '../src/accountability/digests.ts';
-import {
-  excludedFromDigest,
-  loadGateDeclaration,
-} from '../src/accountability/inspect.ts';
+import { excludedFromDigest } from '../src/accountability/gate-reuse.ts';
+import { loadGateDeclaration } from '../src/accountability/inspect.ts';
 import { devkitVersion as runningDevkitVersion } from '../src/devkit-version.ts';
 import { gateReuseRefusal, gateToolIdentity } from '../src/gate-attestation.ts';
 

@@ -1,10 +1,42 @@
-import { chmod, cp, lstat, mkdir, readdir } from 'node:fs/promises';
+import { chmod, copyFile, lstat, mkdir, readdir } from 'node:fs/promises';
 import path from 'node:path';
+import { inLibraryBatches } from './package-library-files.ts';
 
 async function assertLibrarySource(source: string, ancestor = false): Promise<void> {
   const entry = await lstat(source);
   if (!entry.isDirectory() && (ancestor || !entry.isFile()))
     throw new Error(`library-source-unsafe-entry: ${source}`);
+}
+
+/** Names never staged from a declared directory, wherever they are in it. */
+const UNSTAGED_NAMES: ReadonlySet<string> = new Set(['node_modules', '.git']);
+
+interface StagedCopy {
+  source: string;
+  destination: string;
+}
+
+/**
+ * The regular files below a declared directory, with where each one is staged; the directories on
+ * the way are added to `directories`. Anything that is neither is refused, as a link out of the
+ * package would otherwise carry what the link names.
+ */
+async function declaredFiles(
+  source: string,
+  destination: string,
+  directories: Set<string>,
+): Promise<StagedCopy[]> {
+  directories.add(destination);
+  const found: StagedCopy[] = [];
+  for (const entry of await readdir(source, { withFileTypes: true })) {
+    if (UNSTAGED_NAMES.has(entry.name)) continue;
+    const from = path.join(source, entry.name);
+    const to = path.join(destination, entry.name);
+    if (entry.isDirectory()) found.push(...(await declaredFiles(from, to, directories)));
+    else if (entry.isFile()) found.push({ source: from, destination: to });
+    else throw new Error(`library-source-unsafe-entry: ${from}`);
+  }
+  return found;
 }
 
 /** Packing reads declared library inputs, never the author's transient build or test files. */
@@ -38,35 +70,41 @@ export async function stageLibrarySource(input: {
       await assertLibrarySource(current, current !== source);
     }
   }
-  await mkdir(input.staged, { recursive: true });
-  for (const { source, destination } of paths)
-    await cp(source, destination, {
-      recursive: true,
-      filter: async (file) => {
-        if (['node_modules', '.git'].includes(path.basename(file))) return false;
-        await assertLibrarySource(file);
-        return true;
-      },
-    });
-  await recordModesAsGitDoes(input.staged);
+  const directories = new Set([input.staged]);
+  const copies: StagedCopy[] = [];
+  for (const declared of paths) {
+    if (UNSTAGED_NAMES.has(path.basename(declared.source))) continue;
+    for (
+      let parent = path.dirname(declared.destination);
+      parent.startsWith(`${input.staged}${path.sep}`);
+      parent = path.dirname(parent)
+    )
+      directories.add(parent);
+    if ((await lstat(declared.source)).isDirectory())
+      copies.push(
+        ...(await declaredFiles(declared.source, declared.destination, directories)),
+      );
+    else copies.push(declared);
+  }
+  for (const directory of [...directories].sort())
+    await mkdir(directory, { recursive: true });
+  await inLibraryBatches(copies, async ({ source, destination }) => {
+    await copyFile(source, destination);
+    await recordModeAsGitDoes(destination);
+  });
+  await inLibraryBatches([...directories], (directory) => chmod(directory, 0o755));
 }
 
 /**
- * Give every staged file the mode Git records for it: executable or not, nothing else.
+ * Give a staged file the mode Git records for it: executable or not, nothing else.
  *
  * A checkout edited from a shell with a private umask holds `rwx------` and `rw-------` files
  * that Git calls the same as `rwxr-xr-x` and `rw-r--r--`. Copied as they are, they reach the
  * archive unreadable to every other account, and the packed bin contract refuses a tree whose
  * commit is fine: measured on a checkout whose seven CLI sources were 0700, `doctor-cli.js`
  * failed `must be one executable regular file` outside the gate and passed inside it, where
- * the snapshot already writes 755 and 644.
+ * the snapshot already writes 755 and 644. Every staged directory is 755 for the same reason.
  */
-async function recordModesAsGitDoes(directory: string): Promise<void> {
-  await chmod(directory, 0o755);
-  for (const entry of await readdir(directory, { withFileTypes: true })) {
-    const file = path.join(directory, entry.name);
-    if (entry.isDirectory()) await recordModesAsGitDoes(file);
-    else if (entry.isFile())
-      await chmod(file, (await lstat(file)).mode & 0o111 ? 0o755 : 0o644);
-  }
+async function recordModeAsGitDoes(file: string): Promise<void> {
+  await chmod(file, (await lstat(file)).mode & 0o111 ? 0o755 : 0o644);
 }

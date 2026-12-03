@@ -40,7 +40,7 @@ export interface EpochCliInput {
    */
   project: Pick<
     ReleaseProject,
-    'id' | 'deployment' | 'observation' | 'sshHost' | 'epochs'
+    'id' | 'deployment' | 'observation' | 'sshHost' | 'sshAgent' | 'epochs'
   >;
   projectRoot: string;
   args: string[];
@@ -143,7 +143,7 @@ export async function runEpochCli(input: EpochCliInput): Promise<number> {
       extraLogs: input.project.epochs?.extraLogs ?? [],
       transport:
         input.transport ??
-        sshEpochTransport({ sshHost: input.project.sshHost, cwd: input.projectRoot }),
+        sshEpochTransport({ target: input.project, cwd: input.projectRoot }),
     });
     if (command === 'open' && values.adopt) {
       if (
@@ -182,11 +182,15 @@ export async function runEpochCli(input: EpochCliInput): Promise<number> {
       });
     const journal = activeJournalOf(journals, values.subject);
     if (command === 'status') {
-      const status = await readEpochStatus({ journal, client, now: now() });
+      const status = await readEpochStatus({ journal, client, identity, now: now() });
       write(values.json ? JSON.stringify(status) : renderEpochStatus(status).trimEnd());
       return 0;
     }
-    const mismatches = compareJournalToBaseline(journal, await client.baseline());
+    const mismatches = compareJournalToBaseline(
+      journal,
+      await client.baseline(),
+      identity,
+    );
     if (command === 'check') {
       write(
         values.json
@@ -208,6 +212,13 @@ export async function runEpochCli(input: EpochCliInput): Promise<number> {
     const windowFrom = lastSliceAt(journal)?.toISOString() ?? journal.header.startedAt;
     const serving = await client.subject();
     const window = await client.window(windowFrom);
+    const windowMismatches = compareJournalToBaseline(journal, window.baseline, identity);
+    if (windowMismatches.length > 0) {
+      write(
+        `refusing to audit ${journal.header.epochId}: the host baseline changed before the window was read\n${windowMismatches.map((mismatch) => `mismatch ${describeMismatch(mismatch)}`).join('\n')}`,
+      );
+      return EXIT_REFUSED;
+    }
     const context = buildEpochContext({
       journal,
       serving,

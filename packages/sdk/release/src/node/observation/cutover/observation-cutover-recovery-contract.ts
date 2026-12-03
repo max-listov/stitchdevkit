@@ -15,13 +15,14 @@ export type ObservationCutoverRecoveryExecuteRequest = z.infer<
   typeof ObservationCutoverRecoveryExecuteRequestSchema
 >;
 
-const CountsSchema = z.strictObject({
+export const ObservationRecoveryCountsSchema = z.strictObject({
   retainedControls: z.number().int().nonnegative(),
   retainedEvents: z.number().int().nonnegative(),
   repairedControls: z.number().int().nonnegative(),
   deduplicatedControls: z.number().int().nonnegative(),
   reboundEvents: z.number().int().nonnegative(),
 });
+export type ObservationRecoveryCounts = z.infer<typeof ObservationRecoveryCountsSchema>;
 const RefusalSchema = z.strictObject({
   status: z.literal('refused'),
   reason: z.enum([
@@ -40,7 +41,7 @@ export const ObservationCutoverRecoveryPreviewSchema = z.discriminatedUnion('sta
     status: z.literal('ready'),
     receiptId: z.uuid(),
     digest: Sha256HexSchema,
-    counts: CountsSchema,
+    counts: ObservationRecoveryCountsSchema,
     throughCursor: z
       .string()
       .regex(/^v1-[0-9]{20}$/)
@@ -56,7 +57,7 @@ export const ObservationCutoverRecoveryResultSchema = z.discriminatedUnion('stat
   z.strictObject({
     status: z.enum(['recovered', 'unchanged']),
     receiptId: z.uuid(),
-    counts: CountsSchema,
+    counts: ObservationRecoveryCountsSchema,
   }),
   z.strictObject({ status: z.literal('stale-preview') }),
   RefusalSchema,

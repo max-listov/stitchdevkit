@@ -3,6 +3,7 @@ import path from 'node:path';
 import { fileSha256 } from 'stitchdevkit';
 import { buildReleaseArtifact } from '../src/artifact/bundle.ts';
 import { executeReleaseGates } from '../src/plan/gate-execution.ts';
+import { releaseRunnerProgram } from '../src/runner/release-runner-program.ts';
 import {
   hostedRunnerDigest,
   writeTransportGateEvidence,
@@ -23,7 +24,7 @@ const environment = {
 test('hosted issued source execution binds the same runner bytes and satisfies the target once', async () => {
   const fixture = await createLoopbackDeployFixture({ sourceGate: true });
   await buildReleaseArtifact(fixture.config, fixture.sha);
-  expect(await hostedRunnerDigest(fixture.config.runnerEntrypoint)).toBe(
+  expect(await hostedRunnerDigest(releaseRunnerProgram(fixture.config))).toBe(
     await fileSha256(path.join(fixture.artifactRoot, 'release-runner.js')),
   );
   const execution = await executeReleaseGates({
@@ -36,7 +37,7 @@ test('hosted issued source execution binds the same runner bytes and satisfies t
   const evidence = await writeTransportGateEvidence({
     project: fixture.config.project,
     projectRoot: fixture.projectRoot,
-    runnerFile: fixture.config.runnerEntrypoint,
+    runner: fixture.config,
     execution,
     outputPath,
     startedAt: new Date(),
@@ -69,7 +70,7 @@ test('hosted issued source execution binds the same runner bytes and satisfies t
     writeTransportGateEvidence({
       project: fixture.config.project,
       projectRoot: fixture.projectRoot,
-      runnerFile: fixture.config.runnerEntrypoint,
+      runner: fixture.config,
       execution: { ...execution },
       outputPath,
       startedAt: new Date(),

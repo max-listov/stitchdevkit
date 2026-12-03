@@ -7,6 +7,10 @@ import type {
   ConductedTransition,
 } from 'stitchdevkit/release/publication';
 import {
+  adoptCandidate,
+  checkoutGit,
+} from '../packages/sdk/release/src/library/candidate.ts';
+import {
   type ReleasePublisherProfile,
   readReleasePublisherProfile,
   requireReleasePublisherProfile,
@@ -108,6 +112,7 @@ describe('one command, in one order', () => {
       ['1.0.1', '--work-items', '--message'],
     ])
       expect(parseReleaseArguments(refused)).toBeNull();
+    const sha = 'a'.repeat(40);
     expect(parseReleaseStageArguments(['tag', '1.0.1'])).toEqual({
       stage: 'tag',
       version: '1.0.1',
@@ -117,10 +122,58 @@ describe('one command, in one order', () => {
       version: '1.0.1',
       messageFile: 'm',
     });
+    expect(
+      parseReleaseStageArguments([
+        'candidate',
+        '1.0.1',
+        '--message',
+        'm',
+        '--candidate',
+        sha,
+      ]),
+    ).toEqual({
+      stage: 'candidate',
+      version: '1.0.1',
+      messageFile: 'm',
+      candidateSha: sha,
+    });
+    expect(
+      parseReleaseStageArguments([
+        'candidate',
+        '1.0.1',
+        '--candidate',
+        sha,
+        '--message',
+        'm',
+      ]),
+    ).toEqual({
+      stage: 'candidate',
+      version: '1.0.1',
+      messageFile: 'm',
+      candidateSha: sha,
+    });
+    const pinnedStages: readonly ('ci' | 'evidence' | 'commit' | 'tag' | 'push')[] = [
+      'ci',
+      'evidence',
+      'commit',
+      'tag',
+      'push',
+    ];
+    for (const pinned of pinnedStages)
+      expect(parseReleaseStageArguments([pinned, '1.0.1', '--candidate', sha])).toEqual({
+        stage: pinned,
+        version: '1.0.1',
+        candidateSha: sha,
+      });
     for (const refused of [
       ['seal', '1.0.1'],
       ['tag'],
       ['tag', '1.0.1', '--message', 'm'],
+      ['gates', '1.0.1', '--candidate', sha],
+      ['npm', '1.0.1', '--candidate', sha],
+      ['tag', '1.0.1', '--candidate', 'not-a-sha'],
+      ['candidate', '1.0.1', '--candidate', sha, '--candidate', sha],
+      ['candidate', '1.0.1', '--candidate'],
     ])
       expect(parseReleaseStageArguments(refused)).toBeNull();
   });
@@ -133,6 +186,7 @@ async function released(exit: (stage: string) => number) {
   );
   await writeFile(path.join(root, 'package.json'), '{"version":"1.0.1"}\n');
   const ran: string[] = [];
+  const commands: (readonly string[])[] = [];
   const journal: {
     publication: ConductedPublication;
     transition: ConductedTransition;
@@ -150,19 +204,40 @@ async function released(exit: (stage: string) => number) {
     run: async (command) => {
       const stage = command[1] === 'run' ? 'status' : (command[2] ?? '');
       ran.push(stage);
-      return exit(stage);
+      commands.push(command);
+      const code = exit(stage);
+      if (code === 0 && stage === 'commit') await adoptCandidate(checkoutGit(root));
+      if (code === 0 && stage === 'tag')
+        await git(root, 'tag', '-a', 'v1.0.1', '-m', 'StitchDevKit 1.0.1', 'HEAD');
+      return code;
     },
   });
   if ('refusal' in outcome) throw new Error(outcome.refusal);
-  return { root, ran, journal, outcome };
+  return { root, ran, commands, journal, outcome };
 }
 
 describe('the run of a release', () => {
   test('every stage runs once in order, and the run is written to the publication journal', async () => {
-    const { root, ran, journal, outcome } = await released(() => 0);
+    const { root, ran, commands, journal, outcome } = await released(() => 0);
     expect(outcome).toMatchObject({ state: 'verified', failedStage: null });
     expect(ran).toEqual([...RELEASE_STAGE_NAMES, 'status']);
-    const candidate = await git(root, 'rev-parse', 'refs/devkit/prepared-candidate');
+    const candidate = await git(root, 'rev-parse', 'HEAD');
+    const pinnedStages = new Set([
+      'candidate',
+      'ci',
+      'evidence',
+      'commit',
+      'tag',
+      'push',
+    ]);
+    for (const command of commands) {
+      const stage = command[1] === 'run' ? 'status' : (command[2] ?? '');
+      if (pinnedStages.has(stage)) {
+        expect(command.slice(-2)).toEqual(['--candidate', candidate]);
+      } else {
+        expect(command).not.toContain('--candidate');
+      }
+    }
     const first = journal[0]?.publication;
     expect(first).toMatchObject({
       identity: {
@@ -334,7 +409,21 @@ describe('the work items a release resolves', () => {
         return null;
       },
       report: () => {},
-      run: async () => 0,
+      run: async (command) => {
+        const stage = command[1] === 'run' ? 'status' : (command[2] ?? '');
+        if (stage === 'commit') await adoptCandidate(checkoutGit(world.root));
+        if (stage === 'tag')
+          await git(
+            world.root,
+            'tag',
+            '-a',
+            'v1.0.1',
+            '-m',
+            'StitchDevKit 1.0.1',
+            'HEAD',
+          );
+        return 0;
+      },
     });
     if ('refusal' in outcome) throw new Error(outcome.refusal);
     const intent = published[0]?.releaseIntent;

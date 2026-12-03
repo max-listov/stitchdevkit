@@ -20,6 +20,7 @@ import {
 } from '../../../src/index.ts';
 import { readHostAppsProfile } from '../host-apps/profile.ts';
 import { createFittingWireClient } from '../node/service/wire-client-socket.ts';
+import { assertMayCallAnotherNode } from '../node/zone.ts';
 import {
   ConsumerUpdateAdmissionRefusal,
   createConsumerUpdateAuthorityClient,
@@ -265,6 +266,11 @@ export async function launchApplied(
     own: identity.nodeId,
   });
   run.issuerNode = issuerTarget;
+  if (issuerTarget !== identity.nodeId)
+    await assertMayCallAnotherNode({
+      operation: 'consumer-update',
+      ...(input.readZone ? { readZone: input.readZone } : {}),
+    });
   const controller = await (
     input.readController ?? readInstalledConsumerUpdateController
   )();

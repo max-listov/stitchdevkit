@@ -9,6 +9,7 @@ import { type DoctorCheck, fileState } from './doctor-schema.ts';
 import { readGateAttestation } from './gate-attestation.ts';
 import { parseJsonOrNull } from './json-text.ts';
 import { DEVKIT_PACKAGE_NAME } from './package-identity.ts';
+import { RELEASE_RUNNER_PATH, releaseProjectModule } from './release-project-modules.ts';
 import {
   describeStitchkitInstallations,
   findStitchkitInstallations,
@@ -131,15 +132,16 @@ export async function shadowedNodeCommandsCheck(root: string): Promise<DoctorChe
 }
 
 /**
- * That the program the release builds from `scripts/release/runner.ts` reaches one installation of
- * StitchKit after canonical bare-import binding. Explicit foreign installations cannot share
- * its native loader; this names the first import to each.
+ * That the program the release builds reaches one installation of StitchKit after canonical
+ * bare-import binding. Explicit foreign installations cannot share its native loader; this names
+ * the first import to each. The program starts at `scripts/release/runner.ts`, or, for a project
+ * that keeps only its declaration, at the declaration the generated runner imports.
  */
 export async function stitchkitInstallationsCheck(
   root: string,
 ): Promise<DoctorCheck | null> {
-  const entrypoint = path.join(root, 'scripts/release/runner.ts');
-  if ((await fileState(entrypoint)).status !== 'ok') return null;
+  const entrypoint = await releaseProgramEntry(root);
+  if (entrypoint === null) return null;
   let directory = path.dirname(entrypoint);
   let devkitRoot: string | undefined;
   for (;;) {
@@ -173,6 +175,16 @@ export async function stitchkitInstallationsCheck(
         blocking: false,
         detail: second,
       };
+}
+
+/** Where the release program's own import graph starts on disk, or `null` for a project the engine does not release. */
+async function releaseProgramEntry(root: string): Promise<string | null> {
+  const runner = path.join(root, RELEASE_RUNNER_PATH);
+  if ((await fileState(runner)).status === 'ok') return runner;
+  const declaration = await releaseProjectModule(root);
+  if (declaration === null) return null;
+  const file = path.join(root, declaration);
+  return (await fileState(file)).status === 'ok' ? file : null;
 }
 
 /** What the project declares of its own checks: the SDK dependencies, the Quality gate and passport, the node programs. */

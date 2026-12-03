@@ -149,3 +149,52 @@ test('the step after deploy runs only after a verified one, and its failure is t
   expect(after).toEqual(['succeeded']);
   expect(process.exitCode).toBe(1);
 });
+
+/*
+ * A consumer's fixture drives the real engine on an isolated node: `rehearse`, then the engine's own
+ * `deploy --sha … --candidate-digest …`, then `verify`. The runner's `deploy` is the operator's
+ * release of HEAD, so the fixture names the engine's command a release run.
+ */
+test('release-run reaches the engine command a release run executes, and never the operator deploy', async () => {
+  const projectRoot = await tempRoot('release-run-');
+  const hooks: string[] = [];
+  const engine: string[][] = [];
+  const errors: string[] = [];
+  const run = (args: string[]) =>
+    runReleaseProjectCommand({
+      declaration: {
+        managedApplicationRelease,
+        beforeDeploy: async () => {
+          hooks.push('before');
+        },
+      },
+      projectRoot,
+      args,
+      writeError: (text) => errors.push(text),
+      deps: {
+        deploy: async () => {
+          throw new Error('the operator deploy ran');
+        },
+        engine: async (_project, _root, args) => {
+          engine.push(args);
+        },
+      },
+    });
+  const deploy = [
+    'deploy',
+    '--sha',
+    'a'.repeat(40),
+    '--candidate-digest',
+    'b'.repeat(64),
+  ];
+  await run(['release-run', ...deploy]);
+  await run(['release-run', 'verify', '--sha', 'a'.repeat(40)]);
+  expect(engine).toEqual([deploy, ['verify', '--sha', 'a'.repeat(40)]]);
+  expect(hooks).toEqual([]);
+  expect(process.exitCode).toBe(CLEAN_EXIT_CODE);
+
+  await run(['release-run']);
+  expect(engine).toHaveLength(2);
+  expect(process.exitCode).toBe(2);
+  expect(errors[0]).toStartWith('error: release-run needs an engine command, not ""');
+});

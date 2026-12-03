@@ -15,6 +15,7 @@
  * is decided where findings are made; a project that keeps a check of its own reads
  * the same items rather than a line pattern of its own.
  */
+import { proseMask } from '../../src/markdown-fence.ts';
 import {
   type DocumentVocabulary,
   LABEL_COLON,
@@ -27,7 +28,7 @@ import {
   type TaskOutcomeKey,
   type TaskSectionKey,
 } from './document-vocabulary.ts';
-import { bodyLines, proseMask } from './task-body-lines.ts';
+import { bodyLines } from './task-body-lines.ts';
 
 /**
  * Where a list sits. Anything that is none of the known sections is `other`.

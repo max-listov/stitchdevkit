@@ -9,6 +9,7 @@ import { devkitPackageRoot } from '../../src/package-root.ts';
 import { buildReleaseArtifact } from '../src/artifact/bundle.ts';
 import { defineReleaseDeployConfig } from '../src/contract/deploy-config.ts';
 import { runPreDeployChecks } from '../src/runner/pre-deploy-check.ts';
+import { releaseRunnerProgram } from '../src/runner/release-runner-program.ts';
 import {
   buildRuntimeProgram,
   RUNTIME_OUTPUTS,
@@ -87,7 +88,9 @@ test('a runner and the guardian of one root keep the addons of their own StitchK
   const shipped = (await readRuntimeOutputs(artifactRoot)).find(
     (row) => row.entry === 'release-runner.js' && row.file === 'release-runner.js',
   );
-  expect(await hostedRunnerDigest(entrypoint)).toBe(shipped?.digest ?? '-');
+  expect(await hostedRunnerDigest(releaseRunnerProgram(config))).toBe(
+    shipped?.digest ?? '-',
+  );
   /* A rebuild writes the same inventory, and a replaced addon fails verification. */
   const inventory = await readRuntimeOutputs(artifactRoot);
   await buildReleaseArtifact(config, 'b'.repeat(40));

@@ -1,5 +1,4 @@
 #!/usr/bin/env bun
-import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { isMissing, runTerminalCommand } from 'stitchdevkit';
@@ -8,17 +7,19 @@ import {
   sealReleaseIntentDeclaration,
 } from 'stitchdevkit/release';
 import {
-  type ConductedOutcome,
-  type ConductedStage,
-  commandPublicationJournal,
-  conductPublication,
-  type PublicationConductorJournal,
+  type LibraryReleaseStage,
+  libraryReleaseStages,
+  type ReleaseGit,
+  runLibraryRelease,
+} from 'stitchdevkit/release/library';
+import type {
+  ConductedOutcome,
+  PublicationConductorJournal,
 } from 'stitchdevkit/release/publication';
 import { z } from 'zod';
 import { RELEASE_VERSION_PATTERN } from '../packages/sdk/src/release-version.ts';
-import { checkoutGit, prepareCandidate, type ReleaseGit } from './release/candidate.ts';
+import { DEVKIT_LIBRARY } from './release/devkit.ts';
 import { requireReleasePublisherProfile } from './release/publisher.ts';
-import { RELEASE_STAGE_NAMES } from './release/stage.ts';
 
 const PackageSchema = z.object({ version: z.string() });
 
@@ -34,35 +35,15 @@ const USAGE = 'Usage: bun run release <version> [--message <file>] [--work-items
  * archive published to npm; both checked from the outside; the release made public; and this
  * node updated to it. Every stage passes over what an earlier run already did, so a release that
  * stopped is run again from the top. Each transition is written to the node's publication
- * journal, which is where the shared release page reads it.
+ * journal, which is where the shared release page reads it. The stages are those of the
+ * publication primitive, run from DevKit's declaration (`./release/devkit.ts`).
  */
-export type ReleaseStage = {
-  name: string;
-  command: readonly string[];
-  /** A witness: its failure is reported, and the release still stands. */
-  optional?: boolean;
-};
-
 export function releaseStages(input: {
   version: string;
   /** The message of the release commit, when the tree is not committed yet. */
   messageFile?: string;
-}): ReleaseStage[] {
-  const stage = (name: string, ...rest: string[]): ReleaseStage => ({
-    name,
-    command: ['bun', 'scripts/release/stage.ts', name, input.version, ...rest],
-  });
-  return [
-    ...RELEASE_STAGE_NAMES.map((name) =>
-      name === 'candidate' && input.messageFile !== undefined
-        ? stage(name, '--message', input.messageFile)
-        : /* The version is published and public by now; a node that cannot take it is reported. */
-          name === 'node-update'
-          ? { ...stage(name), optional: true }
-          : stage(name),
-    ),
-    { name: 'status', command: ['bun', 'run', 'status'] },
-  ];
+}): LibraryReleaseStage[] {
+  return libraryReleaseStages(DEVKIT_LIBRARY, input);
 }
 
 /**
@@ -196,50 +177,15 @@ export async function runRelease(input: {
       return { refusal: error instanceof Error ? error.message : String(error) };
     }
   }
-  let sha: string;
-  try {
-    sha = (
-      await prepareCandidate(input.git ?? checkoutGit(input.root), input.messageFile)
-    ).sha;
-  } catch (error) {
-    return { refusal: error instanceof Error ? error.message : String(error) };
-  }
-  const report = input.report ?? ((line: string) => console.log(`→ release: ${line}`));
-  const stages = releaseStages({
+  return await runLibraryRelease(DEVKIT_LIBRARY, {
+    root: input.root,
     version: input.version,
+    run: input.run,
     ...(input.messageFile === undefined ? {} : { messageFile: input.messageFile }),
-  });
-  const conducted: ConductedStage[] = stages.map((stage) => ({
-    name: stage.name,
-    run: async () => {
-      const exitCode = await input.run(stage.command);
-      if (exitCode === 0) return;
-      if (stage.optional) {
-        report(`${stage.name} exited ${exitCode}; the release stands without it`);
-        return;
-      }
-      throw new Error(`${stage.command.join(' ')} exited ${exitCode}`);
-    },
-  }));
-  return await conductPublication({
-    publication: {
-      identity: {
-        projectId: 'stitchdevkit',
-        registry: 'npm',
-        packageName: 'stitchdevkit',
-      },
-      id: randomUUID(),
-      version: input.version,
-      sha,
-      tag: `v${input.version}`,
-      stages: stages.map((stage) => stage.name),
-      ciUrl: null,
-      releaseUrl: null,
-      ...(releaseIntent === undefined ? {} : { releaseIntent }),
-    },
-    stages: conducted,
-    journal: input.journal ?? commandPublicationJournal(),
-    report,
+    ...(releaseIntent === undefined ? {} : { releaseIntent }),
+    ...(input.git === undefined ? {} : { git: input.git }),
+    ...(input.journal === undefined ? {} : { journal: input.journal }),
+    ...(input.report === undefined ? {} : { report: input.report }),
   });
 }
 

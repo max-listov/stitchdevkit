@@ -1,7 +1,10 @@
 import path from 'node:path';
 import { canonicalDigest } from '../../../../src/index.ts';
 import type { ReleaseActivationAttempt } from '../../managed-application/application-activation-attempt.ts';
-import type { ProcessActivationEvidence } from '../../process/process-activation.ts';
+import {
+  assertExactKeys,
+  type ProcessActivationEvidence,
+} from '../../process/process-activation.ts';
 import { readReleasePassportFacts } from '../../release/passport-read.ts';
 import { assertProductionRuntimeManifestForActivation } from '../../runtime/manifest.ts';
 import {
@@ -15,7 +18,6 @@ import { readPreviousVerification } from '../previous-verification.ts';
 import { retainedProductRelease } from '../product-release.ts';
 import type { ReusedOutputBindingMap } from '../reused-output.ts';
 import {
-  assertExactKeys,
   processNames,
   processOutputsForActivation,
   selectedProcessesForActivation,

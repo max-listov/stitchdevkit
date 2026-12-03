@@ -1,8 +1,18 @@
 import { describe, expect, test } from 'bun:test';
-import { mkdir, writeFile } from 'node:fs/promises';
+import {
+  chmod,
+  mkdir,
+  readdir,
+  readFile,
+  rename,
+  stat,
+  symlink,
+  writeFile,
+} from 'node:fs/promises';
 import path from 'node:path';
 import { deflateRawSync } from 'node:zlib';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
+import { sha256Hex } from '../../src/canonical-json.ts';
 import { runSemanticCli } from '../src/cli-run.ts';
 import {
   blocksOfDocumentXml,
@@ -14,6 +24,7 @@ import {
   quotePagesOf,
   readZipEntry,
 } from '../src/requirements-docx.ts';
+import { writeRequirementsOutputs } from '../src/requirements-output-pair.ts';
 import { inspectTrace } from '../src/requirements-trace.ts';
 import type { TraceEntry, TraceWorld } from '../src/requirements-trace-contract.ts';
 import {
@@ -22,6 +33,7 @@ import {
   parseApiOperations,
   parseRoutes,
   routePageFile,
+  specAnchorsOf,
 } from '../src/requirements-trace-specs.ts';
 
 const tempRoot = temporaryRoots();
@@ -304,6 +316,34 @@ describe('specifications', () => {
     const heading = String.fromCodePoint(0x0420, 0x0430, 0x0441, 0x0447, 0x0451, 0x0442);
     const slug = String.fromCodePoint(0x0440, 0x0430, 0x0441, 0x0447, 0x0451, 0x0442);
     expect(headingSlug(`${heading} Größe (3.3)`)).toBe(`${slug}-größe-33`);
+  });
+
+  test('spec anchors, route tables and API tables ignore fenced code examples', () => {
+    const markdown = [
+      '# Real Heading',
+      '```bash',
+      '# shell comment is not a heading',
+      '| `/fenced-route` | 1 | `mock` | file |',
+      '```',
+      '~~~markdown',
+      '## Fenced Section',
+      '| Operation | Method |',
+      '|---|---|',
+      '| `ghostOp` | `GET /` |',
+      '~~~',
+      '| `/real-route` | 1 | `mock` | file |',
+      '## `orders`',
+      '| Operation | Method |',
+      '|---|---|',
+      '| `realOp` | `GET /` |',
+    ].join('\n');
+    expect([...specAnchorsOf(markdown)]).toEqual(['real-heading', 'orders']);
+    expect(parseRoutes(markdown, ['mock'])).toEqual([
+      { address: '/real-route', status: 'mock' },
+    ]);
+    expect([...parseApiOperations(markdown, ['Operation'], /Contract `(\w+)`/u)]).toEqual(
+      ['orders.realOp'],
+    );
   });
 });
 
@@ -728,5 +768,226 @@ describe('the command', () => {
       (await run(['requirements-trace', '.', '--declaration', 'none.json'])).code,
     ).toBe(2);
     expect((await run(['requirements-index', 'tz.docx'])).code).toBe(2);
+  });
+
+  test('requirements-index leaves the input DOCX intact and preserves existing output file modes', async () => {
+    const { root, run } = await project();
+    const docxBefore = await readFile(path.join(root, 'tz.docx'));
+    const docxShaBefore = sha256Hex(docxBefore);
+    await chmod(path.join(root, 'index.json'), 0o600);
+    await chmod(path.join(root, 'pages.json'), 0o600);
+    const result = await run([
+      'requirements-index',
+      'tz.docx',
+      '--index',
+      'index.json',
+      '--pages',
+      'pages.json',
+      '--id-prefix',
+      'TZ',
+    ]);
+    expect(result.code).toBe(0);
+    const docxAfter = await readFile(path.join(root, 'tz.docx'));
+    expect(sha256Hex(docxAfter)).toBe(docxShaBefore);
+    const index = JSON.parse(await readFile(path.join(root, 'index.json'), 'utf8'));
+    const pages = JSON.parse(await readFile(path.join(root, 'pages.json'), 'utf8'));
+    expect(index.sha256).toBe(docxShaBefore);
+    expect(Object.keys(pages.pages).length).toBe(index.blocks.length);
+    expect((await stat(path.join(root, 'index.json'))).mode & 0o777).toBe(0o600);
+    expect((await stat(path.join(root, 'pages.json'))).mode & 0o777).toBe(0o600);
+    const entries = await readdir(root);
+    expect(entries.filter((name) => name.endsWith('.tmp'))).toEqual([]);
+  });
+
+  test('requirements-index refuses colliding source, index, and pages paths before writing anything', async () => {
+    const { root, run } = await project();
+    const docxSha = sha256Hex(await readFile(path.join(root, 'tz.docx')));
+    const indexBefore = '{"sentinel":"index"}\n';
+    const pagesBefore = '{"sentinel":"pages"}\n';
+    await writeFile(path.join(root, 'index.json'), indexBefore);
+    await writeFile(path.join(root, 'pages.json'), pagesBefore);
+    await symlink('tz.docx', path.join(root, 'docx-link.docx'));
+    await symlink('index.json', path.join(root, 'index-link.json'));
+    await symlink('.', path.join(root, 'same-dir'));
+
+    const cases: Array<[string, string, string, string]> = [
+      ['tz.docx', 'tz.docx', 'pages.json', 'resolves to the input document'],
+      ['tz.docx', './tz.docx', 'pages.json', 'resolves to the input document'],
+      ['tz.docx', 'docx-link.docx', 'pages.json', 'resolves to the input document'],
+      ['tz.docx', 'index.json', 'tz.docx', 'resolves to the input document'],
+      ['tz.docx', 'index.json', 'docx-link.docx', 'resolves to the input document'],
+      ['tz.docx', 'index.json', 'index.json', 'resolve to the same path'],
+      ['tz.docx', './index.json', 'index.json', 'resolve to the same path'],
+      ['tz.docx', 'index.json', 'index-link.json', 'resolve to the same path'],
+      ['tz.docx', 'same-dir/fresh.json', 'fresh.json', 'resolve to the same path'],
+    ];
+
+    for (const [sourceArg, indexArg, pagesArg, expectedError] of cases) {
+      const refused = await run([
+        'requirements-index',
+        sourceArg,
+        '--index',
+        indexArg,
+        '--pages',
+        pagesArg,
+      ]);
+      expect(refused.code).toBe(2);
+      expect(refused.text).toContain(expectedError);
+      expect(sha256Hex(await readFile(path.join(root, 'tz.docx')))).toBe(docxSha);
+      expect(await readFile(path.join(root, 'index.json'), 'utf8')).toBe(indexBefore);
+      expect(await readFile(path.join(root, 'pages.json'), 'utf8')).toBe(pagesBefore);
+      expect(await Bun.file(path.join(root, 'fresh.json')).exists()).toBe(false);
+    }
+    const entries = await readdir(root);
+    expect(entries.filter((name) => name.endsWith('.tmp'))).toEqual([]);
+  });
+
+  test('requirements-index preserves previous bytes and mode when an output target is a directory or has a missing parent', async () => {
+    const { root, run } = await project();
+    const indexBefore = '{"keep":"index"}\n';
+    const pagesBefore = '{"keep":"pages"}\n';
+    await writeFile(path.join(root, 'index.json'), indexBefore);
+    await writeFile(path.join(root, 'pages.json'), pagesBefore);
+    await chmod(path.join(root, 'index.json'), 0o600);
+    await chmod(path.join(root, 'pages.json'), 0o600);
+    await mkdir(path.join(root, 'pages-dir'));
+    await symlink('pages-dir', path.join(root, 'pages-dir-link'));
+
+    const pagesDirRefusal = await run([
+      'requirements-index',
+      'tz.docx',
+      '--index',
+      'index.json',
+      '--pages',
+      'pages-dir',
+    ]);
+    expect(pagesDirRefusal.code).toBe(2);
+    expect(pagesDirRefusal.text).toContain('is a directory');
+    expect(await readFile(path.join(root, 'index.json'), 'utf8')).toBe(indexBefore);
+    expect((await stat(path.join(root, 'index.json'))).mode & 0o777).toBe(0o600);
+
+    const symlinkDirRefusal = await run([
+      'requirements-index',
+      'tz.docx',
+      '--index',
+      'index.json',
+      '--pages',
+      'pages-dir-link',
+    ]);
+    expect(symlinkDirRefusal.code).toBe(2);
+    expect(symlinkDirRefusal.text).toContain('is a directory');
+    expect(await readFile(path.join(root, 'index.json'), 'utf8')).toBe(indexBefore);
+    expect((await stat(path.join(root, 'index.json'))).mode & 0o777).toBe(0o600);
+
+    const indexDirRefusal = await run([
+      'requirements-index',
+      'tz.docx',
+      '--index',
+      'pages-dir',
+      '--pages',
+      'pages.json',
+    ]);
+    expect(indexDirRefusal.code).toBe(2);
+    expect(indexDirRefusal.text).toContain('is a directory');
+    expect(await readFile(path.join(root, 'pages.json'), 'utf8')).toBe(pagesBefore);
+    expect((await stat(path.join(root, 'pages.json'))).mode & 0o777).toBe(0o600);
+
+    const missingParentRefusal = await run([
+      'requirements-index',
+      'tz.docx',
+      '--index',
+      'index.json',
+      '--pages',
+      'missing-parent/pages.json',
+    ]);
+    expect(missingParentRefusal.code).toBe(2);
+    expect(await readFile(path.join(root, 'index.json'), 'utf8')).toBe(indexBefore);
+    expect((await stat(path.join(root, 'index.json'))).mode & 0o777).toBe(0o600);
+    const entries = await readdir(root);
+    expect(entries.filter((name) => name.endsWith('.tmp'))).toEqual([]);
+  });
+
+  test('writeRequirementsOutputs rolls back index bytes/mode or removes new index when pages rename fails', async () => {
+    const root = await tempRoot('requirements-index-rollback-');
+    const indexPath = path.join(root, 'index.json');
+    const pagesPath = path.join(root, 'pages.json');
+    const indexBefore = '{"existing":"index"}\n';
+    const pagesBefore = '{"existing":"pages"}\n';
+    await writeFile(indexPath, indexBefore);
+    await chmod(indexPath, 0o600);
+    await writeFile(pagesPath, pagesBefore);
+    await chmod(pagesPath, 0o600);
+
+    const secondRenameError = new Error('simulated pages rename failure');
+    await expect(
+      writeRequirementsOutputs({
+        indexPath,
+        pagesPath,
+        indexLabel: 'index.json',
+        pagesLabel: 'pages.json',
+        indexPayload: '{"updated":"index"}\n',
+        pagesPayload: '{"updated":"pages"}\n',
+        pagesMode: 0o600,
+        renameFile: async (from, to) => {
+          if (to === pagesPath) throw secondRenameError;
+          await rename(from, to);
+        },
+      }),
+    ).rejects.toBe(secondRenameError);
+    expect(await readFile(indexPath, 'utf8')).toBe(indexBefore);
+    expect((await stat(indexPath)).mode & 0o777).toBe(0o600);
+    expect(await readFile(pagesPath, 'utf8')).toBe(pagesBefore);
+    expect((await readdir(root)).filter((name) => name.endsWith('.tmp'))).toEqual([]);
+
+    const freshRoot = await tempRoot('requirements-index-rollback-new-');
+    const freshIndex = path.join(freshRoot, 'index.json');
+    const freshPages = path.join(freshRoot, 'pages.json');
+    await expect(
+      writeRequirementsOutputs({
+        indexPath: freshIndex,
+        pagesPath: freshPages,
+        indexLabel: 'index.json',
+        pagesLabel: 'pages.json',
+        indexPayload: '{"created":"index"}\n',
+        pagesPayload: '{"created":"pages"}\n',
+        pagesMode: 0o644,
+        renameFile: async (from, to) => {
+          if (to === freshPages) throw secondRenameError;
+          await rename(from, to);
+        },
+      }),
+    ).rejects.toBe(secondRenameError);
+    expect(await readdir(freshRoot)).toEqual([]);
+
+    const rollbackError = new Error('simulated restore rename failure');
+    let renameCalls = 0;
+    let caught: unknown;
+    try {
+      await writeRequirementsOutputs({
+        indexPath,
+        pagesPath,
+        indexLabel: 'index.json',
+        pagesLabel: 'pages.json',
+        indexPayload: '{"updated":"index"}\n',
+        pagesPayload: '{"updated":"pages"}\n',
+        pagesMode: 0o600,
+        renameFile: async (from, to) => {
+          renameCalls += 1;
+          if (renameCalls === 1) {
+            await rename(from, to);
+            return;
+          }
+          if (to === pagesPath) throw secondRenameError;
+          throw rollbackError;
+        },
+      });
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toBeInstanceOf(AggregateError);
+    const aggregate = caught instanceof AggregateError ? caught : null;
+    expect(aggregate?.cause).toBe(secondRenameError);
+    expect(aggregate?.errors).toEqual([secondRenameError, rollbackError]);
+    expect((await readdir(root)).filter((name) => name.endsWith('.tmp'))).toEqual([]);
   });
 });

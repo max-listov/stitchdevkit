@@ -4,6 +4,7 @@ import { readdir, readFile } from 'node:fs/promises';
 import { issueConsumerUpdateAdmission } from '../src/consumer-update/issuer.ts';
 import { readConsumerUpdateIssuance } from '../src/consumer-update/issuer-state.ts';
 import { assertConsumerUpdateCachedAdmission } from '../src/consumer-update/issuer-verification.ts';
+import { NodeZoneRefusal, OuterNodeCallRefusal } from '../src/node/zone.ts';
 import { consumerUpdateIssuerFixture } from './consumer-update-issuer-fixture.ts';
 
 test('self caller reads fresh local proof twice and reuses identical signed admission on retry', async () => {
@@ -31,6 +32,50 @@ test('remote caller uses fixed Wire reads exclusively, even when the peer read f
     'peer-status-unavailable',
   );
   expect(f.localReads()).toBe(0);
+});
+
+test('an issuer on an outer node calls no caller on another node, and a machine without a zone does not either', async () => {
+  const outer = await consumerUpdateIssuerFixture();
+  const refused = await issueConsumerUpdateAdmission({
+    ...outer.input,
+    readZone: async () => ({ zone: 'outer', file: '/fixture/etc/stitch/zone' }),
+  }).catch((error: unknown) => error);
+  expect(refused).toBeInstanceOf(OuterNodeCallRefusal);
+  expect(String(refused)).toContain(
+    'consumer-update-issuer-outer-node-refused: /fixture/etc/stitch/zone says outer',
+  );
+  expect(outer.calls).toHaveLength(0);
+  expect(outer.localReads()).toBe(0);
+
+  const unzoned = await consumerUpdateIssuerFixture();
+  const missing = await issueConsumerUpdateAdmission({
+    ...unzoned.input,
+    readZone: async () => {
+      throw new NodeZoneRefusal(
+        'node-zone-missing',
+        '/fixture/etc/stitch/zone',
+        'absent',
+      );
+    },
+  }).catch((error: unknown) => error);
+  expect(missing).toBeInstanceOf(NodeZoneRefusal);
+  expect(unzoned.calls).toHaveLength(0);
+});
+
+test('an issuer on an outer node still answers its own node, which is no call to another one', async () => {
+  const f = await consumerUpdateIssuerFixture();
+  f.setIdentity(f.input.caller);
+  let zoneReads = 0;
+  const admitted = await issueConsumerUpdateAdmission({
+    ...f.input,
+    readZone: async () => {
+      zoneReads++;
+      return { zone: 'outer', file: '/fixture/etc/stitch/zone' };
+    },
+  });
+  expect(admitted.exactProof).toEqual(f.proof);
+  expect(f.calls).toHaveLength(0);
+  expect(zoneReads).toBe(0);
 });
 
 test('unknown caller reads neither identity nor native status', async () => {

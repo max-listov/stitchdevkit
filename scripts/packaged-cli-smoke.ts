@@ -41,6 +41,17 @@ const probes: Record<string, Probe> = {
     exitCode: 1,
     evidence: 'Usage: devkit-apps-install',
   },
+  /* The smoke consumer keeps no declaration: the bin loads the release module and refuses before any command. */
+  'devkit-release': {
+    args: ['check'],
+    exitCode: 1,
+    evidence: 'error: release-declaration-missing: ',
+  },
+  'devkit-artifact-gate': {
+    args: ['--help'],
+    exitCode: 0,
+    evidence: 'Usage: devkit-artifact-gate',
+  },
 };
 
 /** POSIX PATH execution exercises the interpreter contract; `bun file` hides it. */

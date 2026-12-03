@@ -137,6 +137,7 @@ describe('a node says what it exports', () => {
     /* Rotating logs is a root write too. */
     expect(nodeReadCommandNames()).not.toContain('node-log-rotate');
     expect(nodeReadCommandNames()).toContain('node-release-gc-status');
+    expect(nodeReadCommandNames()).toContain('node-stand-pauses-read');
     expect(nodeReadCommandNames()).toContain('node-wire-service-status');
     expect(nodeMutatingCommandNames()).toEqual([
       'deployment-register',

@@ -17,6 +17,7 @@ import {
 import { assertProductReleaseTreeReady } from '../product/product-release-preflight.ts';
 import { readReleasePassportFacts } from '../release/passport-read.ts';
 import { buildRuntimeProgram } from '../runtime/artifact.ts';
+import { boundReleaseRunnerProgram } from './release-runner-program.ts';
 
 /**
  * What a deploy refuses after its tag is published, asked before it is.
@@ -29,7 +30,10 @@ import { buildRuntimeProgram } from '../runtime/artifact.ts';
  * `release:check` runs the same packaging and the same migration judgement first.
  */
 export async function runPreDeployChecks(
-  config: Pick<ReleaseDeployConfig, 'project' | 'projectRoot' | 'runnerEntrypoint'>,
+  config: Pick<
+    ReleaseDeployConfig,
+    'project' | 'projectRoot' | 'runnerEntrypoint' | 'generatedRunner'
+  >,
   announce: (line: string) => void = (line) => console.log(line),
 ): Promise<void> {
   announce(
@@ -108,10 +112,12 @@ export async function runPreDeployChecks(
         announce(
           `⚠ ${process.name} declares no stopTimeoutMs: PM2 kills it ${PM2_DEFAULT_STOP_TIMEOUT_MS} ms after the stop signal; declare the window it needs to drain`,
         );
+  const runner = await boundReleaseRunnerProgram(config);
   const scratch = await acquireRunScratch({ prefix: 'devkit-pre-deploy-check' });
   try {
     await buildRuntimeProgram({
-      entrypoint: config.runnerEntrypoint,
+      entrypoint: runner.entrypoint,
+      ...(runner.files ? { files: runner.files, graphEntry: runner.graphRoot } : {}),
       root: scratch.root,
       entry: 'release-runner.js',
     });

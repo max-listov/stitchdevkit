@@ -4,7 +4,6 @@ import path from 'node:path';
 import { NODE_MULTICALL_BINARY } from '../packages/sdk/release/src/host-apps/install.ts';
 import { hostAppsPlatformPaths } from '../packages/sdk/release/src/host-apps/paths.ts';
 import {
-  CLIENT_NODE_MARKER_FILE,
   formatDevGenerationName,
   isDevGenerationActive,
   NODE_DEV_BUILD_FILE,
@@ -34,6 +33,7 @@ import {
   createLocalSshNodeFixture,
   packFixtureDevTarball,
 } from './dev-delivery-ssh-fixture.ts';
+import { writeNodeZone } from './fixtures/node-zone.ts';
 import { temporaryRoots } from './fixtures/temp-root.ts';
 
 const tempRoot = temporaryRoots();
@@ -128,9 +128,8 @@ describe('dev delivery SSH single implementation', () => {
       expect(record1?.sourceLabel).toBe('working-tree-ssh');
       expect(await readdir(fixture.remoteTmpRoot)).toEqual([]);
 
-      // Negative control: client-node marker refuses even with --allow-production.
-      const markerPath = path.join(fixture.paths.stateRoot, CLIENT_NODE_MARKER_FILE);
-      await writeFile(markerPath, 'client\n', 'utf8');
+      // Negative control: an outer node refuses even with --allow-production.
+      await writeNodeZone(fixture.targetRoot, 'outer\n');
       await expect(
         deliverDevBuildViaSsh({
           host: 'fixture-host',
@@ -139,8 +138,8 @@ describe('dev delivery SSH single implementation', () => {
           allowProduction: true,
           ...transport,
         }),
-      ).rejects.toThrow('dev-delivery-client-node-refused');
-      await rm(markerPath);
+      ).rejects.toThrow('dev-delivery-outer-node-refused');
+      await writeNodeZone(fixture.targetRoot, 'inner\n');
 
       // Second SSH delivery of the same version replaces the previous dev slot and preserves signed metadata.
       const delivered2 = await deliverDevBuildViaSsh({
@@ -364,17 +363,11 @@ describe('dev delivery SSH single implementation', () => {
       suiteRoot: workRoot,
       release: async () => {},
     };
-    const etcMarker = path.join(
-      fixture.targetRoot,
-      'etc/stitchdevkit',
-      CLIENT_NODE_MARKER_FILE,
-    );
-    const stateMarker = path.join(fixture.paths.stateRoot, CLIENT_NODE_MARKER_FILE);
     const libraryBefore = (await readdir(fixture.paths.libraryRoot)).sort();
 
     try {
-      // Negative control: /etc/stitchdevkit/client-node marker refuses even in dry-run with --allow-production.
-      await writeFile(etcMarker, 'client\n', 'utf8');
+      // Negative control: an outer node refuses even in dry-run with --allow-production.
+      await writeNodeZone(fixture.targetRoot, 'outer\n');
       await expect(
         deliverDevBuildViaSsh({
           host: 'fixture-host',
@@ -383,12 +376,11 @@ describe('dev delivery SSH single implementation', () => {
           allowProduction: true,
           ...transport,
         }),
-      ).rejects.toThrow('dev-delivery-client-node-refused');
+      ).rejects.toThrow('dev-delivery-outer-node-refused');
       expect(await readdir(fixture.remoteTmpRoot)).toEqual([]);
-      await rm(etcMarker);
 
-      // Negative control: <stateRoot>/client-node marker also refuses in dry-run.
-      await writeFile(stateMarker, 'client\n', 'utf8');
+      // Negative control: a machine without a zone refuses in dry-run, never taken for an inner one.
+      await writeNodeZone(fixture.targetRoot, null);
       await expect(
         deliverDevBuildViaSsh({
           host: 'fixture-host',
@@ -397,9 +389,9 @@ describe('dev delivery SSH single implementation', () => {
           allowProduction: true,
           ...transport,
         }),
-      ).rejects.toThrow('dev-delivery-client-node-refused');
+      ).rejects.toThrow('node-zone-missing');
       expect(await readdir(fixture.remoteTmpRoot)).toEqual([]);
-      await rm(stateMarker);
+      await writeNodeZone(fixture.targetRoot, 'inner\n');
 
       // Negative control: production profile without --allow-production refuses in dry-run.
       await fixture.writeProfile('production', 'owned-prod');

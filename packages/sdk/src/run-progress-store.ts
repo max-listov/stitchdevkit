@@ -310,14 +310,17 @@ export function runProgressFilePath(root: string, id: string): string {
   return path.join(root, `${UUID_SCHEMA.parse(id)}.json`);
 }
 
+export function runProgressHistoryDirectory(root: string): string {
+  return path.join(root, HISTORY_DIRECTORY);
+}
+
 export function runProgressHistoryFilePath(
   root: string,
   project: string,
   planDigest: string,
 ): string {
   return path.join(
-    root,
-    HISTORY_DIRECTORY,
+    runProgressHistoryDirectory(root),
     `${computeRunHistoryKey(project, planDigest)}.json`,
   );
 }
@@ -353,6 +356,36 @@ export async function readRunProgressHistory(
     throw new Error(`run-progress history key mismatch in ${file}`);
   }
   return parsed;
+}
+
+export async function readAllRunProgressHistory(
+  root: string,
+): Promise<RunProgressHistoryFile[]> {
+  const historyDir = runProgressHistoryDirectory(root);
+  let names: string[];
+  try {
+    names = (await orNullWhenAbsent(() => readdir(historyDir))) ?? [];
+  } catch {
+    // tolerates: optional run-progress history directory may be absent or unreadable; callers treat history as unavailable.
+    return [];
+  }
+  const entries: RunProgressHistoryFile[] = [];
+  for (const name of names) {
+    if (!name.endsWith('.json')) continue;
+    const file = path.join(historyDir, name);
+    try {
+      const bytes = await orNullWhenAbsent(() =>
+        readBoundedRegularBytes(file, MAX_PROGRESS_FILE_BYTES, { sharedInode: true }),
+      );
+      if (bytes === null) continue;
+      const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+      const parsed = RunProgressHistoryFileSchema.safeParse(JSON.parse(text));
+      if (parsed.success) entries.push(parsed.data);
+    } catch {
+      // tolerates: corrupt or unreadable run-progress history file is skipped; callers treat missing ETA as unknown.
+    }
+  }
+  return entries;
 }
 
 export async function writeRunProgressHistory(

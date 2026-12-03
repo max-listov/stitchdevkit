@@ -61,6 +61,8 @@ describe('generic package boundary', () => {
   test('core source names no consumer host', async () => {
     const repositoryRoot = path.resolve(import.meta.dir, '..');
     const allowedHosts = new Set([
+      /* This machine itself: a probe of what a process serves to its own node names no consumer. */
+      '127.0.0.1',
       'actions.github.io',
       'api.example.invalid',
       'api.github.com',

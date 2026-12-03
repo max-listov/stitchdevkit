@@ -24,6 +24,7 @@ import {
   withPackagedEnvironment,
 } from './packaged-command.ts';
 import { verifyPackagedConsumerNext } from './packaged-consumer-next-smoke.ts';
+import { runPackagedDeclarationSmoke } from './packaged-declaration-smoke.ts';
 import { runPackagedSuiteIsolationSmoke } from './packaged-suite-isolation-smoke.ts';
 
 /** Probes of the CLI lane: a dry-run, an isolated updater and a refusal each finish in seconds; an install is bounded by the network. */
@@ -257,6 +258,7 @@ async function lane(
       .parse(await command('devkit-verify', [consumer]));
     if (installed.version !== suite.version)
       throw new Error('CLI receipt release identity differs');
+    await runPackagedDeclarationSmoke(consumer);
     await writeFile(
       path.join(consumer, '.devkit/archives', archive.archive),
       'corrupt fixture',

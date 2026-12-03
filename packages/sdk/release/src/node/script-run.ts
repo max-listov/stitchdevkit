@@ -1,4 +1,5 @@
 import type { RunProgressKind } from '../../../src/run-progress-contract.ts';
+import { verifyHeldQueueRun } from '../run/held-queue-run.ts';
 import { heldNodeRun } from './held-run.ts';
 import { runInNodePlace } from './run-place-command.ts';
 
@@ -7,6 +8,17 @@ import { runInNodePlace } from './run-place-command.ts';
  * the conventional "try again later", so a script tells a refused run from a failed one.
  */
 export const RUN_REFUSED_EXIT = 75;
+/**
+ * Set on the script `admitScriptRun` runs again: the process that carries it is that run, so it goes
+ * on with its work instead of asking for a place a second time.
+ *
+ * Whether a process is inside a place cannot be read from the place alone. A node without a run
+ * policy gives no place, and a queue-only place gives no scope: in both, the script run again could
+ * not tell itself from the script that ran it and ran itself again without end — 294 processes in
+ * three and a half minutes on one machine before it was killed.
+ */
+export const SCRIPT_RUN_ENVIRONMENT = 'DEVKIT_SCRIPT_RUN';
+
 /** Long enough for any suite, short enough that a forgotten scope does not outlive the day. */
 export const RUN_RUNTIME_MAX_SECONDS = 7_200;
 
@@ -34,6 +46,8 @@ export async function admitScriptRun(
     kind: RunProgressKind;
     /** The task the run is for, as the caller names it; written beside the place for observers. */
     task?: string;
+    /** Optional smaller memory ceiling in MiB (bounded by the node envelope policy). */
+    memoryMb?: number;
     /** The script to run again: usually `import.meta.path`. */
     script: string;
     /** The script's arguments; `--wait <seconds>` among them is read and not passed on. Defaults to this process's. */
@@ -42,16 +56,36 @@ export async function admitScriptRun(
     interpreterArgs?: readonly string[];
     report?: (line: string) => void;
   },
-  deps: { held?: typeof heldNodeRun; run?: typeof runInNodePlace } = {},
+  deps: {
+    held?: typeof heldNodeRun;
+    queueHeld?: () => Promise<unknown>;
+    run?: typeof runInNodePlace;
+    environment?: Readonly<Record<string, string | undefined>>;
+  } = {},
 ): Promise<{ status: 'ran'; exitCode: number } | { status: 'inside'; args: string[] }> {
   const { waitSeconds, rest } = takeWait(input.args ?? Bun.argv.slice(2));
-  if ((deps.held ?? heldNodeRun)() !== null) return { status: 'inside', args: rest };
+  const environment = deps.environment ?? Bun.env;
+  /* The run this call started, a scope it was started in, or a live queue-only place above it. */
+  if (
+    environment[SCRIPT_RUN_ENVIRONMENT] === '1' ||
+    (deps.held ?? heldNodeRun)() !== null ||
+    (await (deps.queueHeld ?? (() => verifyHeldQueueRun(environment)))()) !== null
+  )
+    return { status: 'inside', args: rest };
   const report = input.report ?? ((line: string) => console.error(line));
   const outcome = await (deps.run ?? runInNodePlace)({
     label: input.label,
     kind: input.kind,
     ...(input.task === undefined ? {} : { task: input.task }),
-    argv: [process.execPath, ...(input.interpreterArgs ?? []), input.script, ...rest],
+    ...(input.memoryMb === undefined ? {} : { memoryMb: input.memoryMb }),
+    argv: [
+      '/usr/bin/env',
+      `${SCRIPT_RUN_ENVIRONMENT}=1`,
+      process.execPath,
+      ...(input.interpreterArgs ?? []),
+      input.script,
+      ...rest,
+    ],
     runtimeMaxSeconds: RUN_RUNTIME_MAX_SECONDS,
     ...(waitSeconds === undefined ? {} : { wait: { seconds: waitSeconds } }),
     report,

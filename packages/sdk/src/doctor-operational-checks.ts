@@ -3,13 +3,17 @@ import path from 'node:path';
 import { z } from 'zod';
 import type { LoadedReleaseContext } from './accountability/inspect.ts';
 import { metadataOutput } from './accountability/support.ts';
-import { inspectConsumerLayout } from './consumer-layout.ts';
+import { classifyReleaseEngineLayout, inspectConsumerLayout } from './consumer-layout.ts';
 import { type DoctorCheck, fileState, unreadableReason } from './doctor-schema.ts';
 import { type Presence, presenceOf } from './fs-presence.ts';
 import { parseJsonOrNull } from './json-text.ts';
 import { nodeTargetRoot } from './node-target-root.ts';
-
-const PROJECT_CONFIG_MODULE = 'scripts/release/project-config.ts';
+import {
+  PROJECT_CONFIG_MODULE,
+  RELEASE_PROJECT_MODULES,
+  RELEASE_RUNNER_PATH,
+  releaseProjectModule,
+} from './release-project-modules.ts';
 
 /**
  * What a failed project-declaration check says: that the declaration is missing from a
@@ -25,28 +29,9 @@ export function missingDeclarationDetail(
     : `${label} cannot be checked: ${module} does not load as a release project`;
 }
 
-/**
- * Where a consumer the engine releases keeps its release project, in the order they are looked
- * for: the module that exports `releaseProject`, and the declaration of a managed application,
- * whose project is `managedApplicationRelease.project`, of a site of files, whose project is
- * `staticSiteRelease.project` (or `releaseDeployConfig.project` when the declaration exports a
- * whole deploy configuration). A consumer holds one of them.
- */
-const RELEASE_PROJECT_MODULES: readonly string[] = [
-  PROJECT_CONFIG_MODULE,
-  'scripts/release/declaration.ts',
-];
-
 /** Reads the release project out of whichever form the module exports, in the consumer's own runtime. */
 const READ_RELEASE_PROJECT =
   'const m=await import(process.argv[1]); const p=m.releaseProject??m.managedApplicationRelease?.project??m.staticSiteRelease?.project??m.releaseDeployConfig?.project; console.log(JSON.stringify({id:p?.id,observation:p?.observation,runtimeManifest:p?.runtimeManifest,hostApps:p?.hostApps,runtimeRoot:p?.runtimeRoot}))';
-
-/** The release project module a consumer holds, or `null` when it holds none. */
-async function releaseProjectModule(root: string): Promise<string | null> {
-  for (const module of RELEASE_PROJECT_MODULES)
-    if ((await fileState(path.join(root, module))).status !== 'absent') return module;
-  return null;
-}
 
 /** What a failed node-catalog check says, from how the catalog read ended and what it held. */
 export function catalogRowDetail(input: {
@@ -244,7 +229,16 @@ export async function attestationCheck(
   };
 }
 
-/** The release boundary follows the canonical layout. */
+/**
+ * The release boundary follows the canonical layout.
+ *
+ * The release boundary is whichever managed install root is not the consumer root — derived from
+ * the receipt rather than assumed, so no directory name of any consumer appears here. A consumer
+ * that installs everything in one boundary has a release layout only when its `release:check` says
+ * it releases from the declaration alone (`devkit-release check`): its release is then the
+ * directory of the declaration, which `devkit-release` runs from. Any other single-boundary
+ * consumer has no separate release layout to inspect and gets no finding about one.
+ */
 export async function layoutChecks(input: {
   root: string;
   installRoots: readonly string[];
@@ -254,13 +248,12 @@ export async function layoutChecks(input: {
 }): Promise<DoctorCheck[]> {
   const { root, installRoots, rootScripts, loaded, currentVersion } = input;
   const checks: DoctorCheck[] = [];
-  /*
-   * The release boundary is whichever managed install root is not the consumer
-   * root — derived from the receipt rather than assumed, so no directory name
-   * of any consumer appears here. A consumer that installs everything in one
-   * boundary has no separate release layout to inspect.
-   */
-  const releaseRoot = installRoots.find((installRoot) => installRoot !== root);
+  const releaseRoot =
+    installRoots.find((installRoot) => installRoot !== root) ??
+    ((await classifyReleaseEngineLayout({ consumerRoot: root, rootScripts }))
+      .releaseCheck === 'declaration'
+      ? path.join(root, path.dirname(RELEASE_RUNNER_PATH))
+      : undefined);
   if (releaseRoot) {
     const layoutFindings = await inspectConsumerLayout({
       consumerRoot: root,

@@ -35,6 +35,7 @@ const SHARED_MODULES: readonly string[] = [
   'until',
   'fixture-timing',
   'linux-cgroup',
+  'prepared-sdk',
 ];
 
 const FIXTURE_AREAS = [

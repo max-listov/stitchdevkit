@@ -48,6 +48,7 @@ import {
   resolveGitCapability,
 } from '../src/system/git-version.ts';
 import { withKernelFileLock } from '../src/system/kernel-file-lock.ts';
+import { openSshStandIn } from './fixtures/openssh-stand-in.ts';
 import { staticSiteFixture } from './fixtures/static-site.ts';
 import { createReleaseFixture } from './project-fixture.ts';
 import { manifestReleaseFixture } from './runtime-manifest-fixture.ts';
@@ -708,6 +709,8 @@ describe('idempotent first-host node preparation', () => {
         `  process.stdout.write(${JSON.stringify(`${deployLockFile(runtimeRoot)}\n`)});`,
         `} else if (cmd === 'lock-wait-seconds') {`,
         `  process.stdout.write('1\\n');`,
+        `} else if (cmd === 'launcher-settings') {`,
+        `  process.stdout.write(${JSON.stringify(`${deployLockFile(runtimeRoot)}\n1\n${runtimeRoot}\n`)});`,
         `} else if (cmd === 'prepare-first-host') {`,
         `  mkdirSync(${JSON.stringify(repositoryRoot)}, { recursive: true });`,
         `  console.log(JSON.stringify({ schema: 'first-host-prepare/v1', status: 'ok' }));`,
@@ -728,10 +731,7 @@ describe('idempotent first-host node preparation', () => {
     );
 
     const ssh = path.join(workRoot, 'ssh');
-    await writeFile(
-      ssh,
-      ['#!/bin/bash', 'set -euo pipefail', 'shift', 'eval "$@"', ''].join('\n'),
-    );
+    await writeFile(ssh, openSshStandIn('shift\neval "$@"'));
     const scp = path.join(workRoot, 'scp');
     await writeFile(
       scp,
@@ -739,7 +739,9 @@ describe('idempotent first-host node preparation', () => {
         `#!${process.execPath}`,
         `import { cpSync } from 'node:fs';`,
         `import path from 'node:path';`,
-        `const args = process.argv.slice(2).filter((arg) => arg !== '-r');`,
+        'const given = process.argv.slice(2);',
+        `while (given[0] === '-o') given.splice(0, 2);`,
+        `const args = given.filter((arg) => arg !== '-r' && arg !== '--');`,
         `const rawDest = args.pop() ?? '';`,
         `const dest = rawDest.includes(':') ? rawDest.slice(rawDest.indexOf(':') + 1) : rawDest;`,
         'for (const src of args) {',

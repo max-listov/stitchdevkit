@@ -35,8 +35,11 @@ async function committedProject() {
     root,
     check: () =>
       assertReleaseConfigurationCommitted({
-        projectRoot: root,
-        runnerEntrypoint: path.join(root, 'scripts/release/runner.ts'),
+        runner: {
+          project: { candidate: { ttlSeconds: 60, identityFiles: ['bun.lock'] } },
+          projectRoot: root,
+          runnerEntrypoint: path.join(root, 'scripts/release/runner.ts'),
+        },
       }),
   };
 }

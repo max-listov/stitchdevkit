@@ -1,4 +1,4 @@
-import { fieldOf, precedes } from './backlog-contract-corpus.ts';
+import { FENCE, fieldOf, precedes } from './backlog-contract-corpus.ts';
 import {
   authorlessConversion,
   executorProseRepair,
@@ -38,7 +38,10 @@ export function inspectBacklogJournalLane(input: {
     const refusable =
       settings.executorProseSince !== undefined &&
       !(created !== null && precedes(created, settings.executorProseSince));
-    for (let index = lines.length - 1; index >= 0; index -= 1) {
+    const headerEnd = FENCE.test(lines[0] ?? '')
+      ? lines.findIndex((line, index) => index > 0 && FENCE.test(line))
+      : -1;
+    for (let index = headerEnd - 1; index >= 1; index -= 1) {
       if (repeatedRefLine(lines, index)) {
         lines.splice(index, 1);
         changed = true;
@@ -59,6 +62,11 @@ export function inspectBacklogJournalLane(input: {
         repairable: true,
       });
     }
+    const rawLines = text.split('\n');
+    const rawHeaderEnd = FENCE.test(rawLines[0] ?? '')
+      ? rawLines.findIndex((line, index) => index > 0 && FENCE.test(line))
+      : -1;
+    const rawHeaderLines = rawHeaderEnd > 0 ? rawLines.slice(0, rawHeaderEnd) : [];
     const handoverRefusable =
       settings.handoverAddressSince !== undefined &&
       !(created !== null && precedes(created, settings.handoverAddressSince));
@@ -66,11 +74,10 @@ export function inspectBacklogJournalLane(input: {
       entries,
       handoffReferenceOf(frontmatter),
     )) {
-      const at = text
-        .split('\n')
-        .findIndex((line) =>
-          new RegExp(`^\\s*title:\\s*"?${handover.title}"?\\s*$`).test(line),
-        );
+      const at = rawHeaderLines.findIndex(
+        (line, index) =>
+          index > 0 && new RegExp(`^\\s*title:\\s*"?${handover.title}"?\\s*$`).test(line),
+      );
       (handoverRefusable ? findings : unsettleable).push({
         file,
         line: at === -1 ? 1 : at + 1,
@@ -98,9 +105,9 @@ export function inspectBacklogJournalLane(input: {
           allowBlockedPlannedReturn: true,
           vocabulary,
         })) {
-      const journal = text
-        .split('\n')
-        .flatMap((line, index) => (/^\s*- role:/.test(line) ? [index + 1] : []));
+      const journal = rawHeaderLines.flatMap((line, index) =>
+        index > 0 && /^\s*- role:/.test(line) ? [index + 1] : [],
+      );
       findings.push({
         file,
         line: journal[row.index] ?? 1,

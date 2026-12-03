@@ -1,12 +1,14 @@
 import type { PrivateRuntimeEnvironment } from '../../contract/environment.ts';
-import type { ProcessActivationEvidenceSchema } from '../../process/process-activation.ts';
-import { ProcessActivationIntentSchema } from '../../process/process-activation.ts';
+import {
+  assertExactKeys,
+  type ProcessActivationEvidenceSchema,
+  ProcessActivationIntentSchema,
+} from '../../process/process-activation.ts';
 import { createReleaseLayout } from '../layout.ts';
 import { readReleaseMetadata, writeReleaseMetadata } from '../metadata.ts';
 import type { ReleaseOptions } from '../options-schema.ts';
 import { measureStageOperation } from '../stage-operations.ts';
 import { type ActivationInternal, admitActivation } from './activation-admission.ts';
-import { assertExactKeys } from './activation-bindings.ts';
 import { commitProcessActivation } from './activation-commit.ts';
 import { activationCurrent } from './activation-current.ts';
 import {

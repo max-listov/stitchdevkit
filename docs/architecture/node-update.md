@@ -3,7 +3,7 @@ title: Updating DevKit with one command
 description: Operator commands, the declared delivery source and the verified installation of the node's signed surface.
 status: active
 created: 2026-10-02 21:27 +07:00
-updated: 2026-12-01 20:30 +08:00
+updated: 2026-12-03 02:17 +08:00
 type: architecture
 ---
 
@@ -77,7 +77,9 @@ For SSH, an alias declared by the operator and an absolute path:
 devkit source --ssh-host release-source --ssh-root /absolute/path/to/signed-store
 ```
 
-The alias uses the existing SSH config. The command offers no arbitrary shell, does not change
+The alias uses the existing SSH config, with DevKit's own options over it: no agent, X11 or port
+forwarding, DevKit's own connection master and `BatchMode` (`managed-deployment.md`, «How DevKit enters a
+host over ssh»). The command offers no arbitrary shell, does not change
 Wire policy and does not derive the host from the text of a replica receipt. `devkit source`
 without parameters shows the declaration. A missing source returns `incomplete-source` pointing to
 `devkit source --help`; a missing trust binding returns `unbound`.

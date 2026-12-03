@@ -70,10 +70,16 @@ export function packageArchiveName(name: string, version: string): string {
   return `${packageName}-${version}.tgz`;
 }
 
+/**
+ * Pack a package into `outputRoot` with its manifest. `libraryCacheRoot` is the run's kept library
+ * builds, as `prepareLibraryPackage` takes it: absent means what the environment names, and a pack
+ * that is released passes null so it is prepared for real whatever its environment holds.
+ */
 export async function buildPackageArtifact(input: {
   packageRoot: string;
   outputRoot: string;
   provenance?: 'committed' | 'review-tree';
+  libraryCacheRoot?: string | null;
 }): Promise<{ archivePath: string; manifestPath: string }> {
   const status = commandText(
     await gitOutcome(['status', '--porcelain'], input.packageRoot),
@@ -98,7 +104,13 @@ export async function buildPackageArtifact(input: {
   const { prepareLibraryPackage } = await loadOnDemand(
     () => import('./package-library.ts'),
   );
-  const prepared = await prepareLibraryPackage(input.packageRoot, metadata.name);
+  const prepared = await prepareLibraryPackage(
+    input.packageRoot,
+    metadata.name,
+    input.libraryCacheRoot === undefined
+      ? {}
+      : { libraryCacheRoot: input.libraryCacheRoot },
+  );
   let packedArchive: string;
   try {
     const packedResult = await runFiniteCommand({

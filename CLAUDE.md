@@ -32,11 +32,9 @@ runtime dependency. Runtime `import()` needs a concrete conditional-loading or i
 order constraint; ordinary module references use static imports. Generated vendor declarations
 and fixtures whose subject is dynamic loading retain their original semantics.
 
-## Potentially public
+## Public
 
-Treat this repository as if it were already public. It is private today, and the decision to publish
-has not been made — but every line is written on the assumption that it may be read by someone who
-is not us.
+This repository is public: every line is read by someone who is not us.
 
 That means nothing written here names a consumer project, a machine, a fleet address, an agent
 session, a private domain or a person. A consumer's pain enters as a reproducible technical case:
@@ -171,7 +169,9 @@ machine without any assertion failing.
 ## Release order
 
 DevKit publishes itself with one command from the checkout, `bun run release <version>
-[--message <file>] [--work-items <file>]` (`scripts/release.ts`, its stages in `scripts/release/`).
+[--message <file>] [--work-items <file>]` (`scripts/release.ts`). Its stages are the library
+publication primitive's (`stitchdevkit/release/library`, `docs/architecture/release-library.md`), run
+from DevKit's declaration in `scripts/release/devkit.ts`.
 `--work-items` is a JSON list of `ReleaseWorkItemReference`: the publication carries it as its release
 intent, which is what lifts a consumer's `requires: work-item` wait. The stages run in this order, then
 `bun run status`:
@@ -200,7 +200,7 @@ stage's duration in milliseconds (`durations`).
 
 The candidate is the release commit before it exists. The working tree, with everything Git does
 not ignore, becomes a commit object on top of HEAD with the message from `--message`, pinned at
-`refs/devkit/prepared-candidate` (`scripts/release/candidate.ts`). HEAD, the branch and the index
+`refs/devkit/prepared-candidate` (`packages/sdk/release/src/library/candidate.ts`). HEAD, the branch and the index
 do not move until `commit` adopts it, so a red found by the proofs costs no commit. An edit after
 the proofs refuses with `release-candidate-moved`, and the tree is proved again. On a clean tree
 the candidate is HEAD and no message is needed; a dirty tree without one refuses with
@@ -319,8 +319,9 @@ from the provider status, then run the release again; the stages already done ar
 - Raw, browser and fixture builds run outside a bun test worker as bounded Bun
   subprocesses. Rebuilding the engine modules the worker is executing has corrupted
   subsequent module reads under coverage (EISDIR on real workspace files).
-  Shared fixture bundles are built privately and published by atomic rename
-  (`packages/sdk/release/test/fixtures/loopback-host.ts` is the reference).
+  Shared fixture bundles are built privately and published once per name by atomic
+  rename under a process hold (`packages/sdk/release/test/fixtures/publish-once.ts`
+  is the reference).
   Integration tests of public production builders retain their owning coverage;
   they do not rebuild the running test harness or replace its loaded modules.
 - Test workers use only the current run's content-addressed Bun transpiler cache

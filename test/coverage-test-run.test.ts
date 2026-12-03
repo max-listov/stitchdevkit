@@ -256,10 +256,10 @@ test('the native and installed lanes split one run budget and an override only l
     laneWorkers('native', {}, held(cpuPercent)),
     laneWorkers('installed', {}, held(cpuPercent)),
   ];
-  /* Five workers for three cores, three eighths of them native. */
-  expect(split(1200)).toEqual([8, 12]);
-  expect(split(600)).toEqual([4, 6]);
-  expect(split(400)).toEqual([3, 4]);
+  /* Four workers for three cores, three eighths of them native. */
+  expect(split(1200)).toEqual([6, 10]);
+  expect(split(600)).toEqual([3, 5]);
+  expect(split(400)).toEqual([2, 3]);
   expect(split(100)).toEqual([1, 1]);
   /* Outside a node budget the lanes split the default worker count, as the suite takes it. */
   expect([laneWorkers('native', {}, null), laneWorkers('installed', {}, null)]).toEqual([

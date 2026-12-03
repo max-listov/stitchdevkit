@@ -575,4 +575,41 @@ describe('edited-after-completed', () => {
       ['edited-after-completed', 'src/app.ts'],
     ]);
   });
+
+  test('four-backtick and tilde fences hide sample outcomes while keeping real items after the closing fence', async () => {
+    const body = [
+      '## Plan',
+      '',
+      '- [x] Keep fenced examples separate from real outcomes.',
+      '  Done: `src/real.ts:1`.',
+      '',
+      '````markdown',
+      '```',
+      '- Moved: fake outcome inside nested fence',
+      '```',
+      '- Rejected: still inside four-backtick fence',
+      '````',
+      '~~~',
+      '- Moved: fake outcome inside tilde fence',
+      '~~~',
+      '- [x] Unbacked item right after closing fence.',
+      '',
+    ].join('\n');
+    const root = await createRepo({
+      'src/real.ts': 'export const ok = true;\n',
+      'docs/backlog/in-progress/2026-11-24-fenced.md': taskDoc({
+        status: 'in-progress',
+        created: AFTER,
+        body,
+      }),
+    });
+    const report = await inspectBacklogContract({
+      root,
+      taskEvidenceSince: SINCE,
+      vocabulary: 'en',
+    });
+    expect(report.findings.map((finding) => [finding.reason, finding.token])).toEqual([
+      ['false-checkbox-evidence', 'Done:'],
+    ]);
+  });
 });

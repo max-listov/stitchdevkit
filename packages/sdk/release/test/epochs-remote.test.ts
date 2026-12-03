@@ -34,7 +34,7 @@ async function fakeSsh(body: string, options: { timeoutMs?: number } = {}) {
     identity,
     extraLogs: [],
     transport: sshEpochTransport({
-      sshHost: 'node-a',
+      target: { sshHost: 'node-a' },
       cwd: root,
       ssh,
       ...(options.timeoutMs ? { timeoutMs: options.timeoutMs } : {}),
@@ -52,15 +52,22 @@ describe('the ssh transport', () => {
     expect((await client.subject()).releaseSha).toBe('a'.repeat(40));
     const sent = await argv();
     /* `--` ends the options, so a host name that starts with `-` cannot be read as one. */
-    expect(sent.slice(0, 6)).toEqual([
-      '-o',
-      'BatchMode=yes',
-      '-o',
-      'ConnectTimeout=20',
-      '--',
-      'node-a',
-    ]);
-    expect(sent[6]).toBe(
+    const options = sent.slice(0, -3);
+    expect(sent.slice(-3, -1)).toEqual(['--', 'node-a']);
+    expect(
+      options.filter((_, index) => index % 2 === 0).every((flag) => flag === '-o'),
+    ).toBe(true);
+    expect(options.filter((_, index) => index % 2 === 1)).toEqual(
+      expect.arrayContaining([
+        'BatchMode=yes',
+        'ConnectTimeout=20',
+        'ForwardAgent=no',
+        'ClearAllForwardings=yes',
+        'GSSAPIDelegateCredentials=no',
+        'Tunnel=no',
+      ]),
+    );
+    expect(sent.at(-1)).toBe(
       `'node-epoch' 'subject' '--identity' '${JSON.stringify(identity)}' '--json'`,
     );
   });

@@ -47,6 +47,8 @@ const SUBPATH_DESCRIPTIONS: Readonly<Record<string, string>> = {
     'Changelog parser, release content, task-result publication, consumer-update contracts and maintenance conformance',
   './release/artifacts/browser':
     'Browser-safe release content contracts and changelog parser (zero Node or native parser imports)',
+  './release/library':
+    'Library publication primitive: a declaration of tags, packages, proofs and signer, its stage list, and runLibraryStage/runLibraryRelease that run the shared candidate, tag, push, GitHub Release, npm and verify stages',
   './release/npm':
     'Lightweight npm Trusted Publishing OIDC publish, 3-surface visibility barrier and SLSA v1 provenance verification',
   './release/publication': 'Publication conductor and structured stage journal',
@@ -85,31 +87,141 @@ function formatSize(bytes: number): string {
   return bytes < 1024 ? `${bytes} B` : `${(bytes / 1024).toFixed(1)} KB`;
 }
 
-/** Generate deterministic `llms.txt` index describing public entrypoints, CLIs, examples and architecture docs. */
-export async function renderLlmsTxt(repositoryRoot: string): Promise<string> {
+export interface SurfaceCounts {
+  readonly entrypoints: number;
+  readonly clis: number;
+  readonly architectureDocs: number;
+  readonly examples: number;
+}
+
+export interface SurfaceInventory {
+  readonly manifest: z.infer<typeof SdkManifestSchema>;
+  readonly exportKeys: readonly string[];
+  readonly binNames: readonly string[];
+  readonly architectureDocs: readonly string[];
+  readonly exampleFiles: readonly string[];
+  readonly counts: SurfaceCounts;
+}
+
+/** Read live SDK entrypoints, CLI binaries, examples and architecture docs once. */
+export async function readSurfaceInventory(
+  repositoryRoot: string,
+): Promise<SurfaceInventory> {
   const root = path.resolve(repositoryRoot);
   const manifest = SdkManifestSchema.parse(
     JSON.parse(await readFile(path.join(root, 'packages/sdk/package.json'), 'utf8')),
   );
-
-  const exportLines = Object.keys(manifest.exports)
-    .sort()
-    .map((key) => {
-      const specifier = key === '.' ? manifest.name : `${manifest.name}/${key.slice(2)}`;
-      const description = SUBPATH_DESCRIPTIONS[key] ?? 'Public package entrypoint';
-      return `- \`${specifier}\`: ${description}`;
-    });
-
-  const binLines = Object.keys(manifest.bin)
-    .sort()
-    .map((name) => `- \`${name}\``);
-
+  const exportKeys = Object.keys(manifest.exports).sort();
+  const binNames = Object.keys(manifest.bin).sort();
   const archDir = path.join(root, 'docs/architecture');
-  const archNames = (await readdir(archDir))
+  const architectureDocs = (await readdir(archDir))
     .filter((name) => name.endsWith('.md'))
     .sort();
+  const examplesDir = path.join(root, 'examples');
+  const exampleEntries = await readdir(examplesDir).catch((error: unknown): string[] => {
+    // tolerates: repository without examples yet; emits an empty examples section.
+    if (isMissing(error)) return [];
+    throw error;
+  });
+  const exampleFiles = exampleEntries.filter((name) => name.endsWith('.ts')).sort();
+  return {
+    manifest,
+    exportKeys,
+    binNames,
+    architectureDocs,
+    exampleFiles,
+    counts: {
+      entrypoints: exportKeys.length,
+      clis: binNames.length,
+      architectureDocs: architectureDocs.length,
+      examples: exampleFiles.length,
+    },
+  };
+}
+
+interface ReadmeCountSlot {
+  readonly label: string;
+  readonly pattern: RegExp;
+  readonly render: (counts: SurfaceCounts) => string;
+}
+
+const README_COUNT_SLOTS: readonly ReadmeCountSlot[] = [
+  {
+    label: 'entrypoints badge',
+    pattern:
+      /https:\/\/img\.shields\.io\/badge\/Entrypoints-(\d+)-0f766e\?labelColor=18181b" alt="(\d+) package entrypoints"/u,
+    render: (counts) =>
+      `https://img.shields.io/badge/Entrypoints-${counts.entrypoints}-0f766e?labelColor=18181b" alt="${counts.entrypoints} package entrypoints"`,
+  },
+  {
+    label: 'LLM-native tip',
+    pattern: /maps all (\d+) entrypoints, (\d+) CLIs and (\d+) architecture specs/u,
+    render: (counts) =>
+      `maps all ${counts.entrypoints} entrypoints, ${counts.clis} CLIs and ${counts.architectureDocs} architecture specs`,
+  },
+  {
+    label: 'package surface summary',
+    pattern: /<summary>All (\d+) subpaths and (\d+) CLI binaries<\/summary>/u,
+    render: (counts) =>
+      `<summary>All ${counts.entrypoints} subpaths and ${counts.clis} CLI binaries</summary>`,
+  },
+  {
+    label: 'architecture reference summary',
+    pattern:
+      /<summary>Full architecture &amp; decision reference \((\d+) architecture docs \+ ADR\)<\/summary>/u,
+    render: (counts) =>
+      `<summary>Full architecture &amp; decision reference (${counts.architectureDocs} architecture docs + ADR)</summary>`,
+  },
+];
+
+/** Update every surface count slot in README.md from the live SDK inventory. */
+export function syncReadmeCounts(readmeText: string, counts: SurfaceCounts): string {
+  let updated = readmeText;
+  for (const slot of README_COUNT_SLOTS) {
+    if (!slot.pattern.test(updated)) {
+      throw new Error(`README.md is missing expected ${slot.label} count slot`);
+    }
+    updated = updated.replace(slot.pattern, slot.render(counts));
+  }
+  return updated;
+}
+
+/** Report any missing or stale inventory count in README.md. */
+export function inspectReadmeCounts(readmeText: string, counts: SurfaceCounts): string[] {
+  const problems: string[] = [];
+  for (const slot of README_COUNT_SLOTS) {
+    const match = slot.pattern.exec(readmeText);
+    if (match === null) {
+      problems.push(`README.md is missing expected ${slot.label} count slot`);
+      continue;
+    }
+    const expected = slot.render(counts);
+    if (match[0] !== expected) {
+      problems.push(
+        `README.md ${slot.label} is stale: found "${match[0]}", expected "${expected}"`,
+      );
+    }
+  }
+  return problems;
+}
+
+/** Generate deterministic `llms.txt` index describing public entrypoints, CLIs, examples and architecture docs. */
+export async function renderLlmsTxt(repositoryRoot: string): Promise<string> {
+  const root = path.resolve(repositoryRoot);
+  const { manifest, exportKeys, binNames, architectureDocs, exampleFiles } =
+    await readSurfaceInventory(root);
+
+  const exportLines = exportKeys.map((key) => {
+    const specifier = key === '.' ? manifest.name : `${manifest.name}/${key.slice(2)}`;
+    const description = SUBPATH_DESCRIPTIONS[key] ?? 'Public package entrypoint';
+    return `- \`${specifier}\`: ${description}`;
+  });
+
+  const binLines = binNames.map((name) => `- \`${name}\``);
+
+  const archDir = path.join(root, 'docs/architecture');
   const archLines = await Promise.all(
-    archNames.map(async (name) => {
+    architectureDocs.map(async (name) => {
       const full = path.join(archDir, name);
       const [text, info] = await Promise.all([readFile(full, 'utf8'), stat(full)]);
       const description = readDescriptionFromDoc(text);
@@ -118,16 +230,9 @@ export async function renderLlmsTxt(repositoryRoot: string): Promise<string> {
     }),
   );
 
-  const examplesDir = path.join(root, 'examples');
-  const exampleEntries = await readdir(examplesDir).catch((error: unknown): string[] => {
-    // tolerates: repository without examples yet; emits an empty examples section.
-    if (isMissing(error)) return [];
-    throw error;
-  });
-  const exampleLines = exampleEntries
-    .filter((name) => name.endsWith('.ts'))
-    .sort()
-    .map((name) => `- [examples/${name}](${REPO_BLOB}/examples/${name})`);
+  const exampleLines = exampleFiles.map(
+    (name) => `- [examples/${name}](${REPO_BLOB}/examples/${name})`,
+  );
 
   return [
     `# ${manifest.name}`,
@@ -163,7 +268,12 @@ if (import.meta.main) {
   const args = Bun.argv.slice(2);
   const root = path.resolve(import.meta.dir, '..');
   const target = path.join(root, 'llms.txt');
-  const rendered = await renderLlmsTxt(root);
+  const readmePath = path.join(root, 'README.md');
+  const [rendered, inventory, existingReadme] = await Promise.all([
+    renderLlmsTxt(root),
+    readSurfaceInventory(root),
+    readFile(readmePath, 'utf8'),
+  ]);
 
   if (args.includes('--check')) {
     const existing = await readFile(target, 'utf8').catch((error: unknown) => {
@@ -171,13 +281,26 @@ if (import.meta.main) {
       if (isMissing(error)) return null;
       throw error;
     });
-    if (existing !== rendered) {
-      console.error('✗ llms.txt is out of date. Run: bun run gen:llms');
+    const readmeProblems = inspectReadmeCounts(existingReadme, inventory.counts);
+    const llmsStale = existing !== rendered;
+    if (llmsStale || readmeProblems.length > 0) {
+      if (llmsStale) {
+        console.error('✗ llms.txt is out of date. Run: bun run gen:llms');
+      }
+      for (const problem of readmeProblems) {
+        console.error(`✗ ${problem}. Run: bun run gen:llms`);
+      }
       process.exit(1);
     }
-    console.log('✓ llms.txt is current');
+    console.log('✓ llms.txt and README.md counts are current');
   } else {
+    const syncedReadme = syncReadmeCounts(existingReadme, inventory.counts);
     await writeFile(target, rendered);
-    console.log('✓ wrote llms.txt');
+    if (syncedReadme !== existingReadme) {
+      await writeFile(readmePath, syncedReadme);
+      console.log('✓ wrote llms.txt and updated README.md counts');
+    } else {
+      console.log('✓ wrote llms.txt');
+    }
   }
 }

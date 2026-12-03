@@ -1,4 +1,5 @@
 import { type ActiveEpochJournal, epochDueEntry } from '../../../src/epoch-journal.ts';
+import type { ReleaseObservationIdentity } from '../contract/observation.ts';
 import { windowGaps } from './context.ts';
 import {
   type BaselineMismatch,
@@ -43,13 +44,29 @@ interface EpochStatus {
 export async function readEpochStatus(input: {
   journal: ActiveEpochJournal;
   client: EpochNodeClient;
+  identity?: ReleaseObservationIdentity;
   now: Date;
 }): Promise<EpochStatus> {
-  const { journal, client, now } = input;
+  const { journal, client, identity, now } = input;
   const serving = await client.subject();
   const baseline = await client.baseline();
-  const mismatches = compareJournalToBaseline(journal, baseline);
-  const window = baseline ? await client.window(now.toISOString()) : null;
+  const initialMismatches = compareJournalToBaseline(journal, baseline, identity);
+  const window =
+    baseline && initialMismatches.length === 0
+      ? await client.window(now.toISOString())
+      : null;
+  const windowMismatches = window
+    ? compareJournalToBaseline(journal, window.baseline, identity)
+    : [];
+  const mismatches = window ? windowMismatches : initialMismatches;
+  const trustedWindow = window && windowMismatches.length === 0 ? window : null;
+  const daysCleanUnknown = trustedWindow
+    ? trustedWindow.window.daysCleanUnknown
+    : baseline === null
+      ? 'no baseline on the host'
+      : initialMismatches.length > 0
+        ? 'host baseline does not match the journal'
+        : 'host baseline changed before the window was read';
   const due = epochDueEntry(journal, now);
   return {
     epochId: journal.header.epochId,
@@ -65,9 +82,9 @@ export async function readEpochStatus(input: {
     lastSliceAt: due.lastSliceAt,
     nextDueAt: due.dueAt,
     due: due.due,
-    daysClean: window?.window.daysClean ?? null,
-    daysCleanUnknown: window ? window.window.daysCleanUnknown : 'no baseline on the host',
-    gaps: window ? windowGaps(window) : [],
+    daysClean: trustedWindow?.window.daysClean ?? null,
+    daysCleanUnknown,
+    gaps: trustedWindow ? windowGaps(trustedWindow) : [],
     mismatches,
   };
 }

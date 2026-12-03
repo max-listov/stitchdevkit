@@ -18,6 +18,7 @@ import {
   runDesktopStep,
 } from '../src/desktop/desktop-release-steps.ts';
 import { ReleaseUsageError } from '../src/runner/release-usage-error.ts';
+import { answerOfflineSandbox } from './fixtures/offline-sandbox.ts';
 
 const tempRoot = temporaryRoots();
 const IDENTITY = 'Developer ID Application: Example Maker (ABCDE12345)';
@@ -49,6 +50,7 @@ function release(overrides: Partial<DesktopReleaseInput> = {}) {
   return defineDesktopRelease({
     release: RELEASE,
     build: () => ({ argv: ['bun', 'run', 'tauri', 'build'] }),
+    smoke: ({ executablePath }) => ({ argv: [executablePath, '--smoke'] }),
     ...overrides,
   });
 }
@@ -67,6 +69,8 @@ async function macFixture() {
     platform: 'darwin',
     run: async (step) => {
       steps.push(step);
+      const sandboxed = await answerOfflineSandbox(step);
+      if (sandboxed) return sandboxed;
       const [tool, ...args] = step.argv;
       const last = args.at(-1) ?? '';
       if (tool === 'git') return ok(args[0] === 'rev-parse' ? `${SHA}\n` : '');

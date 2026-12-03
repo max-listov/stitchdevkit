@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { readFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { z } from 'zod';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
@@ -14,11 +14,18 @@ import {
   DEFAULT_QUARANTINE_MS,
   type ExternalOccupantSchema,
 } from '../src/deployment/reservation-contract.ts';
-import { readDeploymentReservations } from '../src/deployment/reservation-registry.ts';
+import {
+  deploymentReservationFile,
+  readDeploymentReservations,
+  writeDeploymentReservationRegistryUnderLock,
+} from '../src/deployment/reservation-registry.ts';
 import { releaseDeploymentReservations } from '../src/deployment/reservation-release.ts';
+import { decideDeploymentPort } from '../src/deployment/reservations.ts';
 import { readDeploymentRootRegistry } from '../src/deployment/roots.ts';
 import { installHostApps } from '../src/host-apps/install.ts';
+import { readHostAppsOwnership } from '../src/host-apps/ownership.ts';
 import { describeNodePortMap, readNodePortMap } from '../src/node/port-map.ts';
+import { acquireRuntimePortLease } from '../src/runtime/port-lease.ts';
 import { reserveFixtureDeploymentPort } from './fixtures/deployment-reservation.ts';
 
 const tempRoot = temporaryRoots();
@@ -228,6 +235,163 @@ describe('the quarantine belongs to the node', () => {
     });
     if (outside.status !== 'reserved') throw new Error('a third port is issued');
     expect(outside.reservation.port).toBe(first.reservation.port);
+  });
+
+  test('ownership, port-map, deployment allocator and runtime lease agree on 1h and 48h quarantine before, at and after expiry', async () => {
+    const releasedAt = '2026-08-24T05:00:00.000Z';
+    const releasedMs = Date.parse(releasedAt);
+    const range = { from: 41_000, to: 41_000 };
+    const cases = [
+      {
+        label: '1h',
+        quarantineMs: 60 * 60 * 1_000,
+        midBeforeMs: releasedMs + 30 * 60 * 1_000,
+        afterPastDefaultCheckMs: releasedMs + 2 * 60 * 60 * 1_000,
+      },
+      {
+        label: '48h',
+        quarantineMs: 48 * 60 * 60 * 1_000,
+        midBeforeMs: releasedMs + 25 * 60 * 60 * 1_000,
+        afterPastDefaultCheckMs: releasedMs + 49 * 60 * 60 * 1_000,
+      },
+    ];
+
+    for (const scenario of cases) {
+      const node = await nodeState();
+      await writeDeploymentReservationRegistryUnderLock(node, {
+        schema: 'deployment-reservations/v1',
+        revision: 1,
+        range,
+        reservations: [],
+        quarantined: [{ port: 41_000, releasedAt }],
+        quarantineMs: scenario.quarantineMs,
+        occupants: [],
+        runtimeLeases: [],
+        occupantTransitions: [],
+      });
+      const expectedUntil = new Date(releasedMs + scenario.quarantineMs).toISOString();
+      const registry = await readDeploymentReservations(node);
+
+      /* Before expiry (including 25h for 48h, past the 24h default, and 1ms before boundary). */
+      for (const instantMs of [
+        scenario.midBeforeMs,
+        releasedMs + scenario.quarantineMs - 1,
+      ]) {
+        const now = () => new Date(instantMs);
+        const ownership = await readHostAppsOwnership({ stateRoot: node, now });
+        const portMap = await readNodePortMap({ stateRoot: node, now });
+        const decision = await decideDeploymentPort(
+          { identity: deployment('next'), variable: 'PORT', range, now },
+          registry,
+        );
+        const lease = await acquireRuntimePortLease({
+          stateRoot: node,
+          operationId: crypto.randomUUID(),
+          definitionId: 'preview',
+          actionId: 'api',
+          binding: 'http',
+          ttlMs: 60_000,
+          range,
+          now,
+        });
+        expect(ownership.quarantinedPorts).toEqual([
+          { port: 41_000, until: expectedUntil },
+        ]);
+        expect(portMap.quarantined).toEqual([
+          { port: 41_000, availableAt: expectedUntil },
+        ]);
+        expect(portMap.free).toEqual([]);
+        expect(decision.outcome).toEqual({ status: 'range-exhausted', range });
+        expect(lease).toEqual({ status: 'range-exhausted', range });
+      }
+
+      /* At exact expiry and after expiry (including 2h for 1h, well inside the 24h default). */
+      for (const instantMs of [
+        releasedMs + scenario.quarantineMs,
+        scenario.afterPastDefaultCheckMs,
+      ]) {
+        const now = () => new Date(instantMs);
+        const ownership = await readHostAppsOwnership({ stateRoot: node, now });
+        const portMap = await readNodePortMap({ stateRoot: node, now });
+        const decision = await decideDeploymentPort(
+          { identity: deployment('next'), variable: 'PORT', range, now },
+          registry,
+        );
+        expect(ownership.quarantinedPorts).toEqual([]);
+        expect(portMap.quarantined).toEqual([]);
+        expect(portMap.free).toEqual([41_000]);
+        expect(decision.outcome).toMatchObject({
+          status: 'reserved',
+          reservation: { port: 41_000 },
+        });
+      }
+
+      /* Lease allocator also issues the port once the registry's quarantine has elapsed. */
+      const leasedAfter = await acquireRuntimePortLease({
+        stateRoot: node,
+        operationId: crypto.randomUUID(),
+        definitionId: 'preview',
+        actionId: 'api',
+        binding: 'http',
+        ttlMs: 60_000,
+        range,
+        now: () => new Date(scenario.afterPastDefaultCheckMs),
+      });
+      expect(leasedAfter).toMatchObject({ status: 'leased', lease: { port: 41_000 } });
+    }
+  });
+
+  test('legacy registry without quarantineMs keeps the 24h default across ownership, port-map and allocator', async () => {
+    const node = await nodeState();
+    const releasedAt = '2026-08-24T05:00:00.000Z';
+    const releasedMs = Date.parse(releasedAt);
+    const range = { from: 41_000, to: 41_000 };
+    await writeFile(
+      deploymentReservationFile(node),
+      JSON.stringify({
+        schema: 'deployment-reservations/v1',
+        revision: 1,
+        range,
+        reservations: [],
+        quarantined: [{ port: 41_000, releasedAt }],
+      }),
+    );
+    const registry = await readDeploymentReservations(node);
+    expect(registry.quarantineMs).toBe(DEFAULT_QUARANTINE_MS);
+    const expectedUntil = new Date(releasedMs + DEFAULT_QUARANTINE_MS).toISOString();
+
+    const beforeNow = () => new Date(releasedMs + DEFAULT_QUARANTINE_MS - 1_000);
+    expect(
+      (await readHostAppsOwnership({ stateRoot: node, now: beforeNow })).quarantinedPorts,
+    ).toEqual([{ port: 41_000, until: expectedUntil }]);
+    expect(
+      (await readNodePortMap({ stateRoot: node, now: beforeNow })).quarantined,
+    ).toEqual([{ port: 41_000, availableAt: expectedUntil }]);
+    expect(
+      (
+        await decideDeploymentPort(
+          { identity: deployment('next'), variable: 'PORT', range, now: beforeNow },
+          registry,
+        )
+      ).outcome,
+    ).toEqual({ status: 'range-exhausted', range });
+
+    const atExpiryNow = () => new Date(releasedMs + DEFAULT_QUARANTINE_MS);
+    expect(
+      (await readHostAppsOwnership({ stateRoot: node, now: atExpiryNow }))
+        .quarantinedPorts,
+    ).toEqual([]);
+    expect((await readNodePortMap({ stateRoot: node, now: atExpiryNow })).free).toEqual([
+      41_000,
+    ]);
+    expect(
+      (
+        await decideDeploymentPort(
+          { identity: deployment('next'), variable: 'PORT', range, now: atExpiryNow },
+          registry,
+        )
+      ).outcome,
+    ).toMatchObject({ status: 'reserved', reservation: { port: 41_000 } });
   });
 });
 

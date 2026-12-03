@@ -207,7 +207,7 @@ const ABSOLUTE_ROOTS: readonly NamedPlace[] = [
  * proven against, because the thing under test reads that package's own configuration or
  * resolves modules from its location (`.quality-fixture-*`, `.semantic-fixture-*`,
  * `.chromium-probe-`); a private build scratch that is published by rename, so removing it
- * with the test would remove what was published (`loopback-host`, `compiled-binary`); and the
+ * with the test would remove what was published (`publish-once`, `compiled-binary`); and the
  * three samples of the rule's own text in `run-scratch.test.ts`. The number only goes down: a
  * file not listed may not call `mkdtemp`, a listed file may not call it more often than
  * recorded, and a file that calls it less often has its entry lowered, so the list always
@@ -218,7 +218,7 @@ const RAW_MKDTEMP_CALLS: Readonly<Record<string, number>> = {
   'packages/sdk/quality/test/policy.test.ts': 2,
   'packages/sdk/quality/test/semantic-policy.test.ts': 3,
   'packages/sdk/release/test/fixtures/compiled-binary.ts': 1,
-  'packages/sdk/release/test/fixtures/loopback-host.ts': 1,
+  'packages/sdk/release/test/fixtures/publish-once.ts': 1,
   'packages/sdk/release/test/probes.test.ts': 1,
 };
 

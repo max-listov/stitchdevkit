@@ -1,4 +1,8 @@
 import { commandText, requireExitZero, runFiniteCommand } from 'stitchdevkit';
+import {
+  targetScp,
+  targetSsh,
+} from '../../packages/sdk/release/src/transports/target-ssh.ts';
 import { shellQuote } from '../../packages/sdk/src/shell-quote.ts';
 import {
   assertSafeSshHost,
@@ -29,6 +33,13 @@ export interface SshTransportOptions {
   remoteRunnerPath?: string;
 }
 
+/**
+ * A development node is entered like a release target (`transports/target-ssh.ts`): no agent, X11
+ * or port forwarding, DevKit's own connection master, and never a prompt. Nothing here needs more:
+ * the remote scripts reach no other host, and their `sudo` asks no password of the session.
+ */
+const DEV_NODE_CONNECTION = { connectTimeoutSeconds: 20 };
+
 async function runSshCommand(input: {
   sshCommand: string;
   host: string;
@@ -38,19 +49,18 @@ async function runSshCommand(input: {
   maxBytes?: number;
   stdin?: Uint8Array;
 }) {
+  const remote = await targetSsh({
+    ssh: input.sshCommand,
+    target: { sshHost: input.host },
+    remote: input.remoteCommand,
+    headless: DEV_NODE_CONNECTION,
+  });
   return await runFiniteCommand({
-    argv: [
-      input.sshCommand,
-      '-o',
-      'BatchMode=yes',
-      '--',
-      input.host,
-      input.remoteCommand,
-    ],
+    argv: [remote.command, ...remote.args],
     cwd: REPOSITORY_ROOT,
     ...(input.stdin ? { stdin: input.stdin } : {}),
     environment: input.environment,
-    descendants: 'terminate-after-leader',
+    descendants: remote.descendants,
     output: { capture: { maxBytes: input.maxBytes ?? OUTPUT_LIMIT } },
     timeoutMs: input.timeoutMs,
   });
@@ -79,18 +89,18 @@ async function copyFileToRemote(input: {
   environment: 'ambient' | { declared: Record<string, string> };
   label: string;
 }): Promise<void> {
+  const transfer = await targetScp({
+    scp: input.scpCommand,
+    target: { sshHost: input.host },
+    sources: [input.localPath],
+    destination: input.remotePath,
+    headless: DEV_NODE_CONNECTION,
+  });
   const copied = await runFiniteCommand({
-    argv: [
-      input.scpCommand,
-      '-o',
-      'BatchMode=yes',
-      '--',
-      input.localPath,
-      `${input.host}:${input.remotePath}`,
-    ],
+    argv: [transfer.command, ...transfer.args],
     cwd: REPOSITORY_ROOT,
     environment: input.environment,
-    descendants: 'terminate-after-leader',
+    descendants: transfer.descendants,
     output: { capture: { maxBytes: OUTPUT_LIMIT } },
     timeoutMs: SSH_TIMEOUT_MS,
   });

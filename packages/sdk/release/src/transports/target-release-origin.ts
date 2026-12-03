@@ -16,6 +16,7 @@ import { readGitText } from '../system/repository-path.ts';
 import { buildRemoteShellCommand } from './remote-shell.ts';
 import type { DeployMode } from './schemas.ts';
 import { TargetOriginProbeSchema } from './target-origin-probe-contract.ts';
+import { targetSsh } from './target-ssh.ts';
 
 async function readRequirement(projectRoot: string, sha: string) {
   const raw = await readGitText({
@@ -62,23 +63,25 @@ async function remoteOriginProbe(input: {
     throw cause;
   });
   const program = await originProbeProgram;
+  const remote = await targetSsh({
+    ssh,
+    target: config.project,
+    remote: buildRemoteShellCommand([
+      'bun',
+      '--no-install',
+      'run',
+      '-',
+      requirement.version,
+      requirement.recordDigest,
+      requirement.archiveName,
+    ]),
+  });
   const answer = await runStageCommand({
-    command: ssh,
-    args: [
-      config.project.sshHost,
-      buildRemoteShellCommand([
-        'bun',
-        '--no-install',
-        'run',
-        '-',
-        requirement.version,
-        requirement.recordDigest,
-        requirement.archiveName,
-      ]),
-    ],
+    command: remote.command,
+    args: remote.args,
     cwd: config.projectRoot,
     stdin: program,
-    descendants: { leave: 'an ssh ControlPersist master serves the next connection' },
+    descendants: remote.descendants,
     timeoutMs: STAGE_QUERY_TIMEOUT_MS,
     output: { capture: { maxBytes: 16_384 }, exit: 'require-zero' },
   });

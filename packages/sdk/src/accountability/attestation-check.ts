@@ -5,11 +5,8 @@ import {
   readGateAttestation,
 } from '../gate-attestation.ts';
 import { commitGateDigest, gateExclusion, gateInputDigest } from './digests.ts';
-import {
-  currentGateToolIdentity,
-  excludedFromDigest,
-  loadGateDeclaration,
-} from './inspect.ts';
+import { currentGateToolIdentity, excludedFromDigest } from './gate-reuse.ts';
+import { loadGateDeclaration } from './inspect.ts';
 import { metadataOutput } from './support.ts';
 
 /**

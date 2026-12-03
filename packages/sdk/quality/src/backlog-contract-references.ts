@@ -1,3 +1,4 @@
+import { proseMask } from '../../src/markdown-fence.ts';
 import { FENCE } from './backlog-contract-corpus.ts';
 import type { BacklogFinding } from './backlog-contract-schema.ts';
 import {
@@ -377,19 +378,16 @@ export function stagePathsInProse(
   frontmatterLines: number,
 ): { line: number; token: string }[] {
   const found: { line: number; token: string }[] = [];
-  let fenced = false;
-  for (let index = frontmatterLines; index < lines.length; index += 1) {
-    const line = lines[index] ?? '';
-    if (/^\s*```/.test(line)) {
-      fenced = !fenced;
-      continue;
-    }
-    if (fenced) continue;
+  const body = lines.slice(frontmatterLines);
+  const mask = proseMask(body);
+  for (let offset = 0; offset < body.length; offset += 1) {
+    if (!mask[offset]) continue;
+    const line = body[offset] ?? '';
     /* A markdown link is the link pass's business, not this one's. */
     const withoutLinks = line.replace(LINK, '');
     for (const match of withoutLinks.matchAll(STAGE_PATH)) {
       const token = match[0];
-      found.push({ line: index + 1, token });
+      found.push({ line: frontmatterLines + offset + 1, token });
     }
   }
   return found;

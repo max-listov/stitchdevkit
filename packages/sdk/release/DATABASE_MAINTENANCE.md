@@ -31,7 +31,7 @@ the window (the backup, its check, migrations); the engine's own time in the win
 
 ## Isolated capability check
 
-`stitchdevkit/release/maintenance-conformance` gives a consumer test
+`stitchdevkit/release/artifacts` gives a consumer test
 `prepareDatabaseMaintenance`, `migrateRelease`, `readDatabaseMaintenanceEvidence`,
 `readPrivateRuntimeEnvironment`, `ReleaseOptionsSchema` and the types
 `ReleaseOptions`/`DatabaseMaintenanceEvidence`/`PrivateRuntimeEnvironment`.
@@ -52,7 +52,7 @@ import {
   migrateRelease,
   readDatabaseMaintenanceEvidence,
   ReleaseOptionsSchema,
-} from 'stitchdevkit/release/maintenance-conformance';
+} from 'stitchdevkit/release/artifacts';
 
 // project holds only isolated inputs and consumer-owned callbacks.
 const options = ReleaseOptionsSchema.parse({ command: 'verify', sha, project });

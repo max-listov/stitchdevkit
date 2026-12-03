@@ -1,6 +1,7 @@
 import { writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { writeFileExactMode } from 'stitchdevkit';
+import { OPENSSH_ARGV_IN_BUN, STAND_IN_SCP } from './openssh-stand-in.ts';
 
 /** Exercise the public SSH/SCP protocol against isolated native fixture state. */
 export async function maintenanceRecoveryTransport(input: {
@@ -15,7 +16,8 @@ export async function maintenanceRecoveryTransport(input: {
   await writeFileExactMode(
     ssh,
     `#!/usr/bin/env bun
-const command = Bun.argv[3];
+${OPENSSH_ARGV_IN_BUN}
+const command = openSshArgv[1];
 if (!command) throw new Error('SSH command missing');
 const fault = await Bun.file(${JSON.stringify(faultFile)}).text();
 if (fault === 'stale' && command.includes('/receipts/')) {
@@ -34,10 +36,6 @@ process.exit(fault === 'exit' && command.includes('recover-database-maintenance'
 `,
     { mode: 0o755 },
   );
-  await writeFileExactMode(
-    scp,
-    `#!/usr/bin/env bash\nset -euo pipefail\nargs=("$@")\ndestination="\${args[-1]#*:}"\nunset 'args[-1]'\ncp "\${args[@]}" "$destination"\n`,
-    { mode: 0o755 },
-  );
+  await writeFileExactMode(scp, STAND_IN_SCP, { mode: 0o755 });
   return { ssh, scp, faultFile, savedReceipt };
 }

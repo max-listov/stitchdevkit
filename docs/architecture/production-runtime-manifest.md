@@ -141,7 +141,7 @@ path or name. A verifier error changes nothing in desired state.
 
 ## Compatible verification after delivery
 
-`stitchdevkit/release/read-only/verification` verifies an inventory already returned by an owner
+`verifyCompatibleRuntimeManifestInventory` from `stitchdevkit/release/read-only/wire-client` verifies an inventory already returned by an owner
 command. It has no filesystem discovery, credentials, execution or transport. Revision and embedded
 manifest digests are computed over the received JSON shape first. Only after both layers match may
 the reader project historical omissions: `routes: []`, `activationSet: null` and

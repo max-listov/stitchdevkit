@@ -3,10 +3,12 @@ import { discardReleaseCandidate } from '../artifact/candidate-discard.ts';
 import { createReleaseLayout, getActiveReleaseSha } from '../engine/layout.ts';
 import { ReleaseOptionsSchema } from '../engine/options-schema.ts';
 import { recoverUnsettledActivation } from '../engine/settle-unsettled.ts';
-import { runReleaseCheck } from '../release/check.ts';
+import { RELEASE_CHECK_USAGE, runReleaseCheck } from '../release/check.ts';
 import { explainReleaseProject } from '../release/project-explain.ts';
 import { readExecutionCapability } from '../system/execution-capability.ts';
-import type { RunnerCommand } from './runner-command.ts';
+import { releaseRunnerProgram } from './release-runner-program.ts';
+import { ReleaseUsageError } from './release-usage-error.ts';
+import { type RunnerCommand, runnerOfContext } from './runner-command.ts';
 import { runDatabaseMaintenanceRecoveryCli } from './runner-database-maintenance-recovery.ts';
 import {
   readDeploymentReservationRecoveryCli,
@@ -91,20 +93,25 @@ export const OPERATOR_COMMANDS: Readonly<Record<string, RunnerCommand>> = {
       process.exitCode = 1;
     }
   },
-  check: async ({ project, projectRoot, args, capabilities }) => {
-    if (args.length !== 1) throw new Error('check accepts no options');
-    const runnerEntrypoint = capabilities.runnerEntrypoint ?? Bun.main;
+  check: async (context) => {
+    const { project, projectRoot, args } = context;
+    const options = args.slice(1);
+    if (options.includes('--help') || options.includes('-h')) {
+      console.log(RELEASE_CHECK_USAGE);
+      return;
+    }
+    if (options.length > 0)
+      throw new ReleaseUsageError(
+        `check accepts no options: ${options.join(' ')}`,
+        RELEASE_CHECK_USAGE,
+      );
+    const runner = runnerOfContext(context);
     await withRunnerNodeRunPlace({
       projectId: project.id,
       command: 'release-check',
       args,
-      runnerEntrypoint,
-      action: () =>
-        runReleaseCheck({
-          project,
-          projectRoot,
-          runnerEntrypoint,
-        }),
+      invocation: releaseRunnerProgram({ project, projectRoot, ...runner }).invocation,
+      action: () => runReleaseCheck({ project, projectRoot, ...runner }),
     });
   },
 };

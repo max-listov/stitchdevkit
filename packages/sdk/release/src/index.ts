@@ -17,6 +17,57 @@ export {
   type ArtifactIdentity,
   computeArtifactIdentity,
 } from './artifact/hermetic-artifact.ts';
+export {
+  type ArtifactAssetMeasurement,
+  type ArtifactChannelAction,
+  type ArtifactChannelPublication,
+  type ArtifactPublicationCommandInput,
+  type ArtifactPublicationVerdict,
+  type ArtifactSecretFile,
+  type ArtifactUnpublishedState,
+  defineReleaseArtifactChannel,
+  type ReleaseArtifactChannel,
+} from './artifact-channel/contract.ts';
+export {
+  type ArtifactDeliveryProblemsInput,
+  artifactDeliveryProblems,
+  type CreateArtifactDeliveryProbeInput,
+  createArtifactDeliveryProbe,
+  type MeasureArtifactAssetOptions,
+  measureArtifactAsset,
+  type VerifyArtifactDeliveryInput,
+  verifyArtifactDelivery,
+} from './artifact-channel/delivery.ts';
+export {
+  type ArtifactGateChannelResult,
+  type ArtifactGateResult,
+  type RunArtifactPublicationGateOptions,
+  runArtifactPublicationGate,
+} from './artifact-channel/gate.ts';
+export {
+  type ReadPublishedArtifactOptions,
+  readPublishedArtifact,
+} from './artifact-channel/manifest.ts';
+export {
+  type ArtifactPublishContext,
+  assertOwnerOnlyFile,
+  type PublishArtifactOptions,
+  type PublishDeployedArtifactOptions,
+  publishArtifactFromRepository,
+  publishDeployedArtifact,
+  readOwnerOnlySecret,
+} from './artifact-channel/publish.ts';
+export {
+  changedPathsSince,
+  componentShippingPaths,
+} from './artifact-channel/sources.ts';
+export {
+  type ArtifactChannelActionInput,
+  type ArtifactPublicationVerdictInput,
+  type ArtifactVersionSnapshot,
+  artifactChannelAction,
+  artifactPublicationVerdict,
+} from './artifact-channel/verdict.ts';
 export { withBuildResources } from './build/build-resource-stage.ts';
 export { defineWorkspacePrepareCache } from './build/workspace-prepare-cache.ts';
 export type {
@@ -114,6 +165,8 @@ export {
   type DesktopBuildRequest,
   type DesktopRelease,
   type DesktopReleaseInput,
+  type DesktopSmokeCommand,
+  type DesktopSmokeRequest,
   defineDesktopRelease,
   type PreparedDesktopUpdate,
   type PreparedDesktopUpdateDelivery,

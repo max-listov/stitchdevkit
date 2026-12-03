@@ -5,6 +5,7 @@ import { ReleaseInvocationPointerSchema } from '../engine/attempt.ts';
 import { runStageCommand } from '../engine/command.ts';
 import { type ReleaseAttempt, ReleaseAttemptSchema } from '../engine/outcome-schema.ts';
 import { buildRemoteShellCommand } from './remote-shell.ts';
+import { targetSsh } from './target-ssh.ts';
 
 export interface FailedReleaseOutcome {
   attempt: ReleaseAttempt;
@@ -20,22 +21,25 @@ export async function readFailedReleaseOutcome(input: {
 }): Promise<FailedReleaseOutcome> {
   const root = path.join(releaseRuntimeRoot(input.config.project), 'state/runtime');
   const pointerPath = path.join(root, 'invocations', `${input.invocationId}.json`);
-  const read = async (file: string): Promise<unknown> =>
-    JSON.parse(
+  const read = async (file: string): Promise<unknown> => {
+    const remote = await targetSsh({
+      ssh: input.ssh,
+      target: input.config.project,
+      remote: buildRemoteShellCommand(['cat', file]),
+    });
+    return JSON.parse(
       (
         await runStageCommand({
-          command: input.ssh,
-          args: [input.config.project.sshHost, buildRemoteShellCommand(['cat', file])],
+          command: remote.command,
+          args: remote.args,
           cwd: input.config.projectRoot,
           timeoutMs: 10_000,
-          descendants: {
-            leave:
-              'an ssh ControlPersist master from the operator configuration serves the next connection',
-          },
+          descendants: remote.descendants,
           output: { capture: { maxBytes: 2 * 1024 * 1024 }, exit: 'require-zero' },
         })
       ).stdout,
     );
+  };
   const pointer = ReleaseInvocationPointerSchema.parse(await read(pointerPath));
   if (pointer.invocationId !== input.invocationId || pointer.sha !== input.sha)
     throw new Error('Failed outcome invocation identity mismatch');

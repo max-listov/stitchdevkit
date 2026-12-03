@@ -21,7 +21,7 @@ Package-only Bun recipe:
 import {
   inspectRepositoryContent,
   verifyRepositoryContentReceipt,
-} from 'stitchdevkit/quality/repository-content';
+} from 'stitchdevkit/quality/policy';
 import { PassportSchema } from 'stitchdevkit/quality/passport';
 
 const declaration = PassportSchema.parse({

@@ -50,6 +50,9 @@ import { ReleaseProcessSchema } from './release-process.ts';
 import { ProductionRuntimeManifestDeclarationSchema } from './runtime-manifest.ts';
 import { PredecessorStopPolicyAdoptionSchema } from './stop-exit-policy.ts';
 
+/** Whether an ssh agent may authenticate DevKit to the release host (`transports/target-ssh.ts`). */
+export const SshAgentPolicySchema = z.enum(['none', 'allowed']);
+
 export const ReleaseProjectBaseSchema = z.strictObject({
   id: ProjectIdSchema,
   productRelease: ProductReleaseDeclarationSchema.optional(),
@@ -167,6 +170,17 @@ export const ReleaseProjectBaseSchema = z.strictObject({
   availabilityMeasurement: ReleaseAvailabilityPolicySchema.optional(),
   branch: z.string().min(1),
   sshHost: z.string().min(1),
+  /**
+   * Whether an ssh agent may authenticate DevKit to `sshHost`. `'none'` adds `IdentityAgent=none`,
+   * so a release never depends on, or lends itself to, whoever has an agent connected to the
+   * machine. The machine's `Host` entry for `sshHost` must then name the key, with `IdentityFile`
+   * and `IdentitiesOnly yes`: without them ssh offers the account's default `~/.ssh/id_*`
+   * instead. The key's path is the machine's fact and stays in that entry, never here. A hop the
+   * entry names (`ProxyJump`, `ProxyCommand`) is entered with the hop's own `Host` options, so it
+   * needs its own `IdentityFile` and `IdentityAgent none`. Absent means `'allowed'`. Forwarding
+   * the agent to the host is refused either way (`transports/target-ssh.ts`).
+   */
+  sshAgent: SshAgentPolicySchema.optional(),
   /** The hosted workflow the `--actions` transport dispatches; a project that releases from the node declares none. */
   githubWorkflow: z.string().min(1).optional(),
   /*

@@ -6,9 +6,10 @@ import { compilerThreadArguments } from './compiler-threads.ts';
 import { moduleSpecifiers } from './module-specifiers.ts';
 import {
   compileLibraryEmitOnce,
-  libraryEmitCacheRoot,
+  libraryBuildCacheRoot,
   libraryEmitInputs,
 } from './package-library-emit-cache.ts';
+import { inLibraryBatches } from './package-library-files.ts';
 
 const SOURCE_DIRECTORIES = ['src', 'release/src', 'quality/src'];
 
@@ -77,6 +78,21 @@ export async function visitLibraryFiles(
 }
 
 /**
+ * What decides the compiler's output for a staged tree, with the tree as it is before the compiler
+ * writes into it: the name the run's kept compilations give it, by this emitter's own compiler,
+ * types and threads.
+ */
+export function libraryEmitKey(packageRoot: string, staged: string) {
+  return libraryEmitInputs({
+    packageRoot,
+    staged,
+    compilerManifest: Bun.resolveSync('typescript/package.json', import.meta.dir),
+    typesManifest: Bun.resolveSync('@types/bun/package.json', import.meta.dir),
+    threadArguments: compilerThreadArguments(),
+  });
+}
+
+/**
  * One compiler run turns the staged TypeScript into the package's JavaScript and its
  * declarations. Source names the file it imports (`./a.ts`); the compiler writes `./a.js` into
  * the JavaScript, and the AST declaration pass rewrites relative `.ts` specifiers in emitted
@@ -118,16 +134,8 @@ export async function emitLibrary(
   const compiler = path.join(path.dirname(compilerManifest), 'bin/tsc');
   const threadArguments = compilerThreadArguments();
   const cacheRoot =
-    options.cacheRoot !== undefined ? options.cacheRoot : libraryEmitCacheRoot();
-  const cached = cacheRoot
-    ? await libraryEmitInputs({
-        packageRoot,
-        staged,
-        compilerManifest,
-        typesManifest: Bun.resolveSync('@types/bun/package.json', import.meta.dir),
-        threadArguments,
-      })
-    : null;
+    options.cacheRoot !== undefined ? options.cacheRoot : libraryBuildCacheRoot();
+  const cached = cacheRoot ? await libraryEmitKey(packageRoot, staged) : null;
   const compile = async () => {
     const emitted = await withCompilerSlot(() =>
       runFiniteCommand({
@@ -158,10 +166,11 @@ export async function emitLibrary(
   const originals: string[] = [];
   for (const directory of SOURCE_DIRECTORIES)
     await visitLibraryFiles(path.join(staged, directory), async (file) => {
-      if (!file.endsWith('.ts') || file.endsWith('.d.ts')) return;
-      await chmod(file.replace(/\.ts$/, '.js'), (await stat(file)).mode & 0o777);
-      originals.push(file);
+      if (file.endsWith('.ts') && !file.endsWith('.d.ts')) originals.push(file);
     });
+  await inLibraryBatches(originals, async (file) =>
+    chmod(file.replace(/\.ts$/, '.js'), (await stat(file)).mode & 0o777),
+  );
   // The archive executes emitted JavaScript only; no compiler or worker falls back to author TS.
-  for (const file of originals) await unlink(file);
+  await inLibraryBatches(originals, (file) => unlink(file));
 }

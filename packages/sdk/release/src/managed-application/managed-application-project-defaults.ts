@@ -40,13 +40,15 @@ export const MANAGED_APPLICATION_PROJECT_DEFAULTS: ManagedApplicationProjectDefa
   bootstrapSeedMarkerFile: 'runtime/bootstrap-seed.json',
   retainedReleases: 3,
   lockWaitSeconds: 300,
+  /*
+   * The root lock and the gate declaration, which every consumer holds. A project whose release
+   * tooling is a package of its own names that package's lock itself: the runner refuses to build
+   * from an installation whose lock the identity leaves out (`release-runner-lock-unbound`), and a
+   * project that keeps only its declaration has no second lock to name.
+   */
   candidate: {
     ttlSeconds: 86_400,
-    identityFiles: [
-      'bun.lock',
-      'scripts/release/bun.lock',
-      CONSUMER_GATE_DECLARATION_PATH,
-    ],
+    identityFiles: ['bun.lock', CONSUMER_GATE_DECLARATION_PATH],
   },
   impact: { ignoredPaths: ['docs/**', 'README.md'] },
   recovery: {

@@ -2,7 +2,7 @@
 
 Strict reusable Biome, GritQL and semantic policy for TypeScript consumers.
 
-`stitchdevkit/quality/task-relation-graph` resolves references using indexes by
+`stitchdevkit/quality/backlog/browser` (also re-exported from `stitchdevkit/quality/backlog`) resolves task relation graphs using indexes by
 repository and basename or full relative path. Membership cycle checks use iterative
 strongly connected components. Indexing and graph traversal take O(documents + relations)
 work, with no recursive call-depth limit. Duplicate targets remain ambiguous; an incomplete
@@ -13,7 +13,7 @@ kind when a task and a document share a basename. Omitting it preserves ambiguit
 same-kind duplicates remain ambiguous. Repository-qualified references use the same
 rule, and incomplete catalogs retain the selected kind in `unresolved`.
 
-`stitchdevkit/quality/participant-identity` exports `ParticipantModelSchema`, the model
+`stitchdevkit/quality/backlog/browser` (and `stitchdevkit/quality/backlog`) exports `ParticipantModelSchema`, the model
 contract used by participant writers and audits. Consumer ingress uses this same schema:
 an exact runtime name is known, `""` is explicitly unknown, and absent/null values or
 placeholder prose are refused. No defaults or inference supply a model.
@@ -22,10 +22,10 @@ other invalid inputs throw. An absent state does not satisfy the required AI mod
 Consumers replace local unknown-model spellings with the canonical empty string for new
 records, preserve source provenance and leave append-only historical journals intact.
 
-`stitchdevkit/quality/repository-content` exports `inspectRepositoryContent` and
+`stitchdevkit/quality/policy` exports `inspectRepositoryContent` and
 `verifyRepositoryContentReceipt`; the passport they read comes from
-`stitchdevkit/quality/passport`, whose schema and types live in
-`stitchdevkit/quality/passport-schema`.
+`stitchdevkit/quality/passport`, whose browser-safe schema and types also live in
+`stitchdevkit/quality/backlog/browser`.
 A repository states its identity, role, documentation roots, classified surfaces and the sites its
 product answers on in its passport, `.passport.json`; a checkout still carrying a superseded name
 is refused by name rather than defaulted. The read API
@@ -135,7 +135,7 @@ task as the closed record it is about to become, so an open box is named before 
 to `done/`. A box belongs to the section of the nearest `##` above it, so one under a `###` in
 the plan is a plan item.
 
-`stitchdevkit/quality/task-category` is a browser-safe Zod contract. It exports
+`stitchdevkit/quality/backlog/browser` is a browser-safe Zod contract. It exports
 `TaskCategorySchema`, the `TaskCategory` type, `TASK_CATEGORIES` and
 `TASK_CATEGORY_REPLACEMENTS`. Choose `bug` to restore a contract or diagnose a suspected
 defect, `feature` for a new capability, `improvement` for better existing behavior or code,
@@ -207,7 +207,7 @@ The readers speak canonical keys (`plan`, `acceptance`, `done`, `verified`, `oth
 `moved`, `rejected`, journal `slice`, `audit`, `epochSummary`, `epochReleases`) and take the words from
 the vocabulary `.passport.json` declares as `rules.vocabulary`: a ready one (`"en"`, `"ru"`, shipped as
 data in `quality/src/locales/`) or an object of labels for a language of its own.
-`stitchdevkit/quality/document-vocabulary` resolves a declaration (`documentVocabulary`), and
+`stitchdevkit/quality/backlog/browser` resolves a declaration (`documentVocabulary`), and
 `parseTaskBody(text, vocabulary)` and `parseEpochJournal(text, file, vocabulary)` read in it. Labels and
 headings are compared NFC-normalized, and a label's colon is `:` or the full-width `：`. A repository
 whose rules read task bodies (`taskBodySince`, `taskEvidenceSince`, `implementedRoleSince`) and which
@@ -216,7 +216,7 @@ line when every label of its tasks belongs to one ready vocabulary (`backlog --w
 the ready vocabularies otherwise. Refusals keep an English frame and quote the task's own labels.
 
 `rules.rawArtifactRegistry` shares the JSON file shape (`schemaVersion: 1`, optional `roots` and
-`files`) with consumer content validators (`stitchdevkit/quality/registered-raw-artifact-contract`).
+`files`) with consumer content validators (`RawArtifactRegistrySchema` / `RegisteredRawArtifactSchema` in `stitchdevkit/quality/policy`).
 Directory `roots` belong to content validation and grant no backlog exemptions: `backlog` seals
 only exact SHA-256 `files` under `<documentationRoot>/evidence/<slug>/<name>.md` and reports
 `rawArtifactRegistryRootsIgnored` when `roots` are present.
@@ -229,13 +229,13 @@ both ordinary and participant stamp CLI modes: they write truthful time or a par
 and then return exit code 1 for an invalid task location or body. Participant stage obligations
 use the declared canonical backlog, including expanded roots, rather than a folder basename.
 
-New participant rows use one schema from `stitchdevkit/quality/participant-identity`.
+New participant rows use one schema from `stitchdevkit/quality/backlog/browser` (also exported from `stitchdevkit/quality/backlog`).
 `participantSchema(policy)` validates persisted rows; `participantForPolicy(fields, policy, at)`
 projects writer input to the repository policy. `appendParticipant` from
-`stitchdevkit/quality/document-stamp` reads the document passport and stamps the time; it and
+`stitchdevkit/quality/backlog` reads the document passport and stamps the time; it and
 `stampDocument` take `environment`, the `XDG_CONFIG_HOME` and `HOME` of the caller's process the
 owner file is found by, or `null` to offer none. The zone and its source come back as `zone`
-(`stitchdevkit/quality/document-stamp-zone`).
+(`resolveDocumentStampZone` / `describeStampZone` in `stitchdevkit/quality/backlog`).
 Private AI rows require `role`, `harness`, runtime `model`, `at`, and either an evidenced
 technical `address` or a known human `title`. Human rows carry `role`, `name`, and `at`, with no AI fields.
 For `public-source` and `client-source`, writers remove `address`, `title` and `project`; validators
@@ -293,11 +293,11 @@ the original bytes; an explicit passport `rules.writeStages` may authorize those
 The same findings in active records still require correction. Malformed YAML, duplicate
 keys and lifecycle contradictions remain failures in closed records too.
 
-`stitchdevkit/quality/task-body-document` checks prepared Markdown against a checkout's
+`inspectDocumentBody` from `stitchdevkit/quality/backlog` checks prepared Markdown against a checkout's
 task-body contract.
 
 ```ts
-import { inspectDocumentBody } from 'stitchdevkit/quality/task-body-document';
+import { inspectDocumentBody } from 'stitchdevkit/quality/backlog';
 
 const findings = await inspectDocumentBody({ root: checkout, file: destination, markdown });
 ```
@@ -315,7 +315,7 @@ footprint: {"paths":["packages/domain/**","scripts/check.ts"],"ignoredFiles":"ex
 ```
 
 Consumers import the browser-safe `TaskFootprintSchema` from
-`stitchdevkit/quality/task-footprint`. The strict object requires 1–64 paths, each 1–512
+`stitchdevkit/quality/backlog/browser`. The strict object requires 1–64 paths, each 1–512
 characters: exact repository-relative paths or terminal directory `/**`. Absolute paths,
 empty/dot/dotdot segments, backslashes, control characters, `.git` segments (case-insensitive)
 and other glob syntax are rejected without normalization. `ignoredFiles` is exactly
@@ -332,7 +332,7 @@ The field strengthens a dependency with publication identity; it never creates a
 Use the same reader in browser, server and worker code:
 
 ```ts
-import { readReleaseRequirements } from 'stitchdevkit/quality/release-requirements';
+import { readReleaseRequirements } from 'stitchdevkit/quality/requirements';
 
 const result = readReleaseRequirements(`
 depends-on: acme/library:2026-09-01-feature.md
@@ -361,7 +361,7 @@ are split by the shared backlog-reference grammar. No repository/package-name in
 creates an edge. Exact SemVer includes prerelease/build metadata, not ranges, tags or
 numeric prerelease identifiers with leading zeros.
 
-`stitchdevkit/quality/release-requirements-conformance` exports
+`stitchdevkit/quality/requirements` also exports
 `RELEASE_REQUIREMENTS_CONFORMANCE` with synthetic input/expected cases for consumer tests.
 Both exports are browser-safe and perform no filesystem or Git operations. The YAML parser
 is a declared package dependency; consumers do not need Bun or Node globals.
@@ -375,7 +375,7 @@ topology. Distribution happens only as part of one StitchDevKit release suite.
 ## Runtime
 
 `devkit-quality` is a Bun command. The library entries are ES modules that load and run
-under Node 24 as well as Bun: every `stitchdevkit/quality*` export imports, and
+under Node 24 as well as Bun: every `stitchdevkit/quality` module subpath imports, and
 `createQualityReport` and `verifyQualityReport` produce the same digests under both runtimes
 (the default package root is the installed one, taken from `import.meta.url`). The readers
 that parse Markdown frontmatter or read files through Bun built-ins — `Bun.YAML`, `Bun.file`,
@@ -513,9 +513,9 @@ same package boundary:
 ```
 
 `findImportBoundaryViolations(scanRoots, { root, virtualModules })` from
-`stitchdevkit/quality/import-boundary` uses the same contract as the `imports` and `check` commands.
+`stitchdevkit/quality/policy` uses the same contract as the `imports` and `check` commands.
 The schemas `VirtualModuleDeclarationSchema` and `ImportBoundaryOptionsSchema` are available through
-`stitchdevkit/quality/virtual-module-contract`. Paths are normalized and repository-relative, and
+the same `stitchdevkit/quality/policy` subpath. Paths are normalized and repository-relative, and
 neither the files nor their parent directories may be symlinks. The config holds a direct relative
 runtime `import` of the provider, a side-effect import included; `require`, a re-export, a dynamic
 import and a wholly type-only import do not qualify. An explicit extension is preferred; a limited
@@ -546,7 +546,7 @@ exports are checked by the consumer's ordinary build/typecheck. No provider code
 }
 ```
 
-`OwnerAcceptedHistorySchema` is exported from `stitchdevkit/quality/owner-accepted-history-contract`.
+`OwnerAcceptedHistorySchema` is exported from `stitchdevkit/quality/policy`.
 The basename resolves to exactly one canonical task file. The task must provably precede the
 decision; impossible dates and a decision in the future are refused. For a `created` without a time,
 the upper bound of the day is taken in UTC−12; an unknown time is not turned into an invented instant.
@@ -702,9 +702,9 @@ domains has an entry in each.
 - `service` is a literal of the specifications or `<contract>.<operation>` from an operations
   table.
 
-The same reads are subpaths: `stitchdevkit/quality/plan-numbers`,
-`stitchdevkit/quality/requirements-trace` with `stitchdevkit/quality/requirements-trace-contract`,
-and `stitchdevkit/quality/stage-scope`.
+The same reads are exported on `stitchdevkit/quality/backlog` (`inspectPlanNumbers`,
+`inspectStageScope`) and `stitchdevkit/quality/policy` (`inspectRequirementsTrace`,
+`RequirementsTraceDeclarationSchema`).
 
 ## Diff weakening and strict signals
 
@@ -788,7 +788,7 @@ catalog readers run a DevKit release that recognizes it.
 
 ## Participant roles
 
-`PARTICIPANT_ROLES` from `stitchdevkit/quality/participant-identity` is the closed vocabulary:
+`PARTICIPANT_ROLES` from `stitchdevkit/quality/backlog/browser` (and `stitchdevkit/quality/backlog`) is the closed vocabulary:
 `authored`, `edited`, `implemented`, `validated`, `led`, `handed-over`. `edited` changed the
 text without executing it; `implemented` did the work of the task. From
 `rules.implementedRoleSince`, an `implemented` row dated at that hour or later on a task in
@@ -817,12 +817,12 @@ and moves `updated`, unless the record keeps no session address or the edit cros
 
 ### Task waits
 
-The browser-safe `stitchdevkit/quality/task-waiting-on` subpath exports `TaskWaitingOnSchema`,
+The browser-safe `stitchdevkit/quality/backlog/browser` subpath exports `TaskWaitingOnSchema`,
 its inferred `TaskWaitingOn` type, `readTaskWaitingOn` and structured result/issue schemas.
 Pass YAML frontmatter without Markdown fences:
 
 ```ts
-import { readTaskWaitingOn } from 'stitchdevkit/quality/task-waiting-on';
+import { readTaskWaitingOn } from 'stitchdevkit/quality/backlog/browser';
 
 const waits = readTaskWaitingOn(`waiting-on:
   - who: owner
@@ -848,7 +848,7 @@ YAML 1.2 handles quoted keys, block/flow forms, multiline strings and bounded al
 Duplicate keys, unknown tags, unresolved aliases, excessive alias expansion and multiple
 YAML documents are refused before domain interpretation.
 
-`TASK_WAITING_ON_CONFORMANCE` in `stitchdevkit/quality/task-waiting-on-conformance` is the
+`TASK_WAITING_ON_CONFORMANCE` in `stitchdevkit/quality/backlog/browser` is the
 shared portable corpus. The parser has no Bun, Node or filesystem requirement. Fenced
 Markdown writers use the common frontmatter splitter; prose after the closing fence is
 not another YAML document. Backlog validation points into original Markdown by adding

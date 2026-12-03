@@ -37,6 +37,7 @@ const command = process.argv[2];
 if (command === 'lock-file') console.log(runtime + '/state/runtime/release.lock');
 else if (command === 'lock-wait-seconds') console.log('1');
 else if (command === 'runtime-root') console.log(runtime);
+else if (command === 'launcher-settings') console.log(runtime + '/state/runtime/release.lock\\n1\\n' + runtime);
 else if (command === 'gc') writeFileSync(runtime + '/gc-ran', process.argv.slice(2).join(' '));
 else {
   mkdirSync(runtime, { recursive: true });

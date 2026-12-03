@@ -11,7 +11,7 @@ updated: 2026-11-28 10:38 +08:00
 
 ## Relation kind and the direct composition of tasks
 
-`stitchdevkit/quality/task-relations` exports `TaskRelationKindSchema`, `TaskRelationTargetKindSchema`,
+`stitchdevkit/quality/backlog/browser` (also re-exported from `stitchdevkit/quality/backlog`) exports `TaskRelationKindSchema`, `TaskRelationTargetKindSchema`,
 `TypedTaskRelationSchema`, `TaskRelationSchema`, `TaskRelationsResultSchema` and
 `readTaskRelations(frontmatter)`. The parser accepts YAML frontmatter without `---` and returns
 `entries` and `issues`; `line`/`column` start at one inside that block. On an error a partially
@@ -52,7 +52,7 @@ keeps selecting the research document. The same rules apply to a repository-qual
 `unresolved` keeps an explicitly declared `kind`, so that the next check of the complete catalog
 does not lose the constraint. An empty `kind` field and an unknown kind are rejected by the schema.
 
-`stitchdevkit/quality/task-relation-graph` exports `RelationDocumentSchema`,
+`stitchdevkit/quality/backlog/browser` (also re-exported from `stitchdevkit/quality/backlog`) exports `RelationDocumentSchema`,
 `TaskRelationGraphSchema`, `relationDocumentId` and `inspectTaskRelationGraph`.
 The catalog holds `{repository, file, kind, relations}`; `file` is a normalized path,
 `kind` is `task` or `document`. `completeRepositories` explicitly names the repositories
@@ -238,14 +238,14 @@ A reference through a key is **not resolved**: the repository it names is somewh
 and a gate reporting it unreachable would report the boundaries of its own checkout as a
 defect of the document.
 
-The `priority` vocabulary is `TaskPrioritySchema` in `stitchdevkit/quality/task-priority`, a module without Node:
+The `priority` vocabulary is `TaskPrioritySchema` in `stitchdevkit/quality/backlog/browser`, a module without Node:
 the board in the browser checks with the same schema the gate refuses with. Replacements are named only for
 spellings with an unambiguous meaning (`P1` is the top of any ladder it appeared in, `P2` is ordinary work,
 `P3` is what can wait); `urgent`, `medium` or a number would be the package's opinion of someone else's scale.
 
 ### Task category
 
-`stitchdevkit/quality/task-category` exports the pure Zod `TaskCategorySchema`, the type
+`stitchdevkit/quality/backlog/browser` exports the pure Zod `TaskCategorySchema`, the type
 `TaskCategory`, `TASK_CATEGORIES` and `TASK_CATEGORY_REPLACEMENTS`. The module does not import Node;
 the browser board and the backlog checker use one schema.
 
@@ -406,7 +406,7 @@ tautology as `owner: <this repo>`).
 ## Complete identity and privacy policy
 
 The portable `participantSchema(policy)` is the shared reader/writer/validator contract.
-`stitchdevkit/quality/participant-identity` exports `ParticipantModelSchema` for
+`stitchdevkit/quality/backlog/browser` (and `stitchdevkit/quality/backlog`) exports `ParticipantModelSchema` for
 consumer ingress and `participantModelStateOf` to tell `known`, `unknown` and `absent` apart.
 The schema accepts an exact runtime name string or `''`, fills in no default and does not
 transform the input. `participantModelStateOf(undefined)` returns `absent`, `''`
@@ -576,9 +576,9 @@ the absence of findings on an old backlog does not by itself prove the rule work
 
 ## The task body — two scales, evidence under the tick
 
-A consumer reads a document's header with the same code as the check: `stitchdevkit/quality/frontmatter` exports `frontmatterHeader` and `splitFrontmatter`.
+A consumer reads a document's header with the same code as the check: `stitchdevkit/quality/backlog/browser` exports `frontmatterHeader` and `splitFrontmatter`.
 
-The header is checked by the schema, the body by `stitchdevkit/quality/task-body`: `parseTaskBody(text, vocabulary)`
+The header is checked by the schema, the body by `stitchdevkit/quality/backlog/browser`: `parseTaskBody(text, vocabulary)`
 returns the items of the plan and the acceptance with their state — open, done, moved (`moved`), rejected
 (`rejected`) — the fields under an item by canonical keys (`done`, `verified`, `otherwise`,
 `rollout`: indented lines, the label only at the start of a line), the outcome lines under the item
@@ -602,7 +602,7 @@ The core speaks in canonical keys; the words come from the vocabulary the passpo
 | `placeholders`, `transferStopWords`, `absentModel` | placeholder words, stop words of a transfer condition, "model unknown" phrases |
 
 - **Ready vocabularies are data**, `packages/sdk/quality/src/locales/en.ts` and `ru.ts`, read by
-  `stitchdevkit/quality/document-vocabulary` (`documentVocabulary(declaration)`). A label is a string or a
+  `stitchdevkit/quality/backlog/browser` (`documentVocabulary(declaration)`). A label is a string or a
   list of spellings; the first is what the writer writes and the refusal quotes. In `ru` the headings `Plan`, `Acceptance`, `Result`
   are spellings of the same section: that is how the earlier template of Russian backlogs wrote them.
 - **A declaration of its own** is an object with every label key and `placeholders`; two labels of one group with one
@@ -641,7 +641,7 @@ The consumer has no third list either: a band of "other" items in the panel is a
 `taskBodySince`, not the shape of a new task; in a task that owes the shape, such an item is named by the gate.
 
 Finished Markdown can be checked before its first write through
-`inspectDocumentBody({ root, file, markdown })` from `stitchdevkit/quality/task-body-document`.
+`inspectDocumentBody({ root, file, markdown })` from `stitchdevkit/quality/backlog`.
 An explicit `root` sets the passport of the checkout being checked. The path `file` gives the stage and stays
 relative to the checkout in every finding. A line number refers to the Markdown passed in.
 The resolution of `layout.backlogRoots` takes into account the not yet created directories of the future task. The call
@@ -693,14 +693,14 @@ has not adopted the shape.
 The grammar as data lives in `packages/sdk/quality/test/fixtures/backlog-conformance.ts` and
 `task-relations-conformance.ts`: this is the repository's test corpus, not a package export (no
 consumer imported or copied it; a reader that needs the grammar takes
-`stitchdevkit/quality/backlog-reference` and `task-relations`). The expected side is written by hand;
+`stitchdevkit/quality/backlog/browser`). The expected side is written by hand;
 one generated by the parser would pin the parser's agreement with itself, and a defect would travel to the
 second reader as a specification.
 
 ## Epoch journals — a neighbouring mode
 
 `devkit-quality epochs [root]` checks the journals of `docs/epochs/` with the same parse the
-other journal readers use (`stitchdevkit/epoch-journal`), and adds the one
+other journal readers use (`stitchdevkit/primitives`), and adds the one
 rule that needs the repository around it: a task named in a slice of the active journal exists in
 one of the backlog's stages (the reference is parsed by this contract's grammar; a task of another
 repository is counted but not resolved). `--due` prints JSON and answers with an exit code: `0` — the deadline
@@ -739,7 +739,7 @@ with the current findings; the absence of an observation on a control input stay
 
 A repository declares `rules.rawArtifactRegistry` in `.passport.json` or passes
 `--raw-artifact-registry <repository-relative-json>` to the `backlog` mode. The public contract
-`stitchdevkit/quality/registered-raw-artifact-contract` describes `schemaVersion: 1`, optional
+in `stitchdevkit/quality/policy` (`RawArtifactRegistrySchema` / `RegisteredRawArtifactSchema`) describes `schemaVersion: 1`, optional
 directories `roots` (belonging to external content checks, `validate:content`) and `files`
 with exact `path` and `sha256`. The boundary is drawn apart on purpose: `validate:content` may rely on
 `roots`, while `backlog` never grants directories exemptions and checks only the exact
@@ -797,7 +797,7 @@ bytes match, not a person's identity. The public schema and an example are in th
 
 ## The task waiting contract
 
-The `waiting-on` grammar belongs to the public `stitchdevkit/quality/task-waiting-on`.
+The `waiting-on` grammar belongs to the public `stitchdevkit/quality/backlog/browser`.
 `TaskWaitingOnSchema` is the strict schema of an element, and `readTaskWaitingOn` reads YAML frontmatter
 without Markdown fences. Admissible are who `owner | session | event | task`, a non-empty what after
 trim of up to 300 characters, and optional string address/detail/since/recorded/until; detail up to 1000.
@@ -808,7 +808,7 @@ rejected keeps index/raw/issues. Errors of the whole document are in errors. The
 blocks readiness regardless of the number of correct elements. Raw is the original YAML text,
 not an object: the diagnostics are serialized for alias/cyclic inputs too. Parser positions start
 at one inside the header passed in; the backlog adapter adds the opening Markdown fence.
-The corpus `quality/task-waiting-on-conformance` is one for public readers and for writers' admission.
+The corpus `TASK_WAITING_ON_CONFORMANCE` in `stitchdevkit/quality/backlog/browser` is one for public readers and for writers' admission.
 
 The new backlog lane reads the original bytes before automatic formatting. A closed archive
 enters unsettleable and is not rewritten. The on-disk stampDocument, appendParticipant and

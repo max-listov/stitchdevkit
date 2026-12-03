@@ -224,7 +224,78 @@ describe('a tree outside its stage', () => {
       moved: [{ from: 'lock.toml', to: '.env', sameBytes: false }],
     });
     await put(source, '.env', 'x');
-    expect((await cli(root)).text).toContain('.env: forbidden path in the tree');
+    const result = await cli(root);
+    expect(result.code).toBe(1);
+    expect(result.text).toContain('.env: forbidden path in the tree');
+    expect(result.text).toContain('.env: forbidden path cannot be a move target');
+  });
+
+  test('an untouched forbidden baseline file passes alongside an allowed move', async () => {
+    const { root } = await fixture({
+      forbidden: ['src/protected.ts', '.env', 'ecosystem*.cjs'],
+    });
+    const result = await cli(root);
+    expect(result.code).toBe(0);
+    expect(result.text).toContain('inside the stage of 2026-11-01-schema.md');
+  });
+
+  test('declaring a forbidden file in removed is rejected whether absent or still present', async () => {
+    const { root, source } = await fixture({
+      forbidden: ['board.ts'],
+      removed: ['board.ts'],
+    });
+    const removedResult = await cli(root);
+    expect(removedResult.code).toBe(1);
+    expect(removedResult.text).toContain(
+      'board.ts: forbidden path cannot be removed by the stage',
+    );
+    await put(source, 'board.ts', baseline);
+    const presentResult = await cli(root);
+    expect(presentResult.code).toBe(1);
+    expect(presentResult.text).toContain(
+      'board.ts: forbidden path cannot be removed by the stage',
+    );
+    expect(presentResult.text).toContain(
+      'board.ts: removed by the stage and still present',
+    );
+  });
+
+  test('declaring a forbidden move source is rejected whether moved away or still present', async () => {
+    const { root, source } = await fixture({
+      forbidden: ['lock.toml'],
+    });
+    const movedResult = await cli(root);
+    expect(movedResult.code).toBe(1);
+    expect(movedResult.text).toContain(
+      'lock.toml: forbidden path cannot be moved by the stage',
+    );
+    await put(source, 'lock.toml', baseline);
+    const presentResult = await cli(root);
+    expect(presentResult.code).toBe(1);
+    expect(presentResult.text).toContain(
+      'lock.toml: forbidden path cannot be moved by the stage',
+    );
+    expect(presentResult.text).toContain('lock.toml: moved and still present');
+  });
+
+  test('declaring a forbidden move target is rejected even when missing or matching baseline', async () => {
+    const missingTarget = await fixture({
+      moved: [{ from: 'lock.toml', to: '.env', sameBytes: false }],
+    });
+    const missingResult = await cli(missingTarget.root);
+    expect(missingResult.code).toBe(1);
+    expect(missingResult.text).toContain('.env: forbidden path cannot be a move target');
+    expect(missingResult.text).toContain('.env: moved here and missing');
+
+    const baselineTarget = await fixture({
+      forbidden: ['src/protected.ts'],
+      moved: [{ from: 'lock.toml', to: 'src/protected.ts', sameBytes: true }],
+    });
+    const baselineResult = await cli(baselineTarget.root);
+    expect(baselineResult.code).toBe(1);
+    expect(baselineResult.text).toContain(
+      'src/protected.ts: forbidden path cannot be a move target',
+    );
   });
 
   test('a link in place of a protected file is a change, and a loop does not stop the check', async () => {

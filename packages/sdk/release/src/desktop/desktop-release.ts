@@ -3,6 +3,7 @@ import path from 'node:path';
 import { writeFileAtomic } from 'stitchkit/files';
 import { ignoreMissing, lstatOrNull, orNullWhenAbsent } from '../../../src/index.ts';
 import { withRunScratch } from '../../../src/run-scratch.ts';
+import { assertOfflineProfileHolds, runOfflineSmoke } from './desktop-offline-smoke.ts';
 import {
   type DesktopRelease,
   type PreparedDesktopUpdate,
@@ -188,6 +189,8 @@ export async function prepareDesktopUpdate(input: {
       ],
       timeoutMs: QUERY_TIMEOUT_MS,
     });
+  /* Proved before the build, so a Mac whose sandbox does not hold refuses in seconds. */
+  await assertOfflineProfileHolds(run);
   write(
     `→ desktop: ${declaration.id} ${version} for ${input.channel} (${channelUrl}), source ${sourceSha.slice(0, 12)}`,
   );
@@ -251,6 +254,15 @@ export async function prepareDesktopUpdate(input: {
       run,
     });
     write('→ desktop: the unpacked package verifies as the bundle did');
+    const smoke = await runOfflineSmoke({
+      release: input.release,
+      appPath: unpackedApp,
+      scratch: work,
+      run,
+    });
+    write(
+      `→ desktop: the unpacked application started offline in ${smoke.durationMs} ms`,
+    );
 
     await requireStep(
       run,
@@ -269,7 +281,7 @@ export async function prepareDesktopUpdate(input: {
 
     const packageStat = await stat(packagePath);
     const receipt = PreparedDesktopUpdateSchema.parse({
-      schema: 'desktop-prepared-update/v1',
+      schema: 'desktop-prepared-update/v2',
       applicationId: declaration.id,
       channel: input.channel,
       channelUrl,
@@ -282,6 +294,7 @@ export async function prepareDesktopUpdate(input: {
       totalBytes: packageStat.size,
       signature,
       notarized,
+      smoke: { offline: true, durationMs: smoke.durationMs },
     } satisfies PreparedDesktopUpdate);
 
     await mkdir(input.outputDirectory, { recursive: true });
@@ -305,7 +318,17 @@ export async function prepareDesktopUpdate(input: {
 
 /** A receipt and its package, refused when the bytes are not the ones that were signed. */
 export async function loadPreparedDesktopUpdate(receiptPath: string) {
-  const receipt = PreparedDesktopUpdateSchema.parse(await Bun.file(receiptPath).json());
+  const raw: unknown = await Bun.file(receiptPath).json();
+  if (
+    typeof raw === 'object' &&
+    raw !== null &&
+    'schema' in raw &&
+    raw.schema === 'desktop-prepared-update/v1'
+  )
+    throw new Error(
+      `desktop-release-smoke-missing: ${receiptPath} was prepared before the offline start was part of prepare; prepare it again`,
+    );
+  const receipt = PreparedDesktopUpdateSchema.parse(raw);
   const packagePath = path.join(path.dirname(receiptPath), receipt.packageFile);
   if (
     !(await Bun.file(packagePath).exists()) ||

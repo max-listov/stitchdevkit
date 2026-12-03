@@ -63,7 +63,7 @@ async function released(): Promise<string> {
     'src/unread.bin': 'x\n',
     'test/a.test.ts': "import { a } from '../src/a.ts';\nexport const subject = a;\n",
     'test/b.test.ts': "import { b } from '../src/b.ts';\nexport const subject = b;\n",
-    'test/data.test.ts': "export const file = 'data.json';\n",
+    'test/data.test.ts': "export const file = '../src/data.json';\n",
     'structure/tree.test.ts': 'export const reads = "the tree";\n',
     'tools/gates.ts': "#!/usr/bin/env bun\nimport './helper.ts';\n",
     'tools/helper.ts': 'export const helper = 1;\n',
@@ -343,4 +343,264 @@ test('the tests of a stage do not inherit what the stage was told to run', () =>
   const environment = isolatedTestEnvironment(inherited, '/scratch');
   expect(environment[GATE_SELECTION_FILE_ENVIRONMENT]).toBeUndefined();
   expect(environment.KEPT).toBe('1');
+});
+
+test('an orphan TypeScript file or a file named only by one forces a whole run despite always-run tests', async () => {
+  const root = await released();
+  await writeFile(
+    path.join(root, 'src/orphan.ts'),
+    "export const selfRef = 'src/orphan.ts';\n",
+  );
+  expect(await resolve(root)).toEqual({
+    mode: 'full',
+    reason: 'src/orphan.ts changed, and no test reaches it',
+  });
+
+  // A bare basename mention in another directory does not count as reaching a TypeScript source.
+  await writeFile(
+    path.join(root, 'test/a.test.ts'),
+    "import { a } from '../src/a.ts';\nexport const note = 'orphan.ts';\nexport const subject = a;\n",
+  );
+  expect(await resolve(root)).toEqual({
+    mode: 'full',
+    reason: 'src/orphan.ts changed, and no test reaches it',
+  });
+
+  // A non-TS file named only by an unreached source still forces a whole run.
+  const orphanDataRoot = await released();
+  await writeFile(
+    path.join(orphanDataRoot, 'src/orphan-reader.ts'),
+    "export const fixture = './orphan-data.json';\n",
+  );
+  await writeFile(path.join(orphanDataRoot, 'src/orphan-data.json'), '{"v":1}\n');
+  await git(orphanDataRoot, 'add', '.');
+  await git(
+    orphanDataRoot,
+    '-c',
+    'user.name=fixture',
+    '-c',
+    'user.email=fixture@example.invalid',
+    'commit',
+    '--quiet',
+    '-m',
+    'add-orphan-data',
+  );
+  await git(orphanDataRoot, 'tag', 'v1.2.1');
+  await writeFile(path.join(orphanDataRoot, 'src/orphan-data.json'), '{"v":2}\n');
+  expect(await resolve(orphanDataRoot)).toEqual({
+    mode: 'full',
+    reason: 'src/orphan-data.json changed, and no test reaches it',
+  });
+});
+
+test('a TypeScript CLI referenced by resolved string path selects its caller, and always-run imports stay selective', async () => {
+  const root = await released();
+  await writeFile(path.join(root, 'src/tool-cli.ts'), 'export const tool = 1;\n');
+  await writeFile(path.join(root, 'src/root-cli.ts'), 'export const rootCli = 1;\n');
+  await writeFile(
+    path.join(root, 'src/tree-helper.ts'),
+    'export const treeHelper = 1;\n',
+  );
+  await writeFile(
+    path.join(root, 'test/cli.test.ts'),
+    [
+      "const relativeCli = '../src/tool-cli.ts';",
+      "const repoCli = 'src/root-cli.ts';",
+      'export const paths = [relativeCli, repoCli];',
+    ].join('\n'),
+  );
+  await writeFile(
+    path.join(root, 'structure/tree.test.ts'),
+    "import { treeHelper } from '../src/tree-helper.ts';\nexport const reads = treeHelper;\n",
+  );
+  await git(root, 'add', '.');
+  await git(
+    root,
+    '-c',
+    'user.name=fixture',
+    '-c',
+    'user.email=fixture@example.invalid',
+    'commit',
+    '--quiet',
+    '-m',
+    'add-cli-and-always-run-helper',
+  );
+  await git(root, 'tag', 'v1.2.1');
+
+  // Relative path reference selects the calling test in selective mode.
+  await writeFile(path.join(root, 'src/tool-cli.ts'), 'export const tool = 2;\n');
+  expect(selected(await resolve(root))).toEqual([
+    'structure/tree.test.ts',
+    'test/cli.test.ts',
+  ]);
+  await writeFile(path.join(root, 'src/tool-cli.ts'), 'export const tool = 1;\n');
+
+  // Repo-relative path reference also selects the calling test in selective mode.
+  await writeFile(path.join(root, 'src/root-cli.ts'), 'export const rootCli = 2;\n');
+  expect(selected(await resolve(root))).toEqual([
+    'structure/tree.test.ts',
+    'test/cli.test.ts',
+  ]);
+  await writeFile(path.join(root, 'src/root-cli.ts'), 'export const rootCli = 1;\n');
+
+  // A file imported only by an always-run test stays selective rather than forcing full.
+  await writeFile(
+    path.join(root, 'src/tree-helper.ts'),
+    'export const treeHelper = 2;\n',
+  );
+  expect(selected(await resolve(root))).toEqual(['structure/tree.test.ts']);
+  await writeFile(
+    path.join(root, 'src/tree-helper.ts'),
+    'export const treeHelper = 1;\n',
+  );
+
+  // Normal imported module stays exact selective.
+  await writeFile(path.join(root, 'src/b.ts'), 'export const b = 99;\n');
+  expect(selected(await resolve(root))).toEqual([
+    'structure/tree.test.ts',
+    'test/b.test.ts',
+  ]);
+  await writeFile(path.join(root, 'src/b.ts'), 'export const b = 2;\n');
+
+  // A CLI referenced only by an orphan helper (no test imports it) still forces a whole run.
+  await writeFile(path.join(root, 'src/orphan-cli.ts'), 'export const cli = 1;\n');
+  await writeFile(
+    path.join(root, 'src/unused-helper.ts'),
+    "export const entry = './orphan-cli.ts';\n",
+  );
+  await git(root, 'add', '.');
+  await git(
+    root,
+    '-c',
+    'user.name=fixture',
+    '-c',
+    'user.email=fixture@example.invalid',
+    'commit',
+    '--quiet',
+    '-m',
+    'add-orphan-cli-helper',
+  );
+  await git(root, 'tag', 'v1.2.2');
+  await writeFile(path.join(root, 'src/orphan-cli.ts'), 'export const cli = 2;\n');
+  expect(await resolve(root)).toEqual({
+    mode: 'full',
+    reason: 'src/orphan-cli.ts changed, and no test reaches it',
+  });
+});
+
+test('non-TypeScript files with equal basenames in different directories are linked by path, never by bare basename', async () => {
+  const root = await released();
+  await mkdir(path.join(root, 'fixtures'), { recursive: true });
+  await mkdir(path.join(root, 'production'), { recursive: true });
+  await writeFile(path.join(root, 'fixtures/config.json'), '{"env":"fixture"}\n');
+  await writeFile(path.join(root, 'production/config.json'), '{"env":"prod"}\n');
+  await writeFile(
+    path.join(root, 'test/config.test.ts'),
+    [
+      "import { a } from '../src/a.ts';",
+      "export const fixturePath = '../fixtures/config.json';",
+      "export const repoFixturePath = 'fixtures/config.json';",
+      'export const subject = a;',
+    ].join('\n'),
+  );
+  await writeFile(
+    path.join(root, 'test/bare-name.test.ts'),
+    "export const bareName = 'config.json';\n",
+  );
+  await git(root, 'add', '.');
+  await git(
+    root,
+    '-c',
+    'user.name=fixture',
+    '-c',
+    'user.email=fixture@example.invalid',
+    'commit',
+    '--quiet',
+    '-m',
+    'add-two-configs',
+  );
+  await git(root, 'tag', 'v1.2.1');
+
+  /* Negative control: editing production/config.json must NOT match fixtures/config.json or bare 'config.json'. */
+  await writeFile(path.join(root, 'production/config.json'), '{"env":"prod-v2"}\n');
+  expect(await resolve(root)).toEqual({
+    mode: 'full',
+    reason: 'production/config.json changed, and no test imports or names it',
+  });
+  await writeFile(path.join(root, 'production/config.json'), '{"env":"prod"}\n');
+
+  /* Positive control (direct path reference): editing fixtures/config.json selects only test/config.test.ts, not bare-name.test.ts. */
+  await writeFile(path.join(root, 'fixtures/config.json'), '{"env":"fixture-v2"}\n');
+  expect(selected(await resolve(root))).toEqual([
+    'structure/tree.test.ts',
+    'test/config.test.ts',
+  ]);
+  await writeFile(path.join(root, 'fixtures/config.json'), '{"env":"fixture"}\n');
+
+  /* Positive control (TS import): editing src/a.ts selects test/a.test.ts and test/config.test.ts. */
+  await writeFile(path.join(root, 'src/a.ts'), 'export const a = 42;\n');
+  expect(selected(await resolve(root))).toEqual([
+    'structure/tree.test.ts',
+    'test/a.test.ts',
+    'test/config.test.ts',
+  ]);
+  await writeFile(
+    path.join(root, 'src/a.ts'),
+    "import { shared } from './shared.ts';\nexport const a = shared;\n",
+  );
+
+  /* Same-directory bare filename without ./ does NOT link; explicit ./ relative path DOES link. */
+  await writeFile(
+    path.join(root, 'production/bare-reader.ts'),
+    "export const bare = 'config.json';\n",
+  );
+  await writeFile(
+    path.join(root, 'test/prod-bare.test.ts'),
+    "import { bare } from '../production/bare-reader.ts';\nexport const x = bare;\n",
+  );
+  await git(root, 'add', '.');
+  await git(
+    root,
+    '-c',
+    'user.name=fixture',
+    '-c',
+    'user.email=fixture@example.invalid',
+    'commit',
+    '--quiet',
+    '-m',
+    'add-bare-reader',
+  );
+  await git(root, 'tag', 'v1.2.2');
+  const rulesWithProd: GateSelectionRules = {
+    ...rules,
+    sources: [...rules.sources, 'production/**/*.ts'],
+  };
+  await writeFile(path.join(root, 'production/config.json'), '{"env":"prod-v3"}\n');
+  expect(
+    await resolveGateSelection({ root, rules: rulesWithProd, environment: {} }),
+  ).toEqual({
+    mode: 'full',
+    reason: 'production/config.json changed, and no test imports or names it',
+  });
+  await writeFile(
+    path.join(root, 'production/bare-reader.ts'),
+    "export const rel = './config.json';\n",
+  );
+  await git(root, 'add', 'production/bare-reader.ts');
+  await git(
+    root,
+    '-c',
+    'user.name=fixture',
+    '-c',
+    'user.email=fixture@example.invalid',
+    'commit',
+    '--quiet',
+    '-m',
+    'use-explicit-relative',
+  );
+  await git(root, 'tag', 'v1.2.3');
+  await writeFile(path.join(root, 'production/config.json'), '{"env":"prod-v4"}\n');
+  expect(
+    selected(await resolveGateSelection({ root, rules: rulesWithProd, environment: {} })),
+  ).toEqual(['structure/tree.test.ts', 'test/prod-bare.test.ts']);
 });

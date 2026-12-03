@@ -42,22 +42,21 @@ the current form is described here.
 
 | module | what it holds | what it pulls in |
 | --- | --- | --- |
-| `stitchdevkit/quality/passport-schema` | all schemas and constants, including `PassportSchema` | only `zod` |
-| `stitchdevkit/quality/passport` | reading the file, matching identity against the origin, derived values | `node:fs`, `node:child_process`, `node:path` |
+| `stitchdevkit/quality/backlog/browser` | browser-safe schemas and constants, including `PassportSchema`, `PassportCatalogSchema`, `PassportRulesSchema` and `PASSPORT_FILE` | only `zod` (zero `node:` imports) |
+| `stitchdevkit/quality/passport` | reading the file, presentation asset verification, matching identity against the origin, layout/domain/rules schemas and derived values | `node:fs`, `node:child_process`, `node:path` |
 
 The boundary exists because a consumer reads the declaration on the Node side, while it carries the
-`domain` and `source` blocks into a package that is built **for the browser as well**. While the
-schemas lived next to the reading, importing them pulled `node:child_process` and `node:fs` into the
+passport schemas into a package that is built **for the browser as well**. While the
+schemas lived only next to the reading, importing them pulled `node:child_process` and `node:fs` into the
 browser bundle, and the consumer was left carrying the blocks as unchecked JSON with a type taken by
 `import type` — a contract on one side of the boundary and prose on the other. Research drew the same
 boundary earlier (`research-contract-schema`).
 
-The layout is split the same way: `repository-layout-schema` carries the schemas and the default
-values, `repository-layout` resolves the roots by walking directories.
-
-The schemas are **not re-exported** from the reading modules. Two paths to one binding are a second
-name, which the suite forbids everywhere; DevKit carries no compatibility layers by construction, and
-the break is named in `packages/sdk/CONSUMER_BREAKING_CHANGES.md`.
+The internal modules stay split the same way: `passport-schema.ts` and `repository-layout-schema.ts`
+carry pure Zod schemas and defaults, while `passport.ts` and `repository-layout.ts` resolve files on
+disk; the public package exposes the browser-safe subset through `stitchdevkit/quality/backlog/browser`
+and the full Node passport surface through `stitchdevkit/quality/passport` (see
+`packages/sdk/CONSUMER_BREAKING_CHANGES.md` for past subpath consolidations).
 
 ## Sections
 
@@ -165,9 +164,8 @@ to a real path inside the repository root. The reader checks the signature of a 
 admits only static markup without script, event handlers, embedded/external content, style and
 external references; `xmlns` and `xmlns:xlink` declarations with the standard W3C addresses are
 allowed, because without them an SVG does not open as an image.
-The schema is available from `stitchdevkit/quality/passport-schema`, and the file check from
-`stitchdevkit/quality/passport-presentation` (`readProjectPresentationAsset` returns the checked bytes
-and the `mediaType`). The node reads the `presentation` of the active release's passport with a
+The schema (`ProjectPresentationSchema`) and the file check (`readProjectPresentationAsset`, returning
+the checked bytes and the `mediaType`) are both exported from `stitchdevkit/quality/passport`. The node reads the `presentation` of the active release's passport with a
 narrow reader (`presentationFromPassport`) and shows the face in `apps list --json` and
 `host-apps-snapshot` ([host-apps-operator.md](./host-apps-operator.md#the-face-of-a-deployment),
 "The face of a deployment"); a sparse site release carries the image in its own tree. An old passport
@@ -342,8 +340,10 @@ the `source` block of a private half. An absent policy is not an answer, and a g
 what the product thinks of itself. For a public product they live in the private half.
 
 One product then speaks about itself in two files: the consumer reads both halves with the declaration
-schema and decides itself how to merge them. DevKit provides no merge — it had no consumer, and the
-function was removed together with the `stitchdevkit/quality/passport-offer` subpath.
+schema and decides itself how to merge them.
+
+> Historical note: DevKit provides no merge — it had no consumer, and the function was removed together
+> with the former `stitchdevkit/quality/passport-offer` subpath.
 
 ### `domain.orderSource.registry` — where the orders themselves lie
 

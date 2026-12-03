@@ -156,12 +156,18 @@ export async function inspectStageTree(input: {
   for (const file of stage.required)
     if (!present.has(file)) findings.push(`${file}: required by the stage and missing`);
   for (const file of stage.removed) {
+    if (matchesAny(stage.forbidden, file))
+      findings.push(`${file}: forbidden path cannot be removed by the stage`);
     if (!baseline.has(file))
       findings.push(`${file}: removed by the stage, not in the manifest`);
     if (present.has(file))
       findings.push(`${file}: removed by the stage and still present`);
   }
   for (const move of stage.moved) {
+    if (matchesAny(stage.forbidden, move.from))
+      findings.push(`${move.from}: forbidden path cannot be moved by the stage`);
+    if (matchesAny(stage.forbidden, move.to))
+      findings.push(`${move.to}: forbidden path cannot be a move target`);
     if (!baseline.has(move.from))
       findings.push(`${move.from}: moved by the stage, not in the manifest`);
     if (present.has(move.from)) findings.push(`${move.from}: moved and still present`);

@@ -178,7 +178,8 @@ describe('private package portability', () => {
         "runtime:createBunRuntimeAdapter({packageFile:'package.json',lockfile:'bun.lock'}),",
         'processSupervisor:createPm2Supervisor({}),',
         "commands:{gates:{executable:'bun',args:['run','gates']},install:{executable:'bun',args:['install']},build:{executable:'bun',args:['run','build']}},",
-        "candidate:{ttlSeconds:86400,identityFiles:['bun.lock']},",
+        /* The runner takes stitchdevkit from scripts/release, whose lock the identity names (release-runner-lock-unbound). */
+        "candidate:{ttlSeconds:86400,identityFiles:['bun.lock','scripts/release/bun.lock']},",
         "runtimeErrorSignals:{errorLog:['\\\\bReferenceError\\\\b'],combinedLog:[]},",
         "processes:[{name:'fixture',cwd:'apps/api',executable:'apps/api/index.js',outputs:['apps/api'],stateRootEnv:[],logs:{out:'logs/out.log',error:'logs/error.log',combined:'logs/combined.log'}}],",
         "probes:[],recovery:{verificationFailure:{withoutDatabaseChanges:'rollback',withDatabaseChanges:'manual'}}",

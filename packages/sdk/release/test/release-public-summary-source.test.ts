@@ -11,6 +11,7 @@ import { ReleaseInvocationFailure } from '../src/transports/invocation-failure.t
 import { readReleasePublicSummary } from '../src/transports/release-public-summary.ts';
 import { resolveReleaseSource } from '../src/transports/snapshot.ts';
 import { createLoopbackDeployFixture } from './fixtures/loopback-host.ts';
+import { openSshStandIn } from './fixtures/openssh-stand-in.ts';
 import {
   PRIVATE_SUMMARY_CONTROL,
   PUBLIC_SUMMARY,
@@ -144,14 +145,11 @@ for (const lostObservation of [false, true])
     if (lostObservation)
       await writeFile(
         fixture.executables.ssh,
-        `#!/usr/bin/env bash
-set -euo pipefail
-if [[ "$2" == *release-launcher.sh* ]]; then
+        openSshStandIn(`if [[ "$2" == *release-launcher.sh* ]]; then
   echo 'fixture launch observation unavailable' >&2
   exit 42
 fi
-exec bash -c "$2"
-`,
+exec bash -c "$2"`),
       );
     await writeFile(path.join(fixture.projectRoot, 'dirty.txt'), 'CLI failing snapshot');
     const invocationId = randomUUID();

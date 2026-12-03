@@ -5,16 +5,19 @@ import { writeFileExactMode } from 'stitchdevkit';
 import { runNativeCommand } from 'stitchkit/process';
 import { configured } from './fixtures/node-update-node.ts';
 
-test('headless delivery requires BatchMode for metadata and selected-object SSH, with no shell startup files', async () => {
+test('headless delivery requires BatchMode and refused forwarding for metadata and selected-object SSH, with no shell startup files', async () => {
   const node = await configured();
   const binRoot = path.join(node.root, 'tools');
   const log = path.join(node.root, 'transport.jsonl');
   await mkdir(binRoot);
   const ssh = path.join(binRoot, 'ssh');
   const rsync = path.join(binRoot, 'rsync');
-  const prelude = `#!/usr/bin/python3\nimport sys,shlex,json,pathlib,shutil\nargs=sys.argv[1:]\nwith open(${JSON.stringify(log)},'a') as log: log.write(json.dumps({'tool':pathlib.Path(sys.argv[0]).name,'args':args})+'\\n')\n`;
+  const prelude = `#!/usr/bin/python3\nimport sys,shlex,json,pathlib,shutil\nargs=sys.argv[1:]\nwith open(${JSON.stringify(log)},'a') as log: log.write(json.dumps({'tool':pathlib.Path(sys.argv[0]).name,'args':args})+'\\n')\nrequired={'BatchMode=yes','ConnectTimeout=10','ForwardAgent=no','ForwardX11=no','ClearAllForwardings=yes','GSSAPIDelegateCredentials=no','Tunnel=no','ControlMaster=auto'}\n`;
+  /* The options come before the host, as OpenSSH reads them; the remote command is the last argument. */
   const sshScript = `${prelude}
-if args[:4] != ['-o','BatchMode=yes','-o','ConnectTimeout=10']: sys.exit(41)
+options=[]
+while args[:1] == ['-o']: options.append(args[1]); args=args[2:]
+if args[:1] != ['--'] or not required <= set(options): sys.exit(41)
 command=shlex.split(args[-1])
 if command[:2] != ['/bin/cat','--']: sys.exit(42)
 sys.stdout.buffer.write(pathlib.Path(command[2]).read_bytes())
@@ -25,7 +28,7 @@ sys.stdout.buffer.write(pathlib.Path(command[2]).read_bytes())
     `${prelude}
 if '--rsh' not in args: sys.exit(43)
 rsh=shlex.split(args[args.index('--rsh')+1])
-if rsh != [${JSON.stringify(ssh)},'-o','BatchMode=yes','-o','ConnectTimeout=10']: sys.exit(44)
+if rsh[0] != ${JSON.stringify(ssh)} or rsh[1::2] != ['-o']*len(rsh[1::2]) or not required <= set(rsh[2::2]): sys.exit(44)
 root=pathlib.Path(args[-2].split(':',1)[1]); destination=pathlib.Path(args[-1])
 for relative in sys.stdin.buffer.read().decode().split('\\0'):
  if not relative: continue

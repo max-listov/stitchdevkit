@@ -3,13 +3,15 @@ import type { ReleaseObservationIdentity } from '../contract/observation.ts';
 import { type CapturedCommand, runStageCommand } from '../engine/command.ts';
 import { describeFailure } from '../terminal/failure-text.ts';
 import { buildRemoteShellCommand } from '../transports/remote-shell.ts';
-import type {
-  EpochBaseline,
-  EpochOpenRequest,
-  EpochOpenResult,
-  ExtraLogDeclaration,
-  ResetOutcome,
-  ResetPreview,
+import { type SshTarget, targetSsh } from '../transports/target-ssh.ts';
+import {
+  describeBaselineIdentityMismatch,
+  type EpochBaseline,
+  type EpochOpenRequest,
+  type EpochOpenResult,
+  type ExtraLogDeclaration,
+  type ResetOutcome,
+  type ResetPreview,
 } from './baseline-contract.ts';
 import {
   type NodeEpochRefusalCode,
@@ -86,7 +88,8 @@ function parseResponse(stdout: string): NodeEpochResponse | null {
 }
 
 interface SshEpochTransportInput {
-  sshHost: string;
+  /** The host as the release declaration names it, with its agent policy. */
+  target: SshTarget;
   /** Directory the ssh client runs in. */
   cwd: string;
   ssh?: string;
@@ -105,44 +108,38 @@ interface SshEpochTransportInput {
  */
 export function sshEpochTransport(input: SshEpochTransportInput): EpochTransport {
   return async (request) => {
+    const host = input.target.sshHost;
+    const remote = await targetSsh({
+      ssh: input.ssh ?? 'ssh',
+      target: input.target,
+      remote: buildRemoteShellCommand([
+        input.command ?? 'node-epoch',
+        ...nodeEpochArguments(request),
+      ]),
+      headless: { connectTimeoutSeconds: CONNECT_TIMEOUT_SECONDS },
+    });
     let outcome: CapturedCommand;
     try {
       outcome = await runStageCommand({
-        command: input.ssh ?? 'ssh',
-        args: [
-          '-o',
-          'BatchMode=yes',
-          '-o',
-          `ConnectTimeout=${CONNECT_TIMEOUT_SECONDS}`,
-          '--',
-          input.sshHost,
-          buildRemoteShellCommand([
-            input.command ?? 'node-epoch',
-            ...nodeEpochArguments(request),
-          ]),
-        ],
+        command: remote.command,
+        args: remote.args,
         cwd: input.cwd,
         timeoutMs: input.timeoutMs ?? timeoutFor(request),
-        descendants: {
-          leave:
-            'an ssh ControlPersist master from the operator configuration serves the next connection',
-        },
+        descendants: remote.descendants,
         output: { capture: { maxBytes: MAX_RESPONSE_BYTES }, exit: 'judge' },
       });
     } catch (cause) {
       if (overranCommandBound(cause, 'timeout'))
-        throw new EpochRemoteError('node-timeout', `${request.op} on ${input.sshHost}`, {
+        throw new EpochRemoteError('node-timeout', `${request.op} on ${host}`, {
           cause,
         });
       if (overranCommandBound(cause, 'output-budget'))
-        throw new EpochRemoteError(
-          'node-output-too-large',
-          `${request.op} on ${input.sshHost}`,
-          { cause },
-        );
+        throw new EpochRemoteError('node-output-too-large', `${request.op} on ${host}`, {
+          cause,
+        });
       throw new EpochRemoteError(
         'node-unreachable',
-        `${input.sshHost}: ${describeFailure(cause)}`,
+        `${host}: ${describeFailure(cause)}`,
         { cause },
       );
     }
@@ -151,11 +148,11 @@ export function sshEpochTransport(input: SshEpochTransportInput): EpochTransport
     if (outcome.exitCode !== 0)
       throw new EpochRemoteError(
         'node-unreachable',
-        `${input.sshHost} exited ${outcome.exitCode}: ${outcome.stderr.slice(-STDERR_TAIL_CHARS)}`,
+        `${host} exited ${outcome.exitCode}: ${outcome.stderr.slice(-STDERR_TAIL_CHARS)}`,
       );
     throw new EpochRemoteError(
       'malformed-response',
-      `${request.op} on ${input.sshHost} answered something that is not a node-epoch response`,
+      `${request.op} on ${host} answered something that is not a node-epoch response`,
     );
   };
 }
@@ -176,6 +173,15 @@ function isResultOf<Schema extends NodeEpochResult['schema']>(
   schema: Schema,
 ): result is Extract<NodeEpochResult, { schema: Schema }> {
   return result.schema === schema;
+}
+
+function assertBaselineIdentity(
+  baseline: EpochBaseline,
+  expected: ReleaseObservationIdentity,
+): void {
+  const mismatch = describeBaselineIdentityMismatch(baseline, expected);
+  if (mismatch !== null)
+    throw new EpochNodeRefusal('epoch-baseline-identity-mismatch', mismatch);
 }
 
 export function createEpochNodeClient(input: {
@@ -202,12 +208,24 @@ export function createEpochNodeClient(input: {
   }
   return {
     subject: () => ask({ op: 'subject', identity }, 'node-epoch-subject/v1'),
-    baseline: async () =>
-      (await ask({ op: 'baseline-read', identity }, 'node-epoch-baseline/v1')).baseline,
+    baseline: async () => {
+      const { baseline } = await ask(
+        { op: 'baseline-read', identity },
+        'node-epoch-baseline/v1',
+      );
+      if (baseline) assertBaselineIdentity(baseline, identity);
+      return baseline;
+    },
     writeBaseline: async (request) =>
       (await ask({ op: 'baseline-write', request }, 'node-epoch-baseline-write/v1')).open,
-    window: (from) =>
-      ask({ op: 'window', identity, extras, from }, 'node-epoch-window/v1'),
+    window: async (from) => {
+      const result = await ask(
+        { op: 'window', identity, extras, from },
+        'node-epoch-window/v1',
+      );
+      assertBaselineIdentity(result.baseline, identity);
+      return result;
+    },
     previewReset: async () =>
       (
         await ask(

@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
+import { proseMask } from '../../src/markdown-fence.ts';
 import type { PlanTask } from './plan-tasks.ts';
 import { isOpenTask, readPlanTasks } from './plan-tasks.ts';
 
@@ -53,10 +54,35 @@ export type PlanNumbersDeclaration = z.infer<typeof PlanNumbersDeclarationSchema
 export const shortTaskName = (file: string): string =>
   file.replace(/^\d{4}-\d{2}-\d{2}-/, '').replace(/\.md$/, '');
 
+function waveEligibleTasks(
+  tasks: readonly PlanTask[],
+  outside: readonly string[],
+): PlanTask[] {
+  return tasks.filter(
+    (task) => isOpenTask(task) && !outside.includes(task.file) && !task.fields.owner,
+  );
+}
+
+function collidingShortNames(tasks: readonly PlanTask[]): Map<string, string[]> {
+  const byShort = new Map<string, Set<string>>();
+  for (const task of tasks) {
+    const short = shortTaskName(task.file);
+    const files = byShort.get(short);
+    if (files === undefined) byShort.set(short, new Set([task.file]));
+    else files.add(task.file);
+  }
+  const collisions = new Map<string, string[]>();
+  for (const [short, files] of byShort)
+    if (files.size > 1) collisions.set(short, [...files].sort());
+  return collisions;
+}
+
 /**
  * A wave is the longest path along `depends-on` through open tasks; a closed task does not
  * count. A task with an `owner` is work handed to somebody else and stands in no wave. A
- * cycle has no wave at all, so it is returned rather than given a number.
+ * cycle has no wave at all, so it is returned rather than given a number. When two distinct
+ * wave-eligible open tasks share the same short name across dates, each is keyed by its
+ * unambiguous file stem (without `.md`) instead of silently overwriting the other.
  */
 export function computeWaves(
   tasks: readonly PlanTask[],
@@ -76,10 +102,13 @@ export function computeWaves(
     memo.set(file, wave);
     return wave;
   };
+  const eligible = waveEligibleTasks(tasks, outside);
+  const collisions = collidingShortNames(eligible);
   const waves = new Map<string, number>();
-  for (const task of tasks) {
-    if (!isOpenTask(task) || outside.includes(task.file) || task.fields.owner) continue;
-    waves.set(shortTaskName(task.file), waveOf(task.file, []));
+  for (const task of eligible) {
+    const short = shortTaskName(task.file);
+    const key = collisions.has(short) ? task.file.replace(/\.md$/, '') : short;
+    waves.set(key, waveOf(task.file, []));
   }
   return waves;
 }
@@ -127,40 +156,70 @@ export function inspectPlanGraph(tasks: readonly PlanTask[]): string[] {
   return findings;
 }
 
-/** The rows of the table that begins at `header`: task names in backticks by the wave in the first cell. */
-export function parseWaveTable(markdown: string, header: string): Map<string, number> {
-  const table = new Map<string, number>();
+/** The rows of the table that begins at `header`: every wave listed for each backticked task name, in row order. */
+export function parseWaveTable(markdown: string, header: string): Map<string, number[]> {
+  const table = new Map<string, number[]>();
+  const lines = markdown.split('\n');
+  const prose = proseMask(lines);
   let inTable = false;
-  for (const line of markdown.split('\n')) {
+  for (const [index, rawLine] of lines.entries()) {
+    if (!prose[index]) {
+      inTable = false;
+      continue;
+    }
+    const line = rawLine.replace(/\r$/, '');
     if (line.startsWith(`| ${header} |`)) inTable = true;
     else if (!line.startsWith('|')) inTable = false;
     const row = /^\| (\d+) \|(.+)\|$/.exec(line);
     if (row === null || !inTable) continue;
-    for (const name of (row[2] ?? '').matchAll(/`([a-z0-9-]+)`/g))
-      table.set(name[1] ?? '', Number(row[1]));
+    const wave = Number(row[1]);
+    for (const match of (row[2] ?? '').matchAll(/`([a-z0-9-]+)`/g)) {
+      const name = match[1] ?? '';
+      const entries = table.get(name);
+      if (entries === undefined) table.set(name, [wave]);
+      else entries.push(wave);
+    }
   }
   return table;
 }
 
+function listedWavesOf(entry: number | readonly number[] | undefined): readonly number[] {
+  if (entry === undefined) return [];
+  return typeof entry === 'number' ? [entry] : entry;
+}
+
 export function inspectWaveTable(
   label: string,
-  table: ReadonlyMap<string, number>,
+  table: ReadonlyMap<string, number | readonly number[]>,
   waves: ReadonlyMap<string, number>,
 ): string[] {
   const findings: string[] = [];
   if (table.size === 0) return [`${label}: no wave table found`];
   for (const [name, wave] of waves) {
-    const listed = table.get(name);
-    if (listed === undefined)
+    const listed = listedWavesOf(table.get(name));
+    if (listed.length === 0) {
       findings.push(
         `${label}: ${name} is missing from the wave table, computed wave ${wave}`,
       );
-    else if (listed !== wave)
-      findings.push(`${label}: ${name} stands in wave ${listed}, computed ${wave}`);
+      continue;
+    }
+    if (listed.length > 1)
+      findings.push(
+        `${label}: ${name} is listed ${listed.length} times in the wave table (waves ${listed.join(', ')}), computed ${wave}`,
+      );
+    for (const entry of listed)
+      if (entry !== wave)
+        findings.push(`${label}: ${name} stands in wave ${entry}, computed ${wave}`);
   }
-  for (const name of table.keys())
-    if (!waves.has(name))
-      findings.push(`${label}: wave table names ${name}, no such open task`);
+  for (const [name, raw] of table) {
+    if (waves.has(name)) continue;
+    const listed = listedWavesOf(raw);
+    findings.push(`${label}: wave table names ${name}, no such open task`);
+    if (listed.length > 1)
+      findings.push(
+        `${label}: ${name} is listed ${listed.length} times in the wave table (waves ${listed.join(', ')})`,
+      );
+  }
   return findings;
 }
 
@@ -226,6 +285,7 @@ export async function inspectPlanNumbers(
   declaration: PlanNumbersDeclaration,
 ): Promise<{ findings: string[]; tasks: number; open: number }> {
   const { tasks, unreadable } = await readPlanTasks(root, declaration.backlogRoots);
+  const collisions = collidingShortNames(waveEligibleTasks(tasks, declaration.outside));
   const waves = computeWaves(tasks, declaration.outside);
   const findings = [
     ...unreadable.map((file) => `${file}: the header cannot be read`),
@@ -233,10 +293,15 @@ export async function inspectPlanNumbers(
     ...inspectPlanLifecycle(tasks),
   ];
   const read = (document: string) => readFile(path.join(root, document), 'utf8');
-  for (const { document, header } of declaration.waveTables)
-    findings.push(
-      ...inspectWaveTable(document, parseWaveTable(await read(document), header), waves),
-    );
+  for (const { document, header } of declaration.waveTables) {
+    const table = parseWaveTable(await read(document), header);
+    findings.push(...inspectWaveTable(document, table, waves));
+    for (const [shortName, files] of collisions)
+      if (table.has(shortName) && !waves.has(shortName))
+        findings.push(
+          `${document}: ${shortName} is ambiguous across open tasks (${files.join(', ')})`,
+        );
+  }
   for (const { document, pattern, values } of declaration.counts)
     findings.push(
       ...inspectCount(

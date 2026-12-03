@@ -7,6 +7,7 @@ import {
 import { readGitText } from '../system/repository-path.ts';
 import { buildRemoteShellCommand } from './remote-shell.ts';
 import type { DeployMode } from './schemas.ts';
+import { targetSsh } from './target-ssh.ts';
 
 const DECLARATION_MAX_BYTES = 1024 * 1024;
 
@@ -41,15 +42,18 @@ export async function assertTargetRuntime(input: {
   const [command, ...args] = question.versionCommand;
   const local = input.mode === 'local';
   const target = local ? 'this node' : config.project.sshHost;
+  const remote = local
+    ? null
+    : await targetSsh({
+        ssh: input.ssh ?? 'ssh',
+        target: config.project,
+        remote: buildRemoteShellCommand([command, ...args]),
+      });
   const answer = await runStageCommand({
-    command: local ? command : (input.ssh ?? 'ssh'),
-    args: local
-      ? args
-      : [config.project.sshHost, buildRemoteShellCommand([command, ...args])],
+    command: remote ? remote.command : command,
+    args: remote ? remote.args : args,
     cwd: config.projectRoot,
-    descendants: local
-      ? 'terminate-after-leader'
-      : { leave: 'an ssh ControlPersist master serves the next connection' },
+    descendants: remote ? remote.descendants : 'terminate-after-leader',
     timeoutMs: STAGE_QUERY_TIMEOUT_MS,
     output: { capture: { maxBytes: STAGE_OUTPUT_MAX_BYTES }, exit: 'judge' },
   });

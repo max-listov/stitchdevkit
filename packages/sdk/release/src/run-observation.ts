@@ -41,6 +41,12 @@ export {
   summarizeRunProgress,
 } from '../../src/run-progress-contract.ts';
 export {
+  type NodeMemoryPauseHistoryEntry,
+  NodeMemoryPauseHistoryEntrySchema,
+  type NodeMemoryPauseOutcome,
+  NodeMemoryPauseOutcomeSchema,
+} from './node/memory/pause-history.ts';
+export {
   type NamedRunUnavailableReason,
   type NodeNamedRun,
   NodeNamedRunSchema,
@@ -48,6 +54,8 @@ export {
   NodeNamedRunSnapshotSchema,
 } from './run/named-run-contract.ts';
 export {
+  type NodeMemoryPauseConfiguredStand,
+  NodeMemoryPauseConfiguredStandSchema,
   type NodeMemoryPauseEntry,
   NodeMemoryPauseEntrySchema,
   type NodeMemoryPauseSnapshot,

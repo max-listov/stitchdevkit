@@ -1,40 +1,39 @@
 import { createHash } from 'node:crypto';
-import { cp, mkdir, readdir, readFile, rename, rm, stat } from 'node:fs/promises';
+import { mkdir, readFile, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { canonicalDigest } from './canonical-json.ts';
 import { COMPILER_SLOT_WAIT_LIMIT_MS } from './compiler-admission.ts';
-import { fileSha256 } from './file-sha256.ts';
-import { clearDeadHold, holderOf, releaseHold, takeHold } from './process-hold.ts';
+import {
+  copyLibraryFiles,
+  libraryTreeDigests,
+  libraryTreeFiles,
+} from './package-library-files.ts';
+import { buildOnceUnderHold, publishByRename } from './process-hold.ts';
 
 /**
- * Where a run keeps the libraries it has already compiled, named by everything that decides
- * the compiler's output.
+ * Where a run keeps the library builds it has already made: each compilation, under the name of
+ * its inputs (here), and each whole preparation (`package-library-prepared-cache.ts`).
  *
  * A gate packs the same library more than a dozen times — every test that installs the package
  * from a tree of its own compiles it again, 7.6 CPU-seconds each, for bytes that are the same
  * every time. The run names a directory here and the compiler's output for one input is kept
- * once and restored after. Only a run sets it: an ordinary pack, and with it every release,
- * compiles for real, and a test of the pack's determinism clears it so it compares two
- * compilations rather than one compilation and its copy.
+ * once and restored after. Only a run sets it: an ordinary pack compiles for real, every release
+ * passes `libraryCacheRoot: null` whatever its environment holds, and a test of the pack's
+ * determinism passes null so it compares two compilations rather than one compilation and its copy.
+ *
+ * The compilation's name holds the lockfile, not the installed declarations the compiler reads
+ * from `node_modules`: a run installs once from its frozen lockfile and does not change what it
+ * installed, and the kept compilations die with the run. A tree whose installed packages differ
+ * from its lockfile would be given another tree's compilation; nothing here can tell.
  */
-export const LIBRARY_EMIT_CACHE_ENVIRONMENT = 'DEVKIT_LIBRARY_EMIT_CACHE';
+export const LIBRARY_BUILD_CACHE_ENVIRONMENT = 'DEVKIT_LIBRARY_BUILD_CACHE';
 
 /** The cache this process may use, or null to compile. An empty value means none. */
-export function libraryEmitCacheRoot(
+export function libraryBuildCacheRoot(
   environment: Readonly<Record<string, string | undefined>> = Bun.env,
 ): string | null {
-  const root = environment[LIBRARY_EMIT_CACHE_ENVIRONMENT];
+  const root = environment[LIBRARY_BUILD_CACHE_ENVIRONMENT];
   return root === undefined || root === '' ? null : root;
-}
-
-async function treeDigests(root: string): Promise<Map<string, string>> {
-  const digests = new Map<string, string>();
-  for (const entry of await readdir(root, { recursive: true, withFileTypes: true })) {
-    if (!entry.isFile()) continue;
-    const file = path.join(entry.parentPath, entry.name);
-    digests.set(path.relative(root, file), await fileSha256(file));
-  }
-  return digests;
 }
 
 /**
@@ -100,7 +99,7 @@ export async function libraryEmitInputs(input: {
   typesManifest: string;
   threadArguments: readonly string[];
 }): Promise<{ key: string; before: Map<string, string> }> {
-  const before = await treeDigests(input.staged);
+  const before = await libraryTreeDigests(input.staged);
   const hash = createHash('sha256');
   const part = (label: string, value: string | Uint8Array) => {
     hash.update(`${label}\0`);
@@ -134,7 +133,7 @@ export async function restoreLibraryEmit(
   const kept = path.join(cacheRoot, key);
   // tolerates: a key the run has not kept yet; the answer is to compile, which is what false says.
   if (!(await stat(kept).catch(() => null))?.isDirectory()) return false;
-  await cp(kept, staged, { recursive: true, force: true });
+  await copyLibraryFiles(kept, staged, await libraryTreeFiles(kept));
   return true;
 }
 
@@ -148,21 +147,19 @@ export async function keepLibraryEmit(
   staged: string,
   before: Map<string, string>,
 ): Promise<void> {
-  const after = await treeDigests(staged);
+  const after = await libraryTreeDigests(staged);
   const preparing = path.join(cacheRoot, `${key}.preparing-${process.pid}`);
   await rm(preparing, { recursive: true, force: true });
   await mkdir(preparing, { recursive: true });
-  for (const [file, digest] of after) {
-    if (before.get(file) === digest) continue;
-    await mkdir(path.dirname(path.join(preparing, file)), { recursive: true });
-    await cp(path.join(staged, file), path.join(preparing, file));
-  }
-  await rename(preparing, path.join(cacheRoot, key)).catch(async (error: unknown) => {
-    await rm(preparing, { recursive: true, force: true });
-    /* A key another worker published first holds the same bytes; any other failure is a failure. */
-    const code = error instanceof Error && 'code' in error ? error.code : undefined;
-    if (code !== 'EEXIST' && code !== 'ENOTEMPTY') throw error;
-  });
+  await copyLibraryFiles(
+    staged,
+    preparing,
+    [...after]
+      .filter(([file, digest]) => before.get(file) !== digest)
+      .map(([file]) => file),
+  );
+  /* A key another worker published first holds the same bytes and stands. */
+  await publishByRename(preparing, path.join(cacheRoot, key));
 }
 
 /** How long a run waits for another process compiling the same key: slot wait plus emit bound. */
@@ -187,26 +184,17 @@ export async function compileLibraryEmitOnce(input: {
 }): Promise<void> {
   await mkdir(input.cacheRoot, { recursive: true });
   const hold = path.join(input.cacheRoot, `${input.key}.hold`);
-  const started = Date.now();
-  for (;;) {
-    if (await restoreLibraryEmit(input.cacheRoot, input.key, input.staged)) return;
-    if (await takeHold(hold)) {
-      try {
-        /* Published while this process waited for the hold: nothing left to compile. */
-        if (await restoreLibraryEmit(input.cacheRoot, input.key, input.staged)) return;
-        await input.compile();
-        await keepLibraryEmit(input.cacheRoot, input.key, input.staged, input.before);
-        return;
-      } finally {
-        await releaseHold(hold);
-      }
-    }
-    if (await clearDeadHold(hold)) continue;
-    const holder = await holderOf(hold);
-    if (Date.now() - started > KEY_HOLD_LIMIT_MS)
-      throw new Error(
+  await buildOnceUnderHold({
+    hold,
+    reuse: () => restoreLibraryEmit(input.cacheRoot, input.key, input.staged),
+    build: async () => {
+      await input.compile();
+      await keepLibraryEmit(input.cacheRoot, input.key, input.staged, input.before);
+    },
+    holdLimitMs: KEY_HOLD_LIMIT_MS,
+    expired: (holder) =>
+      new Error(
         `library-emit-hold-expired: ${hold} is held by ${holder ?? 'a process that named no pid'} for more than ${KEY_HOLD_LIMIT_MS / 1000} s and its output was never published`,
-      );
-    await Bun.sleep(100);
-  }
+      ),
+  });
 }

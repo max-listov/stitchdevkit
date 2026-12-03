@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, test } from 'bun:test';
-import { readFile } from 'node:fs/promises';
+import { readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import type { ReleaseObservationIdentity } from '../src/contract/observation.ts';
 import type { EpochOpenRequest } from '../src/epochs/baseline-contract.ts';
 import { activeBaselineFile, readActiveBaseline } from '../src/epochs/baseline-store.ts';
 import type { NodeEpochRequest } from '../src/epochs/node-contract.ts';
@@ -141,6 +142,166 @@ describe('window', () => {
     expect(response.runs).toMatchObject({ status: 'ok', gap: true });
     expect(response.resources.rows.map((row) => row.processName)).toEqual(['sample-api']);
     expect(response.window.windowFrom).toBe(response.baseline.startedAt);
+  });
+
+  test('refuses with epoch-baseline-conflict when the active baseline rotates during window scan', async () => {
+    const f = await node();
+    const baseEnvironment = stagedNodeEnvironment(f, {
+      now: () => new Date('2026-10-05T04:28:36Z'),
+    });
+    await callNodeEpoch(baseEnvironment, openRequest());
+    let rotated = false;
+    const racingEnvironment = {
+      ...baseEnvironment,
+      readRuns: async (input: Parameters<typeof baseEnvironment.readRuns>[0]) => {
+        if (!rotated) {
+          rotated = true;
+          await callNodeEpoch(
+            stagedNodeEnvironment(f, { now: () => new Date('2026-10-06T00:00:00Z') }),
+            openRequest({ epochId: 'production/2026-10-06' }),
+          );
+        }
+        return baseEnvironment.readRuns(input);
+      },
+    };
+    const refused = await callNodeEpoch(racingEnvironment, {
+      op: 'window',
+      identity,
+      extras: f.extraLogs,
+      from: '2026-10-01T00:00:00.000Z',
+    });
+    expect(refused.exitCode).toBe(1);
+    expect(refused.response).toMatchObject({
+      schema: 'node-epoch-refusal/v1',
+      code: 'epoch-baseline-conflict',
+    });
+    if (refused.response.schema !== 'node-epoch-refusal/v1')
+      throw new Error(refused.response.schema);
+    expect(refused.response.detail).toContain('production/2026-10-05');
+    expect(refused.response.detail).toContain('production/2026-10-06');
+    expect(refused.response.detail).not.toContain('epoch-baseline-conflict');
+  });
+
+  test('refuses with epoch-baseline-conflict when the active baseline disappears during window scan', async () => {
+    const f = await node();
+    const baseEnvironment = stagedNodeEnvironment(f);
+    await callNodeEpoch(baseEnvironment, openRequest());
+    const racingEnvironment = {
+      ...baseEnvironment,
+      readRuns: async (input: Parameters<typeof baseEnvironment.readRuns>[0]) => {
+        await rm(activeBaselineFile(f.runtimeRoot), { force: true });
+        return baseEnvironment.readRuns(input);
+      },
+    };
+    const refused = await callNodeEpoch(racingEnvironment, {
+      op: 'window',
+      identity,
+      extras: f.extraLogs,
+      from: '2026-10-01T00:00:00.000Z',
+    });
+    expect(refused.exitCode).toBe(1);
+    expect(refused.response).toMatchObject({
+      schema: 'node-epoch-refusal/v1',
+      code: 'epoch-baseline-conflict',
+    });
+  });
+
+  test('refuses baseline-read and window with epoch-baseline-identity-mismatch for foreign placement fields', async () => {
+    const f = await node();
+    const environment = stagedNodeEnvironment(f);
+    await callNodeEpoch(environment, openRequest());
+    const file = activeBaselineFile(f.runtimeRoot);
+    const original = await readActiveBaseline(f.runtimeRoot);
+    if (!original) throw new Error('expected staged baseline');
+    const cases: readonly { label: string; foreign: ReleaseObservationIdentity }[] = [
+      {
+        label: 'deploymentId',
+        foreign: { ...identity, deploymentId: 'other-placement' },
+      },
+      { label: 'projectId', foreign: { ...identity, projectId: 'other-app' } },
+      { label: 'environment', foreign: { ...identity, environment: 'staging' } },
+    ];
+    const requests: NodeEpochRequest[] = [
+      { op: 'baseline-read', identity },
+      {
+        op: 'window',
+        identity,
+        extras: f.extraLogs,
+        from: '2026-10-01T00:00:00.000Z',
+      },
+    ];
+    for (const { foreign } of cases) {
+      await writeFile(file, `${JSON.stringify({ ...original, subject: foreign })}\n`);
+      const expected = `${identity.projectId}/${identity.deploymentId}/${identity.environment}`;
+      const found = `${foreign.projectId}/${foreign.deploymentId}/${foreign.environment}`;
+      for (const request of requests) {
+        const refused = await callNodeEpoch(environment, request);
+        expect(refused.exitCode).toBe(1);
+        expect(refused.response).toMatchObject({
+          schema: 'node-epoch-refusal/v1',
+          code: 'epoch-baseline-identity-mismatch',
+        });
+        if (refused.response.schema !== 'node-epoch-refusal/v1')
+          throw new Error(refused.response.schema);
+        expect(refused.response.detail).toContain(found);
+        expect(refused.response.detail).toContain(expected);
+        expect(refused.response.detail).not.toContain('epoch-baseline-identity-mismatch');
+      }
+    }
+    /* Positive control: restoring the matching placement identity allows both reads again. */
+    await writeFile(file, `${JSON.stringify(original)}\n`);
+    const readOk = await callNodeEpoch(environment, { op: 'baseline-read', identity });
+    expect(readOk.exitCode).toBe(0);
+    expect(readOk.response.schema).toBe('node-epoch-baseline/v1');
+    const windowOk = await callNodeEpoch(environment, {
+      op: 'window',
+      identity,
+      extras: f.extraLogs,
+      from: '2026-10-01T00:00:00.000Z',
+    });
+    expect(windowOk.exitCode).toBe(0);
+    expect(windowOk.response.schema).toBe('node-epoch-window/v1');
+  });
+
+  test('refuses with epoch-baseline-identity-mismatch when baseline placement identity swaps during window scan', async () => {
+    const f = await node();
+    const baseEnvironment = stagedNodeEnvironment(f, {
+      now: () => new Date('2026-10-05T04:28:36Z'),
+    });
+    await callNodeEpoch(baseEnvironment, openRequest());
+    const file = activeBaselineFile(f.runtimeRoot);
+    const original = await readActiveBaseline(f.runtimeRoot);
+    if (!original) throw new Error('expected staged baseline');
+    const swappedSubject: ReleaseObservationIdentity = {
+      ...identity,
+      deploymentId: 'other-placement',
+    };
+    const racingEnvironment = {
+      ...baseEnvironment,
+      readRuns: async (input: Parameters<typeof baseEnvironment.readRuns>[0]) => {
+        await writeFile(
+          file,
+          `${JSON.stringify({ ...original, subject: swappedSubject })}\n`,
+        );
+        return baseEnvironment.readRuns(input);
+      },
+    };
+    const refused = await callNodeEpoch(racingEnvironment, {
+      op: 'window',
+      identity,
+      extras: f.extraLogs,
+      from: '2026-10-01T00:00:00.000Z',
+    });
+    expect(refused.exitCode).toBe(1);
+    expect(refused.response).toMatchObject({
+      schema: 'node-epoch-refusal/v1',
+      code: 'epoch-baseline-identity-mismatch',
+    });
+    if (refused.response.schema !== 'node-epoch-refusal/v1')
+      throw new Error(refused.response.schema);
+    expect(refused.response.detail).toContain('sample-app/other-placement/production');
+    expect(refused.response.detail).toContain('sample-app/primary/production');
+    expect(refused.response.detail).not.toContain('epoch-baseline-identity-mismatch');
   });
 });
 

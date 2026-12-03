@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { generateKeyPairSync, sign } from 'node:crypto';
-import { mkdir, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rename, symlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { NODE_MULTICALL_BINARY } from '../packages/sdk/release/src/host-apps/install.ts';
 import { parseHostAppsInstallOptions } from '../packages/sdk/release/src/host-apps/install-cli.ts';
@@ -9,7 +9,6 @@ import { readInstalledAppsVersion } from '../packages/sdk/release/src/node/comma
 import { configureNodeUpdateSource } from '../packages/sdk/release/src/node/update/configuration.ts';
 import type { NodeUpdateProof } from '../packages/sdk/release/src/node/update/contract.ts';
 import {
-  CLIENT_NODE_MARKER_FILE,
   formatDevGenerationName,
   isDevGenerationActive,
   parseNodeGenerationName,
@@ -33,7 +32,7 @@ import {
   restoreLocalDevBuild,
 } from '../scripts/dev-delivery/local-node.ts';
 import {
-  assertOwnedDevDeliveryTarget,
+  assertInnerDevDeliveryTarget,
   assertSafeSshHost,
   type PackedDevBuild,
 } from '../scripts/dev-delivery/pack.ts';
@@ -41,6 +40,7 @@ import {
   buildSshDeliverScript,
   buildSshRestoreScript,
 } from '../scripts/dev-delivery/ssh-scripts.ts';
+import { writeNodeZone } from './fixtures/node-zone.ts';
 import { temporaryRoots } from './fixtures/temp-root.ts';
 
 const tempRoot = temporaryRoots();
@@ -72,7 +72,7 @@ describe('fast reversible dev delivery', () => {
     expect(parseNodeGenerationName('not-a-version')).toBeNull();
   });
 
-  test('refuses client-node markers unconditionally and refuses production without --allow-production', async () => {
+  test('delivers only to an inner node: outer and a machine without a zone refuse, production needs --allow-production', async () => {
     const targetRoot = await tempRoot('dev-delivery-guards-');
     const paths = hostAppsPlatformPaths({ platform: 'linux', targetRoot });
     await mkdir(path.dirname(paths.profileFile), { recursive: true });
@@ -82,59 +82,40 @@ describe('fast reversible dev delivery', () => {
       JSON.stringify({
         schema: 'host-apps-profile/v1',
         mode: 'systemd',
-        nodeId: 'owned-prod',
+        nodeId: 'inner-prod',
         environment: 'production',
         stateRoot: paths.stateRoot,
       }),
     );
-
-    await expect(
-      assertOwnedDevDeliveryTarget({
+    const guard = (allowProduction: boolean) =>
+      assertInnerDevDeliveryTarget({
         targetRoot,
-        stateRoot: paths.stateRoot,
         profileFile: paths.profileFile,
-        allowProduction: false,
-      }),
-    ).rejects.toThrow('dev-delivery-production-refused');
+        allowProduction,
+      });
 
-    await expect(
-      assertOwnedDevDeliveryTarget({
-        targetRoot,
-        stateRoot: paths.stateRoot,
-        profileFile: paths.profileFile,
-        allowProduction: true,
-      }),
-    ).resolves.toEqual({ environment: 'production' });
-
-    await writeFile(
-      path.join(targetRoot, 'etc/stitchdevkit', CLIENT_NODE_MARKER_FILE),
-      'client\n',
+    // A machine without a zone is refused, never taken for an inner one.
+    await expect(guard(true)).rejects.toThrow(
+      `node-zone-missing: ${path.join(targetRoot, 'etc/stitch/zone')} is absent`,
     );
-    await expect(
-      assertOwnedDevDeliveryTarget({
-        targetRoot,
-        stateRoot: paths.stateRoot,
-        profileFile: paths.profileFile,
-        allowProduction: true,
-      }),
-    ).rejects.toThrow('dev-delivery-client-node-refused');
 
-    // Separate negative control: <stateRoot>/client-node marker also refuses unconditionally.
-    await rm(path.join(targetRoot, 'etc/stitchdevkit', CLIENT_NODE_MARKER_FILE));
-    await writeFile(path.join(paths.stateRoot, CLIENT_NODE_MARKER_FILE), 'client\n');
-    await expect(
-      assertOwnedDevDeliveryTarget({
-        targetRoot,
-        stateRoot: paths.stateRoot,
-        profileFile: paths.profileFile,
-        allowProduction: true,
-      }),
-    ).rejects.toThrow('dev-delivery-client-node-refused');
+    const zoneFile = await writeNodeZone(targetRoot, 'outer\n');
+    await expect(guard(true)).rejects.toThrow(
+      `dev-delivery-outer-node-refused: ${zoneFile} says outer`,
+    );
+
+    await writeNodeZone(targetRoot, 'inner\n');
+    await expect(guard(false)).rejects.toThrow('dev-delivery-production-refused');
+    await expect(guard(true)).resolves.toEqual({
+      zone: 'inner',
+      environment: 'production',
+    });
   });
 
   test('delivers repeated same-version dev builds into dedicated -dev.<hash> slots, preserves manual holds, reports devBuild in devkit status, and cleanly restores', async () => {
     const workRoot = await tempRoot('dev-delivery-cycle-');
     const targetRoot = path.join(workRoot, 'node');
+    await writeNodeZone(targetRoot, 'inner\n');
     const paths = hostAppsPlatformPaths({ platform: 'linux', targetRoot });
     await mkdir(path.dirname(paths.profileFile), { recursive: true });
     await mkdir(paths.stateRoot, { recursive: true });
@@ -417,6 +398,7 @@ describe('fast reversible dev delivery', () => {
     // 3. Real runNodeUpdate against signed GitHub Releases fixture with active dev build + manual hold.
     const workRoot = await tempRoot('dev-delivery-real-update-');
     const targetRoot = path.join(workRoot, 'target');
+    await writeNodeZone(targetRoot, 'inner\n');
     const homeDirectory = path.join(workRoot, 'home');
     const paths = hostAppsPlatformPaths({
       platform: 'linux',

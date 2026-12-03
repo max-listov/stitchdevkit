@@ -57,7 +57,7 @@ The consumer extends the base preset and registers only the plugins it needs:
 
 ```json
 {
-  "$schema": "https://biomejs.dev/schemas/2.6.9/schema.json",
+  "$schema": "https://biomejs.dev/schemas/2.6.10/schema.json",
   "extends": [
     "stitchdevkit/quality/biome",
     "./.devkit/plugins/restricted-imports.json"
@@ -464,10 +464,11 @@ Public subpaths:
 - `stitchdevkit/quality/biome-tailwind` — the Tailwind parser extension;
 - `stitchdevkit/quality/plugins/*` — individual GritQL rules;
 - `stitchdevkit/quality` — the typed report API;
-- `stitchdevkit/quality/passport` — the `.passport.json` schema and its types;
-- `stitchdevkit/quality/repository-content` — reading repository content by declaration;
-- `stitchdevkit/quality/backlog-contract` — the backlog check;
-- `stitchdevkit/quality/backlog-reference` — parsing references between tasks;
+- `stitchdevkit/quality/passport` — the `.passport.json` reader, presentation assets, schemas and types;
+- `stitchdevkit/quality/policy` — reading repository content by declaration, import boundaries, virtual module contracts, requirements trace and raw artifact registries;
+- `stitchdevkit/quality/backlog` — the backlog check, stamps, participant identity, relations, plan numbers and research contracts;
+- `stitchdevkit/quality/backlog/browser` — browser-safe backlog, reference, vocabulary, participant, relation, passport and waiting-on contracts;
+- `stitchdevkit/quality/requirements` — release requirements, conformance corpus and task-result proof contracts;
 - `devkit-quality` — the semantic CLI.
 
 The declaration schema is published by one module: a consumer parses `.passport.json` with

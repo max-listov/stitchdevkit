@@ -741,4 +741,45 @@ describe('a record the reader lost is not an error-free record', () => {
     expect(result.sources[0]?.daysClean).toBe(5);
     expect(result.sources[1]?.daysClean).toBe(0.6);
   });
+
+  test('an impossible nginx date marks the source partial instead of rolling into March, while a real Feb 28 503 lands in its window', async () => {
+    const box = await sandbox();
+    const rolledAccess = await box.write(
+      'rolled-access.log',
+      '203.0.113.7 - - [31/Feb/2026:10:00:00 +0000] "GET /api/orders HTTP/1.1" 503 10 "-" "ua"\n',
+      '2026-03-04T00:00:00.000Z',
+    );
+    const marchResult = await readEpochWindow({
+      epochStart: '2026-03-01T00:00:00.000Z',
+      windowFrom: '2026-03-01T00:00:00.000Z',
+      to: '2026-03-05T00:00:00.000Z',
+      sources: [{ id: 'web', kind: 'nginx-access', files: [rolledAccess] }],
+    });
+    expect(marchResult.sources[0]?.status).toBe('partial');
+    expect(marchResult.sources[0]?.stats.unparsed).toBe(1);
+    expect(marchResult.sources[0]?.serverErrors).toEqual([]);
+    expect(marchResult.daysClean).toBeNull();
+
+    const realAccess = await box.write(
+      'feb-access.log',
+      '203.0.113.7 - - [28/Feb/2026:10:00:00 +0000] "GET /api/orders HTTP/1.1" 503 10 "-" "ua"\n',
+      '2026-02-28T12:00:00.000Z',
+    );
+    const febResult = await readEpochWindow({
+      epochStart: '2026-02-25T00:00:00.000Z',
+      windowFrom: '2026-02-27T00:00:00.000Z',
+      to: '2026-03-01T00:00:00.000Z',
+      sources: [{ id: 'web', kind: 'nginx-access', files: [realAccess] }],
+    });
+    expect(febResult.sources[0]?.status).toBe('complete');
+    expect(febResult.sources[0]?.serverErrors).toEqual([
+      {
+        status: 503,
+        route: '/api/orders',
+        countInWindow: 1,
+        firstAt: '2026-02-28T10:00:00.000Z',
+        lastAt: '2026-02-28T10:00:00.000Z',
+      },
+    ]);
+  });
 });

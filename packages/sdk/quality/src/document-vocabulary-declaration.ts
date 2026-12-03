@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { proseMask } from '../../src/markdown-fence.ts';
 import {
   type DocumentVocabulary,
   LABEL_COLON,
@@ -11,7 +12,7 @@ import {
   vocabularyDeclarationLine,
 } from './document-vocabulary.ts';
 import { stripJsonc } from './jsonc.ts';
-import { bodyLines, proseMask } from './task-body-lines.ts';
+import { bodyLines } from './task-body-lines.ts';
 
 /**
  * What a repository that reads task bodies without a declared vocabulary is told.

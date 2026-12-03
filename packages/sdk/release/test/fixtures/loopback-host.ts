@@ -1,19 +1,8 @@
-import {
-  chmod,
-  mkdir,
-  mkdtemp,
-  readFile,
-  rename,
-  rm,
-  stat,
-  writeFile,
-} from 'node:fs/promises';
-import os from 'node:os';
+import { chmod, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { writeFileExactMode } from 'stitchdevkit';
 import type { z } from 'zod';
 import { git } from '../../../../../test/fixtures/git.ts';
-import { runProcess } from '../../../../../test/fixtures/run-process.ts';
 import { temporaryRoots } from '../../../../../test/fixtures/temp-root.ts';
 import { until } from '../../../../../test/fixtures/until.ts';
 import type {
@@ -36,8 +25,8 @@ import {
 } from '../../src/engine/command.ts';
 import type { ComponentGraphSchema } from '../../src/plan/component-plan.ts';
 import { ComponentReleasePlanSchema } from '../../src/plan/component-plan-contract.ts';
-import { verifyRuntimeProgram } from '../../src/runtime/artifact.ts';
-import { sourceDigest } from './source-digest.ts';
+import { bundledEngine } from './loopback-engine.ts';
+import { openSshStandIn, STAND_IN_SCP } from './openssh-stand-in.ts';
 
 /*
  * Same rule as the release fixture: the harness cleans up after itself, because
@@ -117,24 +106,13 @@ async function stagingOfTheHostGone(root: string): Promise<void> {
  * transfer, launcher, bundled runner, receipts — into an ordinary test.
  *
  * The deployment-ins reproduce the conventions that matter rather than pretending to
- * be OpenSSH: everything after the host arrives as one already-quoted string
+ * be OpenSSH: the options come before the host and are read the way OpenSSH reads them
+ * (`openssh-stand-in.ts`), everything after the host arrives as one already-quoted string
  * for a shell to parse, and `scp` takes the destination last as `host:path`.
  */
-const SSH = `#!/usr/bin/env bash
-set -euo pipefail
-export PATH="$(cd "$(dirname "\${BASH_SOURCE[0]}")" && pwd):$PATH"
-exec bash -c "$2"
-`;
-
-const SCP = `#!/usr/bin/env bash
-set -euo pipefail
-args=("$@")
-# Bash 3.2 (macOS /bin/bash) has no negative index.
-last=$((\${#args[@]} - 1))
-destination="\${args[$last]#*:}"
-unset "args[$last]"
-cp "\${args[@]}" "$destination"
-`;
+const SSH =
+  openSshStandIn(`export PATH="$(cd "$(dirname "\${BASH_SOURCE[0]}")" && pwd):$PATH"
+exec bash -c "$2"`);
 
 /*
  * Housekeeping is scheduled as a transient unit, and the launcher already
@@ -502,88 +480,6 @@ await runReleaseEngineCli(project, ${JSON.stringify(projectRoot)}, [
 `;
 }
 
-/**
- * The engine, bundled once for the whole process.
- *
- * Each host builds its own release runner, and that build resolves whatever the
- * runner imports. Pointing every generated host at one pre-built engine keeps
- * those builds down to four local files: no module resolution into the
- * workspace, no dependency on a node_modules that this project does not have,
- * and the same bundle in every host of a run.
- */
-let engineBundle: Promise<string> | null = null;
-
-async function bundledEngine(): Promise<string> {
-  if (engineBundle) return engineBundle;
-  engineBundle = (async () => {
-    const sourceRoot = path.dirname(
-      Bun.resolveSync('stitchdevkit/release', import.meta.dir),
-    );
-    /*
-     * The run's own temporary root, named for the user, holding a file named
-     * for what it was built from.
-     *
-     * A fixed `/tmp/devkit-loopback-engine` belongs to whoever created it first:
-     * a bundle written by a privileged run leaves the unprivileged gates unable
-     * to rebuild it, and which of the two goes first is a matter of luck. The
-     * companion cache in `compiled-binary.ts` failed a release exactly that
-     * way. And a modification time is not the content — `git checkout` writes
-     * an old file with a new timestamp — so the digest decides instead: a
-     * bundle built from other sources has another name and is never read.
-     */
-    const root = path.join(
-      os.tmpdir(),
-      `devkit-loopback-engine-${process.getuid?.() ?? 'shared'}`,
-    );
-    const graphRoot = path.join(root, `engine-${await sourceDigest(sourceRoot)}`);
-    const file = path.join(graphRoot, 'engine.js');
-    const built = await stat(file).catch(() => null);
-    if (built) {
-      await verifyRuntimeProgram({ root: graphRoot, entry: 'engine.js' });
-      return file;
-    }
-    await mkdir(root, { recursive: true });
-    /*
-     * Built in a subprocess and published by atomic rename. In-process
-     * Bun.build inside a covered test worker corrupted its own module reads
-     * (EISDIR on real files), and several test files build this bundle
-     * concurrently after an engine edit — each builds privately, any winner's
-     * bytes are equivalent.
-     */
-    const scratch = await mkdtemp(path.join(root, 'build-'));
-    try {
-      const build = await runProcess(
-        [
-          'bun',
-          Bun.resolveSync(path.join(sourceRoot, 'runtime/artifact-cli.js'), sourceRoot),
-          Bun.resolveSync(path.join(sourceRoot, 'index.js'), sourceRoot),
-          scratch,
-          'engine.js',
-        ],
-        process.cwd(),
-        { timeoutMs: 120_000 },
-      );
-      if (build.exitCode !== 0) {
-        throw new Error(`Loopback engine bundle failed: ${build.stderr}`);
-      }
-      await rename(scratch, graphRoot).catch(async (error: unknown) => {
-        if (
-          !error ||
-          typeof error !== 'object' ||
-          !('code' in error) ||
-          (error.code !== 'EEXIST' && error.code !== 'ENOTEMPTY')
-        )
-          throw error;
-        await verifyRuntimeProgram({ root: graphRoot, entry: 'engine.js' });
-      });
-    } finally {
-      await rm(scratch, { recursive: true, force: true });
-    }
-    return file;
-  })();
-  return engineBundle;
-}
-
 async function executable(file: string, content: string): Promise<string> {
   await writeFile(file, content);
   await chmod(file, 0o755);
@@ -674,7 +570,7 @@ export async function createLoopbackDeployFixture(
   await git(root, 'clone', '--bare', upstreamRoot, paths.repositoryRoot);
 
   const ssh = await executable(path.join(binRoot, 'ssh'), SSH);
-  const scp = await executable(path.join(binRoot, 'scp'), SCP);
+  const scp = await executable(path.join(binRoot, 'scp'), STAND_IN_SCP);
   await executable(path.join(binRoot, 'systemd-run'), SYSTEMD_RUN);
 
   const sha = (

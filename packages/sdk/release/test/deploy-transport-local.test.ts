@@ -1,8 +1,9 @@
 import { describe, expect, test } from 'bun:test';
-import { readdir, readFile, realpath, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, realpath, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { runProcess } from '../../../../test/fixtures/run-process.ts';
 import { computeArtifactIdentity } from '../src/artifact/hermetic-artifact.ts';
+import { defineReleaseDeployConfig } from '../src/contract/deploy-config.ts';
 import {
   runStageCommand,
   STAGE_OUTPUT_MAX_BYTES,
@@ -114,6 +115,47 @@ describe('local deploy transport against a loopback host', () => {
    * commit nothing. The snapshot must carry both staged and unstaged work,
    * while the owner's history, branch and index stay byte-identical.
    */
+  /*
+   * A delivery service drops a task into the checkout's `docs/` while a release runs. The release
+   * builds the commit, and `docs/**` is declared outside every shipped byte, so the untracked file
+   * does not stop the deploy; the same file in a shipped path still does.
+   */
+  test('deploys HEAD past an untracked file in an ignored path and refuses one in a shipped path', async () => {
+    const host = await createLoopbackDeployFixture();
+    const graph = host.config.componentGraph;
+    if (!graph) throw new Error('the loopback fixture declares a component graph');
+    const config = defineReleaseDeployConfig({
+      ...host.config,
+      componentGraph: { ...graph, ignoredPaths: ['docs/**'] },
+    });
+    const executables = {
+      ...host.executables,
+      ssh: path.join(host.root, 'bin', 'absent-ssh'),
+      scp: path.join(host.root, 'bin', 'absent-scp'),
+    };
+    const request: Parameters<typeof deployProject>[1] = {
+      mode: 'local',
+      forceFull: false,
+      dirty: false,
+      repairHistory: false,
+      json: false,
+    };
+    await mkdir(path.join(config.projectRoot, 'docs/backlog/inbox'), { recursive: true });
+    await writeFile(
+      path.join(config.projectRoot, 'docs/backlog/inbox/2026-12-03-handed-over.md'),
+      '# delivered while the release ran\n',
+    );
+    const result = await deployProject(config, request, executables);
+    expect(result.status).toBe('succeeded');
+    expect(result.sha).toBe(host.sha);
+    expect(result.snapshot).toBeNull();
+
+    await writeFile(path.join(config.projectRoot, 'scripts/extra.ts'), 'export {};\n');
+    await expect(deployProject(config, request, executables)).rejects.toThrow(
+      'Release repository is not clean:\n?? scripts/extra.ts',
+    );
+  }, 300_000);
+
   test('deploys a dirty working tree as a snapshot without touching history or index', async () => {
     const host = await createLoopbackDeployFixture();
     const projectRoot = host.config.projectRoot;

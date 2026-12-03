@@ -31,6 +31,19 @@ const PackageFileSchema = z
   })
   .loose();
 
+/** Every script named here is declared in the package file; refused by the first missing one. */
+export async function assertPackageScripts(input: {
+  packageFile: string;
+  scripts: readonly string[];
+}): Promise<void> {
+  const packageJson = PackageFileSchema.parse(
+    JSON.parse(await readFile(input.packageFile, 'utf8')),
+  );
+  for (const script of input.scripts)
+    if (!packageJson.scripts[script])
+      throw new Error(`Managed application runtime package script is missing: ${script}`);
+}
+
 /** The Bun lock and the four scripts the declaration names exist; no file is written. */
 export async function checkManagedApplicationRuntime(input: {
   projectRoot: string;
@@ -39,21 +52,16 @@ export async function checkManagedApplicationRuntime(input: {
   const projectRoot = path.resolve(input.projectRoot);
   const declaration = ManagedApplicationRuntimeDeclarationSchema.parse(input.declaration);
   await stat(path.join(projectRoot, 'bun.lock'));
-  const packageFile = path.join(projectRoot, declaration.packageRoot, 'package.json');
-  const packageJson = PackageFileSchema.parse(
-    JSON.parse(await readFile(packageFile, 'utf8')),
-  );
   const scripts = [
     declaration.scripts.check,
     declaration.scripts.test,
     declaration.scripts.lifecycle,
     declaration.scripts.build,
   ];
-  for (const script of scripts) {
-    if (!packageJson.scripts[script]) {
-      throw new Error(`Managed application runtime package script is missing: ${script}`);
-    }
-  }
+  await assertPackageScripts({
+    packageFile: path.join(projectRoot, declaration.packageRoot, 'package.json'),
+    scripts,
+  });
   return ManagedApplicationRuntimeCheckSchema.parse({
     schema: 'managed-application-runtime-check/v1',
     declarationSha256: canonicalDigest(declaration),

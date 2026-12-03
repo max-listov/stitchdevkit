@@ -1,12 +1,9 @@
-import { chmod, copyFile, mkdir, realpath, rm, writeFile } from 'node:fs/promises';
+import { chmod, copyFile, mkdir, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { RELEASE_ARTIFACT_DIRECTORY } from '../../../src/accountability/schemas.ts';
-import {
-  fileSha256,
-  isMissing,
-  lstatOrNull,
-  readDirentsOrEmpty,
-} from '../../../src/index.ts';
+import { fileSha256, lstatOrNull, readDirentsOrEmpty } from '../../../src/index.ts';
+import { resolveThroughExistingAncestor } from '../../../src/path-ancestor.ts';
+import { acquireRunScratch } from '../../../src/run-scratch.ts';
 import type { ReleaseDeployConfig } from '../contract/deploy-config.ts';
 import { resolveReleaseObservationIdentity } from '../contract/observation.ts';
 import { releaseRuntimeRoot } from '../contract/project-schema.ts';
@@ -15,64 +12,17 @@ import {
   STAGE_OUTPUT_MAX_BYTES,
   STAGE_QUERY_TIMEOUT_MS,
 } from '../engine/command.ts';
-import { buildRuntimeProgram, runtimeArtifactFiles } from '../runtime/artifact.ts';
+import { boundReleaseRunnerProgram } from '../runner/release-runner-program.ts';
+import {
+  buildRuntimeProgram,
+  copyRuntimeProgram,
+  runtimeArtifactFiles,
+} from '../runtime/artifact.ts';
 import { LauncherContextSchema } from './launcher-evidence.ts';
+import { isSameOrAncestor, isStrictlyInside } from './project-containment.ts';
 
 /** Subdirectory under `.release-artifacts` holding per-runner deployment bundles. */
 export const RELEASE_ARTIFACT_DEPLOYMENTS_DIRECTORY = 'deployments';
-
-/** `child` is below `parent`, by the two paths as written; neither is resolved. */
-export function isStrictlyInside(parent: string, child: string): boolean {
-  const relative = path.relative(parent, child);
-  return (
-    relative !== '' &&
-    relative !== '..' &&
-    !relative.startsWith(`..${path.sep}`) &&
-    !path.isAbsolute(relative)
-  );
-}
-
-/** `candidate` is `target` or one of its ancestors, by the two paths as written. */
-export function isSameOrAncestor(candidate: string, target: string): boolean {
-  return candidate === target || isStrictlyInside(candidate, target);
-}
-
-/**
- * Verify that a runner entrypoint written inside the project root does not leave it through a
- * symlink (on the file itself or on an ancestor directory).
- *
- * The question is whether the path lies about where it is. An entrypoint written outside the
- * project root does not: whether a configuration may name one is the rule of
- * `defineReleaseDeployConfig`, and a configuration built without it (a control-plane runner staged
- * from the package's own files) names its entrypoint in the open.
- */
-export async function assertRunnerEntrypointInsideProject(
-  projectRoot: string,
-  runnerEntrypoint: string,
-): Promise<void> {
-  if (!isStrictlyInside(path.resolve(projectRoot), path.resolve(runnerEntrypoint)))
-    return;
-  const status = await lstatOrNull(runnerEntrypoint);
-  if (!status) return;
-  const realRoot = await realpath(projectRoot);
-  let realEntrypoint: string;
-  try {
-    realEntrypoint = await realpath(runnerEntrypoint);
-  } catch (error) {
-    if (isMissing(error) && status.isSymbolicLink()) {
-      throw new Error(
-        `Release runner entrypoint is a broken symbolic link: ${runnerEntrypoint}`,
-        { cause: error },
-      );
-    }
-    throw error;
-  }
-  if (!isStrictlyInside(realRoot, realEntrypoint)) {
-    throw new Error(
-      `Release runner entrypoint resolves outside the project root: ${runnerEntrypoint}`,
-    );
-  }
-}
 
 async function cleanArtifactRoot(artifactRoot: string): Promise<void> {
   if (path.basename(artifactRoot) !== RELEASE_ARTIFACT_DIRECTORY) {
@@ -93,31 +43,6 @@ async function cleanArtifactRoot(artifactRoot: string): Promise<void> {
         rm(path.join(artifactRoot, entry.name), { recursive: true, force: true }),
       ),
   );
-}
-
-async function resolveThroughExistingAncestor(target: string): Promise<string> {
-  const missing: string[] = [];
-  let current = target;
-  for (;;) {
-    const entry = await lstatOrNull(current);
-    if (entry !== null) {
-      try {
-        return path.join(await realpath(current), ...missing.reverse());
-      } catch (error) {
-        if (isMissing(error) && entry.isSymbolicLink()) {
-          throw new Error(
-            `Release artifact root traverses a broken symbolic link: ${current}`,
-            { cause: error },
-          );
-        }
-        throw error;
-      }
-    }
-    const parent = path.dirname(current);
-    if (parent === current) return path.join(current, ...missing.reverse());
-    missing.push(path.basename(current));
-    current = parent;
-  }
 }
 
 async function assertNoSymlinkSegmentsBelow(root: string, target: string): Promise<void> {
@@ -159,8 +84,23 @@ export async function assertArtifactRootSafe(config: ReleaseDeployConfig): Promi
       `Release artifact root cannot be a symbolic link: ${config.artifactRoot}`,
     );
   }
-  const realProjectRoot = await resolveThroughExistingAncestor(resolvedProjectRoot);
-  const realArtifactRoot = await resolveThroughExistingAncestor(resolvedArtifactRoot);
+  const artifactAncestorOptions = {
+    onBrokenSymlink: (symlinkPath: string, cause: unknown) =>
+      new Error(
+        `Release artifact root traverses a broken symbolic link: ${symlinkPath}`,
+        {
+          cause,
+        },
+      ),
+  };
+  const realProjectRoot = await resolveThroughExistingAncestor(
+    resolvedProjectRoot,
+    artifactAncestorOptions,
+  );
+  const realArtifactRoot = await resolveThroughExistingAncestor(
+    resolvedArtifactRoot,
+    artifactAncestorOptions,
+  );
   const realDeploymentsRoot = path.join(
     realProjectRoot,
     RELEASE_ARTIFACT_DIRECTORY,
@@ -245,6 +185,41 @@ export async function releaseArtifactTransferFiles(root: string): Promise<string
     .concat('checksums.sha256');
 }
 
+const LAUNCHER_GUARDIAN_ENTRY = 'release-launcher-guardian.js';
+let launcherGuardian: Promise<string> | undefined;
+
+/**
+ * The launcher guardian, built once per process: it is the package's own program and the same for
+ * every artifact a process writes, and its build is a process of its own. A suite that releases a
+ * loopback project in dozens of files built it once per release.
+ */
+function builtLauncherGuardian(cwd: string): Promise<string> {
+  launcherGuardian ??= (async () => {
+    /* Held for the life of the process; the run-scratch sweeper takes it once the process is gone. */
+    const { root } = await acquireRunScratch({ prefix: 'launcher-guardian' });
+    // Keep this independent compilation outside the calling runtime: covered Bun
+    // workers cannot safely rebuild the modules they are currently executing.
+    await runStageCommand({
+      command: 'bun',
+      args: [
+        Bun.resolveSync('../runtime/artifact-cli.js', import.meta.dir),
+        Bun.resolveSync('./launcher-guardian.js', import.meta.dir),
+        root,
+        LAUNCHER_GUARDIAN_ENTRY,
+      ],
+      cwd,
+      descendants: 'terminate-after-leader',
+      timeoutMs: STAGE_QUERY_TIMEOUT_MS,
+      output: { capture: { maxBytes: STAGE_OUTPUT_MAX_BYTES }, exit: 'require-zero' },
+    });
+    return root;
+  })().catch((error: unknown) => {
+    launcherGuardian = undefined;
+    throw error;
+  });
+  return launcherGuardian;
+}
+
 /**
  * Build the runner half of a release artifact: `release-runner.js`,
  * `release-launcher.sh`, `release-sha` and their checksums.
@@ -259,12 +234,13 @@ export async function buildReleaseArtifact(
   config: ReleaseDeployConfig,
   releaseSha?: string,
 ): Promise<void> {
-  await assertRunnerEntrypointInsideProject(config.projectRoot, config.runnerEntrypoint);
+  const runner = await boundReleaseRunnerProgram(config);
   await assertArtifactRootSafe(config);
   await cleanArtifactRoot(config.artifactRoot);
   await mkdir(config.artifactRoot, { recursive: true });
   await buildRuntimeProgram({
-    entrypoint: config.runnerEntrypoint,
+    entrypoint: runner.entrypoint,
+    ...(runner.files ? { files: runner.files, graphEntry: runner.graphRoot } : {}),
     root: config.artifactRoot,
     entry: 'release-runner.js',
   });
@@ -272,20 +248,10 @@ export async function buildReleaseArtifact(
   const launcherPath = path.join(config.artifactRoot, 'release-launcher.sh');
   await copyFile(path.join(import.meta.dir, 'release-launcher.sh'), launcherPath);
   await chmod(launcherPath, 0o755);
-  // Keep this independent compilation outside the calling runtime: covered Bun
-  // workers cannot safely rebuild the modules they are currently executing.
-  await runStageCommand({
-    command: 'bun',
-    args: [
-      Bun.resolveSync('../runtime/artifact-cli.js', import.meta.dir),
-      Bun.resolveSync('./launcher-guardian.js', import.meta.dir),
-      config.artifactRoot,
-      'release-launcher-guardian.js',
-    ],
-    cwd: config.projectRoot,
-    descendants: 'terminate-after-leader',
-    timeoutMs: STAGE_QUERY_TIMEOUT_MS,
-    output: { capture: { maxBytes: STAGE_OUTPUT_MAX_BYTES }, exit: 'require-zero' },
+  await copyRuntimeProgram({
+    from: await builtLauncherGuardian(config.projectRoot),
+    root: config.artifactRoot,
+    entry: LAUNCHER_GUARDIAN_ENTRY,
   });
   await writeFile(
     path.join(config.artifactRoot, 'release-launcher-context.json'),

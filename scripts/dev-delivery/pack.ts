@@ -10,10 +10,8 @@ import {
 } from 'stitchdevkit';
 import { z } from 'zod';
 import { readHostAppsProfile } from '../../packages/sdk/release/src/host-apps/profile.ts';
-import {
-  findClientNodeMarker,
-  formatDevGenerationName,
-} from '../../packages/sdk/release/src/node/update/dev-build.ts';
+import { formatDevGenerationName } from '../../packages/sdk/release/src/node/update/dev-build.ts';
+import { readNodeZone } from '../../packages/sdk/release/src/node/zone.ts';
 import { sha256Hex } from '../../packages/sdk/src/canonical-json.ts';
 import { prepareLibraryPackage } from '../../packages/sdk/src/package-library.ts';
 
@@ -65,6 +63,7 @@ export async function packWorkingTreeDevBuild(input: {
     const prepared = await prepareLibraryPackage(
       path.join(repositoryRoot, 'packages/sdk'),
       DEVKIT_PACKAGE_NAME,
+      { libraryCacheRoot: null },
     );
     let tarballName: string;
     let version: string;
@@ -116,20 +115,20 @@ export async function packWorkingTreeDevBuild(input: {
   }
 }
 
-/** Fail-closed guardrails isolating client nodes and unconfirmed production nodes from dev builds. */
-export async function assertOwnedDevDeliveryTarget(input: {
+/**
+ * Fail-closed guardrails keeping dev builds on inner nodes: the machine's zone mark must say
+ * `inner` (an outer node, and a machine without a zone, are refused), and a production profile
+ * needs `--allow-production`.
+ */
+export async function assertInnerDevDeliveryTarget(input: {
   targetRoot: string;
-  stateRoot: string;
   profileFile: string;
   allowProduction: boolean;
-}): Promise<{ environment: string | null }> {
-  const clientMarker = await findClientNodeMarker({
-    targetRoot: input.targetRoot,
-    stateRoot: input.stateRoot,
-  });
-  if (clientMarker !== null) {
+}): Promise<{ zone: 'inner'; environment: string | null }> {
+  const { zone, file } = await readNodeZone({ targetRoot: input.targetRoot });
+  if (zone === 'outer') {
     throw new Error(
-      `dev-delivery-client-node-refused: ${clientMarker} marks this machine as a client node; dev builds from a working tree are never permitted here`,
+      `dev-delivery-outer-node-refused: ${file} says outer; a working-tree build is never delivered to an outer node`,
     );
   }
   const profile = await readHostAppsProfile({ profileFile: input.profileFile }).catch(
@@ -140,8 +139,8 @@ export async function assertOwnedDevDeliveryTarget(input: {
   );
   if (profile?.environment === 'production' && !input.allowProduction) {
     throw new Error(
-      'dev-delivery-production-refused: node profile declares environment=production; pass --allow-production alongside --confirm only for an owned non-client host',
+      'dev-delivery-production-refused: node profile declares environment=production; pass --allow-production alongside --confirm only for an inner node',
     );
   }
-  return { environment: profile?.environment ?? null };
+  return { zone, environment: profile?.environment ?? null };
 }

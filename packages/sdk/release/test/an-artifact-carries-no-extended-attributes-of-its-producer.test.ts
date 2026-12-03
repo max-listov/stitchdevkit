@@ -9,6 +9,8 @@ import {
 import { requireProcess, runProcess } from '../../../../test/fixtures/run-process.ts';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { ARTIFACT_STREAM_SCRIPT } from '../src/transports/artifact-delivery.ts';
+import { targetSsh } from '../src/transports/target-ssh.ts';
+import { openSshStandIn } from './fixtures/openssh-stand-in.ts';
 
 const tempRoot = temporaryRoots();
 
@@ -25,7 +27,8 @@ const producerTest = testRequiring(
 const WARNING = 'Ignoring unknown extended header keyword';
 /** The negative control: the stream without the attribute flags, as bsdtar was given it before. */
 const WITHOUT_ATTRIBUTE_FLAGS =
-  'set -o pipefail; COPYFILE_DISABLE=1 tar -cf - -C "$1" --null -T "$2" | "$3" "$4" "$5"';
+  // biome-ignore lint/suspicious/noTemplateCurlyInString: a bash expansion of the positional parameters, not a template
+  'set -o pipefail; COPYFILE_DISABLE=1 tar -cf - -C "$1" --null -T "$2" | "${@:3}"';
 
 async function world() {
   const root = await tempRoot('artifact-attributes-');
@@ -59,9 +62,9 @@ async function world() {
   const producerBin = path.join(root, 'producer-bin');
   await mkdir(producerBin);
   await symlink(Bun.which('bsdtar') ?? 'bsdtar', path.join(producerBin, 'tar'));
-  /* `ssh <host> <command>`: the node's shell, whose `tar` is the system's GNU tar. */
+  /* `ssh <options> -- <host> <command>`: the node's shell, whose `tar` is the system's GNU tar. */
   const ssh = path.join(root, 'ssh');
-  await writeFile(ssh, '#!/bin/bash\nshift\nexec env PATH=/usr/bin:/bin bash -c "$*"\n');
+  await writeFile(ssh, openSshStandIn('shift\nexec env PATH=/usr/bin:/bin bash -c "$*"'));
   await chmod(ssh, 0o755);
   return { root, artifact, names, producerBin, ssh, files };
 }
@@ -72,6 +75,11 @@ async function stream(
   destination: string,
 ) {
   await mkdir(destination);
+  const unpack = await targetSsh({
+    ssh: w.ssh,
+    target: { sshHost: 'node.invalid' },
+    remote: `tar -xf - --no-same-owner -C '${destination}'`,
+  });
   return runProcess(
     [
       'bash',
@@ -80,9 +88,8 @@ async function stream(
       'artifact-delivery',
       w.artifact,
       w.names,
-      w.ssh,
-      'node.invalid',
-      `tar -xf - --no-same-owner -C '${destination}'`,
+      unpack.command,
+      ...unpack.args,
     ],
     w.root,
     {

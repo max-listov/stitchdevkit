@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir } from 'node:fs/promises';
 import path from 'node:path';
 import { formatDevGenerationName } from '../packages/sdk/release/src/node/update/dev-build.ts';
 import { sha256Hex } from '../packages/sdk/src/canonical-json.ts';
@@ -7,6 +7,7 @@ import {
   parseRemoteDevDeliveryArgs,
   runRemoteDevDeliveryCli,
 } from '../scripts/dev-delivery/remote-cli.ts';
+import { writeNodeZone } from './fixtures/node-zone.ts';
 import { temporaryRoots } from './fixtures/temp-root.ts';
 
 const tempRoot = temporaryRoots();
@@ -68,12 +69,11 @@ describe('the dev delivery remote runner', () => {
     );
   });
 
-  test('a dry-run deliver on a client node refuses by the marker and writes nothing', async () => {
-    const targetRoot = await tempRoot('dev-delivery-remote-client-');
+  test('a dry-run deliver on an outer node refuses by the zone mark and writes nothing', async () => {
+    const targetRoot = await tempRoot('dev-delivery-remote-outer-');
     const homeDirectory = path.join(targetRoot, 'home');
-    await mkdir(path.join(targetRoot, 'etc/stitchdevkit'), { recursive: true });
     await mkdir(homeDirectory, { recursive: true });
-    await writeFile(path.join(targetRoot, 'etc/stitchdevkit/client-node'), 'client\n');
+    await writeNodeZone(targetRoot, 'outer\n');
     await expect(
       runRemoteDevDeliveryCli([
         'deliver',
@@ -89,7 +89,7 @@ describe('the dev delivery remote runner', () => {
         '--home-directory',
         homeDirectory,
       ]),
-    ).rejects.toThrow('dev-delivery-client-node-refused');
+    ).rejects.toThrow('dev-delivery-outer-node-refused');
   });
 
   test('a dry-run restore on a node without a dev build answers that nothing is to restore', async () => {

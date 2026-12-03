@@ -173,6 +173,39 @@ export type DeploymentReservationRegistry = z.infer<
   typeof DeploymentReservationRegistrySchema
 >;
 
+interface ActivePortQuarantine {
+  port: number;
+  releasedAt: string;
+  until: string;
+}
+
+/**
+ * Entries in `registry.quarantined` whose quarantine window has not yet elapsed at `nowMs`.
+ *
+ * Every reader and allocator derives active quarantine from the registry's `quarantineMs`
+ * (using an explicit override only when supplied) with the same strict boundary
+ * (`releasedAt + quarantineMs > nowMs`) so ownership views, port maps, leases and allocators
+ * agree at every instant.
+ */
+export function activePortQuarantines(
+  registry: Pick<DeploymentReservationRegistry, 'quarantined' | 'quarantineMs'>,
+  nowMs: number,
+  quarantineMs = registry.quarantineMs,
+): ActivePortQuarantine[] {
+  const active: ActivePortQuarantine[] = [];
+  for (const entry of registry.quarantined) {
+    const untilMs = Date.parse(entry.releasedAt) + quarantineMs;
+    if (untilMs > nowMs) {
+      active.push({
+        port: entry.port,
+        releasedAt: entry.releasedAt,
+        until: new Date(untilMs).toISOString(),
+      });
+    }
+  }
+  return active;
+}
+
 export const DEFAULT_RESERVATION_RANGE = { from: 41_000, to: 41_999 };
 
 export type DeploymentReservationOutcome =

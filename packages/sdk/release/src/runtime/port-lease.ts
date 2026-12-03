@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import {
+  activePortQuarantines,
   DEFAULT_RESERVATION_RANGE,
   DeploymentReservationRegistrySchema,
   type RuntimePortLeaseOutcome,
@@ -51,12 +52,7 @@ export async function acquireRuntimePortLease(input: {
         ...registry.reservations.map((entry) => entry.port),
         ...registry.occupants.map((entry) => entry.port),
         ...active.map((entry) => entry.port),
-        ...registry.quarantined
-          .filter(
-            (entry) =>
-              nowMs - new Date(entry.releasedAt).getTime() < registry.quarantineMs,
-          )
-          .map((entry) => entry.port),
+        ...activePortQuarantines(registry, nowMs).map((entry) => entry.port),
       ]);
       let selected: number | null = null;
       if (input.requestedPort !== undefined) {

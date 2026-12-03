@@ -1,5 +1,6 @@
 import { isDeepStrictEqual } from 'node:util';
-import { frontmatterOf } from './backlog-contract-corpus.ts';
+import { proseMask } from '../../src/markdown-fence.ts';
+import { FENCE, frontmatterOf } from './backlog-contract-corpus.ts';
 import {
   inspectLinks,
   inspectReferenceSlot,
@@ -256,10 +257,16 @@ export function inspectReferenceFields(scan: FileScan): void {
   }
 }
 
-/** Links in every line of the document. */
+/** Links in every prose line of the document outside Markdown code fences. */
 export function inspectLineLinks(scan: FileScan): void {
   const { file, lines } = scan;
+  const headerEnd = FENCE.test(lines[0] ?? '')
+    ? lines.findIndex((line, index) => index > 0 && FENCE.test(line))
+    : -1;
+  const bodyStart = headerEnd === -1 ? 0 : headerEnd + 1;
+  const mask = proseMask(lines.slice(bodyStart));
   lines.forEach((line, index) => {
+    if (index >= bodyStart && !mask[index - bodyStart]) return;
     const links = inspectLinks(line, file, index + 1, scan.tasks);
     scan.reference.push(...links.findings);
     if (links.line !== line) {

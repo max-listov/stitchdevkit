@@ -20,7 +20,7 @@ import {
 } from './script-run.ts';
 
 const USAGE =
-  'Usage: devkit-run --label <name> --kind <quality|gate|verify|release|build|test|acceptance> [--project <id>] [--task <reference>] [--attempts <2-5>] [--wait <seconds> | --no-wait | --observe-only] (--plan <file.json|-> | -- <command> [arguments…])\nNote: omit --project inside a repository with .passport.json — DevKit reads identity.project automatically.';
+  'Usage: devkit-run --label <name> --kind <quality|gate|verify|release|build|test|acceptance> [--project <id>] [--task <reference>] [--memory-mb <mib>] [--attempts <2-5>] [--wait <seconds> | --no-wait | --observe-only] (--plan <file.json|-> | -- <command> [arguments…])\nNote: omit --project inside a repository with .passport.json — DevKit reads identity.project automatically.';
 
 /** A command line that names no run: the caller's error, told apart from the command's own code. */
 const USAGE_EXIT = 64;
@@ -32,6 +32,8 @@ interface RunArguments {
   projectId?: string;
   kind: RunProgressKind;
   task?: string;
+  /** Optional smaller memory ceiling in MiB (bounded by the node envelope policy). */
+  memoryMb?: number;
   /** How many times the command may run; each attempt after a failure stands in the line again. */
   attempts?: number;
   observeOnly?: true;
@@ -55,6 +57,7 @@ export function parseRunArguments(args: readonly string[]): RunArguments {
   let projectId: string | undefined;
   let kind: RunProgressKind | undefined;
   let task: string | undefined;
+  let memoryMb: number | undefined;
   let attempts: number | undefined;
   let planPath: string | undefined;
   let observeOnly = false;
@@ -104,6 +107,10 @@ export function parseRunArguments(args: readonly string[]): RunArguments {
       attempts = Number(value);
       continue;
     }
+    if (name === '--memory-mb' && value !== undefined && /^[1-9]\d{0,6}$/u.test(value)) {
+      memoryMb = Number(value);
+      continue;
+    }
     if (name === '--plan' && value !== undefined && value.length > 0) {
       planPath = value;
       continue;
@@ -114,7 +121,7 @@ export function parseRunArguments(args: readonly string[]): RunArguments {
       continue;
     }
     throw new Error(
-      `${USAGE}\nrefused: ${[name, value].filter((part) => part !== undefined).join(' ')}; --label and --project use lower-case letters, digits and hyphens, --kind is one of ${RunProgressKindSchema.options.join('|')}, --task is a reference without spaces, --attempts is 2 to 5, --wait is a whole number of seconds`,
+      `${USAGE}\nrefused: ${[name, value].filter((part) => part !== undefined).join(' ')}; --label and --project use lower-case letters, digits and hyphens, --kind is one of ${RunProgressKindSchema.options.join('|')}, --task is a reference without spaces, --memory-mb is a whole number of MiB, --attempts is 2 to 5, --wait is a whole number of seconds`,
     );
   }
   if (label === undefined) throw new Error(`${USAGE}\n--label names the run`);
@@ -132,6 +139,10 @@ export function parseRunArguments(args: readonly string[]): RunArguments {
     throw new Error(
       `${USAGE}\n--observe-only takes no place, so it neither waits nor refuses`,
     );
+  if (observeOnly && memoryMb !== undefined)
+    throw new Error(
+      `${USAGE}\n--observe-only takes no place, so --memory-mb does not apply`,
+    );
   if (planPath !== undefined && separator !== -1)
     throw new Error(`${USAGE}\n--plan and "-- <command>" are mutually exclusive`);
   if (planPath === undefined) {
@@ -143,6 +154,7 @@ export function parseRunArguments(args: readonly string[]): RunArguments {
       ...(projectId ? { projectId } : {}),
       kind,
       ...(task ? { task } : {}),
+      ...(memoryMb !== undefined ? { memoryMb } : {}),
       ...(attempts ? { attempts } : {}),
       ...(observeOnly ? { observeOnly: true } : {}),
       ...(wait ? { wait } : {}),
@@ -154,6 +166,7 @@ export function parseRunArguments(args: readonly string[]): RunArguments {
     ...(projectId ? { projectId } : {}),
     kind,
     ...(task ? { task } : {}),
+    ...(memoryMb !== undefined ? { memoryMb } : {}),
     ...(observeOnly ? { observeOnly: true } : {}),
     ...(wait ? { wait } : {}),
     planPath,
@@ -177,12 +190,13 @@ export async function runNodePlaceCli(
     console.error(error instanceof Error ? error.message : String(error));
     return USAGE_EXIT;
   }
-  const { label, projectId, kind, task } = parsed;
+  const { label, projectId, kind, task, memoryMb } = parsed;
   const identity = {
     label,
     ...(projectId === undefined ? {} : { projectId }),
     kind,
     ...(task === undefined ? {} : { task }),
+    ...(memoryMb === undefined ? {} : { memoryMb }),
   };
   // The command owns stdout. Runner diagnostics go to stderr in either mode.
   const report = (line: string) => console.error(line);
@@ -202,6 +216,7 @@ export async function runNodePlaceCli(
         label,
         kind,
         ...(projectId === undefined ? {} : { projectId }),
+        ...(memoryMb === undefined ? {} : { memoryMb }),
         ...(parsed.observeOnly ? { observeOnly: true } : {}),
         ...(parsed.wait ? { wait: parsed.wait } : {}),
         runtimeMaxSeconds: RUNTIME_MAX_SECONDS,

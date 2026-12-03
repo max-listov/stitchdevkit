@@ -62,6 +62,73 @@ describe('consumer layout conventions', () => {
     });
   });
 
+  /*
+   * A project that keeps only its declaration has no runner file and no release package: with the
+   * check the runner file asks for, those are missing prerequisites; with `devkit-release check`
+   * they are the layout. A runner file or a release package left behind is named, because the
+   * generated runner would compete with the one and the bin would run beside the other.
+   */
+  test('reads the declaration alone with devkit-release check as adopted, and names what competes with it', async () => {
+    const consumerRoot = await tempRoot('devkit-layout-declaration-');
+    const releaseRoot = path.join(consumerRoot, 'scripts/release');
+    await mkdir(releaseRoot, { recursive: true });
+    await writeFile(path.join(releaseRoot, 'declaration.ts'), 'export {};\n');
+    const scripts = { 'release:check': 'devkit-release check' };
+    expect(
+      await classifyReleaseEngineLayout({
+        consumerRoot,
+        rootScripts: { 'release:check': CANONICAL_SCRIPTS['release:check'] },
+      }),
+    ).toMatchObject({
+      state: 'partial',
+      missingPrerequisites: ['release:prepare', 'scripts/release/runner.ts'],
+    });
+    expect(
+      await classifyReleaseEngineLayout({ consumerRoot, rootScripts: scripts }),
+    ).toEqual({
+      state: 'adopted',
+      releaseCheck: 'declaration',
+      hasReleasePrepare: false,
+      hasCanonicalRunner: false,
+      hasDeclaration: true,
+      hasReleasePackage: false,
+      missingPrerequisites: [],
+    });
+    expect(
+      await inspectConsumerLayout({
+        consumerRoot,
+        releaseRoot,
+        rootScripts: scripts,
+        version: null,
+        updaterOwnedFiles: [],
+      }),
+    ).not.toContainEqual(
+      expect.objectContaining({ id: 'layout-release-engine-partial' }),
+    );
+    await writeFile(path.join(releaseRoot, 'runner.ts'), '// left behind\n');
+    await writeFile(path.join(releaseRoot, 'package.json'), '{"name":"release"}\n');
+    expect(
+      await classifyReleaseEngineLayout({ consumerRoot, rootScripts: scripts }),
+    ).toMatchObject({
+      state: 'partial',
+      missingPrerequisites: [
+        'no scripts/release/runner.ts',
+        'no scripts/release/package.json',
+      ],
+    });
+    await rm(path.join(releaseRoot, 'runner.ts'));
+    await rm(path.join(releaseRoot, 'package.json'));
+    await rm(path.join(releaseRoot, 'declaration.ts'));
+    expect(
+      await classifyReleaseEngineLayout({ consumerRoot, rootScripts: scripts }),
+    ).toMatchObject({
+      state: 'partial',
+      missingPrerequisites: [
+        'scripts/release/project-config.ts or scripts/release/declaration.ts',
+      ],
+    });
+  });
+
   test('reports a graph kept as code and a missing canonical script', async () => {
     const { consumerRoot, releaseRoot } = await releaseBoundary();
     await writeFile(

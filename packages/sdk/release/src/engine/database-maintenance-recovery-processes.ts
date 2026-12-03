@@ -4,14 +4,12 @@ import {
   probeProcessOwner,
 } from 'stitchkit/process';
 import { canonicalJson } from '../../../src/index.ts';
+import { assertExactKeys } from '../process/process-activation.ts';
 import { sameProcessStartTime } from '../process/process-binding.ts';
 import type { ReleaseMetadata } from './evidence-schema.ts';
 import { createReleaseLayout } from './layout.ts';
 import type { ReleaseOptions } from './options-schema.ts';
-import {
-  assertExactKeys,
-  assertSnapshotMatchesBinding,
-} from './stages/activation-bindings.ts';
+import { assertSnapshotMatchesBinding } from './stages/activation-bindings.ts';
 
 /** Capture actual operator-restored processes without claiming a new activation. */
 export async function captureRecoveryServingProcesses(

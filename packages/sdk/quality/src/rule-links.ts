@@ -1,5 +1,7 @@
 import path from 'node:path';
+import { splitFrontmatter } from '../../src/frontmatter.ts';
 import { readTextOrNull, statOrNull } from '../../src/fs-presence.ts';
+import { proseMask } from '../../src/markdown-fence.ts';
 import type { RuleFilesDeclaration } from './rule-files-declaration.ts';
 
 interface RuleLinkFinding {
@@ -40,7 +42,11 @@ export async function inspectRuleLinks(input: {
       continue;
     }
     const lines = text.split('\n');
+    const split = splitFrontmatter(text);
+    const bodyStart = split.status === 'present' ? split.end + 1 : 0;
+    const mask = proseMask(lines.slice(bodyStart));
     for (const [index, line] of lines.entries()) {
+      if (index >= bodyStart && !mask[index - bodyStart]) continue;
       for (const match of line.matchAll(QUOTED)) {
         const link = quotedPath(match[1] ?? '', input.declaration.linkRoots);
         if (link === null) continue;

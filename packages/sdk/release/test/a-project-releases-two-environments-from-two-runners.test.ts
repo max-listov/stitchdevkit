@@ -1,14 +1,12 @@
 import { describe, expect, test } from 'bun:test';
 import { mkdir, readFile, symlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { runUnprivileged } from '../../../../test/fixtures/as-unprivileged.ts';
 import { git } from '../../../../test/fixtures/git.ts';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { sha256Hex } from '../../src/canonical-json.ts';
-import {
-  assertArtifactRootSafe,
-  assertRunnerEntrypointInsideProject,
-  buildReleaseArtifact,
-} from '../src/artifact/bundle.ts';
+import { assertArtifactRootSafe, buildReleaseArtifact } from '../src/artifact/bundle.ts';
+import { assertRunnerEntrypointInsideProject } from '../src/artifact/project-containment.ts';
 import { WireKitProjectIdSchema } from '../src/contract/wire-kit.ts';
 import { deploymentProcessPrefix } from '../src/managed-application/application-role.ts';
 import {
@@ -530,6 +528,18 @@ describe('a project releases two environments from two runners', () => {
 
     /* The way a system temporary directory is a link on a Mac: it leads somewhere else, outside. */
     await through('link-outside', elsewhere, 'artifacts')();
+    /* Missing nested directories under an external ancestor link stay accepted. */
+    await assertArtifactRootSafe(
+      releaseDeployConfigOf({ managedApplicationRelease }, root, {
+        artifactRoot: path.join(
+          workspace,
+          'link-outside',
+          'missing',
+          'nested',
+          'artifacts',
+        ),
+      }),
+    );
     /* The same shape leading back into the project, to it, or above it is a removal of the project. */
     await expect(through('link-into', root, 'scripts')()).rejects.toThrow(
       'resolves inside the project through a symbolic link',
@@ -537,6 +547,51 @@ describe('a project releases two environments from two runners', () => {
     await expect(through('link-above', workspace, 'project')()).rejects.toThrow(
       'resolves to the project root or an ancestor of it',
     );
+
+    /* A broken ancestor symlink stops traversal with the exact broken-symlink contract error and cause. */
+    const brokenLink = path.join(workspace, 'broken-link');
+    await symlink(path.join(workspace, 'does-not-exist'), brokenLink);
+    let brokenError: unknown;
+    try {
+      await assertArtifactRootSafe(
+        releaseDeployConfigOf({ managedApplicationRelease }, root, {
+          artifactRoot: path.join(brokenLink, 'nested', 'artifacts'),
+        }),
+      );
+    } catch (error) {
+      brokenError = error;
+    }
+    if (!(brokenError instanceof Error)) throw new Error('expected broken symlink error');
+    expect(brokenError.message).toBe(
+      `Release artifact root traverses a broken symbolic link: ${brokenLink}`,
+    );
+    expect(brokenError.cause).toBeDefined();
+
+    /* An unreadable ancestor raises EACCES rather than walking past it as missing. */
+    const bundlePath = path.resolve(import.meta.dir, '../src/artifact/bundle.ts');
+    const accessResult = await runUnprivileged(`
+      import { chmod, mkdir } from 'node:fs/promises';
+      import path from 'node:path';
+      import { assertArtifactRootSafe } from ${JSON.stringify(bundlePath)};
+      const projectRoot = path.join(process.cwd(), 'project');
+      const blocked = path.join(process.cwd(), 'blocked');
+      await mkdir(projectRoot, { recursive: true });
+      await mkdir(path.join(blocked, 'nested'), { recursive: true });
+      await chmod(blocked, 0o000);
+      try {
+        const outcome = await assertArtifactRootSafe({
+          projectRoot,
+          artifactRoot: path.join(blocked, 'nested', 'artifacts'),
+        }).then(
+          () => ({ ok: true }),
+          (error) => ({ ok: false, code: error?.code ?? null }),
+        );
+        console.log(JSON.stringify(outcome));
+      } finally {
+        await chmod(blocked, 0o755);
+      }
+    `);
+    expect(accessResult).toEqual({ ok: false, code: 'EACCES' });
   });
 
   test('bundling production and stage runners back-to-back keeps both artifact roots intact', async () => {

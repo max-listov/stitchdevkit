@@ -1,4 +1,5 @@
 /** What the specifications of a project say, read from their Markdown and schema text. */
+import { proseMask } from '../../src/markdown-fence.ts';
 
 /** What a quote and its block may differ by: whitespace, escapes and Markdown emphasis. */
 export const SQUEEZED = /[\s\\*_>]/;
@@ -16,11 +17,16 @@ export function headingSlug(heading: string): string {
 }
 
 export function specAnchorsOf(markdown: string): Set<string> {
-  return new Set(
-    [...markdown.matchAll(/^#{1,6}\s+(.+)$/gm)].map((match) =>
-      headingSlug(match[1] ?? ''),
-    ),
-  );
+  const anchors = new Set<string>();
+  const lines = markdown.split('\n');
+  const prose = proseMask(lines);
+  for (const [index, rawLine] of lines.entries()) {
+    if (!prose[index]) continue;
+    const line = rawLine.endsWith('\r') ? rawLine.slice(0, -1) : rawLine;
+    const match = /^#{1,6}\s+(.+)$/.exec(line);
+    if (match?.[1] !== undefined) anchors.add(headingSlug(match[1]));
+  }
+  return anchors;
 }
 
 export function prismaNamesOf(text: string): Set<string> {
@@ -44,7 +50,10 @@ export interface RouteRow {
 /** Rows whose first cell is an address in backticks and a later cell one of `statuses`. */
 export function parseRoutes(markdown: string, statuses: readonly string[]): RouteRow[] {
   const rows: RouteRow[] = [];
-  for (const line of markdown.split('\n')) {
+  const lines = markdown.split('\n');
+  const prose = proseMask(lines);
+  for (const [index, line] of lines.entries()) {
+    if (!prose[index]) continue;
     const cells = line.split('|').map((cell) => cell.trim());
     const address = /^`(\/[^`]+)`$/.exec(cells[1] ?? '')?.[1];
     if (address === undefined) continue;
@@ -111,9 +120,16 @@ export function parseApiOperations(
   contractIntro: RegExp,
 ): Set<string> {
   const operations = new Set<string>();
+  const lines = markdown.split('\n');
+  const prose = proseMask(lines);
   let contracts: string[] = [];
   let inTable = false;
-  for (const line of markdown.split('\n')) {
+  for (const [index, rawLine] of lines.entries()) {
+    if (!prose[index]) {
+      inTable = false;
+      continue;
+    }
+    const line = rawLine.endsWith('\r') ? rawLine.slice(0, -1) : rawLine;
     const heading = /^#{2,4}\s+(.+)$/.exec(line)?.[1];
     const intro = contractIntro.exec(line);
     if (heading !== undefined) contracts = namedInHeading(heading);

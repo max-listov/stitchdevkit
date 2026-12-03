@@ -6,6 +6,7 @@ import { classifySuiteAdoptionPaths } from './adoption-impact.ts';
 import { ComponentSelectionRefusal, publicationOf } from './component-selection.ts';
 import { classifyReleaseControlPlanePaths } from './control-plane-impact.ts';
 import { analyzeReleaseImpact } from './impact.ts';
+import { matchesReleasePath } from './release-path-pattern.ts';
 import type { ServingComposition } from './serving-composition.ts';
 
 /** Shared paths belong to each process's serving revision, not to the last calendar release. */
@@ -99,7 +100,7 @@ export async function resolveServingComponentImpact(input: {
           !releaseMetadata.includes(file) &&
           (!control.includes(file) ||
             graph.components.some((one) =>
-              one.runtimeInputs?.some((glob) => new Bun.Glob(glob).match(file)),
+              matchesReleasePath(file, one.runtimeInputs ?? []),
             )),
       ),
     };
@@ -126,7 +127,7 @@ export async function resolveServingComponentImpact(input: {
       const difference = await differenceFrom(baseline);
       const relevant = inputsOf(component.id);
       for (const file of difference.runtime)
-        if (relevant.some((glob) => new Bun.Glob(glob).match(file))) qualified.add(file);
+        if (matchesReleasePath(file, relevant)) qualified.add(file);
     }
     componentRuntimePaths[component.id] = [...qualified].sort();
   }

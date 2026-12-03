@@ -1,6 +1,6 @@
 import path from 'node:path';
 import { parseJsonOrNull, readdirOrEmpty, readTextOrNull } from '../../../src/index.ts';
-import { DEFAULT_QUARANTINE_MS } from '../deployment/reservation-contract.ts';
+import { activePortQuarantines } from '../deployment/reservation-contract.ts';
 import { readDeploymentReservations } from '../deployment/reservation-registry.ts';
 import { DeploymentRetirementSchema } from '../deployment/retirement.ts';
 import type { HostAppsSnapshot } from './contract.ts';
@@ -62,15 +62,8 @@ export async function readHostAppsOwnership(input: {
     ),
   );
   const registry = await readDeploymentReservations(input.stateRoot);
-  const quarantinedPorts = registry.quarantined
-    .map((entry) => ({
-      port: entry.port,
-      until: new Date(
-        new Date(entry.releasedAt).getTime() +
-          (input.quarantineMs ?? DEFAULT_QUARANTINE_MS),
-      ).toISOString(),
-    }))
-    .filter((entry) => new Date(entry.until).getTime() > now)
+  const quarantinedPorts = activePortQuarantines(registry, now, input.quarantineMs)
+    .map(({ port, until }) => ({ port, until }))
     .sort((left, right) => left.port - right.port);
   return {
     tombstones,

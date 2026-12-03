@@ -23,6 +23,10 @@ import {
   exclusiveResourceRefusals,
   resolveApplicationRoles,
 } from './application-role.ts';
+import {
+  ManagedApplicationPartSchema,
+  managedApplicationPartRefusals,
+} from './managed-application-parts.ts';
 
 const IdentifierSchema = z.string().regex(/^[a-z0-9-]+$/);
 
@@ -79,6 +83,12 @@ export const ManagedApplicationReleaseDeclarationSchema = z
     inputs: z.array(z.string().min(1)).min(1),
     databaseInputs: z.array(z.string().min(1)).default([]),
     outputs: z.array(RelativePathSchema).min(1),
+    /**
+     * The parts no process runs, each a component of its own (a static bundle, a library), and the
+     * parts whose change selects the application's own component too.
+     */
+    parts: z.array(ManagedApplicationPartSchema).optional(),
+    dependencies: z.array(IdentifierSchema).optional(),
     scripts: z.strictObject({
       check: PackageScriptSchema,
       test: PackageScriptSchema,
@@ -202,6 +212,13 @@ export const ManagedApplicationReleaseDeclarationSchema = z
         message: 'managed application outputs must be unique',
       });
     }
+    for (const refusal of managedApplicationPartRefusals({
+      applicationId: value.id,
+      applicationOutputs: value.outputs,
+      applicationDependencies: value.dependencies ?? [],
+      parts: value.parts ?? [],
+    }))
+      context.addIssue({ code: 'custom', path: refusal.path, message: refusal.message });
     for (const refusal of applicationRoleRefusals({
       roles: value.roles,
       outputs: value.outputs,

@@ -1150,7 +1150,7 @@ fit either, the resident returns `response-oversized`.
 `host-apps-presentation-asset/v1` with `base64` and `mediaType`. The same result in `response.result`
 is returned by the local resident on the call
 `nodeReadRequest({ operation: 'host-apps-presentation-asset-read', sha256 })`
-through `stitchdevkit/release/read-only/client` and `stitchdevkit/release/read-only/local`.
+through `stitchdevkit/release/read-only` (`createNodeReadOnlyClient` and `createLocalResidentNodeReadDelivery`).
 The node declares the operation in `nodePlane.capabilities`. The local request accepts only a SHA-256
 as the file selector. The picture ceiling is 256 KiB in a JSON frame of up to 4 MiB.
 

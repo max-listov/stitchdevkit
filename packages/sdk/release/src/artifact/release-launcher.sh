@@ -444,9 +444,18 @@ if [ "$DETACH" = "true" ]; then
 fi
 
 launcher_phase lock-file
-LOCK_FILE=$("$BUN_COMMAND" "$SCRIPT_DIR/release-runner.js" lock-file)
-launcher_phase lock-wait-seconds
-LOCK_WAIT_SECONDS=$("$BUN_COMMAND" "$SCRIPT_DIR/release-runner.js" lock-wait-seconds)
+# One load of the runner answers the three scalars the launcher needs: the lock file, the lock wait
+# and the runtime root, one per line.
+LAUNCHER_SETTINGS=$("$BUN_COMMAND" "$SCRIPT_DIR/release-runner.js" launcher-settings)
+{
+  IFS= read -r LOCK_FILE
+  IFS= read -r LOCK_WAIT_SECONDS
+  IFS= read -r SETTLED_RUNTIME_ROOT
+} <<<"$LAUNCHER_SETTINGS"
+if [ -z "$LOCK_FILE" ] || [ -z "$LOCK_WAIT_SECONDS" ] || [ -z "$SETTLED_RUNTIME_ROOT" ]; then
+  echo "launcher-settings-incomplete: the runner answered $(printf '%s' "$LAUNCHER_SETTINGS" | wc -l) line(s) of 3" >&2
+  exit 1
+fi
 # Bootstrap runs before anything has created the runtime root, and the lock is
 # taken before the engine starts. Creating the directory of the launcher's own
 # lock file is not provisioning the application; without it the documented
@@ -472,15 +481,15 @@ fi
 # where the run failed. Keeping it is best effort: the engine's verdict is the
 # exit status either way.
 if [ "$ENGINE_STATUS" -ne 0 ]; then
-  if RUNTIME_ROOT=$("$BUN_COMMAND" "$SCRIPT_DIR/release-runner.js" runtime-root) &&
-    [ "$(basename "$(devkit_resolve_path "$RUNTIME_ROOT/current" 2>/dev/null || true)")" = "$SHA" ]; then
+  RUNTIME_ROOT=$SETTLED_RUNTIME_ROOT
+  if [ "$(basename "$(devkit_resolve_path "$RUNTIME_ROOT/current" 2>/dev/null || true)")" = "$SHA" ]; then
     persist_runner || echo "runner of activated release $SHA could not be kept" >&2
   fi
   exit "$ENGINE_STATUS"
 fi
 
 launcher_phase finalization
-RUNTIME_ROOT=$("$BUN_COMMAND" "$SCRIPT_DIR/release-runner.js" runtime-root)
+RUNTIME_ROOT=$SETTLED_RUNTIME_ROOT
 persist_runner
 
 # Housekeeping is durable before this point and runs as a transient unit.

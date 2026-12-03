@@ -8,12 +8,8 @@ import {
   DatabaseMaintenanceRecoveryReceiptSchema,
   DatabaseMaintenanceRecoveryResultSchema,
 } from '../deployment/database-maintenance-recovery-contract.ts';
-import {
-  runStageCommand,
-  STAGE_OUTPUT_MAX_BYTES,
-  STAGE_QUERY_TIMEOUT_MS,
-} from '../engine/command.ts';
 import { parseDatabaseMaintenanceRecoveryArguments } from '../runner/runner-database-maintenance-recovery.ts';
+import { readReleaseEvidenceFile } from './outcome-read.ts';
 import { buildRemoteShellCommand } from './remote-shell.ts';
 import { runServingRunner } from './serving-runner.ts';
 
@@ -149,25 +145,12 @@ export async function recoverServingDatabaseMaintenance(input: RecoveryRequest) 
   ).databaseMaintenanceRecovery;
   const receipt = DatabaseMaintenanceRecoveryReceiptSchema.parse(
     JSON.parse(
-      (
-        await runStageCommand({
-          command: input.executables?.ssh ?? 'ssh',
-          args: [
-            input.config.project.sshHost,
-            buildRemoteShellCommand([
-              'cat',
-              path.join(root, 'receipts', `${terminal.recoveryId}.json`),
-            ]),
-          ],
-          cwd: input.config.projectRoot,
-          descendants: {
-            leave:
-              'an ssh ControlPersist master from the operator configuration serves the next connection',
-          },
-          timeoutMs: STAGE_QUERY_TIMEOUT_MS,
-          output: { capture: { maxBytes: STAGE_OUTPUT_MAX_BYTES }, exit: 'require-zero' },
-        })
-      ).stdout,
+      await readReleaseEvidenceFile({
+        config: input.config,
+        ssh: input.executables?.ssh ?? 'ssh',
+        mode: 'direct',
+        file: path.join(root, 'receipts', `${terminal.recoveryId}.json`),
+      }),
     ),
   );
   const { digest, ...body } = receipt;

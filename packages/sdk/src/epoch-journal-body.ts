@@ -2,6 +2,8 @@ import {
   type DocumentVocabulary,
   labelPattern,
 } from '../quality/src/document-vocabulary.ts';
+import { parseStrictUtcInstant } from './calendar-date.ts';
+import { proseMask } from './markdown-fence.ts';
 
 /**
  * Reading the body of a journal: slices, releases and the final record.
@@ -16,7 +18,6 @@ import {
  */
 
 const LEVEL_TWO_HEADING = /^##\s/;
-const FENCE = /^\s*(?:```|~~~)/;
 const RELEASE_ROW = /^\|\s*`([0-9a-f]{7,40})`\s*\|\s*(.*?)\s*\|/;
 const RELEASE_INSTANT = /^`(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?Z)`$/;
 const DASH_ONLY = /^—$/;
@@ -80,15 +81,12 @@ export interface BodyLine {
 
 /** The body lines outside code fences, NFC-normalized: a heading inside a fence is a sample, not structure. */
 export function proseLines(lines: readonly string[], from: number): BodyLine[] {
+  const body = lines.slice(from);
+  const mask = proseMask(body);
   const prose: BodyLine[] = [];
-  let fenced = false;
-  lines.forEach((text, index) => {
-    if (index < from) return;
-    if (FENCE.test(text)) {
-      fenced = !fenced;
-      return;
-    }
-    if (!fenced) prose.push({ line: index + 1, text: text.normalize('NFC') });
+  body.forEach((text, offset) => {
+    if (mask[offset])
+      prose.push({ line: from + offset + 1, text: text.normalize('NFC') });
   });
   return prose;
 }
@@ -109,7 +107,7 @@ export function readSlices(
     const heading = headings.slice.exec(entry.text);
     const [, number, name, at] = heading ?? [];
     if (number !== undefined && name !== undefined && at !== undefined) {
-      if (Number.isNaN(Date.parse(at))) {
+      if (parseStrictUtcInstant(at) === undefined) {
         unreadable.push(entry);
         open = null;
         continue;
@@ -150,7 +148,7 @@ export function readReleases(
     const [, sha, cell] = row ?? [];
     if (sha === undefined || cell === undefined) continue;
     const instant = RELEASE_INSTANT.exec(cell)?.[1];
-    if (instant !== undefined && !Number.isNaN(Date.parse(instant))) {
+    if (instant !== undefined && parseStrictUtcInstant(instant) !== undefined) {
       releases.push({ sha, activatedAt: instant });
     } else if (DASH_ONLY.test(cell)) {
       releases.push({ sha, activatedAt: null });

@@ -1,7 +1,7 @@
 import path from 'node:path';
 import type { z } from 'zod';
 import {
-  DEPLOYMENT_RETIREMENT_STEPS,
+  isCompletedDeploymentRetirement,
   readDeploymentRetirement,
 } from '../../deployment/retirement.ts';
 import { readHostAppsCatalog } from '../../host-apps/catalog.ts';
@@ -68,18 +68,7 @@ export async function observationRetirementResolution(input: {
     path.dirname(catalogFile),
     record.identity,
   );
-  if (
-    !receipt ||
-    identityKey(receipt.identity) !== key ||
-    receipt.stoppedAt !== null ||
-    !receipt.completedAt
-  )
-    return null;
-  if (
-    receipt.completed.length !== DEPLOYMENT_RETIREMENT_STEPS.length ||
-    receipt.completed.some((step, index) => step !== DEPLOYMENT_RETIREMENT_STEPS[index])
-  )
-    return null;
+  if (!isCompletedDeploymentRetirement(receipt, record.identity)) return null;
   return {
     kind: 'deployment-retired',
     receiptDigest: digest(receipt),

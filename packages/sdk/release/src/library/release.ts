@@ -1,0 +1,327 @@
+import { randomUUID } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
+import path from 'node:path';
+import { z } from 'zod';
+import type { verifyTrustedNpmPackages } from '../npm/verify.ts';
+import {
+  type ConductedOutcome,
+  type ConductedStage,
+  commandPublicationJournal,
+  conductPublication,
+  type PublicationConductorJournal,
+} from '../publication/conductor.ts';
+import type { ReleaseIntentDeclaration } from '../release/intent-evidence.ts';
+import {
+  checkoutGit,
+  prepareCandidate,
+  type ReleaseGit,
+  requireHeadAtReleaseTags,
+} from './candidate.ts';
+import { type ReleaseContext, releaseAnswer } from './commands.ts';
+import {
+  type LibraryReleaseDeclaration,
+  libraryDeclarationRefusal,
+  npmArchiveName,
+  type ResolvedLibraryTag,
+} from './contract.ts';
+import {
+  githubReleaseStage,
+  npmStage,
+  publishReleaseStage,
+  type RegistryHasVersion,
+  verifyStage,
+} from './forge-stages.ts';
+import {
+  nodeReceiptStage,
+  workflowRunSettleStage,
+  workflowRunStartStage,
+} from './proofs.ts';
+import { isPostPushStage, libraryReleaseStages, libraryStagePlan } from './stage-plan.ts';
+import { candidateStage, commitStage, pushStage, tagStage } from './tree-stages.ts';
+
+const ManifestSchema = z.looseObject({ version: z.string().min(1) });
+
+function commandsGit(context: ReleaseContext): ReleaseGit {
+  return async (args) => await releaseAnswer(context, ['git', ...args]);
+}
+
+/** The tags of a release with the versions and archives of their packages. */
+export async function resolveLibraryTags(
+  declaration: LibraryReleaseDeclaration,
+  input: { root: string; version: string },
+): Promise<ResolvedLibraryTag[]> {
+  const resolved: ResolvedLibraryTag[] = [];
+  for (const tag of declaration.tags) {
+    const packages = [];
+    for (const item of tag.packages) {
+      let version = input.version;
+      if (item.manifest !== undefined) {
+        const file = path.join(input.root, item.manifest);
+        const parsed = ManifestSchema.safeParse(JSON.parse(await readFile(file, 'utf8')));
+        if (!parsed.success)
+          throw new Error(`library-manifest-invalid: ${item.manifest} names no version`);
+        version = parsed.data.version;
+      }
+      packages.push({
+        name: item.name,
+        version,
+        archive: (item.archive ?? ((v: string) => npmArchiveName(item.name, v)))(version),
+      });
+    }
+    const [lead] = packages;
+    if (lead === undefined)
+      throw new Error(
+        `library-package-missing: the tag ${tag.prefix}<version> publishes no package`,
+      );
+    const name = `${tag.prefix}${lead.version}`;
+    if (resolved.some((earlier) => earlier.name === name))
+      throw new Error(`library-tag-repeated: two tags are named ${name}`);
+    resolved.push({
+      name,
+      version: lead.version,
+      packages,
+      latest: tag.latest,
+    });
+  }
+  return resolved;
+}
+
+/** What a stage takes from the world beside the declaration: the seams its tests replace. */
+export interface LibraryStageSeams {
+  /** The message of the release commit, for the candidate of an uncommitted tree. */
+  messageFile?: string;
+  /** The prepared candidate SHA this release run is pinned to across tree stages. */
+  candidateSha?: string;
+  git?: ReleaseGit;
+  watch?: (runId: number) => Promise<void>;
+  sleep?: (milliseconds: number) => Promise<void>;
+  published?: RegistryHasVersion;
+  verifyNpm?: typeof verifyTrustedNpmPackages;
+}
+
+/**
+ * Run one stage of a library release in this process: the stage's process runs this, with the
+ * context of its checkout. A stage that acts on a tag runs once for every tag of the release.
+ */
+export async function runLibraryStage(
+  declaration: LibraryReleaseDeclaration,
+  context: ReleaseContext,
+  stage: string,
+  seams: LibraryStageSeams = {},
+): Promise<void> {
+  const refusal = libraryDeclarationRefusal(declaration);
+  if (refusal) throw new Error(refusal);
+  const planned = libraryStagePlan(declaration).find((entry) => entry.name === stage);
+  if (planned === undefined)
+    throw new Error(`library-stage-unknown: ${stage} is not a stage of this release`);
+  const { repository } = declaration.forge;
+  const { assets } = declaration;
+  const branchPrefix = declaration.candidate?.branchPrefix;
+  const expectedSha =
+    seams.candidateSha === undefined ? {} : { expectedSha: seams.candidateSha };
+  const git = seams.git === undefined ? {} : { git: seams.git };
+  const watch = seams.watch === undefined ? {} : { watch: seams.watch };
+  if (planned.kind === 'candidate')
+    return await candidateStage(context, {
+      messageFile: seams.messageFile,
+      ...expectedSha,
+      ...git,
+      ...(branchPrefix === undefined ? {} : { branchPrefix: branchPrefix }),
+    });
+  if (planned.kind === 'workflow-start')
+    return await workflowRunStartStage(context, {
+      repository,
+      proof: planned.proof,
+      ...expectedSha,
+      ...(branchPrefix === undefined ? {} : { branchPrefix: branchPrefix }),
+      ...git,
+    });
+  if (planned.kind === 'node-receipt')
+    return await nodeReceiptStage(context, planned.proof);
+  if (planned.kind === 'workflow-settle')
+    return await workflowRunSettleStage(context, {
+      repository,
+      proof: planned.proof,
+      ...expectedSha,
+      ...git,
+      ...watch,
+      ...(seams.sleep === undefined ? {} : { sleep: seams.sleep }),
+    });
+  if (planned.kind === 'commit')
+    return await commitStage(context, {
+      proofs: declaration.proofs,
+      ...expectedSha,
+      ...git,
+    });
+  const tags = await resolveLibraryTags(declaration, context);
+  const [lead, ...rest] = tags.map((tag) => tag.name);
+  if (lead === undefined) throw new Error('library-tag-missing: the release has no tag');
+  if (planned.kind === 'tag') {
+    const { tagRefusal } = declaration;
+    return await tagStage(context, {
+      repository,
+      tags: tags.map((tag) => ({ name: tag.name, message: declaration.tagMessage(tag) })),
+      proofs: declaration.proofs,
+      ...expectedSha,
+      ...watch,
+      ...(tagRefusal === undefined
+        ? {}
+        : {
+            refusal: () => tagRefusal({ root: context.root, version: context.version }),
+          }),
+    });
+  }
+  if (planned.kind === 'push')
+    return await pushStage(context, {
+      tags: [lead, ...rest],
+      ...expectedSha,
+      ...(branchPrefix === undefined ? {} : { branchPrefix: branchPrefix }),
+    });
+  await requireHeadAtReleaseTags(
+    seams.git ?? commandsGit(context),
+    [lead, ...rest],
+    seams.candidateSha,
+  );
+  if (planned.kind === 'after')
+    return 'run' in planned.stage
+      ? await planned.stage.run(context, { repository })
+      : undefined;
+  if (planned.kind === 'assets') {
+    if (assets.builtOn !== 'node') throw new Error('library-assets-not-built-here');
+    return await assets.build(context, { repository, signer: assets.signer });
+  }
+  for (const tag of tags)
+    await runTagStage(
+      declaration,
+      { ...context, tag: tag.name },
+      planned.kind,
+      tag,
+      seams,
+    );
+}
+
+async function runTagStage(
+  declaration: LibraryReleaseDeclaration,
+  context: ReleaseContext,
+  kind: 'github-release' | 'npm' | 'verify' | 'publish-release',
+  tag: ResolvedLibraryTag,
+  seams: LibraryStageSeams,
+): Promise<void> {
+  const { repository } = declaration.forge;
+  const { assets, npm } = declaration;
+  const directory = assets.builtOn === 'node' ? assets.directory(tag.name) : null;
+  if (kind === 'github-release') {
+    if (assets.builtOn !== 'node' || directory === null)
+      throw new Error('library-assets-not-built-here');
+    return await githubReleaseStage(context, {
+      repository,
+      directory,
+      notes: () =>
+        assets.notes({
+          root: context.root,
+          version: tag.version,
+          tag: tag.name,
+          directory: path.join(context.root, directory),
+        }),
+    });
+  }
+  if (kind === 'npm')
+    return await npmStage(context, {
+      repository,
+      trigger: npm,
+      packages: tag.packages,
+      directory,
+      ...(seams.published === undefined ? {} : { published: seams.published }),
+      ...(seams.watch === undefined ? {} : { watch: seams.watch }),
+      ...(seams.sleep === undefined ? {} : { sleep: seams.sleep }),
+    });
+  if (kind === 'verify')
+    return await verifyStage(context, {
+      repository,
+      packages: tag.packages,
+      workflow: npm.workflow,
+      archives: assets.builtOn === 'node' ? { kind: 'release-asset' } : assets.archives,
+      verify: assets.verify ?? null,
+      ...(declaration.candidate === undefined
+        ? {}
+        : { branchPrefix: declaration.candidate.branchPrefix }),
+      ...(seams.verifyNpm === undefined ? {} : { verifyNpm: seams.verifyNpm }),
+    });
+  return await publishReleaseStage(context, { repository, latest: tag.latest });
+}
+
+/**
+ * A whole library release as one command: the candidate of the tree is prepared, and every stage
+ * runs as its own process, in order, through the publication conductor, which writes each
+ * transition to the node's publication journal under the library's identity. One journal record
+ * stands for the run, named by its first tag; the other tags and packages travel in the stages.
+ */
+export async function runLibraryRelease(
+  declaration: LibraryReleaseDeclaration,
+  input: {
+    root: string;
+    version: string;
+    messageFile?: string;
+    releaseIntent?: ReleaseIntentDeclaration;
+    git?: ReleaseGit;
+    journal?: PublicationConductorJournal;
+    run: (command: readonly [string, ...string[]]) => Promise<number>;
+    report?: (line: string) => void;
+  },
+): Promise<ConductedOutcome | { refusal: string }> {
+  const refusal = libraryDeclarationRefusal(declaration);
+  if (refusal) return { refusal };
+  const git = input.git ?? checkoutGit(input.root);
+  let sha: string;
+  let tags: ResolvedLibraryTag[];
+  try {
+    tags = await resolveLibraryTags(declaration, input);
+    sha = (await prepareCandidate(git, input.messageFile)).sha;
+  } catch (error) {
+    return { refusal: error instanceof Error ? error.message : String(error) };
+  }
+  const tag = tags[0]?.name;
+  const tagNames = tags.map((entry) => entry.name);
+  const report = input.report ?? ((line: string) => console.log(`→ release: ${line}`));
+  const plan = libraryStagePlan(declaration);
+  const stages = libraryReleaseStages(declaration, {
+    version: input.version,
+    candidateSha: sha,
+    ...(input.messageFile === undefined ? {} : { messageFile: input.messageFile }),
+  });
+  const conducted: ConductedStage[] = stages.map((stage, index) => {
+    const planned = plan[index];
+    const postPush = planned !== undefined && isPostPushStage(planned);
+    return {
+      name: stage.name,
+      run: async () => {
+        if (postPush) await requireHeadAtReleaseTags(git, tagNames, sha);
+        const exitCode = await input.run(stage.command);
+        if (exitCode === 0) return;
+        if (stage.optional) {
+          report(`${stage.name} exited ${exitCode}; the release stands without it`);
+          return;
+        }
+        throw new Error(`${stage.command.join(' ')} exited ${exitCode}`);
+      },
+    };
+  });
+  return await conductPublication({
+    publication: {
+      identity: declaration.journal,
+      id: randomUUID(),
+      version: input.version,
+      sha,
+      tag: tag ?? null,
+      stages: stages.map((stage) => stage.name),
+      ciUrl: null,
+      releaseUrl: null,
+      ...(input.releaseIntent === undefined
+        ? {}
+        : { releaseIntent: input.releaseIntent }),
+    },
+    stages: conducted,
+    journal: input.journal ?? commandPublicationJournal(),
+    report,
+  });
+}

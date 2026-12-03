@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { sha256Hex } from '../../../src/canonical-json.ts';
 import { orNullWhenAbsent } from '../../../src/fs-presence.ts';
 import { commandText, runFiniteCommand } from '../../../src/index.ts';
+import { resolveBuildDirectory, userCacheRoots } from './build-directory-target.ts';
 
 /** The file beside the node's run policy that names how full its disk may get. */
 export const NODE_DISK_GUARD_FILE = 'disk-guard.json';
@@ -75,6 +76,7 @@ export const ProjectBuildDirectoriesSchema = z.strictObject({
   directories: z
     .array(
       z.strictObject({
+        /** Inside the project; a link there may lead to a directory below a user cache root. */
         path: RelativeDirectorySchema,
         quotaGb: z.number().int().min(1).optional(),
       }),
@@ -170,6 +172,8 @@ export interface DiskGuardDeps {
   /** Kibibytes each path holds, by `du`. */
   measure?: (paths: readonly string[]) => Promise<Map<string, number>>;
   now?: () => Date;
+  /** Where a build directory outside its project may live; the user's cache roots by default. */
+  cacheRoots?: readonly string[];
 }
 
 async function freeBytesOf(directory: string): Promise<number> {
@@ -264,8 +268,18 @@ export async function enforceBuildDirectoryQuotas(
   const measure = deps.measure ?? measureWithDu;
   const measuredAt = (deps.now ?? (() => new Date()))().toISOString();
   const directories: NodeBuildDirectories['directories'] = [];
+  const cacheRoots = deps.cacheRoots ?? userCacheRoots();
   for (const declared of input.declared.directories) {
-    const directory = path.join(input.root, declared.path);
+    const target = await resolveBuildDirectory({
+      root: input.root,
+      declared: declared.path,
+      cacheRoots,
+    });
+    if (target.status === 'refused') {
+      input.report(`→ ${target.reason}`);
+      continue;
+    }
+    const directory = target.path;
     const quotaBytes =
       (declared.quotaGb ??
         guard?.buildDirectoryQuotaGb ??

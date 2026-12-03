@@ -121,14 +121,20 @@ export async function nodeRunEnvelope(
   limits: {
     runtimeMaxSeconds?: number;
     cpuWeight?: number;
+    memoryMb?: number;
     unit?: string;
     cgroupRoot?: string;
   } = {},
 ): Promise<RunEnvelopeResolution | null> {
   const node = await readNodeRunPolicy(profileFile);
   if (!node) return null;
+  const requestedBudget =
+    limits.memoryMb === undefined
+      ? undefined
+      : { ...node.policy.budget, memoryMb: limits.memoryMb };
   return resolveRunEnvelope({
     policy: node.policy,
+    ...(requestedBudget === undefined ? {} : { requestedBudget }),
     ...(limits.runtimeMaxSeconds === undefined
       ? {}
       : { runtimeMaxSeconds: limits.runtimeMaxSeconds }),
@@ -290,6 +296,7 @@ export async function enterNodeRunQueue(input: {
   launchedBy?: WorkOwner | null;
   kind?: RunProgressKind | null;
   task?: string | null;
+  memoryMb?: number;
   profileFile?: string;
   signal?: AbortSignal;
 }): Promise<{ waitId: string; leave: () => Promise<void> } | null> {
@@ -297,8 +304,17 @@ export async function enterNodeRunQueue(input: {
   const node = await resolveNodeQueueState(input.profileFile);
   if (!node) return null;
   input.signal?.throwIfAborted();
+  const requestedBudget =
+    node.mode === 'envelope' && input.memoryMb !== undefined
+      ? { ...node.policy.budget, memoryMb: input.memoryMb }
+      : undefined;
   const envelope =
-    node.mode === 'envelope' ? await resolveRunEnvelope({ policy: node.policy }) : null;
+    node.mode === 'envelope'
+      ? await resolveRunEnvelope({
+          policy: node.policy,
+          ...(requestedBudget === undefined ? {} : { requestedBudget }),
+        })
+      : null;
   const project = input.project ?? null;
   const launchedBy =
     input.launchedBy === undefined

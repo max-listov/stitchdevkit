@@ -1,8 +1,16 @@
 import { describe, expect, test } from 'bun:test';
+import { ReleaseMetadataSchema } from '../src/engine/evidence-schema.ts';
+import { createReleaseLayout } from '../src/engine/layout.ts';
+import type { ActivationAdmission } from '../src/engine/stages/activation-admission.ts';
+import { planActivationActions } from '../src/engine/stages/activation-decisions.ts';
+import type { ActivationProcessState } from '../src/engine/stages/activation-process-state.ts';
 import {
+  assertExactKeys,
   ProcessActivationEvidenceSchema,
   validateSuccessfulProcessActivation,
 } from '../src/process/process-activation.ts';
+import type { ReleaseProcessDecision } from '../src/process/process-binding.ts';
+import { createReleaseFixture } from './project-fixture.ts';
 
 const sha = 'a'.repeat(40);
 const digest = 'b'.repeat(64);
@@ -280,5 +288,153 @@ describe('process activation evidence', () => {
         interruptionMs: 0,
       }),
     ).toThrow('differ from the observed serving set');
+  });
+
+  test('assertExactKeys handles arbitrary key order without mutating expected and reports missing or extra keys with context', () => {
+    const expected = ['worker', 'backend', 'frontend'];
+    assertExactKeys('Process binding', expected, {
+      frontend: 1,
+      worker: 2,
+      backend: 3,
+    });
+    expect(expected).toEqual(['worker', 'backend', 'frontend']);
+
+    expect(() =>
+      assertExactKeys('Process binding', expected, {
+        backend: 1,
+        frontend: 2,
+      }),
+    ).toThrow('Process binding keys differ: backend, frontend');
+
+    expect(() =>
+      assertExactKeys('Process binding', expected, {
+        backend: 1,
+        frontend: 2,
+        worker: 3,
+        extra: 4,
+      }),
+    ).toThrow('Process binding keys differ: backend, extra, frontend, worker');
+  });
+
+  test('both activation evidence validation and activation decision planning pass regardless of key order and fail with operation context on drift', async () => {
+    const base = evidence();
+    const reversedEvidence = ProcessActivationEvidenceSchema.parse({
+      ...base,
+      actions: { frontend: 'skip', backend: 'reload' },
+      decisions: {
+        frontend: { action: 'skip', reason: 'unselected' },
+        backend: { action: 'reload', reason: 'same-target-refresh' },
+      },
+      bindings: {
+        frontend: base.bindings.frontend,
+        backend: base.bindings.backend,
+      },
+      after: {
+        frontend: base.after.frontend,
+        backend: base.after.backend,
+      },
+    });
+    validateSuccessfulProcessActivation({
+      processOutputs: {
+        frontend: ['dist/frontend'],
+        backend: ['dist/backend'],
+      },
+      expectedSelectedProcesses: ['backend'],
+      planDigest: digest,
+      evidence: reversedEvidence,
+    });
+
+    const missingBinding = structuredClone(reversedEvidence);
+    delete missingBinding.bindings.frontend;
+    expect(() =>
+      validateSuccessfulProcessActivation({
+        processOutputs,
+        expectedSelectedProcesses: ['backend'],
+        planDigest: digest,
+        evidence: missingBinding,
+      }),
+    ).toThrow('Process binding keys differ: backend');
+
+    const fixture = await createReleaseFixture();
+    const layout = createReleaseLayout(fixture.options);
+    const metadata = ReleaseMetadataSchema.parse({
+      sha: fixture.sha,
+      subject: 'fixture',
+      runtime: { name: 'bun', version: Bun.version, lockfileSha256: digest },
+      preparedAt: '2026-08-09T00:00:00.000Z',
+      previousSha: null,
+      activatedAt: null,
+      logOffsets: null,
+      preflightProbes: {},
+      gateEvidence: { mode: 'executed', reason: 'fixture', gates: [] },
+      processActivation: null,
+      processActivationIntent: null,
+      activationPlan: null,
+      routeCheckpoints: null,
+    });
+    const admission: ActivationAdmission = {
+      layout,
+      metadata,
+      activeSha: null,
+      sameRelease: false,
+      targetBindingStrategy: 'disruptive',
+      allNames: ['backend', 'frontend'],
+      selected: new Set(['backend']),
+      selectedProcesses: ['backend'],
+      unselectedProcesses: ['frontend'],
+      processOutputs,
+      planDigest: digest,
+      previouslyVerified: false,
+    };
+    const state: ActivationProcessState = {
+      processContext: {
+        project: fixture.project,
+        sha: fixture.sha,
+        releaseRoot: layout.releaseRoot,
+        currentLink: layout.currentLink,
+        stateRoot: layout.stateRoot,
+      },
+      before: {},
+      maintenanceQuiescence: undefined,
+      recoverySnapshots: {},
+      candidateRouteCheckpoints: [],
+      previousBindings: {},
+    };
+    const planWith = (decisions: Record<string, ReleaseProcessDecision>) =>
+      planActivationActions(
+        {
+          ...fixture.options,
+          project: {
+            ...fixture.project,
+            processSupervisor: {
+              ...fixture.project.processSupervisor,
+              plan: async () => decisions,
+            },
+          },
+        },
+        admission,
+        state,
+        base.bindings,
+      );
+
+    const planned = await planWith({
+      frontend: { action: 'skip', reason: 'unselected' },
+      backend: { action: 'reload', reason: 'same-target-refresh' },
+    });
+    expect(planned.actions).toEqual({ frontend: 'skip', backend: 'reload' });
+
+    await expect(
+      planWith({
+        backend: { action: 'reload', reason: 'same-target-refresh' },
+      }),
+    ).rejects.toThrow('Process decision keys differ: backend');
+
+    await expect(
+      planWith({
+        backend: { action: 'reload', reason: 'same-target-refresh' },
+        frontend: { action: 'skip', reason: 'unselected' },
+        worker: { action: 'skip', reason: 'unselected' },
+      }),
+    ).rejects.toThrow('Process decision keys differ: backend, frontend, worker');
   });
 });

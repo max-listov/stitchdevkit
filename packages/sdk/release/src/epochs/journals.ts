@@ -15,7 +15,12 @@ import {
   isActiveJournal,
 } from '../../../src/epoch-journal.ts';
 import { readEpochJournals } from '../../../src/epoch-journal-fs.ts';
-import type { EpochBaseline } from './baseline-contract.ts';
+import type { ReleaseObservationIdentity } from '../contract/observation.ts';
+import {
+  describeBaselineIdentityMismatch,
+  type EpochBaseline,
+  formatEpochSubjectIdentity,
+} from './baseline-contract.ts';
 import { EpochCliError } from './cli-error.ts';
 
 /** Where a project keeps its epoch journals. */
@@ -114,6 +119,7 @@ function sameInstant(left: string, right: string): boolean {
 export function compareJournalToBaseline(
   journal: ActiveEpochJournal,
   baseline: EpochBaseline | null,
+  expectedSubject?: ReleaseObservationIdentity,
 ): BaselineMismatch[] {
   const { header } = journal;
   if (!baseline)
@@ -121,6 +127,15 @@ export function compareJournalToBaseline(
   const mismatches: BaselineMismatch[] = [];
   const differ = (field: string, journalValue: string, hostValue: string | undefined) =>
     mismatches.push({ field, journal: journalValue, host: hostValue ?? NONE_RECORDED });
+  if (
+    expectedSubject !== undefined &&
+    describeBaselineIdentityMismatch(baseline, expectedSubject) !== null
+  )
+    differ(
+      'subject',
+      formatEpochSubjectIdentity(expectedSubject),
+      formatEpochSubjectIdentity(baseline.subject),
+    );
   if (header.epochId !== baseline.epochId)
     differ('epochId', header.epochId, baseline.epochId);
   if (!sameInstant(header.startedAt, baseline.startedAt))

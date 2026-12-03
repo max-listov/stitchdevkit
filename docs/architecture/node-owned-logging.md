@@ -31,7 +31,7 @@ The snippet digest is the SHA-256 of its text after `trim()`. The node owner ver
 conditions and seals exactly these bytes. `logRoot` is not a consumer selector;
 the project namespace name is the SHA-256 of the deployment identity and the route ID.
 
-`stitchdevkit/release/node-control/route-logging` exports strict schemas,
+`stitchdevkit/release/node-control` exports strict route-logging schemas,
 `routeLogSources`, `renderRouteLogging`, `inspectDeploymentRouteLogInventory`.
 The inventory holds three sources: project access, project error and shared security.
 Each source has a stable ID, writer, format/semantic revision, retention,

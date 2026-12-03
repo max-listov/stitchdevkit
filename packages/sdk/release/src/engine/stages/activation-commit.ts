@@ -3,6 +3,7 @@ import { canonicalJson } from '../../../../src/index.ts';
 import { resolveReleaseObservationIdentity } from '../../contract/observation.ts';
 import type { DeploymentRouteCheckpoint } from '../../node/route/schema.ts';
 import {
+  assertExactKeys,
   type ProcessActivationEvidence,
   ProcessActivationEvidenceSchema,
   ProcessActivationFailure,
@@ -24,7 +25,7 @@ import {
   installActivationRoutes,
   restoreActivationRoutes,
 } from './activate-routes.ts';
-import { assertExactKeys, deriveObservedBindings } from './activation-bindings.ts';
+import { deriveObservedBindings } from './activation-bindings.ts';
 import { minimalFailedActivationCheckpoint } from './activation-failure-checkpoint.ts';
 import type { resolveActivationRouteComposition } from './activation-route-composition.ts';
 

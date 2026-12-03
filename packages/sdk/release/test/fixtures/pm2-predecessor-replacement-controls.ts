@@ -24,7 +24,7 @@ import {
   stops,
 } from './pm2-predecessor-replacement-state.ts';
 
-function causeText(value: unknown): string {
+export function causeText(value: unknown): string {
   if (!(value instanceof Error)) return String(value);
   return [
     String(value),
@@ -364,63 +364,6 @@ export async function survivingChild() {
   await survivingChildControl('orphan-before-capture');
   await survivingChildControl('late-child');
   console.log('NATIVE_PM2_SURVIVING_CHILD_REFUSED');
-}
-
-export async function survivingListener() {
-  const f = await replacementFixture();
-  let holder: ReturnType<typeof Bun.serve> | undefined;
-  const controller = new AbortController();
-  const port = Number(await readFile(path.join(f.stateRoot, 'backend-port'), 'utf8'));
-  try {
-    const request = await f.capture();
-    /*
-     * The released port is taken inside the after-stop probe, which runs between the two port
-     * checks of the replacement: the second check sees the listener however slow the node is.
-     */
-    await f.controls({ occupyAfterStop: true });
-    const reached = path.join(f.stateRoot, 'after-stop-reached');
-    const occupancy = until(
-      async () => {
-        if (controller.signal.aborted) return true;
-        if (!(await Bun.file(reached).exists())) return false;
-        try {
-          holder = Bun.serve({
-            hostname: '127.0.0.1',
-            port,
-            fetch: () => new Response('foreign listener'),
-          });
-          await writeFile(path.join(f.stateRoot, 'after-stop-occupied'), '');
-          return true;
-        } catch (cause) {
-          if (cause instanceof Error && 'code' in cause && cause.code === 'EADDRINUSE')
-            return false;
-          throw cause;
-        }
-      },
-      10000,
-      'Foreign listener did not occupy the released predecessor port',
-    );
-    // Awaiting the controlled occupancy prevents an unhandled rejection while activation runs.
-    const outcome = await Promise.allSettled([
-      failedActivation(f.options(f.fixed, [request])),
-      occupancy,
-    ]);
-    if (outcome[0]?.status !== 'fulfilled') throw outcome[0]?.reason;
-    if (outcome[1]?.status !== 'fulfilled') throw outcome[1]?.reason;
-    expect(holder).toBeDefined();
-    expect(causeText(outcome[0].value.failure)).toContain(
-      'pm2-predecessor-replacement-port-still-listening',
-    );
-    expect(outcome[0].value.failure.result.progress?.candidateStart).toBe(
-      'not-attempted',
-    );
-    expect(await activeRoot(f.old)).toBe(f.old.releaseRoot);
-    console.log('NATIVE_PM2_SURVIVING_LISTENER_REFUSED');
-  } finally {
-    controller.abort();
-    holder?.stop(true);
-    await pm2(['delete', 'all'], f.old.releaseRoot);
-  }
 }
 
 export async function strictReplacementControls() {

@@ -3,7 +3,12 @@ import { appendFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { ExtraLogDeclaration } from '../src/epochs/baseline-contract.ts';
 import { runEpochProbe } from '../src/epochs/probe.ts';
-import { stagedNodeEnvironment } from './epochs-node-fixture.ts';
+import { identity } from './epochs-host-fixture.ts';
+import {
+  callNodeEpoch,
+  inProcessTransport,
+  stagedNodeEnvironment,
+} from './epochs-node-fixture.ts';
 import { runEpoch, stageFixtureEpoch } from './epochs-project-fixture.ts';
 
 async function stage(options: Parameters<typeof stageFixtureEpoch>[0] = {}) {
@@ -164,6 +169,48 @@ describe('epoch context', () => {
     expect(run.stdout).toContain('refusing to audit');
     expect(run.stdout).toContain('mismatch cadence');
     expect(run.operations).not.toContain('window');
+  });
+
+  test('refuses to audit and skips the probe when the host baseline changes between baseline-read and window', async () => {
+    const { node, project, environment } = await stage();
+    const probeMarker = path.join(project.root, 'probe-ran.marker');
+    await writeFile(
+      path.join(project.root, 'epoch-probe.ts'),
+      `await Bun.write(${JSON.stringify(probeMarker)}, 'ran'); console.log(JSON.stringify({ metrics: [{ name: 'foreign', value: 99, unit: 'count' }] }));`,
+    );
+    const baseTransport = inProcessTransport(environment);
+    const rotatedStart = new Date('2026-10-05T01:00:00Z');
+    const run = await runEpoch({
+      project,
+      environment,
+      args: ['context'],
+      now: NOW,
+      epochs: { probe: 'epoch-probe.ts' },
+      transport: async (request) => {
+        if (request.op === 'window') {
+          await callNodeEpoch(stagedNodeEnvironment(node, { now: () => rotatedStart }), {
+            op: 'baseline-write',
+            request: {
+              epochId: 'production/2026-10-05',
+              subject: identity,
+              releaseSha: node.subject.releaseSha,
+              cadence: 'P7D',
+              scope: 'logical-boundary',
+            },
+          });
+        }
+        return baseTransport(request);
+      },
+    });
+    expect(run.exitCode).toBe(1);
+    expect(run.stdout).toContain('refusing to audit production/2026-09-24');
+    expect(run.stdout).toContain('changed before the window was read');
+    expect(run.stdout).toContain(
+      'mismatch epochId: journal production/2026-09-24, host production/2026-10-05',
+    );
+    expect(run.stdout).toContain('mismatch startedAt');
+    expect(run.stdout).not.toContain('# Epoch context');
+    expect(await Bun.file(probeMarker).exists()).toBe(false);
   });
 });
 
