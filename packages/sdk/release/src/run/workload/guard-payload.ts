@@ -1,5 +1,5 @@
+import { ambientEnvironmentWithoutInspector } from '../../../../src/command.ts';
 import {
-  ambientEnvironmentWith,
   type CommandOutcome,
   type CommandSpec,
   runFiniteCommand,
@@ -41,6 +41,7 @@ function streamToOperator(
 export function guardPayloadSpec(
   manifest: RunWorkloadManifest,
   signal: AbortSignal,
+  ambient: Readonly<Record<string, string | undefined>> = Bun.env,
 ): CommandSpec {
   const { payload } = manifest;
   return {
@@ -48,7 +49,7 @@ export function guardPayloadSpec(
     cwd: payload.cwd,
     environment:
       payload.envPolicy === 'ambient'
-        ? ambientEnvironmentWith(payload.env)
+        ? ambientEnvironmentWithoutInspector(payload.env, ambient)
         : { declared: payload.env },
     stop: { target: 'group', graceMs: payload.killGraceMs },
     descendants: {

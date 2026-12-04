@@ -7,8 +7,8 @@ import {
   probeProcessOwner,
 } from 'stitchkit/process';
 import { z } from 'zod';
+import { ambientEnvironmentWithoutInspector } from '../../../../src/command.ts';
 import {
-  ambientEnvironmentWith,
   parseJsonOrNull,
   readTextOrNull,
   runFiniteCommand,
@@ -384,7 +384,7 @@ export async function startPidfileRole(
   const result = await runFiniteCommand({
     argv: [executable, ...args],
     cwd: role.cwd ?? projectRoot,
-    environment: role.env ? ambientEnvironmentWith(role.env) : 'ambient',
+    environment: ambientEnvironmentWithoutInspector(role.env ?? {}),
     descendants: {
       leave: 'dev stand pidfile role daemon outlives its starter command until stopped',
     },

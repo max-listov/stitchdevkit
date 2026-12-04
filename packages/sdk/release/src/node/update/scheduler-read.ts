@@ -15,6 +15,11 @@ import {
   NodeUpdateSchedulerSchema,
 } from './scheduler-contract.ts';
 import { NODE_UPDATE_INTERVAL_SECONDS } from './scheduler-policy.ts';
+import {
+  nextCalendarUpdateAt,
+  parseSystemdListTimersNext,
+  parseSystemdNextElapse,
+} from './scheduler-schedule.ts';
 
 /** A projected plist is a declaration, not proof that this machine runs it. */
 export async function readNodeUpdateScheduler(
@@ -23,17 +28,24 @@ export async function readNodeUpdateScheduler(
     targetRoot?: string;
     homeDirectory?: string;
     capture?: StageCapture;
+    now?: Date;
   } = {},
 ): Promise<NodeUpdateScheduler> {
   const paths = hostAppsPlatformPaths(input);
+  const now = input.now ?? new Date();
   const unit = paths.platform === 'darwin' ? paths.updateUnit : paths.updateTimer;
   if (!unit) throw new NodeUpdateRefusal('scheduler-path-unavailable');
-  const result = (status: NodeUpdateScheduler['status'], detail: string) =>
+  const result = (
+    status: NodeUpdateScheduler['status'],
+    detail: string,
+    nextRunAt: string | null = null,
+  ) =>
     NodeUpdateSchedulerSchema.parse({
       manager: paths.platform === 'darwin' ? 'launchd' : 'systemd',
       unit,
       status,
       intervalSeconds: NODE_UPDATE_INTERVAL_SECONDS,
+      nextRunAt,
       detail,
     });
   try {
@@ -137,14 +149,15 @@ export async function readNodeUpdateScheduler(
               : observed.status === 'previous'
                 ? `The loaded LaunchAgent still names the command of an earlier node (${said || 'loaded'}); it fails after the next update. Run \`devkit-apps-install\` from a terminal to load the launcher.${where}`
                 : 'The loaded LaunchAgent belongs to a different command or plist.',
+        observed.status === 'scheduled' ? nextCalendarUpdateAt(now) : null,
       );
     }
     const capture = input.capture ?? runStageCommand;
     const timer = path.basename(unit);
-    const query = (verb: string) =>
+    const query = (args: string[]) =>
       capture({
         command: 'systemctl',
-        args: [verb, timer],
+        args,
         cwd: '/',
         pathPolicy: 'bounded-system',
         descendants: 'terminate-after-leader',
@@ -152,16 +165,44 @@ export async function readNodeUpdateScheduler(
         output: { capture: { maxBytes: 16_384 }, exit: 'judge' },
       });
     const [enabled, active] = await Promise.all([
-      query('is-enabled'),
-      query('is-active'),
+      query(['is-enabled', timer]),
+      query(['is-active', timer]),
     ]);
     if (
       enabled.exitCode === 0 &&
       enabled.stdout.trim() === 'enabled' &&
       active.exitCode === 0 &&
       active.stdout.trim() === 'active'
-    )
-      return result('scheduled', 'The systemd timer is enabled and active.');
+    ) {
+      let nextRunAt: string | null = null;
+      try {
+        const listed = await query(['list-timers', timer, '--output=json']);
+        if (listed.exitCode === 0) {
+          nextRunAt = parseSystemdListTimersNext(listed.stdout, timer);
+        }
+      } catch {
+        // tolerates: older systemd or mock capture without `list-timers --output=json`; fall back to `show`.
+        nextRunAt = null;
+      }
+      if (nextRunAt === null) {
+        try {
+          const elapse = await query([
+            'show',
+            timer,
+            '--property=NextElapseUSecRealtime',
+            '--value',
+            '--timestamp=utc',
+          ]);
+          if (elapse.exitCode === 0) {
+            nextRunAt = parseSystemdNextElapse(elapse.stdout);
+          }
+        } catch {
+          // tolerates: a mock capture or restricted systemd that does not answer `show` still proves the timer is active.
+          nextRunAt = null;
+        }
+      }
+      return result('scheduled', 'The systemd timer is enabled and active.', nextRunAt);
+    }
     if (
       ['disabled', 'masked'].includes(enabled.stdout.trim()) ||
       ['inactive', 'failed'].includes(active.stdout.trim())

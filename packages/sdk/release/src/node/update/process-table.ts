@@ -2,6 +2,7 @@ import { readdir, readFile, readlink, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { isMissing } from '../../../../src/fs-presence.ts';
 import { commandText, runFiniteCommand } from '../../../../src/index.ts';
+import { errnoCodeOf } from '../../../../src/os-errno.ts';
 import { READ_SERVICE } from '../../host-apps/install/linux-units.ts';
 import { readRuntimeOwnerLaunchAgent } from '../../host-apps/launchd.ts';
 import { isDevkitBundleLauncher } from '../../host-apps/macos-bundle/paths.ts';
@@ -44,15 +45,9 @@ export function executableOnDisk(link: string): string {
   return link.endsWith(DELETED_SUFFIX) ? link.slice(0, -DELETED_SUFFIX.length) : link;
 }
 
-function errorCode(error: unknown): string | null {
-  return error instanceof Error && 'code' in error && typeof error.code === 'string'
-    ? error.code
-    : null;
-}
-
 /** A process that exited between listing and reading, or a kernel thread: it has no executable to measure. */
 function isGone(error: unknown): boolean {
-  return isMissing(error) || errorCode(error) === 'ESRCH';
+  return isMissing(error) || errnoCodeOf(error) === 'ESRCH';
 }
 
 /**
@@ -65,7 +60,7 @@ async function readExecutable(home: string): Promise<string | null> {
   try {
     return executableOnDisk(await readlink(path.join(home, 'exe')));
   } catch (error) {
-    if (errorCode(error) === 'EACCES') return null;
+    if (errnoCodeOf(error) === 'EACCES') return null;
     throw error;
   }
 }
@@ -222,7 +217,7 @@ async function darwinExecutable(
   try {
     return await resolve(command);
   } catch (error) {
-    const code = errorCode(error);
+    const code = errnoCodeOf(error);
     if (isGone(error) || code === 'EACCES' || code === 'EPERM') return command;
     throw error;
   }

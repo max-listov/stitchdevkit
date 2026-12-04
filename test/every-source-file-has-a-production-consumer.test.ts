@@ -66,7 +66,7 @@ const HELD_BY_TESTS: Readonly<Record<string, string>> = {
     'test seam: a type the tests name for a typed fixture',
   'packages/sdk/src/package-artifact.ts#verifyReviewTreePackageArtifact':
     'test seam: the packed fixtures verify the review-tree candidate that buildPackageArtifact writes',
-  'packages/sdk/release/src/node/run-place.ts#nodeRunHeadroomRefusal':
+  'packages/sdk/release/src/node/run-place-acquire.ts#nodeRunHeadroomRefusal':
     'test seam: gate-stages-share-one-run verifies the empty-wrapper headroom skip directly',
 };
 

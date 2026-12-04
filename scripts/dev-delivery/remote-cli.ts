@@ -10,6 +10,7 @@ import {
   NodeUpdateResultSchema,
 } from '../../packages/sdk/release/src/node/update/contract.ts';
 import { formatDevGenerationName } from '../../packages/sdk/release/src/node/update/dev-build.ts';
+import { ambientEnvironmentWithoutInspector } from '../../packages/sdk/src/command.ts';
 import { parseJsonOrNull } from '../../packages/sdk/src/json-text.ts';
 import { NODE_ROOT_ENVIRONMENT } from '../../packages/sdk/src/node-target-root.ts';
 import { deliverDevBuildLocally, restoreLocalDevBuild } from './local-node.ts';
@@ -126,21 +127,15 @@ export function parseRemoteDevDeliveryArgs(args: readonly string[]): RemoteCliAr
 function ambientEnvironmentWithOverrides(overrides: {
   targetRoot?: string;
   homeDirectory?: string;
-}): 'ambient' | { declared: Record<string, string> } {
-  if (overrides.targetRoot === undefined && overrides.homeDirectory === undefined) {
-    return 'ambient';
-  }
-  const declared: Record<string, string> = {};
-  for (const [key, value] of Object.entries(Bun.env)) {
-    if (value !== undefined) declared[key] = value;
-  }
+}) {
+  const additions: Record<string, string> = {};
   if (overrides.targetRoot !== undefined) {
-    declared[NODE_ROOT_ENVIRONMENT] = path.resolve(overrides.targetRoot);
+    additions[NODE_ROOT_ENVIRONMENT] = path.resolve(overrides.targetRoot);
   }
   if (overrides.homeDirectory !== undefined) {
-    declared.HOME = path.resolve(overrides.homeDirectory);
+    additions.HOME = path.resolve(overrides.homeDirectory);
   }
-  return { declared };
+  return ambientEnvironmentWithoutInspector(additions);
 }
 
 /** Invoke the remote host's installed `devkit update --json` CLI for canonical signed restore. */

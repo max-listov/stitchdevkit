@@ -85,7 +85,8 @@ if (json) {
 } else {
   console.log(`${result.state}: ${result.ready ? 'ready' : 'not ready'}`);
   for (const check of result.checks) {
-    console.log(`${check.status === 'passed' ? '✓' : '✗'} ${check.detail}`);
+    const mark = check.status === 'passed' ? '✓' : check.status === 'warning' ? '⚠' : '✗';
+    console.log(`${mark} ${check.detail}`);
   }
   if (result.nextCommand) console.log(`Next: ${result.nextCommand}`);
 }

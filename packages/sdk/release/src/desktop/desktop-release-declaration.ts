@@ -211,8 +211,11 @@ export interface DesktopReleaseInput {
   build: (request: DesktopBuildRequest) => DesktopBuildCommand;
   /**
    * Starts the application unpacked from its update package and exits zero once it is up. DevKit
-   * runs it under the offline profile with an empty home, after the package verifies and before
-   * the receipt exists; a release that does not start is not prepared.
+   * runs it under the offline `sandbox-exec` profile with an empty home, after the package
+   * verifies and before the receipt exists; a release that does not start is not prepared.
+   * Because macOS `sandbox-exec` refuses setuid binaries (for example `/bin/ps` fails with
+   * `EPERM` / `Operation not permitted`), inspect child processes with non-setuid tools such as
+   * `/usr/bin/pgrep`.
    */
   smoke: (request: DesktopSmokeRequest) => DesktopSmokeCommand;
   /**

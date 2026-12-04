@@ -4,7 +4,7 @@ import { withExclusiveLock, writeFileAtomic } from 'stitchkit/files';
 import { loadSelf } from '../../../src/accountability/inspect.ts';
 import { CONSUMER_RECEIPT_PATH } from '../../../src/accountability/schemas.ts';
 import {
-  ambientEnvironmentWith,
+  ambientEnvironmentWithoutInspector,
   requireExitZero,
   runFiniteCommand,
 } from '../../../src/command.ts';
@@ -72,7 +72,7 @@ async function runBunInstall(input: {
   const result = await runFiniteCommand({
     argv,
     cwd: input.installRoot,
-    environment: ambientEnvironmentWith({
+    environment: ambientEnvironmentWithoutInspector({
       BUN_TMPDIR: input.temporary,
       ...(input.registry
         ? { BUN_INSTALL_CACHE_DIR: path.join(input.temporary, 'cache') }

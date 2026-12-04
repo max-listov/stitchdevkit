@@ -73,6 +73,54 @@ describe('release runner check and gate commands take the shared node run place'
     });
   });
 
+  test('strips inherited Bun inspector variables when granted run passes ambient environment', async () => {
+    let capturedEnv: CommandEnvironment | undefined;
+    await withRunnerNodeRunPlace({
+      projectId: 'sample-app',
+      command: 'gate',
+      args: ['gate'],
+      invocation: ['/workspace/scripts/release/runner.ts'],
+      action: async () => {},
+      deps: {
+        env: {
+          PATH: '/usr/bin',
+          KEEP_ME: 'kept',
+          BUN_INSPECT: '1',
+          BUN_INSPECT_CONNECT_TO: 'unix:///tmp/stale.sock',
+          BUN_INSPECT_NOTIFY: 'unix:///tmp/notify.sock',
+          BUN_INSPECT_PRELOAD: '/tmp/preload.ts',
+        },
+        cliArgv: ['/usr/bin/bun', '/workspace/scripts/release/runner.ts', 'gate'],
+        execPath: '/usr/bin/bun',
+        held: () => null,
+        withPlace: async (input) => {
+          const value = await input.granted({
+            held: null,
+            wrapper: [],
+            scope: null,
+            memoryMb: null,
+            environment: 'ambient',
+            signal: new AbortController().signal,
+          });
+          return { status: 'done', value };
+        },
+        execute: async (_argv, environment) => {
+          capturedEnv = environment;
+          return 0;
+        },
+        report: () => {},
+      },
+    });
+    if (capturedEnv === undefined || capturedEnv === 'ambient')
+      throw new Error('expected declared environment');
+    expect(capturedEnv.declared[RUNNER_ADMITTED_ENVIRONMENT]).toBe('1');
+    expect(capturedEnv.declared.KEEP_ME).toBe('kept');
+    expect(capturedEnv.declared.BUN_INSPECT).toBeUndefined();
+    expect(capturedEnv.declared.BUN_INSPECT_CONNECT_TO).toBeUndefined();
+    expect(capturedEnv.declared.BUN_INSPECT_NOTIFY).toBeUndefined();
+    expect(capturedEnv.declared.BUN_INSPECT_PRELOAD).toBeUndefined();
+  });
+
   /*
    * A project that keeps only its declaration has no runner file: the path its runner takes is not on
    * disk, and the declaration only exports. Run again as either, a check would start a module that

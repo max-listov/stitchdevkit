@@ -17,7 +17,7 @@ export type RepositoryIdentityVerification =
       reason: 'not-a-git-checkout' | 'origin-missing' | 'origin-ambiguous';
     };
 
-function repositoryIdFromRemote(remote: string): string | null {
+export function repositoryIdFromRemote(remote: string): string | null {
   const trimmed = remote.trim();
   if (trimmed.length === 0) return null;
   let pathname: string;
@@ -72,7 +72,7 @@ function verifyAgainstOrigin(
 /** A git-dir path or a handful of remote URLs; 64 KiB is far past any real answer. */
 const GIT_QUERY_MAX_OUTPUT_BYTES = 64 * 1024;
 
-async function originUrls(root: string): Promise<readonly string[] | null> {
+export async function originUrls(root: string): Promise<readonly string[] | null> {
   if (
     (await gitQuery(root, ['rev-parse', '--git-dir'], GIT_QUERY_MAX_OUTPUT_BYTES)) ===
     null

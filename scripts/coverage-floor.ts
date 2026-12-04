@@ -108,6 +108,7 @@ export const SUBPROCESS_ENTRY_POINTS = [
   'packages/sdk/src/suite-cli.ts',
   'packages/sdk/src/update-cli.ts',
   'packages/sdk/src/vendored-archives-cli.ts',
+  'packages/sdk/src/batch-land/cli.ts',
   'packages/sdk/quality/src/semantic-cli.ts',
   /* The resident reader is started as a subprocess by the stop, recovery and overrun tests. */
   'packages/sdk/release/src/node/resident/node-read-run.ts',

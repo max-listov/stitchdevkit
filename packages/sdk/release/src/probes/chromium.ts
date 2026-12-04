@@ -3,8 +3,8 @@ import { createRequire } from 'node:module';
 import path from 'node:path';
 import { stripVTControlCharacters } from 'node:util';
 import { z } from 'zod';
+import { ambientEnvironmentWithoutInspector } from '../../../src/command.ts';
 import {
-  ambientEnvironmentWith,
   CommandBoundError,
   commandText,
   runFiniteCommand,
@@ -62,7 +62,7 @@ function runChromiumScript(script: string, cwd: string) {
   return runFiniteCommand({
     argv: ['bun', '-e', script],
     cwd,
-    environment: 'ambient',
+    environment: ambientEnvironmentWithoutInspector(),
     // A browser that outlives its script is a leak, not a helper.
     descendants: 'terminate-after-leader',
     output: { capture: { maxBytes: CHROMIUM_SCRIPT_MAX_OUTPUT_BYTES } },
@@ -168,7 +168,7 @@ async function runChromiumInstaller(
           ...(again ? ['--force'] : []),
         ],
         cwd,
-        environment: ambientEnvironmentWith({
+        environment: ambientEnvironmentWithoutInspector({
           PLAYWRIGHT_SKIP_BROWSER_GC: '1',
           TMPDIR: download.root,
         }),

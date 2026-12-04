@@ -1,6 +1,6 @@
 {
   "name": "stitchdevkit",
-  "version": "0.300.0",
+  "version": "0.301.0",
   "private": true,
   "type": "module",
   "license": "MIT",
@@ -18,6 +18,7 @@
     "./program-stitchkit": "./src/program-stitchkit.ts",
     "./darwin-native-packaging": "./src/darwin-native-packaging.ts",
     "./vendored-archives": "./src/vendored-archives.ts",
+    "./batch-land": "./src/batch-land/index.ts",
     "./pm2-predecessor-maintenance": "./release/src/pm2-predecessor-maintenance.ts",
     "./runtime": "./release/src/runtime.ts",
     "./release": "./release/src/index.ts",
@@ -33,6 +34,7 @@
     "./release/library": "./release/src/library/index.ts",
     "./release/npm": "./release/src/npm/index.ts",
     "./release/publication": "./release/src/publication/conductor.ts",
+    "./release/desktop-dev": "./release/src/desktop-dev/index.ts",
     "./quality": "./quality/src/verdict.ts",
     "./quality/biome": "./quality/configs/biome.json",
     "./quality/biome-core": "./quality/configs/biome-core.json",
@@ -53,7 +55,8 @@
     "devkit-run": "./release/src/node/run-place-cli.ts",
     "devkit-apps-install": "./release/src/host-apps/install-cli.ts",
     "devkit-release": "./release/src/runner/release-runner-cli.ts",
-    "devkit-artifact-gate": "./release/src/artifact-channel/gate-cli.ts"
+    "devkit-artifact-gate": "./release/src/artifact-channel/gate-cli.ts",
+    "devkit-land": "./src/batch-land/cli.ts"
   },
   "entrypoints": {
     "update": "./src/update-cli.ts",
@@ -95,7 +98,7 @@
   },
   "dependencies": {
     "yaml": "2.9.1",
-    "stitchkit": "0.136.5",
+    "stitchkit": "0.136.8",
     "@stitchwire/client": "0.33.0",
     "ky": "2.2.0",
     "pm2-axon": "4.0.1",

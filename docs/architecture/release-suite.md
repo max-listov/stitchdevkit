@@ -4,7 +4,7 @@ description: The format of the single lockstep wave of StitchDevKit, the fail-cl
 type: architecture
 status: active
 created: 2026-08-09
-updated: 2026-12-03 02:15 +08:00
+updated: 2026-12-04 18:45 +08:00
 ---
 
 # Release suite
@@ -89,8 +89,7 @@ check of signed bytes are not rewritten. A missing export of the selected versio
 the SDK. Explicit paths to the loader of another physical installation are not rewritten and get the
 standard native packaging refusal. `doctor` uses the same resolver and names such foreign paths separately.
 The application's StitchKit + the native-free `stitchdevkit/runtime` remains an independent supported graph.
-Entrypoints that bundle `stitchdevkit/release` use the published Wire client's StitchKit peer
-range `>=0.127.0 <1`. The release runner uses its provider's contract effects.
+Entrypoints that bundle `stitchdevkit/release` require StitchKit `>=0.136.8 <1` (plus the published Wire client's StitchKit peer range). The release runner uses its provider's contract effects.
 
 The runtime builder keeps one `entry/file/digest` row for identical Bun outputs of one
 entrypoint. Different versions of an installed dependency may produce identical native assets;
@@ -302,7 +301,7 @@ absolute path of the Ed25519 private key PEM). Without it the release refuses be
 | `push` | a release that exists on one disk | `library/tree-stages.ts` |
 | `assemble` | two signatures over two builds of one tag | `scripts/release/publication-stages.ts` |
 | `github-release` | a half-uploaded release; a public release rewritten | `library/forge-stages.ts` |
-| `npm` | npm serving an archive other than the signed one | `library/forge-stages.ts`, `npm-publish.ts` |
+| `npm` | npm serving an archive other than the signed one | `library/npm-stage.ts`, `npm-publish.ts` |
 | `verify` | a release nobody checked the way a consumer gets it | `library/forge-stages.ts`, the pinned key in `scripts/release/publication-stages.ts` |
 | `publish-release` | a rollout before npm serves the same bytes | `library/forge-stages.ts` |
 | `node-update` | the publishing node left on the previous version | `scripts/release/publication-stages.ts`, `scripts/release/node-hold.ts`; optional, a failure is reported and the release stands; a hold on the node is said before the first stage |

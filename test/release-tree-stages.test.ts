@@ -164,16 +164,19 @@ describe('the candidate and its two proofs', () => {
         candidateBranch('1.0.1', candidate.sha),
       ],
     );
-    expect(stage.asked.some((argv) => startsWith(argv, 'gh', 'run', 'watch'))).toBe(
-      false,
-    );
+    expect(
+      stage.asked.some(
+        (argv) =>
+          startsWith(argv, 'gh', 'api') && (argv[2] ?? '').includes('/actions/runs/'),
+      ),
+    ).toBe(false);
     expect(ctx.said.at(-1)).toContain('run 91 checks');
-    /* Listed via paginated REST endpoint and filtered by head_sha client-side (preserves in-progress runs). */
+    /* Queries by head_sha first, then falls back to page 1 without head_sha when needed for in-progress runs. */
     const listed = stage.asked.find((argv) => isWorkflowRunsList(argv));
     expect(listed).toEqual([
       'gh',
       'api',
-      `repos/${REPOSITORY}/actions/workflows/ci.yml/runs?per_page=100&page=1`,
+      `repos/${REPOSITORY}/actions/workflows/ci.yml/runs?per_page=100&page=1&head_sha=${candidate.sha}`,
     ]);
   });
 
@@ -238,13 +241,18 @@ describe('the candidate and its two proofs', () => {
       watched: number[] = [],
     ) => {
       const answers = [...runs];
-      const stage = realCommands(root, (argv) =>
-        isWorkflowRunsList(argv)
-          ? (answers.shift() ?? forSha())
-          : isWorkflowRunLookup(argv)
-            ? afterWatch
-            : undefined,
-      );
+      let currentPoll: StageAnswer | undefined;
+      const stage = realCommands(root, (argv) => {
+        if (isWorkflowRunsList(argv)) {
+          const url = argv[2] ?? '';
+          if (url.includes('head_sha=')) {
+            currentPoll = answers.shift() ?? forSha();
+            return currentPoll;
+          }
+          return currentPoll ?? forSha();
+        }
+        return isWorkflowRunLookup(argv) ? afterWatch : undefined;
+      });
       await evidenceStage(stageContext(root, stage.commands), {
         repository: REPOSITORY,
         watch: async (runId) => {
@@ -281,6 +289,56 @@ describe('the candidate and its two proofs', () => {
       }),
     };
     expect(await evidence([mixed], runRecord(80, GREEN))).toEqual([80]);
+
+    /* head_sha= query returns empty while page-1 fallback finds the live in-progress run. */
+    const fallbackWatched: number[] = [];
+    const fallbackStage = realCommands(root, (argv) => {
+      if (isWorkflowRunsList(argv)) {
+        return (argv[2] ?? '').includes('head_sha=') ? forSha() : forSha(RUNNING);
+      }
+      return isWorkflowRunLookup(argv) ? runRecord(70, GREEN) : undefined;
+    });
+    await evidenceStage(stageContext(root, fallbackStage.commands), {
+      repository: REPOSITORY,
+      watch: async (runId) => {
+        fallbackWatched.push(runId);
+      },
+      sleep: async () => {},
+    });
+    expect(fallbackWatched).toEqual([70]);
+
+    /* Mid-pagination total_count growth (665 -> 667) restarts from page 1 inside awaitListing without failing. */
+    const driftWatched: number[] = [];
+    let driftCall = 0;
+    const filler = Array.from({ length: 100 }, (_, idx) => ({
+      id: 4000 - idx,
+      head_sha: 'a'.repeat(40),
+      ...GREEN,
+    }));
+    const driftStage = realCommands(root, (argv) => {
+      if (isWorkflowRunsList(argv)) {
+        driftCall += 1;
+        if (driftCall === 1)
+          return { stdout: JSON.stringify({ total_count: 665, workflow_runs: filler }) };
+        if (driftCall === 2)
+          return {
+            stdout: JSON.stringify({
+              total_count: 667,
+              workflow_runs: filler.slice(0, 65).map((r, i) => ({ ...r, id: 3800 - i })),
+            }),
+          };
+        return forSha(RUNNING);
+      }
+      return isWorkflowRunLookup(argv) ? runRecord(70, GREEN) : undefined;
+    });
+    await evidenceStage(stageContext(root, driftStage.commands), {
+      repository: REPOSITORY,
+      watch: async (runId) => {
+        driftWatched.push(runId);
+      },
+      sleep: async () => {},
+    });
+    expect(driftWatched).toEqual([70]);
   });
 
   test('watching uses the declared forge repository, preserves run id on watch failure, and reads that exact run id', async () => {
@@ -298,7 +356,6 @@ describe('the candidate and its two proofs', () => {
           ? ciRuns(sha, { id: 71, ...RUNNING })
           : ciRuns(sha, { id: 72, ...QUEUED }, { id: 71, ...GREEN });
       }
-      if (startsWith(argv, 'gh', 'run', 'watch')) return { exitCode: 0, stdout: '' };
       if (
         argv[0] === 'gh' &&
         argv[1] === 'api' &&
@@ -309,20 +366,14 @@ describe('the candidate and its two proofs', () => {
     });
     const ctx = stageContext(root, stage.commands);
     await evidenceStage(ctx, { repository: forgeRepo });
-    expect(stage.asked).toContainEqual([
-      'gh',
-      'run',
-      'watch',
-      '71',
-      '--repo',
-      forgeRepo,
-      '--exit-status',
-    ]);
-    expect(stage.asked).toContainEqual([
-      'gh',
-      'api',
-      `repos/${forgeRepo}/actions/runs/71`,
-    ]);
+    expect(
+      stage.asked.filter(
+        (argv) =>
+          argv[0] === 'gh' &&
+          argv[1] === 'api' &&
+          argv[2] === `repos/${forgeRepo}/actions/runs/71`,
+      ),
+    ).toHaveLength(2);
     expect(listCalls).toBe(1);
     expect(ctx.said.at(-1)).toContain('run 71 proved');
 
@@ -330,7 +381,9 @@ describe('the candidate and its two proofs', () => {
     const failedWatch = realCommands(root, (argv) =>
       isWorkflowRunsList(argv)
         ? ciRuns(sha, { id: 71, ...RUNNING })
-        : startsWith(argv, 'gh', 'run', 'watch')
+        : argv[0] === 'gh' &&
+            argv[1] === 'api' &&
+            argv[2] === `repos/${forgeRepo}/actions/runs/71`
           ? { exitCode: 1, stderr: 'job failed' }
           : undefined,
     );

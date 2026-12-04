@@ -9,16 +9,38 @@ import {
 } from '../src/host-apps/install/resident-reader.ts';
 import { ResidentNodeReadRequestSchema } from '../src/node/resident/node-read-request.ts';
 import { installFailureCodeOf } from '../src/node/update/install-terminal.ts';
+import type { NodeLoadSnapshot } from '../src/node/update/load-budget.ts';
 import { NodeUpdateRefusal } from '../src/node/update/refusal.ts';
 
 const tempRoot = temporaryRoots();
+
+const IDLE_HOST_LOAD: NodeLoadSnapshot = {
+  load1: 0.25,
+  load5: 0.25,
+  load15: 0.25,
+  cpus: 8,
+  loadPerCpu: 0.03125,
+};
+
+const SATURATED_HOST_LOAD: NodeLoadSnapshot = {
+  load1: 32,
+  load5: 28,
+  load15: 20,
+  cpus: 8,
+  loadPerCpu: 4,
+};
 
 /** A reader whose process lives and which answers its proof only from `answersAtMs` on. */
 function startingReader(answersAtMs: number) {
   const clock = { ms: 0, proofs: 0 };
   return {
     clock,
-    wait: (options: { alive?: (pid: number) => boolean } = {}) =>
+    wait: (
+      options: {
+        alive?: (pid: number) => boolean;
+        sampleLoad?: () => NodeLoadSnapshot;
+      } = {},
+    ) =>
       waitForResidentReader({
         socketPath: '/nowhere/reader.sock',
         pid: 4_242,
@@ -32,6 +54,7 @@ function startingReader(answersAtMs: number) {
         sleep: async (ms) => {
           clock.ms += ms;
         },
+        sampleLoad: options.sampleLoad ?? (() => IDLE_HOST_LOAD),
       }),
   };
 }
@@ -76,6 +99,19 @@ describe('the reader an install started', () => {
     expect(refusal.cause).toEqual(
       new Error('catalog-reader-unavailable: not answering yet'),
     );
+  });
+
+  test('extends the waiting window under host load and still caps unanswered starts', async () => {
+    const slowUnderLoad = startingReader(60_000);
+    await slowUnderLoad.wait({ sampleLoad: () => SATURATED_HOST_LOAD });
+    expect(slowUnderLoad.clock.ms).toBe(60_000);
+
+    const hungUnderLoad = startingReader(Number.POSITIVE_INFINITY);
+    const refusal = await refusalOf(
+      hungUnderLoad.wait({ sampleLoad: () => SATURATED_HOST_LOAD }),
+    );
+    expect(refusal.externalDetail()).toBe('node-update-resident-reader-not-ready');
+    expect(hungUnderLoad.clock.ms).toBe(RESIDENT_READER_WINDOW_MS * 4);
   });
 
   test('names each refusal to the machine that asked for the update', () => {

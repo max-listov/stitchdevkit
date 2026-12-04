@@ -8,6 +8,7 @@ import {
 } from 'stitchdevkit';
 import { z } from 'zod';
 import { DEFAULT_GITHUB_RELEASE_PUBLIC_KEY_PEM } from '../packages/sdk/release/src/node/update/source-github-releases.ts';
+import { ambientEnvironmentWithoutInspector } from '../packages/sdk/src/command.ts';
 import {
   renderWorkspaceThirdPartyNotices,
   THIRD_PARTY_NOTICES_FILE,
@@ -158,7 +159,7 @@ export async function assemblePublicRelease(input: {
       '--quiet',
     ],
     cwd: staged.packageDir,
-    environment: 'ambient',
+    environment: ambientEnvironmentWithoutInspector(),
     descendants: 'terminate-after-leader',
     output: { capture: { maxBytes: 4 * 1024 * 1024 } },
     timeoutMs: 120_000,

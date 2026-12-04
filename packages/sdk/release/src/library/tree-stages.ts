@@ -1,4 +1,7 @@
-import { publishProductVersion } from '../product/product-version-git.ts';
+import {
+  DEFAULT_PRODUCT_VERSION_PUSH_TIMEOUT_MS,
+  publishProductVersion,
+} from '../product/product-version-git.ts';
 import {
   adoptCandidate,
   CANDIDATE_BRANCH_PREFIX,
@@ -10,12 +13,53 @@ import {
 } from './candidate.ts';
 import { type ReleaseContext, releaseAnswer } from './commands.ts';
 import type { LibraryProof, NodeReceiptProof } from './contract.ts';
-import { requireFreshReceipt, requireGreenWorkflowRun } from './proofs.ts';
+import { assertOriginMatchesRepository } from './origin.ts';
+import {
+  requireFreshReceipt,
+  requireGreenWorkflowRun,
+  workflowProofEvent,
+} from './proofs.ts';
 
 /*
  * The stages of a library release that happen in the checkout: the candidate, the release commit,
  * its tags and the push. Each passes over what an earlier run already did.
  */
+
+/** Whether every release tag already names `sha` both locally and on `origin`. */
+async function allTagsPublishedAt(
+  context: ReleaseContext,
+  tags: readonly string[],
+  sha: string,
+): Promise<boolean> {
+  if (tags.length === 0) return false;
+  for (const tag of tags) {
+    const local = await context.commands.capture([
+      'git',
+      'rev-parse',
+      '--verify',
+      '--quiet',
+      `refs/tags/${tag}^{commit}`,
+    ]);
+    if (local.exitCode !== 0 || local.stdout !== sha) return false;
+  }
+  const refs = tags.flatMap((tag) => [`refs/tags/${tag}`, `refs/tags/${tag}^{}`]);
+  const remote = await context.commands.capture([
+    'git',
+    'ls-remote',
+    '--tags',
+    'origin',
+    ...refs,
+  ]);
+  if (remote.exitCode !== 0 || remote.stdout === '') return false;
+  const resolved = new Map<string, string>();
+  for (const row of remote.stdout.split(/\r?\n/)) {
+    const [oid = '', ref = ''] = row.split('\t');
+    if (oid === '' || ref === '') continue;
+    if (ref.endsWith('^{}')) resolved.set(ref.slice(0, -3), oid);
+    else if (!resolved.has(ref)) resolved.set(ref, oid);
+  }
+  return tags.every((tag) => resolved.get(`refs/tags/${tag}`) === sha);
+}
 
 /**
  * The candidate commit of this tree, pushed where a workflow run can check it out. The
@@ -23,15 +67,22 @@ import { requireFreshReceipt, requireGreenWorkflowRun } from './proofs.ts';
  *
  * When `expectedSha` is set (by `runLibraryRelease` or `--candidate <sha>`), the live checkout
  * must still resolve to that exact prepared commit — never preparing a fresh commit — and any
- * drift refuses with `release-candidate-moved` before pushing anything.
+ * drift refuses with `release-candidate-moved` before pushing anything. When the tree is already
+ * committed and every declared release tag already points to that commit locally and on `origin`,
+ * the push of the deleted candidate branch is skipped so post-push retries do not dispatch a
+ * duplicate workflow run on the candidate branch.
  */
 export async function candidateStage(
   context: ReleaseContext,
   input: {
+    repository: string;
     messageFile: string | undefined;
     expectedSha?: string;
     git?: ReleaseGit;
     branchPrefix?: string;
+    pushTimeoutMs?: number;
+    tags?: () => Promise<readonly string[]>;
+    verifyOrigin?: (input: { root: string; repository: string }) => Promise<void>;
   },
 ): Promise<void> {
   const git = input.git ?? checkoutGit(context.root);
@@ -39,11 +90,23 @@ export async function candidateStage(
     input.expectedSha === undefined
       ? await prepareCandidate(git, input.messageFile)
       : await requireCandidate(git, input.expectedSha);
+  await (
+    input.verifyOrigin ?? (() => assertOriginMatchesRepository(context, input.repository))
+  )({ root: context.root, repository: input.repository });
+  if (candidate.committed && input.tags !== undefined) {
+    const tagNames = await input.tags();
+    if (await allTagsPublishedAt(context, tagNames, candidate.sha)) {
+      context.say(
+        `✓ candidate: ${candidate.sha.slice(0, 12)} is already tagged on origin (${tagNames.join(', ')}); skipping candidate branch push`,
+      );
+      return;
+    }
+  }
   const branch = candidateBranch(context.version, candidate.sha, input.branchPrefix);
   await releaseAnswer(
     context,
     ['git', 'push', '--quiet', 'origin', `${candidate.sha}:refs/heads/${branch}`],
-    { timeoutMs: 300_000 },
+    { timeoutMs: input.pushTimeoutMs ?? DEFAULT_PRODUCT_VERSION_PUSH_TIMEOUT_MS },
   );
   context.say(
     `✓ candidate: ${candidate.sha.slice(0, 12)} ${candidate.committed ? 'is HEAD' : 'is this tree on top of HEAD'}, pushed as ${branch}`,
@@ -117,9 +180,13 @@ export async function tagStage(
     tags: readonly { name: string; message: string }[];
     proofs: readonly LibraryProof[];
     expectedSha?: string;
-    /** What the repository refuses to tag, asked once before a new tag is made. */
+    branchPrefix?: string;
+    /** What the repository refuses to tag, asked once before new tags are made. */
     refusal?: () => Promise<string | null>;
     watch?: (runId: number) => Promise<void>;
+    sleep?: (milliseconds: number) => Promise<void>;
+    retryPollMs?: number;
+    now?: () => number;
   },
 ): Promise<void> {
   const head = await releaseAnswer(context, ['git', 'rev-parse', 'HEAD']);
@@ -136,14 +203,29 @@ export async function tagStage(
   if (missing.length === 0) return;
   for (const proof of receiptsOf(input.proofs)) await requireFreshReceipt(context, proof);
   for (const proof of input.proofs)
-    if (proof.kind === 'workflow-run')
+    if (proof.kind === 'workflow-run') {
+      const event = workflowProofEvent(proof);
+      const branch =
+        proof.start === undefined
+          ? candidateBranch(context.version, head, input.branchPrefix)
+          : undefined;
       await requireGreenWorkflowRun(context, {
         repository: input.repository,
         workflow: proof.workflow,
         voice: proof.start ?? proof.settle,
         sha: head,
+        ...(event === undefined ? {} : { event }),
+        ...(branch === undefined ? {} : { branch }),
+        ...(proof.watchTimeoutMs === undefined
+          ? {}
+          : { watchTimeoutMs: proof.watchTimeoutMs }),
+        ...(proof.retryWaitMs === undefined ? {} : { retryWaitMs: proof.retryWaitMs }),
+        ...(input.retryPollMs === undefined ? {} : { retryPollMs: input.retryPollMs }),
+        ...(input.now === undefined ? {} : { now: input.now }),
         ...(input.watch === undefined ? {} : { watch: input.watch }),
+        ...(input.sleep === undefined ? {} : { sleep: input.sleep }),
       });
+    }
   const refusal = (await input.refusal?.()) ?? null;
   if (refusal) throw new Error(refusal);
   for (const tag of missing) {
@@ -168,9 +250,12 @@ export async function tagStage(
 export async function pushStage(
   context: ReleaseContext,
   input: {
+    repository: string;
     tags: readonly [string, ...string[]];
     expectedSha?: string;
     branchPrefix?: string;
+    pushTimeoutMs?: number;
+    verifyOrigin?: (input: { root: string; repository: string }) => Promise<void>;
     publish?: typeof publishProductVersion;
   },
 ): Promise<void> {
@@ -180,8 +265,12 @@ export async function pushStage(
     throw new Error(
       `release-candidate-moved: expected HEAD ${input.expectedSha.slice(0, 12)}, found ${head.slice(0, 12)}; run the release again`,
     );
+  await (
+    input.verifyOrigin ?? (() => assertOriginMatchesRepository(context, input.repository))
+  )({ root: context.root, repository: input.repository });
   await (input.publish ?? publishProductVersion)(context.root, branch, head, input.tags, {
     resume: async () => {},
+    ...(input.pushTimeoutMs === undefined ? {} : { pushTimeoutMs: input.pushTimeoutMs }),
   });
   context.say(`✓ push: ${branch} and ${input.tags.join(', ')} are on origin`);
   const listed = await releaseAnswer(context, [
@@ -196,13 +285,21 @@ export async function pushStage(
     .map((row) => row.split('\t')[1] ?? '')
     .filter((ref) => ref.startsWith('refs/heads/'));
   if (candidates.length === 0) return;
-  const removed = await context.commands.capture(
-    ['git', 'push', '--quiet', 'origin', '--delete', ...candidates],
-    { timeoutMs: 300_000 },
-  );
+  let cleanupFailure: string | null = null;
+  try {
+    const removed = await context.commands.capture(
+      ['git', 'push', '--quiet', 'origin', '--delete', ...candidates],
+      { timeoutMs: input.pushTimeoutMs ?? DEFAULT_PRODUCT_VERSION_PUSH_TIMEOUT_MS },
+    );
+    if (removed.exitCode !== 0)
+      cleanupFailure = removed.stderr || removed.stdout || `exited ${removed.exitCode}`;
+  } catch (error) {
+    // tolerates: candidate branch deletion after an already-pushed release is best-effort; warn without failing pushStage.
+    cleanupFailure = error instanceof Error ? error.message : String(error);
+  }
   context.say(
-    removed.exitCode === 0
+    cleanupFailure === null
       ? `✓ push: removed ${candidates.length} candidate branch(es) of ${context.version}`
-      : `! push: candidate branch(es) of ${context.version} stay on origin: ${removed.stderr}`,
+      : `! push: candidate branch(es) of ${context.version} stay on origin: ${cleanupFailure}`,
   );
 }

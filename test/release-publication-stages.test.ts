@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { NPM_VISIBILITY_TIMEOUT_MS } from '../packages/sdk/release/src/library/forge-stages.ts';
+import { NPM_VISIBILITY_TIMEOUT_MS } from '../packages/sdk/release/src/library/npm-registry-wait.ts';
 import { publishSignedArchive } from '../scripts/release/npm-publish.ts';
 import {
   assembleStage,
@@ -515,28 +515,31 @@ describe('npm publishes that same archive', () => {
     const ok = taggedCommands((argv) =>
       startsWith(argv, 'gh', 'workflow', 'run')
         ? { stdout: `https://github.com/${forgeRepo}/actions/runs/77` }
-        : startsWith(argv, 'gh', 'run', 'watch')
-          ? { exitCode: 0, stdout: '' }
+        : argv[0] === 'gh' &&
+            argv[1] === 'api' &&
+            argv[2] === `repos/${forgeRepo}/actions/runs/77`
+          ? {
+              exitCode: 0,
+              stdout: JSON.stringify({
+                id: 77,
+                status: 'completed',
+                conclusion: 'success',
+              }),
+            }
           : undefined,
     );
     await npmStage(stageContext('/checkout', ok.commands), {
       repository: forgeRepo,
       published: async () => false,
     });
-    expect(ok.asked).toContainEqual([
-      'gh',
-      'run',
-      'watch',
-      '77',
-      '--repo',
-      forgeRepo,
-      '--exit-status',
-    ]);
+    expect(ok.asked).toContainEqual(['gh', 'api', `repos/${forgeRepo}/actions/runs/77`]);
 
     const failed = taggedCommands((argv) =>
       startsWith(argv, 'gh', 'workflow', 'run')
         ? { stdout: `https://github.com/${forgeRepo}/actions/runs/77` }
-        : startsWith(argv, 'gh', 'run', 'watch')
+        : argv[0] === 'gh' &&
+            argv[1] === 'api' &&
+            argv[2] === `repos/${forgeRepo}/actions/runs/77`
           ? { exitCode: 1, stderr: 'publish step failed' }
           : undefined,
     );
@@ -546,6 +549,104 @@ describe('npm publishes that same archive', () => {
         published: async () => false,
       }),
     ).rejects.toThrow('run 77 failed');
+  });
+
+  test('when the workflow fails after npm accepted the version and the tarball returns 404 past 6 minutes before turning 200, npmStage reaches green without repeating the release', async () => {
+    const dispatched = taggedCommands((argv) =>
+      startsWith(argv, 'gh', 'workflow', 'run') ? { stdout: RUN_URL } : undefined,
+    );
+    const ctx = stageContext('/checkout', dispatched.commands);
+    let publishedCount = 0;
+    let clock = 0;
+    const tarballUrl = 'https://registry.npmjs.org/stitchdevkit/-/stitchdevkit-1.0.1.tgz';
+    const readyAtMs = 11 * 60_000;
+
+    await npmStage(ctx, {
+      repository: REPOSITORY,
+      published: async () => {
+        publishedCount += 1;
+        return publishedCount > 1;
+      },
+      watch: async () => {
+        throw new Error('GitHub Actions run 77 failed: visibility-timeout');
+      },
+      now: () => clock,
+      sleep: async (ms) => {
+        clock += ms;
+      },
+      npmVisibilityPollIntervalMs: 60_000,
+      registryFetch: async (url) => {
+        const href = String(url);
+        if (href.endsWith('/stitchdevkit/1.0.1')) {
+          return new Response(
+            JSON.stringify({
+              name: 'stitchdevkit',
+              version: '1.0.1',
+              dist: { tarball: tarballUrl },
+            }),
+            { status: 200, headers: { 'content-type': 'application/json' } },
+          );
+        }
+        if (href === tarballUrl) {
+          return new Response('', { status: clock < readyAtMs ? 404 : 200 });
+        }
+        return new Response('', { status: 404 });
+      },
+    });
+    expect(clock).toBe(readyAtMs);
+    expect(ctx.said.at(-1)).toContain(
+      'stitchdevkit@1.0.1 was accepted by npm and its archive is now served',
+    );
+  });
+
+  test('negative control: when the workflow fails after npm accepted metadata and the tarball never appears, npmStage refuses with visibility-timeout naming accepted version and elapsed time', async () => {
+    const dispatched = taggedCommands((argv) =>
+      startsWith(argv, 'gh', 'workflow', 'run') ? { stdout: RUN_URL } : undefined,
+    );
+    let publishedCount = 0;
+    let clock = 0;
+    const tarballUrl = 'https://registry.npmjs.org/stitchdevkit/-/stitchdevkit-1.0.1.tgz';
+
+    let caught: unknown;
+    try {
+      await npmStage(stageContext('/checkout', dispatched.commands), {
+        repository: REPOSITORY,
+        published: async () => {
+          publishedCount += 1;
+          return publishedCount > 1;
+        },
+        watch: async () => {
+          throw new Error('GitHub Actions run 77 failed: visibility-timeout');
+        },
+        now: () => clock,
+        sleep: async (ms) => {
+          clock += ms;
+        },
+        npmVisibilityTimeoutMs: 180_000,
+        npmVisibilityPollIntervalMs: 60_000,
+        registryFetch: async (url) => {
+          const href = String(url);
+          if (href.endsWith('/stitchdevkit/1.0.1')) {
+            return new Response(
+              JSON.stringify({
+                name: 'stitchdevkit',
+                version: '1.0.1',
+                dist: { tarball: tarballUrl },
+              }),
+              { status: 200, headers: { 'content-type': 'application/json' } },
+            );
+          }
+          return new Response('', { status: 404 });
+        },
+      });
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toBeInstanceOf(Error);
+    expect(caught).toMatchObject({ code: 'visibility-timeout' });
+    expect(String(caught)).toContain('npm accepted stitchdevkit@1.0.1');
+    expect(String(caught)).toContain('180000 ms');
+    expect(String(caught)).toContain('re-run the release once the archive is served');
   });
 });
 

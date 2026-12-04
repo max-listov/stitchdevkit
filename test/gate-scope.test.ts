@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
-import { stopRunScopeAfter } from '../packages/sdk/release/src/node/run-place.ts';
+import { stopRunScopeAfter } from '../packages/sdk/release/src/node/run-place-scope.ts';
 import {
   runEnvelopeCommand,
   runEnvelopeUnitName,

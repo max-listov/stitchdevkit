@@ -61,7 +61,8 @@ export function testPredecessorPartition(key: keyof typeof predecessorPartitions
       } catch (error) {
         failures.push(error);
       }
-      if (failures.length)
+      if (failures.length === 1) throw failures[0];
+      if (failures.length > 1)
         throw new AggregateError(failures, `Native ${key} qualifier or cleanup failed`);
     },
     250000,

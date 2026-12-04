@@ -72,3 +72,12 @@ test('nested native stdout cannot hide the final cause inside a bounded diagnost
   expect(diagnostics).toEndWith('cause: native late canary');
   expect(Buffer.byteLength(diagnostics)).toBeLessThan(2200);
 });
+
+test('occupied-port qualifier failure retains activation refusal cause across truncated PM2 tables', () => {
+  const pm2Table = `${'│ 0 │ backend │ default │ 1.0.0 │ fork │ 12345 │ 0s │ 0 │ online │ 0% │ 42.1mb │\n'.repeat(200)}`;
+  const report = `<testcase name="native occupied predecessor port refuses replacement" file="pm2-predecessor-replacement-listener.test.ts"><failure>Native PM2 listener qualifier exited 1\nerror: Occupied predecessor port control failed; after-stop markers: after-stop-reached=absent, after-stop-occupied=absent, after-stop-gave-up=absent; Error: Activation failed before occupied-port refusal: ProcessActivationFailure: Process activation failed | Pm2StopFailure: pm2-unclean-exit: backend\n${pm2Table}Native stdout tail:\n${pm2Table}</failure></testcase>`;
+  const diagnostics = failedTestDiagnostics(report);
+  expect(diagnostics).toContain('Occupied predecessor port control failed');
+  expect(diagnostics).toContain('Activation failed before occupied-port refusal');
+  expect(diagnostics).toContain('pm2-unclean-exit: backend');
+});

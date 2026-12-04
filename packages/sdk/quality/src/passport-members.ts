@@ -1,4 +1,5 @@
 import type { z } from 'zod';
+import { declaredRepositoryPolicy } from './passport-policy.ts';
 import type { Passport } from './passport-schema.ts';
 import type {
   RepositoryPolicySchema,
@@ -95,9 +96,7 @@ export function repositoryMembersFromPassport(
   declaration: Passport,
 ): DeclaredRepositoryMember[] {
   const ownRole = declaredRepositoryRole(declaration);
-  const ownPolicy =
-    declaration.identity.policy ??
-    (declaration.source === undefined ? undefined : 'own-private');
+  const ownPolicy = declaredRepositoryPolicy(declaration);
   const sourceMembers: DeclaredRepositoryMember[] =
     declaration.source === undefined
       ? []
@@ -176,9 +175,10 @@ export function conflictingPairedSources(declarations: readonly Passport[]): str
     if (pair === undefined) return [];
     const carrier = carriers.join(', ');
     const disagreements: string[] = [];
-    if (own.identity.policy !== undefined && own.identity.policy !== pair.policy) {
+    const ownPolicy = declaredRepositoryPolicy(own);
+    if (ownPolicy !== undefined && ownPolicy !== pair.policy) {
       disagreements.push(
-        `source ${source} declares policy ${own.identity.policy} while ${carrier} pairs it as ${pair.policy}; one repository has one policy`,
+        `source ${source} declares policy ${ownPolicy} while ${carrier} pairs it as ${pair.policy}; one repository has one policy`,
       );
     }
     const ownRoots = documentationRootValues(

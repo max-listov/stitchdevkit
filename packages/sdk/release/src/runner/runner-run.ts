@@ -1,5 +1,6 @@
 import { writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { ambientEnvironmentWithoutInspector } from '../../../src/command.ts';
 import { acquireRunScratch, runTerminalCommand } from '../../../src/index.ts';
 import { readBoundedEnvironmentStdin } from '../deployment/install-environment.ts';
 import { runStageCommand, STAGE_QUERY_TIMEOUT_MS } from '../engine/command.ts';
@@ -125,7 +126,7 @@ export const runReleaseCommand: RunnerCommand = async ({
                     ...(options.plan ? ['--plan-file', planFile] : []),
                   ],
                 ),
-                environment: 'ambient',
+                environment: ambientEnvironmentWithoutInspector(),
               }).finally(() => scratch.release());
               if (exitCode !== 0) {
                 throw new Error(`Fresh verification exited with code ${exitCode}`);

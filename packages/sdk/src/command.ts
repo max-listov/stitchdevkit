@@ -1,4 +1,5 @@
 import { constants } from 'node:os';
+import { env as processEnvironment } from 'node:process';
 import {
   type NativeCommandOptions,
   type NativeCommandStopPolicy,
@@ -107,7 +108,7 @@ export interface CommandOutcome {
   readonly stderr: Uint8Array;
 }
 
-const MAX_COMMAND_TIMEOUT_MS = 86_400_000;
+export const MAX_COMMAND_TIMEOUT_MS = 86_400_000;
 
 /** The process-group half of the native options; a spec that cannot be run in its group is refused. */
 function groupOptions(
@@ -233,6 +234,41 @@ export function commandText(
   return options.trim ? text.trim() : text;
 }
 
+/**
+ * Inherited Bun inspector variables that must not leak from an editor terminal into automated
+ * DevKit runs, gates or verifiers: a stale `BUN_INSPECT_CONNECT_TO` socket triggers a Bun/JSC
+ * `SIGABRT` during `--parallel`/`--isolate` global object GC, and a live inspector attaches
+ * automated workers to an interactive debugger.
+ */
+export const BUN_INSPECTOR_STRIPPED_ENVIRONMENT: Readonly<Record<string, undefined>> = {
+  BUN_INSPECT: undefined,
+  BUN_INSPECT_CONNECT_TO: undefined,
+  BUN_INSPECT_NOTIFY: undefined,
+  BUN_INSPECT_PRELOAD: undefined,
+};
+
+/** Ambient process environment for the active runtime (Bun or Node). */
+export function currentProcessEnvironment(): Readonly<
+  Record<string, string | undefined>
+> {
+  return typeof Bun !== 'undefined' ? Bun.env : processEnvironment;
+}
+
+/**
+ * The caller's environment with inherited Bun inspector variables stripped and optional `additions`
+ * laid over it so explicit additions still win.
+ */
+export function ambientEnvironmentWithoutInspector(
+  additions: Readonly<Record<string, string | undefined>> = {},
+  ambient: Readonly<Record<string, string | undefined>> = currentProcessEnvironment(),
+): CommandEnvironment {
+  return declaredEnvironment({
+    ...ambient,
+    ...BUN_INSPECTOR_STRIPPED_ENVIRONMENT,
+    ...additions,
+  });
+}
+
 /** A native command's environment is exactly its defined values; `undefined` is not a declaration. */
 export function declaredEnvironment(
   values: Readonly<Record<string, string | undefined>>,
@@ -251,7 +287,7 @@ export function declaredEnvironment(
 export function ambientEnvironmentWith(
   additions: Readonly<Record<string, string | undefined>>,
 ): CommandEnvironment {
-  return declaredEnvironment({ ...Bun.env, ...additions });
+  return declaredEnvironment({ ...currentProcessEnvironment(), ...additions });
 }
 
 /** The status a shell reports for a command killed by `signal`: 128 plus the signal's number. */

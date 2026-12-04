@@ -4,7 +4,7 @@ description: The release unit version, immutable delivery and observable placeme
 type: architecture
 status: active
 created: 2026-09-12 17:12 +07:00
-updated: 2026-11-26 11:33 +08:00
+updated: 2026-12-04 20:22 +04:00
 ---
 
 # Product release
@@ -25,13 +25,21 @@ newer than the previous publication of this unit; a retry does not change the nu
 An application unit may explicitly choose the calendar strategy:
 
 ```ts
-versionStrategy: { kind: 'calendar', timeZone: 'Asia/Novosibirsk' }
+versionStrategy: { kind: 'calendar' }
 ```
+
+When `timeZone` is omitted it defaults to `UTC`. `UTC` is the convention across the entire
+family: a release version date is a machine-ordered identifier, not human display time, so
+moving the operator's time zone never alters version dates or requires editing product
+repositories (document stamps read the operator's zone separately from the owner file).
+`devkit-quality check` enforces this convention through the `non-utc-release-version-zone`
+rule (ceiling 0), flagging any non-`UTC` calendar `versionStrategy.timeZone` literal and any
+secondary non-`UTC` release/version-day timezone literal written outside the release engine.
 
 Then the only allowed form is `YYYY.MM.DD.N`: a real Gregorian date with padded
 month/day and a positive decimal sequence. The comparison is numeric over the four components,
 so `.10` is newer than `.2`. `planCalendarVersion` receives an explicit `instant`, converts it into
-the pinned IANA timezone and chooses the next sequence among the already existing versions
+the strategy's IANA timezone (`UTC` by default) and chooses the next sequence among the already existing versions
 of that date. The resulting number is first written into the committed manifest, and prepare, retry,
 publication and rollback only read it; passing midnight does not replan the candidate.
 The planner does not reserve the number separately: the atomic authority is kept by the registry lock, and a
@@ -42,8 +50,11 @@ suite keep SemVer; an application without `versionStrategy` also keeps the previ
 contract and `zeroMajorBreaking`. After the first publication a unit cannot switch its version scheme —
 calendar to SemVer and back: preflight and the registry refuse with `product-version-strategy-conflict`.
 A timezone is not a scheme: `YYYY.MM.DD.N` is ordered the same whichever zone the date
-was chosen in, so a product whose owner moved declares a new `timeZone`, and the next
-release is published beside the previous ones. A version that would be no greater than the last
+was chosen in, so migrating a product from a regional zone to `UTC` leaves existing registry
+publications installable by version (`selectInstallPublication` compares `productVersionStrategyKey`
+rather than `versionStrategy.timeZone`, naming any other differing fields on
+`deployment-install-publication-unit-mismatch`), and the next release is published beside the
+previous ones. A version that would be no greater than the last
 published one refuses before the write: `planCalendarVersion` with `product-version-behind-published`
 (the new zone is further west and it is still yesterday there; the release is repeated when the day of the
 last publication arrives in that zone), preflight and the registry with `product-version-must-increase`. The
@@ -82,7 +93,8 @@ The `deploy` of an application with a product release names the release before t
 | The tag is on an earlier commit, the delivery is the same, the composition is the same as in the tag (or a release without a composition) | `unchanged` — the engine rolls out the published identity: the release source is the tag's commit, not HEAD (`publishedDeliveryCommit`), so a commit outside the delivery on top of the tag does not spend a number |
 | The delivery is the same, the composition differs, a calendar unit | `bumped` — the next number; the notes are the parts of `## Unreleased` for these components, and without them a section `Publish selected components: …` (under the journal heading, and if `## Unreleased` exists but has no notes for these components, right after it) |
 | The delivery changed, a calendar unit | `bumped` — the next `YYYY.MM.DD.N`, the notes of `## Unreleased` (the shared ones and `### <component>` of the selected components) → `## <version> — <date>`, a `chore(release)` commit of only the manifest and the changelog, a tag |
-| The delivery changed, a calendar unit, there are no notes for these components under `## Unreleased` | refusal `product-notes-missing-or-ambiguous: <next> — "## Unreleased" has no notes for the delivery changed since <version> …` before the first write and before `admitNaming` |
+| The delivery changed, a calendar unit, and the superseded version failed before serving on this deployment | `bumped` — naming inspects the target deployment read-only (`product-superseded-state.ts`), proves the superseded version attempted deployment and never served, returns its `## <version>` notes under `## Unreleased` (merging preambles and deduplicating `### <component>` headings while removing the dead section), and names the next version with `carriedNotesFrom` in `PreparedProductReleaseSchema` and the `release.named` progress event |
+| The delivery changed, a calendar unit, there are no notes for these components under `## Unreleased` and the superseded version is not proven failed-unserved | refusal `product-notes-missing-or-ambiguous: <next> — "## Unreleased" has no notes for the delivery changed since <version> …` before the first write and before `admitNaming` |
 | The delivery changed, a SemVer unit | refusal `product-version-not-bumped`: the number is a person's decision |
 
 The new texts are computed before the first write, and a refusal leaves the tree as it was. The notes are
@@ -92,19 +104,50 @@ new commit and a new gate. The first line of the refusal (the progress stream an
 to 400 characters) names the next and the replaced version, its tag and sha, that nothing was written, and what
 to do. The second line is the relation of the replaced version to the release this deployment serves (`serving`
 naming — the identity the planner has already read: contains it, does not contain it, serves nothing; not
-read — for `actions` or when the served commit is not in this repository), the components without
-notes and the commands after the edit; after that the lines and notes of its section. Naming does not know
-whether the version went out on other deployments, so it does not carry the notes over itself: if the version
-went out nowhere, the operator carries its notes over. `unchanged` and the choice of the release commit
-(`publishedDeliveryCommit`) are judged by one rule: the tag is on `HEAD` or on its ancestor, and the delivery
-has not changed since.
+read — for `actions` or when the served commit is not in this repository), the target deployment state when
+inspected (`verified`, `running`, `not-attempted`, `unknown`), the components without notes and the commands
+after the edit; after that the lines and notes of its section.
 
-`release:check` predicts this refusal (`assertProductReleaseTreeReady`): for a calendar unit whose
-manifest version has a tag, a working tree with a delivery changed since the tag must carry
-notes under `## Unreleased` (a new file in the delivery not yet added to git is also a change);
-the section of the manifest version itself is then not required. Without a tag the manifest version's
-section is required. The check has no selection of components, so it judges the whole `## Unreleased`
-section: parts for other components only pass it, while naming with these components will refuse.
+Automatic carry-forward is strictly fail-closed and runs only when the target deployment does not contain the
+superseded tag (`serving.relation` is `lacks` or `none`, so the normal happy path after a served release adds
+zero SSH calls) and either `## Unreleased` has no notes for the selected components or `## <version>` holds
+carriable notes unchanged since its tag commit (preventing stranded notes on component expansion/switch or
+when a small fix note was added under `## Unreleased`, while leaving manual changelog edits untouched).
+Carry-forward happens only when all four target deployment facts prove `failed-unserved`:
+1. `product-release-registry.json` is readable and valid, has no SHA mismatch or foreign version holding the
+   superseded SHA, and has no verified target for `(unitId, version)` (every artifact target for that version,
+   if present, is still listed in `unverifiedTargets`, protecting multi-target registries);
+2. no lifecycle receipt exists at `state/runtime/receipts/<sha>.json` (unreadable/corrupt is `unknown`);
+3. `state/runtime/control/active.json` does not name `<sha>` (unreadable/corrupt is `unknown`);
+4. `state/runtime/attempts/<sha>-*.json` contains at least one completed `failed` attempt for a deployment
+   command (`auto`, `deploy`, `bootstrap`), no `verified`, `running`, or `abandoned` attempts, only safe
+   recoveries (`not-needed` or `rolled-back`, refusing `manual-required` and `unavailable`), and no
+   `runtimePublication.status` of `attempted`, `published` or `unknown` (`rehearsed` attempts from
+   `prewarm`/`rehearse` are allowed beside a failed deploy attempt).
+
+Boundaries of automatic carry-forward: a version that served and was later rolled back is classified as
+`verified` and never carried; a pre-admission failure that recorded no attempt on the deployment is
+`not-attempted` and requires manual recovery; hosted `--actions` transport does not inspect the target node
+(`unknown`) and stays fail-closed; recomposing an unchanged delivery (`sameDelivery === true`) does not carry
+notes; deployments with separate registries do not observe one another's publications, so sharing one release
+unit across independent deployments requires one authoritative registry or manual note handling; an unclosed
+code fence, a synthetic `Publish selected components:` section, a placeholder, duplicate headings or more than
+one `release-tasks` block across `## Unreleased` and `## <version>` are never carried. `unchanged` and the
+choice of the release commit (`publishedDeliveryCommit`) are judged by one rule: the tag is on `HEAD` or on
+its ancestor, and the delivery has not changed since.
+
+`release:check` (`assertProductReleaseTreeReady`) runs offline without inspecting the target deployment: for a
+calendar unit whose manifest version has a tag and whose delivery changed since the tag (a new untracked file
+in the delivery also counts), notes under `## Unreleased` pass as `unreleased`; when `## Unreleased` is empty
+but the superseded version section holds carriable notes (`canCarryVersionNotes`), the offline check returns
+`superseded` with a warning (`⚠`) explaining that `deploy` will carry those notes only if the target
+deployment proves the superseded version failed and never served, so `devkit-verify --gate .` on a post-failure
+fix commit does not block without manual changelog edits; when neither `## Unreleased` nor the superseded
+section holds carriable notes (missing section, placeholder, synthetic `Publish selected components:` stub,
+unclosed code fence, or duplicate `release-tasks` blocks inside the superseded section), `release:check`
+refuses with `product-notes-missing-or-ambiguous`. Without a tag the manifest version's section is required.
+The check has no selection of components, so it judges the whole `## Unreleased` section: parts for other
+components only pass it, while naming with these components will refuse.
 
 Only a commit that has proven the consumer's own gate gets a name. Before the first write
 (`tagged`, `bumped`) naming calls `admitNaming(source)`; `prepareDeploymentCandidate` passes to it

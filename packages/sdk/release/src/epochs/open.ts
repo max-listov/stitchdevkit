@@ -20,6 +20,7 @@ import {
 import { participantPolicyOptionsForStamp } from '../../../quality/src/participant-identity-audit.ts';
 import { readPassport } from '../../../quality/src/passport.ts';
 import { declaredLayout } from '../../../quality/src/passport-content.ts';
+import { declaredRepositoryPolicy } from '../../../quality/src/passport-policy.ts';
 import type { Passport } from '../../../quality/src/passport-schema.ts';
 import {
   type EpochJournal,
@@ -120,7 +121,7 @@ function requirePreviousClosed(
     );
   const participantFindings = inspectEpochJournalParticipants({
     journal: latest,
-    policy: passport?.identity.policy,
+    policy: passport === null ? undefined : declaredRepositoryPolicy(passport),
     since: passport?.rules?.epochParticipantSince,
     sessionNameSince: passport?.rules?.participantSessionNameSince,
     modelRequiredSince: passport?.rules?.participantModelRequiredSince,
@@ -156,7 +157,7 @@ async function resolveOpeningParticipant(input: {
     }
     return undefined;
   }
-  const policy = passport?.identity.policy;
+  const policy = passport === null ? undefined : declaredRepositoryPolicy(passport);
   if (policy === undefined) {
     throw new EpochCliError(
       'participant-policy-required: declare identity.policy in .passport.json before recording epoch participants',

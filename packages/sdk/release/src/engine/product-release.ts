@@ -3,6 +3,7 @@ import { buildDataFingerprintId } from '../build/build-data.ts';
 import { resolveBuildMode } from '../build/build-mode.ts';
 import { assertCommandResourceIdentity } from '../build/build-resource-identity.ts';
 import {
+  assertInstallPublicationUnitCompatible,
   type ProductArtifact,
   type ProductPublication,
   type ProductRelease,
@@ -43,10 +44,23 @@ export async function preflightEngineProductRelease(
     throw new Error('product-application-requires-runtime-manifest');
   if (options.snapshotBase !== null)
     throw new Error('product-release-requires-committed-source');
+  /*
+   * Installing a historical publication allows `versionStrategy.timeZone` to differ from the
+   * current declaration (for example a regional zone -> UTC) while keeping every other unit field
+   * identical. Re-verify the commit, shipping trees and build inputs against the published unit
+   * so `shippingDigest` and `assertSameProductRelease` still prove every published byte fail-closed.
+   */
+  const effectiveUnit = options.deploymentInstall
+    ? (() => {
+        const publishedUnit = options.deploymentInstall.publication.release.unit;
+        assertInstallPublicationUnitCompatible(publishedUnit, declaration.unit);
+        return publishedUnit;
+      })()
+    : declaration.unit;
   const result = await inspectProductRelease({
     repositoryRoot: options.project.repositoryRoot,
     sha: options.sha,
-    unit: declaration.unit,
+    unit: effectiveUnit,
     registryFile: declaration.registryFile,
     buildInputIds: productBuildInputIds(options),
     buildInputFingerprints:

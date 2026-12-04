@@ -1,3 +1,4 @@
+import { ambientEnvironmentWithoutInspector } from '../../../../src/command.ts';
 import { commandText, runFiniteCommand } from '../../../../src/index.ts';
 import { measureFilesystemCapacity } from '../../release/capacity.ts';
 import { measureReleaseHeadroom } from '../../release/headroom.ts';
@@ -75,7 +76,7 @@ async function runDeclaredWakeCommand(input: {
   const result = await runFiniteCommand({
     argv: [executable, ...args],
     cwd: input.cwd,
-    environment: 'ambient',
+    environment: ambientEnvironmentWithoutInspector(),
     descendants: 'terminate-after-leader',
     output: { capture: { maxBytes: 262_144 } },
     timeoutMs: input.timeoutMs,

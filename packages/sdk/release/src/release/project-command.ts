@@ -28,7 +28,7 @@ import {
   type ManagedApplicationRelease,
 } from '../managed-application/managed-application-release.ts';
 import { ComponentGraphSchema } from '../plan/component-plan.ts';
-import { runDeployCli } from '../runner/deploy.ts';
+import { type ReleaseCliObserver, runDeployCli } from '../runner/deploy.ts';
 import { releaseRunnerProgram } from '../runner/release-runner-program.ts';
 import { ReleaseUsageError } from '../runner/release-usage-error.ts';
 import { isReleaseEngineCommand, runReleaseEngineCli } from '../runner/runner.ts';
@@ -182,6 +182,12 @@ export interface ReleaseProjectDeclaration {
     result: ReleaseCommandResult;
     projectRoot: string;
   }) => Promise<void>;
+  /**
+   * Terminal observer for `deploy`: called once with the exact terminal result and, for a release
+   * this operator ran against the node, its concluded transition. Fail-open: a failure is recorded
+   * in `result.observers.hook` (or logged on non-direct runs), never raised.
+   */
+  deployObserver?: ReleaseCliObserver;
 }
 
 /**
@@ -422,7 +428,11 @@ async function dispatchReleaseProjectCommand(input: {
   }
   if (command === 'deploy') {
     await declaration.beforeDeploy?.({ args: rest, projectRoot });
-    const result = await (input.deps?.deploy ?? runDeployCli)(config, rest);
+    const result = await (input.deps?.deploy ?? runDeployCli)(
+      config,
+      rest,
+      declaration.deployObserver,
+    );
     if (
       declaration.afterVerifiedDeploy &&
       result?.command === 'deploy' &&

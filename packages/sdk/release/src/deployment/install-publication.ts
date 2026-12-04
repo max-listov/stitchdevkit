@@ -6,10 +6,11 @@ import { verifyReleaseArtifact } from '../engine/release-artifact.ts';
 import { builtOutputsOf } from '../engine/stages/prepare-candidate.ts';
 import { assertArtifactGatesCoverPlan } from '../engine/stages/prepare-transport-evidence.ts';
 import type { ComponentReleasePlan } from '../plan/component-plan-contract.ts';
-import type {
-  ProductArtifact,
-  ProductPublication,
-  ProductReleaseDeclaration,
+import {
+  assertInstallPublicationUnitCompatible,
+  type ProductArtifact,
+  type ProductPublication,
+  type ProductReleaseDeclaration,
 } from '../product/product-release-contract.ts';
 import { readProductReleaseRegistryState } from '../product/product-release-registry.ts';
 import { compareProductVersions } from '../product/product-version.ts';
@@ -45,8 +46,7 @@ export async function selectInstallPublication(input: {
   if (!publication) throw new Error('deployment-install-publication-missing');
   if (isUnverified(publication.release.unit.id, publication.release.version))
     throw new Error('deployment-install-publication-unverified');
-  if (canonicalJson(publication.release.unit) !== canonicalJson(declaration.unit))
-    throw new Error('deployment-install-publication-unit-mismatch');
+  assertInstallPublicationUnitCompatible(publication.release.unit, declaration.unit);
   const artifact = publication.artifacts.find(
     (entry) => entry.target === declaration.target,
   );

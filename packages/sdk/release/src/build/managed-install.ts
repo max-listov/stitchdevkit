@@ -1,5 +1,6 @@
 import { lstat, mkdtemp, realpath, rm } from 'node:fs/promises';
 import path from 'node:path';
+import { BUN_INSPECTOR_STRIPPED_ENVIRONMENT } from '../../../src/command.ts';
 import {
   ambientEnvironmentWith,
   type CommandOutput,
@@ -129,7 +130,10 @@ export async function runManagedFrozenInstall(input: {
       cwd: directory,
       environment:
         (input.envPolicy ?? 'ambient') === 'ambient'
-          ? ambientEnvironmentWith(installEnvironment)
+          ? ambientEnvironmentWith({
+              ...BUN_INSPECTOR_STRIPPED_ENVIRONMENT,
+              ...installEnvironment,
+            })
           : { declared: installEnvironment },
       // `bun install` runs its lifecycle scripts inside the command; none may outlive it.
       descendants: 'terminate-after-leader',

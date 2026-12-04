@@ -1,4 +1,3 @@
-import path from 'node:path';
 import { fieldOf, frontmatterOf } from './backlog-contract-corpus.ts';
 import { participantsOf } from './backlog-contract-journal.ts';
 import type {
@@ -7,6 +6,7 @@ import type {
 } from './backlog-contract-schema.ts';
 import { outboxDraftLocation } from './backlog-file-location.ts';
 import { FLEET_NODE_IDENTITY_SOURCE } from './fleet-node-identity.ts';
+import { mentionsKey, privateRepositoryKeys } from './private-name-matching.ts';
 import {
   type RepositoryPolicy,
   RepositoryPolicySchema,
@@ -65,6 +65,28 @@ function isExternalPolicy(
   return policy === 'public-source' || policy === 'client-source';
 }
 
+function posixRelative(from: string, to: string): string {
+  const split = (value: string): string[] =>
+    value
+      .replaceAll('\\', '/')
+      .split('/')
+      .filter((segment) => segment.length > 0 && segment !== '.');
+  const fromParts = split(from);
+  const toParts = split(to);
+  let common = 0;
+  while (
+    common < fromParts.length &&
+    common < toParts.length &&
+    fromParts[common] === toParts[common]
+  ) {
+    common += 1;
+  }
+  return [
+    ...Array.from({ length: fromParts.length - common }, () => '..'),
+    ...toParts.slice(common),
+  ].join('/');
+}
+
 /** Canonical refusal for the retired `<backlogRoot>/outbox/` location. */
 export function outboxCanonicalPathFinding(
   file: string,
@@ -75,7 +97,7 @@ export function outboxCanonicalPathFinding(
   return {
     file,
     line: 1,
-    token: path.relative(backlogRoot, file) || 'outbox',
+    token: posixRelative(backlogRoot, file) || 'outbox',
     reason: 'outbox-canonical-path',
     hint: `\`${backlogRoot}/outbox/\` is not a canonical outbox path: move transfer drafts to \`${preferredDocRoot}/outbox/<recipient>/<slug>.md\``,
     repairable: false,
@@ -162,36 +184,6 @@ export function effectiveDocumentParticipantPolicy(input: {
     sourceRepository: input.sourceRepository,
   });
   return resolved.status === 'external' ? resolved.policy : input.repositoryPolicy;
-}
-
-/**
- * The repository keys a public draft must not name: this repository's own key when it is
- * private, and every paired repository declared private (`policy: own-private`, or a
- * `private-workspace` relation, which is private by definition). A private key need not end
- * in `-dev`; the declaration, not the spelling, says it is private.
- */
-function privateRepositoryKeys(settings: BacklogContractSettings): string[] {
-  const keys = new Set<string>();
-  if (
-    settings.participantPolicy === 'own-private' &&
-    settings.repositoryKey !== undefined
-  )
-    keys.add(settings.repositoryKey);
-  for (const paired of settings.pairedRepos ?? []) {
-    if (paired.policy === 'own-private' || paired.relation === 'private-workspace')
-      keys.add(paired.repositoryId);
-  }
-  return [...keys];
-}
-
-/** Whether a line names a key as a whole key, not as the prefix of a longer one. */
-function mentionsKey(line: string, key: string): boolean {
-  for (let at = line.indexOf(key); at !== -1; at = line.indexOf(key, at + 1)) {
-    const before = line[at - 1] ?? '';
-    const after = line[at + key.length] ?? '';
-    if (!/[A-Za-z0-9._/-]/.test(before) && !/[A-Za-z0-9_-]/.test(after)) return true;
-  }
-  return false;
 }
 
 function cleanMatchedToken(raw: string, trimLeading: boolean): string {
@@ -286,7 +278,13 @@ export function inspectOutboxPrivateReferences(input: {
         for (const match of line.matchAll(pattern)) {
           const token = cleanMatchedToken(match[0] ?? '', trimLeading === true);
           if (token === '') continue;
-          if (privateKeys.some((key) => token.startsWith(key))) continue;
+          if (
+            privateKeys.some(
+              (key) =>
+                seenOnLine.has(key) && (token === key || token.startsWith(`${key}:`)),
+            )
+          )
+            continue;
           record(
             token,
             `outbox draft for ${policy} recipient \`${recipient}\` contains private reference \`${token}\`; replace with a public, repo-neutral description`,

@@ -4,7 +4,7 @@ description: Consumer cutover to the one-command DevKit release contract and imm
 type: architecture
 status: active
 created: 2026-08-09
-updated: 2026-11-24 22:52 +08:00
+updated: 2026-12-03 21:58 +08:00
 ---
 
 # Release adoption
@@ -16,9 +16,10 @@ The project owns one root `deploy` script, thin deploy/runner/bundle entrypoints
 DevKit owns every generic release operation. Consumer wrappers, copied engine modules, alternate
 deploy paths and compatibility aliases are forbidden.
 
-The consumer's `deploy.ts` calls `runDeployCli(releaseDeployConfig, Bun.argv.slice(2))` from
-`stitchdevkit/release`, and a consumer that needs a durable terminal notification passes
-`{ terminal }` as the third argument; the exact calls are in
+The project's release runner calls `runReleaseProjectCommand({ declaration, projectRoot, args: Bun.argv.slice(2) })`
+from `stitchdevkit/release` (or the project keeps no runner file and invokes `devkit-release`), and a
+consumer that needs a durable terminal notification exports `deployObserver: { terminal }` from its
+declaration module beside `afterVerifiedDeploy`; the exact calls are in
 [the release README](../../packages/sdk/release/README.md), the one place they are written.
 
 The callback runs once for success, no-op, rollback or failure and receives the same typed result
@@ -51,10 +52,10 @@ are independent:
 Two ways to receive it, one, both or neither:
 
 ```ts
-// in the operator's runner: the second argument of the hook
-await runDeployCli(releaseDeployConfig, args, {
+// in the project's declaration module beside afterVerifiedDeploy: the second argument is the transition
+export const deployObserver = {
   async terminal(result, transition) { /* IndexNow, own webhook, own channel */ },
-});
+};
 
 // on the node, for the running application: declared delivery
 defineReleaseDeployConfig({ ..., releaseTransition: {
@@ -129,14 +130,14 @@ release metadata, and `verify` restores a target that differs in nothing else, p
 ```ts
 // runner.ts
 import path from 'node:path';
-import { runReleaseEngineCli } from 'stitchdevkit/release';
-import { releaseProject } from './project-config';
+import { runReleaseProjectCommand } from 'stitchdevkit/release';
+import * as declaration from './project-config';
 
-await runReleaseEngineCli(
-  releaseProject,
-  path.resolve(import.meta.dir, '../..'),
-  Bun.argv.slice(2),
-);
+await runReleaseProjectCommand({
+  declaration,
+  projectRoot: path.resolve(import.meta.dir, '../..'),
+  args: Bun.argv.slice(2),
+});
 ```
 
 ## Product release
@@ -260,9 +261,8 @@ in the gate, on the bytes that are released, and `defineReleaseProject({ generat
 `snapshot.refresh` no longer exist. `bun run release:check` runs on an
 isolated capture of the working tree.
 
-A green `release:check` also asks what a deploy refuses only after its tag is published, whichever
-runner form the project uses (`runReleaseProjectCommand` or a runner of its own on
-`runReleaseEngineCli`):
+A green `release:check` also asks what a deploy refuses only after its tag is published, whether
+the project keeps a runner calling `runReleaseProjectCommand` or runs `devkit-release` directly:
 
 - for a project with a runtime manifest, the passport states every half of the placement: ports
   (`environmentNames.ports` or a site's port in this environment) and routes

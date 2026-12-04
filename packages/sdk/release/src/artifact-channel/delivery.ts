@@ -1,18 +1,24 @@
 import {
+  type CliBuildManifest,
   CliBuildManifestSchema,
   type CliTrustRoot,
-  cliSignatureAccepted,
-  verifyCliManifest,
 } from 'stitchkit/cli';
 import { z } from 'zod';
 import type { ReleaseProbe } from '../contract/adapters.ts';
 import { combineTimeoutSignal, raceWithAbortSignal } from './abort.ts';
 import {
   type ArtifactAssetMeasurement,
-  type ArtifactUnpublishedState,
+  type ArtifactUnpublishedStateInput,
   defineReleaseArtifactChannel,
   type ReleaseArtifactChannel,
 } from './contract.ts';
+import {
+  artifactSignatureProblems,
+  MAX_ARTIFACT_MANIFEST_BYTES,
+  matchArtifactUnpublishedResponse,
+  readBoundedResponseText,
+  type UnpublishedResponseMatch,
+} from './manifest.ts';
 import { publishDeployedArtifact } from './publish.ts';
 
 const DEFAULT_DELIVERY_TIMEOUT_MS = 15_000;
@@ -44,7 +50,7 @@ export interface VerifyArtifactDeliveryInput {
   readonly manifestUrl: string;
   readonly expectedName: string;
   readonly label: string;
-  readonly unpublishedState?: ArtifactUnpublishedState;
+  readonly unpublishedState?: ArtifactUnpublishedStateInput;
   readonly requireSignature?: boolean;
   readonly requireCompression?: 'gzip' | 'none';
   readonly trust?: CliTrustRoot;
@@ -66,6 +72,12 @@ export interface CreateArtifactDeliveryProbeInput {
   /** Probes that must pass first, such as the public API that serves the channel. */
   readonly dependsOn?: readonly string[];
   readonly process?: string;
+  /**
+   * Optional probe-level override for unpublished-channel handling. Pass `null` to fail closed
+   * on any non-200 manifest response during live delivery probes even when the channel declares
+   * `unpublishedState` for bootstrap `validate` gating.
+   */
+  readonly unpublishedState?: ArtifactUnpublishedStateInput | null;
   readonly publish?: typeof publishDeployedArtifact;
   readonly fetch?: (
     input: string | URL | Request,
@@ -78,6 +90,58 @@ function formatHeadBytes(bytes: Uint8Array): string {
   return Array.from(bytes.slice(0, 2), (byte) => byte.toString(16).padStart(2, '0')).join(
     ' ',
   );
+}
+
+function isHttpOrHttpsUrl(rawUrl: string): boolean {
+  if (!URL.canParse(rawUrl)) return false;
+  const protocol = new URL(rawUrl).protocol;
+  return protocol === 'http:' || protocol === 'https:';
+}
+
+function manifestPreFetchProblems(
+  manifest: CliBuildManifest,
+  input: {
+    readonly expectedName: string;
+    readonly requireSignature?: boolean;
+    readonly requireCompression?: 'gzip' | 'none';
+    readonly trust?: CliTrustRoot;
+  },
+): string[] {
+  const problems: string[] = [];
+
+  if (manifest.name !== input.expectedName) {
+    problems.push(
+      `manifest artifact name mismatch: expected ${input.expectedName}, received ${manifest.name}`,
+    );
+  }
+
+  if (manifest.assets.length === 0) {
+    problems.push('manifest lists no downloadable assets');
+  }
+
+  problems.push(
+    ...artifactSignatureProblems(manifest, {
+      requireSignature: input.requireSignature ?? true,
+      ...(input.trust !== undefined ? { trust: input.trust } : {}),
+    }),
+  );
+
+  const expectedCompression = input.requireCompression ?? 'gzip';
+  for (const asset of manifest.assets) {
+    const assetLabel = `${asset.platform}-${asset.arch}`;
+    if (asset.compression !== expectedCompression) {
+      problems.push(
+        `${assetLabel}: compression is ${asset.compression}, expected ${expectedCompression}`,
+      );
+    }
+    if (!isHttpOrHttpsUrl(asset.url)) {
+      problems.push(
+        `${assetLabel}: asset URL must use http or https protocol (${asset.url})`,
+      );
+    }
+  }
+
+  return problems;
 }
 
 /**
@@ -94,39 +158,19 @@ export function artifactDeliveryProblems(input: ArtifactDeliveryProblemsInput): 
   }
 
   const manifest = parsed.data;
-  const problems: string[] = [];
+  const problems = manifestPreFetchProblems(manifest, {
+    expectedName: input.expectedName,
+    ...(input.requireSignature !== undefined
+      ? { requireSignature: input.requireSignature }
+      : {}),
+    ...(input.requireCompression !== undefined
+      ? { requireCompression: input.requireCompression }
+      : {}),
+    ...(input.trust !== undefined ? { trust: input.trust } : {}),
+  });
 
-  if (manifest.name !== input.expectedName) {
-    problems.push(
-      `manifest artifact name mismatch: expected ${input.expectedName}, received ${manifest.name}`,
-    );
-  }
-
-  if (manifest.assets.length === 0) {
-    problems.push('manifest lists no downloadable assets');
-  }
-
-  const requireSignature = input.requireSignature ?? true;
-  if (requireSignature) {
-    if (manifest.signature === undefined) {
-      problems.push('manifest has no signature');
-    } else if (input.trust !== undefined) {
-      const verdict = verifyCliManifest(manifest, manifest.signature, input.trust);
-      if (!cliSignatureAccepted(verdict)) {
-        problems.push(`manifest signature rejected (${verdict})`);
-      }
-    }
-  }
-
-  const expectedCompression = input.requireCompression ?? 'gzip';
   for (const asset of manifest.assets) {
     const assetLabel = `${asset.platform}-${asset.arch}`;
-    if (asset.compression !== expectedCompression) {
-      problems.push(
-        `${assetLabel}: compression is ${asset.compression}, expected ${expectedCompression}`,
-      );
-    }
-
     const measurement = input.measurements.get(asset.url);
     if (!measurement) {
       problems.push(`${assetLabel}: missing HTTP measurement for ${asset.url}`);
@@ -208,8 +252,8 @@ export async function measureArtifactAsset(
 }
 
 /**
- * Fetch the live manifest and every asset URL it lists, verifying status codes,
- * content types, gzip magic bytes and signature presence/trust.
+ * Fetch the live manifest, verify its schema, identity, signature/trust and asset URL
+ * schemes BEFORE fetching any assets, then measure every listed asset URL.
  */
 export async function verifyArtifactDelivery(
   input: VerifyArtifactDeliveryInput,
@@ -224,29 +268,53 @@ export async function verifyArtifactDelivery(
   const manifestSignal = combineTimeoutSignal(manifestTimeoutMs, overall);
 
   let response: Response;
-  let bodyText: string;
+  let preReadBodyText: string | undefined;
   try {
     response = await fetchImpl(input.manifestUrl, {
       method: 'GET',
       signal: manifestSignal,
     });
-    bodyText = await raceWithAbortSignal(response.text(), manifestSignal);
+    if (input.unpublishedState !== undefined) {
+      const unpublishedMatch: UnpublishedResponseMatch =
+        await matchArtifactUnpublishedResponse(
+          response,
+          input.unpublishedState,
+          manifestSignal,
+        );
+      if (unpublishedMatch.matched) {
+        return 'unpublished';
+      }
+      preReadBodyText = unpublishedMatch.bodyText;
+    }
   } catch (cause) {
     throw new Error(`${input.label}: failed to read manifest ${input.manifestUrl}`, {
       cause,
     });
   }
 
-  if (
-    input.unpublishedState &&
-    response.status === input.unpublishedState.status &&
-    bodyText.includes(input.unpublishedState.bodyIncludes)
-  ) {
-    return 'unpublished';
+  if (response.status !== 200) {
+    if (preReadBodyText === undefined) {
+      // tolerates: draining an unused non-200 body is best-effort cleanup before throwing the HTTP status error.
+      await response.body?.cancel().catch(() => undefined);
+    }
+    throw new Error(`${input.label}: manifest returned ${response.status}, expected 200`);
   }
 
-  if (response.status !== 200) {
-    throw new Error(`${input.label}: manifest returned ${response.status}, expected 200`);
+  let bodyText: string;
+  if (preReadBodyText !== undefined) {
+    bodyText = preReadBodyText;
+  } else {
+    try {
+      bodyText = await readBoundedResponseText(
+        response,
+        MAX_ARTIFACT_MANIFEST_BYTES,
+        manifestSignal,
+      );
+    } catch (cause) {
+      throw new Error(`${input.label}: failed to read manifest ${input.manifestUrl}`, {
+        cause,
+      });
+    }
   }
 
   let rawManifest: unknown;
@@ -259,27 +327,45 @@ export async function verifyArtifactDelivery(
   }
 
   const parsed = CliBuildManifestSchema.safeParse(rawManifest);
-  const measurements = new Map<string, ArtifactAssetMeasurement>();
+  if (!parsed.success) {
+    const detail = parsed.error.issues
+      .map((issue) => `${issue.path.join('.') || '<root>'}: ${issue.message}`)
+      .join('; ');
+    throw new Error(`${input.label}: invalid manifest: ${detail}`);
+  }
 
-  if (parsed.success) {
-    const uniqueUrls = [...new Set(parsed.data.assets.map((asset) => asset.url))];
-    const measured = await Promise.all(
-      uniqueUrls.map(async (url): Promise<[string, ArtifactAssetMeasurement]> => {
-        try {
-          const entry = await measureArtifactAsset(url, {
-            ...(overall ? { signal: overall } : {}),
-            timeoutMs: assetTimeoutMs,
-            fetch: fetchImpl,
-          });
-          return [url, entry];
-        } catch (cause) {
-          throw new Error(`${input.label}: failed to read archive ${url}`, { cause });
-        }
-      }),
-    );
-    for (const [url, entry] of measured) {
-      measurements.set(url, entry);
-    }
+  const preFetchProblems = manifestPreFetchProblems(parsed.data, {
+    expectedName: input.expectedName,
+    ...(input.requireSignature !== undefined
+      ? { requireSignature: input.requireSignature }
+      : {}),
+    ...(input.requireCompression !== undefined
+      ? { requireCompression: input.requireCompression }
+      : {}),
+    ...(input.trust !== undefined ? { trust: input.trust } : {}),
+  });
+  if (preFetchProblems.length > 0) {
+    throw new Error(`${input.label}: ${preFetchProblems.join('; ')}`);
+  }
+
+  const measurements = new Map<string, ArtifactAssetMeasurement>();
+  const uniqueUrls = [...new Set(parsed.data.assets.map((asset) => asset.url))];
+  const measured = await Promise.all(
+    uniqueUrls.map(async (url): Promise<[string, ArtifactAssetMeasurement]> => {
+      try {
+        const entry = await measureArtifactAsset(url, {
+          ...(overall ? { signal: overall } : {}),
+          timeoutMs: assetTimeoutMs,
+          fetch: fetchImpl,
+        });
+        return [url, entry];
+      } catch (cause) {
+        throw new Error(`${input.label}: failed to read archive ${url}`, { cause });
+      }
+    }),
+  );
+  for (const [url, entry] of measured) {
+    measurements.set(url, entry);
   }
 
   const problems = artifactDeliveryProblems({
@@ -313,6 +399,12 @@ export function createArtifactDeliveryProbe(
   const id = z.string().trim().min(1).parse(input.id);
   const channel = defineReleaseArtifactChannel(input.channel);
   const publishImpl = input.publish ?? publishDeployedArtifact;
+  const effectiveUnpublishedState =
+    input.unpublishedState === undefined
+      ? channel.unpublishedState
+      : input.unpublishedState === null
+        ? undefined
+        : input.unpublishedState;
 
   return {
     id,
@@ -343,8 +435,8 @@ export function createArtifactDeliveryProbe(
         manifestUrl: channel.manifestUrl,
         expectedName: channel.artifactName,
         label: channel.label,
-        ...(channel.unpublishedState !== undefined
-          ? { unpublishedState: channel.unpublishedState }
+        ...(effectiveUnpublishedState !== undefined
+          ? { unpublishedState: effectiveUnpublishedState }
           : {}),
         ...(channel.requireSignature !== undefined
           ? { requireSignature: channel.requireSignature }

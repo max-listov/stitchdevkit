@@ -4,7 +4,7 @@ description: One node slot, workload lifetime and enforcement envelope for all c
 type: architecture
 status: active
 created: 2026-10-01 22:54 +07:00
-updated: 2026-12-03 14:45 +08:00
+updated: 2026-12-04 20:22 +04:00
 ---
 
 # Shared admission of resource-bounded runs
@@ -120,7 +120,20 @@ advisory (`compound-shell-without-plan`) when `devkit-run` wraps a compound `sh 
 chain without `--plan <file.json>` (`run-step-plan/v1`).
 
 The command runs in the node's scope with its budget; its output and exit code remain its own; the
-lines of `devkit-run` itself go to stderr. The order is one for all runs of the node
+lines of `devkit-run` itself go to stderr. When a run executes inside a cgroup scope (both when
+opening the scope and on nested calls inside a held scope), `withNodeRunPlace` / `runPlaceEnvironment`
+strips inherited D-Bus session-bus variables (`DBUS_SESSION_BUS_ADDRESS`, `DBUS_SESSION_BUS_PID`,
+`DBUS_SESSION_BUS_WINDOWID`, `DBUS_STARTER_ADDRESS`, `DBUS_STARTER_BUS_TYPE`) so child processes
+such as headless Chromium cannot ask `systemd --user` to migrate them into `user.slice` outside the
+admitted slice and teardown boundary. Across every platform and admission mode (cgroup-scoped,
+queue-only, unmanaged `withNamedRun`, `devkit-verify --gate` / `verifySelf`, release stage, desktop,
+library, node-job, consumer-update, Chromium probe and ambient workload-guard commands, plus
+`bun run gates`), DevKit also strips inherited Bun inspector variables (`BUN_INSPECT`,
+`BUN_INSPECT_CONNECT_TO`, `BUN_INSPECT_NOTIFY`, `BUN_INSPECT_PRELOAD`) from child environments so
+stale or live editor debugger sockets never crash isolated parallel workers or attach automated runs
+to an interactive debugger; explicit caller `env` / `additions` still take precedence on APIs that
+accept them, while `verifySelf` / `devkit-verify --gate` strips them unconditionally from its gate
+child environment. The order is one for all runs of the node
 (`node/run-place.ts`, `withNodeRunPlace`): envelope → place → memory headroom → scope → return of the
 place. The place is asked for before memory: on a node where the place is taken, memory is short
 because of the run that holds it, and the refusal that names that run is the one that can be acted on.
@@ -132,12 +145,13 @@ once.
 | What is on the node | Waiting (the default, `--wait <seconds>`) | `--no-wait` |
 |---|---|---|
 | the place is free and nobody waits | the run goes | the run goes |
-| the place is taken, or another run is before this one in line | queue: a line saying whom it waits for, when that changes and once a minute; the place goes to the first in line; when the time is up, the refusal with the waiting time, code 75 | refusal `run-admission-full` or `run-admission-queued` naming the holder or the first in line, code 75 |
+| the place is taken, or another run is before this one in line | queue: a line saying whom it waits for, when that changes and once a minute; the place goes to the first in line; when the time is up, `command not started: …` with the waiting time, code 75 | `command not started: run-admission-full` or `run-admission-queued` naming the holder or the first in line, code 75 |
+| the `run-admissions` lock is held past one write window (10 s) | treated as busy (`run-admission-lock-busy`): waits and retries both asking and queue entry within `--wait` (bounding each lock attempt to the remaining wait); when the time is up, one-line `command not started: …`, code 75 | one-line `command not started: run-admission-lock-busy: …`, code 75 |
 | no memory for the budget, stands hold it | pauses online `pausePm2` stands incrementally in declared `release-memory.json` order, stopping as soon as live headroom fits the run's memory budget, and restores them on any outcome (success, failure, signal); if still short with no other run active, refuses immediately naming online non-pausable stands | the same |
 | no memory (held by another run) or disk for the budget | it waits for other runs to give them back, as for the place, the place returned meanwhile | refusal `run-headroom-insufficient`, code 75 |
 | the envelope is not declared | the command runs without resource limits and registers a local named run on macOS or Linux | the same |
 
-A refused command did not run. Code 64 is a command-line error of `devkit-run` itself. A run
+A refused command did not run: `devkit-run` prints a single `command not started: <reason>` line to stderr without a stack trace and exits `75` (`RUN_REFUSED_EXIT`) on any admission refusal or pre-start lock/registry/policy failure so callers distinguish «command did not start» from a failing command's exit `1`. Code `64` is a command-line or `--plan` error of `devkit-run` itself, and `130` is `SIGINT` while waiting in line. A run
 started inside an already admitted run (the `DEVKIT_NODE_RUN` variable and a cgroup that
 ends in the named unit) takes no second place: a gate inside `devkit-run` and
 `devkit-run` inside a gate are counted once. A release's bounded build scope
@@ -312,7 +326,13 @@ the outcome of the command.
 
 A waiting run writes itself beside the holders' registry: `run-queue.json` in the same directory as
 `run-admissions.json` (`policy.admissionRoot` or the node's state root), under the same
-`run-admissions` lock (`run/admission-queue.ts`, `run/admission-lock.ts`). The record appears at the
+`run-admissions` lock (`run/admission-queue.ts`, `run/admission-lock.ts`). Each waiting process also
+holds an `O_CLOEXEC` kernel `flock` lease at `run-places/waiter-lease-<waitId>.lock` (mirroring the
+holder lease `run-places/lease-<admissionId>.lock`) so liveness checks prove living or
+`SIGKILL`-terminated holders and waiters in a single non-blocking `flock` syscall without spawning
+external process probes under the lock. For entries written without a kernel lease, `admitRun` and
+`enterRunQueue` pre-probe liveness in parallel outside `run-admissions.lock`, keeping exclusive lock
+hold times to a few milliseconds even with a deep queue. The record appears at the
 first refusal the run waits out and is removed on any outcome of the wait. The line is also the order
 of admission: a free place goes to the first living waiter — the higher priority first, then the
 earlier `waitingSince` (`orderRunWaiters`) — and any other run, a newcomer included, is refused as

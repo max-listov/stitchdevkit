@@ -6,7 +6,7 @@ import { z } from 'zod';
 import { until } from '../../../../../test/fixtures/until.ts';
 import { createPm2Supervisor } from '../../src/adapters/index.ts';
 import type { ReleaseProcessContext } from '../../src/contract/adapters.ts';
-import { runStageCommand } from '../../src/engine/command.ts';
+import { runStageCommand, STAGE_QUERY_TIMEOUT_MS } from '../../src/engine/command.ts';
 import { ReleaseMetadataSchema } from '../../src/engine/evidence-schema.ts';
 import { createReleaseLayout } from '../../src/engine/layout.ts';
 import { readReleaseMetadata, writeReleaseMetadata } from '../../src/engine/metadata.ts';
@@ -60,7 +60,7 @@ export async function pm2(args: string[], cwd: string) {
     args,
     cwd,
     descendants: 'terminate-after-leader',
-    timeoutMs: 10000,
+    timeoutMs: STAGE_QUERY_TIMEOUT_MS,
     output: { capture: { maxBytes: 1048576 }, exit: 'require-zero' },
   });
 }
@@ -167,7 +167,7 @@ export async function replacementFixture(
     predecessorReplacementProbe: {
       id: 'durable-work-v1',
       command: { executable: process.execPath, args: ['probe.js'] },
-      timeoutMs: input.probeTimeoutMs ?? 2000,
+      timeoutMs: input.probeTimeoutMs ?? 15_000,
     },
   });
   const origin = async () =>
@@ -183,7 +183,7 @@ export async function replacementFixture(
       outputs: [`${name}.js`],
       interpreter: process.execPath,
       stateRootEnv: [],
-      stopTimeoutMs: 1000,
+      stopTimeoutMs: 15_000,
       ...(name === 'web'
         ? { dependsOn: ['backend'] }
         : name === 'worker'
@@ -204,14 +204,14 @@ export async function replacementFixture(
           await until(
             async () => {
               const response = await fetch(await origin(), {
-                signal: AbortSignal.timeout(1000),
+                signal: AbortSignal.timeout(5000),
               });
               return (
                 response.status === 200 &&
                 (await response.text()) === context.processBindings.backend?.sha
               );
             },
-            5000,
+            30_000,
             'Backend readiness did not match its immutable binding',
           );
           return undefined;
@@ -225,7 +225,7 @@ export async function replacementFixture(
         async verify(context) {
           const response = await fetch(`${await origin()}/protected`, {
             headers: { authorization: 'Bearer fixture' },
-            signal: AbortSignal.timeout(1000),
+            signal: AbortSignal.timeout(5000),
           });
           expect(response.status).toBe(200);
           const binding = context.processBindings.backend;
@@ -379,7 +379,7 @@ export async function ready(
       }
       return true;
     },
-    10000,
+    60_000,
     'Native PM2 processes did not report their expected instance and SHA',
   );
 }

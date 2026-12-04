@@ -2,7 +2,11 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { observeProcessInstance } from 'stitchkit/process';
-import { ambientEnvironmentWith, type CommandEnvironment } from '../../../src/command.ts';
+import {
+  BUN_INSPECTOR_STRIPPED_ENVIRONMENT,
+  type CommandEnvironment,
+  declaredEnvironment,
+} from '../../../src/command.ts';
 import {
   formatRunProgressEnvironment,
   RUN_PROGRESS_ENVIRONMENT,
@@ -37,8 +41,10 @@ async function prepareNamedRun(input: {
   directory: string;
   label: string;
   projectId?: string;
+  ambientEnvironment: Readonly<Record<string, string | undefined>>;
 }): Promise<NamedRunRecord | SkippedNamedRun> {
-  const parentId = currentRun.getStore() ?? Bun.env[NAMED_RUN_ENVIRONMENT];
+  const parentId =
+    currentRun.getStore() ?? input.ambientEnvironment[NAMED_RUN_ENVIRONMENT];
   let parent: NamedRunRecord | null = null;
   if (parentId !== undefined) {
     const id = NamedRunIdSchema.safeParse(parentId);
@@ -72,15 +78,19 @@ export async function withNamedRun<T>(
     projectId?: string;
     directory?: string;
     report?: (line: string) => void;
+    ambientEnvironment?: Readonly<Record<string, string | undefined>>;
   },
   action: (run: UnmanagedNodeRun) => Promise<T>,
 ): Promise<T> {
+  const ambient = input.ambientEnvironment ?? Bun.env;
   const runAction = (
     id?: string,
     progress?: { root: string; visibility: RunProgressVisibility } | null,
   ) =>
     action({
-      environment: ambientEnvironmentWith({
+      environment: declaredEnvironment({
+        ...ambient,
+        ...BUN_INSPECTOR_STRIPPED_ENVIRONMENT,
         ...(id ? { [NAMED_RUN_ENVIRONMENT]: id } : {}),
         ...(id && progress
           ? {
@@ -106,7 +116,11 @@ export async function withNamedRun<T>(
   try {
     if (!namedRunSupported()) throw new NamedRunFailure('unsupported-platform');
     directory = input.directory ?? (await namedRunDirectory());
-    const prepared = await prepareNamedRun({ ...input, directory });
+    const prepared = await prepareNamedRun({
+      ...input,
+      directory,
+      ambientEnvironment: ambient,
+    });
     if ('skipped' in prepared) {
       report(`→ named run observation skipped: ${prepared.skipped}`);
       return runAction();
@@ -130,7 +144,7 @@ export async function withNamedRun<T>(
     };
   } else {
     try {
-      const resolved = await resolveStandaloneProgressContext(Bun.env);
+      const resolved = await resolveStandaloneProgressContext(ambient);
       if (resolved !== null) {
         progressTarget = { root: resolved.root, visibility: resolved.visibility };
       }

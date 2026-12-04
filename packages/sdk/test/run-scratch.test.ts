@@ -8,12 +8,9 @@ import {
 } from '../../../test/fixtures/run-process.ts';
 import { temporaryRoots } from '../../../test/fixtures/temp-root.ts';
 import { until } from '../../../test/fixtures/until.ts';
+import { processAlive } from '../src/os-errno.ts';
 import { acquireRunScratch } from '../src/run-scratch.ts';
-import {
-  killRootedInSync,
-  processesRootedIn,
-  processIsAlive,
-} from '../src/run-scratch-processes.ts';
+import { killRootedInSync, processesRootedIn } from '../src/run-scratch-processes.ts';
 import {
   describeSweptRunScratch,
   scratchDirectoryBelongsToCurrentUser,
@@ -113,13 +110,13 @@ describe('a run removes its scratch on any outcome', () => {
   });
 
   test('a process that is there is reported as there', () => {
-    expect(processIsAlive(process.pid)).toBeTrue();
-    expect(processIsAlive(2 ** 22 - 1)).toBeFalse();
+    expect(processAlive(process.pid)).toBeTrue();
+    expect(processAlive(2 ** 22 - 1)).toBeFalse();
     /* EPERM means somebody else owns it, which is not permission to delete it. */
     const forbidden = () => {
       throw Object.assign(new Error('operation not permitted'), { code: 'EPERM' });
     };
-    expect(processIsAlive(1, forbidden)).toBeTrue();
+    expect(processAlive(1, forbidden)).toBeTrue();
   });
 
   test('releasing is idempotent and answers for the directory being gone', async () => {
@@ -559,7 +556,7 @@ describe('a run gives back what it started, not only where it worked', () => {
 
     await scratch.release();
 
-    expect(processIsAlive(child.pid)).toBe(false);
+    expect(processAlive(child.pid)).toBe(false);
     expect(await rootedPids(scratch.root)).toEqual([]);
   });
 
@@ -579,7 +576,7 @@ describe('a run gives back what it started, not only where it worked', () => {
 
     expect(await rootedPids(scratch.root)).not.toContain(child.pid);
     await scratch.release();
-    expect(processIsAlive(child.pid)).toBe(true);
+    expect(processAlive(child.pid)).toBe(true);
 
     await stopProcessGroup(child);
     await rm(elsewhere, { recursive: true, force: true });

@@ -24,7 +24,7 @@ import {
   observeAdmissionProcess,
   type ProcessInstanceProbe,
 } from './admission-process.ts';
-import { ageRunWaiters } from './admission-queue.ts';
+import { ageRunWaiters, preProbeQueueWaiters } from './admission-queue.ts';
 import { RunBudgetSchema } from './envelope.ts';
 import { type RunScopeStop, stopRunEnvelopeScope } from './envelope-stop.ts';
 import {
@@ -185,6 +185,38 @@ type StopRunPlaceScope = (scope: {
   manager: 'user' | 'system';
 }) => Promise<RunScopeStop>;
 
+const RELEASE_LOCK_WAIT_MS = 30_000;
+
+function admissionProbeKey(
+  entry: Pick<RunAdmission, 'admissionId' | 'pid' | 'process'>,
+): string {
+  return `${entry.admissionId}:${entry.pid}:${entry.process.startId}`;
+}
+
+async function preProbeAdmissions(
+  stateRoot: string,
+  probe: ProcessInstanceProbe,
+): Promise<ReadonlyMap<string, boolean>> {
+  if (probe.probeOwner !== undefined) return new Map();
+  let registry: RunAdmissionRegistry;
+  try {
+    registry = await readRunAdmissions(stateRoot);
+  } catch {
+    // tolerates: any malformed or transient admission file is still judged fail-closed inside the lock.
+    return new Map();
+  }
+  const entries = await Promise.all(
+    registry.admissions.map(async (entry): Promise<[string, boolean]> => {
+      const leaseState = await probeRunHolderLease(stateRoot, entry.admissionId);
+      if (leaseState === 'held') return [admissionProbeKey(entry), true];
+      if (leaseState === 'released') return [admissionProbeKey(entry), false];
+      const alive = await admissionProcessIsHeld(entry, probe);
+      return [admissionProbeKey(entry), alive];
+    }),
+  );
+  return new Map(entries);
+}
+
 async function livingAdmissions(
   registry: RunAdmissionRegistry,
   probe: ProcessInstanceProbe,
@@ -192,14 +224,25 @@ async function livingAdmissions(
   options: {
     liveScopes?: readonly string[];
     stopRunPlaceScope?: StopRunPlaceScope;
+    preProbed?: ReadonlyMap<string, boolean>;
   } = {},
 ): Promise<{ held: RunAdmission[]; reclaimedScopes: Set<string> }> {
   const held: RunAdmission[] = [];
   const reclaimedScopes = new Set<string>();
-  for (const entry of registry.admissions) {
-    const leaseState = await probeRunHolderLease(stateRoot, entry.admissionId);
-    const ownerHeld =
-      leaseState === 'released' ? false : await admissionProcessIsHeld(entry, probe);
+  const ownerStates = await Promise.all(
+    registry.admissions.map(async (entry) => {
+      const leaseState = await probeRunHolderLease(stateRoot, entry.admissionId);
+      if (leaseState === 'released') return false;
+      if (leaseState === 'held' && probe.probeOwner === undefined) return true;
+      const cached = options.preProbed?.get(admissionProbeKey(entry));
+      if (cached !== undefined) return cached;
+      return admissionProcessIsHeld(entry, probe);
+    }),
+  );
+  for (let index = 0; index < registry.admissions.length; index += 1) {
+    const entry = registry.admissions[index];
+    if (!entry) continue;
+    const ownerHeld = ownerStates[index] === true;
     if (!entry.workload) {
       if (entry.disk || entry.cache)
         throw new RunWorkloadError(
@@ -327,6 +370,11 @@ export async function admitRun(input: {
   const managedWorkload = input.workload !== undefined;
   if ((input.disk || input.cache) && !managedWorkload)
     throw new RunWorkloadError('run-admission-resource-scope-required');
+  /* Pre-probe existing holders and waiters outside the lock so process probes never stall other writers. */
+  const [preProbedAdmissions, preProbedWaiters] = await Promise.all([
+    preProbeAdmissions(input.stateRoot, input),
+    preProbeQueueWaiters(input.stateRoot, input),
+  ]);
   const admitted = await withAdmissionLock(input, async () => {
     input.signal?.throwIfAborted();
     const registry = await readRunAdmissions(input.stateRoot);
@@ -339,6 +387,7 @@ export async function admitRun(input: {
         ...(input.stopRunPlaceScope === undefined
           ? {}
           : { stopRunPlaceScope: input.stopRunPlaceScope }),
+        preProbed: preProbedAdmissions,
       },
     );
     input.signal?.throwIfAborted();
@@ -363,7 +412,10 @@ export async function admitRun(input: {
         detail: `this node admits ${input.concurrentRuns} concurrent run(s) and is holding that many; the policy that names the number is the same one that sizes each run's budget. ${occupied}${unregistered}`,
       } satisfies RunAdmissionOutcome;
     }
-    const line = await ageRunWaiters(input.stateRoot, input);
+    const line = await ageRunWaiters(input.stateRoot, {
+      ...input,
+      preProbed: preProbedWaiters,
+    });
     const first = line[0];
     if (first && first.waitId !== input.waitId) {
       await writeRunAdmissions(input.stateRoot, living);
@@ -502,29 +554,35 @@ export async function releaseRun(input: {
   waitMs?: number;
 }): Promise<void> {
   z.uuid().parse(input.admissionId);
-  await withAdmissionLock(input, async () => {
-    input.signal?.throwIfAborted();
-    const registry = await readRunAdmissions(input.stateRoot);
-    const own = registry.admissions.find(
-      (entry) => entry.admissionId === input.admissionId,
-    );
-    if (own?.workload) {
-      own.workload.phase = 'closing';
-      await writeRunAdmissions(input.stateRoot, registry.admissions);
-      await closeRunWorkloadScope(own.workload);
-      await rm(path.join(input.stateRoot, 'workloads', own.admissionId), {
-        recursive: true,
-        force: true,
-      });
-    }
-    await writeRunAdmissions(
-      input.stateRoot,
-      registry.admissions.filter((entry) => entry.admissionId !== input.admissionId),
-    );
-    await removeRunPlaceRecord(input.stateRoot, input.admissionId);
-    await removeRunLauncherRecord(input.stateRoot, input.admissionId);
-    await removeRunHolderLease(input.stateRoot, input.admissionId);
-  });
+  await withAdmissionLock(
+    {
+      ...input,
+      waitMs: input.waitMs ?? RELEASE_LOCK_WAIT_MS,
+    },
+    async () => {
+      input.signal?.throwIfAborted();
+      const registry = await readRunAdmissions(input.stateRoot);
+      const own = registry.admissions.find(
+        (entry) => entry.admissionId === input.admissionId,
+      );
+      if (own?.workload) {
+        own.workload.phase = 'closing';
+        await writeRunAdmissions(input.stateRoot, registry.admissions);
+        await closeRunWorkloadScope(own.workload);
+        await rm(path.join(input.stateRoot, 'workloads', own.admissionId), {
+          recursive: true,
+          force: true,
+        });
+      }
+      await writeRunAdmissions(
+        input.stateRoot,
+        registry.admissions.filter((entry) => entry.admissionId !== input.admissionId),
+      );
+      await removeRunPlaceRecord(input.stateRoot, input.admissionId);
+      await removeRunLauncherRecord(input.stateRoot, input.admissionId);
+      await removeRunHolderLease(input.stateRoot, input.admissionId);
+    },
+  );
 }
 
 export async function writeRunAdmissions(

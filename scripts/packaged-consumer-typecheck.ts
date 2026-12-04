@@ -2,6 +2,7 @@ import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { commandText, requireExitZero, runFiniteCommand } from 'stitchdevkit';
 import { z } from 'zod';
+import { ambientEnvironmentWithoutInspector } from '../packages/sdk/src/command.ts';
 import { withCompilerSlot } from '../packages/sdk/src/compiler-admission.ts';
 import { compilerThreadArguments } from '../packages/sdk/src/compiler-threads.ts';
 
@@ -124,7 +125,7 @@ export async function typecheckPackagedConsumer(root: string): Promise<void> {
             ...compilerThreadArguments(),
           ],
           cwd: root,
-          environment: 'ambient',
+          environment: ambientEnvironmentWithoutInspector(),
           descendants: 'terminate-after-leader',
           output: { capture: { maxBytes: TYPECHECK_OUTPUT_MAX_BYTES } },
           timeoutMs: TYPECHECK_TIMEOUT_MS,

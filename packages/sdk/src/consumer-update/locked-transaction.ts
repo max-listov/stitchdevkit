@@ -1,7 +1,11 @@
 import { copyFile, mkdir, mkdtemp, rename, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { inspectSelf, loadSelf } from '../accountability/inspect.ts';
-import { ambientEnvironmentWith, requireExitZero, runFiniteCommand } from '../command.ts';
+import {
+  ambientEnvironmentWithoutInspector,
+  requireExitZero,
+  runFiniteCommand,
+} from '../command.ts';
 import { assertConsumerSdkDependencies } from '../consumer-sdk-dependencies.ts';
 import { mkdirExactMode } from '../exact-mode-directory.ts';
 import { fileSha256, fileSha256OrNull } from '../file-sha256.ts';
@@ -45,7 +49,7 @@ async function installDependencies(
     await runFiniteCommand({
       argv,
       cwd: root,
-      environment: ambientEnvironmentWith({ BUN_TMPDIR: temporary }),
+      environment: ambientEnvironmentWithoutInspector({ BUN_TMPDIR: temporary }),
       descendants: 'terminate-after-leader',
       output: { capture: { maxBytes: INSTALL_OUTPUT_MAX_BYTES } },
       timeoutMs: INSTALL_COMMAND_TIMEOUT_MS,

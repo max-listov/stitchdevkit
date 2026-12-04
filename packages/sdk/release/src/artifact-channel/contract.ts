@@ -1,4 +1,4 @@
-import type { CliTrustRoot } from 'stitchkit/cli';
+import { type CliTrustRoot, CliTrustRootSchema } from 'stitchkit/cli';
 import { z } from 'zod';
 import { absolutePath } from '../../../src/absolute-path.ts';
 
@@ -15,6 +15,14 @@ export interface ArtifactUnpublishedState {
   readonly status: number;
   readonly bodyIncludes: string;
 }
+
+/** Named preset for channels served by `createCliDistributionRoutes` in `stitchkit/cli/publish`. */
+export type ArtifactUnpublishedPreset = 'stitchkit-cli-distribution';
+
+/** Unpublished channel matcher: explicit status + body marker, or a named preset. */
+export type ArtifactUnpublishedStateInput =
+  | ArtifactUnpublishedState
+  | ArtifactUnpublishedPreset;
 
 /** Arguments handed to a command builder when publishing from an isolated repository clone. */
 export interface ArtifactPublicationCommandInput {
@@ -59,7 +67,7 @@ export interface ReleaseArtifactChannel {
   readonly probeId?: string;
   readonly publication?: ArtifactChannelPublication;
   readonly manualRecovery: string;
-  readonly unpublishedState?: ArtifactUnpublishedState;
+  readonly unpublishedState?: ArtifactUnpublishedStateInput;
   readonly requireSignature?: boolean;
   readonly requireCompression?: 'gzip' | 'none';
   readonly trust?: CliTrustRoot;
@@ -98,6 +106,24 @@ const HttpUrlSchema = z.url().refine(
 
 const NonEmptyTextSchema = z.string().trim().min(1);
 
+function hasAsciiControlChar(value: string): boolean {
+  for (let index = 0; index < value.length; index += 1) {
+    const code = value.charCodeAt(index);
+    if (code <= 0x1f || code === 0x7f) return true;
+  }
+  return false;
+}
+
+const SafeRelativeCwdSchema = NonEmptyTextSchema.refine(
+  (value) =>
+    !hasAsciiControlChar(value) &&
+    !value.startsWith('/') &&
+    !value.includes('\\') &&
+    !value.includes('//') &&
+    !value.split('/').some((segment) => segment === '..'),
+  { error: 'cwd must be a safe relative path inside the repository source root' },
+);
+
 const ArtifactSecretFileSchema = z.strictObject({
   file: absolutePath('secret file must be an absolute path'),
   as: z.enum(['value', 'path']),
@@ -108,9 +134,10 @@ const ArtifactUnpublishedStateSchema = z.strictObject({
   bodyIncludes: z.string().min(1),
 });
 
-const CliTrustRootSchema = z.strictObject({
-  keys: z.record(z.string().min(1), z.string().min(1)),
-});
+const ArtifactUnpublishedStateInputSchema = z.union([
+  ArtifactUnpublishedStateSchema,
+  z.literal('stitchkit-cli-distribution'),
+]);
 
 const CommandTupleSchema = z.tuple([NonEmptyTextSchema]).rest(z.string());
 
@@ -126,59 +153,69 @@ const ArtifactChannelPublicationSchema = z.strictObject({
       },
     ),
   ]),
-  cwd: NonEmptyTextSchema.optional(),
+  cwd: SafeRelativeCwdSchema.optional(),
   secrets: z.record(NonEmptyTextSchema, ArtifactSecretFileSchema).optional(),
   env: z.record(NonEmptyTextSchema, z.string()).optional(),
   timeoutMs: z.number().int().positive().max(MAX_PUBLICATION_TIMEOUT_MS).optional(),
 });
 
-const ReleaseArtifactChannelSchema = z.strictObject({
-  id: NonEmptyTextSchema,
-  artifactName: NonEmptyTextSchema,
-  label: NonEmptyTextSchema,
-  manifestUrl: HttpUrlSchema,
-  readDeployedCommit: z.custom<(signal: AbortSignal) => Promise<string>>(
-    (value) => typeof value === 'function',
-    { error: 'readDeployedCommit must be a function' },
-  ),
-  versionAt: z.custom<(sha: string, repositoryRoot: string) => Promise<string>>(
-    (value) => typeof value === 'function',
-    { error: 'versionAt must be a function' },
-  ),
-  candidateVersion: z
-    .custom<(repositoryRoot: string) => Promise<string>>(
+const ReleaseArtifactChannelSchema = z
+  .strictObject({
+    id: NonEmptyTextSchema,
+    artifactName: NonEmptyTextSchema,
+    label: NonEmptyTextSchema,
+    manifestUrl: HttpUrlSchema,
+    readDeployedCommit: z.custom<(signal: AbortSignal) => Promise<string>>(
       (value) => typeof value === 'function',
-      { error: 'candidateVersion must be a function' },
-    )
-    .optional(),
-  changedSincePublished: z
-    .custom<
-      (publishedCommit: string, repositoryRoot: string) => Promise<readonly string[]>
-    >((value) => typeof value === 'function', {
-      error: 'changedSincePublished must be a function',
-    })
-    .optional(),
-  versionFile: NonEmptyTextSchema.optional(),
-  probeId: NonEmptyTextSchema.optional(),
-  publication: ArtifactChannelPublicationSchema.optional(),
-  manualRecovery: NonEmptyTextSchema,
-  unpublishedState: ArtifactUnpublishedStateSchema.optional(),
-  requireSignature: z.boolean().optional(),
-  requireCompression: z.enum(['gzip', 'none']).optional(),
-  trust: CliTrustRootSchema.optional(),
-  deployedCommitTimeoutMs: z
-    .number()
-    .int()
-    .positive()
-    .max(MAX_PUBLICATION_TIMEOUT_MS)
-    .optional(),
-  deliveryDeadlineMs: z
-    .number()
-    .int()
-    .positive()
-    .max(MAX_PUBLICATION_TIMEOUT_MS)
-    .optional(),
-});
+      { error: 'readDeployedCommit must be a function' },
+    ),
+    versionAt: z.custom<(sha: string, repositoryRoot: string) => Promise<string>>(
+      (value) => typeof value === 'function',
+      { error: 'versionAt must be a function' },
+    ),
+    candidateVersion: z
+      .custom<(repositoryRoot: string) => Promise<string>>(
+        (value) => typeof value === 'function',
+        { error: 'candidateVersion must be a function' },
+      )
+      .optional(),
+    changedSincePublished: z
+      .custom<
+        (publishedCommit: string, repositoryRoot: string) => Promise<readonly string[]>
+      >((value) => typeof value === 'function', {
+        error: 'changedSincePublished must be a function',
+      })
+      .optional(),
+    versionFile: NonEmptyTextSchema.optional(),
+    probeId: NonEmptyTextSchema.optional(),
+    publication: ArtifactChannelPublicationSchema.optional(),
+    manualRecovery: NonEmptyTextSchema,
+    unpublishedState: ArtifactUnpublishedStateInputSchema.optional(),
+    requireSignature: z.boolean().optional(),
+    requireCompression: z.enum(['gzip', 'none']).optional(),
+    trust: CliTrustRootSchema.optional(),
+    deployedCommitTimeoutMs: z
+      .number()
+      .int()
+      .positive()
+      .max(MAX_PUBLICATION_TIMEOUT_MS)
+      .optional(),
+    deliveryDeadlineMs: z
+      .number()
+      .int()
+      .positive()
+      .max(MAX_PUBLICATION_TIMEOUT_MS)
+      .optional(),
+  })
+  .superRefine((value, ctx) => {
+    if (value.requireSignature === false && value.trust !== undefined) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['trust'],
+        message: 'trust cannot be provided when requireSignature is false',
+      });
+    }
+  });
 
 /** Validate a release artifact channel declaration eagerly at definition time. */
 export function defineReleaseArtifactChannel(
@@ -191,4 +228,11 @@ export function defineReleaseArtifactChannel(
 /** Parse an untrusted runtime value (e.g. a CLI-loaded module export) as a channel declaration. */
 export function parseReleaseArtifactChannel(value: unknown): ReleaseArtifactChannel {
   return ReleaseArtifactChannelSchema.parse(value);
+}
+
+/** Validate an artifact publication block for direct callers of `publishArtifactFromRepository`. */
+export function parseArtifactChannelPublication(
+  value: unknown,
+): ArtifactChannelPublication {
+  return ArtifactChannelPublicationSchema.parse(value);
 }

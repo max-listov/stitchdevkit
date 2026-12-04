@@ -14,6 +14,7 @@ import {
 import {
   type DesktopStep,
   type DesktopStepResult,
+  desktopStepEnvironment,
   judgeEntitlements,
   runDesktopStep,
 } from '../src/desktop/desktop-release-steps.ts';
@@ -441,6 +442,38 @@ describe('runDesktopStep', () => {
       if (previous === undefined) delete Bun.env.DESKTOP_STEP_TEST_STRIP;
       else Bun.env.DESKTOP_STEP_TEST_STRIP = previous;
     }
+  });
+
+  test('strips inherited Bun inspector variables without dropping prototype-named keys while honoring explicit additions', () => {
+    const ambient = {
+      PATH: '/usr/bin',
+      KEEP_ME: 'kept',
+      toString: 'not-an-inspector-key',
+      BUN_INSPECT: '1',
+      BUN_INSPECT_CONNECT_TO: 'unix:///tmp/stale.sock',
+      BUN_INSPECT_NOTIFY: 'unix:///tmp/notify.sock',
+      BUN_INSPECT_PRELOAD: '/tmp/preload.ts',
+    };
+    const stripped = desktopStepEnvironment({}, ambient);
+    if (stripped === 'ambient') throw new Error('expected declared environment');
+    expect(stripped.declared.KEEP_ME).toBe('kept');
+    expect(Object.getOwnPropertyDescriptor(stripped.declared, 'toString')?.value).toBe(
+      'not-an-inspector-key',
+    );
+    expect(stripped.declared.BUN_INSPECT).toBeUndefined();
+    expect(stripped.declared.BUN_INSPECT_CONNECT_TO).toBeUndefined();
+    expect(stripped.declared.BUN_INSPECT_NOTIFY).toBeUndefined();
+    expect(stripped.declared.BUN_INSPECT_PRELOAD).toBeUndefined();
+
+    const overridden = desktopStepEnvironment(
+      { environment: { BUN_INSPECT_CONNECT_TO: 'ws://127.0.0.1:9229/explicit' } },
+      ambient,
+    );
+    if (overridden === 'ambient') throw new Error('expected declared environment');
+    expect(overridden.declared.BUN_INSPECT_CONNECT_TO).toBe(
+      'ws://127.0.0.1:9229/explicit',
+    );
+    expect(overridden.declared.BUN_INSPECT).toBeUndefined();
   });
 
   test('streams tail output beyond 4 MiB without aborting verbose builds', async () => {

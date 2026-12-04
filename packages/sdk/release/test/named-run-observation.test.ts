@@ -6,7 +6,8 @@ import { observeProcessInstance } from 'stitchkit/process';
 import { collectProcess, spawnUnderTest } from '../../../../test/fixtures/run-process.ts';
 import { absentPath, temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { until } from '../../../../test/fixtures/until.ts';
-import { type NodeRunPlace, withNodeRunPlace } from '../src/node/run-place.ts';
+import { withNodeRunPlace } from '../src/node/run-place.ts';
+import type { NodeRunPlace } from '../src/node/run-place-acquire.ts';
 import { runNodePlaceCli } from '../src/node/run-place-cli.ts';
 import { runInNodePlace } from '../src/node/run-place-command.ts';
 import {

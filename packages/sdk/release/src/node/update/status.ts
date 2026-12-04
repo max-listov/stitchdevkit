@@ -87,6 +87,7 @@ export async function readNodeUpdateStatus(
     platform?: NodeJS.Platform;
     targetRoot?: string;
     homeDirectory?: string;
+    now?: Date;
     signal?: AbortSignal;
     verify?: typeof verifyInstalledNodeSurface;
     consumerUpdates?: typeof readConsumerUpdateOwnerStatus;
@@ -112,7 +113,10 @@ export async function readNodeUpdateStatus(
         if (isMissing(error)) return null;
         throw error;
       }),
-      readNodeUpdateScheduler(where),
+      readNodeUpdateScheduler({
+        ...where,
+        ...(input.now ? { now: input.now } : {}),
+      }),
     ]);
   input.signal?.throwIfAborted();
   let proof = null;

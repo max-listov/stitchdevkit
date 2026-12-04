@@ -3,7 +3,6 @@ import path from 'node:path';
 import { z } from 'zod';
 import { fileSha256, withRunScratch } from '../../../src/index.ts';
 import { verifyTrustedNpmPackages } from '../npm/verify.ts';
-import { parseWorkflowRunId, watchWorkflowRun } from '../transports/workflow-run.ts';
 import { candidateBranch } from './candidate.ts';
 import { type ReleaseContext, releaseAnswer } from './commands.ts';
 import type {
@@ -12,18 +11,16 @@ import type {
   ResolvedLibraryPackage,
   VerifyAssets,
 } from './contract.ts';
-import { requireGreenWorkflowRun, workflowRunOf } from './proofs.ts';
+import { NPM_VISIBILITY_TIMEOUT_MS } from './npm-registry-wait.ts';
+import { workflowRunOf } from './proofs.ts';
 
 /**
- * The stages of a library release that happen outside the checkout, each once per tag: the draft
- * GitHub Release of the assets the node built, npm's publication, the check from the outside, and
- * the opening of the draft. A draft the `publish-release` stage opens becomes public only after
+ * The GitHub and verification stages of a library release that happen outside the checkout, each
+ * once per tag: the draft GitHub Release of the assets the node built, the check from the outside,
+ * and the opening of the draft. A draft the `publish-release` stage opens becomes public only after
  * `verify`, so a rollout from the latest public release does not begin before npm serves the same
  * bytes. A release the workflow opens, or creates public after npm, is public before `verify` runs.
  */
-
-/** npm showed 0.297.0 twelve minutes after its publish step ended; the wait covers that twice. */
-export const NPM_VISIBILITY_TIMEOUT_MS = 30 * 60_000;
 
 const GITHUB_RELEASES_PER_PAGE = 100;
 const GITHUB_RELEASES_MAX_PAGES = 100;
@@ -186,111 +183,9 @@ export async function githubReleaseStage(
   context.say(`✓ github-release: ${tag} holds these ${local.size} assets as a draft`);
 }
 
-export type RegistryHasVersion = (name: string, version: string) => Promise<boolean>;
-
-const registryHasVersion: RegistryHasVersion = async (name, version) => {
-  const response = await fetch(`https://registry.npmjs.org/${name}/${version}`, {
-    signal: AbortSignal.timeout(30_000),
-  });
-  if (response.status === 404) return false;
-  if (!response.ok)
-    throw new Error(
-      `release-npm-unreadable: the registry answered ${response.status} for ${name}@${version}`,
-    );
-  return true;
-};
-
-const named = (packages: readonly ResolvedLibraryPackage[]) =>
-  packages.map((item) => `${item.name}@${item.version}`).join(', ');
-
 /** The commit a pushed tag names. */
-const taggedCommit = (context: ReleaseContext) =>
+export const taggedCommit = (context: ReleaseContext) =>
   releaseAnswer(context, ['git', 'rev-parse', `refs/tags/${context.tag}^{commit}`]);
-
-/**
- * npm publishes from GitHub Actions, where the trusted publisher lives, so the provenance names
- * the tag. A dispatched workflow runs on the tag's own ref, and the run watched is the one the
- * dispatch created: its id is read from the dispatch, not guessed from a list. A workflow the push
- * of the tag started is found by the exact commit the tag names. A tag whose packages the registry
- * already holds is not published again.
- */
-export async function npmStage(
-  context: ReleaseContext,
-  input: {
-    repository: string;
-    trigger: LibraryNpmTrigger;
-    packages: readonly ResolvedLibraryPackage[];
-    /** The tag's assets on the node, relative to the checkout, when the node built them. */
-    directory: string | null;
-    published?: RegistryHasVersion;
-    watch?: (runId: number) => Promise<void>;
-    sleep?: (milliseconds: number) => Promise<void>;
-  },
-): Promise<void> {
-  const { tag } = context;
-  const { trigger } = input;
-  const published = input.published ?? registryHasVersion;
-  let held = true;
-  for (const item of input.packages)
-    if (!(await published(item.name, item.version))) held = false;
-  if (held) {
-    context.say(`✓ npm: ${named(input.packages)} is already in the registry`);
-    return;
-  }
-  if (trigger.kind === 'tag-push') {
-    await requireGreenWorkflowRun(context, {
-      repository: input.repository,
-      workflow: trigger.workflow,
-      voice: 'npm',
-      sha: await taggedCommit(context),
-      event: 'push',
-      branch: tag,
-      awaitListing: true,
-      ...(input.watch === undefined ? {} : { watch: input.watch }),
-      ...(input.sleep === undefined ? {} : { sleep: input.sleep }),
-    });
-    context.say(
-      `✓ npm: ${trigger.workflow} on ${tag} published ${named(input.packages)}`,
-    );
-    return;
-  }
-  const fields = await trigger.inputs({
-    root: context.root,
-    tag,
-    directory: input.directory === null ? null : path.join(context.root, input.directory),
-  });
-  const runId = parseWorkflowRunId(
-    await releaseAnswer(context, [
-      'gh',
-      'workflow',
-      'run',
-      trigger.workflow,
-      '--repo',
-      input.repository,
-      '--ref',
-      tag,
-      ...Object.entries(fields).flatMap(([key, value]) => ['--field', `${key}=${value}`]),
-    ]),
-  );
-  context.say(`→ npm: ${trigger.workflow} run ${runId} on ${tag}`);
-  await (
-    input.watch ??
-    ((id) =>
-      watchWorkflowRun({
-        runId: id,
-        cwd: context.root,
-        repository: input.repository,
-        execute: async (spec) =>
-          await context.commands.capture(
-            [spec.command, ...spec.args],
-            spec.timeoutMs === undefined ? undefined : { timeoutMs: spec.timeoutMs },
-          ),
-      }))
-  )(runId);
-  context.say(
-    `✓ npm: ${trigger.workflow} run ${runId} published ${named(input.packages)}`,
-  );
-}
 
 /** Every asset of the tag's GitHub Release, draft or public, into `directory`. */
 export async function downloadReleaseAssets(
@@ -326,6 +221,8 @@ async function downloadArchives(
     repository: string;
     archives: LibraryArchiveSource;
     workflow: string;
+    npmTriggerKind: LibraryNpmTrigger['kind'];
+    defaultArchiveEvent?: string;
     sha: string;
     candidateBranch: string;
     directory: string;
@@ -337,15 +234,24 @@ async function downloadArchives(
   }
   const workflow = input.archives.workflow ?? input.workflow;
   const branch = workflow === input.workflow ? context.tag : input.candidateBranch;
+  const event =
+    input.archives.event ??
+    (workflow === input.workflow
+      ? input.npmTriggerKind === 'dispatch'
+        ? 'workflow_dispatch'
+        : 'push'
+      : (input.defaultArchiveEvent ?? 'push'));
   const run = await workflowRunOf(context, {
     repository: input.repository,
     workflow,
     sha: input.sha,
+    event,
     branch,
+    conclusion: 'success',
   });
   if (run === null)
     throw new Error(
-      `release-npm-run-missing: no ${workflow} run of ${branch} at ${input.sha.slice(0, 12)} holds the artifact ${input.archives.name}`,
+      `release-npm-run-missing: no successful ${event} ${workflow} run of ${branch} at ${input.sha.slice(0, 12)} holds the artifact ${input.archives.name}`,
     );
   await releaseAnswer(
     context,
@@ -377,6 +283,8 @@ export async function verifyStage(
     packages: readonly ResolvedLibraryPackage[];
     /** The workflow npm publishes from, which the provenance must name. */
     workflow: string;
+    npmTriggerKind?: LibraryNpmTrigger['kind'];
+    defaultArchiveEvent?: string;
     archives: LibraryArchiveSource;
     /** The check under the pinned key; absent when nothing is signed. */
     verify: VerifyAssets | null;
@@ -393,6 +301,10 @@ export async function verifyStage(
       repository: input.repository,
       archives: input.archives,
       workflow: input.workflow,
+      npmTriggerKind: input.npmTriggerKind ?? 'tag-push',
+      ...(input.defaultArchiveEvent === undefined
+        ? {}
+        : { defaultArchiveEvent: input.defaultArchiveEvent }),
       sha,
       candidateBranch: candidateBranch(context.version, sha, input.branchPrefix),
       directory: releaseDirectory,

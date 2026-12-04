@@ -54,6 +54,8 @@ Public CLI and API entrypoints:
   gate, a whole suite) as one admitted run of the node: it takes the node's run place, runs the
   command in the node's scope with its own output and exit code, and gives the place back. A taken
   place is a refusal that names the holder (exit 75), or a visible queue with `--wait`.
+- `devkit-land <prepare|apply>` and `stitchdevkit/batch-land` land a prepared multi-file batch into a shared active checkout under an exclusive per-checkout `flock`, ordering JS/TS exporters before importers, running pre-write format checks and post-land checks with third-party-safe rollback, advancing file `mtime` monotonically, and verifying live observers with retouch recovery.
+- `stitchdevkit/release/desktop-dev` provides a consumer-agnostic desktop development supervisor primitive (process-group owner with zombie-safe drain, PM2/launchd drivers, Vite silence/CPU/page-walk/stale-export self-healing supervision, thin macOS `.app` bundle runner with atomic swap and rollback, file-sealed restart gate, and readiness checks).
 - `devkit-vendored [<project-root>] [--update]` reads `.devkit/vendored-archives.json`
   (`{ "schema": "vendored-archives/v1", "archives": [{ "name", "directory", "asset": "client-{version}.tgz",
   "source": { "kind": "github-release", "repository": "owner/repo", "checksum": { "kind": "sha256sums",

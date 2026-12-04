@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { AbsolutePathSchema } from '../../../src/absolute-path.ts';
 import {
   canonicalDigest,
+  canonicalJson,
   GitShaSchema,
   Sha256HexSchema,
   UtcInstantSchema,
@@ -17,6 +18,7 @@ import {
   compareProductVersions,
   ProductVersionSchema,
   parseProductVersion,
+  productVersionStrategyKey,
 } from './product-version.ts';
 
 export const ProductReleaseImpactSchema = z
@@ -178,3 +180,68 @@ export function assertProductImpact(previous: string, release: ProductRelease): 
 }
 
 export type ProductReleaseDeclaration = z.infer<typeof ProductReleaseDeclarationSchema>;
+
+type ComparableInstallUnit = Omit<
+  ProductReleaseDeclaration['unit'],
+  'versionStrategy'
+> & {
+  versionStrategy: string;
+};
+
+const COMPARABLE_UNIT_FIELDS: readonly (keyof ComparableInstallUnit)[] = [
+  'id',
+  'kind',
+  'manifest',
+  'tagPrefix',
+  'changelog',
+  'shippingPaths',
+  'targets',
+  'members',
+  'zeroMajorBreaking',
+  'versionStrategy',
+];
+
+/**
+ * Unit equality for installing historical publications: compares the version scheme
+ * (`productVersionStrategyKey`) rather than `versionStrategy.timeZone`, so switching a calendar
+ * unit from a regional city to `UTC` keeps previously published releases installable by version
+ * while any change to unit identity, targets, manifest, shipping paths or version scheme still
+ * refuses fail-closed.
+ */
+function comparableInstallUnit(
+  unit: ProductReleaseDeclaration['unit'],
+): ComparableInstallUnit {
+  return {
+    id: unit.id,
+    kind: unit.kind,
+    manifest: unit.manifest,
+    tagPrefix: unit.tagPrefix,
+    changelog: unit.changelog,
+    shippingPaths: unit.shippingPaths,
+    targets: unit.targets,
+    members: unit.members,
+    ...(unit.zeroMajorBreaking === undefined
+      ? {}
+      : { zeroMajorBreaking: unit.zeroMajorBreaking }),
+    versionStrategy: productVersionStrategyKey(unit.versionStrategy),
+  };
+}
+
+/** Verifies a published unit matches the current declaration except for `versionStrategy.timeZone`. */
+export function assertInstallPublicationUnitCompatible(
+  published: ProductReleaseDeclaration['unit'],
+  declared: ProductReleaseDeclaration['unit'],
+): void {
+  const publishedUnit = comparableInstallUnit(published);
+  const declaredUnit = comparableInstallUnit(declared);
+  if (canonicalJson(publishedUnit) !== canonicalJson(declaredUnit)) {
+    const mismatchedFields = COMPARABLE_UNIT_FIELDS.filter(
+      (field) =>
+        canonicalJson(publishedUnit[field] ?? null) !==
+        canonicalJson(declaredUnit[field] ?? null),
+    );
+    throw new Error(
+      `deployment-install-publication-unit-mismatch: ${mismatchedFields.join(', ')}`,
+    );
+  }
+}

@@ -26,6 +26,7 @@ import { stripJsonc } from './jsonc.ts';
 import { participantForPolicy } from './participant-identity.ts';
 import { participantPolicyOptionsForStamp } from './participant-identity-audit.ts';
 import { declaredLayout } from './passport-content.ts';
+import { declaredRepositoryPolicy } from './passport-policy.ts';
 import { PASSPORT_FILE } from './passport-schema.ts';
 import type { RepositoryPolicy } from './repository-content-contract.ts';
 import { resolveBacklogRoots, resolveDocumentationRoots } from './repository-layout.ts';
@@ -330,14 +331,16 @@ export async function appendParticipant(input: {
                 layout.documentationRoots,
               )
             ).roots;
+      const repositoryPolicy =
+        declaration === undefined ? undefined : declaredRepositoryPolicy(declaration);
       const declaredPolicy =
         governing === null || relativeToPassport === null
-          ? declaration?.identity.policy
+          ? repositoryPolicy
           : effectiveDocumentParticipantPolicy({
               file: relativeToPassport,
               text: source,
               documentationRoots,
-              repositoryPolicy: declaration?.identity.policy,
+              repositoryPolicy,
               outboxRecipientPolicies: declaration?.rules?.outboxRecipientPolicies,
               sourceRepository: declaration?.source,
             });

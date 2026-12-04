@@ -1,7 +1,11 @@
 import { lstat, readFile, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
-import { commandText, runFiniteCommand } from './command.ts';
+import {
+  ambientEnvironmentWithoutInspector,
+  commandText,
+  runFiniteCommand,
+} from './command.ts';
 import { sdkPeerRanges } from './consumer-dependency-overrides.ts';
 import { isMissing } from './fs-presence.ts';
 import { readPackageImportInventory } from './package-import-inventory.ts';
@@ -80,7 +84,7 @@ async function resolveInFreshProcess(
       JSON.stringify(requests),
     ],
     cwd: requester,
-    environment: 'ambient',
+    environment: ambientEnvironmentWithoutInspector(),
     descendants: 'terminate-after-leader',
     output: { capture: { maxBytes: RESOLVER_OUTPUT_MAX_BYTES } },
     timeoutMs: RESOLVER_TIMEOUT_MS,

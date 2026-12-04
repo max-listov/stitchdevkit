@@ -4,6 +4,7 @@ import { candidateGateProof, canonicalJson, GitShaSchema } from '../../../src/in
 import type { ReleaseDeployConfig } from '../contract/deploy-config.ts';
 import { assertSingleCommandDeployConfig } from '../contract/deploy-config.ts';
 import { RequestedComponentsSchema } from '../plan/component-selection.ts';
+import { inspectSupersededProductVersion } from '../product/product-superseded-state.ts';
 import { prepareProductReleaseVersion } from '../product/product-version-preparation.ts';
 import { assertReleaseConfigurationCommitted } from '../release/configuration-commit.ts';
 import { resolveRequestedPlan } from '../runner/auto-deploy.ts';
@@ -19,6 +20,7 @@ export const PreparedProductReleaseSchema = z.strictObject({
   tag: z.string().min(1),
   sha: GitShaSchema,
   components: RequestedComponentsSchema.or(z.tuple([])),
+  carriedNotesFrom: z.string().min(1).optional(),
 });
 export type PreparedProductRelease = z.infer<typeof PreparedProductReleaseSchema>;
 
@@ -67,6 +69,7 @@ export async function prepareDeploymentCandidate(
     | 'dirty'
     | 'predecessorReplacementsFile'
   >,
+  executables?: { ssh?: string },
 ): Promise<PreparedProductRelease> {
   if (request.dirty) throw new Error('Candidate preparation requires committed source');
   assertSingleCommandDeployConfig(config);
@@ -85,7 +88,9 @@ export async function prepareDeploymentCandidate(
       contentOverwriteScopes: request.contentOverwriteScopes,
       dirty: false,
     },
+    executables,
   );
+  const sshOption = executables?.ssh ? { ssh: executables.ssh } : {};
   const naming = await prepareProductReleaseVersion({
     repositoryRoot: config.projectRoot,
     branch: config.project.branch,
@@ -98,6 +103,15 @@ export async function prepareDeploymentCandidate(
     readPreparedComponents: mode === 'actions',
     requirePublished: mode === 'actions' || mode === 'dispatched',
     serving: productionKnown ? { known: true, sha: lineageAnchorSha } : { known: false },
+    inspectSuperseded: (target) =>
+      inspectSupersededProductVersion({
+        config,
+        mode,
+        unitId: target.unitId,
+        version: target.version,
+        sha: target.sha,
+        ...sshOption,
+      }),
     requirePrepared:
       request.predecessorReplacementsFile !== undefined ||
       mode === 'actions' ||
@@ -112,9 +126,9 @@ export async function prepareDeploymentCandidate(
         mode === 'dispatched'
       )
         return;
-      await assertTargetRuntime({ config, mode, sha: head });
+      await assertTargetRuntime({ config, mode, sha: head, ...sshOption });
       if (config.project.buildSite !== 'producer')
-        await assertTargetReleaseOrigin({ config, mode, sha: head });
+        await assertTargetReleaseOrigin({ config, mode, sha: head, ...sshOption });
     },
   });
   return PreparedProductReleaseSchema.parse({
@@ -125,6 +139,9 @@ export async function prepareDeploymentCandidate(
     tag: naming.tag,
     sha: naming.sha,
     components: naming.components ?? (mode === 'actions' ? [] : plan.components),
+    ...(naming.status === 'bumped' && naming.carriedNotesFrom
+      ? { carriedNotesFrom: naming.carriedNotesFrom }
+      : {}),
   });
 }
 

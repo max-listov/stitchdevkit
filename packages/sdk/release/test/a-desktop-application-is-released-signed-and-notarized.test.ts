@@ -2,7 +2,10 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
-import { OFFLINE_SANDBOX_PROFILE } from '../src/desktop/desktop-offline-smoke.ts';
+import {
+  assertOfflineProfileHolds,
+  OFFLINE_SANDBOX_PROFILE,
+} from '../src/desktop/desktop-offline-smoke.ts';
 import {
   type DesktopReleaseHost,
   loadPreparedDesktopUpdate,
@@ -227,6 +230,34 @@ describe('a desktop release', () => {
     /* The sandbox is proved before the build, and the unpacked package starts under it before the receipt. */
     expect(at('offline profile denies the network')).toBeLessThan(at('build'));
     expect(at('offline profile keeps loopback')).toBeLessThan(at('build'));
+    const outsideProbe = host.steps.find(
+      (step) => step.name === 'offline profile denies the network',
+    );
+    expect(outsideProbe?.argv).toEqual([
+      'sandbox-exec',
+      '-p',
+      OFFLINE_SANDBOX_PROFILE,
+      'curl',
+      '--no-progress-meter',
+      '--show-error',
+      '--verbose',
+      '--max-time',
+      '5',
+      'http://192.0.2.1/',
+    ]);
+    const loopbackProbe = host.steps.find(
+      (step) => step.name === 'offline profile keeps loopback',
+    );
+    expect(loopbackProbe?.argv.slice(0, 7)).toEqual([
+      'sandbox-exec',
+      '-p',
+      OFFLINE_SANDBOX_PROFILE,
+      'curl',
+      '--silent',
+      '--show-error',
+      '--max-time',
+    ]);
+    expect(loopbackProbe?.argv).not.toContain('--verbose');
     expect(at('offline smoke')).toBeGreaterThan(order.lastIndexOf('gatekeeper'));
     expect(at('offline smoke')).toBeLessThan(at('update signature'));
     const smoke = host.steps.find((step) => step.name === 'offline smoke');
@@ -357,6 +388,33 @@ describe('a desktop release', () => {
       await expect(prepare(host)).rejects.toThrow(refusal);
       expect(names(host.steps)).not.toContain('build');
     }
+  });
+
+  test('assertOfflineProfileHolds accepts verbose curl sandbox refusal and refuses exit-7 errors without Operation not permitted', async () => {
+    const seen: DesktopStep[] = [];
+    await assertOfflineProfileHolds(async (step) => {
+      seen.push(step);
+      const answered = await answerOfflineSandbox(step);
+      if (!answered) throw new Error(`unexpected non-sandbox step: ${step.name}`);
+      return answered;
+    });
+    expect(seen.map((step) => step.name)).toEqual([
+      'offline profile denies the network',
+      'offline profile keeps loopback',
+    ]);
+    expect(seen[0]?.argv).toContain('--verbose');
+    expect(seen[0]?.argv).toContain('--no-progress-meter');
+    expect(seen[0]?.argv).not.toContain('--silent');
+    expect(seen[1]?.argv).not.toContain('--verbose');
+
+    await expect(
+      assertOfflineProfileHolds(async () => ({
+        exitCode: 7,
+        stdout: '',
+        stderr:
+          "curl: (7) Failed to connect to 192.0.2.1 port 80 after 1 ms: Couldn't connect to server\n",
+      })),
+    ).rejects.toThrow('desktop-release-offline-profile-ineffective');
   });
 
   test('only macOS releases one', async () => {

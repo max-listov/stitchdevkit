@@ -9,6 +9,7 @@ import {
 } from 'stitchdevkit';
 import { writeFileAtomic } from 'stitchkit/files';
 import { z } from 'zod';
+import { ambientEnvironmentWithoutInspector } from '../../packages/sdk/src/command.ts';
 import { OUTPUT_LIMIT, PACK_TIMEOUT_MS, type PackedDevBuild } from './pack.ts';
 
 const CONSUMER_DEV_BACKUP_REL = '.devkit/dev-delivery-restore.json';
@@ -80,7 +81,7 @@ export async function deliverDevBuildToConsumer(input: {
   const installed = await runFiniteCommand({
     argv: ['bun', 'add', '--dev', `file:${path.relative(consumerRoot, localTarball)}`],
     cwd: consumerRoot,
-    environment: 'ambient',
+    environment: ambientEnvironmentWithoutInspector(),
     descendants: 'terminate-after-leader',
     output: { capture: { maxBytes: OUTPUT_LIMIT } },
     timeoutMs: PACK_TIMEOUT_MS,
@@ -123,7 +124,7 @@ export async function restoreConsumerDevBuild(input: {
   const restored = await runFiniteCommand({
     argv: ['bun', 'install', ...(backup.bunLock !== null ? ['--frozen-lockfile'] : [])],
     cwd: consumerRoot,
-    environment: 'ambient',
+    environment: ambientEnvironmentWithoutInspector(),
     descendants: 'terminate-after-leader',
     output: { capture: { maxBytes: OUTPUT_LIMIT } },
     timeoutMs: PACK_TIMEOUT_MS,

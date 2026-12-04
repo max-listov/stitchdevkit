@@ -9,7 +9,7 @@ import {
 } from 'stitchkit/process';
 import { z } from 'zod';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
-import { takeNodeRunPlace } from '../src/node/run-place.ts';
+import { takeNodeRunPlace } from '../src/node/run-place-acquire.ts';
 import {
   enterNodeRunQueue,
   NODE_RUN_ENVELOPE_FILE,

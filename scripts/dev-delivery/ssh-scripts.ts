@@ -1,5 +1,6 @@
 import path from 'node:path';
 import { acquireRunScratch, requireExitZero, runFiniteCommand } from 'stitchdevkit';
+import { ambientEnvironmentWithoutInspector } from '../../packages/sdk/src/command.ts';
 import { shellQuote } from '../../packages/sdk/src/shell-quote.ts';
 import { OUTPUT_LIMIT, PACK_TIMEOUT_MS, REPOSITORY_ROOT } from './pack.ts';
 
@@ -22,7 +23,7 @@ export async function buildSshRemoteRunner(
     const built = await runFiniteCommand({
       argv: [runtime, 'build', REMOTE_CLI_ENTRY, '--target=bun', '--outfile', outputPath],
       cwd: REPOSITORY_ROOT,
-      environment: 'ambient',
+      environment: ambientEnvironmentWithoutInspector(),
       descendants: 'terminate-after-leader',
       output: { capture: { maxBytes: OUTPUT_LIMIT } },
       timeoutMs: PACK_TIMEOUT_MS,

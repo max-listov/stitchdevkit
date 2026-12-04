@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { chmod, readlink, rename, rm, symlink } from 'node:fs/promises';
 import path from 'node:path';
+import { ambientEnvironmentWithoutInspector } from '../../../../src/command.ts';
 import {
   commandText,
   lstatOrNull,
@@ -102,7 +103,7 @@ async function compileBinary(
       output,
     ],
     cwd: installer.packageRoot,
-    environment: 'ambient',
+    environment: ambientEnvironmentWithoutInspector(),
     descendants: 'terminate-after-leader',
     output: { capture: { maxBytes: COMPILE_OUTPUT_BYTES } },
     timeoutMs: COMPILE_TIMEOUT_MS,

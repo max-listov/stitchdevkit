@@ -10,6 +10,7 @@ import {
   runFiniteCommand,
 } from 'stitchdevkit';
 import { trackedFiles } from '../packages/sdk/src/accountability/digests.ts';
+import { ambientEnvironmentWithoutInspector } from '../packages/sdk/src/command.ts';
 import { withGateUmask } from './gate-umask.ts';
 
 /**
@@ -123,7 +124,7 @@ export async function takeGateSnapshot(input: {
     const install = await runFiniteCommand({
       argv: [process.execPath, 'install', '--frozen-lockfile'],
       cwd: target,
-      environment: 'ambient',
+      environment: ambientEnvironmentWithoutInspector(),
       descendants: 'terminate-after-leader',
       output: { capture: { maxBytes: 4 * 1024 * 1024 } },
       timeoutMs: 300_000,

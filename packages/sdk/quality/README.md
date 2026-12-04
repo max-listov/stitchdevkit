@@ -22,10 +22,14 @@ other invalid inputs throw. An absent state does not satisfy the required AI mod
 Consumers replace local unknown-model spellings with the canonical empty string for new
 records, preserve source provenance and leave append-only historical journals intact.
 
-`stitchdevkit/quality/policy` exports `inspectRepositoryContent` and
-`verifyRepositoryContentReceipt`; the passport they read comes from
+`stitchdevkit/quality/policy` exports `inspectRepositoryContent`,
+`verifyRepositoryContentReceipt`, `derivePrivateSourceNames`, `findPairedSourceCheckout`, and
+`inspectClientSourceNames`; the passport they read comes from
 `stitchdevkit/quality/passport`, whose browser-safe schema and types also live in
-`stitchdevkit/quality/backlog/browser`.
+`stitchdevkit/quality/backlog/browser`. Private workspaces run `devkit-quality client-source-names`
+to scan their paired client source checkout (or explicit client-relative paths) for private
+repository keys, `<repo>/<top>` paths, and dated document names without printing the derived list
+on clean runs or writing into the client tree.
 A repository states its identity, role, documentation roots, classified surfaces and the sites its
 product answers on in its passport, `.passport.json`; a checkout still carrying a superseded name
 is refused by name rather than defaulted. The read API
@@ -420,6 +424,14 @@ The normal consumer update removes the retired plugin reference from root/overri
 `no-runtime-namespace` in the shared semantic scanner accepts namespaces only in ambient context, with recursively type-only members: interfaces, type aliases, type exports and nested type-only namespaces. Ambient context includes `declare global`, explicit declarations and declaration files. Prisma JSON typing uses this common policy without a name/path exception. Value members, functions, classes, enums and executable namespaces are rejected, including inside ambient namespaces. Ordinary global and string-literal module augmentations retain their TypeScript meaning.
 
 The scan covers JavaScript/TypeScript, including module and declaration extensions in declared scan roots. The existing empty-default and catch checks retain their original non-declaration `.ts`/`.tsx` scope. Biome `noNamespace` is not enabled by the shared preset; namespace policy has one owner. Semantic rule deferrals use their IDs in `rules.deferred`, preserve the reason, and are reflected in the quality verdict.
+
+## Calendar release version time zone
+
+`non-utc-release-version-zone` (blocking, ceiling `0`) runs in the shared semantic scanner (`devkit-quality check` / `scan`) across `rules.scan.roots` and any `scripts/release/` directory even when `scripts/` is outside `rules.scan.roots`. It flags non-UTC `timeZone` literals in calendar `versionStrategy` / `planCalendarVersion` declarations (including local `const` bindings) and secondary non-UTC release/version day literals (`RELEASE_*TIME_?ZONE` / `VERSION_*TIME_?ZONE` or non-UTC `Intl.DateTimeFormat`/`toLocaleDateString` calls inside release/version-day files or functions), while skipping test files, test fixture directories (`test/`, `tests/`, `__tests__/`), `.d.*` declarations and unrelated business time zones.
+
+## Strict owner file reading
+
+`stitchdevkit/quality/backlog` exports `readOwnerFile`, `OwnerFileError`, `OwnerFileErrorCode` and `ResolvedOwnerFile` beside `ownerFilePath` and `OwnerFileSchema`. Unlike `resolveDocumentStampZone`, `readOwnerFile(environment)` never falls back to the system time zone: it resolves `$XDG_CONFIG_HOME/devkit/owner.json` (falling back to `$HOME/.config/devkit/owner.json`) and refuses missing environments, absent files (`owner-file-missing`), unreadable paths (`owner-file-unreadable`), malformed JSON, schema violations and unknown IANA zones (`owner-file-invalid`) with the exact file path and reason. `devkit-doctor` runs the matching `owner-file` check, failing blockingly on unreadable or invalid owner files and warning non-blockingly (`status: 'warning'`, `⚠`) when the file is absent or diverges from `/etc/localtime` on macOS.
 
 ## Running tests
 

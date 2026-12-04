@@ -3,8 +3,9 @@ import path from 'node:path';
 import { z } from 'zod';
 import { createPm2Supervisor } from '../../src/adapters/pm2.ts';
 import { defineReleaseProject } from '../../src/contract/project.ts';
-import { createJsonProbe, runReleaseEngineCli } from '../../src/index.ts';
+import { createJsonProbe } from '../../src/index.ts';
 import { ProcessActivationFailure } from '../../src/process/process-activation.ts';
+import { runReleaseEngineCli } from '../../src/runner/runner.ts';
 import {
   MAINTENANCE_PM2_NAMES,
   MaintenancePm2ConfigSchema,

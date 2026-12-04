@@ -14,7 +14,7 @@ export interface ExecutedCommandWitness {
 const issued = new WeakSet<ExecutedCommandWitness>();
 
 function capturedInput(input: StageOperatorInput): StageOperatorInput {
-  const environment = commandEnvironment(input) ?? { ...Bun.env };
+  const environment = commandEnvironment(input);
   const env: Record<string, string> = {};
   for (const [name, value] of Object.entries(environment))
     if (value !== undefined) env[name] = value;

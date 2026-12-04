@@ -5,17 +5,19 @@ import { sleepAbortable } from '../../../src/abortable-sleep.ts';
 import { formatNpmCommandOutput, parseNpmInstallFailure } from '../foreign-text/npm.ts';
 import { runNpmFiniteCommand } from './command-runner.ts';
 import {
-  assertUniqueSubjects,
   type NpmPublicationDependencies,
   NpmPublicationError,
-  readSealedPackageArchive,
-  resolveTrustedNpmSource,
   type TrustedNpmPackageSubject,
   type TrustedNpmSource,
   type VerifiedNpmPackageProvenance,
 } from './contracts.ts';
+import {
+  assertUniqueSubjects,
+  readSealedPackageArchive,
+  resolveTrustedNpmSource,
+} from './package-archive.ts';
 import { verifyNpmAttestationIdentity } from './provenance.ts';
-import { waitForNpmVisibility } from './registry.ts';
+import { waitForNpmVisibility } from './visibility.ts';
 
 const NPM_INSTALL_TIMEOUT_MS = 180_000;
 const NPM_AUDIT_SIGNATURES_TIMEOUT_MS = 180_000;

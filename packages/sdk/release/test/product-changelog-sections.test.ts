@@ -1,9 +1,13 @@
 import { describe, expect, test } from 'bun:test';
 import {
+  canCarryVersionNotes,
   hasUnreleasedNotes,
   nextVersionNotes,
+  productReleaseNotes,
   releaseNotesMissing,
   returnedVersionNotes,
+  returnVersionNotesToUnreleased,
+  type SupersededDeploymentState,
   type SupersededVersion,
 } from '../src/product/product-changelog.ts';
 import { RELEASE_PROGRESS_TEXT_MAX } from '../src/progress/progress-contract.ts';
@@ -246,5 +250,346 @@ describe('a refusal for missing notes names the version it supersedes', () => {
     }).message.split('\n');
     expect(first).toContain('; naming would refuse it.');
     expect(first).not.toContain('nothing was written');
+  });
+
+  test('deployment states keep the first line within the progress budget and never advise moving verified notes', () => {
+    const states: SupersededDeploymentState[] = [
+      'verified',
+      'running',
+      'not-attempted',
+      'unknown',
+    ];
+    const relations: SupersededVersion['serving'][] = [
+      { relation: 'lacks', sha: 'c'.repeat(40) },
+      { relation: 'none' },
+    ];
+    for (const deploymentState of states) {
+      for (const serving of relations) {
+        const [first, then] = releaseNotesMissing({
+          next: '2026.12.31.99',
+          changelogFile: 'apps/product/CHANGELOG.md',
+          changelog: '## 2026.12.31.98 — 2026-12-31\n\n- The delivery of the day.\n',
+          components: ['backend-application', 'frontend-web-client'],
+          superseded: {
+            version: '2026.12.31.98',
+            tag: 'product-release-2026.12.31.98',
+            sha: 'd'.repeat(40),
+            serving,
+            deploymentState,
+          },
+          by: 'naming',
+        }).message.split('\n');
+        expect(first?.length ?? 0).toBeLessThanOrEqual(RELEASE_PROGRESS_TEXT_MAX);
+        if (deploymentState === 'verified') {
+          expect(first).toEndWith('Describe this release under "## Unreleased".');
+          expect(first).not.toContain('move its notes');
+          expect(then).toContain('was previously verified on this deployment');
+        } else if (deploymentState === 'running') {
+          expect(first).toEndWith(
+            'Wait for that release to finish, or describe this release under "## Unreleased".',
+          );
+          expect(then).toContain('has an active release attempt');
+        } else if (deploymentState === 'not-attempted') {
+          expect(then).toContain('has no failed release attempt');
+        } else {
+          expect(then).toContain('could not be proven');
+        }
+      }
+    }
+  });
+});
+
+describe('returning proven-unserved version notes to Unreleased', () => {
+  test('moves a single superseded version into a new Unreleased section and preserves older history', () => {
+    const changelog =
+      '# Changelog\n\n## 2026.12.03.1 — 2026-12-03\n\n- Add billing webhook.\n\n## 2026.12.02.1 — 2026-12-02\n\n- Previous served release.\n';
+    expect(canCarryVersionNotes(changelog, '2026.12.03.1')).toBe(true);
+    const returned = returnVersionNotesToUnreleased(changelog, '2026.12.03.1');
+    expect(returned).toBe(
+      '# Changelog\n\n## Unreleased\n\n- Add billing webhook.\n\n## 2026.12.02.1 — 2026-12-02\n\n- Previous served release.\n',
+    );
+    expect(nextVersionNotes(returned ?? '', '2026.12.03.2', changedDelivery)).toBe(
+      '# Changelog\n\n## 2026.12.03.2 — 2026-12-03\n\n- Add billing webhook.\n\n## 2026.12.02.1 — 2026-12-02\n\n- Previous served release.\n',
+    );
+  });
+
+  test('preserves CRLF endings, bare CRLF headings, bracketed Unreleased and fenced examples', () => {
+    const crlf = [
+      '# Changelog',
+      '',
+      '## [Unreleased]',
+      '',
+      '### web',
+      '',
+      '- Improve filter drawer.',
+      '',
+      '## 2026.12.03.1',
+      '',
+      '- Shared database pool tuning.',
+      '',
+      '```markdown',
+      '## 2026.12.03.1',
+      '### fake-component',
+      '```',
+      '',
+      '### backend',
+      '',
+      '- Add billing webhook.',
+      '',
+    ].join('\r\n');
+    /* Bare CRLF heading parses cleanly in productReleaseNotes too. */
+    expect(productReleaseNotes(crlf, '2026.12.03.1')).toContain(
+      '- Shared database pool tuning.',
+    );
+    expect(canCarryVersionNotes(crlf, '2026.12.03.1')).toBe(true);
+    const returned = returnVersionNotesToUnreleased(crlf, '2026.12.03.1');
+    expect(returned).not.toBeNull();
+    expect(returned).not.toMatch(/(?<!\r)\n/);
+    expect(returned).toContain('## [Unreleased]\r\n\r\n- Shared database pool tuning.');
+    expect(returned).toContain(
+      '```markdown\r\n## 2026.12.03.1\r\n### fake-component\r\n```',
+    );
+    expect(returned).toContain('### backend\r\n\r\n- Add billing webhook.');
+    expect(returned).toContain('### web\r\n\r\n- Improve filter drawer.');
+    /* Fenced ## 2026.12.03.1 is not treated as a second real section. */
+    const next = nextVersionNotes(returned ?? '', '2026.12.03.2', {
+      ...changedDelivery,
+      components: ['backend'],
+    });
+    expect(next).toContain(
+      '## [Unreleased]\r\n\r\n### web\r\n\r\n- Improve filter drawer.',
+    );
+    expect(next).toContain(
+      '## 2026.12.03.2 — 2026-12-03\r\n\r\n- Shared database pool tuning.',
+    );
+  });
+
+  test('merges preambles before all component headings and deduplicates repeated component sections', () => {
+    const changelog = [
+      '# Changelog',
+      '',
+      '## Unreleased',
+      '',
+      '- Fix migration column type.',
+      '',
+      '### backend',
+      '',
+      '- Retry idempotent webhook queue.',
+      '',
+      '### web',
+      '',
+      '- Render empty billing state.',
+      '',
+      '## 2026.12.03.1 — 2026-12-03',
+      '',
+      '- Shared billing release setup.',
+      '',
+      '### backend',
+      '',
+      '- Add billing webhook endpoint.',
+      '',
+      '## 2026.12.02.1 — 2026-12-02',
+      '',
+      '- Older served version.',
+      '',
+    ].join('\n');
+    const returned = returnVersionNotesToUnreleased(changelog, '2026.12.03.1');
+    expect(returned).toBe(
+      [
+        '# Changelog',
+        '',
+        '## Unreleased',
+        '',
+        '- Shared billing release setup.',
+        '',
+        '- Fix migration column type.',
+        '',
+        '### backend',
+        '',
+        '- Add billing webhook endpoint.',
+        '',
+        '- Retry idempotent webhook queue.',
+        '',
+        '### web',
+        '',
+        '- Render empty billing state.',
+        '',
+        '## 2026.12.02.1 — 2026-12-02',
+        '',
+        '- Older served version.',
+        '',
+      ].join('\n'),
+    );
+    expect(returned?.match(/^### backend$/gm)).toHaveLength(1);
+    const next = nextVersionNotes(returned ?? '', '2026.12.03.2', {
+      ...changedDelivery,
+      components: ['backend'],
+    });
+    expect(next).toContain('## Unreleased\n\n### web\n\n- Render empty billing state.');
+    expect(next).toContain('- Shared billing release setup.');
+    expect(next).toContain('- Fix migration column type.');
+    expect(next).toContain('- Add billing webhook endpoint.');
+    expect(next).toContain('- Retry idempotent webhook queue.');
+  });
+
+  test('refuses missing, duplicated, placeholder, synthetic stub and dual release-tasks sections', () => {
+    const cases = [
+      '# Changelog\n\n## 2026.12.02.1 — 2026-12-02\n\n- Older.\n',
+      '# Changelog\n\n## 2026.12.03.1 — 2026-12-03\n\n- First copy.\n\n## 2026.12.03.1 — 2026-12-03\n\n- Duplicate.\n',
+      '# Changelog\n\n## 2026.12.03.1 — 2026-12-03\n\n- TODO\n',
+      '# Changelog\n\n## 2026.12.03.1 — 2026-12-03\n\nPublish selected components: backend, web.\n',
+      [
+        '# Changelog',
+        '',
+        '## Unreleased',
+        '',
+        '- New fix note.',
+        '',
+        '```release-tasks',
+        'delivered: [b]',
+        '```',
+        '',
+        '## 2026.12.03.1 — 2026-12-03',
+        '',
+        '- Prior feature note.',
+        '',
+        '```release-tasks',
+        'delivered: [a]',
+        '```',
+        '',
+      ].join('\n'),
+    ];
+    for (const text of cases) {
+      expect(canCarryVersionNotes(text, '2026.12.03.1')).toBe(false);
+      expect(returnVersionNotesToUnreleased(text, '2026.12.03.1')).toBeNull();
+    }
+    /* Control: a single release-tasks block in the superseded section carries cleanly. */
+    const singleTasks = [
+      '# Changelog',
+      '',
+      '## Unreleased',
+      '',
+      '- Fix migration column type.',
+      '',
+      '## 2026.12.03.1 — 2026-12-03',
+      '',
+      '- Add billing webhook endpoint.',
+      '',
+      '```release-tasks',
+      'delivered: [a]',
+      '```',
+      '',
+    ].join('\n');
+    expect(canCarryVersionNotes(singleTasks, '2026.12.03.1')).toBe(true);
+    expect(returnVersionNotesToUnreleased(singleTasks, '2026.12.03.1')).toContain(
+      '```release-tasks\ndelivered: [a]\n```',
+    );
+  });
+
+  test('follows CommonMark fence rules: inline triple backticks do not swallow older versions, unclosed fences and duplicate intra-section release-tasks refuse', () => {
+    const inlineTripleBackticks = [
+      '# Changelog',
+      '',
+      '## 2026.12.03.1 — 2026-12-03',
+      '',
+      '```bun run deploy``` now preserves notes.',
+      '',
+      '## 2026.12.02.1 — 2026-12-02',
+      '',
+      '- Served yesterday.',
+      '',
+    ].join('\n');
+    const returned = returnVersionNotesToUnreleased(
+      inlineTripleBackticks,
+      '2026.12.03.1',
+    );
+    expect(returned).toBe(
+      [
+        '# Changelog',
+        '',
+        '## Unreleased',
+        '',
+        '```bun run deploy``` now preserves notes.',
+        '',
+        '## 2026.12.02.1 — 2026-12-02',
+        '',
+        '- Served yesterday.',
+        '',
+      ].join('\n'),
+    );
+    const next = nextVersionNotes(returned ?? '', '2026.12.03.2', changedDelivery);
+    expect(next).toContain('## 2026.12.02.1 — 2026-12-02\n\n- Served yesterday.');
+    expect(next).not.toContain('## 2026.12.03.1');
+
+    /* Unclosed code fence must refuse so older versions are never swallowed. */
+    const unclosedFence = [
+      '# Changelog',
+      '',
+      '## 2026.12.03.1 — 2026-12-03',
+      '',
+      '```ts',
+      'const unfinished = true;',
+      '',
+      '## 2026.12.02.1 — 2026-12-02',
+      '',
+      '- Served yesterday.',
+      '',
+    ].join('\n');
+    expect(canCarryVersionNotes(unclosedFence, '2026.12.03.1')).toBe(false);
+    expect(returnVersionNotesToUnreleased(unclosedFence, '2026.12.03.1')).toBeNull();
+
+    /* Duplicate release-tasks blocks inside the superseded section itself must refuse. */
+    const duplicateInsideTarget = [
+      '# Changelog',
+      '',
+      '## 2026.12.03.1 — 2026-12-03',
+      '',
+      '- Deliver the release.',
+      '',
+      '```release-tasks',
+      'delivered: [a]',
+      '```',
+      '',
+      '```release-tasks',
+      'delivered: [b]',
+      '```',
+      '',
+    ].join('\n');
+    expect(canCarryVersionNotes(duplicateInsideTarget, '2026.12.03.1')).toBe(false);
+    expect(
+      returnVersionNotesToUnreleased(duplicateInsideTarget, '2026.12.03.1'),
+    ).toBeNull();
+  });
+
+  test('keeps clean spacing when Unreleased is the final section with kept components (with or without trailing newline)', () => {
+    const withoutTrailingNewline =
+      '# Changelog\n\n## Unreleased\n\n### web\n\n- Fix drawer.\n\n## 2026.12.03.1 — 2026-12-03\n\n### backend\n\n- Add webhook.';
+    const returnedNoNl = returnVersionNotesToUnreleased(
+      withoutTrailingNewline,
+      '2026.12.03.1',
+    );
+    expect(returnedNoNl).not.toBeNull();
+    expect(
+      nextVersionNotes(returnedNoNl ?? '', '2026.12.03.2', {
+        ...changedDelivery,
+        components: ['backend'],
+      }),
+    ).toBe(
+      '# Changelog\n\n## Unreleased\n\n### web\n\n- Fix drawer.\n\n## 2026.12.03.2 — 2026-12-03\n\n### backend\n\n- Add webhook.',
+    );
+
+    const withTrailingNewline = `${withoutTrailingNewline}\n`;
+    const returnedWithNl = returnVersionNotesToUnreleased(
+      withTrailingNewline,
+      '2026.12.03.1',
+    );
+    expect(
+      nextVersionNotes(returnedWithNl ?? '', '2026.12.03.2', {
+        ...changedDelivery,
+        components: ['backend'],
+      }),
+    ).toBe(
+      '# Changelog\n\n## Unreleased\n\n### web\n\n- Fix drawer.\n\n## 2026.12.03.2 — 2026-12-03\n\n### backend\n\n- Add webhook.\n',
+    );
   });
 });

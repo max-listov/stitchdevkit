@@ -1,5 +1,9 @@
 import path from 'node:path';
-import { processIsAlive } from '../../../../src/run-scratch-processes.ts';
+import { processAlive } from '../../../../src/os-errno.ts';
+import {
+  loadAdjustedTimeoutMs,
+  type NodeLoadSnapshot,
+} from '../../node/update/load-budget.ts';
 import { readDarwinParentPid } from '../../node/update/process-table.ts';
 import { NodeUpdateRefusal } from '../../node/update/refusal.ts';
 import { proveCatalogReader } from '../../read-only/catalog-reader-compatibility.ts';
@@ -47,14 +51,21 @@ export async function waitForResidentReader(input: {
   pauseMs?: number;
   now?: () => number;
   sleep?: (ms: number) => Promise<void>;
+  sampleLoad?: () => NodeLoadSnapshot;
 }): Promise<void> {
   const prove = input.prove ?? proveCatalogReader;
-  const alive = input.alive ?? processIsAlive;
+  const alive = input.alive ?? processAlive;
   const readParent = input.readParentPid ?? readDarwinParentPid;
   const pauseMs = input.pauseMs ?? 50;
   const now = input.now ?? Date.now;
   const sleep = input.sleep ?? ((ms: number) => Bun.sleep(ms));
-  const deadline = now() + (input.windowMs ?? RESIDENT_READER_WINDOW_MS);
+  const deadline =
+    now() +
+    (input.windowMs ??
+      loadAdjustedTimeoutMs(RESIDENT_READER_WINDOW_MS, {
+        ...(input.sampleLoad ? { sample: input.sampleLoad() } : {}),
+        maxMs: RESIDENT_READER_WINDOW_MS * 4,
+      }));
   for (;;) {
     try {
       if (input.wrapped === true) {

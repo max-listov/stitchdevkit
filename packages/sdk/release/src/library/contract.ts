@@ -1,3 +1,5 @@
+import { MAX_COMMAND_TIMEOUT_MS } from '../../../src/command.ts';
+import { isValidGithubRepositorySlug } from '../npm/contracts.ts';
 import { NpmPackageNameSchema, type TrustedNpmPackageSubject } from '../npm/index.ts';
 import type { PublicationConductorIdentity } from '../publication/conductor.ts';
 import type { ReleaseContext } from './commands.ts';
@@ -60,6 +62,23 @@ export interface WorkflowRunProof {
   readonly workflow: string;
   readonly start?: string;
   readonly settle: string;
+  /**
+   * Required GitHub Actions trigger event for this proof (`'push'` by default when `start` is
+   * omitted because the candidate branch push triggers the run; unrestricted unless set when
+   * `start` dispatches the workflow).
+   */
+  readonly event?: string;
+  /**
+   * Maximum total watch duration across attempts for this proof's run in milliseconds (defaults
+   * to 90 minutes).
+   */
+  readonly watchTimeoutMs?: number;
+  /**
+   * Wait up to this duration in milliseconds after a failed attempt 1 (`failure`, `timed_out`,
+   * or `startup_failure`) for an automatic rerun on the same run id (`run_attempt > 1`) before
+   * refusing the proof.
+   */
+  readonly retryWaitMs?: number;
 }
 
 export type LibraryProof = NodeReceiptProof | WorkflowRunProof;
@@ -139,6 +158,12 @@ export type LibraryArchiveSource =
       readonly kind: 'workflow-artifact';
       readonly name: string;
       readonly workflow?: string;
+      /**
+       * Required GitHub Actions trigger event of the run that built the artifact (defaults to
+       * `'push'` for push-triggered candidate/tag workflows and `'workflow_dispatch'` when the
+       * npm workflow itself was dispatched).
+       */
+      readonly event?: string;
     };
 
 interface WorkflowBuilt {
@@ -180,6 +205,8 @@ export type LibraryNpmTrigger =
   | {
       readonly kind: 'dispatch';
       readonly workflow: string;
+      /** Maximum watch duration for the dispatched workflow run in milliseconds (defaults to 90 minutes). */
+      readonly watchTimeoutMs?: number;
       /** The `--field` inputs of the dispatch of a tag. */
       readonly inputs: (input: {
         root: string;
@@ -187,7 +214,12 @@ export type LibraryNpmTrigger =
         directory: string | null;
       }) => Promise<Record<string, string>> | Record<string, string>;
     }
-  | { readonly kind: 'tag-push'; readonly workflow: string };
+  | {
+      readonly kind: 'tag-push';
+      readonly workflow: string;
+      /** Maximum watch duration for the tag-push workflow run in milliseconds (defaults to 90 minutes). */
+      readonly watchTimeoutMs?: number;
+    };
 
 /** A stage of the library's own after the release: run in its stage process, or a command. */
 export type LibraryAfterStage =
@@ -210,6 +242,8 @@ export interface LibraryReleaseDeclaration {
   readonly stageEntry: string;
   /** The branch a candidate is pushed to is `<branchPrefix><version>-<sha12>`. */
   readonly candidate?: { readonly branchPrefix: string };
+  /** Maximum duration for `git push` commands in `candidate` and `push` stages in milliseconds (defaults to 300 s). */
+  readonly pushTimeoutMs?: number;
   readonly tags: readonly [LibraryTag, ...LibraryTag[]];
   readonly tagMessage: (tag: ResolvedLibraryTag) => string;
   /** What the repository refuses to tag, asked once before new tags are made. */
@@ -264,6 +298,8 @@ export const LIBRARY_STAGE_NAMES: readonly string[] = [
 export function libraryDeclarationRefusal(
   declaration: LibraryReleaseDeclaration,
 ): string | null {
+  if (!isValidGithubRepositorySlug(declaration.forge.repository))
+    return `library-repository-invalid: forge.repository must be a GitHub owner/repo slug (got ${JSON.stringify(declaration.forge.repository)})`;
   if (declaration.proofs.length === 0)
     return 'library-proof-missing: a library release declares at least one proof of its candidate';
   if (declaration.tags.length === 0)
@@ -294,6 +330,44 @@ export function libraryDeclarationRefusal(
     (assets.builtOn === 'workflow' && signer === 'node-key')
   )
     return `library-signer-misplaced: assets built by the ${assets.builtOn} are not signed by ${signer}`;
+  const invalidTimeout = (field: string, value: number | undefined): string | null =>
+    value !== undefined &&
+    (!Number.isSafeInteger(value) || value <= 0 || value > MAX_COMMAND_TIMEOUT_MS)
+      ? `library-timeout-invalid: ${field} must be an integer between 1 and ${MAX_COMMAND_TIMEOUT_MS} ms (got ${String(value)})`
+      : null;
+  const pushTimeoutRefusal = invalidTimeout('pushTimeoutMs', declaration.pushTimeoutMs);
+  if (pushTimeoutRefusal) return pushTimeoutRefusal;
+  const npmTimeoutRefusal = invalidTimeout(
+    'npm.watchTimeoutMs',
+    declaration.npm.watchTimeoutMs,
+  );
+  if (npmTimeoutRefusal) return npmTimeoutRefusal;
+  for (const proof of declaration.proofs) {
+    if (proof.kind !== 'workflow-run') continue;
+    const watchRefusal = invalidTimeout(
+      `proofs[${proof.settle}].watchTimeoutMs`,
+      proof.watchTimeoutMs,
+    );
+    if (watchRefusal) return watchRefusal;
+    const retryRefusal = invalidTimeout(
+      `proofs[${proof.settle}].retryWaitMs`,
+      proof.retryWaitMs,
+    );
+    if (retryRefusal) return retryRefusal;
+    if (
+      proof.event !== undefined &&
+      (proof.event.length === 0 || proof.event.trim() !== proof.event)
+    )
+      return `library-event-invalid: proofs[${proof.settle}].event must be a trimmed non-empty event name`;
+  }
+  if (
+    assets.builtOn === 'workflow' &&
+    assets.archives.kind === 'workflow-artifact' &&
+    assets.archives.event !== undefined &&
+    (assets.archives.event.length === 0 ||
+      assets.archives.event.trim() !== assets.archives.event)
+  )
+    return 'library-event-invalid: assets.archives.event must be a trimmed non-empty event name';
   const own = [
     ...declaration.proofs.flatMap((proof) =>
       proof.kind === 'node-receipt'

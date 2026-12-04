@@ -150,6 +150,55 @@ test('the step after deploy runs only after a verified one, and its failure is t
   expect(process.exitCode).toBe(1);
 });
 
+test('deployObserver declared beside afterVerifiedDeploy is forwarded to deploy and receives terminal results', async () => {
+  const projectRoot = await tempRoot('deploy-hooks-observer-');
+  const observed: Array<{ status: string; transition: unknown }> = [];
+  const deployObserver = {
+    terminal: async (result: ReleaseCommandResult, transition: unknown) => {
+      observed.push({ status: result.status, transition });
+    },
+  };
+  await runReleaseProjectCommand({
+    declaration: {
+      managedApplicationRelease,
+      deployObserver,
+    },
+    projectRoot,
+    args: ['deploy', '--direct'],
+    deps: {
+      deploy: async (_config, _args, observer) => {
+        const result = deployed('succeeded');
+        await observer?.terminal?.(result, null);
+        return result;
+      },
+    },
+  });
+  expect(observed).toEqual([{ status: 'succeeded', transition: null }]);
+
+  /* Negative control: when beforeDeploy refuses, deployObserver is never invoked. */
+  await expect(
+    runReleaseProjectCommand({
+      declaration: {
+        managedApplicationRelease,
+        beforeDeploy: () => {
+          throw new Error('precheck-refused');
+        },
+        deployObserver,
+      },
+      projectRoot,
+      args: ['deploy'],
+      deps: {
+        deploy: async (_config, _args, observer) => {
+          const result = deployed('failed');
+          await observer?.terminal?.(result, null);
+          return result;
+        },
+      },
+    }),
+  ).rejects.toThrow('precheck-refused');
+  expect(observed).toHaveLength(1);
+});
+
 /*
  * A consumer's fixture drives the real engine on an isolated node: `rehearse`, then the engine's own
  * `deploy --sha … --candidate-digest …`, then `verify`. The runner's `deploy` is the operator's

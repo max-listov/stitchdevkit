@@ -1,5 +1,6 @@
 import { realpath, stat } from 'node:fs/promises';
 import { commandText, runFiniteCommand } from 'stitchdevkit';
+import { ambientEnvironmentWithoutInspector } from '../packages/sdk/src/command.ts';
 
 /** The Bun a gate run's stages start: the file behind `bun` on the run's PATH, and what it says it is. */
 export interface GateRuntime {
@@ -29,7 +30,7 @@ export async function readGateRuntime(
   const answer = await runFiniteCommand({
     argv: [executable, '--version'],
     cwd: '/',
-    environment: 'ambient',
+    environment: ambientEnvironmentWithoutInspector(),
     descendants: 'terminate-after-leader',
     output: { capture: { maxBytes: 4_096 } },
     timeoutMs: VERSION_TIMEOUT_MS,

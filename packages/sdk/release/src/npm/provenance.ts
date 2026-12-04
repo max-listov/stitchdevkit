@@ -1,22 +1,24 @@
 import { z } from 'zod';
 import { parseJsonOrNull } from '../../../src/json-text.ts';
 import {
-  assertAttestationUrlMatches,
-  encodeRegistryPackageSegment,
-  formatNpmPurl,
   GITHUB_HOSTED_BUILDER_ID,
   IN_TOTO_PAYLOAD_TYPE,
   NpmPublicationError,
   type NpmRegistryFetch,
   type ResolvedPackageArchive,
   type ResolvedTrustedNpmSource,
-  resolveTrustedNpmSource,
   SLSA_PROVENANCE_PREDICATE_TYPE,
   type TrustedNpmSource,
   type VerifiedNpmPackageProvenance,
   VerifiedNpmPackageProvenanceSchema,
 } from './contracts.ts';
-import { fetchRegistryJson } from './registry.ts';
+import {
+  assertAttestationUrlMatches,
+  encodeRegistryPackageSegment,
+  formatNpmPurl,
+  resolveTrustedNpmSource,
+} from './package-archive.ts';
+import { fetchRegistryJson } from './registry-http.ts';
 
 const PROVENANCE_MAX_BYTES = 4 * 1024 * 1024;
 const PROVENANCE_HTTP_TIMEOUT_MS = 30_000;

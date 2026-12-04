@@ -394,6 +394,7 @@ describe('a whole library release', () => {
             stageContext(cleanWorld.root, stageCommands.commands, VERSION),
             stageName,
             {
+              verifyOrigin: async () => {},
               ...(msgFromArgs(command) === undefined
                 ? {}
                 : { messageFile: msgFromArgs(command) }),
@@ -451,6 +452,7 @@ describe('a whole library release', () => {
             stageContext(driftedWorld.root, driftStageCommands.commands, VERSION),
             stageName,
             {
+              verifyOrigin: async () => {},
               ...(msgFromArgs(command) === undefined
                 ? {}
                 : { messageFile: msgFromArgs(command) }),

@@ -2,7 +2,9 @@ import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
+import type { NpmRegistryFetch } from '../npm/contracts.ts';
 import type { verifyTrustedNpmPackages } from '../npm/verify.ts';
+import type { publishProductVersion } from '../product/product-version-git.ts';
 import {
   type ConductedOutcome,
   type ConductedStage,
@@ -19,18 +21,15 @@ import {
 } from './candidate.ts';
 import { type ReleaseContext, releaseAnswer } from './commands.ts';
 import {
+  type LibraryArchiveSource,
   type LibraryReleaseDeclaration,
   libraryDeclarationRefusal,
   npmArchiveName,
   type ResolvedLibraryTag,
 } from './contract.ts';
-import {
-  githubReleaseStage,
-  npmStage,
-  publishReleaseStage,
-  type RegistryHasVersion,
-  verifyStage,
-} from './forge-stages.ts';
+import { githubReleaseStage, publishReleaseStage, verifyStage } from './forge-stages.ts';
+import type { RegistryHasVersion } from './npm-registry-wait.ts';
+import { npmStage } from './npm-stage.ts';
 import {
   nodeReceiptStage,
   workflowRunSettleStage,
@@ -95,7 +94,14 @@ export interface LibraryStageSeams {
   git?: ReleaseGit;
   watch?: (runId: number) => Promise<void>;
   sleep?: (milliseconds: number) => Promise<void>;
+  retryPollMs?: number;
+  verifyOrigin?: (input: { root: string; repository: string }) => Promise<void>;
+  publish?: typeof publishProductVersion;
   published?: RegistryHasVersion;
+  registryFetch?: NpmRegistryFetch;
+  now?: () => number;
+  npmVisibilityTimeoutMs?: number;
+  npmVisibilityPollIntervalMs?: number;
   verifyNpm?: typeof verifyTrustedNpmPackages;
 }
 
@@ -107,8 +113,9 @@ export async function runLibraryStage(
   declaration: LibraryReleaseDeclaration,
   context: ReleaseContext,
   stage: string,
-  seams: LibraryStageSeams = {},
+  seams?: LibraryStageSeams,
 ): Promise<void> {
+  const resolvedSeams: LibraryStageSeams = seams ?? {};
   const refusal = libraryDeclarationRefusal(declaration);
   if (refusal) throw new Error(refusal);
   const planned = libraryStagePlan(declaration).find((entry) => entry.name === stage);
@@ -118,15 +125,26 @@ export async function runLibraryStage(
   const { assets } = declaration;
   const branchPrefix = declaration.candidate?.branchPrefix;
   const expectedSha =
-    seams.candidateSha === undefined ? {} : { expectedSha: seams.candidateSha };
-  const git = seams.git === undefined ? {} : { git: seams.git };
-  const watch = seams.watch === undefined ? {} : { watch: seams.watch };
+    resolvedSeams.candidateSha === undefined
+      ? {}
+      : { expectedSha: resolvedSeams.candidateSha };
+  const git = resolvedSeams.git === undefined ? {} : { git: resolvedSeams.git };
+  const watch = resolvedSeams.watch === undefined ? {} : { watch: resolvedSeams.watch };
   if (planned.kind === 'candidate')
     return await candidateStage(context, {
-      messageFile: seams.messageFile,
+      repository,
+      messageFile: resolvedSeams.messageFile,
       ...expectedSha,
       ...git,
       ...(branchPrefix === undefined ? {} : { branchPrefix: branchPrefix }),
+      ...(declaration.pushTimeoutMs === undefined
+        ? {}
+        : { pushTimeoutMs: declaration.pushTimeoutMs }),
+      tags: async () =>
+        (await resolveLibraryTags(declaration, context)).map((tag) => tag.name),
+      ...(resolvedSeams.verifyOrigin === undefined
+        ? {}
+        : { verifyOrigin: resolvedSeams.verifyOrigin }),
     });
   if (planned.kind === 'workflow-start')
     return await workflowRunStartStage(context, {
@@ -143,9 +161,14 @@ export async function runLibraryStage(
       repository,
       proof: planned.proof,
       ...expectedSha,
+      ...(branchPrefix === undefined ? {} : { branchPrefix }),
       ...git,
       ...watch,
-      ...(seams.sleep === undefined ? {} : { sleep: seams.sleep }),
+      ...(resolvedSeams.sleep === undefined ? {} : { sleep: resolvedSeams.sleep }),
+      ...(resolvedSeams.retryPollMs === undefined
+        ? {}
+        : { retryPollMs: resolvedSeams.retryPollMs }),
+      ...(resolvedSeams.now === undefined ? {} : { now: resolvedSeams.now }),
     });
   if (planned.kind === 'commit')
     return await commitStage(context, {
@@ -163,7 +186,13 @@ export async function runLibraryStage(
       tags: tags.map((tag) => ({ name: tag.name, message: declaration.tagMessage(tag) })),
       proofs: declaration.proofs,
       ...expectedSha,
+      ...(branchPrefix === undefined ? {} : { branchPrefix }),
       ...watch,
+      ...(resolvedSeams.sleep === undefined ? {} : { sleep: resolvedSeams.sleep }),
+      ...(resolvedSeams.retryPollMs === undefined
+        ? {}
+        : { retryPollMs: resolvedSeams.retryPollMs }),
+      ...(resolvedSeams.now === undefined ? {} : { now: resolvedSeams.now }),
       ...(tagRefusal === undefined
         ? {}
         : {
@@ -173,14 +202,22 @@ export async function runLibraryStage(
   }
   if (planned.kind === 'push')
     return await pushStage(context, {
+      repository,
       tags: [lead, ...rest],
       ...expectedSha,
       ...(branchPrefix === undefined ? {} : { branchPrefix: branchPrefix }),
+      ...(declaration.pushTimeoutMs === undefined
+        ? {}
+        : { pushTimeoutMs: declaration.pushTimeoutMs }),
+      ...(resolvedSeams.verifyOrigin === undefined
+        ? {}
+        : { verifyOrigin: resolvedSeams.verifyOrigin }),
+      ...(resolvedSeams.publish === undefined ? {} : { publish: resolvedSeams.publish }),
     });
   await requireHeadAtReleaseTags(
-    seams.git ?? commandsGit(context),
+    resolvedSeams.git ?? commandsGit(context),
     [lead, ...rest],
-    seams.candidateSha,
+    resolvedSeams.candidateSha,
   );
   if (planned.kind === 'after')
     return 'run' in planned.stage
@@ -196,7 +233,7 @@ export async function runLibraryStage(
       { ...context, tag: tag.name },
       planned.kind,
       tag,
-      seams,
+      resolvedSeams,
     );
 }
 
@@ -231,22 +268,53 @@ async function runTagStage(
       trigger: npm,
       packages: tag.packages,
       directory,
+      githubRelease: declaration.githubRelease,
       ...(seams.published === undefined ? {} : { published: seams.published }),
       ...(seams.watch === undefined ? {} : { watch: seams.watch }),
       ...(seams.sleep === undefined ? {} : { sleep: seams.sleep }),
+      ...(seams.registryFetch === undefined
+        ? {}
+        : { registryFetch: seams.registryFetch }),
+      ...(seams.now === undefined ? {} : { now: seams.now }),
+      ...(seams.npmVisibilityTimeoutMs === undefined
+        ? {}
+        : { visibilityTimeoutMs: seams.npmVisibilityTimeoutMs }),
+      ...(seams.npmVisibilityPollIntervalMs === undefined
+        ? {}
+        : { visibilityPollIntervalMs: seams.npmVisibilityPollIntervalMs }),
     });
-  if (kind === 'verify')
+  if (kind === 'verify') {
+    const archives: LibraryArchiveSource =
+      assets.builtOn === 'node' ? { kind: 'release-asset' } : assets.archives;
+    let defaultArchiveEvent: string | undefined;
+    if (
+      archives.kind === 'workflow-artifact' &&
+      archives.event === undefined &&
+      archives.workflow !== undefined &&
+      archives.workflow !== npm.workflow
+    ) {
+      const matchingProof = declaration.proofs.find(
+        (proof) => proof.kind === 'workflow-run' && proof.workflow === archives.workflow,
+      );
+      if (matchingProof !== undefined && matchingProof.kind === 'workflow-run')
+        defaultArchiveEvent =
+          matchingProof.event ??
+          (matchingProof.start === undefined ? 'push' : 'workflow_dispatch');
+    }
     return await verifyStage(context, {
       repository,
       packages: tag.packages,
       workflow: npm.workflow,
-      archives: assets.builtOn === 'node' ? { kind: 'release-asset' } : assets.archives,
+      npmTriggerKind: npm.kind,
+      ...(defaultArchiveEvent === undefined ? {} : { defaultArchiveEvent }),
+      archives,
       verify: assets.verify ?? null,
       ...(declaration.candidate === undefined
         ? {}
         : { branchPrefix: declaration.candidate.branchPrefix }),
       ...(seams.verifyNpm === undefined ? {} : { verifyNpm: seams.verifyNpm }),
     });
+  }
   return await publishReleaseStage(context, { repository, latest: tag.latest });
 }
 

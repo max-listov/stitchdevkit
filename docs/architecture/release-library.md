@@ -4,7 +4,7 @@ description: One declaration of tags, packages, proofs, signer and order, and th
 type: architecture
 status: active
 created: 2026-12-03
-updated: 2026-12-03 12:26 +08:00
+updated: 2026-12-04 20:35 +08:00
 ---
 
 # Library publication primitive
@@ -21,30 +21,36 @@ releases itself on it (`scripts/release/devkit.ts`, [release-suite.md](release-s
 | Axis | Field | Forms |
 |---|---|---|
 | Packages and tags | `tags` | one or more tags; each a prefix and one or more packages, each package at the release version or at the version of its own manifest |
-| Proofs | `proofs` | a non-empty list: `node-receipt` (a check the node runs and remembers for the exact tree) and `workflow-run` (a run on the exact candidate commit, started by a stage or by the push of the candidate branch) |
+| Proofs | `proofs` | a non-empty list: `node-receipt` (a check the node runs and remembers for the exact tree) and `workflow-run` (a run on the exact candidate commit, started by a stage or by the push of the candidate branch; push-triggered proofs default to `event: 'push'` on the candidate branch, support optional `event`, total `watchTimeoutMs`, and `retryWaitMs` for `run_attempt > 1` auto-retries after a retryable attempt 1 failure) |
 | Signer | `assets.signer` | `node-key` (the node signs), `workflow-secret` (a workflow signs with a forge secret), `none` |
-| Where assets are built | `assets.builtOn` | `node` (a stage of the library builds them after the push) or `workflow` |
-| npm trigger | `npm` | `dispatch` of a workflow on each tag, with inputs, or `tag-push` |
+| Where assets are built | `assets.builtOn` | `node` (a stage of the library builds them after the push) or `workflow` (`workflow-artifact` downloads only a completed `conclusion: 'success'` run matching its required trigger `event` and head branch; when `workflow` names a declared `workflow-run` proof and `event` is omitted, it inherits that proof's event) |
+| npm trigger | `npm` | `dispatch` of a workflow on each tag, with inputs, or `tag-push`; either accepts optional `watchTimeoutMs` (default 90 minutes) |
 | GitHub Release order | `githubRelease` | `draft-first`, opened by the `publish-release` stage after `verify`, or by the workflow when its run ends (before `verify`); `npm-first`, created public by the workflow after npm. Assets the node builds are always draft-first |
 | `latest` | `tags[].latest` | whether that tag's public release becomes the repository's latest |
 | Candidate branch | `candidate.branchPrefix` | `<prefix><version>-<sha12>`; `release-candidate/` when absent |
+| Push timeout | `pushTimeoutMs` | timeout for `git push` in `candidate` and `push` stages in milliseconds (default 300 s, bounded by `86_400_000` ms) |
 | Stages after the release | `after` | a stage run in the library's stage process, or a command; either may be optional |
 
 The types refuse what cannot be released: no proof, a tag without a package, unsigned assets with a
 check under a pinned key, signed assets without one, a node signing with a workflow secret, dispatch
 inputs on a tag push, an opener for a release created public. `libraryDeclarationRefusal` gives the
 same answers to a declaration that reaches the primitive without the types, and refuses before any
-proof what the types cannot see: two tags of one prefix (`library-tag-repeated`), more than one tag
-that becomes the latest release (`library-latest-repeated`), a package name npm would refuse
-(`library-package-name-invalid`), assets the node builds created public after npm
-(`library-order-unsupported`), a library stage named like one of the primitive's
-(`library-stage-reserved`) and two stages of one name (`library-stage-repeated`).
+proof what the types cannot see: an invalid GitHub `owner/repo` slug (`library-repository-invalid`),
+two tags of one prefix (`library-tag-repeated`), more than one tag that becomes the latest release
+(`library-latest-repeated`), a package name npm would refuse (`library-package-name-invalid`),
+assets the node builds created public after npm (`library-order-unsupported`), out-of-range timeouts
+(`library-timeout-invalid`), blank or padded event names (`library-event-invalid`), a library stage
+named like one of the primitive's (`library-stage-reserved`) and two stages of one name
+(`library-stage-repeated`).
 
 ## The stages
 
 `libraryStagePlan` derives the order from the declaration:
 
-1. `candidate` — the working tree as a commit object on HEAD, pushed as the candidate branch.
+1. `candidate` — the working tree as a commit object on HEAD, pushed as the candidate branch (when
+   the candidate is already committed and every declared release tag already resolves to that exact
+   commit both locally and on `origin`, the push of the deleted candidate branch is skipped so
+   post-push retries do not dispatch a duplicate candidate workflow run).
 2. the start of every `workflow-run` proof that names one;
 3. every `node-receipt` proof;
 4. the wait for every `workflow-run` proof;
@@ -67,11 +73,26 @@ moved — so assembly, signing and standalone single-stage re-runs cannot operat
 A stage that acts on a tag (`github-release`, `npm`, `verify`, `publish-release`) runs once for every
 tag of the release. `runLibraryRelease` runs the whole list through `conductPublication`.
 
-Refusals keep the codes DevKit's release always had: `release-candidate-moved`, `release-gates-stale`,
-`release-gates-red`, `release-ci-red`, `release-ci-evidence-missing`, `release-tag-stale`,
-`release-tag-moved`, `release-assets-diverged`, `release-draft-missing`, `release-npm-unverified`.
-`publishProductVersion` refuses a tag that no longer names the commit with `product-version-tag-moved`
-before anything leaves.
+Refusals keep the codes DevKit's release always had: `release-candidate-moved`, `release-origin-mismatch`,
+`release-gates-stale`, `release-gates-red`, `release-ci-red`, `release-ci-watch-failed`,
+`release-ci-evidence-missing`, `release-tag-stale`, `release-tag-moved`, `release-assets-diverged`,
+`release-draft-missing`, `release-still-draft`, `release-npm-run-missing`, `release-npm-unverified`, plus
+`library-repository-invalid`, `library-timeout-invalid` and `library-event-invalid` on declarations.
+When `githubRelease` is published or activated by the npm workflow (`order: 'npm-first'` or
+`order: 'draft-first'` with `openedBy: 'workflow'`), `npm` checks `releaseOnGithub` before taking its
+idempotent early return when npm already holds every package of the tag: if the release is already
+public (`draft: false`), it returns immediately; if the release is still missing or a draft, it waits
+for `trigger.workflow` to finish green without re-dispatching and then re-reads `releaseOnGithub`,
+refusing with `release-draft-missing` or `release-still-draft` if the workflow still did not publish
+the release. Likewise, if the npm workflow fails after npm already accepted the package versions,
+`npm` suppresses the workflow error into archive visibility polling only when a workflow-published
+GitHub Release is already public.
+Both `candidate` and `push` verify every `git remote get-url --push --all origin` target against
+`declaration.forge.repository` (accepting only `https:` and `ssh:` GitHub URLs on standard ports,
+redacting credentials, query strings and fragments in refusals) before issuing a network `git push`.
+`publishProductVersion` refuses invalid timeouts with `product-version-push-timeout-invalid`,
+reports timed-out git commands with `product-version-git-timeout`, and refuses a tag that no longer
+names the commit with `product-version-tag-moved` before anything leaves.
 
 ## Decision: one journal record per run
 
@@ -91,7 +112,20 @@ compared. So `WorkflowSignedAssets` requires `verify`, the secret is a name and 
 primitive has no stage that signs for it. The signature's object (checksums, a manifest) is the
 library's own; the primitive only requires that its check throws when the assets do not verify.
 
-A run that a pushed tag starts is found by the commit and by the tag as its head branch, because the
-same workflow may also run for a branch push of the same commit. A workflow artifact is taken from
-the run of the tag when the npm workflow built it, and from the run of the candidate branch when
-another workflow did.
+A run that a pushed tag or candidate branch starts is found by querying GitHub Actions REST API with
+`head_sha` (plus `event` and `branch` when declared) and enforcing strict client-side matching on
+commit, trigger `event` (`push` by default when no `start` stage dispatches it, enforced fail-closed)
+and head branch, so a `pull_request`, `workflow_dispatch`, `schedule` or missing-event run on the
+same SHA cannot satisfy a push proof. When `total_count` grows mid-pagination as new runs appear,
+`findWorkflowRun` restarts from page 1 within a bounded retry limit before refusing fail-closed on
+genuine truncation; when `conclusion` is omitted and the `head_sha` query returns no match, one
+single-page fallback (`page=1` without `head_sha`) checks newly dispatched in-progress runs without
+scanning repository history. A workflow artifact is taken only from a completed
+`conclusion: 'success'` run matching the commit, head branch (the tag when the npm workflow built
+it, the candidate branch when another workflow did) and trigger `event` (inheriting the matching
+`workflow-run` proof's trigger event when built by a proof workflow, or `npm.kind` when built by the
+npm workflow). When a `workflow-run` proof sets `retryWaitMs`, its settle stage waits after a
+retryable attempt 1 failure (`failure`, `timed_out`, `startup_failure`) for `run_attempt > 1` on the
+same run id and re-watches the rerun within the total `watchTimeoutMs` budget; non-settled watch
+failures, manual cancellations (`cancelled`) and attempt 2+ failures fail immediately without
+sleeping.

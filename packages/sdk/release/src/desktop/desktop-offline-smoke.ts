@@ -27,17 +27,26 @@ function offline(argv: readonly [string, ...string[]]): [string, ...string[]] {
   return ['sandbox-exec', '-p', OFFLINE_SANDBOX_PROFILE, ...argv];
 }
 
-function curlStep(name: string, url: string): DesktopStep {
+function curlStep(
+  name: string,
+  url: string,
+  options: { verbose?: boolean } = {},
+): DesktopStep {
   return {
     name,
-    argv: offline([
-      'curl',
-      '--silent',
-      '--show-error',
-      '--max-time',
-      CURL_MAX_TIME_SECONDS,
-      url,
-    ]),
+    argv: offline(
+      options.verbose
+        ? [
+            'curl',
+            '--no-progress-meter',
+            '--show-error',
+            '--verbose',
+            '--max-time',
+            CURL_MAX_TIME_SECONDS,
+            url,
+          ]
+        : ['curl', '--silent', '--show-error', '--max-time', CURL_MAX_TIME_SECONDS, url],
+    ),
     timeoutMs: PROBE_TIMEOUT_MS,
   };
 }
@@ -45,13 +54,17 @@ function curlStep(name: string, url: string): DesktopStep {
 /**
  * Proves on this machine, before anything starts under it, that the profile denies the network
  * and leaves loopback open. A Mac whose network happens to be down would pass an "offline start"
- * that proves nothing, so the outside probe must be refused by the sandbox itself (`Operation not
+ * that proves nothing, so the outside probe passes `--verbose` (macOS `curl` only prints
+ * `* Immediate connect fail ...: Operation not permitted` in verbose output and otherwise reports
+ * `Couldn't connect to server`) and must be refused by the sandbox itself (`Operation not
  * permitted`), not time out; and a profile that refused loopback as well would fail every
  * application for a reason that is not the application's.
  */
 export async function assertOfflineProfileHolds(run: DesktopStepRunner): Promise<void> {
   const outside = await run(
-    curlStep('offline profile denies the network', `http://${OFFLINE_PROBE_ADDRESS}/`),
+    curlStep('offline profile denies the network', `http://${OFFLINE_PROBE_ADDRESS}/`, {
+      verbose: true,
+    }),
   );
   if (
     outside.exitCode === 0 ||

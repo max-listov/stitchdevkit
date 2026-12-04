@@ -3,7 +3,7 @@
 import path from 'node:path';
 import packageMetadata from '../package.json' with { type: 'json' };
 import { readBoundedRegularFile } from './bounded-file.ts';
-import { ambientEnvironmentWith } from './command.ts';
+import { ambientEnvironmentWithoutInspector } from './command.ts';
 import { consumerUpdateApplyHint } from './consumer-update/apply-hint.ts';
 import {
   extractTargetUpdater,
@@ -230,7 +230,7 @@ if (
         ...(installFile ? ['--install', installFile] : []),
         ...(align ? ['--align'] : []),
       ],
-      environment: ambientEnvironmentWith({
+      environment: ambientEnvironmentWithoutInspector({
         [UPDATER_DELEGATION_ENV]: fetched.suite.version,
       }),
     });

@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { z } from 'zod';
 import { RELEASE_STATE_ROOT_ENV } from '../application-state-root.ts';
-import { ambientEnvironmentWith } from '../command.ts';
+import { BUN_INSPECTOR_STRIPPED_ENVIRONMENT, declaredEnvironment } from '../command.ts';
 import { readTextOrNull } from '../fs-presence.ts';
 import { type GateAttestation, publishGateAttestation } from '../gate-attestation.ts';
 import {
@@ -208,7 +208,10 @@ export async function verifySelf(input: {
               exitCode = await runTerminalCommand({
                 argv: consumerShellCommand(check),
                 cwd: loaded.root,
-                environment: ambientEnvironmentWith({
+                environment: declaredEnvironment({
+                  ...Bun.env,
+                  ...(input.environment ?? {}),
+                  ...BUN_INSPECTOR_STRIPPED_ENVIRONMENT,
                   [VERIFY_ACTIVE_ENV]: loaded.attestationPath,
                   [RELEASE_STATE_ROOT_ENV]:
                     ownStateRoot ?? environment[RELEASE_STATE_ROOT_ENV],

@@ -3,7 +3,7 @@ title: Updating DevKit with one command
 description: Operator commands, the declared delivery source and the verified installation of the node's signed surface.
 status: active
 created: 2026-10-02 21:27 +07:00
-updated: 2026-12-03 02:17 +08:00
+updated: 2026-12-04 13:59 +08:00
 type: architecture
 ---
 
@@ -199,17 +199,36 @@ devkit status
 devkit status --json
 ```
 
-`automaticUpdates` contains manager, unit, intervalSeconds and the observed status: `scheduled`,
-`inactive`, `missing`, `projected`, `conflict` or `unavailable`. `scheduled` means a loaded
-job on a Mac or an enabled/active timer on Linux; a successful last update is confirmed
-separately by `lastUpdate.selfVerification` and `proof`. A plist under a staged root gives
-`projected`, not a confirmation of native activation. Local freshness is compared with the authority
-already received and does not by itself prove that the remote source is reachable now.
+`automaticUpdates` contains manager, unit, intervalSeconds, optional `nextRunAt` (the next calendar
+slot on macOS via `scheduler-schedule.ts`, or on Linux from `systemctl list-timers <timer>
+--output=json` with fallback to `systemctl show --property=NextElapseUSecRealtime --value
+--timestamp=utc` when active; `null` otherwise) and the observed status: `scheduled`, `inactive`,
+`missing`, `projected`, `conflict` or `unavailable`. `scheduled` means a loaded job on a Mac or an
+enabled/active timer on Linux; a successful last update is confirmed separately by
+`lastUpdate.selfVerification` and `proof`.
+In release rollout reports (`describeNodeReleaseRollout` in `node/update/presentation.ts` and
+`scripts/status-surface.ts`), a lagging node with `automaticUpdates.status === 'scheduled'`, an
+update source and no hold is reported as `will update itself at <time>` rather than as a node that
+cannot be updated. A plist under a staged root gives `projected`, not a confirmation of native
+activation. Local freshness is compared with the authority already received and does not by itself
+prove that the remote source is reachable now.
+
+Short installer step bounds (`reader-catalog-check.ts`, `node/update/launchd.ts`,
+`host-apps/macos-bundle/{codesign,bundle,launcher}.ts`, `host-apps/install/resident-reader.ts`) scale
+with host load via `node/update/load-budget.ts` (`sampleNodeLoad`, `loadAdjustedTimeoutMs`, up to 4×
+within each step's cap) while keeping idle hosts at their base bounds. When candidate installation
+still ends in a transient timeout under high host load (`loadPerCpu >= 1`), `applyCandidateWithLoadRetry`
+(`node/update/load-retry.ts`) records the intermediate attempt in `node-update-failures/` with its
+measured `host-load:` line (`reason=node-load`), re-checks holds and retries up to three attempts
+inside the same 15-minute timer window (`NODE_UPDATE_LOAD_RETRY_WINDOW_MS`); if recovery succeeds,
+the `updated` detail notes the attempt count and measured load, and if the window or attempts are
+exhausted, the terminal refusal reports `node-update-candidate-install-failed: timeout-under-load`.
 
 The final result is in the node state `node-update.json`, and the detailed reason for each
 refusal of a check or an apply is a separate file in `node-update-failures/` under the state root
 (`node/update/failure-records.ts`): `<time>.<stage>.<operation>.log`, whose first line is the time,
-the stage, the operation, the "from" and "to" versions, followed by the reason. The record is the same
+the stage, the operation, the "from" and "to" versions, followed by the measured `host-load:` line
+(when sampled) and the reason. The record is the same
 whoever began the attempt: the timer, the operator or the releasing machine. The last 16 refusals of
 each stage are kept, and they are counted per stage: the background self-verification runs four times an hour,
 an installation several times a week, and one shared file that every refusal replaced lost the reason for an

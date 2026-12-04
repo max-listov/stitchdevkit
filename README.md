@@ -15,7 +15,7 @@
   <img src="https://img.shields.io/badge/Node-%E2%89%A524-339933?labelColor=18181b&logo=nodedotjs&logoColor=6cc24a" alt="Node >= 24" />
   <img src="https://img.shields.io/badge/TypeScript-strict-3178c6?labelColor=18181b&logo=typescript&logoColor=3178c6" alt="TypeScript strict" />
   <a href="./llms.txt"><img src="https://img.shields.io/badge/AI--Ready-llms.txt-0f766e?labelColor=18181b" alt="AI-Ready llms.txt" /></a>
-  <img src="https://img.shields.io/badge/Entrypoints-33-0f766e?labelColor=18181b" alt="33 package entrypoints" />
+  <img src="https://img.shields.io/badge/Entrypoints-35-0f766e?labelColor=18181b" alt="35 package entrypoints" />
 </p>
 
 <p align="center">
@@ -37,7 +37,7 @@ Adopt StitchDevKit in this repository: read https://raw.githubusercontent.com/ma
 ```
 
 > [!TIP]
-> **LLM-native by design:** [`llms.txt`](./llms.txt) maps all 33 entrypoints, 9 CLIs and 38 architecture specs · [`AGENTS.md`](./AGENTS.md) & [`CLAUDE.md`](./CLAUDE.md) encode every invariant · `devkit-doctor --json` returns machine-readable diagnostics.
+> **LLM-native by design:** [`llms.txt`](./llms.txt) maps all 35 entrypoints, 10 CLIs and 40 architecture specs · [`AGENTS.md`](./AGENTS.md) & [`CLAUDE.md`](./CLAUDE.md) encode every invariant · `devkit-doctor --json` returns machine-readable diagnostics.
 
 ---
 
@@ -248,11 +248,11 @@ Compiled `.js` + strict `.d.ts` (`Bundler` & `NodeNext`, `skipLibCheck: false`).
 | `stitchdevkit/release/artifacts` | Node / Bun | Changelog, release content, task-result builds, consumer updates & maintenance |
 
 <details>
-<summary>All 33 subpaths and 9 CLI binaries</summary>
+<summary>All 35 subpaths and 10 CLI binaries</summary>
 
-**Remaining subpaths:** `stitchdevkit/canonical-json-web`, `stitchdevkit/program-stitchkit`, `stitchdevkit/darwin-native-packaging`, `stitchdevkit/vendored-archives`, `stitchdevkit/pm2-predecessor-maintenance`, `stitchdevkit/release/adapters`, `stitchdevkit/release/epochs`, `stitchdevkit/release/read-only/wire-client`, `stitchdevkit/release/probes/mcp`, `stitchdevkit/release/library`, `stitchdevkit/release/npm`, `stitchdevkit/release/publication`, `stitchdevkit/quality/biome`, `stitchdevkit/quality/biome-core`, `stitchdevkit/quality/biome-tailwind`, `stitchdevkit/quality/plugins/*`, `stitchdevkit/quality/passport`, `stitchdevkit/quality/backlog`, `stitchdevkit/quality/policy`.
+**Remaining subpaths:** `stitchdevkit/canonical-json-web`, `stitchdevkit/program-stitchkit`, `stitchdevkit/darwin-native-packaging`, `stitchdevkit/vendored-archives`, `stitchdevkit/batch-land`, `stitchdevkit/pm2-predecessor-maintenance`, `stitchdevkit/release/adapters`, `stitchdevkit/release/epochs`, `stitchdevkit/release/read-only/wire-client`, `stitchdevkit/release/probes/mcp`, `stitchdevkit/release/library`, `stitchdevkit/release/npm`, `stitchdevkit/release/publication`, `stitchdevkit/release/desktop-dev`, `stitchdevkit/quality/biome`, `stitchdevkit/quality/biome-core`, `stitchdevkit/quality/biome-tailwind`, `stitchdevkit/quality/plugins/*`, `stitchdevkit/quality/passport`, `stitchdevkit/quality/backlog`, `stitchdevkit/quality/policy`.
 
-**CLI binaries:** `devkit-doctor`, `devkit-verify`, `devkit-quality`, `devkit-update`, `devkit-vendored`, `devkit-run`, `devkit-apps-install`, `devkit-release`, `devkit-artifact-gate`.
+**CLI binaries:** `devkit-doctor`, `devkit-verify`, `devkit-quality`, `devkit-update`, `devkit-vendored`, `devkit-land`, `devkit-run`, `devkit-apps-install`, `devkit-release`, `devkit-artifact-gate`.
 
 </details>
 
@@ -311,7 +311,7 @@ Signed host tarball install: [`contrib/install.sh`](./contrib/install.sh) · [`d
 | **Operating & hacking** | [Vision](./docs/VISION.md) · [Boundaries](docs/architecture/package-boundaries.md) · [Release Engine](docs/architecture/release-engine.md) · [Control Plane](docs/architecture/node-control-plane.md) · [`CONTRIBUTING.md`](./CONTRIBUTING.md) · [`CLAUDE.md`](./CLAUDE.md) |
 
 <details>
-<summary>Full architecture &amp; decision reference (38 architecture docs + ADR)</summary>
+<summary>Full architecture &amp; decision reference (40 architecture docs + ADR)</summary>
 
 #### Quality, passports & repository contracts
 - [`passport.md`](docs/architecture/passport.md) — Current shape of `.passport.json`, naming history and schema/reader boundary
@@ -326,6 +326,8 @@ Signed host tarball install: [`contrib/install.sh`](./contrib/install.sh) · [`d
 - [`project-runs.md`](docs/architecture/project-runs.md) — Node-owned lifecycle for project runs, system services, native apps, open targets and simulators
 - [`host-apps-operator.md`](docs/architecture/host-apps-operator.md) — Interactive `apps` operator surface, commands and exact restarts
 - [`dev-stands.md`](docs/architecture/dev-stands.md) — Parking and waking dev stands across hot, idle, cold and pinned states
+- [`desktop-dev-supervisor.md`](docs/architecture/desktop-dev-supervisor.md) — Desktop development stack supervision, Vite silence/page-walk self-healing, macOS app-bundle staging and restart gates
+- [`batch-land.md`](docs/architecture/batch-land.md) — Dependency-ordered, locked, checked atomic batch landing with safe rollback and observer retouch recovery
 - [`node-control-plane.md`](docs/architecture/node-control-plane.md) — Node-local releases, immutable serving, environment placement, routing inventory and federated actions
 - [`node-owned-logging.md`](docs/architecture/node-owned-logging.md) — Route declarations, effective-context verification, writer receipts and scanner migration
 - [`node-update.md`](docs/architecture/node-update.md) — `devkit update`, automatic Linux/macOS schedules, progress, JSON and preview

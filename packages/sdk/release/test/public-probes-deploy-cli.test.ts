@@ -54,9 +54,10 @@ project.processSupervisor.activate = async (...args) => {
   const sdk = Bun.resolveSync('stitchdevkit/release', import.meta.dir);
   await writeFile(
     entry,
-    `import { runDeployCli, defineReleaseDeployConfig } from ${JSON.stringify(Bun.resolveSync('stitchdevkit/release', import.meta.dir))};
+    `import { defineReleaseDeployConfig, runReleaseProjectCommand } from ${JSON.stringify(Bun.resolveSync('stitchdevkit/release', import.meta.dir))};
 import { project } from ${JSON.stringify(path.join(f.projectRoot, 'scripts/project.ts'))};
-await runDeployCli(defineReleaseDeployConfig({ ...${JSON.stringify(f.config)}, project, releaseTransition: { stateDirectory: "release-transitions" } }), Bun.argv.slice(2));
+const releaseDeployConfig = defineReleaseDeployConfig({ ...${JSON.stringify(f.config)}, project, releaseTransition: { stateDirectory: "release-transitions" } });
+await runReleaseProjectCommand({ declaration: { releaseDeployConfig }, projectRoot: releaseDeployConfig.projectRoot, args: ['deploy', ...Bun.argv.slice(2)] });
 `,
   );
   await runStageCommand({

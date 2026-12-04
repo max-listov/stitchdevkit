@@ -3,8 +3,8 @@ import { copyFile, open, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { ManagedFileError } from 'stitchkit/files';
 import { NativeCommandError } from 'stitchkit/process';
+import { ambientEnvironmentWithoutInspector } from '../../../src/command.ts';
 import {
-  ambientEnvironmentWith,
   GitShaSchema,
   mkdirExactMode,
   runFiniteCommand,
@@ -283,7 +283,7 @@ export async function runGuardedLauncher(
     try {
       const failure = await runFiniteCommand({
         argv: [executable, ...args],
-        environment: ambientEnvironmentWith({
+        environment: ambientEnvironmentWithoutInspector({
           DEVKIT_RELEASE_LAUNCHER_PHASE_FILE: path.join(root, 'phase.json'),
           [LAUNCHER_REFUSAL_FILE_ENVIRONMENT]: path.join(root, LAUNCHER_REFUSAL_FILE),
         }),

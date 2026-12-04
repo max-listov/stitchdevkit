@@ -190,8 +190,8 @@ The archive is outside git and its name carries the version. `package.json` and 
 the boundary are excluded from this rule: the updater rewrites them, and their `file:` specs name
 the version by construction.
 
-`deploy.ts` only calls `runDeployCli(releaseDeployConfig, Bun.argv.slice(2))`. `runner.ts` only
-calls `runReleaseEngineCli`. `bundle.ts` only calls `buildReleaseArtifact`. Project-specific
+`runner.ts` only calls `runReleaseProjectCommand({ declaration, projectRoot, args: Bun.argv.slice(2) })`
+(or the project keeps no runner file and invokes `devkit-release`). Project-specific
 commands, components, processes, database policy, probes and paths live in `project-config.ts`.
 
 The engine has a hard phase barrier: `commands.generate` completes before gate proof/execution,

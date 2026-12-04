@@ -6,12 +6,9 @@ import { runUnprivileged } from '../../../test/fixtures/as-unprivileged.ts';
 import { spawnUnderTest, stopProcessGroup } from '../../../test/fixtures/run-process.ts';
 import { temporaryRoots } from '../../../test/fixtures/temp-root.ts';
 import { until } from '../../../test/fixtures/until.ts';
+import { processAlive } from '../src/os-errno.ts';
 import { acquireRunScratch } from '../src/run-scratch.ts';
-import {
-  killRootedInSync,
-  processesRootedIn,
-  processIsAlive,
-} from '../src/run-scratch-processes.ts';
+import { killRootedInSync, processesRootedIn } from '../src/run-scratch-processes.ts';
 
 const tempRoot = temporaryRoots();
 
@@ -105,19 +102,19 @@ describe('a run that dies takes what it started inside its scratch with it', () 
       const before = await processesRootedIn(held.root);
       expect(before.known && before.pids.includes(held.daemon)).toBe(true);
       expect(before.known && before.pids.includes(held.outsider)).toBe(false);
-      expect(processIsAlive(held.daemon)).toBe(true);
+      expect(processAlive(held.daemon)).toBe(true);
 
       if (dying.kind === 'signal') child.kill(dying.signal);
       await child.exited;
 
       await until(
-        () => !processIsAlive(held.daemon),
+        () => !processAlive(held.daemon),
         3_000,
         'the daemon the run started inside its scratch outlived the run',
       );
       expect(await stat(held.root).catch(() => null)).toBeNull();
       /* Negative control: a process working elsewhere is left alone. */
-      expect(processIsAlive(held.outsider)).toBe(true);
+      expect(processAlive(held.outsider)).toBe(true);
     }, 60_000);
   }
 });
@@ -135,22 +132,22 @@ describe('the run that follows a killed one stops what it left running', () => {
       dead.child.kill('SIGKILL');
       await dead.child.exited;
       /* The leak this exists for: the owner is gone and its supervisor and directory are not. */
-      expect(processIsAlive(dead.held.daemon)).toBe(true);
+      expect(processAlive(dead.held.daemon)).toBe(true);
       expect(await stat(dead.held.root).catch(() => null)).not.toBeNull();
 
       const next = await acquireRunScratch({ prefix: 'killed', base: dead.base });
       await next.release();
 
       await until(
-        () => !processIsAlive(dead.held.daemon),
+        () => !processAlive(dead.held.daemon),
         3_000,
         'the sweep left the dead run supervisor alive',
       );
       expect(await stat(dead.held.root).catch(() => null)).toBeNull();
       /* Negative controls: a run whose owner lives keeps its directory and its daemon, and so does an outsider. */
       expect(await stat(alive.held.root).catch(() => null)).not.toBeNull();
-      expect(processIsAlive(alive.held.daemon)).toBe(true);
-      expect(processIsAlive(dead.held.outsider)).toBe(true);
+      expect(processAlive(alive.held.daemon)).toBe(true);
+      expect(processAlive(dead.held.outsider)).toBe(true);
     } finally {
       await stopProcessGroup(alive.child);
     }

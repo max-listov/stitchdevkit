@@ -4,7 +4,7 @@ description: The current form of `.passport.json` — what it holds, why the doc
 type: architecture
 status: active
 created: 2026-09-15
-updated: 2026-12-01 23:27 +08:00
+updated: 2026-12-04 20:38 +08:00
 ---
 
 # Repository passport
@@ -85,8 +85,26 @@ not `own-private` and there is no `source` block) must say of every pair that it
 | declaration | admissible `policy` of the pair |
 |---|---|
 | `public-source` or no policy declared | only `public-source` |
-| `client-source` | `public-source` or `client-source` |
 | `own-private` or a `source` block is present | any |
+
+A client source repository never declares `identity.policy: "client-source"` in its own
+`.passport.json`: `PassportSchema` refuses that field so internal client classification is never
+shipped inside a client repository. Instead, the client source keeps a minimal `.passport.json`
+without `identity.policy`, and its paired private workspace declares `source.policy: "client-source"`.
+During rollout, `PassportCatalogSchema` remains tolerant of legacy `identity.policy: "client-source"`
+entries so unmigrated client repositories do not drop out of fleet catalogs while their own
+passports are updated.
+
+To prevent private workspace identifiers from leaking into a paired client source repository
+without storing a list of private names inside the client tree, run
+`devkit-quality client-source-names` (or import `inspectClientSourceNames` from
+`stitchdevkit/quality/policy`) from the private workspace. It derives private repository keys
+(`identity.repositoryId`, private `pairedRepos`, and optional `--private-keys`), `<repo>/<top>`
+paths from the private tree, and dated document names (`YYYY-MM-DD-*.md`) under declared
+documentation and backlog roots, locates the paired client checkout by `source.repositoryId` (or
+`--source <dir>`), and scans all client authored files (or explicit `[client-paths...]`) while
+excluding system deployment prefixes such as `/srv/<repo>`. Clean runs exit `0` with counts only
+and never print private names or write into the client checkout.
 
 Refused: a pair without `policy` (`pairedRepos[i].policy`), a pair with an inadmissible `policy`, and
 `relation: "private-workspace"` (`pairedRepos[i].relation`). An absent policy is not an answer:

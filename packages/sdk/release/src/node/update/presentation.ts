@@ -12,6 +12,7 @@ import {
   type NodeUpdateStage,
 } from './contract.ts';
 import type { NodeUpdateScheduler } from './scheduler-contract.ts';
+import { inferScheduledNextRunAt } from './scheduler-schedule.ts';
 import type { NodeUpdateStatusSchema } from './status.ts';
 
 type NodeUpdateStatus = z.infer<typeof NodeUpdateStatusSchema>;
@@ -91,7 +92,9 @@ function servicesState(status: NodeUpdateStatus): string {
 function automaticState(scheduler: NodeUpdateScheduler): string {
   switch (scheduler.status) {
     case 'scheduled':
-      return `scheduled · every ${scheduler.intervalSeconds / 60} minutes`;
+      return scheduler.nextRunAt
+        ? `scheduled · every ${scheduler.intervalSeconds / 60} minutes · next at ${scheduler.nextRunAt}`
+        : `scheduled · every ${scheduler.intervalSeconds / 60} minutes`;
     case 'projected':
       return 'prepared · its launch on the node is not verified';
     case 'inactive':
@@ -103,6 +106,92 @@ function automaticState(scheduler: NodeUpdateScheduler): string {
     default:
       return 'schedule unconfirmed';
   }
+}
+
+export interface NodeReleaseRolloutSummary {
+  readonly state: 'current' | 'self-updating' | 'held' | 'manual-required' | 'unreadable';
+  readonly nextRunAt: string | null;
+  readonly line: string;
+}
+
+/**
+ * Summarizes one node's rollout state for a release report.
+ *
+ * A lagging node with an active automatic update timer and a configured source is never reported
+ * as "cannot update": it reports that the node will update itself and states the next timer slot.
+ */
+export function describeNodeReleaseRollout(input: {
+  label: string;
+  expectedVersion: string;
+  status: {
+    installedVersion: string | null;
+    selfVerification?: 'verified' | 'failed' | 'not-installed';
+    hold: { reason: string } | null;
+    source: unknown | null;
+    automaticUpdates: Pick<
+      NodeUpdateScheduler,
+      'manager' | 'status' | 'intervalSeconds' | 'nextRunAt'
+    >;
+    lastUpdate?: { checkedAt: string } | null;
+  } | null;
+  unreadableReason?: string;
+  updateAccess?: 'direct' | 'status-only';
+  now?: Date;
+  formatTime?: (iso: string) => string;
+}): NodeReleaseRolloutSummary {
+  const { label, expectedVersion, status } = input;
+  if (status === null) {
+    return {
+      state: 'unreadable',
+      nextRunAt: null,
+      line: `${label}: ${sanitizeTerminalText(input.unreadableReason ?? 'status unreadable')}`,
+    };
+  }
+  const installed = status.installedVersion ?? 'none';
+  if (
+    status.installedVersion === expectedVersion &&
+    (status.selfVerification === undefined || status.selfVerification === 'verified')
+  ) {
+    return {
+      state: 'current',
+      nextRunAt: null,
+      line: `${label} ${expectedVersion} (verified)`,
+    };
+  }
+  if (status.hold !== null) {
+    return {
+      state: 'held',
+      nextRunAt: null,
+      line: `${label} ${installed} (held: ${sanitizeTerminalText(status.hold.reason)})`,
+    };
+  }
+  if (status.automaticUpdates.status === 'scheduled' && status.source !== null) {
+    const nextRunAt = inferScheduledNextRunAt({
+      scheduler: status.automaticUpdates,
+      lastCheckedAt: status.lastUpdate?.checkedAt ?? null,
+      ...(input.now ? { now: input.now } : {}),
+    });
+    const when =
+      nextRunAt !== null
+        ? `at ${input.formatTime ? input.formatTime(nextRunAt) : nextRunAt}`
+        : `within ${status.automaticUpdates.intervalSeconds / 60}m`;
+    return {
+      state: 'self-updating',
+      nextRunAt,
+      line: `${label} ${installed} → ${expectedVersion}: will update itself ${when}`,
+    };
+  }
+  const reason =
+    status.source === null
+      ? 'no update source configured'
+      : `automatic updates ${status.automaticUpdates.status}`;
+  const accessNote =
+    input.updateAccess === 'status-only' ? '; remote update is not permitted' : '';
+  return {
+    state: 'manual-required',
+    nextRunAt: null,
+    line: `${label} ${installed}, expected ${expectedVersion} (${reason}${accessNote})`,
+  };
 }
 
 /** What a person reads of `devkit status`: the installation, its source, holds and schedule. */

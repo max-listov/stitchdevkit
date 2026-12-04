@@ -22,6 +22,49 @@ function isClosingFence(line: string, open: { char: string; length: number }): b
   return true;
 }
 
+export interface MarkdownFenceScan {
+  /** Whether each line is prose outside any CommonMark fenced code block. */
+  prose: boolean[];
+  /** True when a fenced code block remained open at end of input. */
+  unclosed: boolean;
+  /** Trimmed info string on a line that opens a fence from prose, otherwise `null`. */
+  openedInfo: (string | null)[];
+}
+
+/**
+ * CommonMark §4.5 fenced code block scan across lines.
+ *
+ * A backtick fence cannot contain backticks in its info string, and a fence closes only on a
+ * run of the same character at least as long as the one that opened it followed only by ASCII
+ * spaces/tabs. Trailing `\r` is stripped on each line so CRLF files match LF files.
+ */
+export function scanMarkdownFences(lines: readonly string[]): MarkdownFenceScan {
+  const prose: boolean[] = [];
+  const openedInfo: (string | null)[] = [];
+  let open: { char: string; length: number } | null = null;
+  for (const rawLine of lines) {
+    const line = rawLine.endsWith('\r') ? rawLine.slice(0, -1) : rawLine;
+    if (open === null) {
+      const match = FENCE_OPEN.exec(line);
+      const run = match?.[1];
+      const info = match?.[2] ?? '';
+      if (run !== undefined && !(run.startsWith('`') && info.includes('`'))) {
+        open = { char: run.charAt(0), length: run.length };
+        prose.push(false);
+        openedInfo.push(info.trim());
+        continue;
+      }
+      prose.push(true);
+      openedInfo.push(null);
+      continue;
+    }
+    if (isClosingFence(line, open)) open = null;
+    prose.push(false);
+    openedInfo.push(null);
+  }
+  return { prose, unclosed: open !== null, openedInfo };
+}
+
 /**
  * The lines that are prose, by CommonMark's fence rules.
  *
@@ -30,26 +73,5 @@ function isClosingFence(line: string, open: { char: string; length: number }): b
  * one block. Trailing `\r` is stripped on each line so CRLF files match LF files.
  */
 export function proseMask(lines: readonly string[]): boolean[] {
-  const mask: boolean[] = [];
-  let open: { char: string; length: number } | null = null;
-  for (const rawLine of lines) {
-    const line = rawLine.endsWith('\r') ? rawLine.slice(0, -1) : rawLine;
-    if (open === null) {
-      const match = FENCE_OPEN.exec(line);
-      const run = match?.[1];
-      if (
-        run !== undefined &&
-        !(run.startsWith('`') && (match?.[2] ?? '').includes('`'))
-      ) {
-        open = { char: run.charAt(0), length: run.length };
-        mask.push(false);
-        continue;
-      }
-      mask.push(true);
-      continue;
-    }
-    if (isClosingFence(line, open)) open = null;
-    mask.push(false);
-  }
-  return mask;
+  return scanMarkdownFences(lines).prose;
 }

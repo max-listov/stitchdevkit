@@ -4,6 +4,7 @@ import {
   probeProcessOwner,
 } from 'stitchkit/process';
 import { readTextOrNull } from '../../../../src/index.ts';
+import { processAlive } from '../../../../src/os-errno.ts';
 import {
   listProcessIds,
   procStatExited,
@@ -116,15 +117,7 @@ export async function isPidAlive(
     const entry = await readSingleLinuxStat(pid, deps);
     return entry !== null && !entry.exited;
   }
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    if (error instanceof Error && 'code' in error && error.code === 'ESRCH') {
-      return false;
-    }
-    return true;
-  }
+  return processAlive(pid);
 }
 
 /**

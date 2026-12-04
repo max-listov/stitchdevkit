@@ -1,6 +1,7 @@
 import { readdirSync, readFileSync, readlinkSync, statSync } from 'node:fs';
 import { sleepAbortable } from './abortable-sleep.ts';
 import { presenceOfSync } from './fs-presence.ts';
+import { errnoCodeOf, processAlive } from './os-errno.ts';
 import { type ProcessRead, readProcessSync } from './process-descriptors.ts';
 import {
   measureScratchCleanup,
@@ -13,20 +14,6 @@ import {
   processesFromLsofSync,
   runLsof,
 } from './run-scratch-lsof.ts';
-
-/** Whether a process is still there to clean up after itself. */
-export function processIsAlive(pid: number, kill = process.kill): boolean {
-  try {
-    kill(pid, 0);
-    return true;
-  } catch (error) {
-    /*
-     * EPERM means a process with that id exists and belongs to somebody else,
-     * which is emphatically not permission to delete its working directory.
-     */
-    return error instanceof Error && 'code' in error && error.code === 'EPERM';
-  }
-}
 
 /**
  * What a run started inside its own directory and did not take with it.
@@ -183,7 +170,7 @@ function signalRefusal(
     kill(pid, signal);
     return null;
   } catch (error) {
-    if (error instanceof Error && 'code' in error && error.code === 'ESRCH') return null;
+    if (errnoCodeOf(error) === 'ESRCH') return null;
     return `process ${pid} refused ${signal}: ${error instanceof Error ? error.message : String(error)}`;
   }
 }
@@ -247,7 +234,7 @@ export async function terminateRootedIn(
       }
       await sleepAbortable(200, lookupOptions?.signal);
       for (const pid of rooted) {
-        if (!processIsAlive(pid, kill)) {
+        if (!processAlive(pid, kill)) {
           refused.delete(pid);
           continue;
         }

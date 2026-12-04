@@ -1,20 +1,9 @@
 import { describe, expect, test } from 'bun:test';
-import { generateKeyPairSync } from 'node:crypto';
 import { chmod, lstat, mkdir, readFile, symlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { type CliBuildManifest, type CliTrustRoot, signCliManifest } from 'stitchkit/cli';
-import { requireProcess } from '../../../../test/fixtures/run-process.ts';
+import type { CliBuildManifest } from 'stitchkit/cli';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
-import {
-  defineReleaseArtifactChannel,
-  type ReleaseArtifactChannel,
-} from '../src/artifact-channel/contract.ts';
-import {
-  artifactDeliveryProblems,
-  createArtifactDeliveryProbe,
-  measureArtifactAsset,
-  verifyArtifactDelivery,
-} from '../src/artifact-channel/delivery.ts';
+import { defineReleaseArtifactChannel } from '../src/artifact-channel/contract.ts';
 import {
   type ArtifactPublishContext,
   assertOwnerOnlyFile,
@@ -22,90 +11,13 @@ import {
   publishDeployedArtifact,
   readOwnerOnlySecret,
 } from '../src/artifact-channel/publish.ts';
-import type { ReleaseProbeContext } from '../src/contract/adapters.ts';
-import { portableProject } from './fixtures/portable-project.ts';
+import {
+  createBareRepoFixture,
+  createSignedManifest,
+  createSigningPair,
+} from './artifact-channel-delivery-helpers.ts';
 
 const temp = temporaryRoots();
-const GZIP_PAYLOAD = new Uint8Array([0x1f, 0x8b, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00]);
-
-function createSigningPair(): {
-  readonly keyId: string;
-  readonly privateKeyPem: string;
-  readonly trust: CliTrustRoot;
-} {
-  const { publicKey, privateKey } = generateKeyPairSync('ed25519');
-  const keyId = 'test-ed25519-key';
-  return {
-    keyId,
-    privateKeyPem: privateKey.export({ type: 'pkcs8', format: 'pem' }).toString(),
-    trust: {
-      keys: {
-        [keyId]: publicKey.export({ type: 'spki', format: 'pem' }).toString(),
-      },
-    },
-  };
-}
-
-function createSignedManifest(
-  origin: string,
-  version: string,
-  commit: string,
-  signing: ReturnType<typeof createSigningPair>,
-  overrides?: Partial<CliBuildManifest>,
-): CliBuildManifest {
-  const base: CliBuildManifest = {
-    name: 'example-cli',
-    version,
-    commit,
-    builtAt: '2026-12-03T00:00:00.000Z',
-    assets: [
-      {
-        platform: 'linux',
-        arch: 'x64',
-        url: `${origin}/cli/channels/stable/example-cli-linux-x64.gz`,
-        compression: 'gzip',
-        size: GZIP_PAYLOAD.byteLength,
-        sha256: '1'.repeat(64),
-      },
-    ],
-    ...overrides,
-  };
-  return {
-    ...base,
-    signature: signCliManifest(base, {
-      keyId: signing.keyId,
-      privateKey: signing.privateKeyPem,
-    }),
-  };
-}
-
-async function createBareRepoFixture(root: string): Promise<{
-  readonly bareRepo: string;
-  readonly shaV1: string;
-  readonly shaV2: string;
-}> {
-  const work = path.join(root, 'work');
-  const bareRepo = path.join(root, 'repo.git');
-  await mkdir(work, { recursive: true });
-  await requireProcess(['git', 'init', '-q', '--bare', bareRepo], root);
-  await requireProcess(['git', 'init', '-q', '-b', 'main'], work);
-  await requireProcess(['git', 'config', 'user.email', 'ci@example.com'], work);
-  await requireProcess(['git', 'config', 'user.name', 'CI'], work);
-  await writeFile(path.join(work, '.gitignore'), '.devkit/archives/\n');
-  await writeFile(path.join(work, 'version.txt'), '1.0.0\n');
-  await requireProcess(['git', 'add', '.'], work);
-  await requireProcess(['git', 'commit', '-q', '-m', 'v1'], work);
-  const shaV1 = (await requireProcess(['git', 'rev-parse', 'HEAD'], work)).trim();
-
-  await writeFile(path.join(work, 'version.txt'), '1.1.0\n');
-  await requireProcess(['git', 'add', 'version.txt'], work);
-  await requireProcess(['git', 'commit', '-q', '-m', 'v2'], work);
-  const shaV2 = (await requireProcess(['git', 'rev-parse', 'HEAD'], work)).trim();
-
-  await requireProcess(['git', 'remote', 'add', 'origin', bareRepo], work);
-  await requireProcess(['git', 'push', '-q', 'origin', 'main'], work);
-  return { bareRepo, shaV1, shaV2 };
-}
 
 describe('assertOwnerOnlyFile and readOwnerOnlySecret', () => {
   test('accepts 0600 regular file and refuses group/other modes, symlinks, directories and empty values', async () => {
@@ -223,6 +135,17 @@ describe('publishArtifactFromRepository and publishDeployedArtifact', () => {
         secrets: { PUBLISH_TOKEN: { file: badPermSecret, as: 'value' } },
       }),
     ).rejects.toThrow(/group and other permissions must be 0/);
+    expect(await lstat(markerLog).catch(() => null)).toBeNull();
+
+    // 1b. Direct call with traversal cwd fails schema pre-flight before creating scratch
+    await expect(
+      publishArtifactFromRepository(context, {
+        baseUrl: 'https://api.example.com',
+        distributionDir,
+        command: [process.execPath, publishScript],
+        cwd: '../outside',
+      }),
+    ).rejects.toThrow(/safe relative path/);
     expect(await lstat(markerLog).catch(() => null)).toBeNull();
 
     // 2. Valid 0600 secrets succeed, isolate install env, copy archives, redact stdout tail, and clean scratch
@@ -424,529 +347,63 @@ describe('publishArtifactFromRepository and publishDeployedArtifact', () => {
       ),
     ).rejects.toThrow(/channel reports 1\.1\.0 after publishing 2\.0\.0/);
     expect(publishCalls).toBe(2);
-  });
-});
 
-describe('artifactDeliveryProblems, measureArtifactAsset, verifyArtifactDelivery and createArtifactDeliveryProbe', () => {
-  test('artifactDeliveryProblems validates schema, name, assets, signature/trust, status, content-type and gzip magic', () => {
-    const signing = createSigningPair();
-    const manifest = createSignedManifest(
-      'https://api.example.com',
-      '1.2.0',
-      'a'.repeat(40),
-      signing,
-    );
-    const firstAsset = manifest.assets[0];
-    if (!firstAsset) throw new Error('Expected manifest asset');
-    const assetUrl = firstAsset.url;
-
-    // Valid signed manifest + valid gzip asset
-    expect(
-      artifactDeliveryProblems({
-        manifest,
-        expectedName: 'example-cli',
-        measurements: new Map([
-          [
-            assetUrl,
-            { status: 200, contentType: 'application/gzip', headBytes: GZIP_PAYLOAD },
-          ],
-        ]),
-        trust: signing.trust,
-      }),
-    ).toEqual([]);
-
-    // Missing signature rejected by default
-    const unsigned = { ...manifest, signature: undefined };
-    expect(
-      artifactDeliveryProblems({
-        manifest: unsigned,
-        expectedName: 'example-cli',
-        measurements: new Map([
-          [
-            assetUrl,
-            { status: 200, contentType: 'application/gzip', headBytes: GZIP_PAYLOAD },
-          ],
-        ]),
-      }),
-    ).toContain('manifest has no signature');
-
-    // Tampered signature rejected when trust root is supplied
-    const tampered: CliBuildManifest = {
-      ...manifest,
-      version: '9.9.9',
-    };
-    const trustProblems = artifactDeliveryProblems({
-      manifest: tampered,
-      expectedName: 'example-cli',
-      measurements: new Map([
-        [
-          assetUrl,
-          { status: 200, contentType: 'application/gzip', headBytes: GZIP_PAYLOAD },
-        ],
-      ]),
-      trust: signing.trust,
-    });
-    expect(trustProblems.some((line) => line.includes('signature rejected'))).toBe(true);
-
-    // Empty assets array rejected
-    const noAssets = { ...manifest, assets: [] };
-    expect(
-      artifactDeliveryProblems({
-        manifest: noAssets,
-        expectedName: 'example-cli',
-        measurements: new Map(),
-      }),
-    ).toContain('manifest lists no downloadable assets');
-
-    // JSON 200 and non-gzip bytes both reported naming linux-x64
-    const jsonAssetProblems = artifactDeliveryProblems({
-      manifest,
-      expectedName: 'example-cli',
-      measurements: new Map([
-        [
-          assetUrl,
-          {
-            status: 200,
-            contentType: 'application/json; charset=utf-8',
-            headBytes: new Uint8Array([0x7b, 0x22]),
-          },
-        ],
-      ]),
-    });
-    expect(
-      jsonAssetProblems.some(
-        (line) => line.includes('linux-x64') && line.includes('JSON'),
+    // If channel reports the expected version but a different commit SHA, publishDeployedArtifact refuses
+    await expect(
+      publishDeployedArtifact(
+        baseContext(shaV2),
+        {
+          ...channel,
+          versionAt: async () => '2.0.0',
+        },
+        {
+          fetch: async () =>
+            new Response(
+              JSON.stringify(
+                createSignedManifest(
+                  'https://api.example.com',
+                  publishCalls === 2 ? '1.1.0' : '2.0.0',
+                  shaV1,
+                  signing,
+                ),
+              ),
+              { status: 200 },
+            ),
+        },
       ),
-    ).toBe(true);
-    expect(
-      jsonAssetProblems.some(
-        (line) => line.includes('linux-x64') && line.includes('7b 22'),
+    ).rejects.toThrow(
+      new RegExp(
+        `channel reports commit ${shaV1} for 2\\.0\\.0 after publishing ${shaV2}`,
       ),
-    ).toBe(true);
-
-    // Empty body reports <empty>
-    const emptyBodyProblems = artifactDeliveryProblems({
-      manifest,
-      expectedName: 'example-cli',
-      measurements: new Map([
-        [
-          assetUrl,
-          {
-            status: 200,
-            contentType: 'application/octet-stream',
-            headBytes: new Uint8Array(),
-          },
-        ],
-      ]),
-    });
-    expect(emptyBodyProblems.some((line) => line.includes('<empty>'))).toBe(true);
-
-    // 404 asset reported naming linux-x64
-    const notFoundProblems = artifactDeliveryProblems({
-      manifest,
-      expectedName: 'example-cli',
-      measurements: new Map([
-        [
-          assetUrl,
-          { status: 404, contentType: 'text/plain', headBytes: new Uint8Array() },
-        ],
-      ]),
-    });
-    expect(
-      notFoundProblems.some((line) => line.includes('linux-x64') && line.includes('404')),
-    ).toBe(true);
-
-    const gzipMeasured = new Map([
-      [
-        assetUrl,
-        { status: 200, contentType: 'application/gzip', headBytes: GZIP_PAYLOAD },
-      ],
-    ]);
-    expect(
-      artifactDeliveryProblems({
-        manifest,
-        expectedName: 'other-cli',
-        measurements: gzipMeasured,
-      }),
-    ).toContain(
-      'manifest artifact name mismatch: expected other-cli, received example-cli',
     );
-    expect(
-      artifactDeliveryProblems({
-        manifest: {
-          ...manifest,
-          assets: manifest.assets.map((asset) => ({ ...asset, compression: 'none' })),
-        },
-        expectedName: 'example-cli',
-        measurements: gzipMeasured,
-      }),
-    ).toContain('linux-x64: compression is none, expected gzip');
-    expect(
-      artifactDeliveryProblems({
-        manifest,
-        expectedName: 'example-cli',
-        measurements: new Map(),
-      }),
-    ).toContain(`linux-x64: missing HTTP measurement for ${assetUrl}`);
-    const invalid = artifactDeliveryProblems({
-      manifest: { name: 'example-cli' },
-      expectedName: 'example-cli',
-      measurements: gzipMeasured,
-    });
-    expect(invalid).toHaveLength(1);
-    expect(invalid[0]).toStartWith('invalid manifest:');
-  });
+    expect(publishCalls).toBe(3);
 
-  test('live HTTP delivery probe lifecycle: activation publishes, rollback/recovery do not, and error modes fail closed', async () => {
-    const root = await temp('artifact-delivery-http-');
-    const { bareRepo, shaV1, shaV2 } = await createBareRepoFixture(root);
-    const releaseRoot = path.join(root, 'release');
-    const distributionDir = path.join(root, 'dist');
-    await mkdir(releaseRoot, { recursive: true });
-    await mkdir(distributionDir, { recursive: true });
-
-    const signing = createSigningPair();
-
-    type ServerMode =
-      | 'published-v1'
-      | 'published-v2'
-      | 'unpublished-503'
-      | 'other-503'
-      | 'json-asset'
-      | 'non-gzip-asset'
-      | 'missing-asset'
-      | 'chunked-1byte'
-      | 'stall-manifest'
-      | 'stall-asset';
-
-    let mode: ServerMode = 'published-v1';
-
-    const server = Bun.serve({
-      port: 0,
-      hostname: '127.0.0.1',
-      async fetch(request) {
-        const url = new URL(request.url);
-        const origin = url.origin;
-
-        if (url.pathname === '/cli/channels/stable/manifest.json') {
-          if (mode === 'stall-manifest') {
-            // sleeps: simulate an unresponsive manifest endpoint so the delivery timeout fires.
-            await Bun.sleep(500);
-            return new Response('late', { status: 200 });
-          }
-          if (mode === 'unpublished-503') {
-            return new Response('CLI_CHANNEL_UNPUBLISHED', { status: 503 });
-          }
-          if (mode === 'other-503') {
-            return new Response('upstream overloaded', { status: 503 });
-          }
-          const version = mode === 'published-v1' ? '1.0.0' : '1.1.0';
-          const commit = mode === 'published-v1' ? shaV1 : shaV2;
-          return new Response(
-            JSON.stringify(createSignedManifest(origin, version, commit, signing)),
-            { status: 200, headers: { 'content-type': 'application/json' } },
-          );
-        }
-
-        if (url.pathname === '/cli/channels/stable/example-cli-linux-x64.gz') {
-          if (mode === 'stall-asset') {
-            const stalled = new ReadableStream<Uint8Array>({
-              async start(controller) {
-                // sleeps: hold asset body open after 200 headers so the asset timeout aborts the read.
-                await Bun.sleep(500);
-                controller.close();
-              },
-            });
-            return new Response(stalled, {
-              status: 200,
-              headers: { 'content-type': 'application/gzip' },
-            });
-          }
-          if (mode === 'missing-asset') {
-            return new Response('not found', { status: 404 });
-          }
-          if (mode === 'json-asset') {
-            return new Response('{"error":"not an archive"}', {
-              status: 200,
-              headers: { 'content-type': 'application/json' },
-            });
-          }
-          if (mode === 'non-gzip-asset') {
-            return new Response(new Uint8Array([0x50, 0x4b, 0x03, 0x04]), {
-              status: 200,
-              headers: { 'content-type': 'application/octet-stream' },
-            });
-          }
-          if (mode === 'chunked-1byte') {
-            const stream = new ReadableStream<Uint8Array>({
-              start(controller) {
-                controller.enqueue(new Uint8Array([0x1f]));
-                controller.enqueue(new Uint8Array([0x8b]));
-                controller.enqueue(new Uint8Array([0x08]));
-                controller.close();
-              },
-            });
-            return new Response(stream, {
-              status: 200,
-              headers: { 'content-type': 'application/gzip' },
-            });
-          }
-          return new Response(GZIP_PAYLOAD, {
-            status: 200,
-            headers: { 'content-type': 'application/gzip' },
-          });
-        }
-
-        return new Response('not found', { status: 404 });
-      },
-    });
-
-    try {
-      const origin = server.url.origin;
-      const manifestUrl = `${origin}/cli/channels/stable/manifest.json`;
-      const assetUrl = `${origin}/cli/channels/stable/example-cli-linux-x64.gz`;
-
-      // 1-byte chunks are assembled into 2 opening magic bytes
-      mode = 'chunked-1byte';
-      const measured = await measureArtifactAsset(assetUrl);
-      expect(measured.status).toBe(200);
-      expect(Array.from(measured.headBytes)).toEqual([0x1f, 0x8b]);
-
-      // Matching vs non-matching 503
-      mode = 'unpublished-503';
-      expect(
-        await verifyArtifactDelivery({
-          manifestUrl,
-          expectedName: 'example-cli',
-          label: 'CLI',
-          unpublishedState: { status: 503, bodyIncludes: 'CLI_CHANNEL_UNPUBLISHED' },
-        }),
-      ).toBe('unpublished');
-
-      mode = 'other-503';
-      await expect(
-        verifyArtifactDelivery({
-          manifestUrl,
-          expectedName: 'example-cli',
-          label: 'CLI',
-          unpublishedState: { status: 503, bodyIncludes: 'CLI_CHANNEL_UNPUBLISHED' },
-        }),
-      ).rejects.toThrow(/manifest returned 503, expected 200/);
-
-      // JSON asset, non-gzip asset, 404 asset fail closed naming linux-x64
-      mode = 'json-asset';
-      await expect(
-        verifyArtifactDelivery({
-          manifestUrl,
-          expectedName: 'example-cli',
-          label: 'CLI',
+    // Pre-publish read enforces channel.trust so a forged live manifest cannot spoof `current`
+    await expect(
+      publishDeployedArtifact(
+        baseContext(shaV2),
+        {
+          ...channel,
           trust: signing.trust,
-        }),
-      ).rejects.toThrow(/linux-x64.*JSON/);
-
-      mode = 'non-gzip-asset';
-      await expect(
-        verifyArtifactDelivery({
-          manifestUrl,
-          expectedName: 'example-cli',
-          label: 'CLI',
-          trust: signing.trust,
-        }),
-      ).rejects.toThrow(/linux-x64.*50 4b/);
-
-      mode = 'missing-asset';
-      await expect(
-        verifyArtifactDelivery({
-          manifestUrl,
-          expectedName: 'example-cli',
-          label: 'CLI',
-          trust: signing.trust,
-        }),
-      ).rejects.toThrow(/linux-x64.*404/);
-
-      // Stalled manifest and stalled asset abort promptly under short timeouts
-      mode = 'stall-manifest';
-      await expect(
-        verifyArtifactDelivery({
-          manifestUrl,
-          expectedName: 'example-cli',
-          label: 'CLI',
-          manifestTimeoutMs: 50,
-        }),
-      ).rejects.toThrow(/failed to read manifest/);
-
-      mode = 'stall-asset';
-      await expect(
-        verifyArtifactDelivery({
-          manifestUrl,
-          expectedName: 'example-cli',
-          label: 'CLI',
-          assetTimeoutMs: 50,
-        }),
-      ).rejects.toThrow(/failed to read archive/);
-
-      // Probe lifecycle with publication hook
-      let publishInvocations = 0;
-      const channel: ReleaseArtifactChannel = defineReleaseArtifactChannel({
-        id: 'cli',
-        artifactName: 'example-cli',
-        label: 'CLI',
-        manifestUrl,
-        readDeployedCommit: async () => shaV1,
-        versionAt: async (sha) => (sha === shaV1 ? '1.0.0' : '1.1.0'),
-        manualRecovery: 'bun run cli:publish',
-        unpublishedState: { status: 503, bodyIncludes: 'CLI_CHANNEL_UNPUBLISHED' },
-        trust: signing.trust,
-        publication: {
-          baseUrl: origin,
-          distributionDir,
-          command: ['bun', 'run', 'cli:publish'],
+          versionAt: async () => '2.0.0',
         },
-      });
-
-      const makeProbeContext = (
-        sha: string,
-        activation: ReleaseProbeContext['activation'],
-      ): ReleaseProbeContext => ({
-        sha,
-        releaseRoot,
-        stateRoot: root,
-        environment: {},
-        processBindings: {},
-        activation,
-        project: {
-          ...portableProject,
-          repositoryRoot: bareRepo,
+        {
+          fetch: async () =>
+            new Response(
+              JSON.stringify({
+                ...createSignedManifest(
+                  'https://api.example.com',
+                  '1.0.0',
+                  shaV2,
+                  signing,
+                ),
+                version: '2.0.0',
+              }),
+              { status: 200 },
+            ),
         },
-      });
-
-      // Activation on lagged channel publishes and passes
-      mode = 'published-v1';
-      const probe = createArtifactDeliveryProbe({
-        id: 'cli-delivery',
-        channel,
-        publish: async () => {
-          publishInvocations += 1;
-          mode = 'published-v2';
-          return { kind: 'publish', reason: 'published 1.1.0' };
-        },
-      });
-      expect(probe.phase).toBe('public');
-
-      await probe.verify(
-        makeProbeContext(shaV2, {
-          invocationId: null,
-          attemptId: '00000000-0000-4000-8000-000000000001',
-          activationId: '00000000-0000-4000-8000-000000000002',
-          sha: shaV2,
-          purpose: 'activation',
-        }),
-      );
-      expect(publishInvocations).toBe(1);
-      expect(String(mode)).toBe('published-v2');
-
-      // Rollback to older shaV1 neither publishes nor fails the newer v2 channel
-      await probe.verify(
-        makeProbeContext(shaV1, {
-          invocationId: null,
-          attemptId: '00000000-0000-4000-8000-000000000003',
-          activationId: '00000000-0000-4000-8000-000000000004',
-          sha: shaV1,
-          purpose: 'rollback',
-        }),
-      );
-      expect(publishInvocations).toBe(1);
-
-      // Recovery, missing activation, and mismatched activation.sha do NOT publish
-      await probe.verify(
-        makeProbeContext(shaV2, {
-          invocationId: null,
-          attemptId: '00000000-0000-4000-8000-000000000005',
-          activationId: '00000000-0000-4000-8000-000000000006',
-          sha: shaV2,
-          purpose: 'recovery',
-        }),
-      );
-      await probe.verify(makeProbeContext(shaV2, null));
-      await probe.verify(
-        makeProbeContext(shaV2, {
-          invocationId: null,
-          attemptId: '00000000-0000-4000-8000-000000000007',
-          activationId: '00000000-0000-4000-8000-000000000008',
-          sha: shaV1,
-          purpose: 'activation',
-        }),
-      );
-      expect(publishInvocations).toBe(1);
-
-      // Empty channel after activation publication fails explicitly
-      mode = 'unpublished-503';
-      const emptyAfterPublishProbe = createArtifactDeliveryProbe({
-        id: 'cli-delivery',
-        channel,
-        publish: async () => ({ kind: 'publish', reason: 'noop' }),
-      });
-      await expect(
-        emptyAfterPublishProbe.verify(
-          makeProbeContext(shaV2, {
-            invocationId: null,
-            attemptId: '00000000-0000-4000-8000-000000000009',
-            activationId: '00000000-0000-4000-8000-000000000010',
-            sha: shaV2,
-            purpose: 'activation',
-          }),
-        ),
-      ).rejects.toThrow(/channel is empty after publication/);
-
-      // A manifest the channel does not serve is refused, not read as empty
-      await expect(
-        verifyArtifactDelivery({
-          manifestUrl: `${origin}/cli/channels/missing/manifest.json`,
-          expectedName: 'example-cli',
-          label: 'CLI',
-          unpublishedState: { status: 503, bodyIncludes: 'CLI_CHANNEL_UNPUBLISHED' },
-        }),
-      ).rejects.toThrow(/manifest returned 404, expected 200/);
-
-      // One declared deadline covers the manifest and every asset together
-      mode = 'stall-asset';
-      await expect(
-        verifyArtifactDelivery({
-          manifestUrl,
-          expectedName: 'example-cli',
-          label: 'CLI',
-          deadlineMs: 50,
-        }),
-      ).rejects.toThrow(/failed to read archive/);
-
-      // The probe runs after the probes it names, and a failed publication names its recovery
-      mode = 'published-v1';
-      const ordered = createArtifactDeliveryProbe({
-        id: 'cli-delivery',
-        channel,
-        dependsOn: ['public-api'],
-        process: 'api',
-        publish: async () => {
-          throw new Error('publisher exited 1');
-        },
-      });
-      expect(ordered.dependsOn).toEqual(['public-api']);
-      expect(ordered.process).toBe('api');
-      await expect(
-        ordered.verify(
-          makeProbeContext(shaV2, {
-            invocationId: null,
-            attemptId: '00000000-0000-4000-8000-000000000011',
-            activationId: '00000000-0000-4000-8000-000000000012',
-            sha: shaV2,
-            purpose: 'activation',
-          }),
-        ),
-      ).rejects.toThrow(
-        `cli-delivery: publication of ${shaV2} failed; finish it with: bun run cli:publish`,
-      );
-    } finally {
-      server.stop(true);
-    }
+      ),
+    ).rejects.toThrow(/manifest signature rejected/);
+    expect(publishCalls).toBe(3);
   });
 });

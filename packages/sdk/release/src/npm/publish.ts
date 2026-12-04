@@ -4,17 +4,20 @@ import { fileSha256 } from '../../../src/file-sha256.ts';
 import { formatNpmCommandOutput } from '../foreign-text/npm.ts';
 import { runNpmFiniteCommand } from './command-runner.ts';
 import {
-  assertUniqueSubjects,
   type NpmPublicationDependencies,
   NpmPublicationError,
   type PublishTrustedNpmResult,
   PublishTrustedNpmResultSchema,
-  readSealedPackageArchive,
-  resolveTrustedNpmSource,
   type TrustedNpmPackageSubject,
   type TrustedNpmSource,
 } from './contracts.ts';
-import { inspectResolvedRegistryPackage, waitForNpmVisibility } from './registry.ts';
+import {
+  assertUniqueSubjects,
+  readSealedPackageArchive,
+  resolveTrustedNpmSource,
+} from './package-archive.ts';
+import { inspectResolvedRegistryPackage } from './registry.ts';
+import { waitForNpmVisibility } from './visibility.ts';
 
 const NPM_PUBLISH_TIMEOUT_MS = 180_000;
 const PRECHECK_HTTP_TIMEOUT_MS = 45_000;

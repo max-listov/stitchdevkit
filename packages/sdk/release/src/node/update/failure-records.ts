@@ -3,6 +3,7 @@ import path from 'node:path';
 import { writeFileAtomic } from 'stitchkit/files';
 import { mkdirExactMode } from '../../../../src/index.ts';
 import type { NodeUpdateStage } from './contract.ts';
+import { formatNodeLoad, isNodeUnderLoad, type NodeLoadSnapshot } from './load-budget.ts';
 
 /** Under a node's state root: one file for each failed update the node still keeps. */
 export const NODE_UPDATE_FAILURES_DIRECTORY = 'node-update-failures';
@@ -22,6 +23,8 @@ export interface NodeUpdateFailure {
   operationId: string;
   fromVersion: string | null;
   targetVersion: string | null;
+  /** Host load measured at failure time, when recorded by the update owner. */
+  load?: NodeLoadSnapshot;
   /** The whole cause, as text for the operator of the node. */
   cause: string;
 }
@@ -54,10 +57,14 @@ export async function recordNodeUpdateFailure(
     directory,
     `${at.replaceAll(':', '-')}.${failure.stage}.${failure.operationId.slice(0, 8)}.log`,
   );
+  const loadLine = failure.load
+    ? `host-load: ${formatNodeLoad(failure.load)} reason=${isNodeUnderLoad(failure.load) ? 'node-load' : 'normal'}`
+    : null;
   await writeFileAtomic(
     file,
     [
       `${at} stage=${failure.stage} operation=${failure.operationId} from=${failure.fromVersion ?? 'none'} target=${failure.targetVersion ?? 'none'}`,
+      ...(loadLine === null ? [] : [loadLine]),
       failure.cause,
     ]
       .join('\n')

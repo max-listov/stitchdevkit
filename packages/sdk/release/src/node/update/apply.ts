@@ -93,33 +93,34 @@ export function nodeSurfaceApply(runtime: string): NodeSurfaceApply {
     await input.beforeSwitch?.();
     input.signal?.throwIfAborted();
     input.onStage?.('install', 'started');
-    const authorityFile = path.join(input.scratchRoot, 'expected-authority.json');
-    if (input.authority)
-      await writeFileAtomic(authorityFile, JSON.stringify(input.authority), {
-        mode: 0o600,
-      });
-    const cancellationFile = path.join(input.scratchRoot, 'cancellation.json');
     let cancellationWrite = Promise.resolve();
     let cancellationWriteError: unknown;
-    const cancel = () => {
-      cancellationWrite = writeFileAtomic(
-        cancellationFile,
-        JSON.stringify(
-          NodeUpdateCancellationSchema.parse({
-            schema: 'node-update-cancellation/v1',
-            requested: true,
-          }),
-        ),
-        { mode: 0o600 },
-      ).catch((error: unknown) => {
-        cancellationWriteError = error;
-      });
-    };
-    input.signal?.addEventListener('abort', cancel, { once: true });
-    if (input.signal?.aborted) cancel();
-    // Controlled cancellation waits for the installer-owned terminal transaction.
+    let cancel: (() => void) | undefined;
     let applied: { ok: boolean; detail: string };
     try {
+      const authorityFile = path.join(input.scratchRoot, 'expected-authority.json');
+      if (input.authority)
+        await writeFileAtomic(authorityFile, JSON.stringify(input.authority), {
+          mode: 0o600,
+        });
+      const cancellationFile = path.join(input.scratchRoot, 'cancellation.json');
+      cancel = () => {
+        cancellationWrite = writeFileAtomic(
+          cancellationFile,
+          JSON.stringify(
+            NodeUpdateCancellationSchema.parse({
+              schema: 'node-update-cancellation/v1',
+              requested: true,
+            }),
+          ),
+          { mode: 0o600 },
+        ).catch((error: unknown) => {
+          cancellationWriteError = error;
+        });
+      };
+      input.signal?.addEventListener('abort', cancel, { once: true });
+      if (input.signal?.aborted) cancel();
+      // Controlled cancellation waits for the installer-owned terminal transaction.
       const installed = await runFiniteCommand({
         argv: [
           runtime,
@@ -139,7 +140,6 @@ export function nodeSurfaceApply(runtime: string): NodeSurfaceApply {
         output: { capture: { maxBytes: 1024 ** 2 } },
         timeoutMs: NODE_UPDATE_INSTALL_TIMEOUT_MS,
       });
-      input.onStage?.('install', 'completed');
       if (installed.exitCode === 130) {
         const terminal = NodeUpdateCancelledInstallSchema.parse(
           JSON.parse(commandText(installed, 'stdout', { trim: false })),
@@ -157,8 +157,9 @@ export function nodeSurfaceApply(runtime: string): NodeSurfaceApply {
             : 'candidate installation failed; installer recovery completed or reported failure',
       };
     } finally {
-      input.signal?.removeEventListener('abort', cancel);
+      if (cancel) input.signal?.removeEventListener('abort', cancel);
       await cancellationWrite;
+      input.onStage?.('install', 'completed');
     }
     if (cancellationWriteError)
       throw new NodeUpdateRefusal('cancellation-request-failed', {

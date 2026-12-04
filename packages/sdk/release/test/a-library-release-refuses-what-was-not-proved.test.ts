@@ -103,9 +103,9 @@ describe('nothing proves a release but what it declares, and nothing proves it w
     await runLibraryStage(declaration(), ctx, 'tag');
     const before = await git(origin, 'rev-parse', 'refs/heads/main');
     await git(root, 'tag', '-f', '-a', 'tools-v0.4.0', '-m', 'moved', 'HEAD^');
-    await expect(runLibraryStage(declaration(), ctx, 'push')).rejects.toThrow(
-      'product-version-tag-moved: refs/tags/tools-v0.4.0',
-    );
+    await expect(
+      runLibraryStage(declaration(), ctx, 'push', { verifyOrigin: async () => {} }),
+    ).rejects.toThrow('product-version-tag-moved: refs/tags/tools-v0.4.0');
     expect(await git(origin, 'rev-parse', 'refs/heads/main')).toBe(before);
     expect(await git(origin, 'tag', '-l')).toBe('v1.0.0');
     await git(
@@ -118,7 +118,7 @@ describe('nothing proves a release but what it declares, and nothing proves it w
       'example tools-v0.4.0',
       'HEAD',
     );
-    await runLibraryStage(declaration(), ctx, 'push');
+    await runLibraryStage(declaration(), ctx, 'push', { verifyOrigin: async () => {} });
     const head = await git(root, 'rev-parse', 'HEAD');
     expect(await git(origin, 'rev-parse', 'refs/heads/main')).toBe(head);
     for (const name of ['v1.2.0', 'tools-v0.4.0'])
@@ -132,9 +132,9 @@ describe('nothing proves a release but what it declares, and nothing proves it w
     const before = await git(origin, 'rev-parse', 'refs/heads/main');
     /* Someone else published the tools tag first, on the previous commit. */
     await git(root, 'push', '--quiet', 'origin', `${before}:refs/tags/tools-v0.4.0`);
-    await expect(runLibraryStage(declaration(), ctx, 'push')).rejects.toThrow(
-      'product-version-git-failed: git push',
-    );
+    await expect(
+      runLibraryStage(declaration(), ctx, 'push', { verifyOrigin: async () => {} }),
+    ).rejects.toThrow('product-version-git-failed: git push');
     expect(await git(origin, 'rev-parse', 'refs/heads/main')).toBe(before);
     expect(await git(origin, 'tag', '-l', 'v1.2.0')).toBe('');
     expect(await git(origin, 'rev-parse', 'refs/tags/tools-v0.4.0')).toBe(before);
@@ -169,6 +169,7 @@ describe('npm publishes from the run the push of each tag started', () => {
                 id: 90,
                 head_sha: sha,
                 head_branch: 'main',
+                event: 'push',
                 status: 'completed',
                 conclusion: 'failure',
               },
@@ -176,6 +177,7 @@ describe('npm publishes from the run the push of each tag started', () => {
                 id: 91,
                 head_sha: sha,
                 head_branch: 'v1.2.0',
+                event: 'push',
                 status: 'completed',
                 conclusion: 'success',
               },
@@ -183,6 +185,7 @@ describe('npm publishes from the run the push of each tag started', () => {
                 id: 92,
                 head_sha: sha,
                 head_branch: 'tools-v0.4.0',
+                event: 'push',
                 status: 'completed',
                 conclusion: 'success',
               },

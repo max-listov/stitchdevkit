@@ -250,10 +250,21 @@ ${await readFile(runner, 'utf8')}`,
         const resultFile = path.join(host.root, 'public-deploy-result.json');
         await writeFile(
           cliFile,
-          `import { defineReleaseDeployConfig, runDeployCli } from ${JSON.stringify(Bun.resolveSync('stitchdevkit/release', import.meta.dir))};
+          `import { defineReleaseDeployConfig, runReleaseProjectCommand } from ${JSON.stringify(Bun.resolveSync('stitchdevkit/release', import.meta.dir))};
 import { project } from ${JSON.stringify(path.join(host.projectRoot, 'scripts/project.ts'))};
-const result = await runDeployCli(defineReleaseDeployConfig({ ...${JSON.stringify(host.config)}, project }), Bun.argv.slice(2));
-await Bun.write(${JSON.stringify(resultFile)}, JSON.stringify(result));
+const releaseDeployConfig = defineReleaseDeployConfig({ ...${JSON.stringify(host.config)}, project });
+await runReleaseProjectCommand({
+  declaration: {
+    releaseDeployConfig,
+    deployObserver: {
+      terminal: async (result) => {
+        await Bun.write(${JSON.stringify(resultFile)}, JSON.stringify(result));
+      },
+    },
+  },
+  projectRoot: releaseDeployConfig.projectRoot,
+  args: ['deploy', ...Bun.argv.slice(2)],
+});
 `,
         );
         const selected = calendar ? ['--component', 'backend', '--component', 'web'] : [];

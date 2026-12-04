@@ -1,12 +1,13 @@
 import { readFile } from 'node:fs/promises';
 import { z } from 'zod';
-import { ambientEnvironmentWith, type CommandEnvironment } from '../../../src/index.ts';
+import { ambientEnvironmentWithoutInspector } from '../../../src/command.ts';
+import type { CommandEnvironment } from '../../../src/index.ts';
 import { openRunProgress } from '../../../src/run-progress.ts';
 import type { RunProgressKind } from '../../../src/run-progress-contract.ts';
 import { passportProjectOf } from '../product/passport-project.ts';
 import { withNamedRun } from '../run/named-run.ts';
 import type { NodeRunWait } from './run-line.ts';
-import { withNodeRunPlace } from './run-place.ts';
+import { runPlaceEnvironment, withNodeRunPlace } from './run-place.ts';
 import { runNodeRunCommand } from './run-place-command.ts';
 
 const RunStepPlanSchema = z.strictObject({
@@ -28,7 +29,7 @@ function mergeCommandEnvironment(
   extra: Readonly<Record<string, string>>,
 ): CommandEnvironment {
   if (Object.keys(extra).length === 0) return base;
-  if (base === 'ambient') return ambientEnvironmentWith(extra);
+  if (base === 'ambient') return ambientEnvironmentWithoutInspector(extra);
   return { declared: { ...base.declared, ...extra } };
 }
 
@@ -141,6 +142,9 @@ export async function runStepPlanInNodePlace(input: {
         ...(input.namedRunDirectory === undefined
           ? {}
           : { directory: input.namedRunDirectory }),
+        ...(input.deps?.ambientEnvironment === undefined
+          ? {}
+          : { ambientEnvironment: input.deps.ambientEnvironment }),
       },
       ({ environment }) =>
         executeStepsWithProgress({
@@ -167,14 +171,14 @@ export async function runStepPlanInNodePlace(input: {
     ...(input.wait ? { wait: input.wait } : {}),
     report: input.report,
     ...(input.deps ? { deps: input.deps } : {}),
-    inside: () =>
+    inside: (held) =>
       executeStepsWithProgress({
         plan: input.plan,
         kind: input.kind,
         label: input.label,
         projectId: project,
         wrapper: [],
-        environment: ambientEnvironmentWith({}),
+        environment: runPlaceEnvironment(held, {}, input.deps?.ambientEnvironment),
         ...(input.progressRoot ? { progressRoot: input.progressRoot } : {}),
         report: input.report,
         execute,

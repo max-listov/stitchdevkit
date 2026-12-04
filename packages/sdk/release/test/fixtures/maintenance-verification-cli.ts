@@ -9,9 +9,9 @@ import {
   defineReleaseProject,
   type ReleaseDatabaseCapability,
   type ReleaseProcessSupervisor,
-  runReleaseEngineCli,
 } from '../../src/index.ts';
 import { ProcessActivationFailure } from '../../src/process/process-activation.ts';
+import { runReleaseEngineCli } from '../../src/runner/runner.ts';
 import {
   MaintenanceFixtureConfigurationSchema,
   MaintenanceFixtureStateSchema,

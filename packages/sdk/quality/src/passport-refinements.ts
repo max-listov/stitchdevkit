@@ -5,6 +5,7 @@ import type {
   PairedSourceSchema,
 } from './passport-declared-schema.ts';
 import { PRIVATE_OFFER_FIELDS } from './passport-offer.ts';
+import { declaredRepositoryPolicy } from './passport-policy.ts';
 import type {
   RepositoryPolicySchema,
   RepositoryRoleSchema,
@@ -39,23 +40,32 @@ interface RefinablePassport {
 }
 
 /**
- * The repositories a declaration that is not private may name in `pairedRepos`, by what it says
- * it is. A public source names only public ones; a client's source may also name its own client
- * sources; a declaration that says neither is judged as public, because an absent policy is not
- * an answer and the pair it names is published with it.
+ * The repositories a declaration that is not private may name in `pairedRepos`.
+ * Any non-private declaration (including a public source or a declaration omitting `policy`)
+ * may disclose only `public-source` pairs, because naming another repository publishes it
+ * alongside the declaration. During the one-release catalog migration window, legacy client
+ * passports still carrying `identity.policy: "client-source"` remain allowed to name
+ * `client-source` peers as well.
  */
 function disclosablePairPolicies(
-  policy: z.infer<typeof RepositoryPolicySchema> | undefined,
+  declaration: RefinablePassport,
+  allowLegacyClientSourcePolicy: boolean,
 ): readonly z.infer<typeof RepositoryPolicySchema>[] {
-  return policy === 'client-source'
-    ? ['public-source', 'client-source']
-    : ['public-source'];
+  if (allowLegacyClientSourcePolicy && declaration.identity.policy === 'client-source') {
+    return ['public-source', 'client-source'];
+  }
+  return ['public-source'];
+}
+
+export interface RefinePassportOptions {
+  allowLegacyClientSourcePolicy?: boolean;
 }
 
 /** What both readers refuse beyond the shape: a repository and a catalog judge these alike. */
 export function refinePassport(
   declaration: RefinablePassport,
   context: z.RefinementCtx,
+  options: RefinePassportOptions = {},
 ): void {
   if (
     declaration.identity.role === 'source' ||
@@ -110,9 +120,7 @@ export function refinePassport(
    * it a private half — because an absent policy is not an answer and a guess
    * here publishes what the product thinks of itself.
    */
-  const isPrivate =
-    declaration.identity.policy === 'own-private' ||
-    (declaration.identity.policy === undefined && declaration.source !== undefined);
+  const isPrivate = declaredRepositoryPolicy(declaration) === 'own-private';
   for (const field of PRIVATE_OFFER_FIELDS) {
     if (isPrivate || declaration.domain?.offer?.[field] === undefined) continue;
     context.addIssue({
@@ -166,7 +174,10 @@ export function refinePassport(
           'cannot disclose a private-workspace pair in a declaration that is not own-private',
       });
     }
-    const disclosable = disclosablePairPolicies(declaration.identity.policy);
+    const disclosable = disclosablePairPolicies(
+      declaration,
+      options.allowLegacyClientSourcePolicy === true,
+    );
     if (
       !isPrivate &&
       paired.relation !== 'private-workspace' &&

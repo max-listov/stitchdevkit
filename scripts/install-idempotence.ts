@@ -1,5 +1,6 @@
 import path from 'node:path';
 import { commandText, requireExitZero, runFiniteCommand } from 'stitchdevkit';
+import { ambientEnvironmentWithoutInspector } from '../packages/sdk/src/command.ts';
 
 /**
  * Installing must not change a single tracked file.
@@ -39,7 +40,7 @@ requireExitZero(
   await runFiniteCommand({
     argv: ['bun', 'install', '--frozen-lockfile'],
     cwd: root,
-    environment: 'ambient',
+    environment: ambientEnvironmentWithoutInspector(),
     descendants: 'terminate-after-leader',
     output: { capture: { maxBytes: 4 * 1024 * 1024 } },
     timeoutMs: 10 * 60_000,

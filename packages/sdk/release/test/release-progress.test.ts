@@ -123,6 +123,45 @@ describe('release progress stream', () => {
     expect(
       renderReleaseProgress({
         kind: 'release.named',
+        tag: 'v2026.12.03.2',
+        version: '2026.12.03.2',
+        naming: 'bumped',
+        carriedNotesFrom: '2026.12.03.1',
+      }),
+    ).toBe(
+      '→ release named v2026.12.03.2, committed and tagged (carried notes from 2026.12.03.1)',
+    );
+    expect(
+      ReleaseProgressEventSchema.safeParse({
+        schema: 'release-progress/v1',
+        seq: 1,
+        at: '2026-12-03T12:00:00.000Z',
+        invocationId: '0b3f1c8e-6d2a-4f57-9a61-3c1d2e4f5a6b',
+        phase: 'plan',
+        kind: 'release.named',
+        tag: 'v2026.12.03.2',
+        version: '2026.12.03.2',
+        naming: 'bumped',
+        carriedNotesFrom: '2026.12.03.1',
+      }).success,
+    ).toBe(true);
+    expect(
+      ReleaseProgressEventSchema.safeParse({
+        schema: 'release-progress/v1',
+        seq: 1,
+        at: '2026-12-03T12:00:00.000Z',
+        invocationId: '0b3f1c8e-6d2a-4f57-9a61-3c1d2e4f5a6b',
+        phase: 'plan',
+        kind: 'release.named',
+        tag: 'v2026.12.03.2',
+        version: '2026.12.03.2',
+        naming: 'bumped',
+        carriedNotesFrom: '',
+      }).success,
+    ).toBe(false);
+    expect(
+      renderReleaseProgress({
+        kind: 'release.named',
         tag: 'v1.2.3',
         version: '1.2.3',
         naming: 'current',

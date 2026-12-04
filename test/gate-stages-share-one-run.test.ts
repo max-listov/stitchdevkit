@@ -9,10 +9,10 @@ import {
   type NodeRunPlace,
   nodeRunHeadroomRefusal,
   takeNodeRunPlace,
-} from '../packages/sdk/release/src/node/run-place.ts';
+} from '../packages/sdk/release/src/node/run-place-acquire.ts';
 import { readRunAdmissions } from '../packages/sdk/release/src/run/admission.ts';
 import { NODE_RUN_ENVIRONMENT } from '../packages/sdk/src/node-run-environment.ts';
-import { processIsAlive } from '../packages/sdk/src/run-scratch-processes.ts';
+import { processAlive } from '../packages/sdk/src/os-errno.ts';
 import {
   enterGateRun,
   GATE_WAIT_ENVIRONMENT,
@@ -304,7 +304,7 @@ describe('every entry point of a gate stage takes its place through the one mech
       [
         process.execPath,
         '-e',
-        `import { takeNodeRunPlace } from ${JSON.stringify(path.join(REPOSITORY, 'packages/sdk/release/src/node/run-place.ts'))};console.log(JSON.stringify(await takeNodeRunPlace({ label: 'fixture' })));`,
+        `import { takeNodeRunPlace } from ${JSON.stringify(path.join(REPOSITORY, 'packages/sdk/release/src/node/run-place-acquire.ts'))};console.log(JSON.stringify(await takeNodeRunPlace({ label: 'fixture' })));`,
       ],
       process.cwd(),
       { environmentWith: { DEVKIT_NODE_ROOT: root } },
@@ -607,11 +607,11 @@ describe('the whole of bun run gates is one run in one scope', () => {
         gate.kill('SIGTERM');
         await gate.exited;
 
-        await until(() => !processIsAlive(daemon), 10_000, 'the daemon outlived the run');
+        await until(() => !processAlive(daemon), 10_000, 'the daemon outlived the run');
         expect(await unitState(String(unit))).toContain('LoadState=not-found');
         expect((await readRunAdmissions(admissionRoot)).admissions).toEqual([]);
       } finally {
-        if (processIsAlive(daemon)) process.kill(daemon, 'SIGKILL');
+        if (processAlive(daemon)) process.kill(daemon, 'SIGKILL');
       }
     },
     240_000,

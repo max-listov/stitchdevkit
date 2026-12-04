@@ -41,22 +41,49 @@ function devkit(input: {
 
 type Seams = Omit<LibraryStageSeams, 'messageFile'>;
 const seamsOf = <T extends Seams>(input: T): Seams => {
-  const { candidateSha, git, watch, sleep, published, verifyNpm } = input;
+  const {
+    candidateSha,
+    git,
+    watch,
+    sleep,
+    retryPollMs,
+    verifyOrigin,
+    publish,
+    published,
+    registryFetch,
+    now,
+    npmVisibilityTimeoutMs,
+    npmVisibilityPollIntervalMs,
+    verifyNpm,
+  } = input;
   return {
     ...(candidateSha === undefined ? {} : { candidateSha }),
     ...(git === undefined ? {} : { git }),
     ...(watch === undefined ? {} : { watch }),
     ...(sleep === undefined ? {} : { sleep }),
+    ...(retryPollMs === undefined ? {} : { retryPollMs }),
+    ...(verifyOrigin === undefined ? {} : { verifyOrigin }),
+    ...(publish === undefined ? {} : { publish }),
     ...(published === undefined ? {} : { published }),
+    ...(registryFetch === undefined ? {} : { registryFetch }),
+    ...(now === undefined ? {} : { now }),
+    ...(npmVisibilityTimeoutMs === undefined ? {} : { npmVisibilityTimeoutMs }),
+    ...(npmVisibilityPollIntervalMs === undefined ? {} : { npmVisibilityPollIntervalMs }),
     ...(verifyNpm === undefined ? {} : { verifyNpm }),
   };
 };
 
 export const candidateStage = (
   context: ReleaseContext,
-  input: { messageFile: string | undefined; candidateSha?: string; git?: ReleaseGit },
+  input: {
+    messageFile: string | undefined;
+    candidateSha?: string;
+    git?: ReleaseGit;
+    verifyOrigin?: LibraryStageSeams['verifyOrigin'];
+  },
 ) =>
   runLibraryStage(DEVKIT_LIBRARY, context, 'candidate', {
+    verifyOrigin: async () => {},
     ...seamsOf(input),
     ...(input.messageFile === undefined ? {} : { messageFile: input.messageFile }),
   });
@@ -100,7 +127,10 @@ export const tagStage = (
   );
 
 export const pushStage = (context: ReleaseContext, input: Seams = {}) =>
-  runLibraryStage(DEVKIT_LIBRARY, context, 'push', seamsOf(input));
+  runLibraryStage(DEVKIT_LIBRARY, context, 'push', {
+    verifyOrigin: async () => {},
+    ...seamsOf(input),
+  });
 
 export const githubReleaseStage = (
   context: ReleaseContext,

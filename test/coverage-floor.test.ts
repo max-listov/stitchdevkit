@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { writeFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import {
   COVERAGE_LAYERS,
@@ -16,6 +16,7 @@ import {
   TEST_TIMINGS_OUT_ENVIRONMENT,
   testWorkers,
 } from '../scripts/coverage-test-run.ts';
+import { runProcess } from './fixtures/run-process.ts';
 import { temporaryRoots } from './fixtures/temp-root.ts';
 
 const tempRoot = temporaryRoots();
@@ -346,7 +347,10 @@ test('isolated test environments suppress ambient color, inspector and enclosing
     PATH: '/usr/bin',
     FORCE_COLOR: '1',
     COLORTERM: 'truecolor',
+    BUN_INSPECT: '1',
     BUN_INSPECT_CONNECT_TO: 'ws://127.0.0.1:9229/debug',
+    BUN_INSPECT_NOTIFY: 'unix:///tmp/notify.sock',
+    BUN_INSPECT_PRELOAD: '/tmp/preload.ts',
     DEVKIT_NAMED_RUN: '28ed767c-4ef9-4324-abaf-3aba5e7de4ce',
     KEPT: 'yes',
   };
@@ -357,8 +361,109 @@ test('isolated test environments suppress ambient color, inspector and enclosing
     expect(environment.NO_COLOR).toBe('1');
     expect(environment.FORCE_COLOR).toBeUndefined();
     expect(environment.COLORTERM).toBeUndefined();
+    expect(environment.BUN_INSPECT).toBeUndefined();
     expect(environment.BUN_INSPECT_CONNECT_TO).toBeUndefined();
+    expect(environment.BUN_INSPECT_NOTIFY).toBeUndefined();
+    expect(environment.BUN_INSPECT_PRELOAD).toBeUndefined();
     expect(environment.DEVKIT_NAMED_RUN).toBeUndefined();
     expect(environment.KEPT).toBe('yes');
   }
 });
+
+test('formatPreflight and test/scratch-preload strip inherited Bun inspector variables', async () => {
+  const workspace = await tempRoot('gate-inspector-strip-');
+  const preloadLog = path.join(workspace, 'preload.log');
+  const preloadFile = path.join(workspace, 'preload.ts');
+  const reporter = path.join(workspace, 'report.ts');
+  const preflightOut = path.join(workspace, 'preflight.json');
+  const driver = path.join(workspace, 'driver.ts');
+  const scratchTest = path.join(workspace, 'scratch-probe.test.ts');
+  const scratchOut = path.join(workspace, 'scratch.json');
+  const gatesScript = path.resolve(import.meta.dir, '../scripts/gates.ts');
+  const scratchPreload = path.resolve(import.meta.dir, './scratch-preload.ts');
+
+  await writeFile(
+    preloadFile,
+    `import { appendFileSync } from 'node:fs';\nappendFileSync(${JSON.stringify(preloadLog)}, \`\${process.pid}\\n\`);\n`,
+  );
+  await writeFile(
+    reporter,
+    [
+      "import { writeFileSync } from 'node:fs';",
+      'const target = process.argv[2];',
+      "if (!target) throw new Error('missing output path');",
+      'writeFileSync(target, JSON.stringify({',
+      '  inspect: Bun.env.BUN_INSPECT ?? null,',
+      '  connectTo: Bun.env.BUN_INSPECT_CONNECT_TO ?? null,',
+      '  notify: Bun.env.BUN_INSPECT_NOTIFY ?? null,',
+      '  preload: Bun.env.BUN_INSPECT_PRELOAD ?? null,',
+      '  kept: Bun.env.KEEP_ME ?? null,',
+      '}));',
+    ].join('\n'),
+  );
+  await writeFile(
+    driver,
+    [
+      `import { formatPreflight } from ${JSON.stringify(gatesScript)};`,
+      `const refusal = await formatPreflight(${JSON.stringify(workspace)}, [process.execPath, ${JSON.stringify(reporter)}, ${JSON.stringify(preflightOut)}]);`,
+      'if (refusal !== null) throw new Error(refusal);',
+    ].join('\n'),
+  );
+  await writeFile(
+    scratchTest,
+    [
+      "import { expect, test } from 'bun:test';",
+      "import { writeFileSync } from 'node:fs';",
+      "test('scratch preload clears BUN_INSPECT*', () => {",
+      `  writeFileSync(${JSON.stringify(scratchOut)}, JSON.stringify({`,
+      '    inspect: Bun.env.BUN_INSPECT ?? null,',
+      '    connectTo: Bun.env.BUN_INSPECT_CONNECT_TO ?? null,',
+      '    notify: Bun.env.BUN_INSPECT_NOTIFY ?? null,',
+      '    preload: Bun.env.BUN_INSPECT_PRELOAD ?? null,',
+      '    kept: Bun.env.KEEP_ME ?? null,',
+      '  }));',
+      '  expect(Bun.env.BUN_INSPECT_CONNECT_TO).toBeUndefined();',
+      '});',
+    ].join('\n'),
+  );
+
+  const injected = {
+    KEEP_ME: 'kept',
+    BUN_INSPECT: 'ws://127.0.0.1:0/devkit-test',
+    BUN_INSPECT_CONNECT_TO: `unix://${path.join(workspace, 'stale.sock')}`,
+    BUN_INSPECT_NOTIFY: `unix://${path.join(workspace, 'notify.sock')}`,
+    BUN_INSPECT_PRELOAD: preloadFile,
+  };
+
+  const preflightRun = await runProcess([process.execPath, driver], workspace, {
+    environmentWith: injected,
+    timeoutMs: 30_000,
+  });
+  expect(preflightRun.exitCode, preflightRun.stderr).toBe(0);
+  expect(JSON.parse(await readFile(preflightOut, 'utf8'))).toEqual({
+    inspect: null,
+    connectTo: null,
+    notify: null,
+    preload: null,
+    kept: 'kept',
+  });
+  /* Preload ran once in the outer driver process and in zero spawned preflight children. */
+  expect((await readFile(preloadLog, 'utf8')).trim().split('\n')).toHaveLength(1);
+
+  const scratchRun = await runProcess(
+    [process.execPath, 'test', '--preload', scratchPreload, scratchTest],
+    workspace,
+    {
+      environmentWith: { ...injected, TMPDIR: workspace },
+      timeoutMs: 30_000,
+    },
+  );
+  expect(scratchRun.exitCode, scratchRun.stderr).toBe(0);
+  expect(JSON.parse(await readFile(scratchOut, 'utf8'))).toEqual({
+    inspect: null,
+    connectTo: null,
+    notify: null,
+    preload: null,
+    kept: 'kept',
+  });
+}, 60_000);

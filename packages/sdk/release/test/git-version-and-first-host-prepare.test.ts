@@ -478,7 +478,7 @@ describe('minimum git version across explain, first-host and apps doctor', () =>
         'const boundedRes = await runFiniteCommand({',
         `  argv: ['git', '--version'],`,
         '  cwd: process.cwd(),',
-        `  environment: bounded ? declaredEnvironment(bounded) : 'ambient',`,
+        '  environment: declaredEnvironment(bounded),',
         `  descendants: 'terminate-after-leader',`,
         '  output: { capture: { maxBytes: 4096 } },',
         '  timeoutMs: 10_000,',

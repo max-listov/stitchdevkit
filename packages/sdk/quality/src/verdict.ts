@@ -1,5 +1,6 @@
 import path from 'node:path';
 import packageMetadata from '../../package.json' with { type: 'json' };
+import { lstatOrNull } from '../../src/fs-presence.ts';
 import { DEVKIT_PACKAGE_NAME } from '../../src/package-identity.ts';
 import { readPassport } from './passport.ts';
 import { PASSPORT_FILE } from './passport-schema.ts';
@@ -11,6 +12,7 @@ import { deferredRules, policyFromDeclaration } from './policy-declaration.ts';
 import { findDiffWeakeningFindings } from './semantic-diff-weakening.ts';
 import {
   collectSourceFiles,
+  findCalendarVersionZoneFindings,
   findSemanticFindings,
   type SemanticFinding,
 } from './semantic-policy.ts';
@@ -114,7 +116,18 @@ export async function evaluateQuality(input: { root: string }): Promise<QualityV
       );
   }
   const declaration = policyFromDeclaration(declared);
-  const semanticFindings = findSemanticFindings(files, { root, strictSignals });
+  const scannedSet = new Set(files);
+  const releaseScriptsDir = path.join(root, 'scripts', 'release');
+  const releaseScriptsStat = await lstatOrNull(releaseScriptsDir);
+  const extraReleaseFiles = releaseScriptsStat?.isDirectory()
+    ? (await collectSourceFiles([releaseScriptsDir], { policySources: true }))
+        .filter((file) => !scannedSet.has(file))
+        .sort()
+    : [];
+  const semanticFindings = [
+    ...findSemanticFindings(files, { root, strictSignals }),
+    ...findCalendarVersionZoneFindings(extraReleaseFiles),
+  ];
   const diffFindings = await diffWeakeningOrBoundary(root);
   const findings = [...semanticFindings, ...diffFindings]
     .filter((finding) => declaration?.deferred[finding.rule] === undefined)

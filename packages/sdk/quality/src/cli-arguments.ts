@@ -22,6 +22,9 @@ const FLAGS = [
   '--index',
   '--pages',
   '--trace',
+  '--root',
+  '--source',
+  '--private-keys',
 ];
 /* Valueless switches; listed apart so a flag expecting a value never eats one. */
 const SWITCHES = [

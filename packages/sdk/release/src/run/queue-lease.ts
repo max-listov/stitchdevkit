@@ -14,18 +14,18 @@ export function runHolderLeaseFile(stateRoot: string, admissionId: string): stri
   return path.join(stateRoot, 'run-places', `lease-${z.uuid().parse(admissionId)}.lock`);
 }
 
-/**
- * Hold an exclusive kernel `flock` beside a queue-only run admission for the lifetime of the slot.
- *
- * The kernel releases the lock the instant the process terminates (including `SIGKILL`, even
- * before its parent reaps a zombie), so waiting runs and `readNodeQueue()` can prove a dead holder
- * immediately without Linux cgroups.
- */
-export async function acquireRunHolderLease(
-  stateRoot: string,
-  admissionId: string,
+export function runWaiterLeaseFile(stateRoot: string, waitId: string): string {
+  return path.join(
+    stateRoot,
+    'run-places',
+    `waiter-lease-${z.uuid().parse(waitId)}.lock`,
+  );
+}
+
+async function acquireLeaseFile(
+  file: string,
+  busyPrefix: string,
 ): Promise<() => Promise<void>> {
-  const file = runHolderLeaseFile(stateRoot, admissionId);
   await mkdirExactMode(path.dirname(file), {
     mode: runPlacesDirMode(),
     recursive: true,
@@ -42,7 +42,7 @@ export async function acquireRunHolderLease(
   const flock = await kernelFlock();
   try {
     if (!flock.tryLock(handle.fd, 'exclusive')) {
-      throw new Error(`run-holder-lease-busy: ${file}`);
+      throw new Error(`${busyPrefix}: ${file}`);
     }
   } catch (error) {
     await handle.close();
@@ -61,17 +61,7 @@ export async function acquireRunHolderLease(
   };
 }
 
-/**
- * Probe whether a holder's optional kernel lease is still held:
- * - `'absent'`: no lease file exists (e.g. a cgroup-backed admission); fall back to process probe.
- * - `'held'`: an exclusive lock is active on the lease file.
- * - `'released'`: the lease file exists and a shared probe succeeded, proving the owner is gone.
- */
-export async function probeRunHolderLease(
-  stateRoot: string,
-  admissionId: string,
-): Promise<'held' | 'released' | 'absent'> {
-  const file = runHolderLeaseFile(stateRoot, admissionId);
+async function probeLeaseFile(file: string): Promise<'held' | 'released' | 'absent'> {
   const handle = await orNullWhenAbsent(() =>
     open(file, constants.O_RDONLY | constants.O_NOFOLLOW),
   );
@@ -89,9 +79,66 @@ export async function probeRunHolderLease(
   }
 }
 
+/**
+ * Hold an exclusive kernel `flock` beside a queue-only run admission for the lifetime of the slot.
+ *
+ * The kernel releases the lock the instant the process terminates (including `SIGKILL`, even
+ * before its parent reaps a zombie), so waiting runs and `readNodeQueue()` can prove a dead holder
+ * immediately without Linux cgroups.
+ */
+export async function acquireRunHolderLease(
+  stateRoot: string,
+  admissionId: string,
+): Promise<() => Promise<void>> {
+  return acquireLeaseFile(
+    runHolderLeaseFile(stateRoot, admissionId),
+    'run-holder-lease-busy',
+  );
+}
+
+/**
+ * Probe whether a holder's optional kernel lease is still held:
+ * - `'absent'`: no lease file exists (e.g. a cgroup-backed admission); fall back to process probe.
+ * - `'held'`: an exclusive lock is active on the lease file.
+ * - `'released'`: the lease file exists and a shared probe succeeded, proving the owner is gone.
+ */
+export async function probeRunHolderLease(
+  stateRoot: string,
+  admissionId: string,
+): Promise<'held' | 'released' | 'absent'> {
+  return probeLeaseFile(runHolderLeaseFile(stateRoot, admissionId));
+}
+
 export async function removeRunHolderLease(
   stateRoot: string,
   admissionId: string,
 ): Promise<void> {
   await rm(runHolderLeaseFile(stateRoot, admissionId), { force: true });
+}
+
+/**
+ * Hold an exclusive `O_CLOEXEC` kernel `flock` beside a queue waiter entry so liveness checks
+ * prove active or `SIGKILL`-terminated waiters in microseconds without spawning `ps` under the
+ * shared `run-admissions` lock.
+ */
+export async function acquireRunWaiterLease(
+  stateRoot: string,
+  waitId: string,
+): Promise<() => Promise<void>> {
+  return acquireLeaseFile(runWaiterLeaseFile(stateRoot, waitId), 'run-waiter-lease-busy');
+}
+
+/** Probe whether a queue waiter's optional kernel lease is `'held'`, `'released'`, or `'absent'`. */
+export async function probeRunWaiterLease(
+  stateRoot: string,
+  waitId: string,
+): Promise<'held' | 'released' | 'absent'> {
+  return probeLeaseFile(runWaiterLeaseFile(stateRoot, waitId));
+}
+
+export async function removeRunWaiterLease(
+  stateRoot: string,
+  waitId: string,
+): Promise<void> {
+  await rm(runWaiterLeaseFile(stateRoot, waitId), { force: true });
 }

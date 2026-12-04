@@ -87,6 +87,61 @@ test('a node that could not be asked is unknown, a fault outranks it, and no nod
   });
 });
 
+test('a lagging node with an active update timer reports self-update time instead of a fault', () => {
+  const now = new Date('2026-12-03T13:26:10.000Z');
+  const nextRunAt = '2026-12-03T13:30:00.000Z';
+  const result = interpretSurface({
+    subject: 'apps',
+    readings: [
+      { label: 'publisher', installed: '0.300.0', expected: '0.300.0', present: true },
+      {
+        label: 'workstation',
+        installed: '0.299.0',
+        expected: '0.300.0',
+        present: true,
+        automaticUpdates: {
+          manager: 'launchd',
+          status: 'scheduled',
+          intervalSeconds: 900,
+          nextRunAt,
+        },
+        hold: null,
+        sourceConfigured: true,
+        now,
+      },
+    ],
+  });
+  expect(result.state).toBe('unknown');
+  expect(result.detail).toBe(
+    `workstation 0.299.0 → 0.300.0: will update itself at ${nextRunAt}`,
+  );
+  expect(result.detail).not.toContain('cannot');
+
+  /* Negative control: a held node or one whose timer is inactive stays bad. */
+  const inactive = interpretSurface({
+    subject: 'apps',
+    readings: [
+      {
+        label: 'workstation',
+        installed: '0.299.0',
+        expected: '0.300.0',
+        present: true,
+        automaticUpdates: {
+          manager: 'launchd',
+          status: 'inactive',
+          intervalSeconds: 900,
+          nextRunAt: null,
+        },
+        hold: null,
+        sourceConfigured: true,
+        now,
+      },
+    ],
+  });
+  expect(inactive.state).toBe('bad');
+  expect(inactive.detail).toBe('workstation 0.299.0, expected 0.300.0');
+});
+
 test('one answer carries the link, whether it lands, and that the node answered at all', () => {
   expect(
     interpretNodeAnswer(
@@ -129,7 +184,158 @@ test('the reader asks the publisher locally with privileged sh', async () => {
   expect(lines).toEqual([{ subject: 'apps', state: 'ok', detail: '1.2.3 on publisher' }]);
   expect(calls).toHaveLength(1);
   expect(calls[0]?.argv.slice(0, 2)).toEqual(['sh', '-c']);
+  expect(calls[0]?.argv[2]).toContain('status --json');
   expect(calls[0]?.privileged).toBe(true);
+});
+
+test('readSurfaces populates scheduler, hold, source and lastCheckedAt from devkit status --json', async () => {
+  const nextRunAt = '2026-12-04T15:30:00.000Z';
+  const now = new Date('2026-12-04T15:20:00.000Z');
+  const statusLine = (payload: unknown) => `statusJson=${JSON.stringify(payload)}`;
+
+  /* Scheduled lagging node with configured source and no hold -> unknown + will update itself at <time>. */
+  const scheduledLines = await readSurfaces(
+    async () => ({
+      code: 0,
+      out: [
+        'apps=/usr/local/lib/stitchdevkit/apps/0.300.0',
+        'appsPresent=/usr/local/lib/stitchdevkit/apps/0.300.0',
+        statusLine({
+          schema: 'node-update-status/v1',
+          automaticUpdates: {
+            manager: 'systemd',
+            unit: '/etc/systemd/system/stitchdevkit-apps-update.timer',
+            status: 'scheduled',
+            intervalSeconds: 900,
+            nextRunAt,
+            detail: 'The systemd timer is enabled and active.',
+          },
+          hold: null,
+          source: { kind: 'github-releases', repository: 'example/devkit' },
+          lastUpdate: { checkedAt: '2026-12-04T15:15:00.000Z' },
+        }),
+        'answered=yes',
+      ].join('\n'),
+    }),
+    { published: '0.301.0', nodes: [{ label: 'publisher' }], now },
+  );
+  expect(scheduledLines).toEqual([
+    {
+      subject: 'apps',
+      state: 'unknown',
+      detail: `publisher 0.300.0 → 0.301.0: will update itself at ${nextRunAt}`,
+    },
+  ]);
+
+  /* Earlier node omitting nextRunAt still projects systemd cadence from lastUpdate.checkedAt. */
+  const legacyLines = await readSurfaces(
+    async () => ({
+      code: 0,
+      out: [
+        'apps=/usr/local/lib/stitchdevkit/apps/0.300.0',
+        'appsPresent=/usr/local/lib/stitchdevkit/apps/0.300.0',
+        statusLine({
+          schema: 'node-update-status/v1',
+          automaticUpdates: {
+            manager: 'systemd',
+            unit: '/etc/systemd/system/stitchdevkit-apps-update.timer',
+            status: 'scheduled',
+            intervalSeconds: 900,
+            detail: 'The systemd timer is enabled and active.',
+          },
+          hold: null,
+          source: { kind: 'github-releases', repository: 'example/devkit' },
+          lastUpdate: { checkedAt: '2026-12-04T15:14:00.000Z' },
+        }),
+        'answered=yes',
+      ].join('\n'),
+    }),
+    { published: '0.301.0', nodes: [{ label: 'publisher' }], now },
+  );
+  expect(legacyLines).toEqual([
+    {
+      subject: 'apps',
+      state: 'unknown',
+      detail:
+        'publisher 0.300.0 → 0.301.0: will update itself at 2026-12-04T15:29:00.000Z',
+    },
+  ]);
+
+  /* Negative controls: held node, inactive scheduler, missing source, or unparseable statusJson fall back to bad. */
+  const badStatusCases: readonly string[] = [
+    statusLine({
+      schema: 'node-update-status/v1',
+      automaticUpdates: {
+        manager: 'systemd',
+        status: 'scheduled',
+        intervalSeconds: 900,
+        nextRunAt,
+      },
+      hold: { reason: 'inspecting' },
+      source: { kind: 'github-releases', repository: 'example/devkit' },
+      lastUpdate: null,
+    }),
+    statusLine({
+      schema: 'node-update-status/v1',
+      automaticUpdates: {
+        manager: 'systemd',
+        status: 'inactive',
+        intervalSeconds: 900,
+        nextRunAt: null,
+      },
+      hold: null,
+      source: { kind: 'github-releases', repository: 'example/devkit' },
+      lastUpdate: null,
+    }),
+    statusLine({
+      schema: 'node-update-status/v1',
+      automaticUpdates: {
+        manager: 'systemd',
+        status: 'scheduled',
+        intervalSeconds: 900,
+        nextRunAt,
+      },
+      hold: null,
+      source: null,
+      lastUpdate: null,
+    }),
+    'statusJson={broken json',
+    statusLine({ schema: 'wrong-schema/v0' }),
+  ];
+  for (const statusJsonLine of badStatusCases) {
+    const lines = await readSurfaces(
+      async () => ({
+        code: 0,
+        out: [
+          'apps=/usr/local/lib/stitchdevkit/apps/0.300.0',
+          'appsPresent=/usr/local/lib/stitchdevkit/apps/0.300.0',
+          statusJsonLine,
+          'answered=yes',
+        ].join('\n'),
+      }),
+      { published: '0.301.0', nodes: [{ label: 'publisher' }], now },
+    );
+    expect(lines).toEqual([
+      { subject: 'apps', state: 'bad', detail: 'publisher 0.300.0, expected 0.301.0' },
+    ]);
+  }
+
+  /* Unparseable statusJson on an already-current node never fails the surface read. */
+  const currentWithBadJson = await readSurfaces(
+    async () => ({
+      code: 0,
+      out: [
+        'apps=/usr/local/lib/stitchdevkit/apps/0.301.0',
+        'appsPresent=/usr/local/lib/stitchdevkit/apps/0.301.0',
+        'statusJson={not valid json',
+        'answered=yes',
+      ].join('\n'),
+    }),
+    { published: '0.301.0', nodes: [{ label: 'publisher' }], now },
+  );
+  expect(currentWithBadJson).toEqual([
+    { subject: 'apps', state: 'ok', detail: '0.301.0 on publisher' },
+  ]);
 });
 
 test('a node that fails, or prints nothing, is unknown and never a missing surface', async () => {

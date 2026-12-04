@@ -1,4 +1,9 @@
-import { commandText, runFiniteCommand } from '../../../src/index.ts';
+import { MAX_COMMAND_TIMEOUT_MS } from '../../../src/command.ts';
+import {
+  commandText,
+  overranCommandBound,
+  runFiniteCommand,
+} from '../../../src/index.ts';
 import { REPOSITORY_CONTENT_MAX_BYTES } from '../engine/command.ts';
 import type { ReleaseUnit } from '../release/unit-contract.ts';
 
@@ -8,21 +13,35 @@ interface GitResult {
   error: string;
 }
 
+export const DEFAULT_PRODUCT_VERSION_GIT_TIMEOUT_MS = 60_000;
+export const DEFAULT_PRODUCT_VERSION_PUSH_TIMEOUT_MS = 300_000;
+
 export async function runProductVersionGit(
   root: string,
   args: string[],
-  options: { trim?: boolean } = {},
+  options: { trim?: boolean; timeoutMs?: number } = {},
 ): Promise<GitResult> {
-  const result = await runFiniteCommand({
-    argv: ['git', ...args],
-    cwd: root,
-    // The version commit is authored with whatever identity the operator's git configuration
-    // gives; a declared empty environment has no HOME and no configuration to read.
-    environment: 'ambient',
-    descendants: 'terminate-after-leader',
-    output: { capture: { maxBytes: REPOSITORY_CONTENT_MAX_BYTES } },
-    timeoutMs: 60_000,
-  });
+  const timeoutMs = options.timeoutMs ?? DEFAULT_PRODUCT_VERSION_GIT_TIMEOUT_MS;
+  let result: Awaited<ReturnType<typeof runFiniteCommand>>;
+  try {
+    result = await runFiniteCommand({
+      argv: ['git', ...args],
+      cwd: root,
+      // The version commit is authored with whatever identity the operator's git configuration
+      // gives; a declared empty environment has no HOME and no configuration to read.
+      environment: 'ambient',
+      descendants: 'terminate-after-leader',
+      output: { capture: { maxBytes: REPOSITORY_CONTENT_MAX_BYTES } },
+      timeoutMs,
+    });
+  } catch (cause) {
+    if (overranCommandBound(cause, 'timeout'))
+      throw new Error(
+        `product-version-git-timeout: git ${args[0]} timed out after ${timeoutMs} ms`,
+        { cause },
+      );
+    throw cause;
+  }
   if (result.exitCode === null)
     throw new Error(
       `product-version-git-failed: git ${args[0]}: terminated by ${result.signal}`,
@@ -37,7 +56,7 @@ export async function runProductVersionGit(
 export async function productVersionGit(
   root: string,
   args: string[],
-  options: { trim?: boolean } = {},
+  options: { trim?: boolean; timeoutMs?: number } = {},
 ): Promise<string> {
   const result = await runProductVersionGit(root, args, options);
   if (result.code !== 0)
@@ -97,8 +116,22 @@ export async function publishProductVersion(
   branch: string,
   sha: string,
   tags: readonly [string, ...string[]],
-  options?: { resume: () => Promise<void> } | { observe: true },
+  options?:
+    | { resume: () => Promise<void>; pushTimeoutMs?: number }
+    | { observe: true }
+    | { pushTimeoutMs?: number },
 ): Promise<void> {
+  const pushTimeoutMs =
+    options && 'pushTimeoutMs' in options ? options.pushTimeoutMs : undefined;
+  if (
+    pushTimeoutMs !== undefined &&
+    (!Number.isSafeInteger(pushTimeoutMs) ||
+      pushTimeoutMs <= 0 ||
+      pushTimeoutMs > MAX_COMMAND_TIMEOUT_MS)
+  )
+    throw new Error(
+      `product-version-push-timeout-invalid: pushTimeoutMs must be an integer between 1 and ${MAX_COMMAND_TIMEOUT_MS} ms (got ${String(pushTimeoutMs)})`,
+    );
   const remotes = (await productVersionGit(root, ['remote'])).split('\n');
   if (!remotes.includes('origin')) {
     if (options && 'observe' in options)
@@ -122,7 +155,7 @@ export async function publishProductVersion(
     tagged.push({ ref, object });
   }
   let branchSource = sha;
-  if (options) {
+  if (options && ('observe' in options || 'resume' in options)) {
     const refs = (
       await productVersionGit(root, [
         'ls-remote',
@@ -173,12 +206,16 @@ export async function publishProductVersion(
     if (publishedBranch === branchSource && tagsMatch) return;
     await options.resume();
   }
-  await productVersionGit(root, [
-    'push',
-    '--quiet',
-    '--atomic',
-    'origin',
-    `${branchSource}:${branchRef}`,
-    ...tagged.map((tag) => `${tag.object}:${tag.ref}`),
-  ]);
+  await productVersionGit(
+    root,
+    [
+      'push',
+      '--quiet',
+      '--atomic',
+      'origin',
+      `${branchSource}:${branchRef}`,
+      ...tagged.map((tag) => `${tag.object}:${tag.ref}`),
+    ],
+    { timeoutMs: pushTimeoutMs ?? DEFAULT_PRODUCT_VERSION_PUSH_TIMEOUT_MS },
+  );
 }

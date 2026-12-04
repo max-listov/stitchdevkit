@@ -4,6 +4,7 @@ import { DEVKIT_PACKAGE_NAME, WorkspacePackageSchema } from 'stitchdevkit';
 import { runPackagedCommand } from './packaged-command.ts';
 
 type Probe = { args: string[]; exitCode: number; evidence: string };
+type SubcommandProbe = Probe & { command: string };
 /** The commands a consumer's `node_modules/.bin` holds; the node's own programs are not among them. */
 const probes: Record<string, Probe> = {
   'devkit-doctor': {
@@ -52,7 +53,22 @@ const probes: Record<string, Probe> = {
     exitCode: 0,
     evidence: 'Usage: devkit-artifact-gate',
   },
+  'devkit-land': {
+    args: ['--help'],
+    exitCode: 0,
+    evidence: 'Usage: devkit-land',
+  },
 };
+
+/** Additional side-effect-free subcommand probes exercised after the 1:1 bin map check. */
+const subcommandProbes: readonly SubcommandProbe[] = [
+  {
+    command: 'devkit-quality',
+    args: ['client-source-names', '--help'],
+    exitCode: 0,
+    evidence: 'Usage: devkit-quality client-source-names',
+  },
+];
 
 /** POSIX PATH execution exercises the interpreter contract; `bun file` hides it. */
 export function runInstalledCli(cwd: string, name: string, args: string[]) {
@@ -100,6 +116,20 @@ export async function runPackagedCliSmoke(consumerRoot: string): Promise<void> {
   }
   if (observed.size !== Object.keys(probes).length)
     throw new Error('Packed CLI probes include a command no longer shipped');
+  for (const probe of subcommandProbes) {
+    if (!observed.has(probe.command))
+      throw new Error(
+        `Packed CLI subcommand probe targets unshipped command: ${probe.command}`,
+      );
+    const result = await runInstalledCli(consumerRoot, probe.command, probe.args);
+    if (
+      result.exitCode !== probe.exitCode ||
+      !`${result.stdout}\n${result.stderr}`.includes(probe.evidence)
+    )
+      throw new Error(
+        `Packed CLI ${probe.command} ${probe.args.join(' ')} did not reach its command contract (${result.exitCode}): ${result.stdout}\n${result.stderr}`,
+      );
+  }
 }
 
 /**

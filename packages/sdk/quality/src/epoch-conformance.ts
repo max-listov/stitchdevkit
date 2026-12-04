@@ -16,6 +16,7 @@ import {
 } from './epoch-participants.ts';
 import { epochJournalVocabulary } from './epoch-vocabulary.ts';
 import { readPassport } from './passport.ts';
+import { declaredRepositoryPolicy } from './passport-policy.ts';
 
 /**
  * Conformance of a repository's epoch journals.
@@ -211,7 +212,7 @@ export async function inspectEpochJournals(
     findings.push(
       ...inspectEpochJournalParticipants({
         journal,
-        policy: passport?.identity.policy,
+        policy: passport === null ? undefined : declaredRepositoryPolicy(passport),
         since: passport?.rules?.epochParticipantSince,
         sessionNameSince: passport?.rules?.participantSessionNameSince,
         modelRequiredSince: passport?.rules?.participantModelRequiredSince,

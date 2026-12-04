@@ -1,5 +1,18 @@
 /** Import boundaries, declared requirements, trace verification, owner history, raw artifacts and repository content evidence. */
 export {
+  type ClientSourceNameFinding,
+  type ClientSourceNameFindingKind,
+  ClientSourceNameFindingKindSchema,
+  ClientSourceNameFindingSchema,
+  type ClientSourceNamesReport,
+  ClientSourceNamesReportSchema,
+  type DerivedPrivateNames,
+  DerivedPrivateNamesSchema,
+  derivePrivateSourceNames,
+  findPairedSourceCheckout,
+  inspectClientSourceNames,
+} from './client-source-names.ts';
+export {
   type DeclaredRequirementOutcome,
   type DeclaredRequirementReport,
   describeDeclaredRequirements,

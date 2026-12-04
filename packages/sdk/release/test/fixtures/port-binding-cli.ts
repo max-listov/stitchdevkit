@@ -1,5 +1,5 @@
 import { readFile } from 'node:fs/promises';
-import { runReleaseEngineCli } from '../../src/index.ts';
+import { runReleaseEngineCli } from '../../src/runner/runner.ts';
 import { PortBindingFixtureSchema, portBindingProject } from './port-binding-config.ts';
 
 const file = Bun.env.DEVKIT_PORT_FIXTURE;

@@ -68,6 +68,33 @@ describe('the payload command carries exactly what the manifest declared', () =>
       throw new Error('test-ambient-environment-is-declared');
     expect(ambient.declared.GUARD_CASE).toBe('declared');
     expect(ambient.declared.PATH).toBe(Bun.env.PATH);
+
+    const syntheticAmbient = {
+      PATH: '/usr/bin',
+      KEEP_ME: 'kept',
+      BUN_INSPECT: '1',
+      BUN_INSPECT_CONNECT_TO: 'unix:///tmp/stale.sock',
+      BUN_INSPECT_NOTIFY: 'unix:///tmp/notify.sock',
+      BUN_INSPECT_PRELOAD: '/tmp/preload.ts',
+    };
+    const stripped = guardPayloadSpec(manifest, signal, syntheticAmbient).environment;
+    if (typeof stripped === 'string') throw new Error('expected declared environment');
+    expect(stripped.declared.KEEP_ME).toBe('kept');
+    expect(stripped.declared.BUN_INSPECT).toBeUndefined();
+    expect(stripped.declared.BUN_INSPECT_CONNECT_TO).toBeUndefined();
+    expect(stripped.declared.BUN_INSPECT_NOTIFY).toBeUndefined();
+    expect(stripped.declared.BUN_INSPECT_PRELOAD).toBeUndefined();
+
+    manifest.payload.env = {
+      GUARD_CASE: 'declared',
+      BUN_INSPECT_CONNECT_TO: 'ws://127.0.0.1:9229/explicit',
+    };
+    const overridden = guardPayloadSpec(manifest, signal, syntheticAmbient).environment;
+    if (typeof overridden === 'string') throw new Error('expected declared environment');
+    expect(overridden.declared.BUN_INSPECT_CONNECT_TO).toBe(
+      'ws://127.0.0.1:9229/explicit',
+    );
+    expect(overridden.declared.BUN_INSPECT).toBeUndefined();
   });
 });
 

@@ -1,7 +1,8 @@
 import { describe, expect, test } from 'bun:test';
 import { observeProcessInstance, type ProcessInstance } from 'stitchkit/process';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
-import { takeNodeRunPlace, withNodeRunPlace } from '../src/node/run-place.ts';
+import { withNodeRunPlace } from '../src/node/run-place.ts';
+import { takeNodeRunPlace } from '../src/node/run-place-acquire.ts';
 import { enterNodeRunQueue } from '../src/node/run-policy.ts';
 import { admitRun, readRunAdmissions } from '../src/run/admission.ts';
 import {

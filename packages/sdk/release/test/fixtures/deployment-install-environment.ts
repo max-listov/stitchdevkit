@@ -202,11 +202,11 @@ export const config = defineReleaseDeployConfig({
   );
   await Bun.write(
     entry,
-    `import { runDeployCli } from ${JSON.stringify(sdk)};\nimport { config } from './deploy-config.ts';\nawait runDeployCli(config, Bun.argv.slice(2));\n`,
+    `import { runReleaseProjectCommand } from ${JSON.stringify(sdk)};\nimport { config } from './deploy-config.ts';\nawait runReleaseProjectCommand({ declaration: { releaseDeployConfig: config }, projectRoot: config.projectRoot, args: ['deploy', ...Bun.argv.slice(2)] });\n`,
   );
   await Bun.write(
     runner,
-    `import { runReleaseEngineCli } from ${JSON.stringify(sdk)};\nimport { config } from './deploy-config.ts';\nawait runReleaseEngineCli(config.project, config.projectRoot, Bun.argv.slice(2));\n`,
+    `import { runReleaseProjectCommand } from ${JSON.stringify(sdk)};\nimport { config } from './deploy-config.ts';\nawait runReleaseProjectCommand({ declaration: { releaseDeployConfig: config }, projectRoot: config.projectRoot, args: Bun.argv.slice(2) });\n`,
   );
 
   const releaseFixture = async (version: string) => {

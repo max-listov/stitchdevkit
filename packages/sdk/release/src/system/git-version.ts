@@ -155,7 +155,7 @@ export async function readGitVersionOutput(): Promise<string | null> {
     const result = await runFiniteCommand({
       argv: ['git', '--version'],
       cwd: process.cwd(),
-      environment: bounded ? declaredEnvironment(bounded) : 'ambient',
+      environment: declaredEnvironment(bounded),
       descendants: 'terminate-after-leader',
       output: { capture: { maxBytes: GIT_VERSION_PROBE_MAX_BYTES } },
       timeoutMs: GIT_VERSION_PROBE_TIMEOUT_MS,

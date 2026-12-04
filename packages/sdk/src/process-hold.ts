@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { link, lstat, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { isMissing } from './fs-presence.ts';
+import { errnoCodeOf, processAlive } from './os-errno.ts';
 
 /**
  * A hold on a name among processes that share a directory: one `mkdir` takes it, a `pid` file
@@ -10,20 +11,6 @@ import { isMissing } from './fs-presence.ts';
  * The directory is the whole protocol, so it works across the workers of one test run and the
  * processes they start, with no daemon to outlive them: the run's scratch removes every hold.
  */
-
-function processAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    /* tolerates: ESRCH, a holder that is gone; EPERM still means the process exists. */
-    return error instanceof Error && 'code' in error && error.code === 'EPERM';
-  }
-}
-
-function errorCode(error: unknown): unknown {
-  return error instanceof Error && 'code' in error ? error.code : undefined;
-}
 
 /** The pid recorded in a hold, or null when there is no hold or it names nobody. */
 export async function holderOf(hold: string): Promise<number | null> {
@@ -110,7 +97,7 @@ export async function publishByRename(built: string, target: string): Promise<bo
       await rename(built, target);
       return true;
     } catch (error) {
-      const code = errorCode(error);
+      const code = errnoCodeOf(error);
       /* tolerates: another process already published a directory at target. */
       if (code !== 'EEXIST' && code !== 'ENOTEMPTY') throw error;
       await rm(built, { recursive: true, force: true });
@@ -121,7 +108,7 @@ export async function publishByRename(built: string, target: string): Promise<bo
     await link(built, target);
   } catch (error) {
     /* tolerates: another process already published a file at target. */
-    if (errorCode(error) !== 'EEXIST') throw error;
+    if (errnoCodeOf(error) !== 'EEXIST') throw error;
     await rm(built, { force: true });
     return false;
   }

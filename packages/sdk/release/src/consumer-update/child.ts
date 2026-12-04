@@ -1,3 +1,4 @@
+import { ambientEnvironmentWithoutInspector } from '../../../src/command.ts';
 import { runFiniteCommand, signalExitStatus } from '../../../src/index.ts';
 import { ConsumerUpdateWorkerRefusal } from './worker-refusal.ts';
 
@@ -64,7 +65,7 @@ export async function startConsumerUpdateChild(input: {
   const finished = runFiniteCommand({
     argv: [executable, ...args],
     cwd: input.cwd,
-    environment: 'ambient',
+    environment: ambientEnvironmentWithoutInspector(),
     // What an applying worker started is released by its lease; the parent does not judge it.
     descendants: {
       leave: 'the worker owns settlement and its lease releases what it started',

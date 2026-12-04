@@ -1,5 +1,6 @@
 import { mkdir, open } from 'node:fs/promises';
 import path from 'node:path';
+import { ambientEnvironmentWithoutInspector } from '../../../../src/command.ts';
 import { overranCommandBound, runFiniteCommand } from '../../../../src/index.ts';
 import { measureAvailableMemory } from '../../system/cgroup-memory.ts';
 import type { NodeJobRunner } from './node-job.ts';
@@ -60,7 +61,7 @@ export function createNodeJobRunner(input: {
           const outcome = await runFiniteCommand({
             argv: [command, ...argv],
             ...(input.cwd === undefined ? {} : { cwd: input.cwd }),
-            environment: 'ambient',
+            environment: ambientEnvironmentWithoutInspector(),
             // A job is its leader's work: what it leaves running is stopped with it.
             descendants: 'terminate-after-leader',
             output: { stream: (bytes) => log.appendFile(bytes) },

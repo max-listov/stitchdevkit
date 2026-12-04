@@ -302,6 +302,7 @@ export const CORE_SUBPATHS: PublicList = {
   './program-stitchkit': null,
   './darwin-native-packaging': null,
   './vendored-archives': null,
+  './batch-land': null,
   './pm2-predecessor-maintenance': null,
   './runtime': null,
   './release': null,

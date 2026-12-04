@@ -13,6 +13,7 @@ import { readHostAppsProfile } from '../../packages/sdk/release/src/host-apps/pr
 import { formatDevGenerationName } from '../../packages/sdk/release/src/node/update/dev-build.ts';
 import { readNodeZone } from '../../packages/sdk/release/src/node/zone.ts';
 import { sha256Hex } from '../../packages/sdk/src/canonical-json.ts';
+import { ambientEnvironmentWithoutInspector } from '../../packages/sdk/src/command.ts';
 import { prepareLibraryPackage } from '../../packages/sdk/src/package-library.ts';
 
 export const REPOSITORY_ROOT = path.resolve(import.meta.dir, '../..');
@@ -51,7 +52,7 @@ export async function packWorkingTreeDevBuild(input: {
     const checked = await runFiniteCommand({
       argv: ['bun', 'run', '--cwd', 'packages/sdk', 'check'],
       cwd: repositoryRoot,
-      environment: 'ambient',
+      environment: ambientEnvironmentWithoutInspector(),
       descendants: 'terminate-after-leader',
       output: { capture: { maxBytes: OUTPUT_LIMIT } },
       timeoutMs: CHECK_TIMEOUT_MS,
@@ -87,7 +88,7 @@ export async function packWorkingTreeDevBuild(input: {
           '--quiet',
         ],
         cwd: prepared.root,
-        environment: 'ambient',
+        environment: ambientEnvironmentWithoutInspector(),
         descendants: 'terminate-after-leader',
         output: { capture: { maxBytes: OUTPUT_LIMIT } },
         timeoutMs: PACK_TIMEOUT_MS,

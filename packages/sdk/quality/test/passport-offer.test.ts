@@ -121,7 +121,6 @@ describe('what a product offers', () => {
   test('blocker and lever are refused outside a private half', () => {
     for (const identity of [
       { repositoryId: 'example/example', policy: 'public-source' },
-      { repositoryId: 'example/example', policy: 'client-source' },
       /* No policy is not an answer, so it is not private either. */
       { repositoryId: 'example/example' },
     ]) {
@@ -136,6 +135,18 @@ describe('what a product offers', () => {
         ['domain', 'offer', 'lever'],
       ]);
     }
+    /* A legacy client-source declaration is also not private and additionally refuses identity.policy. */
+    const legacy = PassportSchema.safeParse({
+      schemaVersion: 1,
+      identity: { repositoryId: 'example/example', policy: 'client-source' },
+      domain: { offer: { sells: 'x', blocker, lever: blocker } },
+    });
+    expect(legacy.success).toBe(false);
+    expect(legacy.error?.issues.map((issue) => issue.path)).toEqual([
+      ['domain', 'offer', 'blocker'],
+      ['domain', 'offer', 'lever'],
+      ['identity', 'policy'],
+    ]);
   });
 
   test('a private half holds them, by its policy or by its source block', () => {

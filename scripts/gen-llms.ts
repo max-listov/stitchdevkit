@@ -27,13 +27,15 @@ const SUBPATH_DESCRIPTIONS: Readonly<Record<string, string>> = {
   './darwin-native-packaging': 'macOS native addon packaging helpers for desktop builds',
   './vendored-archives':
     'Vendored archive declaration, inspection and checksum-verified updates',
+  './batch-land':
+    'Dependency-ordered, locked, format/post-checked atomic batch landing with third-party-safe rollback and observer retouch verification',
   './pm2-predecessor-maintenance':
     'Predecessor PM2 maintenance capture, contract and recovery',
   './runtime': 'Zero-weight application runtime heartbeat and release identity binding',
   './release':
     'Exact-SHA release engine, probes, supervisors, desktop/static-site releases and shared node run admission',
   './release/adapters': 'PM2, systemd, static, Bun and command-migration adapters',
-  './release/epochs': 'Observation epoch window reader and CLI',
+  './release/epochs': 'Observation epoch window, record and journal readers',
   './release/read-only':
     'Lightweight read-only node contracts, client and local delivery (no StitchKit)',
   './release/read-only/wire-client':
@@ -52,6 +54,8 @@ const SUBPATH_DESCRIPTIONS: Readonly<Record<string, string>> = {
   './release/npm':
     'Lightweight npm Trusted Publishing OIDC publish, 3-surface visibility barrier and SLSA v1 provenance verification',
   './release/publication': 'Publication conductor and structured stage journal',
+  './release/desktop-dev':
+    'Desktop development stack supervisor: process-group lifecycle, Vite silence/page-walk self-healing, macOS app-bundle staging/swapping, PM2/launchd management and restart gates',
   './quality': 'Programmatic quality verdict (evaluateQuality)',
   './quality/biome': 'Strict Biome configuration preset',
   './quality/biome-core': 'Core Biome configuration preset',
@@ -66,7 +70,7 @@ const SUBPATH_DESCRIPTIONS: Readonly<Record<string, string>> = {
   './quality/requirements':
     'Declared/release requirements, trace verification and task-result proof contracts',
   './quality/policy':
-    'Import boundaries, virtual module contracts, owner history, raw artifacts and repository content evidence',
+    'Import boundaries, virtual module contracts, owner history, raw artifacts, repository content evidence and client-source private-name inspection',
 };
 
 function readDescriptionFromDoc(source: string): string {

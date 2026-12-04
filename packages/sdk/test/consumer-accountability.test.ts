@@ -174,6 +174,41 @@ describe('self accountability', () => {
     expect(await stat(stateRoot).catch(() => null)).toBeNull();
   });
 
+  test('verifySelf strips inherited Bun inspector variables from gate commands while keeping caller env', async () => {
+    const workspace = await tempRoot('devkit-self-inspector-');
+    const seen = path.join(workspace, 'seen.json');
+    const probe = path.join(workspace, 'probe.ts');
+    await writeFile(
+      probe,
+      `await Bun.write(${JSON.stringify(seen)}, JSON.stringify({
+  inspect: Bun.env.BUN_INSPECT ?? null,
+  connectTo: Bun.env.BUN_INSPECT_CONNECT_TO ?? null,
+  notify: Bun.env.BUN_INSPECT_NOTIFY ?? null,
+  preload: Bun.env.BUN_INSPECT_PRELOAD ?? null,
+  kept: Bun.env.KEEP_ME ?? null,
+}));\n`,
+    );
+    const value = await accountabilityConsumer([`bun ${probe}`]);
+    const verified = await verifySelf({
+      ...keyed(value),
+      environment: {
+        KEEP_ME: 'kept',
+        BUN_INSPECT: '1',
+        BUN_INSPECT_CONNECT_TO: 'unix:///tmp/stale.sock',
+        BUN_INSPECT_NOTIFY: 'unix:///tmp/notify.sock',
+        BUN_INSPECT_PRELOAD: '/tmp/preload.ts',
+      },
+    });
+    expect(verified.gates).toBe('executed');
+    expect(JSON.parse(await readFile(seen, 'utf8'))).toEqual({
+      inspect: null,
+      connectTo: null,
+      notify: null,
+      preload: null,
+      kept: 'kept',
+    });
+  });
+
   test('a consumer the DevKit engine does not release is not held to release declarations', async () => {
     const workspace = await tempRoot('devkit-self-no-engine-');
     const value = await accountabilityConsumer([

@@ -1,11 +1,7 @@
-import {
-  ambientEnvironmentWith,
-  type CommandEnvironment,
-  runTerminalCommand,
-} from '../../../src/index.ts';
+import { type CommandEnvironment, runTerminalCommand } from '../../../src/index.ts';
 import type { RunProgressKind } from '../../../src/run-progress-contract.ts';
 import type { NodeRunWait } from './run-line.ts';
-import { withNodeRunPlace } from './run-place.ts';
+import { runPlaceEnvironment, withNodeRunPlace } from './run-place.ts';
 
 /*
  * One command as one run of the node: the place is taken and given back by `withNodeRunPlace`,
@@ -67,7 +63,8 @@ export async function runInNodePlace(input: {
     ...(input.wait ? { wait: input.wait } : {}),
     report,
     ...(input.deps ? { deps: input.deps } : {}),
-    inside: () => execute(input.argv, ambientEnvironmentWith({})),
+    inside: (held) =>
+      execute(input.argv, runPlaceEnvironment(held, {}, input.deps?.ambientEnvironment)),
     unmanaged: ({ environment }) => {
       report('→ this node declares no run envelope: resource limits are not applied');
       return execute(input.argv, environment);

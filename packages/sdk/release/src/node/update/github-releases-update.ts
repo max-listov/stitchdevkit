@@ -12,6 +12,11 @@ import {
   removeNodeDevBuild,
 } from './dev-build.ts';
 import { readNodeSurfaceHold } from './hold.ts';
+import {
+  applyCandidateWithLoadRetry,
+  formatLoadRecoveredDetail,
+  recordLoadRetryAttemptFailure,
+} from './load-retry.ts';
 import { awaitPreviousGenerationQuiescence } from './previous-writers.ts';
 import { NodeUpdateRefusal } from './refusal.ts';
 import { writeReleaseKeyRingFloor } from './release-key-ring.ts';
@@ -202,16 +207,34 @@ export async function executeGithubReleasesUpdate(input: {
         };
         await beforeSwitch();
 
-        const applied = await (updateInput.apply ?? nodeSurfaceApply(runtime))({
-          version: head.version,
-          suiteRoot,
+        const installOutcome = await applyCandidateWithLoadRetry({
+          apply: updateInput.apply ?? nodeSurfaceApply(runtime),
+          applyInput: {
+            version: head.version,
+            suiteRoot,
+            targetRoot: where.targetRoot,
+            homeDirectory: where.homeDirectory,
+            signal,
+            onStage: emit,
+            beforeSwitch,
+          },
           scratchRoot: scratch.root,
-          targetRoot: where.targetRoot,
-          homeDirectory: where.homeDirectory,
-          signal,
-          onStage: emit,
           beforeSwitch,
+          ...(updateInput.loadRetry ? { options: updateInput.loadRetry } : {}),
+          onAttemptFailure: (notice) =>
+            recordLoadRetryAttemptFailure({
+              notice,
+              stateRoot: paths.stateRoot,
+              operationId: state.operationId,
+              fromVersion: state.fromVersion,
+              targetVersion: head.version,
+              ...(updateInput.recordFailure
+                ? { recordFailure: updateInput.recordFailure }
+                : {}),
+              ...(updateInput.onError ? { onError: updateInput.onError } : {}),
+            }),
         });
+        const applied = installOutcome.applied;
         const observed = await readInstalledAppsVersion(paths.libraryRoot);
         if (!state.abandoned) state.observedVersion = observed;
         if (!applied.ok || observed !== head.version) {
@@ -246,7 +269,12 @@ export async function executeGithubReleasesUpdate(input: {
             recordedAt: (updateInput.now ?? new Date()).toISOString(),
           });
         }
-        return buildNodeUpdateResult(state, 'updated', detail, 'verified');
+        return buildNodeUpdateResult(
+          state,
+          'updated',
+          formatLoadRecoveredDetail(detail, installOutcome),
+          'verified',
+        );
       },
     );
   } finally {

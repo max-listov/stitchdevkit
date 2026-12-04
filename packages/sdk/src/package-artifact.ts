@@ -4,7 +4,11 @@ import { gunzipSync } from 'node:zlib';
 import { z } from 'zod';
 import { readBoundedRegularFile } from './bounded-file.ts';
 import { sha256Hex } from './canonical-json.ts';
-import { commandText, runFiniteCommand } from './command.ts';
+import {
+  ambientEnvironmentWithoutInspector,
+  commandText,
+  runFiniteCommand,
+} from './command.ts';
 import { fileSha256 } from './file-sha256.ts';
 import { loadOnDemand } from './load-on-demand.ts';
 import { PackageArchiveNameSchema } from './package-identity.ts';
@@ -126,7 +130,7 @@ export async function buildPackageArtifact(input: {
         '--quiet',
       ],
       cwd: prepared.root,
-      environment: 'ambient',
+      environment: ambientEnvironmentWithoutInspector(),
       descendants: 'terminate-after-leader',
       output: { capture: { maxBytes: PACK_OUTPUT_MAX_BYTES } },
       timeoutMs: PACK_TIMEOUT_MS,

@@ -1,6 +1,8 @@
 import path from 'node:path';
 import { z } from 'zod';
 import {
+  BUN_INSPECTOR_STRIPPED_ENVIRONMENT,
+  type CommandEnvironment,
   runFiniteCommand,
   TAR_ENVIRONMENT,
   TAR_EXECUTABLE,
@@ -79,19 +81,32 @@ function createTailBuffer(maxBytes: number) {
   };
 }
 
+/** Build the declared environment for a desktop step: ambient minus inspector and excluded keys, plus explicit additions. */
+export function desktopStepEnvironment(
+  step: Pick<DesktopStep, 'environment' | 'withoutEnvironment'>,
+  ambient: Readonly<Record<string, string | undefined>> = Bun.env,
+): CommandEnvironment {
+  const environment: Record<string, string> = {};
+  for (const [name, value] of Object.entries(ambient))
+    if (
+      value !== undefined &&
+      !Object.hasOwn(BUN_INSPECTOR_STRIPPED_ENVIRONMENT, name) &&
+      !step.withoutEnvironment?.includes(name)
+    )
+      environment[name] = value;
+  return { declared: { ...environment, ...step.environment } };
+}
+
 /** The releasing user's environment, as the build and the Apple tools expect it. */
 export const runDesktopStep: DesktopStepRunner = async (step) => {
-  const environment: Record<string, string> = {};
-  for (const [name, value] of Object.entries(Bun.env))
-    if (value !== undefined && !step.withoutEnvironment?.includes(name))
-      environment[name] = value;
+  const environment = desktopStepEnvironment(step);
   if (step.output === 'tail') {
     const stdout = createTailBuffer(BUILD_TAIL_MAX_BYTES);
     const stderr = createTailBuffer(BUILD_TAIL_MAX_BYTES);
     const outcome = await runFiniteCommand({
       argv: step.argv,
       ...(step.cwd ? { cwd: step.cwd } : {}),
-      environment: { declared: { ...environment, ...step.environment } },
+      environment,
       descendants: 'terminate-after-leader',
       output: {
         stream: (bytes, channel) => {
@@ -110,7 +125,7 @@ export const runDesktopStep: DesktopStepRunner = async (step) => {
   const outcome = await runFiniteCommand({
     argv: step.argv,
     ...(step.cwd ? { cwd: step.cwd } : {}),
-    environment: { declared: { ...environment, ...step.environment } },
+    environment,
     descendants: 'terminate-after-leader',
     output: { capture: { maxBytes: STEP_OUTPUT_MAX_BYTES } },
     timeoutMs: step.timeoutMs,

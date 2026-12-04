@@ -299,6 +299,7 @@ export async function enterNodeRunQueue(input: {
   memoryMb?: number;
   profileFile?: string;
   signal?: AbortSignal;
+  waitMs?: number;
 }): Promise<{ waitId: string; leave: () => Promise<void> } | null> {
   input.signal?.throwIfAborted();
   const node = await resolveNodeQueueState(input.profileFile);
@@ -335,5 +336,6 @@ export async function enterNodeRunQueue(input: {
     ...(input.kind ? { kind: input.kind } : {}),
     ...(input.task ? { task: input.task } : {}),
     ...(input.signal ? { signal: input.signal } : {}),
+    ...(input.waitMs === undefined ? {} : { waitMs: input.waitMs }),
   });
 }

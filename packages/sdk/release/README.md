@@ -22,8 +22,8 @@ bun run deploy --json
 
 ## Install a published deployment on an empty node
 
-Run `deploy deployment-install` through the application's existing `runDeployCli` entrypoint on the
-target node. A machine controller can invoke it over SSH. Use the owner's trusted release checkout and
+Run `deploy deployment-install` through the application's release runner (`runReleaseProjectCommand`,
+or `devkit-release deploy deployment-install`) on the target node. A machine controller can invoke it over SSH. Use the owner's trusted release checkout and
 normal `ReleaseDeployConfig`. It supplies the deployment, component graph, product registry and local
 Git repository with the published commit and tag. The node needs an installed DevKit profile and node
 identity. Provide runtime secrets through the project's configured environment file.
@@ -220,9 +220,9 @@ unknown socket or weaken the existing partial-start and stop-exit guards.
 
 `deploy` and `deploy prepare` name a product release (a tag, a version commit, a push) only for a commit the consumer's own gate proved: run `devkit-verify --gate .` on the commit the release carries, with the DevKit that deploys, then deploy. Before its first write naming asks `candidateGateProof` from `stitchdevkit`; without the proof it refuses with `release-gate-unproven: <code>: <reason>` and writes nothing. `release:check` does not write the attestation. The dist README states how the proof is judged.
 
-A calendar release whose delivery changed since the tag of its manifest version is named only with notes of its own under `## Unreleased` (shared text and the `### <component>` parts of what it delivers, judged as the node judges notes). Without them naming refuses with `product-notes-missing-or-ambiguous: <next> — …` before the first write and before the gate is asked; the refusal names the superseded version, says whether this deployment serves it, and quotes its section, whose notes belong to the retry when that version never served. `release:check` refuses the same tree before a gate is spent; it has no component selection, so it judges the whole `## Unreleased` section. The same composition over an unchanged delivery is `unchanged` on the tagged commit; only another composition of the same delivery may be named with a `Publish selected components` section.
+A calendar release whose delivery changed since the tag of its manifest version takes its notes from `## Unreleased` (shared text and the `### <component>` parts of what it delivers, judged as the node judges notes). When the target deployment does not contain the superseded tag (`lacks` or `none`), naming performs one bounded read-only check against the deployment's registry, lifecycle receipt, active control and archived attempts: if those four records prove the superseded version attempted deployment and failed before serving (`failed-unserved`), naming automatically carries its notes forward into the next calendar version (merging preambles and deduplicating `### <component>` sections while removing the dead version heading) and records `carriedNotesFrom` on `PreparedProductReleaseSchema` and the `release.named` progress event. Otherwise — including rolled-back (`verified`) versions, in-flight runs, `abandoned` attempts, `manual-required` or `unavailable` recoveries, `attempted`/`published`/`unknown` runtime publication, pre-admission failures with no recorded attempt, `actions` mode, unreadable node state, unclosed code fences, synthetic `Publish selected components:` sections or duplicate `release-tasks` blocks — naming refuses fail-closed with `product-notes-missing-or-ambiguous: <next> — …` before the first write and before the gate is asked. Offline `release:check` warns (`⚠`, `notes: 'superseded'`) when `## Unreleased` is empty and the superseded section holds carriable notes so `devkit-verify --gate .` does not block a post-failure fix commit, and refuses when no carriable notes exist; it has no component selection, so it judges the whole `## Unreleased` section. The same composition over an unchanged delivery is `unchanged` on the tagged commit; only another composition of the same delivery may be named with a `Publish selected components` section.
 
-If a calendar release stopped before it served, moving its complete tagged notes back under `## Unreleased` and committing the edit lets the next deploy name a new version, even when no shipping files changed. Run the consumer gate on that commit. The next version takes the notes for its selected components. The original tag keeps its commit.
+If a calendar release stopped before it served without recorded deployment attempts (or under `--actions`), moving its complete tagged notes back under `## Unreleased` and committing the edit still lets the next deploy name a new version, even when no shipping files changed. Run the consumer gate on that commit. The next version takes the notes for its selected components. The original tag keeps its commit.
 
 A direct or local deploy after an ordinary documentation commit can still deliver the tagged release. The node checks that the advertised branch descends from that tag and still delivers the same content. Hosted workflows require the selected SHA at the tip of the published branch. If the branch has moved past the selected tag, the dispatcher reports both SHAs before starting a workflow and suggests `deploy --direct`.
 
@@ -553,19 +553,25 @@ gives them a guaranteed pre-switch position without teaching the generic engine 
 routes.
 
 ```ts
-import { runDeployCli } from 'stitchdevkit/release';
-import { releaseDeployConfig } from './project-config';
+import path from 'node:path';
+import { runReleaseProjectCommand } from 'stitchdevkit/release';
+import * as declaration from './project-config';
 
-await runDeployCli(releaseDeployConfig, Bun.argv.slice(2));
+await runReleaseProjectCommand({
+  declaration,
+  projectRoot: path.resolve(import.meta.dir, '../..'),
+  args: Bun.argv.slice(2),
+});
 ```
 
-`runDeployCli` returns the exact typed terminal result. A consumer-owned durable outbox can attach
-without wrapping the release pipeline or parsing stdout:
+A consumer-owned durable outbox can attach to the exact typed terminal result by exporting
+`deployObserver` beside `afterVerifiedDeploy` in its release declaration, without wrapping the
+release pipeline or parsing stdout:
 
 ```ts
-const result = await runDeployCli(releaseDeployConfig, Bun.argv.slice(2), {
-  terminal: (result) => releaseOutbox.append(result),
-});
+export const deployObserver = {
+  terminal: (result, transition) => releaseOutbox.append(result, transition),
+};
 ```
 
 Native verification reports and operator results share `ReleaseVerificationOperationSchema`.

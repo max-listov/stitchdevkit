@@ -10,6 +10,8 @@ import { NodeNamedRunSchema } from '../run/named-run-contract.ts';
 import { describeOutsideQueue, type OutsideQueueEntry } from '../run/outside-queue.ts';
 import { watchOutsideQueue } from '../run/outside-queue-watch.ts';
 import { RunTaskSchema } from '../run/run-origin.ts';
+import { RunWorkloadError } from '../run/workload/errors.ts';
+import { KernelFileLockTimeoutError } from '../system/kernel-file-lock.ts';
 import type { NodeRunWait } from './run-line.ts';
 import { NodeRunInterruptedError } from './run-place.ts';
 import { runInNodePlace, runNodeRunCommand } from './run-place-command.ts';
@@ -18,6 +20,7 @@ import {
   RUN_REFUSED_EXIT as REFUSED_EXIT,
   RUN_RUNTIME_MAX_SECONDS as RUNTIME_MAX_SECONDS,
 } from './script-run.ts';
+import { NodeStateLockTimeoutError } from './state-lock.ts';
 
 const USAGE =
   'Usage: devkit-run --label <name> --kind <quality|gate|verify|release|build|test|acceptance> [--project <id>] [--task <reference>] [--memory-mb <mib>] [--attempts <2-5>] [--wait <seconds> | --no-wait | --observe-only] (--plan <file.json|-> | -- <command> [arguments…])\nNote: omit --project inside a repository with .passport.json — DevKit reads identity.project automatically.';
@@ -173,10 +176,23 @@ export function parseRunArguments(args: readonly string[]): RunArguments {
   };
 }
 
+const COMMAND_NOT_STARTED_PREFIX = 'command not started: ';
+
+function formatNotStartedLine(message: string): string {
+  const firstLine =
+    message
+      .split(/\r?\n/u)
+      .map((line) => line.trim())
+      .find((line) => line.length > 0) ?? 'admission failed before command start';
+  return firstLine.startsWith(COMMAND_NOT_STARTED_PREFIX)
+    ? firstLine
+    : `${COMMAND_NOT_STARTED_PREFIX}${firstLine}`;
+}
+
 /**
  * `devkit-run`: supervise one command or declarative step plan with admission by default
- * or observation only. Its output and exit code are the command's own. Admission refusals go to
- * stderr and exit 75.
+ * or observation only. Its output and exit code are the command's own. Admission refusals and
+ * pre-start runner errors write a single `command not started: …` line to stderr and exit 75.
  */
 export async function runNodePlaceCli(
   args: readonly string[],
@@ -200,6 +216,7 @@ export async function runNodePlaceCli(
   };
   // The command owns stdout. Runner diagnostics go to stderr in either mode.
   const report = (line: string) => console.error(line);
+  let commandStarted = false;
   try {
     if (parsed.planPath !== undefined) {
       let plan: Awaited<ReturnType<typeof readRunStepPlan>>;
@@ -222,9 +239,15 @@ export async function runNodePlaceCli(
         runtimeMaxSeconds: RUNTIME_MAX_SECONDS,
         ...(namedRunDirectory === undefined ? {} : { namedRunDirectory }),
         report,
+        deps: {
+          execute: (...command) => {
+            commandStarted = true;
+            return runNodeRunCommand(...command);
+          },
+        },
       });
       if (outcome.status === 'refused') {
-        console.error(outcome.message);
+        console.error(formatNotStartedLine(outcome.message));
         return REFUSED_EXIT;
       }
       return outcome.exitCode;
@@ -239,12 +262,16 @@ export async function runNodePlaceCli(
           report,
           ...(namedRunDirectory === undefined ? {} : { directory: namedRunDirectory }),
         },
-        ({ environment }) => runNodeRunCommand(argv, environment),
+        ({ environment }) => {
+          commandStarted = true;
+          return runNodeRunCommand(argv, environment);
+        },
       );
     /* Measured from the moment the command starts, not while it waits for its place. */
     let outside: OutsideQueueEntry[] | undefined;
     const execute: typeof runNodeRunCommand = async (...command) => {
       const watch = await watchOutsideQueue();
+      commandStarted = true;
       try {
         return await runNodeRunCommand(...command);
       } finally {
@@ -272,7 +299,7 @@ export async function runNodePlaceCli(
         reportOutsideQueue(outside, report);
       }
       if (outcome.status === 'refused') {
-        console.error(outcome.message);
+        console.error(formatNotStartedLine(outcome.message));
         return REFUSED_EXIT;
       }
       if (outcome.exitCode === 0 || attempt >= attempts) return outcome.exitCode;
@@ -284,11 +311,27 @@ export async function runNodePlaceCli(
     /* SIGTERM or SIGHUP to this runner stopped the command: the code a shell reports for it, in either mode. */
     if (error instanceof TerminalCommandSignal) return signalExitStatus(error.signal);
     /* Ctrl-C in the line for the place: the command never started, and the waiter is already out of the line. */
-    if (!(error instanceof NodeRunInterruptedError)) throw error;
-    console.error(
-      'interrupted while waiting for the run place; the command was not started',
-    );
-    return INTERRUPTED_EXIT;
+    if (error instanceof NodeRunInterruptedError) {
+      console.error(
+        'interrupted while waiting for the run place; the command was not started',
+      );
+      return INTERRUPTED_EXIT;
+    }
+    /*
+     * Any admission, lock or runner-setup failure before the command starts exits 75 with one
+     * reason line so callers never confuse "command did not start" with a failing command exit 1.
+     */
+    const isTypedPreStartFailure =
+      error instanceof NodeStateLockTimeoutError ||
+      error instanceof KernelFileLockTimeoutError ||
+      error instanceof RunWorkloadError;
+    if (!commandStarted && (isTypedPreStartFailure || run === runInNodePlace)) {
+      console.error(
+        formatNotStartedLine(error instanceof Error ? error.message : String(error)),
+      );
+      return REFUSED_EXIT;
+    }
+    throw error;
   }
 }
 

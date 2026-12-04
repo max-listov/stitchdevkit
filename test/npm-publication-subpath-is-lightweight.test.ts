@@ -55,7 +55,10 @@ describe('stitchdevkit/release/npm stays lightweight and Node-ESM safe', () => {
   test('does not reference Bun globals inside packages/sdk/release/src/npm/', async () => {
     const files = [
       'contracts.ts',
+      'package-archive.ts',
+      'registry-http.ts',
       'registry.ts',
+      'visibility.ts',
       'provenance.ts',
       'command-runner.ts',
       'publish.ts',

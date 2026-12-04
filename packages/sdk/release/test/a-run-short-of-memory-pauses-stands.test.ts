@@ -18,7 +18,8 @@ import {
   RELEASE_MEMORY_PAUSES,
   recoverReleaseMemoryPause,
 } from '../src/node/memory/stand-pause.ts';
-import { takeNodeRunPlace, withNodeRunPlace } from '../src/node/run-place.ts';
+import { withNodeRunPlace } from '../src/node/run-place.ts';
+import { takeNodeRunPlace } from '../src/node/run-place-acquire.ts';
 import { readNodeMemoryPauses } from '../src/run/node-memory-pauses.ts';
 
 const tempRoot = temporaryRoots();

@@ -411,91 +411,91 @@ describe('epoch participant identity in baselines, templates, open and conforman
       ),
     ).toBeTrue();
 
-    // Negative control: public-source and client-source reject address, title and project in epoch participants.
-    const nonPrivatePolicies: readonly ('public-source' | 'client-source')[] = [
+    // Negative control: public-source rejects address, title and project in epoch participants.
+    const publicRoot = await setupProject({
+      policy: 'public-source',
+      vocabulary: 'en',
+      epochParticipantSince: CUTOFF,
+    });
+    await writeFile(
+      path.join(publicRoot, 'docs/epochs/2026-10-05-production.md'),
+      [
+        '---',
+        'status: active',
+        'epochId: production/2026-10-05',
+        'startedAt: 2026-10-05T04:28:36Z',
+        'releaseSha: 8bf393685ee96d16ce8955982b0506b50276debc',
+        'auditNotBefore: 2026-10-07T04:28:36Z',
+        'cadence: P5D',
+        'scope: logical-boundary',
+        'participants:',
+        '  - role: authored',
+        '    event: open',
+        '    harness: Codex CLI',
+        '    model: Model 1',
+        `    address: ${APP_ADDRESS}`,
+        '    title: Private Session',
+        '    project: internal-app',
+        '    at: 2026-10-05 11:28 +07:00',
+        '---',
+        '',
+        '## Slices',
+        '',
+      ].join('\n'),
+    );
+    const leaked = await inspectEpochJournals({ root: publicRoot });
+    expect(
+      leaked.findings.filter((f) => f.rule === 'epoch-participant-invalid').length,
       'public-source',
-      'client-source',
-    ];
-    for (const policy of nonPrivatePolicies) {
-      const publicRoot = await setupProject({
-        policy,
-        vocabulary: 'en',
-        epochParticipantSince: CUTOFF,
-      });
-      await writeFile(
-        path.join(publicRoot, 'docs/epochs/2026-10-05-production.md'),
-        [
-          '---',
-          'status: active',
-          'epochId: production/2026-10-05',
-          'startedAt: 2026-10-05T04:28:36Z',
-          'releaseSha: 8bf393685ee96d16ce8955982b0506b50276debc',
-          'auditNotBefore: 2026-10-07T04:28:36Z',
-          'cadence: P5D',
-          'scope: logical-boundary',
-          'participants:',
-          '  - role: authored',
-          '    event: open',
-          '    harness: Codex CLI',
-          '    model: Model 1',
-          `    address: ${APP_ADDRESS}`,
-          '    title: Private Session',
-          '    project: internal-app',
-          '    at: 2026-10-05 11:28 +07:00',
-          '---',
-          '',
-          '## Slices',
-          '',
-        ].join('\n'),
-      );
-      const leaked = await inspectEpochJournals({ root: publicRoot });
-      expect(
-        leaked.findings.filter((f) => f.rule === 'epoch-participant-invalid').length,
-        policy,
-      ).toBe(3);
+    ).toBe(3);
 
-      // Positive control: public-source epoch open strips address/title/project cleanly.
-      const node = await createEpochHost();
-      const env = stagedNodeEnvironment(node, { now: () => HOST_TIME });
-      const cleanRoot = await setupProject({
-        policy,
-        vocabulary: 'en',
-        project: 'internal-app',
-        epochParticipantSince: CUTOFF,
-      });
-      const exitCode = await runEpochCli({
-        project: stagedProject,
-        projectRoot: cleanRoot,
-        args: [
-          'open',
-          '--subject',
-          'production',
-          '--participant',
-          JSON.stringify({
-            role: 'authored',
-            harness: 'Codex CLI',
-            model: 'Model 1',
-            address: APP_ADDRESS,
-            title: 'Private Session',
-            project: 'internal-app',
-          }),
-        ],
-        transport: inProcessTransport(env),
-        now: () => HOST_TIME,
-        environment: ownerEnv,
-        write: () => {},
-        stderr: () => {},
-      });
-      expect(exitCode, policy).toBe(0);
-      const publicJournal = await readFile(
-        path.join(cleanRoot, 'docs/epochs/2026-10-05-production.md'),
-        'utf8',
-      );
-      expect(publicJournal).not.toContain(APP_ADDRESS);
-      expect(publicJournal).not.toContain('Private Session');
-      expect(publicJournal).not.toContain('internal-app');
-      expect((await inspectEpochJournals({ root: cleanRoot })).findings).toEqual([]);
-    }
+    // Positive control: public-source epoch open strips address/title/project cleanly.
+    const node = await createEpochHost();
+    const env = stagedNodeEnvironment(node, { now: () => HOST_TIME });
+    const cleanRoot = await setupProject({
+      policy: 'public-source',
+      vocabulary: 'en',
+      project: 'internal-app',
+      epochParticipantSince: CUTOFF,
+    });
+    const exitCode = await runEpochCli({
+      project: stagedProject,
+      projectRoot: cleanRoot,
+      args: [
+        'open',
+        '--subject',
+        'production',
+        '--participant',
+        JSON.stringify({
+          role: 'authored',
+          harness: 'Codex CLI',
+          model: 'Model 1',
+          address: APP_ADDRESS,
+          title: 'Private Session',
+          project: 'internal-app',
+        }),
+      ],
+      transport: inProcessTransport(env),
+      now: () => HOST_TIME,
+      environment: ownerEnv,
+      write: () => {},
+      stderr: () => {},
+    });
+    expect(exitCode, 'public-source').toBe(0);
+    const publicJournal = await readFile(
+      path.join(cleanRoot, 'docs/epochs/2026-10-05-production.md'),
+      'utf8',
+    );
+    expect(publicJournal).not.toContain(APP_ADDRESS);
+    expect(publicJournal).not.toContain('Private Session');
+    expect(publicJournal).not.toContain('internal-app');
+    expect((await inspectEpochJournals({ root: cleanRoot })).findings).toEqual([]);
+
+    // Positive control: minimal client passport without identity.policy or epochParticipantSince passes inspectEpochJournals.
+    const minimalClientRoot = await setupProject({ vocabulary: 'en' });
+    expect((await inspectEpochJournals({ root: minimalClientRoot })).findings).toEqual(
+      [],
+    );
   });
 
   test('catches missing second slice, stray close/phantom slice on active journal, non-monotonic at, policy-required, pre-cutoff public leak, and corrupt passport in epoch init', async () => {

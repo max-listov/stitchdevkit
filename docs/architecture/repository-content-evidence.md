@@ -4,7 +4,7 @@ description: Versioned quality declarations and bounded read-only receipts for e
 type: architecture
 status: active
 created: 2026-08-30
-updated: 2026-09-15 17:48 +07:00
+updated: 2026-12-04 20:38 +08:00
 ---
 
 # Repository content observations
@@ -65,7 +65,12 @@ concurrent changes. Store receipts outside inspected inputs to avoid self-refere
 `own-private` permits source and internal work together. A declaration with a `source` pair is
 derived as `private-workspace`, uses that policy and needs no remote. A declaration without the
 pair is derived as `source`. `public-source` and `client-source` reject `internal` surfaces;
-neither names a companion repository. Public technical docs can remain `deliverable`. The most
+neither names a companion repository. A client source passport omits `identity.policy` (the
+`client-source` classification lives only in the paired private workspace's `source.policy`), so
+callers inspecting a client source pass `policy: 'client-source'` explicitly to
+`repositoryContentFromPassport` or `inspectRepositoryContent`; `policyDigest` binds that supplied
+policy whenever the passport declares none, and conflicting caller overrides are refused. Public
+technical docs can remain `deliverable`. The most
 specific path classifies descendants. Unclassified paths require review (`unknown`). This does
 not classify arbitrary prose, discover all secrets or prove self-declared classifications truthful.
 

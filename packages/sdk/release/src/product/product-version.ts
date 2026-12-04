@@ -26,20 +26,25 @@ export const CalendarVersionSchema = z
   .regex(CALENDAR_VERSION, 'calendar version must be YYYY.MM.DD.N with a positive N')
   .refine(isCalendarDate, 'calendar version must contain a real Gregorian date');
 
+/** Default calendar version time zone across all products: release dates are UTC identifiers, independent of where an operator lives. */
+export const DEFAULT_CALENDAR_VERSION_TIME_ZONE = 'UTC';
+
+const CalendarTimeZoneSchema = z
+  .string()
+  .min(1)
+  .refine((value) => {
+    // tolerates: a time zone the runtime does not know; the refinement answers invalid and the schema reports its message.
+    try {
+      new Intl.DateTimeFormat('en', { timeZone: value }).format();
+      return true;
+    } catch {
+      return false;
+    }
+  }, 'calendar version timeZone must be a valid IANA time zone');
+
 export const ProductVersionStrategySchema = z.strictObject({
   kind: z.literal('calendar'),
-  timeZone: z
-    .string()
-    .min(1)
-    .refine((value) => {
-      // tolerates: a time zone the runtime does not know; the refinement answers invalid and the schema reports its message.
-      try {
-        new Intl.DateTimeFormat('en', { timeZone: value }).format();
-        return true;
-      } catch {
-        return false;
-      }
-    }, 'calendar version timeZone must be a valid IANA time zone'),
+  timeZone: CalendarTimeZoneSchema.default(DEFAULT_CALENDAR_VERSION_TIME_ZONE),
 });
 export type ProductVersionStrategy = z.infer<typeof ProductVersionStrategySchema>;
 
@@ -86,15 +91,15 @@ export function compareProductVersions(
   return 0;
 }
 
-/** Plans a value from an explicit instant; callers persist it before prepare/retry. */
+/** Plans a value from an explicit instant; callers persist it before prepare/retry. Defaults to UTC when `timeZone` is omitted. */
 export function planCalendarVersion(input: {
-  timeZone: string;
+  timeZone?: string;
   instant: Date;
   existingVersions: readonly string[];
 }): string {
   const strategy = ProductVersionStrategySchema.parse({
     kind: 'calendar',
-    timeZone: input.timeZone,
+    ...(input.timeZone === undefined ? {} : { timeZone: input.timeZone }),
   });
   if (!Number.isFinite(input.instant.getTime()))
     throw new Error('invalid-release-instant');

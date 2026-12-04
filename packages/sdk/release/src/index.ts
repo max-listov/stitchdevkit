@@ -24,7 +24,9 @@ export {
   type ArtifactPublicationCommandInput,
   type ArtifactPublicationVerdict,
   type ArtifactSecretFile,
+  type ArtifactUnpublishedPreset,
   type ArtifactUnpublishedState,
+  type ArtifactUnpublishedStateInput,
   defineReleaseArtifactChannel,
   type ReleaseArtifactChannel,
 } from './artifact-channel/contract.ts';
@@ -58,6 +60,7 @@ export {
   readOwnerOnlySecret,
 } from './artifact-channel/publish.ts';
 export {
+  type ChangedPathsSinceOptions,
   changedPathsSince,
   componentShippingPaths,
 } from './artifact-channel/sources.ts';
@@ -242,13 +245,10 @@ export {
 export { type NodeRouteLock, withNodeRouteReloadLock } from './node/route/driver.ts';
 export { renderDeploymentRouteFragment } from './node/route/render.ts';
 export type { NodeRunWait } from './node/run-line.ts';
-export {
-  type GrantedNodeRun,
-  type NodeRunPlace,
-  type RunScope,
-  withNodeRunPlace,
-} from './node/run-place.ts';
+export { type GrantedNodeRun, withNodeRunPlace } from './node/run-place.ts';
+export type { NodeRunPlace } from './node/run-place-acquire.ts';
 export { runInNodePlace, runNodeRunCommand } from './node/run-place-command.ts';
+export type { RunScope } from './node/run-place-scope.ts';
 export { nodeRunAdmission } from './node/run-policy.ts';
 export { admitScriptRun } from './node/script-run.ts';
 export { wireServiceFailureOf } from './node/service/wire-service-failure.ts';
@@ -426,8 +426,6 @@ export {
   stopRunEnvelopeScope,
 } from './run/envelope-stop.ts';
 export { deployProject, resolveRequestedPlan } from './runner/auto-deploy.ts';
-export { runDeployCli } from './runner/deploy.ts';
-export { runReleaseEngineCli } from './runner/runner.ts';
 export { createPm2RuntimeAdapter } from './runtime/driver/pm2-driver.ts';
 export { createRuntimeGeneration } from './runtime/generation.ts';
 export type { RuntimeGeneration } from './runtime/generation-contract.ts';

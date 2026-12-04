@@ -14,6 +14,7 @@ import {
   type ArtifactChannelAction,
   type ArtifactChannelPublication,
   defineReleaseArtifactChannel,
+  parseArtifactChannelPublication,
   type ReleaseArtifactChannel,
 } from './contract.ts';
 import { readPublishedArtifact } from './manifest.ts';
@@ -148,6 +149,7 @@ export async function publishArtifactFromRepository(
   publication: ArtifactChannelPublication,
   options?: PublishArtifactOptions,
 ): Promise<void> {
+  const validatedPublication = parseArtifactChannelPublication(publication);
   const sha = GitShaSchema.parse(context.sha.trim());
   const sourceInstall = context.project.commands.sourceInstall;
   if (!sourceInstall) {
@@ -169,12 +171,14 @@ export async function publishArtifactFromRepository(
   const baseEnv: Record<string, string> = {
     PATH: `${execDir}:${existingPath}`,
     HOME: home,
+    GIT_OPTIONAL_LOCKS: '0',
+    GIT_TERMINAL_PROMPT: '0',
   };
 
   // Pre-flight all secrets before creating scratch or spawning any subprocess.
   const resolvedSecrets: Record<string, string> = {};
   const secretValuesToRedact: string[] = [];
-  for (const [envName, spec] of Object.entries(publication.secrets ?? {})) {
+  for (const [envName, spec] of Object.entries(validatedPublication.secrets ?? {})) {
     if (spec.as === 'value') {
       const secretValue = await readOwnerOnlySecret(spec.file);
       resolvedSecrets[envName] = secretValue;
@@ -196,6 +200,7 @@ export async function publishArtifactFromRepository(
           'clone',
           '--quiet',
           '--no-checkout',
+          '--',
           context.project.repositoryRoot,
           source,
         ],
@@ -234,34 +239,42 @@ export async function publishArtifactFromRepository(
       requireExitZero(installOutcome, `sourceInstall (${sourceInstall.executable})`);
 
       const argv =
-        typeof publication.command === 'function'
-          ? publication.command({
+        typeof validatedPublication.command === 'function'
+          ? validatedPublication.command({
               sha,
-              baseUrl: publication.baseUrl,
-              distributionDir: publication.distributionDir,
+              baseUrl: validatedPublication.baseUrl,
+              distributionDir: validatedPublication.distributionDir,
               sourceRoot: source,
             })
-          : publication.command;
+          : validatedPublication.command;
 
       if (argv.length === 0 || !argv[0]) {
         throw new Error('Artifact publication command must name an executable');
       }
       assertNoSecretInArgv(argv, secretValuesToRedact);
 
+      const publishCwd = path.resolve(source, validatedPublication.cwd ?? '.');
+      const relCwd = path.relative(source, publishCwd);
+      if (relCwd.startsWith('..') || path.isAbsolute(relCwd)) {
+        throw new Error(
+          `Artifact publication cwd escapes source root: ${validatedPublication.cwd}`,
+        );
+      }
+
       const publishEnv = declaredEnvironment({
         ...baseEnv,
-        ...(publication.env ?? {}),
+        ...(validatedPublication.env ?? {}),
         ...resolvedSecrets,
       });
 
       try {
         const publishOutcome = await runFiniteCommand({
           argv,
-          cwd: path.join(source, publication.cwd ?? '.'),
+          cwd: publishCwd,
           environment: publishEnv,
           descendants: 'terminate-after-leader',
           output: { capture: { maxBytes: COMMAND_OUTPUT_MAX_BYTES } },
-          timeoutMs: publication.timeoutMs ?? DEFAULT_PUBLISH_TIMEOUT_MS,
+          timeoutMs: validatedPublication.timeoutMs ?? DEFAULT_PUBLISH_TIMEOUT_MS,
         });
         requireExitZero(publishOutcome, `artifact publication (${argv[0]})`);
 
@@ -298,23 +311,23 @@ export async function publishDeployedArtifact(
   if (!validated.publication) {
     throw new Error(`${validated.label}: publication is not configured`);
   }
+  const sha = GitShaSchema.parse(context.sha.trim());
 
-  const deployedVersion = await validated.versionAt(
-    context.sha,
-    context.project.repositoryRoot,
-  );
+  const deployedVersion = await validated.versionAt(sha, context.project.repositoryRoot);
   const readOptions = {
     expectedName: validated.artifactName,
     label: validated.label,
-    ...(validated.unpublishedState?.status === 503
-      ? { unpublished503BodyIncludes: validated.unpublishedState.bodyIncludes }
+    requireSignature: validated.requireSignature ?? true,
+    ...(validated.trust !== undefined ? { trust: validated.trust } : {}),
+    ...(validated.unpublishedState !== undefined
+      ? { unpublishedState: validated.unpublishedState }
       : {}),
     ...(options?.fetch ? { fetch: options.fetch } : {}),
   };
 
   const published = await readPublishedArtifact(validated.manifestUrl, readOptions);
   const action = artifactChannelAction({
-    sha: context.sha,
+    sha,
     deployedVersion,
     published,
     label: validated.label,
@@ -329,12 +342,21 @@ export async function publishDeployedArtifact(
   }
 
   options?.report?.(action.reason);
-  await publishArtifactFromRepository(context, validated.publication, options);
+  await publishArtifactFromRepository(
+    { ...context, sha },
+    validated.publication,
+    options,
+  );
 
   const after = await readPublishedArtifact(validated.manifestUrl, readOptions);
   if (after === null || after.version !== deployedVersion) {
     throw new Error(
       `${validated.label}: channel reports ${after === null ? 'empty' : after.version} after publishing ${deployedVersion}`,
+    );
+  }
+  if (after.commit !== sha) {
+    throw new Error(
+      `${validated.label}: channel reports commit ${after.commit} for ${after.version} after publishing ${sha}`,
     );
   }
 

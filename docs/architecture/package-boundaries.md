@@ -4,7 +4,7 @@ description: One self-contained package, separate public APIs and explicit insta
 type: architecture
 status: active
 created: 2026-08-09
-updated: 2026-12-03 02:39 +08:00
+updated: 2026-12-04 21:10 +08:00
 ---
 
 # Package boundaries
@@ -26,6 +26,8 @@ updated: 2026-12-03 02:39 +08:00
 | Log epochs | `stitchdevkit/release/epochs`, `stitchdevkit/primitives` (`parseEpochJournal`) |
 | Verifying the delivery | `stitchdevkit`: `verifyInstalledRelease` (the signed record and the archive), `devkit restore` |
 | Backlog and declarations | `stitchdevkit/quality/backlog`, `stitchdevkit/quality/backlog/browser`, `stitchdevkit/quality/passport` |
+| Shared-checkout batch landing | `stitchdevkit/batch-land` (`prepareBatchLandManifest`, `orderBatchWritePaths`, `resolveAffectedWorkspaces`, `acquireBatchLandLock`, `landPreparedBatch`) and `devkit-land` CLI |
+| Desktop development stack supervision | `stitchdevkit/release/desktop-dev` (`defineDesktopDevStack`, `startDesktopDevOwner`, `createDesktopDevControl`, `startViteSupervisor`, `runDesktopDevBundle`, `stageBundleBuild`, `swapAppBundle`, `awaitDesktopDevRestart`) |
 
 The managed builder does not replace a complex graph automatically: selective outputs, database
 transition, probes and recovery policy must be preserved in substance. The shared cache helper
@@ -170,6 +172,9 @@ holds a resource and output rotation is something it does not express.
 |---|---|
 | `packages/sdk/release/src/run/project/project-runner.ts` | the supervisor of a project daemon: stdio is inherited or written with rotation |
 | `packages/sdk/release/src/run/project/project-run-process.ts` | the project daemon lives longer than the call |
+| `packages/sdk/release/src/desktop-dev/owner.ts` | long-lived desktop-dev stack process-group owner with pipe framing, log rotation and group drain on exit |
+| `packages/sdk/release/src/desktop-dev/vite-supervisor.ts` | long-lived Vite dev-server generation supervisor that freezes/replaces its process tree on silence or broken-page verdicts |
+| `packages/sdk/release/src/desktop-dev/bundle-runner.ts` | spawns a detached parent-exit watcher process that terminates the launched desktop app if the runner receives `SIGKILL` |
 | `packages/sdk/src/run-scratch-lsof.ts` | an `exit` and signal handler cannot wait for a promise: on a platform without `/proc` it asks `lsof` synchronously, while the runner is asynchronous |
 | `scripts/live-log-wire-acceptance.ts` | an acceptance script: three long-lived services (the client stream is read by the runner) |
 | `scripts/packaged-runtime-owner-consumer.ts` | a long-lived service |

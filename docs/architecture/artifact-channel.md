@@ -4,7 +4,7 @@ description: Release primitive for CLI and local MCP artifact channels — publi
 type: architecture
 status: active
 created: 2026-12-03 15:05 +08:00
-updated: 2026-12-03 15:05 +08:00
+updated: 2026-12-04 18:35 +08:00
 ---
 
 # Artifact distribution channel
@@ -21,7 +21,8 @@ One `ReleaseArtifactChannel` declaration drives all three stages. A product that
 
 DevKit owns release gating, isolated publication orchestration and delivery verification. DevKit does not define its own build manifest schema, signature verifier, or version comparator:
 
-- `CliBuildManifestSchema`, `CliBuildManifest`, `CliTrustRoot`, `compareCliVersions`, `verifyCliManifest`, and `cliSignatureAccepted` are imported directly from `stitchkit/cli`.
+- `CliBuildManifestSchema`, `CliBuildManifest`, `CliTrustRoot`, `CliTrustRootSchema`, `compareCliVersions`, and `verifyCliManifest` are imported directly from `stitchkit/cli`. Signature verification validates `trust` with `CliTrustRootSchema` (requiring at least one valid Ed25519 public key and rejecting empty, padded, or prototype-polluting key ids) and requires strictly `verdict === 'valid'` (never `cliSignatureAccepted`).
+- Unpublished-channel detection for the `'stitchkit-cli-distribution'` preset delegates directly to `isCliDistributionUnpublishedResponse` from `stitchkit/cli/publish` (matching `CLI_DISTRIBUTION_UNPUBLISHED_RESPONSE`: HTTP `503` with `x-stitchkit-cli-distribution-state: unpublished`, without copying prose or consuming the response body).
 - How an artifact version is computed for a commit (`versionAt`, optional `candidateVersion`) and how the live deployed commit is queried (`readDeployedCommit`) are supplied by the product declaration.
 
 ## Channel declaration
@@ -77,10 +78,7 @@ export const releaseArtifactChannels = [
       },
     },
     manualRecovery: 'run `bun run cli:publish` from the deployed release commit',
-    unpublishedState: {
-      status: 503,
-      bodyIncludes: 'CLI_UNPUBLISHED',
-    },
+    unpublishedState: 'stitchkit-cli-distribution',
   }),
 ];
 
@@ -99,11 +97,13 @@ Omitting `publication` marks the channel as manually published (`publishMode: 'm
 
 ## Reading the published manifest
 
-`readPublishedArtifact(manifestUrl, options)` fetches the channel manifest under a bounded timeout (15 seconds by default) and validates it with `CliBuildManifestSchema`:
+`readPublishedArtifact(manifestUrl, options)` fetches the channel manifest under a bounded timeout (15 seconds by default) and byte ceiling (`256 KiB`), validates it with `CliBuildManifestSchema`, and enforces `requireSignature` / `trust` when supplied:
 
-- HTTP `404` returns `null` (channel empty).
-- HTTP `503` returns `null` only when `unpublished503BodyIncludes` is declared and appears in the response body. A `503` without that declaration is an outage, not an empty channel, and throws.
-- Any other non-2xx status, transport error, timeout, malformed JSON, schema violation, or `expectedName` mismatch throws with the channel label and URL, preserving `{ cause }`.
+- When `unpublishedState` is omitted, HTTP `404` returns `null` (channel empty) and any other non-2xx status (including `503`) throws.
+- When `unpublishedState` is `'stitchkit-cli-distribution'`, `readPublishedArtifact` delegates directly to `isCliDistributionUnpublishedResponse` from `stitchkit/cli/publish`, returning `null` only for HTTP `503` carrying `x-stitchkit-cli-distribution-state: unpublished` (`reason: 'missing'`). Fault `503` responses from `createCliDistributionRoutes` (`untrusted-signature`, `invalid-manifest`, `empty-trust-root`, `unconfigured-root`, `unsafe-path`, `io-error`, which emit `x-stitchkit-cli-distribution-state: unavailable`), generic or proxy `503` responses, and `404` responses all fail closed.
+- When `unpublishedState` is an explicit `{ status, bodyIncludes }` matcher, ONLY that exact status with the matching body marker returns `null`; any other status (including `404` on a `503` channel) throws so misconfigured routes cannot pass as empty channels.
+- A bootstrapped channel whose `validate` gate declares `unpublishedState` can pass `unpublishedState: null` on `createArtifactDeliveryProbe` when live delivery probes must fail closed on any non-200 manifest response, including an empty channel.
+- Any other non-2xx status, transport error, timeout, oversized body, malformed JSON, schema violation, `expectedName` mismatch, or signature/trust failure throws with the channel label and URL, preserving `{ cause }`.
 
 ## Publication lag gate
 
@@ -131,8 +131,8 @@ The command loads `releaseArtifactChannels`, `releaseArtifactChannel`, or the `d
 
 ### Shipping source detection
 
-- `changedPathsSince(repositoryRoot, sinceCommit, paths)` runs `git diff --name-only <sinceCommit> -- <paths...>` and `git ls-files --others --exclude-standard -- <paths...>` with `--no-optional-locks` so `.git/index` is never mutated. It deduplicates and sorts results, and throws on non-zero exit (missing commit or shallow checkout).
-- `componentShippingPaths(graph, componentId)` walks `dependencies` transitively with a cycle guard, strips trailing `/**` suffixes from `inputs`, and throws on unknown component IDs.
+- `changedPathsSince(repositoryRoot, sinceCommit, paths)` verifies `repositoryRoot` is the Git working tree root (refusing subdirectories and bare repositories), runs `git diff --no-ext-diff --name-only <sinceCommit>^{commit} -- <paths...>` and `git ls-files --others --exclude-standard -- <paths...>` with `--no-optional-locks` in a declared environment scrubbed of `GIT_DIR`/`GIT_WORK_TREE`/`GIT_INDEX_FILE` so parent git hooks cannot redirect checks and `.git/index` is never mutated. It validates every path against magic pathspecs (`:`), unsupported brace/negation globs (`{`, `}`, `!`), leading `-`, trailing `/`, control characters, absolute paths, and `.`/`..` segments, deduplicates and sorts results, and throws on non-zero exit (missing commit, non-commit SHA, or shallow checkout).
+- `componentShippingPaths(graph, componentId)` walks `dependencies` transitively with a cycle guard, strips trailing `/**` and `/` suffixes from `inputs`, refuses empty or unsupported patterns, and throws on unknown component IDs. Note that it derives paths from declared component `inputs` only (which may contain inline `*` globs and exclude root lockfiles unless declared as component inputs).
 
 ## Post-activation publication
 
@@ -152,19 +152,19 @@ The command loads `releaseArtifactChannels`, `releaseArtifactChannel`, or the `d
 4. **Archive handoff**: copies `<releaseRoot>/.devkit/archives` into the clone when present so offline/vendored installs work without dirtying tracked Git state.
 5. **Secret boundary**: `git clone`, `git checkout`, and `sourceInstall` receive only `{ PATH, HOME }` — never secrets. The publish command receives `{ PATH, HOME, ...publication.env, ...secrets }`. Any loaded secret value is rejected if it appears in `argv` and redacted from reported stdout tails and thrown errors.
 
-`publishDeployedArtifact` combines `artifactChannelAction`, `publishArtifactFromRepository`, and a post-publish `readPublishedArtifact` verification confirming the live channel now reports the deployed version.
+`publishDeployedArtifact` combines `artifactChannelAction`, `publishArtifactFromRepository`, and a post-publish `readPublishedArtifact` verification confirming the live channel now reports both the deployed version and the exact deployed commit SHA.
 
 ## Public-phase delivery probe
 
 `artifactDeliveryProblems` validates a manifest and its measured asset responses without I/O:
 
 - Valid `CliBuildManifestSchema`, matching `expectedName`, and at least one asset.
-- Signature present when `requireSignature !== false`; when `trust` is supplied, verified via `verifyCliManifest` and `cliSignatureAccepted`.
+- Signature present when `requireSignature !== false`; when `trust` is supplied, it must satisfy `CliTrustRootSchema` (non-empty valid Ed25519 keys, no prototype-polluting key ids) at both declaration and verification time and `verifyCliManifest` must return strictly `'valid'`.
 - For every asset: expected compression (`'gzip'` by default), HTTP `200`, non-`application/json` content type, and opening gzip magic bytes `1f 8b` when compressed with gzip.
 
 `measureArtifactAsset` reads at most the first 2 bytes from `response.body.getReader()` (handling 1-byte chunks and aborting stalled streams) and cancels the reader in `finally`.
 
-`verifyArtifactDelivery` fetches the manifest, returns `'unpublished'` only when `unpublishedState` is declared and both status and body marker match, otherwise measures every advertised asset URL in parallel and throws a combined failure message listing every problem. Each request has its own timeout (15 seconds by default); a channel that declares `deliveryDeadlineMs` also gets one deadline for the manifest and every asset together.
+`verifyArtifactDelivery` fetches the manifest within the `256 KiB` cap, returns `'unpublished'` only when `unpublishedState` is `'stitchkit-cli-distribution'` and `isCliDistributionUnpublishedResponse` matches (body-free) or an explicit `{ status, bodyIncludes }` matcher matches, validates the manifest schema, `expectedName`, non-empty `assets`, `requireSignature`/`trust`, compression, and `http:`/`https:` asset URL schemes **before** issuing any asset requests, and only then measures every advertised asset URL in parallel. Each request has its own timeout (15 seconds by default); a channel that declares `deliveryDeadlineMs` also gets one deadline for the manifest and every asset together.
 
 `createArtifactDeliveryProbe` returns a `ReleaseProbe` in the `'public'` phase:
 

@@ -2,6 +2,7 @@ import type { z } from 'zod';
 import type { VocabularyDeclaration } from './document-vocabulary.ts';
 import type { OwnerAcceptedHistory } from './owner-accepted-history-contract.ts';
 import type { PairedRepo } from './passport-declared-schema.ts';
+import { declaredRepositoryPolicy } from './passport-policy.ts';
 import type {
   RequiredFieldSchema,
   RequiredParticipantRoleSchema,
@@ -86,11 +87,10 @@ export function backlogSettingsFromPassport(declaration: Passport): {
 } {
   const layout = declaration.layout;
   const rules = declaration.rules;
+  const participantPolicy = declaredRepositoryPolicy(declaration);
   return {
     repositoryKey: declaration.identity.repositoryId,
-    ...(declaration.identity.policy
-      ? { participantPolicy: declaration.identity.policy }
-      : {}),
+    ...(participantPolicy ? { participantPolicy } : {}),
     ...(declaration.source
       ? {
           sourceRepository: {
@@ -206,7 +206,10 @@ export function declaredLayout(declaration: Passport): {
  */
 export function repositoryContentFromPassport(
   declaration: Passport,
-  resolved?: { backlogRoots?: readonly string[] },
+  resolved?: {
+    backlogRoots?: readonly string[];
+    policy?: z.infer<typeof RepositoryPolicySchema>;
+  },
 ): {
   schemaVersion: 1;
   repositoryId: string;
@@ -218,9 +221,17 @@ export function repositoryContentFromPassport(
 } {
   const { repositoryId } = declaration.identity;
   const role = declaration.source === undefined ? 'source' : 'private-workspace';
-  const policy =
-    declaration.identity.policy ??
-    (declaration.source === undefined ? undefined : 'own-private');
+  const declaredPolicy = declaredRepositoryPolicy(declaration);
+  if (
+    resolved?.policy !== undefined &&
+    declaredPolicy !== undefined &&
+    resolved.policy !== declaredPolicy
+  ) {
+    throw new Error(
+      `supplied policy ${resolved.policy} disagrees with ${declaredPolicy} declared in ${PASSPORT_FILE}`,
+    );
+  }
+  const policy = declaredPolicy ?? resolved?.policy;
   /*
    * The two roots are not demanded, and the version that demanded them shipped a
    * contradiction: the schema refuses `["docs"]` as a copy of the default while
@@ -235,15 +246,21 @@ export function repositoryContentFromPassport(
    * here already does. What stays demanded is what has no default: the policy
    * that says how far content may travel, and the surfaces that say what each
    * path is. Neither can be guessed, and guessing either is the failure this
-   * inspector exists to prevent.
+   * inspector exists to prevent. A caller inspecting a client source whose own
+   * passport omits `identity.policy` supplies `policy` explicitly (for example
+   * from the paired private workspace's `source.policy`).
    */
   const missing = [
     policy === undefined ? 'identity.policy' : null,
     declaration.layout?.surfaces === undefined ? 'layout.surfaces' : null,
   ].filter((field): field is string => field !== null);
   if (missing.length > 0 || policy === undefined) {
+    const policyHint =
+      policy === undefined
+        ? ' (or an explicit policy supplied by the caller when the passport omits identity.policy)'
+        : '';
     throw new Error(
-      `inspecting repository content needs ${missing.join(', ')} in ${PASSPORT_FILE}`,
+      `inspecting repository content needs ${missing.join(', ')} in ${PASSPORT_FILE}${policyHint}`,
     );
   }
   /*

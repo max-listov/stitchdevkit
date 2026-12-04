@@ -50,9 +50,9 @@ export {
 export {
   downloadReleaseAssets,
   type PublishedRelease,
-  type RegistryHasVersion,
   releaseOnGithub,
 } from './forge-stages.ts';
+export type { RegistryHasVersion } from './npm-registry-wait.ts';
 export {
   type LibraryStageSeams,
   resolveLibraryTags,

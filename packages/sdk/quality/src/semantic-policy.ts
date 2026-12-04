@@ -4,6 +4,7 @@ import { parseSync } from 'oxc-parser';
 import { gitQuery } from './git-query.ts';
 import type { StrictSignalsProfile } from './passport-rules-schema.ts';
 import { lineOf, semanticNode, snippetAt } from './semantic-ast.ts';
+import { findCalendarVersionZoneHits } from './semantic-calendar-version-zone.ts';
 import { runtimeNamespaces } from './semantic-namespaces.ts';
 import {
   findStrictSignalFindings,
@@ -90,6 +91,12 @@ export const SEMANTIC_RULES = [
     severity: 'error',
     summary: 'unexplained empty fallback(s) in collector',
     hint: 'Surface collector failures instead of collapsing them into empty arrays/null without explanation.',
+  },
+  {
+    id: 'non-utc-release-version-zone',
+    severity: 'error',
+    summary: 'non-UTC calendar release version time zone(s)',
+    hint: 'Use UTC (or omit timeZone, which defaults to UTC) for calendar versionStrategy and release-day helpers.',
   },
 ] satisfies readonly SemanticRule[];
 
@@ -429,6 +436,55 @@ export function findSemanticFindings(
         file,
         line: lineOf(source, node.start ?? 0),
         snippet: snippetAt(source, node.start ?? 0, node.end ?? 0),
+      });
+    }
+    for (const hit of findCalendarVersionZoneHits({
+      file,
+      source,
+      program: parsed.program,
+    })) {
+      findings.push({
+        rule: 'non-utc-release-version-zone',
+        severity: 'error',
+        file,
+        line: hit.line,
+        snippet: hit.snippet,
+        detail: hit.detail,
+      });
+    }
+  }
+  return findings;
+}
+
+/**
+ * Runs only `non-utc-release-version-zone` over release declaration files outside `rules.scan.roots`
+ * (such as `scripts/release/`) so repositories that scan only application `src/` still cannot ship
+ * a non-UTC calendar version strategy unnoticed.
+ */
+export function findCalendarVersionZoneFindings(files: string[]): SemanticFinding[] {
+  const findings: SemanticFinding[] = [];
+  for (const file of files) {
+    const source = readFileSync(file, 'utf8');
+    const parsed = parseSync(file, source);
+    if (parsed.errors.length > 0) {
+      throw new Error(
+        `Cannot inspect ${file}: ${parsed.errors.map(parseErrorMessage).join('; ')}`,
+      );
+    }
+    if (!semanticNode(parsed.program))
+      throw new Error(`Cannot inspect ${file}: program missing`);
+    for (const hit of findCalendarVersionZoneHits({
+      file,
+      source,
+      program: parsed.program,
+    })) {
+      findings.push({
+        rule: 'non-utc-release-version-zone',
+        severity: 'error',
+        file,
+        line: hit.line,
+        snippet: hit.snippet,
+        detail: hit.detail,
       });
     }
   }

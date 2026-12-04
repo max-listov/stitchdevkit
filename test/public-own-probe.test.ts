@@ -10,7 +10,7 @@ const FIXTURES = path.resolve(import.meta.dir, '../packages/sdk/release/test/fix
 
 /** The engine's attempt loop, where the fixture runner names it in the source tree. */
 const ENGINE_IN_SOURCE = "'../../src/engine/stages/probe-attempts.ts'";
-/** The same module of the installed package: what its own `runReleaseEngineCli` reaches. */
+/** The same module of the installed package: what its own `runReleaseProjectCommand` reaches. */
 const ENGINE_INSTALLED =
   "'./node_modules/stitchdevkit/release/src/engine/stages/probe-attempts.js'";
 

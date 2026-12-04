@@ -51,7 +51,9 @@ export function renderReleaseProgress(event: Renderable): string | null {
       return `→ release progress: ${event.eventsFile}`;
     case 'release.named':
       if (event.naming === 'bumped')
-        return `→ release named ${event.tag}, committed and tagged`;
+        return event.carriedNotesFrom
+          ? `→ release named ${event.tag}, committed and tagged (carried notes from ${event.carriedNotesFrom})`
+          : `→ release named ${event.tag}, committed and tagged`;
       if (event.naming === 'tagged') return `→ release tagged ${event.tag}`;
       return null;
     case 'wave.started':

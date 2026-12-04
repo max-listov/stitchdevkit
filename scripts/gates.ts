@@ -10,6 +10,10 @@ import {
 } from 'stitchdevkit';
 import type { HeldNodeRun } from 'stitchdevkit/release';
 import { ownCgroup } from 'stitchdevkit/release';
+import {
+  ambientEnvironmentWithoutInspector,
+  BUN_INSPECTOR_STRIPPED_ENVIRONMENT,
+} from '../packages/sdk/src/command.ts';
 import { openRunProgress } from '../packages/sdk/src/run-progress.ts';
 import { GATE_SCRATCH_ENVIRONMENT } from './coverage-test-run.ts';
 import { asGateAccount, resolveGateAccount } from './gate-account.ts';
@@ -95,7 +99,7 @@ export async function formatPreflight(
   const outcome = await runFiniteCommand({
     argv: [...argv],
     cwd: checkout,
-    environment: 'ambient',
+    environment: ambientEnvironmentWithoutInspector(),
     descendants: 'terminate-after-leader',
     output: { capture: { maxBytes: 1024 * 1024 } },
     timeoutMs: 120_000,
@@ -376,6 +380,7 @@ async function runAllStages(
           GATE_STAGES,
           (entry, overlapping) => {
             const environment = ambientEnvironmentWith({
+              ...BUN_INSPECTOR_STRIPPED_ENVIRONMENT,
               ...inherited,
               ...runProgress.childEnvironment(),
               [GATE_SCRATCH_ENVIRONMENT]: scratch.root,

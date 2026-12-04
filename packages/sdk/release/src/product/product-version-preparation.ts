@@ -10,12 +10,7 @@ import {
   assertProductReleaseContentFits,
 } from '../release/content-bounds.ts';
 import { type ReleaseUnit, ReleaseUnitSchema } from '../release/unit-contract.ts';
-import {
-  changelogSectionOf,
-  nextVersionNotes,
-  releaseNotesMissing,
-  type SupersededVersion,
-} from './product-changelog.ts';
+import { changelogSectionOf } from './product-changelog.ts';
 import { deliversTagged, readProductReleaseSource } from './product-release-preflight.ts';
 import { CalendarVersionSchema, planCalendarVersion } from './product-version.ts';
 import {
@@ -27,9 +22,13 @@ import {
   namedSources,
   productVersionGit,
   publishProductVersion,
-  runProductVersionGit,
   taggedCommit,
 } from './product-version-git.ts';
+import {
+  type InspectSupersededVersion,
+  type NamingServing,
+  resolveNextVersionNotes,
+} from './product-version-notes-resolution.ts';
 
 /**
  * Names committed product source before the node's gates. An annotated tag binds the selected
@@ -52,6 +51,7 @@ type ProductVersionPreparation = { components?: string[] } & (
       tag: string;
       sha: string;
       previousVersion: string;
+      carriedNotesFrom?: string;
     }
 );
 
@@ -111,32 +111,6 @@ function withVersion(text: string, from: string, to: string): string {
   return text.replace(pattern, `$1${to}$2`);
 }
 
-/**
- * The release the deployment being released serves, as the planner read it: `known: false` when
- * the transport does not read the deployment (a hosted run), `sha: null` when it serves nothing.
- * Naming only uses it for the words of a refusal; it never decides a name.
- */
-export type NamingServing = { known: true; sha: string | null } | { known: false };
-
-/** How the served commit relates to `commit`, by git ancestry in this repository. */
-async function servingRelation(
-  root: string,
-  commit: string,
-  serving: NamingServing | undefined,
-): Promise<SupersededVersion['serving']> {
-  if (!serving?.known) return { relation: 'unknown' };
-  if (serving.sha === null) return { relation: 'none' };
-  const ancestry = await runProductVersionGit(root, [
-    'merge-base',
-    '--is-ancestor',
-    commit,
-    serving.sha,
-  ]);
-  if (ancestry.code === 0) return { relation: 'contains', sha: serving.sha };
-  if (ancestry.code === 1) return { relation: 'lacks', sha: serving.sha };
-  return { relation: 'unknown' };
-}
-
 export async function prepareProductReleaseVersion(input: {
   repositoryRoot: string;
   branch: string;
@@ -146,6 +120,8 @@ export async function prepareProductReleaseVersion(input: {
   invocationComponents?: string[];
   /** The release this deployment serves; named in a refusal for missing notes. */
   serving?: NamingServing;
+  /** Optional read-only check of the superseded version on the target deployment. */
+  inspectSuperseded?: InspectSupersededVersion;
   /** Hosted transport and a captured predecessor grant both require an existing candidate. */
   requirePrepared?: boolean;
   /** The outer hosted dispatcher has no serving view from which to infer a component set. */
@@ -278,27 +254,19 @@ export async function prepareProductReleaseVersion(input: {
    */
   const changelog = path.join(root, unit.changelog);
   const priorNotes = await readFile(changelog, 'utf8');
-  const components = input.invocationComponents
-    ? { components: input.invocationComponents }
-    : {};
-  const preparedNotes = nextVersionNotes(priorNotes, next, {
-    ...components,
-    notesRequired: !sameDelivery,
+  const { notes: preparedNotes, carriedNotesFrom } = await resolveNextVersionNotes({
+    root,
+    unit,
+    version,
+    tag,
+    tagged,
+    next,
+    priorNotes,
+    sameDelivery,
+    invocationComponents: input.invocationComponents,
+    serving: input.serving,
+    inspectSuperseded: input.inspectSuperseded,
   });
-  if (preparedNotes === null)
-    throw releaseNotesMissing({
-      next,
-      changelogFile: unit.changelog,
-      changelog: priorNotes,
-      ...components,
-      superseded: {
-        version,
-        tag,
-        sha: tagged,
-        serving: await servingRelation(root, tagged, input.serving),
-      },
-      by: 'naming',
-    });
   const nextManifestText = withVersion(
     await readFile(path.join(root, unit.manifest), 'utf8'),
     version,
@@ -381,5 +349,12 @@ export async function prepareProductReleaseVersion(input: {
     sha,
   ]);
   await publishProductVersion(root, input.branch, sha, [nextTag]);
-  return { status: 'bumped', version: next, tag: nextTag, sha, previousVersion: version };
+  return {
+    status: 'bumped',
+    version: next,
+    tag: nextTag,
+    sha,
+    previousVersion: version,
+    ...(carriedNotesFrom ? { carriedNotesFrom } : {}),
+  };
 }

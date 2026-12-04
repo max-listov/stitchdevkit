@@ -8,6 +8,7 @@ import {
   runFiniteCommand,
   withRunScratch,
 } from '../../../../src/index.ts';
+import { loadAdjustedTimeoutMs } from '../../node/update/load-budget.ts';
 
 type MacosBundleErrorCode =
   | 'adhoc-signing-forbidden'
@@ -38,7 +39,12 @@ const DEVELOPER_ID_PREFIX = 'Developer ID Application: ';
 const DEVELOPER_ID_PATTERN = /^Developer ID Application: .+ \(([A-Z0-9]{10})\)$/;
 const SHA1_IDENTITY_PATTERN = /^[0-9A-Fa-f]{40}$/;
 const CODESIGN_TIMEOUT_MS = 60_000;
+const CODESIGN_TIMEOUT_MAX_MS = 240_000;
 const CODESIGN_OUTPUT_MAX_BYTES = 1024 * 1024;
+
+function codesignTimeoutMs(): number {
+  return loadAdjustedTimeoutMs(CODESIGN_TIMEOUT_MS, { maxMs: CODESIGN_TIMEOUT_MAX_MS });
+}
 
 interface ParsedCodesignDetails {
   identifier: string | null;
@@ -140,7 +146,7 @@ export async function discoverSigningIdentity(
     environment: 'ambient',
     descendants: 'terminate-after-leader',
     output: { capture: { maxBytes: CODESIGN_OUTPUT_MAX_BYTES } },
-    timeoutMs: CODESIGN_TIMEOUT_MS,
+    timeoutMs: codesignTimeoutMs(),
   });
   if (listed.exitCode !== 0) {
     throw new MacosBundleError(
@@ -208,7 +214,7 @@ export async function verifySignedBundle(input: {
     environment: 'ambient',
     descendants: 'terminate-after-leader',
     output: { capture: { maxBytes: CODESIGN_OUTPUT_MAX_BYTES } },
-    timeoutMs: CODESIGN_TIMEOUT_MS,
+    timeoutMs: codesignTimeoutMs(),
   });
   if (verified.exitCode !== 0) {
     return {
@@ -225,7 +231,7 @@ export async function verifySignedBundle(input: {
     environment: 'ambient',
     descendants: 'terminate-after-leader',
     output: { capture: { maxBytes: CODESIGN_OUTPUT_MAX_BYTES } },
-    timeoutMs: CODESIGN_TIMEOUT_MS,
+    timeoutMs: codesignTimeoutMs(),
   });
   if (described.exitCode !== 0) {
     return {
@@ -342,7 +348,7 @@ async function leafCertificateSha1(
       environment: 'ambient',
       descendants: 'terminate-after-leader',
       output: { capture: { maxBytes: CODESIGN_OUTPUT_MAX_BYTES } },
-      timeoutMs: CODESIGN_TIMEOUT_MS,
+      timeoutMs: codesignTimeoutMs(),
     });
     if (extracted.exitCode !== 0) return null;
     const leaf = await readFile(`${prefix}0`).catch((error: unknown) => {
@@ -377,7 +383,7 @@ export async function signBundle(input: {
     environment: 'ambient',
     descendants: 'terminate-after-leader',
     output: { capture: { maxBytes: CODESIGN_OUTPUT_MAX_BYTES } },
-    timeoutMs: CODESIGN_TIMEOUT_MS,
+    timeoutMs: codesignTimeoutMs(),
   });
   if (signed.exitCode !== 0) {
     throw new MacosBundleError(

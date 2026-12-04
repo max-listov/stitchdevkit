@@ -41,9 +41,10 @@ async function fixtureCli(host: LoopbackDeployFixture, nodeRoot?: string) {
   const cliFile = path.join(host.root, 'public-deploy-cli.ts');
   await writeFile(
     cliFile,
-    `import { defineReleaseDeployConfig, runDeployCli } from ${JSON.stringify(Bun.resolveSync('stitchdevkit/release', import.meta.dir))};
+    `import { defineReleaseDeployConfig, runReleaseProjectCommand } from ${JSON.stringify(Bun.resolveSync('stitchdevkit/release', import.meta.dir))};
 import { project } from ${JSON.stringify(path.join(host.projectRoot, 'scripts/project.ts'))};
-await runDeployCli(defineReleaseDeployConfig({ ...${JSON.stringify(host.config)}, project }), Bun.argv.slice(2));
+const releaseDeployConfig = defineReleaseDeployConfig({ ...${JSON.stringify(host.config)}, project });
+await runReleaseProjectCommand({ declaration: { releaseDeployConfig }, projectRoot: releaseDeployConfig.projectRoot, args: ['deploy', ...Bun.argv.slice(2)] });
 `,
   );
   return (...args: string[]) =>

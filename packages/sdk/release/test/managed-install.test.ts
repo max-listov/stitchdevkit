@@ -175,3 +175,81 @@ test('a scratch named through a linked parent is accepted, a link leaving the sc
   ).rejects.toThrow('managed-install-boundary-outside-scratch');
   expect(existsSync(outside.stale)).toBe(true);
 });
+
+test('ambient managed frozen install strips inherited Bun inspector variables while preserving explicit env overrides', async () => {
+  const f = await fixture();
+  const captured = path.join(f.root, 'install-inspector-env.json');
+  const postinstallScript = path.join(f.root, 'capture-env.ts');
+  const preloadLog = path.join(f.root, 'preload.log');
+  const preloadFile = path.join(f.root, 'preload.ts');
+  const explicitPreload = path.join(f.root, 'explicit-preload.ts');
+  const driver = path.join(f.root, 'driver.ts');
+  const managedInstallModule = path.resolve(
+    import.meta.dir,
+    '../src/build/managed-install.ts',
+  );
+
+  await writeFile(
+    preloadFile,
+    `import { appendFileSync } from 'node:fs';\nappendFileSync(${JSON.stringify(preloadLog)}, \`\${process.pid}\\n\`);\n`,
+  );
+  await writeFile(explicitPreload, '// valid explicit preload\n');
+  await writeFile(
+    postinstallScript,
+    [
+      `await Bun.write(${JSON.stringify(captured)}, JSON.stringify({`,
+      '  inspect: Bun.env.BUN_INSPECT ?? null,',
+      '  connectTo: Bun.env.BUN_INSPECT_CONNECT_TO ?? null,',
+      '  notify: Bun.env.BUN_INSPECT_NOTIFY ?? null,',
+      '  preload: Bun.env.BUN_INSPECT_PRELOAD ?? null,',
+      '  kept: Bun.env.KEEP_ME ?? null,',
+      '  explicit: Bun.env.EXPLICIT_ENV ?? null,',
+      '}));',
+    ].join('\n'),
+  );
+  await writeFile(
+    path.join(f.root, 'package.json'),
+    JSON.stringify({
+      ...f.manifest,
+      scripts: {
+        postinstall: `bun ${postinstallScript}`,
+      },
+    }),
+  );
+  await writeFile(
+    driver,
+    [
+      `import { runManagedFrozenInstall } from ${JSON.stringify(managedInstallModule)};`,
+      'await runManagedFrozenInstall({',
+      `  scratchRoot: ${JSON.stringify(f.root)},`,
+      `  install: { boundaries: [${JSON.stringify(f.root)}] },`,
+      `  env: { BUN_INSPECT_PRELOAD: ${JSON.stringify(explicitPreload)}, EXPLICIT_ENV: 'yes' },`,
+      '  timeoutMs: 60_000,',
+      '  maxOutputBytes: 1_048_576,',
+      '  onOutput: async () => {},',
+      '});',
+    ].join('\n'),
+  );
+
+  const ran = await runProcess([process.execPath, driver], f.root, {
+    environmentWith: {
+      KEEP_ME: 'kept',
+      BUN_INSPECT: 'ws://127.0.0.1:0/devkit-test',
+      BUN_INSPECT_CONNECT_TO: `unix://${path.join(f.root, 'stale.sock')}`,
+      BUN_INSPECT_NOTIFY: `unix://${path.join(f.root, 'notify.sock')}`,
+      BUN_INSPECT_PRELOAD: preloadFile,
+    },
+    timeoutMs: 90_000,
+  });
+  expect(ran.exitCode, ran.stderr).toBe(0);
+  expect(JSON.parse(await readFile(captured, 'utf8'))).toEqual({
+    inspect: null,
+    connectTo: null,
+    notify: null,
+    preload: explicitPreload,
+    kept: 'kept',
+    explicit: 'yes',
+  });
+  /* Inherited preload ran once in the outer driver process and never in bun install/postinstall children. */
+  expect((await readFile(preloadLog, 'utf8')).trim().split('\n')).toHaveLength(1);
+}, 120_000);

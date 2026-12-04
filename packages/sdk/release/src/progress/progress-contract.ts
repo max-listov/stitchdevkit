@@ -137,6 +137,7 @@ export const ReleaseProgressEventSchema = z.discriminatedUnion('kind', [
     tag: z.string().min(1),
     version: z.string().min(1),
     naming: ReleaseProgressNamingSchema,
+    carriedNotesFrom: z.string().min(1).optional(),
   }),
   z.strictObject({
     ...Envelope,

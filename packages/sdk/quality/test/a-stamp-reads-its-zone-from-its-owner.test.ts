@@ -3,13 +3,21 @@ import { mkdir, readFile, symlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { runProcess } from '../../../../test/fixtures/run-process.ts';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
+import {
+  OwnerFileError as PublicOwnerFileError,
+  readOwnerFile as publicReadOwnerFile,
+} from '../src/backlog-entry.ts';
 import { documentPassportAt } from '../src/document-passport.ts';
 import {
   appendParticipant,
   documentStamp,
   stampDocument,
 } from '../src/document-stamp.ts';
-import { resolveDocumentStampZone } from '../src/document-stamp-zone.ts';
+import {
+  OwnerFileError,
+  readOwnerFile,
+  resolveDocumentStampZone,
+} from '../src/document-stamp-zone.ts';
 import { parsePassport, parsePassportForCatalog } from '../src/passport.ts';
 import { ownerEnvironment } from './fixtures/owner-zone.ts';
 
@@ -325,5 +333,125 @@ describe('neither declared', () => {
       kind: 'owner-file',
       file: path.join(home, '.config', 'devkit', 'owner.json'),
     });
+  });
+});
+
+describe('strict readOwnerFile', () => {
+  test('reads through XDG_CONFIG_HOME (winning over HOME) and through HOME, preserving future keys', async () => {
+    expect(publicReadOwnerFile).toBe(readOwnerFile);
+    expect(PublicOwnerFileError).toBe(OwnerFileError);
+
+    const xdg = await roots('strict-owner-xdg-');
+    const home = await roots('strict-owner-home-');
+    const xdgFile = path.join(xdg, 'devkit', 'owner.json');
+    const homeFile = path.join(home, '.config', 'devkit', 'owner.json');
+    await mkdir(path.dirname(xdgFile), { recursive: true });
+    await mkdir(path.dirname(homeFile), { recursive: true });
+    await writeFile(
+      xdgFile,
+      JSON.stringify({
+        schema: 'devkit-owner/v1',
+        timeZone: 'Asia/Yerevan',
+        futureField: 'kept',
+      }),
+    );
+    await writeFile(
+      homeFile,
+      JSON.stringify({ schema: 'devkit-owner/v1', timeZone: 'Europe/Berlin' }),
+    );
+
+    const fromXdg = await readOwnerFile({ XDG_CONFIG_HOME: xdg, HOME: home });
+    expect(fromXdg).toEqual({
+      file: xdgFile,
+      timeZone: 'Asia/Yerevan',
+      owner: {
+        schema: 'devkit-owner/v1',
+        timeZone: 'Asia/Yerevan',
+        futureField: 'kept',
+      },
+    });
+
+    const fromHome = await readOwnerFile({ HOME: home });
+    expect(fromHome).toEqual({
+      file: homeFile,
+      timeZone: 'Europe/Berlin',
+      owner: { schema: 'devkit-owner/v1', timeZone: 'Europe/Berlin' },
+    });
+
+    const fromHomeIgnoringRelativeXdg = await readOwnerFile({
+      XDG_CONFIG_HOME: 'relative/path',
+      HOME: home,
+    });
+    expect(fromHomeIgnoringRelativeXdg.file).toBe(homeFile);
+    expect(fromHomeIgnoringRelativeXdg.timeZone).toBe('Europe/Berlin');
+  });
+
+  test('refuses missing environment, missing file, bad JSON, schema mismatch, unknown IANA zone and unreadable path without falling back to TZ', async () => {
+    const missingEnvError = await readOwnerFile({ TZ: 'Europe/Berlin' }).then(
+      () => null,
+      (error: unknown) => error,
+    );
+    expect(missingEnvError).toBeInstanceOf(OwnerFileError);
+    if (missingEnvError instanceof OwnerFileError) {
+      expect(missingEnvError.code).toBe('owner-file-missing');
+      expect(missingEnvError.file).toBeNull();
+      expect(missingEnvError.message).toContain('$XDG_CONFIG_HOME/devkit/owner.json');
+    }
+
+    const emptyXdg = await roots('strict-owner-absent-');
+    const absentFile = path.join(emptyXdg, 'devkit', 'owner.json');
+    const missingFileError = await readOwnerFile({
+      XDG_CONFIG_HOME: emptyXdg,
+      TZ: 'Europe/Berlin',
+    }).then(
+      () => null,
+      (error: unknown) => error,
+    );
+    expect(missingFileError).toBeInstanceOf(OwnerFileError);
+    if (missingFileError instanceof OwnerFileError) {
+      expect(missingFileError.code).toBe('owner-file-missing');
+      expect(missingFileError.file).toBe(absentFile);
+      expect(missingFileError.message).toContain(absentFile);
+      expect(missingFileError.message).not.toContain('Europe/Berlin');
+    }
+
+    const invalidCases: Array<[string, string | null, OwnerFileError['code'], string]> = [
+      ['invalid JSON', '{"schema":', 'owner-file-invalid', 'not readable JSON'],
+      [
+        'schema mismatch',
+        JSON.stringify({ schema: 'wrong/v0', timeZone: 'Asia/Yerevan' }),
+        'owner-file-invalid',
+        'schema',
+      ],
+      [
+        'unknown IANA zone',
+        JSON.stringify({ schema: 'devkit-owner/v1', timeZone: 'Nowhere/Land' }),
+        'owner-file-invalid',
+        'Nowhere/Land',
+      ],
+      ['unreadable directory', null, 'owner-file-unreadable', 'cannot be read'],
+    ];
+
+    for (const [, content, expectedCode, expectedReason] of invalidCases) {
+      const configDir = await roots('strict-owner-invalid-');
+      const file = path.join(configDir, 'devkit', 'owner.json');
+      await mkdir(content === null ? file : path.dirname(file), { recursive: true });
+      if (content !== null) await writeFile(file, content);
+
+      const caught = await readOwnerFile({
+        XDG_CONFIG_HOME: configDir,
+        TZ: 'Europe/Berlin',
+      }).then(
+        () => null,
+        (error: unknown) => error,
+      );
+      expect(caught).toBeInstanceOf(OwnerFileError);
+      if (caught instanceof OwnerFileError) {
+        expect(caught.code).toBe(expectedCode);
+        expect(caught.file).toBe(file);
+        expect(caught.message).toContain(file);
+        expect(caught.message).toContain(expectedReason);
+      }
+    }
   });
 });

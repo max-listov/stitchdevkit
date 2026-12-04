@@ -19,7 +19,7 @@ export const ConsumerDoctorResultSchema = z.object({
   checks: z.array(
     z.object({
       id: z.string().min(1),
-      status: z.enum(['passed', 'failed']),
+      status: z.enum(['passed', 'warning', 'failed']),
       blocking: z.boolean(),
       detail: z.string().min(1),
     }),

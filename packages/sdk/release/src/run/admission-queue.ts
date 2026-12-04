@@ -15,6 +15,11 @@ import {
   type ProcessInstanceProbe,
 } from './admission-process.ts';
 import { RunBudgetSchema } from './envelope.ts';
+import {
+  acquireRunWaiterLease,
+  probeRunWaiterLease,
+  removeRunWaiterLease,
+} from './queue-lease.ts';
 import { type RunInitiator, runInitiatorOf } from './run-origin.ts';
 import { removeRunWaiterMeta, writeRunWaiterMeta } from './run-place-record.ts';
 import { RunWorkloadError } from './workload/errors.ts';
@@ -122,14 +127,74 @@ async function writeQueue(
   );
 }
 
+/** Teardown wait budget when removing our own waiter entry from `run-queue.json`. */
+const LEAVE_QUEUE_LOCK_WAIT_MS = 30_000;
+
+/** Pre-probed waiter liveness collected outside the `run-admissions` lock, keyed by `waitId:pid:startId`. */
+export type PreProbedWaiters = ReadonlyMap<string, boolean>;
+
+function waiterProbeKey(waiter: Pick<RunWaiter, 'waitId' | 'pid' | 'process'>): string {
+  return `${waiter.waitId}:${waiter.pid}:${waiter.process.startId}`;
+}
+
+async function isWaiterAlive(
+  waiter: RunWaiter,
+  probe: ProcessInstanceProbe,
+  stateRoot?: string,
+  preProbed?: PreProbedWaiters,
+): Promise<boolean> {
+  if (stateRoot !== undefined && probe.probeOwner === undefined) {
+    const leaseState = await probeRunWaiterLease(stateRoot, waiter.waitId);
+    if (leaseState === 'held') return true;
+    if (leaseState === 'released') return false;
+  }
+  const cached = preProbed?.get(waiterProbeKey(waiter));
+  if (cached !== undefined) return cached;
+  return admissionProcessIsHeld(waiter, probe);
+}
+
 async function living(
   waiters: readonly RunWaiter[],
   probe: ProcessInstanceProbe,
+  stateRoot?: string,
+  preProbed?: PreProbedWaiters,
 ): Promise<RunWaiter[]> {
-  const alive: RunWaiter[] = [];
-  for (const waiter of waiters)
-    if (await admissionProcessIsHeld(waiter, probe)) alive.push(waiter);
-  return alive;
+  const results = await Promise.all(
+    waiters.map(async (waiter) => ({
+      waiter,
+      alive: await isWaiterAlive(waiter, probe, stateRoot, preProbed),
+    })),
+  );
+  return results.filter((entry) => entry.alive).map((entry) => entry.waiter);
+}
+
+/**
+ * Snapshot and probe existing queue waiters outside the `run-admissions` lock so process checks
+ * (such as `ps` on macOS for older waiters without a kernel lease) never extend exclusive lock
+ * hold times.
+ */
+export async function preProbeQueueWaiters(
+  stateRoot: string,
+  probe: ProcessInstanceProbe = {},
+): Promise<PreProbedWaiters> {
+  if (probe.probeOwner !== undefined) return new Map();
+  let waiters: RunWaiter[];
+  try {
+    waiters = await readQueue(stateRoot);
+  } catch {
+    // tolerates: any malformed or transient queue file is still judged fail-closed inside the admission lock.
+    return new Map();
+  }
+  const entries = await Promise.all(
+    waiters.map(async (waiter): Promise<[string, boolean] | null> => {
+      const leaseState = await probeRunWaiterLease(stateRoot, waiter.waitId);
+      if (leaseState === 'held') return [waiterProbeKey(waiter), true];
+      if (leaseState === 'released') return [waiterProbeKey(waiter), false];
+      const alive = await admissionProcessIsHeld(waiter, probe);
+      return [waiterProbeKey(waiter), alive];
+    }),
+  );
+  return new Map(entries.filter((entry): entry is [string, boolean] => entry !== null));
 }
 
 /**
@@ -140,7 +205,7 @@ export async function readRunWaiters(
   stateRoot: string,
   probe: ProcessInstanceProbe = {},
 ): Promise<RunWaiter[]> {
-  return orderRunWaiters(await living(await readQueue(stateRoot), probe));
+  return orderRunWaiters(await living(await readQueue(stateRoot), probe, stateRoot));
 }
 
 /**
@@ -163,10 +228,18 @@ export const RUN_WAITER_AGED_PRIORITY = 100;
  */
 export async function ageRunWaiters(
   stateRoot: string,
-  probe: ProcessInstanceProbe & { now?: () => Date } = {},
+  probe: ProcessInstanceProbe & {
+    now?: () => Date;
+    preProbed?: PreProbedWaiters;
+  } = {},
 ): Promise<RunWaiter[]> {
   const now = (probe.now ?? (() => new Date()))().getTime();
-  const alive = await living(await readQueue(stateRoot), probe);
+  const alive = await living(
+    await readQueue(stateRoot),
+    probe,
+    stateRoot,
+    probe.preProbed,
+  );
   const aged = alive.map((waiter) =>
     waiter.priority < RUN_WAITER_AGED_PRIORITY &&
     now - Date.parse(waiter.waitingSince) >= RUN_WAITER_AGING_SECONDS * 1_000
@@ -196,6 +269,7 @@ export async function enterRunQueue(
     pid?: number;
     now?: () => Date;
     signal?: AbortSignal;
+    waitMs?: number;
   } & ProcessInstanceProbe,
 ): Promise<{ waitId: string; leave: () => Promise<void> }> {
   const pid = input.pid ?? process.pid;
@@ -216,32 +290,55 @@ export async function enterRunQueue(
     project: input.project ?? null,
     priority: input.priority ?? 0,
   });
-  await withAdmissionLock(input, async () => {
-    const existing = await readQueue(input.stateRoot);
-    const alive = await living(existing, input);
-    const aliveIds = new Set(alive.map((entry) => entry.waitId));
-    for (const entry of existing) {
-      if (!aliveIds.has(entry.waitId))
-        await removeRunWaiterMeta(input.stateRoot, entry.waitId);
-    }
-    const origin = {
-      task: input.task ?? null,
-      initiator:
-        input.initiator === undefined
-          ? runInitiatorOf(input.launchedBy, {})
-          : input.initiator,
-    };
-    await writeRunWaiterMeta(input.stateRoot, waiter.waitId, {
-      ...(input.workload ? { scope: input.workload } : {}),
-      ...(input.launchedBy ? { launchedBy: input.launchedBy } : {}),
-      ...(input.kind ? { kind: input.kind } : {}),
-      ...(origin.task === null && origin.initiator === null ? {} : { origin }),
+  const preProbed = await preProbeQueueWaiters(input.stateRoot, input);
+  /* Hold an O_CLOEXEC kernel lease only when registering this process itself (not synthetic test PIDs). */
+  const releaseWaiterLease =
+    input.pid === undefined && input.probeOwner === undefined
+      ? await acquireRunWaiterLease(input.stateRoot, waiter.waitId)
+      : null;
+  try {
+    await withAdmissionLock(input, async () => {
+      const existing = await readQueue(input.stateRoot);
+      const alive = await living(existing, input, input.stateRoot, preProbed);
+      const aliveIds = new Set(alive.map((entry) => entry.waitId));
+      for (const entry of existing) {
+        if (!aliveIds.has(entry.waitId)) {
+          await removeRunWaiterMeta(input.stateRoot, entry.waitId);
+          await removeRunWaiterLease(input.stateRoot, entry.waitId);
+        }
+      }
+      const origin = {
+        task: input.task ?? null,
+        initiator:
+          input.initiator === undefined
+            ? runInitiatorOf(input.launchedBy, {})
+            : input.initiator,
+      };
+      await writeRunWaiterMeta(input.stateRoot, waiter.waitId, {
+        ...(input.workload ? { scope: input.workload } : {}),
+        ...(input.launchedBy ? { launchedBy: input.launchedBy } : {}),
+        ...(input.kind ? { kind: input.kind } : {}),
+        ...(origin.task === null && origin.initiator === null ? {} : { origin }),
+      });
+      await writeQueue(input.stateRoot, [...alive, waiter]);
     });
-    await writeQueue(input.stateRoot, [...alive, waiter]);
-  });
+  } catch (error) {
+    await releaseWaiterLease?.();
+    throw error;
+  }
   return {
     waitId: waiter.waitId,
-    leave: () => leaveRunQueue({ stateRoot: input.stateRoot, waitId: waiter.waitId }),
+    leave: async () => {
+      try {
+        await leaveRunQueue({
+          stateRoot: input.stateRoot,
+          waitId: waiter.waitId,
+          waitMs: LEAVE_QUEUE_LOCK_WAIT_MS,
+        });
+      } finally {
+        await releaseWaiterLease?.();
+      }
+    },
   };
 }
 
@@ -249,15 +346,23 @@ export async function enterRunQueue(
 export async function leaveRunQueue(input: {
   stateRoot: string;
   waitId: string;
+  waitMs?: number;
 }): Promise<void> {
-  await withAdmissionLock(input, async () => {
-    const waiters = await readQueue(input.stateRoot);
-    if (waiters.some((waiter) => waiter.waitId === input.waitId)) {
-      await writeQueue(
-        input.stateRoot,
-        waiters.filter((waiter) => waiter.waitId !== input.waitId),
-      );
-    }
-    await removeRunWaiterMeta(input.stateRoot, input.waitId);
-  });
+  await withAdmissionLock(
+    {
+      stateRoot: input.stateRoot,
+      waitMs: input.waitMs ?? LEAVE_QUEUE_LOCK_WAIT_MS,
+    },
+    async () => {
+      const waiters = await readQueue(input.stateRoot);
+      if (waiters.some((waiter) => waiter.waitId === input.waitId)) {
+        await writeQueue(
+          input.stateRoot,
+          waiters.filter((waiter) => waiter.waitId !== input.waitId),
+        );
+      }
+      await removeRunWaiterMeta(input.stateRoot, input.waitId);
+      await removeRunWaiterLease(input.stateRoot, input.waitId);
+    },
+  );
 }

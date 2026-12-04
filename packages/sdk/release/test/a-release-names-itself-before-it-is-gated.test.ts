@@ -3,7 +3,6 @@ import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { git } from '../../../../test/fixtures/git.ts';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
-import { assertProductReleaseTreeReady } from '../src/product/product-release-preflight.ts';
 import { PRODUCT_VERSION_SOURCE_TRAILER } from '../src/product/product-version-commit.ts';
 import {
   prepareProductReleaseVersion,
@@ -11,66 +10,17 @@ import {
 } from '../src/product/product-version-preparation.ts';
 import type { ReleaseUnit } from '../src/release/unit-contract.ts';
 import { readReleasePublicSummary } from '../src/transports/release-public-summary.ts';
-
-/** This file proves naming itself; which source a gate must have proved is proved by the naming-gate tests. */
-const admitEverySource = async (_sources: readonly string[]) => {};
+import {
+  admitEverySource,
+  calendarUnit,
+  change,
+  createNamingRepository,
+  now,
+  prepare,
+} from './release-naming-test-helpers.ts';
 
 const tempRoot = temporaryRoots();
-
-const calendarUnit: ReleaseUnit = {
-  id: 'fixture-app',
-  kind: 'application',
-  manifest: 'package.json',
-  tagPrefix: 'v',
-  changelog: 'CHANGELOG.md',
-  shippingPaths: ['src'],
-  targets: ['fixture-app'],
-  members: [],
-  versionStrategy: { kind: 'calendar', timeZone: 'Asia/Novosibirsk' },
-};
-/* 2026-09-24 12:00 in Novosibirsk. */
-const now = new Date('2026-09-24T05:00:00Z');
-
-/** A repository at a published calendar version, with a bare `origin` beside it. */
-async function repository(
-  version = '2026.09.24.1',
-): Promise<{ root: string; origin: string }> {
-  const base = await tempRoot('release-naming-');
-  const origin = path.join(base, 'origin.git');
-  const root = path.join(base, 'work');
-  await git(base, 'init', '--quiet', '--bare', origin);
-  await git(base, 'init', '--quiet', '-b', 'main', root);
-  await git(root, 'config', 'user.name', 'Fixture');
-  await git(root, 'config', 'user.email', 'fixture@example.invalid');
-  await git(root, 'remote', 'add', 'origin', origin);
-  await Bun.write(path.join(root, 'src/index.ts'), 'export const value = 1;\n');
-  await writeFile(
-    path.join(root, 'package.json'),
-    `{\n  "name": "fixture-app",\n  "version": "${version}",\n  "release": { "kind": "patch", "audience": [], "migration": "" }\n}\n`,
-  );
-  await writeFile(
-    path.join(root, 'CHANGELOG.md'),
-    `# Changelog\n\n## ${version} — 2026-09-24\n\n- First delivery of the fixture.\n`,
-  );
-  await git(root, 'add', '.');
-  await git(root, 'commit', '--quiet', '-m', 'initial');
-  return { root, origin };
-}
-
-async function change(root: string, file: string, content: string, message: string) {
-  await Bun.write(path.join(root, file), content);
-  await git(root, 'add', file);
-  await git(root, 'commit', '--quiet', '-m', message);
-}
-
-const prepare = (root: string) =>
-  prepareProductReleaseVersion({
-    repositoryRoot: root,
-    branch: 'main',
-    admitNaming: admitEverySource,
-    unit: calendarUnit,
-    now,
-  });
+const repository = (version?: string) => createNamingRepository(tempRoot, version);
 
 test('calendar naming keeps the committed public subject on the exact final source', async () => {
   const { root } = await repository();
@@ -224,61 +174,6 @@ test.each(['', '\u200bhidden', 'x'.repeat(513)])(
 );
 
 describe('a release names itself before it is gated', () => {
-  test('new explicit compositions get distinct calendar identities even when application bytes match', async () => {
-    const { root, origin } = await repository();
-    await prepare(root);
-    const source = await readFile(path.join(root, 'src/index.ts'));
-    const web = await prepareProductReleaseVersion({
-      repositoryRoot: root,
-      branch: 'main',
-      admitNaming: admitEverySource,
-      unit: calendarUnit,
-      now,
-      invocationComponents: ['web'],
-    });
-    const backend = await prepareProductReleaseVersion({
-      repositoryRoot: root,
-      branch: 'main',
-      admitNaming: admitEverySource,
-      unit: calendarUnit,
-      now,
-      invocationComponents: ['backend'],
-    });
-    expect(web.version).toBe('2026.09.24.2');
-    expect(backend.version).toBe('2026.09.24.3');
-    expect(web.sha).not.toBe(backend.sha);
-    expect(await readFile(path.join(root, 'src/index.ts'))).toEqual(source);
-    expect(await git(origin, 'rev-parse', `${web.tag}^{commit}`)).toBe(web.sha);
-    expect(await git(origin, 'rev-parse', `${backend.tag}^{commit}`)).toBe(backend.sha);
-    const changelog = await readFile(path.join(root, 'CHANGELOG.md'), 'utf8');
-    expect(changelog).toContain('Publish selected components: backend.');
-    expect(changelog.startsWith('# Changelog\n')).toBeTrue();
-    expect(await prepare(root)).toMatchObject({ status: 'current', sha: backend.sha });
-    expect(
-      await prepareProductReleaseVersion({
-        repositoryRoot: root,
-        branch: 'main',
-        admitNaming: admitEverySource,
-        unit: calendarUnit,
-        now,
-        invocationComponents: ['backend'],
-        requirePrepared: true,
-      }),
-    ).toMatchObject({ status: 'current', sha: backend.sha, version: backend.version });
-    expect(await git(root, 'rev-parse', 'HEAD')).toBe(backend.sha);
-    await expect(
-      prepareProductReleaseVersion({
-        repositoryRoot: root,
-        branch: 'main',
-        admitNaming: admitEverySource,
-        unit: calendarUnit,
-        now,
-        invocationComponents: ['web'],
-        requirePrepared: true,
-      }),
-    ).rejects.toThrow('product-candidate-not-prepared');
-    expect(await git(root, 'rev-parse', 'HEAD')).toBe(backend.sha);
-  });
   test('an untagged version is tagged on the commit and the tag reaches origin', async () => {
     const { root, origin } = await repository();
     const head = await git(root, 'rev-parse', 'HEAD');
@@ -295,43 +190,6 @@ describe('a release names itself before it is gated', () => {
       status: 'current',
       version: '2026.09.24.1',
     });
-  });
-
-  test('a captured grant refuses an unprepared tag or edited source without naming mutations', async () => {
-    const { root } = await repository();
-    await prepare(root);
-    const unprepared = await git(root, 'rev-parse', 'HEAD');
-    const request = {
-      repositoryRoot: root,
-      branch: 'main',
-      admitNaming: admitEverySource,
-      unit: calendarUnit,
-      now,
-      invocationComponents: ['backend', 'web'],
-      requirePrepared: true,
-    };
-    await expect(prepareProductReleaseVersion(request)).rejects.toThrow(
-      'product-candidate-not-prepared',
-    );
-    expect(await git(root, 'rev-parse', 'HEAD')).toBe(unprepared);
-    const prepared = await prepareProductReleaseVersion({
-      ...request,
-      requirePrepared: false,
-    });
-    expect(await prepareProductReleaseVersion(request)).toMatchObject({
-      status: 'current',
-      sha: prepared.sha,
-    });
-    expect(
-      await prepareProductReleaseVersion({ ...request, invocationComponents: undefined }),
-    ).toMatchObject({ status: 'current', sha: prepared.sha });
-    await change(root, 'src/index.ts', 'export const value = 9;\n', 'feat: changed');
-    const changed = await git(root, 'rev-parse', 'HEAD');
-    await expect(prepareProductReleaseVersion(request)).rejects.toThrow(
-      'product-candidate-not-prepared',
-    );
-    expect(await git(root, 'rev-parse', 'HEAD')).toBe(changed);
-    expect(await git(root, 'status', '--porcelain')).toBe('');
   });
 
   test('a changed delivery takes the next number, its Unreleased notes, a commit and a tag', async () => {
@@ -447,46 +305,6 @@ describe('a release names itself before it is gated', () => {
     ).toBe(changed);
   });
 
-  test('a retry after a documentation commit publishes the missing tag on its admitted source', async () => {
-    const { root, origin } = await repository();
-    const named = await prepare(root);
-    const tagRef = `refs/tags/${named.tag}`;
-    const tagObject = await git(root, 'rev-parse', tagRef);
-    await git(origin, 'update-ref', '-d', tagRef);
-    await change(root, 'README.md', '# Fixture\n', 'docs: readme');
-    const head = await git(root, 'rev-parse', 'HEAD');
-    const options = { repositoryRoot: root, branch: 'main', unit: calendarUnit, now };
-
-    // A local prepared tag can outlive its refused push while the branch keeps moving.
-    await expect(
-      prepareProductReleaseVersion({
-        ...options,
-        admitNaming: async () => {
-          throw new Error('unproven fixture candidate');
-        },
-      }),
-    ).rejects.toThrow('unproven fixture candidate');
-    expect(await git(root, 'ls-remote', '--refs', 'origin', tagRef)).toBe('');
-    const asked: string[][] = [];
-    const retry = () =>
-      prepareProductReleaseVersion({
-        ...options,
-        admitNaming: async (sources) => {
-          asked.push([...sources]);
-        },
-      });
-    expect(await retry()).toMatchObject({ status: 'unchanged', sha: named.sha });
-    expect(asked).toEqual([[named.sha]]);
-    expect(await git(origin, 'rev-parse', 'refs/heads/main')).toBe(named.sha);
-    expect(await git(origin, 'rev-parse', tagRef)).toBe(tagObject);
-
-    await git(root, 'push', '--quiet', 'origin', 'main');
-    await git(origin, 'update-ref', '-d', tagRef);
-    expect(await retry()).toMatchObject({ status: 'unchanged', sha: named.sha });
-    expect(await git(origin, 'rev-parse', 'refs/heads/main')).toBe(head);
-    expect(await git(origin, 'rev-parse', tagRef)).toBe(tagObject);
-  });
-
   test('a changed delivery without Unreleased notes is refused before anything is written', async () => {
     const { root } = await repository();
     await prepare(root);
@@ -498,131 +316,6 @@ describe('a release names itself before it is gated', () => {
     );
     expect(await git(root, 'rev-parse', 'HEAD')).toBe(head);
     expect(await git(root, 'status', '--porcelain')).toBe('');
-  });
-
-  test('a retry after a named version that never served is refused before the gate, naming that version and its notes', async () => {
-    const { root, origin } = await repository();
-    await prepare(root);
-    const first = await git(root, 'rev-parse', 'HEAD');
-    const notes =
-      '# Changelog\n\n## Unreleased\n\n- The value is two now.\n\n## 2026.09.24.1 — 2026-09-24\n\n- First delivery of the fixture.\n';
-    await change(root, 'CHANGELOG.md', notes, 'docs: notes');
-    await change(root, 'src/index.ts', 'export const value = 2;\n', 'feat: two');
-    const named = await prepareProductReleaseVersion({
-      repositoryRoot: root,
-      branch: 'main',
-      admitNaming: admitEverySource,
-      unit: calendarUnit,
-      now,
-      invocationComponents: ['backend'],
-    });
-    expect(named).toMatchObject({ status: 'bumped', version: '2026.09.24.2' });
-    /* Its release stopped before activation; the fix lands on top of the version commit. */
-    await change(root, 'src/index.ts', 'export const value = 22;\n', 'fix: two');
-    const head = await git(root, 'rev-parse', 'HEAD');
-    const tags = await git(root, 'tag', '--list');
-    const changelog = await readFile(path.join(root, 'CHANGELOG.md'), 'utf8');
-    const asked: (readonly string[])[] = [];
-    const retry = (serving: { known: true; sha: string | null } | { known: false }) =>
-      prepareProductReleaseVersion({
-        repositoryRoot: root,
-        branch: 'main',
-        unit: calendarUnit,
-        now,
-        invocationComponents: ['backend'],
-        serving,
-        admitNaming: async (sources) => {
-          asked.push(sources);
-        },
-      });
-    const refusal = await retry({ known: true, sha: first }).then(
-      () => '',
-      (error: Error) => error.message,
-    );
-    const [line, then, located, ...quoted] = refusal.split('\n');
-    expect(line).toBe(
-      `product-notes-missing-or-ambiguous: 2026.09.24.3 — "## Unreleased" has no notes for the delivery changed since 2026.09.24.2 (v2026.09.24.2 ${named.sha.slice(0, 12)}); nothing was written. If 2026.09.24.2 never served, move its notes under "## Unreleased"; otherwise describe this release there.`,
-    );
-    expect(then).toStartWith(
-      `This deployment serves ${first.slice(0, 12)}, which does not contain 2026.09.24.2. Components without notes: backend.`,
-    );
-    expect(located).toBe('Notes of 2026.09.24.2 (CHANGELOG.md lines 3–5):');
-    expect(quoted).toEqual(['- The value is two now.']);
-    /* A deployment that serves the named version is told to keep its notes. */
-    await expect(retry({ known: true, sha: named.sha })).rejects.toThrow(
-      `This deployment serves ${named.sha.slice(0, 12)}, which contains 2026.09.24.2: keep its notes.`,
-    );
-    /* What naming cannot read about the deployment is said as such. */
-    await expect(retry({ known: true, sha: null })).rejects.toThrow(
-      'This deployment serves no release yet.',
-    );
-    await expect(retry({ known: false })).rejects.toThrow(
-      'Whether a deployment serves 2026.09.24.2 was not read.',
-    );
-    await expect(retry({ known: true, sha: 'e'.repeat(40) })).rejects.toThrow(
-      'Whether a deployment serves 2026.09.24.2 was not read.',
-    );
-    /* Nothing was written and the gate was not asked: new notes are a new commit and a new gate. */
-    expect(asked).toEqual([]);
-    expect(await git(root, 'rev-parse', 'HEAD')).toBe(head);
-    expect(await git(root, 'tag', '--list')).toBe(tags);
-    expect(await git(root, 'status', '--porcelain')).toBe('');
-    expect(await readFile(path.join(root, 'CHANGELOG.md'), 'utf8')).toBe(changelog);
-    expect(await git(origin, 'rev-parse', 'refs/heads/main')).toBe(named.sha);
-    /* The check a gate runs says the same before a gate is spent. */
-    await expect(
-      assertProductReleaseTreeReady({ root, unit: calendarUnit }),
-    ).rejects.toThrow(
-      'product-notes-missing-or-ambiguous: the version after 2026.09.24.2 — "## Unreleased" has no notes for the delivery changed since 2026.09.24.2',
-    );
-
-    /* The control: its notes carried under Unreleased, the check passes and the retry is named with them. */
-    await change(root, 'CHANGELOG.md', notes, 'docs: carry the notes of 2026.09.24.2');
-    expect(await assertProductReleaseTreeReady({ root, unit: calendarUnit })).toEqual({
-      version: '2026.09.24.2',
-      notes: 'unreleased',
-    });
-    const carried = await retry({ known: true, sha: first });
-    expect(carried).toMatchObject({ status: 'bumped', version: '2026.09.24.3' });
-    const written = await readFile(path.join(root, 'CHANGELOG.md'), 'utf8');
-    expect(written).toContain('## 2026.09.24.3 — 2026-09-24\n\n- The value is two now.');
-    expect(written).not.toContain('Publish selected components');
-    expect(asked).toHaveLength(1);
-  });
-
-  test('a commit beside the delivery keeps a named number for the same composition; another composition names itself', async () => {
-    const { root } = await repository();
-    await prepare(root);
-    const backend = {
-      repositoryRoot: root,
-      branch: 'main',
-      admitNaming: admitEverySource,
-      unit: calendarUnit,
-      now,
-      invocationComponents: ['backend'],
-    };
-    const named = await prepareProductReleaseVersion(backend);
-    expect(named).toMatchObject({ status: 'bumped', version: '2026.09.24.2' });
-    await change(root, 'docs/task.md', '# A task file\n', 'docs: task');
-    const tags = await git(root, 'tag', '--list');
-    expect(await prepareProductReleaseVersion(backend)).toMatchObject({
-      status: 'unchanged',
-      version: '2026.09.24.2',
-      sha: named.sha,
-    });
-    /* A grant captured for the named commit stays valid. */
-    expect(
-      await prepareProductReleaseVersion({ ...backend, requirePrepared: true }),
-    ).toMatchObject({ status: 'unchanged', sha: named.sha });
-    expect(await git(root, 'tag', '--list')).toBe(tags);
-    const web = await prepareProductReleaseVersion({
-      ...backend,
-      invocationComponents: ['web'],
-    });
-    expect(web).toMatchObject({ status: 'bumped', version: '2026.09.24.3' });
-    expect(await readFile(path.join(root, 'CHANGELOG.md'), 'utf8')).toContain(
-      '## 2026.09.24.3 — 2026-09-24\n\nPublish selected components: web.',
-    );
   });
 
   test('a semantic unit is not renumbered by a machine', async () => {
@@ -650,77 +343,6 @@ describe('a release names itself before it is gated', () => {
         now,
       }),
     ).rejects.toThrow('product-version-not-bumped');
-  });
-
-  test('naming admits the source it names before it writes, and nothing when it writes nothing', async () => {
-    const { root } = await repository();
-    const initial = await git(root, 'rev-parse', 'HEAD');
-    const asked: (readonly string[])[] = [];
-    const recording = {
-      repositoryRoot: root,
-      branch: 'main',
-      unit: calendarUnit,
-      now,
-      admitNaming: async (sources: readonly string[]) => {
-        asked.push(sources);
-      },
-    };
-    expect(await prepareProductReleaseVersion(recording)).toMatchObject({
-      status: 'tagged',
-    });
-    expect(await prepareProductReleaseVersion(recording)).toMatchObject({
-      status: 'current',
-    });
-    expect(asked).toEqual([[initial]]);
-    /* A version commit named again with another composition is admitted by itself or the source it stands on. */
-    const web = await prepareProductReleaseVersion({
-      ...recording,
-      invocationComponents: ['web'],
-    });
-    await prepareProductReleaseVersion({
-      ...recording,
-      invocationComponents: ['backend'],
-    });
-    expect(await git(root, 'rev-parse', `${web.sha}^1`)).toBe(initial);
-    expect(asked).toEqual([[initial], [initial], [web.sha, initial]]);
-
-    await change(root, 'src/index.ts', 'export const value = 5;\n', 'feat: five');
-    await change(
-      root,
-      'CHANGELOG.md',
-      '# Changelog\n\n## Unreleased\n\n- A delivery change.\n',
-      'docs: notes',
-    );
-    const head = await git(root, 'rev-parse', 'HEAD');
-    const tags = await git(root, 'tag', '--list');
-    await expect(
-      prepareProductReleaseVersion({
-        ...recording,
-        admitNaming: async () => {
-          throw new Error('fixture-gate-unproven');
-        },
-      }),
-    ).rejects.toThrow('fixture-gate-unproven');
-    expect(await git(root, 'rev-parse', 'HEAD')).toBe(head);
-    expect(await git(root, 'tag', '--list')).toBe(tags);
-    expect(await git(root, 'status', '--porcelain')).toBe('');
-  });
-
-  test('a refused admission leaves an untagged version untagged', async () => {
-    const { root, origin } = await repository();
-    await expect(
-      prepareProductReleaseVersion({
-        repositoryRoot: root,
-        branch: 'main',
-        unit: calendarUnit,
-        now,
-        admitNaming: async () => {
-          throw new Error('fixture-gate-unproven');
-        },
-      }),
-    ).rejects.toThrow('fixture-gate-unproven');
-    expect(await git(root, 'tag', '--list')).toBe('');
-    expect(await git(origin, 'tag', '--list')).toBe('');
   });
 
   test('a release is named only on its branch', async () => {

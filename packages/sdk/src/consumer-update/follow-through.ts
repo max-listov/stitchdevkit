@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { runFiniteCommand } from '../command.ts';
+import { ambientEnvironmentWithoutInspector, runFiniteCommand } from '../command.ts';
 import { shellQuote } from '../shell-quote.ts';
 import {
   FOLLOW_THROUGH_COMMAND_TIMEOUT_MS,
@@ -167,7 +167,7 @@ export function shellCommandRunner(options: { bunExecutable: string }): RunComma
     const result = await runFiniteCommand({
       argv: ['/bin/sh', '-c', invocation],
       cwd,
-      environment: 'ambient',
+      environment: ambientEnvironmentWithoutInspector(),
       descendants: 'terminate-after-leader',
       output: { stream: relay.onOutput },
       timeoutMs: FOLLOW_THROUGH_COMMAND_TIMEOUT_MS,

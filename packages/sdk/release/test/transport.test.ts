@@ -300,7 +300,15 @@ describe('single-command deploy transports', () => {
         attempts += 1;
         return attempts === 1
           ? { exitCode: 1, stdout: '', stderr: 'HTTP 502' }
-          : { exitCode: 0, stdout: 'complete', stderr: '' };
+          : {
+              exitCode: 0,
+              stdout: JSON.stringify({
+                id: 42,
+                status: 'completed',
+                conclusion: 'success',
+              }),
+              stderr: '',
+            };
       },
     });
     expect(attempts).toBe(2);

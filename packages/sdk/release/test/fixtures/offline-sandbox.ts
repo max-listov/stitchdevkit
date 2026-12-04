@@ -32,11 +32,13 @@ export async function answerOfflineSandbox(
         stdout: '',
         stderr: 'curl: (28) Connection timed out after 5002 milliseconds',
       };
+    const verbose = inner.includes('--verbose') || inner.includes('-v');
     return {
       exitCode: 7,
       stdout: '',
-      stderr:
-        'curl: (7) Failed to connect to 192.0.2.1 port 80 after 0 ms: Operation not permitted',
+      stderr: verbose
+        ? "*   Trying 192.0.2.1:80...\n* Immediate connect fail for 192.0.2.1: Operation not permitted\ncurl: (7) Failed to connect to 192.0.2.1 port 80 after 1 ms: Couldn't connect to server\n"
+        : "curl: (7) Failed to connect to 192.0.2.1 port 80 after 1 ms: Couldn't connect to server\n",
     };
   }
   if (inner[0] === 'curl') {

@@ -26,7 +26,7 @@ test('a runner and the guardian of one root keep the addons of their own StitchK
   const root = await tempRoot('operational-native-owner-');
   /*
    * An application StitchKit whose addons differ from DevKit's own by their bytes. Every StitchKit
-   * the release engine accepts (0.127.0 and later, through 0.133.0) ships the same addon bytes, so
+   * the release engine accepts (0.127.0 and later, through 0.136.8) ships the same addon bytes, so
    * this runner imports a core module rather than the engine; the engine against an application
    * StitchKit is the next test's subject.
    */
@@ -132,7 +132,7 @@ test('a runner and the guardian of one root keep the addons of their own StitchK
   expect(await Bun.file(path.join(refusedRoot, 'foreign.js')).exists()).toBe(false);
 }, 90_000);
 
-test.each(['0.133.0', '0.127.0'])(
+test.each(['0.136.8', '0.133.0'])(
   'release engine bundles against the entrypoint StitchKit %s when it supplies required subpaths',
   async (version) => {
     const root = await tempRoot('release-wire-provider-');
@@ -141,11 +141,11 @@ test.each(['0.133.0', '0.127.0'])(
     const sdk = Bun.resolveSync('../src', import.meta.dir);
     await writeFile(
       entrypoint,
-      `import {runReleaseEngineCli} from ${JSON.stringify(sdk)}; import metadata from 'stitchkit/package.json'; console.log(typeof runReleaseEngineCli, metadata.version);`,
+      `import {runReleaseProjectCommand} from ${JSON.stringify(sdk)}; import metadata from 'stitchkit/package.json'; console.log(typeof runReleaseProjectCommand, metadata.version);`,
     );
     const artifact = path.join(root, 'artifact');
     const entry = 'release-runner.js';
-    if (version === '0.127.0') {
+    if (version === '0.133.0') {
       const error = await buildRuntimeProgram({
         entrypoint,
         root: artifact,
@@ -153,11 +153,11 @@ test.each(['0.133.0', '0.127.0'])(
       }).catch((cause: unknown) => cause);
       const diagnostics = error instanceof AggregateError ? error.errors.map(String) : [];
       /* The bundler names whichever newer StitchKit subpath or export it met first; the refusal names the versions. */
-      expect(diagnostics.join('\n')).toContain(
-        'program-stitchkit-import-unavailable: stitchkit/service-host/work',
+      expect(diagnostics.join('\n')).toMatch(
+        /program-stitchkit-import-unavailable: stitchkit\/cli\/publish|CliTrustRootSchema/,
       );
       expect(error instanceof Error ? error.message : '').toMatch(
-        /^runtime-program-stitchkit-unsupported: the entry resolves stitchkit 0\.127\.0; stitchdevkit\/release needs stitchkit >=0\.133\.0/,
+        /^runtime-program-stitchkit-unsupported: the entry resolves stitchkit 0\.133\.0; stitchdevkit\/release needs stitchkit >=0\.136\.8 <1/,
       );
       expect(await Bun.file(path.join(artifact, entry)).exists()).toBe(false);
       return;

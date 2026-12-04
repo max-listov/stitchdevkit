@@ -9,8 +9,6 @@ export {
   type EmptyAppRecord,
 } from './app-line.ts';
 export type { ExtraLogDeclaration } from './baseline-contract.ts';
-export type { EpochTransport } from './remote.ts';
-export { type EpochCliInput, runEpochCli } from './repo-cli.ts';
 export { type EpochWindowRequest, readEpochWindow } from './window.ts';
 /*
  * The window reader and the record reader are public so a consumer accepts the parser on

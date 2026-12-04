@@ -18,6 +18,8 @@ import {
 import { recordNodeUpdateFailure } from './failure-records.ts';
 import { readNodeSurfaceHold } from './hold.ts';
 import { NodeUpdateInstallFailed } from './install-terminal.ts';
+import { sampleNodeLoad } from './load-budget.ts';
+import type { NodeUpdateLoadRetryOptions } from './load-retry.ts';
 import { NODE_UPDATE_TAIL_STEP_MS, type NodeUpdateTailStep } from './operation-budget.ts';
 import type { PreviousWritersOptions } from './previous-writers.ts';
 import { NodeUpdateRefusal } from './refusal.ts';
@@ -51,6 +53,8 @@ export interface NodeUpdateInput {
   apply?: NodeSurfaceApply;
   verify?: typeof verifyInstalledNodeSurface;
   previousWriters?: PreviousWritersOptions;
+  /** Retry policy when candidate installation times out under high host load. */
+  loadRetry?: NodeUpdateLoadRetryOptions;
   now?: Date;
 }
 
@@ -316,6 +320,7 @@ export async function recordAndClassifyNodeUpdateRejection(input: {
    * did not know an option, on a node started with a narrow PATH) existed nowhere at all.
    */
   const record = updateInput.recordFailure ?? recordNodeUpdateFailure;
+  const load = (updateInput.loadRetry?.sampleLoad ?? sampleNodeLoad)();
   await withinNodeUpdateTailStep({ step: 'failure-record', boundMs }, () =>
     record(paths.stateRoot, {
       at: new Date(),
@@ -323,6 +328,7 @@ export async function recordAndClassifyNodeUpdateRejection(input: {
       operationId: state.operationId,
       fromVersion: state.fromVersion,
       targetVersion: state.target?.version ?? null,
+      load,
       cause: describeRunWorkloadFailure(error),
     }),
   ).catch((diagnosticError: unknown) => updateInput.onError?.(diagnosticError));

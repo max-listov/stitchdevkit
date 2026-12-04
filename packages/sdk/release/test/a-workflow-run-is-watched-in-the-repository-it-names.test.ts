@@ -15,7 +15,11 @@ describe('a workflow run is watched where it runs', () => {
       ...(repository === undefined ? {} : { repository }),
       execute: async (input) => {
         asked.push([input.command, ...input.args]);
-        return { exitCode: 0, stdout: '', stderr: '' };
+        return {
+          exitCode: 0,
+          stdout: JSON.stringify({ id: 77, status: 'completed', conclusion: 'success' }),
+          stderr: '',
+        };
       },
     });
     expect(asked).toHaveLength(1);
@@ -25,17 +29,17 @@ describe('a workflow run is watched where it runs', () => {
   test('a named repository is watched there, whatever the checkout points at', async () => {
     expect(await watchedWith('example-org/example-lib')).toEqual([
       'gh',
-      'run',
-      'watch',
-      '77',
-      '--repo',
-      'example-org/example-lib',
-      '--exit-status',
+      'api',
+      'repos/example-org/example-lib/actions/runs/77',
     ]);
   });
 
   test('without one, gh watches the repository of the checkout', async () => {
-    expect(await watchedWith()).toEqual(['gh', 'run', 'watch', '77', '--exit-status']);
+    expect(await watchedWith()).toEqual([
+      'gh',
+      'api',
+      'repos/{owner}/{repo}/actions/runs/77',
+    ]);
   });
 
   test('an execution error during watch carries the run id and repository', async () => {
@@ -115,6 +119,34 @@ describe('readWorkflowRun reads one run by exact id', () => {
         }),
       }),
     ).rejects.toThrow('invalid run record');
+    let invoked = 0;
+    for (const badRepo of ['owner/..', './repo', 'owner/', 'owner/repo?x=1']) {
+      await expect(
+        readWorkflowRun({
+          repository: badRepo,
+          runId: 71,
+          cwd: '/checkout',
+          execute: async () => {
+            invoked += 1;
+            return { exitCode: 0, stdout: '{}', stderr: '' };
+          },
+        }),
+      ).rejects.toThrow('invalid repository');
+    }
+    for (const badId of [0, -5, 1.5]) {
+      await expect(
+        readWorkflowRun({
+          repository: 'example-org/example-lib',
+          runId: badId,
+          cwd: '/checkout',
+          execute: async () => {
+            invoked += 1;
+            return { exitCode: 0, stdout: '{}', stderr: '' };
+          },
+        }),
+      ).rejects.toThrow('invalid run id');
+    }
+    expect(invoked).toBe(0);
   });
 });
 
@@ -158,6 +190,7 @@ describe('findWorkflowRun paginates workflow runs beyond page 1', () => {
         id: 899,
         head_sha: TARGET_SHA,
         head_branch: 'v1.2.0',
+        event: 'push',
         status: 'in_progress',
         conclusion: null,
       },
@@ -191,15 +224,228 @@ describe('findWorkflowRun paginates workflow runs beyond page 1', () => {
       [
         'gh',
         'api',
-        'repos/example-org/example-lib/actions/workflows/release.yml/runs?per_page=100&page=1&event=push',
+        `repos/example-org/example-lib/actions/workflows/release.yml/runs?per_page=100&page=1&head_sha=${TARGET_SHA}&event=push&branch=v1.2.0`,
       ],
       [
         'gh',
         'api',
-        'repos/example-org/example-lib/actions/workflows/release.yml/runs?per_page=100&page=2&event=push',
+        `repos/example-org/example-lib/actions/workflows/release.yml/runs?per_page=100&page=2&head_sha=${TARGET_SHA}&event=push&branch=v1.2.0`,
       ],
     ]);
     expect(found101).toEqual({ id: 899, status: 'in_progress', conclusion: null });
+  });
+
+  test('falls back to page 1 without head_sha when conclusion is omitted and head_sha hides an in-progress run', async () => {
+    const asked: string[] = [];
+    const found = await findWorkflowRun({
+      repository: 'example-org/example-lib',
+      workflow: 'ci.yml',
+      sha: TARGET_SHA,
+      event: 'workflow_dispatch',
+      cwd: '/checkout',
+      execute: async (input) => {
+        const endpoint = input.args[1] ?? '';
+        asked.push(endpoint);
+        if (endpoint.includes(`head_sha=${TARGET_SHA}`)) {
+          return {
+            exitCode: 0,
+            stdout: JSON.stringify({ total_count: 0, workflow_runs: [] }),
+            stderr: '',
+          };
+        }
+        return {
+          exitCode: 0,
+          stdout: JSON.stringify({
+            total_count: 667,
+            workflow_runs: [
+              {
+                id: 47329502460,
+                head_sha: TARGET_SHA,
+                event: 'workflow_dispatch',
+                status: 'in_progress',
+                conclusion: null,
+              },
+            ],
+          }),
+          stderr: '',
+        };
+      },
+    });
+    expect(asked).toEqual([
+      `repos/example-org/example-lib/actions/workflows/ci.yml/runs?per_page=100&page=1&head_sha=${TARGET_SHA}&event=workflow_dispatch`,
+      'repos/example-org/example-lib/actions/workflows/ci.yml/runs?per_page=100&page=1&event=workflow_dispatch',
+    ]);
+    expect(found).toEqual({ id: 47329502460, status: 'in_progress', conclusion: null });
+
+    /* Completed conclusion lookup does not invoke the un-filtered fallback. */
+    const askedCompleted: string[] = [];
+    const completed = await findWorkflowRun({
+      repository: 'example-org/example-lib',
+      workflow: 'ci.yml',
+      sha: TARGET_SHA,
+      event: 'push',
+      conclusion: 'success',
+      cwd: '/checkout',
+      execute: async (input) => {
+        askedCompleted.push(input.args[1] ?? '');
+        return {
+          exitCode: 0,
+          stdout: JSON.stringify({ total_count: 0, workflow_runs: [] }),
+          stderr: '',
+        };
+      },
+    });
+    expect(completed).toBeNull();
+    expect(askedCompleted).toEqual([
+      `repos/example-org/example-lib/actions/workflows/ci.yml/runs?per_page=100&page=1&head_sha=${TARGET_SHA}&event=push`,
+    ]);
+  });
+
+  test('restarts pagination from page 1 when total_count grows mid-scan (665 -> 667 and 100 -> 101) and fails closed if drift persists', async () => {
+    const page1 = Array.from({ length: 100 }, (_, index) => ({
+      id: 3000 - index,
+      head_sha: OTHER_SHA,
+      event: 'push',
+      status: 'completed',
+      conclusion: 'success',
+    }));
+
+    /* Scenario 1: 665 -> 667 drift on page 2 triggers restart from page 1 and finds the newly listed run. */
+    let calls665 = 0;
+    const recovered665 = await findWorkflowRun({
+      repository: 'example-org/example-lib',
+      workflow: 'ci.yml',
+      sha: TARGET_SHA,
+      event: 'push',
+      branch: 'v0.102.0',
+      cwd: '/checkout',
+      execute: async (input) => {
+        calls665 += 1;
+        const url = input.args[1] ?? '';
+        if (calls665 === 1 && url.includes('&page=1')) {
+          return {
+            exitCode: 0,
+            stdout: JSON.stringify({ total_count: 665, workflow_runs: page1 }),
+            stderr: '',
+          };
+        }
+        if (calls665 === 2 && url.includes('&page=2')) {
+          return {
+            exitCode: 0,
+            stdout: JSON.stringify({
+              total_count: 667,
+              workflow_runs: page1.slice(0, 65).map((run, idx) => ({
+                ...run,
+                id: 2800 - idx,
+              })),
+            }),
+            stderr: '',
+          };
+        }
+        if (calls665 === 3 && url.includes('&page=1')) {
+          return {
+            exitCode: 0,
+            stdout: JSON.stringify({
+              total_count: 667,
+              workflow_runs: [
+                {
+                  id: 47329502460,
+                  head_sha: TARGET_SHA,
+                  head_branch: 'v0.102.0',
+                  event: 'push',
+                  status: 'in_progress',
+                  conclusion: null,
+                },
+              ],
+            }),
+            stderr: '',
+          };
+        }
+        return { exitCode: 1, stdout: '', stderr: `unexpected call ${calls665}: ${url}` };
+      },
+    });
+    expect(calls665).toBe(3);
+    expect(recovered665).toEqual({
+      id: 47329502460,
+      status: 'in_progress',
+      conclusion: null,
+    });
+
+    /* Scenario 2: 100 -> 101 where page 2 repeats an already-seen id (added === 0) still restarts before stalling. */
+    let calls100 = 0;
+    const recovered100 = await findWorkflowRun({
+      repository: 'example-org/example-lib',
+      workflow: 'ci.yml',
+      sha: TARGET_SHA,
+      cwd: '/checkout',
+      execute: async (input) => {
+        calls100 += 1;
+        const url = input.args[1] ?? '';
+        if (calls100 === 1 && url.includes('&page=1')) {
+          return {
+            exitCode: 0,
+            stdout: JSON.stringify({ total_count: 100, workflow_runs: page1 }),
+            stderr: '',
+          };
+        }
+        if (calls100 === 2 && url.includes('&page=2')) {
+          return {
+            exitCode: 0,
+            stdout: JSON.stringify({
+              total_count: 101,
+              workflow_runs: [page1[99]],
+            }),
+            stderr: '',
+          };
+        }
+        if (calls100 === 3 && url.includes('&page=1')) {
+          return {
+            exitCode: 0,
+            stdout: JSON.stringify({
+              total_count: 101,
+              workflow_runs: [
+                {
+                  id: 9001,
+                  head_sha: TARGET_SHA,
+                  status: 'completed',
+                  conclusion: 'success',
+                },
+              ],
+            }),
+            stderr: '',
+          };
+        }
+        return { exitCode: 1, stdout: '', stderr: `unexpected call ${calls100}: ${url}` };
+      },
+    });
+    expect(calls100).toBe(3);
+    expect(recovered100).toEqual({
+      id: 9001,
+      status: 'completed',
+      conclusion: 'success',
+    });
+
+    /* Negative control: unbounded continuous drift refuses fail-closed after bounded retries. */
+    let driftPage = 0;
+    await expect(
+      findWorkflowRun({
+        repository: 'example-org/example-lib',
+        workflow: 'ci.yml',
+        sha: TARGET_SHA,
+        cwd: '/checkout',
+        execute: async () => {
+          driftPage += 1;
+          return {
+            exitCode: 0,
+            stdout: JSON.stringify({
+              total_count: 200 + driftPage,
+              workflow_runs: page1,
+            }),
+            stderr: '',
+          };
+        },
+      }),
+    ).rejects.toThrow('shifted total_count');
   });
 
   test('returns null only after a complete scan and throws on API error, truncation, or stalled pagination', async () => {

@@ -6,6 +6,7 @@ import { z } from 'zod';
 import { sleepAbortable } from '../../../src/abortable-sleep.ts';
 import { mkdirExactMode, parseJsonOrNull, UtcInstantSchema } from '../../../src/index.ts';
 import { kernelFlock } from '../../../src/kernel-flock.ts';
+import { errnoCodeOf, processAlive } from '../../../src/os-errno.ts';
 
 const DEFAULT_WAIT_MS = 60_000;
 const POLL_MS = 25;
@@ -44,16 +45,6 @@ export class KernelFileLockTimeoutError extends Error {
   }
 }
 
-/** Whether `pid` names a process on this machine now; `EPERM` is a process of another user. */
-function processIsAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    return error instanceof Error && 'code' in error && error.code === 'EPERM';
-  }
-}
-
 /**
  * The trace of a lock somebody holds, when its writer still lives here. A trace from another
  * machine, without a machine, or of a process that is gone names nobody who holds it now.
@@ -68,7 +59,7 @@ async function readLockTrace(handle: FileHandle): Promise<KernelFileLockHolder |
     );
     const parsed = KernelFileLockTraceSchema.safeParse(parseJsonOrNull(text.trim()));
     if (!parsed.success || parsed.data.host !== hostname()) return null;
-    if (!processIsAlive(parsed.data.pid)) return null;
+    if (!processAlive(parsed.data.pid)) return null;
     return { pid: parsed.data.pid, acquiredAt: parsed.data.acquiredAt };
   } catch {
     // tolerates: an unreadable, truncated or legacy lock trace; contention is still reported without holder attribution.
@@ -82,7 +73,7 @@ async function readLockTrace(handle: FileHandle): Promise<KernelFileLockHolder |
  * name — the operator removes the path, and the next taker creates the file.
  */
 function refusePathKind(lockFile: string, cause: unknown): never {
-  const code = cause instanceof Error && 'code' in cause ? cause.code : undefined;
+  const code = errnoCodeOf(cause);
   if (code === 'ELOOP')
     throw new Error(
       `kernel-file-lock-path-not-regular: ${lockFile} is a symbolic link; remove it so the lock can create a regular file`,
@@ -124,7 +115,7 @@ async function openLockFile(
     });
     return { handle, writable: true };
   } catch (cause) {
-    const code = cause instanceof Error && 'code' in cause ? cause.code : undefined;
+    const code = errnoCodeOf(cause);
     if (code === 'EACCES' || (preserveExisting && code === 'EEXIST'))
       return { handle: await openReadOnlyLockFile(lockFile), writable: false };
     return refusePathKind(lockFile, cause);

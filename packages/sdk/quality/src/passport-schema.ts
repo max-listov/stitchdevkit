@@ -325,6 +325,24 @@ export function retiredFieldOrderMigration(
 export const PassportSchema = PassportShape.superRefine((declaration, context) => {
   refinePassport(declaration, context);
   /*
+   * A client's source repository must not carry an internal "client-source" label in its own
+   * passport: client-source classification belongs exclusively in `source.policy` of the paired
+   * private workspace passport. Checked here (the repository's own reading) while
+   * `PassportCatalogSchema` stays tolerant across a one-release migration window so unmigrated
+   * client repositories do not drop out of fleet catalogs.
+   */
+  if (
+    declaration.source === undefined &&
+    declaration.identity.policy === 'client-source'
+  ) {
+    context.addIssue({
+      code: 'custom',
+      path: ['identity', 'policy'],
+      message:
+        'cannot be client-source in a client repository passport; omit identity.policy here and declare source.policy "client-source" only in the paired private workspace passport',
+    });
+  }
+  /*
    * An unreadable zone refuses the passport where it is declared: a stamp that fell through to
    * the owner file would put the owner's zone into exactly the repository that declared its own.
    */
@@ -389,4 +407,6 @@ export const PassportCatalogSchema = PassportShape.safeExtend({
     })
     .loose()
     .optional(),
-}).superRefine(refinePassport);
+}).superRefine((declaration, context) => {
+  refinePassport(declaration, context, { allowLegacyClientSourcePolicy: true });
+});

@@ -3,7 +3,7 @@ title: Observation epochs — the journal and the DevKit commands
 description: An epoch is a Markdown journal in the project repository plus one machine baseline on the host; DevKit supplies the epoch commands, the window gathered from logs, a safe reset of project logs and templates.
 status: active
 created: 2026-10-05 19:42 +07:00
-updated: 2026-12-03 02:34 +08:00
+updated: 2026-12-03 21:58 +08:00
 type: architecture
 ---
 
@@ -70,8 +70,8 @@ against `address`, `title` and `project` leaks.
 ## Commands
 
 One CLI, started from the project repository through the project's release runner
-(`bun scripts/release/runner.ts epoch <command>`, or `devkit-release epoch <command>` for a project
-that keeps only its declaration; `runEpochCli` from `stitchdevkit/release/epochs`), reaches the host
+(`bun scripts/release/runner.ts epoch <command>` via `runReleaseProjectCommand`, or
+`devkit-release epoch <command>` for a project that keeps only its declaration), reaches the host
 over ssh to `node-epoch`.
 
 The same subpath also supplies the parsing the CLI does on the host: `readEpochWindow` (the window
@@ -157,7 +157,7 @@ stamp --participant ... docs/epochs/<journal>.md` appends slice (`event=slice:<N
 
 ```mermaid
 flowchart LR
-  A[agent] -->|epoch context / status / open| R[repo CLI: runEpochCli]
+  A[agent] -->|epoch context / status / open| R[repo CLI: runReleaseProjectCommand epoch]
   R -->|reads| J[docs/epochs/*.md]
   R -->|ssh node-epoch op --json| N[node-epoch, root on the host]
   N --> B[(state/runtime/epochs/active.json)]
@@ -399,7 +399,7 @@ node multicall and of `NODE_COMMANDS`; it is **not** part of the remote readers'
 It appeared with `NodeSurface` minor 4: an older node does not have the command, and the
 repository side reports `epoch-remote-node-unreachable`.
 
-The transport is replaced through the `transport` parameter of `runEpochCli`; tests supply a
+The transport is replaced through the internal `transport` parameter of `epochs/repo-cli.ts`; tests supply a
 transport that executes the node operations in the same process through the same request and
 answer shapes (to JSON and back).
 
@@ -484,7 +484,7 @@ plausible number. A closed journal is history: the header and the summary sectio
 
 | Module | Role |
 |---|---|
-| `repo-cli.ts`, `cli-error.ts`, `index.ts` | argument parsing, commands, exit codes; the public entry `runEpochCli` |
+| `repo-cli.ts`, `cli-error.ts`, `index.ts` | argument parsing, commands, exit codes (invoked via `runReleaseProjectCommand epoch`); public window and journal readers in `stitchdevkit/release/epochs` |
 | `open.ts`, `adopt.ts`, `journal-template.ts`, `journals.ts` | `epoch open` and `open --adopt`, template substitutions, reading journals and comparing with the baseline |
 | `status.ts`, `context.ts`, `context-markdown.ts`, `probe.ts` | status/due, the window document for the agent, the domain probe |
 | `init.ts` | laying out the package's templates |

@@ -12,6 +12,7 @@ import {
   layoutChecks,
   operationalChecks,
 } from './doctor-operational-checks.ts';
+import { type OwnerFileCheckOptions, ownerFileCheck } from './doctor-owner-check.ts';
 import { projectChecks, workspaceChecks } from './doctor-project-checks.ts';
 import { installedReleaseChecks } from './doctor-release-checks.ts';
 import {
@@ -47,10 +48,11 @@ function singleDependencyVersion(
 async function doctorNpmWithoutGate(input: {
   root: string;
   nodeRoot?: string;
+  ownerFile?: OwnerFileCheckOptions;
   discovery: NpmDevkitDiscovery;
   gateState: Exclude<Awaited<ReturnType<typeof fileState>>, { status: 'ok' }>;
 }): Promise<ConsumerDoctorResult> {
-  const { root, nodeRoot, discovery, gateState } = input;
+  const { root, nodeRoot, ownerFile, discovery, gateState } = input;
   const loaded = await loadNpmReleaseContext(root, discovery);
   const checks: ConsumerDoctorResult['checks'] = [
     ...(await installedReleaseChecks(root, loaded)),
@@ -60,6 +62,7 @@ async function doctorNpmWithoutGate(input: {
   const workspace = await workspaceChecks(root, loaded);
   checks.push(...workspace.checks);
   checks.push(...(await operationalChecks(root, nodeRoot)));
+  checks.push(await ownerFileCheck(ownerFile));
   checks.push({
     id: 'gate-declaration',
     status: 'failed',
@@ -103,6 +106,8 @@ export async function doctorConsumer(input: {
   publicKeyPem?: string;
   /** The node whose catalog is read; this machine's own when absent. */
   nodeRoot?: string;
+  /** Overrides for inspecting the account owner file and macOS `/etc/localtime`. */
+  ownerFile?: OwnerFileCheckOptions;
 }): Promise<ConsumerDoctorResult> {
   const root = path.resolve(input.root);
   const receiptFile = await readConsumerReceiptFile(root);
@@ -135,6 +140,7 @@ export async function doctorConsumer(input: {
         return await doctorNpmWithoutGate({
           root,
           nodeRoot: input.nodeRoot,
+          ownerFile: input.ownerFile,
           discovery: npmDiscovery,
           gateState,
         });
@@ -197,6 +203,7 @@ export async function doctorConsumer(input: {
   const workspace = await workspaceChecks(root, loaded);
   checks.push(...workspace.checks);
   checks.push(...(await operationalChecks(root, input.nodeRoot)));
+  checks.push(await ownerFileCheck(input.ownerFile));
   checks.push(await attestationCheck(root, loaded.attestationPath));
 
   const inspection = await inspectSelf({ root, ...keyOption(input.publicKeyPem) });
@@ -223,9 +230,9 @@ export async function doctorConsumer(input: {
   }
 
   const structurallyReady = checks.every(
-    (check) => !check.blocking || check.status === 'passed',
+    (check) => !check.blocking || check.status !== 'failed',
   );
-  const fullyCompliant = checks.every((check) => check.status === 'passed');
+  const fullyCompliant = checks.every((check) => check.status !== 'failed');
   const dependencyStates = inspection.dependencies.map((entry) => entry.state);
   const allVerified = dependencyStates.every((state) => state === 'verified');
   const anyStale = dependencyStates.some((state) =>

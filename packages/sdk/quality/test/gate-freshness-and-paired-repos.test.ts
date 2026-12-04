@@ -440,19 +440,43 @@ describe('pairedRepos in .passport.json', () => {
       ],
     };
     expect(PassportSchema.safeParse(validPublic).success).toBe(true);
-    /* A client's source may name another client source; a public one may not. */
+    /* A client source passport cannot declare identity.policy client-source, nor disclose client-source pairs without being private; a paired private workspace may. */
     const clientPair = {
       repositoryId: 'example/client-portal',
       relation: 'product-companion',
       policy: 'client-source',
     };
+    const ownClientWithPolicy = PassportSchema.safeParse({
+      schemaVersion: 1,
+      identity: {
+        repositoryId: 'example/client-app',
+        project: 'app',
+        policy: 'client-source',
+      },
+      pairedRepos: [clientPair],
+    });
+    expect(ownClientWithPolicy.success).toBe(false);
+    if (!ownClientWithPolicy.success) {
+      expect(ownClientWithPolicy.error.issues.map((issue) => issue.path)).toEqual([
+        ['pairedRepos', 0, 'policy'],
+        ['identity', 'policy'],
+      ]);
+    }
     expect(
       PassportSchema.safeParse({
         schemaVersion: 1,
-        identity: {
+        identity: { repositoryId: 'example/client-app', project: 'app' },
+        pairedRepos: [clientPair],
+      }).success,
+    ).toBe(false);
+    expect(
+      PassportSchema.safeParse({
+        schemaVersion: 1,
+        identity: { repositoryId: 'example/client-app-dev', project: 'app' },
+        source: {
           repositoryId: 'example/client-app',
-          project: 'app',
           policy: 'client-source',
+          documentationRoot: 'docs',
         },
         pairedRepos: [clientPair],
       }).success,
@@ -549,19 +573,18 @@ describe('pairedRepos in .passport.json', () => {
         ['pairedRepos', 0, 'relation'],
       ],
       [
-        'client-source repo disclosing own-private policy',
+        'undeclared policy repo disclosing client-source policy',
         {
           schemaVersion: 1,
           identity: {
             repositoryId: 'example/client-app',
             project: 'app',
-            policy: 'client-source',
           },
           pairedRepos: [
             {
               repositoryId: 'example/client-stand',
               relation: 'acceptance-stand',
-              policy: 'own-private',
+              policy: 'client-source',
             },
           ],
         },

@@ -3,7 +3,7 @@
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { ambientEnvironmentWith } from './command.ts';
+import { ambientEnvironmentWith, BUN_INSPECTOR_STRIPPED_ENVIRONMENT } from './command.ts';
 import {
   assertInstalledSdkDependencyPins,
   SdkMetadataSchema,
@@ -78,7 +78,10 @@ async function gateInNodeRunPlace(root: string): Promise<number> {
       root,
     ],
     cwd: root,
-    environment: ambientEnvironmentWith({ [GATE_ADMITTED_ENVIRONMENT]: '1' }),
+    environment: ambientEnvironmentWith({
+      ...BUN_INSPECTOR_STRIPPED_ENVIRONMENT,
+      [GATE_ADMITTED_ENVIRONMENT]: '1',
+    }),
   });
 }
 

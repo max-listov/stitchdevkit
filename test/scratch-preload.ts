@@ -2,6 +2,7 @@ import { afterAll, beforeEach } from 'bun:test';
 import { mkdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { BUN_INSPECTOR_STRIPPED_ENVIRONMENT } from '../packages/sdk/src/command.ts';
 import { acquireRunScratch } from '../packages/sdk/src/run-scratch.ts';
 import { createInstallCacheOwner } from './fixtures/install-cache-owner.ts';
 import { refuseTheWholeSuiteOutsideAPlace } from './run-place-required.ts';
@@ -83,7 +84,7 @@ Bun.env.DEVKIT_REFUSE_REAL_NODE_ROOT = '1';
  */
 delete Bun.env.FORCE_COLOR;
 delete Bun.env.COLORTERM;
-delete Bun.env.BUN_INSPECT_CONNECT_TO;
+for (const name of Object.keys(BUN_INSPECTOR_STRIPPED_ENVIRONMENT)) delete Bun.env[name];
 
 /*
  * One process-owning lease per isolated file. Every test gets fresh install bytes below it;

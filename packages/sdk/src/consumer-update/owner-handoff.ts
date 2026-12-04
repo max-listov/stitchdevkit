@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { runFiniteCommand } from '../command.ts';
+import { ambientEnvironmentWithoutInspector, runFiniteCommand } from '../command.ts';
 
 /**
  * An apply belongs to the installed owning command, `devkit consumer-update`, which measures that the
@@ -55,7 +55,7 @@ export async function handOffApplyToOwningCommand(
   if (!executable) return { status: 'no-owning-command' };
   const answered = await runFiniteCommand({
     argv: [executable, ...ownerHandoffArguments(request)],
-    environment: 'ambient',
+    environment: ambientEnvironmentWithoutInspector(),
     group: 'caller',
     output: 'inherit',
     timeoutMs: HANDOFF_TIMEOUT_MS,

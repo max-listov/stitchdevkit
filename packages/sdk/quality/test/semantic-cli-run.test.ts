@@ -82,7 +82,7 @@ describe('the command line as a whole', () => {
       const result = await cli(argv, root);
       expect(result.code).toBe(2);
       expect(result.err).toContain(
-        'Usage: devkit-quality <scan|check|imports|policy|policy-profile|plugins|unused-deps|workspace-versions|rule-links|backlog|evidence|epochs|declared-requirements|reply-to|stamp|plan-numbers|requirements-index|requirements-trace|stage-scope|gate-status|test>',
+        'Usage: devkit-quality <scan|check|imports|policy|policy-profile|plugins|unused-deps|workspace-versions|rule-links|backlog|evidence|epochs|declared-requirements|reply-to|stamp|plan-numbers|requirements-index|requirements-trace|stage-scope|gate-status|client-source-names|test>',
       );
     }
   });

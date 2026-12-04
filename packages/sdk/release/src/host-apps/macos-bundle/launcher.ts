@@ -6,8 +6,10 @@ import {
   runFiniteCommand,
   writeFileExactMode,
 } from '../../../../src/index.ts';
+import { loadAdjustedTimeoutMs } from '../../node/update/load-budget.ts';
 
 const LAUNCHER_COMPILE_TIMEOUT_MS = 60_000;
+const LAUNCHER_COMPILE_TIMEOUT_MAX_MS = 240_000;
 const LAUNCHER_COMPILE_MAX_BYTES = 1024 * 1024;
 
 /**
@@ -197,7 +199,9 @@ export async function compileLauncherBinary(input: {
       environment: 'ambient',
       descendants: 'terminate-after-leader',
       output: { capture: { maxBytes: LAUNCHER_COMPILE_MAX_BYTES } },
-      timeoutMs: LAUNCHER_COMPILE_TIMEOUT_MS,
+      timeoutMs: loadAdjustedTimeoutMs(LAUNCHER_COMPILE_TIMEOUT_MS, {
+        maxMs: LAUNCHER_COMPILE_TIMEOUT_MAX_MS,
+      }),
     });
     if (outcome.exitCode !== 0) {
       const detail = commandText(outcome, 'stderr', { trim: true });

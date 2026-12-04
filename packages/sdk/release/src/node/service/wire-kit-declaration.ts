@@ -1,9 +1,6 @@
 import path from 'node:path';
-import {
-  ambientEnvironmentWith,
-  commandText,
-  runFiniteCommand,
-} from '../../../../src/index.ts';
+import { ambientEnvironmentWithoutInspector } from '../../../../src/command.ts';
+import { commandText, runFiniteCommand } from '../../../../src/index.ts';
 import {
   resolveWireKitService,
   WireKitProjectIdSchema,
@@ -23,7 +20,7 @@ async function runDescriptorCommand(command: WireKitDescriptorCommand): Promise<
   const result = await runFiniteCommand({
     argv: [command.command, ...command.args],
     cwd: command.cwd,
-    environment: ambientEnvironmentWith(command.env),
+    environment: ambientEnvironmentWithoutInspector(command.env),
     descendants: 'terminate-after-leader',
     timeoutMs: DESCRIPTOR_COMMAND_TIMEOUT_MS,
     output: { capture: { maxBytes: DESCRIPTOR_COMMAND_OUTPUT_BYTES } },

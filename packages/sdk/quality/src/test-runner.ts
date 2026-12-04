@@ -1,7 +1,10 @@
 import { readFile } from 'node:fs/promises';
 import os, { constants } from 'node:os';
 import path from 'node:path';
-import { runNativeCommand } from 'stitchkit/process';
+import {
+  ambientEnvironmentWithoutInspector,
+  runFiniteCommand,
+} from '../../src/command.ts';
 import { statOrNull } from '../../src/fs-presence.ts';
 
 /**
@@ -154,11 +157,16 @@ export async function runTestCommand(argv: readonly string[]): Promise<number> {
   process.on('SIGTERM', end);
   process.on('SIGHUP', end);
   try {
-    const result = await runNativeCommand({
-      executable: process.execPath,
-      args: ['test', `--parallel=${decision.workers}`, ...paths, ...passthrough],
-      envPolicy: 'ambient',
-      stdio: 'inherit',
+    const result = await runFiniteCommand({
+      argv: [
+        process.execPath,
+        'test',
+        `--parallel=${decision.workers}`,
+        ...paths,
+        ...passthrough,
+      ],
+      environment: ambientEnvironmentWithoutInspector(),
+      output: 'inherit',
       group: 'caller',
       signal: ending.signal,
     });

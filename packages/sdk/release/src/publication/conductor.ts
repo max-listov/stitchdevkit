@@ -1,4 +1,5 @@
 import type { z } from 'zod';
+import { ambientEnvironmentWithoutInspector } from '../../../src/command.ts';
 import {
   commandText,
   overranCommandBound,
@@ -173,7 +174,7 @@ const spawnPublicationObserve: PublicationJournalSpawn = async (argv) => {
   try {
     const result = await runFiniteCommand({
       argv: [command, ...args],
-      environment: 'ambient',
+      environment: ambientEnvironmentWithoutInspector(),
       descendants: 'terminate-after-leader',
       output: { capture: { maxBytes: PUBLICATION_JOURNAL_MAX_OUTPUT_BYTES } },
       timeoutMs: PUBLICATION_JOURNAL_TIMEOUT_MS,

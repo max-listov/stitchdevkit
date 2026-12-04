@@ -88,7 +88,6 @@ describe('bounded engine command environment', () => {
         PATH: '/caller-selected/bin',
       },
     });
-    if (declared === undefined) throw new Error('the bounded environment is declared');
     expect(declared.DEVKIT_RELEASE_SHA).toBe('a'.repeat(40));
     expect(declared.PATH).toBe(boundedEngineCommandPath());
     expect(declared.PATH).not.toContain('/caller-selected/bin');
@@ -96,6 +95,50 @@ describe('bounded engine command environment', () => {
       path.dirname(process.execPath),
     );
     expect(declared.PATH?.split(path.delimiter)).toContain('/usr/bin');
+  });
+
+  test('strips inherited Bun inspector variables on ambient and bounded-system paths while preserving explicit env overrides', () => {
+    const ambient = {
+      PATH: '/usr/bin',
+      KEEP_ME: 'kept',
+      BUN_INSPECT: '1',
+      BUN_INSPECT_CONNECT_TO: 'unix:///tmp/stale.sock',
+      BUN_INSPECT_NOTIFY: 'unix:///tmp/notify.sock',
+      BUN_INSPECT_PRELOAD: '/tmp/preload.ts',
+    };
+    for (const record of [
+      commandEnvironment({}, ambient),
+      commandEnvironment({ env: { EXTRA: '1' } }, ambient),
+      commandEnvironment({ pathPolicy: 'bounded-system' }, ambient),
+    ]) {
+      expect(record.KEEP_ME).toBe('kept');
+      expect(record.BUN_INSPECT).toBeUndefined();
+      expect(record.BUN_INSPECT_CONNECT_TO).toBeUndefined();
+      expect(record.BUN_INSPECT_NOTIFY).toBeUndefined();
+      expect(record.BUN_INSPECT_PRELOAD).toBeUndefined();
+    }
+
+    const explicit = commandEnvironment(
+      { env: { BUN_INSPECT_CONNECT_TO: 'ws://127.0.0.1:9229/debug' } },
+      ambient,
+    );
+    expect(explicit.BUN_INSPECT_CONNECT_TO).toBe('ws://127.0.0.1:9229/debug');
+    expect(explicit.BUN_INSPECT).toBeUndefined();
+
+    const captured = commandEnvironment(
+      { envPolicy: 'captured', env: { BUN_INSPECT: '1', ONLY: 'here' } },
+      ambient,
+    );
+    expect(captured).toEqual({ BUN_INSPECT: '1', ONLY: 'here' });
+
+    const declaredOnly = commandEnvironment(
+      { envPolicy: 'declared-only', env: { ONLY: 'here' } },
+      ambient,
+    );
+    expect(declaredOnly).toEqual({
+      ONLY: 'here',
+      PATH: boundedEngineCommandPath(),
+    });
   });
 
   test('names a genuinely unavailable executable as a typed start failure', async () => {

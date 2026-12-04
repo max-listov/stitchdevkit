@@ -25,12 +25,19 @@ import {
   decideNodeUpdateWithDevBuild,
   removeNodeDevBuild,
 } from './dev-build.ts';
+import type { recordNodeUpdateFailure } from './failure-records.ts';
 import {
   type NodeSurfaceHold,
   NodeSurfaceHoldReadError,
   NodeSurfaceHoldSchema,
   readNodeSurfaceHold,
 } from './hold.ts';
+import {
+  applyCandidateWithLoadRetry,
+  formatLoadRecoveredDetail,
+  type NodeUpdateLoadRetryOptions,
+  recordLoadRetryAttemptFailure,
+} from './load-retry.ts';
 import {
   awaitPreviousGenerationQuiescence,
   type PreviousWritersOptions,
@@ -90,6 +97,148 @@ interface UpdateDecision {
   detail: string;
 }
 
+type SurfaceUpdateAnswer = (
+  value: Omit<NodeSurfaceUpdate, 'schema' | 'checkedAt' | 'installedVersion' | 'hold'>,
+) => NodeSurfaceUpdate;
+
+/** Materializes, installs with load-aware retry, verifies and cleans up a surface update. */
+async function installVerifiedSurfaceUpdate(context: {
+  input: Parameters<typeof updateNodeSurface>[0];
+  paths: ReturnType<typeof hostAppsPlatformPaths>;
+  stateRoot: string;
+  libraryRoot: string;
+  installedVersion: string | null;
+  availableVersion: string;
+  head: Extract<ReleaseOriginReadOutcome, { status: 'ok' }>;
+  decision: UpdateDecision;
+  runtime: string;
+  answer: SurfaceUpdateAnswer;
+}): Promise<NodeSurfaceUpdate> {
+  const {
+    input,
+    paths,
+    stateRoot,
+    libraryRoot,
+    installedVersion,
+    availableVersion,
+    head,
+    decision,
+    runtime,
+    answer,
+  } = context;
+  let unregisterScratch: (() => void) | undefined;
+  try {
+    return await withRunScratch(
+      {
+        prefix: 'devkit-surface-update',
+        ...(input.handleScratchSignals === undefined
+          ? {}
+          : { handleSignals: input.handleScratchSignals }),
+        ...(input.signal ? { signal: input.signal } : {}),
+      },
+      async (scratch) => {
+        unregisterScratch = input.onScratch?.(scratch);
+        const scratchRoot = scratch.root;
+        const suiteRoot = path.join(scratchRoot, 'suite');
+        input.onStage?.('materialize', 'started');
+        input.signal?.throwIfAborted();
+        await materializeReleaseOriginSuite({
+          destination: suiteRoot,
+          manifest: head.manifest,
+          objectPaths: head.objectPaths,
+          ...(input.signal ? { signal: input.signal } : {}),
+        });
+        input.onStage?.('materialize', 'completed');
+        const beforeSwitch = async () => {
+          input.signal?.throwIfAborted();
+          const latestHold = await readNodeSurfaceHold(stateRoot);
+          if (latestHold !== null) throw new NodeUpdateRefusal('held-before-switch');
+          await awaitPreviousGenerationQuiescence({
+            libraryRoot,
+            targetVersion: availableVersion,
+            platform: paths.platform,
+            ...(input.signal ? { signal: input.signal } : {}),
+            ...input.previousWriters,
+          });
+          await input.revalidateAuthority?.();
+        };
+        await beforeSwitch();
+        const installOutcome = await applyCandidateWithLoadRetry({
+          apply: input.apply ?? nodeSurfaceApply(runtime),
+          applyInput: {
+            version: availableVersion,
+            suiteRoot,
+            targetRoot: nodeTargetRoot({ targetRoot: input.targetRoot }),
+            ...(head.channel
+              ? {
+                  authority: {
+                    version: head.manifest.version,
+                    revision: head.channel.revision,
+                    releaseDigest: head.manifest.releaseDigest,
+                  },
+                }
+              : {}),
+            ...(input.homeDirectory ? { homeDirectory: input.homeDirectory } : {}),
+            ...(input.signal ? { signal: input.signal } : {}),
+            ...(input.onStage ? { onStage: input.onStage } : {}),
+            beforeSwitch,
+          },
+          scratchRoot,
+          beforeSwitch,
+          ...(input.loadRetry ? { options: input.loadRetry } : {}),
+          onAttemptFailure: (notice) =>
+            recordLoadRetryAttemptFailure({
+              notice,
+              stateRoot,
+              operationId: input.operationId ?? '00000000-0000-0000-0000-000000000000',
+              fromVersion: installedVersion,
+              targetVersion: availableVersion,
+              ...(input.recordFailure ? { recordFailure: input.recordFailure } : {}),
+              ...(input.onError ? { onError: input.onError } : {}),
+            }),
+        });
+        const applied = installOutcome.applied;
+        const observed = await readInstalledAppsVersion(libraryRoot);
+        if (!applied.ok || observed !== availableVersion) {
+          const result = answer({
+            status: 'failed',
+            availableVersion,
+            resolvesFrom: 'signed-origin',
+            detail: applied.ok
+              ? `the installer reported success but the surface is ${observed ?? 'unreadable'}`
+              : applied.detail,
+          });
+          await writeJsonAtomically(nodeSurfaceUpdatePath(stateRoot), result);
+          return result;
+        }
+        input.onStage?.('self-verification', 'started');
+        await (input.verify ?? verifyInstalledNodeSurface)({
+          paths,
+          targetRoot: nodeTargetRoot({ targetRoot: input.targetRoot }),
+          version: availableVersion,
+          ...(input.homeDirectory ? { homeDirectory: input.homeDirectory } : {}),
+        });
+        input.onStage?.('self-verification', 'completed');
+        await removeNodeDevBuild(stateRoot);
+        await cleanupDevGenerations(libraryRoot);
+        const result = NodeSurfaceUpdateSchema.parse({
+          ...answer({
+            status: 'updated',
+            availableVersion,
+            resolvesFrom: 'signed-origin',
+            detail: formatLoadRecoveredDetail(decision.detail, installOutcome),
+          }),
+          installedVersion: observed,
+        });
+        await writeJsonAtomically(nodeSurfaceUpdatePath(stateRoot), result);
+        return result;
+      },
+    );
+  } finally {
+    unregisterScratch?.();
+  }
+}
+
 export async function updateNodeSurface(input: {
   platform?: NodeJS.Platform;
   homeDirectory?: string;
@@ -109,6 +258,10 @@ export async function updateNodeSurface(input: {
   /** The owner checks its independently frozen source again at the installation boundary. */
   revalidateAuthority?: () => Promise<void>;
   onStage?: (stage: NodeUpdateStage, state: 'started' | 'completed') => void;
+  onError?: (error: unknown) => void;
+  recordFailure?: typeof recordNodeUpdateFailure;
+  operationId?: string;
+  loadRetry?: NodeUpdateLoadRetryOptions;
   verify?: typeof verifyInstalledNodeSurface;
   previousWriters?: PreviousWritersOptions;
 }): Promise<NodeSurfaceUpdate> {
@@ -324,99 +477,16 @@ export async function updateNodeSurfaceUnderAdmission(
         'no runtime able to build the surface was found; declare one with --runtime',
     });
   }
-  let unregisterScratch: (() => void) | undefined;
-  try {
-    return await withRunScratch(
-      {
-        prefix: 'devkit-surface-update',
-        ...(input.handleScratchSignals === undefined
-          ? {}
-          : { handleSignals: input.handleScratchSignals }),
-        ...(input.signal ? { signal: input.signal } : {}),
-      },
-      async (scratch) => {
-        unregisterScratch = input.onScratch?.(scratch);
-        const scratchRoot = scratch.root;
-        const suiteRoot = path.join(scratchRoot, 'suite');
-        input.onStage?.('materialize', 'started');
-        input.signal?.throwIfAborted();
-        await materializeReleaseOriginSuite({
-          destination: suiteRoot,
-          manifest: head.manifest,
-          objectPaths: head.objectPaths,
-          ...(input.signal ? { signal: input.signal } : {}),
-        });
-        input.onStage?.('materialize', 'completed');
-        const beforeSwitch = async () => {
-          input.signal?.throwIfAborted();
-          const latestHold = await readNodeSurfaceHold(stateRoot);
-          if (latestHold !== null) throw new NodeUpdateRefusal('held-before-switch');
-          await awaitPreviousGenerationQuiescence({
-            libraryRoot,
-            targetVersion: availableVersion,
-            platform: paths.platform,
-            ...(input.signal ? { signal: input.signal } : {}),
-            ...input.previousWriters,
-          });
-          await input.revalidateAuthority?.();
-        };
-        await beforeSwitch();
-        const applied = await (input.apply ?? nodeSurfaceApply(runtime))({
-          version: availableVersion,
-          suiteRoot,
-          scratchRoot,
-          targetRoot: nodeTargetRoot({ targetRoot: input.targetRoot }),
-          ...(head.channel
-            ? {
-                authority: {
-                  version: head.manifest.version,
-                  revision: head.channel.revision,
-                  releaseDigest: head.manifest.releaseDigest,
-                },
-              }
-            : {}),
-          ...(input.homeDirectory ? { homeDirectory: input.homeDirectory } : {}),
-          ...(input.signal ? { signal: input.signal } : {}),
-          ...(input.onStage ? { onStage: input.onStage } : {}),
-          beforeSwitch,
-        });
-        const observed = await readInstalledAppsVersion(libraryRoot);
-        if (!applied.ok || observed !== availableVersion) {
-          const result = answer({
-            status: 'failed',
-            availableVersion,
-            resolvesFrom: 'signed-origin',
-            detail: applied.ok
-              ? `the installer reported success but the surface is ${observed ?? 'unreadable'}`
-              : applied.detail,
-          });
-          await writeJsonAtomically(nodeSurfaceUpdatePath(stateRoot), result);
-          return result;
-        }
-        input.onStage?.('self-verification', 'started');
-        await (input.verify ?? verifyInstalledNodeSurface)({
-          paths,
-          targetRoot: nodeTargetRoot({ targetRoot: input.targetRoot }),
-          version: availableVersion,
-          ...(input.homeDirectory ? { homeDirectory: input.homeDirectory } : {}),
-        });
-        input.onStage?.('self-verification', 'completed');
-        await removeNodeDevBuild(stateRoot);
-        await cleanupDevGenerations(libraryRoot);
-        const result = NodeSurfaceUpdateSchema.parse({
-          ...answer({
-            status: 'updated',
-            availableVersion,
-            resolvesFrom: 'signed-origin',
-            detail: decision.detail,
-          }),
-          installedVersion: observed,
-        });
-        await writeJsonAtomically(nodeSurfaceUpdatePath(stateRoot), result);
-        return result;
-      },
-    );
-  } finally {
-    unregisterScratch?.();
-  }
+  return installVerifiedSurfaceUpdate({
+    input,
+    paths,
+    stateRoot,
+    libraryRoot,
+    installedVersion,
+    availableVersion,
+    head,
+    decision,
+    runtime,
+    answer,
+  });
 }

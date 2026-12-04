@@ -1,69 +1,15 @@
-import { mkdir, rename, writeFile } from 'node:fs/promises';
+import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import {
-  assertPackedPackageContract,
-  commandText,
-  declaredEnvironment,
-  runFiniteCommand,
-} from 'stitchdevkit';
+import { assertPackedPackageContract } from 'stitchdevkit';
 import { runPackagedCliSmoke } from './packaged-cli-smoke.ts';
+import {
+  runSmokeCommand,
+  runSmokeOutcome,
+  smokeHostInstall,
+} from './packaged-consumer-smoke-host.ts';
 import { typecheckPackagedConsumer } from './packaged-consumer-typecheck.ts';
 import { runPackagedSingleArtifactSmoke } from './packaged-release-without-quality.ts';
-import {
-  runPackagedRuntimeOwnerSmoke,
-  withPackagedRuntimeOwnerSmoke,
-} from './packaged-runtime-owner-smoke.ts';
-
-/** Every command of the packaged smoke finishes inside its own deadline; an install and a build are the longest. */
-const SMOKE_COMMAND_TIMEOUT_MS = 10 * 60_000;
-const SMOKE_OUTPUT_MAX_BYTES = 16 * 1024 * 1024;
-
-async function runOutcome(input: {
-  command: string;
-  args: string[];
-  cwd: string;
-  env?: Record<string, string>;
-}): Promise<{ exitCode: number; stdout: string; stderr: string }> {
-  const outcome = await runFiniteCommand({
-    argv: [input.command, ...input.args],
-    cwd: input.cwd,
-    environment: input.env
-      ? declaredEnvironment({ ...Bun.env, ...input.env })
-      : 'ambient',
-    descendants: 'terminate-after-leader',
-    output: { capture: { maxBytes: SMOKE_OUTPUT_MAX_BYTES } },
-    timeoutMs: SMOKE_COMMAND_TIMEOUT_MS,
-  });
-  /*
-   * A signalled command exits with no code and an empty stderr, which reads as a
-   * silent failure. Naming the signal is what turned "git add failed" into
-   * "git add was killed", and the difference cost several passes to find.
-   */
-  if (outcome.exitCode === null)
-    throw new Error(
-      `Command killed by ${outcome.signal}: ${input.command} ${input.args.join(' ')}`,
-    );
-  return {
-    exitCode: outcome.exitCode,
-    stdout: commandText(outcome, 'stdout', { trim: true, invalid: 'replace' }),
-    stderr: commandText(outcome, 'stderr', { trim: true, invalid: 'replace' }),
-  };
-}
-
-async function run(input: {
-  command: string;
-  args: string[];
-  cwd: string;
-  env?: Record<string, string>;
-}): Promise<string> {
-  const outcome = await runOutcome(input);
-  if (outcome.exitCode !== 0) {
-    throw new Error(
-      `Command failed (${outcome.exitCode}): ${input.command} ${input.args.join(' ')}\n${outcome.stderr}`,
-    );
-  }
-  return outcome.stdout;
-}
+import { withPackagedRuntimeOwnerSmoke } from './packaged-runtime-owner-smoke.ts';
 
 function runnerSource(): string {
   return `const NativeResponse = Response;
@@ -74,7 +20,8 @@ const binaryProbe = await new Response(new Uint8Array([1])).bytes();
 if (!(binaryProbe instanceof ArrayBuffer)) {
   throw new Error('Packaged smoke did not install the alternate Response.bytes() shape');
 }
-const { runReleaseEngineCli } = await import('stitchdevkit/release');
+const releaseEntry = await import('stitchdevkit/release');
+const { runReleaseProjectCommand } = releaseEntry;
 const revisionPublication = await import('stitchdevkit/release/node-control');
 if (Object.keys(revisionPublication).length === 0) {
   throw new Error('Packaged revision-publication subpath is empty');
@@ -90,35 +37,17 @@ try {
   // Not resolving is the expected answer: the removed subpath is gone from the package.
 }
 if (removedSubpathResolved) throw new Error('Removed packaged release-kind subpath still resolves');
-if (typeof runReleaseEngineCli !== 'function') throw new Error('Packaged release entry has no engine runner');
-const { defineReleaseProject } = await import('stitchdevkit/release');
+if (typeof runReleaseProjectCommand !== 'function') throw new Error('Packaged release entry has no project command runner');
+if ('runDeployCli' in releaseEntry || 'runReleaseEngineCli' in releaseEntry) {
+  throw new Error('Packaged release entry still exports removed legacy CLI entries');
+}
+const epochsEntry = await import('stitchdevkit/release/epochs');
+if ('runEpochCli' in epochsEntry) {
+  throw new Error('Packaged epochs entry still exports removed runEpochCli');
+}
+const { defineReleaseProject } = releaseEntry;
 console.log(JSON.stringify({ releaseProjectDefinable: typeof defineReleaseProject === 'function' }));
 `;
-}
-
-/*
- * What two reads of the same host must agree on: everything but the moments and the live
- * measurements. A process that runs between the two reads moves its uptime, CPU and memory and
- * the time each was captured, and on a host whose PM2 runs anything that made the comparison red.
- */
-const MEASURED_SNAPSHOT_FIELDS = new Set([
-  'capturedAt',
-  'checkedAt',
-  'uptimeMs',
-  'cpuUsageNSec',
-  'cpuUsageNSecExact',
-  'cpuPercent',
-  'memoryCurrentBytes',
-  'memoryPeakBytes',
-  'memoryHighBytes',
-  'memoryLimitBytes',
-  'tasksCurrent',
-  'metricEvidence',
-]);
-function stableSnapshot(snapshot: unknown): string {
-  return JSON.stringify(snapshot, (key, value) =>
-    MEASURED_SNAPSHOT_FIELDS.has(key) ? undefined : value,
-  );
 }
 
 type SmokeInput = Parameters<typeof runPackagedConsumerSmoke>[0];
@@ -171,7 +100,7 @@ async function writeReleaseFixture(
    * from a lockfile never writes. So upgrading Bun failed the release on
    * `no cached manifest` with nothing wrong in the package.
    */
-  await run({
+  await runSmokeCommand({
     command: 'bun',
     args: ['install', '--ignore-scripts', '--prefer-offline'],
     cwd: releaseRoot,
@@ -180,7 +109,7 @@ async function writeReleaseFixture(
 
 /** The doctor script of the packed package reaches a diagnosis, and the package declares what it should. */
 async function probePackedPackage(releaseRoot: string) {
-  const doctor = await runOutcome({
+  const doctor = await runSmokeOutcome({
     command: 'bun',
     args: ['run', 'devkit:doctor'],
     cwd: releaseRoot,
@@ -227,178 +156,25 @@ function assertPackedBinaries(releaseMetadata: { bin?: Record<string, unknown> }
   }
 }
 
-/** Install the host programs from the packed package and check what the receipt says was installed. */
-async function installHostApps(releaseRoot: string, hostRoot: string) {
-  await writeFile(
-    path.join(releaseRoot, 'install-host.ts'),
-    [
-      "import path from 'node:path';",
-      "import { installHostApps } from 'stitchdevkit/release';",
-      `const receipt = await installHostApps({packageRoot:path.join(import.meta.dir,'node_modules/stitchdevkit'),targetRoot:${JSON.stringify(hostRoot)},nodeId:'smoke-node'});`,
-      'console.log(JSON.stringify(receipt));',
-    ].join('\n'),
-  );
-  const installReceipt = JSON.parse(
-    await run({ command: 'bun', args: ['install-host.ts'], cwd: releaseRoot }),
-  );
-  if (installReceipt.schema !== 'host-apps-install-receipt/v2') {
-    throw new Error('Packaged host installer returned an invalid receipt');
-  }
-  /* Keyed by the name on disk, which is also the name in a wire allowlist. */
-  for (const command of [
-    'apps',
-    'node-release-runs-read',
-    'node-maintenance-receipt-read',
-    'node-release-log-follow',
-    'node-read-service',
-  ]) {
-    if (typeof installReceipt.commands?.[command] !== 'string') {
-      throw new Error(`Packaged host installer omitted ${command}`);
-    }
-  }
-  const nodeReadService = installReceipt.commands?.['node-read-service'];
-  if (typeof nodeReadService !== 'string')
-    throw new Error('Packaged host installer omitted node-read-service');
-  /*
-   * And the reads that moved to the contract are not on the machine at all.
-   * A command removed from the source list and still installed is the state
-   * this whole change exists to leave behind, and it is invisible from the
-   * source tree — only an install receipt can say what a node received.
-   */
-  for (const withdrawn of [
-    'node-surface-read',
-    'node-targets-read',
-    'node-release-observation-read',
-    'node-release-receipt-read',
-    'node-release-log-read',
-  ]) {
-    if (installReceipt.commands?.[withdrawn] !== undefined) {
-      throw new Error(`Packaged host installer still installs ${withdrawn}`);
-    }
-  }
-  const executable: unknown = installReceipt.executable;
-  if (typeof executable !== 'string')
-    throw new Error('Packaged host installer omitted its executable');
-  return { executable, nodeReadService };
-}
-
-/** The installed `apps` program answers without the consumer's dependencies on the machine. */
-async function probeInstalledApps(
-  releaseRoot: string,
-  hostRoot: string,
-  executable: string,
-): Promise<void> {
-  const nodeEnvironment = { DEVKIT_NODE_ROOT: hostRoot };
-  const absentCutoverRoot = path.join(hostRoot, 'absent-cutover-target');
-  const cutoverPreviewFile = path.join(releaseRoot, 'identity-cutover-preview.json');
-  await writeFile(
-    cutoverPreviewFile,
-    JSON.stringify({
-      schema: 'host-apps-identity-cutover-request/v1',
-      sourceIdentity: {
-        schemaVersion: 1,
-        projectId: 'missing-source',
-        deploymentId: 'primary',
-        environment: 'production',
-      },
-      targetRuntimeRoot: absentCutoverRoot,
-      targetReleaseSha: '0'.repeat(40),
-      expectedCatalogRevision: 0,
-    }),
-  );
-  const call = (args: string[]) =>
-    run({ command: executable, args, cwd: releaseRoot, env: nodeEnvironment });
-  const callOutcome = (args: string[]) =>
-    runOutcome({ command: executable, args, cwd: releaseRoot, env: nodeEnvironment });
-  const installedSnapshot = JSON.parse(await call(['--json']));
-  if (installedSnapshot.schema !== 'host-apps-snapshot/v2') {
-    throw new Error('Packaged host executable returned an invalid snapshot');
-  }
-  const explicitSnapshot = JSON.parse(await call(['list', '--json']));
-  if (stableSnapshot(explicitSnapshot) !== stableSnapshot(installedSnapshot)) {
-    throw new Error('Packaged apps default command changed canonical snapshot fields');
-  }
-  const help = await call(['--help']);
-  if (
-    !help.includes('Commands:') ||
-    !help.includes('restart') ||
-    !help.includes('identity-cutover-preview') ||
-    !help.includes('identity-cutover-execute')
-  ) {
-    throw new Error('Packaged apps help surface is incomplete');
-  }
-  const cutoverPreview = await callOutcome([
-    'identity-cutover-preview',
-    cutoverPreviewFile,
-    '--json',
-  ]);
-  const cutoverOutcome = JSON.parse(cutoverPreview.stdout);
-  if (
-    cutoverPreview.exitCode !== 1 ||
-    cutoverOutcome.schema !== 'host-apps-identity-cutover-preview/v1' ||
-    cutoverOutcome.status !== 'refused' ||
-    cutoverOutcome.reason !== 'source-deployment-not-found' ||
-    (await Bun.file(absentCutoverRoot).exists())
-  ) {
-    throw new Error('Packaged identity cutover preview is not read-only or typed');
-  }
-  const status = await callOutcome(['status', 'missing/process', '--json']);
-  if (status.exitCode !== 2 || JSON.parse(status.stdout).status !== 'not-found') {
-    throw new Error('Packaged apps positional routing or exit policy changed');
-  }
-  const logs = await callOutcome(['logs', 'missing/process', '-f', '--json']);
-  const logOutcome = JSON.parse(logs.stdout);
-  if (
-    logs.exitCode !== 1 ||
-    logOutcome.schema !== 'host-apps-log-slice/v1' ||
-    logOutcome.status !== 'unavailable' ||
-    logOutcome.reason !== 'target-unavailable'
-  ) {
-    throw new Error('Packaged apps alias routing or exit policy changed');
-  }
-}
-
-/** The host install of the packed package, and the proof that its programs need nothing the consumer installed. */
-async function smokeHostInstall(
-  releaseRoot: string,
-  hostRoot: string,
-  runtimeOwnerSmoke:
-    | Parameters<typeof runPackagedRuntimeOwnerSmoke>[0]['fixture']
-    | undefined,
-): Promise<void> {
-  if (!runtimeOwnerSmoke)
-    throw new Error('Packaged runtime owner smoke fixture was not prepared');
-  const installed = await installHostApps(releaseRoot, hostRoot);
-  await runPackagedRuntimeOwnerSmoke({
-    fixture: runtimeOwnerSmoke,
-    nodeBinary: installed.nodeReadService,
-    cwd: releaseRoot,
-  });
-  const dependencyTree = path.join(releaseRoot, 'node_modules');
-  const hiddenDependencyTree = path.join(releaseRoot, 'node_modules.packaged-smoke');
-  await rename(dependencyTree, hiddenDependencyTree);
-  try {
-    await probeInstalledApps(releaseRoot, hostRoot, installed.executable);
-  } finally {
-    await rename(hiddenDependencyTree, dependencyTree);
-  }
-}
-
 /** The consumer as a small committed repository, so the runner sees what a checkout is. */
 async function commitConsumerFixture(consumerRoot: string): Promise<void> {
-  await run({ command: 'git', args: ['init', '-b', 'main'], cwd: consumerRoot });
-  await run({
+  await runSmokeCommand({
+    command: 'git',
+    args: ['init', '-b', 'main'],
+    cwd: consumerRoot,
+  });
+  await runSmokeCommand({
     command: 'git',
     args: ['config', 'user.email', 'packaged-smoke@example.com'],
     cwd: consumerRoot,
   });
-  await run({
+  await runSmokeCommand({
     command: 'git',
     args: ['config', 'user.name', 'Packaged Smoke'],
     cwd: consumerRoot,
   });
-  await run({ command: 'git', args: ['add', '.'], cwd: consumerRoot });
-  await run({
+  await runSmokeCommand({ command: 'git', args: ['add', '.'], cwd: consumerRoot });
+  await runSmokeCommand({
     command: 'git',
     args: ['commit', '-m', 'packaged consumer fixture'],
     cwd: consumerRoot,
@@ -407,7 +183,7 @@ async function commitConsumerFixture(consumerRoot: string): Promise<void> {
 
 /** An explicit interoperability probe, after the one-artifact runtime and declaration checks. */
 async function probeWireInterop(releaseRoot: string, version: string): Promise<void> {
-  await run({
+  await runSmokeCommand({
     command: 'bun',
     args: [
       'add',
@@ -430,7 +206,7 @@ async function probeWireInterop(releaseRoot: string, version: string): Promise<v
       'client.close();',
     ].join('\n'),
   );
-  await run({
+  await runSmokeCommand({
     command: 'bun',
     args: ['--no-install', 'wire-interop.ts'],
     cwd: releaseRoot,
@@ -481,7 +257,7 @@ export async function runPackagedConsumerSmoke(input: {
     },
   );
   await commitConsumerFixture(input.consumerRoot);
-  const output = await run({
+  const output = await runSmokeCommand({
     command: 'bun',
     args: ['scripts/release/runner.ts'],
     cwd: input.consumerRoot,

@@ -4,7 +4,7 @@ description: One-command exact-SHA state machine, immutable outputs and recovery
 type: architecture
 status: active
 created: 2026-08-09
-updated: 2026-12-02 01:17 +08:00
+updated: 2026-12-03 21:58 +08:00
 ---
 
 # Release engine
@@ -48,8 +48,9 @@ motivate an identity-free regression, never a permanent cross-repository depende
 
 ## Public boundary
 
-The only operator entry is `runDeployCli(config, args)`, exported by the package root and
-normally exposed as `bun run deploy`. It checks a clean canonical branch, reads active production SHA, creates one plan, safely pushes
+The single public project command entry is `runReleaseProjectCommand({ declaration, projectRoot, args })`,
+exported by `stitchdevkit/release` (and invoked by `devkit-release` when a project keeps only its
+declaration). Its `deploy` subcommand is normally exposed as `bun run deploy`. It checks a clean canonical branch, reads active production SHA, creates one plan, safely pushes
 exact HEAD, executes the selected transport and returns one typed terminal result. Which transport
 a bare deploy takes is a project declaration — `transport: { default: 'actions' | 'direct' |
 'local' }` — so a team that wants every release visible as one GitHub Actions run declares that
@@ -321,19 +322,22 @@ durability are performed. The same SHA at neighbours does not mean one claim: th
 project, the attempt UUID and the claim UUID, while the SHA remains source evidence. Different filesystem
 budgets are independent.
 
-A runner built on `runReleaseProjectCommand` reaches the same engine commands as `release-run <command> …` (`release-run deploy --sha …` is the engine's deploy, `deploy` the operator's). The consumer uses the ordinary `runReleaseEngineCli` with the owning node profile;
-reserving disk separately or writing the registry is not needed. The engine gets the node state root
-from this authority and automatically settles its claims after success or failure, even
-if the calling process keeps living. An example call with an existing declaration:
+A runner built on `runReleaseProjectCommand` reaches engine commands directly (`auto`, `prewarm`,
+`verify`, `rollback`, …) and reaches the engine's own `deploy --sha …` as `release-run deploy --sha …`
+(while bare `deploy` runs the operator's release of HEAD). Passing `--node-profile-file` points the
+engine at the owning node profile; reserving disk separately or writing the registry is not needed.
+The engine gets the node state root from this authority and automatically settles its claims after
+success or failure, even if the calling process keeps living. An example call with an existing declaration:
 
 ```ts
-import { runReleaseEngineCli } from 'stitchdevkit/release';
+import { runReleaseProjectCommand } from 'stitchdevkit/release';
+import * as declaration from './project-config';
 
-await runReleaseEngineCli(project, projectRoot, [
-  'auto',
-  '--sha', candidateSha,
-  '--node-profile-file', nodeProfileFile,
-]);
+await runReleaseProjectCommand({
+  declaration,
+  projectRoot,
+  args: ['auto', '--sha', candidateSha, '--node-profile-file', nodeProfileFile],
+});
 ```
 
 The `release-disk-reservations` registry keeps v3 claims with a native process instance; any other claim
@@ -1541,10 +1545,11 @@ content-bound lifecycle evidence object, proves exact application restart and re
 binary restart, and emits one terminal `mixed-generation-conformance/v1` receipt whose digest
 covers every leg. It does not infer a verdict from unrelated log files.
 
-`runDeployCli` may also receive one optional `terminal` observer. It is called exactly
+A release declaration may also export `deployObserver: { terminal }` beside `afterVerifiedDeploy`.
+`terminal(result, transition)` is called exactly
 once for success, no-op, rollback or typed failure with the invocation identity already sealed;
-observer failure is reported to stderr and cannot change the release verdict. This is an outbox
-attachment point, not a second orchestration pipeline.
+observer failure is reported to stderr (and recorded in `observers.hook` on direct runs) and cannot
+change the release verdict. This is an outbox attachment point, not a second orchestration pipeline.
 
 Release intent is a separate, versioned evidence contract rather than prose inferred from a commit
 subject. The operator may supply one bounded declaration; transport seals its canonical digest and

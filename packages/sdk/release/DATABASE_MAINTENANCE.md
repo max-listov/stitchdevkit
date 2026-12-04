@@ -162,8 +162,8 @@ prints `databaseMaintenanceRecoveryPreview` without entering maintenance or writ
 bun run deploy recover-database-maintenance --sha <failed-candidate-SHA> --attempt <failed-attempt-UUID> --serving-sha <restored-predecessor-SHA> --release-retired --release-root <rebuilt-tree> --dry-run
 ```
 
-The project's deploy entrypoint passes these arguments to `runDeployCli`; the direct native
-API is `recoverDatabaseMaintenance({project, sha, attemptId, servingSha})`.
+The project's release runner (`runReleaseProjectCommand`) forwards `deploy` arguments to the
+deploy handler; the direct native API is `recoverDatabaseMaintenance({project, sha, attemptId, servingSha})`.
 The transport delivers the installed engine and the declaration, holds the deploy lock and
 checks the durable receipt it receives. The version of the old serving runner does not determine
 the version of the recovery engine.

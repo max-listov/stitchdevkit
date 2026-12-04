@@ -1,7 +1,13 @@
+import { ambientEnvironmentWithoutInspector } from '../../../src/command.ts';
 import { CommandBoundError, runFiniteCommand } from '../../../src/index.ts';
+import {
+  loadAdjustedTimeoutMs,
+  type NodeLoadSnapshot,
+} from '../node/update/load-budget.ts';
 
 /** The candidate reader answers `--check-catalog` with an exit status alone. */
 const CATALOG_CHECK_TIMEOUT_MS = 5_000;
+const CATALOG_CHECK_TIMEOUT_MAX_MS = 30_000;
 const CATALOG_CHECK_MAX_OUTPUT_BYTES = 65_536;
 
 /**
@@ -12,13 +18,21 @@ const CATALOG_CHECK_MAX_OUTPUT_BYTES = 65_536;
 export async function checkReaderCatalog(
   executable: string,
   catalogFile: string,
+  options?: {
+    sampleLoad?: () => NodeLoadSnapshot;
+    run?: typeof runFiniteCommand;
+  },
 ): Promise<void> {
-  const check = await runFiniteCommand({
+  const timeoutMs = loadAdjustedTimeoutMs(CATALOG_CHECK_TIMEOUT_MS, {
+    maxMs: CATALOG_CHECK_TIMEOUT_MAX_MS,
+    ...(options?.sampleLoad ? { sample: options.sampleLoad() } : {}),
+  });
+  const check = await (options?.run ?? runFiniteCommand)({
     argv: [executable, '--check-catalog', catalogFile],
-    environment: 'ambient',
+    environment: ambientEnvironmentWithoutInspector(),
     descendants: 'terminate-after-leader',
     output: { capture: { maxBytes: CATALOG_CHECK_MAX_OUTPUT_BYTES } },
-    timeoutMs: CATALOG_CHECK_TIMEOUT_MS,
+    timeoutMs,
   }).catch((cause: unknown) => {
     if (cause instanceof CommandBoundError)
       throw new Error('installed-reader-catalog-incompatible', { cause });

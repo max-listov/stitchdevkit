@@ -4,7 +4,7 @@ description: Stable identity, durable journal, lifecycle events, verified verdic
 type: architecture
 status: active
 created: 2026-08-22
-updated: 2026-12-03 13:15 +08:00
+updated: 2026-12-03 21:58 +08:00
 ---
 
 # Release observation
@@ -1071,7 +1071,8 @@ to the node's cursor, hide the regression from `observation-journal-reseal` and 
 first records; the attempt is still archived.
 
 A refusal the engine writes with a code (`<code>: …`, two words or more) before it admits a run is not
-arbitrary runner stderr. `runReleaseEngineCli` leaves the words it threw as `refusal.json`
+arbitrary runner stderr. The internal engine runner (`runner/runner.ts`, invoked by
+`runReleaseProjectCommand`) leaves the words it threw as `refusal.json`
 (`release-launcher-refusal/v1`, at most 4096 characters, mode 0600) in the private launcher record, at
 the path the guardian passes as `DEVKIT_RELEASE_LAUNCHER_REFUSAL_FILE`. The guardian reads the code from
 the recorded words with the same `refusalCode` that names an attempt's failure in the progress stream,

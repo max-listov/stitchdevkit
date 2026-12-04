@@ -1,4 +1,5 @@
 import { sleepAbortable } from '../../../src/abortable-sleep.ts';
+import { NODE_STATE_LOCK_WAIT_MS, NodeStateLockTimeoutError } from './state-lock.ts';
 
 export interface NodeRunWait {
   /** How long to stand in line: `DEFAULT_NODE_RUN_WAIT_SECONDS` when not named, `0` refuses at once. */
@@ -28,12 +29,20 @@ const WAIT_REPEAT_MS = 60_000;
 const BUSY_ADMISSION_REASONS: ReadonlySet<string> = new Set([
   'run-admission-full',
   'run-admission-queued',
+  'run-admission-lock-busy',
   'run-workload-headroom-insufficient',
   'run-admission-disk-insufficient',
 ]);
 
 export function admissionWaitsOut(reason: string): boolean {
   return BUSY_ADMISSION_REASONS.has(reason);
+}
+
+/** One-line description when the shared `run-admissions` lock is held past one write window. */
+export function describeAdmissionLockBusy(error: NodeStateLockTimeoutError): string {
+  const holder = error.holder;
+  const holderText = holder ? ` (PID ${holder.pid}, since ${holder.acquiredAt})` : '';
+  return `run-admission-lock-busy: ${error.lockName} lock is held by another writer on this node${holderText}`;
 }
 
 /**
@@ -67,10 +76,14 @@ export async function standInNodeLine<Outcome, Detail extends object = object>(i
   report: (line: string) => void;
   signal?: AbortSignal;
   /** One ask of the node, as the entry `waitId` when the run stands in line. */
-  ask: (waitId: string | undefined) => Promise<Outcome | BusyAttempt<Detail>>;
+  ask: (
+    waitId: string | undefined,
+    lockWaitMs?: number,
+  ) => Promise<Outcome | BusyAttempt<Detail>>;
   /** Stand in the node's line; `null` on a node that has none. */
   enter: (
     waitSeconds: number,
+    lockWaitMs?: number,
   ) => Promise<{ waitId: string; leave: () => Promise<void> } | null>;
   /** The refusal the wait ends with, from the last busy ask: at once (`waited` null) or when its time ran out. */
   refuse: (last: BusyAttempt<Detail>, waited: string | null) => Outcome;
@@ -89,6 +102,10 @@ export async function standInNodeLine<Outcome, Detail extends object = object>(i
   let waiter: { waitId: string; leave: () => Promise<void> } | null = null;
   let answered: { value: Outcome } | null = null;
   let bodyError: { value: unknown } | null = null;
+  const remainingLockWaitMs = (): number | undefined =>
+    seconds === 0
+      ? undefined
+      : Math.max(1, Math.min(NODE_STATE_LOCK_WAIT_MS, Math.ceil(deadline - now())));
   const isBusy = (value: Outcome | BusyAttempt<Detail>): value is BusyAttempt<Detail> =>
     typeof value === 'object' &&
     value !== null &&
@@ -97,12 +114,12 @@ export async function standInNodeLine<Outcome, Detail extends object = object>(i
   try {
     for (;;) {
       input.signal?.throwIfAborted();
-      const attempt = await input.ask(waiter?.waitId);
+      const attempt = await input.ask(waiter?.waitId, remainingLockWaitMs());
       if (!isBusy(attempt)) {
         answered = { value: attempt };
         return attempt;
       }
-      const at = now();
+      let at = now();
       /*
        * Refused when the time is up, not one poll before it: a wait shorter than a poll was refused
        * at its first ask ("Waited 0 s of 5 s"), and every longer one lost its last part.
@@ -114,15 +131,49 @@ export async function standInNodeLine<Outcome, Detail extends object = object>(i
             ? null
             : `Waited ${Math.round((at - began) / 1_000)} s of ${seconds} s for the place.`,
         );
-      if (waiter === null) waiter = await input.enter(seconds);
       const waitsFor = attempt.waitsFor ?? attempt.message;
-      if (said === null || said.waitsFor !== waitsFor || at - said.at >= WAIT_REPEAT_MS) {
-        report(
-          `→ waiting for a run place, ${Math.round((at - began) / 1_000)} s of ${seconds} s: ${attempt.message}`,
-        );
-        said = { waitsFor, at };
+      const reportWaiting = () => {
+        if (
+          said === null ||
+          said.waitsFor !== waitsFor ||
+          at - said.at >= WAIT_REPEAT_MS
+        ) {
+          report(
+            `→ waiting for a run place, ${Math.round((at - began) / 1_000)} s of ${seconds} s: ${attempt.message}`,
+          );
+          said = { waitsFor, at };
+        }
+      };
+      /*
+       * When the admission lock itself stayed busy for a whole write window, tell the caller before
+       * waiting again on `enter()` so long lock contention never looks like a 20 s silent hang.
+       */
+      if (attempt.waitsFor === 'run-admission-lock-busy') reportWaiting();
+      if (waiter === null) {
+        try {
+          waiter = await input.enter(seconds, remainingLockWaitMs());
+        } catch (error) {
+          if (
+            !(error instanceof NodeStateLockTimeoutError) ||
+            error.lockName !== 'run-admissions'
+          ) {
+            throw error;
+          }
+          /*
+           * The admission lock stayed busy while registering in `run-queue.json`. Keep waiting
+           * within `--wait` and retry registration on the next pass rather than aborting.
+           */
+          at = now();
+          if (at >= deadline) {
+            return input.refuse(
+              attempt,
+              `Waited ${Math.round((at - began) / 1_000)} s of ${seconds} s for the place.`,
+            );
+          }
+        }
       }
-      await pause(Math.min(WAIT_POLL_MS, deadline - at), input.signal);
+      reportWaiting();
+      await pause(Math.min(WAIT_POLL_MS, Math.max(0, deadline - at)), input.signal);
     }
   } catch (error) {
     bodyError = { value: error };

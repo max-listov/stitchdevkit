@@ -3,6 +3,7 @@ import { readFile, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { writeFileAtomic } from 'stitchkit/files';
 import { z } from 'zod';
+import { ambientEnvironmentWithoutInspector } from '../../../src/command.ts';
 import { isMissing } from '../../../src/fs-presence.ts';
 import {
   type CommandOutput,
@@ -14,11 +15,13 @@ import {
 import type { ManagedInstall } from '../build/managed-install-contract.ts';
 import {
   admissionWaitsOut,
+  describeAdmissionLockBusy,
   type NodeRunWait,
   standInNodeLine,
 } from '../node/run-line.ts';
 import { readNodeRunPolicy } from '../node/run-policy.ts';
 import { readNodeRunPriorities, runPriorityOf } from '../node/run-priorities.ts';
+import { NodeStateLockTimeoutError } from '../node/state-lock.ts';
 import { passportProjectOf } from '../product/passport-project.ts';
 import { admitRun, describeRunAdmission, type RunAdmissionOutcome } from './admission.ts';
 import { enterRunQueue } from './admission-queue.ts';
@@ -144,6 +147,51 @@ async function workloadUnitWasOomKilled(
   );
 }
 
+type RefusedWorkloadAdmission = Extract<RunAdmissionOutcome, { status: 'refused' }>;
+
+async function askWorkloadAdmission(admit: () => Promise<RunAdmissionOutcome>): Promise<
+  | RunAdmissionOutcome
+  | {
+      status: 'busy';
+      message: string;
+      waitsFor?: string;
+      admission: RefusedWorkloadAdmission;
+    }
+> {
+  let outcome: RunAdmissionOutcome;
+  try {
+    outcome = await admit();
+  } catch (error) {
+    if (
+      error instanceof NodeStateLockTimeoutError &&
+      error.lockName === 'run-admissions'
+    ) {
+      const message = describeAdmissionLockBusy(error);
+      const lockRefusal: RefusedWorkloadAdmission = {
+        status: 'refused',
+        reason: 'run-admission-lock-busy',
+        detail: message.replace(/^run-admission-lock-busy:\s*/u, ''),
+      };
+      return {
+        status: 'busy',
+        message,
+        waitsFor: 'run-admission-lock-busy',
+        admission: lockRefusal,
+      };
+    }
+    throw error;
+  }
+  return outcome.status === 'refused' && admissionWaitsOut(outcome.reason)
+    ? {
+        status: 'busy',
+        message: describeRunAdmission(outcome),
+        /* Memory and disk figures move on every ask; what is waited for is the shortage. */
+        ...(MEASURED_SHORTAGES.has(outcome.reason) ? { waitsFor: outcome.reason } : {}),
+        admission: outcome,
+      }
+    : outcome;
+}
+
 /** Finite disposable launches share one admission root and retain it until their cgroup is empty. */
 export async function runNodeWorkload(
   input: NodeRunWorkloadOptions,
@@ -222,12 +270,13 @@ export async function runNodeWorkload(
   /* What the place is asked with, fixed before the wait: the node and the envelope it was judged by. */
   const { policy } = node;
   const { budget, manager } = envelope;
-  const admitWorkload = (waitId: string | undefined) =>
+  const admitWorkload = (waitId: string | undefined, lockWaitMs: number | undefined) =>
     admitRun({
       stateRoot,
       concurrentRuns: policy.concurrentRuns,
       label: input.label,
       ...(waitId === undefined ? {} : { waitId }),
+      ...(lockWaitMs === undefined ? {} : { waitMs: lockWaitMs }),
       signal: input.signal,
       workload: { unit, manager: manager, phase: 'pending' },
       memory: {
@@ -249,30 +298,17 @@ export async function runNodeWorkload(
         ? { cache: { root: policy.installCacheRoot, mode: cacheMode } }
         : {}),
     });
-  type RefusedAdmission = Extract<RunAdmissionOutcome, { status: 'refused' }>;
   const admission = await standInNodeLine<
     RunAdmissionOutcome,
-    { admission: RefusedAdmission }
+    { admission: RefusedWorkloadAdmission }
   >({
     label: input.label,
     ...(input.wait ? { wait: input.wait } : {}),
     report: input.report ?? ((line: string) => console.error(line)),
     ...(input.signal ? { signal: input.signal } : {}),
-    ask: async (waitId) => {
-      const outcome = await admitWorkload(waitId);
-      return outcome.status === 'refused' && admissionWaitsOut(outcome.reason)
-        ? {
-            status: 'busy',
-            message: describeRunAdmission(outcome),
-            /* Memory and disk figures move on every ask; what is waited for is the shortage. */
-            ...(MEASURED_SHORTAGES.has(outcome.reason)
-              ? { waitsFor: outcome.reason }
-              : {}),
-            admission: outcome,
-          }
-        : outcome;
-    },
-    enter: async (waitSeconds) => {
+    ask: (waitId, lockWaitMs) =>
+      askWorkloadAdmission(() => admitWorkload(waitId, lockWaitMs)),
+    enter: async (waitSeconds, lockWaitMs) => {
       const project = await passportProjectOf(input.cwd);
       return enterRunQueue({
         stateRoot,
@@ -282,6 +318,7 @@ export async function runNodeWorkload(
         workload: { unit, manager },
         project,
         priority: runPriorityOf(project, await readNodeRunPriorities(input.profileFile)),
+        ...(lockWaitMs === undefined ? {} : { waitMs: lockWaitMs }),
         ...(input.signal ? { signal: input.signal } : {}),
       });
     },
@@ -372,7 +409,7 @@ export async function runNodeWorkload(
       ...(input.cleanupTimeoutMs === undefined
         ? {}
         : { cleanupTimeoutMs: input.cleanupTimeoutMs }),
-      environment: 'ambient',
+      environment: ambientEnvironmentWithoutInspector(),
       descendants: 'terminate-after-leader',
       output: input.onOutput
         ? { stream: input.onOutput, maxBytes: input.maxOutputBytes }

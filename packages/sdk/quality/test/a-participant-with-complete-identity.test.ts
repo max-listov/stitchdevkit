@@ -151,15 +151,23 @@ for (const policy of ['public-source', 'client-source'] satisfies RepositoryPoli
         'address',
         'title',
       ]);
-    const { file } = await fixture(policy);
-    await appendParticipant({ environment, file, fields: full });
+    /* Client source passports omit identity.policy and receive policy from the caller/paired -dev. */
+    const { file } = await fixture(policy === 'client-source' ? undefined : policy);
+    await appendParticipant({
+      environment,
+      file,
+      fields: full,
+      ...(policy === 'client-source' ? { policy } : {}),
+    });
     const written = await readFile(file, 'utf8');
     expect(written).not.toContain(full.address);
     expect(written).not.toContain(full.title);
     expect(written).toContain(full.model);
-    await expect(
-      appendParticipant({ environment, file, fields: full, policy: 'own-private' }),
-    ).rejects.toThrow('participant-policy-conflict');
+    if (policy === 'public-source') {
+      await expect(
+        appendParticipant({ environment, file, fields: full, policy: 'own-private' }),
+      ).rejects.toThrow('participant-policy-conflict');
+    }
   });
 
 test('policy is declared, never guessed from a path', async () => {

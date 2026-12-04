@@ -15,12 +15,24 @@ import {
   previousNodeUpdateLaunchArguments,
   previousShellNodeUpdateLaunchArguments,
 } from './launch-agent.ts';
+import { loadAdjustedTimeoutMs } from './load-budget.ts';
 import { readDarwinParentPid } from './process-table.ts';
 import { NodeUpdateRefusal } from './refusal.ts';
 import { NODE_UPDATE_LAUNCHD_LABEL } from './scheduler-policy.ts';
 
-const LAUNCHCTL_BOUNDS = { timeoutMs: 5_000, maxOutputBytes: 131_072 };
+const LAUNCHCTL_BASE_TIMEOUT_MS = 5_000;
+const LAUNCHCTL_MAX_TIMEOUT_MS = 30_000;
+const LAUNCHCTL_MAX_OUTPUT_BYTES = 131_072;
 const MAX_ANCESTOR_HOPS = 16;
+
+function launchctlBounds(): { timeoutMs: number; maxOutputBytes: number } {
+  return {
+    timeoutMs: loadAdjustedTimeoutMs(LAUNCHCTL_BASE_TIMEOUT_MS, {
+      maxMs: LAUNCHCTL_MAX_TIMEOUT_MS,
+    }),
+    maxOutputBytes: LAUNCHCTL_MAX_OUTPUT_BYTES,
+  };
+}
 
 export async function readNodeUpdateLaunchAgentFile(
   plist: string,
@@ -86,7 +98,7 @@ export async function inspectNodeUpdateLaunchAgent(input: {
   const observed = await (input.controller?.capture ?? runStageCommand)(
     launchctlCapture(
       ['print', `gui/${input.uid}/${NODE_UPDATE_LAUNCHD_LABEL}`],
-      LAUNCHCTL_BOUNDS,
+      launchctlBounds(),
     ),
   );
   if (observed.exitCode !== 0) {
@@ -173,12 +185,12 @@ async function bootstrapLaunchAgent(input: {
 }): Promise<void> {
   const domain = `gui/${input.uid}`;
   let result = await input.controller.capture(
-    launchctlCapture(['bootstrap', domain, input.plist], LAUNCHCTL_BOUNDS),
+    launchctlCapture(['bootstrap', domain, input.plist], launchctlBounds()),
   );
   if (isLaunchdBootstrapTransitionRace(input.previousWasLoaded, input.released, result)) {
     await (input.controller.sleep ?? Bun.sleep)(100);
     result = await input.controller.capture(
-      launchctlCapture(['bootstrap', domain, input.plist], LAUNCHCTL_BOUNDS),
+      launchctlCapture(['bootstrap', domain, input.plist], launchctlBounds()),
     );
   }
   if (result.exitCode !== 0)
@@ -245,11 +257,11 @@ export async function activateNodeUpdateLaunchAgent(input: {
     if (current === 'conflict')
       throw new NodeUpdateRefusal('scheduler-rollback-conflict');
     if (current === 'scheduled' || current === 'previous') {
-      await controller.run(launchctlRun(['bootout', service], LAUNCHCTL_BOUNDS));
+      await controller.run(launchctlRun(['bootout', service], launchctlBounds()));
       const released = await waitUntilLaunchdReleased(
         controller,
         service,
-        LAUNCHCTL_BOUNDS,
+        launchctlBounds(),
       );
       if (!released)
         throw new NodeUpdateRefusal('scheduler-bootstrap-failed', {
@@ -279,8 +291,8 @@ export async function activateNodeUpdateLaunchAgent(input: {
   }
   let released = !previousWasLoaded;
   if (previousWasLoaded) {
-    await controller.run(launchctlRun(['bootout', service], LAUNCHCTL_BOUNDS));
-    released = await waitUntilLaunchdReleased(controller, service, LAUNCHCTL_BOUNDS);
+    await controller.run(launchctlRun(['bootout', service], launchctlBounds()));
+    released = await waitUntilLaunchdReleased(controller, service, launchctlBounds());
     if (!released)
       throw new NodeUpdateRefusal('scheduler-bootstrap-failed', {
         cause: new Error('launchd label remained loaded after bootout'),

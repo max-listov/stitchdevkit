@@ -12,6 +12,7 @@ import {
   writeFileExactMode,
 } from '../../../../src/index.ts';
 import { loadOnDemand } from '../../../../src/load-on-demand.ts';
+import { loadAdjustedTimeoutMs } from '../../node/update/load-budget.ts';
 import {
   discoverSigningIdentity,
   MacosBundleError,
@@ -37,7 +38,12 @@ const PLUTIL_PATH = '/usr/bin/plutil';
 /** What a bundle being built, or one swapped out, is called beside the installed one; Spotlight skips `.noindex`. */
 const BUNDLE_STAGING_SUFFIX = '.install.noindex';
 const TOOL_TIMEOUT_MS = 30_000;
+const TOOL_TIMEOUT_MAX_MS = 120_000;
 const TOOL_OUTPUT_MAX_BYTES = 512 * 1024;
+
+function toolTimeoutMs(): number {
+  return loadAdjustedTimeoutMs(TOOL_TIMEOUT_MS, { maxMs: TOOL_TIMEOUT_MAX_MS });
+}
 const DARWIN_AT_FDCWD = -2;
 const DARWIN_RENAME_SWAP = 0x00000002;
 
@@ -134,7 +140,7 @@ async function writeBundleInfoPlist(input: {
       environment: 'ambient',
       descendants: 'terminate-after-leader',
       output: { capture: { maxBytes: TOOL_OUTPUT_MAX_BYTES } },
-      timeoutMs: TOOL_TIMEOUT_MS,
+      timeoutMs: toolTimeoutMs(),
     });
     if (converted.exitCode !== 0) {
       throw new MacosBundleError(
@@ -216,7 +222,7 @@ async function registerWithLaunchServices(
     environment: 'ambient',
     descendants: 'terminate-after-leader',
     output: { capture: { maxBytes: TOOL_OUTPUT_MAX_BYTES } },
-    timeoutMs: TOOL_TIMEOUT_MS,
+    timeoutMs: toolTimeoutMs(),
   });
   if (registered.exitCode !== 0) {
     throw new MacosBundleError(

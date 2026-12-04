@@ -1,4 +1,10 @@
-import { commandText, runFiniteCommand, runTerminalCommand } from '../../../src/index.ts';
+import { BUN_INSPECTOR_STRIPPED_ENVIRONMENT } from '../../../src/command.ts';
+import {
+  ambientEnvironmentWith,
+  commandText,
+  runFiniteCommand,
+  runTerminalCommand,
+} from '../../../src/index.ts';
 
 /**
  * The commands a stage of a library release runs, behind one seam: a stage reads the answer of a
@@ -35,7 +41,7 @@ export function checkoutCommands(root: string): ReleaseCommands {
       const outcome = await runFiniteCommand({
         argv: [...argv],
         cwd: root,
-        environment: 'ambient',
+        environment: ambientEnvironmentWith(BUN_INSPECTOR_STRIPPED_ENVIRONMENT),
         descendants: 'terminate-after-leader',
         output: { capture: { maxBytes: CAPTURE_MAX_BYTES } },
         timeoutMs: options.timeoutMs ?? 120_000,
@@ -50,7 +56,7 @@ export function checkoutCommands(root: string): ReleaseCommands {
       await runTerminalCommand({
         argv: [...argv],
         cwd: root,
-        environment: 'ambient',
+        environment: ambientEnvironmentWith(BUN_INSPECTOR_STRIPPED_ENVIRONMENT),
         /* Room for a gate to stop its own processes and return what it paused. */
         stop: { target: 'leader', signal: 'SIGTERM', graceMs: 60_000 },
       }),

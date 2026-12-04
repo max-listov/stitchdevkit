@@ -12,6 +12,7 @@ import { REPOSITORY_CONTENT_MAX_BYTES } from '../engine/command.ts';
 import { computeReleaseIdentity } from '../release/identity.ts';
 import { type ReleaseUnit, ReleaseUnitSchema } from '../release/unit-contract.ts';
 import {
+  canCarryVersionNotes,
   hasUnreleasedNotes,
   productReleaseNotes,
   releaseNotesMissing,
@@ -181,7 +182,10 @@ export async function deliversTagged(
 export async function assertProductReleaseTreeReady(input: {
   root: string;
   unit: ReleaseUnit;
-}): Promise<{ version: string; notes: 'version' | 'unreleased' | 'tagged' }> {
+}): Promise<{
+  version: string;
+  notes: 'version' | 'unreleased' | 'tagged' | 'superseded';
+}> {
   const unit = ReleaseUnitSchema.parse(input.unit);
   const read = (file: string) => Bun.file(path.join(input.root, file)).text();
   const manifest = ManifestSchema.parse(JSON.parse(await read(unit.manifest)));
@@ -213,7 +217,9 @@ export async function assertProductReleaseTreeReady(input: {
     })
   )
     return { version: manifest.version, notes: 'tagged' };
-  if (!hasUnreleasedNotes(changelog))
+  if (!hasUnreleasedNotes(changelog)) {
+    if (canCarryVersionNotes(changelog, manifest.version))
+      return { version: manifest.version, notes: 'superseded' };
     throw releaseNotesMissing({
       next: `the version after ${manifest.version}`,
       changelogFile: unit.changelog,
@@ -226,6 +232,7 @@ export async function assertProductReleaseTreeReady(input: {
       },
       by: 'check',
     });
+  }
   return { version: manifest.version, notes: 'unreleased' };
 }
 

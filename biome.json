@@ -37,6 +37,7 @@
         "packages/sdk/src/fs-entry.ts",
         "packages/sdk/src/primitives.ts",
         "packages/sdk/src/release-transition-entry.ts",
+        "packages/sdk/src/batch-land/index.ts",
         "packages/sdk/quality/src/passport-entry.ts",
         "packages/sdk/quality/src/backlog-entry.ts",
         "packages/sdk/quality/src/backlog-browser-entry.ts",
@@ -54,7 +55,8 @@
         "packages/sdk/release/src/release-artifacts-browser.ts",
         "packages/sdk/release/src/pm2-predecessor-maintenance.ts",
         "packages/sdk/release/src/publication/observation.ts",
-        "packages/sdk/release/src/process/process-activation.ts"
+        "packages/sdk/release/src/process/process-activation.ts",
+        "packages/sdk/release/src/desktop-dev/index.ts"
       ],
       "linter": {
         "rules": {

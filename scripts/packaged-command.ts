@@ -1,5 +1,6 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { ambientEnvironmentWith, commandText, runFiniteCommand } from 'stitchdevkit';
+import { commandText, runFiniteCommand } from 'stitchdevkit';
+import { ambientEnvironmentWithoutInspector } from '../packages/sdk/src/command.ts';
 
 /**
  * The packaged-consumer lane runs installers, CLIs and shell probes inside a scratch
@@ -32,7 +33,7 @@ export async function runPackagedCommand(
   const outcome = await runFiniteCommand({
     argv,
     cwd,
-    environment: ambientEnvironmentWith(additions.getStore() ?? {}),
+    environment: ambientEnvironmentWithoutInspector(additions.getStore() ?? {}),
     descendants: 'terminate-after-leader',
     output: { capture: { maxBytes: PACKAGED_OUTPUT_MAX_BYTES } },
     timeoutMs,

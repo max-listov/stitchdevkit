@@ -1,5 +1,6 @@
 import path from 'node:path';
 import { compareCliVersions } from 'stitchkit/cli';
+import { isolatedGitEnvironment } from '../../../src/git-environment.ts';
 import {
   commandText,
   GitShaSchema,
@@ -9,6 +10,7 @@ import {
 import { combineTimeoutSignal, raceWithAbortSignal } from './abort.ts';
 import { defineReleaseArtifactChannel, type ReleaseArtifactChannel } from './contract.ts';
 import { readPublishedArtifact } from './manifest.ts';
+import { assertGitWorktreeRoot } from './sources.ts';
 import { artifactPublicationVerdict } from './verdict.ts';
 
 const GIT_HEAD_TIMEOUT_MS = 15_000;
@@ -32,17 +34,23 @@ export interface RunArtifactPublicationGateOptions {
   readonly repositoryRoot?: string;
   readonly stdout?: (line: string) => void;
   readonly stderr?: (line: string) => void;
+  readonly env?: Readonly<Record<string, string | undefined>>;
   readonly fetch?: (
     input: string | URL | Request,
     init?: RequestInit,
   ) => Promise<Response>;
 }
 
-async function readHeadSha(repositoryRoot: string): Promise<string> {
+async function readHeadSha(
+  repositoryRoot: string,
+  sourceEnv?: Readonly<Record<string, string | undefined>>,
+): Promise<string> {
+  const environment = isolatedGitEnvironment(sourceEnv);
+  const worktreeRoot = await assertGitWorktreeRoot(repositoryRoot, environment);
   const outcome = await runFiniteCommand({
     argv: ['git', '--no-optional-locks', 'rev-parse', 'HEAD'],
-    cwd: repositoryRoot,
-    environment: 'ambient',
+    cwd: worktreeRoot,
+    environment,
     descendants: 'terminate-after-leader',
     output: { capture: { maxBytes: GIT_HEAD_MAX_BYTES } },
     timeoutMs: GIT_HEAD_TIMEOUT_MS,
@@ -89,13 +97,20 @@ export async function runArtifactPublicationGate(
     throw new Error('At least one release artifact channel is required');
   }
   const validated = list.map((channel) => defineReleaseArtifactChannel(channel));
+  const seenIds = new Set<string>();
+  for (const channel of validated) {
+    if (seenIds.has(channel.id)) {
+      throw new Error(`Duplicate release artifact channel id: ${channel.id}`);
+    }
+    seenIds.add(channel.id);
+  }
   const repositoryRoot = path.resolve(options?.repositoryRoot ?? process.cwd());
   const writeOut = options?.stdout ?? ((line: string) => console.log(line));
   const writeErr = options?.stderr ?? ((line: string) => console.error(line));
 
   let headPromise: Promise<string> | undefined;
   const resolveHead = (): Promise<string> => {
-    headPromise ??= readHeadSha(repositoryRoot);
+    headPromise ??= readHeadSha(repositoryRoot, options?.env);
     return headPromise;
   };
 
@@ -108,8 +123,10 @@ export async function runArtifactPublicationGate(
         readPublishedArtifact(channel.manifestUrl, {
           expectedName: channel.artifactName,
           label: channel.label,
-          ...(channel.unpublishedState?.status === 503
-            ? { unpublished503BodyIncludes: channel.unpublishedState.bodyIncludes }
+          requireSignature: channel.requireSignature ?? true,
+          ...(channel.trust !== undefined ? { trust: channel.trust } : {}),
+          ...(channel.unpublishedState !== undefined
+            ? { unpublishedState: channel.unpublishedState }
             : {}),
           ...(options?.fetch ? { fetch: options.fetch } : {}),
         }),
@@ -121,13 +138,13 @@ export async function runArtifactPublicationGate(
         ? await channel.candidateVersion(repositoryRoot)
         : await channel.versionAt(head, repositoryRoot);
 
-      const released =
-        activeSha === head
-          ? null
-          : {
-              version: await channel.versionAt(activeSha, repositoryRoot),
-              commit: activeSha,
-            };
+      const released = {
+        version:
+          activeSha === head && !channel.candidateVersion
+            ? candidateVersion
+            : await channel.versionAt(activeSha, repositoryRoot),
+        commit: activeSha,
+      };
 
       const changedSincePublished =
         published !== null &&

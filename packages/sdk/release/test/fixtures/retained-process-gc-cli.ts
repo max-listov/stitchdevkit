@@ -1,7 +1,8 @@
 import { readFile } from 'node:fs/promises';
 import { z } from 'zod';
 import { ReleaseProcessSchema } from '../../src/contract/release-process.ts';
-import { defineReleaseProject, runReleaseEngineCli } from '../../src/index.ts';
+import { defineReleaseProject } from '../../src/index.ts';
+import { runReleaseEngineCli } from '../../src/runner/runner.ts';
 import { portableProject } from './portable-project.ts';
 
 const ConfigurationSchema = z.object({

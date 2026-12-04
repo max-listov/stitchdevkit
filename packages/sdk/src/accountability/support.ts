@@ -1,6 +1,11 @@
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
-import { commandText, runFiniteCommand } from '../command.ts';
+import {
+  ambientEnvironmentWith,
+  BUN_INSPECTOR_STRIPPED_ENVIRONMENT,
+  commandText,
+  runFiniteCommand,
+} from '../command.ts';
 
 export async function json(file: string): Promise<unknown> {
   return JSON.parse(await readFile(file, 'utf8'));
@@ -36,7 +41,7 @@ export async function metadataOutput(
   const outcome = await runFiniteCommand({
     argv,
     cwd,
-    environment: 'ambient',
+    environment: ambientEnvironmentWith(BUN_INSPECTOR_STRIPPED_ENVIRONMENT),
     descendants: 'terminate-after-leader',
     output: { capture: { maxBytes: CAPTURE_MAX_OUTPUT_BYTES } },
     timeoutMs: CAPTURE_TIMEOUT_MS,

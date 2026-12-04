@@ -87,7 +87,9 @@ export async function runPreDeployChecks(
         ? `✓ the product version ${version} is one its strategy reads, and its release notes exist`
         : notes === 'unreleased'
           ? `✓ the product version ${version} is named. The next version's notes exist under "## Unreleased"`
-          : `✓ the product version ${version} is named and the delivery is its tag's; its notes are in the tagged commit`,
+          : notes === 'superseded'
+            ? `⚠ the product version ${version} is named and "## Unreleased" has no notes yet: deploy will carry notes from ${version} only if the target deployment proves ${version} failed and never served; otherwise add notes under "## Unreleased"`
+            : `✓ the product version ${version} is named and the delivery is its tag's; its notes are in the tagged commit`,
     );
   } else if (config.project.runtimeManifest) {
     if (config.project.productReleaseNotApplicable) {

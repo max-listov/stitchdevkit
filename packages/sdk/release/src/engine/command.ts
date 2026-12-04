@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { appendFileSync } from 'node:fs';
 import path from 'node:path';
+import { BUN_INSPECTOR_STRIPPED_ENVIRONMENT } from '../../../src/command.ts';
 import {
   type CommandDescendants,
   type CommandEnvironment,
@@ -139,9 +140,11 @@ export function boundedEngineCommandPath(): string {
 
 function engineEnvironmentRecord(
   additions: Record<string, string | undefined>,
+  ambient: Readonly<Record<string, string | undefined>> = Bun.env,
 ): Record<string, string | undefined> {
   return {
-    ...Bun.env,
+    ...ambient,
+    ...BUN_INSPECTOR_STRIPPED_ENVIRONMENT,
     ...additions,
     PATH: boundedEngineCommandPath(),
   };
@@ -149,24 +152,24 @@ function engineEnvironmentRecord(
 
 type StageEnvironmentPolicy = Pick<StageCommandBase, 'env' | 'envPolicy' | 'pathPolicy'>;
 
-/** The environment record a stage command runs in, or `undefined` for the caller's own. */
+/** The environment record a stage command runs in, with inherited Bun inspector variables stripped. */
 export function commandEnvironment(
   input: StageEnvironmentPolicy,
-): Record<string, string | undefined> | undefined {
+  ambient: Readonly<Record<string, string | undefined>> = Bun.env,
+): Record<string, string | undefined> {
   if (input.envPolicy === 'captured') return { ...input.env };
   if (input.envPolicy === 'declared-only') {
     return { ...input.env, PATH: boundedEngineCommandPath() };
   }
   if (input.pathPolicy === 'bounded-system') {
-    return engineEnvironmentRecord(input.env ?? {});
+    return engineEnvironmentRecord(input.env ?? {}, ambient);
   }
-  return input.env ? { ...Bun.env, ...input.env } : undefined;
+  return { ...ambient, ...BUN_INSPECTOR_STRIPPED_ENVIRONMENT, ...input.env };
 }
 
 /** What `commandEnvironment` chose, in the form the one runner takes. */
 function stageEnvironment(input: StageEnvironmentPolicy): CommandEnvironment {
-  const environment = commandEnvironment(input);
-  return environment === undefined ? 'ambient' : declaredEnvironment(environment);
+  return declaredEnvironment(commandEnvironment(input));
 }
 
 /**

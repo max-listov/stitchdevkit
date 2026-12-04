@@ -115,6 +115,62 @@ test('outside a run place on a node without an envelope --gate runs the gate onc
   expect(await readFile(runs, 'utf8')).toBe('run\n');
 }, 120_000);
 
+test('--gate strips inherited Bun inspector variables both through devkit-run admission and direct execution', async () => {
+  const workspace = await tempRoot('devkit-verify-gate-inspector-');
+  const modes: readonly ('admitted-via-devkit-run' | 'direct')[] = [
+    'admitted-via-devkit-run',
+    'direct',
+  ];
+  for (const mode of modes) {
+    const preloadLog = path.join(workspace, `preload-${mode}.log`);
+    const preload = path.join(workspace, `preload-${mode}.ts`);
+    await writeFile(
+      preload,
+      `import { appendFileSync } from 'node:fs';\nappendFileSync(${JSON.stringify(preloadLog)}, \`\${process.pid}\\n\`);\n`,
+    );
+    const injected = {
+      KEEP_ME: 'kept',
+      BUN_INSPECT: 'ws://127.0.0.1:0/devkit-test',
+      BUN_INSPECT_CONNECT_TO: `unix://${path.join(workspace, `stale-${mode}.sock`)}`,
+      BUN_INSPECT_NOTIFY: `unix://${path.join(workspace, `notify-${mode}.sock`)}`,
+      BUN_INSPECT_PRELOAD: preload,
+    };
+    const seen = path.join(workspace, `${mode}.json`);
+    const probe = path.join(workspace, `probe-${mode}.ts`);
+    await writeFile(
+      probe,
+      `await Bun.write(${JSON.stringify(seen)}, JSON.stringify({
+  inspect: Bun.env.BUN_INSPECT ?? null,
+  connectTo: Bun.env.BUN_INSPECT_CONNECT_TO ?? null,
+  notify: Bun.env.BUN_INSPECT_NOTIFY ?? null,
+  preload: Bun.env.BUN_INSPECT_PRELOAD ?? null,
+  kept: Bun.env.KEEP_ME ?? null,
+}));\n`,
+    );
+    const value = await machineAndConsumer(`bun ${probe}`);
+    const ran = await runProcess(['bun', CLI, '--gate', value.consumer], value.consumer, {
+      environmentWith: {
+        DEVKIT_NODE_ROOT: value.nodeRoot,
+        DEVKIT_NODE_RUN: undefined,
+        DEVKIT_GATE_ADMITTED: mode === 'direct' ? '1' : undefined,
+        ...injected,
+      },
+      timeoutMs: 60_000,
+    });
+    expect(ran.exitCode, ran.stderr).toBe(0);
+    expect(JSON.parse(await readFile(seen, 'utf8'))).toEqual({
+      inspect: null,
+      connectTo: null,
+      notify: null,
+      preload: null,
+      kept: 'kept',
+    });
+    /* The outer CLI ran preload once; gateInNodeRunPlace and verifySelf stripped BUN_INSPECT_PRELOAD before spawning children. */
+    const preloadPids = (await readFile(preloadLog, 'utf8')).trim().split('\n');
+    expect(preloadPids).toHaveLength(1);
+  }
+}, 120_000);
+
 test('a parallel writer cannot attest bytes outside the checked snapshot', async () => {
   const held = await tempRoot('devkit-gate-drift-');
   const ready = path.join(held, 'ready');

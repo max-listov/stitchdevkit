@@ -1,4 +1,13 @@
-const UNRELEASED = /^## +\[?Unreleased\]?[^\n]*$/im;
+import {
+  describesRelease,
+  headingNames,
+  lineEndingOf,
+  SYNTHETIC_COMPONENTS_ONLY,
+  scanTopLevelSections,
+  splitComponentParts,
+  toLineEnding,
+  UNRELEASED,
+} from './product-changelog-scan.ts';
 
 /** How many lines of the superseded version's notes a refusal quotes after its first line. */
 const QUOTED_NOTES_MAX_LINES = 30;
@@ -7,38 +16,18 @@ function dateOf(version: string): string {
   return version.split('.').slice(0, 3).join('-');
 }
 
-/** Whether a `## ` heading's text (after the hashes) names `version`. */
-function headingNames(header: string, version: string): boolean {
-  return (
-    header === version ||
-    header.startsWith(`${version} `) ||
-    header.startsWith(`[${version}]`)
-  );
-}
-
-/** Whether text written for a version says more than a placeholder does. */
-function describesRelease(notes: string): boolean {
-  return !(
-    notes.length < 10 ||
-    /^(?:todo|tbd|pending|coming soon|\.\.\.)[.!\s]*$/i.test(
-      notes.replace(/^[-*]\s*/, ''),
-    )
-  );
-}
-
 /**
  * The notes a changelog holds for one version: exactly one section, with more in it than a
  * placeholder. One judgement for the committed candidate the node reads, for the tree
  * `release:check` reads and for the section naming writes.
  */
 export function productReleaseNotes(changelog: string, version: string): string {
-  const sections = changelog.split(/^## /m).slice(1);
-  const matching = sections.filter((section) =>
-    headingNames(section.split('\n')[0] ?? '', version),
+  const matching = scanTopLevelSections(changelog).sections.filter((section) =>
+    headingNames(section.header, version),
   );
   if (matching.length !== 1)
     throw new Error(`product-notes-missing-or-ambiguous: ${version}`);
-  const notes = matching[0]?.split('\n').slice(1).join('\n').trim() ?? '';
+  const notes = matching[0]?.body.replaceAll('\r\n', '\n').trim() ?? '';
   if (!describesRelease(notes))
     throw new Error('product-notes-must-describe-the-release');
   return notes;
@@ -46,32 +35,17 @@ export function productReleaseNotes(changelog: string, version: string): string 
 
 /** Where `## Unreleased` is: its heading, and its body up to the next `## ` section. */
 function unreleasedSection(changelog: string) {
-  const match = UNRELEASED.exec(changelog);
-  if (!match) return null;
-  const start = match.index + match[0].length;
-  const nextSection = /^## /m.exec(changelog.slice(start));
-  const end = nextSection ? start + nextSection.index : changelog.length;
+  const section = scanTopLevelSections(changelog).sections.find((entry) =>
+    UNRELEASED.test(entry.headingLine),
+  );
+  if (!section) return null;
   return {
-    heading: match[0],
-    at: match.index,
-    start,
-    end,
-    body: changelog.slice(start, end),
+    heading: section.headingLine,
+    at: section.headingStart,
+    start: section.headingEnd,
+    end: section.end,
+    body: changelog.slice(section.headingEnd, section.end),
   };
-}
-
-/** The text of `## Unreleased`, split into its preamble and its `### <component>` parts. */
-function unreleasedParts(body: string) {
-  const parts: { component: string; text: string }[] = [];
-  const headings = [...body.matchAll(/^### +(\S+)[^\n]*$/gm)];
-  const preamble = body.slice(0, headings[0]?.index ?? body.length);
-  for (const [index, heading] of headings.entries()) {
-    const component = heading[1];
-    if (component === undefined) continue;
-    const end = headings[index + 1]?.index ?? body.length;
-    parts.push({ component, text: body.slice(heading.index, end) });
-  }
-  return { preamble, parts };
 }
 
 /** The section of `version` in a changelog: its line numbers (1-based) and its notes, if any. */
@@ -79,26 +53,113 @@ export function changelogSectionOf(
   changelog: string,
   version: string,
 ): { firstLine: number; lastLine: number; notes: string } | null {
-  const lines = changelog.split('\n').map((line) => line.replace(/\r$/, ''));
-  const first = lines.findIndex(
-    (line) => line.startsWith('## ') && headingNames(line.slice(3), version),
+  const section = scanTopLevelSections(changelog).sections.find((entry) =>
+    headingNames(entry.header, version),
   );
-  if (first === -1) return null;
-  const following = lines.findIndex(
-    (line, index) => index > first && line.startsWith('## '),
-  );
-  const after = following === -1 ? lines.length : following;
-  let last = after - 1;
-  while (last > first && (lines[last] ?? '').trim() === '') last -= 1;
-  if (last === first) return null;
+  if (!section || section.lastNonEmptyLine === section.firstLine) return null;
   return {
-    firstLine: first + 1,
-    lastLine: last + 1,
-    notes: lines
-      .slice(first + 1, last + 1)
-      .join('\n')
-      .trim(),
+    firstLine: section.firstLine,
+    lastLine: section.lastNonEmptyLine,
+    notes: section.body.replaceAll('\r\n', '\n').trim(),
   };
+}
+
+/**
+ * Return the notes of a proven-unserved `version` section back under `## Unreleased`, removing
+ * `## <version>`. Returns `null` when the changelog has an unclosed code fence, or when the
+ * section is absent, ambiguous, a placeholder, a synthetic recomposition stub, or would leave
+ * more than one `release-tasks` block in `## Unreleased`.
+ */
+export function returnVersionNotesToUnreleased(
+  changelog: string,
+  version: string,
+): string | null {
+  const { sections, unclosedFence } = scanTopLevelSections(changelog);
+  if (unclosedFence) return null;
+  const matching = sections.filter((section) => headingNames(section.header, version));
+  if (matching.length !== 1) return null;
+  const target = matching[0];
+  if (!target) return null;
+  const targetBodyLf = target.body.replaceAll('\r\n', '\n').trim();
+  if (!describesRelease(targetBodyLf) || SYNTHETIC_COMPONENTS_ONLY.test(targetBodyLf))
+    return null;
+  const unreleasedMatches = sections.filter((section) =>
+    UNRELEASED.test(section.headingLine),
+  );
+  if (unreleasedMatches.length > 1) return null;
+  const unreleased = unreleasedMatches[0] ?? null;
+  if ((unreleased?.releaseTasksCount ?? 0) + target.releaseTasksCount > 1) return null;
+
+  const targetParts = splitComponentParts(target.body.replaceAll('\r\n', '\n'));
+  const existingParts = unreleased
+    ? splitComponentParts(unreleased.body.replaceAll('\r\n', '\n'))
+    : { preamble: '', parts: [] };
+  const mergedPreamble = [targetParts.preamble.trim(), existingParts.preamble.trim()]
+    .filter(Boolean)
+    .join('\n\n');
+  const mergedParts = new Map<string, { headingLine: string; bodies: string[] }>();
+  for (const part of [...targetParts.parts, ...existingParts.parts]) {
+    const trimmed = part.body.trim();
+    const entry = mergedParts.get(part.component);
+    if (entry) {
+      if (trimmed) entry.bodies.push(trimmed);
+    } else {
+      mergedParts.set(part.component, {
+        headingLine: part.headingLine,
+        bodies: trimmed ? [trimmed] : [],
+      });
+    }
+  }
+  const blocks: string[] = [];
+  if (mergedPreamble) blocks.push(mergedPreamble);
+  for (const entry of mergedParts.values()) {
+    const body = entry.bodies.join('\n\n');
+    blocks.push(body ? `${entry.headingLine}\n\n${body}` : entry.headingLine);
+  }
+  const mergedBodyLf = blocks.join('\n\n');
+  if (!mergedBodyLf) return null;
+
+  const eol = lineEndingOf(changelog);
+  const endsWithNewline = changelog.endsWith('\n');
+  const formattedBody = toLineEnding(mergedBodyLf, eol);
+
+  const beforeTarget = changelog.slice(0, target.headingStart);
+  const afterTarget = changelog.slice(target.end);
+  const trimmedBeforeTarget = beforeTarget.replace(/(?:\r?\n)+$/, '');
+  const withoutTarget =
+    afterTarget.length > 0
+      ? `${trimmedBeforeTarget}${trimmedBeforeTarget.length > 0 ? `${eol}${eol}` : ''}${afterTarget}`
+      : `${trimmedBeforeTarget}${trimmedBeforeTarget.length > 0 && endsWithNewline ? eol : ''}`;
+
+  const updatedSections = scanTopLevelSections(withoutTarget).sections;
+  const updatedUnreleased = updatedSections.find((section) =>
+    UNRELEASED.test(section.headingLine),
+  );
+  if (updatedUnreleased) {
+    const before = withoutTarget.slice(0, updatedUnreleased.headingStart);
+    const after = withoutTarget.slice(updatedUnreleased.end);
+    const sectionText = `${updatedUnreleased.headingLine}${eol}${eol}${formattedBody}`;
+    return after.length > 0
+      ? `${before}${sectionText}${eol}${eol}${after}`
+      : `${before}${sectionText}${endsWithNewline ? eol : ''}`;
+  }
+
+  const newSection = `## Unreleased${eol}${eol}${formattedBody}`;
+  const firstSection = updatedSections[0];
+  if (firstSection) {
+    const before = withoutTarget.slice(0, firstSection.headingStart);
+    const trimmedBefore = before.replace(/(?:\r?\n)+$/, '');
+    const prefix = trimmedBefore.length > 0 ? `${trimmedBefore}${eol}${eol}` : '';
+    return `${prefix}${newSection}${eol}${eol}${withoutTarget.slice(firstSection.headingStart)}`;
+  }
+  const trimmedDoc = withoutTarget.replace(/(?:\r?\n)+$/, '');
+  const prefix = trimmedDoc.length > 0 ? `${trimmedDoc}${eol}${eol}` : '';
+  return `${prefix}${newSection}${endsWithNewline ? eol : ''}`;
+}
+
+/** Whether `version` holds real, unambiguous notes that can be returned to `## Unreleased`. */
+export function canCarryVersionNotes(changelog: string, version: string): boolean {
+  return returnVersionNotesToUnreleased(changelog, version) !== null;
 }
 
 /** A whole version's notes were taken out of its section and put back under Unreleased. */
@@ -127,6 +188,16 @@ export function returnedVersionNotes(
   );
 }
 
+/**
+ * What the target deployment's records proved about the superseded version when naming
+ * inspected them without carrying its notes forward.
+ */
+export type SupersededDeploymentState =
+  | 'verified'
+  | 'running'
+  | 'not-attempted'
+  | 'unknown';
+
 /** What naming knows about the version a new number replaces, for the words of a refusal. */
 export interface SupersededVersion {
   version: string;
@@ -141,6 +212,29 @@ export interface SupersededVersion {
   serving:
     | { relation: 'contains' | 'lacks'; sha: string }
     | { relation: 'none' | 'unknown' };
+  /**
+   * What this deployment's node records showed for `sha` when naming inspected them to decide
+   * automatic carry-forward. Absent when naming did not inspect.
+   */
+  deploymentState?: SupersededDeploymentState;
+}
+
+function deploymentStateSentence(
+  version: string,
+  state: SupersededDeploymentState | undefined,
+): string {
+  switch (state) {
+    case 'verified':
+      return ` ${version} was previously verified on this deployment (keep its notes).`;
+    case 'running':
+      return ` ${version} has an active release attempt on this deployment.`;
+    case 'not-attempted':
+      return ` This deployment has no failed release attempt for ${version}, so its notes were not carried automatically.`;
+    case 'unknown':
+      return ` Whether ${version} failed before serving on this deployment could not be proven, so its notes were not carried automatically.`;
+    case undefined:
+      return '';
+  }
 }
 
 /**
@@ -167,9 +261,13 @@ export function releaseNotesMissing(input: {
   const written =
     input.by === 'naming' ? 'nothing was written' : 'naming would refuse it';
   const advice =
-    section === null || superseded.serving.relation === 'contains'
+    section === null ||
+    superseded.serving.relation === 'contains' ||
+    superseded.deploymentState === 'verified'
       ? 'Describe this release under "## Unreleased".'
-      : `If ${version} never served, move its notes under "## Unreleased"; otherwise describe this release there.`;
+      : superseded.deploymentState === 'running'
+        ? 'Wait for that release to finish, or describe this release under "## Unreleased".'
+        : `If ${version} never served, move its notes under "## Unreleased"; otherwise describe this release there.`;
   const first = `product-notes-missing-or-ambiguous: ${next} — "## Unreleased" has no notes for the delivery changed since ${version} (${superseded.tag} ${superseded.sha.slice(0, 12)}); ${written}. ${advice}`;
   const serving =
     superseded.serving.relation === 'contains'
@@ -179,10 +277,11 @@ export function releaseNotesMissing(input: {
         : superseded.serving.relation === 'none'
           ? 'This deployment serves no release yet.'
           : `Whether a deployment serves ${version} was not read.`;
+  const deployment = deploymentStateSentence(version, superseded.deploymentState);
   const lacking = input.components
     ? ` Components without notes: ${input.components.join(', ')}.`
     : '';
-  const then = `${serving}${lacking} Then commit, run \`devkit-verify --gate .\` on that commit and deploy again.`;
+  const then = `${serving}${deployment}${lacking} Then commit, run \`devkit-verify --gate .\` on that commit and deploy again.`;
   if (section === null) return new Error(`${first}\n${then}`);
   const quoted = section.notes.split('\n');
   const shown = quoted.slice(0, QUOTED_NOTES_MAX_LINES);
@@ -222,7 +321,7 @@ function underTitle(changelog: string, section: string): string {
 function unreleasedRelease(changelog: string, components?: readonly string[]) {
   const unreleased = unreleasedSection(changelog);
   if (!unreleased) return null;
-  const { preamble, parts } = unreleasedParts(unreleased.body);
+  const { preamble, parts } = splitComponentParts(unreleased.body);
   const whole = !components || parts.length === 0;
   const delivers = (component: string) => components?.includes(component) ?? true;
   return {
@@ -271,20 +370,29 @@ export function nextVersionNotes(
   },
 ): string | null {
   const { components } = options;
+  const eol = lineEndingOf(changelog);
   const release = unreleasedRelease(changelog, components);
   if (release === null || !describesRelease(release.released.trim())) {
     if (options.notesRequired || !components) return null;
-    const section = selectedComponentsSection(next, components);
+    const section = toLineEnding(selectedComponentsSection(next, components), eol);
     if (release === null) return underTitle(changelog, section);
     const at = release.unreleased.end;
-    return `${changelog.slice(0, at).replace(/\n*$/, '\n\n')}${section}${changelog.slice(at)}`;
+    return `${changelog.slice(0, at).replace(/(?:\r?\n)*$/, `${eol}${eol}`)}${section}${changelog.slice(at)}`;
   }
   const { unreleased, released, kept } = release;
+  const after = changelog.slice(unreleased.end);
   const keptUnreleased =
     kept.length > 0
-      ? `${unreleased.heading}\n\n${kept.map((part) => part.text).join('')}`
+      ? `${unreleased.heading}${eol}${eol}${kept
+          .map((part) => part.text)
+          .join('')
+          .replace(/(?:\r?\n)*$/, `${eol}${eol}`)}`
       : '';
-  const written = `${changelog.slice(0, unreleased.at)}${keptUnreleased}## ${next} — ${dateOf(next)}${released}${changelog.slice(unreleased.end)}`;
+  const normalizedReleased =
+    after.length > 0
+      ? released.replace(/(?:\r?\n)*$/, `${eol}${eol}`)
+      : released.replace(/(?:\r?\n)*$/, changelog.endsWith('\n') ? eol : '');
+  const written = `${changelog.slice(0, unreleased.at)}${keptUnreleased}## ${next} — ${dateOf(next)}${normalizedReleased}${after}`;
   productReleaseNotes(written, next);
   return written;
 }

@@ -1,10 +1,7 @@
 export {
-  assertAttestationUrlMatches,
   DEFAULT_NPM_REGISTRY,
   DEFAULT_NPM_VISIBILITY_POLL_INTERVAL_MS,
   DEFAULT_NPM_VISIBILITY_TIMEOUT_MS,
-  encodeRegistryPackageSegment,
-  formatNpmPurl,
   GITHUB_HOSTED_BUILDER_ID,
   type GithubRepositorySlug,
   GithubRepositorySlugSchema,
@@ -24,7 +21,6 @@ export {
   NpmVisibilityResultSchema,
   type PublishTrustedNpmResult,
   PublishTrustedNpmResultSchema,
-  parseRegistryOrigin,
   type RegistryPackageInspection,
   RegistryPackageInspectionSchema,
   type RegistryPackageInspectionStatus,
@@ -33,15 +29,11 @@ export {
   ReleaseTagSchema,
   type ResolvedPackageArchive,
   type ResolvedTrustedNpmSource,
-  readSealedPackageArchive,
-  resolveTrustedNpmSource,
   type Sha512Hex,
   Sha512HexSchema,
   type Sha512Integrity,
   Sha512IntegritySchema,
   SLSA_PROVENANCE_PREDICATE_TYPE,
-  sha512Hex,
-  sha512Integrity,
   type TrustedNpmPackageSubject,
   TrustedNpmPackageSubjectSchema,
   type TrustedNpmSource,
@@ -53,7 +45,18 @@ export {
   type WorkflowPath,
   WorkflowPathSchema,
 } from './contracts.ts';
+export {
+  assertAttestationUrlMatches,
+  encodeRegistryPackageSegment,
+  formatNpmPurl,
+  parseRegistryOrigin,
+  readSealedPackageArchive,
+  resolveTrustedNpmSource,
+  sha512Hex,
+  sha512Integrity,
+} from './package-archive.ts';
 export { assertNpmProvenanceStatement } from './provenance.ts';
 export { assertGithubOidcPublishContext, publishTrustedNpmPackages } from './publish.ts';
-export { inspectRegistryPackage, waitForNpmVisibility } from './registry.ts';
+export { inspectRegistryPackage } from './registry.ts';
 export { verifyTrustedNpmPackages } from './verify.ts';
+export { waitForNpmVisibility } from './visibility.ts';

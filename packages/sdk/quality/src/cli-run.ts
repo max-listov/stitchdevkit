@@ -1,6 +1,7 @@
 import { parseArguments } from './cli-arguments.ts';
 import { runBacklog } from './cli-backlog.ts';
 import { runCheck } from './cli-check.ts';
+import { runClientSourceNames } from './cli-client-source-names.ts';
 import { type CliCommand, CliExit, type ProcessEnvironment } from './cli-context.ts';
 import { runDeclaredRequirements } from './cli-declared-requirements.ts';
 import { runEpochs } from './cli-epochs.ts';
@@ -48,8 +49,10 @@ const OPERATIONS: Record<string, CliCommand> = {
   'requirements-trace': runRequirementsTrace,
   'stage-scope': runStageScope,
   'gate-status': runGateStatus,
+  'client-source-names': runClientSourceNames,
 };
 const PATH_OPERATIONS = ['scan'];
+const JSON_OPERATIONS = new Set(['gate-status', 'client-source-names']);
 
 /** `test` is not in the table: its arguments after `--` belong to `bun test`, so it leaves before the flag registry reads them. */
 const USAGE = `Usage: devkit-quality <${[...Object.keys(OPERATIONS), 'test'].join('|')}> [paths...] [--write] [--write-stages <a,b>] [--fields <a,b>] [--keys <a,b>] [--backlog-roots <a,b>] [--documentation-roots <a,b>] [--repository-key <owner/repo>] [--require <field:date>] [--epochs-dir <path>] [--due] [--now <iso>]`;
@@ -79,7 +82,7 @@ export async function runSemanticCli(
     environment.err(parsed.message);
     return 2;
   }
-  if (parsed.options.has('--json') && operation !== 'gate-status') {
+  if (parsed.options.has('--json') && !JSON_OPERATIONS.has(operation)) {
     environment.err(`${operation} does not accept --json`);
     return 2;
   }

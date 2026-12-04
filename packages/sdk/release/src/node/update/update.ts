@@ -170,6 +170,12 @@ async function executeNodeUpdateBody(input: {
           ...(updateInput.previousWriters
             ? { previousWriters: updateInput.previousWriters }
             : {}),
+          ...(updateInput.loadRetry ? { loadRetry: updateInput.loadRetry } : {}),
+          ...(updateInput.recordFailure
+            ? { recordFailure: updateInput.recordFailure }
+            : {}),
+          ...(updateInput.onError ? { onError: updateInput.onError } : {}),
+          operationId: state.operationId,
           ...(updateInput.now ? { now: updateInput.now } : {}),
           onStage: emit,
         });

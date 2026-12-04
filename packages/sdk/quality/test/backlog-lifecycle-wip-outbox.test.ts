@@ -905,6 +905,85 @@ Internal note referencing example/project-dev:2026-11-24-task.md.
     ).toEqual(['docs/backlog/outbox/README.md']);
     expect(readmeReport.unknownStageFolders).toBe(0);
   });
+
+  test('catches private forge URLs in public outbox drafts while leaving non-URL prefixes and third-party URLs clean', async () => {
+    const root = await createRepo({
+      '.passport.json': JSON.stringify({
+        schemaVersion: 1,
+        identity: {
+          repositoryId: 'example/project-dev',
+          project: 'project',
+          policy: 'own-private',
+        },
+        source: {
+          repositoryId: 'example/project',
+          policy: 'public-source',
+          documentationRoot: 'docs',
+        },
+        pairedRepos: [
+          {
+            repositoryId: 'example/internal-hub',
+            relation: 'product-companion',
+            policy: 'own-private',
+          },
+        ],
+        rules: {
+          outboxRecipientPolicies: {
+            'public-consumer': 'public-source',
+          },
+        },
+      }),
+      'docs/outbox/public-consumer/2026-11-24-forge-leaks.md': [
+        '---',
+        'title: Forge URL private references',
+        '---',
+        '',
+        'Repo: https://github.com/example/project-dev',
+        'Clone: https://github.com/example/project-dev.git',
+        'Issue: https://github.com/example/project-dev/issues/42',
+        'Blob: https://github.com/example/project-dev/blob/main/docs/plan.md',
+        'SSH: ssh://git@github.com/example/project-dev.git',
+        'Paired: https://github.com/example/internal-hub/pull/7',
+        '',
+      ].join('\n'),
+      'docs/outbox/public-consumer/2026-11-24-forge-safe.md': [
+        '---',
+        'title: Safe URL and path controls',
+        '---',
+        '',
+        'Relative prefix: foo/example/project-dev and foo/example/internal-hub',
+        'Other owner for paired key: other-example/internal-hub',
+        'Other URL owner: https://github.com/other-example/project-dev',
+        'Extra segment: https://github.com/foo/example/project-dev',
+        'Longer repo name: https://github.com/example/project-dev-fork',
+        'Third-party public PR: https://github.com/org/my-dev/pull/1',
+        '',
+      ].join('\n'),
+    });
+
+    const report = await inspectBacklogContract({ root });
+    const leakFindings = report.findings
+      .filter(
+        (finding) =>
+          finding.reason === 'outbox-private-reference' &&
+          finding.file.endsWith('2026-11-24-forge-leaks.md'),
+      )
+      .map((finding) => [finding.line, finding.token]);
+    expect(leakFindings).toEqual([
+      [5, 'example/project-dev'],
+      [6, 'example/project-dev'],
+      [7, 'example/project-dev'],
+      [8, 'example/project-dev'],
+      [9, 'example/project-dev'],
+      [10, 'example/internal-hub'],
+    ]);
+
+    expect(
+      report.findings.filter((finding) =>
+        finding.file.endsWith('2026-11-24-forge-safe.md'),
+      ),
+    ).toEqual([]);
+  });
 });
 
 describe('rawArtifactRegistry roots vs files boundary', () => {

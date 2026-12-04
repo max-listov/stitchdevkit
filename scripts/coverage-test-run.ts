@@ -9,6 +9,7 @@ import {
   stopRunEnvelopeScope,
 } from 'stitchdevkit/release';
 import { NAMED_RUN_ENVIRONMENT } from '../packages/sdk/release/src/run/named-run.ts';
+import { BUN_INSPECTOR_STRIPPED_ENVIRONMENT } from '../packages/sdk/src/command.ts';
 import {
   COMPILER_SLOT_LOG_ENVIRONMENT,
   COMPILER_SLOTS_ENVIRONMENT,
@@ -268,7 +269,7 @@ export function isolatedTestEnvironment(
     NO_COLOR: '1',
     FORCE_COLOR: undefined,
     COLORTERM: undefined,
-    BUN_INSPECT_CONNECT_TO: undefined,
+    ...BUN_INSPECTOR_STRIPPED_ENVIRONMENT,
     /*
      * Where this run writes its file timings is an instruction to this run, not to the tests in
      * it: a test that runs the runner on its own fixture files would overwrite the run's timings.

@@ -1,6 +1,10 @@
 import { chmod, readdir, readFile, stat, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { commandText, runFiniteCommand } from './command.ts';
+import {
+  ambientEnvironmentWithoutInspector,
+  commandText,
+  runFiniteCommand,
+} from './command.ts';
 import { withCompilerSlot } from './compiler-admission.ts';
 import { compilerThreadArguments } from './compiler-threads.ts';
 import { moduleSpecifiers } from './module-specifiers.ts';
@@ -141,7 +145,7 @@ export async function emitLibrary(
       runFiniteCommand({
         argv: ['bun', compiler, '-p', config, ...threadArguments],
         cwd: packageRoot,
-        environment: 'ambient',
+        environment: ambientEnvironmentWithoutInspector(),
         descendants: 'terminate-after-leader',
         output: { capture: { maxBytes: 4 * 1024 * 1024 } },
         timeoutMs: 120_000,

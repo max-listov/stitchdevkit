@@ -1,8 +1,5 @@
-import {
-  ambientEnvironmentWith,
-  type CommandEnvironment,
-  signalExitStatus,
-} from '../../../src/index.ts';
+import { ambientEnvironmentWithoutInspector } from '../../../src/command.ts';
+import { type CommandEnvironment, signalExitStatus } from '../../../src/index.ts';
 import { TerminalCommandSignal } from '../../../src/terminal-command.ts';
 import { heldNodeRun } from '../node/held-run.ts';
 import { NodeRunInterruptedError, withNodeRunPlace } from '../node/run-place.ts';
@@ -25,9 +22,15 @@ function sanitizeRunLabel(raw: string): string {
   return cleaned.length > 0 ? cleaned : 'release-runner';
 }
 
-function addAdmittedMarker(environment: CommandEnvironment): CommandEnvironment {
+function addAdmittedMarker(
+  environment: CommandEnvironment,
+  ambient: Readonly<Record<string, string | undefined>>,
+): CommandEnvironment {
   if (environment === 'ambient') {
-    return ambientEnvironmentWith({ [RUNNER_ADMITTED_ENVIRONMENT]: '1' });
+    return ambientEnvironmentWithoutInspector(
+      { [RUNNER_ADMITTED_ENVIRONMENT]: '1' },
+      ambient,
+    );
   }
   return {
     declared: {
@@ -113,7 +116,7 @@ export async function withRunnerNodeRunPlace(input: {
         if (head === undefined) throw new Error('runner-run-place-empty-command');
         return await execute(
           [head, ...rest],
-          addAdmittedMarker(run.environment),
+          addAdmittedMarker(run.environment, env),
           run.signal,
         );
       },

@@ -18,6 +18,7 @@ import type {
   PublicationConductorJournal,
 } from 'stitchdevkit/release/publication';
 import { z } from 'zod';
+import { ambientEnvironmentWithoutInspector } from '../packages/sdk/src/command.ts';
 import { RELEASE_VERSION_PATTERN } from '../packages/sdk/src/release-version.ts';
 import { DEVKIT_LIBRARY } from './release/devkit.ts';
 import {
@@ -244,7 +245,7 @@ if (import.meta.main) {
       if (!executable) throw new Error('A release stage names an executable');
       return await runTerminalCommand({
         argv: [executable, ...args],
-        environment: 'ambient',
+        environment: ambientEnvironmentWithoutInspector(),
         /* Room for the gates to stop their scope and return the stands they paused. */
         stop: { target: 'leader', signal: 'SIGTERM', graceMs: 60_000 },
       });

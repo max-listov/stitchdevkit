@@ -73,7 +73,17 @@ function normalizeExportedChannels(
   if (items.length === 0) {
     throw new Error(`Module ${modulePath} exported an empty channel list`);
   }
-  return items.map((item) => parseReleaseArtifactChannel(item));
+  const channels = items.map((item) => parseReleaseArtifactChannel(item));
+  const seenIds = new Set<string>();
+  for (const channel of channels) {
+    if (seenIds.has(channel.id)) {
+      throw new Error(
+        `Duplicate release artifact channel id in ${modulePath}: ${channel.id}`,
+      );
+    }
+    seenIds.add(channel.id);
+  }
+  return channels;
 }
 
 function readExportedChannels(loaded: unknown): unknown {

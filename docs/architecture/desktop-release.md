@@ -4,7 +4,7 @@ description: How DevKit builds, signs, notarizes, verifies and prepares for the 
 type: architecture
 status: active
 created: 2026-11-22 08:24 +08:00
-updated: 2026-12-03 18:10 +08:00
+updated: 2026-12-04 19:52 +08:00
 ---
 
 # Releasing a desktop application for macOS
@@ -128,15 +128,18 @@ except to this machine, and its children inherit it (`OFFLINE_SANDBOX_PROFILE`,
 `release/src/desktop/desktop-offline-smoke.ts`). Loopback stays open because an application reaches
 its own runtime and sidecars there. `HOME` and `CFFIXED_USER_HOME` name an empty directory of the
 run, so the start sees no state of the releasing user. The smoke has five minutes unless it names
-another `timeoutMs`.
+another `timeoutMs`. macOS `sandbox-exec` refuses setuid executables (for example `/bin/ps` fails
+with `EPERM` / `Operation not permitted`), so a smoke script that inspects child processes must use
+non-setuid tools such as `/usr/bin/pgrep`.
 
 Before the build, the profile is proved on this machine, both ways:
 
-- `curl` to `192.0.2.1` (TEST-NET-1, routed nowhere) under the profile must be refused by the
-  sandbox, `Operation not permitted`. A timeout means the network is down rather than denied, and
-  an answer means the profile is ignored; both refuse with
-  `desktop-release-offline-profile-ineffective`, because an offline start on such a machine proves
-  nothing.
+- `curl --no-progress-meter --show-error --verbose` to `192.0.2.1` (TEST-NET-1, routed nowhere)
+  under the profile must be refused by the sandbox, `Operation not permitted` (`--verbose` is
+  required because macOS `curl` otherwise collapses the refusal into `Couldn't connect to server`).
+  A timeout means the network is down rather than denied, and an answer means the profile is
+  ignored; both refuse with `desktop-release-offline-profile-ineffective`, because an offline start
+  on such a machine proves nothing.
 - `curl` under the profile to a server DevKit starts on `127.0.0.1` must answer. A profile that
   refuses loopback too refuses with `desktop-release-offline-profile-blocks-loopback`, before an
   application fails for a reason that is not its own.

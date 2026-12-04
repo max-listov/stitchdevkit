@@ -468,15 +468,27 @@ function runnerSource(
   projectRoot: string,
   processMode: 'supervisor' | 'filesystem',
 ): string {
-  return `import { runReleaseEngineCli } from ${JSON.stringify(releaseSource)};
+  return `import path from 'node:path';
+import { defineReleaseDeployConfig, runReleaseProjectCommand } from ${JSON.stringify(releaseSource)};
 import { project } from './project';
 
-
-await runReleaseEngineCli(project, ${JSON.stringify(projectRoot)}, [
-  ...Bun.argv.slice(2),
-  '--process-mode',
-  ${JSON.stringify(processMode)},
-]);
+const projectRoot = ${JSON.stringify(projectRoot)};
+await runReleaseProjectCommand({
+  declaration: {
+    releaseDeployConfig: defineReleaseDeployConfig({
+      project,
+      projectRoot,
+      artifactRoot: path.join(projectRoot, '.release-artifacts'),
+      runnerEntrypoint: path.join(projectRoot, 'scripts/runner.ts'),
+    }),
+  },
+  projectRoot,
+  args: [
+    ...Bun.argv.slice(2),
+    '--process-mode',
+    ${JSON.stringify(processMode)},
+  ],
+});
 `;
 }
 

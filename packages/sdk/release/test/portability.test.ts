@@ -190,9 +190,21 @@ describe('private package portability', () => {
       path.join(toolingRoot, 'runner.ts'),
       [
         "import path from 'node:path';",
-        "import { runReleaseEngineCli } from 'stitchdevkit/release';",
+        "import { defineReleaseDeployConfig, runReleaseProjectCommand } from 'stitchdevkit/release';",
         "import { project } from './project';",
-        "await runReleaseEngineCli(project, path.resolve(import.meta.dir, '../..'), Bun.argv.slice(2));",
+        "const projectRoot = path.resolve(import.meta.dir, '../..');",
+        'await runReleaseProjectCommand({',
+        '  declaration: {',
+        '    releaseDeployConfig: defineReleaseDeployConfig({',
+        '      project,',
+        '      projectRoot,',
+        "      artifactRoot: path.join(projectRoot, '.release-artifacts'),",
+        "      runnerEntrypoint: path.join(import.meta.dir, 'runner.ts'),",
+        '    }),',
+        '  },',
+        '  projectRoot,',
+        '  args: Bun.argv.slice(2),',
+        '});',
       ].join('\n'),
     );
     await writeFile(

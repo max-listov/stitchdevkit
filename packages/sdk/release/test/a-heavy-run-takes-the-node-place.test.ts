@@ -12,12 +12,13 @@ import type { HeldNodeRun } from '../src/node/held-run.ts';
 import { DEFAULT_NODE_RUN_WAIT_SECONDS } from '../src/node/run-line.ts';
 import {
   NodeRunInterruptedError,
-  type NodeRunPlace,
-  takeNodeRunPlace,
+  runPlaceEnvironment,
   withNodeRunPlace,
 } from '../src/node/run-place.ts';
+import { type NodeRunPlace, takeNodeRunPlace } from '../src/node/run-place-acquire.ts';
 import { parseRunArguments, runNodePlaceCli } from '../src/node/run-place-cli.ts';
 import { runInNodePlace } from '../src/node/run-place-command.ts';
+import { runStepPlanInNodePlace } from '../src/node/run-step-plan.ts';
 import { manualInterrupts } from './fixtures/run-interrupts.ts';
 
 const HELD: HeldNodeRun = {
@@ -226,6 +227,254 @@ describe('one command as one admitted run', () => {
     ]);
     expect(node.stopped).toEqual([HELD.unit]);
     expect(released).toEqual(['released']);
+  });
+
+  test('a cgroup-scoped run strips session D-Bus variables on granted and nested inside paths, while queue-only runs preserve them', async () => {
+    const ambient = {
+      PATH: '/usr/bin',
+      KEEP_ME: '1',
+      DBUS_SESSION_BUS_ADDRESS: 'unix:path=/run/user/0/bus',
+      DBUS_SESSION_BUS_PID: '1234',
+      DBUS_SESSION_BUS_WINDOWID: '5678',
+      DBUS_STARTER_ADDRESS: 'unix:path=/run/user/0/bus',
+      DBUS_STARTER_BUS_TYPE: 'session',
+    };
+    const seen: Record<string, string>[] = [];
+    const captureExecute = async (
+      _argv: readonly [string, ...string[]],
+      environment: 'ambient' | { declared: Record<string, string> },
+    ) => {
+      if (environment === 'ambient') throw new Error('expected declared environment');
+      seen.push(environment.declared);
+      return 0;
+    };
+
+    const grantedOutcome = await runInNodePlace({
+      label: 'suite',
+      argv: ['bun', 'test'],
+      report: () => {},
+      deps: {
+        held: () => null,
+        ambientEnvironment: ambient,
+        take: async () => granted([]),
+        stop: async (scope) => ({ status: 'stopped', unit: scope.unit }),
+        execute: captureExecute,
+      },
+    });
+    expect(grantedOutcome).toEqual({ status: 'ran', exitCode: 0 });
+
+    const insideOutcome = await runInNodePlace({
+      label: 'suite',
+      argv: ['bun', 'test'],
+      report: () => {},
+      deps: {
+        held: () => HELD,
+        ambientEnvironment: ambient,
+        execute: captureExecute,
+      },
+    });
+    expect(insideOutcome).toEqual({ status: 'ran', exitCode: 0 });
+
+    const queueOnlyOutcome = await runInNodePlace({
+      label: 'suite',
+      argv: ['bun', 'test'],
+      report: () => {},
+      deps: {
+        held: () => null,
+        ambientEnvironment: ambient,
+        take: async () => ({
+          status: 'granted',
+          held: null,
+          wrapper: [],
+          memoryMb: null,
+          release: async () => {},
+        }),
+        execute: captureExecute,
+      },
+    });
+    expect(queueOnlyOutcome).toEqual({ status: 'ran', exitCode: 0 });
+
+    expect(seen).toHaveLength(3);
+    for (const scoped of [seen[0], seen[1]]) {
+      expect(scoped?.KEEP_ME).toBe('1');
+      expect(scoped?.DBUS_SESSION_BUS_ADDRESS).toBeUndefined();
+      expect(scoped?.DBUS_SESSION_BUS_PID).toBeUndefined();
+      expect(scoped?.DBUS_SESSION_BUS_WINDOWID).toBeUndefined();
+      expect(scoped?.DBUS_STARTER_ADDRESS).toBeUndefined();
+      expect(scoped?.DBUS_STARTER_BUS_TYPE).toBeUndefined();
+    }
+    expect(seen[0]?.[NODE_RUN_ENVIRONMENT]).toBe(JSON.stringify(HELD));
+    expect(seen[2]?.DBUS_SESSION_BUS_ADDRESS).toBe('unix:path=/run/user/0/bus');
+  });
+
+  test('inherited Bun inspector variables are stripped on cgroup-scoped, queue-only, unmanaged and observe-only runs while explicit additions win', async () => {
+    const ambient = {
+      PATH: '/usr/bin',
+      KEEP_ME: 'kept',
+      BUN_INSPECT: '1',
+      BUN_INSPECT_CONNECT_TO: 'unix:///tmp/stale-inspector.sock',
+      BUN_INSPECT_NOTIFY: 'unix:///tmp/stale-notify.sock',
+      BUN_INSPECT_PRELOAD: '/tmp/inspector-preload.ts',
+    };
+    const seen: Record<string, string>[] = [];
+    const captureExecute = async (
+      _argv: readonly [string, ...string[]],
+      environment: 'ambient' | { declared: Record<string, string> },
+    ) => {
+      if (environment === 'ambient') throw new Error('expected declared environment');
+      seen.push(environment.declared);
+      return 0;
+    };
+
+    expect(
+      await runInNodePlace({
+        label: 'suite',
+        argv: ['bun', 'test'],
+        report: () => {},
+        deps: {
+          held: () => null,
+          ambientEnvironment: ambient,
+          take: async () => granted([]),
+          stop: async (scope) => ({ status: 'stopped', unit: scope.unit }),
+          execute: captureExecute,
+        },
+      }),
+    ).toEqual({ status: 'ran', exitCode: 0 });
+
+    expect(
+      await runInNodePlace({
+        label: 'suite',
+        argv: ['bun', 'test'],
+        report: () => {},
+        deps: {
+          held: () => HELD,
+          ambientEnvironment: ambient,
+          execute: captureExecute,
+        },
+      }),
+    ).toEqual({ status: 'ran', exitCode: 0 });
+
+    expect(
+      await runInNodePlace({
+        label: 'suite',
+        argv: ['bun', 'test'],
+        report: () => {},
+        deps: {
+          held: () => null,
+          ambientEnvironment: ambient,
+          take: async () => ({
+            status: 'granted',
+            held: null,
+            wrapper: [],
+            memoryMb: null,
+            release: async () => {},
+          }),
+          execute: captureExecute,
+        },
+      }),
+    ).toEqual({ status: 'ran', exitCode: 0 });
+
+    expect(
+      await runInNodePlace({
+        label: 'suite',
+        argv: ['bun', 'test'],
+        report: () => {},
+        deps: {
+          held: () => null,
+          ambientEnvironment: ambient,
+          take: async () => ({ status: 'unmanaged' }),
+          execute: captureExecute,
+        },
+      }),
+    ).toEqual({ status: 'ran', exitCode: 0 });
+
+    const plan: Parameters<typeof runStepPlanInNodePlace>[0]['plan'] = {
+      schema: 'run-step-plan/v1',
+      steps: [{ name: 'test', argv: ['bun', 'test'] }],
+    };
+    const progressRoot = await tempRoot('step-plan-inspector-');
+    expect(
+      await runStepPlanInNodePlace({
+        label: 'suite-plan',
+        kind: 'test',
+        projectId: 'example',
+        plan,
+        runtimeMaxSeconds: 60,
+        observeOnly: true,
+        progressRoot,
+        report: () => {},
+        deps: {
+          ambientEnvironment: ambient,
+          execute: captureExecute,
+        },
+      }),
+    ).toEqual({ status: 'ran', exitCode: 0 });
+
+    expect(
+      await runStepPlanInNodePlace({
+        label: 'suite-plan',
+        kind: 'test',
+        projectId: 'example',
+        plan,
+        runtimeMaxSeconds: 60,
+        progressRoot,
+        report: () => {},
+        deps: {
+          held: () => null,
+          ambientEnvironment: ambient,
+          take: async () => ({
+            status: 'granted',
+            held: null,
+            wrapper: [],
+            memoryMb: null,
+            release: async () => {},
+          }),
+          execute: captureExecute,
+        },
+      }),
+    ).toEqual({ status: 'ran', exitCode: 0 });
+
+    expect(
+      await runStepPlanInNodePlace({
+        label: 'suite-plan',
+        kind: 'test',
+        projectId: 'example',
+        plan,
+        runtimeMaxSeconds: 60,
+        progressRoot,
+        report: () => {},
+        deps: {
+          held: () => HELD,
+          ambientEnvironment: {
+            ...ambient,
+            DBUS_SESSION_BUS_ADDRESS: 'unix:path=/run/user/0/bus',
+          },
+          execute: captureExecute,
+        },
+      }),
+    ).toEqual({ status: 'ran', exitCode: 0 });
+
+    expect(seen).toHaveLength(7);
+    expect(seen[6]?.DBUS_SESSION_BUS_ADDRESS).toBeUndefined();
+    for (const declared of seen) {
+      expect(declared.KEEP_ME).toBe('kept');
+      expect(declared.BUN_INSPECT).toBeUndefined();
+      expect(declared.BUN_INSPECT_CONNECT_TO).toBeUndefined();
+      expect(declared.BUN_INSPECT_NOTIFY).toBeUndefined();
+      expect(declared.BUN_INSPECT_PRELOAD).toBeUndefined();
+    }
+
+    const overridden = runPlaceEnvironment(
+      HELD,
+      { BUN_INSPECT_CONNECT_TO: 'ws://127.0.0.1:9229/explicit' },
+      ambient,
+    );
+    if (overridden === 'ambient') throw new Error('expected declared environment');
+    expect(overridden.declared.BUN_INSPECT_CONNECT_TO).toBe(
+      'ws://127.0.0.1:9229/explicit',
+    );
+    expect(overridden.declared.BUN_INSPECT).toBeUndefined();
+    expect(overridden.declared.KEEP_ME).toBe('kept');
   });
 
   test('a refused run never starts the command', async () => {

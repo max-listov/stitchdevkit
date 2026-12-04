@@ -10,6 +10,7 @@ import {
   Sha256HexSchema,
   UtcInstantSchema,
 } from '../../../src/index.ts';
+import { errnoCodeOf } from '../../../src/os-errno.ts';
 import {
   KernelFileLockTimeoutError,
   kernelFileLockIsAvailable,
@@ -237,8 +238,8 @@ async function procfsProcessPaths(): Promise<string[][] | null> {
         paths.push(await readlink(path.join(home, 'fd', fd)).catch(gone));
       processes.push(paths);
     } catch (error) {
-      if (isMissing(error) || errorCode(error) === 'ESRCH') continue;
-      if (errorCode(error) === 'EACCES' || errorCode(error) === 'EPERM') return null;
+      if (isMissing(error) || errnoCodeOf(error) === 'ESRCH') continue;
+      if (errnoCodeOf(error) === 'EACCES' || errnoCodeOf(error) === 'EPERM') return null;
       throw error;
     }
   }
@@ -249,12 +250,6 @@ async function procfsProcessPaths(): Promise<string[][] | null> {
 function gone(error: unknown): string {
   if (isMissing(error)) return '';
   throw error;
-}
-
-function errorCode(error: unknown): string | null {
-  return error instanceof Error && 'code' in error && typeof error.code === 'string'
-    ? error.code
-    : null;
 }
 
 async function liveness(
@@ -290,7 +285,7 @@ async function planEntry(
   try {
     measured = await measureTree(target);
   } catch (error) {
-    if (errorCode(error) === 'EACCES' || errorCode(error) === 'EPERM')
+    if (errnoCodeOf(error) === 'EACCES' || errnoCodeOf(error) === 'EPERM')
       return refuse('unreadable');
     throw error;
   }

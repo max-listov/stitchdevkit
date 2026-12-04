@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
+import { CodedError } from '../../src/coded-error.ts';
 import { isMissing } from '../../src/fs-presence.ts';
 import type { GoverningPassport } from './document-passport.ts';
 import { timeZoneProblem } from './document-time.ts';
@@ -78,6 +79,65 @@ export function ownerFilePath(environment: StampEnvironment): string | null {
   return path.join(home, '.config', 'devkit', 'owner.json');
 }
 
+export type OwnerFileErrorCode =
+  | 'owner-file-missing'
+  | 'owner-file-unreadable'
+  | 'owner-file-invalid';
+
+/** Typed refusal from strict owner-file reading (`readOwnerFile`) with the resolved path and cause. */
+export class OwnerFileError extends CodedError<OwnerFileErrorCode> {
+  readonly file: string | null;
+
+  constructor(
+    code: OwnerFileErrorCode,
+    file: string | null,
+    message: string,
+    options?: { cause?: unknown },
+  ) {
+    super(code, message, options);
+    this.name = 'OwnerFileError';
+    this.file = file;
+  }
+}
+
+/** Validated owner file together with the exact path it was read from. */
+export interface ResolvedOwnerFile {
+  readonly file: string;
+  readonly timeZone: string;
+  readonly owner: OwnerFile;
+}
+
+/**
+ * Strictly reads and validates the account owner file (`$XDG_CONFIG_HOME/devkit/owner.json`,
+ * else `$HOME/.config/devkit/owner.json`) without falling back to the system time zone.
+ *
+ * Refuses with `OwnerFileError` naming the exact path and reason when the environment names
+ * no home, the file is missing or unreadable, the text is not valid JSON, the payload fails
+ * `OwnerFileSchema`, or `timeZone` is not a valid IANA zone in this runtime.
+ */
+export async function readOwnerFile(
+  environment: StampEnvironment,
+): Promise<ResolvedOwnerFile> {
+  const file = ownerFilePath(environment);
+  if (file === null) {
+    throw new OwnerFileError(
+      'owner-file-missing',
+      null,
+      `owner-file-missing: no owner file path in environment (set ${OWNER_FILE_PLACES}); expected ${OWNER_FILE_EXAMPLE}`,
+    );
+  }
+  const text = await readOwnerText(file);
+  if (text === null) {
+    throw new OwnerFileError(
+      'owner-file-missing',
+      file,
+      `owner-file-missing: ${file}: file does not exist; write ${OWNER_FILE_EXAMPLE} to ${file}`,
+    );
+  }
+  const owner = parseOwnerFileText(file, text);
+  return { file, timeZone: owner.timeZone, owner };
+}
+
 /**
  * The zone `file` is stamped in: its repository's declaration, else its owner's, else the system's.
  *
@@ -106,7 +166,7 @@ export async function resolveDocumentStampZone(input: {
   const text = owner === null ? null : await readOwnerText(owner);
   if (owner !== null && text !== null)
     return {
-      zone: readOwnerFile(owner, text).timeZone,
+      zone: parseOwnerFileText(owner, text).timeZone,
       source: { kind: 'owner-file', file: owner },
     };
   const system = input.systemTimeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
@@ -126,33 +186,43 @@ async function readOwnerText(file: string): Promise<string | null> {
     return await readFile(file, 'utf8');
   } catch (error) {
     if (isMissing(error)) return null;
-    throw new Error(
+    throw new OwnerFileError(
+      'owner-file-unreadable',
+      file,
       `document-stamp-owner-file-invalid: ${file}: cannot be read (${String(error)})`,
       { cause: error },
     );
   }
 }
 
-function readOwnerFile(file: string, text: string): OwnerFile {
+function parseOwnerFileText(file: string, text: string): OwnerFile {
   let written: unknown;
   try {
     written = JSON.parse(text);
   } catch (error) {
-    throw new Error(
+    throw new OwnerFileError(
+      'owner-file-invalid',
+      file,
       `document-stamp-owner-file-invalid: ${file}: not readable JSON (${String(error)})`,
       { cause: error },
     );
   }
   const parsed = OwnerFileSchema.safeParse(written);
   if (!parsed.success)
-    throw new Error(
+    throw new OwnerFileError(
+      'owner-file-invalid',
+      file,
       `document-stamp-owner-file-invalid: ${file}: ${parsed.error.issues
         .map((issue) => `${issue.path.join('.') || '<root>'}: ${issue.message}`)
         .join('; ')}. Expected ${OWNER_FILE_EXAMPLE}.`,
     );
   const problem = timeZoneProblem(parsed.data.timeZone);
   if (problem !== null)
-    throw new Error(`document-stamp-owner-file-invalid: ${file}: timeZone ${problem}`);
+    throw new OwnerFileError(
+      'owner-file-invalid',
+      file,
+      `document-stamp-owner-file-invalid: ${file}: timeZone ${problem}`,
+    );
   return parsed.data;
 }
 

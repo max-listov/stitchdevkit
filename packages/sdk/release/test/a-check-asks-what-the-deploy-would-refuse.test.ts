@@ -128,14 +128,32 @@ test('a product version the strategy does not read, or one without release notes
   );
 });
 
-test('a named version whose delivery changed since its tag needs the next notes under Unreleased', async () => {
+test('a named version whose delivery changed since its tag warns offline when superseded notes are carriable and refuses when they are not', async () => {
   const config = await project("console.log('runner');\n");
   const root = config.projectRoot;
   /* 2026.10.08.1 is named: its tag stands on the commit, and the runner changed since. */
   await git(root, 'tag', 'v2026.10.08.1');
   await writeFile(path.join(root, 'scripts/runner.ts'), "console.log('runner two');\n");
-  await expect(runPreDeployChecks(config, () => {})).rejects.toThrow(
-    'product-notes-missing-or-ambiguous: the version after 2026.10.08.1 — "## Unreleased" has no notes for the delivery changed since 2026.10.08.1 (v2026.10.08.1 ',
+  /* Offline check cannot query the target deployment: carriable superseded notes warn instead of blocking devkit-verify on a post-failure fix commit. */
+  const warned: string[] = [];
+  await runPreDeployChecks(config, (line) => warned.push(line));
+  expect(warned).toContain(
+    '⚠ the product version 2026.10.08.1 is named and "## Unreleased" has no notes yet: deploy will carry notes from 2026.10.08.1 only if the target deployment proves 2026.10.08.1 failed and never served; otherwise add notes under "## Unreleased"',
+  );
+  /* Negative controls: a stub, placeholder or missing superseded section cannot be carried and is still refused offline. */
+  for (const uncarriable of [
+    '## 2026.10.08.1 — 2026-10-08\n\nPublish selected components: backend.\n',
+    '## 2026.10.08.1 — 2026-10-08\n\n- TODO\n',
+    '# Changelog\n\n## 2026.10.07.1 — 2026-10-07\n\n- Older.\n',
+  ]) {
+    await writeFile(path.join(root, 'CHANGELOG.md'), uncarriable);
+    await expect(runPreDeployChecks(config, () => {})).rejects.toThrow(
+      'product-notes-missing-or-ambiguous: the version after 2026.10.08.1 — "## Unreleased" has no notes for the delivery changed since 2026.10.08.1 (v2026.10.08.1 ',
+    );
+  }
+  await writeFile(
+    path.join(root, 'CHANGELOG.md'),
+    '## 2026.10.08.1\n\n- Serve the fixture application.\n',
   );
   /* A new file the delivery will carry counts as a change before it is committed. */
   await writeFile(path.join(root, 'scripts/runner.ts'), "console.log('runner');\n");
@@ -145,6 +163,15 @@ test('a named version whose delivery changed since its tag needs the next notes 
     "✓ the product version 2026.10.08.1 is named and the delivery is its tag's; its notes are in the tagged commit",
   );
   await writeFile(path.join(root, 'scripts/new.ts'), "console.log('new');\n");
+  const untrackedWarned: string[] = [];
+  await runPreDeployChecks(config, (line) => untrackedWarned.push(line));
+  expect(untrackedWarned).toContain(
+    '⚠ the product version 2026.10.08.1 is named and "## Unreleased" has no notes yet: deploy will carry notes from 2026.10.08.1 only if the target deployment proves 2026.10.08.1 failed and never served; otherwise add notes under "## Unreleased"',
+  );
+  await writeFile(
+    path.join(root, 'CHANGELOG.md'),
+    '## 2026.10.08.1\n\nPublish selected components: backend.\n',
+  );
   await expect(runPreDeployChecks(config, () => {})).rejects.toThrow(
     'product-notes-missing-or-ambiguous: the version after 2026.10.08.1',
   );

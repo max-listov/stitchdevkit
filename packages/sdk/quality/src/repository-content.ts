@@ -2,11 +2,13 @@ import { z } from 'zod';
 import packageMetadata from '../../package.json' with { type: 'json' };
 import { BACKLOG_STAGES } from './backlog-reference.ts';
 import { repositoryContentFromPassport } from './passport-content.ts';
+import { declaredRepositoryPolicy } from './passport-policy.ts';
 import { PassportSchema } from './passport-schema.ts';
 import {
   type RepositoryContentReceipt,
   RepositoryContentReceiptSchema,
   RepositoryOperationEvidenceSchema,
+  RepositoryPolicySchema,
 } from './repository-content-contract.ts';
 import { contentDigest, inventoryRepository } from './repository-content-inventory.ts';
 import {
@@ -23,6 +25,7 @@ import { backlogRootValues } from './repository-layout-schema.ts';
 const InspectionSchema = z.strictObject({
   root: z.string().min(1),
   declaration: PassportSchema,
+  policy: RepositoryPolicySchema.optional(),
   inputRevision: z.string().min(1).max(200).nullable().default(null),
   registeredRepositoryIds: z.array(z.string().min(1).max(200)).max(10_000).default([]),
   evidence: z.array(RepositoryOperationEvidenceSchema).max(16).default([]),
@@ -35,7 +38,9 @@ export async function inspectRepositoryContent(
   input: RepositoryContentInspectionInput,
 ): Promise<RepositoryContentReceipt> {
   const parsed = InspectionSchema.parse(input);
-  const declaredContent = repositoryContentFromPassport(parsed.declaration);
+  const declaredContent = repositoryContentFromPassport(parsed.declaration, {
+    ...(parsed.policy === undefined ? {} : { policy: parsed.policy }),
+  });
   const limits = resolveRepositoryInspectionLimits(parsed.budget);
   const budget = {
     deadline: performance.now() + limits.milliseconds,
@@ -85,7 +90,14 @@ export async function inspectRepositoryContent(
     inventory.findings.push({ path: '.', reason: 'limit' });
   }
   const findings = [...inventory.findings, ...boundaryFindings(declaration, inventory)];
-  const policyDigest = contentDigest(parsed.declaration);
+  const declaredPolicy = declaredRepositoryPolicy(parsed.declaration);
+  const policyDigest =
+    declaredPolicy !== undefined
+      ? contentDigest(parsed.declaration)
+      : contentDigest({
+          declaration: parsed.declaration,
+          policy: declaredContent.policy,
+        });
   const inputDigest = contentDigest({
     validatorVersion: packageMetadata.version,
     policyDigest,
