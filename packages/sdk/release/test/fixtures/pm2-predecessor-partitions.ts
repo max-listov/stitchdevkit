@@ -8,6 +8,7 @@ import {
 } from '../../../../../test/fixtures/native-required.ts';
 import { runProcess } from '../../../../../test/fixtures/run-process.ts';
 import { temporaryRoots } from '../../../../../test/fixtures/temp-root.ts';
+import { writePm2SysmonitDisabled } from '../../src/supervisor/pm2-sysmonit.ts';
 
 import { predecessorPartitions } from './pm2-predecessor-cases.ts';
 
@@ -20,6 +21,8 @@ export function testPredecessorPartition(key: keyof typeof predecessorPartitions
     partition.name,
     async () => {
       const PM2_HOME = await temporaryRoot.forSockets('pm2-predecessor-replacement-');
+      /* Disable PM2 7.1+ SysMetrics before the isolated daemon boots so 30s df/mount ticks never collide with post-stop cgroup checks. */
+      await writePm2SysmonitDisabled(PM2_HOME);
       const environmentWith = { PM2_HOME, DEVKIT_PM2_PREDECESSOR_CASE: key };
       const failures: unknown[] = [];
       try {

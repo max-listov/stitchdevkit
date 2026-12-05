@@ -7,6 +7,11 @@ import {
   resolvePm2RpcPackage,
 } from '../host-apps/pm2/pm2-rpc-read.ts';
 import type { Pm2ManagerScope } from '../host-apps/pm2/scope.ts';
+import {
+  pm2SysmonitRemediation,
+  pm2VersionHasSysMetrics,
+  readPm2SysmonitConfig,
+} from '../supervisor/pm2-sysmonit.ts';
 
 const VersionSchema = z.enum(['7.0.3', '7.0.4', '7.1.2']);
 const ContractDigests = {
@@ -53,5 +58,13 @@ export async function maintenanceSupport(scope: Pm2ManagerScope) {
   const version = await readPm2DaemonVersion({ ...scope, executable });
   if (version !== source.version)
     throw new Error('pm2-maintenance-cli-daemon-version-mismatch');
+  const sysmonit = pm2VersionHasSysMetrics(source.version)
+    ? await readPm2SysmonitConfig(scope.managerScope)
+    : null;
+  if (sysmonit !== null && sysmonit.status !== 'disabled') {
+    console.warn(
+      `⚠ PM2 ${source.version} SysMetrics is active in ${scope.managerScope} (${sysmonit.status}); its 30s df/mount probes share the application cgroup and can trigger post-stop cgroup-unknown-member refusals. Disable with: ${pm2SysmonitRemediation(scope.managerScope)}`,
+    );
+  }
   return { executable, ...source };
 }

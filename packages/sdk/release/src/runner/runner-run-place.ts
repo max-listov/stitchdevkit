@@ -1,17 +1,75 @@
 import { ambientEnvironmentWithoutInspector } from '../../../src/command.ts';
 import { type CommandEnvironment, signalExitStatus } from '../../../src/index.ts';
+import type { RunProgressKind } from '../../../src/run-progress-contract.ts';
 import { TerminalCommandSignal } from '../../../src/terminal-command.ts';
 import { heldNodeRun } from '../node/held-run.ts';
 import { NodeRunInterruptedError, withNodeRunPlace } from '../node/run-place.ts';
 import { runNodeRunCommand } from '../node/run-place-command.ts';
 import { verifyHeldQueueRun } from '../run/held-queue-run.ts';
+import type { OperatorDeployMode } from '../transports/schemas.ts';
 import { rerunArgv } from './release-runner-program.ts';
 
 /** Marks a re-executed runner invocation that already passed through node run admission. */
 export const RUNNER_ADMITTED_ENVIRONMENT = 'DEVKIT_RUNNER_ADMITTED';
 
-/** Long enough for full release checks and component gate suites without hanging forever. */
+/** Long enough for full release checks, component gate suites and operator deploys without hanging forever. */
 const RUNNER_RUNTIME_MAX_SECONDS = 7_200;
+
+const RUNNER_COMMAND_KIND: Readonly<
+  Record<'release-check' | 'gate' | 'deploy', RunProgressKind>
+> = {
+  'release-check': 'verify',
+  gate: 'gate',
+  deploy: 'release',
+};
+
+const LIGHTWEIGHT_DEPLOY_SUBCOMMANDS = new Set([
+  'deployment-install',
+  'prepare',
+  'result',
+  'plan',
+  'recover-deployment-reservations',
+  'recover-database-maintenance',
+  'prewarm',
+  'mirror-sync',
+  'cancel',
+  'verify',
+  'gc',
+]);
+
+const LIGHTWEIGHT_DEPLOY_FLAGS = new Set([
+  '--help',
+  '-h',
+  '--rollback',
+  '--repair-history',
+  '--reanchor-equivalent-history',
+  '--actions',
+  '--dispatched',
+]);
+
+/**
+ * Whether a `deploy` invocation may execute heavy local source gates or producer builds
+ * on this node and must therefore enter the shared `devkit-run` queue.
+ *
+ * Read-only queries, history maintenance, rollbacks, help and hosted Actions dispatches
+ * run no local gates or builds and bypass the queue.
+ */
+export function deployNeedsNodeRunPlace(
+  args: readonly string[],
+  defaultMode: OperatorDeployMode = 'direct',
+): boolean {
+  const first = args[0];
+  if (first !== undefined && LIGHTWEIGHT_DEPLOY_SUBCOMMANDS.has(first)) return false;
+  if (args.some((arg) => LIGHTWEIGHT_DEPLOY_FLAGS.has(arg))) return false;
+  if (
+    defaultMode === 'actions' &&
+    !args.includes('--direct') &&
+    !args.includes('--local')
+  ) {
+    return false;
+  }
+  return true;
+}
 
 function sanitizeRunLabel(raw: string): string {
   const cleaned = raw
@@ -49,8 +107,8 @@ function isDirectCliInvocation(
 }
 
 /**
- * Admit direct CLI invocations of heavy runner commands (`check`, `gate`) into the node's shared
- * run queue and bounded scope.
+ * Admit direct CLI invocations of heavy runner commands (`check`, `gate`, `deploy`) into the
+ * node's shared run queue and bounded scope.
  *
  * Re-entrant: a runner already started inside `devkit-run`, `devkit-verify --gate` or
  * a release scope sees `heldNodeRun() !== null` and runs directly without queuing twice. An
@@ -58,7 +116,7 @@ function isDirectCliInvocation(
  */
 export async function withRunnerNodeRunPlace(input: {
   projectId: string;
-  command: 'release-check' | 'gate';
+  command: 'release-check' | 'gate' | 'deploy';
   args: readonly string[];
   /** What runs this runner again (`ReleaseRunnerProgram.invocation`); the executing program by default. */
   invocation?: readonly string[];
@@ -100,7 +158,7 @@ export async function withRunnerNodeRunPlace(input: {
     const outcome = await (input.deps?.withPlace ?? withNodeRunPlace)({
       label: sanitizeRunLabel(`${input.projectId}-${input.command}`),
       projectId: input.projectId,
-      kind: input.command === 'release-check' ? 'verify' : 'gate',
+      kind: RUNNER_COMMAND_KIND[input.command],
       runtimeMaxSeconds: RUNNER_RUNTIME_MAX_SECONDS,
       report,
       inside: async () => {

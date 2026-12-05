@@ -1,3 +1,4 @@
+import { realpath } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { cgroupMemoryLimitMb } from '../../../src/cgroup-memory-limit.ts';
@@ -10,6 +11,7 @@ import {
 } from '../../../src/command.ts';
 import { mkdirExactMode } from '../../../src/exact-mode-directory.ts';
 import { acquireRunScratch } from '../../../src/run-scratch.ts';
+import { runScratchRoot, takeRunScratchRoot } from '../../../src/run-scratch-root.ts';
 import { TerminalCommandSignal } from '../../../src/terminal-command.ts';
 import { WAVE_CONCURRENCY_ENV } from '../../../src/wave-runner.ts';
 import {
@@ -41,6 +43,66 @@ import { buildScopeReentryArgv } from './run-scope-reentry.ts';
 const [SHARD_MEMORY_MB, AUTO_SHARD_CAP, STOP_GRACE_MS, DRAIN_MS] = [384, 8, 5_000, 5_000];
 const [STDERR_HEAD, STDERR_TAIL] = [4_096, 65_536];
 const SIGNALS: readonly NodeJS.Signals[] = ['SIGINT', 'SIGTERM', 'SIGHUP'];
+const SHARD_SCRATCH_PREFIX = 's';
+const SHORT_SCRATCH_ROOT_PREFIX = 'dk';
+const MAX_UNIX_SOCKET_PATH_BYTES = 103;
+const MIN_SHARD_SOCKET_HEADROOM_BYTES = 60;
+const MAX_SHARD_TMPDIR_BYTES =
+  MAX_UNIX_SOCKET_PATH_BYTES - MIN_SHARD_SOCKET_HEADROOM_BYTES;
+/** Worst-case suffix under the scratch base: `/s-XXXXXX/32` (12 bytes). */
+const SHARD_TMP_SUFFIX_BYTES = '/s-XXXXXX/32'.length;
+
+async function realpathOrResolve(directory: string): Promise<string> {
+  try {
+    return await realpath(directory);
+  } catch {
+    // tolerates: non-existent temporary base falls back to lexical resolution for length check.
+    return path.resolve(directory);
+  }
+}
+
+/**
+ * Resolve the scratch root for sharded `bun test` runs so each shard's `realpath(TMPDIR)`
+ * leaves at least 60 bytes below the 103-byte portable Unix `sun_path` limit.
+ *
+ * When the caller's temporary directory is already short (typical Linux `/tmp`), keeps the
+ * standard `<tmp>/stitchdevkit-<uid>` root. When it is long (for example macOS
+ * `/private/var/folders/.../T`), switches to a short `0700` account-owned root under
+ * `<shortTemporary>/dk-<uid>`.
+ */
+export async function resolveShardScratchBase(
+  input: {
+    environment?: Readonly<Record<string, string | undefined>>;
+    platform?: NodeJS.Platform;
+    shortTemporary?: string;
+  } = {},
+): Promise<string> {
+  const env = input.environment ?? Bun.env;
+  const platform = input.platform ?? process.platform;
+  const envTmp = env.TMPDIR?.trim();
+  const preferredTemporary = envTmp && envTmp.length > 0 ? envTmp : os.tmpdir();
+  const resolvedPreferred = await realpathOrResolve(preferredTemporary);
+  const projectedDefaultBytes =
+    Buffer.byteLength(runScratchRoot(resolvedPreferred)) + SHARD_TMP_SUFFIX_BYTES;
+  if (platform === 'win32' || projectedDefaultBytes <= MAX_SHARD_TMPDIR_BYTES) {
+    return await takeRunScratchRoot({ temporary: preferredTemporary });
+  }
+  const projectedShortInPreferredBytes =
+    Buffer.byteLength(
+      runScratchRoot(resolvedPreferred, undefined, SHORT_SCRATCH_ROOT_PREFIX),
+    ) + SHARD_TMP_SUFFIX_BYTES;
+  if (projectedShortInPreferredBytes <= MAX_SHARD_TMPDIR_BYTES) {
+    return await takeRunScratchRoot({
+      temporary: preferredTemporary,
+      prefix: SHORT_SCRATCH_ROOT_PREFIX,
+    });
+  }
+  const shortTemporary = input.shortTemporary ?? `${path.sep}tmp`;
+  return await takeRunScratchRoot({
+    temporary: shortTemporary,
+    prefix: SHORT_SCRATCH_ROOT_PREFIX,
+  });
+}
 
 export interface AutoShardBudgetInput {
   readonly cpuPercent: number | null;
@@ -231,8 +293,10 @@ export async function runShardedBunTest(input: {
     : ending.signal;
   let scratch: Awaited<ReturnType<typeof acquireRunScratch>> | null = null;
   try {
+    const scratchBase = await resolveShardScratchBase({ environment: envRec });
     scratch = await acquireRunScratch({
-      prefix: 'devkit-bun-shards',
+      base: scratchBase,
+      prefix: SHARD_SCRATCH_PREFIX,
       handleSignals: false,
       signal: sig,
     });
@@ -248,7 +312,7 @@ export async function runShardedBunTest(input: {
         : null;
     const shardTemps: string[] = [];
     for (let i = 0; i < shardCount; i += 1) {
-      const shardTmp = path.join(root, `shard-${i + 1}`, 'tmp');
+      const shardTmp = path.join(root, String(i + 1));
       await mkdirExactMode(shardTmp, { mode: 0o700, recursive: true });
       shardTemps.push(shardTmp);
     }
@@ -257,10 +321,10 @@ export async function runShardedBunTest(input: {
     const settled = await Promise.allSettled(
       Array.from({ length: shardCount }, async (_, i): Promise<ShardResult> => {
         const index = i + 1;
-        const shardTmp = shardTemps[i] ?? path.join(root, `shard-${index}`, 'tmp');
+        const shardTmp = shardTemps[i] ?? path.join(root, String(index));
         const timingsFile =
           shardCount > 1 && cachePath !== null
-            ? path.join(root, `shard-${index}-timings.json`)
+            ? path.join(root, `t-${index}.json`)
             : null;
         const argv: [string, ...string[]] =
           shardCount === 1

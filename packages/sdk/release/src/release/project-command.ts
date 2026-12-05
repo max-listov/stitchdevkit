@@ -32,6 +32,10 @@ import { type ReleaseCliObserver, runDeployCli } from '../runner/deploy.ts';
 import { releaseRunnerProgram } from '../runner/release-runner-program.ts';
 import { ReleaseUsageError } from '../runner/release-usage-error.ts';
 import { isReleaseEngineCommand, runReleaseEngineCli } from '../runner/runner.ts';
+import {
+  deployNeedsNodeRunPlace,
+  withRunnerNodeRunPlace,
+} from '../runner/runner-run-place.ts';
 import { runStaticSiteFirstHostCommand } from '../static-site/static-site-first-host.ts';
 import type { StaticSiteRelease } from '../static-site/static-site-release.ts';
 import type { ReleaseCommandResult } from './result-schema.ts';
@@ -290,8 +294,12 @@ export async function runReleaseProjectCommand(input: {
   write?: (line: string) => void;
   /** Where a refusal of the command line goes; standard error by default. */
   writeError?: (text: string) => void;
-  /** The operator's deploy and the engine a release run reaches; the real ones by default. */
-  deps?: { deploy?: typeof runDeployCli; engine?: typeof runReleaseEngineCli };
+  /** The operator's deploy, engine and node run place; the real ones by default. */
+  deps?: {
+    deploy?: typeof runDeployCli;
+    engine?: typeof runReleaseEngineCli;
+    runPlace?: typeof withRunnerNodeRunPlace;
+  };
 }): Promise<void> {
   const write = input.write ?? console.log;
   const writeError = input.writeError ?? console.error;
@@ -346,7 +354,11 @@ async function dispatchReleaseProjectCommand(input: {
   generatedRunner?: GeneratedReleaseRunner;
   usage: string;
   write?: (line: string) => void;
-  deps?: { deploy?: typeof runDeployCli; engine?: typeof runReleaseEngineCli };
+  deps?: {
+    deploy?: typeof runDeployCli;
+    engine?: typeof runReleaseEngineCli;
+    runPlace?: typeof withRunnerNodeRunPlace;
+  };
 }): Promise<void> {
   const { declaration, projectRoot } = input;
   const deployOptions: ReleaseDeployConfigOptions = {
@@ -427,25 +439,38 @@ async function dispatchReleaseProjectCommand(input: {
     return;
   }
   if (command === 'deploy') {
-    await declaration.beforeDeploy?.({ args: rest, projectRoot });
-    const result = await (input.deps?.deploy ?? runDeployCli)(
-      config,
-      rest,
-      declaration.deployObserver,
-    );
-    if (
-      declaration.afterVerifiedDeploy &&
-      result?.command === 'deploy' &&
-      result.status === 'succeeded'
-    ) {
-      try {
-        await declaration.afterVerifiedDeploy({ result, projectRoot });
-      } catch (error) {
-        console.error(
-          `after-verified-deploy failed: ${error instanceof Error ? error.message : String(error)}`,
-        );
-        process.exitCode = 1;
+    const executeDeploy = async () => {
+      await declaration.beforeDeploy?.({ args: rest, projectRoot });
+      const result = await (input.deps?.deploy ?? runDeployCli)(
+        config,
+        rest,
+        declaration.deployObserver,
+      );
+      if (
+        declaration.afterVerifiedDeploy &&
+        result?.command === 'deploy' &&
+        result.status === 'succeeded'
+      ) {
+        try {
+          await declaration.afterVerifiedDeploy({ result, projectRoot });
+        } catch (error) {
+          console.error(
+            `after-verified-deploy failed: ${error instanceof Error ? error.message : String(error)}`,
+          );
+          process.exitCode = 1;
+        }
       }
+    };
+    if (deployNeedsNodeRunPlace(rest, config.transport?.default ?? 'direct')) {
+      await (input.deps?.runPlace ?? withRunnerNodeRunPlace)({
+        projectId: config.project.id,
+        command: 'deploy',
+        args: input.args,
+        invocation: releaseRunnerProgram(config).invocation,
+        action: executeDeploy,
+      });
+    } else {
+      await executeDeploy();
     }
     return;
   }

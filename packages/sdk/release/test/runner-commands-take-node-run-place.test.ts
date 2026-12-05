@@ -1,10 +1,20 @@
 import { describe, expect, test } from 'bun:test';
+import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { ambientEnvironmentWith, type CommandEnvironment } from '../../src/index.ts';
+import { defineManagedApplicationRelease } from '../src/managed-application/managed-application-release.ts';
+import { runReleaseProjectCommand } from '../src/release/project-command.ts';
+import {
+  type ReleaseCommandResult,
+  ReleaseCommandResultSchema,
+} from '../src/release/result-schema.ts';
 import { releaseRunnerProgram } from '../src/runner/release-runner-program.ts';
 import {
+  deployNeedsNodeRunPlace,
   RUNNER_ADMITTED_ENVIRONMENT,
   withRunnerNodeRunPlace,
 } from '../src/runner/runner-run-place.ts';
+
+const tempRoot = temporaryRoots();
 
 describe('release runner check and gate commands take the shared node run place', () => {
   test('re-executes a direct CLI runner invocation inside the granted scope wrapper with the admitted marker', async () => {
@@ -274,5 +284,349 @@ describe('release runner check and gate commands take the shared node run place'
       },
     });
     expect(ranInline).toBe(1);
+  });
+
+  test('classifies direct/local forward deploys for node run admission while keeping lightweight deploy operations outside the queue', () => {
+    expect(deployNeedsNodeRunPlace([])).toBe(true);
+    expect(deployNeedsNodeRunPlace(['--direct'])).toBe(true);
+    expect(deployNeedsNodeRunPlace(['--local'])).toBe(true);
+    expect(deployNeedsNodeRunPlace(['--component', 'api'])).toBe(true);
+    expect(deployNeedsNodeRunPlace(['--force-full'])).toBe(true);
+    expect(deployNeedsNodeRunPlace(['--dirty'])).toBe(true);
+    expect(deployNeedsNodeRunPlace(['--direct'], 'actions')).toBe(true);
+    expect(deployNeedsNodeRunPlace(['--local'], 'actions')).toBe(true);
+
+    for (const lightweight of [
+      ['verify'],
+      ['gc'],
+      ['cancel', '--sha', 'a'.repeat(40)],
+      ['result', '--sha', 'a'.repeat(40)],
+      ['plan'],
+      ['prewarm'],
+      ['prepare'],
+      ['mirror-sync'],
+      ['deployment-install', '--help'],
+      ['recover-deployment-reservations'],
+      ['recover-database-maintenance'],
+      ['--help'],
+      ['-h'],
+      ['--rollback', 'a'.repeat(40)],
+      ['--repair-history'],
+      ['--reanchor-equivalent-history', `${'a'.repeat(40)}:${'b'.repeat(40)}`],
+      ['--actions'],
+      ['--dispatched'],
+    ]) {
+      expect(deployNeedsNodeRunPlace(lightweight)).toBe(false);
+    }
+    expect(deployNeedsNodeRunPlace([], 'actions')).toBe(false);
+    expect(deployNeedsNodeRunPlace(['--component', 'api'], 'actions')).toBe(false);
+  });
+
+  test('direct CLI deploy waits for a busy slot, takes kind release and preserves SSH_AUTH_SOCK', async () => {
+    let releaseSlot!: () => void;
+    const slotHeld = new Promise<void>((resolve) => {
+      releaseSlot = resolve;
+    });
+    let enteredQueue = false;
+    let startedChild = false;
+    let capturedLabel = '';
+    let capturedKind: string | undefined;
+    let capturedArgv: readonly string[] = [];
+    let capturedEnv: CommandEnvironment | undefined;
+
+    const pendingDeploy = withRunnerNodeRunPlace({
+      projectId: 'sample-app',
+      command: 'deploy',
+      args: ['deploy', '--component', 'backend'],
+      invocation: ['/workspace/scripts/release/runner.ts'],
+      action: async () => {
+        throw new Error('direct CLI deploy must re-execute inside the admitted slot');
+      },
+      deps: {
+        env: {
+          PATH: '/usr/bin',
+          SSH_AUTH_SOCK: '/tmp/ssh-agent-123/agent.sock',
+          BUN_INSPECT: '1',
+        },
+        cliArgv: [
+          '/usr/bin/bun',
+          '/workspace/scripts/release/runner.ts',
+          'deploy',
+          '--component',
+          'backend',
+        ],
+        execPath: '/usr/bin/bun',
+        held: () => null,
+        withPlace: async (input) => {
+          capturedLabel = input.label;
+          capturedKind = input.kind;
+          enteredQueue = true;
+          await slotHeld;
+          const value = await input.granted({
+            held: {
+              unit: 'devkit-run-deploy-01.scope',
+              manager: 'system',
+              scratchBytes: 64 * 1024 * 1024,
+              cpuPercent: 100,
+            },
+            wrapper: ['systemd-run', '--scope', '--unit=devkit-run-deploy-01.scope'],
+            scope: { unit: 'devkit-run-deploy-01.scope', manager: 'system' },
+            memoryMb: 4096,
+            environment: ambientEnvironmentWith({
+              SSH_AUTH_SOCK: '/tmp/ssh-agent-123/agent.sock',
+              DEVKIT_NODE_RUN: '{"unit":"devkit-run-deploy-01.scope"}',
+            }),
+            signal: new AbortController().signal,
+          });
+          return { status: 'done', value };
+        },
+        execute: async (argv, environment) => {
+          startedChild = true;
+          capturedArgv = argv;
+          capturedEnv = environment;
+          return 0;
+        },
+        report: () => {},
+      },
+    });
+
+    await Promise.resolve();
+    expect(enteredQueue).toBe(true);
+    expect(startedChild).toBe(false);
+
+    releaseSlot();
+    await pendingDeploy;
+
+    expect(startedChild).toBe(true);
+    expect(capturedLabel).toBe('sample-app-deploy');
+    expect(capturedKind).toBe('release');
+    expect(capturedArgv).toEqual([
+      'systemd-run',
+      '--scope',
+      '--unit=devkit-run-deploy-01.scope',
+      '/usr/bin/bun',
+      '/workspace/scripts/release/runner.ts',
+      'deploy',
+      '--component',
+      'backend',
+    ]);
+    if (capturedEnv === undefined || capturedEnv === 'ambient')
+      throw new Error('expected declared environment');
+    expect(capturedEnv.declared[RUNNER_ADMITTED_ENVIRONMENT]).toBe('1');
+    expect(capturedEnv.declared.SSH_AUTH_SOCK).toBe('/tmp/ssh-agent-123/agent.sock');
+  });
+
+  test('deploy preserves unmanaged execution and skips re-queuing on re-entry', async () => {
+    let inlineRuns = 0;
+    let askedPlace = 0;
+
+    await withRunnerNodeRunPlace({
+      projectId: 'sample-app',
+      command: 'deploy',
+      args: ['deploy'],
+      action: async () => {
+        inlineRuns += 1;
+      },
+      deps: {
+        env: { SSH_AUTH_SOCK: '/tmp/ssh-unmanaged.sock' },
+        cliArgv: ['/usr/bin/bun', '/workspace/scripts/release/runner.ts', 'deploy'],
+        held: () => null,
+        withPlace: async (input) => {
+          askedPlace += 1;
+          const value = await input.unmanaged({
+            environment: 'ambient',
+          });
+          return { status: 'done', value };
+        },
+        report: () => {},
+      },
+    });
+    expect(askedPlace).toBe(1);
+    expect(inlineRuns).toBe(1);
+
+    await withRunnerNodeRunPlace({
+      projectId: 'sample-app',
+      command: 'deploy',
+      args: ['deploy'],
+      action: async () => {
+        inlineRuns += 1;
+      },
+      deps: {
+        env: { [RUNNER_ADMITTED_ENVIRONMENT]: '1' },
+        cliArgv: ['/usr/bin/bun', '/workspace/scripts/release/runner.ts', 'deploy'],
+        held: () => null,
+        withPlace: async () => {
+          askedPlace += 1;
+          return { status: 'refused', message: 'should not re-queue' };
+        },
+      },
+    });
+    expect(askedPlace).toBe(1);
+    expect(inlineRuns).toBe(2);
+  });
+
+  test('runReleaseProjectCommand routes forward deploy through node run admission and keeps hooks and lightweight commands intact', async () => {
+    const projectRoot = await tempRoot('runner-deploy-place-');
+    const managedApplicationRelease = defineManagedApplicationRelease({
+      application: {
+        id: 'small-worker',
+        entrypoint: 'dist/index.js',
+        inputs: ['src/**', 'package.json', 'bun.lock'],
+        outputs: ['dist'],
+        scripts: { check: 'check', test: 'test', lifecycle: 'lifecycle', build: 'build' },
+        resourceLimits: { gates: { memoryMb: 2048 }, builds: { memoryMb: 512 } },
+        runtime: {
+          mode: 'systemd',
+          runtimeRoot: '/srv/small-worker',
+          environmentFile: '/etc/small-worker/env',
+          unit: 'small-worker.service',
+          launcher: '/usr/local/bin/bun',
+          user: 'worker',
+          group: 'worker',
+          probe: { kind: 'application-state', timeoutMs: 30_000 },
+        },
+        resourceBudget: { memoryMb: 200, cpuPercent: 100 },
+        stateExporter: 'stitchkit-application-snapshot/v1',
+      },
+      project: {
+        productRelease: {
+          unit: {
+            shippingPaths: ['bun.lock', 'package.json', 'scripts', 'src'],
+            versionStrategy: { kind: 'calendar', timeZone: 'UTC' },
+          },
+        },
+        branch: 'main',
+        sshHost: 'release-host',
+        stateDirectories: ['data', 'logs', 'runtime'],
+        runtimeErrorSignals: { errorLog: [], combinedLog: ['"level":"error"'] },
+      },
+    });
+    const succeededResult: ReleaseCommandResult = ReleaseCommandResultSchema.parse({
+      schemaVersion: 4,
+      command: 'deploy',
+      status: 'succeeded',
+      sha: 'a'.repeat(40),
+      transport: 'direct',
+      runId: null,
+      startedAt: '2026-12-05T00:00:00.000Z',
+      finishedAt: '2026-12-05T00:00:01.000Z',
+      durationMs: 1000,
+      orchestration: [],
+      unattributedOrchestration: [],
+      stages: [],
+      cleanup: null,
+      freshVerification: null,
+      verificationOperations: [],
+      activationOperations: [],
+      plan: null,
+      candidate: null,
+      processActions: {},
+      processDecisions: {},
+      serviceAvailability: {
+        status: 'not-measured',
+        targetBindingStrategy: 'disruptive',
+        interruptionMs: null,
+      },
+      publication: null,
+      probes: {},
+      reportPaths: [],
+      failure: null,
+      slo: { budget: 'full', limitMs: 1000, durationMs: 1000, breached: false },
+    });
+
+    const events: string[] = [];
+    const admittedCalls: Array<{
+      projectId: string;
+      command: string;
+      args: readonly string[];
+    }> = [];
+
+    await runReleaseProjectCommand({
+      declaration: {
+        managedApplicationRelease,
+        beforeDeploy: async ({ args }) => {
+          events.push(`before:${args.join(' ')}`);
+        },
+        afterVerifiedDeploy: async ({ result }) => {
+          events.push(`after:${result.status}`);
+        },
+      },
+      projectRoot,
+      args: ['deploy', '--component', 'small-worker'],
+      deps: {
+        runPlace: async (input) => {
+          admittedCalls.push({
+            projectId: input.projectId,
+            command: input.command,
+            args: input.args,
+          });
+          events.push('place:enter');
+          await input.action();
+          events.push('place:leave');
+        },
+        deploy: async (_config, args) => {
+          events.push(`deploy:${args.join(' ')}`);
+          return succeededResult;
+        },
+      },
+    });
+
+    expect(admittedCalls).toEqual([
+      {
+        projectId: 'small-worker',
+        command: 'deploy',
+        args: ['deploy', '--component', 'small-worker'],
+      },
+    ]);
+    expect(events).toEqual([
+      'place:enter',
+      'before:--component small-worker',
+      'deploy:--component small-worker',
+      'after:succeeded',
+      'place:leave',
+    ]);
+
+    events.length = 0;
+    admittedCalls.length = 0;
+    await runReleaseProjectCommand({
+      declaration: { managedApplicationRelease },
+      projectRoot,
+      args: ['deploy', 'verify'],
+      deps: {
+        runPlace: async () => {
+          admittedCalls.push({ projectId: 'unexpected', command: 'deploy', args: [] });
+        },
+        deploy: async (_config, args) => {
+          events.push(`deploy:${args.join(' ')}`);
+          return null;
+        },
+      },
+    });
+    expect(admittedCalls).toEqual([]);
+    expect(events).toEqual(['deploy:verify']);
+
+    events.length = 0;
+    await expect(
+      runReleaseProjectCommand({
+        declaration: {
+          managedApplicationRelease,
+          beforeDeploy: () => {
+            events.push('before:should-not-run');
+          },
+        },
+        projectRoot,
+        args: ['deploy'],
+        deps: {
+          runPlace: async () => {
+            throw new Error('run-headroom-insufficient: refused');
+          },
+          deploy: async () => {
+            events.push('deploy:should-not-run');
+            return null;
+          },
+        },
+      }),
+    ).rejects.toThrow('run-headroom-insufficient');
+    expect(events).toEqual([]);
   });
 });

@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { mkdir, readFile, stat, symlink, writeFile } from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import {
   collectProcess,
@@ -17,6 +18,7 @@ import {
 import {
   computeAutoShardCount,
   resolveAutoShardCount,
+  resolveShardScratchBase,
   runShardedBunTest,
   runShardedBunTestInNodePlace,
 } from '../src/node/bun-test-shards.ts';
@@ -1104,5 +1106,96 @@ describe('sharded bun test execution', () => {
       }),
     ).rejects.toThrow();
     expect(started).toBe(false);
+  }, 30_000);
+
+  test('keeps shard TMPDIR short enough for 103-byte Unix sockets when base TMPDIR is long (macOS layout) and preserves short TMPDIR', async () => {
+    const base = await tempRoot('bun-shards-sock-');
+    const repo = path.join(base, 'repo');
+    const cacheDir = path.join(base, 'cache');
+    /* Simulate macOS /private/var/folders/<2>/<30>/T (~56 bytes) where default scratch exceeds 103 bytes. */
+    const longTmp = path.join(
+      base,
+      'var',
+      'folders',
+      'ab',
+      'cdefghijklmnopqrstuvwxyz012345',
+      'T',
+    );
+    await mkdir(repo, { recursive: true });
+    await mkdir(cacheDir, { recursive: true });
+    await mkdir(longTmp, { recursive: true });
+
+    const shortBase = await resolveShardScratchBase({
+      environment: { TMPDIR: longTmp },
+    });
+    expect(path.basename(shortBase)).toMatch(/^dk-/u);
+    expect(Buffer.byteLength(shortBase) + '/s-XXXXXX/32'.length).toBeLessThanOrEqual(43);
+    expect((await stat(shortBase)).mode & 0o777).toBe(0o700);
+
+    const shortTmp = os.tmpdir();
+    if (Buffer.byteLength(shortTmp) <= 10) {
+      const preservedBase = await resolveShardScratchBase({
+        environment: { TMPDIR: shortTmp },
+      });
+      expect(path.basename(preservedBase)).toMatch(/^stitchdevkit-/u);
+      expect((await stat(preservedBase)).mode & 0o777).toBe(0o700);
+    }
+
+    for (const name of ['sock-a', 'sock-b']) {
+      await writeFile(
+        path.join(repo, `${name}.test.ts`),
+        [
+          "import { expect, test } from 'bun:test';",
+          "import { mkdirSync, realpathSync, statSync } from 'node:fs';",
+          "import net from 'node:net';",
+          "import os from 'node:os';",
+          "import path from 'node:path';",
+          `test('${name} creates a real Unix socket under shard TMPDIR within 103 bytes', async () => {`,
+          '  const tmp = realpathSync(os.tmpdir());',
+          '  expect(Buffer.byteLength(tmp)).toBeLessThanOrEqual(43);',
+          '  expect(statSync(tmp).mode & 0o777).toBe(0o700);',
+          `  const sub = path.join(tmp, 'sub-${name}');`,
+          '  mkdirSync(sub, { recursive: true });',
+          "  const sock = path.join(sub, 'a.sock');",
+          '  expect(Buffer.byteLength(sock)).toBeLessThanOrEqual(103);',
+          '  const server = net.createServer();',
+          '  await new Promise<void>((resolve, reject) => {',
+          '    server.once("error", reject);',
+          '    server.listen(sock, () => resolve());',
+          '  });',
+          '  await new Promise<void>((resolve) => server.close(() => resolve()));',
+          '  console.log("SOCK_SHARD_TMP=" + tmp);',
+          '});',
+        ].join('\n'),
+      );
+    }
+
+    let stdout = '';
+    const exitCode = await runShardedBunTest({
+      argv: [process.execPath, 'test', '.'],
+      shards: 2,
+      cwd: repo,
+      environment: ambientEnvironmentWithoutInspector({
+        TMPDIR: longTmp,
+        XDG_CACHE_HOME: cacheDir,
+      }),
+      report: () => {},
+      writeStdout: (bytes) => {
+        stdout += new TextDecoder().decode(bytes);
+      },
+      writeStderr: () => {},
+    });
+    expect(exitCode).toBe(0);
+
+    const shardTmps = stdout
+      .split('\n')
+      .filter((line) => line.startsWith('SOCK_SHARD_TMP='))
+      .map((line) => line.slice('SOCK_SHARD_TMP='.length).trim());
+    expect(shardTmps).toHaveLength(2);
+    expect(new Set(shardTmps).size).toBe(2);
+    for (const dir of shardTmps) {
+      expect(Buffer.byteLength(dir)).toBeLessThanOrEqual(43);
+      expect(await stat(dir).catch(() => null)).toBeNull();
+    }
   }, 30_000);
 });

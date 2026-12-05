@@ -322,5 +322,28 @@ linuxTest(
       }),
     ).rejects.toThrow(`cgroup-unknown-member: ${transient.pid} (mount)`);
     expect(persistentCalls).toBe(8);
+
+    /*
+     * Negative control: post-stop zero-point verification never allowlists command names
+     * (`mount`, `df`) and never retries unknown descendants after predecessor stop.
+     */
+    for (const command of ['mount', 'df']) {
+      let postStopReads = 0;
+      const postStopUnknown = { ...transient, command };
+      await expect(
+        assertPm2PredecessorResourcesReleased(f.proof, {
+          ...f.readers,
+          scopeSnapshot: async () => {
+            postStopReads += 1;
+            return {
+              identity: f.proof.scope,
+              records: [postStopUnknown],
+              listedPids: [postStopUnknown.pid],
+            };
+          },
+        }),
+      ).rejects.toThrow(`cgroup-unknown-member: ${postStopUnknown.pid} (${command})`);
+      expect(postStopReads).toBe(1);
+    }
   },
 );

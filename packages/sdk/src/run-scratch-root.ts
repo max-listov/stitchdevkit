@@ -28,8 +28,9 @@ function currentUid(): number | null {
 export function runScratchRoot(
   temporary: string = os.tmpdir(),
   uid: number | null = currentUid(),
+  prefix = 'stitchdevkit',
 ): string {
-  return path.join(temporary, `stitchdevkit-${uid ?? 'user'}`);
+  return path.join(temporary, `${prefix}-${uid ?? 'user'}`);
 }
 
 /**
@@ -44,9 +45,10 @@ export function runScratchRoot(
 export async function takeRunScratchRoot(input: {
   temporary?: string;
   owner?: RunScratchAccount;
+  prefix?: string;
 }): Promise<string> {
   const uid = input.owner?.uid ?? currentUid();
-  const root = runScratchRoot(input.temporary, uid);
+  const root = runScratchRoot(input.temporary, uid, input.prefix);
   const created = await mkdirExactMode(root, { mode: 0o700, recursive: true });
   if (created !== undefined && input.owner !== undefined)
     await chown(root, input.owner.uid, input.owner.gid);

@@ -13,6 +13,7 @@
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { runProcess } from '../../../../../test/fixtures/run-process.ts';
+import { writePm2SysmonitDisabled } from '../../src/supervisor/pm2-sysmonit.ts';
 
 const cgroupOf = async (pid: number | 'self') =>
   (await readFile(`/proc/${pid}/cgroup`, 'utf8')).trim();
@@ -31,6 +32,8 @@ export async function assertPm2DaemonApart(pm2Home: string): Promise<void> {
 
 if (import.meta.main) {
   if (!Bun.env.PM2_HOME) throw new Error('pm2-daemon-in-own-scope requires PM2_HOME');
+  /* Disable PM2 7.1+ SysMetrics before daemon boot so 30s df/mount probes never enter the app cgroup. */
+  await writePm2SysmonitDisabled(Bun.env.PM2_HOME);
   const started = await runProcess(['pm2', 'ping'], '/', { timeoutMs: 30_000 });
   if (started.exitCode !== 0)
     throw new Error(`pm2 ping failed (${started.exitCode}): ${started.stderr}`);

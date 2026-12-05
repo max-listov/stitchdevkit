@@ -456,8 +456,8 @@ place resolves one `devkit-run-<12hex>.scope` unit and records it in `run-places
 in the `systemd-run` wrapper and in `DEVKIT_RUN_PROGRESS`, while holder `launchedBy`/`kind`
 live in `run-places/launcher-<admissionId>.json` and waiter metadata live in
 `run-places/waiter-<waitId>.json` so `run-admissions/v2` and `run-queue/v1` remain readable by
-earlier DevKit installations sharing the host. Direct CLI invocations of `runner.ts check` and
-`runner.ts gate` enter the same re-entrant queue automatically, `devkit-run` and host
+earlier DevKit installations sharing the host. Direct CLI invocations of `runner.ts check`,
+`runner.ts gate` and direct/local forward `runner.ts deploy` enter the same re-entrant queue automatically, `devkit-run` and host
 `devkit run` accept `--kind <quality|gate|verify|release|build|test|acceptance>` and declarative
 `--plan <file.json|->` (`run-step-plan/v1`), `stitchdevkit/release/run-observation` exports
 `openRunProgress` and `summarizeRunProgress`, and `devkit-doctor --run-queue` audits
