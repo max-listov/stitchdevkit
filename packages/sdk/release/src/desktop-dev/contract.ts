@@ -68,6 +68,10 @@ export const DesktopDevExtraBinarySchema = z.strictObject({
   sourcePath: absolutePath('extraBinary.sourcePath must be absolute'),
   bundleName: singleSegmentName('extraBinary.bundleName'),
   optional: z.boolean().optional(),
+  entitlementsPath: absolutePath(
+    'extraBinary.entitlementsPath must be absolute',
+  ).optional(),
+  hardenedRuntime: z.boolean().optional(),
 });
 export type DesktopDevExtraBinary = z.infer<typeof DesktopDevExtraBinarySchema>;
 

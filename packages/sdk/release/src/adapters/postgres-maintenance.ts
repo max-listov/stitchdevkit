@@ -78,15 +78,20 @@ function assertDeclaration(declaration: PostgresMaintenanceDeclaration) {
     );
   const jobs = declaration.restoreJobs;
   const timeout = declaration.dumpTimeoutMs;
+  const template = declaration.scratchTemplate;
   if (
     (jobs !== undefined && (!Number.isSafeInteger(jobs) || jobs < 1 || jobs > 64)) ||
     (timeout !== undefined &&
       (!Number.isSafeInteger(timeout) || timeout < 1 || timeout > 86_400_000)) ||
+    (template !== undefined &&
+      (template.trim() === '' ||
+        template.trim() !== template ||
+        template.includes('\0'))) ||
     declaration.requiredTableData?.some((table) => !/^[^.\s]+\.[^.\s]+$/.test(table))
   )
     throw new CodedError(
       'postgres-declaration-invalid',
-      'PostgreSQL maintenance: restoreJobs is 1 to 64, dumpTimeoutMs a bound up to a day, requiredTableData `schema.table`',
+      'PostgreSQL maintenance: restoreJobs is 1 to 64, dumpTimeoutMs a bound up to a day, scratchTemplate a non-empty database name, requiredTableData `schema.table`',
     );
 }
 

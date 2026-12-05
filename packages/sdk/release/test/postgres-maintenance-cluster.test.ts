@@ -307,3 +307,183 @@ clusterTest(
     }
   },
 );
+
+clusterTest(
+  'verifyRecovery restores a database with an untrusted extension under a non-superuser CREATEDB role via scratchTemplate',
+  async () => {
+    const root = await tempRoot.shortRoot('pg-untrusted-');
+    const postgres = await isolatedPostgres(root);
+    const sqlAs = (user: string, database: string, text: string) =>
+      requireProcess(
+        [
+          postgres.psql,
+          '-X',
+          '-q',
+          '-A',
+          '-t',
+          '-v',
+          'ON_ERROR_STOP=1',
+          '-h',
+          postgres.socket,
+          '-U',
+          user,
+          '-d',
+          database,
+          '-c',
+          text,
+        ],
+        root,
+        { environment: postgres.environment },
+      );
+    try {
+      // Pick an untrusted extension installed on this host (preferring vector, then standard contrib).
+      const candidateExt = (
+        await sqlAs(
+          'fixture',
+          'postgres',
+          `SELECT name FROM pg_available_extension_versions
+           WHERE NOT trusted AND name IN ('vector', 'file_fdw', 'amcheck', 'dblink', 'bloom')
+           ORDER BY array_position(ARRAY['vector', 'file_fdw', 'amcheck', 'dblink', 'bloom'], name)
+           LIMIT 1`,
+        )
+      ).trim();
+      expect(candidateExt.length).toBeGreaterThan(0);
+
+      // Provision a non-superuser role with CREATEDB and a superuser-prepared template database.
+      await sqlAs(
+        'fixture',
+        'postgres',
+        'CREATE ROLE app_user LOGIN NOSUPERUSER CREATEDB',
+      );
+      await sqlAs(
+        'fixture',
+        'postgres',
+        'CREATE DATABASE template_untrusted IS_TEMPLATE true',
+      );
+      await sqlAs('fixture', 'template_untrusted', `CREATE EXTENSION "${candidateExt}"`);
+
+      await sqlAs('fixture', 'postgres', 'CREATE DATABASE app OWNER app_user');
+      await sqlAs('fixture', 'app', `CREATE EXTENSION "${candidateExt}"`);
+      await sqlAs('app_user', 'app', `${LEDGER_DDL}; ${MIGRATIONS[INIT]}`);
+      await sqlAs(
+        'app_user',
+        'app',
+        "COMMENT ON TABLE accounts IS 'user accounts comment preserved across restore'",
+      );
+      await sqlAs(
+        'app_user',
+        'app',
+        `INSERT INTO "_prisma_migrations" (id, checksum, finished_at, migration_name)
+         VALUES (gen_random_uuid()::text, '${sha256(MIGRATIONS[INIT])}', now(), '${INIT}')`,
+      );
+      await sqlAs(
+        'app_user',
+        'app',
+        "INSERT INTO accounts VALUES (1, 'one@example.invalid')",
+      );
+
+      // Confirm runtime role is strictly non-superuser with CREATEDB.
+      expect(
+        (
+          await sqlAs(
+            'app_user',
+            'app',
+            'SELECT rolsuper, rolcreatedb FROM pg_roles WHERE rolname = current_user',
+          )
+        ).trim(),
+      ).toBe('f|t');
+
+      const releaseRoot = path.join(root, 'release');
+      for (const [name, text] of Object.entries(MIGRATIONS)) {
+        await mkdir(path.join(releaseRoot, 'db/migrations', name), { recursive: true });
+        await writeFile(
+          path.join(releaseRoot, 'db/migrations', name, 'migration.sql'),
+          text,
+        );
+      }
+
+      const context = {
+        sha: SHA,
+        releaseRoot,
+        stateRoot: path.join(root, 'state'),
+        environment: {
+          DATABASE_URL: `postgresql://app_user@localhost/app?host=${encodeURIComponent(postgres.socket)}`,
+        },
+        pendingMigrations: [ADD_STATUS],
+      };
+
+      const withoutTemplate = createPostgresMaintenance({
+        connectionVariable: 'DATABASE_URL',
+        binDirectory: path.dirname(postgres.psql),
+        backupDirectory: (ctx) => path.join(ctx.stateRoot, 'backups'),
+        prismaMigrations: { directory: 'db/migrations' },
+      });
+      const withTemplate = createPostgresMaintenance({
+        connectionVariable: 'DATABASE_URL',
+        binDirectory: path.dirname(postgres.psql),
+        backupDirectory: (ctx) => path.join(ctx.stateRoot, 'backups'),
+        prismaMigrations: { directory: 'db/migrations' },
+        scratchTemplate: 'template_untrusted',
+      });
+
+      const evidence = await withTemplate.backup(context);
+      await withTemplate.verifyBackup(context, evidence);
+
+      // Confirm the dump carries both EXTENSION and COMMENT - EXTENSION entries.
+      const toc = await requireProcess(
+        [
+          path.join(path.dirname(postgres.psql), 'pg_restore'),
+          '--list',
+          path.join(context.stateRoot, 'backups', `${SHA}.dump`),
+        ],
+        root,
+        { environment: postgres.environment },
+      );
+      expect(toc).toContain(`EXTENSION - ${candidateExt}`);
+      expect(toc).toContain(`COMMENT - EXTENSION ${candidateExt}`);
+
+      // Apply the sealed migration as the non-superuser application role.
+      await sqlAs('app_user', 'app', MIGRATIONS[ADD_STATUS]);
+      await sqlAs(
+        'app_user',
+        'app',
+        `INSERT INTO "_prisma_migrations" (id, checksum, finished_at, migration_name)
+         VALUES (gen_random_uuid()::text, '${sha256(MIGRATIONS[ADD_STATUS])}', now(), '${ADD_STATUS}')`,
+      );
+
+      const scratchCount = () =>
+        sqlAs(
+          'fixture',
+          'postgres',
+          "SELECT count(*) FROM pg_database WHERE datname LIKE 'devkit_recovery_%'",
+        );
+
+      // Negative control 1: default template0 fails closed for non-superuser on untrusted extension,
+      // and still cleans up the scratch database.
+      expect(await codeOf(withoutTemplate.verifyRecovery(context, evidence))).toBe(
+        'postgres-recovery-restore-failed',
+      );
+      expect((await scratchCount()).trim()).toBe('0');
+
+      // Positive control: scratchTemplate with preinstalled extension succeeds under non-superuser
+      // while preserving table comments and exact schema digest equality.
+      const proof = await withTemplate.verifyRecovery(context, evidence);
+      expect(proof).toMatchObject({ backup: evidence, appliedMigrations: [ADD_STATUS] });
+      expect(proof.schemaDigest).toBe(proof.expectedSchemaDigest);
+      expect((await scratchCount()).trim()).toBe('0');
+
+      // Negative control 2: unsealed schema drift still fails closed and drops the scratch database.
+      await sqlAs('app_user', 'app', 'ALTER TABLE accounts ADD COLUMN unsealed integer');
+      expect(await codeOf(withTemplate.verifyRecovery(context, evidence))).toBe(
+        'postgres-recovery-schema-mismatch',
+      );
+      expect((await scratchCount()).trim()).toBe('0');
+      await sqlAs('app_user', 'app', 'ALTER TABLE accounts DROP COLUMN unsealed');
+      expect(await codeOf(withTemplate.verifyRecovery(context, evidence))).toBe(
+        'resolved',
+      );
+    } finally {
+      await postgres.stop();
+    }
+  },
+);

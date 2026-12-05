@@ -1,5 +1,9 @@
 import { MAX_COMMAND_TIMEOUT_MS } from '../../../src/command.ts';
-import { isValidGithubRepositorySlug } from '../npm/contracts.ts';
+import {
+  isValidGithubRepositorySlug,
+  type TrustedNpmSourceOverride,
+  TrustedNpmSourceOverrideSchema,
+} from '../npm/contracts.ts';
 import { NpmPackageNameSchema, type TrustedNpmPackageSubject } from '../npm/index.ts';
 import type { PublicationConductorIdentity } from '../publication/conductor.ts';
 import type { ReleaseContext } from './commands.ts';
@@ -24,6 +28,28 @@ export interface LibraryPackage {
   readonly manifest?: string;
   /** The archive's file name; npm's packed name (`<scope>-<name>-<version>.tgz`) when absent. */
   readonly archive?: (version: string) => string;
+  /**
+   * Optional npm provenance source override for a package whose version may be reused from an
+   * earlier release tag under a shared tag. Accepts either a static `TrustedNpmSourceOverride` or
+   * a resolver returning an override (or `null`/`undefined` to verify against the current tag and
+   * commit).
+   */
+  readonly source?:
+    | TrustedNpmSourceOverride
+    | ((input: {
+        readonly context: ReleaseContext;
+        readonly repository: string;
+        readonly tag: string;
+        readonly sha: string;
+        readonly workflow: string;
+        readonly package: ResolvedLibraryPackage;
+        readonly archivePath: string;
+        readonly sha256: string;
+      }) =>
+        | Promise<TrustedNpmSourceOverride | null | undefined>
+        | TrustedNpmSourceOverride
+        | null
+        | undefined);
 }
 
 /** One tag of a release and the packages it publishes. */
@@ -264,6 +290,8 @@ export interface ResolvedLibraryPackage
   extends Readonly<Pick<TrustedNpmPackageSubject, 'name' | 'version'>> {
   /** The archive's file name among the tag's assets. */
   readonly archive: string;
+  /** Optional per-package npm provenance source override carried from `LibraryPackage.source`. */
+  readonly source?: LibraryPackage['source'];
 }
 
 export interface ResolvedLibraryTag {
@@ -311,9 +339,22 @@ export function libraryDeclarationRefusal(
     if (prefixes.has(tag.prefix))
       return `library-tag-repeated: two tags are named ${tag.prefix}<version>`;
     prefixes.add(tag.prefix);
-    for (const item of tag.packages)
+    for (const item of tag.packages) {
       if (!NpmPackageNameSchema.safeParse(item.name).success)
         return `library-package-name-invalid: ${JSON.stringify(item.name)} is not an npm package name`;
+      if (item.source !== undefined && typeof item.source !== 'function') {
+        const parsedSource = TrustedNpmSourceOverrideSchema.safeParse(item.source);
+        if (!parsedSource.success)
+          return `library-package-source-invalid: ${item.name} has an invalid provenance source override: ${parsedSource.error.message}`;
+        if (
+          (parsedSource.data.tag !== undefined && parsedSource.data.sha === undefined) ||
+          (parsedSource.data.sha !== undefined &&
+            parsedSource.data.tag === undefined &&
+            parsedSource.data.workflowRef === undefined)
+        )
+          return `library-package-source-invalid: ${item.name} provenance source override must pair tag or workflowRef with sha`;
+      }
+    }
   }
   const latest = declaration.tags.filter((tag) => tag.latest);
   if (latest.length > 1)

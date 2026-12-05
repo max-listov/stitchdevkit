@@ -126,8 +126,10 @@ safety:
 - `stageBundleBuild` assembles `<app>.staged` while the live app still runs: copies the main
   binary and declared `extraBinaries` with APFS `COPYFILE_FICLONE` fallback
   (`copyFileWithCloneFallback`), writes the optional `.icns` icon, extracts and patches
-  `Info.plist` (`segedit`, `plutil`, optional `CFBundleURLTypes` merge from `plistMerge`), and
-  signs the staged bundle (`codesign`, optional `entitlementsPath`).
+  `Info.plist` (`segedit`, `plutil`, optional `CFBundleURLTypes` merge from `plistMerge`), signs
+  copied `extraBinaries` individually when `signingIdentity !== '-'` (honouring each binary's
+  optional `entitlementsPath` and `hardenedRuntime` for `--options runtime`), and signs the staged
+  bundle (`codesign`, optional `entitlementsPath`).
 - Own bundle processes stop through the restart gate. `swapAppBundle` moves `<app>` to
   `<app>.previous`, renames `<app>.staged` into `<app>`, and rolls `.previous` back to `<app>` on
   failure without ever deleting `.previous` while `<app>` is absent.
@@ -161,5 +163,6 @@ produces a false ready result and times out with an explicit diagnostic naming t
 the owner's process group) and `cargo-lock` (holders of `cargoLockFiles` discovered via `lsof`),
 extending the idle deadline and logging explicit status lines for each. `formatDesktopDevStatus`
 surfaces the three-state dev-server probe, optional runtime inspection, single-instance socket
-listener, running sibling variants, and a `failing:` line from `diagnoseOwnerFailure` whenever a
-manager entry exists and is not `online`.
+listener (canonicalizing the socket's parent directory when `realpath` on a live Unix domain socket
+returns `EOPNOTSUPP`/`ENOTSUP` on macOS), running sibling variants, and a `failing:` line from
+`diagnoseOwnerFailure` whenever a manager entry exists and is not `online`.

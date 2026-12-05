@@ -42,6 +42,7 @@ export interface BundleStageToolPorts {
     readonly bundlePath: string;
     readonly identity: string;
     readonly entitlementsPath?: string;
+    readonly hardenedRuntime?: boolean;
   }) => Promise<void>;
 }
 
@@ -150,13 +151,14 @@ export function defaultBundleStageToolPorts(
       }),
     codesignBundle:
       overrides.codesignBundle ??
-      (async ({ bundlePath, identity, entitlementsPath }) => {
+      (async ({ bundlePath, identity, entitlementsPath, hardenedRuntime }) => {
         const argv: [string, ...string[]] = [
           'codesign',
           '--force',
           '--sign',
           identity,
           '--timestamp=none',
+          ...(hardenedRuntime === true ? ['--options', 'runtime'] : []),
           ...(entitlementsPath === undefined ? [] : ['--entitlements', entitlementsPath]),
           bundlePath,
         ];
@@ -184,7 +186,11 @@ export async function stageBundleBuild(
   await mkdirExactMode(resourcesDir, { mode: 0o755, recursive: true });
   await copyFileWithCloneFallback(binaryPath, path.join(macosDir, stack.executableName));
 
-  const copiedExtraBinaries: string[] = [];
+  const copiedExtraBinaries: Array<{
+    readonly destPath: string;
+    readonly entitlementsPath?: string;
+    readonly hardenedRuntime?: boolean;
+  }> = [];
   for (const extra of stack.extraBinaries) {
     const present = await lstatOrNull(extra.sourcePath);
     if (present === null) {
@@ -193,7 +199,15 @@ export async function stageBundleBuild(
     }
     const extraDestPath = path.join(macosDir, extra.bundleName);
     await copyFileWithCloneFallback(extra.sourcePath, extraDestPath);
-    copiedExtraBinaries.push(extraDestPath);
+    copiedExtraBinaries.push({
+      destPath: extraDestPath,
+      ...(extra.entitlementsPath === undefined
+        ? {}
+        : { entitlementsPath: extra.entitlementsPath }),
+      ...(extra.hardenedRuntime === undefined
+        ? {}
+        : { hardenedRuntime: extra.hardenedRuntime }),
+    });
   }
 
   if (stack.iconPath !== undefined) {
@@ -225,10 +239,16 @@ export async function stageBundleBuild(
   }
 
   if (stack.signingIdentity !== '-') {
-    for (const extraDestPath of copiedExtraBinaries) {
+    for (const extra of copiedExtraBinaries) {
       await ports.codesignBundle({
-        bundlePath: extraDestPath,
+        bundlePath: extra.destPath,
         identity: stack.signingIdentity,
+        ...(extra.entitlementsPath === undefined
+          ? {}
+          : { entitlementsPath: extra.entitlementsPath }),
+        ...(extra.hardenedRuntime === undefined
+          ? {}
+          : { hardenedRuntime: extra.hardenedRuntime }),
       });
     }
   }

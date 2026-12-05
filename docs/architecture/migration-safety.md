@@ -4,7 +4,7 @@ description: Exact-byte compatibility admission, online/maintenance strategy and
 type: architecture
 status: active
 created: 2026-08-09
-updated: 2026-12-03 19:58 +08:00
+updated: 2026-12-05
 ---
 
 # Migration safety
@@ -238,6 +238,7 @@ const postgres = createPostgresMaintenance({
   backupDirectory: (context) => path.join(context.stateRoot, '<project-chosen directory>'),
   prismaMigrations: { directory: '<migrations directory, relative to the release root>' },
   requiredTableData: ['public.<table>'], // optional
+  scratchTemplate: '<prepared IS_TEMPLATE database>', // optional: defaults to template0
 });
 
 maintenance: {
@@ -281,14 +282,23 @@ maintenance: {
   (`postgres-migration-source-invalid`) and exactly one finished, not rolled back
   `_prisma_migrations` row whose checksum is the SHA-256 of that file
   (`postgres-recovery-migration-history-mismatch`). The expected schema is made, not described: the
-  backup is restored into a scratch database (`CREATE DATABASE … TEMPLATE template0` on the same
-  server, a name of this invocation alone) and each migration file is applied there as one `psql -c`
-  message, as Prisma sends one file. Both schemas are digested from `pg_dump --schema-only --no-owner
-  --no-acl --no-tablespaces` without the ledger table, comment lines and the per-run `\restrict`
-  lines; unequal digests, or a live schema that moved during the proof, are
-  `postgres-recovery-schema-mismatch`. The scratch database is dropped whatever happened, and one
-  that could not be dropped is said (`postgres-recovery-scratch-left`). The declared database
-  receives only reads and `pg_dump`; the connection role needs `CREATEDB` for the scratch database.
+  backup is restored into a scratch database (`CREATE DATABASE … TEMPLATE <scratchTemplate>` on the
+  same server, `template0` by default, a name of this invocation alone) and each migration file is
+  applied there as one `psql -c` message, as Prisma sends one file. Before invoking `pg_restore`,
+  the adapter reads `pg_restore --list` and omits only `COMMENT - EXTENSION` TOC entries through a
+  private `--use-list` file when any are present, keeping `EXTENSION` entries and every user
+  `COMMENT` (`TABLE`, `COLUMN`, `FUNCTION`, `SCHEMA`) intact. Both schemas are digested from
+  `pg_dump --schema-only --no-owner --no-acl --no-tablespaces` without the ledger table, comment
+  lines and the per-run `\restrict` lines; unequal digests, or a live schema that moved during the
+  proof, are `postgres-recovery-schema-mismatch`. The scratch database is dropped whatever happened,
+  and one that could not be dropped is said (`postgres-recovery-scratch-left`). The declared
+  database receives only reads and `pg_dump`; the connection role needs `CREATEDB` for the scratch
+  database and never needs `SUPERUSER`. Databases that carry untrusted extensions (such as
+  `pgvector`) prepare one `IS_TEMPLATE` database on the server with the same extensions installed
+  by a superuser (in the same schemas, with no extra extensions that would diverge the schema
+  digest) and pass its name in `scratchTemplate`: `CREATE EXTENSION IF NOT EXISTS` succeeds on the
+  preinstalled extension, `COMMENT - EXTENSION` is omitted so non-ownership does not fail the
+  restore, and any missing untrusted extension still fails closed.
   A project that keeps its own backup format (encrypted, with more than one database) declares
   `retainedDump(context, backup)` instead of `backupDirectory`: it authenticates its own evidence and
   answers the absolute path of the plain custom-format dump, and the proof runs from there; `backup`

@@ -2,6 +2,8 @@ import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { sha256Hex } from '../../../src/canonical-json.ts';
 import { CodedError } from '../../../src/coded-error.ts';
+import { writeFileExactMode } from '../../../src/exact-mode-file.ts';
+import { withRunScratch } from '../../../src/run-scratch.ts';
 import type { DatabaseBackupEvidence } from '../contract/database-adapters.ts';
 import type { DatabaseMaintenanceRecoveryValidation } from '../deployment/database-maintenance-recovery-contract.ts';
 import {
@@ -27,6 +29,12 @@ export interface PostgresRecoveryDeclaration extends PostgresBackupDeclaration {
   /** Parallel jobs of the scratch restore (`pg_restore --jobs`); one when absent. */
   restoreJobs?: number;
   /**
+   * Template database copied for the scratch restore (`CREATE DATABASE ... TEMPLATE <name>`).
+   * Defaults to `template0`. Databases carrying untrusted extensions under a non-superuser role
+   * declare a prepared `IS_TEMPLATE` database that already has those extensions installed.
+   */
+  scratchTemplate?: string;
+  /**
    * For a project that keeps its own backup format: the absolute path of the plain custom-format
    * dump its evidence stands for, after the project authenticated it. Absent, the backup this
    * adapter took is authenticated by its record.
@@ -37,9 +45,13 @@ export interface PostgresRecoveryDeclaration extends PostgresBackupDeclaration {
   ): Promise<string>;
 }
 
+const DEFAULT_SCRATCH_TEMPLATE = 'template0';
 const SCHEMA_TIMEOUT_MS = 300_000;
 const SCHEMA_OUTPUT_BYTES = 256 * 1024 * 1024;
 const ADMIN_TIMEOUT_MS = 120_000;
+const LIST_TIMEOUT_MS = 120_000;
+const LIST_OUTPUT_BYTES = 64 * 1024 * 1024;
+const EXTENSION_COMMENT_TOC_LINE = /^\d+;\s+\d+\s+\d+\s+COMMENT\s+-\s+EXTENSION\s+/;
 
 /**
  * The digest of a database's schema as `pg_dump --schema-only` writes it without owners, grants
@@ -77,13 +89,14 @@ async function schemaDigest(client: PostgresClient, database: string): Promise<s
 }
 
 /**
- * A database of this invocation alone, created empty from `template0` on the same server and
- * dropped afterwards whatever happened. Its name is unpredictable and never the declared
- * database, so the drop can reach nothing else.
+ * A database of this invocation alone, created from `template` (default `template0`) on the same
+ * server and dropped afterwards whatever happened. Its name is unpredictable and never the
+ * declared database, so the drop can reach nothing else.
  */
 async function withScratchDatabase<T>(
   client: PostgresClient,
   sha: string,
+  template: string,
   work: (database: string) => Promise<T>,
 ): Promise<T> {
   const name = `devkit_recovery_${sha.slice(0, 12)}_${randomUUID().replaceAll('-', '').slice(0, 16)}`;
@@ -92,7 +105,9 @@ async function withScratchDatabase<T>(
       timeoutMs: ADMIN_TIMEOUT_MS,
     });
   requireSuccess(
-    await admin(`CREATE DATABASE ${quoteIdentifier(name)} TEMPLATE template0`),
+    await admin(
+      `CREATE DATABASE ${quoteIdentifier(name)} TEMPLATE ${quoteIdentifier(template)}`,
+    ),
     'postgres-recovery-restore-failed',
     'The scratch database for the recovery proof could not be created',
   );
@@ -119,6 +134,59 @@ async function withScratchDatabase<T>(
   }
   await drop(null);
   return result;
+}
+
+/**
+ * Restore `dump` into `scratch`, omitting only `COMMENT - EXTENSION` TOC entries so a
+ * non-superuser role can restore dumps whose extensions were preinstalled by a superuser in
+ * `scratchTemplate` without dropping `EXTENSION` entries or user schema comments.
+ */
+async function restoreDumpIntoScratch(
+  client: PostgresClient,
+  declaration: PostgresRecoveryDeclaration,
+  dump: string,
+  scratch: string,
+): Promise<void> {
+  const listing = await client.exec('pg_restore', ['--list', dump], {
+    timeoutMs: LIST_TIMEOUT_MS,
+    maxOutputBytes: LIST_OUTPUT_BYTES,
+  });
+  requireSuccess(
+    listing,
+    'postgres-recovery-restore-failed',
+    'pg_restore could not list the backup before restoring it into the scratch database',
+  );
+  const lines = listing.stdout.split('\n');
+  const hasExtensionComment = lines.some((line) => EXTENSION_COMMENT_TOC_LINE.test(line));
+  const restore = (listFile: string | null) =>
+    client.exec(
+      'pg_restore',
+      [
+        '--exit-on-error',
+        '--no-owner',
+        '--no-acl',
+        ...(listFile === null ? [] : [`--use-list=${listFile}`]),
+        `--jobs=${declaration.restoreJobs ?? 1}`,
+        `--dbname=${scratch}`,
+        dump,
+      ],
+      { timeoutMs: dumpTimeout(declaration) },
+    );
+  const restored = hasExtensionComment
+    ? await withRunScratch({ prefix: 'postgres-restore-list' }, async (scratchDir) => {
+        const listFile = path.join(scratchDir.root, 'restore.list');
+        const filtered = lines
+          .filter((line) => !EXTENSION_COMMENT_TOC_LINE.test(line))
+          .join('\n');
+        await writeFileExactMode(listFile, filtered, { mode: 0o600 });
+        return await restore(listFile);
+      })
+    : await restore(null);
+  requireSuccess(
+    restored,
+    'postgres-recovery-restore-failed',
+    'The backup could not be restored into the scratch database',
+  );
 }
 
 /**
@@ -155,35 +223,26 @@ export async function verifyPostgresRecovery(
   );
   const appliedMigrations = await assertPrismaMigrationsApplied(client, sources);
   const actual = await schemaDigest(client, client.database);
-  const expected = await withScratchDatabase(client, context.sha, async (scratch) => {
-    requireSuccess(
-      await client.exec(
-        'pg_restore',
-        [
-          '--exit-on-error',
-          '--no-owner',
-          '--no-acl',
-          `--jobs=${declaration.restoreJobs ?? 1}`,
-          `--dbname=${scratch}`,
-          dump,
-        ],
-        { timeoutMs: dumpTimeout(declaration) },
-      ),
-      'postgres-recovery-restore-failed',
-      'The backup could not be restored into the scratch database',
-    );
-    for (const [name, sql] of sources)
-      requireSuccess(
-        await client.exec(
-          'psql',
-          ['-X', '-q', '-v', 'ON_ERROR_STOP=1', '-c', new TextDecoder().decode(sql)],
-          { database: scratch, timeoutMs: dumpTimeout(declaration) },
-        ),
-        'postgres-recovery-expected-schema-failed',
-        `Migration ${name} did not apply to the restored backup`,
-      );
-    return schemaDigest(client, scratch);
-  });
+  const template = declaration.scratchTemplate ?? DEFAULT_SCRATCH_TEMPLATE;
+  const expected = await withScratchDatabase(
+    client,
+    context.sha,
+    template,
+    async (scratch) => {
+      await restoreDumpIntoScratch(client, declaration, dump, scratch);
+      for (const [name, sql] of sources)
+        requireSuccess(
+          await client.exec(
+            'psql',
+            ['-X', '-q', '-v', 'ON_ERROR_STOP=1', '-c', new TextDecoder().decode(sql)],
+            { database: scratch, timeoutMs: dumpTimeout(declaration) },
+          ),
+          'postgres-recovery-expected-schema-failed',
+          `Migration ${name} did not apply to the restored backup`,
+        );
+      return schemaDigest(client, scratch);
+    },
+  );
   if (actual !== expected || (await schemaDigest(client, client.database)) !== actual)
     throw new CodedError(
       'postgres-recovery-schema-mismatch',

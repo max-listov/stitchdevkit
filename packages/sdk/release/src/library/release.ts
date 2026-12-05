@@ -65,6 +65,7 @@ export async function resolveLibraryTags(
         name: item.name,
         version,
         archive: (item.archive ?? ((v: string) => npmArchiveName(item.name, v)))(version),
+        ...(item.source === undefined ? {} : { source: item.source }),
       });
     }
     const [lead] = packages;

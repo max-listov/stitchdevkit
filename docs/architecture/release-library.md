@@ -4,7 +4,7 @@ description: One declaration of tags, packages, proofs, signer and order, and th
 type: architecture
 status: active
 created: 2026-12-03
-updated: 2026-12-04 20:35 +08:00
+updated: 2026-12-05
 ---
 
 # Library publication primitive
@@ -20,7 +20,7 @@ releases itself on it (`scripts/release/devkit.ts`, [release-suite.md](release-s
 
 | Axis | Field | Forms |
 |---|---|---|
-| Packages and tags | `tags` | one or more tags; each a prefix and one or more packages, each package at the release version or at the version of its own manifest |
+| Packages and tags | `tags` | one or more tags; each a prefix and one or more packages, each package at the release version or at the version of its own manifest, with optional per-package `source` (`TrustedNpmSourceOverride` or resolver callback) for independently versioned packages reused from an earlier tag |
 | Proofs | `proofs` | a non-empty list: `node-receipt` (a check the node runs and remembers for the exact tree) and `workflow-run` (a run on the exact candidate commit, started by a stage or by the push of the candidate branch; push-triggered proofs default to `event: 'push'` on the candidate branch, support optional `event`, total `watchTimeoutMs`, and `retryWaitMs` for `run_attempt > 1` auto-retries after a retryable attempt 1 failure) |
 | Signer | `assets.signer` | `node-key` (the node signs), `workflow-secret` (a workflow signs with a forge secret), `none` |
 | Where assets are built | `assets.builtOn` | `node` (a stage of the library builds them after the push) or `workflow` (`workflow-artifact` downloads only a completed `conclusion: 'success'` run matching its required trigger `event` and head branch; when `workflow` names a declared `workflow-run` proof and `event` is omitted, it inherits that proof's event) |
@@ -76,8 +76,9 @@ tag of the release. `runLibraryRelease` runs the whole list through `conductPubl
 Refusals keep the codes DevKit's release always had: `release-candidate-moved`, `release-origin-mismatch`,
 `release-gates-stale`, `release-gates-red`, `release-ci-red`, `release-ci-watch-failed`,
 `release-ci-evidence-missing`, `release-tag-stale`, `release-tag-moved`, `release-assets-diverged`,
-`release-draft-missing`, `release-still-draft`, `release-npm-run-missing`, `release-npm-unverified`, plus
-`library-repository-invalid`, `library-timeout-invalid` and `library-event-invalid` on declarations.
+`release-draft-missing`, `release-still-draft`, `release-npm-run-missing`, `release-npm-unverified`,
+`release-npm-source-invalid`, plus `library-repository-invalid`, `library-package-source-invalid`,
+`library-timeout-invalid` and `library-event-invalid` on declarations.
 When `githubRelease` is published or activated by the npm workflow (`order: 'npm-first'` or
 `order: 'draft-first'` with `openedBy: 'workflow'`), `npm` checks `releaseOnGithub` before taking its
 idempotent early return when npm already holds every package of the tag: if the release is already

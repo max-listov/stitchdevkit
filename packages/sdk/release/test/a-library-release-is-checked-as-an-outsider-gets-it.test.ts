@@ -12,9 +12,11 @@ import {
 import { sha256Hex } from '../../src/canonical-json.ts';
 import {
   type LibraryReleaseDeclaration,
+  libraryDeclarationRefusal,
   libraryReleaseStages,
   runLibraryStage,
 } from '../src/library/index.ts';
+import { sha512Hex, sha512Integrity } from '../src/npm/package-archive.ts';
 import { verifyTrustedNpmPackages } from '../src/npm/verify.ts';
 import {
   ARCHIVES,
@@ -25,6 +27,14 @@ import {
   REPOSITORY,
   VERSION,
 } from './fixtures/library-declaration.ts';
+import {
+  buildAttestationBundle,
+  buildSlsaStatement,
+  bytesResponse,
+  jsonResponse,
+  PRIOR_SHA,
+  TEST_SHA,
+} from './npm-trusted-publication-harness.ts';
 
 /** A `gh release download` that leaves every archive, signed as `signer` signs, where it was told. */
 function downloading(
@@ -948,5 +958,280 @@ describe('what an outsider gets is checked before the release is public', () => 
     expect(saidRecovered.at(-1)).toContain(
       'example-lib@1.2.0 was accepted by npm and its archive is now served',
     );
+  });
+
+  test('verifyStage supports per-package provenance source override for reused sibling packages and fails closed on mismatch or unreadable source', async () => {
+    const root = await checkout();
+    await writeFile(
+      path.join(root, 'packages/client/package.json'),
+      JSON.stringify({ name: '@example/client', version: '0.36.0' }),
+    );
+    const currentVersion = '0.65.0';
+    const currentTag = 'v0.65.0';
+    const currentSha = TEST_SHA;
+    const reusedTag = 'v0.64.0';
+    const reusedSha = PRIOR_SHA;
+    const runtimeArchive = 'example-lib-0.65.0.tgz';
+    const clientArchive = 'example-client-0.36.0.tgz';
+    const runtimeBytes = new TextEncoder().encode('runtime-0.65.0-archive');
+    const clientBytes = new TextEncoder().encode('client-0.36.0-reused-archive');
+
+    const downloadingPair = () =>
+      answeredCommands((argv) => {
+        if (startsWith(argv, 'git', 'rev-parse')) return { stdout: currentSha };
+        if (startsWith(argv, 'gh', 'release', 'download')) {
+          const directory = argv[7] ?? '';
+          mkdirSync(directory, { recursive: true });
+          writeFileSync(path.join(directory, runtimeArchive), runtimeBytes);
+          writeFileSync(path.join(directory, clientArchive), clientBytes);
+          const sums =
+            `${sha256Hex(runtimeBytes)}  ${runtimeArchive}\n` +
+            `${sha256Hex(clientBytes)}  ${clientArchive}\n`;
+          writeFileSync(path.join(directory, 'SHA256SUMS'), sums);
+          writeFileSync(
+            path.join(directory, 'SHA256SUMS.sig'),
+            sign(null, Buffer.from(sums), pinned.privateKeyPem),
+          );
+        }
+        return undefined;
+      });
+
+    const servedRegistry = async (url: string | URL) => {
+      const href = String(url);
+      const specs = [
+        {
+          name: 'example-lib',
+          segment: 'example-lib',
+          version: '0.65.0',
+          archive: runtimeArchive,
+          bytes: runtimeBytes,
+          workflowRef: `refs/tags/${currentTag}`,
+          sha: currentSha,
+        },
+        {
+          name: '@example/client',
+          segment: '@example%2Fclient',
+          version: '0.36.0',
+          archive: clientArchive,
+          bytes: clientBytes,
+          workflowRef: `refs/tags/${reusedTag}`,
+          sha: reusedSha,
+        },
+      ];
+      for (const spec of specs) {
+        const integrity = sha512Integrity(spec.bytes);
+        const tarball = `https://registry.npmjs.org/${spec.name}/-/${spec.archive}`;
+        const attestationUrl = `https://registry.npmjs.org/-/npm/v1/attestations/${spec.segment}@${spec.version}`;
+        if (href.endsWith(`/${spec.segment}/${spec.version}`))
+          return jsonResponse({
+            name: spec.name,
+            version: spec.version,
+            _npmUser: {
+              name: 'GitHub Actions',
+              trustedPublisher: { id: 'github', oidcConfigId: 'oidc:test' },
+            },
+            dist: {
+              tarball,
+              integrity,
+              attestations: {
+                url: attestationUrl,
+                provenance: { predicateType: 'https://slsa.dev/provenance/v1' },
+              },
+            },
+          });
+        if (href === tarball) return bytesResponse(spec.bytes);
+        if (href.endsWith(`/${spec.segment}`))
+          return jsonResponse({
+            name: spec.name,
+            versions: { [spec.version]: { dist: { integrity } } },
+          });
+        if (href === attestationUrl)
+          return jsonResponse(
+            buildAttestationBundle(
+              buildSlsaStatement({
+                name: spec.name,
+                version: spec.version,
+                sha512: sha512Hex(spec.bytes),
+                repository: REPOSITORY,
+                workflowPath: '.github/workflows/publish.yml',
+                workflowRef: spec.workflowRef,
+                sha: spec.sha,
+              }),
+            ),
+          );
+      }
+      return new Response('not found', { status: 404 });
+    };
+
+    const realVerifyNpm: typeof verifyTrustedNpmPackages = (input) =>
+      verifyTrustedNpmPackages({
+        ...input,
+        dependencies: {
+          fetch: servedRegistry,
+          pause: async () => {
+            throw new Error('unexpected visibility wait');
+          },
+          runCommand: async () => ({ exitCode: 0, stdout: '', stderr: '' }),
+        },
+      });
+
+    const singleSharedTag = (
+      clientSource: LibraryReleaseDeclaration['tags'][number]['packages'][number]['source'],
+    ): LibraryReleaseDeclaration => ({
+      ...declaration(),
+      tags: [
+        {
+          prefix: 'v',
+          packages: [
+            { name: 'example-lib' },
+            {
+              name: '@example/client',
+              manifest: 'packages/client/package.json',
+              ...(clientSource === undefined ? {} : { source: clientSource }),
+            },
+          ],
+          latest: true,
+        },
+      ],
+    });
+
+    // Positive control: runtime 0.65.0 verifies against v0.65.0 while reused @example/client@0.36.0
+    // verifies full SLSA v1 provenance against v0.64.0 via its per-package source resolver.
+    const seenInputs: Array<{
+      repository: string;
+      tag: string;
+      sha: string;
+      workflow: string;
+      name: string;
+      version: string;
+      archive: string;
+      sha256: string;
+    }> = [];
+    const saidPositive: string[] = [];
+    await runLibraryStage(
+      singleSharedTag(async (input) => {
+        seenInputs.push({
+          repository: input.repository,
+          tag: input.tag,
+          sha: input.sha,
+          workflow: input.workflow,
+          name: input.package.name,
+          version: input.package.version,
+          archive: input.package.archive,
+          sha256: input.sha256,
+        });
+        return { tag: reusedTag, sha: reusedSha };
+      }),
+      {
+        ...stageContext(root, downloadingPair().commands, currentVersion),
+        say: (line) => saidPositive.push(line),
+      },
+      'verify',
+      { verifyNpm: realVerifyNpm },
+    );
+    expect(seenInputs).toEqual([
+      {
+        repository: REPOSITORY,
+        tag: currentTag,
+        sha: currentSha,
+        workflow: 'publish.yml',
+        name: '@example/client',
+        version: '0.36.0',
+        archive: clientArchive,
+        sha256: sha256Hex(clientBytes),
+      },
+    ]);
+    expect(
+      saidPositive.some((line) =>
+        line.includes(
+          `provenance from refs/tags/${currentTag} at ${currentSha.slice(0, 12)}`,
+        ),
+      ),
+    ).toBe(true);
+    expect(
+      saidPositive.some((line) =>
+        line.includes(
+          `provenance from refs/tags/${reusedTag} at ${reusedSha.slice(0, 12)}`,
+        ),
+      ),
+    ).toBe(true);
+
+    // Negative control 1: returning null/undefined (no override) or wrong tag/SHA fails closed
+    // with provenance-mismatch against the real SLSA verifier.
+    await expect(
+      runLibraryStage(
+        singleSharedTag(async () => null),
+        stageContext(root, downloadingPair().commands, currentVersion),
+        'verify',
+        { verifyNpm: realVerifyNpm },
+      ),
+    ).rejects.toThrow('SLSA provenance');
+    await expect(
+      runLibraryStage(
+        singleSharedTag({ tag: 'v0.63.0', sha: reusedSha }),
+        stageContext(root, downloadingPair().commands, currentVersion),
+        'verify',
+        { verifyNpm: realVerifyNpm },
+      ),
+    ).rejects.toThrow('SLSA provenance');
+    await expect(
+      runLibraryStage(
+        singleSharedTag({ tag: reusedTag, sha: '9'.repeat(40) }),
+        stageContext(root, downloadingPair().commands, currentVersion),
+        'verify',
+        { verifyNpm: realVerifyNpm },
+      ),
+    ).rejects.toThrow('SLSA provenance');
+
+    // Negative control 2: an unreadable source resolver fails closed before npm is contacted.
+    let npmCalled = false;
+    const guardNpm: typeof verifyTrustedNpmPackages = async () => {
+      npmCalled = true;
+      return [];
+    };
+    await expect(
+      runLibraryStage(
+        singleSharedTag(async () => {
+          throw new Error('release-github-unreadable: HTTP 502 while scanning releases');
+        }),
+        stageContext(root, downloadingPair().commands, currentVersion),
+        'verify',
+        { verifyNpm: guardNpm },
+      ),
+    ).rejects.toThrow('release-github-unreadable');
+    expect(npmCalled).toBe(false);
+
+    // Negative control 3: half-overrides (tag without sha, sha without tag/workflowRef) refuse
+    // fail-closed both dynamically in verifyStage and statically in libraryDeclarationRefusal.
+    await expect(
+      runLibraryStage(
+        singleSharedTag(async () => ({ tag: reusedTag })),
+        stageContext(root, downloadingPair().commands, currentVersion),
+        'verify',
+        { verifyNpm: guardNpm },
+      ),
+    ).rejects.toThrow('release-npm-source-invalid');
+    await expect(
+      runLibraryStage(
+        singleSharedTag(async () => ({ sha: reusedSha })),
+        stageContext(root, downloadingPair().commands, currentVersion),
+        'verify',
+        { verifyNpm: guardNpm },
+      ),
+    ).rejects.toThrow('release-npm-source-invalid');
+    expect(npmCalled).toBe(false);
+
+    expect(libraryDeclarationRefusal(singleSharedTag({ tag: reusedTag }))).toContain(
+      'library-package-source-invalid',
+    );
+    expect(libraryDeclarationRefusal(singleSharedTag({ sha: reusedSha }))).toContain(
+      'library-package-source-invalid',
+    );
+    expect(
+      libraryDeclarationRefusal(singleSharedTag({ tag: '../bad', sha: reusedSha })),
+    ).toContain('library-package-source-invalid');
+    expect(
+      libraryDeclarationRefusal(singleSharedTag({ tag: reusedTag, sha: reusedSha })),
+    ).toBeNull();
   });
 });

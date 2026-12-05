@@ -1,6 +1,15 @@
 import { describe, expect, test } from 'bun:test';
 import { closeSync, constants, openSync, writeSync } from 'node:fs';
-import { mkdir, readdir, readFile, stat, utimes, writeFile } from 'node:fs/promises';
+import {
+  mkdir,
+  readdir,
+  readFile,
+  realpath,
+  stat,
+  symlink,
+  utimes,
+  writeFile,
+} from 'node:fs/promises';
 import net from 'node:net';
 import path from 'node:path';
 import { gunzipSync } from 'node:zlib';
@@ -14,6 +23,7 @@ import {
   DEFAULT_DEV_APP_LOG_LEVEL,
   DEFAULT_NATIVE_LOG_ENV_VAR,
   DesktopDevError,
+  type DesktopDevStackInput,
   DevLogWriter,
   defineDesktopDevStack,
   errnoCodeOf,
@@ -108,7 +118,7 @@ describe('contract and errors', () => {
 
   test('defineDesktopDevStack rejects path traversal names, non-HTTP URLs, and invalid runtime field types', async () => {
     const root = await tempRoot('desktop-dev-contract-invalid-');
-    const baseInput = {
+    const baseInput: DesktopDevStackInput = {
       repositoryRoot: root,
       logDirectory: path.join(root, 'logs'),
       appDataDirectory: path.join(root, 'data'),
@@ -171,6 +181,46 @@ describe('contract and errors', () => {
       ...baseInput,
       restartGate: { sealDirectory: path.join(root, 'seals'), activeWork: 'bad' },
     });
+
+    expectConfigInvalid({
+      ...baseInput,
+      extraBinaries: [
+        {
+          sourcePath: path.join(root, 'helper'),
+          bundleName: 'helper',
+          entitlementsPath: 'relative/entitlements.plist',
+        },
+      ],
+    });
+    expectConfigInvalid({
+      ...baseInput,
+      extraBinaries: [
+        {
+          sourcePath: path.join(root, 'helper'),
+          bundleName: 'helper',
+          hardenedRuntime: 'yes',
+        },
+      ],
+    });
+    const withExtraSigning = defineDesktopDevStack({
+      ...baseInput,
+      extraBinaries: [
+        {
+          sourcePath: path.join(root, 'helper'),
+          bundleName: 'helper',
+          entitlementsPath: path.join(root, 'helper-entitlements.plist'),
+          hardenedRuntime: true,
+        },
+      ],
+    });
+    expect(withExtraSigning.extraBinaries).toEqual([
+      {
+        sourcePath: path.join(root, 'helper'),
+        bundleName: 'helper',
+        entitlementsPath: path.join(root, 'helper-entitlements.plist'),
+        hardenedRuntime: true,
+      },
+    ]);
 
     const overlayFile = path.join(root, 'overlay.json');
     await writeFile(
@@ -463,5 +513,82 @@ describe('lockfile watcher and single-instance socket', () => {
         runLsof: async () => ({ exitCode: 2, stdout: '', stderr: 'fatal lsof failure' }),
       }),
     ).rejects.toThrow('lsof exited 2');
+  });
+
+  test('findSocketListener and inspectSingleInstance fall back to parent realpath on Darwin EOPNOTSUPP/ENOTSUP and fail closed on other errno', async () => {
+    const baseDir = await tempRoot.forSockets('si-eop-');
+    const realDir = path.join(baseDir, 'r');
+    const linkDir = path.join(baseDir, 'l');
+    await mkdir(realDir, { recursive: true });
+    await symlink(realDir, linkDir);
+
+    const realSocketPath = path.join(realDir, 'app_si.sock');
+    const linkedSocketPath = path.join(linkDir, 'app_si.sock');
+    const server = net.createServer();
+    await new Promise<void>((resolve, reject) => {
+      server.once('error', reject);
+      server.listen(realSocketPath, () => resolve());
+    });
+    try {
+      const state = await inspectSingleInstance(linkedSocketPath, {
+        resolveRealpath: async (target) => {
+          if (target === linkedSocketPath) {
+            throw Object.assign(new Error('operation not supported on socket'), {
+              code: 'EOPNOTSUPP',
+            });
+          }
+          return await realpath(target);
+        },
+      });
+      expect(state).toEqual({
+        path: linkedSocketPath,
+        exists: true,
+        listener: process.pid,
+      });
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+
+    // ENOTSUP on macOS /tmp -> /private/tmp resolves parent directory and matches lsof entry.
+    const darwinPid = await findSocketListener('/tmp/com_example_dev_si.sock', {
+      runLsof: async () => ({
+        exitCode: 0,
+        stdout: 'p7777\nn/private/tmp/com_example_dev_si.sock type=STREAM\n',
+        stderr: '',
+      }),
+      resolveRealpath: async (target) => {
+        if (target === '/tmp/com_example_dev_si.sock') {
+          throw Object.assign(new Error('operation not supported'), { code: 'ENOTSUP' });
+        }
+        if (target === '/tmp') return '/private/tmp';
+        throw new Error(`unexpected realpath target: ${target}`);
+      },
+    });
+    expect(darwinPid).toBe(7777);
+
+    // Negative control: unrelated errno on the socket path is never swallowed.
+    await expect(
+      findSocketListener('/tmp/com_example_dev_si.sock', {
+        runLsof: async () => ({ exitCode: 0, stdout: '', stderr: '' }),
+        resolveRealpath: async () => {
+          throw Object.assign(new Error('permission denied'), { code: 'EACCES' });
+        },
+      }),
+    ).rejects.toThrow('permission denied');
+
+    // Negative control: unrelated errno on the parent directory after EOPNOTSUPP still throws.
+    await expect(
+      findSocketListener('/tmp/com_example_dev_si.sock', {
+        runLsof: async () => ({ exitCode: 0, stdout: '', stderr: '' }),
+        resolveRealpath: async (target) => {
+          if (target === '/tmp/com_example_dev_si.sock') {
+            throw Object.assign(new Error('operation not supported on socket'), {
+              code: 'EOPNOTSUPP',
+            });
+          }
+          throw Object.assign(new Error('parent permission denied'), { code: 'EACCES' });
+        },
+      }),
+    ).rejects.toThrow('parent permission denied');
   });
 });

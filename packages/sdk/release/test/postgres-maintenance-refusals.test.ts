@@ -34,6 +34,10 @@ describe('the declaration and the connection', () => {
       { prismaMigrations: { directory: '../elsewhere' } },
       { requiredTableData: ['accounts'] },
       { restoreJobs: 0 },
+      { scratchTemplate: '' },
+      { scratchTemplate: '   ' },
+      { scratchTemplate: ' template0' },
+      { scratchTemplate: 'template\0bad' },
     ]) {
       expect(await codeOf(setupPostgresMaintenance(undefined, extra))).toBe(
         'postgres-declaration-invalid',
@@ -47,6 +51,7 @@ describe('the declaration and the connection', () => {
           prismaMigrations: { directory: 'packages/db/migrations' },
           requiredTableData: ['public.accounts'],
           restoreJobs: 4,
+          scratchTemplate: 'template_extensions',
         }),
       ),
     ).toBe('resolved');

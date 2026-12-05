@@ -298,6 +298,208 @@ describe('bundle-swap and bundle-stage', () => {
     expect(isDesktopDevError(missingErr, 'DEV_BUNDLE_MISSING')).toBe(true);
   });
 
+  test('stageBundleBuild forwards per-extraBinary entitlementsPath and hardenedRuntime on non-ad-hoc signing and omits them when absent or ad-hoc', async () => {
+    const root = await tempRoot('desktop-dev-extra-signing-');
+    const binPath = path.join(root, 'studio-bin');
+    const helperBoth = path.join(root, 'helper-both');
+    const helperPlain = path.join(root, 'helper-plain');
+    const helperEntitledOnly = path.join(root, 'helper-entitled-only');
+    const helperRuntimeOnly = path.join(root, 'helper-runtime-only');
+    const appEntitlements = path.join(root, 'app-entitlements.plist');
+    const helperEntitlements = path.join(root, 'helper-entitlements.plist');
+    const onlyEntitlements = path.join(root, 'only-entitlements.plist');
+    await Promise.all([
+      writeFile(binPath, 'main-binary'),
+      writeFile(helperBoth, 'helper-both-bytes'),
+      writeFile(helperPlain, 'helper-plain-bytes'),
+      writeFile(helperEntitledOnly, 'helper-entitled-bytes'),
+      writeFile(helperRuntimeOnly, 'helper-runtime-bytes'),
+      writeFile(appEntitlements, '<plist/>'),
+      writeFile(helperEntitlements, '<plist/>'),
+      writeFile(onlyEntitlements, '<plist/>'),
+    ]);
+
+    const identity = 'Developer ID Application: Example Corp (TEAM123456)';
+    const extraBinaries = [
+      {
+        sourcePath: helperBoth,
+        bundleName: 'helper-both',
+        entitlementsPath: helperEntitlements,
+        hardenedRuntime: true,
+      },
+      {
+        sourcePath: helperPlain,
+        bundleName: 'helper-plain',
+      },
+      {
+        sourcePath: helperEntitledOnly,
+        bundleName: 'helper-entitled-only',
+        entitlementsPath: onlyEntitlements,
+        hardenedRuntime: false,
+      },
+      {
+        sourcePath: helperRuntimeOnly,
+        bundleName: 'helper-runtime-only',
+        hardenedRuntime: true,
+      },
+    ];
+    const signedStack = makeStack(root, {
+      signingIdentity: identity,
+      entitlementsPath: appEntitlements,
+      extraBinaries,
+    });
+
+    const stagedPath = path.join(root, 'Signed.app.staged');
+    const recorded: Array<{
+      readonly bundlePath: string;
+      readonly identity: string;
+      readonly entitlementsPath?: string;
+      readonly hardenedRuntime?: boolean;
+    }> = [];
+    await stageBundleBuild(signedStack, binPath, stagedPath, {
+      extractEmbeddedPlist: async (_bin, plist) => {
+        await writeFile(plist, '<plist/>');
+      },
+      convertPlistToXml: async () => undefined,
+      setPlistString: async () => undefined,
+      setPlistBool: async () => undefined,
+      mergePlistUrlTypes: async () => undefined,
+      codesignBundle: async (call) => {
+        recorded.push(call);
+      },
+    });
+
+    const macosDir = path.join(stagedPath, 'Contents', 'MacOS');
+    expect(recorded).toEqual([
+      {
+        bundlePath: path.join(macosDir, 'helper-both'),
+        identity,
+        entitlementsPath: helperEntitlements,
+        hardenedRuntime: true,
+      },
+      {
+        bundlePath: path.join(macosDir, 'helper-plain'),
+        identity,
+      },
+      {
+        bundlePath: path.join(macosDir, 'helper-entitled-only'),
+        identity,
+        entitlementsPath: onlyEntitlements,
+        hardenedRuntime: false,
+      },
+      {
+        bundlePath: path.join(macosDir, 'helper-runtime-only'),
+        identity,
+        hardenedRuntime: true,
+      },
+      {
+        bundlePath: stagedPath,
+        identity,
+        entitlementsPath: appEntitlements,
+      },
+    ]);
+
+    // Exercise defaultBundleStageToolPorts with fake codesign shim to verify exact CLI flags.
+    const binDir = path.join(root, 'fake-bin');
+    const codesignLog = path.join(root, 'codesign-argv.jsonl');
+    await mkdir(binDir, { recursive: true });
+    const segeditShim = path.join(binDir, 'segedit');
+    await writeFile(segeditShim, '#!/bin/bash\nprintf "<plist/>" > "$5"\n');
+    await chmod(segeditShim, 0o755);
+    const plutilShim = path.join(binDir, 'plutil');
+    await writeFile(plutilShim, '#!/bin/bash\nexit 0\n');
+    await chmod(plutilShim, 0o755);
+    const codesignShim = path.join(binDir, 'codesign');
+    await writeFile(
+      codesignShim,
+      `#!/usr/bin/env bun\nimport { appendFileSync } from 'node:fs';\nappendFileSync(${JSON.stringify(codesignLog)}, JSON.stringify(process.argv.slice(2)) + '\\n');\n`,
+    );
+    await chmod(codesignShim, 0o755);
+
+    const shimEnv = { ...Bun.env, PATH: `${binDir}:${Bun.env.PATH ?? ''}` };
+    const shimStaged = path.join(root, 'ShimSigned.app.staged');
+    const shimMacosDir = path.join(shimStaged, 'Contents', 'MacOS');
+    await stageBundleBuild(
+      signedStack,
+      binPath,
+      shimStaged,
+      defaultBundleStageToolPorts(shimEnv),
+    );
+    const invocations = (await readFile(codesignLog, 'utf8'))
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line));
+    expect(invocations).toEqual([
+      [
+        '--force',
+        '--sign',
+        identity,
+        '--timestamp=none',
+        '--options',
+        'runtime',
+        '--entitlements',
+        helperEntitlements,
+        path.join(shimMacosDir, 'helper-both'),
+      ],
+      [
+        '--force',
+        '--sign',
+        identity,
+        '--timestamp=none',
+        path.join(shimMacosDir, 'helper-plain'),
+      ],
+      [
+        '--force',
+        '--sign',
+        identity,
+        '--timestamp=none',
+        '--entitlements',
+        onlyEntitlements,
+        path.join(shimMacosDir, 'helper-entitled-only'),
+      ],
+      [
+        '--force',
+        '--sign',
+        identity,
+        '--timestamp=none',
+        '--options',
+        'runtime',
+        path.join(shimMacosDir, 'helper-runtime-only'),
+      ],
+      [
+        '--force',
+        '--sign',
+        identity,
+        '--timestamp=none',
+        '--entitlements',
+        appEntitlements,
+        shimStaged,
+      ],
+    ]);
+
+    // Negative control: ad-hoc signing ('-') does not separately re-sign extraBinaries.
+    const adhocStack = makeStack(root, {
+      signingIdentity: '-',
+      entitlementsPath: appEntitlements,
+      extraBinaries,
+    });
+    const adhocCalls: string[] = [];
+    const adhocStaged = path.join(root, 'Adhoc.app.staged');
+    await stageBundleBuild(adhocStack, binPath, adhocStaged, {
+      extractEmbeddedPlist: async (_bin, plist) => {
+        await writeFile(plist, '<plist/>');
+      },
+      convertPlistToXml: async () => undefined,
+      setPlistString: async () => undefined,
+      setPlistBool: async () => undefined,
+      mergePlistUrlTypes: async () => undefined,
+      codesignBundle: async ({ bundlePath }) => {
+        adhocCalls.push(bundlePath);
+      },
+    });
+    expect(adhocCalls).toEqual([adhocStaged]);
+  });
+
   test('runDesktopDevBundle reads nativeLogEnvVar from Bun.env when options.env is omitted and strips BUN_INSPECT* from detached watcher', async () => {
     const root = await tempRoot('desktop-dev-bundle-env-');
     const debugDir = path.join(root, 'debug');

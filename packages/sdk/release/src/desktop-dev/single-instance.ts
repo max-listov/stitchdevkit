@@ -6,9 +6,14 @@ import {
   runFiniteCommand,
 } from '../../../src/command.ts';
 import { isMissing, lstatOrNull } from '../../../src/fs-presence.ts';
+import { errnoCodeOf } from '../../../src/os-errno.ts';
 
 const LSOF_TIMEOUT_MS = 10_000;
 const LSOF_MAX_BYTES = 8 * 1024 * 1024;
+const SOCKET_REALPATH_FALLBACK_CODES: ReadonlySet<string> = new Set([
+  'EOPNOTSUPP',
+  'ENOTSUP',
+]);
 
 export interface SingleInstanceState {
   readonly path: string;
@@ -25,6 +30,7 @@ export interface SocketListenerCommandResult {
 export interface FindSocketListenerOptions {
   readonly env?: Readonly<Record<string, string | undefined>>;
   readonly runLsof?: () => Promise<SocketListenerCommandResult>;
+  readonly resolveRealpath?: (targetPath: string) => Promise<string>;
 }
 
 /** Default Unix socket path used by `tauri-plugin-single-instance` for `bundleId`. */
@@ -42,15 +48,24 @@ function socketPathVariants(socketPath: string): readonly string[] {
   return [socketPath];
 }
 
-async function canonicalizeSocketPath(socketPath: string): Promise<string> {
+async function canonicalizeSocketPath(
+  socketPath: string,
+  resolvePath: (targetPath: string) => Promise<string> = realpath,
+): Promise<string> {
   try {
-    return await realpath(socketPath);
+    return await resolvePath(socketPath);
   } catch (error) {
-    if (!isMissing(error)) throw error;
+    const code = errnoCodeOf(error);
+    if (
+      !isMissing(error) &&
+      (code === undefined || !SOCKET_REALPATH_FALLBACK_CODES.has(code))
+    ) {
+      throw error;
+    }
   }
   const parent = path.dirname(socketPath);
   try {
-    return path.join(await realpath(parent), path.basename(socketPath));
+    return path.join(await resolvePath(parent), path.basename(socketPath));
   } catch (error) {
     if (!isMissing(error)) throw error;
     return socketPath;
@@ -108,7 +123,7 @@ export async function findSocketListener(
   if (result.exitCode !== 0 && result.stdout.length === 0 && result.stderr.length > 0) {
     throw new Error(`lsof exited ${result.exitCode}: ${result.stderr.slice(-200)}`);
   }
-  const canonical = await canonicalizeSocketPath(socketPath);
+  const canonical = await canonicalizeSocketPath(socketPath, options.resolveRealpath);
   const direct = parseSocketListenerFromLsof(result.stdout, canonical);
   if (direct !== null || canonical === socketPath) return direct;
   return parseSocketListenerFromLsof(result.stdout, socketPath);

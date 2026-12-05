@@ -2,6 +2,11 @@ import { readdir, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
 import { fileSha256, withRunScratch } from '../../../src/index.ts';
+import {
+  type TrustedNpmPackageSubject,
+  type TrustedNpmSourceOverride,
+  TrustedNpmSourceOverrideSchema,
+} from '../npm/contracts.ts';
 import { verifyTrustedNpmPackages } from '../npm/verify.ts';
 import { candidateBranch } from './candidate.ts';
 import { type ReleaseContext, releaseAnswer } from './commands.ts';
@@ -313,15 +318,49 @@ export async function verifyStage(
       await input.verify(releaseDirectory);
       context.say(`✓ verify: the assets of ${tag} on GitHub verify under the pinned key`);
     }
-    const packages = [];
+    const packages: TrustedNpmPackageSubject[] = [];
     for (const item of input.packages) {
       const archivePath = path.join(releaseDirectory, item.archive);
+      const bytes = (await stat(archivePath)).size;
+      const sha256 = await fileSha256(archivePath);
+      const rawSource =
+        typeof item.source === 'function'
+          ? await item.source({
+              context,
+              repository: input.repository,
+              tag,
+              sha,
+              workflow: input.workflow,
+              package: item,
+              archivePath,
+              sha256,
+            })
+          : item.source;
+      let sourceOverride: TrustedNpmSourceOverride | undefined;
+      if (rawSource !== undefined && rawSource !== null) {
+        const parsed = TrustedNpmSourceOverrideSchema.safeParse(rawSource);
+        if (!parsed.success)
+          throw new Error(
+            `release-npm-source-invalid: ${item.name}@${item.version} returned an invalid provenance source override: ${parsed.error.message}`,
+          );
+        if (
+          (parsed.data.tag !== undefined && parsed.data.sha === undefined) ||
+          (parsed.data.sha !== undefined &&
+            parsed.data.tag === undefined &&
+            parsed.data.workflowRef === undefined)
+        )
+          throw new Error(
+            `release-npm-source-invalid: ${item.name}@${item.version} provenance source override must pair tag or workflowRef with sha`,
+          );
+        sourceOverride = parsed.data;
+      }
       packages.push({
         name: item.name,
         version: item.version,
         archivePath,
-        bytes: (await stat(archivePath)).size,
-        sha256: await fileSha256(archivePath),
+        bytes,
+        sha256,
+        ...(sourceOverride === undefined ? {} : { source: sourceOverride }),
       });
     }
     const verified = await (input.verifyNpm ?? verifyTrustedNpmPackages)({
