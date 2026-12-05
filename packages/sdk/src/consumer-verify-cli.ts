@@ -4,6 +4,7 @@ import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ambientEnvironmentWith, BUN_INSPECTOR_STRIPPED_ENVIRONMENT } from './command.ts';
+import { DEVKIT_VERIFY_USAGE, parseDevkitVerifyArgs } from './consumer-verify-args.ts';
 import {
   assertInstalledSdkDependencyPins,
   SdkMetadataSchema,
@@ -13,23 +14,11 @@ import { NODE_RUN_ENVIRONMENT } from './node-run-environment.ts';
 import { devkitPackageRoot } from './package-root.ts';
 import { runTerminalCommand } from './terminal-command.ts';
 
-const USAGE =
-  'Usage: devkit-verify [--help] [--gate | --trust-key <public-key.pem>] [consumer-root]';
-const rawArgs = Bun.argv.slice(2);
-if (rawArgs.includes('--help') || rawArgs.includes('-h')) {
-  console.log(USAGE);
+const parsed = parseDevkitVerifyArgs(Bun.argv.slice(2));
+if (parsed.mode === 'help') {
+  console.log(DEVKIT_VERIFY_USAGE);
   process.exit(0);
 }
-const [first, ...others] = rawArgs;
-const gate = first === '--gate';
-const trustKeyPath = first === '--trust-key' ? others[0] : undefined;
-if (first === '--trust-key' && !trustKeyPath) throw new Error(USAGE);
-const [consumerRoot, ...rest] = gate
-  ? others
-  : trustKeyPath
-    ? others.slice(1)
-    : [first, ...others];
-if (rest.length > 0) throw new Error(USAGE);
 
 // The emitted verifier admits tool dependency pins before loading its command graph.
 if (!fileURLToPath(import.meta.url).endsWith('.ts')) {
@@ -40,9 +29,6 @@ if (!fileURLToPath(import.meta.url).endsWith('.ts')) {
     ),
   );
 }
-const { verifyInstalledConsumerRelease } = await loadOnDemand(
-  () => import('./consumer-verify.ts'),
-);
 
 /**
  * Set by this command on the copy of itself it starts through `devkit-run`: that copy was
@@ -85,13 +71,13 @@ async function gateInNodeRunPlace(root: string): Promise<number> {
   });
 }
 
-if (gate) {
+if (parsed.mode === 'gate') {
   /* The declared gate, run once with its attestation, and what the consumer's state is afterwards. */
   const { inspectSelf } = await loadOnDemand(() => import('./accountability/inspect.ts'));
   const { reusedGateBeforePlace, verifySelf } = await loadOnDemand(
     () => import('./accountability/verify.ts'),
   );
-  const root = consumerRoot ?? process.cwd();
+  const root = parsed.consumerRoot ?? process.cwd();
   const report = async (verified: object) =>
     console.log(
       JSON.stringify({ ...verified, state: await inspectSelf({ root }) }, null, 2),
@@ -113,10 +99,36 @@ if (gate) {
   process.exit(0);
 }
 
+if (parsed.mode === 'signed-release') {
+  const { resolveSignedReleasePublicKeyPem, verifySignedNpmConsumerRelease } =
+    await loadOnDemand(() => import('./signed-npm-release.ts'));
+  const publicKeyPem = await resolveSignedReleasePublicKeyPem({
+    ...(parsed.releaseKeyPath !== undefined
+      ? { releaseKeyPath: parsed.releaseKeyPath }
+      : {}),
+  });
+  const githubToken =
+    Bun.env.GH_TOKEN?.trim() || Bun.env.GITHUB_TOKEN?.trim() || undefined;
+  const verified = await verifySignedNpmConsumerRelease({
+    ...(parsed.consumerRoot !== undefined ? { root: parsed.consumerRoot } : {}),
+    publicKeyPem,
+    repository: parsed.repository,
+    ...(parsed.githubApiBaseUrl !== undefined
+      ? { githubApiBaseUrl: parsed.githubApiBaseUrl }
+      : {}),
+    ...(githubToken ? { githubToken } : {}),
+  });
+  console.log(JSON.stringify(verified, null, 2));
+  process.exit(0);
+}
+
+const { verifyInstalledConsumerRelease } = await loadOnDemand(
+  () => import('./consumer-verify.ts'),
+);
 /* A machine with no approved key of its own, as a hosted check is, names the key it holds the release to. */
 const verified = await verifyInstalledConsumerRelease(
-  consumerRoot,
-  trustKeyPath ? await readFile(trustKeyPath, 'utf8') : undefined,
+  parsed.consumerRoot,
+  parsed.trustKeyPath ? await readFile(parsed.trustKeyPath, 'utf8') : undefined,
 );
 if (verified.source === 'origin-suite') {
   const { record: _record, ...release } = verified;

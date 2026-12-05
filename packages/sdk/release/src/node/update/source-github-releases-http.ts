@@ -34,11 +34,16 @@ export async function fetchBoundedWithRedirects(input: {
   maxBytes: number;
   allowLoopbackHttp: boolean;
   accept?: string;
+  /** Optional bearer token sent only to the initial origin, never forwarded across cross-origin redirects. */
+  sameOriginBearerToken?: string;
   signal: AbortSignal;
 }): Promise<Uint8Array> {
   let current = assertAllowedFetchUrl(input.url, input.allowLoopbackHttp);
+  const initialOrigin = current.origin;
   let response: Response | null = null;
   for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
+    const sendToken =
+      input.sameOriginBearerToken !== undefined && current.origin === initialOrigin;
     try {
       response = await fetch(current, {
         signal: input.signal,
@@ -46,6 +51,9 @@ export async function fetchBoundedWithRedirects(input: {
         headers: {
           'User-Agent': 'stitchdevkit-node-update',
           ...(input.accept ? { Accept: input.accept } : {}),
+          ...(sendToken
+            ? { Authorization: `Bearer ${input.sameOriginBearerToken}` }
+            : {}),
         },
       });
     } catch (error) {

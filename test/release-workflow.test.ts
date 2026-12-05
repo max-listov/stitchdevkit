@@ -53,8 +53,23 @@ describe('DevKit release workflows', () => {
     expect(text.filter((value) => value.includes('github.event_name'))).toEqual([]);
     const steps = stepsOf(workflow).map((step) => step.run ?? '');
     expect(steps.filter((run) => run.includes('bun run gates'))).toEqual([]);
-    for (const command of ['bun run check', 'bun run lint', 'bun run release:smoke'])
-      expect(steps.filter((run) => run === command)).toHaveLength(1);
+    const shell = shellOf(workflow);
+    for (const command of ['bun run check', 'bun run lint']) {
+      expect(shell.match(new RegExp(`\\b${command}\\b`, 'g')) ?? []).toHaveLength(1);
+    }
+    const checkLintIndex = steps.findIndex(
+      (run) => run.includes('bun run check') && run.includes('bun run lint'),
+    );
+    expect(checkLintIndex).toBeGreaterThanOrEqual(0);
+    const checkLintStep = steps[checkLintIndex] ?? '';
+    expect(checkLintStep).toContain('pid_check=$!');
+    expect(checkLintStep).toContain('pid_lint=$!');
+    expect(checkLintStep).toContain('wait "$pid_check" || status=$?');
+    expect(checkLintStep).toContain('wait "$pid_lint" || status=$?');
+    expect(checkLintStep).toContain('exit "$status"');
+    const smokeIndex = steps.indexOf('bun run release:smoke');
+    expect(steps.filter((run) => run === 'bun run release:smoke')).toHaveLength(1);
+    expect(checkLintIndex).toBeLessThan(smokeIndex);
     const pm2 = steps.findIndex((run) =>
       /^bun install --global pm2@\d+\.\d+\.\d+$/.test(run),
     );

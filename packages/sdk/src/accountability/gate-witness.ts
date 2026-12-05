@@ -23,6 +23,9 @@ import {
  * because the file is found from the directory Quality stands in and not from anything it inherited.
  */
 
+/** Per-step opaque token propagated to gate steps for fail-closed Quality witness attribution. */
+export const GATE_STEP_TOKEN_ENV = 'DEVKIT_GATE_STEP_TOKEN';
+
 const GateRunRecordSchema = z.strictObject({
   schemaVersion: z.literal(1),
   nonce: z.uuid(),
@@ -36,11 +39,15 @@ const QualityWitnessSchema = z.strictObject({
   cwd: z.string().min(1),
   version: z.string().min(1),
   passportDigest: Sha256HexSchema,
+  stepToken: z.string().min(1).optional(),
 });
+export type QualityWitnessRecord = z.infer<typeof QualityWitnessSchema>;
 
 export type GateRun = {
   /** What the witnesses of this run, and only this run, say once its commands have finished. */
   quality(): Promise<GateQuality>;
+  /** All valid witness records appended for this run and root, in append order. */
+  witnessRecords(): Promise<readonly QualityWitnessRecord[]>;
   /** Removes the run record and the witnesses; whatever the run proved is in the attestation. */
   close(): Promise<void>;
 };
@@ -68,13 +75,15 @@ export async function openGateRun(input: {
     `${JSON.stringify(record)}\n`,
     { mode: 0o600 },
   );
+  const readRecords = async (): Promise<readonly QualityWitnessRecord[]> =>
+    (await readFile(witnesses, 'utf8'))
+      .split('\n')
+      .filter((line) => line.length > 0)
+      .map((line) => QualityWitnessSchema.parse(JSON.parse(line)))
+      .filter((witness) => witness.nonce === nonce && witness.cwd === root);
   return {
     async quality() {
-      const found = (await readFile(witnesses, 'utf8'))
-        .split('\n')
-        .filter((line) => line.length > 0)
-        .map((line) => QualityWitnessSchema.parse(JSON.parse(line)))
-        .find((witness) => witness.nonce === nonce && witness.cwd === root);
+      const [found] = await readRecords();
       return found === undefined
         ? { witnessed: false }
         : {
@@ -84,6 +93,7 @@ export async function openGateRun(input: {
             passportDigest: found.passportDigest,
           };
     },
+    witnessRecords: readRecords,
     async close() {
       await rm(gateRunPath(input.attestationPath), { force: true });
       await rm(witnesses, { force: true });
@@ -132,15 +142,18 @@ export async function recordQualityWitness(input: {
   cwd: string;
   version: string;
   passportText: string;
+  environment?: Readonly<Record<string, string | undefined>>;
 }): Promise<'recorded' | 'no-active-run'> {
   const root = await realpath(input.cwd);
   const run = await activeRun(root);
   if (run === null) return 'no-active-run';
+  const rawToken = (input.environment ?? Bun.env)[GATE_STEP_TOKEN_ENV]?.trim();
   const witness = QualityWitnessSchema.parse({
     nonce: run.nonce,
     cwd: root,
     version: input.version,
     passportDigest: sha256Hex(input.passportText),
+    ...(rawToken ? { stepToken: rawToken } : {}),
   });
   await appendFile(gateWitnessPath(run.attestationPath), `${JSON.stringify(witness)}\n`, {
     mode: 0o600,

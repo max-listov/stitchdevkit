@@ -4,7 +4,7 @@ description: One self-contained DevKit artifact and an atomic update of its inst
 type: architecture
 status: active
 created: 2026-08-09
-updated: 2026-12-03 11:12 +08:00
+updated: 2026-12-05 16:56 +04:00
 ---
 
 # Consumer adoption and updates
@@ -24,6 +24,14 @@ In this mode:
 
 - `devkit-verify [consumer-root]` validates the exact semver pins across declaring manifests, `bun.lock`
   resolution and SRI integrity, and installed `node_modules/stitchdevkit/package.json` versions;
+- `devkit-verify --signed-release [consumer-root] [--release-key <public-key.pem>]` authenticates the
+  consumer's installed npm version and every lockfile boundary (`bun.lock`, `scripts/release/bun.lock`,
+  …) against the Ed25519-signed GitHub Release (`SHA256SUMS`, `SHA256SUMS.sig`, and
+  `stitchdevkit-<version>.tgz` SHA-256 → SHA-512 SRI integrity) using an external public key from
+  `--release-key` or `STITCHDEVKIT_RELEASE_PUBLIC_KEY` (never falling back to an embedded key, and
+  using `GH_TOKEN`/`GITHUB_TOKEN` only on the initial API origin for hosted GitHub Actions rate-limit
+  headroom). This replaces `.devkit/dependencies.json`, `devkit hosted-archive` and custom shell
+  verification scripts in hosted CI workflows;
 - `devkit-verify --gate [consumer-root]` runs the gate declared in `.devkit/gate.json` and records a
   local schema-3 attestation;
 - `devkit-doctor [consumer-root] [--json]` checks `installed-release`, `sdk-dependencies` (package-manager
@@ -63,10 +71,11 @@ divergence is only reported and blocks `consumer-update` as `devkit-sdk-dependen
 dependency newer than the pin is not a divergence, and a project Zod outside the peer range is
 `devkit-sdk-peer-conflict`); the preview and apply verdict names these divergences and says that
 `--align` writes them. On a clone without `.devkit/archives/` the archive is restored by
-`devkit restore /path/to/consumer`. For a hosted GitHub Actions machine, which has no origin, the
-command `devkit hosted-archive /path/to/consumer` puts the archive into the `stitchdevkit-archive`
-release of the consumer's own private repository; the workflow step that takes it from there and
-checks it against the digest from the receipt is given in the package README ("Hosted checks"). A clone
+`devkit restore /path/to/consumer`. For a hosted GitHub Actions machine, npm consumers run
+`devkit-verify --signed-release .` with `STITCHDEVKIT_RELEASE_PUBLIC_KEY` (see the package README,
+"Hosted checks"); legacy `origin-suite` consumers with `.devkit/dependencies.json` use
+`devkit hosted-archive /path/to/consumer` to mirror the archive into the `stitchdevkit-archive`
+release of their own private repository. A clone
 of such a checkout — a `release:check` candidate, the working tree of a gate run — on a machine
 without an origin profile takes the archive from the checkout itself, after checking it against the
 digest from the receipt; a machine with an origin restores the clone from the origin.

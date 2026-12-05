@@ -1,28 +1,84 @@
 import { readFile } from 'node:fs/promises';
+import path from 'node:path';
 import { z } from 'zod';
 import { ambientEnvironmentWithoutInspector } from '../../../src/command.ts';
+import { writeFileExactMode } from '../../../src/exact-mode-file.ts';
 import type { CommandEnvironment } from '../../../src/index.ts';
 import { openRunProgress } from '../../../src/run-progress.ts';
 import type { RunProgressKind } from '../../../src/run-progress-contract.ts';
+import { withRunScratch } from '../../../src/run-scratch.ts';
+import {
+  normalizeWaveSteps,
+  runParallelWaves,
+  type WaveStepSpec,
+} from '../../../src/wave-runner.ts';
 import { passportProjectOf } from '../product/passport-project.ts';
 import { withNamedRun } from '../run/named-run.ts';
 import type { NodeRunWait } from './run-line.ts';
 import { runPlaceEnvironment, withNodeRunPlace } from './run-place.ts';
 import { runNodeRunCommand } from './run-place-command.ts';
+import { buildScopeReentryArgv } from './run-scope-reentry.ts';
 
-const RunStepPlanSchema = z.strictObject({
-  schema: z.literal('run-step-plan/v1'),
-  steps: z
-    .array(
-      z.strictObject({
-        name: z.string().min(1).max(200),
-        argv: z.tuple([z.string().min(1)]).rest(z.string()),
-        cwd: z.string().min(1).optional(),
-      }),
-    )
-    .min(1),
+const RunStepPlanStepSchema = z.strictObject({
+  name: z.string().min(1).max(200),
+  argv: z.tuple([z.string().min(1)]).rest(z.string()),
+  cwd: z.string().min(1).optional(),
+  wave: z.int().min(1).max(1000).optional(),
 });
+
+const RunStepPlanSchema = z
+  .strictObject({
+    schema: z.literal('run-step-plan/v1'),
+    maxConcurrency: z.int().min(1).max(32).optional(),
+    steps: z.array(RunStepPlanStepSchema).min(1),
+  })
+  .superRefine((plan, context) => {
+    const seenNames = new Set<string>();
+    let hasWave = false;
+    let missingWave = false;
+    let previousWave = 0;
+    for (const [index, step] of plan.steps.entries()) {
+      if (seenNames.has(step.name)) {
+        context.addIssue({
+          code: 'custom',
+          path: ['steps', index, 'name'],
+          message: `duplicate step name: ${step.name}`,
+        });
+      }
+      seenNames.add(step.name);
+      if (step.wave === undefined) {
+        missingWave = true;
+      } else {
+        hasWave = true;
+        if (step.wave < previousWave) {
+          context.addIssue({
+            code: 'custom',
+            path: ['steps', index, 'wave'],
+            message: `step wave ${step.wave} must not decrease after wave ${previousWave}`,
+          });
+        }
+        previousWave = step.wave;
+      }
+    }
+    if (hasWave && missingWave) {
+      context.addIssue({
+        code: 'custom',
+        path: ['steps'],
+        message: 'either every step declares wave or none do',
+      });
+    }
+  });
 type RunStepPlan = z.infer<typeof RunStepPlanSchema>;
+
+function hasParallelWave(plan: RunStepPlan): boolean {
+  const counts = new Map<number, number>();
+  for (const { wave } of normalizeWaveSteps(plan.steps)) {
+    const next = (counts.get(wave) ?? 0) + 1;
+    if (next > 1) return true;
+    counts.set(wave, next);
+  }
+  return false;
+}
 
 function mergeCommandEnvironment(
   base: CommandEnvironment,
@@ -57,16 +113,19 @@ async function executeStepsWithProgress(input: {
   environment: CommandEnvironment;
   signal?: AbortSignal;
   progressRoot?: string;
+  onStart?: () => void;
   report: (line: string) => void;
   execute: typeof runNodeRunCommand;
+  customExecute?: typeof runNodeRunCommand;
 }): Promise<number> {
+  const normalized = normalizeWaveSteps(input.plan.steps);
   const progress = await openRunProgress({
     kind: input.kind,
     label: input.label,
     project: input.projectId,
-    steps: input.plan.steps.map((step, index) => ({
+    steps: normalized.map(({ step, wave }) => ({
       name: step.name,
-      wave: index + 1,
+      wave,
     })),
     ...(input.progressRoot ? { progressRoot: input.progressRoot } : {}),
     environment: environmentRecordOf(input.environment),
@@ -76,35 +135,60 @@ async function executeStepsWithProgress(input: {
     input.environment,
     progress.childEnvironment(),
   );
-  let activeStep: string | null = null;
+  const waveSpecs: WaveStepSpec[] = normalized.map(({ step, wave }) => {
+    const [head, ...rest] = [...input.wrapper, ...step.argv];
+    if (head === undefined) throw new Error('run-step-plan-empty-command');
+    return {
+      name: step.name,
+      argv: [head, ...rest],
+      ...(step.cwd === undefined ? {} : { cwd: step.cwd }),
+      environment: childEnvironment,
+      wave,
+    };
+  });
+  const activeSteps = new Set<string>();
+  const customExecute = input.customExecute;
   try {
-    for (const step of input.plan.steps) {
-      activeStep = step.name;
-      await progress.startStep(step.name);
-      const [head, ...rest] = [...input.wrapper, ...step.argv];
-      if (head === undefined) throw new Error('run-step-plan-empty-command');
-      const code = await input.execute(
-        [head, ...rest],
-        childEnvironment,
-        input.signal,
-        step.cwd,
-      );
-      if (code !== 0) {
-        await progress.finishStep(step.name, 'failed');
-        await progress.finish('failed', step.name);
-        return code;
-      }
-      await progress.finishStep(step.name, 'passed');
+    const result = await runParallelWaves({
+      steps: waveSpecs,
+      ...(input.plan.maxConcurrency === undefined
+        ? {}
+        : { maxConcurrency: input.plan.maxConcurrency }),
+      ...(input.signal === undefined ? {} : { signal: input.signal }),
+      runSingleStep: (step, sig) => {
+        input.onStart?.();
+        return input.execute(step.argv, step.environment, sig, step.cwd);
+      },
+      ...(customExecute === undefined
+        ? {}
+        : {
+            executeParallelStep: (step, env, sig) => {
+              input.onStart?.();
+              return customExecute(step.argv, env, sig, step.cwd);
+            },
+          }),
+      onStepStart: async (step) => {
+        input.onStart?.();
+        activeSteps.add(step.name);
+        await progress.startStep(step.name);
+      },
+      onStepFinish: async (step, outcome) => {
+        activeSteps.delete(step.name);
+        await progress.finishStep(step.name, outcome);
+      },
+    });
+    if (!result.ok) {
+      await progress.finish('failed', result.firstFailure.name);
+      return result.firstFailure.exitCode;
     }
     await progress.finish('passed');
     return 0;
   } catch (error) {
-    if (activeStep !== null) {
-      await progress.finishStep(activeStep, 'failed');
-      await progress.finish('failed', activeStep);
-    } else {
-      await progress.finish('failed', null);
+    const remaining = [...activeSteps];
+    for (const stepName of remaining) {
+      await progress.finishStep(stepName, 'failed');
     }
+    await progress.finish('failed', remaining[0] ?? null);
     throw error;
   }
 }
@@ -118,12 +202,14 @@ export async function runStepPlanInNodePlace(input: {
   label: string;
   kind: RunProgressKind;
   projectId?: string;
+  task?: string;
   memoryMb?: number;
   observeOnly?: true;
   wait?: NodeRunWait;
   runtimeMaxSeconds: number;
   namedRunDirectory?: string;
   progressRoot?: string;
+  onStart?: () => void;
   report: (line: string) => void;
   deps?: Parameters<typeof withNodeRunPlace>[0]['deps'] & {
     execute?: typeof runNodeRunCommand;
@@ -132,6 +218,7 @@ export async function runStepPlanInNodePlace(input: {
   { status: 'refused'; message: string } | { status: 'ran'; exitCode: number }
 > {
   const execute = input.deps?.execute ?? runNodeRunCommand;
+  const customExecute = input.deps?.execute;
   const project = input.projectId ?? (await passportProjectOf(process.cwd()));
   if (input.observeOnly) {
     const exitCode = await withNamedRun(
@@ -155,8 +242,10 @@ export async function runStepPlanInNodePlace(input: {
           wrapper: [],
           environment,
           ...(input.progressRoot ? { progressRoot: input.progressRoot } : {}),
+          ...(input.onStart === undefined ? {} : { onStart: input.onStart }),
           report: input.report,
           execute,
+          ...(customExecute === undefined ? {} : { customExecute }),
         }),
     );
     return { status: 'ran', exitCode };
@@ -166,6 +255,7 @@ export async function runStepPlanInNodePlace(input: {
     label: input.label,
     ...(input.projectId === undefined ? {} : { projectId: input.projectId }),
     kind: input.kind,
+    ...(input.task === undefined ? {} : { task: input.task }),
     ...(input.memoryMb === undefined ? {} : { memoryMb: input.memoryMb }),
     runtimeMaxSeconds: input.runtimeMaxSeconds,
     ...(input.wait ? { wait: input.wait } : {}),
@@ -180,8 +270,10 @@ export async function runStepPlanInNodePlace(input: {
         wrapper: [],
         environment: runPlaceEnvironment(held, {}, input.deps?.ambientEnvironment),
         ...(input.progressRoot ? { progressRoot: input.progressRoot } : {}),
+        ...(input.onStart === undefined ? {} : { onStart: input.onStart }),
         report: input.report,
         execute,
+        ...(customExecute === undefined ? {} : { customExecute }),
       }),
     unmanaged: ({ environment }) => {
       input.report(
@@ -195,12 +287,38 @@ export async function runStepPlanInNodePlace(input: {
         wrapper: [],
         environment,
         ...(input.progressRoot ? { progressRoot: input.progressRoot } : {}),
+        ...(input.onStart === undefined ? {} : { onStart: input.onStart }),
         report: input.report,
         execute,
+        ...(customExecute === undefined ? {} : { customExecute }),
       });
     },
-    granted: (run) =>
-      executeStepsWithProgress({
+    granted: (run) => {
+      if (hasParallelWave(input.plan) && run.wrapper.length > 0) {
+        return withRunScratch(
+          { prefix: 'devkit-step-plan', handleSignals: false },
+          async (scratch) => {
+            const tempPlanPath = path.join(scratch.root, 'plan.json');
+            await writeFileExactMode(tempPlanPath, `${JSON.stringify(input.plan)}\n`, {
+              mode: 0o600,
+            });
+            const reentryArgs: string[] = ['--label', input.label, '--kind', input.kind];
+            if (input.projectId !== undefined)
+              reentryArgs.push('--project', input.projectId);
+            if (input.task !== undefined) reentryArgs.push('--task', input.task);
+            if (input.memoryMb !== undefined)
+              reentryArgs.push('--memory-mb', String(input.memoryMb));
+            reentryArgs.push('--plan', tempPlanPath);
+            input.onStart?.();
+            return execute(
+              buildScopeReentryArgv(run.wrapper, reentryArgs),
+              run.environment,
+              run.signal,
+            );
+          },
+        );
+      }
+      return executeStepsWithProgress({
         plan: input.plan,
         kind: input.kind,
         label: input.label,
@@ -209,9 +327,12 @@ export async function runStepPlanInNodePlace(input: {
         environment: run.environment,
         signal: run.signal,
         ...(input.progressRoot ? { progressRoot: input.progressRoot } : {}),
+        ...(input.onStart === undefined ? {} : { onStart: input.onStart }),
         report: input.report,
         execute,
-      }),
+        ...(customExecute === undefined ? {} : { customExecute }),
+      });
+    },
   });
   return outcome.status === 'refused'
     ? outcome

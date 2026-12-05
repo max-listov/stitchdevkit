@@ -100,19 +100,25 @@ export async function runPackagedCliSmoke(consumerRoot: string): Promise<void> {
   );
   if (!metadata.bin || typeof metadata.bin === 'string')
     throw new Error(`${name} must declare named CLI commands`);
+  const plannedProbes: {
+    readonly command: string;
+    readonly args: string[];
+    readonly exitCode: number;
+    readonly evidence: string;
+    readonly display: string;
+  }[] = [];
   for (const command of Object.keys(metadata.bin)) {
     const probe = probes[command];
     if (!probe || observed.has(command))
       throw new Error(`Packed CLI probe missing or duplicated: ${command}`);
     observed.add(command);
-    const result = await runInstalledCli(consumerRoot, command, probe.args);
-    if (
-      result.exitCode !== probe.exitCode ||
-      !`${result.stdout}\n${result.stderr}`.includes(probe.evidence)
-    )
-      throw new Error(
-        `Packed CLI ${command} did not reach its command contract (${result.exitCode}): ${result.stdout}\n${result.stderr}`,
-      );
+    plannedProbes.push({
+      command,
+      args: probe.args,
+      exitCode: probe.exitCode,
+      evidence: probe.evidence,
+      display: command,
+    });
   }
   if (observed.size !== Object.keys(probes).length)
     throw new Error('Packed CLI probes include a command no longer shipped');
@@ -121,15 +127,26 @@ export async function runPackagedCliSmoke(consumerRoot: string): Promise<void> {
       throw new Error(
         `Packed CLI subcommand probe targets unshipped command: ${probe.command}`,
       );
-    const result = await runInstalledCli(consumerRoot, probe.command, probe.args);
-    if (
-      result.exitCode !== probe.exitCode ||
-      !`${result.stdout}\n${result.stderr}`.includes(probe.evidence)
-    )
-      throw new Error(
-        `Packed CLI ${probe.command} ${probe.args.join(' ')} did not reach its command contract (${result.exitCode}): ${result.stdout}\n${result.stderr}`,
-      );
+    plannedProbes.push({
+      command: probe.command,
+      args: probe.args,
+      exitCode: probe.exitCode,
+      evidence: probe.evidence,
+      display: `${probe.command} ${probe.args.join(' ')}`,
+    });
   }
+  await Promise.all(
+    plannedProbes.map(async (probe) => {
+      const result = await runInstalledCli(consumerRoot, probe.command, probe.args);
+      if (
+        result.exitCode !== probe.exitCode ||
+        !`${result.stdout}\n${result.stderr}`.includes(probe.evidence)
+      )
+        throw new Error(
+          `Packed CLI ${probe.display} did not reach its command contract (${result.exitCode}): ${result.stdout}\n${result.stderr}`,
+        );
+    }),
+  );
 }
 
 /**

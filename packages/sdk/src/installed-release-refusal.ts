@@ -20,7 +20,10 @@ export type InstalledReleaseRefusalCode =
   | 'npm-lockfile-invalid'
   | 'npm-lockfile-mismatch'
   | 'npm-package-missing'
-  | 'npm-installed-version-mismatch';
+  | 'npm-installed-version-mismatch'
+  | 'signed-release-key-required'
+  | 'signed-release-key-invalid'
+  | 'signed-release-fetch-failed';
 
 export class InstalledReleaseRefusal extends Error {
   constructor(

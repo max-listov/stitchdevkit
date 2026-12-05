@@ -89,11 +89,17 @@ export async function typecheckPackagedConsumer(root: string): Promise<void> {
     path.join(root, 'public-type-error.ts'),
     "const rejected: number = 'deliberate public type error';\n",
   );
+  const configs: { readonly lib: string[]; readonly resolution: string }[] = [];
   for (const lib of [['ES2023', 'DOM'], ['ES2023']])
-    for (const resolution of ['bundler', 'NodeNext']) {
-      const label = `${resolution}/${lib.includes('DOM') ? 'DOM' : 'noDOM'}`;
+    for (const resolution of ['bundler', 'NodeNext']) configs.push({ lib, resolution });
+
+  const perConfigFailures = await Promise.all(
+    configs.map(async ({ lib, resolution }) => {
+      const domLabel = lib.includes('DOM') ? 'DOM' : 'noDOM';
+      const label = `${resolution}/${domLabel}`;
+      const configName = `tsconfig.public.${resolution}-${domLabel}.json`;
       await writeFile(
-        path.join(root, 'tsconfig.public.json'),
+        path.join(root, configName),
         JSON.stringify({
           compilerOptions: {
             target: 'ES2023',
@@ -119,7 +125,7 @@ export async function typecheckPackagedConsumer(root: string): Promise<void> {
             '--no-install',
             'tsc',
             '-p',
-            'tsconfig.public.json',
+            configName,
             '--pretty',
             'false',
             ...compilerThreadArguments(),
@@ -133,15 +139,15 @@ export async function typecheckPackagedConsumer(root: string): Promise<void> {
       );
       if (outcome.exitCode === null)
         requireExitZero(outcome, `Public declarations ${label}`);
-      failures.push(
-        ...judgePublicTypecheck({
-          label,
-          exitCode: outcome.exitCode,
-          diagnostics: commandText(outcome, 'stdout', { trim: true }),
-          stderr: commandText(outcome, 'stderr', { trim: true }),
-        }),
-      );
-    }
+      return judgePublicTypecheck({
+        label,
+        exitCode: outcome.exitCode,
+        diagnostics: commandText(outcome, 'stdout', { trim: true }),
+        stderr: commandText(outcome, 'stderr', { trim: true }),
+      });
+    }),
+  );
+  for (const list of perConfigFailures) failures.push(...list);
   if (failures.length !== 0)
     throw new Error(
       `Public declarations failed over ${specifiers.length} code exports:\n${failures.join('\n')}`,

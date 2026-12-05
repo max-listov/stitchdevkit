@@ -28,6 +28,16 @@ const GateCommandResultSchema = z.object({
   exitCode: z.literal(0),
 });
 
+export const GateStepResultSchema = z.strictObject({
+  name: z.string().min(1).max(200),
+  command: z.string().min(1),
+  stepDigest: Sha256HexSchema,
+  devkitVersion: z.string().min(1),
+  status: z.enum(['executed', 'reused']),
+  qualityWitnessed: z.boolean(),
+});
+export type GateStepResult = z.infer<typeof GateStepResultSchema>;
+
 /**
  * The commit and tree a gate started on, and whether the files it reads differed from that
  * tree (`dirty`). A repository without a commit has neither. Absent from attestations written
@@ -78,6 +88,7 @@ const GateAttestationSchema = z.object({
   startedAt: UtcInstantSchema,
   finishedAt: UtcInstantSchema,
   results: z.array(GateCommandResultSchema).min(1),
+  stepResults: z.array(GateStepResultSchema).min(1).optional(),
   source: GateSourceSchema.optional(),
   quality: GateQualitySchema,
   attestationDigest: Sha256HexSchema,

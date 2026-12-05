@@ -4,7 +4,7 @@ description: Self-verification, a single gate attestation and receipt schema 5 w
 type: architecture
 status: active
 created: 2026-08-09
-updated: 2026-11-29 12:06 +08:00
+updated: 2026-12-05 10:38 +04:00
 ---
 
 # Consumer accountability
@@ -69,6 +69,32 @@ The impact contract is stated as exclusions. Any unclassified path affects the
 gate by default: a missed new directory leads to an extra run, not to a false pass.
 The gate declaration is deliberately not excluded from the digest — a change of the command or the impact policy
 changes the verified experiment itself.
+
+A multi-package repository can declare structured `steps` instead of a flat `commands` list,
+with optional `wave`, `maxConcurrency`, `sharedInputs`, and per-step `inputs`:
+
+```json
+{
+  "schemaVersion": 1,
+  "maxConcurrency": 3,
+  "sharedInputs": ["package.json", "bun.lock", "packages/shared/**"],
+  "steps": [
+    { "name": "quality", "command": "bun run quality:check", "wave": 1 },
+    { "name": "pkg-a", "command": "bun run --cwd packages/a test", "wave": 2, "inputs": ["packages/a/**"] },
+    { "name": "pkg-b", "command": "bun run --cwd packages/b test", "wave": 2, "inputs": ["packages/b/**"] }
+  ],
+  "impact": { "excludedPaths": ["docs/**"] },
+  "attestationPath": ".devkit/gates.json"
+}
+```
+
+- `commands` is derived automatically as `steps.map(step => step.command)` when `steps` is declared
+  (if both appear together, they must match identically so schema parsing is idempotent).
+- `maxConcurrency` (`1..32`) and `sharedInputs` require `steps`. Step names must be unique;
+  either every step specifies `wave` (`1..1000`, non-decreasing) or none do.
+- Input patterns must be non-negated POSIX relative paths without leading `/`, `\`, `.` or `..`
+  segments. Scoped `step.inputs` additionally reject catch-all globs (`**`, `**/*`, `*`); whole-tree
+  steps simply omit `inputs`.
 
 Receipt schema 5 lists the canonical suite manifest, the additive `releaseOrigin` provenance,
 managed dependencies, their artifact manifests and all `packageFiles[]` where a dependency is declared.
@@ -146,6 +172,54 @@ A failed or interrupted gate publishes no evidence. A successful attestation is 
 through a temporary file + atomic rename and holds the commands, runtime identity, timestamps,
 exit codes and its own canonical digest. Logs are not part of the evidence: reuse decisions do not
 depend on them, and stdout can contain secrets.
+
+### Parallel waves and component-scoped step reuse
+
+When `.devkit/gate.json` declares `steps`, `verifySelf` normalizes distinct wave numbers to
+contiguous `1..W` for `run-progress/v1` and executes waves in ascending order via the shared
+bounded wave runner (`packages/sdk/src/wave-runner.ts`):
+
+- A wave with a single executing step (or `maxConcurrency: 1`) runs directly via `runTerminalCommand`
+  in the caller's process group with inherited stdio so TTY colour and prompts stay intact.
+- A wave with multiple executing steps runs concurrently up to `maxConcurrency`, sets
+  `DEVKIT_WAVE_CONCURRENCY` in child environments, isolates each step in its own process group with
+  `descendants: 'terminate-after-leader'`, streams `[stepName] ` line-prefixed output to `stderr`
+  (keeping `devkit-verify --gate` JSON on `stdout` intact), and cancels siblings fail-fast on the
+  first failure (marking cancelled siblings `skipped` in `run-progress/v1` and waiting for all
+  in-flight process groups to settle before finishing).
+
+Each step gets a fail-closed `stepDigest` (`packages/sdk/src/accountability/step-digests.ts`) that
+includes file content hashes and the executable bit (`mode & 0o111`):
+
+- Whole-tree steps (no `inputs`) hash every non-excluded file and never claim files out of
+  `unclassifiedFiles`.
+- Scoped steps (`inputs` declared) hash their step specification, matched `step.inputs`,
+  `sharedInputs`, `.devkit/gate.json`, and all `unclassifiedFiles` (non-excluded files matched by
+  neither `sharedInputs` nor any scoped step's `inputs`). Adding or modifying an unclassified path or
+  toggling an executable bit shifts `stepDigest` fail-closed.
+
+When a prior schema 3 attestation has `inputDigest === gateDigest`, matching `toolIdentity`, and a
+matching `stepResults` entry (`name`, `command`, `stepDigest`, `devkitVersion`), `planStepReuse`
+(`packages/sdk/src/accountability/step-reuse.ts`) reuses that step (`status: 'reused'`, closed as
+`skipped` in `run-progress/v1`) and runs only changed steps. Before publishing the updated schema 3
+attestation (including `stepResults`), `verifySelf` checks that both `gateDigest` and all
+`stepDigests` remained stable during the run (`gate-source-changed-during-run`).
+
+`QualityWitness` attribution across parallel waves uses a per-step `DEVKIT_GATE_STEP_TOKEN` written
+into witness records by `recordQualityWitness`:
+
+1. A witness carrying a matching `stepToken` is attributed strictly to that step.
+2. A witness without `stepToken` (e.g. a task runner stripping the environment) in a single-step
+   wave is attributed to that single step.
+3. A witness without `stepToken` in a multi-step parallel wave still satisfies `attestation.quality`
+   for the current run, while every step in that wave records `qualityWitnessed: false`.
+
+Carrying `QualityWitness` forward from a reused step requires `prior.quality.witnessed === true`,
+matching `devkitVersion`, matching checkout `realpath`, matching `.passport.json` SHA-256 digest,
+and — for a scoped witnessing step — proof that no non-excluded file under `.passport.json`
+`rules.scan.roots`, `biome.json`/`biome.jsonc`, or `.devkit/plugins/**` changed outside the
+witnessing step's inputs. Any check failure invalidates reuse of that witnessing step so it executes
+fresh.
 
 ## Local gate freshness receipt
 

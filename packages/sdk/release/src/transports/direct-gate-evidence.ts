@@ -12,6 +12,7 @@ import {
 } from '../../../src/index.ts';
 import { devkitPackageRoot } from '../../../src/package-root.ts';
 import { runLocalBuildResourceCheck } from '../build/build-resource-context.ts';
+import { createLocalReleaseMemoryReclaimer } from '../build/local-memory-pause.ts';
 import {
   measureSourceGate,
   type SourceGateOperation,
@@ -35,6 +36,7 @@ import {
   type TransportGateEvidence,
   TransportGateEvidenceSchema,
 } from '../engine/schema-core.ts';
+import { describePauseInterruption } from '../node/memory/pause-restore.ts';
 import type { ComponentReleasePlan } from '../plan/component-plan-contract.ts';
 import {
   type ExecutedGateEvidence,
@@ -122,44 +124,67 @@ export async function executeDirectSourceGateRun(input: {
    * to enforce them and was refused outright. It runs as a local check does,
    * reported `not-enforced`; the limits keep their meaning on the node.
    */
-  return runLocalBuildResourceCheck(async () => {
-    const startedAt = new Date();
-    const operations: SourceGateOperation[] = [];
-    let timing: DirectSourceGateRun['timing'];
-    let run: Omit<DirectSourceGateRun, 'timing'>;
-    try {
-      run = await withRunScratch(
-        {
-          prefix: DIRECT_GATE_SCRATCH_PREFIX,
-          onSweep: (swept) => console.log(`→ ${describeSweptRunScratch(swept)}`),
-          onCleanupOperation: (operation) => operations.push(operation),
-        },
-        (scratch) => {
-          const acquiredAt = new Date();
-          operations.push({
-            id: 'workspace-acquire',
-            startedAt: startedAt.toISOString(),
-            finishedAt: acquiredAt.toISOString(),
-            durationMs: acquiredAt.getTime() - startedAt.getTime(),
-            status: 'succeeded',
-            detail: null,
-          });
-          return directSourceGateRun({ ...input, scratch: scratch.root, operations });
-        },
-      );
-    } finally {
-      const finishedAt = new Date();
-      timing = {
-        id: 'source-gates',
-        startedAt: startedAt.toISOString(),
-        finishedAt: finishedAt.toISOString(),
-        durationMs: finishedAt.getTime() - startedAt.getTime(),
-        operations,
-      };
-      input.onTiming?.(timing);
-    }
-    return { ...run, timing };
+  const reclaimer = createLocalReleaseMemoryReclaimer({
+    runContext: {
+      admissionId: null,
+      label: `${input.project.id}-deploy-source-gates`,
+      project: input.project.id,
+      kind: 'release',
+    },
   });
+  let interrupted = false;
+  let interruptionDetail: string | undefined;
+  try {
+    return await runLocalBuildResourceCheck(
+      async () => {
+        const startedAt = new Date();
+        const operations: SourceGateOperation[] = [];
+        let timing: DirectSourceGateRun['timing'];
+        let run: Omit<DirectSourceGateRun, 'timing'>;
+        try {
+          run = await withRunScratch(
+            {
+              prefix: DIRECT_GATE_SCRATCH_PREFIX,
+              onSweep: (swept) => console.log(`→ ${describeSweptRunScratch(swept)}`),
+              onCleanupOperation: (operation) => operations.push(operation),
+            },
+            (scratch) => {
+              const acquiredAt = new Date();
+              operations.push({
+                id: 'workspace-acquire',
+                startedAt: startedAt.toISOString(),
+                finishedAt: acquiredAt.toISOString(),
+                durationMs: acquiredAt.getTime() - startedAt.getTime(),
+                status: 'succeeded',
+                detail: null,
+              });
+              return directSourceGateRun({ ...input, scratch: scratch.root, operations });
+            },
+          );
+        } finally {
+          const finishedAt = new Date();
+          timing = {
+            id: 'source-gates',
+            startedAt: startedAt.toISOString(),
+            finishedAt: finishedAt.toISOString(),
+            durationMs: finishedAt.getTime() - startedAt.getTime(),
+            operations,
+          };
+          input.onTiming?.(timing);
+        }
+        return { ...run, timing };
+      },
+      { reclaimMemory: reclaimer.reclaim },
+    );
+  } catch (error) {
+    interrupted = true;
+    interruptionDetail = describePauseInterruption(error);
+    throw error;
+  } finally {
+    await reclaimer.restore(
+      interrupted ? { interrupted: true, detail: interruptionDetail ?? null } : undefined,
+    );
+  }
 }
 
 /** The prefix these workspaces are named with, stated once and swept by name. */

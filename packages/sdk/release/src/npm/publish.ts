@@ -264,6 +264,9 @@ export async function publishTrustedNpmPackages(input: {
         fetch: fetchImpl,
         ...(input.dependencies?.pause ? { pause: input.dependencies.pause } : {}),
         ...(input.dependencies?.now ? { now: input.dependencies.now } : {}),
+        ...(input.dependencies?.onProgress
+          ? { onProgress: input.dependencies.onProgress }
+          : {}),
       }),
     ),
   );

@@ -2,6 +2,8 @@ import { describe, expect, test } from 'bun:test';
 import {
   IN_TOTO_PAYLOAD_TYPE,
   type NpmRegistryFetch,
+  publishTrustedNpmPackages,
+  verifyTrustedNpmPackages,
   waitForNpmVisibility,
 } from '../src/npm/index.ts';
 import {
@@ -255,5 +257,274 @@ describe('waitForNpmVisibility', () => {
       elapsedMs: 120_000,
       acceptedByRegistry: true,
     });
+  });
+
+  test('downloads verified immutable tarball at most once across ticks, uses adaptive 2s->5s polling, and reports bounded surface progress', async () => {
+    const fixture = await createSealedFixture(
+      'cached-tgz-pkg',
+      '1.0.0',
+      'cached-tarball-payload',
+    );
+    const slsaResponse = buildAttestationBundle(
+      buildSlsaStatement({
+        name: 'cached-tgz-pkg',
+        version: '1.0.0',
+        sha512: fixture.sha512,
+        repository: 'owner/repo',
+        workflowPath: '.github/workflows/npm-publish.yml',
+        workflowRef: 'refs/tags/v1.0.0',
+        sha: 'a'.repeat(40),
+      }),
+    );
+    const tarballUrl =
+      'https://registry.npmjs.org/cached-tgz-pkg/-/cached-tgz-pkg-1.0.0.tgz';
+    let clock = 0;
+    let tick = 0;
+    let versionDocFetches = 0;
+    let packumentFetches = 0;
+    let attestationFetches = 0;
+    let tarballDownloads = 0;
+    const sleeps: number[] = [];
+    const progressLines: string[] = [];
+
+    const result = await waitForNpmVisibility({
+      subject: fixture.subject,
+      timeoutMs: 120_000,
+      now: () => clock,
+      pause: async (ms) => {
+        sleeps.push(ms);
+        clock += ms;
+        tick += 1;
+      },
+      onProgress: (line) => {
+        progressLines.push(line);
+      },
+      fetch: async (url) => {
+        const href = String(url);
+        if (href.endsWith('/cached-tgz-pkg/1.0.0')) {
+          versionDocFetches += 1;
+          return jsonResponse({
+            name: 'cached-tgz-pkg',
+            version: '1.0.0',
+            dist: { tarball: tarballUrl, integrity: fixture.integrity },
+          });
+        }
+        if (href === tarballUrl) {
+          tarballDownloads += 1;
+          return bytesResponse(fixture.bytes);
+        }
+        if (href.endsWith('/cached-tgz-pkg')) {
+          packumentFetches += 1;
+          if (tick < 10) {
+            return jsonResponse({ name: 'cached-tgz-pkg', versions: {} });
+          }
+          return jsonResponse({
+            name: 'cached-tgz-pkg',
+            versions: { '1.0.0': { dist: { integrity: fixture.integrity } } },
+          });
+        }
+        if (href.endsWith('/-/npm/v1/attestations/cached-tgz-pkg@1.0.0')) {
+          attestationFetches += 1;
+          if (tick < 18) {
+            return new Response('', { status: 404 });
+          }
+          return jsonResponse(slsaResponse);
+        }
+        return new Response('', { status: 404 });
+      },
+    });
+
+    expect(result.attempts).toBe(19);
+    expect(tarballDownloads).toBe(1);
+    /* JSON surfaces are never cached across ticks; every tick re-reads all three. */
+    expect(versionDocFetches).toBe(19);
+    expect(packumentFetches).toBe(19);
+    expect(attestationFetches).toBe(19);
+    /* First 30s (ticks 0..14 at 0..28s) poll at 2s; at >= 30s switch to 5s. */
+    expect(sleeps.slice(0, 15)).toEqual(Array.from({ length: 15 }, () => 2_000));
+    expect(sleeps.slice(15)).toEqual([5_000, 5_000, 5_000]);
+    /* Bounded progress: state transitions + >=15s heartbeats, far fewer than 18 attempts. */
+    expect(progressLines.length).toBeGreaterThanOrEqual(2);
+    expect(progressLines.length).toBeLessThan(8);
+    expect(progressLines[0]).toContain('abbreviated-packument, slsa-attestation');
+    expect(
+      progressLines.some((line) => line.includes('pending [slsa-attestation]')),
+    ).toBe(true);
+
+    /* Immediate 1-attempt pass emits zero progress lines. */
+    const immediateProgress: string[] = [];
+    const fast = await waitForNpmVisibility({
+      subject: fixture.subject,
+      timeoutMs: 10_000,
+      pollIntervalMs: 0,
+      onProgress: (line) => immediateProgress.push(line),
+      fetch: async (url) => {
+        const href = String(url);
+        if (href.endsWith('/cached-tgz-pkg/1.0.0')) {
+          return jsonResponse({
+            name: 'cached-tgz-pkg',
+            version: '1.0.0',
+            dist: { tarball: tarballUrl, integrity: fixture.integrity },
+          });
+        }
+        if (href === tarballUrl) {
+          return bytesResponse(fixture.bytes);
+        }
+        if (href.endsWith('/cached-tgz-pkg')) {
+          return jsonResponse({
+            name: 'cached-tgz-pkg',
+            versions: { '1.0.0': { dist: { integrity: fixture.integrity } } },
+          });
+        }
+        if (href.endsWith('/-/npm/v1/attestations/cached-tgz-pkg@1.0.0')) {
+          return jsonResponse(slsaResponse);
+        }
+        return new Response('', { status: 404 });
+      },
+    });
+    expect(fast.attempts).toBe(1);
+    expect(immediateProgress).toEqual([]);
+
+    /* Deterministic surface error order: tarball-mismatch wins over attestation provenance-mismatch. */
+    const doubleSlsa = {
+      attestations: [...slsaResponse.attestations, ...slsaResponse.attestations],
+    };
+    await expectErrorCode(
+      () =>
+        waitForNpmVisibility({
+          subject: fixture.subject,
+          timeoutMs: 10_000,
+          pollIntervalMs: 0,
+          onProgress: () => {},
+          fetch: async (url) => {
+            const href = String(url);
+            if (href.endsWith('/cached-tgz-pkg/1.0.0')) {
+              return jsonResponse({
+                name: 'cached-tgz-pkg',
+                version: '1.0.0',
+                dist: { tarball: tarballUrl, integrity: fixture.integrity },
+              });
+            }
+            if (href === tarballUrl) {
+              return bytesResponse(new TextEncoder().encode('corrupt-tarball-bytes'));
+            }
+            if (href.endsWith('/cached-tgz-pkg')) {
+              return jsonResponse({
+                name: 'cached-tgz-pkg',
+                versions: { '1.0.0': { dist: { integrity: fixture.integrity } } },
+              });
+            }
+            if (href.endsWith('/-/npm/v1/attestations/cached-tgz-pkg@1.0.0')) {
+              return jsonResponse(doubleSlsa);
+            }
+            return new Response('', { status: 404 });
+          },
+        }),
+      'registry-tarball-mismatch',
+    );
+
+    /* Non-abort pause failure preserves visibility-timeout classification. */
+    await expectErrorCode(
+      () =>
+        waitForNpmVisibility({
+          subject: fixture.subject,
+          timeoutMs: 10_000,
+          pollIntervalMs: 5,
+          onProgress: () => {},
+          pause: async () => {
+            throw new Error('timer interrupted');
+          },
+          fetch: async () => new Response('', { status: 404 }),
+        }),
+      'visibility-timeout',
+    );
+
+    /* Forwarding dependencies.onProgress through publishTrustedNpmPackages and verifyTrustedNpmPackages. */
+    const makeDelayedFetch = (): NpmRegistryFetch => {
+      let calls = 0;
+      return async (url) => {
+        const href = String(url);
+        if (href.endsWith('/cached-tgz-pkg/1.0.0')) {
+          return jsonResponse({
+            name: 'cached-tgz-pkg',
+            version: '1.0.0',
+            dist: { tarball: tarballUrl, integrity: fixture.integrity },
+          });
+        }
+        if (href === tarballUrl) {
+          return bytesResponse(fixture.bytes);
+        }
+        if (href.endsWith('/cached-tgz-pkg')) {
+          return jsonResponse({
+            name: 'cached-tgz-pkg',
+            versions: { '1.0.0': { dist: { integrity: fixture.integrity } } },
+          });
+        }
+        if (href.endsWith('/-/npm/v1/attestations/cached-tgz-pkg@1.0.0')) {
+          calls += 1;
+          if (calls === 1) return new Response('', { status: 404 });
+          return jsonResponse(slsaResponse);
+        }
+        return new Response('', { status: 404 });
+      };
+    };
+    const publishProgress: string[] = [];
+    const publishResult = await publishTrustedNpmPackages({
+      source: {
+        repository: 'owner/repo',
+        tag: 'v1.0.0',
+        sha: 'a'.repeat(40),
+        workflowPath: '.github/workflows/npm-publish.yml',
+      },
+      packages: [fixture.subject],
+      visibilityTimeoutMs: 10_000,
+      visibilityPollIntervalMs: 0,
+      dependencies: {
+        fetch: makeDelayedFetch(),
+        pause: async () => {},
+        onProgress: (line) => publishProgress.push(line),
+        env: {
+          GITHUB_ACTIONS: 'true',
+          ACTIONS_ID_TOKEN_REQUEST_URL: 'https://token.actions.invalid',
+          ACTIONS_ID_TOKEN_REQUEST_TOKEN: 'oidc-token',
+          GITHUB_REPOSITORY: 'owner/repo',
+          GITHUB_REF: 'refs/tags/v1.0.0',
+          GITHUB_SHA: 'a'.repeat(40),
+          GITHUB_WORKFLOW_REF:
+            'owner/repo/.github/workflows/npm-publish.yml@refs/tags/v1.0.0',
+        },
+        runCommand: async () => ({ exitCode: 0, stdout: '', stderr: '' }),
+      },
+    });
+    expect(publishResult.reused).toEqual(['cached-tgz-pkg@1.0.0']);
+    expect(publishProgress.some((line) => line.includes('slsa-attestation'))).toBe(true);
+
+    const verifyProgress: string[] = [];
+    await expectErrorCode(
+      () =>
+        verifyTrustedNpmPackages({
+          source: {
+            repository: 'owner/repo',
+            tag: 'v1.0.0',
+            sha: 'a'.repeat(40),
+            workflowPath: '.github/workflows/npm-publish.yml',
+          },
+          packages: [fixture.subject],
+          visibilityTimeoutMs: 10_000,
+          visibilityPollIntervalMs: 0,
+          dependencies: {
+            fetch: makeDelayedFetch(),
+            pause: async () => {},
+            onProgress: (line) => verifyProgress.push(line),
+            runCommand: async () => ({
+              exitCode: 1,
+              stdout: '',
+              stderr: 'stop-after-visibility',
+            }),
+          },
+        }),
+      'npm-install-failed',
+    );
+    expect(verifyProgress.some((line) => line.includes('slsa-attestation'))).toBe(true);
   });
 });

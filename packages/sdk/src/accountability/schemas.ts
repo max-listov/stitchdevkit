@@ -17,34 +17,157 @@ export const GateImpactSchema = z.object({
   excludedPaths: z.array(z.string().min(1)).default([]),
 });
 
+function isSafeRelativeGlob(pattern: string): boolean {
+  if (pattern.length === 0 || pattern.startsWith('!') || pattern.startsWith('/'))
+    return false;
+  if (pattern.includes('\\')) return false;
+  return !pattern.split('/').some((segment) => segment === '.' || segment === '..');
+}
+
+function isCatchAllGlob(pattern: string): boolean {
+  const normalized = pattern.replace(/\/+$/u, '');
+  if (
+    normalized === '' ||
+    normalized === '**' ||
+    normalized === '**/*' ||
+    normalized === '*'
+  )
+    return true;
+  return normalized.split('/').every((segment) => segment === '**' || segment === '*');
+}
+
+const SharedInputPatternSchema = z
+  .string()
+  .min(1)
+  .refine(
+    isSafeRelativeGlob,
+    'gate input pattern must be a non-negated POSIX relative path without leading "/", "\\", "." or ".." segments',
+  );
+
+const GateInputPatternSchema = SharedInputPatternSchema.refine(
+  (pattern) => !isCatchAllGlob(pattern),
+  'scoped step.inputs must not use catch-all patterns ("**", "**/*", "*"); omit inputs for whole-tree steps',
+);
+
+export const ConsumerGateStepSchema = z.strictObject({
+  name: z.string().min(1).max(200),
+  command: z.string().min(1),
+  wave: z.int().min(1).max(1000).optional(),
+  inputs: z.array(GateInputPatternSchema).min(1).optional(),
+});
+export type ConsumerGateStep = z.infer<typeof ConsumerGateStepSchema>;
+
 /**
  * The consumer's own statement of its gate, read from its repository.
  *
  * Exactly one declaration belongs to the gate's owner, preventing parallel
  * sources from disagreeing about commands or impact.
  */
-export const ConsumerGateDeclarationSchema = z.object({
-  schemaVersion: z.literal(1),
-  commands: z.array(z.string().min(1)).min(1),
-  impact: GateImpactSchema.default({ excludedPaths: [] }),
-  attestationPath: z.string().min(1).default('.devkit/gates.json'),
-  runtimeProbe: z.string().min(1).optional(),
-  /** Historical records outside the canonical documentation roles, without excluding them from gates. */
-  referencePurposes: z
-    .array(
-      z.strictObject({
-        paths: z.array(z.string().min(1)).min(1),
-        purpose: z.literal('historical'),
-        reason: z.string().min(1),
-        /**
-         * The paths hold source kept as it ran (a reproduction of an old incident), not code the
-         * project runs: the glob then covers executable files too, and no update rewrites them.
-         */
-        recordedSource: z.boolean().default(false),
-      }),
-    )
-    .default([]),
-});
+export const ConsumerGateDeclarationSchema = z
+  .object({
+    schemaVersion: z.literal(1),
+    commands: z.array(z.string().min(1)).min(1).optional(),
+    steps: z.array(ConsumerGateStepSchema).min(1).optional(),
+    maxConcurrency: z.int().min(1).max(32).optional(),
+    sharedInputs: z.array(SharedInputPatternSchema).min(1).optional(),
+    impact: GateImpactSchema.default({ excludedPaths: [] }),
+    attestationPath: z.string().min(1).default('.devkit/gates.json'),
+    runtimeProbe: z.string().min(1).optional(),
+    /** Historical records outside the canonical documentation roles, without excluding them from gates. */
+    referencePurposes: z
+      .array(
+        z.strictObject({
+          paths: z.array(z.string().min(1)).min(1),
+          purpose: z.literal('historical'),
+          reason: z.string().min(1),
+          /**
+           * The paths hold source kept as it ran (a reproduction of an old incident), not code the
+           * project runs: the glob then covers executable files too, and no update rewrites them.
+           */
+          recordedSource: z.boolean().default(false),
+        }),
+      )
+      .default([]),
+  })
+  .superRefine((data, context) => {
+    if (data.commands === undefined && data.steps === undefined) {
+      context.addIssue({
+        code: 'custom',
+        path: ['commands'],
+        message: 'gate declaration must specify commands or steps',
+      });
+      return;
+    }
+    if (data.steps === undefined) {
+      if (data.maxConcurrency !== undefined) {
+        context.addIssue({
+          code: 'custom',
+          path: ['maxConcurrency'],
+          message: 'maxConcurrency requires steps',
+        });
+      }
+      if (data.sharedInputs !== undefined) {
+        context.addIssue({
+          code: 'custom',
+          path: ['sharedInputs'],
+          message: 'sharedInputs requires steps',
+        });
+      }
+      return;
+    }
+    if (data.commands !== undefined) {
+      const derived = data.steps.map((step) => step.command);
+      const matches =
+        data.commands.length === derived.length &&
+        data.commands.every((command, index) => command === derived[index]);
+      if (!matches) {
+        context.addIssue({
+          code: 'custom',
+          path: ['commands'],
+          message:
+            'when both commands and steps are present, commands must match steps.map(step => step.command) identically',
+        });
+      }
+    }
+    const seenNames = new Set<string>();
+    let hasWave = false;
+    let missingWave = false;
+    let previousWave = 0;
+    for (const [index, step] of data.steps.entries()) {
+      if (seenNames.has(step.name)) {
+        context.addIssue({
+          code: 'custom',
+          path: ['steps', index, 'name'],
+          message: `duplicate gate step name: ${step.name}`,
+        });
+      }
+      seenNames.add(step.name);
+      if (step.wave === undefined) {
+        missingWave = true;
+      } else {
+        hasWave = true;
+        if (step.wave < previousWave) {
+          context.addIssue({
+            code: 'custom',
+            path: ['steps', index, 'wave'],
+            message: `gate step wave ${step.wave} must not decrease after wave ${previousWave}`,
+          });
+        }
+        previousWave = step.wave;
+      }
+    }
+    if (hasWave && missingWave) {
+      context.addIssue({
+        code: 'custom',
+        path: ['steps'],
+        message: 'either every gate step declares wave or none do',
+      });
+    }
+  })
+  .transform((data) => ({
+    ...data,
+    commands: data.commands ?? (data.steps ?? []).map((step) => step.command),
+  }));
 export type ConsumerGateDeclaration = z.infer<typeof ConsumerGateDeclarationSchema>;
 
 /** The one form of a gate command a release can run as a step of its own: a `package.json` script. */

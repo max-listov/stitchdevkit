@@ -239,6 +239,7 @@ export interface NpmPublicationDependencies {
   readonly runCommand?: NpmCommandRunner;
   readonly pause?: (ms: number, signal?: AbortSignal) => Promise<void>;
   readonly now?: () => number;
+  readonly onProgress?: (line: string) => void;
   readonly scratchBase?: string;
   readonly env?: Readonly<Record<string, string | undefined>>;
 }

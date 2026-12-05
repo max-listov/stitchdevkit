@@ -1,19 +1,19 @@
 #!/usr/bin/env bun
 import { signalExitStatus } from '../../../src/command.ts';
-import {
-  type RunProgressKind,
-  RunProgressKindSchema,
-} from '../../../src/run-progress-contract.ts';
 import { TerminalCommandSignal } from '../../../src/terminal-command.ts';
 import { withNamedRun } from '../run/named-run.ts';
-import { NodeNamedRunSchema } from '../run/named-run-contract.ts';
 import { describeOutsideQueue, type OutsideQueueEntry } from '../run/outside-queue.ts';
-import { watchOutsideQueue } from '../run/outside-queue-watch.ts';
-import { RunTaskSchema } from '../run/run-origin.ts';
+import { type OutsideQueueWatch, watchOutsideQueue } from '../run/outside-queue-watch.ts';
 import { RunWorkloadError } from '../run/workload/errors.ts';
 import { KernelFileLockTimeoutError } from '../system/kernel-file-lock.ts';
-import type { NodeRunWait } from './run-line.ts';
+import { runShardedBunTest, runShardedBunTestInNodePlace } from './bun-test-shards.ts';
+import { heldNodeRun } from './held-run.ts';
 import { NodeRunInterruptedError } from './run-place.ts';
+import {
+  formatRunUsage,
+  parseRunArguments,
+  type RunArguments,
+} from './run-place-args.ts';
 import { runInNodePlace, runNodeRunCommand } from './run-place-command.ts';
 import { readRunStepPlan, runStepPlanInNodePlace } from './run-step-plan.ts';
 import {
@@ -22,159 +22,10 @@ import {
 } from './script-run.ts';
 import { NodeStateLockTimeoutError } from './state-lock.ts';
 
-const USAGE =
-  'Usage: devkit-run --label <name> --kind <quality|gate|verify|release|build|test|acceptance> [--project <id>] [--task <reference>] [--memory-mb <mib>] [--attempts <2-5>] [--wait <seconds> | --no-wait | --observe-only] (--plan <file.json|-> | -- <command> [arguments…])\nNote: omit --project inside a repository with .passport.json — DevKit reads identity.project automatically.';
-
 /** A command line that names no run: the caller's error, told apart from the command's own code. */
 const USAGE_EXIT = 64;
 /** The run was interrupted from the terminal while it waited for its place: what a shell reports for SIGINT. */
 const INTERRUPTED_EXIT = 130;
-
-interface RunArguments {
-  label: string;
-  projectId?: string;
-  kind: RunProgressKind;
-  task?: string;
-  /** Optional smaller memory ceiling in MiB (bounded by the node envelope policy). */
-  memoryMb?: number;
-  /** How many times the command may run; each attempt after a failure stands in the line again. */
-  attempts?: number;
-  observeOnly?: true;
-  wait?: NodeRunWait;
-  planPath?: string;
-  argv?: [string, ...string[]];
-}
-
-/** The label becomes part of a unit name and of every refusal that names this run. */
-const LABEL = /^[a-z0-9][a-z0-9-]{0,47}$/u;
-const ProjectSchema = NodeNamedRunSchema.shape.projectId.unwrap();
-
-/** Everything before `--` is this command's; everything after it is the run, word for word. */
-export function parseRunArguments(args: readonly string[]): RunArguments {
-  const separator = args.indexOf('--');
-  if (separator === -1 && !args.includes('--plan'))
-    throw new Error(`${USAGE}\nthe command follows "--"`);
-  const own = separator === -1 ? args : args.slice(0, separator);
-  const commandPart = separator === -1 ? [] : args.slice(separator + 1);
-  let label: string | undefined;
-  let projectId: string | undefined;
-  let kind: RunProgressKind | undefined;
-  let task: string | undefined;
-  let memoryMb: number | undefined;
-  let attempts: number | undefined;
-  let planPath: string | undefined;
-  let observeOnly = false;
-  let wait: NodeRunWait | undefined;
-  for (let index = 0; index < own.length; index++) {
-    const name = own[index];
-    if (name === '--observe-only') {
-      observeOnly = true;
-      continue;
-    }
-    /* The run stands in the node's line by default; this asks for a taken place to be refused at once. */
-    if (name === '--no-wait') {
-      if (wait) throw new Error(`${USAGE}\n--wait and --no-wait are one choice`);
-      wait = { seconds: 0 };
-      continue;
-    }
-    const value = own[index + 1];
-    index++;
-    if (name === '--label' && value !== undefined && LABEL.test(value)) {
-      label = value;
-      continue;
-    }
-    if (
-      name === '--project' &&
-      value !== undefined &&
-      ProjectSchema.safeParse(value).success
-    ) {
-      projectId = value;
-      continue;
-    }
-    if (name === '--kind' && value !== undefined) {
-      const parsedKind = RunProgressKindSchema.safeParse(value);
-      if (parsedKind.success) {
-        kind = parsedKind.data;
-        continue;
-      }
-    }
-    if (
-      name === '--task' &&
-      value !== undefined &&
-      RunTaskSchema.safeParse(value).success
-    ) {
-      task = value;
-      continue;
-    }
-    if (name === '--attempts' && value !== undefined && /^[2-5]$/u.test(value)) {
-      attempts = Number(value);
-      continue;
-    }
-    if (name === '--memory-mb' && value !== undefined && /^[1-9]\d{0,6}$/u.test(value)) {
-      memoryMb = Number(value);
-      continue;
-    }
-    if (name === '--plan' && value !== undefined && value.length > 0) {
-      planPath = value;
-      continue;
-    }
-    if (name === '--wait' && value !== undefined && /^[1-9]\d{0,5}$/u.test(value)) {
-      if (wait) throw new Error(`${USAGE}\n--wait and --no-wait are one choice`);
-      wait = { seconds: Number(value) };
-      continue;
-    }
-    throw new Error(
-      `${USAGE}\nrefused: ${[name, value].filter((part) => part !== undefined).join(' ')}; --label and --project use lower-case letters, digits and hyphens, --kind is one of ${RunProgressKindSchema.options.join('|')}, --task is a reference without spaces, --memory-mb is a whole number of MiB, --attempts is 2 to 5, --wait is a whole number of seconds`,
-    );
-  }
-  if (label === undefined) throw new Error(`${USAGE}\n--label names the run`);
-  /*
-   * A run without a kind reads as a faceless «run» to whoever watches the node, and the question
-   * «what is this and who started it» was answered by walking the process tree.
-   */
-  if (kind === undefined)
-    throw new Error(
-      `run-kind-missing: --kind says what the run is, one of ${RunProgressKindSchema.options.join('|')}\n${USAGE}`,
-    );
-  if (attempts !== undefined && (planPath !== undefined || observeOnly))
-    throw new Error(`${USAGE}\n--attempts repeats a command that holds a place`);
-  if (observeOnly && wait)
-    throw new Error(
-      `${USAGE}\n--observe-only takes no place, so it neither waits nor refuses`,
-    );
-  if (observeOnly && memoryMb !== undefined)
-    throw new Error(
-      `${USAGE}\n--observe-only takes no place, so --memory-mb does not apply`,
-    );
-  if (planPath !== undefined && separator !== -1)
-    throw new Error(`${USAGE}\n--plan and "-- <command>" are mutually exclusive`);
-  if (planPath === undefined) {
-    if (separator === -1) throw new Error(`${USAGE}\nthe command follows "--"`);
-    const [head, ...rest] = commandPart;
-    if (head === undefined) throw new Error(`${USAGE}\nno command follows "--"`);
-    return {
-      label,
-      ...(projectId ? { projectId } : {}),
-      kind,
-      ...(task ? { task } : {}),
-      ...(memoryMb !== undefined ? { memoryMb } : {}),
-      ...(attempts ? { attempts } : {}),
-      ...(observeOnly ? { observeOnly: true } : {}),
-      ...(wait ? { wait } : {}),
-      argv: [head, ...rest],
-    };
-  }
-  return {
-    label,
-    ...(projectId ? { projectId } : {}),
-    kind,
-    ...(task ? { task } : {}),
-    ...(memoryMb !== undefined ? { memoryMb } : {}),
-    ...(observeOnly ? { observeOnly: true } : {}),
-    ...(wait ? { wait } : {}),
-    planPath,
-  };
-}
 
 const COMMAND_NOT_STARTED_PREFIX = 'command not started: ';
 
@@ -190,15 +41,20 @@ function formatNotStartedLine(message: string): string {
 }
 
 /**
- * `devkit-run`: supervise one command or declarative step plan with admission by default
- * or observation only. Its output and exit code are the command's own. Admission refusals and
- * pre-start runner errors write a single `command not started: …` line to stderr and exit 75.
+ * `devkit-run`: supervise one command, sharded `bun test` run, or declarative step plan with
+ * admission by default or observation only. Its output and exit code are the command's own.
+ * Admission refusals and pre-start runner errors write a single `command not started: …` line
+ * to stderr and exit 75.
  */
 export async function runNodePlaceCli(
   args: readonly string[],
   run: typeof runInNodePlace = runInNodePlace,
   namedRunDirectory?: string,
 ): Promise<number> {
+  if (args.length === 1 && (args[0] === '--help' || args[0] === '-h')) {
+    console.log(formatRunUsage('devkit-run'));
+    return 0;
+  }
   let parsed: RunArguments;
   try {
     parsed = parseRunArguments(args);
@@ -228,29 +84,40 @@ export async function runNodePlaceCli(
         );
         return USAGE_EXIT;
       }
-      const outcome = await runStepPlanInNodePlace({
-        plan,
-        label,
-        kind,
-        ...(projectId === undefined ? {} : { projectId }),
-        ...(memoryMb === undefined ? {} : { memoryMb }),
-        ...(parsed.observeOnly ? { observeOnly: true } : {}),
-        ...(parsed.wait ? { wait: parsed.wait } : {}),
-        runtimeMaxSeconds: RUNTIME_MAX_SECONDS,
-        ...(namedRunDirectory === undefined ? {} : { namedRunDirectory }),
-        report,
-        deps: {
-          execute: (...command) => {
+      let watchPromise: Promise<OutsideQueueWatch | null> | undefined;
+      let outside: OutsideQueueEntry[] | undefined;
+      try {
+        const outcome = await runStepPlanInNodePlace({
+          plan,
+          label,
+          kind,
+          ...(projectId === undefined ? {} : { projectId }),
+          ...(task === undefined ? {} : { task }),
+          ...(memoryMb === undefined ? {} : { memoryMb }),
+          ...(parsed.observeOnly ? { observeOnly: true } : {}),
+          ...(parsed.wait ? { wait: parsed.wait } : {}),
+          runtimeMaxSeconds: RUNTIME_MAX_SECONDS,
+          ...(namedRunDirectory === undefined ? {} : { namedRunDirectory }),
+          onStart: () => {
             commandStarted = true;
-            return runNodeRunCommand(...command);
+            if (!parsed.observeOnly && watchPromise === undefined) {
+              watchPromise = watchOutsideQueue();
+            }
           },
-        },
-      });
-      if (outcome.status === 'refused') {
-        console.error(formatNotStartedLine(outcome.message));
-        return REFUSED_EXIT;
+          report,
+        });
+        if (outcome.status === 'refused') {
+          console.error(formatNotStartedLine(outcome.message));
+          return REFUSED_EXIT;
+        }
+        return outcome.exitCode;
+      } finally {
+        if (watchPromise !== undefined) {
+          const watch = await watchPromise;
+          outside = await watch?.stop();
+        }
+        reportOutsideQueue(outside, report);
       }
-      return outcome.exitCode;
     }
     const argv = parsed.argv;
     if (!argv) return USAGE_EXIT;
@@ -263,10 +130,53 @@ export async function runNodePlaceCli(
           ...(namedRunDirectory === undefined ? {} : { directory: namedRunDirectory }),
         },
         ({ environment }) => {
+          if (parsed.shards !== undefined) {
+            return runShardedBunTest({
+              argv,
+              shards: parsed.shards,
+              environment,
+              held: heldNodeRun(),
+              onStart: () => {
+                commandStarted = true;
+              },
+              report,
+            });
+          }
           commandStarted = true;
           return runNodeRunCommand(argv, environment);
         },
       );
+    if (parsed.shards !== undefined) {
+      let outside: OutsideQueueEntry[] | undefined;
+      try {
+        const outcome = await runShardedBunTestInNodePlace({
+          ...identity,
+          shards: parsed.shards,
+          argv,
+          runtimeMaxSeconds: RUNTIME_MAX_SECONDS,
+          ...(parsed.wait ? { wait: parsed.wait } : {}),
+          onStart: () => {
+            commandStarted = true;
+          },
+          report,
+          wrapExecution: async (action) => {
+            const watch = heldNodeRun() === null ? await watchOutsideQueue() : null;
+            try {
+              return await action();
+            } finally {
+              outside = await watch?.stop();
+            }
+          },
+        });
+        if (outcome.status === 'refused') {
+          console.error(formatNotStartedLine(outcome.message));
+          return REFUSED_EXIT;
+        }
+        return outcome.exitCode;
+      } finally {
+        reportOutsideQueue(outside, report);
+      }
+    }
     /* Measured from the moment the command starts, not while it waits for its place. */
     let outside: OutsideQueueEntry[] | undefined;
     const execute: typeof runNodeRunCommand = async (...command) => {

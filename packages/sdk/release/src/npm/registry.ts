@@ -45,12 +45,25 @@ const VersionDocumentSchema = z.object({
     .optional(),
 });
 
-export async function inspectResolvedRegistryPackage(input: {
+export type RegistryVersionMetadataInspection =
+  | { readonly ready: false; readonly inspection: RegistryPackageInspection }
+  | {
+      readonly ready: true;
+      readonly tarballUrl: URL;
+      readonly integrity: string;
+    };
+
+/**
+ * Inspect only the lightweight `GET /<pkg>/<version>` JSON document without downloading the
+ * tarball bytes. Used by `waitForNpmVisibility` to avoid re-downloading an immutable tarball
+ * across polling ticks once its bytes have been verified.
+ */
+export async function inspectResolvedRegistryVersionMetadata(input: {
   readonly archive: ResolvedPackageArchive;
   readonly registryUrl: URL;
   readonly fetchImpl: NpmRegistryFetch;
   readonly signal: AbortSignal;
-}): Promise<RegistryPackageInspection> {
+}): Promise<RegistryVersionMetadataInspection> {
   const { subject } = input.archive;
   const id = `${subject.name}@${subject.version}`;
   const segment = encodeRegistryPackageSegment(subject.name);
@@ -64,14 +77,17 @@ export async function inspectResolvedRegistryPackage(input: {
     label: `npm version document for ${id}`,
   });
   if (metaResponse.status === 404) {
-    return RegistryPackageInspectionSchema.parse({
-      status: 'missing',
-      name: subject.name,
-      version: subject.version,
-      integrity: null,
-      tarballUrl: null,
-      detail: `${id} is not present in ${input.registryUrl.origin}`,
-    });
+    return {
+      ready: false,
+      inspection: RegistryPackageInspectionSchema.parse({
+        status: 'missing',
+        name: subject.name,
+        version: subject.version,
+        integrity: null,
+        tarballUrl: null,
+        detail: `${id} is not present in ${input.registryUrl.origin}`,
+      }),
+    };
   }
 
   const parsedMeta = VersionDocumentSchema.safeParse(metaResponse.data);
@@ -92,14 +108,17 @@ export async function inspectResolvedRegistryPackage(input: {
   const tarballRaw = meta.dist?.tarball;
   const integrityRaw = meta.dist?.integrity;
   if (!tarballRaw || !integrityRaw) {
-    return RegistryPackageInspectionSchema.parse({
-      status: 'metadata-only',
-      name: subject.name,
-      version: subject.version,
-      integrity: null,
-      tarballUrl: tarballRaw ?? null,
-      detail: `${id} metadata lacks dist.tarball or dist.integrity`,
-    });
+    return {
+      ready: false,
+      inspection: RegistryPackageInspectionSchema.parse({
+        status: 'metadata-only',
+        name: subject.name,
+        version: subject.version,
+        integrity: null,
+        tarballUrl: tarballRaw ?? null,
+        detail: `${id} metadata lacks dist.tarball or dist.integrity`,
+      }),
+    };
   }
   const tarballUrl = assertSameRegistryOriginUrl(
     tarballRaw,
@@ -108,25 +127,51 @@ export async function inspectResolvedRegistryPackage(input: {
   );
   const parsedIntegrity = Sha512IntegritySchema.safeParse(integrityRaw);
   if (!parsedIntegrity.success) {
-    return RegistryPackageInspectionSchema.parse({
-      status: 'tarball-mismatch',
-      name: subject.name,
-      version: subject.version,
-      integrity: null,
-      tarballUrl: tarballUrl.href,
-      detail: `${id} registry dist.integrity is not canonical sha512 SRI`,
-    });
+    return {
+      ready: false,
+      inspection: RegistryPackageInspectionSchema.parse({
+        status: 'tarball-mismatch',
+        name: subject.name,
+        version: subject.version,
+        integrity: null,
+        tarballUrl: tarballUrl.href,
+        detail: `${id} registry dist.integrity is not canonical sha512 SRI`,
+      }),
+    };
   }
   if (parsedIntegrity.data !== input.archive.integrity) {
-    return RegistryPackageInspectionSchema.parse({
-      status: 'tarball-mismatch',
-      name: subject.name,
-      version: subject.version,
-      integrity: parsedIntegrity.data,
-      tarballUrl: tarballUrl.href,
-      detail: `${id} registry integrity differs from sealed candidate archive`,
-    });
+    return {
+      ready: false,
+      inspection: RegistryPackageInspectionSchema.parse({
+        status: 'tarball-mismatch',
+        name: subject.name,
+        version: subject.version,
+        integrity: parsedIntegrity.data,
+        tarballUrl: tarballUrl.href,
+        detail: `${id} registry integrity differs from sealed candidate archive`,
+      }),
+    };
   }
+  return {
+    ready: true,
+    tarballUrl,
+    integrity: parsedIntegrity.data,
+  };
+}
+
+/**
+ * Download and verify the exact tarball bytes at `tarballUrl` against the sealed candidate.
+ */
+export async function verifyResolvedRegistryTarball(input: {
+  readonly archive: ResolvedPackageArchive;
+  readonly tarballUrl: URL;
+  readonly integrity: string;
+  readonly fetchImpl: NpmRegistryFetch;
+  readonly signal: AbortSignal;
+}): Promise<RegistryPackageInspection> {
+  const { subject } = input.archive;
+  const id = `${subject.name}@${subject.version}`;
+  const { tarballUrl, integrity } = input;
 
   let archiveResponse: Response;
   try {
@@ -155,7 +200,7 @@ export async function inspectResolvedRegistryPackage(input: {
       status: 'metadata-only',
       name: subject.name,
       version: subject.version,
-      integrity: parsedIntegrity.data,
+      integrity,
       tarballUrl: tarballUrl.href,
       detail: `${id} metadata exists but dist.tarball returned HTTP 404`,
     });
@@ -186,7 +231,7 @@ export async function inspectResolvedRegistryPackage(input: {
         status: 'tarball-mismatch',
         name: subject.name,
         version: subject.version,
-        integrity: parsedIntegrity.data,
+        integrity,
         tarballUrl: tarballUrl.href,
         detail: `${id} registry tarball is larger than sealed candidate (${input.archive.bytes} bytes)`,
       });
@@ -202,7 +247,7 @@ export async function inspectResolvedRegistryPackage(input: {
       status: 'tarball-mismatch',
       name: subject.name,
       version: subject.version,
-      integrity: parsedIntegrity.data,
+      integrity,
       tarballUrl: tarballUrl.href,
       detail: `${id} registry tarball bytes differ from sealed candidate archive`,
     });
@@ -212,9 +257,28 @@ export async function inspectResolvedRegistryPackage(input: {
     status: 'verified',
     name: subject.name,
     version: subject.version,
-    integrity: parsedIntegrity.data,
+    integrity,
     tarballUrl: tarballUrl.href,
     detail: `${id} matches sealed candidate archive bytes and integrity`,
+  });
+}
+
+export async function inspectResolvedRegistryPackage(input: {
+  readonly archive: ResolvedPackageArchive;
+  readonly registryUrl: URL;
+  readonly fetchImpl: NpmRegistryFetch;
+  readonly signal: AbortSignal;
+}): Promise<RegistryPackageInspection> {
+  const metadata = await inspectResolvedRegistryVersionMetadata(input);
+  if (!metadata.ready) {
+    return metadata.inspection;
+  }
+  return await verifyResolvedRegistryTarball({
+    archive: input.archive,
+    tarballUrl: metadata.tarballUrl,
+    integrity: metadata.integrity,
+    fetchImpl: input.fetchImpl,
+    signal: input.signal,
   });
 }
 

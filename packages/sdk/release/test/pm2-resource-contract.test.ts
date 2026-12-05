@@ -280,5 +280,47 @@ linuxTest(
         },
       }),
     ).rejects.toThrow('cgroup namespace/capture unavailable');
+    const transient = {
+      ...record,
+      pid: process.pid + 50_000,
+      parentPid: 1,
+      command: 'mount',
+      startId: '999999',
+    };
+    let transientCalls = 0;
+    const recovered = await capturePm2PredecessorResources(process.pid, {
+      ...captureReaders,
+      scopeSnapshot: async () => {
+        transientCalls += 1;
+        return transientCalls === 1
+          ? {
+              identity: f.proof.scope,
+              records: [record, transient],
+              listedPids: [record.pid, transient.pid],
+            }
+          : {
+              identity: f.proof.scope,
+              records: [record],
+              listedPids: [record.pid],
+            };
+      },
+    });
+    expect(transientCalls).toBe(2);
+    expect(recovered.foreignMembers).toEqual([]);
+    let persistentCalls = 0;
+    await expect(
+      capturePm2PredecessorResources(process.pid, {
+        ...captureReaders,
+        scopeSnapshot: async () => {
+          persistentCalls += 1;
+          return {
+            identity: f.proof.scope,
+            records: [record, transient],
+            listedPids: [record.pid, transient.pid],
+          };
+        },
+      }),
+    ).rejects.toThrow(`cgroup-unknown-member: ${transient.pid} (mount)`);
+    expect(persistentCalls).toBe(8);
   },
 );

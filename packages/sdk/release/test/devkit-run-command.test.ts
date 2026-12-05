@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { runDevkitCli } from '../src/devkit-cli.ts';
-import { parseRunArguments } from '../src/node/run-place-cli.ts';
+import { parseRunArguments } from '../src/node/run-place-args.ts';
 
 describe('host devkit run subcommand', () => {
   test('lists run in devkit --help and prints usage for devkit run --help', async () => {

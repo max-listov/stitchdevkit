@@ -178,19 +178,25 @@ export async function pauseStandsForRun(input: {
   report: (line: string) => void;
   records: string;
   runContext?: ReleaseMemoryPauseRunContext;
+  /** Stands already paused by an earlier incremental step in this same process. */
+  previouslyPaused?: readonly string[];
   /** Stop pausing additional stands as soon as this predicate returns true (incremental mode). */
   stopWhen?: () => Promise<boolean>;
   /** Abort signal checked before and between stand stops; restores already-paused stands on abort. */
   signal?: AbortSignal;
 }): Promise<{
   paused: string[];
+  newlyPaused: string[];
   restore: (options?: ReleaseMemoryPauseRestoreOptions) => Promise<void>;
 }> {
   const control = input.pm2 ?? systemPm2;
-  const candidates = await control.online(
-    input.memory.pausePm2.map((entry) => entry.name),
-  );
-  if (candidates.length === 0) return { paused: [], restore: async () => {} };
+  const prior = [...(input.previouslyPaused ?? [])];
+  const priorSet = new Set(prior);
+  const candidates = (
+    await control.online(input.memory.pausePm2.map((entry) => entry.name))
+  ).filter((name) => !priorSet.has(name));
+  if (candidates.length === 0)
+    return { paused: prior, newlyPaused: [], restore: async () => {} };
   input.signal?.throwIfAborted();
   const own = await observeProcessInstance(process.pid);
   if (own.state !== 'observed')
@@ -200,7 +206,8 @@ export async function pauseStandsForRun(input: {
   await mkdirExactMode(input.records, { mode, recursive: true });
   const pausedAt = new Date().toISOString();
 
-  const paused: string[] = [];
+  const paused: string[] = [...prior];
+  const newlyPaused: string[] = [];
   let currentPause: ReleaseMemoryPause | null = null;
   let currentContext: ReleaseMemoryPauseContext | null = null;
 
@@ -265,6 +272,7 @@ export async function pauseStandsForRun(input: {
 
   if (input.stopWhen === undefined) {
     paused.push(...candidates);
+    newlyPaused.push(...candidates);
     await persistCurrent();
     try {
       await control.stop(candidates);
@@ -279,7 +287,7 @@ export async function pauseStandsForRun(input: {
       await restoreOnFailure(describePauseInterruption(input.signal.reason));
       throw input.signal.reason;
     }
-    return { paused: [...paused], restore: runRestore };
+    return { paused: [...paused], newlyPaused: [...newlyPaused], restore: runRestore };
   }
 
   for (const name of candidates) {
@@ -290,6 +298,7 @@ export async function pauseStandsForRun(input: {
       throw input.signal.reason;
     }
     paused.push(name);
+    newlyPaused.push(name);
     await persistCurrent();
     try {
       await control.stop([name]);
@@ -319,7 +328,7 @@ export async function pauseStandsForRun(input: {
     throw input.signal.reason;
   }
 
-  return { paused: [...paused], restore: runRestore };
+  return { paused: [...paused], newlyPaused: [...newlyPaused], restore: runRestore };
 }
 
 /** Whether the recorded process still runs: the same process, gone, or not known. */

@@ -118,90 +118,99 @@ export async function runReleaseSmoke(
         `Packed suite version differs: ${suite.version} != ${packed.version}`,
       );
     }
-    const privateKeyPath = path.join(temporaryRoot, 'origin-private.pem');
-    const publicKeyPath = path.join(temporaryRoot, 'origin-public.pem');
-    await generateReleaseOriginIdentity({ privateKeyPath, publicKeyPath });
-    const sourceArchivePath = path.join(
-      temporaryRoot,
-      `stitchdevkit-source-${suite.version}.tar.gz`,
-    );
-    requireExitZero(
-      await runFiniteCommand({
-        argv: [
-          'git',
-          'archive',
-          '--format=tar.gz',
-          `--output=${sourceArchivePath}`,
-          'HEAD',
-        ],
+    const runSignedOriginRoundTrip = async () => {
+      const privateKeyPath = path.join(temporaryRoot, 'origin-private.pem');
+      const publicKeyPath = path.join(temporaryRoot, 'origin-public.pem');
+      await generateReleaseOriginIdentity({ privateKeyPath, publicKeyPath });
+      const sourceArchivePath = path.join(
+        temporaryRoot,
+        `stitchdevkit-source-${suite.version}.tar.gz`,
+      );
+      requireExitZero(
+        await runFiniteCommand({
+          argv: [
+            'git',
+            'archive',
+            '--format=tar.gz',
+            `--output=${sourceArchivePath}`,
+            'HEAD',
+          ],
+          cwd: root,
+          environment: 'ambient',
+          descendants: 'terminate-after-leader',
+          output: { capture: { maxBytes: DIAGNOSTIC_MAX_BYTES } },
+          timeoutMs: SMOKE_COMMAND_TIMEOUT_MS,
+        }),
+        'git archive HEAD',
+      );
+      const publishedAt = new Date();
+      const staged = await stageReleaseOrigin({
+        originRoot: path.join(temporaryRoot, 'origin'),
+        suiteManifestPath: packed.manifestPath,
+        sourceArchivePath,
+        privateKeyPem: await readReleaseOriginPrivateKey(privateKeyPath),
+        producerId: 'release-smoke',
+        publishedAt: publishedAt.toISOString(),
+        expiresAt: new Date(
+          publishedAt.getTime() + 90 * 24 * 60 * 60 * 1000,
+        ).toISOString(),
+        retentionUntil: new Date(
+          publishedAt.getTime() + 365 * 24 * 60 * 60 * 1000,
+        ).toISOString(),
+      });
+      await promoteReleaseOrigin({
+        originRoot: path.join(temporaryRoot, 'origin'),
+        stagedManifestPath: staged.stagedManifestPath,
+        publicKeyPem: await readReleaseOriginPublicKey(publicKeyPath),
+      });
+      const backupRoot = path.join(temporaryRoot, 'origin-restored');
+      await cp(path.join(temporaryRoot, 'origin'), backupRoot, { recursive: true });
+      const origin = await readReleaseOrigin({
+        originRoot: backupRoot,
+        publicKeyPem: await readReleaseOriginPublicKey(publicKeyPath),
+        version: suite.version,
+        expectedSuiteDigest: suite.suiteDigest,
+      });
+      if (origin.status !== 'ok') {
+        throw new Error(`Restored internal origin is ${origin.status}`);
+      }
+      const originSuite = await materializeReleaseOriginSuite({
+        destination: path.join(temporaryRoot, 'origin-suite'),
+        manifest: origin.manifest,
+        objectPaths: origin.objectPaths,
+      });
+      await verifyDevKitSuite(originSuite.manifestPath);
+      const originSource = await materializeReleaseOriginSource({
+        destination: path.join(temporaryRoot, 'origin-source.tar.gz'),
+        manifest: origin.manifest,
+        objectPaths: origin.objectPaths,
+      });
+      const listing = await runFiniteCommand({
+        argv: ['tar', '-tzf', originSource.sourceArchivePath],
         cwd: root,
         environment: 'ambient',
         descendants: 'terminate-after-leader',
-        output: { capture: { maxBytes: DIAGNOSTIC_MAX_BYTES } },
+        output: { capture: { maxBytes: ARCHIVE_LISTING_MAX_BYTES } },
         timeoutMs: SMOKE_COMMAND_TIMEOUT_MS,
-      }),
-      'git archive HEAD',
-    );
-    const publishedAt = new Date();
-    const staged = await stageReleaseOrigin({
-      originRoot: path.join(temporaryRoot, 'origin'),
-      suiteManifestPath: packed.manifestPath,
-      sourceArchivePath,
-      privateKeyPem: await readReleaseOriginPrivateKey(privateKeyPath),
-      producerId: 'release-smoke',
-      publishedAt: publishedAt.toISOString(),
-      expiresAt: new Date(publishedAt.getTime() + 90 * 24 * 60 * 60 * 1000).toISOString(),
-      retentionUntil: new Date(
-        publishedAt.getTime() + 365 * 24 * 60 * 60 * 1000,
-      ).toISOString(),
-    });
-    await promoteReleaseOrigin({
-      originRoot: path.join(temporaryRoot, 'origin'),
-      stagedManifestPath: staged.stagedManifestPath,
-      publicKeyPem: await readReleaseOriginPublicKey(publicKeyPath),
-    });
-    const backupRoot = path.join(temporaryRoot, 'origin-restored');
-    await cp(path.join(temporaryRoot, 'origin'), backupRoot, { recursive: true });
-    const origin = await readReleaseOrigin({
-      originRoot: backupRoot,
-      publicKeyPem: await readReleaseOriginPublicKey(publicKeyPath),
-      version: suite.version,
-      expectedSuiteDigest: suite.suiteDigest,
-    });
-    if (origin.status !== 'ok') {
-      throw new Error(`Restored internal origin is ${origin.status}`);
-    }
-    const originSuite = await materializeReleaseOriginSuite({
-      destination: path.join(temporaryRoot, 'origin-suite'),
-      manifest: origin.manifest,
-      objectPaths: origin.objectPaths,
-    });
-    await verifyDevKitSuite(originSuite.manifestPath);
-    const originSource = await materializeReleaseOriginSource({
-      destination: path.join(temporaryRoot, 'origin-source.tar.gz'),
-      manifest: origin.manifest,
-      objectPaths: origin.objectPaths,
-    });
-    const listing = await runFiniteCommand({
-      argv: ['tar', '-tzf', originSource.sourceArchivePath],
-      cwd: root,
-      environment: 'ambient',
-      descendants: 'terminate-after-leader',
-      output: { capture: { maxBytes: ARCHIVE_LISTING_MAX_BYTES } },
-      timeoutMs: SMOKE_COMMAND_TIMEOUT_MS,
-    });
-    requireExitZero(listing, 'tar -tzf origin source archive');
-    const archivedFiles = commandText(listing, 'stdout', { trim: true });
-    if (!archivedFiles.split('\n').includes('package.json')) {
-      throw new Error('Internal origin source snapshot has no root package.json');
-    }
-    if (options.packagedConsumer !== false) {
-      await runPackagedConsumerSmoke({
-        consumerRoot: path.join(temporaryRoot, 'consumer'),
-        outputRoot,
-        version: suite.version,
-        ...(options.stitchkit === undefined ? {} : { stitchkit: options.stitchkit }),
       });
+      requireExitZero(listing, 'tar -tzf origin source archive');
+      const archivedFiles = commandText(listing, 'stdout', { trim: true });
+      if (!archivedFiles.split('\n').includes('package.json')) {
+        throw new Error('Internal origin source snapshot has no root package.json');
+      }
+      return { originSuite, backupRoot, publicKeyPath };
+    };
+
+    if (options.packagedConsumer !== false) {
+      const [{ originSuite, backupRoot, publicKeyPath }] = await Promise.all([
+        runSignedOriginRoundTrip(),
+        runPackagedConsumerSmoke({
+          consumerRoot: path.join(temporaryRoot, 'consumer'),
+          outputRoot,
+          version: suite.version,
+          ...(options.stitchkit === undefined ? {} : { stitchkit: options.stitchkit }),
+        }),
+      ]);
       if (options.suiteUpdate !== false)
         await runPackagedCliSuiteSmoke({
           installedRoot: path.join(temporaryRoot, 'consumer/scripts/release'),
@@ -209,6 +218,8 @@ export async function runReleaseSmoke(
           originRoot: backupRoot,
           trustKeyPath: publicKeyPath,
         });
+    } else {
+      await runSignedOriginRoundTrip();
     }
     console.log(
       options.packagedConsumer === false

@@ -3,8 +3,8 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { runProcess } from '../../../../test/fixtures/run-process.ts';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
+import { cgroupMemoryLimitMb } from '../../src/cgroup-memory-limit.ts';
 import {
-  cgroupMemoryLimitMb,
   countTestFiles,
   decideWorkers,
   UNBOUNDED_WORKER_CAP,

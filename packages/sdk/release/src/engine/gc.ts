@@ -5,6 +5,7 @@ import { writeFileAtomic } from 'stitchkit/files';
 import { mkdirExactMode, readTextOrNull } from '../../../src/index.ts';
 import { publishMaintenanceEvidenceReference } from '../node/release/maintenance-evidence.ts';
 import type { CapacityRetentionPlan } from '../release/capacity-retention-contract.ts';
+import type { CleanupReport } from './cleanup-schema.ts';
 import { CleanupReportSchema } from './cleanup-schema.ts';
 import { ReleaseGcRemovalError, ReleaseGcYieldError } from './gc-control.ts';
 import { type ReleaseGcIntent, ReleaseGcIntentSchema } from './gc-status.ts';
@@ -131,6 +132,19 @@ export async function scheduleReleaseGc(options: ReleaseOptions, abandonedSha?: 
   });
 }
 
+type FreshGcPassOutcome =
+  | { kind: 'completed'; report: CleanupReport }
+  | { kind: 'deferred'; report: CleanupReport }
+  | { kind: 'failed'; error: unknown };
+
+function intentResumesPlan(intent: ReleaseGcIntent): boolean {
+  return (
+    intent.plan !== null &&
+    intent.status !== 'failed' &&
+    !intent.failure?.includes('stale-plan')
+  );
+}
+
 /**
  * Run every scheduled maintenance intent, and let a failure end the run rather
  * than the loop.
@@ -146,6 +160,14 @@ export async function scheduleReleaseGc(options: ReleaseOptions, abandonedSha?: 
  * three intents pending since the previous evening beside one permanently
  * failing with `stale-plan`, on the machine whose disk pressure was what they
  * had been requested for.
+ *
+ * Fresh intents sharing the same `abandonedSha` without a pinned `resumePlan`
+ * observe the same on-disk generation set in one invocation: once the first
+ * fresh pass finishes (completed, deferred or failed on the same inventory/worktree
+ * state), subsequent matching fresh intents settle from that pass's outcome
+ * without re-reading multi-gigabyte release trees again. Intents that carry a
+ * pinned `resumePlan` run first so an interrupted queue resumes its exact plan
+ * before any fresh pass runs.
  *
  * The caller still learns. The failure is thrown after the loop, so a single
  * scheduled intent behaves exactly as it did before.
@@ -173,8 +195,17 @@ export async function runPendingReleaseGc(options: ReleaseOptions): Promise<void
     console.log('→ release GC: no pending intent');
     return;
   }
+  /* Resume interrupted durable plans before starting fresh passes over the same tree. */
+  pending.sort((left, right) => {
+    const leftResume = intentResumesPlan(left.value) ? 0 : 1;
+    const rightResume = intentResumesPlan(right.value) ? 0 : 1;
+    return leftResume - rightResume;
+  });
   const failures: unknown[] = [];
+  const freshPassOutcomes = new Map<string, FreshGcPassOutcome>();
   for (const intent of pending) {
+    const dropsPlan =
+      intent.value.status === 'failed' || intent.value.failure?.includes('stale-plan');
     let running = ReleaseGcIntentSchema.parse({
       ...intent.value,
       status: 'running',
@@ -195,45 +226,53 @@ export async function runPendingReleaseGc(options: ReleaseOptions): Promise<void
        * run refused. The reclaim is still worth doing, against what is there
        * now and by the rules that apply now.
        */
-      ...(intent.value.status === 'failed' || intent.value.failure?.includes('stale-plan')
-        ? { plan: null }
-        : {}),
+      ...(dropsPlan ? { plan: null } : {}),
     });
+    const freshKey = running.plan === null ? (running.abandonedSha ?? '') : null;
+    const cachedFresh = freshKey === null ? undefined : freshPassOutcomes.get(freshKey);
     await writeIntent(intent.path, running);
     try {
-      /* tolerates: a previous receipt that cannot be read; it only hints at the previous plan, so no hint is the answer. */
-      const previousReceipt = await readFile(
-        path.join(layout.gcReceiptsRoot, `${options.sha}.json`),
-        'utf8',
-      )
-        .then((raw) => ReleaseGcIntentSchema.safeParse(JSON.parse(raw)))
-        .then((parsed) => (parsed.success ? parsed.data : null))
-        .catch(() => null);
-      const report = await cleanupReleases(
-        options,
-        {
-          resumePlan: running.plan ?? undefined,
-          previousPlan: previousReceipt?.report?.capacityPlan ?? undefined,
-          planned: async (plan: CapacityRetentionPlan) => {
-            if (running.plan && running.plan.planId !== plan.planId) {
-              throw new Error('Release GC attempted to replace its durable plan');
-            }
-            running = ReleaseGcIntentSchema.parse({ ...running, plan });
-            await writeIntent(intent.path, running);
+      let report: CleanupReport;
+      if (cachedFresh !== undefined) {
+        if (cachedFresh.kind === 'failed') {
+          throw cachedFresh.error;
+        }
+        report = cachedFresh.report;
+      } else {
+        /* tolerates: a previous receipt that cannot be read; it only hints at the previous plan, so no hint is the answer. */
+        const previousReceipt = await readFile(
+          path.join(layout.gcReceiptsRoot, `${options.sha}.json`),
+          'utf8',
+        )
+          .then((raw) => ReleaseGcIntentSchema.safeParse(JSON.parse(raw)))
+          .then((parsed) => (parsed.success ? parsed.data : null))
+          .catch(() => null);
+        report = await cleanupReleases(
+          options,
+          {
+            resumePlan: running.plan ?? undefined,
+            previousPlan: previousReceipt?.report?.capacityPlan ?? undefined,
+            planned: async (plan: CapacityRetentionPlan) => {
+              if (running.plan && running.plan.planId !== plan.planId) {
+                throw new Error('Release GC attempted to replace its durable plan');
+              }
+              running = ReleaseGcIntentSchema.parse({ ...running, plan });
+              await writeIntent(intent.path, running);
+            },
+            transition: async (transition) => {
+              running = ReleaseGcIntentSchema.parse({
+                ...running,
+                transitions: [
+                  ...running.transitions,
+                  { ...transition, observedAt: new Date().toISOString() },
+                ],
+              });
+              await writeIntent(intent.path, running);
+            },
           },
-          transition: async (transition) => {
-            running = ReleaseGcIntentSchema.parse({
-              ...running,
-              transitions: [
-                ...running.transitions,
-                { ...transition, observedAt: new Date().toISOString() },
-              ],
-            });
-            await writeIntent(intent.path, running);
-          },
-        },
-        running.abandonedSha ?? undefined,
-      );
+          running.abandonedSha ?? undefined,
+        );
+      }
       /*
        * A run that decided nothing has not done the work, and saying so is the
        * whole difference between waiting and being finished. The condition is
@@ -243,6 +282,9 @@ export async function runPendingReleaseGc(options: ReleaseOptions): Promise<void
        * bound work that cannot be planned and this work has not been tried.
        */
       if (report.capacityPlan?.status === 'ambiguous-owner') {
+        if (freshKey !== null && cachedFresh === undefined) {
+          freshPassOutcomes.set(freshKey, { kind: 'deferred', report });
+        }
         console.log(
           '→ release GC deferred: ownership of this node is unregistered, so nothing on the disk could be judged ours; register the deployment and run it again',
         );
@@ -259,6 +301,9 @@ export async function runPendingReleaseGc(options: ReleaseOptions): Promise<void
           }),
         );
         continue;
+      }
+      if (freshKey !== null && cachedFresh === undefined) {
+        freshPassOutcomes.set(freshKey, { kind: 'completed', report });
       }
       const completedAt = new Date().toISOString();
       const completed = ReleaseGcIntentSchema.parse({
@@ -295,7 +340,10 @@ export async function runPendingReleaseGc(options: ReleaseOptions): Promise<void
           }),
         );
         console.log('→ release GC yielded to a waiting release; intent remains pending');
-        continue;
+        break;
+      }
+      if (freshKey !== null && cachedFresh === undefined) {
+        freshPassOutcomes.set(freshKey, { kind: 'failed', error });
       }
       await writeIntent(
         intent.path,

@@ -110,12 +110,22 @@ async function inventoryRelease(
   };
 }
 
-/** The retention artifact of every release root, measured concurrently or taken from the durable index. */
+/**
+ * The retention artifact of every release root, measured one root at a time or taken from the
+ * durable index so background GC never holds multiple full-tree hardlink maps and concurrent
+ * file-hash waves in memory at once on memory-constrained hosts.
+ */
 export function inventoryReleaseRoots(run: CleanupRun): Promise<RetentionArtifact[]> {
   return measureInventoryClass(
     run,
     'release-root',
-    () => Promise.all(run.releases.map((release) => inventoryRelease(run, release))),
+    async () => {
+      const artifacts: RetentionArtifact[] = [];
+      for (const release of run.releases) {
+        artifacts.push(await inventoryRelease(run, release));
+      }
+      return artifacts;
+    },
     (artifacts) => ({
       artifacts: artifacts.length,
       bytes: artifacts.reduce((total, artifact) => total + artifact.bytes, 0),

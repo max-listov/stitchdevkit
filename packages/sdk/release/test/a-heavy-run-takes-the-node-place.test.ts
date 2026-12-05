@@ -16,7 +16,8 @@ import {
   withNodeRunPlace,
 } from '../src/node/run-place.ts';
 import { type NodeRunPlace, takeNodeRunPlace } from '../src/node/run-place-acquire.ts';
-import { parseRunArguments, runNodePlaceCli } from '../src/node/run-place-cli.ts';
+import { parseRunArguments } from '../src/node/run-place-args.ts';
+import { runNodePlaceCli } from '../src/node/run-place-cli.ts';
 import { runInNodePlace } from '../src/node/run-place-command.ts';
 import { runStepPlanInNodePlace } from '../src/node/run-step-plan.ts';
 import { manualInterrupts } from './fixtures/run-interrupts.ts';

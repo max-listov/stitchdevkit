@@ -2,6 +2,15 @@
 
 This register records every breaking change between published minor versions of `stitchdevkit`.
 
+## 0.302.0 → 0.303.0
+
+Adds opt-in parallel wave execution to `devkit-run --plan` (`run-step-plan/v1` `wave` and `maxConcurrency`) and `devkit-verify --gate` (`.devkit/gate.json` `steps`, `sharedInputs`, `maxConcurrency` and component-scoped step reuse with fail-closed `QualityWitness` attribution), plus built-in `bun test` file sharding (`--shards <N|auto>`) in `devkit-run` / `devkit run`. Fully additive and backward-compatible for ordinary callers and existing `.devkit/gate.json` / `run-step-plan/v1` declarations; strict custom parsers of gate attestations or step plans should review the additive fields below.
+
+| Area | Now | What to do when upgrading |
+|---|---|---|
+| `GateAttestationSchema` (schema 3, `.devkit/gates.json`) | Adds optional `stepResults?: GateStepResult[]` emitted when `.devkit/gate.json` declares `steps`; omitted for legacy `commands`-only gate files | Accept optional `stepResults` in any custom `z.strictObject` reader of `.devkit/gates.json`; consumers reading through `stitchdevkit` need no changes |
+| `RunStepPlanSchema` (`run-step-plan/v1`) and `.devkit/gate.json` | Accepts optional `maxConcurrency` (integer `1..32`) and per-step `wave` (integer `1..1000`, non-decreasing, all-or-none); `.devkit/gate.json` also accepts `steps` (with optional `inputs` globs) and `sharedInputs` | Existing sequential plans and `commands`-only `.devkit/gate.json` files continue to work unchanged; strict custom validators of `run-step-plan/v1` should allow optional `maxConcurrency` and `steps[].wave` |
+
 ## 0.301.0 → 0.302.0
 
 Exports the macOS desktop offline-start primitives and one-call smoke runner (`OFFLINE_SANDBOX_PROFILE`, `offlineSandboxArgv`, `assertOfflineProfileHolds`, `smokeDesktopApplication`, `DesktopReleaseHost`, `DesktopStep`, `DesktopStepResult`, `DesktopStepRunner`) from `stitchdevkit/release`, adds `desktop smoke --app <path.app>` and optional `cwd` on `DesktopSmokeCommand`, retries pre-first-success `HTTP 404` responses in `watchWorkflowRun`, and hardens `stitchdevkit/release/desktop-dev` with write-only FIFO reader probing, `open -g`, load-failure diagnosis in `status`, surviving app settlement, and an FSEvents drop Vite plugin. Additive for ordinary callers; strict tests or parsers inspecting `desktop-dev` internals should review the five observable changes below.

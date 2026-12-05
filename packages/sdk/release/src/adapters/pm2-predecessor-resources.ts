@@ -82,6 +82,35 @@ function changedRecords(before: ResourceProcess[], after: ResourceProcess[]) {
   ];
 }
 /**
+ * Retryable pre-stop census mismatch during initial predecessor capture: a short-lived foreign
+ * helper (such as PM2 7.1+ SysMetrics `df`/`mount` probes) may appear in the inherited cgroup
+ * between baseline creation and census, while the frozen `foreign` baseline never widens.
+ */
+class ScopeUnknownMembersChanged extends Error {
+  constructor(readonly refusalMessage: string) {
+    super(refusalMessage);
+  }
+}
+
+function unknownScopeMembersMessage(
+  snapshot: Pick<ResourceScopeSnapshot, 'listedPids' | 'records'>,
+  allowed: ReadonlyMap<number, string>,
+): string | null {
+  const unknown: string[] = [];
+  for (const pid of snapshot.listedPids) {
+    const record = snapshot.records.find((one) => one.pid === pid);
+    if (!record) unknown.push(`${pid} (gone)`);
+    else if (allowed.get(pid) !== record.startId)
+      unknown.push(`${pid} (${record.command})`);
+  }
+  if (unknown.length === 0) return null;
+  const named = unknown.slice(0, REPORTED_MEMBERS);
+  if (unknown.length > REPORTED_MEMBERS)
+    named.push(`${unknown.length - REPORTED_MEMBERS} more`);
+  return `cgroup-unknown-member: ${named.join(', ')}`;
+}
+
+/**
  * Refuses a scope that holds a process none of `allowed` names, and names those processes: a
  * member nobody can name is a refusal nobody can act on. A listed PID whose record is already gone
  * is still an unproven birth and is named so; it cannot be silently skipped.
@@ -90,18 +119,8 @@ function refuseUnknownScopeMembers(
   snapshot: Pick<ResourceScopeSnapshot, 'listedPids' | 'records'>,
   allowed: ReadonlyMap<number, string>,
 ): void {
-  const unknown: string[] = [];
-  for (const pid of snapshot.listedPids) {
-    const record = snapshot.records.find((one) => one.pid === pid);
-    if (!record) unknown.push(`${pid} (gone)`);
-    else if (allowed.get(pid) !== record.startId)
-      unknown.push(`${pid} (${record.command})`);
-  }
-  if (unknown.length === 0) return;
-  const named = unknown.slice(0, REPORTED_MEMBERS);
-  if (unknown.length > REPORTED_MEMBERS)
-    named.push(`${unknown.length - REPORTED_MEMBERS} more`);
-  refusePm2Resource(`cgroup-unknown-member: ${named.join(', ')}`);
+  const refusal = unknownScopeMembersMessage(snapshot, allowed);
+  if (refusal !== null) refusePm2Resource(refusal);
 }
 
 function assertScopeInventory(
@@ -112,7 +131,8 @@ function assertScopeInventory(
   const allowed = new Map(
     [...owned, ...baseline].map((record) => [record.pid, record.startId]),
   );
-  refuseUnknownScopeMembers(snapshot, allowed);
+  const refusal = unknownScopeMembersMessage(snapshot, allowed);
+  if (refusal !== null) throw new ScopeUnknownMembersChanged(refusal);
   if (
     owned.some(
       (record) =>
@@ -148,6 +168,12 @@ export async function capturePm2PredecessorResources(
     try {
       return await captureOnce(pid, readers, scope, foreign);
     } catch (error) {
+      if (error instanceof ScopeUnknownMembersChanged) {
+        if (attempt === CAPTURE_ATTEMPTS) refusePm2Resource(error.refusalMessage);
+        // sleeps: allow a short-lived foreign scope child to exit before re-checking the frozen baseline.
+        await delay(CAPTURE_RETRY_MS);
+        continue;
+      }
       if (!(error instanceof ResourceForestChanged)) throw error;
       for (const record of error.changed)
         changed.set(`${record.pid}:${record.startId}`, record);

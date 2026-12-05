@@ -1,6 +1,6 @@
 {
   "name": "stitchdevkit-workspace",
-  "version": "0.302.0",
+  "version": "0.303.0",
   "private": true,
   "type": "module",
   "packageManager": "bun@1.4.5",
@@ -10,7 +10,7 @@
   "scripts": {
     "check": "devkit-run --label stitchdevkit-check --kind quality --memory-mb 4096 -- sh -c 'rm -rf .tsbuildinfo && bun run --workspaces --sequential check && tsc -p tsconfig.json --noEmit'",
     "test": "devkit-run --label stitchdevkit-test --kind test -- bun scripts/coverage-floor.ts",
-    "test:workspaces": "devkit-run --label stitchdevkit-test-workspaces --kind test -- sh -c 'bun run --workspaces --sequential test && bun test --isolate ./test/*.test.ts'",
+    "test:workspaces": "devkit-run --label stitchdevkit-test-workspaces --kind test --shards auto -- bun test --isolate packages/sdk test",
     "lint": "biome check --error-on-warnings .",
     "lint:format": "biome check --linter-enabled=false --error-on-warnings .",
     "lint:fix": "biome check --write --error-on-warnings .",

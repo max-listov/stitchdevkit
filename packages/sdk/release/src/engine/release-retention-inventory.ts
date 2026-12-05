@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import type { Stats } from 'node:fs';
 import { lstat, readdir, readlink, realpath } from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import { z } from 'zod';
 import {
@@ -14,8 +15,17 @@ import {
 
 const MAX_DIRECTORY_DEPTH = 1_024;
 const MAX_ENTRIES = 1_000_000;
-/** Leaves read and hashed at once; enough to keep a disk queue full, bounded for memory. */
-const CONTENT_CONCURRENCY = 32;
+const LOW_MEMORY_HOST_BYTES = 6 * 1024 * 1024 * 1024;
+
+/**
+ * Leaves read and hashed at once, bounded for background housekeeping memory and page-cache
+ * pressure (especially on 4 GiB production hosts).
+ */
+export function releaseInventoryContentConcurrency(
+  totalMemoryBytes: number = os.totalmem(),
+): number {
+  return totalMemoryBytes <= LOW_MEMORY_HOST_BYTES ? 4 : 8;
+}
 
 export const ReleaseRetentionInventoryFailureCodeSchema = z.enum([
   'root-ambiguous',
@@ -75,8 +85,17 @@ type Hardlink = { size: number; nlink: number; occurrences: number };
 export async function measureReleaseTree(
   root: string,
   mode: 'strict' | 'live-pinned' = 'strict',
-  options: { assertContinue?: () => Promise<void>; batchEntries?: number } = {},
+  options: {
+    assertContinue?: () => Promise<void>;
+    batchEntries?: number;
+    contentConcurrency?: number;
+  } = {},
 ): Promise<ReleaseTreeInventory> {
+  const contentConcurrency =
+    options.contentConcurrency ?? releaseInventoryContentConcurrency();
+  if (!Number.isInteger(contentConcurrency) || contentConcurrency < 1) {
+    throw new Error('release-retention-inventory-concurrency-invalid');
+  }
   const requestedRoot = path.resolve(root);
   /*
    * A root is measured under its canonical path, and only a root that *is* a
@@ -274,12 +293,12 @@ export async function measureReleaseTree(
      * entries took 66 s, and the same walk over a release root was most of the
      * minutes post-release housekeeping spent.
      */
-    for (let start = 0; start < beforeNames.length; start += CONTENT_CONCURRENCY) {
+    for (let start = 0; start < beforeNames.length; start += contentConcurrency) {
       /* Every entry settles first, so a refusal is the first one in canonical order,
        * not whichever read happened to fail soonest. */
       const settled = await Promise.allSettled(
         beforeNames
-          .slice(start, start + CONTENT_CONCURRENCY)
+          .slice(start, start + contentConcurrency)
           .map((name) => inspectEntry(path.join(directory, name))),
       );
       for (const outcome of settled) {

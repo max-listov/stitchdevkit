@@ -228,44 +228,52 @@ export async function runPackagedConsumerSmoke(input: {
     expectedName: 'stitchdevkit',
     expectedVersion: input.version,
   });
-  await runPackagedSingleArtifactSmoke({
-    /* Inside the root the caller owns: a sibling outlived a smoke given a root of its own. */
-    consumerRoot: path.join(input.consumerRoot, 'single-artifact'),
-    archivePath,
-  });
-  await writeReleaseFixture(input, releaseRoot, archivePath);
-  // This install has no separately installed Wire client.
-  await runPackagedCliSmoke(releaseRoot);
-  const releaseMetadata = await probePackedPackage(releaseRoot);
-  /* A sibling, not a child, of the consumer: the node's service sockets under it must fit 103 bytes. */
   const hostRoot = path.join(path.dirname(input.consumerRoot), 'h');
-  await withPackagedRuntimeOwnerSmoke(
-    { hostRoot, releaseRoot },
-    async (runtimeOwnerSmoke) => {
-      assertPackedBinaries(releaseMetadata);
-      await smokeHostInstall(releaseRoot, hostRoot, runtimeOwnerSmoke);
-      /*
-       * The node prefix installed for this run lives under the consumer, and it is
-       * runtime state rather than consumer source: on Darwin it is the whole home
-       * layout — measured at ~4000 files and 124 MB, including the live resident and
-       * its three sockets. Indexing it put git in the way of a directory being
-       * written underneath it, `git add .` was killed outright, and the fixture lost
-       * its only purpose: a small committed consumer. On Linux it was merely cheap
-       * enough not to notice.
-       */
-      await writeFile(path.join(input.consumerRoot, '.gitignore'), 'host-root/\n');
-    },
-  );
+  const [, releaseMetadata] = await Promise.all([
+    runPackagedSingleArtifactSmoke({
+      /* Inside the root the caller owns: a sibling outlived a smoke given a root of its own. */
+      consumerRoot: path.join(input.consumerRoot, 'single-artifact'),
+      archivePath,
+    }),
+    (async () => {
+      await writeReleaseFixture(input, releaseRoot, archivePath);
+      // This install has no separately installed Wire client.
+      const [, metadata] = await Promise.all([
+        runPackagedCliSmoke(releaseRoot),
+        probePackedPackage(releaseRoot),
+      ]);
+      await withPackagedRuntimeOwnerSmoke(
+        { hostRoot, releaseRoot },
+        async (runtimeOwnerSmoke) => {
+          assertPackedBinaries(metadata);
+          await smokeHostInstall(releaseRoot, hostRoot, runtimeOwnerSmoke);
+          /*
+           * The node prefix installed for this run lives under the consumer, and it is
+           * runtime state rather than consumer source: on Darwin it is the whole home
+           * layout — measured at ~4000 files and 124 MB, including the live resident and
+           * its three sockets. Indexing it put git in the way of a directory being
+           * written underneath it, `git add .` was killed outright, and the fixture lost
+           * its only purpose: a small committed consumer. On Linux it was merely cheap
+           * enough not to notice.
+           */
+          await writeFile(path.join(input.consumerRoot, '.gitignore'), 'host-root/\n');
+        },
+      );
+      return metadata;
+    })(),
+  ]);
   await commitConsumerFixture(input.consumerRoot);
-  const output = await runSmokeCommand({
-    command: 'bun',
-    args: ['scripts/release/runner.ts'],
-    cwd: input.consumerRoot,
-  });
+  const [output] = await Promise.all([
+    runSmokeCommand({
+      command: 'bun',
+      args: ['scripts/release/runner.ts'],
+      cwd: input.consumerRoot,
+    }),
+    typecheckPackagedConsumer(releaseRoot),
+  ]);
   if (!output.includes('"releaseProjectDefinable":true')) {
     throw new Error(`Packaged runner returned unexpected evidence: ${output}`);
   }
-  await typecheckPackagedConsumer(releaseRoot);
   const wireVersion: unknown = releaseMetadata.dependencies?.['@stitchwire/client'];
   if (typeof wireVersion !== 'string')
     throw new Error('Packed release package does not declare its StitchWire client');

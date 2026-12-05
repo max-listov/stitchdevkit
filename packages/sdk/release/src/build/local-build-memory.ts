@@ -152,6 +152,8 @@ interface PendingCommand {
   waitingSince: number | null;
   /** The time waited for memory in earlier spells, ended by a wait for a command's turn. */
   waitedForMemoryMs: number;
+  /** Whether pausing declared release-memory stands was already attempted for this command. */
+  reclaimAttempted: boolean;
   input: StageOperatorInput;
   execute(input: StageOperatorInput): Promise<void>;
   resolve(): void;
@@ -218,6 +220,78 @@ function roomBeside(ledger: RunningLedger, measured: LocalMemoryMeasurement): nu
   );
 }
 
+async function resolveRequiredBytes(
+  command: StageOperatorInput,
+  declaredPolicy: () => Promise<BuildResourcePolicy | null>,
+): Promise<number | null> {
+  const limits =
+    command.buildResourceLimits === undefined
+      ? undefined
+      : BuildResourceLimitsSchema.parse(command.buildResourceLimits);
+  if (!command.buildResourceClass && limits?.memoryMb !== undefined)
+    return limits.memoryMb * 1024 * 1024;
+  if (!command.buildResourceClass && !limits) return null;
+  const declared = await declaredPolicy();
+  if (declared)
+    return (
+      resolveBuildResourceLimits(declared, command.buildResourceClass, limits).resource
+        .memoryMb *
+      1024 *
+      1024
+    );
+  if (command.buildResourceClass)
+    throw new LocalBuildMemoryRefusedError({
+      reason: 'class-policy-unavailable',
+      requiredBytes: null,
+      measurement: null,
+      command: command.command,
+    });
+  return null;
+}
+
+async function tryReclaimIdleHeadroom(input: {
+  pending: PendingCommand[];
+  owed: PendingCommand | null;
+  measured: LocalMemoryMeasurement;
+  reclaimMemory: NonNullable<
+    Parameters<typeof createLocalBuildMemoryAdmission>[0]
+  >['reclaimMemory'];
+  clearOwed: (request: PendingCommand) => void;
+}): Promise<'reclaimed' | 'error' | 'none'> {
+  if (!input.reclaimMemory) return 'none';
+  const candidate =
+    input.owed && input.pending.includes(input.owed)
+      ? input.owed
+      : (input.pending[0] ?? null);
+  if (
+    candidate === null ||
+    candidate.signal?.aborted ||
+    candidate.reclaimAttempted ||
+    candidate.requiredBytes === null ||
+    candidate.requiredBytes <= input.measured.availableMemoryBytes
+  ) {
+    return 'none';
+  }
+  candidate.reclaimAttempted = true;
+  try {
+    const reclaimed = await input.reclaimMemory({
+      requiredBytes: candidate.requiredBytes,
+      measured: input.measured,
+      ...(candidate.signal ? { signal: candidate.signal } : {}),
+    });
+    return reclaimed ? 'reclaimed' : 'none';
+  } catch (error) {
+    const index = input.pending.indexOf(candidate);
+    if (index >= 0) {
+      input.pending.splice(index, 1);
+      input.clearOwed(candidate);
+      candidate.detach();
+      candidate.reject(error);
+    }
+    return 'error';
+  }
+}
+
 /**
  * Admit each command as soon as its declared memory fits beside the running ones, measuring
  * when a command arrives and when one ends.
@@ -250,6 +324,16 @@ export function createLocalBuildMemoryAdmission(
      * refused, because no order of the commands gives it that.
      */
     nodeRunPlace?: { memoryLimitBytes: number | null } | null;
+    /**
+     * Optional callback invoked outside a node run place before refusing an idle command for
+     * insufficient memory (for example pausing `release-memory.json` stands). Returns `true`
+     * when memory was reclaimed and admission should re-measure; `false` proceeds to refusal.
+     */
+    reclaimMemory?: (input: {
+      requiredBytes: number;
+      measured: LocalMemoryMeasurement;
+      signal?: AbortSignal;
+    }) => Promise<boolean>;
   } = {},
 ): LocalBuildMemoryAdmission {
   const place = input.nodeRunPlace === undefined ? heldPlace() : input.nodeRunPlace;
@@ -262,6 +346,7 @@ export function createLocalBuildMemoryAdmission(
   };
   const measure = input.measure ?? measureLocalBuildMemory;
   const report = input.report ?? reportLocalBuildMemoryAdmission;
+  const reclaimMemory = input.reclaimMemory;
   const readPolicy =
     input.readPolicy ??
     (() => resolveHostAppsProfileFile({}).then(readBuildResourcePolicy));
@@ -282,31 +367,8 @@ export function createLocalBuildMemoryAdmission(
     });
     return policy;
   }
-  async function requirement(command: StageOperatorInput) {
-    const limits =
-      command.buildResourceLimits === undefined
-        ? undefined
-        : BuildResourceLimitsSchema.parse(command.buildResourceLimits);
-    if (!command.buildResourceClass && limits?.memoryMb !== undefined)
-      return limits.memoryMb * 1024 * 1024;
-    if (!command.buildResourceClass && !limits) return null;
-    const declared = await declaredPolicy();
-    if (declared)
-      return (
-        resolveBuildResourceLimits(declared, command.buildResourceClass, limits).resource
-          .memoryMb *
-        1024 *
-        1024
-      );
-    if (command.buildResourceClass)
-      throw new LocalBuildMemoryRefusedError({
-        reason: 'class-policy-unavailable',
-        requiredBytes: null,
-        measurement: null,
-        command: command.command,
-      });
-    return null;
-  }
+  const requirement = (command: StageOperatorInput) =>
+    resolveRequiredBytes(command, declaredPolicy);
   function start(
     request: PendingCommand,
     measured: LocalMemoryMeasurement,
@@ -460,6 +522,25 @@ export function createLocalBuildMemoryAdmission(
           refuseAllUnmeasured(pending, measured);
           continue;
         }
+        if (ledger.count === 0 && place === null && reclaimMemory !== undefined) {
+          const outcome = await tryReclaimIdleHeadroom({
+            pending,
+            owed,
+            measured,
+            reclaimMemory,
+            clearOwed: (candidate) => {
+              if (owed === candidate) owed = null;
+            },
+          });
+          if (outcome === 'reclaimed') {
+            again = true;
+            continue;
+          }
+          if (outcome === 'error') {
+            again = pending.length > 0;
+            continue;
+          }
+        }
         admit(measured);
       } while (again);
     } finally {
@@ -501,6 +582,7 @@ export function createLocalBuildMemoryAdmission(
           requiredBytes,
           waitingSince: null,
           waitedForMemoryMs: 0,
+          reclaimAttempted: false,
           execute,
           resolve,
           reject,

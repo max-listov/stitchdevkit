@@ -120,6 +120,9 @@ export async function verifyTrustedNpmPackages(input: {
           fetch: fetchImpl,
           pause: pauseImpl,
           ...(input.dependencies?.now ? { now: input.dependencies.now } : {}),
+          ...(input.dependencies?.onProgress
+            ? { onProgress: input.dependencies.onProgress }
+            : {}),
         }),
       ),
     );

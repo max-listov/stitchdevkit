@@ -1,4 +1,4 @@
-import { createPublicKey, verify } from 'node:crypto';
+import { createPublicKey, type KeyObject, verify } from 'node:crypto';
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
@@ -117,6 +117,22 @@ export function parseSignedSha256Sums(sumsText: string): Map<string, string> {
   return entries;
 }
 
+/** Parse and validate an Ed25519 SPKI public key PEM before trusting any signature against it. */
+export function assertEd25519PublicKeyPem(pem: string): KeyObject {
+  try {
+    const key = createPublicKey(pem);
+    if (key.asymmetricKeyType !== 'ed25519') {
+      throw new Error(`expected ed25519 key, got ${key.asymmetricKeyType ?? 'unknown'}`);
+    }
+    return key;
+  } catch (error) {
+    throw new NodeUpdateRefusal('source-verification', {
+      qualifier: 'invalid-public-key',
+      cause: error,
+    });
+  }
+}
+
 /** Resolve the trusted Ed25519 public key for public GitHub Releases verification. */
 export async function resolveGithubReleasePublicKeyPem(
   publicKeyFile?: string,
@@ -124,17 +140,7 @@ export async function resolveGithubReleasePublicKeyPem(
   const pem = publicKeyFile
     ? await readBoundedRegularFile(publicKeyFile, PUBLIC_KEY_MAX_BYTES)
     : DEFAULT_GITHUB_RELEASE_PUBLIC_KEY_PEM;
-  try {
-    const key = createPublicKey(pem);
-    if (key.asymmetricKeyType !== 'ed25519') {
-      throw new Error(`expected ed25519 key, got ${key.asymmetricKeyType ?? 'unknown'}`);
-    }
-  } catch (error) {
-    throw new NodeUpdateRefusal('source-verification', {
-      qualifier: 'invalid-public-key',
-      cause: error,
-    });
-  }
+  assertEd25519PublicKeyPem(pem);
   return pem;
 }
 
@@ -186,6 +192,10 @@ export async function readGithubReleaseHead(input: {
   source: GithubReleasesNodeUpdateSource;
   /** A release other than the latest: its tag `v<version>` is read and must carry that version. */
   version?: string;
+  /** Explicit in-memory Ed25519 public key PEM overriding default/key-ring lookup. */
+  publicKeyPem?: string;
+  /** Optional GitHub API bearer token sent only to the initial API origin to avoid shared-runner rate limits. */
+  bearerToken?: string;
   stateRoot?: string;
   now?: Date;
   signal?: AbortSignal;
@@ -202,7 +212,10 @@ export async function readGithubReleaseHead(input: {
   const signal = input.signal ? AbortSignal.any([input.signal, deadline]) : deadline;
   try {
     const floor = input.stateRoot ? await readReleaseKeyRingFloor(input.stateRoot) : null;
-    if (floor !== null && input.source.publicKeyFile !== undefined) {
+    if (
+      floor !== null &&
+      (input.source.publicKeyFile !== undefined || input.publicKeyPem !== undefined)
+    ) {
       throw new NodeUpdateRefusal('source-verification', {
         qualifier: 'key-ring-downgrade-refused',
         cause: new Error(
@@ -220,6 +233,7 @@ export async function readGithubReleaseHead(input: {
       maxBytes: NODE_UPDATE_METADATA_MAX_BYTES,
       allowLoopbackHttp,
       accept: 'application/vnd.github+json',
+      ...(input.bearerToken ? { sameOriginBearerToken: input.bearerToken } : {}),
       signal,
     });
     let release: z.infer<typeof GithubLatestReleaseSchema>;
@@ -301,7 +315,12 @@ export async function readGithubReleaseHead(input: {
     let checksums: Map<string, string>;
     let keyRingResult: VerifiedGithubReleaseHead['keyRing'];
 
-    if (keyRingAsset && keyRingSigAsset && input.source.publicKeyFile === undefined) {
+    if (
+      keyRingAsset &&
+      keyRingSigAsset &&
+      input.source.publicKeyFile === undefined &&
+      input.publicKeyPem === undefined
+    ) {
       const rootPublicKeyPem = await resolveGithubReleaseRootPublicKeyPem(
         input.source.rootPublicKeyFile,
       );
@@ -358,9 +377,13 @@ export async function readGithubReleaseHead(input: {
         };
       }
     } else {
-      const publicKeyPem = await resolveGithubReleasePublicKeyPem(
-        input.source.publicKeyFile,
-      );
+      let publicKeyPem: string;
+      if (input.publicKeyPem !== undefined) {
+        assertEd25519PublicKeyPem(input.publicKeyPem);
+        publicKeyPem = input.publicKeyPem;
+      } else {
+        publicKeyPem = await resolveGithubReleasePublicKeyPem(input.source.publicKeyFile);
+      }
       checksums = verifyGithubReleaseChecksums({
         sumsBytes,
         signatureBytes,

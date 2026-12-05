@@ -176,15 +176,29 @@ async function probeInstalledApps(
       cwd: releaseRoot,
       env: nodeEnvironment,
     });
-  const installedSnapshot = JSON.parse(await call(['--json']));
+  const [
+    installedSnapshotText,
+    explicitSnapshotText,
+    help,
+    cutoverPreview,
+    status,
+    logs,
+  ] = await Promise.all([
+    call(['--json']),
+    call(['list', '--json']),
+    call(['--help']),
+    callOutcome(['identity-cutover-preview', cutoverPreviewFile, '--json']),
+    callOutcome(['status', 'missing/process', '--json']),
+    callOutcome(['logs', 'missing/process', '-f', '--json']),
+  ]);
+  const installedSnapshot = JSON.parse(installedSnapshotText);
   if (installedSnapshot.schema !== 'host-apps-snapshot/v2') {
     throw new Error('Packaged host executable returned an invalid snapshot');
   }
-  const explicitSnapshot = JSON.parse(await call(['list', '--json']));
+  const explicitSnapshot = JSON.parse(explicitSnapshotText);
   if (stableSnapshot(explicitSnapshot) !== stableSnapshot(installedSnapshot)) {
     throw new Error('Packaged apps default command changed canonical snapshot fields');
   }
-  const help = await call(['--help']);
   if (
     !help.includes('Commands:') ||
     !help.includes('restart') ||
@@ -193,11 +207,6 @@ async function probeInstalledApps(
   ) {
     throw new Error('Packaged apps help surface is incomplete');
   }
-  const cutoverPreview = await callOutcome([
-    'identity-cutover-preview',
-    cutoverPreviewFile,
-    '--json',
-  ]);
   const cutoverOutcome = JSON.parse(cutoverPreview.stdout);
   if (
     cutoverPreview.exitCode !== 1 ||
@@ -208,11 +217,9 @@ async function probeInstalledApps(
   ) {
     throw new Error('Packaged identity cutover preview is not read-only or typed');
   }
-  const status = await callOutcome(['status', 'missing/process', '--json']);
   if (status.exitCode !== 2 || JSON.parse(status.stdout).status !== 'not-found') {
     throw new Error('Packaged apps positional routing or exit policy changed');
   }
-  const logs = await callOutcome(['logs', 'missing/process', '-f', '--json']);
   const logOutcome = JSON.parse(logs.stdout);
   if (
     logs.exitCode !== 1 ||

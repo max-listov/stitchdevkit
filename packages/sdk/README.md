@@ -39,7 +39,7 @@ DevKit maintainers run gates and package the library from the repository root.
 
 Public CLI and API entrypoints:
 
-- `devkit-verify <consumer-root> [--trust-key <file>]` verifies the installed consumer release, receipt and gate attestation.
+- `devkit-verify [consumer-root] [--gate | --trust-key <file> | --signed-release [--release-key <file>]]` verifies the installed consumer release, receipt/lockfiles, Ed25519-signed GitHub Release integrity (`--signed-release`), and gate attestation (`--gate`).
 - Suite and origin verification/management: `verifyDevKitSuite`, `stageReleaseOrigin`, `promoteReleaseOrigin`, `readReleaseOrigin`, `materializeReleaseOriginSuite` and `materializeReleaseOriginSource` from `stitchdevkit` (in a DevKit checkout also `bun run suite:verify <manifest>`; the standalone `suite` and `origin` runners are internal `package.json` `entrypoints`, not linked into `node_modules/.bin`).
 - `devkit consumer-update <root> [--issuer <node>] [--align] [--dry-run] [--json]` — the installed native launcher chooses the verified target and receives an operation-bound admission from the origin owner; the issuer is the machine's own Wire node until another one is named.
 - `devkit restore <root>` puts the archive the consumer's receipt names back into `.devkit/archives/` from the machine's origin, after checking the record's signature and the bytes against the digest it signs.
@@ -87,10 +87,31 @@ contract, and the takeover of a vhost somebody wrote by hand, is `docs/architect
 
 ### Hosted checks
 
-The archive is not in git, and a hosted machine (a GitHub Actions runner) has no origin and no
-approved key, so `bun install --frozen-lockfile` cannot resolve
-`file:.devkit/archives/stitchdevkit-<version>.tgz` there. The archive reaches such a machine from the
-one place it can already read, its own repository:
+#### Public npm consumers (standard)
+
+A consumer that installs `stitchdevkit` from public npm needs neither `.devkit/dependencies.json` nor `devkit hosted-archive`. Hosted GitHub Actions runners install dependencies from committed lockfiles (`bun install --frozen-lockfile`, plus any standalone boundary such as `scripts/release`) and then run one verification step against an out-of-band Ed25519 public key stored in the repository's Actions variables:
+
+1. Once per repository, store the StitchDevKit release signing public key as a repository variable so the commit under test cannot modify the trust root:
+   `gh variable set STITCHDEVKIT_RELEASE_PUBLIC_KEY < /path/to/stitchdevkit-release-public.pem`
+2. In the workflow, after `bun install --frozen-lockfile`, run `devkit-verify --signed-release` with `STITCHDEVKIT_RELEASE_PUBLIC_KEY` (or `--release-key <public-key.pem>`) and `GH_TOKEN: ${{ github.token }}` for GitHub API rate-limit headroom:
+
+```yaml
+- name: Verify signed StitchDevKit release
+  env:
+    STITCHDEVKIT_RELEASE_PUBLIC_KEY: ${{ vars.STITCHDEVKIT_RELEASE_PUBLIC_KEY }}
+    GH_TOKEN: ${{ github.token }}
+  run: bun --no-install ./node_modules/.bin/devkit-verify --signed-release .
+```
+
+`devkit-verify --signed-release` verifies:
+
+- every declaring `package.json` across the root, workspaces and standalone installation boundaries (such as `scripts/release/package.json`) pins the same exact `stitchdevkit` semver version;
+- every boundary's `bun.lock` (`bun.lock`, `scripts/release/bun.lock`, …) locks that exact version with one consistent npm SRI `sha512-` integrity hash and no stale entries, and every installed `node_modules/stitchdevkit/package.json` matches;
+- the GitHub Release `v<version>` carries a valid Ed25519 `SHA256SUMS.sig` under the supplied external key (never falling back to an embedded key), the release's `stitchdevkit-<version>.tgz` matches the signed SHA-256 in `SHA256SUMS`, and its computed SHA-512 SRI integrity matches the hash locked in every consumer `bun.lock`.
+
+#### Legacy `origin-suite` consumers
+
+For legacy consumers that still carry `.devkit/dependencies.json` and install `file:.devkit/archives/stitchdevkit-<version>.tgz` from a private origin:
 
 1. On a machine with the origin, after every `devkit consumer-update` and before the push:
    `devkit hosted-archive .`. It verifies the receipt's record and the archive as `devkit restore`

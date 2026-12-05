@@ -10,6 +10,7 @@ import { hostAppsPlatformPaths } from './host-apps/paths.ts';
 import { flushNodeProcessStreams } from './node/commands/answer.ts';
 import { readInstalledAppsVersion } from './node/commands/export-inventory.ts';
 import { standPausesCliCommand } from './node/memory/stand-pauses-cli.ts';
+import { formatRunUsage } from './node/run-place-args.ts';
 import { runNodePlaceCli } from './node/run-place-cli.ts';
 import { nodeUpdateCancellation } from './node/update/cancellation.ts';
 import {
@@ -165,9 +166,7 @@ export async function runDevkitCli(input: {
     const runArgs = input.args.slice(1);
     if (runArgs.length === 1 && (runArgs[0] === '--help' || runArgs[0] === '-h')) {
       cancellation.dispose();
-      stdout(
-        'Usage: devkit run --label <name> --kind <quality|gate|verify|release|build|test|acceptance> [--project <id>] [--task <reference>] [--memory-mb <mib>] [--attempts <2-5>] [--wait <seconds> | --no-wait | --observe-only] (--plan <file.json|-> | -- <command> [arguments…])\n',
-      );
+      stdout(`${formatRunUsage('devkit run')}\n`);
       return 0;
     }
     try {

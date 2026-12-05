@@ -12,7 +12,7 @@ import {
 } from 'stitchdevkit/release/run-observation';
 import { observeProcessInstance, type ProcessInstance } from 'stitchkit/process';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
-import { parseRunArguments } from '../src/node/run-place-cli.ts';
+import { parseRunArguments } from '../src/node/run-place-args.ts';
 import { NODE_RUN_ENVELOPE_FILE } from '../src/node/run-policy.ts';
 import { readRunStepPlan, runStepPlanInNodePlace } from '../src/node/run-step-plan.ts';
 import { admitRun, runAdmissionsFile } from '../src/run/admission.ts';

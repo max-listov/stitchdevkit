@@ -4,7 +4,7 @@ description: One node slot, workload lifetime and enforcement envelope for all c
 type: architecture
 status: active
 created: 2026-10-01 22:54 +07:00
-updated: 2026-12-04 20:22 +04:00
+updated: 2026-12-05 10:39 +04:00
 ---
 
 # Shared admission of resource-bounded runs
@@ -102,6 +102,8 @@ The node's place is taken not only by the DevKit gate. A project wraps its full 
 ```bash
 devkit-run --label <project>-<run> --kind <quality|gate|verify|release|build|test|acceptance> [--memory-mb <mib>] -- <command> [arguments…]
 devkit-run --label <project>-<run> --kind test --wait 1800 -- <command> [arguments…]
+devkit-run --label <project>-<run> --kind test --shards auto -- bun test [arguments…]
+devkit-run --label <project>-<run> --kind gate --plan .devkit/check-plan.json
 ```
 
 Pass `--memory-mb <mib>` (or `memoryMb` in `runInNodePlace`, `withNodeRunPlace`, `takeNodeRunPlace`,
@@ -188,6 +190,68 @@ strictly by every DevKit on the node, and `readNodeQueue()` joins them to each h
 place anew: the place goes back when the command ends, and the next attempt stands in the line.
 A script that retries inside one `devkit-run` holds the place between its attempts — measured, 52
 minutes of place for 30 minutes of build while another project's gate waited 34.
+
+### Built-in `bun test` file sharding (`--shards <N|auto>`)
+
+`devkit-run --shards <N|auto>` (and `devkit run --shards <N|auto>`) splits a `bun test` command
+across `N` concurrent child processes inside one admitted run place (or `--observe-only` named
+run). Valid values are `auto` or integers `1..32`; `--shards` is mutually exclusive with `--plan`
+and `--attempts`, requires a `bun test` command (`bun` basename or `process.execPath` followed by
+`test`), and refuses conflicting child flags before an inner `--` (`--shard`, `--timings`,
+`--update-timings`, `--parallel`, `--reporter=junit` / `--reporter junit`, `--reporter-outfile`,
+`--coverage`, `--coverage-reporter`, `--coverage-dir`, `--watch`) with usage exit `64`.
+
+When `--shards auto` is requested (`packages/sdk/release/src/node/bun-test-shards.ts`), shard
+count is bounded by:
+
+- on Linux cgroup-bounded or held scopes: `min(max(1, floor(cpuPercent / 100)), max(1, floor(memoryLimitMb / 384)))`, where `memoryLimitMb` is the tightest positive limit among `--memory-mb`, the granted envelope memory, and cgroup `memory.max` (`packages/sdk/src/cgroup-memory-limit.ts`);
+- on macOS or unmanaged hosts with no memory/CPU envelope: `min(max(1, floor(os.availableParallelism() * 0.5)), 8)`, divided by `concurrentRuns` when a `node-run-queue/v1` policy admits more than one concurrent run (never reading `os.freemem()`);
+- inside a parallel step wave: divided by `DEVKIT_WAVE_CONCURRENCY` (floor `1`) to prevent cross-task memory exhaustion, then capped to `1..8`.
+
+On Linux nodes where `withNodeRunPlace` grants a `systemd-run` scope wrapper, `devkit-run`
+re-enters itself once inside that wrapper (`packages/sdk/release/src/node/run-scope-reentry.ts`)
+so every shard shares one systemd scope unit without unit-name collisions. Admitted runs also wrap
+shard execution in `watchOutsideQueue()` once the run starts. All shards share one run scratch root
+(`acquireRunScratch({ prefix: 'devkit-bun-shards', handleSignals: false })`) with an isolated
+`0700` temporary directory (`TMPDIR`, `TEMP`, `TMP`) per shard, run through `runFiniteCommand` with
+`group: 'own'`, `descendants: 'terminate-after-leader'`, streaming output (`output: { stream }`,
+no `maxBytes`), and one shared `SIGINT`/`SIGTERM`/`SIGHUP` handler; scratch is released only after
+all shards settle.
+
+For `N > 1`, each shard runs with `--shard=i/N --timings=<scratch>/shard-i-timings.json
+[--timings=<cache>] --update-timings` injected right after `test`. The out-of-tree timings cache
+(`packages/sdk/release/src/node/bun-test-timings.ts`) lives at
+`$XDG_CACHE_HOME/stitchdevkit/bun-test-timings/<sha256(realpath(cwd))>.json` (falling back to
+`$HOME/.cache`), is disabled with a warning if its canonical path lands inside `cwd` or an
+enclosing Git worktree, uses `0700` directory / `0600` atomic file modes, is validated with Zod
+before being passed as the read-only second `--timings` input, and merges only clean passing
+shards (capped at 10 000 entries) without ever failing a green test run on cache I/O errors.
+Shard summaries are parsed solely by `packages/sdk/release/src/foreign-text/bun-test.ts`: a run
+exits `0` only when every shard exits `0` without a signal, emits a `Ran <N> test(s) across <M>
+file(s).` summary (catching early `process.exit(0)` in `--preload`), reports zero failures and
+errors, and runs at least one file unless `--pass-with-no-tests` is passed.
+
+### Parallel waves in `run-step-plan/v1` (`wave` and `maxConcurrency`)
+
+A declarative `run-step-plan/v1` document (`packages/sdk/release/src/node/run-step-plan.ts`)
+accepts optional top-level `maxConcurrency` (`1..32`) and optional per-step `wave` (`1..1000`).
+Step names must be unique; either every step declares `wave` in non-decreasing order or none do
+(preserving sequential default waves `1..N`). Waves are normalized to contiguous `1..W` for
+`run-progress/v1` and executed wave by wave via `packages/sdk/src/wave-runner.ts`:
+
+- a single-step wave executes directly through `runTerminalCommand`;
+- a multi-step wave runs up to `maxConcurrency` steps concurrently via `runFiniteCommand`
+  (`group: 'own'`, `descendants: 'terminate-after-leader'`, prefixed streaming output with a
+  64 KiB incomplete-line cap, propagating `DEVKIT_WAVE_CONCURRENCY`), cancels siblings fail-fast
+  on the first step failure (recording cancelled siblings as `'skipped'`), waits for all in-flight
+  processes to settle before finishing `run-progress/v1`, and returns the first failing step's
+  exit code;
+- on Linux nodes with a granted scope wrapper, a plan containing a parallel wave materializes its
+  JSON to a `0600` scratch file (`withRunScratch(..., { handleSignals: false })`) and re-enters
+  `devkit-run` once inside the scope via `buildScopeReentryArgv` so all concurrent steps share the
+  single scope unit;
+- `devkit-run --plan` forwards `--task` into admission and wraps non-`--observe-only` runs in
+  `watchOutsideQueue()`.
 
 ### A long wait is not passed for ever
 
