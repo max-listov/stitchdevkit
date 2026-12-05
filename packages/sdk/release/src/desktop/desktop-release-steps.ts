@@ -36,6 +36,17 @@ export interface DesktopStepResult {
 
 export type DesktopStepRunner = (step: DesktopStep) => Promise<DesktopStepResult>;
 
+export interface DesktopReleaseHost {
+  run: DesktopStepRunner;
+  /** The platform the release runs on; only macOS signs, notarizes and runs `sandbox-exec`. */
+  platform: NodeJS.Platform;
+}
+
+export const defaultDesktopReleaseHost = (): DesktopReleaseHost => ({
+  run: runDesktopStep,
+  platform: process.platform,
+});
+
 const STEP_OUTPUT_MAX_BYTES = 4 * 1024 * 1024;
 const BUILD_TAIL_MAX_BYTES = 256 * 1024;
 const MINUTE = 60_000;

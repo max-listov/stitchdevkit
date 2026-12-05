@@ -328,7 +328,7 @@ function releaseProjectUsage(program: string): string {
     '  deploy       release the committed HEAD; deploy --help lists its options',
     '               deploy verify, deploy --rollback <retained SHA>, deploy result, deploy cancel, deploy gc',
     '  epoch        observation epochs: status, check, context, open, due, init',
-    '  desktop      prepare, verify and publish a signed and notarized Mac application; desktop --help lists its options',
+    '  desktop      prepare, verify, smoke and publish a signed and notarized Mac application; desktop --help lists its options',
     '  gate         run the declared gates of this checkout',
     '  release-run  run one engine command as a release run executes it on its node, for a fixture',
     '               that drives the engine on an isolated node: release-run deploy --sha <sha> …',

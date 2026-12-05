@@ -12,6 +12,7 @@ import {
   type DesktopDevManagerDriver,
   type ManagerStatus,
 } from './manager.ts';
+import { diagnoseOwnerFailure } from './owner-failure.ts';
 import {
   type BuildActivityStatus,
   DEFAULT_READINESS_LIMITS,
@@ -89,6 +90,7 @@ export interface DesktopDevStopResult {
 
 export interface DesktopDevStatus {
   readonly manager: ManagerStatus;
+  readonly ownerFailure?: string | null;
   readonly appPids: readonly number[];
   readonly runtime: string | null;
   readonly devServer: {
@@ -137,6 +139,7 @@ export function formatDesktopDevStatus(
       : `listened by pid ${status.singleInstance.listener}`;
   const lines = [
     `manager:  ${status.manager.summary}`,
+    ...(status.ownerFailure ? [`failing:  ${status.ownerFailure}`] : []),
     `app:      ${status.appPids.length === 0 ? 'not running' : status.appPids.map((pid) => `pid ${pid}`).join(', ')}`,
     `runtime:  ${status.runtime ?? 'down'}`,
     `vite:     ${formatDevServerProbe(status.devServer.url, status.devServer.probe)}`,
@@ -453,8 +456,25 @@ export function createDesktopDevControl(
         appPids[0] ?? null,
         resolvedOptions.env,
       );
+      const entryPresent =
+        managerState.entryPresent ??
+        !(
+          managerState.summary === 'down' ||
+          managerState.summary.startsWith('down;') ||
+          managerState.summary.endsWith(' unloaded')
+        );
+      const ownerFailure =
+        !managerState.online && entryPresent
+          ? (
+              await diagnoseOwnerFailure({
+                ownerLogFile: stack.logFile,
+                managerErrLogFile: managerState.errLogPath ?? null,
+              })
+            ).summary
+          : null;
       return {
         manager: managerState,
+        ownerFailure,
         appPids,
         runtime,
         devServer: { url, probe },

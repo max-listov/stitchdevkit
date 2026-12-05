@@ -167,6 +167,7 @@ export interface DesktopSmokeRequest {
 
 export interface DesktopSmokeCommand {
   argv: [string, ...string[]];
+  cwd?: string;
   environment?: Record<string, string>;
   /** How long the start may take before it is a refusal; five minutes by default. */
   timeoutMs?: number;

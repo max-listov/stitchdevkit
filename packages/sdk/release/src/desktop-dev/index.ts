@@ -18,12 +18,18 @@ export {
   parseProcessTable,
 } from './app-process.ts';
 export {
+  type AppSurvivorPorts,
+  type AppSurvivorReport,
+  type SettleSurvivingAppsOptions,
+  settleSurvivingBundleApps,
+} from './app-survivor.ts';
+export {
   type BundleRunnerPorts,
-  type BundleRunnerWatcherHandle,
   type RunDesktopDevBundleOptions,
   type RunDesktopDevBundleResult,
   runDesktopDevBundle,
 } from './bundle-runner.ts';
+export type { BundleRunnerWatcherHandle } from './bundle-runner-lifecycle.ts';
 export {
   type BundleStageToolPorts,
   copyFileWithCloneFallback,
@@ -99,9 +105,13 @@ export {
   watchLockfiles,
 } from './lockfile-watch.ts';
 export {
+  type DrainLogFifoOptions,
   type LogFifoHandle,
+  type LogFifoWriter,
   type OpenLogFifoOptions,
   openLogFifo,
+  openLogFifoWriter,
+  probeLogFifoReader,
 } from './log-fifo.ts';
 export {
   createLogFramer,
@@ -142,6 +152,11 @@ export {
   startDesktopDevOwner,
 } from './owner.ts';
 export {
+  type DiagnoseOwnerFailureOptions,
+  diagnoseOwnerFailure,
+  type OwnerFailureDiagnosis,
+} from './owner-failure.ts';
+export {
   DEV_GROUP_DRAIN_MS,
   type GroupRecord,
   GroupRecordSchema,
@@ -150,6 +165,7 @@ export {
   matchesOwnerCommand,
   type ProcessGroupPorts,
   parseGroupRecord,
+  parseLsofCwdByPid,
   parseNonZombieGroupMembers,
   type RetireDesktopDevGroupOptions,
   retireDesktopDevGroup,
@@ -228,6 +244,21 @@ export {
   type WalkPageOptions,
   walkPage,
 } from './vite-graph.ts';
+export {
+  createViteMissedEventsPlugin,
+  describeFsEventDropFlags,
+  FSEVENT_DROP_FLAGS_MASK,
+  FSEVENT_FLAG_KERNEL_DROPPED,
+  FSEVENT_FLAG_MUST_SCAN_SUBDIRS,
+  FSEVENT_FLAG_USER_DROPPED,
+  type FsEventDropFlag,
+  type FsEventsStopHandle,
+  type FsEventsWatchSubscription,
+  type ViteMissedEventsModuleNode,
+  type ViteMissedEventsOptions,
+  type ViteMissedEventsPlugin,
+  type ViteMissedEventsServer,
+} from './vite-missed-events.ts';
 export {
   createTreeCpuShareMeter,
   DEFAULT_DEV_SERVER_PROBE_TIMEOUT_MS,

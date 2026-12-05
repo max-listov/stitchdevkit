@@ -323,23 +323,35 @@ export const RELEASE_ROOT: PublicList = {
   orderRunWaiters:
     'a reader that holds the line in its own hands puts it in the order the place is given in',
   defineDesktopRelease:
-    'a project declares its Mac application and runs desktop prepare, verify and publish from its runner',
+    'a project declares its Mac application and runs desktop prepare, verify, smoke and publish from its runner',
   DesktopRelease: TYPE_BESIDE,
   DesktopReleaseInput: TYPE_BESIDE,
   DesktopBuildCommand: TYPE_BESIDE,
   DesktopBuildRequest: TYPE_BESIDE,
   DesktopSmokeCommand: TYPE_BESIDE,
   DesktopSmokeRequest: TYPE_BESIDE,
+  DesktopReleaseHost: SIGNATURE_TYPE,
+  DesktopStep: SIGNATURE_TYPE,
+  DesktopStepResult: SIGNATURE_TYPE,
+  DesktopStepRunner: SIGNATURE_TYPE,
+  OFFLINE_SANDBOX_PROFILE:
+    'the canonical macOS sandbox-exec profile for running a desktop application offline without copying it into consumer scripts',
+  offlineSandboxArgv:
+    'wraps any command in macOS sandbox-exec under the canonical offline profile for local consumer smoke checks',
+  assertOfflineProfileHolds:
+    'proves on this Mac that the offline sandbox profile refuses outbound traffic and preserves loopback outside desktop prepare',
   PreparedDesktopUpdate: TYPE_BESIDE,
   PreparedDesktopUpdateDelivery: TYPE_BESIDE,
   PreparedDesktopUpdateSchema:
     'a project publisher reads the prepared-update.json receipt the desktop command writes',
   prepareDesktopUpdate:
-    'a project declares its Mac application and runs desktop prepare, verify and publish from its runner',
+    'a project declares its Mac application and runs desktop prepare, verify, smoke and publish from its runner',
   verifyDesktopApplication:
-    'a project declares its Mac application and runs desktop prepare, verify and publish from its runner',
+    'a project declares its Mac application and runs desktop prepare, verify, smoke and publish from its runner',
+  smokeDesktopApplication:
+    'a project runs its declared offline smoke over any built or unpacked .app bundle outside desktop prepare without writing a receipt',
   publishPreparedDesktopUpdate:
-    'a project declares its Mac application and runs desktop prepare, verify and publish from its runner',
+    'a project declares its Mac application and runs desktop prepare, verify, smoke and publish from its runner',
   loadPreparedDesktopUpdate:
     'a project publisher re-hashes a prepared package against its receipt before it uploads',
   tauriUpdateManifest:

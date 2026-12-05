@@ -1,12 +1,13 @@
 import path from 'node:path';
 import { ReleaseUsageError } from '../runner/release-usage-error.ts';
 import {
-  type DesktopReleaseHost,
   prepareDesktopUpdate,
   publishPreparedDesktopUpdate,
+  smokeDesktopApplication,
   verifyDesktopApplication,
 } from './desktop-release.ts';
 import type { DesktopRelease } from './desktop-release-declaration.ts';
+import type { DesktopReleaseHost } from './desktop-release-steps.ts';
 
 export const DESKTOP_RELEASE_USAGE = [
   'Usage: bun scripts/release/runner.ts desktop <command> [options]',
@@ -16,6 +17,8 @@ export const DESKTOP_RELEASE_USAGE = [
   '            writes the package and prepared-update.json, publishes nothing',
   '  verify --app <path.app> [--signed-only]',
   '            the signatures, entitlements, stapled ticket and Gatekeeper verdict of a bundle',
+  '  smoke --app <path.app>',
+  '            prove the offline sandbox profile and run the declared smoke over a bundle',
   '  publish --receipt <prepared-update.json>',
   '            re-hash the prepared package and hand it to the declared publisher',
 ].join('\n');
@@ -75,7 +78,7 @@ function required(parsed: ParsedOptions, flag: string): string {
   return value;
 }
 
-/** `desktop prepare | verify | publish`, from the project's one runner. */
+/** `desktop prepare | verify | smoke | publish`, from the project's one runner. */
 export async function runDesktopReleaseCommand(input: {
   release: DesktopRelease;
   projectRoot: string;
@@ -118,6 +121,24 @@ export async function runDesktopReleaseCommand(input: {
       ...(input.host ? { host: input.host } : {}),
     });
     write(`✓ desktop: ${appPath} verifies${notarized ? ' as notarized' : ' as signed'}`);
+    return;
+  }
+  if (command === 'smoke') {
+    const parsed = parseOptions(rest, {
+      valued: ['--app'],
+      boolean: [],
+    });
+    const rawApp = required(parsed, '--app');
+    if (!rawApp.trim())
+      throw new ReleaseUsageError('--app needs a non-empty path', DESKTOP_RELEASE_USAGE);
+    const appPath = resolve(rawApp);
+    const result = await smokeDesktopApplication({
+      release: input.release,
+      appPath,
+      cwd: input.projectRoot,
+      ...(input.host ? { host: input.host } : {}),
+    });
+    write(`✓ desktop: ${appPath} started offline in ${result.durationMs} ms`);
     return;
   }
   if (command === 'publish') {

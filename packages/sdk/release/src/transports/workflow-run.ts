@@ -70,10 +70,10 @@ function parseWorkflowRunPayload(
 }
 
 /**
- * Watch one GitHub Actions workflow run until `status === 'completed'` by polling the REST API
- * (`gh api repos/<repo>/actions/runs/<runId>`). Unlike `gh run watch`, each poll captures only a
- * single small JSON run record so long multi-job runs never overrun `STAGE_OUTPUT_MAX_BYTES`.
- * When `repository` is omitted, `gh api` resolves `{owner}/{repo}` from `cwd`'s git remote.
+ * Watch one GitHub Actions workflow run until `status === 'completed'` via REST polling
+ * (`gh api repos/<repo>/actions/runs/<runId>`), keeping every poll within `STAGE_OUTPUT_MAX_BYTES`.
+ * Retries transient HTTP/timeout errors and pre-first-success `HTTP 404` (post-dispatch eventual
+ * consistency) up to `attempts`; fails closed on `404` once the run has been observed.
  */
 export async function watchWorkflowRun(input: {
   runId: number;
@@ -125,6 +125,7 @@ export async function watchWorkflowRun(input: {
   ];
   const deadline = now() + totalTimeoutMs;
   let sleptTotal = 0;
+  let seenRun = false;
   let consecutiveTransientFailures = 0;
 
   const remainingBudgetMs = (): number =>
@@ -185,14 +186,17 @@ export async function watchWorkflowRun(input: {
 
     if (result.exitCode !== 0) {
       const status = parseGhHttpStatus(`${result.stdout}\n${result.stderr}`);
-      if (status === null || !TRANSIENT_GH_STATUSES.has(status))
+      const earlyNotFound = status === 404 && !seenRun;
+      if (status === null || (!TRANSIENT_GH_STATUSES.has(status) && !earlyNotFound))
         throw watchError(
           `GitHub Actions run ${input.runId} failed${repoSuffix}: ${result.stderr || result.stdout}`,
         );
       consecutiveTransientFailures += 1;
       if (consecutiveTransientFailures >= attempts)
         throw watchError(
-          `GitHub Actions watch exhausted for existing run ${input.runId}${repoSuffix}`,
+          earlyNotFound
+            ? `GitHub Actions run ${input.runId} not found${repoSuffix} after ${attempts} attempt(s): ${result.stderr || result.stdout}`
+            : `GitHub Actions watch exhausted for existing run ${input.runId}${repoSuffix}`,
         );
       const remainingAfter = remainingBudgetMs();
       if (remainingAfter <= 0) throw timeoutError();
@@ -209,6 +213,7 @@ export async function watchWorkflowRun(input: {
         cause,
       );
     }
+    seenRun = true;
     consecutiveTransientFailures = 0;
 
     if (run.status === 'completed') {

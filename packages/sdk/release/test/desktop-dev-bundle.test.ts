@@ -274,7 +274,7 @@ describe('bundle-swap and bundle-stage', () => {
       fifoHandle.stop();
     }
     expect(isDesktopDevError(timeoutErr, 'DEV_BUNDLE_START_TIMEOUT')).toBe(true);
-    expect(await readFile(callsLog, 'utf8')).toContain(`open --stdout ${fifoPath}`);
+    expect(await readFile(callsLog, 'utf8')).toContain(`open -g --stdout ${fifoPath}`);
 
     // Missing bundle directory after failed staging throws DEV_BUNDLE_MISSING.
     await rm(appDir, { recursive: true, force: true });
@@ -370,7 +370,7 @@ describe('bundle-swap and bundle-stage', () => {
       });
       expect(outcome.exitCode).toBe(0);
       const openCalls = await readFile(callsLog, 'utf8');
-      expect(openCalls).toContain(`open --stdout ${fifoPath} --stderr ${fifoPath}`);
+      expect(openCalls).toContain(`open -g --stdout ${fifoPath} --stderr ${fifoPath}`);
     } finally {
       fifoHandle.stop();
     }

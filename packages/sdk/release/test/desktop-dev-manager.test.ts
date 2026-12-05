@@ -300,6 +300,8 @@ describe('launchd manager driver', () => {
       online: false,
       pid: null,
       summary: 'gui/501/com.example.studio.dev unloaded',
+      errLogPath: null,
+      entryPresent: false,
     });
 
     expect(await driver.restart()).toBe('recreated');
@@ -308,6 +310,8 @@ describe('launchd manager driver', () => {
       online: true,
       pid: 4321,
       summary: 'gui/501/com.example.studio.dev online (pid 4321)',
+      errLogPath: null,
+      entryPresent: true,
     });
     expect(await driver.restart()).toBe('restarted');
     await driver.persist();
@@ -405,6 +409,8 @@ describe('launchd manager driver', () => {
       online: true,
       pid: 4321,
       summary: 'gui/501/com.example.studio.dev online (pid 4321)',
+      errLogPath: null,
+      entryPresent: true,
     });
     printOutput = nestedOnlyStdout;
     expect(await statusDriver.status()).toEqual({
@@ -412,6 +418,8 @@ describe('launchd manager driver', () => {
       online: false,
       pid: null,
       summary: 'gui/501/com.example.studio.dev loaded (not running)',
+      errLogPath: null,
+      entryPresent: true,
     });
 
     // Delayed bootout release (2 lingering prints before 113) + single retry on exit 5 transition race.

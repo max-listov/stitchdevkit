@@ -4,7 +4,7 @@ description: Consumer-agnostic process-group owner, Vite dev-server supervision,
 type: architecture
 status: active
 created: 2026-12-04
-updated: 2026-12-04
+updated: 2026-12-05
 ---
 
 # Desktop development supervisor
@@ -31,20 +31,36 @@ normalizes defaults:
 
 ## Process-group owner and zombie-safe ownership proof
 
-`startDesktopDevOwner` retires any orphaned previous process group before starting `appCommand`
-inside a detached process group of its own, merges child stdout/stderr and the read-write native
-log FIFO (`openLogFifo`) into a daily/size-rotating gzip-archived log (`DevLogWriter`), records
-supervision facts into `events/dev-<YYYY-MM-DD>.jsonl` (`createDevEventJournal`), watches
-declared `lockfiles` (`watchLockfiles` via `statOrNull` + `fileSha256OrNull`), and drains the
-group on leader exit (`onDesktopDevLeaderExit`).
+`startDesktopDevOwner` writes `owner pid <pid> starting` to `DevLogWriter` before running any check
+(and logs `owner failed: <message>` if startup fails before the group launches), retires any
+orphaned previous process group, settles surviving own-repository bundle apps through the restart
+gate (`settleSurvivingBundleApps`, recording `DEV_APP_OUTLIVED_GROUP` with a `ps` snapshot of
+survivors and runners, and failing closed with `DEV_RESTART_WORK_ACTIVE` if active work keeps a
+survivor open), starts `appCommand` inside a detached process group of its own, merges child
+stdout/stderr and the read-write native log FIFO (`openLogFifo`) into a daily/size-rotating
+gzip-archived log (`DevLogWriter`), records supervision facts into `events/dev-<YYYY-MM-DD>.jsonl`
+(`createDevEventJournal`), watches declared `lockfiles` (`watchLockfiles` via `statOrNull` +
+`fileSha256OrNull`), and drains the group on leader exit (`onDesktopDevLeaderExit`).
+
+Owner entrypoints run under PM2 must not contain top-level `await`: PM2's Bun fork loader uses
+`require()`, which rejects async modules before user code runs. When a non-online manager entry
+fails before or during startup, `diagnoseOwnerFailure` inspects the last `owner failed` line after
+the last `owner pid <pid> starting` line in `stack.logFile`, falls back to the manager's actual
+error log path (`pm_err_log_path`, which carries PM2's suffixed index), and otherwise reports
+`nothing written` naming both files.
 
 `retireDesktopDevGroup` refuses to signal any group unless every live non-zombie member runs
-inside the canonicalized `repositoryRoot` (resolved with `realpathSync`). When `lsof` returns no
+inside the canonicalized `repositoryRoot` (resolved with `realpathSync`). It resolves all member
+working directories in a single asynchronous batched `lsof -a -p <pids> -d cwd -Fpfn` call
+(`parseLsofCwdByPid`, accepting only `n<path>` lines immediately following `fcwd` and parsing
+stdout even when `lsof` exits `1` because a sibling PID exited mid-query). When `lsof` returns no
 working directory for a member, `processGone` decides whether the process vanished (`ESRCH`) or
 became an unreaped zombie (`Z*` state in `ps`). `processGone` never treats `EPERM` as gone, so a
 live foreign-UID process always fails closed with `DEV_GROUP_OWNERSHIP_UNPROVEN`. `groupGone`
 checks `ps -axo pid=,pgid=,stat=` for the absence of non-zombie group members on both Linux and
-macOS.
+macOS. On owner exit, `openLogFifo`'s `drainAndStop({ quietMs, maxMs })` drains buffered runner
+shutdown lines until quietness or ceiling before closing `DevLogWriter`, keeping the event loop
+unpinned on exit.
 
 ## File-sealed restart gate
 
@@ -91,6 +107,13 @@ in-app work without requiring live RPC to a potentially unresponsive runtime:
   anti-loop keys use `${failure.kind}:${failure.path}`. Every Vite replacement clears
   `ModuleImportCache` and resets the tree CPU meter.
 
+- **FSEvents drop reconciliation (`createViteMissedEventsPlugin`).** Because chokidar 3.x discards
+  macOS FSEvents carrying `MustScanSubDirs`, `UserDropped` or `KernelDropped`, consumers may attach
+  `createViteMissedEventsPlugin()` to their Vite dev config. The plugin listens directly to raw
+  FSEvents drop flags (with no polling and no timers), compares disk `mtime` against the load-time
+  `mtime` of modules currently held transformed in `server.moduleGraph`, emits `change` on
+  `server.watcher` for modified files, and logs each reconciled drop.
+
 ## Thin macOS bundle runner and atomic swap
 
 `runDesktopDevBundle` packages a debug binary into `<productName>.app` while preserving rollback
@@ -108,10 +131,21 @@ safety:
 - Own bundle processes stop through the restart gate. `swapAppBundle` moves `<app>` to
   `<app>.previous`, renames `<app>.staged` into `<app>`, and rolls `.previous` back to `<app>` on
   failure without ever deleting `.previous` while `<app>` is absent.
-- LaunchServices opens `<app>` (routing `--stdout`/`--stderr` to the owner's FIFO when present).
-  The restart seal is lifted only after the replacement `APP_PID` is observed running.
-- A re-entrant `stopping` guard protects `SIGTERM`/`SIGINT`/`SIGHUP` shutdown, and a detached
-  parent-exit watcher stops `APP_PID` if the runner itself receives `SIGKILL`.
+- Before stopping any existing app or invoking LaunchServices, the runner probes the native log
+  FIFO with `openLogFifoWriter` (`O_WRONLY | O_NONBLOCK`): when no live reader (owner) is open it
+  refuses immediately with `DEV_LOG_FIFO_NO_READER` (`ENXIO`), and it re-verifies reader liveness
+  right before `open`. Because the runner holds the FIFO write-only, it never keeps the FIFO
+  readable after the owner exits.
+- LaunchServices opens `<app>` in the background with `open -g` (routing `--stdout`/`--stderr` to
+  the owner's FIFO when present) so restarts do not steal window focus. Because `open --stdout`
+  passes a FIFO opened read-write to the launched application on macOS, the application contract is
+  to reopen stdout/stderr write-only with `O_NONBLOCK` (falling back to a local log file on
+  `EPIPE`/`EAGAIN`) or open `stack.nativeLogEnvVar` write-only itself. The restart seal is lifted
+  only after the replacement `APP_PID` is observed running.
+- A re-entrant `stopping` guard protects `SIGTERM`/`SIGINT`/`SIGHUP` shutdown; runner shutdown
+  decisions (stop entry, restart-gate outcome, `SIGTERM`/`SIGKILL`, `kept`) are written to the
+  owner's write-only FIFO while tolerating `EPIPE` on a closed parent stdout/stderr pipe, and a
+  detached parent-exit watcher stops `APP_PID` if the runner itself receives `SIGKILL`.
 
 ## Readiness, Cargo lock detection and lifecycle control
 
@@ -127,4 +161,5 @@ produces a false ready result and times out with an explicit diagnostic naming t
 the owner's process group) and `cargo-lock` (holders of `cargoLockFiles` discovered via `lsof`),
 extending the idle deadline and logging explicit status lines for each. `formatDesktopDevStatus`
 surfaces the three-state dev-server probe, optional runtime inspection, single-instance socket
-listener and running sibling variants.
+listener, running sibling variants, and a `failing:` line from `diagnoseOwnerFailure` whenever a
+manager entry exists and is not `online`.

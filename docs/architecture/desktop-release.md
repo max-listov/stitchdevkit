@@ -4,7 +4,7 @@ description: How DevKit builds, signs, notarizes, verifies and prepares for the 
 type: architecture
 status: active
 created: 2026-11-22 08:24 +08:00
-updated: 2026-12-04 19:52 +08:00
+updated: 2026-12-05 04:05 +04:00
 ---
 
 # Releasing a desktop application for macOS
@@ -144,9 +144,36 @@ Before the build, the profile is proved on this machine, both ways:
   refuses loopback too refuses with `desktop-release-offline-profile-blocks-loopback`, before an
   application fails for a reason that is not its own.
 
-## `desktop verify` and `desktop publish`
+Projects that need the same offline start outside `desktop prepare` (for example local smoke gates
+over a built `.app` bundle or manual verification of an unpacked update) import the same primitives
+from `stitchdevkit/release` instead of copying the profile:
+
+```ts
+import {
+  assertOfflineProfileHolds,
+  OFFLINE_SANDBOX_PROFILE,
+  offlineSandboxArgv,
+  smokeDesktopApplication,
+} from 'stitchdevkit/release';
+
+await smokeDesktopApplication({
+  release: desktopRelease,
+  appPath: 'src-tauri/target/release/bundle/macos/Example.app',
+  cwd: process.cwd(),
+});
+```
+
+`smokeDesktopApplication` proves the profile with the same `assertOfflineProfileHolds` check,
+allocates and cleans up a temporary `0o700` `smoke-home`, supports optional `executable` override
+for variant bundles and optional caller-owned `scratch` (refusing an already-occupied `smoke-home`
+with `desktop-release-smoke-home-occupied`), and writes no receipt. For custom commands outside a
+`DesktopRelease`, call `await assertOfflineProfileHolds()` and wrap argv with `offlineSandboxArgv`.
+
+## `desktop verify`, `desktop smoke` and `desktop publish`
 
 - `desktop verify --app <path> [--signed-only]` — only the check of step 5 for a finished bundle.
+- `desktop smoke --app <path>` — proves the offline sandbox profile and runs the declared `smoke`
+  over any built or unpacked `.app` bundle via `smokeDesktopApplication`, writing no receipt.
 - `desktop publish --receipt <prepared-update.json>` recomputes the package's sha256 and size, compares
   the receipt with the declaration and hands the package to its `publish`. The receipt must be of this application,
   with `notarized: true`, with the declaration's platform, with a channel the declaration names, and with the

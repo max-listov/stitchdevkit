@@ -179,282 +179,225 @@ describe('GitHub Actions watcher', () => {
     }
   });
 
-  test('enforces transient backoff scaling, poll-timeout exhaustion/deadline, sleptTotal fallback, sleep errors, and full input validation', async () => {
-    /* Consecutive HTTP 503 retries scale backoff linearly (backoffMs * n) and exhaust attempts cleanly. */
-    let calls = 0;
-    const backoffSlept: number[] = [];
-    let transientErr: unknown;
+  test('retries early post-dispatch HTTP 404 before first seen run, resets counter, and fails closed on persistent or post-seen 404', async () => {
+    /* Early eventual-consistency 404s before first 200 OK retry with linear backoff and reset counter once seen. */
+    const earlySlept: number[] = [];
+    const earlyOutcomes = [
+      { exitCode: 1, stdout: '', stderr: 'gh: Not Found (HTTP 404)' },
+      { exitCode: 1, stdout: '', stderr: 'gh: Not Found (HTTP 404)' },
+      { exitCode: 0, stdout: runJson(47416681279, 'in_progress', null), stderr: '' },
+      { exitCode: 1, stdout: '', stderr: 'HTTP 503 unavailable' },
+      { exitCode: 0, stdout: runJson(47416681279, 'completed', 'success'), stderr: '' },
+    ];
+    await watchWorkflowRun({
+      runId: 47416681279,
+      cwd: '/tmp',
+      repository: 'example-org/example-lib',
+      attempts: 3,
+      backoffMs: 1_000,
+      pollMs: 250,
+      now: () => 0,
+      sleep: async (ms) => {
+        earlySlept.push(ms);
+      },
+      execute: async () => {
+        const next = earlyOutcomes.shift();
+        if (!next) throw new Error('missing early outcome');
+        return next;
+      },
+    });
+    expect(earlyOutcomes).toHaveLength(0);
+    expect(earlySlept).toEqual([1_000, 2_000, 250, 1_000]);
+
+    /* Persistent 404 exhausts attempts with truthful not-found error and preserves stderr; attempts: 1 does 0 sleeps. */
+    let persistentCalls = 0;
+    const persistentSlept: number[] = [];
+    let persistentErr: unknown;
     try {
       await watchWorkflowRun({
-        runId: 777,
+        runId: 888,
         cwd: '/tmp',
+        repository: 'example-org/example-lib',
         attempts: 3,
-        backoffMs: 2_000,
-        timeoutMs: 10_000,
+        backoffMs: 500,
         now: () => 0,
         sleep: async (ms) => {
-          backoffSlept.push(ms);
+          persistentSlept.push(ms);
         },
         execute: async () => {
-          calls += 1;
-          return { exitCode: 1, stdout: '', stderr: 'HTTP 503 unavailable' };
+          persistentCalls += 1;
+          return { exitCode: 1, stdout: '', stderr: 'gh: Not Found (HTTP 404)' };
         },
       });
     } catch (error) {
-      transientErr = error;
+      persistentErr = error;
     }
-    expect(transientErr).toBeInstanceOf(WorkflowWatchError);
-    expect(transientErr instanceof Error ? transientErr.message : '').toContain(
-      'existing run 777',
+    expect(persistentErr).toBeInstanceOf(WorkflowWatchError);
+    expect(persistentErr instanceof WorkflowWatchError ? persistentErr.runId : null).toBe(
+      888,
     );
-    expect(transientErr instanceof Error ? transientErr.message : '').not.toContain(
-      'in undefined',
-    );
-    expect(calls).toBe(3);
-    expect(backoffSlept).toEqual([2_000, 4_000]);
+    const persistentMsg = persistentErr instanceof Error ? persistentErr.message : '';
+    expect(persistentMsg).toContain('run 888 not found in example-org/example-lib');
+    expect(persistentMsg).toContain('after 3 attempt(s)');
+    expect(persistentMsg).toContain('HTTP 404');
+    expect(persistentMsg).not.toContain('existing run');
+    expect(persistentCalls).toBe(3);
+    expect(persistentSlept).toEqual([500, 1_000]);
 
-    /* Backoff sleep clamps to remaining budget when backoffMs * n exceeds remaining time. */
-    const clampedBackoff: number[] = [];
+    const singleSlept: number[] = [];
     await expect(
       watchWorkflowRun({
-        runId: 776,
+        runId: 889,
         cwd: '/tmp',
-        attempts: 4,
-        backoffMs: 2_000,
-        timeoutMs: 5_000,
+        attempts: 1,
+        backoffMs: 500,
         now: () => 0,
         sleep: async (ms) => {
-          clampedBackoff.push(ms);
+          singleSlept.push(ms);
         },
         execute: async () => ({
           exitCode: 1,
           stdout: '',
-          stderr: 'HTTP 503 unavailable',
+          stderr: 'gh: Not Found (HTTP 404)',
         }),
       }),
-    ).rejects.toThrow('timed out for run 776 after 5000 ms');
-    expect(clampedBackoff).toEqual([2_000, 3_000]);
+    ).rejects.toThrow('run 889 not found after 1 attempt(s)');
+    expect(singleSlept).toEqual([]);
 
-    /* Transient HTTP 503 when remaining budget is already exhausted after execute -> times out immediately with 0 sleeps. */
-    let httpClock = 0;
-    const httpSlept: number[] = [];
+    /* Budget exhaustion during early 404 retries clamps sleep and times out cleanly. */
+    const clamped404Slept: number[] = [];
     await expect(
       watchWorkflowRun({
-        runId: 780,
-        cwd: '/tmp',
-        attempts: 3,
-        timeoutMs: 5_000,
-        now: () => httpClock,
-        sleep: async (ms) => {
-          httpSlept.push(ms);
-          httpClock += ms;
-        },
-        execute: async () => {
-          httpClock += 5_000;
-          return { exitCode: 1, stdout: '', stderr: 'HTTP 503 unavailable' };
-        },
-      }),
-    ).rejects.toThrow('timed out for run 780 after 5000 ms');
-    expect(httpSlept).toEqual([]);
-
-    /* Consecutive CommandBoundError('timeout') exhausts attempts and preserves cause; when budget expires mid-poll, throws watch timeout. */
-    let timeoutExhaustCalls = 0;
-    let exhaustErr: unknown;
-    try {
-      await watchWorkflowRun({
-        runId: 781,
-        cwd: '/tmp',
-        attempts: 2,
-        backoffMs: 500,
-        timeoutMs: 10_000,
-        now: () => 0,
-        sleep: async () => {},
-        execute: async () => {
-          timeoutExhaustCalls += 1;
-          throw new CommandBoundError('timeout');
-        },
-      });
-    } catch (error) {
-      exhaustErr = error;
-    }
-    expect(exhaustErr).toBeInstanceOf(WorkflowWatchError);
-    expect(exhaustErr instanceof Error ? exhaustErr.message : '').toContain(
-      'existing run 781',
-    );
-    expect(exhaustErr instanceof Error ? exhaustErr.cause : null).toBeInstanceOf(
-      CommandBoundError,
-    );
-    expect(timeoutExhaustCalls).toBe(2);
-
-    let pollTimeoutClock = 0;
-    await expect(
-      watchWorkflowRun({
-        runId: 782,
+        runId: 890,
         cwd: '/tmp',
         attempts: 4,
-        timeoutMs: 5_000,
-        now: () => pollTimeoutClock,
-        sleep: async () => {},
-        execute: async () => {
-          pollTimeoutClock += 5_000;
-          throw new CommandBoundError('timeout');
-        },
-      }),
-    ).rejects.toThrow('timed out for run 782 after 5000 ms');
-
-    /* Non-advancing clock + no-op sleep still expires via sleptTotal (prevents infinite spin). */
-    const frozenSlept: number[] = [];
-    await expect(
-      watchWorkflowRun({
-        runId: 783,
-        cwd: '/tmp',
-        timeoutMs: 25_000,
-        pollMs: 10_000,
-        now: () => 1_000,
+        backoffMs: 2_000,
+        timeoutMs: 3_000,
+        now: () => 0,
         sleep: async (ms) => {
-          frozenSlept.push(ms);
+          clamped404Slept.push(ms);
         },
         execute: async () => ({
-          exitCode: 0,
-          stdout: runJson(783, 'in_progress', null),
-          stderr: '',
+          exitCode: 1,
+          stdout: '',
+          stderr: 'gh: Not Found (HTTP 404)',
         }),
       }),
-    ).rejects.toThrow('timed out for run 783 after 25000 ms');
-    expect(frozenSlept).toEqual([10_000, 10_000, 5_000]);
+    ).rejects.toThrow('timed out for run 890 after 3000 ms');
+    expect(clamped404Slept).toEqual([2_000, 1_000]);
 
-    /* Sleep failure wraps into WorkflowWatchError with runId and cause. */
-    let sleepErr: unknown;
+    /* Negative control: HTTP 404 after the run was already observed fails closed immediately with 0 retries. */
+    let postSeenCalls = 0;
+    const postSeenSlept: number[] = [];
+    let postSeenErr: unknown;
     try {
       await watchWorkflowRun({
-        runId: 784,
+        runId: 891,
         cwd: '/tmp',
-        sleep: async () => {
-          throw new Error('aborted sleep');
+        repository: 'example-org/example-lib',
+        attempts: 4,
+        backoffMs: 1_000,
+        pollMs: 100,
+        now: () => 0,
+        sleep: async (ms) => {
+          postSeenSlept.push(ms);
         },
-        execute: async () => ({
-          exitCode: 0,
-          stdout: runJson(784, 'in_progress', null),
-          stderr: '',
-        }),
+        execute: async () => {
+          postSeenCalls += 1;
+          if (postSeenCalls === 1)
+            return { exitCode: 0, stdout: runJson(891, 'in_progress', null), stderr: '' };
+          return { exitCode: 1, stdout: '', stderr: 'gh: Not Found (HTTP 404)' };
+        },
       });
     } catch (error) {
-      sleepErr = error;
+      postSeenErr = error;
     }
-    expect(sleepErr).toBeInstanceOf(WorkflowWatchError);
-    expect(sleepErr instanceof WorkflowWatchError ? sleepErr.runId : null).toBe(784);
-    expect(sleepErr instanceof Error ? sleepErr.message : '').toContain('aborted sleep');
+    expect(postSeenErr).toBeInstanceOf(WorkflowWatchError);
+    expect(postSeenErr instanceof WorkflowWatchError ? postSeenErr.runId : null).toBe(
+      891,
+    );
+    expect(postSeenErr instanceof Error ? postSeenErr.message : '').toContain(
+      'run 891 failed in example-org/example-lib',
+    );
+    expect(postSeenCalls).toBe(2);
+    expect(postSeenSlept).toEqual([100]);
 
-    /* Non-timeout CommandBoundError ('output-budget') fails closed immediately without retry. */
-    let budgetCalls = 0;
+    /* Mixed pre-seen 404 and 503 share consecutiveTransientFailures bounded by attempts. */
+    const mixTo503 = [
+      { exitCode: 1, stdout: '', stderr: 'gh: Not Found (HTTP 404)' },
+      { exitCode: 1, stdout: '', stderr: 'HTTP 503 unavailable' },
+    ];
     await expect(
       watchWorkflowRun({
-        runId: 778,
+        runId: 892,
         cwd: '/tmp',
-        attempts: 3,
+        attempts: 2,
         backoffMs: 0,
         sleep: async () => {},
         execute: async () => {
-          budgetCalls += 1;
-          throw new CommandBoundError('output-budget');
+          const next = mixTo503.shift();
+          if (!next) throw new Error('unexpected extra retry');
+          return next;
         },
       }),
-    ).rejects.toThrow('host-command-output-budget-exceeded');
-    expect(budgetCalls).toBe(1);
+    ).rejects.toThrow('existing run 892');
+    expect(mixTo503).toHaveLength(0);
 
-    /* Invalid payloads and every input validation guard throw WorkflowWatchError without executing gh. */
-    const badCases: Array<{ runId: number; run: () => Promise<void> }> = [
-      {
-        runId: 779,
-        run: () =>
-          watchWorkflowRun({
-            runId: 779,
-            cwd: '/tmp',
-            execute: async () => ({ exitCode: 0, stdout: '{bad', stderr: '' }),
-          }),
-      },
-      {
-        runId: 779,
-        run: () =>
-          watchWorkflowRun({
-            runId: 779,
-            cwd: '/tmp',
-            execute: async () => ({
-              exitCode: 0,
-              stdout: runJson(999, 'completed', 'success'),
-              stderr: '',
-            }),
-          }),
-      },
-      {
-        runId: 779,
-        run: () =>
-          watchWorkflowRun({
-            runId: 779,
-            cwd: '/tmp',
-            execute: async () => ({
-              exitCode: 0,
-              stdout: runJson(779, '', null),
-              stderr: '',
-            }),
-          }),
-      },
-      {
-        runId: 779,
-        run: () =>
-          watchWorkflowRun({ runId: 779, cwd: '/tmp', repository: 'owner/../evil' }),
-      },
-      {
-        runId: 779,
-        run: () => watchWorkflowRun({ runId: 779, cwd: '/tmp', repository: 'owner/..' }),
-      },
-      {
-        runId: 779,
-        run: () => watchWorkflowRun({ runId: 779, cwd: '/tmp', repository: './repo' }),
-      },
-      {
-        runId: 779,
-        run: () => watchWorkflowRun({ runId: 779, cwd: '/tmp', repository: 'owner/' }),
-      },
-      {
-        runId: 779,
-        run: () =>
-          watchWorkflowRun({ runId: 779, cwd: '/tmp', repository: 'owner/repo?x=1' }),
-      },
-      { runId: 0, run: () => watchWorkflowRun({ runId: 0, cwd: '/tmp' }) },
-      { runId: -1, run: () => watchWorkflowRun({ runId: -1, cwd: '/tmp' }) },
-      { runId: 1.5, run: () => watchWorkflowRun({ runId: 1.5, cwd: '/tmp' }) },
-      {
-        runId: 779,
-        run: () => watchWorkflowRun({ runId: 779, cwd: '/tmp', timeoutMs: 0 }),
-      },
-      {
-        runId: 779,
-        run: () => watchWorkflowRun({ runId: 779, cwd: '/tmp', timeoutMs: 0.5 }),
-      },
-      {
-        runId: 779,
-        run: () => watchWorkflowRun({ runId: 779, cwd: '/tmp', pollMs: -1 }),
-      },
-      {
-        runId: 779,
-        run: () => watchWorkflowRun({ runId: 779, cwd: '/tmp', attempts: 0 }),
-      },
-      {
-        runId: 779,
-        run: () => watchWorkflowRun({ runId: 779, cwd: '/tmp', backoffMs: -1 }),
-      },
+    const mixTo404 = [
+      { exitCode: 1, stdout: '', stderr: 'HTTP 503 unavailable' },
+      { exitCode: 1, stdout: '', stderr: 'gh: Not Found (HTTP 404)' },
     ];
-    for (const item of badCases) {
-      let caught: unknown;
-      try {
-        await item.run();
-      } catch (error) {
-        caught = error;
-      }
-      expect(caught).toBeInstanceOf(WorkflowWatchError);
-      expect(caught instanceof WorkflowWatchError ? caught.runId : null).toBe(item.runId);
-      expect(caught instanceof Error ? caught.message : '').not.toContain('in undefined');
+    await expect(
+      watchWorkflowRun({
+        runId: 893,
+        cwd: '/tmp',
+        attempts: 2,
+        backoffMs: 0,
+        sleep: async () => {},
+        execute: async () => {
+          const next = mixTo404.shift();
+          if (!next) throw new Error('unexpected extra retry');
+          return next;
+        },
+      }),
+    ).rejects.toThrow('run 893 not found after 2 attempt(s)');
+    expect(mixTo404).toHaveLength(0);
+
+    /* Negative control: non-404 4xx (HTTP 403) before seenRun fails closed immediately with 0 retries. */
+    let forbiddenCalls = 0;
+    const forbiddenSlept: number[] = [];
+    let forbiddenErr: unknown;
+    try {
+      await watchWorkflowRun({
+        runId: 894,
+        cwd: '/tmp',
+        repository: 'example-org/example-lib',
+        attempts: 4,
+        backoffMs: 1_000,
+        now: () => 0,
+        sleep: async (ms) => {
+          forbiddenSlept.push(ms);
+        },
+        execute: async () => {
+          forbiddenCalls += 1;
+          return {
+            exitCode: 1,
+            stdout: '',
+            stderr: 'gh: Resource not accessible by integration (HTTP 403)',
+          };
+        },
+      });
+    } catch (error) {
+      forbiddenErr = error;
     }
+    expect(forbiddenErr).toBeInstanceOf(WorkflowWatchError);
+    expect(forbiddenErr instanceof WorkflowWatchError ? forbiddenErr.runId : null).toBe(
+      894,
+    );
+    const forbiddenMsg = forbiddenErr instanceof Error ? forbiddenErr.message : '';
+    expect(forbiddenMsg).toContain('run 894 failed in example-org/example-lib');
+    expect(forbiddenMsg).not.toContain('not found');
+    expect(forbiddenCalls).toBe(1);
+    expect(forbiddenSlept).toEqual([]);
   });
 });

@@ -174,7 +174,7 @@ holds a resource and output rotation is something it does not express.
 | `packages/sdk/release/src/run/project/project-run-process.ts` | the project daemon lives longer than the call |
 | `packages/sdk/release/src/desktop-dev/owner.ts` | long-lived desktop-dev stack process-group owner with pipe framing, log rotation and group drain on exit |
 | `packages/sdk/release/src/desktop-dev/vite-supervisor.ts` | long-lived Vite dev-server generation supervisor that freezes/replaces its process tree on silence or broken-page verdicts |
-| `packages/sdk/release/src/desktop-dev/bundle-runner.ts` | spawns a detached parent-exit watcher process that terminates the launched desktop app if the runner receives `SIGKILL` |
+| `packages/sdk/release/src/desktop-dev/bundle-runner-lifecycle.ts` | spawns a detached parent-exit watcher process that terminates the launched desktop app if the runner receives `SIGKILL` |
 | `packages/sdk/src/run-scratch-lsof.ts` | an `exit` and signal handler cannot wait for a promise: on a platform without `/proc` it asks `lsof` synchronously, while the runner is asynchronous |
 | `scripts/live-log-wire-acceptance.ts` | an acceptance script: three long-lived services (the client stream is read by the runner) |
 | `scripts/packaged-runtime-owner-consumer.ts` | a long-lived service |

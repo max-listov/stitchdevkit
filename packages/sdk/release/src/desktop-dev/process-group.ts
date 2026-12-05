@@ -99,21 +99,51 @@ async function queryCommandOf(
   return commandText(outcome, 'stdout', { trim: true, invalid: 'replace' });
 }
 
-async function queryCwdOf(
-  pid: number,
+/**
+ * Parse batched `lsof -a -p <pids> -d cwd -Fpfn` output into a `pid -> cwd` map.
+ * Only `n<path>` records immediately following an `fcwd` descriptor line are recorded so other
+ * file descriptors (`ftxt`, `fmem`, `f0`, ...) never masquerade as a process working directory.
+ */
+export function parseLsofCwdByPid(stdout: string): Map<number, string> {
+  const cwds = new Map<number, string>();
+  let currentPid: number | null = null;
+  let expectCwd = false;
+  for (const rawLine of stdout.split('\n')) {
+    const line = rawLine.endsWith('\r') ? rawLine.slice(0, -1) : rawLine;
+    if (line.length === 0) continue;
+    const tag = line[0];
+    const rest = line.slice(1);
+    if (tag === 'p') {
+      const pid = Number(rest);
+      currentPid = Number.isInteger(pid) && pid > 0 ? pid : null;
+      expectCwd = false;
+    } else if (tag === 'f') {
+      expectCwd = rest === 'cwd';
+    } else if (tag === 'n' && expectCwd && currentPid !== null && rest.length > 0) {
+      cwds.set(currentPid, rest);
+      expectCwd = false;
+    }
+  }
+  return cwds;
+}
+
+async function queryCwdsOf(
+  pids: readonly number[],
   env?: Readonly<Record<string, string | undefined>>,
-): Promise<string | null> {
+): Promise<Map<number, string>> {
+  if (pids.length === 0) return new Map();
   const outcome = await runFiniteCommand({
-    argv: ['lsof', '-a', '-p', String(pid), '-d', 'cwd', '-Fn'],
+    argv: ['lsof', '-a', '-p', pids.join(','), '-d', 'cwd', '-Fpfn'],
     environment: ambientEnvironmentWithoutInspector({}, env),
     descendants: 'terminate-after-leader',
-    output: { capture: { maxBytes: 256 * 1024 } },
+    output: { capture: { maxBytes: COMMAND_MAX_BYTES } },
     timeoutMs: COMMAND_TIMEOUT_MS,
   });
-  if (outcome.exitCode !== 0) return null;
-  const stdout = commandText(outcome, 'stdout', { trim: false, invalid: 'replace' });
-  const entry = stdout.split('\n').find((line) => line.startsWith('n'));
-  return entry ? entry.slice(1) : null;
+  // On macOS/Linux, `lsof -a -p alive,exited` exits 1 while still printing valid `cwd` lines for
+  // every living PID; parse stdout regardless of exit code and verify missing PIDs via `isGone`.
+  return parseLsofCwdByPid(
+    commandText(outcome, 'stdout', { trim: false, invalid: 'replace' }),
+  );
 }
 
 /**
@@ -138,6 +168,7 @@ export interface ProcessGroupPorts {
   readonly commandOf?: (pid: number) => Promise<string>;
   readonly groupMembers?: (pgid: number) => Promise<readonly number[]>;
   readonly cwdOf?: (pid: number) => Promise<string | null>;
+  readonly cwdsOf?: (pids: readonly number[]) => Promise<ReadonlyMap<number, string>>;
   readonly isGone?: (pid: number) => Promise<boolean>;
   readonly signalGroup?: (pgid: number, signal: 'SIGTERM' | 'SIGKILL') => void;
   readonly now?: () => number;
@@ -199,7 +230,19 @@ export async function retireDesktopDevGroup(
   const commandOf = ports.commandOf ?? ((pid) => queryCommandOf(pid, options.env));
   const groupMembers =
     ports.groupMembers ?? ((pgid) => listNonZombieGroupMembers(pgid, options.env));
-  const cwdOf = ports.cwdOf ?? ((pid) => queryCwdOf(pid, options.env));
+  const cwdsOf: (pids: readonly number[]) => Promise<ReadonlyMap<number, string>> =
+    ports.cwdsOf !== undefined
+      ? ports.cwdsOf
+      : ports.cwdOf !== undefined
+        ? async (pids) => {
+            const resolved = new Map<number, string>();
+            for (const pid of pids) {
+              const cwd = await ports.cwdOf?.(pid);
+              if (cwd) resolved.set(pid, cwd);
+            }
+            return resolved;
+          }
+        : (pids) => queryCwdsOf(pids, options.env);
   const isGone = ports.isGone ?? ((pid) => processGone(pid, { env: options.env }));
   const signalGroup =
     ports.signalGroup ??
@@ -222,9 +265,10 @@ export async function retireDesktopDevGroup(
 
   const canonicalRepo = canonicalizePath(repositoryRoot);
   const members = await groupMembers(stored.pid);
+  const cwds = members.length > 0 ? await cwdsOf(members) : new Map<number, string>();
   let provenMembers = 0;
   for (const pid of members) {
-    const cwd = await cwdOf(pid);
+    const cwd = cwds.get(pid) ?? null;
     if (!cwd) {
       if (await isGone(pid)) continue;
       throw new DesktopDevError(

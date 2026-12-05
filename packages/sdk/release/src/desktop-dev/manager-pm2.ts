@@ -324,11 +324,18 @@ export function createPm2ManagerDriver(
       const rows = await readOwn();
       const row = rows.find((entry) => entry.name === manager.name);
       const drift = await pm2DumpDrifts(rows, dumpFile, manager.name);
+      const rawErrLogPath = row?.pm2_env.pm_err_log_path;
+      const errLogPath =
+        typeof rawErrLogPath === 'string' && rawErrLogPath.length > 0
+          ? rawErrLogPath
+          : null;
       return {
         kind: 'pm2',
         online: row?.pm2_env.status === 'online',
         pid: row?.pid ?? null,
         summary: describePm2Entry(row, drift),
+        errLogPath,
+        entryPresent: row !== undefined,
       };
     },
     restart(): Promise<'restarted' | 'recreated'> {

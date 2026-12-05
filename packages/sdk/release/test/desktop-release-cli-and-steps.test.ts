@@ -2,16 +2,14 @@ import { describe, expect, test } from 'bun:test';
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
-import {
-  type DesktopReleaseHost,
-  loadPreparedDesktopUpdate,
-} from '../src/desktop/desktop-release.ts';
+import { loadPreparedDesktopUpdate } from '../src/desktop/desktop-release.ts';
 import { runDesktopReleaseCommand } from '../src/desktop/desktop-release-command.ts';
 import {
   type DesktopReleaseInput,
   defineDesktopRelease,
 } from '../src/desktop/desktop-release-declaration.ts';
 import {
+  type DesktopReleaseHost,
   type DesktopStep,
   type DesktopStepResult,
   desktopStepEnvironment,

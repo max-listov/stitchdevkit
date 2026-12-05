@@ -7,7 +7,6 @@ import {
   OFFLINE_SANDBOX_PROFILE,
 } from '../src/desktop/desktop-offline-smoke.ts';
 import {
-  type DesktopReleaseHost,
   loadPreparedDesktopUpdate,
   prepareDesktopUpdate,
   publishPreparedDesktopUpdate,
@@ -20,6 +19,7 @@ import {
   PreparedDesktopUpdateSchema,
 } from '../src/desktop/desktop-release-declaration.ts';
 import type {
+  DesktopReleaseHost,
   DesktopStep,
   DesktopStepResult,
 } from '../src/desktop/desktop-release-steps.ts';
@@ -268,6 +268,7 @@ describe('a desktop release', () => {
       'bun',
     ]);
     expect(smoke?.argv.at(-1)).toEndWith('/unpacked/Example.app/Contents/MacOS/Example');
+    expect(smoke?.cwd).toBe(host.projectRoot);
     expect(smoke?.environment?.HOME).toEndWith('/smoke-home');
 
     /* Every signature carries the hardened runtime and a secure timestamp, as notarization demands. */
@@ -392,11 +393,14 @@ describe('a desktop release', () => {
 
   test('assertOfflineProfileHolds accepts verbose curl sandbox refusal and refuses exit-7 errors without Operation not permitted', async () => {
     const seen: DesktopStep[] = [];
-    await assertOfflineProfileHolds(async (step) => {
-      seen.push(step);
-      const answered = await answerOfflineSandbox(step);
-      if (!answered) throw new Error(`unexpected non-sandbox step: ${step.name}`);
-      return answered;
+    await assertOfflineProfileHolds({
+      platform: 'darwin',
+      run: async (step) => {
+        seen.push(step);
+        const answered = await answerOfflineSandbox(step);
+        if (!answered) throw new Error(`unexpected non-sandbox step: ${step.name}`);
+        return answered;
+      },
     });
     expect(seen.map((step) => step.name)).toEqual([
       'offline profile denies the network',
@@ -408,12 +412,15 @@ describe('a desktop release', () => {
     expect(seen[1]?.argv).not.toContain('--verbose');
 
     await expect(
-      assertOfflineProfileHolds(async () => ({
-        exitCode: 7,
-        stdout: '',
-        stderr:
-          "curl: (7) Failed to connect to 192.0.2.1 port 80 after 1 ms: Couldn't connect to server\n",
-      })),
+      assertOfflineProfileHolds({
+        platform: 'darwin',
+        run: async () => ({
+          exitCode: 7,
+          stdout: '',
+          stderr:
+            "curl: (7) Failed to connect to 192.0.2.1 port 80 after 1 ms: Couldn't connect to server\n",
+        }),
+      }),
     ).rejects.toThrow('desktop-release-offline-profile-ineffective');
   });
 
@@ -869,6 +876,7 @@ describe('the runner command', () => {
       write: (line) => lines.push(line),
     });
     expect(lines.join('\n')).toContain('prepare --channel <name> --version <x.y.z>');
+    expect(lines.join('\n')).toContain('smoke --app <path.app>');
 
     await runReleaseProjectCommand({
       declaration: { desktopRelease: release() },

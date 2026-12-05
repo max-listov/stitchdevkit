@@ -3,7 +3,12 @@ import path from 'node:path';
 import { writeFileAtomic } from 'stitchkit/files';
 import { ignoreMissing, lstatOrNull, orNullWhenAbsent } from '../../../src/index.ts';
 import { withRunScratch } from '../../../src/run-scratch.ts';
-import { assertOfflineProfileHolds, runOfflineSmoke } from './desktop-offline-smoke.ts';
+import {
+  assertOfflineProfileHolds,
+  runOfflineSmoke,
+  validateExecutableName,
+  validateScratchDirectory,
+} from './desktop-offline-smoke.ts';
 import {
   type DesktopRelease,
   type PreparedDesktopUpdate,
@@ -12,12 +17,13 @@ import {
 } from './desktop-release-declaration.ts';
 import {
   bundleVersionStep,
+  type DesktopReleaseHost,
   type DesktopStepRunner,
+  defaultDesktopReleaseHost,
   judgeNotarization,
   notarizationSteps,
   packStep,
   requireStep,
-  runDesktopStep,
   signingSteps,
   unpackStep,
   updateSignatureStep,
@@ -27,17 +33,6 @@ import {
 const BUILD_TIMEOUT_MS = 60 * 60_000;
 const QUERY_TIMEOUT_MS = 60_000;
 export const PREPARED_UPDATE_RECEIPT = 'prepared-update.json';
-
-export interface DesktopReleaseHost {
-  run: DesktopStepRunner;
-  /** The platform the release runs on; only macOS signs and notarizes. */
-  platform: NodeJS.Platform;
-}
-
-const defaultHost = (): DesktopReleaseHost => ({
-  run: runDesktopStep,
-  platform: process.platform,
-});
 
 function assertMacos(host: DesktopReleaseHost): void {
   if (host.platform !== 'darwin')
@@ -99,7 +94,7 @@ export async function verifyDesktopApplication(input: {
   notarized: boolean;
   host?: DesktopReleaseHost;
 }): Promise<void> {
-  const host = input.host ?? defaultHost();
+  const host = input.host ?? defaultDesktopReleaseHost();
   assertMacos(host);
   await verifyDesktopBundle({
     release: input.release.declaration,
@@ -107,6 +102,57 @@ export async function verifyDesktopApplication(input: {
     notarized: input.notarized,
     run: host.run,
   });
+}
+
+/**
+ * Runs a desktop application's declared offline `smoke` over any built or unpacked `.app` bundle
+ * outside `prepareDesktopUpdate`, proving the offline sandbox profile first with the same check
+ * `prepare` runs and writing no receipt.
+ */
+export async function smokeDesktopApplication(input: {
+  release: DesktopRelease;
+  appPath: string;
+  cwd?: string;
+  /** Override `release.declaration.executable` when smoking a variant bundle. */
+  executable?: string;
+  /** Reuse a caller-owned scratch directory instead of allocating a temporary run scratch. */
+  scratch?: string;
+  /** Skip re-proving the sandbox profile when the caller already ran `assertOfflineProfileHolds`. */
+  skipProfileCheck?: boolean;
+  host?: DesktopReleaseHost;
+}): Promise<{ durationMs: number }> {
+  const host = input.host ?? defaultDesktopReleaseHost();
+  if (host.platform !== 'darwin')
+    throw new Error(
+      `desktop-release-requires-macos: sandbox-exec exists only on macOS; this is ${host.platform}`,
+    );
+  if (!input.appPath.trim())
+    throw new Error(
+      'desktop-release-bundle-missing: appPath must name an existing .app bundle directory',
+    );
+  const appPath = path.resolve(input.appPath);
+  if (!(await orNullWhenAbsent(() => stat(appPath)))?.isDirectory())
+    throw new Error(
+      `desktop-release-bundle-missing: ${appPath} does not exist or is not a directory`,
+    );
+  const scratchRoot =
+    input.scratch === undefined ? undefined : validateScratchDirectory(input.scratch);
+  const executable =
+    input.executable === undefined ? undefined : validateExecutableName(input.executable);
+  if (input.skipProfileCheck !== true) await assertOfflineProfileHolds(host);
+  const runSmoke = (scratch: string) =>
+    runOfflineSmoke({
+      release: input.release,
+      appPath,
+      scratch,
+      run: host.run,
+      ...(input.cwd === undefined ? {} : { cwd: input.cwd }),
+      ...(executable === undefined ? {} : { executable }),
+    });
+  if (scratchRoot !== undefined) return await runSmoke(scratchRoot);
+  return await withRunScratch({ prefix: 'devkit-desktop-smoke' }, (scratch) =>
+    runSmoke(scratch.root),
+  );
 }
 
 /**
@@ -129,7 +175,7 @@ export async function prepareDesktopUpdate(input: {
   host?: DesktopReleaseHost;
   write?: (line: string) => void;
 }): Promise<string> {
-  const host = input.host ?? defaultHost();
+  const host = input.host ?? defaultDesktopReleaseHost();
   const write = input.write ?? console.log;
   const { declaration } = input.release;
   const run = host.run;
@@ -190,7 +236,7 @@ export async function prepareDesktopUpdate(input: {
       timeoutMs: QUERY_TIMEOUT_MS,
     });
   /* Proved before the build, so a Mac whose sandbox does not hold refuses in seconds. */
-  await assertOfflineProfileHolds(run);
+  await assertOfflineProfileHolds(host);
   write(
     `→ desktop: ${declaration.id} ${version} for ${input.channel} (${channelUrl}), source ${sourceSha.slice(0, 12)}`,
   );
@@ -259,6 +305,7 @@ export async function prepareDesktopUpdate(input: {
       appPath: unpackedApp,
       scratch: work,
       run,
+      cwd: input.projectRoot,
     });
     write(
       `→ desktop: the unpacked application started offline in ${smoke.durationMs} ms`,

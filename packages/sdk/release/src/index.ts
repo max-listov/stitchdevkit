@@ -157,9 +157,15 @@ export { recoverDeploymentReservations } from './deployment/reservation-recovery
 export type { DeploymentRootRegistry } from './deployment/roots.ts';
 export { DeploymentRootRegistrySchema } from './deployment/roots.ts';
 export {
+  assertOfflineProfileHolds,
+  OFFLINE_SANDBOX_PROFILE,
+  offlineSandboxArgv,
+} from './desktop/desktop-offline-smoke.ts';
+export {
   loadPreparedDesktopUpdate,
   prepareDesktopUpdate,
   publishPreparedDesktopUpdate,
+  smokeDesktopApplication,
   tauriUpdateManifest,
   verifyDesktopApplication,
 } from './desktop/desktop-release.ts';
@@ -175,6 +181,12 @@ export {
   type PreparedDesktopUpdateDelivery,
   PreparedDesktopUpdateSchema,
 } from './desktop/desktop-release-declaration.ts';
+export type {
+  DesktopReleaseHost,
+  DesktopStep,
+  DesktopStepResult,
+  DesktopStepRunner,
+} from './desktop/desktop-release-steps.ts';
 export type { MigrationSafetyEvidence } from './engine/database-evidence-schema.ts';
 export { MigrationSafetyEvidenceSchema } from './engine/database-evidence-schema.ts';
 export { readPrivateRuntimeEnvironment } from './engine/env.ts';

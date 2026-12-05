@@ -1,17 +1,24 @@
 import { type ChildProcess, spawn } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
-import { rename, unlink } from 'node:fs/promises';
 import path from 'node:path';
 import { currentProcessEnvironment } from '../../../src/command.ts';
 import { mkdirExactMode } from '../../../src/exact-mode-directory.ts';
-import { writeFileExactMode } from '../../../src/exact-mode-file.ts';
 import { listAppProcessesByBundleId } from './app-process.ts';
+import { type AppSurvivorPorts, settleSurvivingBundleApps } from './app-survivor.ts';
 import type { DesktopDevStack } from './contract.ts';
+import { DesktopDevError } from './errors.ts';
 import { createDevEventJournal, type DevEventJournal, type DevFact } from './events.ts';
 import { onDesktopDevLeaderExit, processGone } from './leader.ts';
 import { type LockfileWatcher, watchLockfiles } from './lockfile-watch.ts';
 import { type LogFifoHandle, openLogFifo } from './log-fifo.ts';
 import { createLogFramer, DevLogWriter, type LogFramer } from './log-writer.ts';
+import {
+  attachLogPipe,
+  drainLogResources,
+  type OwnerSignalHandler,
+  removeOwnerSignalHandlers,
+  rollbackOwnerInit,
+  writeGroupRecordAtomic,
+} from './owner-resources.ts';
 import {
   DEV_GROUP_DRAIN_MS,
   type ProcessGroupPorts,
@@ -36,6 +43,7 @@ export interface DesktopDevOwnerOptions {
   readonly journal?: DevEventJournal;
   readonly gateProbes?: RestartGateProbes;
   readonly groupPorts?: ProcessGroupPorts;
+  readonly survivorPorts?: AppSurvivorPorts;
   readonly createFifo?: (fifoPath: string) => Promise<void>;
 }
 
@@ -43,41 +51,6 @@ export interface DesktopDevOwnerHandle {
   readonly pid: number | undefined;
   readonly done: Promise<number>;
   stop(reason?: string): void;
-}
-
-async function writeGroupRecordAtomic(groupFile: string, pid: number): Promise<void> {
-  const tmpGroupFile = `${groupFile}.${process.pid}.${randomUUID()}.tmp`;
-  try {
-    await writeFileExactMode(
-      tmpGroupFile,
-      `${JSON.stringify({ owner: process.pid, pid })}\n`,
-      { mode: 0o600, flag: 'wx' },
-    );
-    await rename(tmpGroupFile, groupFile);
-  } catch (error) {
-    // tolerates: remove orphaned temporary group record if atomic rename fails.
-    await unlink(tmpGroupFile).catch(() => undefined);
-    throw error;
-  }
-}
-
-function attachLogPipe(
-  stream: NodeJS.ReadableStream | null,
-  writer: DevLogWriter,
-  framers: LogFramer[],
-  isClosed: () => boolean,
-): void {
-  if (!stream) return;
-  const framer = createLogFramer(writer);
-  framers.push(framer);
-  stream.on('data', (chunk: Buffer | string) => {
-    if (isClosed()) return;
-    const bytes = typeof chunk === 'string' ? Buffer.from(chunk) : chunk;
-    framer.push(new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength));
-  });
-  stream.on('end', () => {
-    if (!isClosed()) framer.close();
-  });
 }
 
 function buildOwnerGateProbes(
@@ -101,84 +74,13 @@ function buildOwnerGateProbes(
   );
 }
 
-function closeLogResources(
-  fifoSink: LogFifoHandle | null,
-  framers: readonly LogFramer[],
-  markClosed: () => void,
-  writer: DevLogWriter,
-): void {
-  if (fifoSink !== null) {
-    try {
-      fifoSink.stop();
-    } catch {
-      // tolerates: FIFO listener teardown error during cleanup must not block remaining teardown.
-    }
-  }
-  for (const framer of framers) {
-    try {
-      framer.close();
-    } catch {
-      // tolerates: framer flush error during cleanup must not block writer close.
-    }
-  }
-  markClosed();
-  try {
-    writer.close();
-  } catch {
-    // tolerates: log writer close error during cleanup must not block shutdown or rollback.
-  }
-}
-
-type OwnerSignalHandler = readonly [NodeJS.Signals, () => void];
-
-function removeOwnerSignalHandlers(handlers: readonly OwnerSignalHandler[]): void {
-  for (const [signal, listener] of handlers) process.off(signal, listener);
-}
-
-interface OwnerInitCleanup {
-  readonly shutdownAbort: AbortController;
-  readonly lockfileWatcher: LockfileWatcher | null;
-  readonly signalHandlers: readonly OwnerSignalHandler[];
-  readonly signalsInstalled: boolean;
-  readonly childPid: number | undefined;
-  readonly groupFile: string;
-  readonly groupFileWritten: boolean;
-  readonly fifoSink: LogFifoHandle | null;
-  readonly framers: readonly LogFramer[];
-  readonly markClosed: () => void;
-  readonly writer: DevLogWriter;
-}
-
-async function rollbackOwnerInit(state: OwnerInitCleanup): Promise<void> {
-  state.shutdownAbort.abort();
-  if (state.lockfileWatcher !== null) {
-    try {
-      state.lockfileWatcher.stop();
-    } catch {
-      // tolerates: best-effort lockfile watcher teardown during init rollback.
-    }
-  }
-  if (state.signalsInstalled) removeOwnerSignalHandlers(state.signalHandlers);
-  if (state.childPid !== undefined) {
-    try {
-      process.kill(-state.childPid, 'SIGTERM');
-    } catch {
-      // tolerates: best-effort detached group termination during init rollback.
-    }
-  }
-  if (state.groupFileWritten) {
-    // tolerates: best-effort group file removal during init rollback.
-    await unlink(state.groupFile).catch(() => undefined);
-  }
-  closeLogResources(state.fifoSink, state.framers, state.markClosed, state.writer);
-}
-
 function createOwnerRecorder(
   journal: DevEventJournal,
   safeLog: (message: string) => void,
 ) {
   return (
     fact: Pick<DevFact, 'type' | 'code'> & {
+      readonly recovery?: DevFact['recovery'];
       readonly reason?: string;
       readonly metrics?: Readonly<Record<string, number>>;
     },
@@ -188,9 +90,12 @@ function createOwnerRecorder(
         lineageId: 'dev:stack',
         attemptId: `owner-${process.pid}`,
         attemptOrdinal: 0,
-        recovery: 'none',
+        recovery: fact.recovery ?? 'none',
         stage: 'owner',
-        ...fact,
+        type: fact.type,
+        code: fact.code,
+        ...(fact.reason === undefined ? {} : { reason: fact.reason }),
+        ...(fact.metrics === undefined ? {} : { metrics: fact.metrics }),
       });
     } catch (error) {
       safeLog(`event journal write failed: ${String(error)}`);
@@ -237,9 +142,10 @@ function retireOwnerGroup(
 }
 
 /**
- * Supervise a desktop-dev stack in its own process group: retire any orphaned prior group,
- * merge child stdout/stderr and the native log FIFO into a rotating log file, watch declared
- * lockfiles through the restart gate, record supervision facts, and drain the group on exit.
+ * Supervise a desktop-dev stack in its own process group: write the opening `owner pid <N> starting`
+ * line before any check, retire any orphaned prior group, settle surviving bundle apps through the
+ * restart gate (recording `DEV_APP_OUTLIVED_GROUP`), merge child stdout/stderr and the native log
+ * FIFO into a rotating log file, watch declared lockfiles, and drain the group on exit.
  */
 export async function startDesktopDevOwner(
   stack: DesktopDevStack,
@@ -260,6 +166,7 @@ export async function startDesktopDevOwner(
       // tolerates: log writer error during shutdown or rollback must not block cleanup or hang done.
     }
   };
+  safeLog(`owner pid ${process.pid} starting`);
   const journal = resolvedOptions.journal ?? createDevEventJournal(stack.eventsDirectory);
   const record = createOwnerRecorder(journal, safeLog);
 
@@ -303,6 +210,34 @@ export async function startDesktopDevOwner(
     } catch (error) {
       safeLog(`the previous owner's group was not retired: ${String(error)}`);
       throw error;
+    }
+
+    const gateProbes = buildOwnerGateProbes(stack, resolvedOptions);
+    const survivorReport = await settleSurvivingBundleApps(stack, {
+      holderPid: process.pid,
+      gateWaitMs: resolvedOptions.restartWaitMs ?? DEV_RESTART_WAIT_MS,
+      ...(resolvedOptions.env === undefined ? {} : { env: resolvedOptions.env }),
+      gateProbes,
+      log: safeLog,
+      record,
+      ...(resolvedOptions.survivorPorts === undefined
+        ? {}
+        : { ports: resolvedOptions.survivorPorts }),
+    });
+    if (survivorReport.keptPids.length > 0) {
+      const refusal = survivorReport.gateRefusal;
+      throw new DesktopDevError(
+        refusal !== undefined ? 'DEV_RESTART_WORK_ACTIVE' : 'DEV_STOP_APP_STILL_RUNNING',
+        refusal !== undefined
+          ? `Surviving ${stack.productName} pid(s) ${survivorReport.keptPids.join(', ')} stayed open because the restart gate did not open: ${refusal.message}`
+          : `Surviving ${stack.productName} pid(s) ${survivorReport.keptPids.join(', ')} did not exit after SIGKILL`,
+        {
+          ...(refusal === undefined ? {} : { cause: refusal }),
+          ...(refusal?.activeWork === undefined
+            ? {}
+            : { activeWork: refusal.activeWork }),
+        },
+      );
     }
 
     const nativeFramer = createLogFramer(writer);
@@ -349,7 +284,6 @@ export async function startDesktopDevOwner(
       signalsInstalled = true;
     }
 
-    const gateProbes = buildOwnerGateProbes(stack, resolvedOptions);
     const onRestartWait = (error: Error): void =>
       safeLog(`waiting for active work to finish: ${error.message}`);
     const runLockfileRestart = async (relative: string): Promise<void> => {
@@ -454,7 +388,7 @@ export async function startDesktopDevOwner(
           reason: stopping ? stopReason : `leader exited code=${code} signal=${signal}`,
           metrics: { drained: failed ? 0 : 1 },
         });
-        closeLogResources(openedFifo, framers, markClosed, writer);
+        await drainLogResources(openedFifo, framers, markClosed, writer);
       } finally {
         resolveDone(failed ? 1 : stopping ? 0 : (code ?? 1));
       }
@@ -477,6 +411,7 @@ export async function startDesktopDevOwner(
       stop,
     };
   } catch (error) {
+    safeLog(`owner failed: ${error instanceof Error ? error.message : String(error)}`);
     await rollbackOwnerInit({
       shutdownAbort,
       lockfileWatcher,

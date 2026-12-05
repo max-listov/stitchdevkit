@@ -23,6 +23,8 @@ export interface ManagerStatus {
   readonly online: boolean;
   readonly pid: number | null;
   readonly summary: string;
+  readonly errLogPath?: string | null;
+  readonly entryPresent?: boolean;
 }
 
 export interface DesktopDevManagerDriver {
@@ -93,6 +95,8 @@ export function createLaunchdManagerDriver(
           online: false,
           pid: null,
           summary: `${service} unloaded`,
+          errLogPath: null,
+          entryPresent: false,
         };
       }
       if (result.exitCode !== 0) {
@@ -110,6 +114,8 @@ export function createLaunchdManagerDriver(
           pid === null
             ? `${service} loaded (not running)`
             : `${service} online (pid ${pid})`,
+        errLogPath: null,
+        entryPresent: true,
       };
     },
     async restart(): Promise<'restarted' | 'recreated'> {

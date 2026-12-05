@@ -1,9 +1,12 @@
 import { mkdir } from 'node:fs/promises';
 import path from 'node:path';
+import { errnoCodeOf } from '../../../src/os-errno.ts';
 import type { DesktopRelease } from './desktop-release-declaration.ts';
 import {
+  type DesktopReleaseHost,
   type DesktopStep,
   type DesktopStepRunner,
+  defaultDesktopReleaseHost,
   requireStep,
 } from './desktop-release-steps.ts';
 
@@ -23,7 +26,20 @@ const CURL_MAX_TIME_SECONDS = '5';
 const DEFAULT_SMOKE_TIMEOUT_MS = 5 * 60_000;
 const LOOPBACK_MARKER = 'devkit-offline-loopback';
 
-function offline(argv: readonly [string, ...string[]]): [string, ...string[]] {
+/** Wraps a command in macOS `sandbox-exec` under {@link OFFLINE_SANDBOX_PROFILE}. */
+export function offlineSandboxArgv(
+  argv: readonly [string, ...string[]],
+): [string, ...string[]] {
+  const executable = argv[0];
+  if (
+    argv.length === 0 ||
+    typeof executable !== 'string' ||
+    executable.trim() === '' ||
+    executable.includes('\0')
+  )
+    throw new Error(
+      'desktop-release-offline-argv-empty: offlineSandboxArgv requires a non-empty executable in argv[0]',
+    );
   return ['sandbox-exec', '-p', OFFLINE_SANDBOX_PROFILE, ...argv];
 }
 
@@ -34,7 +50,7 @@ function curlStep(
 ): DesktopStep {
   return {
     name,
-    argv: offline(
+    argv: offlineSandboxArgv(
       options.verbose
         ? [
             'curl',
@@ -60,7 +76,16 @@ function curlStep(
  * permitted`), not time out; and a profile that refused loopback as well would fail every
  * application for a reason that is not the application's.
  */
-export async function assertOfflineProfileHolds(run: DesktopStepRunner): Promise<void> {
+export async function assertOfflineProfileHolds(
+  host?: Partial<DesktopReleaseHost>,
+): Promise<void> {
+  const defaults = defaultDesktopReleaseHost();
+  const platform = host?.platform ?? defaults.platform;
+  if (platform !== 'darwin')
+    throw new Error(
+      `desktop-release-requires-macos: sandbox-exec exists only on macOS; this is ${platform}`,
+    );
+  const run = host?.run ?? defaults.run;
   const outside = await run(
     curlStep('offline profile denies the network', `http://${OFFLINE_PROBE_ADDRESS}/`, {
       verbose: true,
@@ -91,6 +116,28 @@ export async function assertOfflineProfileHolds(run: DesktopStepRunner): Promise
   }
 }
 
+export function validateScratchDirectory(scratch: string): string {
+  if (!scratch.trim() || scratch.includes('\0'))
+    throw new Error(
+      'desktop-release-scratch-invalid: scratch must be a non-empty directory path',
+    );
+  return path.resolve(scratch);
+}
+
+export function validateExecutableName(executable: string): string {
+  if (
+    !executable.trim() ||
+    executable.includes('\0') ||
+    !/^[^/]+$/.test(executable) ||
+    executable === '.' ||
+    executable === '..'
+  )
+    throw new Error(
+      `desktop-release-executable-invalid: executable "${executable}" must name a single file inside Contents/MacOS`,
+    );
+  return executable;
+}
+
 /**
  * Starts the unpacked application through the project's smoke under the offline profile, with an
  * empty home, and returns how long it took. The smoke decides what "started" means for its
@@ -102,22 +149,37 @@ export async function runOfflineSmoke(input: {
   appPath: string;
   scratch: string;
   run: DesktopStepRunner;
+  cwd?: string;
+  executable?: string;
 }): Promise<{ durationMs: number }> {
-  const home = path.join(input.scratch, 'smoke-home');
-  await mkdir(home, { recursive: true, mode: 0o700 });
+  const scratchRoot = validateScratchDirectory(input.scratch);
+  const executable =
+    input.executable === undefined
+      ? input.release.declaration.executable
+      : validateExecutableName(input.executable);
+  await mkdir(scratchRoot, { recursive: true });
+  const home = path.join(scratchRoot, 'smoke-home');
+  try {
+    await mkdir(home, { mode: 0o700 });
+  } catch (error) {
+    if (errnoCodeOf(error) === 'EEXIST')
+      throw new Error(
+        `desktop-release-smoke-home-occupied: ${home} already exists; offline smoke requires an empty home`,
+        { cause: error },
+      );
+    throw error;
+  }
   const command = input.release.smoke({
     appPath: input.appPath,
-    executablePath: path.join(
-      input.appPath,
-      'Contents/MacOS',
-      input.release.declaration.executable,
-    ),
+    executablePath: path.join(input.appPath, 'Contents/MacOS', executable),
     home,
   });
+  const cwd = command.cwd ?? input.cwd;
   const started = performance.now();
   await requireStep(input.run, {
     name: 'offline smoke',
-    argv: offline(command.argv),
+    argv: offlineSandboxArgv(command.argv),
+    ...(cwd === undefined ? {} : { cwd }),
     environment: { ...command.environment, HOME: home, CFFIXED_USER_HOME: home },
     output: 'tail',
     timeoutMs: command.timeoutMs ?? DEFAULT_SMOKE_TIMEOUT_MS,
