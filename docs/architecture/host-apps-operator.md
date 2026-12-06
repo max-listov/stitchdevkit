@@ -4,7 +4,7 @@ description: Manifest-authorized host inventory, observation, logs, reconciliati
 type: architecture
 status: active
 created: 2026-08-23
-updated: 2026-12-06 15:40 +04:00
+updated: 2026-12-06 18:50 +04:00
 ---
 
 # Host applications operator surface
@@ -121,14 +121,20 @@ the relocated root creates `<newRoot>/current` and re-registers `catalog.json`):
   an allowlisted manifest path (`manifest.json` or `channels/<channel>/manifest.json`, bounded to
   256 KiB), and returns `deployment-retired-manifest/v1` (`found`, `absent`, or `refused`, refusing
   when `distributionDir` was not copied from `retiredRuntimeRoot` while `dataRemoved` is `false`).
-- During `direct`, `local`, `dispatched` (`runner gate --evidence-out`), and producer-build deploys
-  where `activeSha === null` and the target node confirms `status: "retired"` at the declared
-  `runtimeRoot`, DevKit materializes a `0o600` `retired-deployment-handoff/v1` file outside
+- During `direct`, `local`, `dispatched` (`runner gate`), producer-build deploys, and local
+  `executeReleaseGates` / `executeEveryReleaseGate` runs opting into `retiredDeploymentHandoff`,
+  when the target node confirms `status: "retired"` (with `activeSha === null` on deploy flows),
+  DevKit materializes a `0o600` `retired-deployment-handoff/v1` file outside
   `DEVKIT_RELEASE_STATE_ROOT` and exposes its path through `DEVKIT_RETIRED_DEPLOYMENT_HANDOFF`
-  (`RETIRED_DEPLOYMENT_HANDOFF_ENV`). Active deployments (including live HTTP `502`/`503` outages)
-  never receive a handoff and strip any ambient `DEVKIT_RETIRED_DEPLOYMENT_HANDOFF`. In-place
-  retirements with `--remove-data no` that leave `<runtimeRoot>/current` on disk keep a non-null
-  `activeSha` and do not enter the relocation handoff path.
+  (`RETIRED_DEPLOYMENT_HANDOFF_ENV`) paired with `DEVKIT_RETIRED_DEPLOYMENT_HANDOFF_REPOSITORY_ROOT`
+  (`RETIRED_DEPLOYMENT_HANDOFF_REPOSITORY_ROOT_ENV`) bound to the gated repository root. Active
+  deployments (including live HTTP `502`/`503` outages) never receive a handoff and strip any
+  ambient `DEVKIT_RETIRED_DEPLOYMENT_HANDOFF` and `DEVKIT_RETIRED_DEPLOYMENT_HANDOFF_REPOSITORY_ROOT`.
+  Component gates declared with `retiredHandoff: 'omit'` never receive the handoff, and unit tests
+  running `runArtifactPublicationGate` on synthetic checkouts outside the gated repository root
+  ignore the outer handoff automatically. In-place retirements with `--remove-data no` that leave
+  `<runtimeRoot>/current` on disk keep a non-null `activeSha` on deploy dispatch and do not enter
+  the deploy relocation handoff path.
 
 On Linux, `pm2` is a bootstrap profile only while the durable catalog is empty. When a
 node-surface upgrade finds registered deployments, the installer atomically adopts
@@ -947,7 +953,12 @@ unchanged inode; a directory, a symlink and unknown ownership are not removed au
 
 A timer wakes up, not a daemon: `stitchdevkit-apps-update.timer` beside the boot unit, with
 `RandomizedDelaySec`, so that the fleet does not compile the same surface in the same second, and
-`Persistent=true`, so that a node that was off catches up after boot. `TimeoutStartSec` is raised:
+`Persistent=true`, so that a node that was off catches up after boot. When the installer activates
+systemd on a Linux host (`targetRoot === '/'` or `activateSystemd: true`), it explicitly starts
+`stitchdevkit-apps-update.timer` after `daemon-reload`, proves `ActiveState=active` fail-closed
+(`node-update-timer-activation-failed`), records the active systemd scheduler in the install
+receipt (`updateScheduler`), and stops a newly created timer before unlinking it if a fresh
+install rolls back. `TimeoutStartSec` is raised:
 compiling fifteen binaries on a small node takes minutes, and the systemd default would kill it halfway,
 reporting a failure that did not happen. The timer is installed independently of the binding, so a later
 binding starts working without reinstalling the surface. And independently of the profile: the timer is

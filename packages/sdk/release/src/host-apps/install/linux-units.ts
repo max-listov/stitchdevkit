@@ -2,6 +2,7 @@ import { readlink, unlink } from 'node:fs/promises';
 import path from 'node:path';
 import {
   ignoreMissing,
+  lstatOrNull,
   mkdirExactMode,
   writeFileExactMode,
 } from '../../../../src/index.ts';
@@ -14,7 +15,14 @@ import {
   STAGE_QUERY_TIMEOUT_MS,
 } from '../../engine/command.ts';
 import { NODE_OBSERVATION_SOCKET_ENV } from '../../node/observation/policy.ts';
+import type { residentInstallTransaction } from '../../node/resident/install-transaction.ts';
 import { RESIDENT_STOP_TIMEOUT_MS } from '../../node/resident/stop-bound.ts';
+import {
+  type NodeUpdateScheduler,
+  NodeUpdateSchedulerSchema,
+} from '../../node/update/scheduler-contract.ts';
+import { NODE_UPDATE_INTERVAL_SECONDS } from '../../node/update/scheduler-policy.ts';
+import { parseSystemdNextElapse } from '../../node/update/scheduler-schedule.ts';
 import { renderNodeSurfaceUpdateUnits } from '../../node/update/surface-update-unit.ts';
 import {
   RESIDENT_READ_SOCKET_ENV,
@@ -33,11 +41,13 @@ import { installScratchRetention } from './scratch-retention.ts';
 const SYSTEMD_ROOT = 'etc/systemd/system';
 export const READ_SERVICE = 'stitchdevkit-node-read.service';
 const RECONCILE_SERVICE = 'stitchdevkit-apps-reconcile.service';
-const UPDATE_TIMER = 'stitchdevkit-apps-update.timer';
+export const UPDATE_TIMER = 'stitchdevkit-apps-update.timer';
 
-/** How many times the restarted service is polled for its final process, and how long between polls. */
+/** How many times a started systemd unit is polled before activation refuses. */
 const RESIDENT_POLL_ATTEMPTS = 100;
 const RESIDENT_POLL_INTERVAL_MS = 50;
+const TIMER_POLL_ATTEMPTS = 20;
+const TIMER_POLL_INTERVAL_MS = 50;
 
 /**
  * The unit that reconciles the host's applications at boot.
@@ -275,6 +285,78 @@ export async function reconcileResidentSystemd(input: {
 }
 
 /**
+ * Starts the installed systemd update timer and proves systemd holds it active.
+ *
+ * `systemctl daemon-reload` alone picks up a newly written `.timer` and its `timers.target.wants`
+ * link for future boots, not for the running host: without an explicit `start`, a freshly
+ * bootstrapped Linux node stays `inactive (dead)` until its next reboot. Using `start` rather than
+ * `restart` keeps an active timer and any in-flight automatic update running from its service
+ * undisturbed while still activating a stopped or newly installed timer.
+ */
+export async function activateLinuxUpdateTimer(input: {
+  systemd: NonNullable<HostAppsInstallInput['systemd']> | undefined;
+  updateTimerPath: string;
+  onStarted?: () => void;
+}): Promise<NodeUpdateScheduler> {
+  const systemd = input.systemd ?? {
+    run: runStageCommand,
+    capture: runStageCommand,
+  };
+  await systemd.run({
+    command: 'systemctl',
+    args: ['start', UPDATE_TIMER],
+    cwd: '/',
+    pathPolicy: 'bounded-system',
+    descendants: 'terminate-after-leader',
+    output: 'operator',
+    timeoutMs: STAGE_COMMAND_CEILING_MS,
+  });
+  input.onStarted?.();
+  let lastState = 'unavailable';
+  for (let attempt = 0; attempt < TIMER_POLL_ATTEMPTS; attempt += 1) {
+    const observed = await systemd.capture({
+      command: 'systemctl',
+      args: [
+        'show',
+        UPDATE_TIMER,
+        '--no-pager',
+        '--property=ActiveState',
+        '--property=NextElapseUSecRealtime',
+        '--timestamp=utc',
+      ],
+      cwd: '/',
+      pathPolicy: 'bounded-system',
+      descendants: 'terminate-after-leader',
+      timeoutMs: STAGE_QUERY_TIMEOUT_MS,
+      output: { capture: { maxBytes: STAGE_OUTPUT_MAX_BYTES }, exit: 'judge' },
+    });
+    const properties = parseShownProperties(observed.stdout);
+    if (observed.exitCode === 0 && properties.ActiveState === 'active') {
+      const nextRunAt = properties.NextElapseUSecRealtime
+        ? parseSystemdNextElapse(properties.NextElapseUSecRealtime)
+        : null;
+      return NodeUpdateSchedulerSchema.parse({
+        manager: 'systemd',
+        unit: input.updateTimerPath,
+        status: 'scheduled',
+        intervalSeconds: NODE_UPDATE_INTERVAL_SECONDS,
+        nextRunAt,
+        detail: 'The systemd timer is enabled and active.',
+      });
+    }
+    lastState =
+      observed.exitCode === 0
+        ? properties.ActiveState || 'unknown'
+        : `exit-${observed.exitCode ?? 'signal'}`;
+    if (attempt < TIMER_POLL_ATTEMPTS - 1)
+      await (systemd.sleep ?? Bun.sleep)(TIMER_POLL_INTERVAL_MS);
+  }
+  throw new Error(
+    `node-update-timer-activation-failed: expected active, observed ${lastState}`,
+  );
+}
+
+/**
  * The Linux node's units: the boot reconcile, the update timer, and the resident read service.
  *
  * A host-shaped target root stops at projecting the units and never touches the machine
@@ -290,8 +372,11 @@ export async function prepareLinuxServices(input: {
   versionRoot: string;
   version: string;
   multicallBinary: string;
+  transaction?: ReturnType<typeof residentInstallTransaction>;
 }): Promise<PreparedPlatformServices> {
   const { installer, paths, targetRoot, versionRoot, version } = input;
+  const hadUpdateTimer =
+    paths.updateTimer !== null && (await lstatOrNull(paths.updateTimer)) !== null;
   const bootUnit = await installBootUnit(input);
   const updateTimer = await installUpdateUnits({ paths, targetRoot });
   await installScratchRetention({ targetRoot });
@@ -312,6 +397,14 @@ export async function prepareLinuxServices(input: {
     generation: version,
     pid: null,
   };
+  const projectedScheduler = NodeUpdateSchedulerSchema.parse({
+    manager: 'systemd',
+    unit: updateTimer,
+    status: 'projected',
+    intervalSeconds: NODE_UPDATE_INTERVAL_SECONDS,
+    nextRunAt: null,
+    detail: 'Scheduler files are projected; native activation is not proved.',
+  });
   const activates = targetRoot === '/' || installer.activateSystemd === true;
   const prepared = {
     bootUnit,
@@ -320,16 +413,46 @@ export async function prepareLinuxServices(input: {
   };
   return {
     ...prepared,
-    activate: async () => ({
-      ...prepared,
-      updateScheduler: null,
-      residentReadActivation: activates
-        ? await reconcileResidentSystemd({
-            systemd: installer.systemd,
-            expectedExecutable: path.join(versionRoot, input.multicallBinary),
-            version,
-          })
-        : projected,
-    }),
+    activate: async () => {
+      if (!activates) {
+        return {
+          ...prepared,
+          updateScheduler: projectedScheduler,
+          residentReadActivation: projected,
+        };
+      }
+      const residentReadActivation = await reconcileResidentSystemd({
+        systemd: installer.systemd,
+        expectedExecutable: path.join(versionRoot, input.multicallBinary),
+        version,
+      });
+      const updateScheduler = await activateLinuxUpdateTimer({
+        systemd: installer.systemd,
+        updateTimerPath: updateTimer,
+        ...(!hadUpdateTimer && input.transaction
+          ? {
+              onStarted: () => {
+                const run = installer.systemd?.run ?? runStageCommand;
+                input.transaction?.onRollback(async () => {
+                  await run({
+                    command: 'systemctl',
+                    args: ['stop', UPDATE_TIMER],
+                    cwd: '/',
+                    pathPolicy: 'bounded-system',
+                    descendants: 'terminate-after-leader',
+                    output: 'operator',
+                    timeoutMs: STAGE_COMMAND_CEILING_MS,
+                  });
+                });
+              },
+            }
+          : {}),
+      });
+      return {
+        ...prepared,
+        updateScheduler,
+        residentReadActivation,
+      };
+    },
   };
 }

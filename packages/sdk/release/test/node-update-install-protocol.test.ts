@@ -47,6 +47,8 @@ nodeUpdateTest(
     expect(JSON.parse(await readFile(evidence, 'utf8'))).toEqual([
       'daemon-reload',
       'restart stitchdevkit-node-read.service',
+      'start stitchdevkit-apps-update.timer',
+      'stop stitchdevkit-apps-update.timer',
       'daemon-reload',
       'stop stitchdevkit-node-read.service',
     ]);

@@ -179,9 +179,13 @@ export {
   DatabaseMaintenanceRecoveryValidationSchema,
   DatabaseMaintenanceUnchangedValidationSchema,
 } from './deployment/database-maintenance-recovery-contract.ts';
+export type { ProjectRetiredHandoffTarget } from './deployment/project-retired-handoff.ts';
 export { recoverDeploymentReservations } from './deployment/reservation-recovery.ts';
 export {
+  type ProbeRetiredDeploymentHandoffInput,
+  probeRetiredDeploymentHandoff,
   RETIRED_DEPLOYMENT_HANDOFF_ENV,
+  RETIRED_DEPLOYMENT_HANDOFF_REPOSITORY_ROOT_ENV,
   type ReadRetiredDeploymentHandoffOptions,
   type ResolveDeploymentPredecessorCommitOptions,
   type ResolvedDeploymentPredecessorCommit,
@@ -192,6 +196,8 @@ export {
   resolveDeploymentPredecessorCommit,
   type VerifyRetiredDeploymentHandoffOptions,
   verifyRetiredDeploymentHandoff,
+  type WithMaterializedRetiredHandoffOptions,
+  withMaterializedRetiredHandoff,
 } from './deployment/retired-handoff.ts';
 export type { DeploymentRootRegistry } from './deployment/roots.ts';
 export { DeploymentRootRegistrySchema } from './deployment/roots.ts';

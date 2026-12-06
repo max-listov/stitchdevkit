@@ -80,6 +80,7 @@ export interface ReleaseGateStep {
   command: ReleaseCommand;
   dependsOn: readonly string[];
   phase: 'prepare' | 'validate';
+  retiredHandoff?: 'inherit' | 'omit';
 }
 
 export function resolveReleaseGateBatches(
@@ -126,7 +127,15 @@ export function resolveReleaseGateBatches(
       batch.map((id) => {
         const command = definitions[id];
         if (!command) throw new Error(`Component gate command is unavailable: ${id}`);
-        return { id, command, dependsOn: command.dependsOn, phase: command.phase };
+        return {
+          id,
+          command,
+          dependsOn: command.dependsOn,
+          phase: command.phase,
+          ...(command.retiredHandoff !== undefined
+            ? { retiredHandoff: command.retiredHandoff }
+            : {}),
+        };
       }),
     );
 }

@@ -151,9 +151,9 @@ export interface ResidentReadActivation {
 }
 
 /**
- * What a platform's install put in place beside the generation. A unit or scheduler the
- * platform does not have is `null`: macOS has no boot unit or timer, Linux has no LaunchAgent
- * scheduler.
+ * What a platform's install put in place beside the generation. A unit the platform does not have
+ * is `null`: macOS has no boot unit or systemd timer; both macOS (`launchd`) and Linux (`systemd`)
+ * report their native update scheduler status in `updateScheduler`.
  */
 interface PlatformServices {
   bootUnit: string | null;
@@ -215,7 +215,7 @@ export type HostAppsInstallReceipt = {
   bootUnit: string | null;
   /** The unit that wakes up to notice a release, when this node has one. */
   updateTimer: string | null;
-  /** Native scheduler projection or observed LaunchAgent registration. */
+  /** Native scheduler projection or observed activation (`launchd` on macOS, `systemd` on Linux). */
   updateScheduler: NodeUpdateScheduler | null;
   /** Resident bounded read service, installed only where systemd owns lifecycle. */
   readServiceUnit: string | null;

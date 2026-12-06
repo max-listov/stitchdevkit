@@ -1,5 +1,6 @@
 import type { ReleaseDeployConfig } from '../contract/deploy-config.ts';
 import type { ReleaseProject } from '../contract/project.ts';
+import type { ProjectRetiredHandoffTarget } from '../deployment/project-retired-handoff.ts';
 
 /** What a runner command is given: the project it acts on and the words after its name. */
 export interface RunnerContext {
@@ -15,6 +16,8 @@ export interface RunnerContext {
     runner?: RunnerOfContext;
     /** The environment that says where the command runs (a hosted runner's identity); the process's by default. */
     environment?: Readonly<Record<string, string | undefined>>;
+    /** In-process override for retired-deployment handoff probing during tests. */
+    retiredDeploymentHandoff?: ProjectRetiredHandoffTarget;
   };
 }
 

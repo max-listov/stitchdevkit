@@ -4,7 +4,7 @@ description: One self-contained DevKit artifact and an atomic update of its inst
 type: architecture
 status: active
 created: 2026-08-09
-updated: 2026-12-05 16:56 +04:00
+updated: 2026-12-06 18:24 +04:00
 ---
 
 # Consumer adoption and updates
@@ -160,11 +160,14 @@ How it works:
    is published only when every command returned 0 and the final digest equals the initial one, so the
    witness belongs to the same tree the gate passed.
 4. `doctor` (`quality-gate`, `blocking: false`) reads `quality` from the attestation and executes
-   nothing. `passed` — there is a witness. `failed` — there is no witness (Quality failed, stood only in
-   a workspace package, did not run) or the gate has no attestation of the current schema. Attestation
-   schema 2 is read neither as evidence nor as a witness: the gate must be run again
-   (`devkit-verify`); there is no compatible reading of two schemas. Which tree a run belongs to
-   is told by the dependency state (`verified`/`stale`), not by this check.
+   nothing. `passed` — there is a witness, or the repository's `.passport.json` is accepted as a
+   minimal identity/presentation passport (no local `rules`, `layout`, or `source`, valid against
+   `PassportSchema`, and not `own-private` or `client-source`) and a current-schema gate attestation
+   exists from `devkit-verify`. `failed` — there is no witness for any other repository (Quality
+   failed, stood only in a workspace package, did not run) or the gate has no attestation of the
+   current schema. Attestation schema 2 is read neither as evidence nor as a witness: the gate must
+   be run again (`devkit-verify`); there is no compatible reading of two schemas. Which tree a run
+   belongs to is told by the dependency state (`verified`/`stale`), not by this check.
 
 What the witness does not prove. Quality run outside a `verify` run (in a terminal, in CI)
 writes nothing. Quality that did not execute because of a task runner cache (a turbo hit)

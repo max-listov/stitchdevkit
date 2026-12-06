@@ -9,7 +9,7 @@ import {
   partitionReleaseGatesByExecution,
 } from '../../contract/commands.ts';
 import { resolveReleaseCommand } from '../../contract/environment.ts';
-import { RETIRED_DEPLOYMENT_HANDOFF_ENV } from '../../deployment/retired-handoff.ts';
+import { clearedRetiredHandoffEnvironment } from '../../deployment/retired-handoff.ts';
 import {
   assertBuildInputFingerprints,
   resolveBuildInputFingerprints,
@@ -249,7 +249,7 @@ export async function installReleaseSources({
         runCommandWithWitness({
           ...resolveReleaseCommand(layout.releaseRoot, generate),
           env: {
-            [RETIRED_DEPLOYMENT_HANDOFF_ENV]: undefined,
+            ...clearedRetiredHandoffEnvironment(),
             ...gateEnvironment,
           },
           descendants: 'terminate-after-leader',

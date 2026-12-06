@@ -1,4 +1,4 @@
-import { lstat } from 'node:fs/promises';
+import { lstat, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { writeFileAtomic } from 'stitchkit/files';
 import { z } from 'zod';
@@ -40,6 +40,32 @@ import {
 
 /** Environment variable holding the path to the sealed retired-deployment handoff JSON during relocation deploys. */
 export const RETIRED_DEPLOYMENT_HANDOFF_ENV = 'DEVKIT_RETIRED_DEPLOYMENT_HANDOFF';
+
+/**
+ * Environment variable binding an engine-materialized retired-deployment handoff to the
+ * canonical repository root being gated so unit tests on synthetic Git checkouts ignore it.
+ */
+export const RETIRED_DEPLOYMENT_HANDOFF_REPOSITORY_ROOT_ENV =
+  'DEVKIT_RETIRED_DEPLOYMENT_HANDOFF_REPOSITORY_ROOT';
+
+/** Clear both retired-deployment handoff variables from a child process environment. */
+export function clearedRetiredHandoffEnvironment(): Record<string, undefined> {
+  return {
+    [RETIRED_DEPLOYMENT_HANDOFF_ENV]: undefined,
+    [RETIRED_DEPLOYMENT_HANDOFF_REPOSITORY_ROOT_ENV]: undefined,
+  };
+}
+
+/** Resolve symlinks on existing paths so macOS `/var` vs `/private/var` roots match reliably. */
+export async function canonicalExistingPath(targetPath: string): Promise<string> {
+  const resolved = path.resolve(targetPath);
+  try {
+    return await realpath(resolved);
+  } catch {
+    // tolerates: non-existent or unreadable paths fall back to lexical normalization.
+    return resolved;
+  }
+}
 
 const MAX_HANDOFF_BYTES = 64 * 1024;
 const REMOTE_VERIFY_CONNECT_TIMEOUT_SECONDS = 15;
@@ -96,6 +122,12 @@ export interface ReadRetiredDeploymentHandoffOptions {
   readonly expectedIdentity?: ReleaseObservationIdentity;
   readonly expectedRuntimeRoot?: string;
   readonly expectedSshHost?: string;
+  /**
+   * Repository root being checked by the caller. When `DEVKIT_RETIRED_DEPLOYMENT_HANDOFF_REPOSITORY_ROOT`
+   * is present in `env` and names a different canonical repository root, the ambient handoff is
+   * treated as out of scope (`null`) so unit tests on synthetic checkouts stay isolated.
+   */
+  readonly repositoryRoot?: string;
 }
 
 export interface VerifyRetiredDeploymentHandoffOptions {
@@ -111,6 +143,7 @@ export interface ResolveDeploymentPredecessorCommitOptions {
   readonly expectedIdentity: ReleaseObservationIdentity;
   readonly expectedRuntimeRoot?: string;
   readonly expectedSshHost?: string;
+  readonly repositoryRoot?: string;
   readonly readLive: (signal: AbortSignal) => Promise<string>;
   readonly signal?: AbortSignal;
   readonly timeoutMs?: number;
@@ -118,6 +151,33 @@ export interface ResolveDeploymentPredecessorCommitOptions {
   readonly verifyOnNode?: boolean;
   readonly remoteCommand?: string;
   readonly localLocation?: RetiredHandoffLocalLocation;
+}
+
+export interface ProbeRetiredDeploymentHandoffInput {
+  readonly identity: ReleaseObservationIdentity | null;
+  /**
+   * Expected target runtime root. When omitted or `null`, accepts the node-assigned
+   * `runtimeRoot` reported by `apps deployment-retirement-state`.
+   */
+  readonly runtimeRoot?: string | null;
+  readonly target:
+    | { readonly mode: 'local'; readonly localLocation?: RetiredHandoffLocalLocation }
+    | {
+        readonly mode: 'ssh';
+        readonly sshHost: string;
+        readonly sshAgent?: 'allowed' | 'none';
+        readonly remoteCommand?: string;
+      };
+  readonly signal?: AbortSignal;
+}
+
+export interface WithMaterializedRetiredHandoffOptions {
+  /**
+   * Repository root whose gate invocation owns the materialized handoff. Emitted via
+   * `DEVKIT_RETIRED_DEPLOYMENT_HANDOFF_REPOSITORY_ROOT` so nested unit tests on synthetic
+   * temporary Git repositories do not inherit the outer release's handoff.
+   */
+  readonly repositoryRoot?: string;
 }
 
 export type ResolvedDeploymentPredecessorCommit =
@@ -182,6 +242,24 @@ export async function readRetiredDeploymentHandoff(
   if (!Object.hasOwn(sourceEnv, RETIRED_DEPLOYMENT_HANDOFF_ENV)) return null;
   const rawPath = sourceEnv[RETIRED_DEPLOYMENT_HANDOFF_ENV];
   if (rawPath === undefined) return null;
+  if (
+    options?.repositoryRoot !== undefined &&
+    Object.hasOwn(sourceEnv, RETIRED_DEPLOYMENT_HANDOFF_REPOSITORY_ROOT_ENV)
+  ) {
+    const rawScopedRoot = sourceEnv[RETIRED_DEPLOYMENT_HANDOFF_REPOSITORY_ROOT_ENV];
+    if (rawScopedRoot !== undefined) {
+      if (rawScopedRoot.trim().length === 0 || !isAbsolutePath(rawScopedRoot)) {
+        throw new Error(
+          `retired-deployment-handoff-invalid-repository-root: ${RETIRED_DEPLOYMENT_HANDOFF_REPOSITORY_ROOT_ENV} must name an absolute directory path`,
+        );
+      }
+      const [requestedRoot, scopedRoot] = await Promise.all([
+        canonicalExistingPath(options.repositoryRoot),
+        canonicalExistingPath(rawScopedRoot),
+      ]);
+      if (requestedRoot !== scopedRoot) return null;
+    }
+  }
   if (rawPath.trim().length === 0 || !isAbsolutePath(rawPath)) {
     throw new Error(
       `retired-deployment-handoff-invalid-path: ${RETIRED_DEPLOYMENT_HANDOFF_ENV} must name an absolute file path`,
@@ -339,6 +417,9 @@ export async function resolveDeploymentPredecessorCommit(
     expectedIdentity: options.expectedIdentity,
     expectedRuntimeRoot: options.expectedRuntimeRoot,
     expectedSshHost: options.expectedSshHost,
+    ...(options.repositoryRoot !== undefined
+      ? { repositoryRoot: options.repositoryRoot }
+      : {}),
   });
   if (handoff === null) {
     const timeoutSignal = AbortSignal.timeout(
@@ -447,15 +528,19 @@ export async function fetchRetiredDeploymentArtifactManifest(
 function buildHandoffFromState(input: {
   state: DeploymentRetirementState;
   expectedIdentity: ReleaseObservationIdentity;
-  expectedRuntimeRoot: string;
+  expectedRuntimeRoot?: string | null;
   nodeTarget: RetiredDeploymentHandoff['nodeTarget'];
 }): RetiredDeploymentHandoff | null {
   if (input.state.status !== 'retired') return null;
   if (canonicalJson(input.state.identity) !== canonicalJson(input.expectedIdentity)) {
     return null;
   }
+  if (input.state.runtimeRoot === null) {
+    return null;
+  }
   if (
-    input.state.runtimeRoot === null ||
+    input.expectedRuntimeRoot !== undefined &&
+    input.expectedRuntimeRoot !== null &&
     path.resolve(input.state.runtimeRoot) !== path.resolve(input.expectedRuntimeRoot)
   ) {
     return null;
@@ -473,26 +558,16 @@ function buildHandoffFromState(input: {
 }
 
 /**
- * Probe whether a deployment with `activeSha === null` is cleanly retired at `runtimeRoot`
- * on the target node and eligible for a verified retired-deployment handoff.
+ * Probe whether a deployment is cleanly retired on the target node and eligible for a verified
+ * retired-deployment handoff.
  *
  * Returns `null` when the node has no `apps` CLI, predates `deployment-retirement-state`,
  * or reports `active` / `absent` / `incomplete` so ordinary bootstrap deploys stay unaffected
  * and live outages stay fail-closed. Throws on structured node corruption.
  */
-export async function probeRetiredDeploymentHandoff(input: {
-  identity: ReleaseObservationIdentity | null;
-  runtimeRoot: string;
-  target:
-    | { readonly mode: 'local'; readonly localLocation?: RetiredHandoffLocalLocation }
-    | {
-        readonly mode: 'ssh';
-        readonly sshHost: string;
-        readonly sshAgent?: 'allowed' | 'none';
-        readonly remoteCommand?: string;
-      };
-  signal?: AbortSignal;
-}): Promise<RetiredDeploymentHandoff | null> {
+export async function probeRetiredDeploymentHandoff(
+  input: ProbeRetiredDeploymentHandoffInput,
+): Promise<RetiredDeploymentHandoff | null> {
   if (!input.identity) return null;
   if (input.target.mode === 'local') {
     let location: RetiredHandoffLocalLocation;
@@ -564,10 +639,15 @@ export async function probeRetiredDeploymentHandoff(input: {
 export async function withMaterializedRetiredHandoff<T>(
   handoff: RetiredDeploymentHandoff | null | undefined,
   action: (handoffEnv: Record<string, string | undefined>) => Promise<T>,
+  options?: WithMaterializedRetiredHandoffOptions,
 ): Promise<T> {
   if (!handoff) {
-    return action({ [RETIRED_DEPLOYMENT_HANDOFF_ENV]: undefined });
+    return action(clearedRetiredHandoffEnvironment());
   }
+  const canonicalRepositoryRoot =
+    options?.repositoryRoot !== undefined
+      ? await canonicalExistingPath(options.repositoryRoot)
+      : undefined;
   return withRunScratch({ prefix: 'devkit-retired-handoff' }, async (scratch) => {
     const dir = path.join(scratch.root, 'handoff');
     await mkdirExactMode(dir, { mode: 0o700, recursive: true });
@@ -575,6 +655,9 @@ export async function withMaterializedRetiredHandoff<T>(
     await writeFileAtomic(file, `${JSON.stringify(handoff, null, 2)}\n`, {
       mode: 0o600,
     });
-    return action({ [RETIRED_DEPLOYMENT_HANDOFF_ENV]: file });
+    return action({
+      [RETIRED_DEPLOYMENT_HANDOFF_ENV]: file,
+      [RETIRED_DEPLOYMENT_HANDOFF_REPOSITORY_ROOT_ENV]: canonicalRepositoryRoot,
+    });
   });
 }

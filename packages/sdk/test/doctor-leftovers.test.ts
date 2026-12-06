@@ -3,7 +3,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { temporaryRoots } from '../../../test/fixtures/temp-root.ts';
 import {
-  qualityPassportCheck,
+  inspectQualityPassport,
   shadowedNodeCommandsCheck,
 } from '../src/doctor-project-checks.ts';
 
@@ -47,7 +47,7 @@ test('a passport that declares no directories to scan is named, and one that doe
     path.join(bare, '.passport.json'),
     JSON.stringify({ schemaVersion: 1, rules: {} }),
   );
-  const refused = await qualityPassportCheck(bare);
+  const refused = (await inspectQualityPassport(bare)).check;
   expect(refused).toMatchObject({
     id: 'quality-passport',
     status: 'failed',
@@ -63,9 +63,13 @@ test('a passport that declares no directories to scan is named, and one that doe
       rules: { scan: { roots: ['src'] }, deferred: {} },
     }),
   );
-  expect(await qualityPassportCheck(current)).toMatchObject({ status: 'passed' });
+  expect((await inspectQualityPassport(current)).check).toMatchObject({
+    status: 'passed',
+  });
   /* A project with no passport has nothing to judge here. */
-  expect(await qualityPassportCheck(await tempRoot('devkit-passport-'))).toBeNull();
+  expect(
+    (await inspectQualityPassport(await tempRoot('devkit-passport-'))).check,
+  ).toBeNull();
 
   /* Minimal public/client source passport (identity + presentation, no rules/layout/source) passes. */
   const minimal = await tempRoot('devkit-passport-minimal-');
@@ -85,7 +89,7 @@ test('a passport that declares no directories to scan is named, and one that doe
       },
     }),
   );
-  const minimalCheck = await qualityPassportCheck(minimal);
+  const minimalCheck = (await inspectQualityPassport(minimal)).check;
   expect(minimalCheck).toMatchObject({ id: 'quality-passport', status: 'passed' });
   expect(minimalCheck?.detail).toContain('minimal identity/presentation passport');
 
@@ -101,7 +105,7 @@ test('a passport that declares no directories to scan is named, and one that doe
       },
     }),
   );
-  expect(await qualityPassportCheck(ownPrivate)).toMatchObject({
+  expect((await inspectQualityPassport(ownPrivate)).check).toMatchObject({
     id: 'quality-passport',
     status: 'failed',
     blocking: true,
@@ -118,7 +122,7 @@ test('a passport that declares no directories to scan is named, and one that doe
       },
     }),
   );
-  expect(await qualityPassportCheck(forbiddenClientSource)).toMatchObject({
+  expect((await inspectQualityPassport(forbiddenClientSource)).check).toMatchObject({
     id: 'quality-passport',
     status: 'failed',
     blocking: true,
@@ -132,7 +136,7 @@ test('a passport that declares no directories to scan is named, and one that doe
       identity: { repositoryId: '' },
     }),
   );
-  expect(await qualityPassportCheck(invalidMinimal)).toMatchObject({
+  expect((await inspectQualityPassport(invalidMinimal)).check).toMatchObject({
     id: 'quality-passport',
     status: 'failed',
     blocking: true,
@@ -147,7 +151,7 @@ test('a passport that declares no directories to scan is named, and one that doe
       unexpectedKey: true,
     }),
   );
-  expect(await qualityPassportCheck(unknownKeyMinimal)).toMatchObject({
+  expect((await inspectQualityPassport(unknownKeyMinimal)).check).toMatchObject({
     id: 'quality-passport',
     status: 'failed',
     blocking: true,

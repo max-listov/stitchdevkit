@@ -37,6 +37,8 @@ export const RELEASE_ROOT: PublicList = {
   DeploymentRootRegistry: TYPE_BESIDE,
   RETIRED_DEPLOYMENT_HANDOFF_ENV:
     'the canonical environment variable carrying the engine-issued retired-deployment handoff path to pre-activation source gates',
+  RETIRED_DEPLOYMENT_HANDOFF_REPOSITORY_ROOT_ENV:
+    'binds a materialized retired-deployment handoff to the gated repository root so unit tests on synthetic Git checkouts stay isolated',
   RetiredDeploymentHandoffSchema:
     'validates the sealed retired-deployment handoff JSON issued during relocated deployment source gates',
   RetiredDeploymentHandoff: TYPE_BESIDE,
@@ -45,12 +47,19 @@ export const RELEASE_ROOT: PublicList = {
   VerifyRetiredDeploymentHandoffOptions: SIGNATURE_TYPE,
   ResolveDeploymentPredecessorCommitOptions: SIGNATURE_TYPE,
   ResolvedDeploymentPredecessorCommit: SIGNATURE_TYPE,
+  ProbeRetiredDeploymentHandoffInput: SIGNATURE_TYPE,
+  ProjectRetiredHandoffTarget: SIGNATURE_TYPE,
+  WithMaterializedRetiredHandoffOptions: SIGNATURE_TYPE,
   readRetiredDeploymentHandoff:
     'reads and strictly validates the engine-issued retired-deployment handoff file from DEVKIT_RETIRED_DEPLOYMENT_HANDOFF',
   verifyRetiredDeploymentHandoff:
     're-verifies a parsed retired-deployment handoff directly against the target node before accepting offline predecessor evidence',
   resolveDeploymentPredecessorCommit:
     'resolves the predecessor release commit for consumer source gates from live HTTP or a node-verified retired-deployment handoff',
+  probeRetiredDeploymentHandoff:
+    'probes the target node for a verified retired-deployment handoff so local gates and custom scripts can verify fixes during planned retirement',
+  withMaterializedRetiredHandoff:
+    'materializes a verified retired-deployment handoff in a 0o700 scratch directory as a 0o600 file scoped to the gated repository root and removes it in finally',
   HostAppsProfile: TYPE_BESIDE,
   AdapterMigrationSafety:
     'the type a public function takes: databaseDeploymentStrategy asks for what an adapter reports of a migration, so a project can write its own',

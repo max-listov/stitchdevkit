@@ -205,32 +205,35 @@ export async function gateReleaseSources({
       }
     }
     const retiredHandoff = await probeLocalStageRetiredHandoff(options, layout);
-    return withMaterializedRetiredHandoff(retiredHandoff, async (handoffEnv) =>
-      runReleaseGateBatches({
-        project: options.project,
-        projectRoot: layout.releaseRoot,
-        plan: options.plan,
-        env: {
-          ...(await gateEnvironmentFor(options)),
-          ...(progressEnv ?? {}),
-          ...handoffEnv,
-        },
-        // Cache restoration can replace candidate files, including a partial failed restore.
-        alreadyExecuted:
-          installed.generated && gateCacheOutcomes.length === 0
-            ? [installed.generated]
-            : [],
-        /*
-         * Only the gates that judge the artifact. One that queries the product
-         * database is meaningless until the schema is applied, and running it
-         * here failed *before* the stage that applies it — so a deliberately
-         * empty database made the release unreachable from itself.
-         */
-        reading: 'artifact',
-        ...(directSourceEvidence
-          ? { executing: 'target', completedGates: directSourceEvidence.gates }
-          : {}),
-      }),
+    return withMaterializedRetiredHandoff(
+      retiredHandoff,
+      async (handoffEnv) =>
+        runReleaseGateBatches({
+          project: options.project,
+          projectRoot: layout.releaseRoot,
+          plan: options.plan,
+          env: {
+            ...(await gateEnvironmentFor(options)),
+            ...(progressEnv ?? {}),
+            ...handoffEnv,
+          },
+          // Cache restoration can replace candidate files, including a partial failed restore.
+          alreadyExecuted:
+            installed.generated && gateCacheOutcomes.length === 0
+              ? [installed.generated]
+              : [],
+          /*
+           * Only the gates that judge the artifact. One that queries the product
+           * database is meaningless until the schema is applied, and running it
+           * here failed *before* the stage that applies it — so a deliberately
+           * empty database made the release unreachable from itself.
+           */
+          reading: 'artifact',
+          ...(directSourceEvidence
+            ? { executing: 'target', completedGates: directSourceEvidence.gates }
+            : {}),
+        }),
+      { repositoryRoot: layout.releaseRoot },
     );
   };
   /* A hermetic candidate was never given the link; any other has it taken out while its gates run. */

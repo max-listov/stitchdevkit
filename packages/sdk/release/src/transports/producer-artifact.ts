@@ -169,6 +169,7 @@ export async function withProducedArtifact<T>(
                     env: { ...stateEnvironment, ...handoffEnv },
                     ...(generated ? { alreadyExecuted: [generated] } : {}),
                   }),
+                { repositoryRoot: workspace },
               );
               const gateMs = Math.max(0, Math.round(performance.now() - gateStarted));
               const buildInputFingerprints = input.plan.buildInputFingerprints ?? {};

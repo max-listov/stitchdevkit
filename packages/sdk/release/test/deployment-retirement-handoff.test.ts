@@ -8,12 +8,15 @@ import { runHostAppsCli } from '../src/apps/cli.ts';
 import type { ReleaseObservationIdentity } from '../src/contract/observation.ts';
 import { ProductionRuntimeManifestSchema } from '../src/contract/runtime-manifest.ts';
 import {
+  probeRetiredDeploymentHandoff,
   RETIRED_DEPLOYMENT_HANDOFF_ENV,
+  RETIRED_DEPLOYMENT_HANDOFF_REPOSITORY_ROOT_ENV,
   type RetiredDeploymentHandoff,
   RetiredDeploymentHandoffSchema,
   readRetiredDeploymentHandoff,
   resolveDeploymentPredecessorCommit,
   verifyRetiredDeploymentHandoff,
+  withMaterializedRetiredHandoff,
 } from '../src/deployment/retired-handoff.ts';
 import {
   deriveArtifactManifestRelativePath,
@@ -649,23 +652,29 @@ describe('deployment retirement state, manifest guard and handoff verification',
     };
     const witness = await runCommandWithWitness({
       ...witnessBase,
-      env: { [RETIRED_DEPLOYMENT_HANDOFF_ENV]: path.join(f.root, 'a.json') },
+      env: {
+        [RETIRED_DEPLOYMENT_HANDOFF_ENV]: path.join(f.root, 'a.json'),
+        [RETIRED_DEPLOYMENT_HANDOFF_REPOSITORY_ROOT_ENV]: f.root,
+      },
     });
     expect(
       commandWasExecuted(
         {
           ...witnessBase,
-          env: { [RETIRED_DEPLOYMENT_HANDOFF_ENV]: undefined },
+          env: {
+            [RETIRED_DEPLOYMENT_HANDOFF_ENV]: undefined,
+            [RETIRED_DEPLOYMENT_HANDOFF_REPOSITORY_ROOT_ENV]: undefined,
+          },
         },
         [witness],
       ),
     ).toBe(true);
 
-    // runGateWaves strips a genuinely set ambient DEVKIT_RETIRED_DEPLOYMENT_HANDOFF when env omits it.
+    // runGateWaves strips genuinely set ambient handoff variables when env omits them.
     const gateWavesModule = path.resolve(import.meta.dir, '../src/plan/gate-waves.ts');
     const seenFile = path.join(f.root, 'gate-env.txt');
     const forgedAmbientHandoff = path.join(f.root, 'ambient-forged-handoff.json');
-    const innerScript = `await Bun.write(${JSON.stringify(seenFile)}, String(Bun.env[${JSON.stringify(RETIRED_DEPLOYMENT_HANDOFF_ENV)}] ?? 'UNSET'))`;
+    const innerScript = `await Bun.write(${JSON.stringify(seenFile)}, JSON.stringify({ handoff: Bun.env[${JSON.stringify(RETIRED_DEPLOYMENT_HANDOFF_ENV)}] ?? null, repo: Bun.env[${JSON.stringify(RETIRED_DEPLOYMENT_HANDOFF_REPOSITORY_ROOT_ENV)}] ?? null }))`;
     const stripRun = await runProcess(
       [
         process.execPath,
@@ -687,9 +696,169 @@ describe('deployment retirement state, manifest guard and handoff verification',
         ].join('\n'),
       ],
       f.root,
-      { environmentWith: { [RETIRED_DEPLOYMENT_HANDOFF_ENV]: forgedAmbientHandoff } },
+      {
+        environmentWith: {
+          [RETIRED_DEPLOYMENT_HANDOFF_ENV]: forgedAmbientHandoff,
+          [RETIRED_DEPLOYMENT_HANDOFF_REPOSITORY_ROOT_ENV]: f.root,
+        },
+      },
     );
     expect(stripRun.exitCode, stripRun.stderr).toBe(0);
-    expect(await Bun.file(seenFile).text()).toBe('UNSET');
+    expect(JSON.parse(await Bun.file(seenFile).text())).toEqual({
+      handoff: null,
+      repo: null,
+    });
+  });
+
+  test('scopes materialized handoffs to repositoryRoot, supports omitted runtimeRoot probing, and honors retiredHandoff omit on gate steps', async () => {
+    const f = await setupNodeFixture('ret-scope-');
+    await registerActiveDeployment(f, f.oldRoot, SHA_PREV);
+    const location = {
+      stateRoot: f.stateRoot,
+      catalogFile: f.catalogFile,
+      observationStateRoot: f.observationStateRoot,
+    };
+
+    // Active deployment still returns null when runtimeRoot is omitted.
+    expect(
+      await probeRetiredDeploymentHandoff({
+        identity: IDENTITY,
+        target: { mode: 'local', localLocation: location },
+      }),
+    ).toBeNull();
+
+    const driver = await createInstalledDeploymentRetirementDriver({
+      profileFile: f.profileFile,
+      catalogFile: f.catalogFile,
+      stateRoot: f.stateRoot,
+      includeRoot: null,
+    });
+    await retireDeployment({
+      stateRoot: f.stateRoot,
+      identity: IDENTITY,
+      reason: 'relocate node-assigned root',
+      driver,
+    });
+    await relocateDeploymentRoot({
+      stateRoot: f.stateRoot,
+      catalogFile: f.catalogFile,
+      observationStateRoot: f.observationStateRoot,
+      profileFile: f.profileFile,
+      identity: IDENTITY,
+      targetRuntimeRoot: f.newRoot,
+    });
+
+    // Omitting runtimeRoot adopts the node-assigned root from deployment-roots.json.
+    const probed = await probeRetiredDeploymentHandoff({
+      identity: IDENTITY,
+      target: { mode: 'local', localLocation: location },
+    });
+    expect(probed).not.toBeNull();
+    expect(probed?.runtimeRoot).toBe(f.newRoot);
+    expect(probed?.retiredReleaseSha).toBe(SHA_PREV);
+
+    const gatedRepo = path.join(f.root, 'gated-repo');
+    const gatedRepoLink = path.join(f.root, 'gated-repo-link');
+    const syntheticRepo = path.join(f.root, 'synthetic-test-repo');
+    await mkdir(gatedRepo, { recursive: true });
+    await mkdir(syntheticRepo, { recursive: true });
+    await symlink(gatedRepo, gatedRepoLink);
+
+    await withMaterializedRetiredHandoff(
+      probed,
+      async (handoffEnv) => {
+        expect(handoffEnv[RETIRED_DEPLOYMENT_HANDOFF_ENV]).toBeDefined();
+        expect(handoffEnv[RETIRED_DEPLOYMENT_HANDOFF_REPOSITORY_ROOT_ENV]).toBeDefined();
+
+        // Different repositoryRoot -> ignored (returns null / falls back to live path).
+        expect(
+          await readRetiredDeploymentHandoff({
+            env: handoffEnv,
+            repositoryRoot: syntheticRepo,
+          }),
+        ).toBeNull();
+        const syntheticPredecessor = await resolveDeploymentPredecessorCommit({
+          expectedIdentity: IDENTITY,
+          repositoryRoot: syntheticRepo,
+          env: handoffEnv,
+          readLive: async () => SHA_NEXT,
+          localLocation: location,
+        });
+        expect(syntheticPredecessor).toEqual({ commit: SHA_NEXT, source: 'live' });
+
+        // Matching repositoryRoot (including through a symlink) -> accepted and verified.
+        const matched = await readRetiredDeploymentHandoff({
+          env: handoffEnv,
+          repositoryRoot: gatedRepoLink,
+        });
+        expect(matched?.retiredReleaseSha).toBe(SHA_PREV);
+
+        // Malformed relative repositoryRoot env var -> fails closed.
+        await expect(
+          readRetiredDeploymentHandoff({
+            env: {
+              ...handoffEnv,
+              [RETIRED_DEPLOYMENT_HANDOFF_REPOSITORY_ROOT_ENV]: 'relative/path',
+            },
+            repositoryRoot: gatedRepo,
+          }),
+        ).rejects.toThrow('retired-deployment-handoff-invalid-repository-root');
+
+        // runGateWaves auto-scopes to projectRoot and honors retiredHandoff: 'omit' per step.
+        const gateWavesModule = path.resolve(
+          import.meta.dir,
+          '../src/plan/gate-waves.ts',
+        );
+        const inheritFile = path.join(f.root, 'inherit-env.json');
+        const omitFile = path.join(f.root, 'omit-env.json');
+        const writeEnvScript = (dest: string) =>
+          `await Bun.write(${JSON.stringify(dest)}, JSON.stringify({ handoff: Bun.env[${JSON.stringify(RETIRED_DEPLOYMENT_HANDOFF_ENV)}] ?? null, repo: Bun.env[${JSON.stringify(RETIRED_DEPLOYMENT_HANDOFF_REPOSITORY_ROOT_ENV)}] ?? null }))`;
+        const waveRun = await runProcess(
+          [
+            process.execPath,
+            '-e',
+            [
+              `import { runGateWaves } from ${JSON.stringify(gateWavesModule)};`,
+              'await runGateWaves({',
+              `  projectRoot: ${JSON.stringify(gatedRepo)},`,
+              `  env: { ${JSON.stringify(RETIRED_DEPLOYMENT_HANDOFF_ENV)}: ${JSON.stringify(handoffEnv[RETIRED_DEPLOYMENT_HANDOFF_ENV])} },`,
+              '  batches: [[',
+              '    {',
+              "      id: 'artifact-gate',",
+              "      phase: 'validate',",
+              '      dependsOn: [],',
+              '      command: {',
+              `        executable: ${JSON.stringify(process.execPath)},`,
+              `        args: ['-e', ${JSON.stringify(writeEnvScript(inheritFile))}],`,
+              '      },',
+              '    },',
+              '    {',
+              "      id: 'unit-tests',",
+              "      phase: 'validate',",
+              '      dependsOn: [],',
+              "      retiredHandoff: 'omit',",
+              '      command: {',
+              `        executable: ${JSON.stringify(process.execPath)},`,
+              `        args: ['-e', ${JSON.stringify(writeEnvScript(omitFile))}],`,
+              '      },',
+              '    },',
+              '  ]],',
+              '});',
+            ].join('\n'),
+          ],
+          gatedRepo,
+        );
+        expect(waveRun.exitCode, waveRun.stderr).toBe(0);
+        expect(JSON.parse(await Bun.file(inheritFile).text())).toEqual({
+          handoff: handoffEnv[RETIRED_DEPLOYMENT_HANDOFF_ENV],
+          repo: handoffEnv[RETIRED_DEPLOYMENT_HANDOFF_REPOSITORY_ROOT_ENV],
+        });
+        expect(JSON.parse(await Bun.file(omitFile).text())).toEqual({
+          handoff: null,
+          repo: null,
+        });
+      },
+      { repositoryRoot: gatedRepo },
+    );
   });
 });

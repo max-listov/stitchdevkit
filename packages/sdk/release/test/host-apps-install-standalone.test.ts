@@ -18,8 +18,11 @@ import { NODE_ROOT_ENVIRONMENT } from '../../src/node-target-root.ts';
 import { installHostApps } from '../src/host-apps/install.ts';
 import { runHostAppsInstallCli } from '../src/host-apps/install-cli.ts';
 import { createHostAppsOperator } from '../src/host-apps/operator.ts';
+import { hostAppsPlatformPaths } from '../src/host-apps/paths.ts';
 import { NODE_COMMANDS } from '../src/node/commands/commands.ts';
 import { NODE_OBSERVATION_DESCRIPTOR } from '../src/node/observation/descriptor.ts';
+import { startResidentNodeReadService } from '../src/node/resident/node-read-service.ts';
+import type { NodeUpdateProof } from '../src/node/update/contract.ts';
 import { RUNTIME_OWNER_DESCRIPTOR } from '../src/runtime/owner/owner-descriptor.ts';
 import { cachedBuildBinary } from './fixtures/compiled-binary.ts';
 import { runInstalledWorkloadGuard } from './fixtures/installed-workload-guard.ts';
@@ -318,6 +321,14 @@ describe('host apps standalone command publication', () => {
         ),
       ),
     ).toBe('../stitchdevkit-apps-update.timer');
+    expect(receipt.updateScheduler).toEqual({
+      manager: 'systemd',
+      unit: receipt.updateTimer,
+      status: 'projected',
+      intervalSeconds: 900,
+      nextRunAt: null,
+      detail: 'Scheduler files are projected; native activation is not proved.',
+    });
     if (!receipt.readServiceUnit)
       throw new Error('Linux fixture did not install read service');
     expect(await readFile(receipt.readServiceUnit, 'utf8')).toContain(
@@ -460,4 +471,162 @@ describe('host apps standalone command publication', () => {
      * is the point past which the compiler is stuck rather than busy.
      */
   }, 120_000);
+
+  test('activating Linux host-apps starts the update timer, refuses inactive timers, and stops newly started timers on rollback', async () => {
+    const targetRoot = await tempRoot.shortRoot('ha-timer-');
+    const paths = hostAppsPlatformPaths({ platform: 'linux', targetRoot });
+    const packageRoot = path.resolve(import.meta.dir, '../..');
+    const stubBinary = async (_source: string, destination: string) => {
+      await writeFileExactMode(destination, '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+    };
+    const stubVerify = async (): Promise<NodeUpdateProof> => ({
+      version: '0.0.0',
+      planeVersion: '0.0.0',
+      resident: 'ready',
+      available: null,
+      inventory: { outcome: 'ok', errors: 0 },
+    });
+
+    // 1. Fresh install with inactive timer refuses fail-closed and stops the timer on rollback.
+    const failedCalls: string[] = [];
+    await expect(
+      installHostApps({
+        packageRoot,
+        platform: 'linux',
+        targetRoot,
+        nodeId: 'fixture',
+        activateSystemd: true,
+        buildBinary: stubBinary,
+        verifyCatalog: async () => {},
+        verifyResident: async () => {},
+        verifyCandidate: stubVerify,
+        systemd: {
+          run: async (command) => {
+            failedCalls.push(command.args.join(' '));
+          },
+          capture: async (command) => ({
+            exitCode: 0,
+            stdout: command.args.includes('stitchdevkit-apps-update.timer')
+              ? 'ActiveState=inactive\n'
+              : 'ActiveState=active\nMainPID=4242\n',
+            stderr: '',
+          }),
+          readExecutable: async () =>
+            path.join(
+              await readlink(path.join(paths.libraryRoot, 'current')),
+              'stitchdevkit-node',
+            ),
+          sleep: async () => {},
+        },
+      }),
+    ).rejects.toThrow('node-update-timer-activation-failed');
+    expect(failedCalls).toEqual([
+      'daemon-reload',
+      'restart stitchdevkit-node-read.service',
+      'start stitchdevkit-apps-update.timer',
+      'stop stitchdevkit-apps-update.timer',
+      'daemon-reload',
+      'stop stitchdevkit-node-read.service',
+    ]);
+    expect(await Bun.file(paths.updateTimer ?? '').exists()).toBe(false);
+
+    // 2. Successful fresh install activates the timer and records updateScheduler.
+    const activeCalls: string[] = [];
+    const receipt = await installHostApps({
+      packageRoot,
+      platform: 'linux',
+      targetRoot,
+      nodeId: 'fixture',
+      activateSystemd: true,
+      buildBinary: stubBinary,
+      verifyCatalog: async () => {},
+      verifyResident: async () => {},
+      verifyCandidate: stubVerify,
+      systemd: {
+        run: async (command) => {
+          activeCalls.push(command.args.join(' '));
+        },
+        capture: async (command) => ({
+          exitCode: 0,
+          stdout: command.args.includes('stitchdevkit-apps-update.timer')
+            ? 'ActiveState=active\nNextElapseUSecRealtime=Sun 2026-12-06 14:45:00 UTC\n'
+            : 'ActiveState=active\nMainPID=4242\n',
+          stderr: '',
+        }),
+        readExecutable: async () =>
+          path.join(
+            await readlink(path.join(paths.libraryRoot, 'current')),
+            'stitchdevkit-node',
+          ),
+        sleep: async () => {},
+      },
+    });
+    expect(activeCalls).toEqual([
+      'daemon-reload',
+      'restart stitchdevkit-node-read.service',
+      'start stitchdevkit-apps-update.timer',
+    ]);
+    expect(receipt.updateScheduler).toEqual({
+      manager: 'systemd',
+      unit: paths.updateTimer ?? '',
+      status: 'scheduled',
+      intervalSeconds: 900,
+      nextRunAt: '2026-12-06T14:45:00.000Z',
+      detail: 'The systemd timer is enabled and active.',
+    });
+
+    // 3. Upgrade rollback preserves an already-installed timer instead of stopping it.
+    const upgradeCalls: string[] = [];
+    let upgradeRestarts = 0;
+    let restored: Awaited<ReturnType<typeof startResidentNodeReadService>> | undefined;
+    try {
+      await expect(
+        installHostApps({
+          packageRoot,
+          platform: 'linux',
+          targetRoot,
+          nodeId: 'fixture',
+          activateSystemd: true,
+          buildBinary: stubBinary,
+          verifyCatalog: async () => {},
+          verifyResident: async () => {},
+          verifyCandidate: async () => {
+            throw new Error('fixture-upgrade-proof-failed');
+          },
+          systemd: {
+            run: async (command) => {
+              upgradeCalls.push(command.args.join(' '));
+              if (command.args[0] === 'restart') {
+                upgradeRestarts += 1;
+                if (upgradeRestarts === 2) {
+                  restored = await startResidentNodeReadService({
+                    profileFile: paths.profileFile,
+                    socketPath: paths.residentReadSocket,
+                  });
+                }
+              }
+            },
+            capture: async (command) => ({
+              exitCode: 0,
+              stdout: command.args.includes('--value')
+                ? '4242\n'
+                : 'ActiveState=active\nMainPID=4242\n',
+              stderr: '',
+            }),
+            readExecutable: async () =>
+              path.join(
+                await readlink(path.join(paths.libraryRoot, 'current')),
+                'stitchdevkit-node',
+              ),
+            sleep: async () => {},
+          },
+        }),
+      ).rejects.toThrow('node-update-candidate-self-verification-failed');
+      expect(upgradeRestarts).toBe(2);
+      expect(upgradeCalls).not.toContain('stop stitchdevkit-apps-update.timer');
+      expect(await Bun.file(paths.updateTimer ?? '').exists()).toBe(true);
+    } finally {
+      await restored?.close();
+    }
+  });
 });

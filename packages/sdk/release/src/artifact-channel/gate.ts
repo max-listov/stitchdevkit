@@ -131,7 +131,10 @@ export async function runArtifactPublicationGate(
   };
   let handoffPromise: Promise<RetiredDeploymentHandoff | null> | undefined;
   const resolveHandoff = (): Promise<RetiredDeploymentHandoff | null> => {
-    handoffPromise ??= readRetiredDeploymentHandoff({ env: options?.env });
+    handoffPromise ??= readRetiredDeploymentHandoff({
+      env: options?.env,
+      repositoryRoot,
+    });
     return handoffPromise;
   };
   let verifiedExternalHandoffPromise: Promise<RetiredDeploymentHandoff> | undefined;

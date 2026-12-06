@@ -330,10 +330,16 @@ describe('host apps installation', () => {
         'systemctl restart stitchdevkit-node-read.service',
         'systemctl show stitchdevkit-node-read.service --no-pager --property=ActiveState --property=MainPID',
         'systemctl show stitchdevkit-node-read.service --no-pager --property=ActiveState --property=MainPID',
+        'systemctl start stitchdevkit-apps-update.timer',
+        'systemctl show stitchdevkit-apps-update.timer --no-pager --property=ActiveState --property=NextElapseUSecRealtime --timestamp=utc',
       ]);
       expect(receipt.residentReadActivation).toMatchObject({
         status: 'active',
         pid: 4242,
+      });
+      expect(receipt.updateScheduler).toMatchObject({
+        manager: 'systemd',
+        status: 'scheduled',
       });
     },
     // The separate conformance run has a cold compiled-binary cache, like the other installs below.

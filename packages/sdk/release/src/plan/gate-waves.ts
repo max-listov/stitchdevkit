@@ -3,7 +3,12 @@ import { openRunProgress, type RunProgressSession } from '../../../src/run-progr
 import { declaredStageConcurrency } from '../build/stage-concurrency.ts';
 import type { ReleaseGateStep } from '../contract/commands.ts';
 import { resolveReleaseCommand } from '../contract/environment.ts';
-import { RETIRED_DEPLOYMENT_HANDOFF_ENV } from '../deployment/retired-handoff.ts';
+import {
+  canonicalExistingPath,
+  clearedRetiredHandoffEnvironment,
+  RETIRED_DEPLOYMENT_HANDOFF_ENV,
+  RETIRED_DEPLOYMENT_HANDOFF_REPOSITORY_ROOT_ENV,
+} from '../deployment/retired-handoff.ts';
 import {
   runStageCommand,
   STAGE_COMMAND_CEILING_MS,
@@ -68,6 +73,14 @@ export async function runGateWaves(input: {
     ),
     ...(input.env ? { environment: { ...Bun.env, ...input.env } } : {}),
   });
+  const hasExplicitHandoff =
+    typeof input.env?.[RETIRED_DEPLOYMENT_HANDOFF_ENV] === 'string' &&
+    input.env[RETIRED_DEPLOYMENT_HANDOFF_ENV].trim().length > 0;
+  const scopedHandoffRoot =
+    hasExplicitHandoff &&
+    input.env?.[RETIRED_DEPLOYMENT_HANDOFF_REPOSITORY_ROOT_ENV] === undefined
+      ? await canonicalExistingPath(input.projectRoot)
+      : undefined;
   const of = input.batches.length;
   const limit = declaredStageConcurrency();
   const waiting: ScheduledGate[] = input.batches.flatMap((batch, wave) =>
@@ -156,7 +169,14 @@ export async function runGateWaves(input: {
       waiting.splice(waiting.indexOf(gate), 1);
       running += 1;
       reportWaveStarted(gate.wave);
-      void runGate(gate.step, gate.wave === 0, input, progress, runProgress).then(
+      void runGate(
+        gate.step,
+        gate.wave === 0,
+        input,
+        progress,
+        runProgress,
+        scopedHandoffRoot,
+      ).then(
         guarded((outcome) => finish(gate, outcome.error)),
         guarded((error: unknown) =>
           finish(gate, error instanceof Error ? error : new Error(String(error))),
@@ -219,6 +239,7 @@ async function runGate(
   input: Parameters<typeof runGateWaves>[0],
   progress: ReleaseProgress | null,
   runProgress: RunProgressSession,
+  scopedHandoffRoot: string | undefined,
 ): Promise<{ error: Error | null }> {
   const { command } = step;
   const text = progressText(`${command.executable} ${command.args.join(' ')}`);
@@ -226,8 +247,12 @@ async function runGate(
   const outputCopy = progress?.gateOutputFile(step.id);
   const childProgress = runProgress.childEnvironment();
   const gateEnv: Record<string, string | undefined> = {
-    [RETIRED_DEPLOYMENT_HANDOFF_ENV]: undefined,
+    ...clearedRetiredHandoffEnvironment(),
     ...(input.env ?? {}),
+    ...(scopedHandoffRoot !== undefined
+      ? { [RETIRED_DEPLOYMENT_HANDOFF_REPOSITORY_ROOT_ENV]: scopedHandoffRoot }
+      : {}),
+    ...(step.retiredHandoff === 'omit' ? clearedRetiredHandoffEnvironment() : {}),
     ...childProgress,
   };
   const invocation: StageOperatorInput = {

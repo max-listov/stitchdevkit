@@ -6,6 +6,7 @@ import { requireProcess } from '../../../test/fixtures/run-process.ts';
 import metadata from '../package.json';
 import { typecheckedBy } from '../quality/test/fixtures/typescript-project.ts';
 import { ConsumerDoctorResultSchema } from '../src/doctor-schema.ts';
+import { readPackedRuntimeGraph } from '../src/packed-package.ts';
 import { accountabilityConsumer } from './fixtures/accountability-consumer.ts';
 import { packDevkitArtifact } from './fixtures/packed-devkit.ts';
 import { createTestOrigin, signedTestRecord } from './fixtures/signed-origin.ts';
@@ -59,6 +60,7 @@ async function installedGateConsumer() {
         archiveBytes: await Bun.file(artifact.archivePath).bytes(),
       }),
       archive: `.devkit/archives/${archiveName}`,
+      runtimeGraphDigest: await readPackedRuntimeGraph(artifact.archivePath),
       packageFiles: ['package.json'],
     }),
   );
@@ -67,6 +69,7 @@ async function installedGateConsumer() {
     JSON.stringify({
       private: true,
       type: 'module',
+      scripts: { verify: 'devkit-verify --gate .' },
       dependencies: { stitchdevkit: `file:.devkit/archives/${archiveName}` },
     }),
   );
@@ -118,14 +121,15 @@ async function installedGateConsumer() {
     const doctor = ConsumerDoctorResultSchema.parse(report.doctor);
     return {
       gates: report.gates,
+      doctor,
       check: doctor.checks.find((check) => check.id === 'quality-gate'),
     };
   }
-  return { gateWith };
+  return { gateWith, root: fixture.root };
 }
 
 test('the installed doctor sees the Quality witness of the installed gate, and refuses a gate without Quality', async () => {
-  const { gateWith } = await installedGateConsumer();
+  const { gateWith, root } = await installedGateConsumer();
 
   const witnessed = await gateWith([INSTALLED_QUALITY]);
   expect(witnessed.gates).toBe('executed');
@@ -134,6 +138,11 @@ test('the installed doctor sees the Quality witness of the installed gate, and r
     blocking: false,
     detail: expect.stringContaining(metadata.version),
   });
+  expect(witnessed.doctor.checks.filter((check) => check.status === 'failed')).toEqual(
+    [],
+  );
+  expect(witnessed.doctor.state).toBe('verified');
+  expect(witnessed.doctor.ready).toBe(true);
 
   const unwitnessed = await gateWith(['echo a gate with no quality in it']);
   expect(unwitnessed.gates).toBe('executed');
@@ -142,4 +151,50 @@ test('the installed doctor sees the Quality witness of the installed gate, and r
     blocking: false,
     detail: expect.stringContaining('not witnessed'),
   });
+  expect(unwitnessed.doctor.state).toBe('adopted-unverified');
+  expect(unwitnessed.doctor.ready).toBe(false);
+
+  /* Minimal client passport (identity + presentation, no local rules) reaches verified/ready after devkit-verify. */
+  await writeFile(
+    path.join(root, '.passport.json'),
+    `${JSON.stringify({
+      schemaVersion: 1,
+      identity: {
+        repositoryId: 'owner/client-fixture',
+        project: 'client-fixture',
+        productName: 'Client Fixture',
+      },
+      presentation: { version: 1, icon: 'heroicons:building-office-2' },
+    })}\n`,
+  );
+  const minimal = await gateWith(['echo client gate']);
+  expect(minimal.gates).toBe('executed');
+  expect(
+    minimal.doctor.checks.find((check) => check.id === 'quality-passport'),
+  ).toMatchObject({ status: 'passed' });
+  expect(minimal.check).toMatchObject({
+    status: 'passed',
+    blocking: false,
+    detail: expect.stringContaining('minimal identity/presentation passport'),
+  });
+  expect(minimal.doctor.state).toBe('verified');
+  expect(minimal.doctor.ready).toBe(true);
+
+  /* Negative control: own-private without rules still fails quality-gate and stays adopted-unverified. */
+  await writeFile(
+    path.join(root, '.passport.json'),
+    `${JSON.stringify({
+      schemaVersion: 1,
+      identity: { repositoryId: 'owner/internal-fixture', policy: 'own-private' },
+    })}\n`,
+  );
+  const ownPrivate = await gateWith(['echo internal gate']);
+  expect(ownPrivate.gates).toBe('executed');
+  expect(ownPrivate.check).toMatchObject({
+    status: 'failed',
+    blocking: false,
+    detail: expect.stringContaining('not witnessed'),
+  });
+  expect(ownPrivate.doctor.state).toBe('adopted-unverified');
+  expect(ownPrivate.doctor.ready).toBe(false);
 }, 240_000);

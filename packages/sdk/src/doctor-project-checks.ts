@@ -22,15 +22,18 @@ import {
 const ScriptsSchema = z.object({ scripts: z.record(z.string(), z.string()) });
 
 /**
- * The passport in the shape `check` reads: the directories to scan declared. Judged on the file
- * alone (the quality module judges the rest when `check` runs), never rewritten. A minimal
- * identity/presentation passport (no `rules`, `layout`, or `source`, valid against `PassportSchema`,
- * and not `own-private` or forbidden `client-source`) passes because quality rules live in the
- * paired private workspace.
+ * Classifies `.passport.json` once for both `quality-passport` and `quality-gate` so the two
+ * checks never disagree on whether a minimal identity/presentation passport requires local
+ * quality scanning. A minimal identity/presentation passport (no `rules`, `layout`, or `source`,
+ * valid against `PassportSchema`, and not `own-private` or forbidden `client-source`) passes
+ * because quality rules live in the paired private workspace.
  */
-export async function qualityPassportCheck(root: string): Promise<DoctorCheck | null> {
+export async function inspectQualityPassport(root: string): Promise<{
+  check: DoctorCheck | null;
+  minimalIdentityPassport: boolean;
+}> {
   const text = await readBoundedRegularFileOrNull(path.join(root, '.passport.json'));
-  if (text === null) return null;
+  if (text === null) return { check: null, minimalIdentityPassport: false };
   const parsedJson = parseJsonOrNull(text);
   const minimalCandidate = MinimalPassportCandidateSchema.safeParse(parsedJson);
   if (
@@ -45,20 +48,26 @@ export async function qualityPassportCheck(root: string): Promise<DoctorCheck | 
       const issue = validated.error.issues[0];
       const field = issue && issue.path.length > 0 ? `${issue.path.join('.')}: ` : '';
       return {
-        id: 'quality-passport',
-        status: 'failed',
-        blocking: true,
-        detail: `.passport.json is not a valid passport: ${field}${issue?.message ?? 'schema check failed'}`,
+        minimalIdentityPassport: false,
+        check: {
+          id: 'quality-passport',
+          status: 'failed',
+          blocking: true,
+          detail: `.passport.json is not a valid passport: ${field}${issue?.message ?? 'schema check failed'}`,
+        },
       };
     }
     const policy = validated.data.identity.policy;
     if (policy === undefined || policy === 'public-source') {
       return {
-        id: 'quality-passport',
-        status: 'passed',
-        blocking: true,
-        detail:
-          '.passport.json is a minimal identity/presentation passport (no local quality rules declared)',
+        minimalIdentityPassport: true,
+        check: {
+          id: 'quality-passport',
+          status: 'passed',
+          blocking: true,
+          detail:
+            '.passport.json is a minimal identity/presentation passport (no local quality rules declared)',
+        },
       };
     }
   }
@@ -69,19 +78,23 @@ export async function qualityPassportCheck(root: string): Promise<DoctorCheck | 
       ? ['declare rules.scan.roots in .passport.json, the directories with source']
       : []),
   ];
-  return actions.length === 0
-    ? {
-        id: 'quality-passport',
-        status: 'passed',
-        blocking: true,
-        detail: '.passport.json declares what to scan and defers rules by reason',
-      }
-    : {
-        id: 'quality-passport',
-        status: 'failed',
-        blocking: true,
-        detail: `.passport.json is not in the shape \`devkit-quality check\` reads: ${actions.join('; ')}`,
-      };
+  return {
+    minimalIdentityPassport: false,
+    check:
+      actions.length === 0
+        ? {
+            id: 'quality-passport',
+            status: 'passed',
+            blocking: true,
+            detail: '.passport.json declares what to scan and defers rules by reason',
+          }
+        : {
+            id: 'quality-passport',
+            status: 'failed',
+            blocking: true,
+            detail: `.passport.json is not in the shape \`devkit-quality check\` reads: ${actions.join('; ')}`,
+          },
+  };
 }
 
 const MinimalPassportCandidateSchema = z.looseObject({
@@ -105,7 +118,10 @@ const PassportShapeSchema = z.looseObject({
  * nothing of the gate's commands is read, so the shape of the gate (a script, a task runner, a nested
  * shell) does not matter. Which tree that run proved is the dependency state's word, not this check's.
  */
-export async function qualityGateCheck(attestationPath: string): Promise<DoctorCheck> {
+export async function qualityGateCheck(
+  attestationPath: string,
+  options: { minimalIdentityPassport?: boolean } = {},
+): Promise<DoctorCheck> {
   const attestation = await readGateAttestation(attestationPath);
   if (attestation === null)
     return {
@@ -116,19 +132,26 @@ export async function qualityGateCheck(attestationPath: string): Promise<DoctorC
         'quality gate cannot be established: the gate has no attestation of the current schema (never run, or written by an older DevKit); run the gate again with `devkit-verify`, which records whether `devkit-quality check` ran at the consumer root',
     };
   const { quality } = attestation;
-  return quality.witnessed
-    ? {
-        id: 'quality-gate',
-        status: 'passed',
-        blocking: false,
-        detail: `Quality gate: devkit-quality check ${quality.version} passed at the consumer root in the gate run finished ${attestation.finishedAt}`,
-      }
-    : {
-        id: 'quality-gate',
-        status: 'failed',
-        blocking: false,
-        detail: `quality gate is not witnessed: no \`devkit-quality check\` finished with exit 0 at the consumer root during the gate run finished ${attestation.finishedAt}; add it to the gate at the root (a check in a workspace package does not count), then run \`devkit-verify\` again`,
-      };
+  if (quality.witnessed)
+    return {
+      id: 'quality-gate',
+      status: 'passed',
+      blocking: false,
+      detail: `Quality gate: devkit-quality check ${quality.version} passed at the consumer root in the gate run finished ${attestation.finishedAt}`,
+    };
+  if (options.minimalIdentityPassport === true)
+    return {
+      id: 'quality-gate',
+      status: 'passed',
+      blocking: false,
+      detail: `Quality gate: not required at the consumer root for a minimal identity/presentation passport (gate run finished ${attestation.finishedAt})`,
+    };
+  return {
+    id: 'quality-gate',
+    status: 'failed',
+    blocking: false,
+    detail: `quality gate is not witnessed: no \`devkit-quality check\` finished with exit 0 at the consumer root during the gate run finished ${attestation.finishedAt}; add it to the gate at the root (a check in a workspace package does not count), then run \`devkit-verify\` again`,
+  };
 }
 
 /** The programs a node installs; a project's `node_modules/.bin` never holds them since 0.227. */
@@ -253,11 +276,15 @@ export async function projectChecks(
   const { nextStep, ...dependencies } = await inspectConsumerSdkDependencies(loaded);
   checks.push({ id: 'sdk-dependencies', ...dependencies });
 
+  const passport = await inspectQualityPassport(root);
   if (loaded.attestationPath !== null) {
-    checks.push(await qualityGateCheck(loaded.attestationPath));
+    checks.push(
+      await qualityGateCheck(loaded.attestationPath, {
+        minimalIdentityPassport: passport.minimalIdentityPassport,
+      }),
+    );
   }
-  const passport = await qualityPassportCheck(root);
-  if (passport) checks.push(passport);
+  if (passport.check) checks.push(passport.check);
   checks.push(await shadowedNodeCommandsCheck(root));
   const stitchkit = await stitchkitInstallationsCheck(root);
   if (stitchkit) checks.push(stitchkit);

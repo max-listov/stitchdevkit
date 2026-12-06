@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.306.1 — 2026-12-06
+
+Activates Linux update timers on install, aligns doctor checks with minimal client passports, and fixes retired handoffs in local gates.
+
+### Fixed
+
+- Start and verify `stitchdevkit-apps-update.timer` when activating systemd in `prepareLinuxServices` (`packages/sdk/release/src/host-apps/install/linux-units.ts`) ([host-apps-operator.md](../../docs/architecture/host-apps-operator.md)).
+  - Runs `systemctl start stitchdevkit-apps-update.timer` after `daemon-reload`, polls `systemctl show` fail-closed (`node-update-timer-activation-failed`) for `ActiveState=active`, populates `HostAppsInstallReceipt.updateScheduler` (`manager: 'systemd'`, `status: 'scheduled' | 'projected'`), and stops a newly created timer before unlinking its unit file if a fresh install rolls back.
+- Align `devkit-doctor` `quality-gate` witness checks with minimal identity/presentation `.passport.json` files (`packages/sdk/src/doctor-project-checks.ts`) ([consumer-adoption.md](../../docs/architecture/consumer-adoption.md)).
+  - Passes `quality-gate` when a fresh current-schema gate attestation exists and `.passport.json` is accepted as a minimal identity/presentation passport without local `rules`, while keeping both a current gate attestation mandatory and `devkit-quality check` witnessing mandatory for `own-private` and `rules`-bearing passports.
+- Support retired-deployment handoffs in local release gates and isolate unit tests from ambient handoff inheritance ([artifact-channel.md](../../docs/architecture/artifact-channel.md), [host-apps-operator.md](../../docs/architecture/host-apps-operator.md)).
+  - Binds materialized retired-deployment handoffs to the canonical gated checkout via `DEVKIT_RETIRED_DEPLOYMENT_HANDOFF_REPOSITORY_ROOT` (`RETIRED_DEPLOYMENT_HANDOFF_REPOSITORY_ROOT_ENV`), ignoring out-of-scope ambient handoffs in `readRetiredDeploymentHandoff`, `resolveDeploymentPredecessorCommit`, and `runArtifactPublicationGate` so nested unit tests on synthetic Git repos do not connect to live nodes or require `env: {}`, and adds optional `retiredHandoff: 'omit'` on component gate declarations.
+  - Exports `probeRetiredDeploymentHandoff` (with optional `runtimeRoot` for node-assigned roots) and `withMaterializedRetiredHandoff` from `stitchdevkit/release`, adds `retiredDeploymentHandoff` probing to `executeReleaseGates` and `executeEveryReleaseGate`, and enables headless retirement probing in local `runner gate` runs (`gate [--local]`) while keeping active HTTP 502/503 deployments fail-closed.
+
 ## 0.306.0 — 2026-12-06
 
 Adds retired-deployment handoffs, host-apps bootstrap, Astro and TS 7 checks, onboarding fixes, actor lookup, publication guards, and short names.

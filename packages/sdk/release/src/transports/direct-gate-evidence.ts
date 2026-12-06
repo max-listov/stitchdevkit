@@ -344,16 +344,19 @@ async function gatedWithToolCaches(input: {
 }): Promise<ExecutedGateEvidence> {
   const gates = (alreadyExecuted: readonly NonNullable<typeof input.generated>[]) =>
     measureSourceGate(input.operations, 'gate-execution', () =>
-      withMaterializedRetiredHandoff(input.retiredHandoff, (handoffEnv) =>
-        executeOwnedReleaseGates({
-          project: input.project,
-          projectRoot: input.workspace,
-          plan: input.plan,
-          executing: 'source',
-          env: { ...input.stateEnvironment, ...handoffEnv },
-          ...(input.signal ? { signal: input.signal } : {}),
-          ...(alreadyExecuted.length ? { alreadyExecuted } : {}),
-        }),
+      withMaterializedRetiredHandoff(
+        input.retiredHandoff,
+        (handoffEnv) =>
+          executeOwnedReleaseGates({
+            project: input.project,
+            projectRoot: input.workspace,
+            plan: input.plan,
+            executing: 'source',
+            env: { ...input.stateEnvironment, ...handoffEnv },
+            ...(input.signal ? { signal: input.signal } : {}),
+            ...(alreadyExecuted.length ? { alreadyExecuted } : {}),
+          }),
+        { repositoryRoot: input.workspace },
       ),
     );
   if (input.project.gateCaches.length === 0)

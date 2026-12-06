@@ -1,6 +1,9 @@
 import { canonicalDigest } from '../../../src/index.ts';
 import { RUN_PROGRESS_ENVIRONMENT } from '../../../src/run-progress-contract.ts';
-import { RETIRED_DEPLOYMENT_HANDOFF_ENV } from '../deployment/retired-handoff.ts';
+import {
+  RETIRED_DEPLOYMENT_HANDOFF_ENV,
+  RETIRED_DEPLOYMENT_HANDOFF_REPOSITORY_ROOT_ENV,
+} from '../deployment/retired-handoff.ts';
 import {
   commandEnvironment,
   runStageCommand,
@@ -28,6 +31,7 @@ function executionDigest(input: StageOperatorInput): string {
   if (env) {
     delete env[RUN_PROGRESS_ENVIRONMENT];
     delete env[RETIRED_DEPLOYMENT_HANDOFF_ENV];
+    delete env[RETIRED_DEPLOYMENT_HANDOFF_REPOSITORY_ROOT_ENV];
   }
   return canonicalDigest({
     command: input.command,

@@ -9,6 +9,10 @@ import {
 } from '../contract/commands.ts';
 import type { ReleaseProject } from '../contract/project.ts';
 import { ReleaseProjectSchema } from '../contract/project-validation.ts';
+import {
+  type ProjectRetiredHandoffTarget,
+  withProjectRetiredHandoff,
+} from '../deployment/project-retired-handoff.ts';
 import type { ExecutedCommandWitness } from '../engine/command-satisfaction.ts';
 import { batchReleaseGates } from './component-plan.ts';
 import {
@@ -58,8 +62,19 @@ function captureGateInputs<
     alreadyExecuted?: readonly ExecutedCommandWitness[];
     completedGates?: readonly string[];
     excludedGates?: readonly string[];
+    retiredDeploymentHandoff?: ProjectRetiredHandoffTarget;
   },
 >(input: T): T {
+  const retiredDeploymentHandoff =
+    input.retiredDeploymentHandoff && typeof input.retiredDeploymentHandoff === 'object'
+      ? {
+          ...input.retiredDeploymentHandoff,
+          ...('localLocation' in input.retiredDeploymentHandoff &&
+          input.retiredDeploymentHandoff.localLocation
+            ? { localLocation: { ...input.retiredDeploymentHandoff.localLocation } }
+            : {}),
+        }
+      : input.retiredDeploymentHandoff;
   return {
     ...input,
     project: ReleaseProjectSchema.parse(input.project),
@@ -68,6 +83,7 @@ function captureGateInputs<
     ...(input.alreadyExecuted ? { alreadyExecuted: [...input.alreadyExecuted] } : {}),
     ...(input.completedGates ? { completedGates: [...input.completedGates] } : {}),
     ...(input.excludedGates ? { excludedGates: [...input.excludedGates] } : {}),
+    ...(retiredDeploymentHandoff !== undefined ? { retiredDeploymentHandoff } : {}),
   };
 }
 
@@ -173,6 +189,13 @@ export async function runReleaseGateBatches(input: {
   completedGates?: readonly string[];
   /** Stops running and queued gates when an external abort fires. */
   signal?: AbortSignal;
+  /**
+   * Probe the target node for a verified retired-deployment handoff before running gates.
+   * Omitted performs no node probe; `'ssh'` or `'local'` (or an explicit target override)
+   * lets local `devkit-verify --gate .` gates pass while a deployment is retired without
+   * relaxing fail-closed behavior for active deployments.
+   */
+  retiredDeploymentHandoff?: ProjectRetiredHandoffTarget;
 }): Promise<string[]> {
   const batches = resolveReleaseGateBatches(
     input.project,
@@ -197,15 +220,25 @@ export async function runReleaseGateBatches(input: {
       }
     }
   }
-  await runGateWaves({
-    batches,
-    projectRoot: input.projectRoot,
-    projectId: input.project.id,
-    ...(input.env ? { env: input.env } : {}),
-    ...(input.alreadyExecuted ? { alreadyExecuted: input.alreadyExecuted } : {}),
-    ...(input.disableBunAutoInstall ? { disableBunAutoInstall: true } : {}),
-    ...(input.signal ? { signal: input.signal } : {}),
-  });
+  await withProjectRetiredHandoff(
+    {
+      project: input.project,
+      projectRoot: input.projectRoot,
+      env: input.env,
+      target: input.retiredDeploymentHandoff,
+      signal: input.signal,
+    },
+    (gateEnv) =>
+      runGateWaves({
+        batches,
+        projectRoot: input.projectRoot,
+        projectId: input.project.id,
+        ...(gateEnv ? { env: gateEnv } : {}),
+        ...(input.alreadyExecuted ? { alreadyExecuted: input.alreadyExecuted } : {}),
+        ...(input.disableBunAutoInstall ? { disableBunAutoInstall: true } : {}),
+        ...(input.signal ? { signal: input.signal } : {}),
+      }),
+  );
   if (!input.plan) return [FULL_PROJECT_GATE];
   const readSelected = input.reading
     ? partitionReleaseGates(input.project, input.plan)[input.reading]
@@ -235,6 +268,8 @@ export async function runEveryReleaseGate(input: {
   excludedGates?: readonly string[];
   executing?: 'source' | 'target';
   disableBunAutoInstall?: boolean;
+  signal?: AbortSignal;
+  retiredDeploymentHandoff?: ProjectRetiredHandoffTarget;
 }): Promise<string[]> {
   const definitions = input.project.componentCommands?.gates;
   if (!definitions) {
@@ -267,18 +302,37 @@ export async function runEveryReleaseGate(input: {
     Object.keys(selectedDefinitions),
     selectedDefinitions,
   );
-  await runGateWaves({
-    batches: idBatches.map((batch) =>
-      batch.map((id) => {
-        const command = selectedDefinitions[id];
-        if (!command) throw new Error(`Component gate command is unavailable: ${id}`);
-        return { id, command, dependsOn: command.dependsOn, phase: command.phase };
+  await withProjectRetiredHandoff(
+    {
+      project: input.project,
+      projectRoot: input.projectRoot,
+      env: input.env,
+      target: input.retiredDeploymentHandoff,
+      signal: input.signal,
+    },
+    (gateEnv) =>
+      runGateWaves({
+        batches: idBatches.map((batch) =>
+          batch.map((id) => {
+            const command = selectedDefinitions[id];
+            if (!command) throw new Error(`Component gate command is unavailable: ${id}`);
+            return {
+              id,
+              command,
+              dependsOn: command.dependsOn,
+              phase: command.phase,
+              ...(command.retiredHandoff !== undefined
+                ? { retiredHandoff: command.retiredHandoff }
+                : {}),
+            };
+          }),
+        ),
+        projectRoot: input.projectRoot,
+        projectId: input.project.id,
+        ...(gateEnv ? { env: gateEnv } : {}),
+        ...(input.disableBunAutoInstall ? { disableBunAutoInstall: true } : {}),
+        ...(input.signal ? { signal: input.signal } : {}),
       }),
-    ),
-    projectRoot: input.projectRoot,
-    projectId: input.project.id,
-    ...(input.env ? { env: input.env } : {}),
-    ...(input.disableBunAutoInstall ? { disableBunAutoInstall: true } : {}),
-  });
+  );
   return idBatches.flat();
 }

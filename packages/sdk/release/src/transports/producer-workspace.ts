@@ -5,7 +5,7 @@ import { runDisposableInstall } from '../build/managed-install.ts';
 import { sourceBenchProject } from '../build/source-install.ts';
 import { resolveReleaseCommand } from '../contract/environment.ts';
 import type { ReleaseProject } from '../contract/project.ts';
-import { RETIRED_DEPLOYMENT_HANDOFF_ENV } from '../deployment/retired-handoff.ts';
+import { clearedRetiredHandoffEnvironment } from '../deployment/retired-handoff.ts';
 import {
   REPOSITORY_CONTENT_MAX_BYTES,
   runStageCommand,
@@ -174,7 +174,7 @@ export async function installAndGenerate(input: {
     ? await runCommandWithWitness({
         ...resolveReleaseCommand(input.workspace, input.project.commands.generate),
         env: {
-          [RETIRED_DEPLOYMENT_HANDOFF_ENV]: undefined,
+          ...clearedRetiredHandoffEnvironment(),
           ...input.stateEnvironment,
         },
         descendants: 'terminate-after-leader',

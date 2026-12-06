@@ -21,10 +21,32 @@ const PASSPORT = `${JSON.stringify({
   identity: { repositoryId: 'owner/fixture' },
   rules: { scan: { roots: ['src'] } },
 })}\n`;
-/** A passport that declares nothing to scan, which `check` refuses with exit 1. */
+/** A rules-bearing passport that declares nothing to scan, which `check` refuses with exit 1. */
 const UNSCANNED_PASSPORT = `${JSON.stringify({
   schemaVersion: 1,
   identity: { repositoryId: 'owner/fixture' },
+  rules: {},
+})}\n`;
+/** A minimal client/public source passport with identity + presentation and no local quality rules. */
+const MINIMAL_CLIENT_PASSPORT = `${JSON.stringify({
+  schemaVersion: 1,
+  identity: {
+    repositoryId: 'owner/client-fixture',
+    project: 'client-fixture',
+    productName: 'Client Fixture',
+  },
+  presentation: {
+    version: 1,
+    icon: 'heroicons:building-office-2',
+  },
+})}\n`;
+/** An own-private passport without rules.scan.roots, which must still require a root Quality witness. */
+const OWN_PRIVATE_UNSCANNED_PASSPORT = `${JSON.stringify({
+  schemaVersion: 1,
+  identity: {
+    repositoryId: 'owner/internal-fixture',
+    policy: 'own-private',
+  },
 })}\n`;
 
 /** A directory Quality passes in: a passport declaring `src`, one clean file a tsconfig.json covers, and Biome when asked. */
@@ -259,5 +281,87 @@ describe('the gate run witnesses Quality at the consumer root', () => {
     );
     await verifySelf({ root: value.root, publicKeyPem: value.publicKeyPem });
     expect(await witnessOf(value)).toEqual({ witnessed: false });
+  }, 60_000);
+
+  test('a minimal client passport passes doctor quality-gate once devkit-verify passes, while own-private and rules-bearing passports still fail without a Quality witness', async () => {
+    const minimal = await gateConsumer({
+      commands: ['echo client gate'],
+      scripts: { verify: 'devkit-verify --gate .' },
+      rootPassport: MINIMAL_CLIENT_PASSPORT,
+    });
+    await writeFile(path.join(minimal.root, 'bun.lock'), '{}\n');
+    /* Before devkit-verify runs, even a minimal passport fails quality-gate because no current attestation exists. */
+    const beforeVerify = await doctorConsumer({
+      root: minimal.root,
+      publicKeyPem: minimal.publicKeyPem,
+    });
+    expect(
+      beforeVerify.checks.find((check) => check.id === 'quality-gate'),
+    ).toMatchObject({
+      status: 'failed',
+      detail: expect.stringContaining('cannot be established'),
+    });
+
+    await verifySelf({ root: minimal.root, publicKeyPem: minimal.publicKeyPem });
+    expect(await witnessOf(minimal)).toEqual({ witnessed: false });
+    const minimalDoctor = await doctorConsumer({
+      root: minimal.root,
+      publicKeyPem: minimal.publicKeyPem,
+    });
+    expect(
+      minimalDoctor.checks.find((check) => check.id === 'quality-passport'),
+    ).toMatchObject({ status: 'passed' });
+    expect(
+      minimalDoctor.checks.find((check) => check.id === 'quality-gate'),
+    ).toMatchObject({
+      status: 'passed',
+      blocking: false,
+      detail: expect.stringContaining('minimal identity/presentation passport'),
+    });
+    expect(
+      minimalDoctor.checks.filter(
+        (check) => check.status === 'failed' && check.id !== 'sdk-dependencies',
+      ),
+    ).toEqual([]);
+
+    /* Negative control 1: own-private without rules still requires both rules.scan.roots and a Quality witness. */
+    const ownPrivate = await gateConsumer({
+      commands: ['echo internal gate'],
+      scripts: { verify: 'devkit-verify --gate .' },
+      rootPassport: OWN_PRIVATE_UNSCANNED_PASSPORT,
+    });
+    await writeFile(path.join(ownPrivate.root, 'bun.lock'), '{}\n');
+    await verifySelf({ root: ownPrivate.root, publicKeyPem: ownPrivate.publicKeyPem });
+    const ownPrivateDoctor = await doctorConsumer({
+      root: ownPrivate.root,
+      publicKeyPem: ownPrivate.publicKeyPem,
+    });
+    expect(
+      ownPrivateDoctor.checks.find((check) => check.id === 'quality-gate'),
+    ).toMatchObject({
+      status: 'failed',
+      detail: expect.stringContaining('not witnessed'),
+    });
+    expect(ownPrivateDoctor.ready).toBe(false);
+
+    /* Negative control 2: a passport declaring rules still fails quality-gate when Quality did not run. */
+    const withRules = await gateConsumer({
+      commands: ['echo rules gate without quality'],
+      scripts: { verify: 'devkit-verify --gate .' },
+      rootPassport: PASSPORT,
+    });
+    await writeFile(path.join(withRules.root, 'bun.lock'), '{}\n');
+    await verifySelf({ root: withRules.root, publicKeyPem: withRules.publicKeyPem });
+    const withRulesDoctor = await doctorConsumer({
+      root: withRules.root,
+      publicKeyPem: withRules.publicKeyPem,
+    });
+    expect(
+      withRulesDoctor.checks.find((check) => check.id === 'quality-gate'),
+    ).toMatchObject({
+      status: 'failed',
+      detail: expect.stringContaining('not witnessed'),
+    });
+    expect(withRulesDoctor.ready).toBe(false);
   }, 60_000);
 });

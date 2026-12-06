@@ -195,6 +195,7 @@ async function installHostAppsUnderLock(
           versionRoot,
           version,
           multicallBinary: NODE_MULTICALL_BINARY,
+          transaction,
         });
   const documents = await publishNodeDocuments({
     paths,

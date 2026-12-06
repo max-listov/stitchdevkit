@@ -5,9 +5,11 @@ import { runProcess } from '../../../../test/fixtures/run-process.ts';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { renderRuntimeOwnerPlist } from '../src/host-apps/install/darwin-units.ts';
 import {
+  activateLinuxUpdateTimer,
   reconcileResidentSystemd,
   renderBootUnit,
   renderReadServiceUnit,
+  UPDATE_TIMER,
 } from '../src/host-apps/install/linux-units.ts';
 import {
   ensureHostAppsStateRoot,
@@ -374,6 +376,96 @@ describe('the resident reader is proven to run the new generation', () => {
         version: '1.2.3',
       }),
     ).rejects.toThrow('resident-node-read-activation-failed');
+  });
+});
+
+describe('the Linux update timer is started and proven active', () => {
+  const TIMER_PATH = '/etc/systemd/system/stitchdevkit-apps-update.timer';
+
+  function timerManager(shows: { exitCode: number; stdout: string }[]) {
+    const commands: string[][] = [];
+    let sleeps = 0;
+    let captures = 0;
+    const seam: NonNullable<Parameters<typeof activateLinuxUpdateTimer>[0]['systemd']> = {
+      run: async (input) => {
+        commands.push(input.args);
+      },
+      capture: async (input) => {
+        commands.push(input.args);
+        const answer = shows[Math.min(captures, shows.length - 1)];
+        captures += 1;
+        return {
+          stdout: answer?.stdout ?? '',
+          stderr: '',
+          exitCode: answer?.exitCode ?? 1,
+        };
+      },
+      sleep: async () => {
+        sleeps += 1;
+      },
+    };
+    return { seam, commands, getSleeps: () => sleeps };
+  }
+
+  test('starts the timer, polls until active, parses nextRunAt, and notifies onStarted', async () => {
+    const host = timerManager([
+      { exitCode: 0, stdout: 'ActiveState=activating\nNextElapseUSecRealtime=\n' },
+      {
+        exitCode: 0,
+        stdout:
+          'ActiveState=active\nNextElapseUSecRealtime=Sun 2026-12-06 14:30:00 UTC\n',
+      },
+    ]);
+    let startedNotified = 0;
+    const scheduler = await activateLinuxUpdateTimer({
+      systemd: host.seam,
+      updateTimerPath: TIMER_PATH,
+      onStarted: () => {
+        startedNotified += 1;
+      },
+    });
+    expect(startedNotified).toBe(1);
+    expect(host.commands[0]).toEqual(['start', UPDATE_TIMER]);
+    expect(host.commands[1]).toEqual([
+      'show',
+      UPDATE_TIMER,
+      '--no-pager',
+      '--property=ActiveState',
+      '--property=NextElapseUSecRealtime',
+      '--timestamp=utc',
+    ]);
+    expect(host.getSleeps()).toBe(1);
+    expect(scheduler).toEqual({
+      manager: 'systemd',
+      unit: TIMER_PATH,
+      status: 'scheduled',
+      intervalSeconds: 900,
+      nextRunAt: '2026-12-06T14:30:00.000Z',
+      detail: 'The systemd timer is enabled and active.',
+    });
+  });
+
+  test('refuses fail-closed when the timer remains inactive or systemctl show fails', async () => {
+    const inactive = timerManager([{ exitCode: 0, stdout: 'ActiveState=inactive\n' }]);
+    await expect(
+      activateLinuxUpdateTimer({
+        systemd: inactive.seam,
+        updateTimerPath: TIMER_PATH,
+      }),
+    ).rejects.toThrow(
+      'node-update-timer-activation-failed: expected active, observed inactive',
+    );
+    expect(inactive.getSleeps()).toBe(19);
+
+    const errored = timerManager([{ exitCode: 1, stdout: 'ActiveState=active\n' }]);
+    await expect(
+      activateLinuxUpdateTimer({
+        systemd: errored.seam,
+        updateTimerPath: TIMER_PATH,
+      }),
+    ).rejects.toThrow(
+      'node-update-timer-activation-failed: expected active, observed exit-1',
+    );
   });
 });
 

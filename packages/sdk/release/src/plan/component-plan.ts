@@ -55,6 +55,12 @@ export const ReleaseGateDefinitionSchema = z
      * project literal, and this change reaches nobody who did not ask for it.
      */
     reads: z.array(GateReadsSchema).optional(),
+    /**
+     * Whether a retired-deployment handoff materialized for the wave enters this gate's
+     * environment. Absent (`'inherit'`) keeps existing behavior; `'omit'` strips it for
+     * isolated test suites that must never inherit a live deployment's relocation handoff.
+     */
+    retiredHandoff: z.enum(['inherit', 'omit']).optional(),
   })
   .superRefine((definition, context) => {
     if (definition.execution === 'source' && definition.reads?.includes('database')) {

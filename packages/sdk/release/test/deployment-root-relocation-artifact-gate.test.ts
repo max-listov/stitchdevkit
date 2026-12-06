@@ -9,10 +9,13 @@ import { NODE_ROOT_ENVIRONMENT } from '../../src/node-target-root.ts';
 import { defineReleaseArtifactChannel } from '../src/artifact-channel/contract.ts';
 import { runArtifactPublicationGate } from '../src/artifact-channel/gate.ts';
 import type { ReleaseObservationIdentity } from '../src/contract/observation.ts';
+import { defineReleaseProject } from '../src/contract/project.ts';
 import { ProductionRuntimeManifestSchema } from '../src/contract/runtime-manifest.ts';
+import type { ProjectRetiredHandoffTarget } from '../src/deployment/project-retired-handoff.ts';
 import {
   probeRetiredDeploymentHandoff,
   RETIRED_DEPLOYMENT_HANDOFF_ENV,
+  RETIRED_DEPLOYMENT_HANDOFF_REPOSITORY_ROOT_ENV,
   resolveDeploymentPredecessorCommit,
   withMaterializedRetiredHandoff,
 } from '../src/deployment/retired-handoff.ts';
@@ -23,7 +26,13 @@ import { assignDeploymentRoot } from '../src/deployment/roots.ts';
 import { registerHostAppsDeployment } from '../src/host-apps/catalog.ts';
 import { hostAppsPlatformPaths } from '../src/host-apps/paths.ts';
 import { registerNodeReleaseObservationSource } from '../src/node/observation/release-exporter.ts';
+import {
+  executeEveryReleaseGate,
+  executeReleaseGates,
+} from '../src/plan/gate-execution.ts';
+import { runReleaseEngineCli } from '../src/runner/runner.ts';
 import { openSshStandIn } from './fixtures/openssh-stand-in.ts';
+import { portableProject } from './fixtures/portable-project.ts';
 
 const tempRoot = temporaryRoots();
 const APPS_CLI_PATH = path.resolve(import.meta.dir, '../src/apps/cli.ts');
@@ -75,7 +84,10 @@ function signedManifestJson(input: {
   return `${JSON.stringify({ ...unsigned, signature }, null, 2)}\n`;
 }
 
-async function initGitFixture(root: string): Promise<{
+async function initGitFixture(
+  root: string,
+  tag = 'main',
+): Promise<{
   repoRoot: string;
   shaPrev: string;
   shaNext: string;
@@ -85,13 +97,13 @@ async function initGitFixture(root: string): Promise<{
   await git(repoRoot, 'init', '--quiet', '-b', 'main');
   await git(repoRoot, 'config', 'user.email', 'release@example.invalid');
   await git(repoRoot, 'config', 'user.name', 'Release Fixture');
-  await writeFile(path.join(repoRoot, 'version.txt'), '1.2.0\n');
+  await writeFile(path.join(repoRoot, 'version.txt'), `1.2.0-${tag}\n`);
   await git(repoRoot, 'add', '.');
-  await git(repoRoot, 'commit', '--quiet', '-m', 'v1.2.0');
+  await git(repoRoot, 'commit', '--quiet', '-m', `v1.2.0 (${tag})`);
   const shaPrev = (await git(repoRoot, 'rev-parse', 'HEAD')).trim();
-  await writeFile(path.join(repoRoot, 'version.txt'), '1.3.0\n');
+  await writeFile(path.join(repoRoot, 'version.txt'), `1.3.0-${tag}\n`);
   await git(repoRoot, 'add', '.');
-  await git(repoRoot, 'commit', '--quiet', '-m', 'v1.3.0');
+  await git(repoRoot, 'commit', '--quiet', '-m', `v1.3.0 (${tag})`);
   const shaNext = (await git(repoRoot, 'rev-parse', 'HEAD')).trim();
   return { repoRoot, shaPrev, shaNext };
 }
@@ -445,5 +457,314 @@ describe('full self-hosted artifact channel relocation lifecycle', () => {
       expect(reusedAfterDeploy.ok).toBe(false);
       expect(reusedAfterDeploy.channels[0]?.message).toContain('deployment-not-retired');
     });
+  });
+
+  test('local executeReleaseGates and runner gate pass for retired deployments, isolate nested synthetic unit tests without env:{}, and fail closed when active', async () => {
+    const root = await tempRoot('relocate-local-gate-');
+    const { repoRoot, shaPrev, shaNext } = await initGitFixture(root);
+    const syntheticFixtureRoot = path.join(root, 'synthetic-fixture');
+    await mkdir(syntheticFixtureRoot, { recursive: true });
+    const { repoRoot: syntheticRepoRoot, shaPrev: syntheticPrev } = await initGitFixture(
+      syntheticFixtureRoot,
+      'synthetic',
+    );
+    expect(syntheticPrev).not.toBe(shaPrev);
+    const node = await setupStagedNode(root);
+
+    await assignDeploymentRoot({
+      stateRoot: node.stateRoot,
+      identity: IDENTITY,
+      declaredRoot: node.oldRoot,
+    });
+    await registerHostAppsDeployment({
+      catalogFile: node.catalogFile,
+      runtimeRoot: node.oldRoot,
+      manifest: ProductionRuntimeManifestSchema.parse({
+        schema: 'runtime-manifest/v1',
+        identity: IDENTITY,
+        releaseSha: shaPrev,
+        rollbackIdentity: null,
+        policy: {
+          mode: 'production',
+          dev: false,
+          watch: false,
+          hmr: false,
+          build: false,
+          typecheck: false,
+        },
+        targets: [
+          {
+            id: 'api',
+            kind: 'static',
+            serving: { root: 'api' },
+            lifecycle: 'continuous',
+            criticality: 'critical',
+            probes: ['ready'],
+          },
+        ],
+        routes: [],
+      }),
+    });
+
+    const oldDistDir = path.join(node.oldRoot, 'state/cli-distribution');
+    const newDistDir = path.join(node.newRoot, 'state/cli-distribution');
+    const oldManifestPath = path.join(oldDistDir, 'channels/stable/manifest.json');
+    await mkdir(path.dirname(oldManifestPath), { recursive: true });
+    await writeFile(
+      oldManifestPath,
+      signedManifestJson({ name: 'example-cli', version: '1.2.0', commit: shaPrev }),
+    );
+
+    const driver = await createInstalledDeploymentRetirementDriver({
+      profileFile: node.profileFile,
+      catalogFile: node.catalogFile,
+      stateRoot: node.stateRoot,
+      includeRoot: null,
+    });
+    await retireDeployment({
+      stateRoot: node.stateRoot,
+      identity: IDENTITY,
+      reason: 'relocate runtime root',
+      driver,
+    });
+    await cp(path.join(node.oldRoot, 'state'), path.join(node.newRoot, 'state'), {
+      recursive: true,
+    });
+    await relocateDeploymentRoot({
+      stateRoot: node.stateRoot,
+      catalogFile: node.catalogFile,
+      observationStateRoot: node.observationStateRoot,
+      profileFile: node.profileFile,
+      identity: IDENTITY,
+      targetRuntimeRoot: node.newRoot,
+    });
+
+    // Gate 1: Real artifact publication gate on repoRoot (HTTP returns 502, must use retired handoff).
+    const artifactGateModule = path.resolve(
+      import.meta.dir,
+      '../src/artifact-channel/gate.ts',
+    );
+    const artifactContractModule = path.resolve(
+      import.meta.dir,
+      '../src/artifact-channel/contract.ts',
+    );
+    const cliGateScript = path.join(repoRoot, 'check-cli.ts');
+    await writeFile(
+      cliGateScript,
+      [
+        `import { defineReleaseArtifactChannel } from ${JSON.stringify(artifactContractModule)};`,
+        `import { runArtifactPublicationGate } from ${JSON.stringify(artifactGateModule)};`,
+        'const channel = defineReleaseArtifactChannel({',
+        `  id: 'cli-publication',`,
+        `  artifactName: 'example-cli',`,
+        `  label: 'CLI',`,
+        `  manifestUrl: 'https://api.example.com/cli/channels/stable/manifest.json',`,
+        `  readDeployedCommit: async () => { throw new Error('HTTP 502 Bad Gateway'); },`,
+        `  versionAt: async (sha) => (sha === ${JSON.stringify(shaPrev)} ? '1.2.0' : '1.3.0'),`,
+        '  publication: {',
+        `    baseUrl: 'https://api.example.com',`,
+        `    distributionDir: ${JSON.stringify(newDistDir)},`,
+        `    command: ['bun', 'run', 'publish'],`,
+        '  },',
+        `  manualRecovery: 'run publish',`,
+        '  requireSignature: true,',
+        `  trust: ${JSON.stringify(trustRoot)},`,
+        '});',
+        'const result = await runArtifactPublicationGate(channel, {',
+        '  repositoryRoot: process.cwd(),',
+        `  fetch: async () => new Response('Bad Gateway', { status: 502 }),`,
+        `  remoteCommand: ${JSON.stringify(node.sshBin)},`,
+        '  stdout: () => {},',
+        '  stderr: () => {},',
+        '});',
+        `if (!result.ok) throw new Error(result.channels.map((c) => c.message).join('; '));`,
+      ].join('\n'),
+    );
+
+    // Gate 2: Nested synthetic unit test calling runArtifactPublicationGate WITHOUT `env: {}`.
+    // Must ignore the outer repo's retired handoff rather than pulling prod retiredReleaseSha.
+    const syntheticManifest = signedManifestJson({
+      name: 'example-cli',
+      version: '1.2.0',
+      commit: syntheticPrev,
+    });
+    const syntheticSeenFile = path.join(root, 'synthetic-handoff-seen.txt');
+    const unitTestScript = path.join(repoRoot, 'synthetic-channel.test.ts');
+    await writeFile(
+      unitTestScript,
+      [
+        `import { defineReleaseArtifactChannel } from ${JSON.stringify(artifactContractModule)};`,
+        `import { runArtifactPublicationGate } from ${JSON.stringify(artifactGateModule)};`,
+        `await Bun.write(${JSON.stringify(syntheticSeenFile)}, String(Boolean(Bun.env[${JSON.stringify(RETIRED_DEPLOYMENT_HANDOFF_ENV)}])));`,
+        'const channel = defineReleaseArtifactChannel({',
+        `  id: 'synthetic-cli',`,
+        `  artifactName: 'example-cli',`,
+        `  label: 'Synthetic CLI',`,
+        `  manifestUrl: 'http://127.0.0.1:41999/cli/channels/stable/manifest.json',`,
+        `  readDeployedCommit: async () => ${JSON.stringify(syntheticPrev)},`,
+        '  versionAt: async (sha) => {',
+        `    if (sha === ${JSON.stringify(shaPrev)}) throw new Error('leaked outer retiredReleaseSha into synthetic test repo');`,
+        `    return sha === ${JSON.stringify(syntheticPrev)} ? '1.2.0' : '1.3.0';`,
+        '  },',
+        `  manualRecovery: 'run publish',`,
+        '  requireSignature: true,',
+        `  trust: ${JSON.stringify(trustRoot)},`,
+        '});',
+        'const result = await runArtifactPublicationGate(channel, {',
+        `  repositoryRoot: ${JSON.stringify(syntheticRepoRoot)},`,
+        `  fetch: async () => new Response(${JSON.stringify(syntheticManifest)}, { status: 200 }),`,
+        '  stdout: () => {},',
+        '  stderr: () => {},',
+        '});',
+        `if (!result.ok) throw new Error(result.channels.map((c) => c.message).join('; '));`,
+      ].join('\n'),
+    );
+
+    // Gate 3: Explicitly opted-out unit test step (`retiredHandoff: 'omit'`).
+    const omittedEnvScript = path.join(repoRoot, 'check-omitted.ts');
+    await writeFile(
+      omittedEnvScript,
+      [
+        `if (Bun.env[${JSON.stringify(RETIRED_DEPLOYMENT_HANDOFF_ENV)}] !== undefined) {`,
+        `  throw new Error('handoff leaked into retiredHandoff: omit gate');`,
+        '}',
+        `if (Bun.env[${JSON.stringify(RETIRED_DEPLOYMENT_HANDOFF_REPOSITORY_ROOT_ENV)}] !== undefined) {`,
+        `  throw new Error('handoff repositoryRoot leaked into retiredHandoff: omit gate');`,
+        '}',
+      ].join('\n'),
+    );
+
+    const project = defineReleaseProject({
+      ...portableProject,
+      id: IDENTITY.projectId,
+      sshHost: 'prod-fixture',
+      runtimeRoot: undefined,
+      observation: {
+        enabled: true,
+        deploymentId: IDENTITY.deploymentId,
+        environment: IDENTITY.environment,
+      },
+      runtime: {
+        id: 'fixture-bun',
+        async inspect() {
+          return { name: 'bun', version: Bun.version, lockfileSha256: '0'.repeat(64) };
+        },
+        async assertCurrent() {
+          return { name: 'bun', version: Bun.version, lockfileSha256: '0'.repeat(64) };
+        },
+      },
+      componentCommands: {
+        gates: {
+          'cli-publication': {
+            executable: process.execPath,
+            args: [cliGateScript],
+            phase: 'validate',
+            dependsOn: [],
+            execution: 'source',
+          },
+          'contract-tests': {
+            executable: process.execPath,
+            args: [unitTestScript],
+            phase: 'validate',
+            dependsOn: [],
+            execution: 'source',
+          },
+          'isolated-tests': {
+            executable: process.execPath,
+            args: [omittedEnvScript],
+            phase: 'validate',
+            dependsOn: [],
+            execution: 'source',
+            retiredHandoff: 'omit',
+          },
+        },
+        builds: {},
+      },
+    });
+
+    const sshProbeTarget: ProjectRetiredHandoffTarget = {
+      mode: 'ssh',
+      remoteCommand: node.sshBin,
+    };
+
+    // 1. Local executeEveryReleaseGate passes across all 3 gates with node-assigned runtimeRoot.
+    const everyResult = await executeEveryReleaseGate({
+      project,
+      projectRoot: repoRoot,
+      retiredDeploymentHandoff: sshProbeTarget,
+    });
+    expect(everyResult.gates).toEqual([
+      'cli-publication',
+      'contract-tests',
+      'isolated-tests',
+    ]);
+    // Proves ambient handoff was genuinely present inside contract-tests and isolated by repositoryRoot.
+    expect(await Bun.file(syntheticSeenFile).text()).toBe('true');
+
+    // 2. Local runner `gate` (WITHOUT --evidence-out) passes with the same node probe.
+    await runReleaseEngineCli(project, repoRoot, ['gate'], {
+      retiredDeploymentHandoff: sshProbeTarget,
+    });
+
+    // 3. Negative control: once active again in catalog.json, local executeReleaseGates and runner gate FAIL CLOSED!
+    await registerHostAppsDeployment({
+      catalogFile: node.catalogFile,
+      runtimeRoot: node.newRoot,
+      manifest: ProductionRuntimeManifestSchema.parse({
+        schema: 'runtime-manifest/v1',
+        identity: IDENTITY,
+        releaseSha: shaNext,
+        rollbackIdentity: null,
+        policy: {
+          mode: 'production',
+          dev: false,
+          watch: false,
+          hmr: false,
+          build: false,
+          typecheck: false,
+        },
+        targets: [
+          {
+            id: 'api',
+            kind: 'static',
+            serving: { root: 'api' },
+            lifecycle: 'continuous',
+            criticality: 'critical',
+            probes: ['ready'],
+          },
+        ],
+        routes: [],
+      }),
+    });
+
+    await expect(
+      executeEveryReleaseGate({
+        project,
+        projectRoot: repoRoot,
+        retiredDeploymentHandoff: sshProbeTarget,
+      }),
+    ).rejects.toThrow('Release gate wave 1 failed');
+    // Active deployment strips ambient handoff and fails closed on live HTTP 502.
+    expect(await Bun.file(syntheticSeenFile).text()).toBe('false');
+
+    await expect(
+      executeReleaseGates({
+        project: {
+          ...project,
+          commands: {
+            ...project.commands,
+            gates: { executable: process.execPath, args: [cliGateScript] },
+          },
+        },
+        projectRoot: repoRoot,
+        retiredDeploymentHandoff: sshProbeTarget,
+      }),
+    ).rejects.toThrow('Release gate wave 1 failed');
+
+    await expect(
+      runReleaseEngineCli(project, repoRoot, ['gate'], {
+        retiredDeploymentHandoff: sshProbeTarget,
+      }),
+    ).rejects.toThrow('Release gate wave 1 failed');
   });
 });
