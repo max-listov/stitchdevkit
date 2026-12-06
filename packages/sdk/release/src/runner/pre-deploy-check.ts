@@ -2,7 +2,7 @@ import { acquireRunScratch } from '../../../src/index.ts';
 import { inspectAvailabilityMeasurementPolicy } from '../../../src/release-availability-policy.ts';
 import type { ReleaseDeployConfig } from '../contract/deploy-config.ts';
 import { resolveReleaseObservationIdentity } from '../contract/observation.ts';
-import { assertReleasePlacementComplete } from '../contract/placement-applicability.ts';
+import { assertReleasePlacementComplete } from '../contract/project.ts';
 import { PM2_DEFAULT_STOP_TIMEOUT_MS } from '../contract/stop-timeout.ts';
 import { declaredNodePortsByVariable } from '../deployment/placement.ts';
 import {

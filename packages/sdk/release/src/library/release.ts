@@ -16,7 +16,7 @@ import {
   type PublicationConductorJournal,
 } from '../publication/conductor.ts';
 import { defaultPublicationRoot } from '../publication/observe-cli.ts';
-import { resolveReleaseActor } from '../release/actor-resolve.ts';
+import { resolveReleaseActorAsync } from '../release/actor-resolve.ts';
 import {
   ReleaseContentSourceUnavailableError,
   readDeclaredReleaseContent,
@@ -354,6 +354,7 @@ async function resolveLibraryReleaseContent(input: {
   sha: string;
   version: string;
   tagNames: readonly string[];
+  repositoryId: string;
   explicit?: ReleaseContent;
 }): Promise<ReleaseContent> {
   let content: ReleaseContent;
@@ -364,12 +365,13 @@ async function resolveLibraryReleaseContent(input: {
       content = await readDeclaredReleaseContent({
         repositoryRoot: input.root,
         sha: input.sha,
+        repositoryId: input.repositoryId,
       });
     } catch (error) {
       /*
        * A minimal fixture checkout with no committed root package.json has no declared release
-       * units; any error while reading declared release units (missing changelog, missing
-       * passport, invalid schema) still fails closed before stage 1.
+       * units; any error while reading declared release units (missing changelog, invalid or
+       * conflicting passport, invalid schema) still fails closed before stage 1.
        */
       if (
         error instanceof ReleaseContentSourceUnavailableError &&
@@ -381,7 +383,11 @@ async function resolveLibraryReleaseContent(input: {
     }
   }
   const scoped = scopeLibraryReleaseContent(content, input.tagNames);
-  assertReleaseContentIdentity(scoped, { sha: input.sha, version: input.version });
+  assertReleaseContentIdentity(scoped, {
+    sha: input.sha,
+    version: input.version,
+    ...(input.explicit === undefined ? { repositoryId: input.repositoryId } : {}),
+  });
   assertReleaseContentNotes(scoped);
   return scoped;
 }
@@ -443,7 +449,7 @@ export async function runLibraryRelease(
   let releaseContent: ReleaseContent;
   let actor: ReleaseActor;
   try {
-    actor = resolveReleaseActor(
+    actor = await resolveReleaseActorAsync(
       input.actor === undefined ? undefined : { explicit: input.actor },
     );
     tags = await resolveLibraryTags(declaration, input);
@@ -453,6 +459,7 @@ export async function runLibraryRelease(
       sha,
       version: input.version,
       tagNames: tags.map((entry) => entry.name),
+      repositoryId: declaration.forge.repository,
       ...(input.releaseContent === undefined ? {} : { explicit: input.releaseContent }),
     });
   } catch (error) {

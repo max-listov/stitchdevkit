@@ -17,7 +17,7 @@ import { activationIsSettled } from '../engine/metadata.ts';
 import { ReleaseAttemptSchema } from '../engine/outcome-schema.ts';
 import { ReleaseInvocationIdSchema } from '../engine/schema-core.ts';
 import { activeReleaseProgress } from '../progress/progress-stream.ts';
-import { resolveReleaseActor } from '../release/actor-resolve.ts';
+import { resolveReleaseActorAsync } from '../release/actor-resolve.ts';
 import type { ReleaseCommandResult } from '../release/result-schema.ts';
 import { readReleaseEvidenceFile } from './outcome-read.ts';
 import { buildRemoteShellCommand } from './remote-shell.ts';
@@ -76,7 +76,9 @@ export async function rollbackProject(
   )
     throw new Error(await alreadyActiveRefusal(config, ssh, targetSha));
 
-  const resolvedActor = resolveReleaseActor(actor ? { explicit: actor } : undefined);
+  const resolvedActor = await resolveReleaseActorAsync(
+    actor ? { explicit: actor } : undefined,
+  );
   const request = RollbackRequestSchema.parse({
     sha: targetSha,
     previousSha: activeSha,

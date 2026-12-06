@@ -4,7 +4,7 @@ description: The release unit version, immutable delivery and observable placeme
 type: architecture
 status: active
 created: 2026-09-12 17:12 +07:00
-updated: 2026-12-06 00:06 +04:00
+updated: 2026-12-06 09:12 +04:00
 ---
 
 # Product release
@@ -390,15 +390,18 @@ The version number, the source SHA and the release unit are shared; the descript
 verification.
 
 A package/suite owner declares `releaseUnits: ReleaseUnit[]` in the root `package.json`.
-An application uses the already declared `productRelease.unit`. The repository is taken
-from the committed `.passport.json`, and the manifest, changelog and notes only from the same SHA.
-The manifest may be named differently and lie in a nested directory. Each unit has
-its own version and version strategy; a suite checks lockstep members. No consumer
+An application uses the already declared `productRelease.unit`. When `.passport.json` is
+committed at `sha`, it supplies `identity.repositoryId` and is validated fail-closed (including
+against any explicit `repositoryId` passed by the caller); public source checkouts without
+`.passport.json` may pass `repositoryId` explicitly (for example `declaration.forge.repository`
+in `runLibraryRelease`), while omitting both fails closed. Manifest, changelog and notes come
+only from the same SHA. The manifest may be named differently and lie in a nested directory. Each
+unit has its own version and version strategy; a suite checks lockstep members. No consumer
 registry listing repositories and paths is required.
 
-`readDeclaredReleaseContent({repositoryRoot, sha})` pins a package/suite declaration;
-`readProductReleaseContent({repositoryRoot, sha, unit})` an application declaration.
-`conductPublication` accepts `repositoryRoot` and pins the description before the first stage.
+`readDeclaredReleaseContent({repositoryRoot, sha, repositoryId?})` pins a package/suite declaration;
+`readProductReleaseContent({repositoryRoot, sha, unit, repositoryId?})` an application declaration.
+`conductPublication` accepts `repositoryRoot` (and optional `repositoryId`) and pins the description before the first stage.
 For a remote provider observer an already frozen `releaseContent` is passed in
 `PublicationCandidateDeclaration`; the CLI accepts `--release-content <JSON>`.
 `--release-intent <JSON>` carries over the existing sealed set of work items. A suite publisher

@@ -15,8 +15,11 @@ import { buildExecution, localBuildResourceCheck } from './build-resource-contex
 import { buildResourceEnforcementRefusal } from './build-resource-enforcement.ts';
 import { BUILD_RESOURCE_GUARD } from './build-resource-guard.ts';
 import { prepareBuildHost, stopBuildScope } from './build-resource-host.ts';
-import { resolveBuildResourceLimits } from './build-resource-limits.ts';
-import { buildAdmissionFloorMb, buildOvercommitMb } from './build-resource-policy.ts';
+import {
+  buildAdmissionFloorMb,
+  buildOvercommitMb,
+  resolveBuildResourceLimits,
+} from './build-resource-policy.ts';
 import { describeBoundedBuild, describeBuildOutcome } from './build-resource-said.ts';
 
 /** How much of a command line a receipt line carries before it is cut. */

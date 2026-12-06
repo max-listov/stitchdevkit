@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { readFile, writeFile } from 'node:fs/promises';
+import { cp, mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createContext, runInContext } from 'node:vm';
@@ -14,6 +14,7 @@ import {
   sourceNotCaptured,
 } from 'stitchdevkit/release/artifacts/browser';
 import { moduleSpecifiers } from '../packages/sdk/src/module-specifiers.ts';
+import { packSdkArtifact } from './fixtures/pack-sdk-artifact.ts';
 import { requireProcess } from './fixtures/run-process.ts';
 import { temporaryRoots } from './fixtures/temp-root.ts';
 
@@ -58,7 +59,10 @@ function classifySpecifier(specifier: string): string | null {
 async function inspectBrowserImportGraph(
   entryFile: string,
   baseRoot: string,
+  options?: { includeTypeOnly?: boolean; allowedBare?: ReadonlySet<string> },
 ): Promise<{ visitedFiles: number; violations: BrowserGraphViolation[] }> {
+  const includeTypeOnly = options?.includeTypeOnly ?? false;
+  const allowedBare = options?.allowedBare;
   const seen = new Set<string>();
   const queue: string[] = [path.resolve(entryFile)];
   const violations: BrowserGraphViolation[] = [];
@@ -68,14 +72,19 @@ async function inspectBrowserImportGraph(
     seen.add(file);
     const source = await readFile(file, 'utf8');
     for (const edge of moduleSpecifiers(file, source)) {
-      if (edge.typeOnly) continue;
+      if (!includeTypeOnly && edge.typeOnly) continue;
       const specifier = edge.value;
       if (specifier.startsWith('.')) {
         const resolved = Bun.resolveSync(specifier, path.dirname(file));
         if (resolved.endsWith('.ts') || resolved.endsWith('.js')) queue.push(resolved);
         continue;
       }
-      const reason = classifySpecifier(specifier);
+      const reason =
+        allowedBare !== undefined
+          ? allowedBare.has(specifier)
+            ? null
+            : 'bare specifier is outside the strict contract allowlist'
+          : classifySpecifier(specifier);
       if (reason !== null) {
         violations.push({
           file: path.relative(baseRoot, file).replaceAll('\\', '/'),
@@ -88,8 +97,107 @@ async function inspectBrowserImportGraph(
   return { visitedFiles: seen.size, violations };
 }
 
+const TRIPLE_SLASH_REFERENCE_RE =
+  /^[ \t]*\/\/\/\s*<reference\b[^>]*\b(path|types)\s*=\s*["']([^"']+)["'][^>]*\/>/gm;
+const DECLARE_MODULE_RE = /^[ \t]*declare\s+module\s+["']([^"']+)["']/gm;
+
+async function resolveDeclarationTarget(
+  fromFile: string,
+  specifier: string,
+): Promise<string | null> {
+  const dir = path.dirname(fromFile);
+  const candidates: string[] = [];
+  if (
+    specifier.endsWith('.d.ts') ||
+    specifier.endsWith('.d.mts') ||
+    specifier.endsWith('.d.cts')
+  ) {
+    candidates.push(path.resolve(dir, specifier));
+  } else if (specifier.endsWith('.js')) {
+    candidates.push(path.resolve(dir, `${specifier.slice(0, -3)}.d.ts`));
+  } else if (specifier.endsWith('.mjs')) {
+    candidates.push(path.resolve(dir, `${specifier.slice(0, -4)}.d.mts`));
+  } else if (specifier.endsWith('.cjs')) {
+    candidates.push(path.resolve(dir, `${specifier.slice(0, -4)}.d.cts`));
+  } else {
+    candidates.push(
+      path.resolve(dir, `${specifier}.d.ts`),
+      path.resolve(dir, specifier, 'index.d.ts'),
+    );
+  }
+  for (const candidate of candidates) {
+    if (await Bun.file(candidate).exists()) return candidate;
+  }
+  return null;
+}
+
+async function inspectDeclarationClosure(
+  entryFile: string,
+  baseRoot: string,
+): Promise<{
+  visitedFiles: string[];
+  externals: string[];
+  unresolved: Array<{ from: string; specifier: string }>;
+}> {
+  const seen = new Set<string>();
+  const queue: string[] = [path.resolve(entryFile)];
+  const externals = new Set<string>();
+  const unresolved: Array<{ from: string; specifier: string }> = [];
+
+  while (queue.length > 0) {
+    const file = queue.pop();
+    if (!file || seen.has(file)) continue;
+    seen.add(file);
+    const source = await readFile(file, 'utf8');
+    const relFrom = path.relative(baseRoot, file).replaceAll('\\', '/');
+
+    for (const edge of moduleSpecifiers(file, source)) {
+      if (edge.value.startsWith('.')) {
+        const target = await resolveDeclarationTarget(file, edge.value);
+        if (target === null) unresolved.push({ from: relFrom, specifier: edge.value });
+        else queue.push(target);
+      } else {
+        externals.add(edge.value);
+      }
+    }
+
+    for (const match of source.matchAll(TRIPLE_SLASH_REFERENCE_RE)) {
+      const kind = match[1];
+      const refValue = match[2];
+      if (!refValue) continue;
+      if (kind === 'path') {
+        const target = await resolveDeclarationTarget(file, refValue);
+        if (target === null) unresolved.push({ from: relFrom, specifier: refValue });
+        else queue.push(target);
+      } else if (kind === 'types') {
+        externals.add(refValue);
+      }
+    }
+
+    for (const match of source.matchAll(DECLARE_MODULE_RE)) {
+      const moduleName = match[1];
+      if (!moduleName) continue;
+      if (moduleName.startsWith('.')) {
+        const target = await resolveDeclarationTarget(file, moduleName);
+        if (target === null) unresolved.push({ from: relFrom, specifier: moduleName });
+        else queue.push(target);
+      } else {
+        externals.add(moduleName);
+      }
+    }
+  }
+
+  return {
+    visitedFiles: [...seen]
+      .map((file) => path.relative(baseRoot, file).replaceAll('\\', '/'))
+      .sort(),
+    externals: [...externals].sort(),
+    unresolved,
+  };
+}
+
 describe('browser-safe exports stay browser-safe', () => {
-  test('static import graphs of all browser-safe subpaths contain no node:*, oxc-parser or stitchkit/process', async () => {
+  test('static import graphs (including type-only imports) of all browser-safe subpaths contain no node:*, oxc-parser or stitchkit/process', async () => {
     const manifest: { exports: Record<string, string> } = JSON.parse(
       await readFile(path.join(sdkRoot, 'package.json'), 'utf8'),
     );
@@ -101,6 +209,10 @@ describe('browser-safe exports stay browser-safe', () => {
       const { visitedFiles, violations } = await inspectBrowserImportGraph(
         path.resolve(sdkRoot, target),
         repositoryRoot,
+        {
+          includeTypeOnly: true,
+          ...(subpath === './release/contracts' ? { allowedBare: new Set(['zod']) } : {}),
+        },
       );
       expect(visitedFiles).toBeGreaterThan(0);
       for (const violation of violations) allViolations.push({ subpath, ...violation });
@@ -333,4 +445,81 @@ describe('browser-safe exports stay browser-safe', () => {
       reason: 'source-not-captured',
     });
   });
+
+  test('packed .d.ts closures of all browser-safe subpaths stay browser-safe (release/contracts solely zod) with negative control on observation.d.ts', async () => {
+    const root = await tempRoot('release-contracts-dts-');
+    const outputRoot = path.join(root, 'artifact');
+    const extracted = path.join(root, 'extracted');
+    await Promise.all([
+      mkdir(outputRoot, { recursive: true }),
+      mkdir(extracted, { recursive: true }),
+    ]);
+    const { archivePath } = await packSdkArtifact(sdkRoot, outputRoot);
+    await requireProcess(['tar', '-xzf', archivePath, '-C', extracted], repositoryRoot);
+
+    const packageDir = path.join(extracted, 'package');
+    const packedManifest: {
+      exports: Record<string, string | { types?: string; default?: string }>;
+    } = JSON.parse(await readFile(path.join(packageDir, 'package.json'), 'utf8'));
+
+    for (const subpath of BROWSER_SAFE_EXPORTS) {
+      const entryExport = packedManifest.exports[subpath];
+      expect(typeof entryExport).toBe('object');
+      const typesEntry =
+        typeof entryExport === 'object' && entryExport !== null
+          ? entryExport.types
+          : undefined;
+      expect(typesEntry).toBeDefined();
+      if (!typesEntry) continue;
+      const closure = await inspectDeclarationClosure(
+        path.resolve(packageDir, typesEntry),
+        packageDir,
+      );
+      expect(closure.unresolved).toEqual([]);
+      expect(closure.visitedFiles.length).toBeGreaterThan(0);
+      if (subpath === './release/contracts') {
+        expect(typesEntry).toBe('./types/release/src/release-contracts.d.ts');
+        expect(
+          closure.visitedFiles.some(
+            (file) =>
+              file.endsWith('/project.d.ts') ||
+              file.endsWith('/build-resource-policy.d.ts'),
+          ),
+        ).toBe(false);
+        expect(closure.externals).toEqual(['zod']);
+      } else {
+        expect(
+          closure.externals.filter((spec) => !ALLOWED_BROWSER_BARE_SPECIFIERS.has(spec)),
+        ).toEqual([]);
+      }
+    }
+
+    const mutatedRoot = path.join(root, 'mutated');
+    await cp(path.join(packageDir, 'types'), path.join(mutatedRoot, 'types'), {
+      recursive: true,
+    });
+    const observationDts = path.join(
+      mutatedRoot,
+      'types/release/src/contract/observation.d.ts',
+    );
+    const originalObservationDts = await readFile(observationDts, 'utf8');
+    await writeFile(
+      observationDts,
+      [
+        "import type { ReleaseProject } from './project.js';",
+        originalObservationDts,
+        'export declare function releaseDecisionProject(project: ReleaseProject): ReleaseProject;',
+      ].join('\n'),
+    );
+
+    const leaked = await inspectDeclarationClosure(
+      path.join(mutatedRoot, 'types/release/src/release-contracts.d.ts'),
+      mutatedRoot,
+    );
+    expect(leaked.unresolved).toEqual([]);
+    expect(leaked.visitedFiles).toContain('types/release/src/contract/project.d.ts');
+    expect(leaked.externals).toContain('node:fs');
+    expect(leaked.externals).toContain('@stitchwire/client');
+    expect(leaked.externals.some((spec) => spec.startsWith('stitchkit'))).toBe(true);
+  }, 120_000);
 });

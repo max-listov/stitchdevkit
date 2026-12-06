@@ -539,7 +539,9 @@ describe('a conducted run as the ledger reads it back', () => {
     expect(failed.runs[0]?.state).toBe('failed');
     expect(JSON.stringify(failed.runs[0]?.stages)).toContain('3 tests failed');
 
-    const stuck = publication(['gate', 'publish']);
+    const stuck = publication(['gate', 'publish'], {
+      id: '70000000-0000-4000-8000-000000000008',
+    });
     const start = publicationObserveArgv(stuck, {
       stage: 'gate',
       state: 'running',

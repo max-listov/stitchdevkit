@@ -1,6 +1,16 @@
 import { describe, expect, test } from 'bun:test';
 import { existsSync } from 'node:fs';
-import { chmod, chown, lstat, mkdir, symlink, writeFile } from 'node:fs/promises';
+import {
+  chmod,
+  chown,
+  lstat,
+  mkdir,
+  readFile,
+  rmdir,
+  symlink,
+  unlink,
+  writeFile,
+} from 'node:fs/promises';
 import path from 'node:path';
 import {
   missingFrom,
@@ -15,6 +25,7 @@ import {
 } from '../../../../test/fixtures/run-process.ts';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { until } from '../../../../test/fixtures/until.ts';
+import { isMissing, lstatOrNull } from '../../src/fs-presence.ts';
 import {
   CONTROL_PERSIST_SECONDS,
   sshControlDirectory,
@@ -37,8 +48,8 @@ const temp = temporaryRoots();
  */
 
 const HOST = 'release-target.invalid';
-// biome-ignore lint/suspicious/noTemplateCurlyInString: a parameter expansion of the remote shell, not a template
-const REMOTE_AGENT = 'printf "%s\\n" "${SSH_AUTH_SOCK:-absent}"';
+const REMOTE_AGENT =
+  'if [ -n "$SSH_AUTH_SOCK" ]; then test -S "$SSH_AUTH_SOCK" && printf "%s\\n" "$SSH_AUTH_SOCK"; else printf "absent\\n"; fi';
 
 /** `-o` values in order; the builder gives nothing but `-o <value>` pairs before `--`. */
 function optionValues(args: readonly string[]): string[] {
@@ -333,7 +344,17 @@ async function loopbackTarget() {
       '',
     ].join('\n'),
   );
-  const proxy = `ProxyCommand /bin/sh -c 'exec ${sshd} -i -f ${path.join(root, 'sshd_config')} 2>/dev/null'`;
+  /*
+   * Ignore SIGHUP in the ProxyCommand wrapper so sshd sees transport EOF on client exit or
+   * `ssh -O exit` instead of dying mid-teardown before unlinking its forwarded agent socket.
+   */
+  const proxyScript = path.join(root, 'sshd-proxy.sh');
+  await writeFile(
+    proxyScript,
+    `#!/bin/sh\ntrap '' HUP\nexec ${JSON.stringify(sshd)} -i -f ${JSON.stringify(path.join(root, 'sshd_config'))} 2>/dev/null\n`,
+  );
+  await chmod(proxyScript, 0o755);
+  const proxy = `ProxyCommand ${proxyScript}`;
   const common = [
     '  StrictHostKeyChecking no',
     '  UserKnownHostsFile /dev/null',
@@ -389,6 +410,74 @@ async function loopbackTarget() {
   };
 }
 
+/**
+ * Account home directory (`pw_dir`) as OpenSSH `sshd` reads it via `getpwuid`, ignoring `$HOME`.
+ * OpenSSH 10.1+ places forwarded agent sockets under `<pw_dir>/.ssh/agent/s.<hash>.sshd.<rand>`
+ * even when tests override `HOME` into a scratch directory.
+ */
+async function accountHomeDirectory(cwd: string): Promise<string | null> {
+  const uid = process.geteuid?.() ?? process.getuid?.();
+  if (uid !== undefined && process.platform === 'linux') {
+    const passwd = await runProcess(['getent', 'passwd', String(uid)], cwd);
+    if (passwd.exitCode === 0) {
+      const home = passwd.stdout.trim().split(':')[5];
+      if (home && path.isAbsolute(home)) return home;
+    }
+    const text = await readFile('/etc/passwd', 'utf8').catch(() => {
+      // tolerates: /etc/passwd may be absent on platforms without a local passwd file
+      return '';
+    });
+    for (const line of text.split('\n')) {
+      const fields = line.split(':');
+      if (fields[2] === String(uid) && fields[5] && path.isAbsolute(fields[5])) {
+        return fields[5];
+      }
+    }
+  }
+  if (process.platform === 'darwin') {
+    const user = await runProcess(['id', '-un'], cwd);
+    if (user.exitCode === 0 && user.stdout.trim().length > 0) {
+      const dscl = await runProcess(
+        ['dscl', '.', '-read', `/Users/${user.stdout.trim()}`, 'NFSHomeDirectory'],
+        cwd,
+      );
+      const home = dscl.stdout.trim().replace(/^NFSHomeDirectory:\s*/u, '');
+      if (dscl.exitCode === 0 && path.isAbsolute(home)) return home;
+    }
+  }
+  return null;
+}
+
+function isForwardedAgentSocketPath(
+  socketPath: string,
+  agentDir: string | null,
+): boolean {
+  if (
+    agentDir !== null &&
+    path.dirname(socketPath) === agentDir &&
+    /^s\.[^/]+\.sshd\.[^/]+$/u.test(path.basename(socketPath))
+  ) {
+    return true;
+  }
+  return /^\/tmp\/ssh-[^/]+\/agent\.\d+$/u.test(socketPath);
+}
+
+async function removeEmptyDirectory(directory: string): Promise<void> {
+  try {
+    await rmdir(directory);
+  } catch (error) {
+    if (
+      isMissing(error) ||
+      (error instanceof Error &&
+        'code' in error &&
+        (error.code === 'ENOTEMPTY' || error.code === 'EEXIST'))
+    ) {
+      return;
+    }
+    throw error;
+  }
+}
+
 testRequiring(
   missingFrom(
     needs.command('ssh'),
@@ -406,9 +495,64 @@ testRequiring(
       sshHost: 'keyed-target.invalid',
       sshAgent: 'none',
     });
+    const accountHome = await accountHomeDirectory(process.cwd());
+    const sshDir = accountHome === null ? null : path.join(accountHome, '.ssh');
+    const agentDir = sshDir === null ? null : path.join(sshDir, 'agent');
+    const hadSshDir = sshDir !== null && existsSync(sshDir);
+    const hadAgentDir = agentDir !== null && existsSync(agentDir);
+    const forwardedSockets = new Set<string>();
+    const recordForwardedSocket = (stdout: string) => {
+      const socketPath = stdout.trim();
+      if (
+        socketPath.length > 0 &&
+        socketPath !== 'absent' &&
+        path.isAbsolute(socketPath)
+      ) {
+        forwardedSockets.add(socketPath);
+      }
+    };
+    const cleanupForwardedSockets = async () => {
+      const candidates = [...forwardedSockets].filter((socketPath) =>
+        isForwardedAgentSocketPath(socketPath, agentDir),
+      );
+      if (candidates.length > 0) {
+        await until(
+          async () => {
+            for (const socketPath of candidates) {
+              if ((await lstatOrNull(socketPath)) !== null) return false;
+            }
+            return true;
+          },
+          200,
+          'forwarded sshd agent sockets unlinked',
+        ).catch(() => {
+          // tolerates: sshd may still leave a forwarded socket on abrupt termination; unlink below
+        });
+        for (const socketPath of candidates) {
+          const entry = await lstatOrNull(socketPath);
+          if (entry?.isSocket()) {
+            await unlink(socketPath).catch((error) => {
+              // tolerates: sshd unlinked the socket concurrently between lstat and unlink
+              if (!isMissing(error)) throw error;
+            });
+          }
+          const parent = path.dirname(socketPath);
+          if (parent !== agentDir && /^\/tmp\/ssh-[^/]+$/u.test(parent)) {
+            await removeEmptyDirectory(parent);
+          }
+        }
+      }
+      if (!hadAgentDir && agentDir !== null) {
+        await removeEmptyDirectory(agentDir);
+      }
+      if (!hadSshDir && sshDir !== null) {
+        await removeEmptyDirectory(sshDir);
+      }
+    };
     try {
       /* Negative control: the configuration alone forwards the agent into the session. */
       const plain = await target.ask(['-o', 'ControlMaster=no', HOST]);
+      recordForwardedSocket(plain.stdout);
       expect({ exit: plain.exitCode, stderr: plain.stderr }).toEqual({
         exit: 0,
         stderr: '',
@@ -417,8 +561,12 @@ testRequiring(
 
       /* An operator master opened with forwarding hands the agent to whoever joins it… */
       const opened = await target.ask([HOST]);
+      recordForwardedSocket(opened.stdout);
+      expect(opened.exitCode).toBe(0);
       expect(opened.stdout).not.toBe('absent');
+      expect((await lstatOrNull(opened.stdout.trim()))?.isSocket()).toBe(true);
       const joined = await target.ask(['-o', 'ForwardAgent=no', HOST]);
+      recordForwardedSocket(joined.stdout);
       expect(joined.exitCode).toBe(0);
       expect(joined.stdout).not.toBe('absent');
 
@@ -453,11 +601,27 @@ testRequiring(
       const keyed = await target.ask([...keys, '--', 'keyed-target.invalid']);
       expect(keyed.exitCode).toBe(0);
       expect(keyed.stdout).toBe('absent');
+
+      /* Closing the forwarding master leaves no leaked forwarded agent sockets or newly created directories. */
+      await target.close([HOST]);
+      await cleanupForwardedSockets();
+      for (const socketPath of forwardedSockets) {
+        if (isForwardedAgentSocketPath(socketPath, agentDir)) {
+          expect(await lstatOrNull(socketPath)).toBeNull();
+        }
+      }
+      if (!hadAgentDir && agentDir !== null) {
+        expect(await lstatOrNull(agentDir)).toBeNull();
+      }
+      if (!hadSshDir && sshDir !== null) {
+        expect(await lstatOrNull(sshDir)).toBeNull();
+      }
     } finally {
       await target.close([HOST]);
       await target.close([...allowed, '--', HOST]);
       await target.close([...keys, '--', 'keyed-target.invalid']);
       await stopProcessGroup(target.agent);
+      await cleanupForwardedSockets();
     }
   },
   120_000,

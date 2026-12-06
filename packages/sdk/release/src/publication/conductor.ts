@@ -7,6 +7,7 @@ import {
 } from '../../../src/index.ts';
 import type { ReleaseActor, ReleaseAttemptNumber } from '../../../src/release-actor.ts';
 import { ReleasePublicationIdentitySchema } from '../contract/observation.ts';
+import { resolveReleaseActorAsync } from '../release/actor-resolve.ts';
 import { readDeclaredReleaseContent } from '../release/content.ts';
 import {
   assertReleaseContentIdentity,
@@ -61,6 +62,7 @@ export {
 export {
   type MuxSessionActorInfo,
   resolveReleaseActor,
+  resolveReleaseActorAsync,
 } from '../release/actor-resolve.ts';
 
 export const PublicationConductorIdentitySchema = ReleasePublicationIdentitySchema.omit({
@@ -83,6 +85,8 @@ export type PublicationConductorIdentity = z.infer<
 export type ConductedPublication = {
   /** Capture the owner's declared units at `sha` before the first stage. */
   readonly repositoryRoot?: string;
+  /** Optional `owner/repo` fallback when `repositoryRoot` has no committed `.passport.json`. */
+  readonly repositoryId?: string;
   readonly releaseContent?: ReleaseContent;
   readonly releaseIntent?: ReleaseIntentDeclaration;
   readonly actor?: ReleaseActor;
@@ -299,6 +303,9 @@ export async function conductPublication(input: {
       ? await readDeclaredReleaseContent({
           repositoryRoot: publication.repositoryRoot,
           sha: publication.sha,
+          ...(publication.repositoryId === undefined
+            ? {}
+            : { repositoryId: publication.repositoryId }),
         })
       : undefined);
   if (releaseContent) {
@@ -316,11 +323,12 @@ export async function conductPublication(input: {
     throw new Error(
       'a publication declares exactly the stages it runs, and at least one',
     );
+  const actor = publication.actor ?? (await resolveReleaseActorAsync());
   let journalFailures = 0;
   const durations: Record<string, number> = {};
   const record = async (transition: ConductedTransition) => {
     const failure = await journal(
-      { ...publication, ...(releaseContent ? { releaseContent } : {}) },
+      { ...publication, actor, ...(releaseContent ? { releaseContent } : {}) },
       transition,
     );
     if (failure === null) return;

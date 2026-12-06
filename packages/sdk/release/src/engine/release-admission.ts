@@ -1,5 +1,5 @@
 import { canonicalDigest } from '../../../src/index.ts';
-import { assertReleasePlacementComplete } from '../contract/placement-applicability.ts';
+import { assertReleasePlacementComplete } from '../contract/project.ts';
 import { releaseRuntimeRoot } from '../contract/project-schema.ts';
 import type { DeclaredPlacement } from '../release/passport-read.ts';
 import {

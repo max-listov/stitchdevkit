@@ -464,6 +464,8 @@ export const RELEASE_ROOT: PublicList = {
   MuxSessionActorInfo: SIGNATURE_TYPE,
   resolveReleaseActor:
     'resolves ReleaseActor deterministically from explicit input, environment, session file, CI or interactive TTY',
+  resolveReleaseActorAsync:
+    'resolves ReleaseActor with bounded local stitchmux whois enrichment when running inside a managed session',
   ReleaseMigrationsAudit: TYPE_BESIDE,
   ReleaseMigrationsAuditSchema:
     'validates structured database migration audits distinguishing applied, none, not-applicable and not-measured',

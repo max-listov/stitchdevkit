@@ -10,12 +10,12 @@ import {
   ownCgroup,
 } from '../system/cgroup-memory.ts';
 import { gibibytes } from '../terminal/gibibytes.ts';
+import { BuildResourceLimitsSchema } from './build-resource-limits.ts';
 import {
-  BuildResourceLimitsSchema,
+  type BuildResourcePolicy,
+  readBuildResourcePolicy,
   resolveBuildResourceLimits,
-} from './build-resource-limits.ts';
-import type { BuildResourcePolicy } from './build-resource-policy.ts';
-import { readBuildResourcePolicy } from './build-resource-policy.ts';
+} from './build-resource-policy.ts';
 
 export interface LocalMemoryMeasurement {
   availableMemoryBytes: number;

@@ -1,9 +1,5 @@
 import { z } from 'zod';
-import {
-  ReleaseObservationIdentitySchema,
-  resolveReleaseObservationIdentity,
-} from './observation.ts';
-import type { ReleaseProject } from './project.ts';
+import { ReleaseObservationIdentitySchema } from './observation.ts';
 
 /**
  * Why a half of an application's placement does not exist.
@@ -69,32 +65,3 @@ export const NotApplicableDeploymentSchema = z.strictObject({
   reason: NotApplicableReasonSchema,
 });
 export type NotApplicableDeployment = z.infer<typeof NotApplicableDeploymentSchema>;
-
-/**
- * The same judgement asked of a release project and the passport of its commit.
- *
- * Only a project with a runtime manifest has a placement: it is what the node registers as a
- * deployment, and a release without one leaves no row whose ports or routes anybody reads. A
- * placed site of this deployment's environment is a port and a route at once — a name that
- * answers on a listener — as the passport's owner reads it.
- */
-export function assertReleasePlacementComplete(input: {
-  project: ReleaseProject;
-  placements: readonly { environment: string; port: number | null }[];
-  notApplicable: PlacementNotApplicable;
-}): void {
-  const declaration = input.project.runtimeManifest;
-  if (!declaration) return;
-  const environment = resolveReleaseObservationIdentity(input.project)?.environment;
-  const here = input.placements.filter((site) => site.environment === environment);
-  assertPlacementComplete({
-    declared: {
-      /* A role of files is placed on a name and on no port: it is a route and not a port. */
-      ports:
-        (input.project.environmentNames?.ports.length ?? 0) > 0 ||
-        here.some((site) => site.port !== null),
-      routes: declaration.routes.length > 0 || here.length > 0,
-    },
-    notApplicable: input.notApplicable,
-  });
-}

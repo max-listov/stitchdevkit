@@ -4,13 +4,11 @@ import {
   buildExecution,
   runLocalBuildResourceCheck,
 } from '../src/build/build-resource-context.ts';
-import {
-  BuildResourceLimitsSchema,
-  resolveBuildResourceLimits,
-} from '../src/build/build-resource-limits.ts';
+import { BuildResourceLimitsSchema } from '../src/build/build-resource-limits.ts';
 import {
   BuildResourcePolicySchema,
   buildAdmissionFloorMb,
+  resolveBuildResourceLimits,
 } from '../src/build/build-resource-policy.ts';
 import { ReleaseCommandSchema } from '../src/contract/command-schema.ts';
 import { resolveReleaseCommand } from '../src/contract/environment.ts';

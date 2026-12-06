@@ -1004,6 +1004,7 @@ export const RELEASE_SUBPATH_NAMES: SubpathNames = {
     'parseReleaseActorSpec',
     'publicationObserveArgv',
     'resolveReleaseActor',
+    'resolveReleaseActorAsync',
   ],
   './release/read-only': [
     'CompatibleHostAppsConditionalReadResult',

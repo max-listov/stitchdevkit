@@ -13,12 +13,13 @@ import {
   describePauseInterruption,
   type ReleaseMemoryPauseRestoreOptions,
 } from './pause-restore.ts';
+import { prepareHeadroomStands } from './stand-headroom.ts';
 import {
   onlineNonPausableStands,
   type Pm2Control,
   pauseStandsForRun,
   readReleaseMemory,
-  recoverReleaseMemoryPause,
+  type recoverReleaseMemoryPause,
   systemPm2,
 } from './stand-pause.ts';
 
@@ -35,9 +36,11 @@ export interface RunPlaceHeadroomDeps {
   readMemory?: () => ReleaseMemory | null;
   pm2?: Pm2Control;
   recover?: typeof recoverReleaseMemoryPause;
+  prepareStands?: typeof prepareHeadroomStands;
   pauseStands?: typeof pauseStandsForRun;
   drift?: typeof releaseMemoryListDrift;
   nonPausable?: typeof onlineNonPausableStands;
+  now?: () => number;
 }
 
 function describeNonWaitableMemoryRefusal(input: {
@@ -64,11 +67,12 @@ function describeNonWaitableMemoryRefusal(input: {
 /**
  * Judge memory and disk headroom for a heavy run that already holds a node run place.
  *
- * When memory is short because of development stands rather than another run, pauses the stands
- * declared in `release-memory.json` (recording the pause for monitors and crash recovery) and
- * re-measures once. If headroom still does not fit, restores paused stands immediately: waits only
- * when another run holds memory, and refuses at once when non-pausable stands or static memory
- * hold it so the run never stalls for two hours.
+ * Before measuring memory, adopts orphaned `pausePm2` holds from exited runs rather than
+ * restarting them right before a heavy run, and identifies recently returned stands still
+ * inside their startup warmup window so cold RSS cannot fool admission. When memory is short
+ * (or warming stands remain online), pauses declared stands incrementally in `pausePm2` order
+ * and re-measures. Any refusal, disk-only shortage, or error immediately restores adopted and
+ * newly paused stands so no stand is left stranded down.
  */
 export async function admitRunPlaceHeadroom(input: {
   budget: Pick<RunBudget, 'memoryMb' | 'scratchMb'>;
@@ -88,80 +92,121 @@ export async function admitRunPlaceHeadroom(input: {
     input.deps?.readMemory ?? (() => readReleaseMemory(input.policyDirectory))
   )();
 
+  let adopted: string[] = [];
+  let warming: string[] = [];
+  let disarmAdoptedRestore = () => {};
+  let activeRestore: (options?: ReleaseMemoryPauseRestoreOptions) => Promise<void> =
+    async () => {};
+
   if (memory !== null) {
-    await (input.deps?.recover ?? recoverReleaseMemoryPause)({
-      records: input.recordsDirectory,
-      pm2,
-      report: input.report,
+    if (input.deps?.recover !== undefined) {
+      await input.deps.recover({
+        records: input.recordsDirectory,
+        pm2,
+        report: input.report,
+      });
+    } else {
+      const prepared = await (input.deps?.prepareStands ?? prepareHeadroomStands)({
+        memory,
+        records: input.recordsDirectory,
+        pm2,
+        report: input.report,
+        ...(input.runContext ? { runContext: input.runContext } : {}),
+        ...(input.deps?.now ? { now: input.deps.now } : {}),
+      });
+      adopted = prepared.adopted;
+      warming = prepared.warming;
+      disarmAdoptedRestore = prepared.disarmAdoptedRestore;
+      activeRestore = prepared.restoreAdopted;
+    }
+  }
+
+  try {
+    const initialMeasured = await measure();
+    const initialRefusal = releaseHeadroomRefusal({
+      measured: initialMeasured,
+      required,
+      subject: 'run',
     });
-  }
+    const memoryShort = initialMeasured.availableMemoryBytes < required.memoryBytes;
+    const diskShort = initialMeasured.freeDiskBytes < required.diskBytes;
 
-  const initialMeasured = await measure();
-  const initialRefusal = releaseHeadroomRefusal({
-    measured: initialMeasured,
-    required,
-    subject: 'run',
-  });
-  if (initialRefusal === null) return { status: 'admitted', restore: async () => {} };
-
-  const memoryShort = initialMeasured.availableMemoryBytes < required.memoryBytes;
-  if (!memoryShort) {
-    return {
-      status: 'busy',
-      message: initialRefusal,
-      waitsFor: 'run-headroom-insufficient',
-    };
-  }
-
-  if (memory === null) {
-    if (input.otherRunsActive) {
+    if (diskShort && !memoryShort) {
+      await activeRestore();
       return {
         status: 'busy',
-        message: initialRefusal,
+        message: initialRefusal ?? 'run-headroom-insufficient: disk space is short',
         waitsFor: 'run-headroom-insufficient',
       };
     }
-    const nonPausable = await (input.deps?.nonPausable ?? onlineNonPausableStands)(
-      null,
-      pm2,
-    );
-    if (nonPausable.length > 0) {
+
+    if (initialRefusal === null && warming.length === 0) {
+      return { status: 'admitted', restore: activeRestore };
+    }
+
+    if (memory === null) {
+      const refusalMessage =
+        initialRefusal ?? 'run-headroom-insufficient: memory is short';
+      if (input.otherRunsActive) {
+        return {
+          status: 'busy',
+          message: refusalMessage,
+          waitsFor: 'run-headroom-insufficient',
+        };
+      }
+      const nonPausable = await (input.deps?.nonPausable ?? onlineNonPausableStands)(
+        null,
+        pm2,
+      );
+      if (nonPausable.length > 0) {
+        return {
+          status: 'refused',
+          message: describeNonWaitableMemoryRefusal({
+            refusal: refusalMessage,
+            nonPausable,
+            paused: [],
+            hasPolicy: false,
+          }),
+        };
+      }
       return {
-        status: 'refused',
-        message: describeNonWaitableMemoryRefusal({
-          refusal: initialRefusal,
-          nonPausable,
-          paused: [],
-          hasPolicy: false,
-        }),
+        status: 'busy',
+        message: refusalMessage,
+        waitsFor: 'run-headroom-insufficient',
       };
     }
-    return {
-      status: 'busy',
-      message: initialRefusal,
-      waitsFor: 'run-headroom-insufficient',
-    };
-  }
 
-  input.report(`→ release memory: ${initialRefusal}`);
-  let lastMeasured: Awaited<ReturnType<typeof measureReleaseHeadroom>> | undefined;
-  const session = await (input.deps?.pauseStands ?? pauseStandsForRun)({
-    memory,
-    pm2,
-    report: input.report,
-    records: input.recordsDirectory,
-    ...(input.runContext ? { runContext: input.runContext } : {}),
-    ...(input.signal ? { signal: input.signal } : {}),
-    stopWhen: async () => {
-      lastMeasured = await measure();
-      return lastMeasured.availableMemoryBytes >= required.memoryBytes;
-    },
-  });
-  const drift = await (input.deps?.drift ?? releaseMemoryListDrift)(memory, pm2);
-  if (drift !== null) input.report(`→ release memory: ${drift.said}`);
+    if (memoryShort && initialRefusal !== null) {
+      input.report(`→ release memory: ${initialRefusal}`);
+    } else if (warming.length > 0) {
+      input.report(
+        `→ release memory: pausing recently returned stand(s) still warming up (${warming.join(', ')}) before measuring headroom`,
+      );
+    }
 
-  if (session.paused.length > 0) {
-    try {
+    let lastMeasured: Awaited<ReturnType<typeof measureReleaseHeadroom>> | undefined;
+    const session = await (input.deps?.pauseStands ?? pauseStandsForRun)({
+      memory,
+      pm2,
+      report: input.report,
+      records: input.recordsDirectory,
+      ...(adopted.length > 0 ? { previouslyPaused: adopted } : {}),
+      ...(warming.length > 0 ? { mustPause: warming } : {}),
+      ...(input.runContext ? { runContext: input.runContext } : {}),
+      ...(input.signal ? { signal: input.signal } : {}),
+      onTakeOver: disarmAdoptedRestore,
+      stopWhen: async () => {
+        lastMeasured = await measure();
+        return lastMeasured.availableMemoryBytes >= required.memoryBytes;
+      },
+    });
+    if (session.newlyPaused.length > 0) {
+      activeRestore = session.restore;
+    }
+    const drift = await (input.deps?.drift ?? releaseMemoryListDrift)(memory, pm2);
+    if (drift !== null) input.report(`→ release memory: ${drift.said}`);
+
+    if (session.paused.length > 0) {
       const afterMeasured = lastMeasured ?? (await measure());
       const afterRefusal = releaseHeadroomRefusal({
         measured: afterMeasured,
@@ -169,10 +214,13 @@ export async function admitRunPlaceHeadroom(input: {
         subject: 'run',
       });
       if (afterRefusal === null) {
-        return { status: 'admitted', restore: session.restore };
+        return { status: 'admitted', restore: activeRestore };
       }
-      await session.restore();
-      if (input.otherRunsActive) {
+      await activeRestore();
+      if (
+        afterMeasured.availableMemoryBytes >= required.memoryBytes ||
+        input.otherRunsActive
+      ) {
         return {
           status: 'busy',
           message: afterRefusal,
@@ -192,36 +240,35 @@ export async function admitRunPlaceHeadroom(input: {
           hasPolicy: true,
         }),
       };
-    } catch (error) {
-      // tolerates: stand restore failure while rethrowing the primary headroom measurement error.
-      await session
-        .restore({
-          interrupted: true,
-          detail: describePauseInterruption(error),
-        })
-        .catch(() => {});
-      throw error;
     }
-  }
 
-  if (input.otherRunsActive) {
+    const refusalMessage = initialRefusal ?? 'run-headroom-insufficient: memory is short';
+    if (input.otherRunsActive) {
+      return {
+        status: 'busy',
+        message: refusalMessage,
+        waitsFor: 'run-headroom-insufficient',
+      };
+    }
+    const nonPausable = await (input.deps?.nonPausable ?? onlineNonPausableStands)(
+      memory,
+      pm2,
+    );
     return {
-      status: 'busy',
-      message: initialRefusal,
-      waitsFor: 'run-headroom-insufficient',
+      status: 'refused',
+      message: describeNonWaitableMemoryRefusal({
+        refusal: refusalMessage,
+        nonPausable,
+        paused: [],
+        hasPolicy: true,
+      }),
     };
+  } catch (error) {
+    // tolerates: stand restore failure while rethrowing the primary headroom measurement error.
+    await activeRestore({
+      interrupted: true,
+      detail: describePauseInterruption(error),
+    }).catch(() => {});
+    throw error;
   }
-  const nonPausable = await (input.deps?.nonPausable ?? onlineNonPausableStands)(
-    memory,
-    pm2,
-  );
-  return {
-    status: 'refused',
-    message: describeNonWaitableMemoryRefusal({
-      refusal: initialRefusal,
-      nonPausable,
-      paused: [],
-      hasPolicy: true,
-    }),
-  };
 }

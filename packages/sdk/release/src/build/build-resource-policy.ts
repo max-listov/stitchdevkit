@@ -3,6 +3,10 @@ import path from 'node:path';
 import { z } from 'zod';
 import { isMissing } from '../../../src/fs-presence.ts';
 import { BuildClassSchema, BuildResourceClassSchema } from './build-resource-class.ts';
+import {
+  type BuildResourceLimits,
+  BuildResourceLimitsSchema,
+} from './build-resource-limits.ts';
 
 /** Node build capacity is independent of application and test-run budgets. */
 export const BuildResourcePolicySchema = z
@@ -200,4 +204,37 @@ export function buildAdmissionFloorMb(
  */
 export function buildOvercommitMb(policy: BuildResourcePolicy): number {
   return policy.memoryMb - (policy.admitMemoryMb ?? policy.memoryMb);
+}
+
+export function resolveBuildResourceLimits(
+  policy: BuildResourcePolicy,
+  selectedClass?: string,
+  limits?: BuildResourceLimits,
+) {
+  const className = selectedClass ?? policy.defaultClass;
+  const resource = policy.classes[className];
+  if (!resource) throw new Error(`build-resource-class-not-declared: ${className}`);
+  if (limits === undefined) return { className, resource };
+  const narrowed = BuildResourceLimitsSchema.parse(limits);
+  for (const key of [
+    'memoryMb',
+    'cpuPercent',
+    'tasksMax',
+  ] satisfies (keyof BuildResourceLimits)[]) {
+    const value = narrowed[key];
+    if (value !== undefined && value > resource[key]) {
+      throw new Error(
+        `build-resource-limit-exceeds-class: ${className}.${key} ${value} > ${resource[key]}`,
+      );
+    }
+  }
+  return {
+    className,
+    resource: {
+      ...resource,
+      memoryMb: narrowed.memoryMb ?? resource.memoryMb,
+      cpuPercent: narrowed.cpuPercent ?? resource.cpuPercent,
+      tasksMax: narrowed.tasksMax ?? resource.tasksMax,
+    },
+  };
 }

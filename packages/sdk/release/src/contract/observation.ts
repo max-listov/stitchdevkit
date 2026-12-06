@@ -1,6 +1,5 @@
 import { z } from 'zod';
 import { BuildModeSchema } from '../build/build-mode.ts';
-import type { ReleaseProject } from './project.ts';
 import { ProjectRunDeclarationSchema } from './project-run.ts';
 
 /**
@@ -176,10 +175,4 @@ export function resolveReleaseObservationIdentity(input: {
     deploymentId: named.deploymentId,
     environment: named.environment,
   });
-}
-
-/** Strip evidence-only metadata before handing project context to decision capabilities. */
-export function releaseDecisionProject(project: ReleaseProject): ReleaseProject {
-  const { observation: _observation, ...decisionProject } = project;
-  return decisionProject;
 }

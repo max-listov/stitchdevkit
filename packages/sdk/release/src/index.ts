@@ -383,6 +383,7 @@ export { readPublicationRuns } from './publication/runs-read.ts';
 export {
   type MuxSessionActorInfo,
   resolveReleaseActor,
+  resolveReleaseActorAsync,
 } from './release/actor-resolve.ts';
 export { summarizeAvailabilitySamples } from './release/availability.ts';
 export {

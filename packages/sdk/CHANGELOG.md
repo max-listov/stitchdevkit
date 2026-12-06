@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.304.1 — 2026-12-06
+
+Fixes contract type leaks and headroom stand-recovery races, adds stitchmux whois actor resolution, and supports passport-free public library checkouts.
+
+### Added
+
+- Export `resolveReleaseActorAsync` and enrich automatic release actor identity via bounded local `stitchmux whois --local --json` lookup ([release-observation.md](../../docs/architecture/release-observation.md)).
+  - Queries `stitchmux whois --local --json` (or positional `<address>` when only `STITCHMUX_ADDRESS` is set) with a bounded timeout and stripped inspector environment, resolving `harness`, `model`, `address`, and `title` while failing open to environment signals on missing binary, timeout, or older peers.
+  - Wired across library release, publication conductor, deploy, auto-deploy, and rollback entrypoints without double-querying during deploys.
+- Accept an optional explicit `repositoryId` in `readReleaseContent`, `readDeclaredReleaseContent`, `readProductReleaseContent`, and `ConductedPublication`, forwarding `declaration.forge.repository` from `runLibraryRelease` ([product-release.md](../../docs/architecture/product-release.md)).
+  - Allows public source checkouts declaring `releaseUnits` in `package.json` to release without committing `.passport.json`; committed passports remain validated fail-closed for JSON syntax, schema, and `repositoryId` agreement, and omitting both fails closed.
+
+### Fixed
+
+- Remove server-only type leaks from `stitchdevkit/release/contracts` declarations so packed `.d.ts` files depend only on `zod` ([release-observation.md](../../docs/architecture/release-observation.md)).
+  - Relocated server-only helpers (`releaseDecisionProject`, `assertReleasePlacementComplete`, `resolveBuildResourceLimits`) out of browser-safe contract modules into `project.ts` and `build-resource-policy.ts`, reducing the packed `release-contracts.d.ts` closure from 332 files to 44 files with strictly `zod` as the sole external specifier.
+  - Extended the browser-safe export contract suite to verify packed `.d.ts` closures across all browser-safe subpaths with a negative-control regression check.
+- Prevent `admitRunPlaceHeadroom` and `createLocalReleaseMemoryReclaimer` from restarting orphaned PM2 stands before measuring memory or admitting heavy runs on cold post-return RSS ([shared-run-admission.md](../../docs/architecture/shared-run-admission.md)).
+  - Adopts stopped `pausePm2` stands from exited runs directly into the incoming run's pause hold before removing the dead record, and re-pauses stands started within the 120-second `STAND_WARMUP_MS` window before trusting live memory headroom.
+- Prevent `a-release-target-gets-no-forwarded-agent.test.ts` from leaking forwarded OpenSSH agent sockets or empty `.ssh/agent` directories in the account `pw_dir` under OpenSSH 10.1+.
+  - Ignores `SIGHUP` in the loopback `ProxyCommand` wrapper and cleans up test-created forwarded sockets and newly created empty `.ssh/agent` directories using the account `pw_dir` independent of `$HOME`.
+
 ## 0.304.0 — 2026-12-05
 
 Adds browser-safe release contracts, public changelog gates, release actor and audit metadata, availability policy checks, and check-only selective deploys.

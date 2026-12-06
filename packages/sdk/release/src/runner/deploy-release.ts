@@ -14,7 +14,7 @@ import {
 } from '../engine/command.ts';
 import { finishReleaseProgress } from '../progress/attempt-finished.ts';
 import type { ReleaseProgress } from '../progress/progress-stream.ts';
-import { resolveReleaseActor } from '../release/actor-resolve.ts';
+import { resolveReleaseActorAsync } from '../release/actor-resolve.ts';
 import { assertReleaseConfigurationCommitted } from '../release/configuration-commit.ts';
 import {
   describeJournalRecord,
@@ -71,7 +71,7 @@ export async function executeDeployRelease(
   progress: ReleaseProgress,
 ): Promise<ReleaseCommandResult | null> {
   const { invocationId } = request;
-  const actor = resolveReleaseActor(
+  const actor = await resolveReleaseActorAsync(
     request.actor ? { explicit: request.actor } : undefined,
   );
   progress.emit({
@@ -114,7 +114,7 @@ export async function executeDeployRelease(
     return recorded;
   };
   const startedAt = new Date();
-  let deploymentRequest = request;
+  let deploymentRequest = { ...request, actor };
   try {
     if (!request.rollbackSha) assertSingleCommandDeployConfig(config);
     /*
@@ -127,6 +127,7 @@ export async function executeDeployRelease(
       const naming = await prepareDeploymentCandidate(config, request);
       deploymentRequest = {
         ...request,
+        actor,
         expectedSourceSha: naming.sha,
         ...(request.mode === 'actions' &&
         !request.forceFull &&

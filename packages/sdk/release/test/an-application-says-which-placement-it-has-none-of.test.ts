@@ -4,10 +4,8 @@ import path from 'node:path';
 import { PassportSchema, readPassport } from 'stitchdevkit/quality/passport';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import type { ReleaseObservationIdentity } from '../src/contract/observation.ts';
-import {
-  assertPlacementComplete,
-  assertReleasePlacementComplete,
-} from '../src/contract/placement-applicability.ts';
+import { assertPlacementComplete } from '../src/contract/placement-applicability.ts';
+import { assertReleasePlacementComplete } from '../src/contract/project.ts';
 import {
   ProductionRuntimeManifestDeclarationSchema,
   ProductionRuntimeManifestSchema,

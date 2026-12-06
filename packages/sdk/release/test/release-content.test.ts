@@ -248,3 +248,115 @@ test('ReleaseContentSchema preserves historical records without summary while as
     'release-content-summary-mismatch',
   );
 });
+
+test('readDeclaredReleaseContent and readProductReleaseContent accept explicit repositoryId without .passport.json and fail closed on conflicts or corruption', async () => {
+  const root = await temporary('release-content-no-passport-');
+  await initializeReleaseContentFixture(root);
+  await git(root, 'rm', '-f', '.passport.json');
+  await writeFile(
+    path.join(root, packageUnit.changelog),
+    '# Changelog\n\n## 1.2.3 — 2026-12-06\n\nShip public library declarations without a committed passport file.\n\n- Support explicit repositoryId when no passport exists.\n',
+  );
+  await git(root, 'add', '--', packageUnit.changelog);
+  await git(root, 'commit', '-m', 'remove passport for public source');
+  const noPassportSha = await git(root, 'rev-parse', 'HEAD');
+
+  const declared = await readDeclaredReleaseContent({
+    repositoryRoot: root,
+    sha: noPassportSha,
+    repositoryId: 'example/public-lib',
+  });
+  expect(declared.status).toBe('declared');
+  if (declared.status !== 'declared') throw new Error('expected declared content');
+  expect(declared.repositoryId).toBe('example/public-lib');
+  const pkgEntry = declared.units.find((entry) => entry.unit.id === packageUnit.id);
+  expect(pkgEntry?.summary).toBe(
+    'Ship public library declarations without a committed passport file.',
+  );
+
+  const product = await readProductReleaseContent({
+    repositoryRoot: root,
+    sha: noPassportSha,
+    unit: applicationUnit,
+    repositoryId: 'example/public-lib',
+  });
+  expect(product.status).toBe('declared');
+  if (product.status !== 'declared') throw new Error('expected declared product content');
+  expect(product.repositoryId).toBe('example/public-lib');
+
+  /* Negative control: neither .passport.json nor explicit repositoryId refuses without placeholder. */
+  await expect(
+    readDeclaredReleaseContent({ repositoryRoot: root, sha: noPassportSha }),
+  ).rejects.toThrow('release-content-source-unavailable: .passport.json');
+
+  /* Negative control: blank or padded repositoryId refuses schema validation. */
+  await expect(
+    readDeclaredReleaseContent({
+      repositoryRoot: root,
+      sha: noPassportSha,
+      repositoryId: '   ',
+    }),
+  ).rejects.toThrow();
+
+  /* Negative control: non-existent SHA refuses even when explicit repositoryId is provided. */
+  await expect(
+    readReleaseContent({
+      repositoryRoot: root,
+      sha: 'f'.repeat(40),
+      declaration: { units: [packageUnit] },
+      repositoryId: 'example/public-lib',
+    }),
+  ).rejects.toThrow('release-content-source-unavailable');
+
+  /* Negative control: conflicting committed .passport.json refuses loudly. */
+  await writeFile(
+    path.join(root, '.passport.json'),
+    JSON.stringify({ identity: { repositoryId: 'example/other-repo' } }),
+  );
+  await git(root, 'add', '--', '.passport.json');
+  await git(root, 'commit', '-m', 'add conflicting passport');
+  const conflictSha = await git(root, 'rev-parse', 'HEAD');
+  await expect(
+    readDeclaredReleaseContent({
+      repositoryRoot: root,
+      sha: conflictSha,
+      repositoryId: 'example/public-lib',
+    }),
+  ).rejects.toThrow('release-content-repository-id-mismatch');
+
+  /* Positive control: matching committed .passport.json passes with explicit repositoryId. */
+  const matched = await readDeclaredReleaseContent({
+    repositoryRoot: root,
+    sha: conflictSha,
+    repositoryId: 'example/other-repo',
+  });
+  expect(matched.status === 'declared' && matched.repositoryId).toBe(
+    'example/other-repo',
+  );
+
+  /* Negative control: corrupt JSON in committed .passport.json refuses even with explicit repositoryId. */
+  await writeFile(path.join(root, '.passport.json'), '{not-valid-json');
+  await git(root, 'add', '--', '.passport.json');
+  await git(root, 'commit', '-m', 'corrupt passport json');
+  const corruptJsonSha = await git(root, 'rev-parse', 'HEAD');
+  await expect(
+    readDeclaredReleaseContent({
+      repositoryRoot: root,
+      sha: corruptJsonSha,
+      repositoryId: 'example/public-lib',
+    }),
+  ).rejects.toThrow('release-content-passport-invalid');
+
+  /* Negative control: schema-invalid committed .passport.json refuses even with explicit repositoryId. */
+  await writeFile(path.join(root, '.passport.json'), JSON.stringify({ identity: {} }));
+  await git(root, 'add', '--', '.passport.json');
+  await git(root, 'commit', '-m', 'schema-invalid passport');
+  const invalidSchemaSha = await git(root, 'rev-parse', 'HEAD');
+  await expect(
+    readDeclaredReleaseContent({
+      repositoryRoot: root,
+      sha: invalidSchemaSha,
+      repositoryId: 'example/public-lib',
+    }),
+  ).rejects.toThrow('release-content-passport-invalid');
+});

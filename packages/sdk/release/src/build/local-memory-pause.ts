@@ -5,12 +5,13 @@ import {
   describePauseInterruption,
   type ReleaseMemoryPauseRestoreOptions,
 } from '../node/memory/pause-restore.ts';
+import { prepareHeadroomStands } from '../node/memory/stand-headroom.ts';
 import {
   type Pm2Control,
   pauseStandsForRun,
   RELEASE_MEMORY_PAUSES,
   readReleaseMemory,
-  recoverReleaseMemoryPause,
+  type recoverReleaseMemoryPause,
   systemPm2,
 } from '../node/memory/stand-pause.ts';
 import {
@@ -31,6 +32,7 @@ export interface LocalReleaseMemoryReclaimerDeps {
   readMemory?: (policyDirectory: string) => ReleaseMemory | null;
   pm2?: Pm2Control;
   recover?: typeof recoverReleaseMemoryPause;
+  prepareStands?: typeof prepareHeadroomStands;
   pauseStands?: typeof pauseStandsForRun;
   drift?: typeof releaseMemoryListDrift;
   measure?: () => Promise<LocalMemoryMeasurement>;
@@ -95,57 +97,85 @@ export function createLocalReleaseMemoryReclaimer(input: {
       const { policyDirectory, recordsDirectory } = await resolveDirectories();
       const memory = (input.deps?.readMemory ?? readReleaseMemory)(policyDirectory);
       if (memory === null) return false;
+      let warming: string[] = [];
+      let adoptedOnEntry = false;
+      let disarmAdoptedRestore = () => {};
       if (!recovered) {
         recovered = true;
-        await (input.deps?.recover ?? recoverReleaseMemoryPause)({
-          records: recordsDirectory,
-          pm2,
-          report,
-        });
+        if (input.deps?.recover !== undefined) {
+          await input.deps.recover({
+            records: recordsDirectory,
+            pm2,
+            report,
+          });
+        } else {
+          const prepared = await (input.deps?.prepareStands ?? prepareHeadroomStands)({
+            memory,
+            records: recordsDirectory,
+            pm2,
+            report,
+            ...(input.runContext ? { runContext: input.runContext } : {}),
+          });
+          warming = prepared.warming;
+          disarmAdoptedRestore = prepared.disarmAdoptedRestore;
+          if (prepared.adopted.length > 0) {
+            adoptedOnEntry = true;
+            pausedStands = [...new Set([...pausedStands, ...prepared.adopted])];
+            restoreCurrent = prepared.restoreAdopted;
+          }
+        }
       }
       report(
         `→ release memory: local gate needs ${gibibytes(requiredBytes)}, ${gibibytes(measured.availableMemoryBytes)} available`,
       );
       let lastMeasured: LocalMemoryMeasurement | undefined;
       const hadPriorPause = pausedStands.length > 0;
-      const session = await (input.deps?.pauseStands ?? pauseStandsForRun)({
-        memory,
-        pm2,
-        report,
-        records: recordsDirectory,
-        ...(hadPriorPause ? { previouslyPaused: pausedStands } : {}),
-        ...(input.runContext ? { runContext: input.runContext } : {}),
-        ...(signal ? { signal } : {}),
-        stopWhen: async () => {
-          lastMeasured = await measure();
-          return lastMeasured.availableMemoryBytes >= requiredBytes;
-        },
-      });
-      const drift = await (input.deps?.drift ?? releaseMemoryListDrift)(memory, pm2);
-      if (drift !== null) report(`→ release memory: ${drift.said}`);
-      if (session.newlyPaused.length === 0) return false;
+      let activeRestore = restoreCurrent;
       try {
+        const session = await (input.deps?.pauseStands ?? pauseStandsForRun)({
+          memory,
+          pm2,
+          report,
+          records: recordsDirectory,
+          ...(hadPriorPause ? { previouslyPaused: pausedStands } : {}),
+          ...(warming.length > 0 ? { mustPause: warming } : {}),
+          ...(input.runContext ? { runContext: input.runContext } : {}),
+          ...(signal ? { signal } : {}),
+          onTakeOver: disarmAdoptedRestore,
+          stopWhen: async () => {
+            lastMeasured = await measure();
+            return lastMeasured.availableMemoryBytes >= requiredBytes;
+          },
+        });
+        const drift = await (input.deps?.drift ?? releaseMemoryListDrift)(memory, pm2);
+        if (drift !== null) report(`→ release memory: ${drift.said}`);
+        if (session.newlyPaused.length === 0 && !adoptedOnEntry) return false;
+        if (session.newlyPaused.length > 0) activeRestore = session.restore;
         const after = lastMeasured ?? (await measure());
         if (after.availableMemoryBytes >= requiredBytes) {
           pausedStands = session.paused;
-          restoreCurrent = session.restore;
+          restoreCurrent = activeRestore;
           return true;
         }
-        if (!hadPriorPause) {
-          await session.restore();
+        if (!hadPriorPause || adoptedOnEntry) {
+          await activeRestore();
+          pausedStands = [];
+          restoreCurrent = async () => {};
           return false;
         }
         pausedStands = session.paused;
-        restoreCurrent = session.restore;
+        restoreCurrent = activeRestore;
         return false;
       } catch (error) {
-        // tolerates: stand restore failure while rethrowing the primary measurement error.
-        await session
-          .restore({
-            interrupted: true,
-            detail: describePauseInterruption(error),
-          })
-          .catch(() => {});
+        // tolerates: stand restore failure while rethrowing the primary headroom measurement error.
+        await activeRestore({
+          interrupted: true,
+          detail: describePauseInterruption(error),
+        }).catch(() => {});
+        if (!hadPriorPause || adoptedOnEntry) {
+          pausedStands = [];
+          restoreCurrent = async () => {};
+        }
         throw error;
       }
     },

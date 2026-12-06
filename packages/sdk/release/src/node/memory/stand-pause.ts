@@ -180,10 +180,17 @@ export async function pauseStandsForRun(input: {
   runContext?: ReleaseMemoryPauseRunContext;
   /** Stands already paused by an earlier incremental step in this same process. */
   previouslyPaused?: readonly string[];
+  /**
+   * Stands that must be paused before `stopWhen` can terminate incremental pausing early
+   * (for example, recently returned stands still warming up whose cold RSS cannot be trusted).
+   */
+  mustPause?: readonly string[];
   /** Stop pausing additional stands as soon as this predicate returns true (incremental mode). */
   stopWhen?: () => Promise<boolean>;
   /** Abort signal checked before and between stand stops; restores already-paused stands on abort. */
   signal?: AbortSignal;
+  /** Called once this call persists `<pid>.json`, taking over responsibility for `previouslyPaused`. */
+  onTakeOver?: () => void;
 }): Promise<{
   paused: string[];
   newlyPaused: string[];
@@ -192,9 +199,19 @@ export async function pauseStandsForRun(input: {
   const control = input.pm2 ?? systemPm2;
   const prior = [...(input.previouslyPaused ?? [])];
   const priorSet = new Set(prior);
-  const candidates = (
+  const onlineCandidates = (
     await control.online(input.memory.pausePm2.map((entry) => entry.name))
   ).filter((name) => !priorSet.has(name));
+  const mustPauseSet = new Set(
+    (input.mustPause ?? []).filter((name) => onlineCandidates.includes(name)),
+  );
+  const candidates =
+    mustPauseSet.size === 0
+      ? onlineCandidates
+      : [
+          ...onlineCandidates.filter((name) => mustPauseSet.has(name)),
+          ...onlineCandidates.filter((name) => !mustPauseSet.has(name)),
+        ];
   if (candidates.length === 0)
     return { paused: prior, newlyPaused: [], restore: async () => {} };
   input.signal?.throwIfAborted();
@@ -237,6 +254,7 @@ export async function pauseStandsForRun(input: {
     };
     await writePauseContext(input.records, currentContext);
     await writePause(record, currentPause);
+    input.onTakeOver?.();
   };
 
   let settled: Promise<void> | undefined;
@@ -290,6 +308,7 @@ export async function pauseStandsForRun(input: {
     return { paused: [...paused], newlyPaused: [...newlyPaused], restore: runRestore };
   }
 
+  const remainingMustPause = new Set(mustPauseSet);
   for (const name of candidates) {
     if (input.signal?.aborted) {
       if (paused.length > 0) {
@@ -309,6 +328,8 @@ export async function pauseStandsForRun(input: {
       throw error;
     }
     reportPaused(name);
+    remainingMustPause.delete(name);
+    if (remainingMustPause.size > 0) continue;
     let satisfied: boolean;
     try {
       satisfied = await input.stopWhen();
@@ -334,7 +355,7 @@ export async function pauseStandsForRun(input: {
 /** Whether the recorded process still runs: the same process, gone, or not known. */
 export type PausingProcess = 'running' | 'gone' | 'unknown';
 
-async function sweepOrphanedPauseContexts(
+export async function sweepOrphanedPauseContexts(
   records: string,
   owner: (
     pid: number,

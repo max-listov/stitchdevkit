@@ -26,6 +26,13 @@ import {
   type WorkflowUnsignedAssets,
 } from '../src/library/index.ts';
 import {
+  type ConductedPublication,
+  type ConductedTransition,
+  publicationObserveArgv,
+} from '../src/publication/conductor.ts';
+import { runPublicationObserve } from '../src/publication/observe-cli.ts';
+import { readPublicationRuns } from '../src/publication/runs-read.ts';
+import {
   checkout,
   declaration,
   fresh,
@@ -655,7 +662,7 @@ describe('a whole library release', () => {
     await manifests(world.root);
     await writeFile(
       path.join(world.root, '.passport.json'),
-      JSON.stringify({ identity: { repositoryId: 'example/lib' } }),
+      JSON.stringify({ identity: { repositoryId: 'owner/example-lib' } }),
     );
     await writeFile(
       path.join(world.root, 'package.json'),
@@ -727,7 +734,7 @@ describe('a whole library release', () => {
     );
     expect(verifiedEvent?.releaseContent).toMatchObject({
       status: 'declared',
-      repositoryId: 'example/lib',
+      repositoryId: 'owner/example-lib',
       units: [
         {
           version: VERSION,
@@ -774,5 +781,187 @@ describe('a whole library release', () => {
       refusal: expect.stringContaining('release-content-notes-not-declared'),
     });
     expect(ran).toEqual([]);
+  });
+
+  test('runs a public-source library release without .passport.json and refuses conflicting or corrupt passports and missing summaries before stage 1', async () => {
+    const world = await releaseRepository(await tempRoot('library-public-no-passport-'));
+    const ledger = await tempRoot('library-public-no-passport-ledger-');
+    await manifests(world.root);
+    await writeFile(
+      path.join(world.root, 'package.json'),
+      JSON.stringify({
+        name: 'example-lib',
+        version: VERSION,
+        releaseUnits: [
+          {
+            id: 'example-lib',
+            kind: 'package',
+            manifest: 'package.json',
+            changelog: 'CHANGELOG.md',
+            tagPrefix: 'v',
+            shippingPaths: ['packages/a'],
+            targets: ['npm'],
+            members: [],
+            zeroMajorBreaking: 'minor',
+          },
+        ],
+      }),
+    );
+    await writeFile(
+      path.join(world.root, 'CHANGELOG.md'),
+      `# Changelog\n\n## ${VERSION} — 2026-12-06\n\nSupport public library source checkouts without committing a repository passport.\n\n- Derive repositoryId from declaration.forge.repository when .passport.json is absent.\n`,
+    );
+    await git(world.root, 'add', '--all');
+    await git(world.root, 'commit', '-m', 'public source release unit without passport');
+
+    const argvs: string[][] = [];
+    const journal = async (
+      pub: ConductedPublication,
+      transition: ConductedTransition,
+    ): Promise<string | null> => {
+      argvs.push(publicationObserveArgv(pub, transition));
+      return null;
+    };
+    const outcome = await runLibraryRelease(declaration(), {
+      root: world.root,
+      version: VERSION,
+      publicationRoot: ledger,
+      actor: {
+        kind: 'agent',
+        harness: 'ExampleHarness',
+        model: 'example-model-1',
+        address: 'node-a:session-1',
+        title: 'Release Test',
+      },
+      journal,
+      report: () => {},
+      run: async (command) => {
+        const stageName = command[2] ?? '';
+        if (stageName === 'tag') {
+          await git(world.root, 'tag', '-a', 'v1.2.0', '-m', 'example v1.2.0', 'HEAD');
+          await git(
+            world.root,
+            'tag',
+            '-a',
+            'tools-v0.4.0',
+            '-m',
+            'example tools-v0.4.0',
+            'HEAD',
+          );
+        }
+        return 0;
+      },
+    });
+    expect(outcome).toMatchObject({ state: 'verified', failedStage: null });
+    for (const argv of argvs) {
+      expect(
+        await runPublicationObserve({
+          args: ['--root', ledger, ...argv.slice(1)],
+          write: () => {},
+        }),
+      ).toBe(0);
+    }
+    const page = await readPublicationRuns({ root: ledger, limit: 100 });
+    if (page.status !== 'ok') throw new Error(`ledger page unreadable: ${page.status}`);
+    expect(page.complete).toBe(true);
+    expect(page.runs).toHaveLength(1);
+    const recorded = page.runs[0];
+    expect(recorded?.state).toBe('verified');
+    expect(recorded?.releaseContent).toMatchObject({
+      status: 'declared',
+      repositoryId: 'owner/example-lib',
+      units: [
+        {
+          version: VERSION,
+          summary:
+            'Support public library source checkouts without committing a repository passport.',
+        },
+      ],
+    });
+    expect(recorded?.durationMs).toBeGreaterThanOrEqual(0);
+    expect(recorded?.timing).toMatchObject({
+      totalMs: recorded?.durationMs,
+    });
+    expect(recorded?.actor).toEqual({
+      kind: 'agent',
+      harness: 'ExampleHarness',
+      model: 'example-model-1',
+      address: 'node-a:session-1',
+      title: 'Release Test',
+    });
+    expect(recorded?.attemptNumber).toBe(1);
+    expect(recorded?.evidence.release).toBe(
+      `https://github.com/owner/example-lib/releases/tag/v${VERSION}`,
+    );
+
+    /* Negative control: missing summary paragraph in CHANGELOG.md refuses before stage 1. */
+    await writeFile(
+      path.join(world.root, 'CHANGELOG.md'),
+      `# Changelog\n\n## ${VERSION} — 2026-12-06\n\n### Fixed\n\n- Bullet without a leading plain-text summary paragraph.\n`,
+    );
+    await git(world.root, 'add', 'CHANGELOG.md');
+    await git(world.root, 'commit', '-m', 'drop summary paragraph');
+    const summaryRefusedStages: string[] = [];
+    const summaryRefused = await runLibraryRelease(declaration(), {
+      root: world.root,
+      version: VERSION,
+      journal: async () => null,
+      report: () => {},
+      run: async (command) => {
+        summaryRefusedStages.push(command.join(' '));
+        return 0;
+      },
+    });
+    expect(summaryRefused).toEqual({
+      refusal: expect.stringContaining('release-content-summary-missing'),
+    });
+    expect(summaryRefusedStages).toEqual([]);
+
+    /* Restore valid changelog, then prove conflicting .passport.json refuses before stage 1. */
+    await writeFile(
+      path.join(world.root, 'CHANGELOG.md'),
+      `# Changelog\n\n## ${VERSION} — 2026-12-06\n\nSupport public library source checkouts without committing a repository passport.\n\n- Restore valid changelog.\n`,
+    );
+    await writeFile(
+      path.join(world.root, '.passport.json'),
+      JSON.stringify({ identity: { repositoryId: 'other/foreign-lib' } }),
+    );
+    await git(world.root, 'add', 'CHANGELOG.md', '.passport.json');
+    await git(world.root, 'commit', '-m', 'add conflicting passport');
+    const conflictStages: string[] = [];
+    const conflictRefused = await runLibraryRelease(declaration(), {
+      root: world.root,
+      version: VERSION,
+      journal: async () => null,
+      report: () => {},
+      run: async (command) => {
+        conflictStages.push(command.join(' '));
+        return 0;
+      },
+    });
+    expect(conflictRefused).toEqual({
+      refusal: expect.stringContaining('release-content-repository-id-mismatch'),
+    });
+    expect(conflictStages).toEqual([]);
+
+    /* Negative control: corrupt .passport.json refuses before stage 1. */
+    await writeFile(path.join(world.root, '.passport.json'), '{broken-json');
+    await git(world.root, 'add', '.passport.json');
+    await git(world.root, 'commit', '-m', 'corrupt passport');
+    const corruptStages: string[] = [];
+    const corruptRefused = await runLibraryRelease(declaration(), {
+      root: world.root,
+      version: VERSION,
+      journal: async () => null,
+      report: () => {},
+      run: async (command) => {
+        corruptStages.push(command.join(' '));
+        return 0;
+      },
+    });
+    expect(corruptRefused).toEqual({
+      refusal: expect.stringContaining('release-content-passport-invalid'),
+    });
+    expect(corruptStages).toEqual([]);
   });
 });

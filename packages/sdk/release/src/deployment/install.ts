@@ -15,7 +15,7 @@ import {
   type ReleaseDeployConfig,
 } from '../contract/deploy-config.ts';
 import { resolveReleaseObservationIdentity } from '../contract/observation.ts';
-import { assertReleasePlacementComplete } from '../contract/placement-applicability.ts';
+import { assertReleasePlacementComplete } from '../contract/project.ts';
 import {
   pinDeclaredBuildData,
   resolveBuildInputFingerprints,

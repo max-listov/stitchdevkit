@@ -1,7 +1,9 @@
 import { describe, expect, test } from 'bun:test';
 import { randomUUID } from 'node:crypto';
-import { writeFile } from 'node:fs/promises';
+import { chmod, mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { requireProcess } from '../../../../test/fixtures/run-process.ts';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import {
   parseReleaseActorSpec,
@@ -18,6 +20,7 @@ import {
   compactObservationJournal,
 } from '../src/node/observation/observation-journal.ts';
 import { resolveNextPublicationAttemptNumber } from '../src/publication/attempt-number.ts';
+import { conductPublication } from '../src/publication/conductor.ts';
 import {
   appendPublicationEvent,
   publicationEvent,
@@ -27,7 +30,10 @@ import {
   ReleasePublicationEventPayloadSchema,
 } from '../src/publication/observation-contract.ts';
 import { readPublicationRuns } from '../src/publication/runs-read.ts';
-import { resolveReleaseActor } from '../src/release/actor-resolve.ts';
+import {
+  resolveReleaseActor,
+  resolveReleaseActorAsync,
+} from '../src/release/actor-resolve.ts';
 import { producerNotDeclared } from '../src/release/content-contract.ts';
 import { ReleaseLifecycleEventPayloadSchema } from '../src/release/lifecycle-events-contract.ts';
 import { ReleaseVerifiedEventV4PayloadSchema } from '../src/release/verified-release-event-contract.ts';
@@ -211,6 +217,466 @@ describe('ReleaseActor parsing and resolution', () => {
     expect(resolveReleaseActor({ env: {}, isInteractiveTty: false })).toEqual({
       kind: 'unknown',
     });
+  });
+
+  test('resolveReleaseActorAsync queries local stitchmux whois, clamps long models, handles old peers, and fails open', async () => {
+    const dir = await tempRoot('actor-whois-');
+    const binDir = path.join(dir, 'bin');
+    await mkdir(binDir, { recursive: true });
+    const stubPath = path.join(binDir, 'stitchmux');
+    const markerFile = path.join(dir, 'invoked.log');
+    const pathWithStub = `${binDir}:/usr/bin:/bin`;
+
+    await writeFile(
+      stubPath,
+      [
+        '#!/usr/bin/env sh',
+        'printf "%s\\n" "$*" >> "$STUB_MARKER"',
+        'if [ -n "$STUB_INSPECT_LOG" ]; then printf "%s" "$BUN_INSPECT_CONNECT_TO" > "$STUB_INSPECT_LOG"; fi',
+        'if [ "$STUB_MODE" = "timeout" ]; then sleep 5; exit 0; fi',
+        'if [ "$STUB_MODE" = "fail" ]; then exit 1; fi',
+        'if [ "$STUB_MODE" = "broken" ]; then printf "{broken"; exit 0; fi',
+        'if [ "$STUB_MODE" = "none" ]; then printf \'{"found":"none","session":null}\'; exit 0; fi',
+        'if [ "$STUB_MODE" = "old-peer" ]; then',
+        '  printf \'{"found":"session","session":{"address":"node-a:worker-old","provider":"claude","title":"node-a-old"}}\'',
+        '  exit 0',
+        'fi',
+        'if [ "$STUB_MODE" = "long-model" ]; then',
+        '  printf \'{"found":"session","session":{"address":"node-a:worker-b","provider":"codex","title":"node-a-codex","model":"%s"}}\' "$STUB_LONG_MODEL"',
+        '  exit 0',
+        'fi',
+        'if [ "$STUB_MODE" = "long-fields-empty-model" ]; then',
+        '  printf \'{"found":"session","session":{"address":"%s","provider":"claude","title":"%s","model":""}}\' "$STUB_LONG_ADDRESS" "$STUB_LONG_TITLE"',
+        '  exit 0',
+        'fi',
+        'if [ "$STUB_MODE" = "provider" ]; then',
+        '  printf \'{"found":"session","session":{"address":"node-a:worker-p","provider":"%s","title":"node-a-p","model":"model-p"}}\' "$STUB_PROVIDER"',
+        '  exit 0',
+        'fi',
+        'printf \'{"found":"session","session":{"address":"node-a:worker-a","provider":"claude","title":"node-a-worker","model":"model-alpha-5"}}\'',
+        '',
+      ].join('\n'),
+    );
+    await chmod(stubPath, 0o755);
+
+    /* Self-whois via STITCHMUX_SESSION resolves provider, model, full address and title. */
+    expect(
+      await resolveReleaseActorAsync({
+        env: {
+          PATH: pathWithStub,
+          STITCHMUX_SESSION: 'worker-a',
+          STUB_MARKER: markerFile,
+        },
+        isInteractiveTty: false,
+      }),
+    ).toEqual({
+      kind: 'agent',
+      harness: 'Claude Code',
+      model: 'model-alpha-5',
+      address: 'node-a:worker-a',
+      title: 'node-a-worker',
+    });
+    expect((await readFile(markerFile, 'utf8')).trim()).toBe('whois --local --json');
+
+    /* Address-only environment queries whois with positional address and clamps >128 char model. */
+    const longModel = `model-${'x'.repeat(180)}`;
+    expect(
+      await resolveReleaseActorAsync({
+        env: {
+          PATH: pathWithStub,
+          STITCHMUX_ADDRESS: 'node-a:worker-b',
+          STUB_MODE: 'long-model',
+          STUB_LONG_MODEL: longModel,
+          STUB_MARKER: markerFile,
+        },
+        isInteractiveTty: false,
+      }),
+    ).toEqual({
+      kind: 'agent',
+      harness: 'Codex',
+      model: longModel.slice(0, 128),
+      address: 'node-a:worker-b',
+      title: 'node-a-codex',
+    });
+    expect((await readFile(markerFile, 'utf8')).trim().split('\n').at(-1)).toBe(
+      'whois node-a:worker-b --local --json',
+    );
+
+    /* Older stitchmux peer omitting `model` leaves model null without guessing. */
+    expect(
+      await resolveReleaseActorAsync({
+        env: {
+          PATH: pathWithStub,
+          STITCHMUX_SESSION: 'worker-old',
+          STUB_MODE: 'old-peer',
+          STUB_MARKER: markerFile,
+        },
+        isInteractiveTty: false,
+      }),
+    ).toEqual({
+      kind: 'agent',
+      harness: 'Claude Code',
+      model: null,
+      address: 'node-a:worker-old',
+      title: 'node-a-old',
+    });
+
+    /* Explicit --actor and DEVKIT_RELEASE_ACTOR take precedence and never invoke whois. */
+    const callsBeforeExplicit = (await readFile(markerFile, 'utf8'))
+      .trim()
+      .split('\n').length;
+    expect(
+      await resolveReleaseActorAsync({
+        explicit: 'human:Direct Operator',
+        env: {
+          PATH: pathWithStub,
+          STITCHMUX_SESSION: 'worker-a',
+          STUB_MARKER: markerFile,
+        },
+        isInteractiveTty: false,
+      }),
+    ).toEqual({ kind: 'human', name: 'Direct Operator' });
+    expect(
+      await resolveReleaseActorAsync({
+        env: {
+          PATH: pathWithStub,
+          DEVKIT_RELEASE_ACTOR: 'harness=Antigravity,model=Model Explicit',
+          STITCHMUX_SESSION: 'worker-a',
+          STUB_MARKER: markerFile,
+        },
+        isInteractiveTty: false,
+      }),
+    ).toEqual({
+      kind: 'agent',
+      harness: 'Antigravity',
+      model: 'Model Explicit',
+      address: null,
+      title: null,
+    });
+    expect((await readFile(markerFile, 'utf8')).trim().split('\n').length).toBe(
+      callsBeforeExplicit,
+    );
+
+    /* Negative controls: non-zero exit, malformed JSON, found !== session, missing binary, flag-like address. */
+    for (const mode of ['fail', 'broken', 'none']) {
+      expect(
+        await resolveReleaseActorAsync({
+          env: {
+            PATH: pathWithStub,
+            STITCHMUX_SESSION: 'worker-a',
+            STITCHMUX_ADDRESS: 'node-a:worker-a',
+            CLAUDECODE: '1',
+            STUB_MODE: mode,
+            STUB_MARKER: markerFile,
+          },
+          isInteractiveTty: false,
+        }),
+      ).toEqual({
+        kind: 'agent',
+        harness: 'Claude Code',
+        model: null,
+        address: 'node-a:worker-a',
+        title: null,
+      });
+    }
+
+    const emptyBin = path.join(dir, 'empty-bin');
+    await mkdir(emptyBin, { recursive: true });
+    expect(
+      await resolveReleaseActorAsync({
+        env: {
+          PATH: emptyBin,
+          STITCHMUX_SESSION: 'worker-a',
+          CODEX_THREAD_ID: 'thread-77',
+        },
+        isInteractiveTty: false,
+      }),
+    ).toEqual({
+      kind: 'agent',
+      harness: 'Codex',
+      model: null,
+      address: 'worker-a',
+      title: null,
+    });
+
+    const callsBeforeFlag = (await readFile(markerFile, 'utf8'))
+      .trim()
+      .split('\n').length;
+    expect(
+      await resolveReleaseActorAsync({
+        env: {
+          PATH: pathWithStub,
+          STITCHMUX_ADDRESS: '--all',
+          STUB_MARKER: markerFile,
+        },
+        isInteractiveTty: false,
+      }),
+    ).toEqual({
+      kind: 'agent',
+      harness: 'unknown',
+      model: null,
+      address: '--all',
+      title: null,
+    });
+    expect((await readFile(markerFile, 'utf8')).trim().split('\n').length).toBe(
+      callsBeforeFlag,
+    );
+
+    /* Timeout degrades fail-open to remaining environment signals without throwing or guessing model. */
+    expect(
+      await resolveReleaseActorAsync({
+        env: {
+          PATH: pathWithStub,
+          STITCHMUX_SESSION: 'worker-slow',
+          STITCHMUX_ADDRESS: 'node-a:worker-slow',
+          CLAUDECODE: '1',
+          STUB_MODE: 'timeout',
+          STUB_MARKER: markerFile,
+        },
+        isInteractiveTty: false,
+        whoisTimeoutMs: 150,
+      }),
+    ).toEqual({
+      kind: 'agent',
+      harness: 'Claude Code',
+      model: null,
+      address: 'node-a:worker-slow',
+      title: null,
+    });
+
+    /* Long title/address (>160 chars) and empty string model are clamped/nulled per field without discarding valid provider. */
+    const longTitle = `title-${'t'.repeat(200)}`;
+    const longAddress = `node-a:${'a'.repeat(200)}`;
+    expect(
+      await resolveReleaseActorAsync({
+        env: {
+          PATH: pathWithStub,
+          STITCHMUX_SESSION: 'worker-long',
+          STUB_MODE: 'long-fields-empty-model',
+          STUB_LONG_TITLE: longTitle,
+          STUB_LONG_ADDRESS: longAddress,
+          STUB_MARKER: markerFile,
+        },
+        isInteractiveTty: false,
+      }),
+    ).toEqual({
+      kind: 'agent',
+      harness: 'Claude Code',
+      model: null,
+      address: longAddress.slice(0, 160),
+      title: longTitle.slice(0, 160),
+    });
+
+    /* Provider mapping: custom with/without external harness, opencode, antigravity. */
+    expect(
+      await resolveReleaseActorAsync({
+        env: {
+          PATH: pathWithStub,
+          STITCHMUX_SESSION: 'worker-p',
+          CLAUDECODE: '1',
+          STUB_MODE: 'provider',
+          STUB_PROVIDER: 'custom',
+          STUB_MARKER: markerFile,
+        },
+        isInteractiveTty: false,
+      }),
+    ).toEqual({
+      kind: 'agent',
+      harness: 'Claude Code',
+      model: 'model-p',
+      address: 'node-a:worker-p',
+      title: 'node-a-p',
+    });
+    const providerCases: readonly [string, string][] = [
+      ['custom', 'custom'],
+      ['opencode', 'OpenCode'],
+      ['antigravity', 'Antigravity'],
+    ];
+    for (const [provider, expectedHarness] of providerCases) {
+      expect(
+        await resolveReleaseActorAsync({
+          env: {
+            PATH: pathWithStub,
+            STITCHMUX_SESSION: 'worker-p',
+            STUB_MODE: 'provider',
+            STUB_PROVIDER: provider,
+            STUB_MARKER: markerFile,
+          },
+          isInteractiveTty: false,
+        }),
+      ).toEqual({
+        kind: 'agent',
+        harness: expectedHarness,
+        model: 'model-p',
+        address: 'node-a:worker-p',
+        title: 'node-a-p',
+      });
+    }
+
+    /* Env overrides beat whois, and complete env or complete session file short-circuits whois completely. */
+    expect(
+      await resolveReleaseActorAsync({
+        env: {
+          PATH: pathWithStub,
+          STITCHMUX_SESSION: 'worker-a',
+          DEVKIT_RELEASE_MODEL: 'Override Model',
+          STUB_MARKER: markerFile,
+        },
+        isInteractiveTty: false,
+      }),
+    ).toEqual({
+      kind: 'agent',
+      harness: 'Claude Code',
+      model: 'Override Model',
+      address: 'node-a:worker-a',
+      title: 'node-a-worker',
+    });
+
+    const callsBeforeShortCircuit = (await readFile(markerFile, 'utf8'))
+      .trim()
+      .split('\n').length;
+    expect(
+      await resolveReleaseActorAsync({
+        env: {
+          PATH: pathWithStub,
+          STITCHMUX_SESSION: 'worker-a',
+          STITCHMUX_HARNESS: 'Env Harness',
+          STITCHMUX_MODEL: 'Env Model',
+          STITCHMUX_ADDRESS: 'node-a:env',
+          STITCHMUX_TITLE: 'Env Title',
+          STUB_MARKER: markerFile,
+        },
+        isInteractiveTty: false,
+      }),
+    ).toEqual({
+      kind: 'agent',
+      harness: 'Env Harness',
+      model: 'Env Model',
+      address: 'node-a:env',
+      title: 'Env Title',
+    });
+    const completeSessionFile = path.join(dir, 'complete-session.json');
+    await writeFile(
+      completeSessionFile,
+      JSON.stringify({
+        harness: 'File Harness',
+        model: 'File Model',
+        address: 'node-a:file',
+        title: 'File Title',
+      }),
+    );
+    expect(
+      await resolveReleaseActorAsync({
+        env: {
+          PATH: pathWithStub,
+          STITCHMUX_SESSION: 'worker-a',
+          STITCHMUX_SESSION_FILE: completeSessionFile,
+          STUB_MARKER: markerFile,
+        },
+        isInteractiveTty: false,
+      }),
+    ).toEqual({
+      kind: 'agent',
+      harness: 'File Harness',
+      model: 'File Model',
+      address: 'node-a:file',
+      title: 'File Title',
+    });
+    expect((await readFile(markerFile, 'utf8')).trim().split('\n').length).toBe(
+      callsBeforeShortCircuit,
+    );
+
+    /* End-to-end call-site wiring: conductPublication auto-resolves whois actor and strips BUN_INSPECT* in ambient mode. */
+    const inspectLog = path.join(dir, 'inspect.log');
+    const publicationEntry = fileURLToPath(
+      import.meta.resolve('stitchdevkit/release/publication'),
+    );
+    const probe = await requireProcess(
+      [
+        process.execPath,
+        '-e',
+        [
+          `import { conductPublication } from ${JSON.stringify(publicationEntry)};`,
+          'const seen = [];',
+          'await conductPublication({',
+          '  publication: {',
+          '    identity: { projectId: "example-app", registry: "npm", packageName: "example-pkg" },',
+          '    id: "70000000-0000-4000-8000-000000000019",',
+          '    version: "1.0.0",',
+          '    sha: "a".repeat(40),',
+          '    tag: "v1.0.0",',
+          '    stages: ["publish"],',
+          '    ciUrl: null,',
+          '    releaseUrl: null,',
+          '  },',
+          '  stages: [{ name: "publish", run: async () => {} }],',
+          '  journal: async (pub) => { seen.push(pub.actor); return null; },',
+          '  report: () => {},',
+          '  clock: () => 0,',
+          '});',
+          'console.log(JSON.stringify(seen));',
+        ].join('\n'),
+      ],
+      dir,
+      {
+        environment: {
+          PATH: `${pathWithStub}:${path.dirname(process.execPath)}`,
+          HOME: dir,
+          TMPDIR: dir,
+          STITCHMUX_SESSION: 'worker-a',
+          STUB_MARKER: markerFile,
+          STUB_INSPECT_LOG: inspectLog,
+          BUN_INSPECT_CONNECT_TO: 'ws://127.0.0.1:1/leak-check',
+        },
+      },
+    );
+    const seenActors: ReleaseActor[] = JSON.parse(probe.trim());
+    expect(seenActors).toEqual([
+      {
+        kind: 'agent',
+        harness: 'Claude Code',
+        model: 'model-alpha-5',
+        address: 'node-a:worker-a',
+        title: 'node-a-worker',
+      },
+      {
+        kind: 'agent',
+        harness: 'Claude Code',
+        model: 'model-alpha-5',
+        address: 'node-a:worker-a',
+        title: 'node-a-worker',
+      },
+    ]);
+    expect(await readFile(inspectLog, 'utf8')).toBe('');
+
+    /* Explicit actor on conductPublication is preserved without invoking whois. */
+    const explicitActor: ReleaseActor = { kind: 'human', name: 'Release Operator' };
+    const explicitSeen: Array<ReleaseActor | undefined> = [];
+    await conductPublication({
+      publication: {
+        identity: {
+          projectId: 'example-app',
+          registry: 'npm',
+          packageName: 'example-pkg',
+        },
+        id: '70000000-0000-4000-8000-000000000020',
+        version: '1.0.0',
+        sha: SHA_A,
+        tag: 'v1.0.0',
+        stages: ['publish'],
+        ciUrl: null,
+        releaseUrl: null,
+        actor: explicitActor,
+      },
+      stages: [{ name: 'publish', run: async () => {} }],
+      journal: async (pub) => {
+        explicitSeen.push(pub.actor);
+        return null;
+      },
+      report: () => {},
+      clock: () => 0,
+    });
+    expect(explicitSeen).toEqual([explicitActor, explicitActor]);
   });
 });
 

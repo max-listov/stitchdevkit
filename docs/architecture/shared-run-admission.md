@@ -4,7 +4,7 @@ description: One node slot, workload lifetime and enforcement envelope for all c
 type: architecture
 status: active
 created: 2026-10-01 22:54 +07:00
-updated: 2026-12-05 10:39 +04:00
+updated: 2026-12-06 09:27 +04:00
 ---
 
 # Shared admission of resource-bounded runs
@@ -471,9 +471,19 @@ pause history are read through `readNodeMemoryPauses()` from `stitchdevkit/relea
 ### Stand pause attribution, expected return, and history
 
 When a heavy run pauses PM2 stands declared in `release-memory.json` (`pauseStandsForRun`),
-`admitRunPlaceHeadroom` pauses online stands incrementally in `pausePm2` order and stops as soon
-as live available memory covers the run's requested memory budget, leaving later stands untouched.
-The per-PID pause file `<stateRoot>/release-memory-pauses/<pid>.json` remains strictly
+`admitRunPlaceHeadroom` prepares existing pause records before measuring (`prepareHeadroomStands`)
+and then pauses online stands incrementally in `pausePm2` order, stopping as soon as live available
+memory covers the run's requested memory budget and leaving later stands untouched. Orphaned holds
+left by exited runs whose stands remain stopped and listed in `pausePm2` are adopted directly into
+the incoming run's `<pid>.json` (written atomically before removing the dead owner's record) rather
+than restarted right before a heavy run, and are restored when the adopting run finishes (or at
+once if the run is refused or waits on disk space). Stands recently started by DevKit within the
+startup warmup window (`STAND_WARMUP_MS`, 120 s, observed from both active `returnedAt` records and
+recent `history.jsonl` entries) cannot be trusted at their cold startup RSS and are re-paused
+before measuring headroom rather than letting a queued run admit on fake free memory and overflow
+the shared slice once those servers warm up; once past `STAND_WARMUP_MS`, warm stands whose real
+memory already fits are left untouched. The per-PID pause file
+`<stateRoot>/release-memory-pauses/<pid>.json` remains strictly
 `release-memory-pause/v1` with no extra keys so older DevKit installations sharing the host keep
 reading it cleanly. Attribution metadata live in the companion sidecar
 `release-memory-pauses/context/<pid>.json` (`release-memory-pause-context/v1`, mode `0640` under a

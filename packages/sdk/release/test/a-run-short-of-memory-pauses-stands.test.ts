@@ -13,6 +13,10 @@ import { readPauseHistory } from '../src/node/memory/pause-history.ts';
 import { PAUSE_CONTEXT_DIRECTORY } from '../src/node/memory/pause-records.ts';
 import { admitRunPlaceHeadroom } from '../src/node/memory/run-headroom.ts';
 import {
+  prepareHeadroomStands,
+  STAND_WARMUP_MS,
+} from '../src/node/memory/stand-headroom.ts';
+import {
   type Pm2Control,
   pauseStandsForRun,
   RELEASE_MEMORY_PAUSES,
@@ -820,4 +824,295 @@ describe('a heavy run short of memory from stands pauses them like a release', (
       }
     },
   );
+
+  test('adopts orphaned pausePm2 stands without waking them before headroom measurement, and restores on completion or refusal', async () => {
+    const root = await tempRoot('run-stand-pause-adopt-');
+    await writePolicy(root);
+    const recordsDirectory = path.join(root, 'release-memory-pauses');
+    await mkdir(recordsDirectory, { recursive: true });
+
+    /* Dead predecessor left dev-frontend and a removed stand paused without returning them. */
+    const orphanPid = 999_991;
+    await writeFile(
+      path.join(recordsDirectory, `${orphanPid}.json`),
+      JSON.stringify({
+        schema: 'release-memory-pause/v1',
+        pid: orphanPid,
+        process: {
+          platform: 'linux',
+          bootId: 'dead-boot-id',
+          namespace: 'pid:[1]',
+          startId: '1',
+        },
+        stands: ['dev-frontend', 'retired-stand'],
+        pausedAt: '2026-12-06T04:55:31.863Z',
+      }),
+    );
+
+    const fake = fakePm2({
+      online: ['dev-backend', 'dev-worker'],
+      held: ['dev-frontend', 'dev-backend', 'dev-worker', 'retired-stand'],
+    });
+    const reports: string[] = [];
+    const admissionId = '44444444-4444-4444-8444-444444444444';
+    const outcome = await admitRunPlaceHeadroom({
+      budget: BUDGET,
+      policyDirectory: root,
+      recordsDirectory,
+      otherRunsActive: false,
+      report: (line) => reports.push(line),
+      measure: async () => ({
+        availableMemoryBytes: fake.currentOnline().includes('dev-frontend')
+          ? 5 * GIB
+          : 10 * GIB,
+        freeDiskBytes: 20 * GIB,
+      }),
+      runContext: {
+        admissionId,
+        label: 'adopting-gate',
+        project: 'demo-project',
+        kind: 'gate',
+      },
+      deps: {
+        pm2: fake.pm2,
+        prepareStands: (input) =>
+          prepareHeadroomStands({ ...input, owner: async () => 'gone' }),
+      },
+    });
+
+    expect(outcome.status).toBe('admitted');
+    /* dev-frontend was adopted without ever calling pm2 start; retired-stand (not in pausePm2) was recovered. */
+    expect(fake.calls).toEqual(['start:retired-stand']);
+    expect(fake.currentOnline()).toEqual(['dev-backend', 'dev-worker', 'retired-stand']);
+    expect(
+      reports.some((line) =>
+        line.includes('adopted paused stand(s) dev-frontend from exited process 999991'),
+      ),
+    ).toBe(true);
+
+    const snapshot = await readNodeMemoryPauses({
+      recordsDirectory,
+      policyDirectory: root,
+    });
+    expect(snapshot.status).toBe('ok');
+    if (snapshot.status === 'ok') {
+      expect(snapshot.pauses).toHaveLength(1);
+      expect(snapshot.pauses[0]).toMatchObject({
+        pid: process.pid,
+        stands: ['dev-frontend'],
+        state: 'active',
+        admissionId,
+        label: 'adopting-gate',
+      });
+    }
+
+    if (outcome.status === 'admitted') await outcome.restore();
+    expect(fake.calls).toEqual(['start:retired-stand', 'start:dev-frontend']);
+    expect(fake.currentOnline()).toEqual([
+      'dev-backend',
+      'dev-frontend',
+      'dev-worker',
+      'retired-stand',
+    ]);
+
+    /* Negative control: adopting an orphan when disk is short immediately restores the orphaned stand before waiting. */
+    const diskRecords = path.join(root, 'disk-orphan-records');
+    await mkdir(diskRecords, { recursive: true });
+    await writeFile(
+      path.join(diskRecords, `${orphanPid}.json`),
+      JSON.stringify({
+        schema: 'release-memory-pause/v1',
+        pid: orphanPid,
+        process: {
+          platform: 'linux',
+          bootId: 'dead-boot-id',
+          namespace: 'pid:[1]',
+          startId: '2',
+        },
+        stands: ['dev-frontend'],
+        pausedAt: '2026-12-06T04:55:31.863Z',
+      }),
+    );
+    const fakeDisk = fakePm2({
+      online: ['dev-worker'],
+      held: ['dev-frontend', 'dev-worker'],
+    });
+    const diskOutcome = await admitRunPlaceHeadroom({
+      budget: BUDGET,
+      policyDirectory: root,
+      recordsDirectory: diskRecords,
+      otherRunsActive: false,
+      report: () => {},
+      measure: async () => ({
+        availableMemoryBytes: 12 * GIB,
+        freeDiskBytes: 64 * 1_024 * 1_024,
+      }),
+      deps: {
+        pm2: fakeDisk.pm2,
+        prepareStands: (input) =>
+          prepareHeadroomStands({ ...input, owner: async () => 'gone' }),
+      },
+    });
+    expect(diskOutcome.status).toBe('busy');
+    expect(fakeDisk.calls).toEqual(['start:dev-frontend']);
+    expect(fakeDisk.currentOnline()).toEqual(['dev-frontend', 'dev-worker']);
+
+    /* Adopting an orphan when still short of memory keeps the orphan paused and pauses additional stands incrementally. */
+    const comboRecords = path.join(root, 'combo-orphan-records');
+    await mkdir(comboRecords, { recursive: true });
+    await writeFile(
+      path.join(comboRecords, `${orphanPid}.json`),
+      JSON.stringify({
+        schema: 'release-memory-pause/v1',
+        pid: orphanPid,
+        process: {
+          platform: 'linux',
+          bootId: 'dead-boot-id',
+          namespace: 'pid:[1]',
+          startId: '3',
+        },
+        stands: ['dev-frontend'],
+        pausedAt: '2026-12-06T04:55:31.863Z',
+      }),
+    );
+    const fakeCombo = fakePm2({
+      online: ['dev-backend', 'dev-worker'],
+      held: ['dev-frontend', 'dev-backend', 'dev-worker'],
+    });
+    const comboOutcome = await admitRunPlaceHeadroom({
+      budget: BUDGET,
+      policyDirectory: root,
+      recordsDirectory: comboRecords,
+      otherRunsActive: false,
+      report: () => {},
+      measure: async () => ({
+        availableMemoryBytes: fakeCombo.currentOnline().includes('dev-backend')
+          ? 7 * GIB
+          : 9 * GIB,
+        freeDiskBytes: 20 * GIB,
+      }),
+      deps: {
+        pm2: fakeCombo.pm2,
+        prepareStands: (input) =>
+          prepareHeadroomStands({ ...input, owner: async () => 'gone' }),
+      },
+    });
+    expect(comboOutcome.status).toBe('admitted');
+    expect(fakeCombo.calls).toEqual(['stop:dev-backend']);
+    expect(fakeCombo.currentOnline()).toEqual(['dev-worker']);
+    if (comboOutcome.status === 'admitted') await comboOutcome.restore();
+    expect(fakeCombo.currentOnline()).toEqual([
+      'dev-backend',
+      'dev-frontend',
+      'dev-worker',
+    ]);
+  });
+
+  test('re-pauses recently returned stands inside STAND_WARMUP_MS despite cold RSS, and leaves warm stands alone once past warmup', async () => {
+    const root = await tempRoot('run-stand-pause-warmup-');
+    await writePolicy(root);
+    const recordsDirectory = path.join(root, 'release-memory-pauses');
+    const fake = fakePm2({
+      online: ['dev-frontend', 'dev-backend', 'dev-worker'],
+      held: ['dev-frontend', 'dev-backend', 'dev-worker'],
+    });
+
+    /* Run 1 pauses dev-frontend and restores it cleanly. */
+    const run1 = await admitRunPlaceHeadroom({
+      budget: BUDGET,
+      policyDirectory: root,
+      recordsDirectory,
+      otherRunsActive: false,
+      report: () => {},
+      measure: async () => ({
+        availableMemoryBytes: fake.currentOnline().includes('dev-frontend')
+          ? 6 * GIB
+          : 10 * GIB,
+        freeDiskBytes: 20 * GIB,
+      }),
+      deps: { pm2: fake.pm2 },
+    });
+    expect(run1.status).toBe('admitted');
+    if (run1.status === 'admitted') await run1.restore();
+    expect(fake.calls).toEqual(['stop:dev-frontend', 'start:dev-frontend']);
+
+    const returnedAtMs = Date.now();
+
+    /* Run 2 enters 10 s later while dev-frontend is cold (measure reports fake 10 GiB available): must re-pause dev-frontend, not dev-backend. */
+    fake.calls.length = 0;
+    const run2Reports: string[] = [];
+    const run2 = await admitRunPlaceHeadroom({
+      budget: BUDGET,
+      policyDirectory: root,
+      recordsDirectory,
+      otherRunsActive: false,
+      report: (line) => run2Reports.push(line),
+      measure: async () => ({
+        availableMemoryBytes: 10 * GIB,
+        freeDiskBytes: 20 * GIB,
+      }),
+      deps: {
+        pm2: fake.pm2,
+        now: () => returnedAtMs + 10_000,
+      },
+    });
+    expect(run2.status).toBe('admitted');
+    expect(fake.calls).toEqual(['stop:dev-frontend']);
+    expect(fake.currentOnline()).toEqual(['dev-backend', 'dev-worker']);
+    expect(
+      run2Reports.some((line) =>
+        line.includes(
+          'pausing recently returned stand(s) still warming up (dev-frontend)',
+        ),
+      ),
+    ).toBe(true);
+    if (run2.status === 'admitted') await run2.restore();
+    expect(fake.calls).toEqual(['stop:dev-frontend', 'start:dev-frontend']);
+
+    /* Run 3 enters 45 s after Run 2 returned (past 30 s settle window, still inside 120 s warmup window via history.jsonl): still re-pauses dev-frontend. */
+    const run2ReturnedMs = Date.now();
+    fake.calls.length = 0;
+    const run3 = await admitRunPlaceHeadroom({
+      budget: BUDGET,
+      policyDirectory: root,
+      recordsDirectory,
+      otherRunsActive: false,
+      report: () => {},
+      measure: async () => ({
+        availableMemoryBytes: 10 * GIB,
+        freeDiskBytes: 20 * GIB,
+      }),
+      deps: {
+        pm2: fake.pm2,
+        now: () => run2ReturnedMs + 45_000,
+      },
+    });
+    expect(run3.status).toBe('admitted');
+    expect(fake.calls).toEqual(['stop:dev-frontend']);
+    if (run3.status === 'admitted') await run3.restore();
+
+    /* Negative control: once past STAND_WARMUP_MS and true warm memory fits, Run 4 admits without pausing any stand. */
+    const run3ReturnedMs = Date.now();
+    fake.calls.length = 0;
+    const run4 = await admitRunPlaceHeadroom({
+      budget: BUDGET,
+      policyDirectory: root,
+      recordsDirectory,
+      otherRunsActive: false,
+      report: () => {},
+      measure: async () => ({
+        availableMemoryBytes: 10 * GIB,
+        freeDiskBytes: 20 * GIB,
+      }),
+      deps: {
+        pm2: fake.pm2,
+        now: () => run3ReturnedMs + STAND_WARMUP_MS + 5_000,
+      },
+    });
+    expect(run4.status).toBe('admitted');
+    expect(fake.calls).toEqual([]);
+    expect(fake.currentOnline()).toEqual(['dev-backend', 'dev-frontend', 'dev-worker']);
+    if (run4.status === 'admitted') await run4.restore();
+    expect(fake.calls).toEqual([]);
+  });
 });

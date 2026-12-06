@@ -2,7 +2,7 @@ import path from 'node:path';
 import { GitShaSchema, Sha256HexSchema } from '../../../src/index.ts';
 import type { ReleaseDeployConfig } from '../contract/deploy-config.ts';
 import { getReleaseEnvironment } from '../contract/environment.ts';
-import { releaseDecisionProject } from '../contract/observation.ts';
+import { releaseDecisionProject } from '../contract/project.ts';
 import { releaseRuntimeRoot } from '../contract/project-schema.ts';
 import {
   REPOSITORY_CONTENT_MAX_BYTES,

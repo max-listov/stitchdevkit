@@ -4,7 +4,7 @@ description: Stable identity, durable journal, lifecycle events, verified verdic
 type: architecture
 status: active
 created: 2026-08-22
-updated: 2026-12-06 00:59 +04:00
+updated: 2026-12-06 08:13 +04:00
 ---
 
 # Release observation
@@ -1156,9 +1156,11 @@ optional observability fields so downstream dashboards and notifications read me
 guessing:
 
 - **`actor` (`ReleaseActorSchema`):** discriminated union (`agent | human | ci | unknown`) resolved
-  from `--actor`, `DEVKIT_RELEASE_ACTOR`, mux session metadata (`STITCHMUX_*`), harness environment
+  from `--actor`, `DEVKIT_RELEASE_ACTOR`, bounded local `stitchmux whois --local --json` (when
+  `STITCHMUX_SESSION` or `STITCHMUX_ADDRESS` is set without an explicit override, failing open to
+  `STITCHMUX_*` environment metadata on absence, timeout, or older peers), harness environment
   markers, CI metadata, or interactive TTY state. A model name is never guessed from harness identity
-  alone (`model: null` when unknown).
+  alone (`model: null` when unknown), and `actor` never enters public git/GitHub/npm release artifacts.
 - **`attemptNumber` (`ReleaseAttemptNumberSchema`):** 1-based count of prior failed, rejected,
   abandoned, or superseded invocations for the same target and operation class (`deploy` vs `rollback`
   or `(projectId, registry, packageName)`) since the latest `verified` anchor, computed from the
