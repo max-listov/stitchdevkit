@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { compareCliVersions } from 'stitchkit/cli';
+import { type CliBuildManifest, compareCliVersions } from 'stitchkit/cli';
 import { isolatedGitEnvironment } from '../../../src/git-environment.ts';
 import {
   commandText,
@@ -7,9 +7,21 @@ import {
   requireExitZero,
   runFiniteCommand,
 } from '../../../src/index.ts';
+import { isStrictlyInside } from '../artifact/project-containment.ts';
+import {
+  fetchRetiredDeploymentArtifactManifest,
+  type RetiredDeploymentHandoff,
+  type RetiredHandoffLocalLocation,
+  readRetiredDeploymentHandoff,
+  verifyRetiredDeploymentHandoff,
+} from '../deployment/retired-handoff.ts';
+import { deriveArtifactManifestRelativePath } from '../deployment/retired-manifest.ts';
 import { combineTimeoutSignal, raceWithAbortSignal } from './abort.ts';
 import { defineReleaseArtifactChannel, type ReleaseArtifactChannel } from './contract.ts';
-import { readPublishedArtifact } from './manifest.ts';
+import {
+  parseAndVerifyPublishedArtifactJson,
+  readPublishedArtifact,
+} from './manifest.ts';
 import { assertGitWorktreeRoot } from './sources.ts';
 import { artifactPublicationVerdict } from './verdict.ts';
 
@@ -39,6 +51,10 @@ export interface RunArtifactPublicationGateOptions {
     input: string | URL | Request,
     init?: RequestInit,
   ) => Promise<Response>;
+  /** In-process override for remote SSH verification during tests. */
+  readonly remoteCommand?: string;
+  /** In-process override for local host-apps paths during tests. */
+  readonly localLocation?: RetiredHandoffLocalLocation;
 }
 
 async function readHeadSha(
@@ -113,25 +129,101 @@ export async function runArtifactPublicationGate(
     headPromise ??= readHeadSha(repositoryRoot, options?.env);
     return headPromise;
   };
+  let handoffPromise: Promise<RetiredDeploymentHandoff | null> | undefined;
+  const resolveHandoff = (): Promise<RetiredDeploymentHandoff | null> => {
+    handoffPromise ??= readRetiredDeploymentHandoff({ env: options?.env });
+    return handoffPromise;
+  };
+  let verifiedExternalHandoffPromise: Promise<RetiredDeploymentHandoff> | undefined;
+  const verifyExternalHandoff = (
+    handoff: RetiredDeploymentHandoff,
+  ): Promise<RetiredDeploymentHandoff> => {
+    verifiedExternalHandoffPromise ??= verifyRetiredDeploymentHandoff(handoff, {
+      expectedIdentity: handoff.identity,
+      expectedRuntimeRoot: handoff.runtimeRoot,
+      remoteCommand: options?.remoteCommand,
+      localLocation: options?.localLocation,
+    });
+    return verifiedExternalHandoffPromise;
+  };
 
   const results: ArtifactGateChannelResult[] = [];
 
   for (const channel of validated) {
     try {
-      const head = await resolveHead();
-      const [published, rawActiveSha] = await Promise.all([
-        readPublishedArtifact(channel.manifestUrl, {
-          expectedName: channel.artifactName,
-          label: channel.label,
-          requireSignature: channel.requireSignature ?? true,
-          ...(channel.trust !== undefined ? { trust: channel.trust } : {}),
-          ...(channel.unpublishedState !== undefined
-            ? { unpublishedState: channel.unpublishedState }
-            : {}),
-          ...(options?.fetch ? { fetch: options.fetch } : {}),
-        }),
-        readDeployedCommitWithin(channel),
-      ]);
+      const [head, handoff] = await Promise.all([resolveHead(), resolveHandoff()]);
+      let published: CliBuildManifest | null;
+      let rawActiveSha: string;
+      if (handoff !== null) {
+        const isSelfHosted =
+          channel.publication !== undefined &&
+          isStrictlyInside(
+            path.resolve(handoff.runtimeRoot),
+            path.resolve(channel.publication.distributionDir),
+          );
+        if (isSelfHosted && channel.publication) {
+          const relativePath = deriveArtifactManifestRelativePath(channel.manifestUrl);
+          const relocated = await fetchRetiredDeploymentArtifactManifest(
+            handoff,
+            {
+              distributionDir: channel.publication.distributionDir,
+              relativePath,
+            },
+            {
+              remoteCommand: options?.remoteCommand,
+              localLocation: options?.localLocation,
+            },
+          );
+          if (relocated.status === 'refused') {
+            throw new Error(
+              `${channel.label}: retired manifest unavailable (${relocated.reason}): ${relocated.detail}`,
+            );
+          }
+          published =
+            relocated.status === 'found'
+              ? parseAndVerifyPublishedArtifactJson(
+                  relocated.manifestText,
+                  relocated.manifestPath,
+                  {
+                    expectedName: channel.artifactName,
+                    label: channel.label,
+                    requireSignature: channel.requireSignature ?? true,
+                    ...(channel.trust !== undefined ? { trust: channel.trust } : {}),
+                  },
+                )
+              : null;
+          rawActiveSha = handoff.retiredReleaseSha;
+        } else {
+          const verifiedHandoff = await verifyExternalHandoff(handoff);
+          published = await readPublishedArtifact(channel.manifestUrl, {
+            expectedName: channel.artifactName,
+            label: channel.label,
+            requireSignature: channel.requireSignature ?? true,
+            ...(channel.trust !== undefined ? { trust: channel.trust } : {}),
+            ...(channel.unpublishedState !== undefined
+              ? { unpublishedState: channel.unpublishedState }
+              : {}),
+            ...(options?.fetch ? { fetch: options.fetch } : {}),
+          });
+          rawActiveSha = verifiedHandoff.retiredReleaseSha;
+        }
+      } else {
+        const [livePublished, liveActiveSha] = await Promise.all([
+          readPublishedArtifact(channel.manifestUrl, {
+            expectedName: channel.artifactName,
+            label: channel.label,
+            requireSignature: channel.requireSignature ?? true,
+            ...(channel.trust !== undefined ? { trust: channel.trust } : {}),
+            ...(channel.unpublishedState !== undefined
+              ? { unpublishedState: channel.unpublishedState }
+              : {}),
+            ...(options?.fetch ? { fetch: options.fetch } : {}),
+          }),
+          readDeployedCommitWithin(channel),
+        ]);
+        published = livePublished;
+        rawActiveSha = liveActiveSha;
+      }
 
       const activeSha = GitShaSchema.parse(rawActiveSha.trim());
       const candidateVersion = channel.candidateVersion
@@ -167,10 +259,14 @@ export async function runArtifactPublicationGate(
         ...(channel.probeId !== undefined ? { probeId: channel.probeId } : {}),
       });
 
-      const line = `${channel.id}: ${verdict.message}`;
+      const finalMessage =
+        handoff !== null && verdict.ok
+          ? `${verdict.message} (verified via retired deployment handoff ${activeSha.slice(0, 12)})`
+          : verdict.message;
+      const line = `${channel.id}: ${finalMessage}`;
       if (verdict.ok) writeOut(line);
       else writeErr(line);
-      results.push({ id: channel.id, ok: verdict.ok, message: verdict.message });
+      results.push({ id: channel.id, ok: verdict.ok, message: finalMessage });
     } catch (error) {
       const message = `cannot compare published artifact: ${errorMessage(error)}`;
       writeErr(`${channel.id}: ${message}`);

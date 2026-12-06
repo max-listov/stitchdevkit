@@ -1,6 +1,7 @@
 import { access, constants, mkdir, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { fileSha256, withRunScratch } from 'stitchdevkit';
+import { compareSemanticVersions, SemanticVersionSchema } from 'stitchdevkit/primitives';
 import {
   buildLibraryReleaseNotes,
   downloadReleaseAssets,
@@ -165,12 +166,57 @@ const NodeStatusSchema = z.looseObject({
   selfVerification: z.string().nullable().optional(),
 });
 
+/** Bounded retries for `node-update` when GitHub `/releases/latest` serves a cached prior tag right after `publish-release`. */
+export const DEFAULT_NODE_UPDATE_MAX_ATTEMPTS = 6;
+/** Delay between bounded `node-update` retries while waiting for `/releases/latest` propagation. */
+export const DEFAULT_NODE_UPDATE_RETRY_DELAY_MS = 5_000;
+
+/** Optional bounded retry settings for `nodeUpdateStage` (injectable `wait` for deterministic tests). */
+export interface NodeUpdateRetryPolicy {
+  maxAttempts?: number;
+  delayMs?: number;
+  wait?: (delayMs: number) => Promise<void>;
+}
+
+/** Whether `installed` is a valid semantic version strictly older than `target`. */
+function isOlderSemanticVersion(installed: string | null, target: string): boolean {
+  if (installed === null) return false;
+  if (
+    !SemanticVersionSchema.safeParse(installed).success ||
+    !SemanticVersionSchema.safeParse(target).success
+  ) {
+    return false;
+  }
+  return compareSemanticVersions(installed, target) < 0;
+}
+
 /**
  * This node takes the version it published, the way every node does: from the signed release.
  * A working-tree build of this version is restored to the signed release first; any other hold
  * stops the stage with the line the release already said before its first stage (`./node-hold.ts`).
+ *
+ * When `devkit update` exits 0 and reports a verified strictly older semantic version right after
+ * `publish-release` (GitHub `/releases/latest` cache lag), the stage waits and retries within a
+ * fixed attempt bound. Non-zero exit codes, failed self-verification, missing or non-semver
+ * versions and versions newer than or equal to the target fail closed immediately without retrying.
  */
-export async function nodeUpdateStage(context: ReleaseContext): Promise<void> {
+export async function nodeUpdateStage(
+  context: ReleaseContext,
+  retry?: NodeUpdateRetryPolicy,
+): Promise<void> {
+  const maxAttempts = retry?.maxAttempts ?? DEFAULT_NODE_UPDATE_MAX_ATTEMPTS;
+  const delayMs = retry?.delayMs ?? DEFAULT_NODE_UPDATE_RETRY_DELAY_MS;
+  const wait = retry?.wait ?? ((ms: number) => Bun.sleep(ms));
+  if (!Number.isSafeInteger(maxAttempts) || maxAttempts < 1) {
+    throw new RangeError(
+      `release-node-update-invalid-retry: maxAttempts must be a safe integer >= 1 (got ${maxAttempts})`,
+    );
+  }
+  if (!Number.isFinite(delayMs) || delayMs < 0) {
+    throw new RangeError(
+      `release-node-update-invalid-retry: delayMs must be a finite number >= 0 (got ${delayMs})`,
+    );
+  }
   const hold = await readNodeHold(context.commands);
   if (hold === null) {
     context.say(
@@ -188,18 +234,31 @@ export async function nodeUpdateStage(context: ReleaseContext): Promise<void> {
         `release-node-dev-restore-failed: ${DEV_RESTORE_COMMAND.join(' ')} exited ${restored}`,
       );
   }
-  const exitCode = await context.commands.terminal(['devkit', 'update']);
-  if (exitCode !== 0)
-    throw new Error(`release-node-update-failed: devkit update exited ${exitCode}`);
-  const status = NodeStatusSchema.parse(
-    JSON.parse(await releaseAnswer(context, ['devkit', 'status', '--json'])),
-  );
-  if (
-    status.installedVersion !== context.version ||
-    status.selfVerification !== 'verified'
-  )
-    throw new Error(
-      `release-node-update-unconfirmed: this node reports ${status.installedVersion ?? 'no version'} (${status.selfVerification ?? 'unverified'}) after the update to ${context.version}`,
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    const exitCode = await context.commands.terminal(['devkit', 'update']);
+    if (exitCode !== 0)
+      throw new Error(`release-node-update-failed: devkit update exited ${exitCode}`);
+    const status = NodeStatusSchema.parse(
+      JSON.parse(await releaseAnswer(context, ['devkit', 'status', '--json'])),
     );
-  context.say(`✓ node-update: this node runs ${context.version}, self-verified`);
+    if (
+      status.installedVersion === context.version &&
+      status.selfVerification === 'verified'
+    ) {
+      context.say(`✓ node-update: this node runs ${context.version}, self-verified`);
+      return;
+    }
+    const canRetry =
+      attempt < maxAttempts &&
+      status.selfVerification === 'verified' &&
+      isOlderSemanticVersion(status.installedVersion, context.version);
+    if (!canRetry)
+      throw new Error(
+        `release-node-update-unconfirmed: this node reports ${status.installedVersion ?? 'no version'} (${status.selfVerification ?? 'unverified'}) after the update to ${context.version}`,
+      );
+    context.say(
+      `… node-update: this node still reports ${status.installedVersion} after attempt ${attempt}/${maxAttempts} (waiting ${Math.round(delayMs / 1000)}s for GitHub /releases/latest to serve ${context.version})`,
+    );
+    await wait(delayMs);
+  }
 }

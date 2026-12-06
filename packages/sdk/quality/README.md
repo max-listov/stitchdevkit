@@ -541,6 +541,20 @@ The check proves the declared static link, not the bundler's execution: whether 
 the effective config, `resolveId/load`, whether tsconfig includes the `.d.ts`, and the types of the
 exports are checked by the consumer's ordinary build/typecheck. No provider code runs during a quality check.
 
+Built-in Astro virtual modules under the `astro:` scheme (such as `astro:content`, `astro:assets`,
+`astro:components`, `astro:transitions`, `astro:transitions/client`, `astro:middleware`,
+`astro:actions`, `astro:env/client`, `astro:env/server`, `astro:i18n`, `astro:schema`,
+`astro:config/client`, `astro:config/server`, `astro:prefetch`, `astro:container`, and
+`astro:static-paths`) are accepted by `import-boundary` when `astro` is declared in the owning
+package or workspace root manifest chain, and refused with `astro` named when `astro` is absent.
+Malformed `astro:` specifiers are refused even when `astro` is declared.
+
+When TypeScript 7 projects declare non-empty `contentMappers` in `tsconfig.json` (directly or
+through `extends`), `typescript-coverage` passes `--runExternalCode` to `tsc -p <config> --listFilesOnly`
+so content-mapped projects are listed without `TS18068`, while keeping `--runExternalCode` omitted
+for ordinary configs (preserving compatibility with compilers that do not accept the flag) and
+still failing closed on broken configs or unresolvable mappers.
+
 ### Historical unknowns accepted by the owner
 
 `rules.ownerAcceptedHistory` holds targeted decisions about an unknown historical author:

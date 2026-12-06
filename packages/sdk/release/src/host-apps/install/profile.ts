@@ -210,6 +210,14 @@ function assembleProfile(input: {
         ? { adapters: [...installer.adapters] }
         : {}),
     ...(installer.pm2Command ? { pm2Command: installer.pm2Command } : {}),
+    ...(installer.observedPm2Scopes
+      ? {
+          observedScopes: {
+            ...preserved?.observedScopes,
+            pm2: [...installer.observedPm2Scopes],
+          },
+        }
+      : {}),
     ...(installer.portQuarantineMs === undefined
       ? {}
       : { portQuarantineMs: installer.portQuarantineMs }),

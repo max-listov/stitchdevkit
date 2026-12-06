@@ -124,7 +124,7 @@ describe('consumer layout conventions', () => {
     ).toMatchObject({
       state: 'partial',
       missingPrerequisites: [
-        'scripts/release/project-config.ts or scripts/release/declaration.ts',
+        'scripts/release(s)/project-config.ts, scripts/release(s)/declaration.ts, or package.json stitchdevkit.releaseModule',
       ],
     });
   });

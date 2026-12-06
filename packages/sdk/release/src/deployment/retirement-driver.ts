@@ -236,7 +236,7 @@ export async function createInstalledDeploymentRetirementDriver(
       }
     },
 
-    async unregister(identity) {
+    async unregister(identity, captureUnregistered) {
       const key = canonicalJson(identity);
       const outcome = await unregisterHostAppsDeployment({ catalogFile, identity });
       if (outcome.removed && outcome.removedRuntimeRoot !== null) {
@@ -244,6 +244,13 @@ export async function createInstalledDeploymentRetirementDriver(
       } else {
         capturedCatalogRoots.delete(key);
       }
+      const captured = outcome.removed
+        ? {
+            releaseSha: outcome.removedReleaseSha,
+            runtimeRoot: outcome.removedRuntimeRoot,
+          }
+        : undefined;
+      if (captured) captureUnregistered?.(captured);
       await retireNodeReleaseObservationSource({
         catalogFile,
         stateRoot: observationStateRoot,

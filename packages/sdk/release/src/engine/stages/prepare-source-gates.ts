@@ -6,10 +6,21 @@ import {
 } from '../../../../src/run-progress-contract.ts';
 import { resolveBuildMode } from '../../build/build-mode.ts';
 import { resolveReleaseGateBatches } from '../../contract/commands.ts';
+import { resolveReleaseObservationIdentity } from '../../contract/observation.ts';
+import {
+  probeRetiredDeploymentHandoff,
+  withMaterializedRetiredHandoff,
+} from '../../deployment/retired-handoff.ts';
+import { readHostAppsProfile } from '../../host-apps/profile.ts';
+import { resolveHostAppsProfileFile } from '../../host-apps/profile-location.ts';
 import { runReleaseGateBatches } from '../../plan/gate-execution.ts';
 import { resolveBuildInputFingerprints } from '../build-inputs.ts';
 import { restoreGateCaches, saveGateCaches } from '../gate-cache.ts';
-import { type ReleaseLayout, withoutReleaseEnvironment } from '../layout.ts';
+import {
+  getActiveReleaseSha,
+  type ReleaseLayout,
+  withoutReleaseEnvironment,
+} from '../layout.ts';
 import type { ReleaseOptions } from '../options-schema.ts';
 import { gateEnvironmentFor } from '../release-binding.ts';
 import { resolveReleaseProgressIsolation } from '../run/context.ts';
@@ -27,6 +38,30 @@ import type {
   PrepareOperation,
   ReleaseSourcePreparation,
 } from './prepare-types.ts';
+
+async function probeLocalStageRetiredHandoff(
+  options: ReleaseOptions,
+  layout: ReleaseLayout,
+) {
+  if (!options.nodeStateRoot) return null;
+  const identity = resolveReleaseObservationIdentity(options.project);
+  if (!identity) return null;
+  if ((await getActiveReleaseSha(layout)) !== null) return null;
+  let profileStateRoot: string;
+  try {
+    const profileFile = await resolveHostAppsProfileFile({});
+    profileStateRoot = (await readHostAppsProfile({ profileFile })).stateRoot;
+  } catch {
+    // tolerates: staged or unmanaged local run without an authoritative node profile issues no retired handoff.
+    return null;
+  }
+  if (path.resolve(profileStateRoot) !== path.resolve(options.nodeStateRoot)) return null;
+  return probeRetiredDeploymentHandoff({
+    identity,
+    runtimeRoot: layout.runtimeRoot,
+    target: { mode: 'local' },
+  });
+}
 
 export async function gateReleaseSources({
   options,
@@ -169,30 +204,34 @@ export async function gateReleaseSources({
         progressEnv = { [RUN_PROGRESS_ENVIRONMENT]: RUN_PROGRESS_DISABLED };
       }
     }
-    return runReleaseGateBatches({
-      project: options.project,
-      projectRoot: layout.releaseRoot,
-      plan: options.plan,
-      env: {
-        ...(await gateEnvironmentFor(options)),
-        ...(progressEnv ?? {}),
-      },
-      // Cache restoration can replace candidate files, including a partial failed restore.
-      alreadyExecuted:
-        installed.generated && gateCacheOutcomes.length === 0
-          ? [installed.generated]
-          : [],
-      /*
-       * Only the gates that judge the artifact. One that queries the product
-       * database is meaningless until the schema is applied, and running it
-       * here failed *before* the stage that applies it — so a deliberately
-       * empty database made the release unreachable from itself.
-       */
-      reading: 'artifact',
-      ...(directSourceEvidence
-        ? { executing: 'target', completedGates: directSourceEvidence.gates }
-        : {}),
-    });
+    const retiredHandoff = await probeLocalStageRetiredHandoff(options, layout);
+    return withMaterializedRetiredHandoff(retiredHandoff, async (handoffEnv) =>
+      runReleaseGateBatches({
+        project: options.project,
+        projectRoot: layout.releaseRoot,
+        plan: options.plan,
+        env: {
+          ...(await gateEnvironmentFor(options)),
+          ...(progressEnv ?? {}),
+          ...handoffEnv,
+        },
+        // Cache restoration can replace candidate files, including a partial failed restore.
+        alreadyExecuted:
+          installed.generated && gateCacheOutcomes.length === 0
+            ? [installed.generated]
+            : [],
+        /*
+         * Only the gates that judge the artifact. One that queries the product
+         * database is meaningless until the schema is applied, and running it
+         * here failed *before* the stage that applies it — so a deliberately
+         * empty database made the release unreachable from itself.
+         */
+        reading: 'artifact',
+        ...(directSourceEvidence
+          ? { executing: 'target', completedGates: directSourceEvidence.gates }
+          : {}),
+      }),
+    );
   };
   /* A hermetic candidate was never given the link; any other has it taken out while its gates run. */
   const executedGates = await measure('gate-execution', () =>

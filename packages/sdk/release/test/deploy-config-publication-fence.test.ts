@@ -2,7 +2,10 @@ import { expect, test } from 'bun:test';
 import { appendFile, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { git } from '../../../../test/fixtures/git.ts';
-import { assertSingleCommandDeployConfig } from '../src/contract/deploy-config.ts';
+import {
+  assertSingleCommandDeployConfig,
+  defineReleaseDeployConfig,
+} from '../src/contract/deploy-config.ts';
 import { defineReleaseProject } from '../src/contract/project.ts';
 import { ReleaseUnitSchema } from '../src/release/unit-contract.ts';
 import { resolveRequestedPlan } from '../src/runner/auto-deploy.ts';
@@ -85,3 +88,98 @@ test('missing graph refuses before calendar publication, index, gates or remote 
     process.exitCode = 0;
   }
 }, 60_000);
+
+test('defineReleaseDeployConfig infers omitted component outputs from owned processes while failing closed on explicit mismatches or empty overrides', async () => {
+  const fixture = await createLoopbackDeployFixture();
+  const baseGraph = fixture.config.componentGraph;
+  expect(baseGraph).toBeDefined();
+  if (!baseGraph) return;
+  const processName = fixture.config.project.processes[0]?.name;
+  const expectedOutputs = fixture.config.project.processes[0]?.outputs ?? [];
+  expect(processName).toBeDefined();
+  expect(expectedOutputs.length).toBeGreaterThan(0);
+
+  /* Positive control: omitting `outputs` derives them from `project.processes[].outputs` without mutating input. */
+  const rawComponent: {
+    id: string;
+    inputs: string[];
+    gates: string[];
+    builds: string[];
+    processes: string[];
+    probes: string[];
+    dependencies: string[];
+    outputs?: string[];
+  } = {
+    id: baseGraph.components[0]?.id ?? 'app',
+    inputs: baseGraph.components[0]?.inputs ?? ['scripts/**'],
+    gates: baseGraph.components[0]?.gates ?? [],
+    builds: baseGraph.components[0]?.builds ?? [],
+    processes: baseGraph.components[0]?.processes ?? [],
+    probes: baseGraph.components[0]?.probes ?? [],
+    dependencies: baseGraph.components[0]?.dependencies ?? [],
+  };
+  const inferred = defineReleaseDeployConfig({
+    ...fixture.config,
+    componentGraph: {
+      ...baseGraph,
+      components: [rawComponent],
+    },
+  });
+  expect(inferred.componentGraph?.components[0]?.outputs).toEqual(expectedOutputs);
+  expect(rawComponent.outputs).toBeUndefined();
+  expect(() => assertSingleCommandDeployConfig(inferred)).not.toThrow();
+
+  /* Negative control 1: explicit empty `outputs: []` still refuses. */
+  expect(() =>
+    defineReleaseDeployConfig({
+      ...fixture.config,
+      componentGraph: {
+        ...baseGraph,
+        components: [{ ...rawComponent, outputs: [] }],
+      },
+    }),
+  ).toThrow('owns processes but declares no runtime outputs');
+
+  /* Negative control 2: explicit mismatching `outputs` still refuses. */
+  expect(() =>
+    defineReleaseDeployConfig({
+      ...fixture.config,
+      componentGraph: {
+        ...baseGraph,
+        components: [{ ...rawComponent, outputs: ['different/output'] }],
+      },
+    }),
+  ).toThrow('Component outputs differ from process declaration');
+
+  /* Negative control 3: two processes in one component with differing outputs still refuse. */
+  const firstProcess = fixture.config.project.processes[0];
+  if (!firstProcess) return;
+  const dualProject = defineReleaseProject({
+    ...fixture.config.project,
+    processes: [
+      firstProcess,
+      {
+        ...firstProcess,
+        name: `${firstProcess.name}-worker`,
+        outputs: ['different/worker-dist'],
+      },
+    ],
+  });
+  expect(() =>
+    defineReleaseDeployConfig({
+      ...fixture.config,
+      project: dualProject,
+      componentGraph: {
+        ...baseGraph,
+        components: [
+          {
+            ...rawComponent,
+            processes: [firstProcess.name, `${firstProcess.name}-worker`],
+          },
+        ],
+      },
+    }),
+  ).toThrow(
+    `Component outputs differ from process declaration: ${firstProcess.name}-worker`,
+  );
+});

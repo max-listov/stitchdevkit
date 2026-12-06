@@ -48,6 +48,7 @@ export {
   type ProjectPresentationMediaType,
   ProjectPresentationMediaTypeSchema,
   ProjectPresentationSchema,
+  ProjectPresentationShortNameSchema,
 } from './passport-presentation-schema.ts';
 export {
   type RepositoryIdentityVerification,

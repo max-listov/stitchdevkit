@@ -1,5 +1,6 @@
 import { canonicalDigest } from '../../../src/index.ts';
 import { RUN_PROGRESS_ENVIRONMENT } from '../../../src/run-progress-contract.ts';
+import { RETIRED_DEPLOYMENT_HANDOFF_ENV } from '../deployment/retired-handoff.ts';
 import {
   commandEnvironment,
   runStageCommand,
@@ -22,9 +23,12 @@ function capturedInput(input: StageOperatorInput): StageOperatorInput {
 }
 
 function executionDigest(input: StageOperatorInput): string {
-  /* Observational run-progress lineage never changes what the command checks or produces. */
+  /* Observational run-progress lineage and relocation handoff env never change what generate builds. */
   const env = input.env ? { ...input.env } : undefined;
-  if (env) delete env[RUN_PROGRESS_ENVIRONMENT];
+  if (env) {
+    delete env[RUN_PROGRESS_ENVIRONMENT];
+    delete env[RETIRED_DEPLOYMENT_HANDOFF_ENV];
+  }
   return canonicalDigest({
     command: input.command,
     args: input.args,

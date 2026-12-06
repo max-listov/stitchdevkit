@@ -108,6 +108,47 @@ export function assertSingleCommandDeployConfig(config: ReleaseDeployConfig): vo
   defineReleaseDeployConfig(config);
 }
 
+/**
+ * Fill omitted `component.outputs` from owned `project.processes[].outputs` without mutating the
+ * caller's input. Explicit `outputs` (including `[]`) are kept untouched so mismatches and empty
+ * overrides still fail closed, and multi-process disagreements are still caught by validation below.
+ */
+function inferComponentOutputs(
+  rawGraph: z.input<typeof ComponentGraphSchema>,
+  projectProcesses: ReleaseProject['processes'],
+): z.input<typeof ComponentGraphSchema> {
+  if (
+    typeof rawGraph !== 'object' ||
+    rawGraph === null ||
+    !Array.isArray(rawGraph.components)
+  ) {
+    return rawGraph;
+  }
+  const byName = new Map(projectProcesses.map((entry) => [entry.name, entry]));
+  return {
+    ...rawGraph,
+    components: rawGraph.components.map((component) => {
+      if (
+        typeof component !== 'object' ||
+        component === null ||
+        component.outputs !== undefined ||
+        !Array.isArray(component.processes) ||
+        component.processes.length === 0
+      ) {
+        return component;
+      }
+      const firstProcessName = component.processes[0];
+      const matched =
+        typeof firstProcessName === 'string' ? byName.get(firstProcessName) : undefined;
+      if (matched === undefined) return component;
+      return {
+        ...component,
+        outputs: [...matched.outputs],
+      };
+    }),
+  };
+}
+
 export function defineReleaseDeployConfig(
   config: ReleaseDeployConfigInput,
 ): ReleaseDeployConfig {
@@ -140,7 +181,9 @@ export function defineReleaseDeployConfig(
       'A generated release runner sits beside its declaration: generatedRunner.declaration must be in the directory of runnerEntrypoint',
     );
   const componentGraph = config.componentGraph
-    ? ComponentGraphSchema.parse(config.componentGraph)
+    ? ComponentGraphSchema.parse(
+        inferComponentOutputs(config.componentGraph, config.project.processes),
+      )
     : undefined;
   if (componentGraph) {
     const commands = config.project.componentCommands;

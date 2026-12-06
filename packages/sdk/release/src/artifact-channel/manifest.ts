@@ -152,6 +152,67 @@ export function artifactSignatureProblems(
 }
 
 /**
+ * Parse a bounded manifest JSON string and enforce `CliBuildManifestSchema`, `expectedName`,
+ * `requireSignature`, and cryptographic `trust` (`verifyCliManifest === 'valid'`).
+ *
+ * Shared by live HTTP reads (`readPublishedArtifact`) and offline relocated-manifest reads
+ * during retired-deployment handoff so both paths enforce identical validation and trust rules.
+ */
+export function parseAndVerifyPublishedArtifactJson(
+  bodyText: string,
+  sourceLabel: string,
+  options?: Pick<
+    ReadPublishedArtifactOptions,
+    'expectedName' | 'label' | 'requireSignature' | 'trust'
+  >,
+): CliBuildManifest {
+  const prefix = options?.label ? `${options.label}: ` : '';
+  if (options?.requireSignature === false && options?.trust !== undefined) {
+    throw new Error(`${prefix}trust cannot be provided when requireSignature is false`);
+  }
+
+  let rawJson: unknown;
+  try {
+    rawJson = JSON.parse(bodyText);
+  } catch (cause) {
+    throw new Error(
+      `${prefix}invalid manifest JSON from ${sourceLabel}: ${errorSummary(cause)}`,
+      { cause },
+    );
+  }
+
+  let manifest: CliBuildManifest;
+  try {
+    manifest = CliBuildManifestSchema.parse(rawJson);
+  } catch (cause) {
+    throw new Error(
+      `${prefix}invalid manifest from ${sourceLabel}: ${errorSummary(cause)}`,
+      { cause },
+    );
+  }
+
+  if (options?.expectedName !== undefined && manifest.name !== options.expectedName) {
+    throw new Error(
+      `${prefix}manifest artifact name mismatch: expected ${options.expectedName}, received ${manifest.name}`,
+    );
+  }
+
+  if (options?.requireSignature !== undefined || options?.trust !== undefined) {
+    const signatureProblems = artifactSignatureProblems(manifest, {
+      ...(options.requireSignature !== undefined
+        ? { requireSignature: options.requireSignature }
+        : {}),
+      ...(options.trust !== undefined ? { trust: options.trust } : {}),
+    });
+    if (signatureProblems.length > 0) {
+      throw new Error(`${prefix}${signatureProblems.join('; ')}`);
+    }
+  }
+
+  return manifest;
+}
+
+/**
  * Fetch and validate the published manifest at `manifestUrl` using `CliBuildManifestSchema`
  * from `stitchkit/cli`.
  *
@@ -238,43 +299,5 @@ export async function readPublishedArtifact(
     }
   }
 
-  let rawJson: unknown;
-  try {
-    rawJson = JSON.parse(bodyText);
-  } catch (cause) {
-    throw new Error(
-      `${prefix}invalid manifest JSON from ${manifestUrl}: ${errorSummary(cause)}`,
-      { cause },
-    );
-  }
-
-  let manifest: CliBuildManifest;
-  try {
-    manifest = CliBuildManifestSchema.parse(rawJson);
-  } catch (cause) {
-    throw new Error(
-      `${prefix}invalid manifest from ${manifestUrl}: ${errorSummary(cause)}`,
-      { cause },
-    );
-  }
-
-  if (options?.expectedName !== undefined && manifest.name !== options.expectedName) {
-    throw new Error(
-      `${prefix}manifest artifact name mismatch: expected ${options.expectedName}, received ${manifest.name}`,
-    );
-  }
-
-  if (options?.requireSignature !== undefined || options?.trust !== undefined) {
-    const signatureProblems = artifactSignatureProblems(manifest, {
-      ...(options.requireSignature !== undefined
-        ? { requireSignature: options.requireSignature }
-        : {}),
-      ...(options.trust !== undefined ? { trust: options.trust } : {}),
-    });
-    if (signatureProblems.length > 0) {
-      throw new Error(`${prefix}${signatureProblems.join('; ')}`);
-    }
-  }
-
-  return manifest;
+  return parseAndVerifyPublishedArtifactJson(bodyText, manifestUrl, options);
 }

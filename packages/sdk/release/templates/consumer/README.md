@@ -44,6 +44,15 @@ deploy, rollback and status, are
 the managed deployment recipe in `docs/architecture/managed-deployment.md` of the DevKit
 repository.
 
+Both `scripts/release/` and `scripts/releases/` are recognized by `devkit-doctor` and
+`devkit-release` (`project-config.ts` or `declaration.ts`); projects that keep their release
+declaration at another path can point `"stitchdevkit": { "releaseModule": "scripts/releases/..." }`
+in root `package.json`. For multi-process `Bun + PM2 + Prisma + Next.js` monorepos using single-version
+calendar releases (`versionStrategy: { kind: 'calendar', timeZone: 'UTC' }` with no `"version"` fields
+in private workspace sub-packages), omit `outputs` on process-owning entries of `componentGraph` and
+let `defineReleaseDeployConfig` derive them directly from `project.processes[].outputs`; see the
+runnable example `examples/bun-pm2-prisma-nextjs-release.ts`.
+
 The update is `devkit consumer-update .`: the issuer is the machine's Wire node, so no script names
 one. A project does not keep an update script of its own; `doctor` names the ones copied from an
 earlier layout (`devkit-update`, `quality:update`, `release:materialize`, `scripts/devkit-verify.ts`)

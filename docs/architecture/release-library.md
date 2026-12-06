@@ -72,9 +72,16 @@ after `push` (assets, `github-release`, `npm`, `verify`, `publish-release` and `
 (`refs/tags/<tag>^{commit}`) — refusing with `release-candidate-moved` naming both SHAs when HEAD has
 moved — so assembly, signing and standalone single-stage re-runs cannot operate on a different commit.
 A stage that acts on a tag (`github-release`, `npm`, `verify`, `publish-release`) runs once for every
-tag of the release. `runLibraryRelease` runs the whole list through `conductPublication`.
+tag of the release. `runLibraryRelease` runs the whole list through `conductPublication`. Before the
+first stage starts, both `runLibraryRelease` and `conductPublication` (when `repositoryRoot` is set)
+verify `publication.identity.projectId` against the checkout's committed `.passport.json` (or, for a
+public source without its own passport, a sibling paired checkout declaring `source.repositoryId`),
+refusing drift fail-closed while allowing isolated passport-free public checkouts.
 
 Refusals keep the codes DevKit's release always had: `release-candidate-moved`, `release-origin-mismatch`,
+`publication-project-id-mismatch`, `publication-project-id-companion-conflict`,
+`publication-project-id-source-unavailable`, `publication-passport-invalid`,
+`publication-passport-project-invalid`,
 `release-gates-stale`, `release-gates-red`, `release-ci-red`, `release-ci-watch-failed`,
 `release-ci-evidence-missing`, `release-tag-stale`, `release-tag-moved`, `release-assets-diverged`,
 `release-title-invalid`, `release-draft-missing`, `release-still-draft`, `release-npm-run-missing`,

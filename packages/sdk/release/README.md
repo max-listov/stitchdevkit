@@ -97,6 +97,29 @@ and a `currentDigest` when the inputs still yield a plan. Run `plan` again and c
 result. Exit codes are 0 for a plan or verified installation, 1 for an unavailable plan, a stale
 confirmation or a failed installation, and 2 for invalid arguments.
 
+## Bootstrap host-apps on a fresh Linux node
+
+Install the verified public release and initialize the host apps surface
+(`/etc/stitchdevkit/apps-profile.json`, `stitchdevkit-node-read.service`, update timer, and
+`/usr/local/bin/{apps,devkit,...}`) in one command without creating a temporary JSON file or editing
+the profile by hand:
+
+```bash
+curl -fsSL https://github.com/max-listov/stitchdevkit/releases/latest/download/install.sh | sh -s -- \
+  --bootstrap-host-apps \
+  --node-id example-node \
+  --environment production \
+  --profile systemd \
+  --adapters systemd,pm2 \
+  --observed-pm2-scope /root/.pm2:0
+```
+
+`devkit-apps-install --help` prints all supported options and exits `0`. Repeatable
+`--observed-pm2-scope <abs-pm2-home>[:<uid>]` writes `observedScopes.pm2` directly into the node
+profile (preserving other `observedScopes` entries such as `launchd`), and `--github-releases <owner/repo>`
+(with optional `--update-public-key` or `--update-root-public-key`) writes `surfaceUpdateSource`
+inline without `--update-source-declaration`.
+
 ## Environment of custom PM2 commands
 
 Custom handoffs use `pm2CliEnvironment` from `stitchdevkit/release/adapters` for the

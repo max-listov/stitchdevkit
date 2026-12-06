@@ -297,6 +297,7 @@ export const QUALITY_SUBPATH_NAMES: SubpathNames = {
     'ProjectPresentationMediaType',
     'ProjectPresentationMediaTypeSchema',
     'ProjectPresentationSchema',
+    'ProjectPresentationShortNameSchema',
     'QualityScanSchema',
     'REFUSED_HEADER_FIELDS',
     'RepositoryBoundariesSchema',

@@ -108,8 +108,10 @@ export async function sshControlDirectory(temporary = '/tmp'): Promise<string> {
 export async function targetSshOptions(
   target: SshTarget,
   headless?: HeadlessSsh,
+  options?: { readonly controlMaster?: 'auto' | 'no' },
 ): Promise<string[]> {
   const agent = target.sshAgent ?? 'allowed';
+  const controlMaster = options?.controlMaster ?? 'auto';
   const controlPath = path.join(
     await sshControlDirectory(),
     `${agent === 'none' ? 'keys' : 'agent'}-%C`,
@@ -117,8 +119,9 @@ export async function targetSshOptions(
   return [
     ...['ForwardAgent=no', 'ForwardX11=no', 'ClearAllForwardings=yes'],
     ...['GSSAPIDelegateCredentials=no', 'Tunnel=no'],
-    ...['ControlMaster=auto', `ControlPath=${controlPath}`],
-    `ControlPersist=${CONTROL_PERSIST_SECONDS}`,
+    `ControlMaster=${controlMaster}`,
+    `ControlPath=${controlPath}`,
+    ...(controlMaster === 'auto' ? [`ControlPersist=${CONTROL_PERSIST_SECONDS}`] : []),
     ...(agent === 'none' ? ['IdentityAgent=none'] : []),
     ...(headless
       ? ['BatchMode=yes', `ConnectTimeout=${headless.connectTimeoutSeconds}`]
@@ -132,16 +135,21 @@ export async function targetSsh(input: {
   target: SshTarget;
   remote: string;
   headless?: HeadlessSsh;
+  controlMaster?: 'auto' | 'no';
 }): Promise<TargetCommand> {
+  const controlMaster = input.controlMaster ?? 'auto';
   return {
     command: input.ssh,
     args: [
-      ...(await targetSshOptions(input.target, input.headless)),
+      ...(await targetSshOptions(input.target, input.headless, { controlMaster })),
       '--',
       input.target.sshHost,
       input.remote,
     ],
-    descendants: { leave: MASTER_OUTLIVES_THE_CALL },
+    descendants:
+      controlMaster === 'no'
+        ? 'terminate-after-leader'
+        : { leave: MASTER_OUTLIVES_THE_CALL },
   };
 }
 

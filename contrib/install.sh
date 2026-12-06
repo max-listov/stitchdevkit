@@ -21,6 +21,7 @@ usage() {
   cat <<'EOF'
 Usage:
   install.sh [options]
+  install.sh --bootstrap-host-apps [host-apps options] [options]
   install.sh --uninstall [--prefix <dir>] [--bin-dir <dir>] [--json]
 
 Options:
@@ -36,6 +37,17 @@ Options:
   --json                    Emit a single JSON summary line on stdout
   --uninstall               Remove the installed package and `devkit` shim non-interactively
   -h, --help                Show this help
+
+Host-apps bootstrap options (require --bootstrap-host-apps):
+  --bootstrap-host-apps                 Run devkit-apps-install immediately after verified extraction
+  --node-id <id>                        Stable node identity for apps-profile.json
+  --environment <env>                   Node environment (e.g. production, development)
+  --profile <systemd|pm2>               Primary supervisor mode for this node
+  --adapters <list>                     Comma-separated adapters (systemd, pm2)
+  --pm2-command <abs-path>              Absolute path to the node PM2 binary
+  --observed-pm2-scope <abs-path[:uid]> PM2_HOME scope to observe (repeatable, max 8)
+  --github-releases <owner/repo>        Override github-releases update source (defaults to --repo)
+  --target-root <abs-path>              Stage host-apps installation under a custom absolute root
 EOF
 }
 
@@ -53,6 +65,18 @@ NO_INSTALL_BUN=0
 NO_INSTALL_DEPS=0
 JSON_OUTPUT=0
 UNINSTALL=0
+BOOTSTRAP_HOST_APPS=0
+BOOTSTRAP_HAS_OPTION=0
+BOOTSTRAP_NODE_ID=""
+BOOTSTRAP_ENVIRONMENT=""
+BOOTSTRAP_PROFILE=""
+BOOTSTRAP_ADAPTERS=""
+BOOTSTRAP_PM2_COMMAND=""
+BOOTSTRAP_TARGET_ROOT=""
+BOOTSTRAP_GITHUB_RELEASES=""
+BOOTSTRAP_OBSERVED_PM2_SCOPES=""
+NL='
+'
 
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -117,6 +141,79 @@ while [ "$#" -gt 0 ]; do
       UNINSTALL=1
       shift
       ;;
+    --bootstrap-host-apps)
+      BOOTSTRAP_HOST_APPS=1
+      shift
+      ;;
+    --node-id)
+      [ "$#" -ge 2 ] || { echo "error: --node-id requires a value" >&2; exit 2; }
+      [ -n "$2" ] || { echo "error: --node-id must not be empty" >&2; exit 2; }
+      BOOTSTRAP_NODE_ID="$2"
+      BOOTSTRAP_HAS_OPTION=1
+      shift 2
+      ;;
+    --environment)
+      [ "$#" -ge 2 ] || { echo "error: --environment requires a value" >&2; exit 2; }
+      [ -n "$2" ] || { echo "error: --environment must not be empty" >&2; exit 2; }
+      BOOTSTRAP_ENVIRONMENT="$2"
+      BOOTSTRAP_HAS_OPTION=1
+      shift 2
+      ;;
+    --profile)
+      [ "$#" -ge 2 ] || { echo "error: --profile requires a value" >&2; exit 2; }
+      [ -n "$2" ] || { echo "error: --profile must not be empty" >&2; exit 2; }
+      BOOTSTRAP_PROFILE="$2"
+      BOOTSTRAP_HAS_OPTION=1
+      shift 2
+      ;;
+    --adapters)
+      [ "$#" -ge 2 ] || { echo "error: --adapters requires a value" >&2; exit 2; }
+      [ -n "$2" ] || { echo "error: --adapters must not be empty" >&2; exit 2; }
+      BOOTSTRAP_ADAPTERS="$2"
+      BOOTSTRAP_HAS_OPTION=1
+      shift 2
+      ;;
+    --pm2-command)
+      [ "$#" -ge 2 ] || { echo "error: --pm2-command requires a value" >&2; exit 2; }
+      [ -n "$2" ] || { echo "error: --pm2-command must not be empty" >&2; exit 2; }
+      BOOTSTRAP_PM2_COMMAND="$2"
+      BOOTSTRAP_HAS_OPTION=1
+      shift 2
+      ;;
+    --target-root)
+      [ "$#" -ge 2 ] || { echo "error: --target-root requires a value" >&2; exit 2; }
+      [ -n "$2" ] || { echo "error: --target-root must not be empty" >&2; exit 2; }
+      BOOTSTRAP_TARGET_ROOT="$2"
+      BOOTSTRAP_HAS_OPTION=1
+      shift 2
+      ;;
+    --github-releases)
+      [ "$#" -ge 2 ] || { echo "error: --github-releases requires a value" >&2; exit 2; }
+      [ -n "$2" ] || { echo "error: --github-releases must not be empty" >&2; exit 2; }
+      BOOTSTRAP_GITHUB_RELEASES="$2"
+      BOOTSTRAP_HAS_OPTION=1
+      shift 2
+      ;;
+    --observed-pm2-scope)
+      [ "$#" -ge 2 ] || { echo "error: --observed-pm2-scope requires a value" >&2; exit 2; }
+      if [ -z "$2" ]; then
+        echo "error: --observed-pm2-scope must not be empty" >&2
+        exit 2
+      fi
+      case "$2" in
+        *"$NL"*)
+          echo "error: --observed-pm2-scope must not contain newlines" >&2
+          exit 2
+          ;;
+      esac
+      if [ -z "$BOOTSTRAP_OBSERVED_PM2_SCOPES" ]; then
+        BOOTSTRAP_OBSERVED_PM2_SCOPES="$2"
+      else
+        BOOTSTRAP_OBSERVED_PM2_SCOPES="${BOOTSTRAP_OBSERVED_PM2_SCOPES}${NL}$2"
+      fi
+      BOOTSTRAP_HAS_OPTION=1
+      shift 2
+      ;;
     -h|--help)
       usage
       exit 0
@@ -147,6 +244,45 @@ detect_platform() {
     *) _dp_arch_norm="$_dp_arch_raw" ;;
   esac
   printf '%s-%s' "$_dp_os_norm" "$_dp_arch_norm"
+}
+
+if [ "$BOOTSTRAP_HAS_OPTION" -eq 1 ] && [ "$BOOTSTRAP_HOST_APPS" -ne 1 ]; then
+  echo "error: host-apps bootstrap options require --bootstrap-host-apps" >&2
+  exit 2
+fi
+if [ "$BOOTSTRAP_HOST_APPS" -eq 1 ]; then
+  if [ "$UNINSTALL" -eq 1 ]; then
+    echo "error: --bootstrap-host-apps cannot be combined with --uninstall" >&2
+    exit 2
+  fi
+  if [ "$NO_INSTALL_DEPS" -eq 1 ]; then
+    echo "error: --bootstrap-host-apps cannot be combined with --no-install-deps" >&2
+    exit 2
+  fi
+  if [ -n "$BOOTSTRAP_TARGET_ROOT" ]; then
+    case "$BOOTSTRAP_TARGET_ROOT" in
+      /*) ;;
+      *)
+        echo "error: --target-root must be an absolute path: $BOOTSTRAP_TARGET_ROOT" >&2
+        exit 2
+        ;;
+    esac
+  fi
+  if ! command -v bun >/dev/null 2>&1; then
+    echo "error: --bootstrap-host-apps requires bun on PATH" >&2
+    exit 1
+  fi
+fi
+
+resolve_abs_file_path() {
+  _rafp_dir="$(dirname -- "$1")"
+  _rafp_base="$(basename -- "$1")"
+  _rafp_abs_dir="$(cd -- "$_rafp_dir" && pwd -P)"
+  if [ "$_rafp_abs_dir" = "/" ]; then
+    printf '/%s' "$_rafp_base"
+  else
+    printf '%s/%s' "$_rafp_abs_dir" "$_rafp_base"
+  fi
 }
 
 PLATFORM="$(detect_platform)"
@@ -759,6 +895,14 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 trap cleanup EXIT
 
+EXPLICIT_PUBKEY="$PUBKEY"
+EXPLICIT_ROOT_PUBKEY="$ROOT_PUBKEY"
+if [ -n "$EXPLICIT_PUBKEY" ]; then
+  EXPLICIT_PUBKEY="$(resolve_abs_file_path "$EXPLICIT_PUBKEY")"
+fi
+if [ -n "$EXPLICIT_ROOT_PUBKEY" ]; then
+  EXPLICIT_ROOT_PUBKEY="$(resolve_abs_file_path "$EXPLICIT_ROOT_PUBKEY")"
+fi
 if [ -z "$PUBKEY" ]; then
   PUBKEY="$WORKDIR/release-public.pem"
   printf '%s\n' "$DEFAULT_RELEASE_PUBLIC_KEY_PEM" > "$PUBKEY"
@@ -939,12 +1083,29 @@ if [ -n "$PREVIOUS_VERSION" ] \
           _check_shim="$WORKDIR/shim.expected"
           render_shim_file "$_check_shim" "$_cur_rel"
           if cmp -s "$_check_shim" "$SHIM_PATH" 2>/dev/null; then
-            if [ "$HAS_BUN" -eq 1 ] && [ "$NEED_DEPS" -eq 1 ]; then
-              if "$SHIM_PATH" --version >/dev/null 2>&1; then
+            _bootstrap_fast_ok=1
+            if [ "$BOOTSTRAP_HOST_APPS" -eq 1 ]; then
+              _cur_apps_rel="$(read_package_field "$PREFIX/package/package.json" "bin.devkit-apps-install")"
+              if [ -z "$_cur_apps_rel" ]; then
+                _cur_apps_rel="release/src/host-apps/install-cli.js"
+              fi
+              if ! is_safe_rel_path "$_cur_apps_rel"; then
+                _bootstrap_fast_ok=0
+              else
+                _cur_apps_entry="$PREFIX/package/${_cur_apps_rel#./}"
+                if [ ! -f "$_cur_apps_entry" ] || [ -L "$_cur_apps_entry" ] || [ ! -s "$_cur_apps_entry" ]; then
+                  _bootstrap_fast_ok=0
+                fi
+              fi
+            fi
+            if [ "$_bootstrap_fast_ok" -eq 1 ]; then
+              if [ "$HAS_BUN" -eq 1 ] && [ "$NEED_DEPS" -eq 1 ]; then
+                if "$SHIM_PATH" --version >/dev/null 2>&1; then
+                  FAST_MATCH=1
+                fi
+              else
                 FAST_MATCH=1
               fi
-            else
-              FAST_MATCH=1
             fi
           fi
         fi
@@ -1041,13 +1202,98 @@ else
   SWAPPED=0
 fi
 
+if [ "$BOOTSTRAP_HOST_APPS" -eq 1 ]; then
+  _apps_bin_rel="$(read_package_field "$PREFIX/package/package.json" "bin.devkit-apps-install")"
+  if [ -z "$_apps_bin_rel" ]; then
+    _apps_bin_rel="release/src/host-apps/install-cli.js"
+  fi
+  if ! is_safe_rel_path "$_apps_bin_rel"; then
+    echo "error: installed package declares unsafe bin.devkit-apps-install path: $_apps_bin_rel" >&2
+    exit 1
+  fi
+  _apps_entry="$PREFIX/package/${_apps_bin_rel#./}"
+  if [ ! -f "$_apps_entry" ] || [ -L "$_apps_entry" ] || [ ! -s "$_apps_entry" ]; then
+    echo "error: installed package lacks non-empty host-apps installer: $_apps_bin_rel" >&2
+    exit 1
+  fi
+  _bootstrap_repo="${BOOTSTRAP_GITHUB_RELEASES:-$REPO}"
+  set -- "$_apps_entry" --github-releases "$_bootstrap_repo"
+  if [ -n "$EXPLICIT_PUBKEY" ]; then
+    set -- "$@" --update-public-key "$EXPLICIT_PUBKEY"
+  elif [ -n "$EXPLICIT_ROOT_PUBKEY" ]; then
+    set -- "$@" --update-root-public-key "$EXPLICIT_ROOT_PUBKEY"
+  fi
+  if [ -n "$BOOTSTRAP_NODE_ID" ]; then
+    set -- "$@" --node-id "$BOOTSTRAP_NODE_ID"
+  fi
+  if [ -n "$BOOTSTRAP_ENVIRONMENT" ]; then
+    set -- "$@" --environment "$BOOTSTRAP_ENVIRONMENT"
+  fi
+  if [ -n "$BOOTSTRAP_PROFILE" ]; then
+    set -- "$@" --profile "$BOOTSTRAP_PROFILE"
+  fi
+  if [ -n "$BOOTSTRAP_ADAPTERS" ]; then
+    set -- "$@" --adapters "$BOOTSTRAP_ADAPTERS"
+  fi
+  if [ -n "$BOOTSTRAP_PM2_COMMAND" ]; then
+    set -- "$@" --pm2-command "$BOOTSTRAP_PM2_COMMAND"
+  fi
+  if [ -n "$BOOTSTRAP_TARGET_ROOT" ]; then
+    set -- "$@" --target-root "$BOOTSTRAP_TARGET_ROOT"
+  fi
+  if [ -n "$BOOTSTRAP_OBSERVED_PM2_SCOPES" ]; then
+    _remaining="$BOOTSTRAP_OBSERVED_PM2_SCOPES"
+    while [ -n "$_remaining" ]; do
+      case "$_remaining" in
+        *"$NL"*)
+          _scope="${_remaining%%"$NL"*}"
+          _remaining="${_remaining#*"$NL"}"
+          ;;
+        *)
+          _scope="$_remaining"
+          _remaining=""
+          ;;
+      esac
+      if [ -n "$_scope" ]; then
+        set -- "$@" --observed-pm2-scope "$_scope"
+      fi
+    done
+  fi
+  if [ "$JSON_OUTPUT" -eq 1 ]; then
+    if ! bun --no-env-file "$@" >"$WORKDIR/bootstrap-stdout.json"; then
+      echo "error: host-apps bootstrap failed" >&2
+      exit 1
+    fi
+  else
+    if ! bun --no-env-file "$@"; then
+      echo "error: host-apps bootstrap failed" >&2
+      exit 1
+    fi
+  fi
+fi
+
 CONFIGURED="false"
-if [ -n "${DEVKIT_NODE_ROOT:-}" ]; then
-  PROFILE_CANDIDATE="${DEVKIT_NODE_ROOT}/etc/stitchdevkit/host-apps.json"
-elif [ "$PLATFORM" = "darwin-arm64" ] || [ "$PLATFORM" = "darwin-x64" ]; then
-  PROFILE_CANDIDATE="${HOME:-}/Library/Application Support/stitchdevkit/host-apps.json"
+_profile_root=""
+if [ -n "$BOOTSTRAP_TARGET_ROOT" ]; then
+  _profile_root="$BOOTSTRAP_TARGET_ROOT"
+elif [ -n "${DEVKIT_NODE_ROOT:-}" ]; then
+  _profile_root="$DEVKIT_NODE_ROOT"
+fi
+while [ -n "$_profile_root" ] && [ "$_profile_root" != "/" ] && [ "${_profile_root%/}" != "$_profile_root" ]; do
+  _profile_root="${_profile_root%/}"
+done
+if [ "$PLATFORM" = "darwin-arm64" ] || [ "$PLATFORM" = "darwin-x64" ]; then
+  _rooted_home="${HOME:-}"
+  if [ -n "$_profile_root" ] && [ "$_profile_root" != "/" ]; then
+    _rooted_home="${_profile_root}/${_rooted_home#/}"
+  fi
+  PROFILE_CANDIDATE="${_rooted_home}/Library/Application Support/StitchDevKit/apps/profile.json"
 else
-  PROFILE_CANDIDATE="/etc/stitchdevkit/host-apps.json"
+  if [ -n "$_profile_root" ] && [ "$_profile_root" != "/" ]; then
+    PROFILE_CANDIDATE="${_profile_root}/etc/stitchdevkit/apps-profile.json"
+  else
+    PROFILE_CANDIDATE="/etc/stitchdevkit/apps-profile.json"
+  fi
 fi
 if [ -f "$PROFILE_CANDIDATE" ] && grep -q '"surfaceUpdateSource"' "$PROFILE_CANDIDATE" 2>/dev/null; then
   CONFIGURED="true"

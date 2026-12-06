@@ -35,6 +35,22 @@ export const RELEASE_ROOT: PublicList = {
     'Input binds an owner-approved external restoration receipt to the original failure',
   DatabaseMaintenanceOperatorValidation: TYPE_BESIDE,
   DeploymentRootRegistry: TYPE_BESIDE,
+  RETIRED_DEPLOYMENT_HANDOFF_ENV:
+    'the canonical environment variable carrying the engine-issued retired-deployment handoff path to pre-activation source gates',
+  RetiredDeploymentHandoffSchema:
+    'validates the sealed retired-deployment handoff JSON issued during relocated deployment source gates',
+  RetiredDeploymentHandoff: TYPE_BESIDE,
+  RetiredHandoffLocalLocation: SIGNATURE_TYPE,
+  ReadRetiredDeploymentHandoffOptions: SIGNATURE_TYPE,
+  VerifyRetiredDeploymentHandoffOptions: SIGNATURE_TYPE,
+  ResolveDeploymentPredecessorCommitOptions: SIGNATURE_TYPE,
+  ResolvedDeploymentPredecessorCommit: SIGNATURE_TYPE,
+  readRetiredDeploymentHandoff:
+    'reads and strictly validates the engine-issued retired-deployment handoff file from DEVKIT_RETIRED_DEPLOYMENT_HANDOFF',
+  verifyRetiredDeploymentHandoff:
+    're-verifies a parsed retired-deployment handoff directly against the target node before accepting offline predecessor evidence',
+  resolveDeploymentPredecessorCommit:
+    'resolves the predecessor release commit for consumer source gates from live HTTP or a node-verified retired-deployment handoff',
   HostAppsProfile: TYPE_BESIDE,
   AdapterMigrationSafety:
     'the type a public function takes: databaseDeploymentStrategy asks for what an adapter reports of a migration, so a project can write its own',
@@ -268,7 +284,7 @@ export const RELEASE_ROOT: PublicList = {
   defineManagedApplicationRelease: null,
   defineStaticSiteRelease: null,
   StaticSiteRelease: TYPE_BESIDE,
-  defineReleaseDeployConfig: CONSUMER_SCAN,
+  defineReleaseDeployConfig: null,
   defineReleaseProject: null,
   defineWorkspacePrepareCache: CONSUMER_SCAN,
   describeRunAdmission:

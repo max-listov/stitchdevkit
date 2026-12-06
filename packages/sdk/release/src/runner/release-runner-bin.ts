@@ -10,7 +10,7 @@ import { devkitPackageRoot } from '../../../src/package-root.ts';
 import {
   RELEASE_PROJECT_MODULES,
   RELEASE_RUNNER_PATH,
-  releaseProjectModule,
+  resolveReleaseProjectModule,
 } from '../../../src/release-project-modules.ts';
 import {
   type ReleaseProjectDeclaration,
@@ -41,9 +41,17 @@ export async function findReleaseProject(
   cwd: string,
 ): Promise<{ projectRoot: string; declaration: string }> {
   for (let directory = path.resolve(cwd); ; directory = path.dirname(directory)) {
-    const module = await releaseProjectModule(directory);
-    if (module !== null)
-      return { projectRoot: directory, declaration: path.join(directory, module) };
+    const resolved = await resolveReleaseProjectModule(directory);
+    if (resolved.status === 'found')
+      return {
+        projectRoot: directory,
+        declaration: path.join(directory, resolved.module),
+      };
+    if (resolved.status === 'invalid')
+      throw new ReleaseRunnerRefusal(
+        'release-declaration-missing',
+        `package.json stitchdevkit.releaseModule (${resolved.configured}) in ${directory} is invalid: ${resolved.reason}`,
+      );
     if (path.dirname(directory) === directory)
       throw new ReleaseRunnerRefusal(
         'release-declaration-missing',
@@ -56,13 +64,23 @@ export async function findReleaseProject(
  * A project with a runner file of its own runs that file: two entries into one release would run
  * whichever was typed, and the runner file may do more than hand the declaration over.
  */
-export async function assertNoRunnerFile(projectRoot: string): Promise<void> {
-  if ((await fileState(path.join(projectRoot, RELEASE_RUNNER_PATH))).status === 'absent')
-    return;
-  throw new ReleaseRunnerRefusal(
-    'release-runner-file-present',
-    `${RELEASE_RUNNER_PATH} is the release runner of this project; run it with \`bun ${RELEASE_RUNNER_PATH} <command>\`, or remove it to release from the declaration alone`,
-  );
+export async function assertNoRunnerFile(
+  projectRoot: string,
+  declaration?: string,
+): Promise<void> {
+  const candidates = [path.join(projectRoot, RELEASE_RUNNER_PATH)];
+  if (declaration !== undefined) {
+    const beside = path.join(path.dirname(declaration), 'runner.ts');
+    if (!candidates.includes(beside)) candidates.push(beside);
+  }
+  for (const runnerFile of candidates) {
+    if ((await fileState(runnerFile)).status === 'absent') continue;
+    const relativeRunner = path.relative(projectRoot, runnerFile).replaceAll('\\', '/');
+    throw new ReleaseRunnerRefusal(
+      'release-runner-file-present',
+      `${relativeRunner} is the release runner of this project; run it with \`bun ${relativeRunner} <command>\`, or remove it to release from the declaration alone`,
+    );
+  }
 }
 
 const InstalledManifestSchema = z.object({ version: z.string() }).loose();
@@ -146,7 +164,7 @@ export async function runDevkitRelease(input: {
   >;
 }): Promise<void> {
   const { projectRoot, declaration } = await findReleaseProject(input.cwd);
-  await assertNoRunnerFile(projectRoot);
+  await assertNoRunnerFile(projectRoot, declaration);
   await assertReleaseRunnerDevkit({ projectRoot, declaration, ...input.devkit });
   /* The declaration's path is known only here, at run time, and only after the DevKit it imports is held to this one. */
   const module: ReleaseProjectDeclaration = await loadOnDemand(() => import(declaration));

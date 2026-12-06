@@ -20,6 +20,10 @@ import {
 import { partitionReleaseGatesByExecution } from '../contract/commands.ts';
 import type { ReleaseProject } from '../contract/project.ts';
 import {
+  type RetiredDeploymentHandoff,
+  withMaterializedRetiredHandoff,
+} from '../deployment/retired-handoff.ts';
+import {
   REPOSITORY_CONTENT_MAX_BYTES,
   runStageCommand,
   STAGE_OUTPUT_MAX_BYTES,
@@ -99,6 +103,8 @@ export async function executeDirectSourceGateRun(input: {
   gateCacheStateRoot?: string;
   /** Stops the local source gates when a parallel prewarm has already refused the release. */
   signal?: AbortSignal;
+  /** Verified retired-deployment handoff for relocated pre-activation source gates. */
+  retiredHandoff?: RetiredDeploymentHandoff | null;
 }): Promise<DirectSourceGateRun | null> {
   const declared = partitionReleaseGatesByExecution(input.project, input.plan).source;
   if (declared.length === 0) return null;
@@ -256,6 +262,7 @@ async function directSourceGateRun(input: {
   operations: SourceGateOperation[];
   gateCacheStateRoot?: string;
   signal?: AbortSignal;
+  retiredHandoff?: RetiredDeploymentHandoff | null;
 }): Promise<Omit<DirectSourceGateRun, 'timing'>> {
   input.signal?.throwIfAborted();
   const workspace = path.join(input.scratch, 'workspace');
@@ -333,18 +340,21 @@ async function gatedWithToolCaches(input: {
   gateCacheStateRoot?: string;
   stateEnvironment: Record<string, string>;
   signal?: AbortSignal;
+  retiredHandoff?: RetiredDeploymentHandoff | null;
 }): Promise<ExecutedGateEvidence> {
   const gates = (alreadyExecuted: readonly NonNullable<typeof input.generated>[]) =>
     measureSourceGate(input.operations, 'gate-execution', () =>
-      executeOwnedReleaseGates({
-        project: input.project,
-        projectRoot: input.workspace,
-        plan: input.plan,
-        executing: 'source',
-        env: input.stateEnvironment,
-        ...(input.signal ? { signal: input.signal } : {}),
-        ...(alreadyExecuted.length ? { alreadyExecuted } : {}),
-      }),
+      withMaterializedRetiredHandoff(input.retiredHandoff, (handoffEnv) =>
+        executeOwnedReleaseGates({
+          project: input.project,
+          projectRoot: input.workspace,
+          plan: input.plan,
+          executing: 'source',
+          env: { ...input.stateEnvironment, ...handoffEnv },
+          ...(input.signal ? { signal: input.signal } : {}),
+          ...(alreadyExecuted.length ? { alreadyExecuted } : {}),
+        }),
+      ),
     );
   if (input.project.gateCaches.length === 0)
     return gates(input.generated ? [input.generated] : []);

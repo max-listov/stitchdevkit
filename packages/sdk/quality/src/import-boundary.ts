@@ -27,6 +27,10 @@ export interface ImportBoundaryViolation {
   manifest: string;
 }
 
+/** Built-in virtual module scheme provided by the `astro` framework (`astro:content`, `astro:env/client`, …). */
+const ASTRO_BUILTIN_SPECIFIER =
+  /^astro:[a-z](?:[a-z0-9-]*[a-z0-9])?(?:\/[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*$/;
+
 /**
  * The DefinitelyTyped name for a package: a type-only import of `react` is
  * satisfied by `@types/react`, and nothing about it survives to runtime.
@@ -159,6 +163,24 @@ export async function findImportBoundaryViolations(
       if (!packageName) continue;
       if (specifier.value.startsWith('virtual:')) {
         if (virtualModules.get(specifier.value) === chain[0]?.path) continue;
+      } else if (specifier.value.startsWith('astro:')) {
+        const validAstroBuiltin = ASTRO_BUILTIN_SPECIFIER.test(specifier.value);
+        if (
+          validAstroBuiltin &&
+          chain.some((manifest) => manifest.declared.has('astro'))
+        ) {
+          continue;
+        }
+        const owner = chain[0];
+        if (!owner) continue;
+        violations.push({
+          file,
+          line: lineOf(source, specifier.start),
+          specifier: specifier.value,
+          packageName: validAstroBuiltin ? 'astro' : packageName,
+          manifest: owner.path,
+        });
+        continue;
       } else {
         if (workspaceNames.has(packageName)) continue;
         /*

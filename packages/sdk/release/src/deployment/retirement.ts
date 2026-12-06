@@ -1,7 +1,9 @@
 import path from 'node:path';
 import { writeFileAtomic } from 'stitchkit/files';
 import { z } from 'zod';
+import { AbsolutePathSchema } from '../../../src/absolute-path.ts';
 import {
+  GitShaSchema,
   mkdirExactMode,
   parseJsonOrNull,
   readTextOrNull,
@@ -28,7 +30,7 @@ import { releaseDeploymentReservations } from './reservation-release.ts';
  * An asymmetry of "we can give but not take back" breaks nothing today and
  * makes the node unmanageable within a year.
  */
-const DeploymentRetirementStepSchema = z.enum([
+export const DeploymentRetirementStepSchema = z.enum([
   'route',
   'processes',
   'units',
@@ -57,8 +59,12 @@ export const DeploymentRetirementSchema = z.strictObject({
   dataRemoved: z.boolean(),
   /** When it finished, if it did. A completed retirement is the tombstone. */
   completedAt: UtcInstantSchema.nullable().default(null),
+  /** Active release commit captured from the host catalog right before unregistering. */
+  retiredReleaseSha: GitShaSchema.optional(),
+  /** Runtime root captured from the host catalog right before unregistering. */
+  retiredRuntimeRoot: AbsolutePathSchema.optional(),
 });
-type DeploymentRetirement = z.infer<typeof DeploymentRetirementSchema>;
+export type DeploymentRetirement = z.infer<typeof DeploymentRetirementSchema>;
 
 /**
  * Return true only when `record` proves a complete retirement of `identity`,
@@ -82,12 +88,21 @@ export function isCompletedDeploymentRetirement(
   );
 }
 
+/** Catalog metadata captured immediately as `unregister` removes the active row. */
+export interface DeploymentUnregisterCapture {
+  readonly releaseSha?: string | null;
+  readonly runtimeRoot?: string | null;
+}
+
 export interface DeploymentRetirementDriver {
   /** Stop accepting traffic first. */
   removeRoute(identity: ReleaseObservationIdentity): Promise<void>;
   stopProcesses(identity: ReleaseObservationIdentity): Promise<void>;
   removeUnits(identity: ReleaseObservationIdentity): Promise<void>;
-  unregister(identity: ReleaseObservationIdentity): Promise<void>;
+  unregister(
+    identity: ReleaseObservationIdentity,
+    capture?: (info: DeploymentUnregisterCapture) => void,
+  ): Promise<void>;
   /** Optional safety preflight invoked before step 1 when `removeData: true`. */
   preflightRemoveData?(identity: ReleaseObservationIdentity): Promise<void>;
   removeData?(identity: ReleaseObservationIdentity): Promise<void>;
@@ -153,12 +168,47 @@ async function retireDeploymentUnderLock(input: {
    * after completion walks the whole order again; each step is idempotent.
    */
   const previous = await readDeploymentRetirement(input.stateRoot, input.identity);
-  const resumed = previous?.completedAt === null ? previous : null;
+  const previousCompleted =
+    previous !== null && previous.completedAt !== null ? previous : null;
+  const resumed = previous !== null && previous.completedAt === null ? previous : null;
   const startedAt = resumed?.startedAt ?? now().toISOString();
   const completed: DeploymentRetirementStep[] = [...(resumed?.completed ?? [])];
   let releasedPorts: number[] = [...(resumed?.releasedPorts ?? [])];
   let dataRemoved = resumed?.dataRemoved ?? false;
-  const revision = (previous?.revision ?? -1) + 1;
+  let retiredReleaseSha: string | undefined = resumed?.retiredReleaseSha;
+  let retiredRuntimeRoot: string | undefined = resumed?.retiredRuntimeRoot;
+  let revision = (previous?.revision ?? -1) + 1;
+  /*
+   * When starting a fresh retirement after a prior completed tombstone (for example,
+   * the identity was redeployed and retired again), supersede the old tombstone
+   * before mutating live state so no concurrent lockless reader or crash window can
+   * pair an older completed tombstone with the new catalog unregistration.
+   */
+  if (previousCompleted !== null) {
+    const started = DeploymentRetirementSchema.parse({
+      schema: 'deployment-retirement/v1',
+      revision,
+      identity: input.identity,
+      reason: input.reason,
+      startedAt,
+      completed: [],
+      stoppedAt: 'route',
+      detail: 'retirement in progress',
+      releasedPorts: [],
+      dataRemoved: false,
+      completedAt: null,
+    });
+    await writeDeploymentRetirement(input.stateRoot, started);
+    revision += 1;
+  }
+  const capturedMetadata = () => ({
+    ...(retiredReleaseSha !== undefined ? { retiredReleaseSha } : {}),
+    ...(retiredRuntimeRoot !== undefined ? { retiredRuntimeRoot } : {}),
+  });
+  const recordUnregisterCapture = (info: DeploymentUnregisterCapture) => {
+    if (info.releaseSha) retiredReleaseSha = info.releaseSha;
+    if (info.runtimeRoot) retiredRuntimeRoot = info.runtimeRoot;
+  };
   /*
    * Resuming a partial retirement written before `route` cleared the route registry
    * must also clear any orphaned entry in `routes.json` without mutating `completed`.
@@ -186,7 +236,21 @@ async function retireDeploymentUnderLock(input: {
         });
       },
     ],
-    ['catalog', () => input.driver.unregister(input.identity)],
+    [
+      'catalog',
+      async () => {
+        await input.driver.unregister(input.identity, recordUnregisterCapture);
+        /* An idempotent re-retire of an already-unregistered deployment preserves prior provenance. */
+        if (
+          retiredReleaseSha === undefined &&
+          retiredRuntimeRoot === undefined &&
+          previousCompleted !== null
+        ) {
+          retiredReleaseSha = previousCompleted.retiredReleaseSha;
+          retiredRuntimeRoot = previousCompleted.retiredRuntimeRoot;
+        }
+      },
+    ],
   ];
   for (const [step, run] of steps) {
     if (completed.includes(step)) continue;
@@ -205,6 +269,7 @@ async function retireDeploymentUnderLock(input: {
         releasedPorts,
         dataRemoved,
         completedAt: null,
+        ...capturedMetadata(),
       });
       await writeDeploymentRetirement(input.stateRoot, stopped);
       return stopped;
@@ -235,6 +300,7 @@ async function retireDeploymentUnderLock(input: {
         releasedPorts,
         dataRemoved: false,
         completedAt: now().toISOString(),
+        ...capturedMetadata(),
       });
       await writeDeploymentRetirement(input.stateRoot, tombstone);
       throw error;
@@ -253,6 +319,7 @@ async function retireDeploymentUnderLock(input: {
     releasedPorts,
     dataRemoved,
     completedAt: now().toISOString(),
+    ...capturedMetadata(),
   });
   await writeDeploymentRetirement(input.stateRoot, record);
   return record;

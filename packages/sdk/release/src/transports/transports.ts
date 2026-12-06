@@ -4,6 +4,7 @@ import type { ReleaseOperatorTiming } from '../../../src/release-observability.t
 import type { ArtifactIdentity } from '../artifact/artifact-identity-contract.ts';
 import { partitionReleaseGatesByExecution } from '../contract/commands.ts';
 import type { ReleaseDeployConfig } from '../contract/deploy-config.ts';
+import type { RetiredDeploymentHandoff } from '../deployment/retired-handoff.ts';
 import type { ComponentReleasePlan } from '../plan/component-plan-contract.ts';
 import type { ExecutedGateEvidence } from '../plan/gate-execution.ts';
 import { activeReleaseProgress } from '../progress/progress-stream.ts';
@@ -106,6 +107,8 @@ export async function executeDeployTransport(input: {
    * existing path changes for a project that did not declare transferability.
    */
   artifact?: ReleaseDeployArtifact;
+  /** Verified retired-deployment handoff for relocated pre-activation source gates. */
+  retiredHandoff?: RetiredDeploymentHandoff | null;
 }): Promise<ReleaseCommandResult> {
   const predecessorReplacements = input.predecessorReplacements
     ? Pm2PredecessorReplacementRequestsSchema.parse(input.predecessorReplacements)
@@ -240,6 +243,7 @@ async function executeDeployTransportInner(
                 sha: input.sha,
                 plan: input.plan,
                 signal,
+                retiredHandoff: input.retiredHandoff,
                 onTiming: (timing) => input.orchestration.push(timing),
               }).catch((cause: unknown) => {
                 if (signal.aborted && cause === signal.reason) throw cause;

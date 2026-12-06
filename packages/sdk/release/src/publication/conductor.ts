@@ -16,6 +16,7 @@ import {
 } from '../release/content-contract.ts';
 import type { ReleaseIntentDeclaration } from '../release/intent-evidence.ts';
 import { PublicationPlannedStagesSchema } from './observation-contract.ts';
+import { assertPublicationProjectMatchesRepository } from './project-id-guard.ts';
 import { publicationFailureDetail } from './projection.ts';
 
 /**
@@ -314,6 +315,17 @@ export async function conductPublication(input: {
       version: publication.version,
     });
     assertReleaseContentNotes(releaseContent);
+  }
+  if (publication.repositoryRoot !== undefined) {
+    await assertPublicationProjectMatchesRepository({
+      repositoryRoot: publication.repositoryRoot,
+      projectId: publication.identity.projectId,
+      sha: publication.sha,
+      ...(publication.repositoryId === undefined
+        ? {}
+        : { repositoryId: publication.repositoryId }),
+      ...(releaseContent === undefined ? {} : { releaseContent }),
+    });
   }
   PublicationPlannedStagesSchema.parse([...publication.stages]);
   if (

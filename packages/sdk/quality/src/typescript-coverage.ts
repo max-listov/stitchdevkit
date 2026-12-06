@@ -3,6 +3,7 @@ import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { NativeCommandError, runNativeCommand } from 'stitchkit/process';
 import { readJsoncFile } from './jsonc.ts';
 import { collectSourceFiles } from './semantic-policy.ts';
+import { extendsListOf, resolveTsconfigExtends } from './tsconfig-paths.ts';
 
 /** What the coverage check found: the TypeScript it judged, the configs it asked, and every refusal. */
 export interface TypeScriptCoverage {
@@ -82,6 +83,45 @@ function canonical(file: string): string {
   }
 }
 
+/**
+ * Tri-state effective `contentMappers` resolution across a `tsconfig.json` and its `extends`
+ * chain: `true` for a non-empty array, `false` when explicitly cleared or malformed, `undefined`
+ * when omitted (so multi-`extends` arrays preserve earlier bases unless a later base overrides).
+ */
+function effectiveUsesContentMappers(
+  config: string,
+  visiting: Set<string>,
+): boolean | undefined {
+  const key = canonical(config);
+  if (visiting.has(key)) return undefined;
+  visiting.add(key);
+  try {
+    const parsed = readJsoncFile(config);
+    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+      return undefined;
+    }
+    let inherited: boolean | undefined;
+    for (const entry of extendsListOf(parsed)) {
+      const base = resolveTsconfigExtends(config, entry);
+      if (!base) continue;
+      const baseResult = effectiveUsesContentMappers(base, visiting);
+      if (baseResult !== undefined) inherited = baseResult;
+    }
+    if (Object.hasOwn(parsed, 'contentMappers')) {
+      const own = Reflect.get(parsed, 'contentMappers');
+      return Array.isArray(own) && own.length > 0;
+    }
+    return inherited;
+  } finally {
+    visiting.delete(key);
+  }
+}
+
+/** Whether `config` (directly or via `extends`) effectively declares non-empty TS 7 `contentMappers`. */
+function usesContentMappers(config: string): boolean {
+  return effectiveUsesContentMappers(config, new Set()) === true;
+}
+
 type ConfigProgram = { files: string[] } | { refusal: string };
 
 /**
@@ -95,9 +135,12 @@ async function programOf(
   config: string,
   root: string,
 ): Promise<ConfigProgram> {
+  const args = usesContentMappers(config)
+    ? ['-p', config, '--listFilesOnly', '--runExternalCode']
+    : ['-p', config, '--listFilesOnly'];
   const result = await runNativeCommand({
     executable: compiler,
-    args: ['-p', config, '--listFilesOnly'],
+    args,
     cwd: root,
     envPolicy: 'ambient',
     descendants: 'terminate-after-leader',

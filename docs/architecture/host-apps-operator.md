@@ -4,7 +4,7 @@ description: Manifest-authorized host inventory, observation, logs, reconciliati
 type: architecture
 status: active
 created: 2026-08-23
-updated: 2026-12-06 12:51 +04:00
+updated: 2026-12-06 15:40 +04:00
 ---
 
 # Host applications operator surface
@@ -99,9 +99,36 @@ corrupt journals, and rolls back `deployment-roots.json` if aligning the observa
 
 `deployment-retire` clears `routes.json` inside step `route` immediately after removing the nginx
 fragment (and idempotently on resume), skips process teardown for `static` targets while still
-refusing unsupported `docker` targets, and implements fail-closed `--remove-data yes` in the
-installed retirement driver with preflight safety validation before teardown and tombstone preservation
-if data removal fails after the five retirement steps complete.
+refusing unsupported `docker` targets, captures the retired `retiredReleaseSha` and
+`retiredRuntimeRoot` from `unregisterHostAppsDeployment` and persists them on the
+`deployment-retirement/v1` tombstone before retiring node release observation, and implements
+fail-closed `--remove-data yes` in the installed retirement driver
+with preflight safety validation before teardown and tombstone preservation if data removal fails
+after the five retirement steps complete.
+
+Two read-only inspection commands support fail-closed pre-activation source gates after
+`deployment-retire` → `apps deployment-root-relocate --to <newRoot>` (before the first deploy into
+the relocated root creates `<newRoot>/current` and re-registers `catalog.json`):
+
+- `apps deployment-retirement-state <project> <deployment> <environment> --json` reports one of
+  `active`, `retired`, `incomplete`, `absent` (exit `0`), or `corrupt` (exit `1` when authoritative
+  node state cannot be read or validated) (`deployment-retirement-state/v1`). An active
+  `catalog.json` row always reports `active`; an `active`/`accepted` observation checkpoint reports
+  `active` except during pre-activation at the relocated root before `<runtimeRoot>/current` exists;
+  a double-read of the retirement tombstone refuses concurrent retirement transitions.
+- `apps deployment-retired-manifest <project> <deployment> <environment> --distribution-dir <abs> --relative-path <rel> --json`
+  re-verifies `status: "retired"`, enforces strict non-symlink containment inside `runtimeRoot` and
+  an allowlisted manifest path (`manifest.json` or `channels/<channel>/manifest.json`, bounded to
+  256 KiB), and returns `deployment-retired-manifest/v1` (`found`, `absent`, or `refused`, refusing
+  when `distributionDir` was not copied from `retiredRuntimeRoot` while `dataRemoved` is `false`).
+- During `direct`, `local`, `dispatched` (`runner gate --evidence-out`), and producer-build deploys
+  where `activeSha === null` and the target node confirms `status: "retired"` at the declared
+  `runtimeRoot`, DevKit materializes a `0o600` `retired-deployment-handoff/v1` file outside
+  `DEVKIT_RELEASE_STATE_ROOT` and exposes its path through `DEVKIT_RETIRED_DEPLOYMENT_HANDOFF`
+  (`RETIRED_DEPLOYMENT_HANDOFF_ENV`). Active deployments (including live HTTP `502`/`503` outages)
+  never receive a handoff and strip any ambient `DEVKIT_RETIRED_DEPLOYMENT_HANDOFF`. In-place
+  retirements with `--remove-data no` that leave `<runtimeRoot>/current` on disk keep a non-null
+  `activeSha` and do not enter the relocation handoff path.
 
 On Linux, `pm2` is a bootstrap profile only while the durable catalog is empty. When a
 node-surface upgrade finds registered deployments, the installer atomically adopts
@@ -1143,7 +1170,8 @@ bytes, mediaType }` (`image/png`, `image/jpeg`, `image/webp`, `image/svg+xml`, `
 `asset-outside-root`, `asset-not-a-file` (including a file with a second hard link),
 `asset-too-large` (larger than 256 KiB), `asset-content-mismatch`, `asset-unreadable`.
 The picture is checked by the same function as the passport in Quality (`readProjectPresentationAsset`).
-A release without a declaration, a passport with an incorrect section and a row of another release leave
+A release without a declaration, a passport with an incorrect section, a presentation declaring only
+`shortName` (no `icon` or `asset`), and a row of another release leave
 the field absent. The same rules apply to PM2 deployments in the catalog. A `mode: pm2` profile observes
 processes directly and returns rows without `presentation`.
 

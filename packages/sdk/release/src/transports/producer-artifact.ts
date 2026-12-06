@@ -15,6 +15,10 @@ import {
 import { resolveReleaseBuildBatches } from '../contract/commands.ts';
 import type { ReleaseDeployConfig } from '../contract/deploy-config.ts';
 import { resolveReleaseObservationIdentity } from '../contract/observation.ts';
+import {
+  type RetiredDeploymentHandoff,
+  withMaterializedRetiredHandoff,
+} from '../deployment/retired-handoff.ts';
 import { gateStateEnvironment } from '../engine/gate-state.ts';
 import { describePauseInterruption } from '../node/memory/pause-restore.ts';
 import type { ComponentReleasePlan } from '../plan/component-plan-contract.ts';
@@ -70,6 +74,7 @@ export async function withProducedArtifact<T>(
     config: ReleaseDeployConfig;
     sha: string;
     plan: ComponentReleasePlan;
+    retiredHandoff?: RetiredDeploymentHandoff | null;
   },
   use: (artifact: ReleaseDeployArtifact) => Promise<T>,
 ): Promise<T> {
@@ -153,14 +158,18 @@ export async function withProducedArtifact<T>(
               });
               const buildMs = Math.max(0, Math.round(performance.now() - buildStarted));
               const gateStarted = performance.now();
-              const gates = await executeOwnedReleaseGates({
-                project,
-                projectRoot: workspace,
-                plan: input.plan,
-                reading: 'artifact',
-                env: stateEnvironment,
-                ...(generated ? { alreadyExecuted: [generated] } : {}),
-              });
+              const gates = await withMaterializedRetiredHandoff(
+                input.retiredHandoff,
+                (handoffEnv) =>
+                  executeOwnedReleaseGates({
+                    project,
+                    projectRoot: workspace,
+                    plan: input.plan,
+                    reading: 'artifact',
+                    env: { ...stateEnvironment, ...handoffEnv },
+                    ...(generated ? { alreadyExecuted: [generated] } : {}),
+                  }),
+              );
               const gateMs = Math.max(0, Math.round(performance.now() - gateStarted));
               const buildInputFingerprints = input.plan.buildInputFingerprints ?? {};
               /* Files a node serves are the same bytes on every machine; bytes that run are made for one. */

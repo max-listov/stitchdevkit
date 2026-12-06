@@ -67,6 +67,7 @@ export async function readHostAppReleasePresentation(
   }
   const declared = presentationFromPassport(written);
   if (declared.status !== 'declared') return null;
+  if (declared.icon === null && declared.asset === null) return null;
   const read = { releaseSha, releaseRoot, assetPath: declared.asset };
   if (declared.asset === null)
     return { ...read, presentation: { icon: declared.icon, asset: null } };

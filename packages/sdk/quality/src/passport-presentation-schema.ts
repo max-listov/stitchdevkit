@@ -4,8 +4,10 @@ import { RepositoryRelativePathSchema } from './repository-content-contract.ts';
 /*
  * The passport's `presentation` section, in a module of its own so a reader that needs only the
  * face of a repository — a node showing the face of a release — takes these schemas without the
- * whole passport. The public entry is `stitchdevkit/quality/passport-schema`.
+ * whole passport. The public entry is `stitchdevkit/quality/passport`.
  */
+
+const PRESENTATION_DISALLOWED_CHARS = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u;
 
 /** A non-executable, consumer-resolved icon name such as `lucide:rocket`. */
 export const ProjectPresentationIconSchema = z
@@ -23,16 +25,41 @@ export const ProjectPresentationAssetSchema = RepositoryRelativePathSchema.refin
   'must name a lowercase .avif, .jpg, .jpeg, .png, .svg or .webp asset',
 );
 
+/**
+ * Optional compact display label for tight UI surfaces (for example `"DevKit"` or `"Tools"`).
+ * Strictly visual: it never participates in `repositoryId`, `project`, or release identity.
+ */
+export const ProjectPresentationShortNameSchema = z
+  .string()
+  .min(1)
+  .max(32)
+  .refine((value) => value.trim() === value, {
+    error: 'must not have leading or trailing whitespace',
+  })
+  .refine((value) => !value.includes('/'), {
+    error: 'must not contain a slash',
+  })
+  .refine((value) => !PRESENTATION_DISALLOWED_CHARS.test(value), {
+    error: 'must not contain control, invisible format, or line-separator characters',
+  });
+
 /** Optional visual presentation; it never participates in product identity. */
 export const ProjectPresentationSchema = z
   .strictObject({
     version: z.literal(1),
     icon: ProjectPresentationIconSchema.optional(),
     asset: ProjectPresentationAssetSchema.optional(),
+    shortName: ProjectPresentationShortNameSchema.optional(),
   })
-  .refine((value) => value.icon !== undefined || value.asset !== undefined, {
-    error: 'must declare icon, asset, or both',
-  });
+  .refine(
+    (value) =>
+      value.icon !== undefined ||
+      value.asset !== undefined ||
+      value.shortName !== undefined,
+    {
+      error: 'must declare at least one of icon, asset, or shortName',
+    },
+  );
 
 export type ProjectPresentation = z.infer<typeof ProjectPresentationSchema>;
 

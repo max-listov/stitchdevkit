@@ -211,9 +211,14 @@ async function nodeRetirementDriver(
     async removeRoute() {},
     stopProcesses: refuseSupervised,
     removeUnits: refuseSupervised,
-    async unregister(identity) {
+    async unregister(identity, captureUnregistered) {
       await refuseSupervised(identity);
-      await unregisterHostAppsDeployment({ catalogFile, identity });
+      const outcome = await unregisterHostAppsDeployment({ catalogFile, identity });
+      if (!outcome.removed) return;
+      captureUnregistered?.({
+        releaseSha: outcome.removedReleaseSha,
+        runtimeRoot: outcome.removedRuntimeRoot,
+      });
     },
   };
 }

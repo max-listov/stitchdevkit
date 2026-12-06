@@ -1,5 +1,30 @@
 # Changelog
 
+## 0.306.0 — 2026-12-06
+
+Adds retired-deployment handoffs, host-apps bootstrap, Astro and TS 7 checks, onboarding fixes, actor lookup, publication guards, and short names.
+
+### Added
+
+- Guard `conductPublication` and `runLibraryRelease` against `publication.identity.projectId` drift from the checkout's canonical passport project before stage 1 ([release-library.md](../../docs/architecture/release-library.md), [passport.md](../../docs/architecture/passport.md)).
+  - Reads committed `.passport.json` blobs via isolated `git` (refusing symlinks, non-regular entries, invalid JSON/identity, and missing `repositoryRoot`), or resolves a paired sibling checkout whose `.passport.json` declares `source.repositoryId` for public sources without their own passport, failing closed with `publication-project-id-mismatch` or `publication-project-id-companion-conflict` while leaving isolated passport-free public checkouts working.
+- Add optional visual-only `presentation.shortName` (`ProjectPresentationShortNameSchema`) to `ProjectPresentationSchema` in `stitchdevkit/quality/passport` ([passport.md](../../docs/architecture/passport.md), [CONSUMER_BREAKING_CHANGES.md](./CONSUMER_BREAKING_CHANGES.md)).
+  - Accepts `1..32` characters with no leading/trailing whitespace, slashes, or control/invisible format/line-separator characters, permits any non-empty combination of `icon`, `asset`, and `shortName`, rejects values repeating `identity.productName` or the effective project key in `refinePassport`, and leaves `HostAppRow.presentation` absent when only `shortName` is declared.
+- Add verified retired-deployment handoffs across `deployment-retire` → `apps deployment-root-relocate` → `deploy` so `devkit-artifact-gate` and consumer predecessor source gates do not deadlock when a relocated deployment is intentionally offline ([host-apps-operator.md](../../docs/architecture/host-apps-operator.md), [artifact-channel.md](../../docs/architecture/artifact-channel.md)).
+  - Records optional `retiredReleaseSha` and `retiredRuntimeRoot` in `DeploymentRetirementSchema`, capturing them from `unregisterHostAppsDeployment` and persisting them in the retirement tombstone (preserving provenance across partial failures and idempotent re-retires, with a verified `product-release-registry.json` fallback for pre-`0.306.0` tombstones).
+  - Adds read-only `apps deployment-retirement-state` and `apps deployment-retired-manifest` commands enforcing strict non-symlink containment, bounded file reads, pre-activation checkpoint awareness before `<runtimeRoot>/current` exists, and explicit refusal when a manifest was not copied from the retired root.
+  - Exports `RETIRED_DEPLOYMENT_HANDOFF_ENV`, `RetiredDeploymentHandoffSchema`, `readRetiredDeploymentHandoff`, `verifyRetiredDeploymentHandoff`, and `resolveDeploymentPredecessorCommit` from `stitchdevkit/release`, wiring handoff issuance across direct, local, dispatched (`runner gate --evidence-out`), and producer builds while keeping active HTTP 502/503 outages strictly fail-closed.
+- Add single-command host-apps bootstrap (`contrib/install.sh --bootstrap-host-apps`) and extend `devkit-apps-install` with `--help`, repeatable `--observed-pm2-scope`, and inline update-source flags ([host-apps-operator.md](../../docs/architecture/host-apps-operator.md)).
+  - Accepts `--observed-pm2-scope <abs-path[:uid]>`, `--github-releases <owner/repo>`, `--update-public-key <file>`, and `--update-root-public-key <file>`, validating scopes, key files, and mutually exclusive update flags fail-closed before mutating host files, rejecting duplicate normalized POSIX scope paths, and installing and enabling the host-apps surface in one POSIX-safe pass.
+- Add Astro (`astro:*`) built-in import support in `import-boundary` and TypeScript 7 (`tsgo`) `contentMappers` (`--runExternalCode`) support in `typescript-coverage` for `devkit-quality check` ([quality-adoption.md](../../docs/architecture/quality-adoption.md)).
+- Add application release onboarding improvements across `devkit-doctor`, `defineReleaseDeployConfig`, and runnable examples ([consumer-accountability.md](../../docs/architecture/consumer-accountability.md), [release-adoption.md](../../docs/architecture/release-adoption.md), [product-release.md](../../docs/architecture/product-release.md)).
+  - Recognizes `scripts/releases/` and explicit root `package.json` `stitchdevkit.releaseModule` paths (fail-closed on invalid or escaping paths), accepts minimal client-source `.passport.json` files, infers omitted `componentGraph.components[].outputs` from matching `processes[].outputs` in `defineReleaseDeployConfig`, adds the `application-versioning` single-version CalVer check for `kind: "application"` units, and adds the runnable `examples/bun-pm2-prisma-nextjs-release.ts` reference.
+- Resolve `ReleaseActor.model` from the bounded tail of Antigravity CLI `transcript.jsonl` logs in `resolveReleaseActor` and `resolveReleaseActorAsync` when higher-precedence explicit, environment, or StitchMux whois signals omit `model` ([release-observation.md](../../docs/architecture/release-observation.md)).
+
+### Fixed
+
+- Retry `nodeUpdateStage` with bounded retries when GitHub `/releases/latest` briefly serves a cached previous version right after `publish-release` ([release-library.md](../../docs/architecture/release-library.md)).
+
 ## 0.305.0 — 2026-12-06
 
 Adds root relocation, remote devkit run wrapper, safe retirement data removal, dotenv isolation, forward-compatible journal reads, and stitchkit 0.138.1.

@@ -1,4 +1,5 @@
-import { existsSync } from 'node:fs';
+import { existsSync, statSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { readJsoncFile } from './jsonc.ts';
 
@@ -59,38 +60,66 @@ function optionsOf(parsed: unknown): Record<string, unknown> | null {
   return Object(options);
 }
 
-function firstExisting(candidates: string[]): string | null {
-  for (const candidate of candidates) if (existsSync(candidate)) return candidate;
+/** Regular file check that rejects directories and treats `ENOTDIR` on file-as-parent probes as absent. */
+function isExistingFile(candidate: string): boolean {
+  try {
+    return statSync(candidate, { throwIfNoEntry: false })?.isFile() === true;
+  } catch (error) {
+    if (error instanceof Error && 'code' in error && error.code === 'ENOTDIR') {
+      return false;
+    }
+    throw error;
+  }
+}
+
+function firstExistingFile(candidates: string[]): string | null {
+  for (const candidate of candidates) if (isExistingFile(candidate)) return candidate;
   return null;
 }
 
 /**
  * `extends` accepts a relative path, a path without its `.json`, a directory,
- * or a package name resolved through `node_modules`. An unresolvable base is
- * skipped: a broken `extends` is the typecheck's error, not a phantom import.
+ * or a package name resolved through `node_modules` (including `package.json` `exports`).
+ * An unresolvable base is skipped: a broken `extends` is the typecheck's error.
  */
-function resolveExtends(configPath: string, value: string): string | null {
+export function resolveTsconfigExtends(configPath: string, value: string): string | null {
+  if (value === '') return null;
   const from = dirname(configPath);
   if (value.startsWith('.') || isAbsolute(value)) {
     const target = resolve(from, value);
-    return firstExisting([target, `${target}.json`, join(target, 'tsconfig.json')]);
+    return firstExistingFile([target, `${target}.json`, join(target, 'tsconfig.json')]);
   }
   let directory = from;
   while (true) {
     const target = join(directory, 'node_modules', value);
-    const found = firstExisting([
+    const found = firstExistingFile([
       target,
       `${target}.json`,
       join(target, 'tsconfig.json'),
     ]);
     if (found) return found;
     const parent = dirname(directory);
-    if (parent === directory) return null;
+    if (parent === directory) break;
     directory = parent;
   }
+  const requireFromConfig = createRequire(resolve(configPath));
+  for (const candidate of [value, `${value}.json`, `${value}/tsconfig.json`]) {
+    let resolved: string;
+    try {
+      resolved = requireFromConfig.resolve(candidate);
+    } catch {
+      // tolerates: an unresolvable or non-exported package extends entry is left for tsc to report
+      continue;
+    }
+    if (isAbsolute(resolved) && /\.jsonc?$/i.test(resolved) && isExistingFile(resolved)) {
+      return resolved;
+    }
+  }
+  return null;
 }
 
-function extendsListOf(parsed: unknown): string[] {
+/** Normalized `extends` entries declared by a parsed `tsconfig.json`. */
+export function extendsListOf(parsed: unknown): string[] {
   if (typeof parsed !== 'object' || parsed === null) return [];
   const value = Reflect.get(parsed, 'extends');
   if (typeof value === 'string') return [value];
@@ -132,7 +161,7 @@ function readEffectiveConfig(
   let effective: EffectiveConfig = EMPTY;
   const parsed = readJsoncFile(configPath);
   for (const entry of extendsListOf(parsed)) {
-    const base = resolveExtends(configPath, entry);
+    const base = resolveTsconfigExtends(configPath, entry);
     if (!base) continue;
     const inherited = readEffectiveConfig(base, cache, visiting);
     effective = {
@@ -240,7 +269,9 @@ export function createTsconfigAliases(): TsconfigAliases {
         return known;
       }
       visited.push(directory);
-      const configPath = firstExisting(CONFIG_NAMES.map((name) => join(directory, name)));
+      const configPath = firstExistingFile(
+        CONFIG_NAMES.map((name) => join(directory, name)),
+      );
       if (configPath) {
         const effective = readEffectiveConfig(configPath, configs, new Set());
         for (const entry of visited) nearest.set(entry, effective);

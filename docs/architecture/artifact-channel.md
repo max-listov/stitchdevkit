@@ -4,7 +4,7 @@ description: Release primitive for CLI and local MCP artifact channels — publi
 type: architecture
 status: active
 created: 2026-12-03 15:05 +08:00
-updated: 2026-12-04 18:35 +08:00
+updated: 2026-12-06 15:40 +04:00
 ---
 
 # Artifact distribution channel
@@ -128,6 +128,14 @@ devkit-artifact-gate scripts/release/artifact-channels.ts --channel cli --cwd .
 ```
 
 The command loads `releaseArtifactChannels`, `releaseArtifactChannel`, or the `default` export from the specified module, optionally filters by `--channel <id>` (exiting 1 on unknown IDs), prints one verdict line per channel, and exits `0` only when every selected channel passes.
+
+### Retired deployment root relocation handoff
+
+When a self-hosted application relocates its `runtimeRoot` via `deployment-retire` → copy `state/` → `apps deployment-root-relocate --to <newRoot>` → `deploy`, its HTTP backend is intentionally stopped until the new root activates. During that single pre-activation deploy, DevKit queries `apps deployment-retirement-state` on the target node and, only when the deployment is proven `retired` at the target `runtimeRoot` with a known `retiredReleaseSha`, passes a `0o600` `retired-deployment-handoff/v1` file path via `DEVKIT_RETIRED_DEPLOYMENT_HANDOFF` (`RETIRED_DEPLOYMENT_HANDOFF_ENV`):
+
+- `devkit-artifact-gate` (`runArtifactPublicationGate`) keeps the live HTTP path whenever `DEVKIT_RETIRED_DEPLOYMENT_HANDOFF` is unset, so live HTTP `502`/`503` outages on an active deployment always fail closed.
+- When `DEVKIT_RETIRED_DEPLOYMENT_HANDOFF` is set, self-hosted channels (`publication.distributionDir` strictly inside `handoff.runtimeRoot`) read the relocated `manifest.json` through `apps deployment-retired-manifest` (which re-verifies `status: "retired"` on the node and refuses uncopied manifests still sitting in `retiredRuntimeRoot`), validate the JSON and Ed25519 signature against `channel.trust`, and evaluate the exact same `artifactPublicationVerdict` against `retiredReleaseSha` so version downgrades and unbumped source changes remain refused.
+- Consumer predecessor source gates can adopt `resolveDeploymentPredecessorCommit` (alongside `readRetiredDeploymentHandoff`, `verifyRetiredDeploymentHandoff`, and `RetiredDeploymentHandoffSchema` from `stitchdevkit/release`) to resolve the live commit over HTTP when active and fall back to the node-verified `retiredReleaseSha` only when an authoritative handoff is issued. Note: omit `expectedSshHost` when the same gate can run under `--local` on the target node (`nodeTarget.mode === 'local'`), because `expectedSshHost` strictly requires an SSH handoff target.
 
 ### Shipping source detection
 

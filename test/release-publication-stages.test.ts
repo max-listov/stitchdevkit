@@ -7,6 +7,8 @@ import { NPM_VISIBILITY_TIMEOUT_MS } from '../packages/sdk/release/src/library/n
 import { publishSignedArchive } from '../scripts/release/npm-publish.ts';
 import {
   assembleStage,
+  DEFAULT_NODE_UPDATE_MAX_ATTEMPTS,
+  DEFAULT_NODE_UPDATE_RETRY_DELAY_MS,
   nodeUpdateStage,
   releaseNotes,
 } from '../scripts/release/publication-stages.ts';
@@ -868,7 +870,9 @@ describe('this node takes the version it published', () => {
         startsWith(argv, 'devkit', 'status') ? reported : undefined,
       );
       await expect(
-        nodeUpdateStage(stageContext('/checkout', lagging.commands)),
+        nodeUpdateStage(stageContext('/checkout', lagging.commands), {
+          wait: async () => {},
+        }),
       ).rejects.toThrow('release-node-update-unconfirmed');
     }
     const refused = answeredCommands((argv) => {
@@ -878,8 +882,173 @@ describe('this node takes the version it published', () => {
         : undefined;
     });
     await expect(
-      nodeUpdateStage(stageContext('/checkout', refused.commands)),
+      nodeUpdateStage(stageContext('/checkout', refused.commands), {
+        wait: async () => {},
+      }),
     ).rejects.toThrow('release-node-update-failed: devkit update exited 3');
+  });
+
+  test('node-update retries within its attempt bound when /releases/latest lags behind and stops immediately on non-lagging failures', async () => {
+    expect(DEFAULT_NODE_UPDATE_MAX_ATTEMPTS).toBe(6);
+    expect(DEFAULT_NODE_UPDATE_RETRY_DELAY_MS).toBe(5_000);
+
+    /* Positive control: stale verified 1.0.0 on attempt 1, target 1.0.1 on attempt 2 after one wait. */
+    let updates = 0;
+    const waited: number[] = [];
+    const recovering = answeredCommands((argv) => {
+      if (startsWith(argv, 'devkit', 'update')) {
+        updates += 1;
+        return { exitCode: 0 };
+      }
+      if (!startsWith(argv, 'devkit', 'status')) return undefined;
+      return updates >= 2 ? status('1.0.1', 'verified') : status('1.0.0', 'verified');
+    });
+    const ctx = stageContext('/checkout', recovering.commands);
+    await nodeUpdateStage(ctx, {
+      delayMs: 5_000,
+      wait: async (ms) => {
+        waited.push(ms);
+      },
+    });
+    expect(updates).toBe(2);
+    expect(waited).toEqual([5_000]);
+    expect(ctx.said.some((line) => line.includes('attempt 1/6'))).toBe(true);
+    expect(ctx.said.at(-1)).toContain('this node runs 1.0.1, self-verified');
+
+    /* dev:restore runs once before the retry loop even when devkit update retries. */
+    let restoredCalls = 0;
+    let updateAfterRestore = 0;
+    const restoredWaits: number[] = [];
+    const restoring = answeredCommands((argv) => {
+      if (startsWith(argv, 'bun', 'run', 'dev:restore')) {
+        restoredCalls += 1;
+        return { exitCode: 0 };
+      }
+      if (startsWith(argv, 'devkit', 'update')) {
+        updateAfterRestore += 1;
+        return { exitCode: 0 };
+      }
+      if (!startsWith(argv, 'devkit', 'status')) return undefined;
+      if (restoredCalls === 0) return status('1.0.1-dev', 'verified', devBuild('1.0.1'));
+      return updateAfterRestore >= 2
+        ? status('1.0.1', 'verified')
+        : status('1.0.0', 'verified');
+    });
+    await nodeUpdateStage(stageContext('/checkout', restoring.commands), {
+      maxAttempts: 3,
+      delayMs: 2_000,
+      wait: async (ms) => {
+        restoredWaits.push(ms);
+      },
+    });
+    expect(restoredCalls).toBe(1);
+    expect(updateAfterRestore).toBe(2);
+    expect(restoredWaits).toEqual([2_000]);
+
+    /* Exhausting all attempts waits maxAttempts - 1 times and refuses with release-node-update-unconfirmed. */
+    const exhaustedWaits: number[] = [];
+    const exhausted = answeredCommands((argv) =>
+      startsWith(argv, 'devkit', 'status') ? status('1.0.0', 'verified') : undefined,
+    );
+    await expect(
+      nodeUpdateStage(stageContext('/checkout', exhausted.commands), {
+        maxAttempts: 4,
+        delayMs: 1_000,
+        wait: async (ms) => {
+          exhaustedWaits.push(ms);
+        },
+      }),
+    ).rejects.toThrow('release-node-update-unconfirmed');
+    expect(
+      exhausted.asked.filter((argv) => startsWith(argv, 'devkit', 'update')),
+    ).toHaveLength(4);
+    expect(exhaustedWaits).toEqual([1_000, 1_000, 1_000]);
+
+    /* Non-lagging states fail immediately on attempt 1 with zero waits. */
+    const noRetryCases: Array<{
+      installedVersion: string | null;
+      selfVerification?: string;
+    }> = [
+      { installedVersion: '1.0.1', selfVerification: 'failed' },
+      { installedVersion: '1.0.0', selfVerification: 'failed' },
+      { installedVersion: '1.0.0', selfVerification: 'not-run' },
+      { installedVersion: '1.0.0' },
+      { installedVersion: '1.0.2', selfVerification: 'verified' },
+      { installedVersion: '1.0.1+build.1', selfVerification: 'verified' },
+      { installedVersion: null, selfVerification: 'verified' },
+      { installedVersion: 'not-semver', selfVerification: 'verified' },
+    ];
+    for (const reported of noRetryCases) {
+      let waitCalls = 0;
+      const payload = {
+        stdout: JSON.stringify({
+          installedVersion: reported.installedVersion,
+          ...(reported.selfVerification === undefined
+            ? {}
+            : { selfVerification: reported.selfVerification }),
+          hold: null,
+        }),
+      };
+      let sawUpdate = false;
+      const single = answeredCommands((argv) => {
+        if (startsWith(argv, 'devkit', 'update')) {
+          sawUpdate = true;
+          return { exitCode: 0 };
+        }
+        if (!startsWith(argv, 'devkit', 'status')) return undefined;
+        return sawUpdate ? payload : status('1.0.0', 'verified');
+      });
+      await expect(
+        nodeUpdateStage(stageContext('/checkout', single.commands), {
+          maxAttempts: 6,
+          delayMs: 5_000,
+          wait: async () => {
+            waitCalls += 1;
+          },
+        }),
+      ).rejects.toThrow('release-node-update-unconfirmed');
+      expect(
+        single.asked.filter((argv) => startsWith(argv, 'devkit', 'update')),
+      ).toHaveLength(1);
+      expect(waitCalls).toBe(0);
+    }
+
+    /* Non-zero devkit update exit on a retry attempt stops immediately with release-node-update-failed. */
+    let secondAttemptCalls = 0;
+    const secondFails = answeredCommands((argv) => {
+      if (startsWith(argv, 'devkit', 'update')) {
+        secondAttemptCalls += 1;
+        return { exitCode: secondAttemptCalls === 1 ? 0 : 7 };
+      }
+      return startsWith(argv, 'devkit', 'status')
+        ? status('1.0.0', 'verified')
+        : undefined;
+    });
+    await expect(
+      nodeUpdateStage(stageContext('/checkout', secondFails.commands), {
+        maxAttempts: 4,
+        delayMs: 1_000,
+        wait: async () => {},
+      }),
+    ).rejects.toThrow('release-node-update-failed: devkit update exited 7');
+    expect(secondAttemptCalls).toBe(2);
+
+    /* Invalid retry bounds fail closed before invoking any host command or dev:restore. */
+    for (const badPolicy of [
+      { maxAttempts: 0 },
+      { maxAttempts: -1 },
+      { maxAttempts: 1.5 },
+      { maxAttempts: 1e300 },
+      { delayMs: -1 },
+      { delayMs: Number.NaN },
+      { delayMs: Number.POSITIVE_INFINITY },
+    ]) {
+      const untouched = answeredCommands(() => undefined);
+      await expect(
+        nodeUpdateStage(stageContext('/checkout', untouched.commands), badPolicy),
+      ).rejects.toThrow('release-node-update-invalid-retry');
+      expect(untouched.asked).toHaveLength(0);
+    }
   });
 
   test('a working-tree build of the released version is restored to the signed release first', async () => {

@@ -230,6 +230,122 @@ describe('import boundary guard', () => {
     ]);
     expect(violations.map((violation) => violation.packageName)).toEqual(['next']);
   });
+
+  test('accepts built-in astro:* virtual specifiers when astro is declared and refuses missing astro, fake deps, aliases and malformed specifiers', async () => {
+    const root = await workspaceFixture();
+    await mkdir(join(root, 'packages/site/src'), { recursive: true });
+    await writeFile(
+      join(root, 'packages/site/package.json'),
+      JSON.stringify({ name: '@fixture/site', dependencies: { astro: '7.0.0' } }),
+    );
+    await writeFile(
+      join(root, 'packages/site/src/content.ts'),
+      `
+        import { getCollection, type CollectionKey } from 'astro:content';
+        import type { ImageMetadata } from 'astro:assets';
+        import { Code } from 'astro:components';
+        import { navigate } from 'astro:transitions/client';
+        import { defineMiddleware } from 'astro:middleware';
+        import { defineAction } from 'astro:actions';
+        import { PUBLIC_URL } from 'astro:env/client';
+        import { SECRET_KEY } from 'astro:env/server';
+        import { getRelativeLocaleUrl } from 'astro:i18n';
+        import { z } from 'astro:schema';
+        export type { CollectionKey, ImageMetadata };
+        export { getCollection, Code, navigate, defineMiddleware, defineAction, PUBLIC_URL, SECRET_KEY, getRelativeLocaleUrl, z };
+      `,
+    );
+    expect(await findImportBoundaryViolations([join(root, 'packages/site')])).toEqual([]);
+
+    /* Hoisted astro at the workspace root satisfies a package file. */
+    await writeFile(
+      join(root, 'package.json'),
+      JSON.stringify({
+        name: 'fixture-root',
+        workspaces: ['packages/*'],
+        dependencies: { astro: '7.0.0' },
+      }),
+    );
+    await writeFile(
+      join(root, 'packages/shared/src/hoisted-astro.ts'),
+      `import { getCollection } from 'astro:content';\nexport { getCollection };\n`,
+    );
+    expect(await findImportBoundaryViolations([join(root, 'packages/shared')])).toEqual(
+      [],
+    );
+
+    /* Malformed astro: specifiers are refused even when astro is declared. */
+    await writeFile(
+      join(root, 'packages/site/src/malformed.ts'),
+      `
+        import empty from 'astro:';
+        import escape from 'astro:../evil';
+        import trailing from 'astro:content-';
+        export { empty, escape, trailing };
+      `,
+    );
+    const malformed = await findImportBoundaryViolations([join(root, 'packages/site')]);
+    expect(malformed.map((v) => v.specifier).sort()).toEqual([
+      'astro:',
+      'astro:../evil',
+      'astro:content-',
+    ]);
+    for (const violation of malformed) expect(violation.packageName).not.toBe('astro');
+
+    const cli = join(import.meta.dir, '../src/semantic-cli.ts');
+    const malformedCli = await runProcess(
+      [process.execPath, cli, 'imports', join(root, 'packages/site')],
+      root,
+    );
+    expect(malformedCli.exitCode).toBe(1);
+    expect(malformedCli.stderr).toContain("invalid astro: specifier 'astro:../evil'");
+
+    /* Negative control: without astro declared, sibling astro, fake astro:content dep, @types/astro, and TS path alias never bypass the guard. */
+    const withoutAstro = await workspaceFixture();
+    await mkdir(join(withoutAstro, 'packages/site/src'), { recursive: true });
+    await writeFile(
+      join(withoutAstro, 'packages/site/package.json'),
+      JSON.stringify({ name: '@fixture/site', dependencies: { astro: '7.0.0' } }),
+    );
+    await writeFile(
+      join(withoutAstro, 'packages/shared/package.json'),
+      JSON.stringify({
+        name: '@fixture/shared',
+        dependencies: { 'astro:content': '1.0.0', '@types/astro': '1.0.0' },
+      }),
+    );
+    await writeFile(
+      join(withoutAstro, 'packages/shared/tsconfig.json'),
+      JSON.stringify({ compilerOptions: { paths: { 'astro:*': ['./src/fake.ts'] } } }),
+    );
+    await writeFile(
+      join(withoutAstro, 'packages/shared/src/fake.ts'),
+      'export const fake = 1;\n',
+    );
+    await writeFile(
+      join(withoutAstro, 'packages/shared/src/uses-astro.ts'),
+      `
+        import { getCollection } from 'astro:content';
+        import type { CollectionKey } from 'astro:content';
+        export type { CollectionKey };
+        export { getCollection };
+      `,
+    );
+    const refused = await findImportBoundaryViolations([
+      join(withoutAstro, 'packages/shared'),
+    ]);
+    expect(refused).toHaveLength(2);
+    expect(refused.every((v) => v.packageName === 'astro')).toBe(true);
+    expect(refused.every((v) => v.specifier === 'astro:content')).toBe(true);
+    const missingCli = await runProcess(
+      [process.execPath, cli, 'imports', join(withoutAstro, 'packages/shared')],
+      withoutAstro,
+    );
+    expect(missingCli.exitCode).toBe(1);
+    expect(missingCli.stderr).toContain(
+      "astro is not declared in packages/shared/package.json (import 'astro:content')",
+    );
+  });
 });
 
 describe('the import boundary refuses what it cannot read', () => {

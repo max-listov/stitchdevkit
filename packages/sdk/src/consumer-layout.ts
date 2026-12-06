@@ -2,7 +2,10 @@ import { readdir, readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
 import { isMissing, readdirOrEmpty } from './fs-presence.ts';
-import { RELEASE_RUNNER_PATH, releaseProjectModule } from './release-project-modules.ts';
+import {
+  RELEASE_RUNNER_PATH,
+  resolveReleaseProjectModule,
+} from './release-project-modules.ts';
 import { codeWithoutComments } from './source-comments.ts';
 
 /**
@@ -63,13 +66,21 @@ export async function classifyReleaseEngineLayout(input: {
           ? 'declaration'
           : 'custom';
   const hasReleasePrepare = Boolean(input.rootScripts['release:prepare']);
-  const hasCanonicalRunner = await Bun.file(
-    path.join(input.consumerRoot, RELEASE_RUNNER_PATH),
-  ).exists();
-  const hasDeclaration = (await releaseProjectModule(input.consumerRoot)) !== null;
-  const hasReleasePackage = await Bun.file(
-    path.join(input.consumerRoot, 'scripts/release/package.json'),
-  ).exists();
+  const resolved = await resolveReleaseProjectModule(input.consumerRoot);
+  const hasDeclaration = resolved.status === 'found';
+  const declarationDir =
+    resolved.status === 'found'
+      ? path.dirname(resolved.module)
+      : path.dirname(RELEASE_RUNNER_PATH);
+  const declarationRunnerPath = path.posix.join(declarationDir, 'runner.ts');
+  const hasCanonicalRunner =
+    (await Bun.file(path.join(input.consumerRoot, RELEASE_RUNNER_PATH)).exists()) ||
+    (declarationRunnerPath !== RELEASE_RUNNER_PATH &&
+      (await Bun.file(path.join(input.consumerRoot, declarationRunnerPath)).exists()));
+  const declarationPackagePath = path.posix.join(declarationDir, 'package.json');
+  const hasReleasePackage =
+    declarationDir !== '.' &&
+    (await Bun.file(path.join(input.consumerRoot, declarationPackagePath)).exists());
   const hasAnyMarker =
     releaseCheck !== 'missing' || hasReleasePrepare || hasCanonicalRunner;
   const missingPrerequisites =
@@ -77,9 +88,11 @@ export async function classifyReleaseEngineLayout(input: {
       ? [
           ...(hasDeclaration
             ? []
-            : ['scripts/release/project-config.ts or scripts/release/declaration.ts']),
+            : [
+                'scripts/release(s)/project-config.ts, scripts/release(s)/declaration.ts, or package.json stitchdevkit.releaseModule',
+              ]),
           ...(hasCanonicalRunner ? [`no ${RELEASE_RUNNER_PATH}`] : []),
-          ...(hasReleasePackage ? ['no scripts/release/package.json'] : []),
+          ...(hasReleasePackage ? [`no ${declarationPackagePath}`] : []),
         ]
       : [
           ...(releaseCheck === 'canonical' ? [] : ['canonical release:check']),

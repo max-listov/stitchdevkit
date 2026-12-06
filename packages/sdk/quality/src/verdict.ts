@@ -2,6 +2,7 @@ import path from 'node:path';
 import packageMetadata from '../../package.json' with { type: 'json' };
 import { lstatOrNull } from '../../src/fs-presence.ts';
 import { DEVKIT_PACKAGE_NAME } from '../../src/package-identity.ts';
+import { resolveReleaseProjectModule } from '../../src/release-project-modules.ts';
 import { readPassport } from './passport.ts';
 import { PASSPORT_FILE } from './passport-schema.ts';
 import {
@@ -117,13 +118,25 @@ export async function evaluateQuality(input: { root: string }): Promise<QualityV
   }
   const declaration = policyFromDeclaration(declared);
   const scannedSet = new Set(files);
-  const releaseScriptsDir = path.join(root, 'scripts', 'release');
-  const releaseScriptsStat = await lstatOrNull(releaseScriptsDir);
-  const extraReleaseFiles = releaseScriptsStat?.isDirectory()
-    ? (await collectSourceFiles([releaseScriptsDir], { policySources: true }))
-        .filter((file) => !scannedSet.has(file))
-        .sort()
-    : [];
+  const extraReleaseRoots: string[] = [];
+  for (const relDir of ['scripts/release', 'scripts/releases']) {
+    const dir = path.join(root, relDir);
+    if ((await lstatOrNull(dir))?.isDirectory()) extraReleaseRoots.push(dir);
+  }
+  const extraReleaseSet = new Set<string>();
+  if (extraReleaseRoots.length > 0) {
+    for (const file of await collectSourceFiles(extraReleaseRoots, {
+      policySources: true,
+    })) {
+      if (!scannedSet.has(file)) extraReleaseSet.add(file);
+    }
+  }
+  const resolvedReleaseModule = await resolveReleaseProjectModule(root);
+  if (resolvedReleaseModule.status === 'found') {
+    const modulePath = path.join(root, resolvedReleaseModule.module);
+    if (!scannedSet.has(modulePath)) extraReleaseSet.add(modulePath);
+  }
+  const extraReleaseFiles = [...extraReleaseSet].sort();
   const semanticFindings = [
     ...findSemanticFindings(files, { root, strictSignals }),
     ...findCalendarVersionZoneFindings(extraReleaseFiles),

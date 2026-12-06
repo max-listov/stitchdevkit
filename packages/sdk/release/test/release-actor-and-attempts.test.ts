@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { randomUUID } from 'node:crypto';
-import { chmod, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, readFile, symlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { requireProcess } from '../../../../test/fixtures/run-process.ts';
@@ -677,6 +677,224 @@ describe('ReleaseActor parsing and resolution', () => {
       clock: () => 0,
     });
     expect(explicitSeen).toEqual([explicitActor, explicitActor]);
+  });
+
+  test('reads the latest Antigravity CLI model from bounded transcript.jsonl tail while preserving precedence and failing open on unsafe inputs', async () => {
+    const dir = await tempRoot('actor-antigravity-transcript-');
+    const convId = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
+    const transcriptFile = path.join(
+      dir,
+      'brain',
+      convId,
+      '.system_generated',
+      'logs',
+      'transcript.jsonl',
+    );
+    await mkdir(path.dirname(transcriptFile), { recursive: true });
+    await writeFile(
+      transcriptFile,
+      [
+        JSON.stringify({ type: 'USER_INPUT', source: 'USER', content: 'start' }),
+        JSON.stringify({
+          type: 'PLANNER_RESPONSE',
+          source: 'MODEL',
+          model: 'model-initial',
+        }),
+        '{malformed-json-line',
+        JSON.stringify({
+          type: 'PLANNER_RESPONSE',
+          source: 'MODEL',
+          model: 'model-switched-latest',
+        }),
+        JSON.stringify({ type: 'GENERIC', source: 'TOOL', content: 'done' }),
+      ].join('\n'),
+    );
+
+    const baseEnv = {
+      ANTIGRAVITY_APP_DATA_DIR: dir,
+      ANTIGRAVITY_CONVERSATION_ID: convId,
+    };
+    expect(resolveReleaseActor({ env: baseEnv, isInteractiveTty: false })).toEqual({
+      kind: 'agent',
+      harness: 'Antigravity',
+      model: 'model-switched-latest',
+      address: convId,
+      title: null,
+    });
+    expect(
+      await resolveReleaseActorAsync({ env: baseEnv, isInteractiveTty: false }),
+    ).toEqual({
+      kind: 'agent',
+      harness: 'Antigravity',
+      model: 'model-switched-latest',
+      address: convId,
+      title: null,
+    });
+
+    /* Bounded tail > 512 KiB with multibyte UTF-8 characters near the window cut still extracts the latest model. */
+    const largeId = '11111111-2222-4333-8444-555555555555';
+    const largeFile = path.join(
+      dir,
+      'brain',
+      largeId,
+      '.system_generated',
+      'logs',
+      'transcript.jsonl',
+    );
+    await mkdir(path.dirname(largeFile), { recursive: true });
+    const padding = `${JSON.stringify({ type: 'GENERIC', payload: '€'.repeat(1024) })}\n`;
+    const bigHeader = padding.repeat(300);
+    await writeFile(
+      largeFile,
+      `${JSON.stringify({ type: 'PLANNER_RESPONSE', model: 'model-old-head' })}\n${bigHeader}${JSON.stringify({ type: 'PLANNER_RESPONSE', model: 'model-tail-winner' })}\n`,
+    );
+    expect(
+      await resolveReleaseActorAsync({
+        env: { ANTIGRAVITY_APP_DATA_DIR: dir, AGY_CONVERSATION_ID: largeId },
+        isInteractiveTty: false,
+      }),
+    ).toEqual({
+      kind: 'agent',
+      harness: 'Antigravity',
+      model: 'model-tail-winner',
+      address: largeId,
+      title: null,
+    });
+
+    /* Precedence: explicit, DEVKIT_RELEASE_ACTOR, DEVKIT_RELEASE_MODEL, STITCHMUX_MODEL, session file and whois beat transcript. */
+    expect(
+      await resolveReleaseActorAsync({
+        explicit: 'harness=Antigravity,model=explicit-model',
+        env: baseEnv,
+        isInteractiveTty: false,
+      }),
+    ).toMatchObject({ model: 'explicit-model' });
+    expect(
+      await resolveReleaseActorAsync({
+        env: { ...baseEnv, DEVKIT_RELEASE_ACTOR: 'harness=Antigravity,model=actor-env' },
+        isInteractiveTty: false,
+      }),
+    ).toMatchObject({ model: 'actor-env' });
+    expect(
+      await resolveReleaseActorAsync({
+        env: { ...baseEnv, DEVKIT_RELEASE_MODEL: 'release-model-env' },
+        isInteractiveTty: false,
+      }),
+    ).toMatchObject({ model: 'release-model-env' });
+    expect(
+      await resolveReleaseActorAsync({
+        env: { ...baseEnv, STITCHMUX_MODEL: 'mux-model-env' },
+        isInteractiveTty: false,
+      }),
+    ).toMatchObject({ model: 'mux-model-env' });
+    const sessionFile = path.join(dir, 'mux-session.json');
+    await writeFile(
+      sessionFile,
+      JSON.stringify({
+        harness: 'Antigravity',
+        model: 'session-file-model',
+        address: 'node-a:ag-session',
+        title: 'AG',
+      }),
+    );
+    expect(
+      await resolveReleaseActorAsync({
+        env: { ...baseEnv, STITCHMUX_SESSION_FILE: sessionFile },
+        isInteractiveTty: false,
+      }),
+    ).toMatchObject({ model: 'session-file-model' });
+    expect(
+      await resolveReleaseActorAsync({
+        env: { ...baseEnv, STITCHMUX_SESSION: 'ag-session' },
+        queryMuxWhois: async () => ({
+          harness: 'Antigravity',
+          model: 'whois-model',
+          address: 'node-a:ag-session',
+          title: 'AG',
+        }),
+        isInteractiveTty: false,
+      }),
+    ).toMatchObject({ model: 'whois-model' });
+
+    /* Under StitchMux: Antigravity falls back to transcript when whois lacks model, but another harness never inherits Antigravity's model. */
+    expect(
+      await resolveReleaseActorAsync({
+        env: { ...baseEnv, STITCHMUX_SESSION: 'ag-session' },
+        queryMuxWhois: async () => ({
+          harness: 'Antigravity',
+          model: null,
+          address: 'node-a:ag-session',
+          title: 'AG',
+        }),
+        isInteractiveTty: false,
+      }),
+    ).toEqual({
+      kind: 'agent',
+      harness: 'Antigravity',
+      model: 'model-switched-latest',
+      address: 'node-a:ag-session',
+      title: 'AG',
+    });
+    expect(
+      await resolveReleaseActorAsync({
+        env: { ...baseEnv, STITCHMUX_SESSION: 'other-session' },
+        queryMuxWhois: async () => ({
+          harness: 'Claude Code',
+          model: null,
+          address: 'node-a:other-session',
+          title: 'Claude',
+        }),
+        isInteractiveTty: false,
+      }),
+    ).toEqual({
+      kind: 'agent',
+      harness: 'Claude Code',
+      model: null,
+      address: 'node-a:other-session',
+      title: 'Claude',
+    });
+
+    /* Negative controls: absent file, empty/corrupt file, symlink, traversal, relative dir, control chars, invalid primary ID never throw or leak. */
+    const symlinkId = '22222222-2222-4333-8444-555555555555';
+    const symlinkLogs = path.join(dir, 'brain', symlinkId, '.system_generated', 'logs');
+    await mkdir(symlinkLogs, { recursive: true });
+    await symlink(transcriptFile, path.join(symlinkLogs, 'transcript.jsonl'));
+
+    const emptyId = '33333333-2222-4333-8444-555555555555';
+    const emptyFile = path.join(
+      dir,
+      'brain',
+      emptyId,
+      '.system_generated',
+      'logs',
+      'transcript.jsonl',
+    );
+    await mkdir(path.dirname(emptyFile), { recursive: true });
+    await writeFile(emptyFile, '{"type":"GENERIC"}\n{broken\n');
+
+    const negativeEnvs: Array<Record<string, string>> = [
+      { ANTIGRAVITY_APP_DATA_DIR: dir, ANTIGRAVITY_CONVERSATION_ID: 'missing-id' },
+      { ANTIGRAVITY_APP_DATA_DIR: dir, ANTIGRAVITY_CONVERSATION_ID: symlinkId },
+      { ANTIGRAVITY_APP_DATA_DIR: dir, ANTIGRAVITY_CONVERSATION_ID: emptyId },
+      { ANTIGRAVITY_APP_DATA_DIR: dir, ANTIGRAVITY_CONVERSATION_ID: '../escape' },
+      { ANTIGRAVITY_APP_DATA_DIR: dir, ANTIGRAVITY_CONVERSATION_ID: 'a/b' },
+      { ANTIGRAVITY_APP_DATA_DIR: dir, ANTIGRAVITY_CONVERSATION_ID: '.' },
+      { ANTIGRAVITY_APP_DATA_DIR: 'relative/path', ANTIGRAVITY_CONVERSATION_ID: convId },
+      { ANTIGRAVITY_APP_DATA_DIR: `${dir}\n`, ANTIGRAVITY_CONVERSATION_ID: convId },
+      {
+        ANTIGRAVITY_APP_DATA_DIR: dir,
+        ANTIGRAVITY_CONVERSATION_ID: '../bad',
+        AGY_CONVERSATION_ID: convId,
+      },
+    ];
+    for (const env of negativeEnvs) {
+      const resolved = await resolveReleaseActorAsync({ env, isInteractiveTty: false });
+      expect(resolved.kind).toBe('agent');
+      if (resolved.kind === 'agent') {
+        expect(resolved.harness).toBe('Antigravity');
+        expect(resolved.model).toBeNull();
+      }
+    }
   });
 });
 

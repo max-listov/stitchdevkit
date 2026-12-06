@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { mkdir, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { inspectTypeScriptCoverage } from '../src/typescript-coverage.ts';
@@ -132,5 +132,144 @@ describe('every TypeScript file under the scan roots is typechecked by a tsconfi
       configs: [],
       findings: [],
     });
+  });
+
+  test('passes --runExternalCode iff effective contentMappers is non-empty across direct, extended, package-exports and diamond configs', async () => {
+    /**
+     * Stand-in TS 7 compiler: logs each invocation, enforces TS18068 when effective contentMappers
+     * needs --runExternalCode, enforces TS5023 when --runExternalCode is passed without mappers,
+     * and fails closed on broken mappers or malformed configs even when --runExternalCode is passed.
+     */
+    async function installContentMapperTsc(
+      root: string,
+      options: { expectFlag: boolean; brokenMapper?: boolean } = { expectFlag: true },
+    ): Promise<string> {
+      const logFile = path.join(root, '.tsc-args.log');
+      const scriptFile = path.join(root, '.tsc-runner.mjs');
+      const binFile = path.join(root, 'node_modules/.bin/tsc');
+      await mkdir(path.dirname(binFile), { recursive: true });
+      await writeFile(
+        scriptFile,
+        `import { appendFileSync } from 'node:fs';
+import path from 'node:path';
+const args = process.argv.slice(2);
+appendFileSync(${JSON.stringify(logFile)}, JSON.stringify(args) + '\\n');
+const hasFlag = args.includes('--runExternalCode');
+const expectFlag = ${JSON.stringify(options.expectFlag)};
+const brokenMapper = ${JSON.stringify(options.brokenMapper ?? false)};
+if (brokenMapper) {
+  console.log("tsconfig.json(1,1): error TS18075: The content mapper package '@missing/mapper' could not be resolved.");
+  process.exit(1);
+}
+if (expectFlag && !hasFlag) {
+  console.log("tsconfig.json(1,1): error TS18068: Content mappers require the '--runExternalCode' command line flag to be enabled.");
+  process.exit(1);
+}
+if (!expectFlag && hasFlag) {
+  console.log("error TS5023: Unknown compiler option '--runExternalCode'.");
+  process.exit(1);
+}
+console.log(path.resolve(process.cwd(), 'src/index.ts'));
+`,
+      );
+      await writeFile(
+        binFile,
+        `#!/bin/sh\nexec "${process.execPath}" "${scriptFile}" "$@"\n`,
+      );
+      await chmod(binFile, 0o755);
+      return logFile;
+    }
+
+    const mapper = [{ package: '@example/content-mapper', extensions: ['.astro'] }];
+
+    /* Direct contentMappers in tsconfig.json passes --runExternalCode. */
+    const direct = await tree({
+      'src/index.ts': SOURCE,
+      'tsconfig.json': config({ include: ['src/**/*.ts'], contentMappers: mapper }),
+    });
+    const directLog = await installContentMapperTsc(direct, { expectFlag: true });
+    expect(await inspectTypeScriptCoverage(direct, ['src'])).toEqual({
+      files: 1,
+      configs: ['tsconfig.json'],
+      findings: [],
+    });
+    expect(await readFile(directLog, 'utf8')).toContain('--runExternalCode');
+
+    /* Inherited via package.json exports and preserved across multi-extends [with-mapper, strict-only] + diamond. */
+    const inherited = await tree({
+      'src/index.ts': SOURCE,
+      'node_modules/@fixture/mapper-preset/package.json': config({
+        name: '@fixture/mapper-preset',
+        exports: {
+          './astro': './dist/astro.tsconfig.json',
+          '.': './index.js',
+        },
+      }),
+      'node_modules/@fixture/mapper-preset/index.js': 'export default {};\n',
+      'node_modules/@fixture/mapper-preset/dist/astro.tsconfig.json': config({
+        contentMappers: mapper,
+      }),
+      'configs/tsconfig.json': config({ extends: '@fixture/mapper-preset/astro' }),
+      'tsconfig.strict.json': config({ compilerOptions: { strict: true } }),
+      'tsconfig.mid-a.json': config({ extends: './configs' }),
+      'tsconfig.mid-b.json': config({
+        extends: ['./configs', './tsconfig.strict.json'],
+      }),
+      'tsconfig.json': config({
+        extends: ['./tsconfig.mid-a.json', './tsconfig.mid-b.json'],
+        include: ['src/**/*.ts'],
+      }),
+    });
+    const inheritedLog = await installContentMapperTsc(inherited, { expectFlag: true });
+    expect(await inspectTypeScriptCoverage(inherited, ['src'])).toEqual({
+      files: 1,
+      configs: ['tsconfig.json'],
+      findings: [],
+    });
+    expect(await readFile(inheritedLog, 'utf8')).toContain('--runExternalCode');
+
+    /* Child clearing inherited contentMappers with [] omits --runExternalCode (verified against live workspace tsc 7.0.2 too). */
+    const cleared = await tree({
+      'src/index.ts': SOURCE,
+      'tsconfig.base.json': config({ contentMappers: mapper }),
+      'tsconfig.clear.json': config({ contentMappers: [] }),
+      'tsconfig.json': config({
+        extends: ['./tsconfig.base.json', './tsconfig.clear.json'],
+        compilerOptions: { noEmit: true, types: [] },
+        include: ['src/**/*.ts'],
+      }),
+    });
+    await installContentMapperTsc(cleared, { expectFlag: false });
+    expect(await inspectTypeScriptCoverage(cleared, ['src'])).toEqual({
+      files: 1,
+      configs: ['tsconfig.json'],
+      findings: [],
+    });
+
+    /* Non-array contentMappers, empty extends string, and cyclic extends do not crash or pass --runExternalCode. */
+    const edge = await tree({
+      'src/index.ts': SOURCE,
+      'tsconfig.a.json': config({ extends: './tsconfig.b.json' }),
+      'tsconfig.b.json': config({ extends: './tsconfig.a.json' }),
+      'tsconfig.json': config({
+        extends: ['', './tsconfig.a.json', 'fs', '@fixture/missing-pkg'],
+        contentMappers: 'invalid',
+        include: ['src/**/*.ts'],
+      }),
+    });
+    const edgeLog = await installContentMapperTsc(edge, { expectFlag: false });
+    expect((await inspectTypeScriptCoverage(edge, ['src'])).findings).toEqual([]);
+    expect(await readFile(edgeLog, 'utf8')).not.toContain('--runExternalCode');
+
+    /* Negative control: broken contentMapper still fails closed even when --runExternalCode is passed. */
+    const broken = await tree({
+      'src/index.ts': SOURCE,
+      'tsconfig.json': config({ include: ['src/**/*.ts'], contentMappers: mapper }),
+    });
+    await installContentMapperTsc(broken, { expectFlag: true, brokenMapper: true });
+    const refused = await inspectTypeScriptCoverage(broken, ['src']);
+    expect(refused.findings).toHaveLength(2);
+    expect(refused.findings[0]).toContain('TS18075');
+    expect(refused.findings[1]).toContain('no tsconfig.json typechecks this file');
   });
 });

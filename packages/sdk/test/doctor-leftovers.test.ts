@@ -66,4 +66,90 @@ test('a passport that declares no directories to scan is named, and one that doe
   expect(await qualityPassportCheck(current)).toMatchObject({ status: 'passed' });
   /* A project with no passport has nothing to judge here. */
   expect(await qualityPassportCheck(await tempRoot('devkit-passport-'))).toBeNull();
+
+  /* Minimal public/client source passport (identity + presentation, no rules/layout/source) passes. */
+  const minimal = await tempRoot('devkit-passport-minimal-');
+  await writeFile(
+    path.join(minimal, '.passport.json'),
+    JSON.stringify({
+      schemaVersion: 1,
+      identity: {
+        repositoryId: 'example/client-app',
+        project: 'client-app',
+        productName: 'Example Client App',
+      },
+      presentation: {
+        version: 1,
+        icon: 'heroicons:building-office-2',
+        asset: 'assets/brand/avatar.webp',
+      },
+    }),
+  );
+  const minimalCheck = await qualityPassportCheck(minimal);
+  expect(minimalCheck).toMatchObject({ id: 'quality-passport', status: 'passed' });
+  expect(minimalCheck?.detail).toContain('minimal identity/presentation passport');
+
+  /* Negative controls: own-private without rules.scan.roots, forbidden client-source policy, and invalid schema still fail blocking. */
+  const ownPrivate = await tempRoot('devkit-passport-own-private-');
+  await writeFile(
+    path.join(ownPrivate, '.passport.json'),
+    JSON.stringify({
+      schemaVersion: 1,
+      identity: {
+        repositoryId: 'example/internal-app',
+        policy: 'own-private',
+      },
+    }),
+  );
+  expect(await qualityPassportCheck(ownPrivate)).toMatchObject({
+    id: 'quality-passport',
+    status: 'failed',
+    blocking: true,
+  });
+
+  const forbiddenClientSource = await tempRoot('devkit-passport-client-source-');
+  await writeFile(
+    path.join(forbiddenClientSource, '.passport.json'),
+    JSON.stringify({
+      schemaVersion: 1,
+      identity: {
+        repositoryId: 'example/client-app',
+        policy: 'client-source',
+      },
+    }),
+  );
+  expect(await qualityPassportCheck(forbiddenClientSource)).toMatchObject({
+    id: 'quality-passport',
+    status: 'failed',
+    blocking: true,
+  });
+
+  const invalidMinimal = await tempRoot('devkit-passport-invalid-');
+  await writeFile(
+    path.join(invalidMinimal, '.passport.json'),
+    JSON.stringify({
+      schemaVersion: 1,
+      identity: { repositoryId: '' },
+    }),
+  );
+  expect(await qualityPassportCheck(invalidMinimal)).toMatchObject({
+    id: 'quality-passport',
+    status: 'failed',
+    blocking: true,
+  });
+
+  const unknownKeyMinimal = await tempRoot('devkit-passport-unknown-key-');
+  await writeFile(
+    path.join(unknownKeyMinimal, '.passport.json'),
+    JSON.stringify({
+      schemaVersion: 1,
+      identity: { repositoryId: 'example/client-app' },
+      unexpectedKey: true,
+    }),
+  );
+  expect(await qualityPassportCheck(unknownKeyMinimal)).toMatchObject({
+    id: 'quality-passport',
+    status: 'failed',
+    blocking: true,
+  });
 });

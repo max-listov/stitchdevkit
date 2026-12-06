@@ -376,6 +376,209 @@ describe('self accountability', () => {
     expect((await judged()).map((check) => check.id)).not.toContain('release-engine');
   });
 
+  test('devkit-doctor recognizes scripts/releases/, stitchdevkit.releaseModule, and checks single-version CalVer for applications', async () => {
+    /* 1. scripts/releases/project-config.ts is recognized, fails when observation is disabled, and passes when clean CalVer. */
+    const plural = await accountabilityConsumer();
+    await mkdir(path.join(plural.root, 'scripts/releases'), { recursive: true });
+    await mkdir(path.join(plural.root, 'packages/backend'), { recursive: true });
+    const rootManifestPath = path.join(plural.root, 'package.json');
+    const rootManifest = JSON.parse(await readFile(rootManifestPath, 'utf8'));
+    await writeFile(
+      rootManifestPath,
+      JSON.stringify({
+        ...rootManifest,
+        version: '2026.12.06.1',
+        workspaces: ['packages/*'],
+      }),
+    );
+    await writeFile(
+      path.join(plural.root, 'packages/backend/package.json'),
+      JSON.stringify({ name: '@example/backend', private: true, version: '0.1.0' }),
+    );
+    const pluralConfig = path.join(plural.root, 'scripts/releases/project-config.ts');
+    await writeFile(
+      pluralConfig,
+      `export const releaseProject = ${JSON.stringify({
+        id: 'plural-app',
+        observation: { enabled: false },
+        runtimeManifest: {},
+        hostApps: { enabled: true },
+        productRelease: {
+          unit: {
+            id: 'plural-app',
+            kind: 'application',
+            versionStrategy: { kind: 'calendar', timeZone: 'UTC' },
+          },
+        },
+      })};\n`,
+    );
+    const first = await doctorConsumer(keyed(plural));
+    expect(first.checks.map((c) => c.id)).not.toContain('release-engine');
+    expect(first.checks).toContainEqual(
+      expect.objectContaining({
+        id: 'release-observation',
+        status: 'failed',
+      }),
+    );
+    expect(first.checks).toContainEqual(
+      expect.objectContaining({
+        id: 'application-versioning',
+        status: 'failed',
+        detail: expect.stringContaining('packages/backend/package.json'),
+      }),
+    );
+
+    /* Removing duplicate version from private sub-package and enabling observation turns checks green. */
+    await writeFile(
+      path.join(plural.root, 'packages/backend/package.json'),
+      JSON.stringify({ name: '@example/backend', private: true }),
+    );
+    await writeFile(
+      pluralConfig,
+      `export const releaseProject = ${JSON.stringify({
+        id: 'plural-app',
+        observation: { enabled: true },
+        runtimeManifest: {},
+        hostApps: { enabled: true },
+        productRelease: {
+          unit: {
+            id: 'plural-app',
+            kind: 'application',
+            versionStrategy: { kind: 'calendar', timeZone: 'UTC' },
+          },
+        },
+      })};\n`,
+    );
+    const clean = await doctorConsumer(keyed(plural));
+    expect(clean.checks).toContainEqual(
+      expect.objectContaining({ id: 'release-observation', status: 'passed' }),
+    );
+    expect(clean.checks).toContainEqual(
+      expect.objectContaining({ id: 'application-versioning', status: 'passed' }),
+    );
+
+    /* SemVer application without versionStrategy: calendar emits an advisory warning. */
+    await writeFile(
+      pluralConfig,
+      `export const releaseProject = ${JSON.stringify({
+        id: 'plural-app',
+        observation: { enabled: true },
+        runtimeManifest: {},
+        hostApps: { enabled: true },
+        productRelease: {
+          unit: { id: 'plural-app', kind: 'application' },
+        },
+      })};\n`,
+    );
+    const semverWarn = await doctorConsumer(keyed(plural));
+    expect(semverWarn.checks).toContainEqual(
+      expect.objectContaining({
+        id: 'application-versioning',
+        status: 'warning',
+        blocking: false,
+      }),
+    );
+
+    /* 2. Explicit package.json stitchdevkit.releaseModule works (nested and root-level), and invalid/missing/symlink-escaping values fail closed without convention fallback. */
+    const custom = await accountabilityConsumer();
+    await mkdir(path.join(custom.root, 'deploy/config'), { recursive: true });
+    await writeFile(
+      path.join(custom.root, 'deploy/config/release.ts'),
+      `export const releaseProject = ${JSON.stringify({
+        id: 'custom-entry-app',
+        observation: { enabled: true },
+        runtimeManifest: {},
+        hostApps: { enabled: true },
+      })};\n`,
+    );
+    const customManifestPath = path.join(custom.root, 'package.json');
+    const customManifest = JSON.parse(await readFile(customManifestPath, 'utf8'));
+    await writeFile(
+      customManifestPath,
+      JSON.stringify({
+        ...customManifest,
+        stitchdevkit: { releaseModule: 'deploy/config/release.ts' },
+      }),
+    );
+    const customOk = await doctorConsumer(keyed(custom));
+    expect(customOk.checks).toContainEqual(
+      expect.objectContaining({ id: 'release-observation', status: 'passed' }),
+    );
+
+    /* Root-level releaseModule ("release.ts") must NOT collide with root package.json or scan the whole repo. */
+    await writeFile(
+      path.join(custom.root, 'release.ts'),
+      `export const releaseProject = ${JSON.stringify({
+        id: 'root-entry-app',
+        observation: { enabled: true },
+        runtimeManifest: {},
+        hostApps: { enabled: true },
+      })};\n`,
+    );
+    await writeFile(
+      customManifestPath,
+      JSON.stringify({
+        ...customManifest,
+        scripts: { ...customManifest.scripts, 'release:check': 'devkit-release check' },
+        stitchdevkit: { releaseModule: 'release.ts' },
+      }),
+    );
+    const rootLevelOk = await doctorConsumer(keyed(custom));
+    expect(rootLevelOk.checks).toContainEqual(
+      expect.objectContaining({ id: 'release-observation', status: 'passed' }),
+    );
+    expect(
+      rootLevelOk.checks.find((check) => check.id === 'layout-release-engine-partial'),
+    ).toBeUndefined();
+
+    /* Invalid releaseModule fails closed even when a conventional scripts/release/project-config.ts exists. */
+    await mkdir(path.join(custom.root, 'scripts/release'), { recursive: true });
+    await writeFile(
+      path.join(custom.root, 'scripts/release/project-config.ts'),
+      `export const releaseProject = ${JSON.stringify({
+        id: 'fallback-should-not-win',
+        observation: { enabled: true },
+        runtimeManifest: {},
+        hostApps: { enabled: true },
+      })};\n`,
+    );
+    await writeFile(
+      customManifestPath,
+      JSON.stringify({
+        ...customManifest,
+        stitchdevkit: { releaseModule: '../outside.ts' },
+      }),
+    );
+    const customBad = await doctorConsumer(keyed(custom));
+    expect(customBad.checks).toContainEqual(
+      expect.objectContaining({
+        id: 'release-engine',
+        status: 'failed',
+        blocking: true,
+      }),
+    );
+
+    /* Symlink inside repo resolving outside repo root is refused fail-closed via realpath. */
+    const outsideTarget = path.join(custom.workspaceRoot, 'escaped-release.ts');
+    await writeFile(outsideTarget, 'export const releaseProject = {};\n');
+    await symlink(outsideTarget, path.join(custom.root, 'deploy/escape.ts'));
+    await writeFile(
+      customManifestPath,
+      JSON.stringify({
+        ...customManifest,
+        stitchdevkit: { releaseModule: 'deploy/escape.ts' },
+      }),
+    );
+    const symlinkBad = await doctorConsumer(keyed(custom));
+    expect(symlinkBad.checks).toContainEqual(
+      expect.objectContaining({
+        id: 'release-engine',
+        status: 'failed',
+        blocking: true,
+      }),
+    );
+  });
+
   test('refuses a tracked attestation and names the file', async () => {
     const value = await accountabilityConsumer();
     const activeSha = 'e'.repeat(40);

@@ -234,11 +234,27 @@ export function releaseDeployConfigOf(
     throw new Error(
       'a runner generated from the declaration takes the canonical runner path; it cannot be combined with a runner override',
     );
-  const { normalized, entrypoint } = resolveRunnerPath(projectRoot, options?.runner);
+  const generatedRunnerRelative =
+    options?.generatedRunner === undefined
+      ? undefined
+      : path
+          .relative(
+            path.resolve(projectRoot),
+            path.join(path.dirname(options.generatedRunner.declaration), 'runner.ts'),
+          )
+          .replaceAll('\\', '/');
+  const { normalized, entrypoint } = resolveRunnerPath(
+    projectRoot,
+    generatedRunnerRelative ?? options?.runner,
+  );
+  const artifactRoot =
+    options?.generatedRunner !== undefined && options.artifactRoot === undefined
+      ? path.join(path.resolve(projectRoot), RELEASE_ARTIFACT_DIRECTORY)
+      : resolveArtifactRoot(projectRoot, normalized, options?.artifactRoot);
   return defineReleaseDeployConfig({
     project: release.project,
     projectRoot,
-    artifactRoot: resolveArtifactRoot(projectRoot, normalized, options?.artifactRoot),
+    artifactRoot,
     runnerEntrypoint: entrypoint,
     ...(options?.generatedRunner ? { generatedRunner: options.generatedRunner } : {}),
     componentGraph: ComponentGraphSchema.parse(release.componentGraph),

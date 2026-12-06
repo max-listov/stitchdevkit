@@ -213,6 +213,49 @@ describe('devkit-release', () => {
     expect(lines.join('\n')).toContain('Usage: devkit-release <command> [options]');
   });
 
+  test('resolves scripts/releases/declaration.ts and stops on an invalid stitchdevkit.releaseModule', async () => {
+    const plural = await tempRoot('devkit-release-plural-');
+    await mkdir(path.join(plural, 'scripts/releases'), { recursive: true });
+    await writeFile(
+      path.join(plural, 'scripts/releases/declaration.ts'),
+      'export const marker = 1;\n',
+    );
+    await mkdir(path.join(plural, 'node_modules'), { recursive: true });
+    await symlink(
+      devkitPackageRoot,
+      path.join(plural, 'node_modules/stitchdevkit'),
+      'dir',
+    );
+    const lines: string[] = [];
+    await runDevkitRelease({
+      cwd: plural,
+      args: ['--help'],
+      program: CLI,
+      write: (line) => lines.push(line),
+      devkit: { verify: async () => ({ version: devkitVersion() }) },
+    });
+    expect(lines.join('\n')).toContain('Usage: devkit-release <command> [options]');
+
+    // A parent directory with a valid declaration must NOT mask an invalid stitchdevkit.releaseModule in a child package.
+    const child = path.join(plural, 'child-app');
+    await mkdir(child, { recursive: true });
+    await writeFile(
+      path.join(child, 'package.json'),
+      JSON.stringify({
+        name: 'child-app',
+        stitchdevkit: { releaseModule: '../escape.ts' },
+      }),
+    );
+    await expect(
+      runDevkitRelease({
+        cwd: child,
+        args: ['check'],
+        program: CLI,
+        devkit: { verify: async () => ({ version: devkitVersion() }) },
+      }),
+    ).rejects.toThrow('release-declaration-missing');
+  });
+
   test('refuses a project with its own runner file, and a declaration that names one', async () => {
     const owned = await project({ install: 'root' });
     await writeFile(path.join(owned.root, 'scripts/release/runner.ts'), '// own\n');

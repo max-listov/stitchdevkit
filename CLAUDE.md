@@ -190,7 +190,7 @@ intent, which is what lifts a consumer's `requires: work-item` wait. The stages 
 | `npm` | dispatches `.github/workflows/npm-publish.yml` on the tag and waits for it |
 | `verify` | the assets downloaded from GitHub verify under the pinned key, and npm serves the same archive with provenance from the tag |
 | `publish-release` | makes the draft the public, latest release |
-| `node-update` | `devkit update` on this node; its failure is reported and the release stands. A dev build of this version is restored to the signed release first; any other hold stops it, and the release says so before its first stage |
+| `node-update` | `devkit update` on this node with bounded retries when GitHub `/releases/latest` briefly serves a cached prior version; its failure is reported and the release stands. A dev build of this version is restored to the signed release first; any other hold stops it, and the release says so before its first stage |
 
 Every stage passes over what an earlier run already did, so a release that stopped is run again
 from the top with the same command, once the cause is fixed. Each stage also runs alone as

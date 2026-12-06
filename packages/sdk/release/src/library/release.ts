@@ -16,6 +16,7 @@ import {
   type PublicationConductorJournal,
 } from '../publication/conductor.ts';
 import { defaultPublicationRoot } from '../publication/observe-cli.ts';
+import { assertPublicationProjectMatchesRepository } from '../publication/project-id-guard.ts';
 import { resolveReleaseActorAsync } from '../release/actor-resolve.ts';
 import {
   ReleaseContentSourceUnavailableError,
@@ -461,6 +462,13 @@ export async function runLibraryRelease(
       tagNames: tags.map((entry) => entry.name),
       repositoryId: declaration.forge.repository,
       ...(input.releaseContent === undefined ? {} : { explicit: input.releaseContent }),
+    });
+    await assertPublicationProjectMatchesRepository({
+      repositoryRoot: input.root,
+      projectId: declaration.journal.projectId,
+      sha,
+      repositoryId: declaration.forge.repository,
+      releaseContent,
     });
   } catch (error) {
     return { refusal: error instanceof Error ? error.message : String(error) };

@@ -1,8 +1,11 @@
 import { readFile, readlink } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
+import { PassportSchema } from '../quality/src/passport-schema.ts';
+import { inspectWorkspaceVersions } from '../quality/src/workspace-versions.ts';
 import type { LoadedReleaseContext } from './accountability/inspect.ts';
 import { metadataOutput } from './accountability/support.ts';
+import { readBoundedRegularFileOrNull } from './bounded-file.ts';
 import { classifyReleaseEngineLayout, inspectConsumerLayout } from './consumer-layout.ts';
 import { type DoctorCheck, fileState, unreadableReason } from './doctor-schema.ts';
 import { type Presence, presenceOf } from './fs-presence.ts';
@@ -14,7 +17,7 @@ import {
   PROJECT_CONFIG_MODULE,
   RELEASE_PROJECT_MODULES,
   RELEASE_RUNNER_PATH,
-  releaseProjectModule,
+  resolveReleaseProjectModule,
 } from './release-project-modules.ts';
 
 /**
@@ -33,7 +36,67 @@ export function missingDeclarationDetail(
 
 /** Reads the release project out of whichever form the module exports, in the consumer's own runtime. */
 const READ_RELEASE_PROJECT =
-  'const m=await import(process.argv[1]); const p=m.releaseProject??m.managedApplicationRelease?.project??m.staticSiteRelease?.project??m.releaseDeployConfig?.project; console.log(JSON.stringify({id:p?.id,observation:p?.observation,runtimeManifest:p?.runtimeManifest,hostApps:p?.hostApps,runtimeRoot:p?.runtimeRoot,hasAvailabilityMeasurement:p?.availabilityMeasurement!==undefined,availabilityMeasurementNotApplicable:typeof p?.availabilityMeasurementNotApplicable==="string"?p.availabilityMeasurementNotApplicable:undefined,targetBindingStrategy:p?.processActivation?.targetBindingStrategy,hasHttpSurface:(Array.isArray(p?.runtimeManifest?.routes)&&p.runtimeManifest.routes.length>0)||(Array.isArray(p?.runtimeManifest?.targets)&&p.runtimeManifest.targets.some((t)=>t?.kind==="static"))||(Array.isArray(p?.environmentNames?.ports)&&p.environmentNames.ports.length>0)||(Array.isArray(p?.processes)&&p.processes.some((pr)=>Array.isArray(pr?.portEnv)&&pr.portEnv.length>0))||(Array.isArray(p?.probes)&&p.probes.some((pr)=>pr?.phase==="public"))}))';
+  'const m=await import(process.argv[1]); const p=m.releaseProject??m.managedApplicationRelease?.project??m.staticSiteRelease?.project??m.releaseDeployConfig?.project; const u=p?.productRelease?.unit??m.productUnit; console.log(JSON.stringify({id:p?.id,observation:p?.observation,runtimeManifest:p?.runtimeManifest,hostApps:p?.hostApps,runtimeRoot:p?.runtimeRoot,hasAvailabilityMeasurement:p?.availabilityMeasurement!==undefined,availabilityMeasurementNotApplicable:typeof p?.availabilityMeasurementNotApplicable==="string"?p.availabilityMeasurementNotApplicable:undefined,targetBindingStrategy:p?.processActivation?.targetBindingStrategy,hasHttpSurface:(Array.isArray(p?.runtimeManifest?.routes)&&p.runtimeManifest.routes.length>0)||(Array.isArray(p?.runtimeManifest?.targets)&&p.runtimeManifest.targets.some((t)=>t?.kind==="static"))||(Array.isArray(p?.environmentNames?.ports)&&p.environmentNames.ports.length>0)||(Array.isArray(p?.processes)&&p.processes.some((pr)=>Array.isArray(pr?.portEnv)&&pr.portEnv.length>0))||(Array.isArray(p?.probes)&&p.probes.some((pr)=>pr?.phase==="public")),productUnit:u&&typeof u==="object"?{kind:typeof u.kind==="string"?u.kind:undefined,versionStrategyKind:typeof u.versionStrategy?.kind==="string"?u.versionStrategy.kind:null}:undefined}))';
+
+/**
+ * Checks single-version CalVer compliance for `kind: "application"` release units: private
+ * workspace sub-packages must not carry duplicate `"version"` fields, and applications without
+ * `versionStrategy: { kind: "calendar" }` surface an explicit advisory warning.
+ */
+async function applicationVersioningCheck(input: {
+  root: string;
+  versionStrategyKind: string | null;
+}): Promise<DoctorCheck> {
+  const rawPassport = await readBoundedRegularFileOrNull(
+    path.join(input.root, '.passport.json'),
+  );
+  const parsedPassport =
+    rawPassport === null ? null : PassportSchema.safeParse(parseJsonOrNull(rawPassport));
+  const passport = parsedPassport?.success ? parsedPassport.data : null;
+  let workspaceFindings: string[];
+  try {
+    const report = await inspectWorkspaceVersions({ root: input.root, passport });
+    workspaceFindings = report.findings.map((finding) => finding.detail);
+  } catch (error) {
+    return {
+      id: 'application-versioning',
+      status: 'failed',
+      blocking: false,
+      detail: `cannot inspect workspace package versions for application unit: ${error instanceof Error ? error.message : String(error)}`,
+    };
+  }
+  const calendarWarning =
+    input.versionStrategyKind === 'calendar'
+      ? null
+      : 'application release unit does not declare versionStrategy: { kind: "calendar", timeZone: "UTC" }';
+  if (workspaceFindings.length > 0) {
+    const parts = [
+      ...workspaceFindings,
+      ...(calendarWarning === null ? [] : [calendarWarning]),
+    ];
+    return {
+      id: 'application-versioning',
+      status: 'failed',
+      blocking: false,
+      detail: parts.join('; '),
+    };
+  }
+  if (calendarWarning !== null) {
+    return {
+      id: 'application-versioning',
+      status: 'warning',
+      blocking: false,
+      detail: calendarWarning,
+    };
+  }
+  return {
+    id: 'application-versioning',
+    status: 'passed',
+    blocking: false,
+    detail:
+      'application uses calendar versioning with a single root version across workspace packages',
+  };
+}
 
 /** What a failed node-catalog check says, from how the catalog read ended and what it held. */
 export function catalogRowDetail(input: {
@@ -63,7 +126,17 @@ export async function operationalChecks(
    * report each declaration separately; a missing manifest is not disguised as
    * a successful dependency adoption.
    */
-  const module = await releaseProjectModule(root);
+  const resolvedModule = await resolveReleaseProjectModule(root);
+  if (resolvedModule.status === 'invalid') {
+    checks.push({
+      id: 'release-engine',
+      status: 'failed',
+      blocking: true,
+      detail: `package.json stitchdevkit.releaseModule (${resolvedModule.configured}) is invalid: ${resolvedModule.reason}`,
+    });
+    return checks;
+  }
+  const module = resolvedModule.status === 'found' ? resolvedModule.module : null;
   const operationalRead =
     module === null
       ? null
@@ -85,6 +158,13 @@ export async function operationalChecks(
             availabilityMeasurementNotApplicable: z.string().trim().min(1).optional(),
             targetBindingStrategy: TargetBindingStrategySchema.optional(),
             hasHttpSurface: z.boolean().optional(),
+            productUnit: z
+              .object({
+                kind: z.string().optional(),
+                versionStrategyKind: z.string().nullable().optional(),
+              })
+              .loose()
+              .optional(),
           })
           .loose()
           .safeParse(parseJsonOrNull(operationalRead.output));
@@ -148,6 +228,14 @@ export async function operationalChecks(
         blocking: verdict.status === 'failed',
         detail: verdict.detail,
       });
+      if (operational.data.productUnit?.kind === 'application') {
+        checks.push(
+          await applicationVersioningCheck({
+            root,
+            versionStrategyKind: operational.data.productUnit.versionStrategyKind ?? null,
+          }),
+        );
+      }
     }
   }
   if (operational?.success && operational.data.runtimeRoot) {
@@ -274,11 +362,16 @@ export async function layoutChecks(input: {
 }): Promise<DoctorCheck[]> {
   const { root, installRoots, rootScripts, loaded, currentVersion } = input;
   const checks: DoctorCheck[] = [];
+  const resolvedModule = await resolveReleaseProjectModule(root);
+  const declarationDirectory =
+    resolvedModule.status === 'found'
+      ? path.dirname(resolvedModule.module)
+      : path.dirname(RELEASE_RUNNER_PATH);
   const releaseRoot =
     installRoots.find((installRoot) => installRoot !== root) ??
     ((await classifyReleaseEngineLayout({ consumerRoot: root, rootScripts }))
-      .releaseCheck === 'declaration'
-      ? path.join(root, path.dirname(RELEASE_RUNNER_PATH))
+      .releaseCheck === 'declaration' && declarationDirectory !== '.'
+      ? path.join(root, declarationDirectory)
       : undefined);
   if (releaseRoot) {
     const layoutFindings = await inspectConsumerLayout({

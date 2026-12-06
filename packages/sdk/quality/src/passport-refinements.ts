@@ -23,6 +23,8 @@ import {
 interface RefinablePassport {
   identity: {
     repositoryId: string;
+    project?: string;
+    productName?: string;
     originRepositoryId?: string;
     role?: z.infer<typeof RepositoryRoleSchema>;
     policy?: z.infer<typeof RepositoryPolicySchema>;
@@ -35,6 +37,9 @@ interface RefinablePassport {
     referenceFields?: DeclaredReferenceFields;
   };
   domain?: z.infer<typeof DeclaredDomainSchema>;
+  presentation?: {
+    shortName?: string;
+  };
   source?: z.infer<typeof PairedSourceSchema>;
   pairedRepos?: readonly PairedRepo[];
 }
@@ -85,6 +90,33 @@ export function refinePassport(
       message:
         'repeats identity.repositoryId; omit it unless this checkout intentionally follows a different repository',
     });
+  }
+  const shortName = declaration.presentation?.shortName;
+  if (shortName !== undefined) {
+    const normalizedShortName = shortName.toLowerCase();
+    const productName = declaration.identity.productName;
+    const effectiveProject =
+      declaration.identity.project ?? declaration.identity.repositoryId.split('/').at(-1);
+    if (productName !== undefined && normalizedShortName === productName.toLowerCase()) {
+      context.addIssue({
+        code: 'custom',
+        path: ['presentation', 'shortName'],
+        message:
+          'repeats identity.productName; omit presentation.shortName unless a distinct compact display label is needed',
+      });
+    } else if (
+      effectiveProject !== undefined &&
+      normalizedShortName === effectiveProject.toLowerCase()
+    ) {
+      context.addIssue({
+        code: 'custom',
+        path: ['presentation', 'shortName'],
+        message:
+          declaration.identity.project !== undefined
+            ? 'repeats identity.project; omit presentation.shortName unless a distinct compact display label is needed'
+            : 'repeats the repository project key; declare identity.project and identity.productName for a display name, or omit presentation.shortName',
+      });
+    }
   }
   const defaults = [
     {

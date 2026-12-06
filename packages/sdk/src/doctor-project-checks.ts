@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
+import { PassportSchema } from '../quality/src/passport-schema.ts';
 import type { LoadedReleaseContext } from './accountability/inspect.ts';
 import { readBoundedRegularFileOrNull } from './bounded-file.ts';
 import { resolveConsumerInstallRoots } from './consumer-install-roots.ts';
@@ -9,7 +10,10 @@ import { type DoctorCheck, fileState } from './doctor-schema.ts';
 import { readGateAttestation } from './gate-attestation.ts';
 import { parseJsonOrNull } from './json-text.ts';
 import { DEVKIT_PACKAGE_NAME } from './package-identity.ts';
-import { RELEASE_RUNNER_PATH, releaseProjectModule } from './release-project-modules.ts';
+import {
+  RELEASE_RUNNER_PATH,
+  resolveReleaseProjectModule,
+} from './release-project-modules.ts';
 import {
   describeStitchkitInstallations,
   findStitchkitInstallations,
@@ -19,12 +23,46 @@ const ScriptsSchema = z.object({ scripts: z.record(z.string(), z.string()) });
 
 /**
  * The passport in the shape `check` reads: the directories to scan declared. Judged on the file
- * alone (the quality module judges the rest when `check` runs), never rewritten.
+ * alone (the quality module judges the rest when `check` runs), never rewritten. A minimal
+ * identity/presentation passport (no `rules`, `layout`, or `source`, valid against `PassportSchema`,
+ * and not `own-private` or forbidden `client-source`) passes because quality rules live in the
+ * paired private workspace.
  */
 export async function qualityPassportCheck(root: string): Promise<DoctorCheck | null> {
   const text = await readBoundedRegularFileOrNull(path.join(root, '.passport.json'));
   if (text === null) return null;
-  const written = PassportShapeSchema.safeParse(parseJsonOrNull(text));
+  const parsedJson = parseJsonOrNull(text);
+  const minimalCandidate = MinimalPassportCandidateSchema.safeParse(parsedJson);
+  if (
+    minimalCandidate.success &&
+    minimalCandidate.data.rules === undefined &&
+    minimalCandidate.data.layout === undefined &&
+    minimalCandidate.data.source === undefined &&
+    minimalCandidate.data.identity !== undefined
+  ) {
+    const validated = PassportSchema.safeParse(parsedJson);
+    if (!validated.success) {
+      const issue = validated.error.issues[0];
+      const field = issue && issue.path.length > 0 ? `${issue.path.join('.')}: ` : '';
+      return {
+        id: 'quality-passport',
+        status: 'failed',
+        blocking: true,
+        detail: `.passport.json is not a valid passport: ${field}${issue?.message ?? 'schema check failed'}`,
+      };
+    }
+    const policy = validated.data.identity.policy;
+    if (policy === undefined || policy === 'public-source') {
+      return {
+        id: 'quality-passport',
+        status: 'passed',
+        blocking: true,
+        detail:
+          '.passport.json is a minimal identity/presentation passport (no local quality rules declared)',
+      };
+    }
+  }
+  const written = PassportShapeSchema.safeParse(parsedJson);
   const rules = written.success ? written.data.rules : undefined;
   const actions = [
     ...(rules?.scan?.roots === undefined
@@ -45,6 +83,13 @@ export async function qualityPassportCheck(root: string): Promise<DoctorCheck | 
         detail: `.passport.json is not in the shape \`devkit-quality check\` reads: ${actions.join('; ')}`,
       };
 }
+
+const MinimalPassportCandidateSchema = z.looseObject({
+  identity: z.unknown().optional(),
+  rules: z.unknown().optional(),
+  layout: z.unknown().optional(),
+  source: z.unknown().optional(),
+});
 
 const PassportShapeSchema = z.looseObject({
   rules: z
@@ -179,11 +224,23 @@ export async function stitchkitInstallationsCheck(
 
 /** Where the release program's own import graph starts on disk, or `null` for a project the engine does not release. */
 async function releaseProgramEntry(root: string): Promise<string | null> {
-  const runner = path.join(root, RELEASE_RUNNER_PATH);
-  if ((await fileState(runner)).status === 'ok') return runner;
-  const declaration = await releaseProjectModule(root);
-  if (declaration === null) return null;
-  const file = path.join(root, declaration);
+  const resolved = await resolveReleaseProjectModule(root);
+  if (resolved.status === 'found' && resolved.source === 'configured') {
+    const besideRunner = path.join(root, path.dirname(resolved.module), 'runner.ts');
+    if ((await fileState(besideRunner)).status === 'ok') return besideRunner;
+    const configuredFile = path.join(root, resolved.module);
+    return (await fileState(configuredFile)).status === 'ok' ? configuredFile : null;
+  }
+  for (const candidate of [
+    RELEASE_RUNNER_PATH,
+    'scripts/releases/runner.ts',
+    'scripts/releases/run.ts',
+  ]) {
+    const file = path.join(root, candidate);
+    if ((await fileState(file)).status === 'ok') return file;
+  }
+  if (resolved.status !== 'found') return null;
+  const file = path.join(root, resolved.module);
   return (await fileState(file)).status === 'ok' ? file : null;
 }
 

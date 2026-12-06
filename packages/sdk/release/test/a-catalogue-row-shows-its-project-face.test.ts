@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { link, rename, rm, symlink } from 'node:fs/promises';
+import { link, mkdir, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import {
@@ -12,6 +12,7 @@ import { unregisterHostAppsDeployment } from '../src/host-apps/catalog.ts';
 import { HostAppRowSchema, HostAppsSnapshotSchema } from '../src/host-apps/contract.ts';
 import { createHostAppsOperator } from '../src/host-apps/operator.ts';
 import {
+  readHostAppReleasePresentation,
   readHostAppsPresentationAsset,
   readHostAppsPresentations,
   withHostAppPresentation,
@@ -422,6 +423,8 @@ test('the node reads the presentation of a passport as Quality declares it', () 
     { version: 1, icon: 'lucide:rocket' },
     { version: 1, asset: 'docs/face.webp' },
     { version: 1, icon: 'lucide:rocket', asset: 'docs/face.svg' },
+    { version: 1, shortName: 'Tools' },
+    { version: 1, icon: 'lucide:rocket', shortName: 'Tools' },
   ]) {
     const accepted = ProjectPresentationSchema.parse(presentation);
     expect(presentationFromPassport({ presentation })).toEqual({
@@ -436,6 +439,8 @@ test('the node reads the presentation of a passport as Quality declares it', () 
     { version: 1, asset: '../outside/face.png' },
     { version: 1, asset: '/etc/face.png' },
     { version: 1, asset: 'docs/face.gif' },
+    { version: 1, shortName: ' Tools ' },
+    { version: 1, shortName: 'owner/tools' },
     { version: 1, icon: 'lucide:rocket', extra: true },
   ]) {
     expect(ProjectPresentationSchema.safeParse(presentation).success).toBe(false);
@@ -445,4 +450,45 @@ test('the node reads the presentation of a passport as Quality declares it', () 
   expect(presentationFromPassport({ presentation: { version: 2 } })).toEqual({
     status: 'unreadable',
   });
+});
+
+test('a shortName-only passport leaves host-apps row presentation absent while icon plus shortName keeps the icon', async () => {
+  const root = await roots('face-shortname-');
+  const shaOnly = 'c'.repeat(40);
+  const shaWithIcon = 'd'.repeat(40);
+  const releaseOnly = path.join(root, 'releases', shaOnly);
+  const releaseIcon = path.join(root, 'releases', shaWithIcon);
+  await mkdir(releaseOnly, { recursive: true });
+  await mkdir(releaseIcon, { recursive: true });
+  await writeFile(
+    path.join(releaseOnly, '.passport.json'),
+    JSON.stringify({
+      schemaVersion: 1,
+      identity: {
+        repositoryId: 'example/tools',
+        project: 'acmetools',
+        productName: 'AcmeTools',
+      },
+      presentation: { version: 1, shortName: 'Tools' },
+    }),
+  );
+  await writeFile(
+    path.join(releaseIcon, '.passport.json'),
+    JSON.stringify({
+      schemaVersion: 1,
+      identity: {
+        repositoryId: 'example/tools',
+        project: 'acmetools',
+        productName: 'AcmeTools',
+      },
+      presentation: { version: 1, icon: 'lucide:rocket', shortName: 'Tools' },
+    }),
+  );
+  expect(await readHostAppReleasePresentation(root, shaOnly)).toBeNull();
+  expect((await readHostAppReleasePresentation(root, shaWithIcon))?.presentation).toEqual(
+    {
+      icon: 'lucide:rocket',
+      asset: null,
+    },
+  );
 });

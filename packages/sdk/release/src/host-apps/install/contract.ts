@@ -22,6 +22,7 @@ import type {
 import type { NodeCapabilityRecord, NodeIdentity } from '../node-identity.ts';
 import type { OriginBinding } from '../origin-binding.ts';
 import type { hostAppsPlatformPaths } from '../paths.ts';
+import type { Pm2ManagerScope } from '../pm2/scope.ts';
 import type { HostAppsProfile } from '../profile.ts';
 
 /** The paths of one platform's install, resolved against its target root. */
@@ -53,6 +54,8 @@ export type HostAppsInstallInput = {
   adapters?: readonly HostAppsProfile['mode'][];
   /** Where PM2 is on this node, when it is not on the bounded system path. */
   pm2Command?: string;
+  /** Explicit PM2 daemon homes (`PM2_HOME` + owning `osUid`) this node may enumerate. */
+  observedPm2Scopes?: readonly Pm2ManagerScope[];
   /**
    * Where the installing operator's PATH finds PM2, asked when the profile hosts PM2 and names
    * none. Defaults to `Bun.which('pm2')`; a test answers in its place.

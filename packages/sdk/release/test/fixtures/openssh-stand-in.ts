@@ -25,7 +25,7 @@ export const OPENSSH_OPTIONS_READER = [
   '  case "$2" in',
   '    ForwardAgent=no|ForwardX11=no|ClearAllForwardings=yes|GSSAPIDelegateCredentials=no|Tunnel=no) devkit_refused="$devkit_refused $2" ;;',
   '    IdentityAgent=none) devkit_agent="none" ;;',
-  '    ControlMaster=auto) devkit_master="$devkit_master auto" ;;',
+  '    ControlMaster=auto|ControlMaster=no) devkit_master="$devkit_master mode" ;;',
   '    ControlPath=*/ssh/*-%C) devkit_master="$devkit_master path" ;;',
   '  esac',
   '  shift 2',
@@ -33,7 +33,7 @@ export const OPENSSH_OPTIONS_READER = [
   '[ "$#" -gt 0 ] && [ "$1" = "--" ] && shift',
   'case "$devkit_refused" in *ForwardAgent=no*ForwardX11=no*ClearAllForwardings=yes*GSSAPIDelegateCredentials=no*Tunnel=no*) ;; *)',
   '  echo "stand-in $(basename "$0"): forwarding is not refused: $devkit_given" >&2; exit 97 ;; esac',
-  'case "$devkit_master" in *auto*path*) ;; *)',
+  'case "$devkit_master" in *mode*path*) ;; *)',
   '  echo "stand-in $(basename "$0"): not DevKit\'s own connection master: $devkit_given" >&2; exit 97 ;; esac',
 ].join('\n');
 
@@ -65,7 +65,7 @@ export const OPENSSH_ARGV_IN_BUN = `const openSshArgv = (() => {
   while (rest[0] === '-o') options.push(...rest.splice(0, 2).slice(1));
   if (rest[0] === '--') rest.shift();
   const refused = ['ForwardAgent=no', 'ForwardX11=no', 'ClearAllForwardings=yes', 'GSSAPIDelegateCredentials=no', 'Tunnel=no'].every((option) => options.includes(option));
-  const own = options.includes('ControlMaster=auto') && options.some((option) => /^ControlPath=.*\\/ssh\\/.*-%C$/.test(option));
+  const own = (options.includes('ControlMaster=auto') || options.includes('ControlMaster=no')) && options.some((option) => /^ControlPath=.*\\/ssh\\/.*-%C$/.test(option));
   if (!refused || !own) {
     console.error('stand-in ssh: ' + (refused ? "not DevKit's own connection master" : 'forwarding is not refused') + ': ' + given.join(' '));
     process.exit(97);

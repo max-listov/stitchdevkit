@@ -20,6 +20,12 @@ export const runImports: CliCommand = async (context) => {
       );
       continue;
     }
+    if (violation.specifier.startsWith('astro:') && violation.packageName !== 'astro') {
+      context.err(
+        `${relative(context.cwd, violation.file)}:${violation.line}  invalid astro: specifier '${violation.specifier}' in ${relative(context.cwd, violation.manifest)}`,
+      );
+      continue;
+    }
     context.err(
       `${relative(context.cwd, violation.file)}:${violation.line}  ${violation.packageName} is not declared in ${relative(context.cwd, violation.manifest)} (import '${violation.specifier}')`,
     );

@@ -3,6 +3,7 @@ import { openRunProgress, type RunProgressSession } from '../../../src/run-progr
 import { declaredStageConcurrency } from '../build/stage-concurrency.ts';
 import type { ReleaseGateStep } from '../contract/commands.ts';
 import { resolveReleaseCommand } from '../contract/environment.ts';
+import { RETIRED_DEPLOYMENT_HANDOFF_ENV } from '../deployment/retired-handoff.ts';
 import {
   runStageCommand,
   STAGE_COMMAND_CEILING_MS,
@@ -224,13 +225,14 @@ async function runGate(
   const startedAt = performance.now();
   const outputCopy = progress?.gateOutputFile(step.id);
   const childProgress = runProgress.childEnvironment();
-  const gateEnv =
-    Object.keys(childProgress).length > 0
-      ? { ...(input.env ?? {}), ...childProgress }
-      : input.env;
+  const gateEnv: Record<string, string | undefined> = {
+    [RETIRED_DEPLOYMENT_HANDOFF_ENV]: undefined,
+    ...(input.env ?? {}),
+    ...childProgress,
+  };
   const invocation: StageOperatorInput = {
     ...resolveReleaseCommand(input.projectRoot, command),
-    ...(gateEnv ? { env: gateEnv } : {}),
+    env: gateEnv,
     ...(input.disableBunAutoInstall ? { disableBunAutoInstall: true } : {}),
     ...(input.disableBunAutoInstall ? { preserveFailureOutput: true } : {}),
     ...(outputCopy ? { outputCopy } : {}),

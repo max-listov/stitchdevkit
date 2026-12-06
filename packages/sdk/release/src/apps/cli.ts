@@ -107,6 +107,12 @@ export async function runHostAppsCli(input: {
       'deployment-root-relocate': {
         positionals: ['projectId', 'deploymentId', 'environment'],
       },
+      'deployment-retirement-state': {
+        positionals: ['projectId', 'deploymentId', 'environment'],
+      },
+      'deployment-retired-manifest': {
+        positionals: ['projectId', 'deploymentId', 'environment'],
+      },
       list: { positionals: [] },
       asset: { positionals: ['sha256'] },
       audit: { positionals: ['requestId'] },

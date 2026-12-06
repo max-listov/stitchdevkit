@@ -432,6 +432,7 @@ export async function unregisterHostAppsDeployment(input: {
   catalog: HostAppsCatalog;
   removed: boolean;
   removedRuntimeRoot: string | null;
+  removedReleaseSha: string | null;
 }> {
   return withHostAppsCatalogLock(input.catalogFile, async () => {
     const current = await readHostAppsCatalog(input.catalogFile);
@@ -443,7 +444,12 @@ export async function unregisterHostAppsDeployment(input: {
       (entry) => canonicalJson(entry.identity) !== identityKey,
     );
     if (!previous || deployments.length === current.deployments.length) {
-      return { catalog: current, removed: false, removedRuntimeRoot: null };
+      return {
+        catalog: current,
+        removed: false,
+        removedRuntimeRoot: null,
+        removedReleaseSha: null,
+      };
     }
     const next = HostAppsCatalogSchema.parse({
       ...current,
@@ -455,6 +461,7 @@ export async function unregisterHostAppsDeployment(input: {
       catalog: next,
       removed: true,
       removedRuntimeRoot: previous.runtimeRoot,
+      removedReleaseSha: previous.releaseSha ?? null,
     };
   });
 }

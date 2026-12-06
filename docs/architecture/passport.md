@@ -4,7 +4,7 @@ description: The current form of `.passport.json` — what it holds, why the doc
 type: architecture
 status: active
 created: 2026-09-15
-updated: 2026-12-04 20:38 +08:00
+updated: 2026-12-06 16:30 +04:00
 ---
 
 # Repository passport
@@ -65,7 +65,7 @@ and the full Node passport surface through `stitchdevkit/quality/passport` (see
 - `layout` — `documentationRoots`, `backlogRoots`, `surfaces`, `ruleFiles` (`files` and `linkRoots`: rule files and the roots under which every path in backticks must exist; checked by the `rule-links` mode)
 - `rules` — backlog requirements, the rule threshold, plugin acceptance, `workspaceVersions` (allowlist of independent workspace release lines allowed to declare `"version"`), boundaries (`boundaries.restrictedImports` — the repository's own forbidden imports: `group`, `message`, `except`; materialized together with DevKit's own prohibitions)
 - `domain` — `client`, `finance`, `orderSource`
-- `presentation` — optional versioned icon token and/or repository-owned image
+- `presentation` — optional versioned icon token, repository-owned image, and/or compact display `shortName`
 - `source` — the paired source of a private half
 - `pairedRepos` — an optional list of paired repositories (`repositoryId`, `relation`, optional `policy` and `reason`) whose contracts and checks go together with this repository
 
@@ -173,9 +173,20 @@ stages, and the kind of work is expressed by the `category` field.
 ### `presentation` — a portable face, not identity
 
 `presentation` is optional and takes no part in `repositoryId`, in `project` or in release
-identity. Version `1` accepts a namespaced token (`lucide:rocket`) and/or a relative asset inside
-the repository. The token stays data: the consumer itself decides which namespaces it can draw, and
-uses a fallback for the rest.
+identity. Version `1` accepts a namespaced token (`lucide:rocket`), a relative asset inside
+the repository, a compact display label `shortName` (`1..32` characters without leading or trailing
+whitespace, slashes, or control/invisible format/line-separator characters), or any non-empty combination. `shortName`
+is strictly visual for tight UI surfaces (for example `"Tools"` alongside `identity.project: "acmetools"`
+and `identity.productName: "AcmeTools"`, or `"DevKit"` alongside `identity.productName: "StitchDevKit"`);
+`refinePassport` rejects `shortName` values that repeat `identity.productName` or the effective project key
+(`identity.project`, or the `identity.repositoryId` leaf when `identity.project` is omitted). The token stays
+data: the consumer itself decides which namespaces it can draw, and uses a fallback for the rest.
+
+Because `ProjectPresentationSchema` is a strict top-level passport section (`z.strictObject`), upgrade
+fleet catalog readers (`PassportCatalogSchema`), host-installed `stitchdevkit-node` (`apps` /
+`presentationFromPassport` / sparse release trees), and local `stitchdevkit` packages to `>= 0.306.0`
+before adding `presentation.shortName` to any repository's `.passport.json`; older readers reject the
+unknown key and treat the passport or its presentation as unreadable.
 
 The asset is limited to `.avif`, `.jpg`, `.jpeg`, `.png`, `.svg` and `.webp`, to 256 KiB in size and
 to a real path inside the repository root. The reader checks the signature of a raster file; an SVG

@@ -1,6 +1,11 @@
 import type { ReleaseActor } from '../../../src/release-actor.ts';
 import type { ReleaseDeployConfig } from '../contract/deploy-config.ts';
 import { resolveReleaseObservationIdentity } from '../contract/observation.ts';
+import { releaseRuntimeRoot } from '../contract/project-schema.ts';
+import {
+  probeRetiredDeploymentHandoff,
+  type RetiredDeploymentHandoff,
+} from '../deployment/retired-handoff.ts';
 import {
   runStageCommand,
   STAGE_OUTPUT_MAX_BYTES,
@@ -146,7 +151,50 @@ export async function executeNoOpDeploy(input: {
   });
 }
 
-export function dispatchDeployTransport(input: {
+async function resolveDeployRetiredHandoff(input: {
+  config: ReleaseDeployConfig;
+  mode: DeployMode;
+  activeSha: string | null;
+  snapshot: { baseSha: string; parentSha: string; branch: string } | null | undefined;
+  artifact: ReleaseDeployArtifact | undefined;
+  ssh?: string;
+}): Promise<RetiredDeploymentHandoff | null> {
+  if (
+    input.activeSha !== null ||
+    !dispatcherKnowsProductionIdentity(input.mode) ||
+    input.snapshot ||
+    input.artifact
+  ) {
+    return null;
+  }
+  const identity = resolveReleaseObservationIdentity(input.config.project);
+  if (!identity) return null;
+  const runtimeRoot = input.config.project.runtimeRoot
+    ? releaseRuntimeRoot(input.config.project)
+    : null;
+  if (!runtimeRoot) return null;
+  if (input.mode === 'local') {
+    return probeRetiredDeploymentHandoff({
+      identity,
+      runtimeRoot,
+      target: { mode: 'local' },
+    });
+  }
+  return probeRetiredDeploymentHandoff({
+    identity,
+    runtimeRoot,
+    target: {
+      mode: 'ssh',
+      sshHost: input.config.project.sshHost,
+      ...(input.config.project.sshAgent
+        ? { sshAgent: input.config.project.sshAgent }
+        : {}),
+      ...(input.ssh ? { remoteCommand: input.ssh } : {}),
+    },
+  });
+}
+
+export async function dispatchDeployTransport(input: {
   config: ReleaseDeployConfig;
   producerBuilds: boolean;
   artifact: ReleaseDeployArtifact | undefined;
@@ -167,6 +215,14 @@ export function dispatchDeployTransport(input: {
   snapshot: { baseSha: string; parentSha: string; branch: string } | null | undefined;
   executables: { ssh?: string; scp?: string; gh?: string } | undefined;
 }): Promise<ReleaseCommandResult> {
+  const retiredHandoff = await resolveDeployRetiredHandoff({
+    config: input.config,
+    mode: input.request.mode,
+    activeSha: input.activeSha,
+    snapshot: input.snapshot,
+    artifact: input.artifact,
+    ...(input.executables?.ssh ? { ssh: input.executables.ssh } : {}),
+  });
   const transport = (carried: ReleaseDeployArtifact | undefined) =>
     executeDeployTransport({
       config: input.config,
@@ -191,10 +247,16 @@ export function dispatchDeployTransport(input: {
         : {}),
       ...(input.executables ? { executables: input.executables } : {}),
       ...(carried ? { artifact: carried } : {}),
+      ...(retiredHandoff ? { retiredHandoff } : {}),
     });
   return input.producerBuilds
     ? withProducedArtifact(
-        { config: input.config, sha: input.sha, plan: input.plan },
+        {
+          config: input.config,
+          sha: input.sha,
+          plan: input.plan,
+          ...(retiredHandoff ? { retiredHandoff } : {}),
+        },
         transport,
       )
     : transport(input.artifact);

@@ -1,4 +1,12 @@
-import { readFileSync } from 'node:fs';
+import {
+  closeSync,
+  constants,
+  fstatSync,
+  openSync,
+  readFileSync,
+  readSync,
+} from 'node:fs';
+import path from 'node:path';
 import { z } from 'zod';
 import {
   ambientEnvironmentWithoutInspector,
@@ -22,6 +30,14 @@ export interface MuxSessionActorInfo {
 
 const STITCHMUX_WHOIS_TIMEOUT_MS = 2_000;
 const STITCHMUX_WHOIS_MAX_OUTPUT_BYTES = 256 * 1024;
+/** Bounded tail window read from an Antigravity CLI `transcript.jsonl` to locate the latest model without loading multi-MB transcripts. */
+const ANTIGRAVITY_TRANSCRIPT_TAIL_BYTES = 512 * 1024;
+/** Strict single path segment accepted for Antigravity conversation IDs (forbids `.`, `..`, `/` and `\`). */
+const ANTIGRAVITY_CONVERSATION_SEGMENT = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/;
+
+const AntigravityTranscriptModelLineSchema = z.looseObject({
+  model: z.string().trim().min(1),
+});
 
 const MuxSessionFileSchema = z
   .object({
@@ -59,6 +75,102 @@ function clampField(value: string | null | undefined, max: number): string | nul
   if (trimmed === null) return null;
   if (trimmed.length <= max) return trimmed;
   return nonEmpty(trimmed.slice(0, max));
+}
+
+function hasControlCharacter(value: string): boolean {
+  for (let index = 0; index < value.length; index += 1) {
+    const code = value.charCodeAt(index);
+    if (code <= 0x1f || code === 0x7f) return true;
+  }
+  return false;
+}
+
+/**
+ * Read the latest declared model from the bounded tail of an Antigravity CLI `transcript.jsonl`.
+ *
+ * Uses `O_NOFOLLOW | O_NONBLOCK` and `fstatSync().isFile()` so symlinks and FIFOs never block or
+ * escape the conversation directory, trims partial leading lines on raw bytes before UTF-8 decoding,
+ * and degrades fail-open to `null` on missing, unreadable or malformed transcripts.
+ */
+function readAntigravityTranscriptModel(
+  env: Readonly<Record<string, string | undefined>>,
+  conversationId: string | null,
+): string | null {
+  const rawAppDataDir = env.ANTIGRAVITY_APP_DATA_DIR;
+  if (
+    rawAppDataDir === undefined ||
+    hasControlCharacter(rawAppDataDir) ||
+    conversationId === null
+  ) {
+    return null;
+  }
+  const appDataDir = nonEmpty(rawAppDataDir);
+  if (
+    appDataDir === null ||
+    !path.isAbsolute(appDataDir) ||
+    !ANTIGRAVITY_CONVERSATION_SEGMENT.test(conversationId)
+  ) {
+    return null;
+  }
+  const transcriptPath = path.join(
+    appDataDir,
+    'brain',
+    conversationId,
+    '.system_generated',
+    'logs',
+    'transcript.jsonl',
+  );
+  const openFlags =
+    constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
+  let fd: number;
+  try {
+    fd = openSync(transcriptPath, openFlags);
+  } catch {
+    // tolerates: missing, symlinked or unreadable Antigravity transcript degrades fail-open to model null
+    return null;
+  }
+  let rawBytes: Uint8Array;
+  let readFromStart: boolean;
+  try {
+    const stats = fstatSync(fd);
+    if (!stats.isFile() || stats.size <= 0) return null;
+    const windowSize = Math.min(stats.size, ANTIGRAVITY_TRANSCRIPT_TAIL_BYTES);
+    const start = stats.size > windowSize ? stats.size - windowSize - 1 : 0;
+    const targetBytes = stats.size - start;
+    readFromStart = start === 0;
+    const buffer = Buffer.allocUnsafe(targetBytes);
+    let offset = 0;
+    while (offset < targetBytes) {
+      const readNow = readSync(fd, buffer, offset, targetBytes - offset, start + offset);
+      if (readNow <= 0) break;
+      offset += readNow;
+    }
+    rawBytes = buffer.subarray(0, offset);
+  } catch {
+    // tolerates: I/O failure reading bounded Antigravity transcript tail degrades fail-open to model null
+    return null;
+  } finally {
+    closeSync(fd);
+  }
+  let bodyBytes = rawBytes;
+  if (!readFromStart) {
+    const firstNewline = bodyBytes.indexOf(0x0a);
+    if (firstNewline === -1) return null;
+    bodyBytes = bodyBytes.subarray(firstNewline + 1);
+  }
+  const text = new TextDecoder('utf-8', { fatal: false }).decode(bodyBytes);
+  const lines = text.split('\n');
+  for (let index = lines.length - 1; index >= 0; index -= 1) {
+    const line = lines[index]?.trim() ?? '';
+    if (line.length === 0 || !line.includes('"model"')) continue;
+    try {
+      const parsed = AntigravityTranscriptModelLineSchema.safeParse(JSON.parse(line));
+      if (parsed.success) return clampField(parsed.data.model, 128);
+    } catch {
+      // tolerates: malformed or truncated Antigravity transcript line is skipped while scanning backwards
+    }
+  }
+  return null;
 }
 
 function mapMuxProviderToHarness(
@@ -170,7 +282,9 @@ function resolveActorCore(
       clampField(env.STITCHMUX_MODEL, 128) ??
       clampField(session?.model, 128) ??
       clampField(whoisSession?.model, 128) ??
-      null;
+      (external?.harness === 'Antigravity' && harness === 'Antigravity'
+        ? readAntigravityTranscriptModel(env, external.address)
+        : null);
     const address =
       clampField(env.DEVKIT_RELEASE_ADDRESS, 160) ??
       clampField(env.STITCHMUX_ADDRESS, 160) ??
@@ -196,10 +310,16 @@ function resolveActorCore(
   }
 
   if (external !== null) {
+    const model =
+      clampField(env.DEVKIT_RELEASE_MODEL, 128) ??
+      clampField(env.STITCHMUX_MODEL, 128) ??
+      (external.harness === 'Antigravity'
+        ? readAntigravityTranscriptModel(env, external.address)
+        : null);
     return StrictReleaseActorSchema.parse({
       kind: 'agent',
       harness: external.harness,
-      model: clampField(env.DEVKIT_RELEASE_MODEL, 128),
+      model,
       address: clampField(external.address, 160),
       title: clampField(env.DEVKIT_RELEASE_TITLE, 160),
     });
