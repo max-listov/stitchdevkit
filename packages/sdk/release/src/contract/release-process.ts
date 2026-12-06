@@ -4,7 +4,7 @@ import { RelativePathSchema } from './paths.ts';
 import { RuntimeOsIdentitySchema } from './runtime-os-identity.ts';
 import { StopExitPolicySchema } from './stop-exit-policy.ts';
 import { StopTimeoutMsSchema } from './stop-timeout.ts';
-import { WireServiceRequestSchema } from './wire-kit.ts';
+import { WireServiceRequestSchema } from './wire-service-contract.ts';
 
 const ENVIRONMENT_NAME = z.string().regex(/^[A-Z][A-Z0-9_]*$/);
 

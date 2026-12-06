@@ -4,17 +4,15 @@ import { writeFileAtomic } from 'stitchkit/files';
 import { z } from 'zod';
 import { sha256Hex } from '../../../../src/canonical-json.ts';
 import { isMissing } from '../../../../src/fs-presence.ts';
-import {
-  canonicalJson,
-  GitShaSchema,
-  mkdirExactMode,
-  UtcInstantSchema,
-} from '../../../../src/index.ts';
+import { canonicalJson, mkdirExactMode } from '../../../../src/index.ts';
 import { syncDirectory } from '../../../../src/sync-directory.ts';
-import { ReleaseRunIdentitySchema } from '../../contract/observation.ts';
-import { ReleaseInvocationIdSchema } from '../../engine/schema-core.ts';
 import { withKernelFileLock } from '../../system/kernel-file-lock.ts';
-import { ObservationJournalCursorSchema } from './journal-cursor.ts';
+import {
+  type ObservationEventInput,
+  ObservationEventInputSchema,
+  type ObservationJournalRecord,
+  ObservationJournalRecordSchema,
+} from './observation-event-input.ts';
 import {
   cursorOf,
   discardedThrough,
@@ -34,24 +32,6 @@ import {
 
 /** An append that cannot take the journal lock in this long reports the contention. */
 const OBSERVATION_JOURNAL_LOCK_WAIT_MS = 10_000;
-
-export const ObservationEventInputSchema = z.object({
-  eventId: z.string().min(1).max(200),
-  eventType: z.string().regex(/^[a-z][a-z0-9.-]*\/v[1-9][0-9]*$/),
-  occurredAt: UtcInstantSchema,
-  observation: ReleaseRunIdentitySchema,
-  invocationId: ReleaseInvocationIdSchema,
-  attemptId: z.uuid().nullable(),
-  sha: GitShaSchema,
-  payload: z.record(z.string(), z.unknown()),
-});
-export type ObservationEventInput = z.infer<typeof ObservationEventInputSchema>;
-
-export const ObservationJournalRecordSchema = ObservationEventInputSchema.extend({
-  schemaVersion: z.literal(1),
-  cursor: ObservationJournalCursorSchema,
-});
-export type ObservationJournalRecord = z.infer<typeof ObservationJournalRecordSchema>;
 
 type ObservationJournalPage =
   | {
@@ -195,12 +175,15 @@ export async function readObservationJournal(input: {
     input.afterCursor ?? null,
   );
   if (page.status !== 'ok') return page;
-  const { rawLast: _rawLast, ...result } = page;
+  const { rawLast: _rawLast, rawRecords: _rawRecords, ...result } = page;
   return result;
 }
 
 type SelectedObservationRecords =
-  | (Extract<ObservationJournalPage, { status: 'ok' }> & { rawLast: unknown })
+  | (Extract<ObservationJournalPage, { status: 'ok' }> & {
+      rawLast: unknown;
+      rawRecords: unknown[];
+    })
   | Extract<ObservationJournalPage, { status: 'corrupt-record' }>;
 
 /* A window keeps descriptor checks overlapping without opening a whole page at once. */
@@ -249,6 +232,7 @@ export async function readSelectedObservationRecords(
   const selected = matching.slice(0, limit);
   const records: ObservationJournalRecord[] = [];
   const sourceRecords: ObservationSourceRecord[] = [];
+  const rawRecords: unknown[] = [];
   let rawLast: unknown;
   for (let start = 0; start < selected.length; start += OBSERVATION_RECORD_READ_WINDOW) {
     const batch = selected.slice(start, start + OBSERVATION_RECORD_READ_WINDOW);
@@ -259,6 +243,7 @@ export async function readSelectedObservationRecords(
       if (read.status !== 'ok') return read;
       records.push(read.record);
       sourceRecords.push(read.sourceRecord);
+      rawRecords.push(read.raw);
       rawLast = read.raw;
     }
   }
@@ -267,6 +252,7 @@ export async function readSelectedObservationRecords(
     records,
     sourceRecords,
     rawLast,
+    rawRecords,
     nextCursor: records.at(-1)?.cursor ?? afterCursor,
     complete: selected.length === matching.length,
   };

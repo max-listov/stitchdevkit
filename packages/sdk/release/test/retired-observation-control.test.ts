@@ -18,7 +18,7 @@ import {
 import { digest } from '../src/node/observation/release-identity.ts';
 import { ResidentNodeReadResponseSchema } from '../src/node/resident/node-read-contract.ts';
 import { startResidentNodeReadService } from '../src/node/resident/node-read-service.ts';
-import { ReleaseLifecycleEventSchema } from '../src/release/lifecycle-events.ts';
+import { ReleaseLifecycleEventSchema } from '../src/release/lifecycle-events-contract.ts';
 
 const tempRoot = temporaryRoots();
 

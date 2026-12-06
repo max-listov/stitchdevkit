@@ -7,12 +7,11 @@ import { createPm2Supervisor } from '../src/adapters/pm2.ts';
 import { createSystemdSupervisor } from '../src/adapters/systemd.ts';
 import type { ManagedBootProbe } from '../src/contract/boot-probe.ts';
 import { defineReleaseProject } from '../src/contract/project.ts';
+import { readWireKit, resolveProcessWireServices } from '../src/contract/wire-kit.ts';
 import {
-  readWireKit,
-  resolveProcessWireServices,
   WireKitManifestSchema,
   type WireServiceRequest,
-} from '../src/contract/wire-kit.ts';
+} from '../src/contract/wire-service-contract.ts';
 import {
   createEngineOwnedReleasePaths,
   isEngineOwnedReleaseStatusLine,

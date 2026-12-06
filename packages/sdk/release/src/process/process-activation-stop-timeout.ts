@@ -1,7 +1,11 @@
-import { ProcessInstanceSchema } from 'stitchkit/process';
 import { z } from 'zod';
-import { GitShaSchema, Sha256HexSchema, UtcInstantSchema } from '../../../src/index.ts';
+import {
+  GitShaSchema,
+  Sha256HexSchema,
+  UtcInstantSchema,
+} from '../../../src/wire-primitives.ts';
 import { StopTimeoutMsSchema } from '../contract/stop-timeout.ts';
+import { ObservedProcessInstanceSchema } from './process-instance-contract.ts';
 
 /** Read-only admission evidence; it never says that a stop command was issued. */
 export const ProcessPredecessorStopTimeoutSchema = z.strictObject({
@@ -11,7 +15,7 @@ export const ProcessPredecessorStopTimeoutSchema = z.strictObject({
   releaseSha: GitShaSchema.nullable(),
   generationDigest: Sha256HexSchema.nullable(),
   instanceDigest: Sha256HexSchema.nullable(),
-  instance: ProcessInstanceSchema.nullable(),
+  instance: ObservedProcessInstanceSchema.nullable(),
   declaredTimeoutMs: StopTimeoutMsSchema.nullable(),
   effectiveTimeoutMs: z.number().int().positive().nullable(),
   requiredTimeoutMs: StopTimeoutMsSchema,

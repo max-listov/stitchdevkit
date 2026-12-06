@@ -19,6 +19,7 @@ import {
   nodePlaneRevision,
 } from '../read/plane-read.ts';
 import type {
+  NodeReleaseLiveLogReadInput,
   NodeReleaseLogReadInput,
   NodeReleaseReceiptReadInput,
 } from '../read/read-inputs.ts';
@@ -79,6 +80,7 @@ export type ResidentNodeReadHandlers = {
   devStands?: () => Promise<unknown>;
   receipt: (input: NodeReleaseReceiptReadInput) => Promise<unknown>;
   log: (input: NodeReleaseLogReadInput) => Promise<unknown>;
+  liveLog?: (input: NodeReleaseLiveLogReadInput) => Promise<unknown>;
 };
 
 /**
@@ -200,6 +202,16 @@ async function dispatchResidentNodeRead(
       maxBytes: request.maxBytes,
       maxLines: request.maxLines,
       ...(request.relocation ? { relocation: request.relocation } : {}),
+    });
+  }
+  if (request.operation === 'node-release-live-log-read') {
+    if (!input.handlers.liveLog)
+      throw new Error('node-release-live-log-read is not served by this reader');
+    return input.handlers.liveLog({
+      reference: request.reference,
+      after: request.after,
+      maxBytes: request.maxBytes,
+      maxLines: request.maxLines,
     });
   }
   return input.handlers.observations({

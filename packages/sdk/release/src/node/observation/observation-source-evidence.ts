@@ -1,9 +1,7 @@
 import { z } from 'zod';
-import {
-  canonicalDigest,
-  canonicalJson,
-  Sha256HexSchema,
-} from '../../../../src/index.ts';
+import { canonicalDigestPure } from '../../../../src/canonical-digest-pure.ts';
+import { canonicalJson } from '../../../../src/canonical-serialization.ts';
+import { Sha256HexSchema } from '../../../../src/wire-primitives.ts';
 import { ReleaseObservationIdentitySchema } from '../../contract/observation.ts';
 
 /** JSON is retained before any version-specific projection adds or removes fields. */
@@ -11,7 +9,7 @@ export const ObservationSourceRecordSchema = z.record(z.string(), z.json());
 export type ObservationSourceRecord = z.infer<typeof ObservationSourceRecordSchema>;
 
 export function observationSourceDigest(record: ObservationSourceRecord): string {
-  return canonicalDigest(record);
+  return canonicalDigestPure(record);
 }
 
 export const ObservationSourceEvidenceSchema = z
@@ -82,3 +80,4 @@ export const ObservationSourceCollisionSchema = z.strictObject({
   acceptedOwnerCursor: z.string().regex(/^v1-[0-9]{20}$/),
   receivedOwnerCursor: z.string().regex(/^v1-[0-9]{20}$/),
 });
+export type ObservationSourceCollision = z.infer<typeof ObservationSourceCollisionSchema>;

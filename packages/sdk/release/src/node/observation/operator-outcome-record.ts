@@ -3,7 +3,7 @@ import {
   type ReleaseObservationIdentity,
   ReleaseObservationIdentitySchema,
 } from '../../contract/observation.ts';
-import { ReleaseLifecycleEventSchema } from '../../release/lifecycle-events.ts';
+import { ReleaseLifecycleEventSchema } from '../../release/lifecycle-events-contract.ts';
 import { sameReleaseIdentity } from '../../release/sealed-identity.ts';
 import { appendDeploymentJournalEvent } from './deployment-journal-append.ts';
 import { observationJournalRegressionRefusal } from './journal-regression.ts';

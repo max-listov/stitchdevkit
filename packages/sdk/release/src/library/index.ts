@@ -59,4 +59,19 @@ export {
   runLibraryRelease,
   runLibraryStage,
 } from './release.ts';
+export {
+  type AssertChangelogRelativeLinksInput,
+  assertChangelogRelativeLinksExist,
+  type BuildLibraryReleaseNotesInput,
+  buildLibraryReleaseNotes,
+  defaultLinkBaseDir,
+  GITHUB_RELEASE_MAX_BODY_BYTES,
+  type RelativeLinkExistsCheck,
+  type SignedAssetsReleaseBlock,
+  SignedAssetsReleaseBlockSchema,
+  type SignedReleaseAssetEntry,
+  SignedReleaseAssetEntrySchema,
+  type ValidatePublicChangelogFileInput,
+  validatePublicChangelogFile,
+} from './release-notes.ts';
 export { type LibraryReleaseStage, libraryReleaseStages } from './stage-plan.ts';

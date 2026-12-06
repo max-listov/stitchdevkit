@@ -22,7 +22,7 @@ import {
   NodeReleaseObservationPageSchema,
 } from '../src/node/observation/release-contract.ts';
 import { createNodeReleaseObservationExporter } from '../src/node/observation/release-exporter.ts';
-import { ReleaseLifecycleEventSchema } from '../src/release/lifecycle-events.ts';
+import { ReleaseLifecycleEventSchema } from '../src/release/lifecycle-events-contract.ts';
 
 const tempRoot = temporaryRoots();
 

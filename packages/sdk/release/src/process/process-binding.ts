@@ -1,8 +1,8 @@
-import path from 'node:path';
 import { z } from 'zod';
-import { absolutePath } from '../../../src/absolute-path.ts';
-import { canonicalDigest, GitShaSchema, Sha256HexSchema } from '../../../src/index.ts';
-import { ArtifactIdentitySchema } from '../artifact/hermetic-artifact.ts';
+import { absolutePath, isAbsolutePath } from '../../../src/absolute-path.ts';
+import { canonicalDigestPure } from '../../../src/canonical-digest-pure.ts';
+import { GitShaSchema, Sha256HexSchema } from '../../../src/wire-primitives.ts';
+import { ArtifactIdentitySchema } from '../artifact/artifact-identity-contract.ts';
 import { CANONICAL_RELEASE_ENV_NAMES } from '../contract/release-environment-prefix.ts';
 import { RuntimeGenerationSchema } from '../runtime/generation-contract.ts';
 
@@ -38,7 +38,7 @@ const OutputPathSchema = z
   .string()
   .min(1)
   .refine(
-    (value) => !path.isAbsolute(value) && !value.split('/').includes('..'),
+    (value) => !isAbsolutePath(value) && !value.split('/').includes('..'),
     'process output must stay inside its release root',
   );
 
@@ -288,22 +288,6 @@ export function sameProcessStartTime(
     : true;
 }
 
-/** A binding names an immutable release directly under the releases root, by its own SHA. */
-export function assertBindingRoot(
-  releasesRoot: string,
-  subject: { readonly kind: 'Process' | 'Reusable output'; readonly name: string },
-  binding: Pick<ReleaseProcessBinding, 'sha' | 'releaseRoot'>,
-): void {
-  if (
-    path.dirname(binding.releaseRoot) !== releasesRoot ||
-    path.basename(binding.releaseRoot) !== binding.sha
-  ) {
-    throw new Error(
-      `${subject.kind} binding escapes immutable releases: ${subject.name}`,
-    );
-  }
-}
-
 /** One supervised process instance: same pid, restart count and start time on the same clock. */
 export function sameInstance(
   left: ProcessInstanceTiming,
@@ -332,7 +316,7 @@ export const ActivationSetIdentitySchema = ActivationSetContentSchema.extend({
   .strict()
   .superRefine((identity, context) => {
     const { digest, ...content } = identity;
-    if (canonicalDigest(content) !== digest) {
+    if (canonicalDigestPure(content) !== digest) {
       context.addIssue({
         code: 'custom',
         path: ['digest'],
@@ -353,7 +337,7 @@ export function createActivationSetIdentity(input: {
   });
   return ActivationSetIdentitySchema.parse({
     ...content,
-    digest: canonicalDigest(content),
+    digest: canonicalDigestPure(content),
   });
 }
 export const ReleaseProcessSnapshotMapSchema = z.record(

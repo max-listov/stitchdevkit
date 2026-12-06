@@ -2,7 +2,7 @@ import { realpath, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { isMissing } from '../../../src/fs-presence.ts';
 import { canonicalJson } from '../../../src/index.ts';
-import { RELEASE_CURRENT_LINK } from '../contract/static-site.ts';
+import { RELEASE_CURRENT_LINK } from '../contract/static-site-contract.ts';
 import { getActiveReleaseSha } from '../engine/layout.ts';
 import { readManagedApplicationRuntimeProjection } from '../managed-application/managed-application-runtime-preset.ts';
 import {

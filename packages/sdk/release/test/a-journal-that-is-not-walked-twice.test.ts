@@ -10,7 +10,7 @@ import {
 } from '../src/host-apps/contract.ts';
 import { appendObservationEvent } from '../src/node/observation/observation-journal.ts';
 import { createNodeReleaseObservationExporter } from '../src/node/observation/release-exporter.ts';
-import { ReleaseLifecycleEventSchema } from '../src/release/lifecycle-events.ts';
+import { ReleaseLifecycleEventSchema } from '../src/release/lifecycle-events-contract.ts';
 
 const tempRoot = temporaryRoots();
 

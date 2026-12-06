@@ -59,6 +59,7 @@ export const ReleasePublicationIdentitySchema = z.strictObject({
   /** The name it was published under, which is the registry's key, not ours. */
   packageName: z.string().min(1).max(214),
 });
+export type ReleasePublicationIdentity = z.infer<typeof ReleasePublicationIdentitySchema>;
 
 /**
  * Either kind of run, for the journal that carries both.
@@ -73,6 +74,7 @@ export const ReleaseRunIdentitySchema = z.union([
   ReleaseObservationIdentitySchema,
   ReleasePublicationIdentitySchema,
 ]);
+export type ReleaseRunIdentity = z.infer<typeof ReleaseRunIdentitySchema>;
 
 /**
  * The name of one deployment, independent of whether anybody is watching it.

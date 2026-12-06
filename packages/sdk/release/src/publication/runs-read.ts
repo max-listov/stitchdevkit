@@ -1,3 +1,5 @@
+import { z } from 'zod';
+import type { ReleaseTimingBreakdown } from '../../../src/release-observability.ts';
 import { ReleasePublicationIdentitySchema } from '../contract/observation.ts';
 import { readSelectedObservationRecords } from '../node/observation/observation-journal.ts';
 import {
@@ -25,17 +27,113 @@ import {
 } from './runs-cursor.ts';
 
 /**
+ * Fold raw stage transitions into the latest measured duration per stage, ignoring `superseded`
+ * closures (which close a run without measuring a stage duration).
+ */
+export function measuredPublicationStageDurations(
+  stages: ReadonlyArray<{
+    stage: string;
+    state: 'running' | 'verified' | 'failed' | 'superseded';
+    durationMs: number | null;
+  }>,
+): Map<string, number> {
+  const measured = new Map<string, number>();
+  for (const entry of stages) {
+    if (entry.state === 'superseded' || entry.durationMs === null) continue;
+    measured.set(entry.stage, entry.durationMs);
+  }
+  return measured;
+}
+
+/**
  * The sum of what was measured, or nothing.
  *
- * A partial sum presented as the run's duration is the shape this codebase
- * refuses elsewhere: it looks like an answer and is one only when every stage
- * happened to be instrumented.
+ * A partial sum presented as the run's duration is the shape this codebase refuses elsewhere: it
+ * looks like an answer and is one only when every stage in the completed prefix was measured.
+ * Requiring completeness against `plannedStages` also prevents a pagination boundary that splits
+ * a run across pages from returning a partial sum for the trailing slice.
  */
 function totalDuration(
-  stages: ReadonlyArray<{ durationMs: number | null }>,
+  stages: ReadonlyArray<{
+    stage: string;
+    state: 'running' | 'verified' | 'failed' | 'superseded';
+    durationMs: number | null;
+  }>,
+  plannedStages: readonly string[],
+  runState: 'running' | 'verified' | 'failed' | 'superseded',
+  currentStage: string,
 ): number | null {
-  if (stages.some((entry) => entry.durationMs === null)) return null;
-  return stages.reduce((total, entry) => total + (entry.durationMs ?? 0), 0);
+  if (runState === 'running' || runState === 'superseded') return null;
+  const required =
+    runState === 'verified'
+      ? plannedStages
+      : (() => {
+          const index = plannedStages.indexOf(currentStage);
+          return index >= 0 ? plannedStages.slice(0, index + 1) : [];
+        })();
+  if (required.length === 0) return null;
+  const measured = measuredPublicationStageDurations(stages);
+  let total = 0;
+  for (const stage of required) {
+    const duration = measured.get(stage);
+    if (duration === undefined) return null;
+    total += duration;
+  }
+  return total;
+}
+
+const GATE_STAGE_NAMES = new Set([
+  'gates',
+  'gate',
+  'ci',
+  'evidence',
+  'certify',
+  'verify',
+  'attest',
+]);
+const BUILD_STAGE_NAMES = new Set(['assemble', 'build', 'package']);
+const PUBLISH_STAGE_NAMES = new Set([
+  'npm',
+  'publish',
+  'github-release',
+  'publish-release',
+  'push',
+]);
+
+function publicationTimingBreakdown(
+  stages: ReadonlyArray<{
+    stage: string;
+    state: 'running' | 'verified' | 'failed' | 'superseded';
+    durationMs: number | null;
+  }>,
+  durationMs: number | null,
+): ReleaseTimingBreakdown | undefined {
+  const measured = measuredPublicationStageDurations(stages);
+  if (measured.size === 0) return undefined;
+  let gateMs: number | null = null;
+  let buildMs: number | null = null;
+  let publishMs: number | null = null;
+  for (const [stage, ms] of measured) {
+    if (
+      GATE_STAGE_NAMES.has(stage) ||
+      stage.endsWith('-gates') ||
+      stage.startsWith('gate-')
+    ) {
+      gateMs = (gateMs ?? 0) + ms;
+    } else if (BUILD_STAGE_NAMES.has(stage)) {
+      buildMs = (buildMs ?? 0) + ms;
+    } else if (PUBLISH_STAGE_NAMES.has(stage)) {
+      publishMs = (publishMs ?? 0) + ms;
+    }
+  }
+  return {
+    scope: 'full-pipeline',
+    deployMs: null,
+    gateMs,
+    buildMs,
+    publishMs,
+    totalMs: durationMs,
+  };
 }
 
 /**
@@ -49,22 +147,46 @@ export async function readPublicationRuns(input: {
   root: string;
   cursor?: string | null;
   limit?: number;
+  /** Maximum serialized UTF-8 JSON page size in bytes. */
+  maxBytes?: number;
   /** Authority decisions refuse malformed publication records instead of omitting them. */
   strict?: boolean;
 }): Promise<PublicationRunsPage> {
-  return readPublicationRunsFromTail(await openPublicationTail(input), input.strict);
+  return readPublicationRunsFromTail(await openPublicationTail(input), {
+    strict: input.strict,
+    maxBytes: input.maxBytes,
+  });
 }
 
 /** Share the view already inspected by the CLI's early poll. */
 export async function readPublicationRunsFromTail(
   tail: PublicationTail,
-  strict?: boolean,
+  options?: boolean | { strict?: boolean; maxBytes?: number },
 ): Promise<PublicationRunsPage> {
+  const strict = typeof options === 'boolean' ? options : options?.strict;
+  const maxBytes =
+    typeof options === 'object' && options?.maxBytes !== undefined
+      ? z.number().int().positive().parse(options.maxBytes)
+      : undefined;
   const head = publicationHeadPage(tail);
-  if (head !== null) return head;
+  if (head !== null) {
+    if (head.status === 'ok' && maxBytes !== undefined) {
+      const observedBytes = Buffer.byteLength(JSON.stringify(head), 'utf8');
+      if (observedBytes > maxBytes) {
+        return PublicationRunsPageSchema.parse({
+          status: 'oversized',
+          schema: PUBLICATION_RUNS_PAGE_SCHEMA,
+          maxBytes,
+          observedBytes,
+          cursor: tail.status === 'ok' ? tail.ownerCursor : null,
+        });
+      }
+    }
+    return head;
+  }
   if (tail.status !== 'ok') throw new Error('Publication journal tail was refused');
   const runs = new Map<string, PublicationRun>();
-  const progress = await foldPublicationTail({ tail, strict, runs });
+  const progress = await foldPublicationTail({ tail, strict, maxBytes, runs });
   if (progress.status !== 'ok') return progress;
   return PublicationRunsPageSchema.parse({ ...progress, runs: [...runs.values()] });
 }
@@ -104,14 +226,37 @@ function publicationRunKey(
   ]);
 }
 
+function exactPublicationPageBytes(input: {
+  nextCursor: string | null;
+  recordsRead: number;
+  complete: boolean;
+  runsCount: number;
+  runsBytesSum: number;
+}): number {
+  const envelopeBytes = Buffer.byteLength(
+    JSON.stringify({
+      status: 'ok',
+      schema: PUBLICATION_RUNS_PAGE_SCHEMA,
+      runs: [],
+      nextCursor: input.nextCursor,
+      recordsRead: input.recordsRead,
+      complete: input.complete,
+    }),
+    'utf8',
+  );
+  const commas = input.runsCount > 1 ? input.runsCount - 1 : 0;
+  return envelopeBytes + input.runsBytesSum + commas;
+}
+
 async function foldPublicationTail(input: {
   tail: OpenPublicationTail;
   strict?: boolean;
+  maxBytes?: number;
   runs: Map<string, PublicationRun>;
   version?: string;
   projectId?: string;
 }): Promise<FoldProgress | PublicationRefusedPage> {
-  const { runs } = input;
+  const { runs, maxBytes } = input;
   let tail = input.tail;
   let page = await readConfirmedRecords(tail);
   if (publicationJournalChanged(page)) {
@@ -122,7 +267,40 @@ async function foldPublicationTail(input: {
     page = await readConfirmedRecords(tail);
   }
   if (page.status !== 'ok') return page;
-  for (const record of page.records) {
+  if (page.records.length === 0 && maxBytes !== undefined) {
+    const emptyBytes = exactPublicationPageBytes({
+      nextCursor: tail.cursor,
+      recordsRead: 0,
+      complete: page.complete,
+      runsCount: runs.size,
+      runsBytesSum: 0,
+    });
+    if (emptyBytes > maxBytes) {
+      return {
+        status: 'oversized',
+        schema: PUBLICATION_RUNS_PAGE_SCHEMA,
+        maxBytes,
+        observedBytes: emptyBytes,
+        cursor: tail.ownerCursor,
+      };
+    }
+  }
+  const perRunBytes = new Map<string, number>();
+  let runsBytesSum = 0;
+  let committedNextCursor = tail.cursor;
+  let committedRecordsRead = 0;
+  let committedComplete = page.complete;
+  for (let index = 0; index < page.records.length; index++) {
+    const record = page.records[index];
+    if (!record) continue;
+    const rawRecord = page.rawRecords[index];
+    const candidateNextCursor =
+      rawRecord !== undefined
+        ? publicationCheckpoint(record.cursor, rawRecord)
+        : record.cursor;
+    const candidateRecordsRead = index + 1;
+    const candidateComplete = page.complete && index === page.records.length - 1;
+    let runUpdate: { key: string; nextRun: PublicationRun } | null = null;
     /*
      * The journal wraps every event with its own sequence and cursor, so the
      * strict event schema cannot be pointed at a stored record: what is
@@ -135,107 +313,177 @@ async function foldPublicationTail(input: {
         throw new Error(
           `Publication journal event schema is unsupported: ${record.cursor}`,
         );
-      continue;
+    } else {
+      const identity = ReleasePublicationIdentitySchema.safeParse(record.observation);
+      const payload = ReleasePublicationEventPayloadSchema.safeParse(record.payload);
+      if (!identity.success || !payload.success) {
+        if (input.strict)
+          throw new Error(`Publication journal event is invalid: ${record.cursor}`);
+      } else {
+        const value = {
+          observation: identity.data,
+          invocationId: record.invocationId,
+          sha: record.sha,
+          occurredAt: record.occurredAt,
+          payload: payload.data,
+        };
+        if (value.payload.releaseContent)
+          assertReleaseContentIdentity(value.payload.releaseContent, {
+            sha: value.sha,
+            version: value.payload.version,
+            ...(value.payload.productRelease
+              ? { unitId: value.payload.productRelease.release.unit.id }
+              : {}),
+          });
+        const matchesFilter =
+          (input.version === undefined || value.payload.version === input.version) &&
+          (input.projectId === undefined ||
+            value.observation.projectId === input.projectId);
+        if (matchesFilter) {
+          const key = publicationRunKey(value.invocationId, value.observation);
+          const existing = runs.get(key);
+          const stages = [
+            ...(existing?.stages ?? []),
+            {
+              eventId: record.eventId,
+              transitionOrdinal: value.payload.transitionOrdinal,
+              ownerCursor: record.cursor,
+              stage: value.payload.stage,
+              state: value.payload.state,
+              occurredAt: value.occurredAt,
+              durationMs: value.payload.durationMs,
+              ...(value.payload.detail ? { detail: value.payload.detail } : {}),
+            },
+          ];
+          const durationMs = totalDuration(
+            stages,
+            value.payload.plannedStages,
+            value.payload.state,
+            value.payload.stage,
+          );
+          const timing = publicationTimingBreakdown(stages, durationMs);
+          const actor = value.payload.actor ?? existing?.actor;
+          const attemptNumber = value.payload.attemptNumber ?? existing?.attemptNumber;
+          runUpdate = {
+            key,
+            nextRun: PublicationRunSchema.parse({
+              identity: value.observation,
+              invocationId: value.invocationId,
+              sha: value.sha,
+              version: value.payload.version,
+              releaseContent:
+                value.payload.releaseContent ??
+                existing?.releaseContent ??
+                producerNotDeclared(),
+              ...(value.payload.productRelease
+                ? { productRelease: value.payload.productRelease }
+                : {}),
+              tag: value.payload.tag,
+              plannedStages: value.payload.plannedStages,
+              state: value.payload.state,
+              stage: value.payload.stage,
+              startedAt: existing?.startedAt ?? value.occurredAt,
+              updatedAt: value.occurredAt,
+              durationMs,
+              ...(timing ? { timing } : {}),
+              ...(actor ? { actor } : {}),
+              ...(attemptNumber !== undefined ? { attemptNumber } : {}),
+              ...((value.payload.releaseIntent ?? existing?.releaseIntent)
+                ? {
+                    releaseIntent: value.payload.releaseIntent ?? existing?.releaseIntent,
+                  }
+                : {}),
+              evidence: {
+                ...((value.payload.evidence.taskResultBuilds ??
+                existing?.evidence.taskResultBuilds)
+                  ? {
+                      taskResultBuilds:
+                        value.payload.evidence.taskResultBuilds ??
+                        existing?.evidence.taskResultBuilds,
+                    }
+                  : {}),
+                ...((value.payload.evidence.taskResults ?? existing?.evidence.taskResults)
+                  ? {
+                      taskResults:
+                        value.payload.evidence.taskResults ??
+                        existing?.evidence.taskResults,
+                    }
+                  : {}),
+                ci: value.payload.evidence.ci ?? existing?.evidence.ci ?? null,
+                release:
+                  value.payload.evidence.release ?? existing?.evidence.release ?? null,
+                coordination:
+                  value.payload.evidence.coordination ??
+                  existing?.evidence.coordination ??
+                  null,
+              },
+              stages,
+            }),
+          };
+        }
+      }
     }
-    const identity = ReleasePublicationIdentitySchema.safeParse(record.observation);
-    const payload = ReleasePublicationEventPayloadSchema.safeParse(record.payload);
-    if (!identity.success || !payload.success) {
-      if (input.strict)
-        throw new Error(`Publication journal event is invalid: ${record.cursor}`);
-      continue;
-    }
-    const value = {
-      observation: identity.data,
-      invocationId: record.invocationId,
-      sha: record.sha,
-      occurredAt: record.occurredAt,
-      payload: payload.data,
-    };
-    if (value.payload.releaseContent)
-      assertReleaseContentIdentity(value.payload.releaseContent, {
-        sha: value.sha,
-        version: value.payload.version,
-        ...(value.payload.productRelease
-          ? { unitId: value.payload.productRelease.release.unit.id }
-          : {}),
+    if (maxBytes !== undefined) {
+      const nextRunBytes =
+        runUpdate === null
+          ? 0
+          : Buffer.byteLength(JSON.stringify(runUpdate.nextRun), 'utf8');
+      const prevRunBytes =
+        runUpdate === null ? undefined : perRunBytes.get(runUpdate.key);
+      const candidateRunsCount =
+        runUpdate === null || prevRunBytes !== undefined ? runs.size : runs.size + 1;
+      const candidateRunsBytesSum =
+        runUpdate === null
+          ? runsBytesSum
+          : runsBytesSum - (prevRunBytes ?? 0) + nextRunBytes;
+      const candidateBytes = exactPublicationPageBytes({
+        nextCursor: candidateNextCursor,
+        recordsRead: candidateRecordsRead,
+        complete: candidateComplete,
+        runsCount: candidateRunsCount,
+        runsBytesSum: candidateRunsBytesSum,
       });
-    if (input.version !== undefined && value.payload.version !== input.version) continue;
-    if (input.projectId !== undefined && value.observation.projectId !== input.projectId)
-      continue;
-    const key = publicationRunKey(value.invocationId, value.observation);
-    const existing = runs.get(key);
-    const stages = [
-      ...(existing?.stages ?? []),
-      {
-        eventId: record.eventId,
-        transitionOrdinal: value.payload.transitionOrdinal,
-        ownerCursor: record.cursor,
-        stage: value.payload.stage,
-        state: value.payload.state,
-        occurredAt: value.occurredAt,
-        durationMs: value.payload.durationMs,
-        ...(value.payload.detail ? { detail: value.payload.detail } : {}),
-      },
-    ];
-    runs.set(
-      key,
-      PublicationRunSchema.parse({
-        identity: value.observation,
-        invocationId: value.invocationId,
-        sha: value.sha,
-        version: value.payload.version,
-        releaseContent:
-          value.payload.releaseContent ??
-          existing?.releaseContent ??
-          producerNotDeclared(),
-        ...(value.payload.productRelease
-          ? { productRelease: value.payload.productRelease }
-          : {}),
-        tag: value.payload.tag,
-        plannedStages: value.payload.plannedStages,
-        state: value.payload.state,
-        stage: value.payload.stage,
-        startedAt: existing?.startedAt ?? value.occurredAt,
-        updatedAt: value.occurredAt,
-        durationMs: totalDuration(stages),
-        ...((value.payload.releaseIntent ?? existing?.releaseIntent)
-          ? { releaseIntent: value.payload.releaseIntent ?? existing?.releaseIntent }
-          : {}),
-        evidence: {
-          ...((value.payload.evidence.taskResultBuilds ??
-          existing?.evidence.taskResultBuilds)
-            ? {
-                taskResultBuilds:
-                  value.payload.evidence.taskResultBuilds ??
-                  existing?.evidence.taskResultBuilds,
-              }
-            : {}),
-          ...((value.payload.evidence.taskResults ?? existing?.evidence.taskResults)
-            ? {
-                taskResults:
-                  value.payload.evidence.taskResults ?? existing?.evidence.taskResults,
-              }
-            : {}),
-          ci: value.payload.evidence.ci ?? existing?.evidence.ci ?? null,
-          release: value.payload.evidence.release ?? existing?.evidence.release ?? null,
-          coordination:
-            value.payload.evidence.coordination ??
-            existing?.evidence.coordination ??
-            null,
-        },
-        stages,
-      }),
-    );
+      if (candidateBytes > maxBytes) {
+        if (index === 0) {
+          return {
+            status: 'oversized',
+            schema: PUBLICATION_RUNS_PAGE_SCHEMA,
+            maxBytes,
+            observedBytes: candidateBytes,
+            cursor: record.cursor,
+          };
+        }
+        return {
+          status: 'ok',
+          schema: PUBLICATION_RUNS_PAGE_SCHEMA,
+          nextCursor: committedNextCursor,
+          recordsRead: committedRecordsRead,
+          complete: false,
+        };
+      }
+      if (runUpdate !== null) {
+        runs.set(runUpdate.key, runUpdate.nextRun);
+        perRunBytes.set(runUpdate.key, nextRunBytes);
+        runsBytesSum = candidateRunsBytesSum;
+      }
+    } else if (runUpdate !== null) {
+      runs.set(runUpdate.key, runUpdate.nextRun);
+    }
+    committedNextCursor = candidateNextCursor;
+    committedRecordsRead = candidateRecordsRead;
+    committedComplete = candidateComplete;
   }
   return {
     status: 'ok',
     schema: PUBLICATION_RUNS_PAGE_SCHEMA,
     nextCursor:
-      page.rawLast !== undefined && page.nextCursor
-        ? publicationCheckpoint(page.nextCursor, page.rawLast)
-        : tail.cursor,
-    recordsRead: page.records.length,
-    complete: page.complete,
+      committedRecordsRead > 0
+        ? committedNextCursor
+        : page.rawLast !== undefined && page.nextCursor
+          ? publicationCheckpoint(page.nextCursor, page.rawLast)
+          : tail.cursor,
+    recordsRead: committedRecordsRead,
+    complete: committedComplete,
   };
 }
 
@@ -303,6 +551,11 @@ export async function findPublicationRuns(input: {
 function searchCursorRefusal(
   page: Exclude<PublicationRunsPage | PublicationTail, { status: 'ok' }>,
 ): Error {
+  if (page.status === 'oversized') {
+    return new Error(
+      `Publication journal page exceeded maxBytes (${page.observedBytes} > ${page.maxBytes}) at ${page.cursor ?? 'head'}`,
+    );
+  }
   const reason = page.status === 'cursor-reset' ? page.reason : page.status;
   return new Error(
     `Publication journal changed during the search (${reason}); the oldest available is ${page.firstAvailableCursor ?? 'none'}`,

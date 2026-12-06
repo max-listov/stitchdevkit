@@ -43,7 +43,7 @@ export async function createNamingRepository(
   );
   await writeFile(
     path.join(root, 'CHANGELOG.md'),
-    `# Changelog\n\n## ${version} — 2026-09-24\n\n- First delivery of the fixture.\n`,
+    `# Changelog\n\n## ${version} — 2026-09-24\n\nFirst delivery of the fixture.\n\n- First delivery of the fixture.\n`,
   );
   await git(root, 'add', '.');
   await git(root, 'commit', '--quiet', '-m', 'initial');

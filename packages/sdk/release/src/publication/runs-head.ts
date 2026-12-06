@@ -23,6 +23,7 @@ const OPTIONS: Readonly<Record<string, 'string' | 'integer'>> = {
   '--root': 'string',
   '--cursor': 'string',
   '--limit': 'integer',
+  '--max-bytes': 'integer',
   '--format': 'string',
   '--version': 'string',
   '--project': 'string',
@@ -63,6 +64,10 @@ export async function preparePublicationRead(input: { args: string[]; root?: str
     options['--limit'] === undefined
       ? undefined
       : nodeOption(z.number().int().positive(), options, '--limit');
+  const maxBytes =
+    options['--max-bytes'] === undefined
+      ? undefined
+      : nodeOption(z.number().int().positive(), options, '--max-bytes');
   const version =
     options['--version'] === undefined ? undefined : String(options['--version']);
   const projectId =
@@ -72,15 +77,31 @@ export async function preparePublicationRead(input: { args: string[]; root?: str
     version === undefined && projectId === undefined
       ? await openPublicationTail({ root, cursor, limit })
       : null;
-  const head = format === 'json' && tail !== null ? publicationHeadPage(tail) : null;
+  const rawHead = format === 'json' && tail !== null ? publicationHeadPage(tail) : null;
+  const rawHeadJson = rawHead === null ? null : JSON.stringify(rawHead);
+  const head =
+    rawHead !== null &&
+    rawHeadJson !== null &&
+    rawHead.status === 'ok' &&
+    maxBytes !== undefined &&
+    Buffer.byteLength(rawHeadJson, 'utf8') > maxBytes
+      ? JSON.stringify({
+          status: 'oversized',
+          schema: rawHead.schema,
+          maxBytes,
+          observedBytes: Buffer.byteLength(rawHeadJson, 'utf8'),
+          cursor: tail !== null && tail.status === 'ok' ? tail.ownerCursor : null,
+        })
+      : rawHeadJson;
   return {
     root,
     format,
     limit,
+    maxBytes,
     version,
     projectId,
     tail,
-    head: head === null ? null : JSON.stringify(head),
+    head,
   };
 }
 

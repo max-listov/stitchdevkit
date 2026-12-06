@@ -6,11 +6,16 @@ import { canonicalJson } from '../../../src/index.ts';
 import { parseJsonOrNull } from '../../../src/json-text.ts';
 import { RequestedComponentsSchema } from '../plan/component-selection.ts';
 import {
+  extractChangelogSummary,
+  validateChangelogSummary,
+} from '../release/changelog-summary.ts';
+import {
   assertCommittedReleaseContentFits,
   assertProductReleaseContentFits,
 } from '../release/content-bounds.ts';
 import { type ReleaseUnit, ReleaseUnitSchema } from '../release/unit-contract.ts';
 import { changelogSectionOf } from './product-changelog.ts';
+import { SYNTHETIC_COMPONENTS_ONLY } from './product-changelog-scan.ts';
 import { deliversTagged, readProductReleaseSource } from './product-release-preflight.ts';
 import { CalendarVersionSchema, planCalendarVersion } from './product-version.ts';
 import {
@@ -59,7 +64,7 @@ const CandidateCompositionSchema = z.strictObject({
   schema: z.literal('product-candidate-composition/v1'),
   unitId: z.string().min(1),
   version: z.string().min(1),
-  components: RequestedComponentsSchema,
+  components: RequestedComponentsSchema.or(z.tuple([])),
 });
 
 /** The annotated tag binds a composition to its commit without a second candidate registry. */
@@ -303,10 +308,19 @@ export async function prepareProductReleaseVersion(input: {
   ).split('\n');
   if (sourceCommit !== head || subject === undefined)
     throw new Error('product-version-source-unavailable');
+  const nextSectionNotes = changelogSectionOf(preparedNotes, next)?.notes ?? '';
+  const extractedSummary = SYNTHETIC_COMPONENTS_ONLY.test(nextSectionNotes)
+    ? null
+    : extractChangelogSummary(nextSectionNotes);
+  const validSummary =
+    extractedSummary !== null &&
+    validateChangelogSummary(extractedSummary).status === 'valid'
+      ? extractedSummary.replace(/\.$/, '')
+      : null;
   const commitMessage = productVersionCommitMessage({
     head,
     subject,
-    notesSubject: leadingNotesItem(changelogSectionOf(preparedNotes, next)?.notes ?? ''),
+    notesSubject: validSummary ?? leadingNotesItem(nextSectionNotes),
     provenance: trailer.join('\n').trim(),
     unitId: unit.id,
     version: next,

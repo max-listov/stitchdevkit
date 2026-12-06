@@ -1,6 +1,11 @@
 import { z } from 'zod';
 import { GitShaSchema, Sha256HexSchema, UtcInstantSchema } from '../../../src/index.ts';
+import {
+  ReleaseActorSchema,
+  ReleaseAttemptNumberSchema,
+} from '../../../src/release-actor.ts';
 import { ReleaseAvailabilityEvidenceSchema } from '../../../src/release-availability.ts';
+import { ReleaseOperatorTimingSchema } from '../../../src/release-observability.ts';
 import { ReleaseObservationIdentitySchema } from '../contract/observation.ts';
 import { RevisionPublicationReceiptContextSchema } from '../node/revision/revision-contract.ts';
 import { ComponentReleasePlanSchema } from '../plan/component-plan-contract.ts';
@@ -10,6 +15,7 @@ import { ReleaseContentSchema } from '../release/content-contract.ts';
 import { ReleaseIntentEvidenceSchema } from '../release/intent-evidence.ts';
 import { ReleaseLogArtifactEvidenceSchema } from '../release/log-artifact-contract.ts';
 import { RuntimePublicationEvidenceSchema } from '../runtime/publication-evidence.ts';
+import { AbandonmentSchema } from './abandonment-contract.ts';
 import { CleanupReportSchema } from './cleanup-schema.ts';
 import {
   ContentMutationEvidenceSchema,
@@ -88,14 +94,6 @@ const LifecycleNotificationEvidenceSchema = z.strictObject({
   detail: z.string().min(1).nullable(),
 });
 
-export const AbandonmentSchema = z
-  .strictObject({
-    reason: z.literal('process-gone'),
-    lastTrustworthyAt: UtcInstantSchema,
-    observedAt: UtcInstantSchema,
-  })
-  .nullable();
-
 export const ObservationFailureSchema = z
   .object({ detail: z.string().min(1), observedAt: UtcInstantSchema })
   .nullable();
@@ -111,6 +109,9 @@ const RunEvidenceFields = {
   releaseContent: ReleaseContentSchema,
   attemptId: z.uuid(),
   invocationId: ReleaseInvocationIdSchema.nullable().optional(),
+  actor: ReleaseActorSchema.optional(),
+  attemptNumber: ReleaseAttemptNumberSchema.optional(),
+  operatorTiming: ReleaseOperatorTimingSchema.optional(),
   observation: ReleaseObservationIdentitySchema.nullable().default(null),
   sha: GitShaSchema,
   previousSha: GitShaSchema.nullable(),

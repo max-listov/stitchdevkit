@@ -4,7 +4,7 @@ description: Publication intent, serving baselines, immutable composition and mu
 type: architecture
 status: active
 created: 2026-10-07 20:18 +07:00
-updated: 2026-11-05 08:14 +07:00
+updated: 2026-12-06 00:59 +04:00
 ---
 
 # Explicit component publication
@@ -27,7 +27,13 @@ directory or a Rust manifest.
 
 `plan.selection` separates requested, affected, checked, published, retained and
 disabled components. A changed shared check node can select checks without becoming
-an application publisher. Dependencies do not silently expand an explicit publication
+an application publisher. When a selective diff changes only check-only nodes,
+`plan.components` is legitimately empty (`[]`): `CandidateCompositionSchema.components`
+accepts the empty tuple `[]`, `prepareProductReleaseVersion` records a check-only stub
+without dropping or misclassifying Keep a Changelog category headings (`### Added`,
+`### Fixed`, and sibling headings), and `prepareDeploymentCandidate` seals the
+check-only candidate so source gates run without fabricating a dummy component.
+Dependencies do not silently expand an explicit publication
 set: when a changed dependency cannot be proved compatible with retained applications,
 `ComponentSelectionRefusal` names the required components and rejects the release.
 The consumer must declare a correct graph; this engine does not invent compatibility

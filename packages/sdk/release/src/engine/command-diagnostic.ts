@@ -15,14 +15,17 @@ export function emptyCommandDiagnostic(): CommandDiagnostic {
   return { stdout: '', stderr: '', sourceBytes: 0, truncated: false };
 }
 
+const UTF8_ENCODER = new TextEncoder();
+const UTF8_DECODER = new TextDecoder();
+
 /** Redacted complete lines enter here; each stream retains its own bounded suffix. */
 export function rememberCommandDiagnostic(
   diagnostic: CommandDiagnostic,
   stream: 'stdout' | 'stderr',
   text: string,
 ): void {
-  diagnostic.sourceBytes += Buffer.byteLength(text);
-  const bytes = Buffer.from(diagnostic[stream] + text);
+  diagnostic.sourceBytes += UTF8_ENCODER.encode(text).byteLength;
+  const bytes = UTF8_ENCODER.encode(diagnostic[stream] + text);
   const limit = MAX_COMMAND_DIAGNOSTIC_BYTES / 2;
   if (bytes.byteLength > limit) diagnostic.truncated = true;
   let start = Math.max(0, bytes.byteLength - limit);
@@ -32,5 +35,5 @@ export function rememberCommandDiagnostic(
     (bytes[start] ?? 0) < 0xc0
   )
     start++;
-  diagnostic[stream] = bytes.subarray(start).toString();
+  diagnostic[stream] = UTF8_DECODER.decode(bytes.subarray(start));
 }

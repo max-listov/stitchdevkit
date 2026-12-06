@@ -8,6 +8,8 @@ import { type DoctorCheck, fileState, unreadableReason } from './doctor-schema.t
 import { type Presence, presenceOf } from './fs-presence.ts';
 import { parseJsonOrNull } from './json-text.ts';
 import { nodeTargetRoot } from './node-target-root.ts';
+import { TargetBindingStrategySchema } from './release-availability.ts';
+import { inspectAvailabilityMeasurementPolicy } from './release-availability-policy.ts';
 import {
   PROJECT_CONFIG_MODULE,
   RELEASE_PROJECT_MODULES,
@@ -31,7 +33,7 @@ export function missingDeclarationDetail(
 
 /** Reads the release project out of whichever form the module exports, in the consumer's own runtime. */
 const READ_RELEASE_PROJECT =
-  'const m=await import(process.argv[1]); const p=m.releaseProject??m.managedApplicationRelease?.project??m.staticSiteRelease?.project??m.releaseDeployConfig?.project; console.log(JSON.stringify({id:p?.id,observation:p?.observation,runtimeManifest:p?.runtimeManifest,hostApps:p?.hostApps,runtimeRoot:p?.runtimeRoot}))';
+  'const m=await import(process.argv[1]); const p=m.releaseProject??m.managedApplicationRelease?.project??m.staticSiteRelease?.project??m.releaseDeployConfig?.project; console.log(JSON.stringify({id:p?.id,observation:p?.observation,runtimeManifest:p?.runtimeManifest,hostApps:p?.hostApps,runtimeRoot:p?.runtimeRoot,hasAvailabilityMeasurement:p?.availabilityMeasurement!==undefined,availabilityMeasurementNotApplicable:typeof p?.availabilityMeasurementNotApplicable==="string"?p.availabilityMeasurementNotApplicable:undefined,targetBindingStrategy:p?.processActivation?.targetBindingStrategy,hasHttpSurface:(Array.isArray(p?.runtimeManifest?.routes)&&p.runtimeManifest.routes.length>0)||(Array.isArray(p?.runtimeManifest?.targets)&&p.runtimeManifest.targets.some((t)=>t?.kind==="static"))||(Array.isArray(p?.environmentNames?.ports)&&p.environmentNames.ports.length>0)||(Array.isArray(p?.processes)&&p.processes.some((pr)=>Array.isArray(pr?.portEnv)&&pr.portEnv.length>0))||(Array.isArray(p?.probes)&&p.probes.some((pr)=>pr?.phase==="public"))}))';
 
 /** What a failed node-catalog check says, from how the catalog read ended and what it held. */
 export function catalogRowDetail(input: {
@@ -79,6 +81,10 @@ export async function operationalChecks(
             runtimeManifest: z.unknown().optional(),
             hostApps: z.object({ enabled: z.boolean() }).optional(),
             runtimeRoot: z.string().startsWith('/').optional(),
+            hasAvailabilityMeasurement: z.boolean().optional(),
+            availabilityMeasurementNotApplicable: z.string().trim().min(1).optional(),
+            targetBindingStrategy: TargetBindingStrategySchema.optional(),
+            hasHttpSurface: z.boolean().optional(),
           })
           .loose()
           .safeParse(parseJsonOrNull(operationalRead.output));
@@ -113,7 +119,7 @@ export async function operationalChecks(
       blocking: false,
       detail: `not released by the DevKit engine: there is no ${RELEASE_PROJECT_MODULES.join(' or ')}, so release observation, the runtime manifest and host apps registration do not apply`,
     });
-  else
+  else {
     for (const check of operationalChecks) {
       checks.push({
         id: check.id,
@@ -124,6 +130,26 @@ export async function operationalChecks(
           : missingDeclarationDetail(check.detail, operational?.success === true, module),
       });
     }
+    if (operational?.success === true) {
+      const verdict = inspectAvailabilityMeasurementPolicy({
+        targetBindingStrategy: operational.data.targetBindingStrategy ?? 'disruptive',
+        hasAvailabilityMeasurement: operational.data.hasAvailabilityMeasurement === true,
+        ...(operational.data.availabilityMeasurementNotApplicable === undefined
+          ? {}
+          : {
+              availabilityMeasurementNotApplicable:
+                operational.data.availabilityMeasurementNotApplicable,
+            }),
+        hasHttpSurface: operational.data.hasHttpSurface === true,
+      });
+      checks.push({
+        id: 'availability-measurement',
+        status: verdict.status,
+        blocking: verdict.status === 'failed',
+        detail: verdict.detail,
+      });
+    }
+  }
   if (operational?.success && operational.data.runtimeRoot) {
     const runtimeRoot = operational.data.runtimeRoot;
     const currentLink = await presenceOf(() =>

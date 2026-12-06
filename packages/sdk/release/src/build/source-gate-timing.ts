@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { RunScratchCleanupOperationSchema } from '../../../src/index.ts';
+import { RunScratchCleanupOperationSchema } from '../../../src/run-scratch-cleanup-timing.ts';
 
 /** Substeps belong to the source-gates envelope, never to the parallel stage sum. */
 export const SourceGateOperationSchema = RunScratchCleanupOperationSchema.extend({

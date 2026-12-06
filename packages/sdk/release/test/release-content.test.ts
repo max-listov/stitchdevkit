@@ -150,3 +150,101 @@ test('empty and missing notes, unavailable descriptions and undeclared units rem
     }),
   ).rejects.toThrow();
 });
+
+test('ReleaseContentSchema preserves historical records without summary while assertReleaseContentNotes enforces summaryPolicy', async () => {
+  const historical = ReleaseContentSchema.parse({
+    status: 'declared',
+    schema: 'release-content/v1',
+    repositoryId: 'example/app',
+    sha: 'a'.repeat(40),
+    units: [
+      {
+        unit: {
+          id: 'example-app',
+          kind: 'application',
+          manifest: 'package.json',
+          tagPrefix: 'v',
+          changelog: 'CHANGELOG.md',
+          shippingPaths: ['src'],
+          targets: ['production'],
+          members: [],
+          versionStrategy: { kind: 'calendar', timeZone: 'UTC' },
+        },
+        version: '2026.12.01.1',
+        manifest: { path: 'package.json', sha256: '1'.repeat(64), bytes: 42 },
+        changelog: { path: 'CHANGELOG.md', sha256: '2'.repeat(64), bytes: 64 },
+        notes: { status: 'declared', text: '- Historical bullet without intro summary.' },
+      },
+    ],
+  });
+  expect(historical.status).toBe('declared');
+  if (historical.status === 'declared') {
+    expect(historical.units[0]?.summary).toBeUndefined();
+  }
+
+  /* Fleet default requires summary paragraph. */
+  expect(() => assertReleaseContentNotes(historical)).toThrow(
+    'release-content-summary-missing',
+  );
+
+  /* Explicit summaryPolicy: optional permits absent summary. */
+  expect(() =>
+    assertReleaseContentNotes(historical, { summaryPolicy: 'optional' }),
+  ).not.toThrow();
+
+  if (historical.status !== 'declared') throw new Error('expected declared content');
+  const firstUnit = historical.units[0];
+  if (!firstUnit) throw new Error('expected first release unit');
+
+  /* Even under optional policy, an invalid summary paragraph is refused loudly. */
+  const invalidSummary = ReleaseContentSchema.parse({
+    ...historical,
+    units: [
+      {
+        ...firstUnit,
+        unit: { ...firstUnit.unit, summaryPolicy: 'optional' },
+        notes: {
+          status: 'declared',
+          text: 'Uses `backticks` in intro summary.\n\n- Bullet.',
+        },
+      },
+    ],
+  });
+  expect(() => assertReleaseContentNotes(invalidSummary)).toThrow(
+    'release-content-summary-invalid',
+  );
+
+  /* Valid intro summary passes default strict policy and matches extracted summary. */
+  const validSummary = ReleaseContentSchema.parse({
+    ...historical,
+    units: [
+      {
+        ...firstUnit,
+        summary: 'Ship release summary validation for all application releases.',
+        notes: {
+          status: 'declared',
+          text: 'Ship release summary validation for all application releases.\n\n- Bullet.',
+        },
+      },
+    ],
+  });
+  expect(() => assertReleaseContentNotes(validSummary)).not.toThrow();
+
+  /* Negative control: fabricated entry.summary without an intro paragraph in notes.text fails closed. */
+  const fabricatedSummary = ReleaseContentSchema.parse({
+    ...historical,
+    units: [
+      {
+        ...firstUnit,
+        summary: 'Fabricated summary not present in changelog notes.',
+        notes: {
+          status: 'declared',
+          text: '- Bullet only without an intro paragraph.',
+        },
+      },
+    ],
+  });
+  expect(() => assertReleaseContentNotes(fabricatedSummary)).toThrow(
+    'release-content-summary-mismatch',
+  );
+});

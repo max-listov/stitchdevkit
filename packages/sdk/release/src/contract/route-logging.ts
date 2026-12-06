@@ -1,16 +1,17 @@
-import path from 'node:path';
 import { z } from 'zod';
-import { Sha256HexSchema, UtcInstantSchema } from '../../../src/index.ts';
+import { isAbsolutePath } from '../../../src/absolute-path.ts';
+import { Sha256HexSchema, UtcInstantSchema } from '../../../src/wire-primitives.ts';
 import { ReleaseObservationIdentitySchema } from './observation.ts';
 import { OwnedLogSourceSchema } from './owned-log.ts';
+import { normalizePosixPath } from './paths.ts';
 
 const RouteLogPathSchema = z
   .string()
   .min(1)
   .refine(
     (value) =>
-      path.isAbsolute(value) &&
-      path.normalize(value) === value &&
+      isAbsolutePath(value) &&
+      normalizePosixPath(value) === value &&
       !/[\s;{}"'#\\$]/.test(value) &&
       [...value].every((character) => (character.codePointAt(0) ?? 0) >= 0x20),
     'log paths must be canonical absolute paths without nginx punctuation or traversal',

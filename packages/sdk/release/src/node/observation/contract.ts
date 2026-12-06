@@ -11,6 +11,7 @@ import {
   NodeReleaseObservationCursorSchema,
 } from '../read/read-cursors.ts';
 import {
+  NodeReleaseLiveLogReadInputSchema,
   NodeReleaseLogReadInputSchema,
   NodeReleaseReceiptReadInputSchema,
 } from '../read/read-inputs.ts';
@@ -69,6 +70,9 @@ const NodeReleaseReceiptReadRequestSchema = RequestIdentitySchema.extend(
 const NodeReleaseLogReadRequestSchema = RequestIdentitySchema.extend(
   NodeReleaseLogReadInputSchema.shape,
 ).strict();
+const NodeReleaseLiveLogReadRequestSchema = RequestIdentitySchema.extend(
+  NodeReleaseLiveLogReadInputSchema.shape,
+).strict();
 
 /**
  * What a subscriber names, and what it deliberately cannot.
@@ -118,6 +122,7 @@ type ObservationEndpoints = {
   'node-execution-capability-read': ReadEndpoint<typeof RequestIdentitySchema>;
   [NODE_DEV_STANDS_READ]: ReadEndpoint<typeof RequestIdentitySchema>;
   'node-release-log-read': ReadEndpoint<typeof NodeReleaseLogReadRequestSchema>;
+  'node-release-live-log-read': ReadEndpoint<typeof NodeReleaseLiveLogReadRequestSchema>;
   'worktree-observe': EndpointDef & {
     method: 'POST';
     effect: 'read';
@@ -280,6 +285,16 @@ export const nodeObservationContract: ScopedContractDef<
       path: '/node-release-log-read',
       desc: 'Read a bounded slice of an owner release log by reference',
       input: NodeReleaseLogReadRequestSchema,
+      output: ResponseSchema,
+      maxJsonBodyBytes: NODE_OBSERVATION_MAX_REQUEST_BYTES,
+      timeout: NODE_OBSERVATION_TIMEOUT_MS,
+    },
+    'node-release-live-log-read': {
+      method: 'POST',
+      effect: 'read',
+      path: '/node-release-live-log-read',
+      desc: 'Read a bounded slice of a live owner release attempt log by reference',
+      input: NodeReleaseLiveLogReadRequestSchema,
       output: ResponseSchema,
       maxJsonBodyBytes: NODE_OBSERVATION_MAX_REQUEST_BYTES,
       timeout: NODE_OBSERVATION_TIMEOUT_MS,

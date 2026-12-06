@@ -50,3 +50,4 @@ export type ReleaseRecoveryReason = z.infer<typeof ReleaseRecoveryReasonSchema>;
 export const RecordedRecoveryReasonSchema = z
   .union([ReleaseRecoveryReasonSchema, z.literal('unrecognized')])
   .catch('unrecognized');
+export type RecordedRecoveryReason = z.infer<typeof RecordedRecoveryReasonSchema>;

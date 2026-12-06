@@ -1,4 +1,5 @@
 import { acquireRunScratch } from '../../../src/index.ts';
+import { inspectAvailabilityMeasurementPolicy } from '../../../src/release-availability-policy.ts';
 import type { ReleaseDeployConfig } from '../contract/deploy-config.ts';
 import { resolveReleaseObservationIdentity } from '../contract/observation.ts';
 import { assertReleasePlacementComplete } from '../contract/placement-applicability.ts';
@@ -114,6 +115,39 @@ export async function runPreDeployChecks(
         announce(
           `⚠ ${process.name} declares no stopTimeoutMs: PM2 kills it ${PM2_DEFAULT_STOP_TIMEOUT_MS} ms after the stop signal; declare the window it needs to drain`,
         );
+  const hasHttpSurface =
+    (config.project.runtimeManifest?.routes?.length ?? 0) > 0 ||
+    (config.project.runtimeManifest?.targets?.some(
+      (target) => target.kind === 'static',
+    ) ??
+      false) ||
+    (config.project.environmentNames?.ports?.length ?? 0) > 0 ||
+    config.project.processes.some((proc) => proc.portEnv.length > 0) ||
+    config.project.probes.some((probe) => probe.phase === 'public');
+  const availabilityPolicy = inspectAvailabilityMeasurementPolicy({
+    targetBindingStrategy: config.project.processActivation.targetBindingStrategy,
+    hasAvailabilityMeasurement: config.project.availabilityMeasurement !== undefined,
+    ...(config.project.availabilityMeasurementNotApplicable === undefined
+      ? {}
+      : {
+          availabilityMeasurementNotApplicable:
+            config.project.availabilityMeasurementNotApplicable,
+        }),
+    hasHttpSurface,
+  });
+  if (availabilityPolicy.status === 'failed') {
+    throw new Error(
+      `availability-measurement-policy-failed: ${availabilityPolicy.detail}`,
+    );
+  }
+  if (availabilityPolicy.status === 'warning') {
+    announce(`⚠ ${availabilityPolicy.detail}`);
+  } else if (
+    availabilityPolicy.reason === 'measured' ||
+    availabilityPolicy.reason === 'declared-not-applicable'
+  ) {
+    announce(`✓ ${availabilityPolicy.detail}`);
+  }
   const runner = await boundReleaseRunnerProgram(config);
   const scratch = await acquireRunScratch({ prefix: 'devkit-pre-deploy-check' });
   try {

@@ -272,6 +272,12 @@ export interface LibraryReleaseDeclaration {
   readonly pushTimeoutMs?: number;
   readonly tags: readonly [LibraryTag, ...LibraryTag[]];
   readonly tagMessage: (tag: ResolvedLibraryTag) => string;
+  /**
+   * Optional human-readable GitHub Release title for each tag (for example `StitchDevKit v1.2.3`).
+   * Defaults to `tag.name` when omitted. Must be non-empty, single-line and without a duplicated
+   * package prefix.
+   */
+  readonly releaseTitle?: (tag: ResolvedLibraryTag) => string;
   /** What the repository refuses to tag, asked once before new tags are made. */
   readonly tagRefusal?: (input: {
     root: string;
@@ -332,6 +338,11 @@ export function libraryDeclarationRefusal(
     return 'library-proof-missing: a library release declares at least one proof of its candidate';
   if (declaration.tags.length === 0)
     return 'library-tag-missing: a library release declares at least one tag';
+  if (
+    declaration.releaseTitle !== undefined &&
+    typeof declaration.releaseTitle !== 'function'
+  )
+    return 'library-release-title-invalid: releaseTitle must be a function';
   const prefixes = new Set<string>();
   for (const tag of declaration.tags) {
     if (tag.packages.length === 0)

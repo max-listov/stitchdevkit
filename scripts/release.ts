@@ -32,7 +32,8 @@ const PackageSchema = z.object({ version: z.string() });
 
 type ReleaseIntentDeclaration = ReturnType<typeof sealReleaseIntentDeclaration>;
 
-const USAGE = 'Usage: bun run release <version> [--message <file>] [--work-items <file>]';
+const USAGE =
+  'Usage: bun run release <version> [--message <file>] [--work-items <file>] [--actor <spec>]';
 
 /**
  * One DevKit release as one command, over the steps an operator used to run by hand.
@@ -153,15 +154,21 @@ export async function nodeHoldNotice(input: {
   return plan.action === 'update' ? null : plan.line;
 }
 
-/** `<version>`, optionally followed by `--message <file>`: the message of the release commit. */
+/** `<version>`, optionally followed by `--message <file>`, `--work-items <file>`, `--actor <spec>`. */
 export function parseReleaseArguments(argv: readonly string[]): {
   version: string;
   messageFile?: string;
   workItemsFile?: string;
+  actor?: string;
 } | null {
   const [version, ...flags] = argv;
   if (version === undefined || flags.length % 2 !== 0) return null;
-  const parsed: { version: string; messageFile?: string; workItemsFile?: string } = {
+  const parsed: {
+    version: string;
+    messageFile?: string;
+    workItemsFile?: string;
+    actor?: string;
+  } = {
     version,
   };
   for (let index = 0; index < flags.length; index += 2) {
@@ -171,6 +178,7 @@ export function parseReleaseArguments(argv: readonly string[]): {
       parsed.messageFile = path.resolve(value);
     else if (flag === '--work-items' && parsed.workItemsFile === undefined)
       parsed.workItemsFile = path.resolve(value);
+    else if (flag === '--actor' && parsed.actor === undefined) parsed.actor = value;
     else return null;
   }
   return parsed;
@@ -180,6 +188,7 @@ export async function runRelease(input: {
   version: string;
   messageFile?: string;
   workItemsFile?: string;
+  actor?: string;
   root: string;
   publisher?: () => Promise<unknown>;
   /** This node's hold against `devkit update`; the installed `devkit status` by default. */
@@ -219,6 +228,7 @@ export async function runRelease(input: {
     run: input.run,
     ...(input.messageFile === undefined ? {} : { messageFile: input.messageFile }),
     ...(releaseIntent === undefined ? {} : { releaseIntent }),
+    ...(input.actor === undefined ? {} : { actor: input.actor }),
     ...(input.git === undefined ? {} : { git: input.git }),
     ...(input.journal === undefined ? {} : { journal: input.journal }),
     ...(input.report === undefined ? {} : { report: input.report }),
@@ -238,6 +248,7 @@ if (import.meta.main) {
     ...(parsed.workItemsFile === undefined
       ? {}
       : { workItemsFile: parsed.workItemsFile }),
+    ...(parsed.actor === undefined ? {} : { actor: parsed.actor }),
     root: process.cwd(),
     run: async (command) => {
       console.log(`\n━━ ${command.join(' ')}`);

@@ -2,12 +2,12 @@
 
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
-import { NodeReleaseLiveLogReadInputSchema } from '../../release/live-log-contract.ts';
 import { runNodeCommandMain } from '../commands/answer.ts';
 import {
   createNodeReleaseObservationExporter,
   type NodeReleaseObservationExporter,
 } from '../observation/release-exporter.ts';
+import { NodeReleaseLiveLogReadInputSchema } from '../read/read-inputs.ts';
 import { NodeCliUsageError, parseFixedNodeReleaseArguments } from './cli-arguments.ts';
 
 const FollowRequestSchema = NodeReleaseLiveLogReadInputSchema.extend({

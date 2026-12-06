@@ -1,6 +1,6 @@
 import { z } from 'zod';
+import { BuildResourceClassSchema } from '../build/build-resource-class.ts';
 import { BuildResourceLimitsSchema } from '../build/build-resource-limits.ts';
-import { BuildResourceClassSchema } from '../build/build-resource-policy.ts';
 import { RelativePathSchema } from './paths.ts';
 
 export const ReleaseCommandSchema = z.object({

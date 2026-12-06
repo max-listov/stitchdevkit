@@ -24,7 +24,7 @@ describe('a release names itself before it is gated', () => {
     await prepare(root);
     const first = await git(root, 'rev-parse', 'HEAD');
     const notes =
-      '# Changelog\n\n## Unreleased\n\n- The value is two now.\n\n## 2026.09.24.1 — 2026-09-24\n\n- First delivery of the fixture.\n';
+      '# Changelog\n\n## Unreleased\n\nThe value is two now.\n\n- The value is two now.\n\n## 2026.09.24.1 — 2026-09-24\n\nFirst delivery of the fixture.\n\n- First delivery of the fixture.\n';
     await change(root, 'CHANGELOG.md', notes, 'docs: notes');
     await change(root, 'src/index.ts', 'export const value = 2;\n', 'feat: two');
     const named = await prepareProductReleaseVersion({
@@ -65,8 +65,8 @@ describe('a release names itself before it is gated', () => {
     expect(then).toStartWith(
       `This deployment serves ${first.slice(0, 12)}, which does not contain 2026.09.24.2. Components without notes: backend.`,
     );
-    expect(located).toBe('Notes of 2026.09.24.2 (CHANGELOG.md lines 3–5):');
-    expect(quoted).toEqual(['- The value is two now.']);
+    expect(located).toBe('Notes of 2026.09.24.2 (CHANGELOG.md lines 3–7):');
+    expect(quoted).toEqual(['The value is two now.', '', '- The value is two now.']);
     /* A deployment that serves the named version is told to keep its notes. */
     await expect(retry({ known: true, sha: named.sha })).rejects.toThrow(
       `This deployment serves ${named.sha.slice(0, 12)}, which contains 2026.09.24.2: keep its notes.`,
@@ -103,7 +103,9 @@ describe('a release names itself before it is gated', () => {
     const carried = await retry({ known: true, sha: first });
     expect(carried).toMatchObject({ status: 'bumped', version: '2026.09.24.3' });
     const written = await readFile(path.join(root, 'CHANGELOG.md'), 'utf8');
-    expect(written).toContain('## 2026.09.24.3 — 2026-09-24\n\n- The value is two now.');
+    expect(written).toContain(
+      '## 2026.09.24.3 — 2026-09-24\n\nThe value is two now.\n\n- The value is two now.',
+    );
     expect(written).not.toContain('Publish selected components');
     expect(asked).toHaveLength(1);
   });
@@ -116,7 +118,7 @@ describe('automatic carry-forward of proven-unserved release notes', () => {
     await change(
       root,
       'CHANGELOG.md',
-      '# Changelog\n\n## Unreleased\n\n- Add billing webhook handler.\n\n## 2026.09.24.1 — 2026-09-24\n\n- First delivery of the fixture.\n',
+      '# Changelog\n\n## Unreleased\n\nAdd billing webhook handler for retries.\n\n- Add billing webhook handler.\n\n## 2026.09.24.1 — 2026-09-24\n\nFirst delivery of the fixture.\n\n- First delivery of the fixture.\n',
       'docs: billing webhook notes',
     );
     await change(root, 'src/index.ts', 'export const value = 2;\n', 'feat: webhook');
@@ -156,7 +158,7 @@ describe('automatic carry-forward of proven-unserved release notes', () => {
     ]);
     const afterThird = await readFile(path.join(root, 'CHANGELOG.md'), 'utf8');
     expect(afterThird).toContain(
-      '## 2026.09.24.3 — 2026-09-24\n\n- Add billing webhook handler.',
+      '## 2026.09.24.3 — 2026-09-24\n\nAdd billing webhook handler for retries.\n\n- Add billing webhook handler.',
     );
     expect(afterThird).not.toContain('## 2026.09.24.2');
 
@@ -179,7 +181,7 @@ describe('automatic carry-forward of proven-unserved release notes', () => {
     });
     const afterFourth = await readFile(path.join(root, 'CHANGELOG.md'), 'utf8');
     expect(afterFourth).toContain(
-      '## 2026.09.24.4 — 2026-09-24\n\n- Add billing webhook handler.',
+      '## 2026.09.24.4 — 2026-09-24\n\nAdd billing webhook handler for retries.\n\n- Add billing webhook handler.',
     );
     expect(afterFourth).not.toContain('## 2026.09.24.2');
     expect(afterFourth).not.toContain('## 2026.09.24.3');
@@ -187,20 +189,26 @@ describe('automatic carry-forward of proven-unserved release notes', () => {
   });
 
   test('carries unserved notes when expanding or switching selected components or adding a fix bullet, while leaving manual edits untouched', async () => {
+    const optionalSummaryUnit: Parameters<
+      typeof prepareProductReleaseVersion
+    >[0]['unit'] = {
+      ...calendarUnit,
+      summaryPolicy: 'optional',
+    };
     const setup = async () => {
       const { root } = await repository();
       const initial = await prepare(root);
       await change(
         root,
         'CHANGELOG.md',
-        '# Changelog\n\n## Unreleased\n\n### backend\n\n- Add billing endpoint.\n\n### web\n\n- Add billing page.\n\n## 2026.09.24.1 — 2026-09-24\n\n- First delivery of the fixture.\n',
+        '# Changelog\n\n## Unreleased\n\n### backend\n\n- Add billing endpoint.\n\n### web\n\n- Add billing page.\n\n## 2026.09.24.1 — 2026-09-24\n\nFirst delivery of the fixture.\n\n- First delivery of the fixture.\n',
         'docs: component notes',
       );
       await change(root, 'src/index.ts', 'export const value = 2;\n', 'feat: backend');
       const second = await prepareProductReleaseVersion({
         repositoryRoot: root,
         branch: 'main',
-        unit: calendarUnit,
+        unit: optionalSummaryUnit,
         now,
         invocationComponents: ['backend'],
         serving: { known: true, sha: initial.sha },
@@ -216,7 +224,7 @@ describe('automatic carry-forward of proven-unserved release notes', () => {
     const namedExpanded = await prepareProductReleaseVersion({
       repositoryRoot: expanded.root,
       branch: 'main',
-      unit: calendarUnit,
+      unit: optionalSummaryUnit,
       now,
       invocationComponents: ['backend', 'web'],
       serving: { known: true, sha: expanded.initial.sha },
@@ -242,7 +250,7 @@ describe('automatic carry-forward of proven-unserved release notes', () => {
     const namedSwitched = await prepareProductReleaseVersion({
       repositoryRoot: switched.root,
       branch: 'main',
-      unit: calendarUnit,
+      unit: optionalSummaryUnit,
       now,
       invocationComponents: ['web'],
       serving: { known: true, sha: switched.initial.sha },
@@ -287,7 +295,7 @@ describe('automatic carry-forward of proven-unserved release notes', () => {
     const namedMerged = await prepareProductReleaseVersion({
       repositoryRoot: withFixNote.root,
       branch: 'main',
-      unit: calendarUnit,
+      unit: optionalSummaryUnit,
       now,
       invocationComponents: ['backend'],
       serving: { known: true, sha: withFixNote.initial.sha },
@@ -313,7 +321,7 @@ describe('automatic carry-forward of proven-unserved release notes', () => {
     await change(
       manual.root,
       'CHANGELOG.md',
-      '# Changelog\n\n## Unreleased\n\n### backend\n\n- Add billing endpoint.\n\n### web\n\n- Add billing page.\n\n## 2026.09.24.2 — 2026-09-24\n\nThis attempt stopped before activation.\n\n## 2026.09.24.1 — 2026-09-24\n\n- First delivery of the fixture.\n',
+      '# Changelog\n\n## Unreleased\n\n### backend\n\n- Add billing endpoint.\n\n### web\n\n- Add billing page.\n\n## 2026.09.24.2 — 2026-09-24\n\nThis attempt stopped before activation.\n\n## 2026.09.24.1 — 2026-09-24\n\nFirst delivery of the fixture.\n\n- First delivery of the fixture.\n',
       'docs: manual return',
     );
     await change(manual.root, 'src/index.ts', 'export const value = 3;\n', 'fix: manual');
@@ -321,7 +329,7 @@ describe('automatic carry-forward of proven-unserved release notes', () => {
     const namedManual = await prepareProductReleaseVersion({
       repositoryRoot: manual.root,
       branch: 'main',
-      unit: calendarUnit,
+      unit: optionalSummaryUnit,
       now,
       invocationComponents: ['backend'],
       serving: { known: true, sha: manual.initial.sha },
@@ -340,19 +348,25 @@ describe('automatic carry-forward of proven-unserved release notes', () => {
   });
 
   test('refuses fail-closed without writing or asking the gate whenever unserved failure is not proven', async () => {
+    const optionalSummaryUnit: Parameters<
+      typeof prepareProductReleaseVersion
+    >[0]['unit'] = {
+      ...calendarUnit,
+      summaryPolicy: 'optional',
+    };
     const { root } = await repository();
     const initial = await prepare(root);
     await change(
       root,
       'CHANGELOG.md',
-      '# Changelog\n\n## Unreleased\n\n### web\n\n- Web billing panel.\n\n## 2026.09.24.1 — 2026-09-24\n\n- First delivery of the fixture.\n',
+      '# Changelog\n\n## Unreleased\n\n### web\n\n- Web billing panel.\n\n## 2026.09.24.1 — 2026-09-24\n\nFirst delivery of the fixture.\n\n- First delivery of the fixture.\n',
       'docs: web notes',
     );
     await change(root, 'src/index.ts', 'export const value = 2;\n', 'feat: web');
     const second = await prepareProductReleaseVersion({
       repositoryRoot: root,
       branch: 'main',
-      unit: calendarUnit,
+      unit: optionalSummaryUnit,
       now,
       invocationComponents: ['web'],
       serving: { known: true, sha: initial.sha },
@@ -368,7 +382,7 @@ describe('automatic carry-forward of proven-unserved release notes', () => {
       prepareProductReleaseVersion({
         repositoryRoot: root,
         branch: 'main',
-        unit: calendarUnit,
+        unit: optionalSummaryUnit,
         now,
         invocationComponents: ['web'],
         serving: { known: true, sha: second.sha },
@@ -388,7 +402,7 @@ describe('automatic carry-forward of proven-unserved release notes', () => {
       prepareProductReleaseVersion({
         repositoryRoot: root,
         branch: 'main',
-        unit: calendarUnit,
+        unit: optionalSummaryUnit,
         now,
         invocationComponents: ['web'],
         serving: { known: false },
@@ -415,7 +429,7 @@ describe('automatic carry-forward of proven-unserved release notes', () => {
         prepareProductReleaseVersion({
           repositoryRoot: root,
           branch: 'main',
-          unit: calendarUnit,
+          unit: optionalSummaryUnit,
           now,
           invocationComponents: ['web'],
           serving: { known: true, sha: initial.sha },
@@ -432,7 +446,7 @@ describe('automatic carry-forward of proven-unserved release notes', () => {
       prepareProductReleaseVersion({
         repositoryRoot: root,
         branch: 'main',
-        unit: calendarUnit,
+        unit: optionalSummaryUnit,
         now,
         invocationComponents: ['backend'],
         serving: { known: true, sha: initial.sha },

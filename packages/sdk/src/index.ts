@@ -129,11 +129,13 @@ export {
   type GateAttestation,
   type GateSource,
   GateSourceSchema,
-  type GateToolIdentity,
-  GateToolIdentitySchema,
   gateReuseRefusal,
   gateToolIdentity,
 } from './gate-attestation.ts';
+export {
+  type GateToolIdentity,
+  GateToolIdentitySchema,
+} from './gate-tool-identity.ts';
 export { publishHostedArchive } from './hosted-archive.ts';
 export type { NpmInstalledRelease } from './installed-npm-release.ts';
 export {

@@ -57,6 +57,11 @@ export async function writeVerifiedReceipt(
       totalWaitMs: 0,
     },
     invocationId: options.invocationId ?? null,
+    ...(options.actor ? { actor: options.actor } : {}),
+    ...(context.attemptNumber !== undefined
+      ? { attemptNumber: context.attemptNumber }
+      : {}),
+    ...(options.operatorTiming ? { operatorTiming: options.operatorTiming } : {}),
     observation: context.observation,
     availability: context.availability,
     command,

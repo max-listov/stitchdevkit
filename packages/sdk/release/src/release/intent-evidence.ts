@@ -1,11 +1,11 @@
-import path from 'node:path';
 import { z } from 'zod';
+import { isAbsolutePath } from '../../../src/absolute-path.ts';
+import { canonicalDigestPure } from '../../../src/canonical-digest-pure.ts';
 import {
-  canonicalDigest,
   GitShaSchema,
   Sha256HexSchema,
   UtcInstantSchema,
-} from '../../../src/index.ts';
+} from '../../../src/wire-primitives.ts';
 import { ProjectIdSchema } from '../contract/observation.ts';
 import { ReleaseInvocationIdSchema } from '../engine/schema-core.ts';
 import { ReleaseIdentitySchema } from './identity.ts';
@@ -33,7 +33,7 @@ const WorkItemLocatorSchema = z
   .min(1)
   .max(512)
   .refine(
-    (value) => !path.isAbsolute(value) && !value.split('/').includes('..'),
+    (value) => !isAbsolutePath(value) && !value.split('/').includes('..'),
     'work item locator must stay inside its repository',
   );
 
@@ -82,7 +82,7 @@ const ReleaseWorkItemTransitionSchema = ReleaseWorkItemTransitionBodySchema.exte
   eventId: z.string().regex(/^work-item-transition-[0-9a-f]{64}$/),
 }).superRefine((transition, context) => {
   const { eventId, ...body } = transition;
-  const expected = `work-item-transition-${canonicalDigest(transitionIdentity(body))}`;
+  const expected = `work-item-transition-${canonicalDigestPure(transitionIdentity(body))}`;
   if (eventId !== expected) {
     context.addIssue({
       code: 'custom',
@@ -99,7 +99,7 @@ export function sealReleaseWorkItemTransition(
   const body = ReleaseWorkItemTransitionBodySchema.parse(input);
   return ReleaseWorkItemTransitionSchema.parse({
     ...body,
-    eventId: `work-item-transition-${canonicalDigest(transitionIdentity(body))}`,
+    eventId: `work-item-transition-${canonicalDigestPure(transitionIdentity(body))}`,
   });
 }
 
@@ -188,6 +188,9 @@ export const ReleaseWorkItemTransitionEvidenceSchema = z
       }
     }
   });
+export type ReleaseWorkItemTransitionEvidence = z.infer<
+  typeof ReleaseWorkItemTransitionEvidenceSchema
+>;
 
 const ReleaseIntentDeclarationV1BodySchema = z.strictObject({
   schemaVersion: z.literal(1),
@@ -213,7 +216,7 @@ const ReleaseIntentDeclarationV1Schema = ReleaseIntentDeclarationV1BodySchema.ex
   digest: Sha256HexSchema,
 }).superRefine((declaration, context) => {
   const { digest, ...body } = declaration;
-  if (canonicalDigest(body) !== digest) {
+  if (canonicalDigestPure(body) !== digest) {
     context.addIssue({
       code: 'custom',
       path: ['digest'],
@@ -225,8 +228,13 @@ const ReleaseIntentDeclarationV1Schema = ReleaseIntentDeclarationV1BodySchema.ex
 export const ReleaseIntentDeclarationBodySchema =
   ReleaseIntentDeclarationV1BodySchema.omit({
     schemaVersion: true,
+    provenance: true,
   }).extend({
     schemaVersion: z.literal(2),
+    provenance: z.strictObject({
+      kind: z.enum(['human-authored', 'auto-collected']),
+      declaredAt: UtcInstantSchema,
+    }),
     workItemTransitions: ReleaseWorkItemTransitionEvidenceSchema,
   });
 
@@ -236,7 +244,7 @@ export const ReleaseIntentDeclarationSchema = ReleaseIntentDeclarationBodySchema
   digest: Sha256HexSchema,
 }).superRefine((declaration, context) => {
   const { digest, ...body } = declaration;
-  if (canonicalDigest(body) !== digest) {
+  if (canonicalDigestPure(body) !== digest) {
     context.addIssue({
       code: 'custom',
       path: ['digest'],
@@ -255,7 +263,10 @@ export function sealReleaseIntentDeclaration(
   input: ReleaseIntentDeclarationInput,
 ): ReleaseIntentDeclaration {
   const body = ReleaseIntentDeclarationBodySchema.parse(input);
-  return ReleaseIntentDeclarationSchema.parse({ ...body, digest: canonicalDigest(body) });
+  return ReleaseIntentDeclarationSchema.parse({
+    ...body,
+    digest: canonicalDigestPure(body),
+  });
 }
 
 export const ReleaseIntentEvidenceSchema = z.discriminatedUnion('status', [

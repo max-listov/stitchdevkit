@@ -35,7 +35,7 @@ import {
 } from '../src/node/resident/node-read-client.ts';
 import { ResidentNodeReadRequestSchema } from '../src/node/resident/node-read-request.ts';
 import { startResidentNodeReadService } from '../src/node/resident/node-read-service.ts';
-import { ReleaseLifecycleEventSchema } from '../src/release/lifecycle-events.ts';
+import { ReleaseLifecycleEventSchema } from '../src/release/lifecycle-events-contract.ts';
 import { createReleaseFixture } from './project-fixture.ts';
 import { manifestReleaseFixture } from './runtime-manifest-fixture.ts';
 

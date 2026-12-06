@@ -1,6 +1,6 @@
 import path from 'node:path';
 import { z } from 'zod';
-import { type GateToolIdentity, GateToolIdentitySchema } from '../gate-attestation.ts';
+import { type GateToolIdentity, GateToolIdentitySchema } from '../gate-tool-identity.ts';
 import {
   discoverNpmDevkitDeclarations,
   type NpmDevkitDiscovery,

@@ -436,11 +436,13 @@ describe('a shared primitive is written once', () => {
 
   test('an exception names a file that still writes the shape it is excused for', () => {
     for (const primitive of PRIMITIVES) {
-      const writers = writersOf(primitive, false);
-      for (const file of Object.keys(primitive.exceptions ?? {}))
-        expect(
-          writers.filter((entry) => entry.startsWith(`${file}:`)).length,
-        ).toBeGreaterThan(0);
+      for (const file of Object.keys(primitive.exceptions ?? {})) {
+        expect(primitive.owners).not.toContain(file);
+        const program = programs.get(file);
+        expect(program).toBeDefined();
+        if (!program) continue;
+        expect(primitive.find(program).length).toBeGreaterThan(0);
+      }
     }
   });
 

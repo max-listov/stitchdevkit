@@ -84,14 +84,17 @@ export async function preflightEngineProductRelease(
   const releaseContent = await readProductReleaseContent({
     repositoryRoot: options.project.repositoryRoot,
     sha: options.sha,
-    unit: declaration.unit,
+    unit: effectiveUnit,
   });
   assertReleaseContentIdentity(releaseContent, {
     sha: options.sha,
     version: result.release.version,
-    unitId: declaration.unit.id,
+    unitId: effectiveUnit.id,
   });
-  assertReleaseContentNotes(releaseContent);
+  assertReleaseContentNotes(
+    releaseContent,
+    options.deploymentInstall ? { summaryPolicy: 'optional' } : undefined,
+  );
   return result.release;
 }
 

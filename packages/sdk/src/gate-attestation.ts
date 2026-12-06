@@ -5,23 +5,8 @@ import { z } from 'zod';
 import { canonicalDigest } from './canonical-json.ts';
 import { mkdirExactMode } from './exact-mode-directory.ts';
 import { isMissing } from './fs-presence.ts';
+import { type GateToolIdentity, GateToolIdentitySchema } from './gate-tool-identity.ts';
 import { GitShaSchema, Sha256HexSchema, UtcInstantSchema } from './wire-primitives.ts';
-
-/**
- * What a gate result is allowed to depend on besides the source it read.
- *
- * A gate re-run on a different runtime is a different experiment, so the
- * identity is part of the attestation and a mismatch forbids reuse.
- */
-export const GateToolIdentitySchema = z.object({
-  runtime: z.string().min(1),
-  version: z.string().min(1),
-  runtimeProbe: z
-    .object({ command: z.string().min(1), output: z.string() })
-    .nullable()
-    .default(null),
-});
-export type GateToolIdentity = z.infer<typeof GateToolIdentitySchema>;
 
 const GateCommandResultSchema = z.object({
   command: z.string().min(1),

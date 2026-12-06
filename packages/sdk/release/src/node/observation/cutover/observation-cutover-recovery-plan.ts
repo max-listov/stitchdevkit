@@ -6,7 +6,7 @@ import {
 } from '../../../deployment/retirement.ts';
 import type { HostAppsCatalog } from '../../../host-apps/contract.ts';
 import type { HostAppsIdentityCutoverReceipt } from '../../../host-apps/identity-cutover-contract.ts';
-import type { ObservationJournalRecord } from '../observation-journal.ts';
+import type { ObservationJournalRecord } from '../observation-event-input.ts';
 import type { ObservationSourceRecord } from '../observation-source-evidence.ts';
 import {
   NodeReleaseObservationEventSchema,

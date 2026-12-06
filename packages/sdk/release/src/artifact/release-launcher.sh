@@ -177,6 +177,8 @@ PLAN_FILE=""
 GATE_EVIDENCE_FILE=""
 PUBLICATION_FILE=""
 RELEASE_INTENT_FILE=""
+ACTOR_FILE=""
+OPERATOR_TIMING_FILE=""
 PREDECESSOR_REPLACEMENTS_FILE=""
 SNAPSHOT_BASE=""
 SNAPSHOT_PARENT=""
@@ -198,6 +200,8 @@ while [ $# -gt 0 ]; do
     --gate-evidence-file) GATE_EVIDENCE_FILE="$2"; shift 2 ;;
     --publication-file) PUBLICATION_FILE="$2"; shift 2 ;;
     --release-intent-file) RELEASE_INTENT_FILE="$2"; shift 2 ;;
+    --actor-file) ACTOR_FILE="$2"; shift 2 ;;
+    --operator-timing-file) OPERATOR_TIMING_FILE="$2"; shift 2 ;;
     --predecessor-replacements-file) PREDECESSOR_REPLACEMENTS_FILE="$2"; shift 2 ;;
     --snapshot-base) SNAPSHOT_BASE="$2"; shift 2 ;;
     --snapshot-parent) SNAPSHOT_PARENT="$2"; shift 2 ;;
@@ -205,7 +209,7 @@ while [ $# -gt 0 ]; do
     --mode) MODE="$2"; shift 2 ;;
     *)
       echo "Unknown launcher argument: $1"
-      echo "The launcher accepts --detach, --sha, --source-bundle, --release-artifact, --plan-file, --gate-evidence-file, --publication-file, --release-intent-file, --predecessor-replacements-file, --snapshot-base, --snapshot-parent, --lineage-anchor, --transport-run-id, --invocation-id and --mode auto|prewarm."
+      echo "The launcher accepts --detach, --sha, --source-bundle, --release-artifact, --plan-file, --gate-evidence-file, --publication-file, --release-intent-file, --actor-file, --operator-timing-file, --predecessor-replacements-file, --snapshot-base, --snapshot-parent, --lineage-anchor, --transport-run-id, --invocation-id and --mode auto|prewarm."
       exit 1
       ;;
   esac
@@ -245,6 +249,20 @@ fi
 if [ -n "$RELEASE_INTENT_FILE" ]; then
   [ "$RELEASE_INTENT_FILE" = "$SCRIPT_DIR/release-intent.json" ] || {
     echo "Release intent must belong to the verified artifact"
+    exit 1
+  }
+fi
+
+if [ -n "$ACTOR_FILE" ]; then
+  [ "$ACTOR_FILE" = "$SCRIPT_DIR/actor.json" ] || {
+    echo "Release actor must belong to the verified artifact"
+    exit 1
+  }
+fi
+
+if [ -n "$OPERATOR_TIMING_FILE" ]; then
+  [ "$OPERATOR_TIMING_FILE" = "$SCRIPT_DIR/operator-timing.json" ] || {
+    echo "Operator timing must belong to the verified artifact"
     exit 1
   }
 fi
@@ -318,6 +336,12 @@ fi
 if [ -n "$RELEASE_INTENT_FILE" ]; then
   ARGS+=(--release-intent-file "$RELEASE_INTENT_FILE")
 fi
+if [ -n "$ACTOR_FILE" ]; then
+  ARGS+=(--actor-file "$ACTOR_FILE")
+fi
+if [ -n "$OPERATOR_TIMING_FILE" ]; then
+  ARGS+=(--operator-timing-file "$OPERATOR_TIMING_FILE")
+fi
 if [ -n "$PREDECESSOR_REPLACEMENTS_FILE" ]; then
   ARGS+=(--predecessor-replacements-file "$PREDECESSOR_REPLACEMENTS_FILE")
 fi
@@ -383,6 +407,12 @@ if [ "$DETACH" = "true" ]; then
   fi
   if [ -n "$RELEASE_INTENT_FILE" ]; then
     DETACHED_ARGS+=(--release-intent-file "$RELEASE_INTENT_FILE")
+  fi
+  if [ -n "$ACTOR_FILE" ]; then
+    DETACHED_ARGS+=(--actor-file "$ACTOR_FILE")
+  fi
+  if [ -n "$OPERATOR_TIMING_FILE" ]; then
+    DETACHED_ARGS+=(--operator-timing-file "$OPERATOR_TIMING_FILE")
   fi
   if [ -n "$PREDECESSOR_REPLACEMENTS_FILE" ]; then
     DETACHED_ARGS+=(--predecessor-replacements-file "$PREDECESSOR_REPLACEMENTS_FILE")

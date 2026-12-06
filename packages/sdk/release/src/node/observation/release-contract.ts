@@ -3,16 +3,16 @@ import {
   GitShaSchema,
   Sha256HexSchema,
   UtcInstantSchema,
-} from '../../../../src/index.ts';
+} from '../../../../src/wire-primitives.ts';
 import { ReleaseObservationIdentitySchema } from '../../contract/observation.ts';
 import { ApplicationStopReadyEventSchema } from '../../managed-application/application-stop-ready-contract.ts';
-import { ReleaseLifecycleEventSchema } from '../../release/lifecycle-events.ts';
+import { ReleaseLifecycleEventSchema } from '../../release/lifecycle-events-contract.ts';
 import {
   ReleaseLogArtifactReadResultSchema,
   StageLogEntrySchema,
 } from '../../release/log-artifact-contract.ts';
-import { ReleaseVerifiedEventV4Schema } from '../../release/verified-release-event.ts';
-import { VerifiedReleaseReceiptReadResultSchema } from '../../release/verified-release-receipt.ts';
+import { ReleaseVerifiedEventV4Schema } from '../../release/verified-release-event-contract.ts';
+import { VerifiedReleaseReceiptReadResultSchema } from '../../release/verified-release-receipt-contract.ts';
 import {
   NodeReleaseLogCursorSchema,
   NodeReleaseLogReferenceSchema,
@@ -206,6 +206,9 @@ export const NodeReleaseObservationReadInputSchema = z.strictObject({
     .default(100),
   includeSourceEvidence: z.boolean().optional(),
 });
+export type NodeReleaseObservationReadInput = z.input<
+  typeof NodeReleaseObservationReadInputSchema
+>;
 
 export const NodeReleaseReceiptReadResultSchema = z.discriminatedUnion('status', [
   z.strictObject({

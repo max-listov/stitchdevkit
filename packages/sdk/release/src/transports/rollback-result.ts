@@ -4,6 +4,7 @@ import {
   type ReleaseCommandResult,
   ReleaseCommandResultSchema,
 } from '../release/result-schema.ts';
+import { buildDeployTimingBreakdown } from '../release/verified-release-event-contract.ts';
 import { readReleaseAttemptArchive, releaseAttemptArchivePath } from './outcome-read.ts';
 import type { RollbackRequest } from './rollback-contract.ts';
 
@@ -41,6 +42,18 @@ export async function readRollbackCommandResult(input: {
     runId: attempt.attemptId,
     attemptId: attempt.attemptId,
     invocationId: request.invocationId,
+    ...((attempt.actor ?? request.actor)
+      ? { actor: attempt.actor ?? request.actor }
+      : {}),
+    ...(attempt.attemptNumber !== undefined
+      ? { attemptNumber: attempt.attemptNumber }
+      : {}),
+    timing: buildDeployTimingBreakdown({
+      stages: attempt.stages,
+      freshVerificationDurationMs: attempt.freshVerification?.durationMs ?? 0,
+      prepareOperations: attempt.prepareOperations,
+      gateEvidence: attempt.gateEvidence,
+    }),
     observation: attempt.observation,
     invocationIndexFailure: attempt.invocationIndexFailure,
     observationFailure: attempt.observationFailure,

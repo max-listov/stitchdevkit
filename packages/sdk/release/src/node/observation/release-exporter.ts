@@ -13,11 +13,9 @@ import {
   readHostAppsCatalog,
 } from '../../host-apps/catalog.ts';
 import { hostAppsPlatformPaths } from '../../host-apps/paths.ts';
+import type { NodeReleaseLiveLogReadResult } from '../../release/live-log-contract.ts';
 import type {
   NodeReleaseLiveLogReadInput,
-  NodeReleaseLiveLogReadResult,
-} from '../../release/live-log-contract.ts';
-import type {
   NodeReleaseLogReadInput,
   NodeReleaseReceiptReadInput,
 } from '../read/read-inputs.ts';
@@ -74,6 +72,7 @@ export type NodeReleaseObservationExporter = {
   ) => Promise<NodeReleaseLogReadResult>;
   readLiveLog: (
     input: NodeReleaseLiveLogReadInput,
+    signal?: AbortSignal,
   ) => Promise<NodeReleaseLiveLogReadResult>;
   compact: (
     retainRecords: number,

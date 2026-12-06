@@ -10,7 +10,7 @@ import type {
 import type { PrivateRuntimeEnvironment } from '../contract/environment.ts';
 import type { ReleaseProject } from '../contract/project.ts';
 import { releaseRuntimeRoot } from '../contract/project-schema.ts';
-import { assertBindingRoot } from '../process/process-binding.ts';
+import { assertBindingRoot } from '../process/process-binding-runtime.ts';
 import { describeAttemptFailure } from './attempt.ts';
 import type { RehearsalReceipt } from './evidence-schema.ts';
 import { createReleaseLayout } from './layout.ts';

@@ -467,3 +467,14 @@ the moment of learning, not for safety: a whole release once reached `done/` at 
 version, and only a person reading `package.json` noticed. The same gate asks the other half of
 the bump: an unpublished version named by no changelog is refused, because the reason is written
 while it is fresh, not reconstructed from a diff at release time.
+
+For every unpublished version, `scripts/release-readiness.ts` validates `packages/sdk/CHANGELOG.md`
+against the public Keep a Changelog 2.0.0 contract (`validatePublicChangelogFile` with
+`linkBaseDir: 'packages/sdk'` and `requireDate: true`), refusing structural, breaking-calibre,
+audience, relative-link and language errors while printing non-blocking soft warnings (long bullet
+headlines, unlinked `docs/...md` paths and unlinked `ADR` references) to stderr. During publication,
+`scripts/release/devkit.ts` sets `releaseTitle: ({ version }) => \`StitchDevKit v${version}\`` and
+`scripts/release/publication-stages.ts` delegates release-body assembly to `buildLibraryReleaseNotes`,
+which validates the section fail-closed, rewrites relative links to immutable GitHub blob URLs at the
+release tag, appends `### Signed Assets` (with `verifyCommand`) and `**Full Changelog:**`, and
+enforces GitHub's 125,000-byte body ceiling.

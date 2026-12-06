@@ -18,10 +18,10 @@ import { ReleaseOptionsSchema } from '../src/engine/options-schema.ts';
 import { ReleaseLifecycleReceiptSchema } from '../src/engine/outcome-schema.ts';
 import { releaseReceiptArtifactPath } from '../src/engine/receipt-artifact.ts';
 import { runRelease } from '../src/engine/release.ts';
+import { ObservationEventInputSchema } from '../src/node/observation/observation-event-input.ts';
 import {
   appendObservationEvent,
   compactObservationJournal,
-  ObservationEventInputSchema,
   readObservationJournal,
 } from '../src/node/observation/observation-journal.ts';
 import { reconcileRevisionPublication } from '../src/node/revision/revision-publication.ts';
@@ -31,17 +31,15 @@ import {
   sealReleaseIntentDeclaration,
   sealReleaseWorkItemTransition,
 } from '../src/release/intent-evidence.ts';
-import { ReleaseLifecycleEventSchema } from '../src/release/lifecycle-events.ts';
+import { ReleaseLifecycleEventSchema } from '../src/release/lifecycle-events-contract.ts';
 import { createReleaseLogArtifactReader } from '../src/release/log-artifact.ts';
 import {
   appendVerifiedReleaseEventFromReceipt,
-  ReleaseVerifiedEventV4Schema,
   reconcileVerifiedReleaseEvents,
 } from '../src/release/verified-release-event.ts';
-import {
-  createVerifiedReleaseReceiptReader,
-  VerifiedReleaseReceiptReadInputSchema,
-} from '../src/release/verified-release-receipt.ts';
+import { ReleaseVerifiedEventV4Schema } from '../src/release/verified-release-event-contract.ts';
+import { createVerifiedReleaseReceiptReader } from '../src/release/verified-release-receipt.ts';
+import { VerifiedReleaseReceiptReadInputSchema } from '../src/release/verified-release-receipt-contract.ts';
 import { createReleaseFixture } from './project-fixture.ts';
 
 const tempRoot = temporaryRoots();

@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { Sha256HexSchema, UtcInstantSchema } from '../../../src/index.ts';
+import { Sha256HexSchema, UtcInstantSchema } from '../../../src/wire-primitives.ts';
 import { StopExitPolicySchema } from '../contract/stop-exit-policy.ts';
 import { Pm2PredecessorReplacementEvidenceSchema } from '../supervisor/pm2-predecessor-replacement-contract.ts';
 import { ProcessPredecessorStopTimeoutSchema } from './process-activation-stop-timeout.ts';

@@ -48,5 +48,27 @@ export const ReleaseProjectSchema = ReleaseProjectBaseSchema.superRefine(
           'productReleaseNotApplicable cannot be declared alongside productRelease',
       });
     }
+    if (
+      project.availabilityMeasurement &&
+      project.availabilityMeasurementNotApplicable !== undefined
+    ) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['availabilityMeasurementNotApplicable'],
+        message:
+          'availabilityMeasurementNotApplicable cannot be declared alongside availabilityMeasurement',
+      });
+    }
+    if (
+      project.processActivation.targetBindingStrategy === 'zero-downtime' &&
+      project.availabilityMeasurementNotApplicable !== undefined
+    ) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['availabilityMeasurementNotApplicable'],
+        message:
+          'availabilityMeasurementNotApplicable cannot be declared with zero-downtime targetBindingStrategy',
+      });
+    }
   },
 );

@@ -1,12 +1,12 @@
 import { z } from 'zod';
 import { AbsolutePathSchema } from '../../../src/absolute-path.ts';
+import { canonicalDigestPure } from '../../../src/canonical-digest-pure.ts';
+import { canonicalJson } from '../../../src/canonical-serialization.ts';
 import {
-  canonicalDigest,
-  canonicalJson,
   GitShaSchema,
   Sha256HexSchema,
   UtcInstantSchema,
-} from '../../../src/index.ts';
+} from '../../../src/wire-primitives.ts';
 import { ReleaseIdentitySchema } from '../release/identity.ts';
 import {
   RecordedReleaseUnitSchema,
@@ -53,7 +53,7 @@ export const ProductReleaseSchema = z
   .superRefine((value, context) => {
     if (
       value.identity.digest !==
-      canonicalDigest({
+      canonicalDigestPure({
         sha: value.identity.sha,
         inputDigest: value.identity.inputDigest,
       })
@@ -145,7 +145,9 @@ export function productPublicationTargetDigest(
   target: string,
 ): string | null {
   const artifact = publication.artifacts.find((entry) => entry.target === target);
-  return artifact ? canonicalDigest({ release: publication.release, artifact }) : null;
+  return artifact
+    ? canonicalDigestPure({ release: publication.release, artifact })
+    : null;
 }
 
 export const ProductReleaseDeclarationSchema = z
@@ -183,7 +185,7 @@ export type ProductReleaseDeclaration = z.infer<typeof ProductReleaseDeclaration
 
 type ComparableInstallUnit = Omit<
   ProductReleaseDeclaration['unit'],
-  'versionStrategy'
+  'versionStrategy' | 'summaryPolicy'
 > & {
   versionStrategy: string;
 };

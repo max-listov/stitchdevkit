@@ -2,7 +2,7 @@ import path from 'node:path';
 import { z } from 'zod';
 import { DeclaredNodeRouteSchema } from '../../contract/declared-node-route.ts';
 import { NotApplicableDeploymentSchema } from '../../contract/placement-applicability.ts';
-import { runtimeRouteDestination } from '../../contract/routing.ts';
+import { runtimeRouteDestination } from '../../contract/static-site.ts';
 import { catalogNotApplicable, readHostAppsCatalog } from '../../host-apps/catalog.ts';
 import type { HostAppsProfile } from '../../host-apps/profile.ts';
 import { acceptedRouteDomainPolicy } from './domain-policy.ts';

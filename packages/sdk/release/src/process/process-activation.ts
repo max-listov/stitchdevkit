@@ -1,11 +1,11 @@
 import { z } from 'zod';
+import { canonicalDigestPure } from '../../../src/canonical-digest-pure.ts';
+import { TargetBindingStrategySchema } from '../../../src/release-availability.ts';
 import {
-  canonicalDigest,
   GitShaSchema,
   Sha256HexSchema,
   UtcInstantSchema,
-} from '../../../src/index.ts';
-import { TargetBindingStrategySchema } from '../../../src/release-availability.ts';
+} from '../../../src/wire-primitives.ts';
 import { describeFailure } from '../terminal/failure-text.ts';
 import {
   type Pm2TemporaryProcessEvidence,
@@ -128,12 +128,12 @@ export const ProcessActivationEvidenceSchema = z
   .superRefine((evidence, context) => {
     if (
       evidence.temporaryProcesses &&
-      canonicalDigest(
+      canonicalDigestPure(
         evidence.selectedProcesses
           .filter((name) => evidence.actions[name] !== 'skip')
           .sort(),
       ) !==
-        canonicalDigest(
+        canonicalDigestPure(
           evidence.temporaryProcesses.entries.map((entry) => entry.logicalProcess).sort(),
         )
     )
@@ -163,8 +163,8 @@ export const ProcessActivationEvidenceSchema = z
     }
     if (
       evidence.activationSet &&
-      canonicalDigest(evidence.activationSet.bindings) !==
-        canonicalDigest(evidence.bindings)
+      canonicalDigestPure(evidence.activationSet.bindings) !==
+        canonicalDigestPure(evidence.bindings)
     ) {
       context.addIssue({
         code: 'custom',

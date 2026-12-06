@@ -135,7 +135,8 @@ export const CORE_ROOT: PublicList = {
   GateSource: REQUESTED,
   GateSourceSchema: REQUESTED,
   GateToolIdentity: null,
-  GateToolIdentitySchema: null,
+  GateToolIdentitySchema:
+    'validates the tool identity recorded in gate attestations and verified release receipts',
   GitShaSchema: null,
   OffsetInstantSchema:
     'the offset form of the instant, beside UtcInstantSchema in the wire-primitives table of docs/architecture/package-boundaries.md; the only reader in this repository is Quality, which takes it from the module, not from the root',
@@ -153,7 +154,8 @@ export const CORE_ROOT: PublicList = {
   RunScratch: null,
   RunScratchCleanupOperation:
     'the measured cleanup callback payload for scratch consumers',
-  RunScratchCleanupOperationSchema: null,
+  RunScratchCleanupOperationSchema:
+    'validates the measured cleanup callback payload for scratch consumers',
   Sha256HexSchema: null,
   SuitePackage: null,
   SuiteVerificationResultSchema: null,

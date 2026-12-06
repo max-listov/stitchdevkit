@@ -1,95 +1,23 @@
 import { readdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
-import { z } from 'zod';
 import { sha256Hex } from '../../../src/canonical-json.ts';
 import { isMissing } from '../../../src/fs-presence.ts';
-import {
-  canonicalDigest,
-  GitShaSchema,
-  Sha256HexSchema,
-  UtcInstantSchema,
-} from '../../../src/index.ts';
-import { ReleaseAvailabilityEvidenceSchema } from '../../../src/release-availability.ts';
-import { ReleaseObservationIdentitySchema } from '../contract/observation.ts';
+import { canonicalDigest } from '../../../src/index.ts';
 import { ReleaseLifecycleReceiptSchema } from '../engine/outcome-schema.ts';
-import { ReleasePlannedStagesSchema } from '../engine/planned-stages.ts';
 import {
-  ReleaseInvocationIdSchema,
-  ReleaseStageTimingSchema,
-} from '../engine/schema-core.ts';
-import {
-  appendObservationEvent,
   ObservationEventInputSchema,
   type ObservationJournalRecord,
+} from '../node/observation/observation-event-input.ts';
+import {
+  appendObservationEvent,
   readObservationEventById,
 } from '../node/observation/observation-journal.ts';
-import { RevisionPublicationReceiptContextSchema } from '../node/revision/revision-contract.ts';
-import { ProcessActivationEvidenceSchema } from '../process/process-activation.ts';
-import { ProductPublicationSchema } from '../product/product-release-contract.ts';
+import { assertReleaseContentIdentity } from './content-contract.ts';
 import {
-  assertReleaseContentIdentity,
-  ReleaseContentSchema,
-} from './content-contract.ts';
-import { ReleaseIntentEvidenceSchema } from './intent-evidence.ts';
-
-const ReleaseVerifiedReceiptReferenceSchema = z.strictObject({
-  schemaVersion: z.literal(1),
-  sha256: Sha256HexSchema,
-  attemptId: z.uuid(),
-});
-
-export const ReleaseVerifiedEventV4PayloadSchema = z.strictObject({
-  productRelease: ProductPublicationSchema.optional(),
-  schemaVersion: z.literal(4),
-  receipt: ReleaseVerifiedReceiptReferenceSchema,
-  previousSha: GitShaSchema.nullable(),
-  candidate: z.strictObject({
-    digest: Sha256HexSchema,
-    reused: z.boolean(),
-  }),
-  verifiedAt: UtcInstantSchema,
-  durationMs: z.number().int().nonnegative(),
-  plannedStages: ReleasePlannedStagesSchema.nullable().default(null),
-  stages: z.array(ReleaseStageTimingSchema),
-  availability: ReleaseAvailabilityEvidenceSchema,
-  processActivation: ProcessActivationEvidenceSchema.nullable(),
-  servingDigest: Sha256HexSchema.nullable().default(null),
-  publication: RevisionPublicationReceiptContextSchema.nullable().default(null),
-  releaseIntent: ReleaseIntentEvidenceSchema,
-  releaseContent: ReleaseContentSchema,
-});
-
-export const ReleaseVerifiedEventV4Schema = z
-  .strictObject({
-    eventId: z.string().regex(/^release-verified-[0-9a-f]{64}$/),
-    eventType: z.literal('release.verified/v4'),
-    occurredAt: UtcInstantSchema,
-    observation: ReleaseObservationIdentitySchema,
-    invocationId: ReleaseInvocationIdSchema,
-    attemptId: z.uuid(),
-    sha: GitShaSchema,
-    payload: ReleaseVerifiedEventV4PayloadSchema,
-  })
-  .superRefine((event, context) => {
-    try {
-      assertReleaseContentIdentity(event.payload.releaseContent, {
-        sha: event.sha,
-        ...(event.payload.productRelease
-          ? {
-              unitId: event.payload.productRelease.release.unit.id,
-              version: event.payload.productRelease.release.version,
-            }
-          : {}),
-      });
-    } catch (error) {
-      context.addIssue({
-        code: 'custom',
-        path: ['payload', 'releaseContent'],
-        message: error instanceof Error ? error.message : String(error),
-      });
-    }
-  });
-export type ReleaseVerifiedEventV4 = z.infer<typeof ReleaseVerifiedEventV4Schema>;
+  buildDeployTimingBreakdown,
+  type ReleaseVerifiedEventV4,
+  ReleaseVerifiedEventV4Schema,
+} from './verified-release-event-contract.ts';
 
 export async function projectVerifiedReleaseEvent(input: {
   receiptPath: string;
@@ -121,6 +49,19 @@ export async function projectVerifiedReleaseEvent(input: {
     sha: receipt.sha,
     payload: {
       schemaVersion: 4,
+      command: 'deploy',
+      ...(receipt.actor ? { actor: receipt.actor } : {}),
+      ...(receipt.attemptNumber !== undefined
+        ? { attemptNumber: receipt.attemptNumber }
+        : {}),
+      ...(receipt.database.migrations ? { migrations: receipt.database.migrations } : {}),
+      timing: buildDeployTimingBreakdown({
+        stages: receipt.stages,
+        freshVerificationDurationMs: receipt.freshVerification.durationMs,
+        prepareOperations: receipt.prepareOperations,
+        gateEvidence: receipt.gateEvidence,
+        ...(receipt.operatorTiming ? { operatorTiming: receipt.operatorTiming } : {}),
+      }),
       receipt: {
         schemaVersion: 1,
         sha256: receiptDigest,
@@ -201,7 +142,3 @@ export async function reconcileVerifiedReleaseEvents(runtimeRoot: string): Promi
   }
   return { inspected: names.length, appended, skipped, failures };
 }
-
-export type ReleaseVerifiedEventV4Payload = z.infer<
-  typeof ReleaseVerifiedEventV4PayloadSchema
->;

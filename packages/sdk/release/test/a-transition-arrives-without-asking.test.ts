@@ -13,9 +13,9 @@ import { ReleaseAttemptSchema } from '../src/engine/outcome-schema.ts';
 import { runRelease } from '../src/engine/release.ts';
 import { hostAppsPlatformPaths } from '../src/host-apps/paths.ts';
 import { HostAppsProfileSchema } from '../src/host-apps/profile.ts';
+import type { ObservationJournalRecord } from '../src/node/observation/observation-event-input.ts';
 import {
   appendObservationEvent,
-  type ObservationJournalRecord,
   readObservationJournal,
 } from '../src/node/observation/observation-journal.ts';
 import { createNodeReleaseLifecycleBinding } from '../src/node/release/lifecycle-notifier.ts';

@@ -1,11 +1,11 @@
 import type { z } from 'zod';
-import { ObservationEventInputSchema } from './observation-journal.ts';
+import { canonicalDigestPure } from '../../../../src/canonical-digest-pure.ts';
+import { ObservationEventInputSchema } from './observation-event-input.ts';
 import { ObservationSourceEvidenceSchema } from './observation-source-evidence.ts';
 import {
   NodeReleaseObservationEventSchema,
   NodeReleaseSourceEventSchema,
 } from './release-contract.ts';
-import { digest } from './release-identity.ts';
 
 /**
  * How an owner's journal record becomes the event a consumer is given.
@@ -68,8 +68,8 @@ export function statableProjectionDigests(record: unknown): string[] {
   const recorded = ObservationEventInputSchema.safeParse(record);
   if (!projected.success || !recorded.success) return [];
   return [
-    digest(projected.data),
-    digest(withoutUnrecordedKeys(projected.data, recorded.data)),
+    canonicalDigestPure(projected.data),
+    canonicalDigestPure(withoutUnrecordedKeys(projected.data, recorded.data)),
   ];
 }
 
@@ -99,7 +99,10 @@ function firstDifference(left: unknown, right: unknown, prefix: string): string 
     }
     return null;
   }
-  return Object.is(left, right) || digest(left) === digest(right) ? null : prefix;
+  return Object.is(left, right) ||
+    canonicalDigestPure(left) === canonicalDigestPure(right)
+    ? null
+    : prefix;
 }
 
 /**

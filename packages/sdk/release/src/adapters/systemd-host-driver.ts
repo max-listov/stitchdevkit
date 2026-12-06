@@ -13,7 +13,7 @@ import { NodeDirectoryCapabilitySchema } from '../contract/node-directories.ts';
 import { NodeSocketCapabilitySchema } from '../contract/node-sockets.ts';
 import { StopTimeoutMsSchema } from '../contract/stop-timeout.ts';
 import { SystemdManagedPolicySchema } from '../contract/systemd-policy.ts';
-import { WireServiceRequestSchema } from '../contract/wire-kit.ts';
+import { WireServiceRequestSchema } from '../contract/wire-service-contract.ts';
 import { runStageCommand, type StageCapture, type StageRun } from '../engine/command.ts';
 import type {
   ProcessEpochStartEvidence,

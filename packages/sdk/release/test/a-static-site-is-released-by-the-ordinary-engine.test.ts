@@ -235,7 +235,7 @@ test('a static site release with CalVer productRelease seals the version and exp
   );
   await writeFile(
     path.join(fixture.publisherRoot, 'CHANGELOG.md'),
-    '## 2026.11.25.1\n\n- Publish static site with calendar version.\n',
+    '## 2026.11.25.1\n\nPublish static site with calendar version.\n\n- Publish static site with calendar version.\n',
   );
   await git(fixture.publisherRoot, 'add', 'package.json', 'CHANGELOG.md');
   await git(fixture.publisherRoot, 'commit', '-m', 'release 2026.11.25.1');

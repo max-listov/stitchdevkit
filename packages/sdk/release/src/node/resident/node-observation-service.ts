@@ -122,6 +122,16 @@ export function residentNodeObservationService(input: {
         maxLines: request.maxLines,
         ...(request.relocation ? { relocation: request.relocation } : {}),
       }),
+    'node-release-live-log-read': ({ input: request, req }) =>
+      processRequest(callerOf(req), {
+        schema: 'resident-node-read-request/v1',
+        requestId: request.requestId,
+        operation: 'node-release-live-log-read',
+        reference: request.reference,
+        after: request.after,
+        maxBytes: request.maxBytes,
+        maxLines: request.maxLines,
+      }),
     /*
      * The caller is refused rather than defaulted when the header is absent:
      * it is absent only when the request did not come through the declared

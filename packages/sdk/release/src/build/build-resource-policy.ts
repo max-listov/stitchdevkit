@@ -2,37 +2,7 @@ import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
 import { isMissing } from '../../../src/fs-presence.ts';
-
-export const BuildResourceClassSchema = z.string().regex(/^[a-z][a-z0-9-]{0,31}$/);
-export const BuildClassSchema = z.strictObject({
-  memoryMb: z.number().int().min(32),
-  /**
-   * Which CPUs the build may run on, when limiting how much work it does at
-   * once is the point rather than how fast it goes.
-   *
-   * `cpuPercent` throttles and does not reduce memory: a build sizes its
-   * worker pool from what the runtime reports about the machine, and no cgroup
-   * CPU setting changes that report. Measured on a twelve-core host, both
-   * `CPUQuota=200%` and `AllowedCPUs=0-3` left `os.cpus().length` at twelve
-   * while moving `availableParallelism()` to two and four. A tool reading the
-   * former forks a pool for the whole host inside a scope throttled to a
-   * fraction of it, paying the full memory and being denied the CPU to finish.
-   *
-   * A cpuset moves the affinity-aware answer, which the compilers that carry
-   * the peak do read: the same build held to eight CPUs peaked 800 MiB below
-   * its twelve-core runs, with non-overlapping sample ranges. So this is the
-   * knob for build memory, and `cpuPercent` is the knob for CPU share. Neither
-   * substitutes for the other, and a tool that reads only the host's core
-   * count is reached by neither.
-   */
-  allowedCpus: z
-    .string()
-    .regex(/^\d+(-\d+)?(,\d+(-\d+)?)*$/)
-    .optional(),
-  cpuPercent: z.number().positive(),
-  tasksMax: z.number().int().min(8),
-  slots: z.number().int().min(1).max(16),
-});
+import { BuildClassSchema, BuildResourceClassSchema } from './build-resource-class.ts';
 
 /** Node build capacity is independent of application and test-run budgets. */
 export const BuildResourcePolicySchema = z

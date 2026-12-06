@@ -297,8 +297,7 @@ export const RELEASE_ROOT: PublicList = {
   RunScope: null,
   runInNodePlace:
     'the library half of devkit-run: a project runs one command as one admitted run of the node from its own script',
-  httpAvailabilityMeasurement:
-    'the default availability sampler: a project names its public addresses instead of writing the sampler around fetch',
+  httpAvailabilityMeasurement: null,
   sampleHttpTargets:
     'the sample behind httpAvailabilityMeasurement, for a project that reads the same health between releases',
   HttpAvailabilityTarget: SIGNATURE_TYPE,
@@ -385,8 +384,7 @@ export const RELEASE_ROOT: PublicList = {
   deployProject: ARTIFACT_DELIVERY,
   packReleaseArtifact: null,
   resolveRequestedPlan: ARTIFACT_DELIVERY,
-  verifyNodeSourceEvidence:
-    'The one function that proves a node record from its source evidence.',
+  verifyNodeSourceEvidence: null,
   verifyReleaseArtifact: ARTIFACT_DELIVERY,
   withBuildResources: ARTIFACT_DELIVERY,
   /* Execution capability: asked before a write, answered the same way after it. */
@@ -454,6 +452,136 @@ export const RELEASE_ROOT: PublicList = {
     'runs the artifact publication lag gate across one or more declared channels and fails closed on errors',
   verifyArtifactDelivery:
     'verifies live HTTP delivery of a published artifact manifest and every archive it advertises',
+  /* Release actor, observability, changelog summaries, work items and availability policy. */
+  parseReleaseActorSpec:
+    'parses an operator or CI --actor specification into a validated ReleaseActor',
+  ReleaseActor: TYPE_BESIDE,
+  ReleaseActorSchema:
+    'validates structured initiator identity across deploy, rollback and publication records',
+  ReleaseAttemptNumber: TYPE_BESIDE,
+  ReleaseAttemptNumberSchema:
+    'validates consecutive attempt counters on release and publication journals',
+  MuxSessionActorInfo: SIGNATURE_TYPE,
+  resolveReleaseActor:
+    'resolves ReleaseActor deterministically from explicit input, environment, session file, CI or interactive TTY',
+  ReleaseMigrationsAudit: TYPE_BESIDE,
+  ReleaseMigrationsAuditSchema:
+    'validates structured database migration audits distinguishing applied, none, not-applicable and not-measured',
+  ReleaseOperationCommand: TYPE_BESIDE,
+  ReleaseOperationCommandSchema:
+    'validates whether a release lifecycle or verified record is a deploy or a rollback',
+  ReleaseOperatorTiming: TYPE_BESIDE,
+  ReleaseOperatorTimingSchema:
+    'validates operator pre-launch timing passed from operator orchestration into node release records',
+  ReleaseTimingBreakdown: TYPE_BESIDE,
+  ReleaseTimingBreakdownSchema:
+    'validates non-overlapping deploy-only vs full-pipeline timing breakdowns on release records',
+  AvailabilityPolicySubject: TYPE_BESIDE,
+  AvailabilityPolicySubjectSchema:
+    'validates availability-policy inspection inputs shared between release:check and devkit-doctor',
+  AvailabilityPolicyVerdict: TYPE_BESIDE,
+  AvailabilityPolicyVerdictSchema:
+    'validates availability-policy verdicts shared between release:check and devkit-doctor',
+  inspectAvailabilityMeasurementPolicy:
+    'judges availability measurement and switching strategy policy for HTTP services and background workers',
+  CHANGELOG_SUMMARY_MAX_CHARS:
+    'maximum length of the single-paragraph changelog summary required above version bullets',
+  CHANGELOG_SUMMARY_MIN_CHARS:
+    'minimum length of the single-paragraph changelog summary required above version bullets',
+  ChangelogSummaryIssueCode: TYPE_BESIDE,
+  ChangelogSummaryIssueCodeSchema:
+    'validates machine-readable failure codes for changelog summary inspection',
+  ChangelogSummaryValidation: TYPE_BESIDE,
+  ChangelogSummaryValidationSchema:
+    'validates changelog summary inspection outcomes across linters and release preflights',
+  extractChangelogSummary:
+    'extracts the optional single summary paragraph above the bullet list of a changelog section',
+  ReleaseSummaryPolicy: TYPE_BESIDE,
+  ReleaseSummaryPolicySchema:
+    'validates per-unit changelog summary enforcement policy (required or optional)',
+  validateChangelogSummary:
+    'validates a changelog summary paragraph against length, newline and plain-text constraints',
+  collectAutoReleaseIntent:
+    'seals an auto-collected V2 release intent from tasks closed between the previous and target release',
+  collectClosedWorkItems:
+    'collects closed backlog tasks for a release window from the repository or its companion workspace',
+  CollectedWorkItemsResult: SIGNATURE_TYPE,
+  /* Public Keep a Changelog 2.0.0 validation and relative-link rewriting. */
+  DEFAULT_BULLET_LENGTH_SOFT_LIMIT:
+    'default headline length soft-warning limit for public changelog top-level bullets',
+  PUBLIC_CHANGELOG_SECTION_HEADINGS:
+    'canonical Keep a Changelog 2.0.0 section headings ordered by urgency',
+  PublicChangelogSectionHeading: TYPE_BESIDE,
+  PublicChangelogSectionHeadingSchema:
+    'validates canonical Keep a Changelog 2.0.0 section heading names',
+  PublicChangelogSeverity: TYPE_BESIDE,
+  PublicChangelogSeveritySchema:
+    'validates public changelog finding severities (error or warning)',
+  PublicChangelogFinding: TYPE_BESIDE,
+  PublicChangelogFindingSchema:
+    'validates structured findings returned by public changelog validation and extra rules',
+  PublicChangelogRelativeLink: TYPE_BESIDE,
+  PublicChangelogRelativeLinkSchema:
+    'validates extracted relative markdown links from changelog sections',
+  PublicChangelogBulletItem: TYPE_BESIDE,
+  PublicChangelogBulletItemSchema:
+    'validates parsed top-level bullet items inside changelog sections for rule extensions',
+  PublicChangelogSubsection: TYPE_BESIDE,
+  PublicChangelogSubsectionSchema:
+    'validates parsed Keep a Changelog subsections passed to custom rule extensions',
+  PublicChangelogBreakingMarker: TYPE_BESIDE,
+  PublicChangelogBreakingMarkerSchema:
+    'validates detected breaking-change markers for SemVer version calibre enforcement',
+  PublicChangelogRuleContext: TYPE_BESIDE,
+  PublicChangelogRuleContextSchema:
+    'validates the structured context passed to consumer public-changelog extraRules',
+  PublicChangelogPolicy: TYPE_BESIDE,
+  PublicChangelogPolicySchema:
+    'validates configurable public-changelog validation policy options',
+  PublicChangelogValidation: TYPE_BESIDE,
+  PublicChangelogValidationSchema:
+    'validates the complete outcome of validating a public changelog version section',
+  PublicChangelogRule: SIGNATURE_TYPE,
+  AsyncPublicChangelogRule: SIGNATURE_TYPE,
+  ValidatePublicChangelogSectionInput: SIGNATURE_TYPE,
+  RewriteChangelogRelativeLinksOptions: SIGNATURE_TYPE,
+  RelativePathResolution: SIGNATURE_TYPE,
+  resolveChangelogRelativePath:
+    'resolves a changelog relative markdown link target against its base directory without escaping the repository root',
+  extractChangelogRelativeLinks:
+    'extracts relative markdown links from a changelog section outside code fences and inline code spans',
+  rewriteChangelogRelativeLinks:
+    'rewrites relative markdown links in a changelog section to tag-pinned forge blob URLs',
+  validatePublicChangelogSection:
+    'validates a public changelog version section against Keep a Changelog 2.0.0, SemVer calibre, summary and custom rules',
+  /* Unary live-log reader, publication cursor and pure synchronous receipt verifier. */
+  createNodeReleaseLiveLogReader:
+    'creates a bounded unary reader over live release stage logs for resident node observation',
+  NodeReleaseLiveLogReadInput: TYPE_BESIDE,
+  NodeReleaseLiveLogReadInputSchema:
+    'validates unary live-log read requests by reference, cursor and byte/line bounds',
+  PublicationCursor: TYPE_BESIDE,
+  PublicationCursorSchema:
+    'validates v1 journal cursors and v2 digest-anchored publication pagination checkpoints',
+  ReleaseVerifiedEventV2: TYPE_BESIDE,
+  ReleaseVerifiedEventV2Schema:
+    'validates historical release.verified/v2 events during receipt evidence verification',
+  ReleaseVerifiedEventV3: TYPE_BESIDE,
+  ReleaseVerifiedEventV3Schema:
+    'validates historical release.verified/v3 events during receipt evidence verification',
+  ReleaseVerifiedEventAny: TYPE_BESIDE,
+  ReleaseVerifiedEventAnySchema:
+    'validates release.verified/v2, v3 and v4 events accepted by verifyReleaseReceiptEvidence',
+  ReleaseReceiptEvidenceRefusalCode: TYPE_BESIDE,
+  ReleaseReceiptEvidenceRefusalCodeSchema:
+    'validates exact refusal codes returned by verifyReleaseReceiptEvidence',
+  ReleaseReceiptEvidenceVerdict: TYPE_BESIDE,
+  ReleaseReceiptEvidenceVerdictSchema:
+    'validates the verified or refused outcome of verifyReleaseReceiptEvidence',
+  VerifyReleaseReceiptEvidenceInput: SIGNATURE_TYPE,
+  verifyReleaseReceiptEvidence: null,
+  verifyReleaseReceiptEvidenceWeb:
+    'verifies a release receipt payload against its verified release event using Web Crypto SHA-256',
 };
 
 /** The `./release/` export group, with its namespace omitted from the keys. */
@@ -467,6 +595,7 @@ export const RELEASE_SUBPATHS: PublicList = {
   './probes/mcp': null,
   './artifacts': null,
   './artifacts/browser': null,
+  './contracts': null,
   './library': null,
   './npm': null,
   './publication': null,

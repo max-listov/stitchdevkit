@@ -5,7 +5,7 @@ import { computeArtifactIdentity } from '../../src/artifact/hermetic-artifact.ts
 import type { ReleaseProbe } from '../../src/contract/adapters.ts';
 import { defineReleaseProject } from '../../src/contract/project.ts';
 import type { DeploymentRouteRoleSchema } from '../../src/contract/routing.ts';
-import type { StaticServingSchema } from '../../src/contract/static-site.ts';
+import type { StaticServingSchema } from '../../src/contract/static-site-contract.ts';
 import { resolveBuildInputFingerprints } from '../../src/engine/build-inputs.ts';
 import { createReleaseLayout } from '../../src/engine/layout.ts';
 import {

@@ -3,7 +3,7 @@ import path from 'node:path';
 import { canonicalDigest, lstatOrNull, mkdirExactMode } from '../../../../src/index.ts';
 import type { ReleaseProcessContext } from '../../contract/adapters.ts';
 import { resolveProcessWireServices } from '../../contract/wire-kit.ts';
-import type { WireService } from '../../contract/wire-service.ts';
+import type { WireService } from '../../contract/wire-service-contract.ts';
 import { hashOutputTrees } from '../../engine/candidate.ts';
 import type { ReleaseProcessBinding } from '../../process/process-binding.ts';
 import { assertRuntimeGeneration } from '../../runtime/generation.ts';

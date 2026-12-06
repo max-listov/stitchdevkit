@@ -1,14 +1,15 @@
 import { z } from 'zod';
+import { GateToolIdentitySchema } from '../../../src/gate-tool-identity.ts';
 import {
-  GateToolIdentitySchema,
   GitShaSchema,
   Sha256HexSchema,
   UtcInstantSchema,
-} from '../../../src/index.ts';
+} from '../../../src/wire-primitives.ts';
 import { SourceGateOperationSchema } from '../build/source-gate-timing.ts';
 
 /** Operator-owned correlation identity. It is evidence only, never release policy. */
 export const ReleaseInvocationIdSchema = z.uuid();
+export type ReleaseInvocationId = z.infer<typeof ReleaseInvocationIdSchema>;
 
 export const ReleaseCommandSchema = z.enum([
   'auto',

@@ -1,6 +1,6 @@
 import path from 'node:path';
 import { sha256Hex } from '../../../../src/canonical-json.ts';
-import type { WireService } from '../../contract/wire-service.ts';
+import type { WireService } from '../../contract/wire-service-contract.ts';
 import { hostAppsPlatformPaths } from '../../host-apps/paths.ts';
 import { encodeArgv, encodeEnvironment } from '../../supervisor/systemd-unit-values.ts';
 

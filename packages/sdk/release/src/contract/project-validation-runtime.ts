@@ -1,7 +1,7 @@
 import { validateManagedApplicationRuntimeProject } from './managed-application-runtime-validation.ts';
 import { declaredProcessNames } from './project-validation-processes.ts';
 import type { ProjectIssueSink, ReleaseProjectBase } from './project-validation-types.ts';
-import { STATIC_SUPERVISOR_ID } from './static-site.ts';
+import { STATIC_SUPERVISOR_ID } from './static-site-contract.ts';
 
 /** The systemd binding of each process, when the supervisor runs them under systemd. */
 function systemdBindingsOf(project: ReleaseProjectBase) {

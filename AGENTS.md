@@ -35,3 +35,12 @@ bun run gates
 3. **Never touch `packages/sdk/package.json` `exports` without updating `test/public-export-lists*.ts`, `packages/sdk/CONSUMER_BREAKING_CHANGES.md` and `llms.txt`.**
 4. **Never use `sed -i` or truncate-in-place scripts:** write edits atomically preserving file modes.
 5. **Run cold typecheck (`bun run check`) after editing any `.ts` file:** root `tsc` alone does not typecheck `packages/sdk/`.
+
+## Changelog brief (Keep a Changelog 2.0.0)
+
+Every unpublished entry in `packages/sdk/CHANGELOG.md` is validated by `bun run release:readiness` and `buildLibraryReleaseNotes`:
+
+- **Heading & summary:** `## X.Y.Z — YYYY-MM-DD`, one blank line, then one plain-text summary paragraph (10–160 characters; no backticks, markdown links, or raw URLs).
+- **Sections:** use `### ` headings from `⚠️ Breaking changes`, `Security`, `Highlights`, `Added`, `Changed`, `Deprecated`, `Removed`, `Fixed`. Put `### ⚠️ Breaking changes` first when present (with `**Who must act:** <audience>` and at least one bullet) and `### Security` before feature/fix sections. Group large sections with `#### <Area>` subheadings.
+- **Version calibre:** never place breaking changes or a non-empty `### Removed` section in a patch (`0.y.z` with `y >= 1` or `>= 1.0.0`) or in a `>= 1.0.0` minor release; never place `**Who must act:**` or `Breaking:` callouts outside `### ⚠️ Breaking changes`.
+- **Style & links:** keep top-level bullet headlines concise (soft warning at 300 chars excluding link URLs) and move details to indented sub-bullets; avoid blank lines between sibling top-level bullets; write in English (no Cyrillic); link local docs (`./CONSUMER_BREAKING_CHANGES.md`, `../../docs/architecture/...`) and ADRs with relative markdown links (never root-relative `/...` paths).

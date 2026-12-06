@@ -40,7 +40,7 @@ async function project(runner: string, version = '2026.10.08.1') {
   );
   await writeFile(
     path.join(root, 'CHANGELOG.md'),
-    '## 2026.10.08.1\n\n- Serve the fixture application.\n',
+    '## 2026.10.08.1\n\nServe the fixture application.\n\n- Serve the fixture application.\n',
   );
   await git(root, 'add', '--all');
   await git(root, 'commit', '--quiet', '-m', 'released');
@@ -153,7 +153,7 @@ test('a named version whose delivery changed since its tag warns offline when su
   }
   await writeFile(
     path.join(root, 'CHANGELOG.md'),
-    '## 2026.10.08.1\n\n- Serve the fixture application.\n',
+    '## 2026.10.08.1\n\nServe the fixture application.\n\n- Serve the fixture application.\n',
   );
   /* A new file the delivery will carry counts as a change before it is committed. */
   await writeFile(path.join(root, 'scripts/runner.ts'), "console.log('runner');\n");
@@ -176,10 +176,18 @@ test('a named version whose delivery changed since its tag warns offline when su
     'product-notes-missing-or-ambiguous: the version after 2026.10.08.1',
   );
   await writeFile(path.join(root, 'scripts/runner.ts'), "console.log('runner two');\n");
-  /* The control: the next notes under Unreleased pass (the migration is older than this tag). */
+  /* Negative control: bullet-only Unreleased notes under default summaryPolicy are refused before tagging. */
   await writeFile(
     path.join(root, 'CHANGELOG.md'),
-    '## Unreleased\n\n- The runner says two.\n\n## 2026.10.08.1\n\n- Serve the fixture application.\n',
+    '## Unreleased\n\n- The runner says two.\n\n## 2026.10.08.1\n\nServe the fixture application.\n\n- Serve the fixture application.\n',
+  );
+  await expect(runPreDeployChecks(config, () => {})).rejects.toThrow(
+    'release-content-summary-missing',
+  );
+  /* The control: the next notes under Unreleased with a summary pass (the migration is older than this tag). */
+  await writeFile(
+    path.join(root, 'CHANGELOG.md'),
+    '## Unreleased\n\nUpdate the runner greeting output.\n\n- The runner says two.\n\n## 2026.10.08.1\n\nServe the fixture application.\n\n- Serve the fixture application.\n',
   );
   const lines: string[] = [];
   await runPreDeployChecks(config, (line) => lines.push(line));

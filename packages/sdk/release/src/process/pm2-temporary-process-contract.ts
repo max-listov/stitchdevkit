@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { GitShaSchema, UtcInstantSchema } from '../../../src/index.ts';
+import { GitShaSchema, UtcInstantSchema } from '../../../src/wire-primitives.ts';
 import { ReleaseActivationAttemptSchema } from '../managed-application/application-activation-attempt.ts';
 import { ProcessNameSchema } from './process-binding.ts';
 

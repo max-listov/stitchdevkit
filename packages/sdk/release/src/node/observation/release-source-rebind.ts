@@ -3,10 +3,8 @@ import {
   historicalEventLineage,
   type observationLineages,
 } from './cutover/observation-cutover-history.ts';
-import {
-  ObservationEventInputSchema,
-  readObservationJournalRecord,
-} from './observation-journal.ts';
+import { ObservationEventInputSchema } from './observation-event-input.ts';
+import { readObservationJournalRecord } from './observation-journal.ts';
 import type { ObservationSourceRecord } from './observation-source-evidence.ts';
 import { digest, identityKey } from './release-identity.ts';
 import type { IndexState } from './release-state-schema.ts';

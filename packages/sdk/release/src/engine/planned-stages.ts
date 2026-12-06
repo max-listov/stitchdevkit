@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { ReleaseCommandSchema, ReleaseStageSchema } from './schema-core.ts';
 
 export const ReleasePlannedStagesSchema = z.array(ReleaseStageSchema);
-type ReleasePlannedStages = z.infer<typeof ReleasePlannedStagesSchema>;
+export type ReleasePlannedStages = z.infer<typeof ReleasePlannedStagesSchema>;
 
 const ReleaseStagePlanInputSchema = z.object({
   command: ReleaseCommandSchema,

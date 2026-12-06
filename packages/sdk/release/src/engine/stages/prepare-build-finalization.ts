@@ -147,14 +147,20 @@ export async function finalizePreparedBuild({
     artifactOperations,
     sources.prepareCache,
   );
-  const releaseContent: ReleaseContent = options.project.productRelease
+  const releaseContentUnit = options.deploymentInstall
+    ? options.deploymentInstall.publication.release.unit
+    : options.project.productRelease?.unit;
+  const releaseContent: ReleaseContent = releaseContentUnit
     ? await readProductReleaseContent({
         repositoryRoot: options.project.repositoryRoot,
         sha: options.sha,
-        unit: options.project.productRelease.unit,
+        unit: releaseContentUnit,
       })
     : { status: 'unavailable', reason: 'release-unit-not-declared' };
-  assertReleaseContentNotes(releaseContent);
+  assertReleaseContentNotes(
+    releaseContent,
+    options.deploymentInstall ? { summaryPolicy: 'optional' } : undefined,
+  );
   const productRelease = await publishEngineProductRelease({
     operations: artifactOperations,
     options,

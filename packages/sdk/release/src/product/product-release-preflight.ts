@@ -9,10 +9,17 @@ import {
   Sha256HexSchema,
 } from '../../../src/index.ts';
 import { REPOSITORY_CONTENT_MAX_BYTES } from '../engine/command.ts';
+import {
+  CHANGELOG_SUMMARY_MAX_CHARS,
+  CHANGELOG_SUMMARY_MIN_CHARS,
+  extractChangelogSummary,
+  validateChangelogSummary,
+} from '../release/changelog-summary.ts';
 import { computeReleaseIdentity } from '../release/identity.ts';
 import { type ReleaseUnit, ReleaseUnitSchema } from '../release/unit-contract.ts';
 import {
   canCarryVersionNotes,
+  changelogSectionOf,
   hasUnreleasedNotes,
   productReleaseNotes,
   releaseNotesMissing,
@@ -179,6 +186,29 @@ export async function deliversTagged(
  * gate is spent on a tree that cannot be named. The tree has no component selection, so the whole
  * `## Unreleased` section is judged; naming judges the parts of the components it delivers.
  */
+function assertTreeSectionSummary(
+  unit: ReleaseUnit,
+  sectionLabel: string,
+  notes: string,
+): void {
+  const policy = unit.summaryPolicy ?? 'required';
+  const raw = extractChangelogSummary(notes);
+  if (raw !== null) {
+    const validated = validateChangelogSummary(raw);
+    if (validated.status === 'invalid') {
+      throw new Error(
+        `release-content-summary-invalid: ${unit.id} ${sectionLabel}: ${validated.code}: ${validated.message}`,
+      );
+    }
+    return;
+  }
+  if (policy === 'required') {
+    throw new Error(
+      `release-content-summary-missing: ${unit.id} ${sectionLabel}: add a plain-text summary paragraph (${CHANGELOG_SUMMARY_MIN_CHARS}–${CHANGELOG_SUMMARY_MAX_CHARS} characters) directly under ## ${sectionLabel} before headings or bullet lists (or set unit.summaryPolicy to 'optional')`,
+    );
+  }
+}
+
 export async function assertProductReleaseTreeReady(input: {
   root: string;
   unit: ReleaseUnit;
@@ -208,7 +238,8 @@ export async function assertProductReleaseTreeReady(input: {
   if (tagged && tagged.code !== 0 && tagged.code !== 1 && tagged.code !== 128)
     throw new Error(`product-source-unavailable: rev-parse: exit ${tagged.code}`);
   if (tagged?.code !== 0 || !tagged.out) {
-    productReleaseNotes(changelog, manifest.version);
+    const notes = productReleaseNotes(changelog, manifest.version);
+    assertTreeSectionSummary(unit, manifest.version, notes);
     return { version: manifest.version, notes: 'version' };
   }
   if (
@@ -232,6 +263,10 @@ export async function assertProductReleaseTreeReady(input: {
       },
       by: 'check',
     });
+  }
+  const unreleasedNotes = changelogSectionOf(changelog, 'Unreleased')?.notes;
+  if (unreleasedNotes !== undefined) {
+    assertTreeSectionSummary(unit, 'Unreleased', unreleasedNotes);
   }
   return { version: manifest.version, notes: 'unreleased' };
 }

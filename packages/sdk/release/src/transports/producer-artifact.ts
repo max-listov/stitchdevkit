@@ -1,10 +1,8 @@
 import path from 'node:path';
 import { mkdirExactMode } from '../../../src/exact-mode-directory.ts';
 import { describeSweptRunScratch, withRunScratch } from '../../../src/index.ts';
-import {
-  ARTIFACT_TARGET_ANY,
-  computeArtifactIdentity,
-} from '../artifact/hermetic-artifact.ts';
+import { ARTIFACT_TARGET_ANY } from '../artifact/artifact-identity-contract.ts';
+import { computeArtifactIdentity } from '../artifact/hermetic-artifact.ts';
 import { DEFAULT_HERMETIC_BUILD_BOUNDS } from '../build/build-bounds.ts';
 import { resolveBuildMode } from '../build/build-mode.ts';
 import { runLocalBuildResourceCheck } from '../build/build-resource-context.ts';
@@ -141,6 +139,7 @@ export async function withProducedArtifact<T>(
                 declared: project.buildBounds ?? DEFAULT_HERMETIC_BUILD_BOUNDS,
                 building: batches.length > 0,
               });
+              const buildStarted = performance.now();
               await runReleaseBuildWaves({
                 root: workspace,
                 batches,
@@ -152,6 +151,8 @@ export async function withProducedArtifact<T>(
                 buildMode,
                 wrapper: bounds.wrapper,
               });
+              const buildMs = Math.max(0, Math.round(performance.now() - buildStarted));
+              const gateStarted = performance.now();
               const gates = await executeOwnedReleaseGates({
                 project,
                 projectRoot: workspace,
@@ -160,6 +161,7 @@ export async function withProducedArtifact<T>(
                 env: stateEnvironment,
                 ...(generated ? { alreadyExecuted: [generated] } : {}),
               });
+              const gateMs = Math.max(0, Math.round(performance.now() - gateStarted));
               const buildInputFingerprints = input.plan.buildInputFingerprints ?? {};
               /* Files a node serves are the same bytes on every machine; bytes that run are made for one. */
               const target =
@@ -184,6 +186,7 @@ export async function withProducedArtifact<T>(
                 }),
                 buildInputFingerprints,
                 gates,
+                timing: { buildMs, gateMs },
               });
             } catch (error) {
               throw wrapReleaseCanonicalJsonError(error, { stage: 'producer-artifact' });

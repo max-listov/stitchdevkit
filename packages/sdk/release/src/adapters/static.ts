@@ -1,5 +1,5 @@
 import type { ReleaseProcessSupervisor } from '../contract/adapters.ts';
-import { STATIC_SUPERVISOR_ID } from '../contract/static-site.ts';
+import { STATIC_SUPERVISOR_ID } from '../contract/static-site-contract.ts';
 
 /**
  * The supervisor of a release that runs nothing: a directory of ready files a node serves.

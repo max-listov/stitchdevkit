@@ -34,7 +34,7 @@ async function configureRetryFixture(host: LoopbackDeployFixture) {
   );
   await writeFile(
     path.join(host.projectRoot, 'CHANGELOG.md'),
-    '# Changelog\n\n## 2026.09.24.1 — 2026-09-24\n\n- Initial calendar fixture delivery.\n',
+    '# Changelog\n\n## 2026.09.24.1 — 2026-09-24\n\nInitial calendar fixture delivery.\n\n- Initial calendar fixture delivery.\n',
   );
   await writeFile(
     path.join(host.projectRoot, '.passport.json'),
@@ -236,7 +236,7 @@ describe('end-to-end failed release retry carries notes automatically', () => {
     const featureNote = '- Deliver automated invoice sync across worker queues.';
     await writeFile(
       path.join(host.projectRoot, 'CHANGELOG.md'),
-      `# Changelog\n\n## Unreleased\n\n${featureNote}\n\n## 2026.09.24.1 — 2026-09-24\n\n- Initial calendar fixture delivery.\n`,
+      `# Changelog\n\n## Unreleased\n\nAutomated invoice sync across worker queues.\n\n${featureNote}\n\n## 2026.09.24.1 — 2026-09-24\n\nInitial calendar fixture delivery.\n\n- Initial calendar fixture delivery.\n`,
     );
     await writeFile(path.join(host.projectRoot, 'scripts/fail-preflight'), 'fail\n');
     await writeFile(path.join(host.projectRoot, 'migrations/fail-migrate'), 'fail\n');

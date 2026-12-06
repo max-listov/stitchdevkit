@@ -1,8 +1,8 @@
-import { access, constants, mkdir, readFile, rm } from 'node:fs/promises';
+import { access, constants, mkdir, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { fileSha256, withRunScratch } from 'stitchdevkit';
 import {
-  changelogSectionOf,
+  buildLibraryReleaseNotes,
   downloadReleaseAssets,
   type ReleaseContext,
   releaseAnswer,
@@ -11,6 +11,7 @@ import {
 import { z } from 'zod';
 import {
   PUBLIC_RELEASE_KEY_ID,
+  PUBLIC_RELEASE_REPOSITORY,
   verifyPublicReleaseDirectory,
 } from '../publication-guard.ts';
 import { DEV_RESTORE_COMMAND, nodeUpdatePlan, readNodeHold } from './node-hold.ts';
@@ -105,37 +106,58 @@ export async function assembleStage(
   context.say(`✓ assemble: the signed release assets are in ${RELEASE_ASSETS_DIRECTORY}`);
 }
 
-/** The release notes: what changed, then the signed assets with the digests a reader can check. */
+/** The release notes: validated Keep a Changelog 2.0.0 section, rewritten links, signed assets and full changelog link. */
 export async function releaseNotes(input: {
   root: string;
   version: string;
+  tag?: string;
+  repository?: string;
   assetsDirectory: string;
 }): Promise<string> {
-  const section = changelogSectionOf(
-    await readFile(path.join(input.root, CHANGELOG), 'utf8'),
-    input.version,
-  );
-  if (section === null)
-    throw new Error(
-      `release-notes-missing: ${CHANGELOG} has no notes for ${input.version}`,
-    );
+  const tag = input.tag ?? `v${input.version}`;
+  const repository = input.repository ?? PUBLIC_RELEASE_REPOSITORY;
+  const archive = `${PACKAGE_NAME}-${input.version}.tgz`;
   const digest = async (name: string) =>
     await fileSha256(path.join(input.assetsDirectory, name));
-  const archive = `${PACKAGE_NAME}-${input.version}.tgz`;
-  return [
-    `## StitchDevKit ${input.version}`,
-    '',
-    section.notes,
-    '',
-    `### Signed Assets (\`keyId: ${PUBLIC_RELEASE_KEY_ID}\`)`,
-    '',
-    `- \`${archive}\` (SHA-256 \`${await digest(archive)}\`), the same bytes npm serves`,
-    `- \`install.sh\` (SHA-256 \`${await digest('install.sh')}\`)`,
-    '- `manifest.json` (`stitch-release-manifest/v1`)',
-    '- `THIRD_PARTY_NOTICES.txt`',
-    '- `SHA256SUMS` + `SHA256SUMS.sig`',
-    '',
-  ].join('\n');
+
+  return await buildLibraryReleaseNotes({
+    root: input.root,
+    changelogPath: CHANGELOG,
+    version: input.version,
+    tag,
+    repository,
+    linkBaseDir: 'packages/sdk',
+    policy: { requireDate: true },
+    signedAssets: async () => ({
+      keyId: PUBLIC_RELEASE_KEY_ID,
+      assets: [
+        {
+          name: archive,
+          sha256: await digest(archive),
+          detail: 'the same bytes npm serves',
+        },
+        {
+          name: 'install.sh',
+          sha256: await digest('install.sh'),
+        },
+        {
+          name: 'manifest.json',
+          detail: '`stitch-release-manifest/v1`',
+        },
+        {
+          name: 'THIRD_PARTY_NOTICES.txt',
+        },
+        {
+          name: 'SHA256SUMS',
+        },
+        {
+          name: 'SHA256SUMS.sig',
+          detail: 'detached Ed25519 signature over `SHA256SUMS`',
+        },
+      ],
+      verifyCommand: 'devkit-verify --signed-release --release-key <public-key.pem>',
+    }),
+  });
 }
 
 const NodeStatusSchema = z.looseObject({

@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { GitShaSchema, Sha256HexSchema, UtcInstantSchema } from '../../../src/index.ts';
+import { ReleaseMigrationsAuditSchema } from '../../../src/release-observability.ts';
 import {
   Pm2PredecessorResourcesSchema,
   Pm2ResourceClosureSchema,
@@ -176,6 +177,8 @@ export const DatabaseMutationEvidenceSchema = z.object({
   transition: DatabaseTransitionPlanSchema.nullable().default(null),
   seedExecuted: z.boolean(),
   mutationPossible: z.boolean(),
+  /** Exact migration audit verdict (applied names/count, verified zero, not-applicable or not-measured). */
+  migrations: ReleaseMigrationsAuditSchema.optional(),
 });
 
 export type DatabaseMutationEvidence = z.infer<typeof DatabaseMutationEvidenceSchema>;

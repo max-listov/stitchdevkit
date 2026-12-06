@@ -12,7 +12,6 @@ import { readTextOrNull } from '../fs-presence.ts';
 import {
   type GateAttestation,
   type GateStepResult,
-  type GateToolIdentity,
   publishGateAttestation,
 } from '../gate-attestation.ts';
 import {
@@ -20,6 +19,7 @@ import {
   type GateFreshnessProof,
   recordGateFreshnessProof,
 } from '../gate-freshness.ts';
+import type { GateToolIdentity } from '../gate-tool-identity.ts';
 import { PassportRepositoryIdentitySchema } from '../passport-repository-identity.ts';
 import { openRunProgress } from '../run-progress.ts';
 import { acquireRunScratch } from '../run-scratch.ts';

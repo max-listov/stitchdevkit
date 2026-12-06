@@ -1,5 +1,6 @@
 import { z } from 'zod';
-import { canonicalDigest, GitShaSchema, Sha256HexSchema } from '../../../src/index.ts';
+import { canonicalDigestPure } from '../../../src/canonical-digest-pure.ts';
+import { GitShaSchema, Sha256HexSchema } from '../../../src/wire-primitives.ts';
 
 export const ReleaseIdentitySchema = z.strictObject({
   schema: z.literal('release-identity/v1'),
@@ -24,7 +25,7 @@ export type ReleaseIdentity = z.infer<typeof ReleaseIdentitySchema>;
  * built on.
  */
 export function buildInputDigest(fingerprints: Readonly<Record<string, string>>): string {
-  return canonicalDigest(fingerprints);
+  return canonicalDigestPure(fingerprints);
 }
 
 export function computeReleaseIdentity(input: {
@@ -36,6 +37,6 @@ export function computeReleaseIdentity(input: {
     schema: 'release-identity/v1',
     sha: input.sha,
     inputDigest,
-    digest: canonicalDigest({ sha: input.sha, inputDigest }),
+    digest: canonicalDigestPure({ sha: input.sha, inputDigest }),
   });
 }

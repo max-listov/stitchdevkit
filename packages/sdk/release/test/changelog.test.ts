@@ -8,6 +8,11 @@ import { ChangelogReadError } from '../src/changelog/changelog-error.ts';
 import { readChangelogSections } from '../src/release/changelog.ts';
 import type { ChangelogIssue, ReleaseTasks } from '../src/release/changelog-contract.ts';
 import { ChangelogSectionSchema } from '../src/release/changelog-contract.ts';
+import {
+  CHANGELOG_SUMMARY_MAX_CHARS,
+  extractChangelogSummary,
+  validateChangelogSummary,
+} from '../src/release/changelog-summary.ts';
 
 const temporaryRoot = temporaryRoots();
 const packageRoot = path.resolve(import.meta.dir, '..');
@@ -193,5 +198,144 @@ describe('source changelog content', () => {
     expect(text).not.toContain('node_modules/yaml');
     expect(text).not.toContain('Bun.');
     expect(text).toContain('ChangelogSectionSchema');
+  });
+
+  test('extractChangelogSummary and validateChangelogSummary accept English and non-Latin plain summaries and reject invalid forms', () => {
+    /* Non-Latin summary built from Unicode code points so repository text stays ASCII/English. */
+    const localizedSummary = String.fromCodePoint(
+      0x0414,
+      0x043e,
+      0x0431,
+      0x0430,
+      0x0432,
+      0x043b,
+      0x0435,
+      0x043d,
+      0x0430,
+      0x0020,
+      0x043f,
+      0x043e,
+      0x0434,
+      0x0434,
+      0x0435,
+      0x0440,
+      0x0436,
+      0x043a,
+      0x0430,
+      0x0020,
+      0x043a,
+      0x043e,
+      0x0440,
+      0x043e,
+      0x0442,
+      0x043a,
+      0x043e,
+      0x0433,
+      0x043e,
+      0x0020,
+      0x0438,
+      0x0442,
+      0x043e,
+      0x0433,
+      0x0430,
+      0x0020,
+      0x0440,
+      0x0435,
+      0x043b,
+      0x0438,
+      0x0437,
+      0x0430,
+      0x002e,
+    );
+    const parsed = readChangelogSections(
+      [
+        '## 2.0.0 — 2026-12-05',
+        '',
+        '```release-tasks',
+        'coverage: complete',
+        'delivered: []',
+        'created: []',
+        '```',
+        '',
+        'Add deterministic release summary validation',
+        'across applications and libraries.',
+        '',
+        '- Enforce summary length and plain-text rules.',
+        '',
+        '## 1.9.0 — 2026-12-04',
+        '',
+        localizedSummary,
+        '',
+        '- Bullet item.',
+        '',
+        '## 1.8.0 — 2026-12-03',
+        '',
+        '### Added',
+        '- Historical section without summary stays readable.',
+      ].join('\n'),
+    );
+    expect(parsed[0]?.summary).toBe(
+      'Add deterministic release summary validation across applications and libraries.',
+    );
+    expect(parsed[0]?.notes).toContain('Add deterministic release summary validation');
+    expect(parsed[0]?.notes).toContain('- Enforce summary length');
+    expect(validateChangelogSummary(parsed[0]?.summary)).toEqual({
+      status: 'valid',
+      text: 'Add deterministic release summary validation across applications and libraries.',
+    });
+    expect(validateChangelogSummary(parsed[1]?.summary)).toEqual({
+      status: 'valid',
+      text: localizedSummary,
+    });
+    expect(parsed[2]?.summary).toBeNull();
+
+    /* Raw section body with release-tasks block before summary works identically. */
+    expect(
+      extractChangelogSummary(
+        '```release-tasks\ncoverage: complete\n```\n\nShip a concise summary before bullets.\n\n- Detail.\n',
+      ),
+    ).toBe('Ship a concise summary before bullets.');
+
+    /* Negative controls. */
+    expect(extractChangelogSummary('### Added\n\n- Item\n')).toBeNull();
+    expect(extractChangelogSummary('- Direct bullet list.\n')).toBeNull();
+    expect(validateChangelogSummary(null)).toMatchObject({
+      status: 'invalid',
+      code: 'missing',
+    });
+    expect(validateChangelogSummary('Too short')).toMatchObject({
+      status: 'invalid',
+      code: 'too-short',
+    });
+    expect(
+      validateChangelogSummary('a'.repeat(CHANGELOG_SUMMARY_MAX_CHARS + 1)),
+    ).toMatchObject({
+      status: 'invalid',
+      code: 'too-long',
+    });
+    expect(validateChangelogSummary('Fixes `foo()` in release notes.')).toMatchObject({
+      status: 'invalid',
+      code: 'contains-backticks',
+    });
+    expect(
+      validateChangelogSummary('See [the docs](https://example.invalid) for details.'),
+    ).toMatchObject({
+      status: 'invalid',
+      code: 'contains-markdown-link',
+    });
+    expect(
+      validateChangelogSummary('Download release at https://example.invalid/v1 now.'),
+    ).toMatchObject({
+      status: 'invalid',
+      code: 'contains-url',
+    });
+    expect(validateChangelogSummary('TODO')).toMatchObject({
+      status: 'invalid',
+      code: 'placeholder',
+    });
+    expect(validateChangelogSummary('Line one\u0007bell sound text.')).toMatchObject({
+      status: 'invalid',
+      code: 'contains-control-chars',
+    });
   });
 });

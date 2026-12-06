@@ -3,6 +3,13 @@ import { PassportRepositoryIdentitySchema } from '../../../src/passport-reposito
 import { GitShaSchema, Sha256HexSchema } from '../../../src/wire-primitives.ts';
 import { ProductVersionSchema } from '../product/product-version.ts';
 import {
+  CHANGELOG_SUMMARY_MAX_CHARS,
+  CHANGELOG_SUMMARY_MIN_CHARS,
+  extractChangelogSummary,
+  type ReleaseSummaryPolicy,
+  validateChangelogSummary,
+} from './changelog-summary.ts';
+import {
   RecordedReleaseUnitSchema,
   ReleaseRelativeFileSchema,
   ReleaseUnitSchema,
@@ -26,6 +33,15 @@ export const ReleaseUnitContentSchema = z
     version: ProductVersionSchema,
     manifest: SourceFileSchema,
     changelog: SourceFileSchema,
+    /**
+     * Leading plain-text summary paragraph (10–160 characters) extracted from the version's
+     * changelog section. Optional so historical recorded release content remains readable.
+     */
+    summary: z
+      .string()
+      .min(CHANGELOG_SUMMARY_MIN_CHARS)
+      .max(CHANGELOG_SUMMARY_MAX_CHARS)
+      .optional(),
     notes: z.discriminatedUnion('status', [
       z.strictObject({
         status: z.literal('declared'),
@@ -131,10 +147,40 @@ export function assertReleaseContentIdentity(
     throw new Error('release-content-identity-mismatch');
 }
 
-export function assertReleaseContentNotes(content: ReleaseContent): void {
-  if (
-    content.status === 'declared' &&
-    content.units.some((entry) => entry.notes.status !== 'declared')
-  )
-    throw new Error('release-content-notes-not-declared');
+export function assertReleaseContentNotes(
+  content: ReleaseContent,
+  options?: { summaryPolicy?: ReleaseSummaryPolicy },
+): void {
+  if (content.status !== 'declared') return;
+  for (const entry of content.units) {
+    if (entry.notes.status !== 'declared') {
+      throw new Error('release-content-notes-not-declared');
+    }
+    const policy = options?.summaryPolicy ?? entry.unit.summaryPolicy ?? 'required';
+    const rawSummary = extractChangelogSummary(entry.notes.text);
+    if (rawSummary !== null) {
+      const validated = validateChangelogSummary(rawSummary);
+      if (validated.status === 'invalid') {
+        throw new Error(
+          `release-content-summary-invalid: ${entry.unit.id} ${entry.version}: ${validated.code}: ${validated.message}`,
+        );
+      }
+      if (entry.summary !== undefined && entry.summary !== validated.text) {
+        throw new Error(
+          `release-content-summary-mismatch: ${entry.unit.id} ${entry.version}: recorded summary differs from changelog intro paragraph`,
+        );
+      }
+      continue;
+    }
+    if (entry.summary !== undefined) {
+      throw new Error(
+        `release-content-summary-mismatch: ${entry.unit.id} ${entry.version}: recorded summary has no matching intro paragraph in changelog notes`,
+      );
+    }
+    if (policy === 'required') {
+      throw new Error(
+        `release-content-summary-missing: ${entry.unit.id} ${entry.version}: add a plain-text summary paragraph (${CHANGELOG_SUMMARY_MIN_CHARS}–${CHANGELOG_SUMMARY_MAX_CHARS} characters) directly under ## ${entry.version} before headings or bullet lists (or set unit.summaryPolicy to 'optional')`,
+      );
+    }
+  }
 }

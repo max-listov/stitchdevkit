@@ -1,6 +1,7 @@
 import path from 'node:path';
 import { writeFileAtomic } from 'stitchkit/files';
 import { canonicalJson, readTextOrNull } from '../../../src/index.ts';
+import type { ReleaseAttemptNumber } from '../../../src/release-actor.ts';
 import { resolveReleaseObservationIdentity } from '../contract/observation.ts';
 import {
   describeAttemptFailure,
@@ -30,6 +31,7 @@ import { resolveExistingReleaseRuntimeProject } from '../engine/node-binding.ts'
 import { ReleaseOptionsSchema } from '../engine/options-schema.ts';
 import type { ReleaseAttempt } from '../engine/outcome-schema.ts';
 import { RUNTIME_MANIFEST_RELATIVE_PATH } from '../engine/owned-release-paths.ts';
+import { resolveNextDeployAttemptNumber } from '../engine/run/attempt-number.ts';
 import { assertCanonicalRuntimeRoot } from '../engine/runtime-root-canonical.ts';
 import { nodeObservationStateRootForContext } from '../host-apps/paths.ts';
 import { readHostAppsProfile } from '../host-apps/profile.ts';
@@ -131,12 +133,25 @@ function operatorAttempt(
   request: RollbackRequest,
   retained: ReleaseAttempt,
   observation: ReleaseAttempt['observation'],
+  attemptNumber: ReleaseAttemptNumber | undefined,
 ): ReleaseAttempt {
   const switched = retained.status === 'verified';
+  const {
+    actor: _retainedActor,
+    attemptNumber: _retainedAttemptNumber,
+    operatorTiming: _retainedOperatorTiming,
+    ...rest
+  } = retained;
   return {
-    ...retained,
+    ...rest,
     attemptId: request.attemptId,
     invocationId: request.invocationId,
+    ...(request.actor ? { actor: request.actor } : {}),
+    ...(attemptNumber !== undefined ? { attemptNumber } : {}),
+    database: {
+      ...retained.database,
+      migrations: { status: 'not-applicable', reason: 'rollback' },
+    },
     observation,
     status: switched ? 'running' : 'failed',
     stage: switched ? 'verify' : retained.stage,
@@ -330,7 +345,12 @@ export const runManualRollback: RunnerCommand = async ({ args, project: declared
         status: 'refused',
         detail: `The retained runner exited ${exitCode} before recording an attempt. See the runner diagnostics.`,
       });
-    const attempt = operatorAttempt(request, retained, observation);
+    const attemptNumber = await resolveNextDeployAttemptNumber({
+      runtimeRoot: layout.runtimeRoot,
+      operation: 'rollback',
+      currentInvocationId: request.invocationId,
+    });
+    const attempt = operatorAttempt(request, retained, observation, attemptNumber);
     const binding = context.nodeProfileFile
       ? createNodeReleaseLifecycleBinding(
           await readHostAppsProfile({ profileFile: context.nodeProfileFile }),

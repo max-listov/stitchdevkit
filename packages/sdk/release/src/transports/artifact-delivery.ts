@@ -15,7 +15,7 @@ import {
   artifactFilesHeld,
   type PortableArtifact,
 } from '../artifact/hermetic-artifact.ts';
-import type { StaticServing } from '../contract/static-site.ts';
+import type { StaticServing } from '../contract/static-site-contract.ts';
 import {
   runStageCommand,
   STAGE_COMMAND_CEILING_MS,

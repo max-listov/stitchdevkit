@@ -55,13 +55,37 @@ const body = (name: string, generation = 1) => `${name} generation ${generation}
 const digest = (text: string) =>
   `sha256:${createHash('sha256').update(text).digest('hex')}`;
 
-/** A checkout with a changelog and the assembled assets of 1.0.1. */
+/** A checkout with a Keep a Changelog 2.0.0 changelog and the assembled assets of 1.0.1. */
 async function assembled(): Promise<string> {
   const root = await tempRoot('release-publication-');
   await mkdir(path.join(root, 'packages/sdk'), { recursive: true });
   await writeFile(
+    path.join(root, 'packages/sdk/CONSUMER_BREAKING_CHANGES.md'),
+    '# Consumer breaking changes\n',
+  );
+  await writeFile(
     path.join(root, 'packages/sdk/CHANGELOG.md'),
-    '# Changelog\n\n## 1.0.1 (2026-01-02)\n\n- Publish one signed archive.\n- Refuse a moved tag.\n\n## 1.0.0 (2026-01-01)\n\n- Older.\n',
+    [
+      '# Changelog',
+      '',
+      '## 1.0.1 — 2026-01-02',
+      '',
+      'Publish one signed archive and refuse a moved tag.',
+      '',
+      '### Fixed',
+      '',
+      '- Publish one signed archive with [register](./CONSUMER_BREAKING_CHANGES.md).',
+      '- Refuse a moved tag.',
+      '',
+      '## 1.0.0 — 2026-01-01',
+      '',
+      'Initial public library release.',
+      '',
+      '### Added',
+      '',
+      '- Older.',
+      '',
+    ].join('\n'),
   );
   const assets = path.join(root, 'dist/public-release/release');
   await mkdir(assets, { recursive: true });
@@ -94,24 +118,40 @@ const NO_RELEASE: StageAnswer = {
  * a draft until npm serves the same signed archive and both are checked from the outside.
  */
 describe('the signed assets as a draft GitHub Release', () => {
-  test('the notes are the version’s changelog and the digests of what was signed', async () => {
+  test('the notes are the validated changelog section, rewritten links, signed assets and compare URL', async () => {
     const root = await assembled();
     const notes = await releaseNotes({
       root,
       version: '1.0.1',
+      repository: REPOSITORY,
       assetsDirectory: path.join(root, 'dist/public-release/release'),
     });
-    expect(notes).toStartWith('## StitchDevKit 1.0.1\n\n- Publish one signed archive.');
+    expect(notes).not.toContain('## StitchDevKit 1.0.1');
+    expect(notes).toStartWith(
+      'Publish one signed archive and refuse a moved tag.\n\n### Fixed',
+    );
+    expect(notes).toContain(
+      `[register](https://github.com/${REPOSITORY}/blob/v1.0.1/packages/sdk/CONSUMER_BREAKING_CHANGES.md)`,
+    );
     expect(notes).toMatch(
       /- `stitchdevkit-1\.0\.1\.tgz` \(SHA-256 `[0-9a-f]{64}`\), the same bytes npm serves/,
     );
+    expect(notes).toContain('devkit-verify --signed-release');
+    expect(notes).toContain(
+      `**Full Changelog:** https://github.com/${REPOSITORY}/compare/v1.0.0...v1.0.1`,
+    );
     expect(notes).not.toContain('Older');
     await expect(
-      releaseNotes({ root, version: '9.9.9', assetsDirectory: root }),
-    ).rejects.toThrow('release-notes-missing');
+      releaseNotes({
+        root,
+        version: '9.9.9',
+        repository: REPOSITORY,
+        assetsDirectory: root,
+      }),
+    ).rejects.toThrow('library-release-notes-invalid');
   });
 
-  test('a tag without a release gets a draft with every asset and the pushed tag verified', async () => {
+  test('a tag without a release gets a draft with every asset, human releaseTitle and the pushed tag verified', async () => {
     const root = await assembled();
     const stage = taggedCommands((argv) =>
       startsWith(argv, 'gh', 'api') ? NO_RELEASE : undefined,
@@ -132,7 +172,7 @@ describe('the signed assets as a draft GitHub Release', () => {
       '--draft',
       '--verify-tag',
       '--title',
-      'v1.0.1',
+      'StitchDevKit v1.0.1',
     ]);
     expect(created?.slice(-6).map((file) => path.basename(file))).toEqual(ASSETS);
   });

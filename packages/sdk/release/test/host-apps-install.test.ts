@@ -568,6 +568,7 @@ describe('host apps installation', () => {
         'host-apps-catalog',
         'host-apps-presentation-asset-read',
         'node-dev-stands-read',
+        'node-release-live-log-read',
         'node-release-observation',
         'release-log-follow',
         'resident-node-read',

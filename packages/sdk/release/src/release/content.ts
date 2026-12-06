@@ -20,9 +20,12 @@ const SourceDeclarationSchema = z.object({
 });
 
 export class ReleaseContentSourceUnavailableError extends Error {
+  readonly file: string;
+
   constructor(file: string, detail: string) {
     super(`release-content-source-unavailable: ${file}: ${detail}`);
     this.name = 'ReleaseContentSourceUnavailableError';
+    this.file = file;
   }
 }
 

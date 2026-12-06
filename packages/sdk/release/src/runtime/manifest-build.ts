@@ -15,7 +15,7 @@ import {
   ProductionRuntimeManifestSchema,
   type ProductionRuntimeTarget,
 } from '../contract/runtime-manifest.ts';
-import type { StaticServing } from '../contract/static-site.ts';
+import type { StaticServing } from '../contract/static-site-contract.ts';
 import type { ReleaseLayout } from '../engine/layout.ts';
 import { createManagedApplicationRuntimePassport } from '../managed-application/managed-application-runtime-preset.ts';
 import { loopbackUpstream } from '../node/route/render.ts';

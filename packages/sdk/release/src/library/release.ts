@@ -2,17 +2,32 @@ import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
+import type { ReleaseActor, ReleaseAttemptNumber } from '../../../src/release-actor.ts';
 import type { NpmRegistryFetch } from '../npm/contracts.ts';
 import type { verifyTrustedNpmPackages } from '../npm/verify.ts';
 import type { publishProductVersion } from '../product/product-version-git.ts';
+import { resolveNextPublicationAttemptNumber } from '../publication/attempt-number.ts';
 import {
   type ConductedOutcome,
+  type ConductedPublication,
   type ConductedStage,
   commandPublicationJournal,
   conductPublication,
   type PublicationConductorJournal,
 } from '../publication/conductor.ts';
+import { defaultPublicationRoot } from '../publication/observe-cli.ts';
+import { resolveReleaseActor } from '../release/actor-resolve.ts';
+import {
+  ReleaseContentSourceUnavailableError,
+  readDeclaredReleaseContent,
+} from '../release/content.ts';
+import {
+  assertReleaseContentIdentity,
+  assertReleaseContentNotes,
+  type ReleaseContent,
+} from '../release/content-contract.ts';
 import type { ReleaseIntentDeclaration } from '../release/intent-evidence.ts';
+import { collectAutoReleaseIntent } from '../release/work-items-collect.ts';
 import {
   checkoutGit,
   prepareCandidate,
@@ -251,9 +266,12 @@ async function runTagStage(
   if (kind === 'github-release') {
     if (assets.builtOn !== 'node' || directory === null)
       throw new Error('library-assets-not-built-here');
+    const title =
+      declaration.releaseTitle === undefined ? undefined : declaration.releaseTitle(tag);
     return await githubReleaseStage(context, {
       repository,
       directory,
+      ...(title === undefined ? {} : { title }),
       notes: () =>
         assets.notes({
           root: context.root,
@@ -319,6 +337,80 @@ async function runTagStage(
   return await publishReleaseStage(context, { repository, latest: tag.latest });
 }
 
+function scopeLibraryReleaseContent(
+  content: ReleaseContent,
+  tagNames: readonly string[],
+): ReleaseContent {
+  if (content.status !== 'declared' || tagNames.length === 0) return content;
+  const tagSet = new Set(tagNames);
+  const matching = content.units.filter((entry) =>
+    tagSet.has(`${entry.unit.tagPrefix}${entry.version}`),
+  );
+  return matching.length > 0 ? { ...content, units: matching } : content;
+}
+
+async function resolveLibraryReleaseContent(input: {
+  root: string;
+  sha: string;
+  version: string;
+  tagNames: readonly string[];
+  explicit?: ReleaseContent;
+}): Promise<ReleaseContent> {
+  let content: ReleaseContent;
+  if (input.explicit !== undefined) {
+    content = input.explicit;
+  } else {
+    try {
+      content = await readDeclaredReleaseContent({
+        repositoryRoot: input.root,
+        sha: input.sha,
+      });
+    } catch (error) {
+      /*
+       * A minimal fixture checkout with no committed root package.json has no declared release
+       * units; any error while reading declared release units (missing changelog, missing
+       * passport, invalid schema) still fails closed before stage 1.
+       */
+      if (
+        error instanceof ReleaseContentSourceUnavailableError &&
+        error.file === 'package.json'
+      ) {
+        return { status: 'unavailable', reason: 'release-unit-not-declared' };
+      }
+      throw error;
+    }
+  }
+  const scoped = scopeLibraryReleaseContent(content, input.tagNames);
+  assertReleaseContentIdentity(scoped, { sha: input.sha, version: input.version });
+  assertReleaseContentNotes(scoped);
+  return scoped;
+}
+
+async function previousReleaseSha(
+  git: ReleaseGit,
+  sha: string,
+  tagPrefix: string,
+): Promise<string | null> {
+  try {
+    const described = (
+      await git([
+        'describe',
+        '--tags',
+        '--abbrev=0',
+        '--match',
+        `${tagPrefix}*`,
+        `${sha}^`,
+      ])
+    ).trim();
+    if (described.length === 0) return null;
+    const resolved = (await git(['rev-parse', `${described}^{commit}`])).trim();
+    return /^[0-9a-f]{40}$/u.test(resolved) ? resolved : null;
+  } catch {
+    // tolerates: root commit or missing prior tag simply leaves auto work-item window unavailable
+    return null;
+  }
+}
+
 /**
  * A whole library release as one command: the candidate of the tree is prepared, and every stage
  * runs as its own process, in order, through the publication conductor, which writes each
@@ -331,7 +423,12 @@ export async function runLibraryRelease(
     root: string;
     version: string;
     messageFile?: string;
+    releaseContent?: ReleaseContent;
     releaseIntent?: ReleaseIntentDeclaration;
+    actor?: ReleaseActor | string;
+    attemptNumber?: ReleaseAttemptNumber;
+    /** Override publication journal root used to compute `attemptNumber` when omitted. */
+    publicationRoot?: string;
     git?: ReleaseGit;
     journal?: PublicationConductorJournal;
     run: (command: readonly [string, ...string[]]) => Promise<number>;
@@ -343,12 +440,56 @@ export async function runLibraryRelease(
   const git = input.git ?? checkoutGit(input.root);
   let sha: string;
   let tags: ResolvedLibraryTag[];
+  let releaseContent: ReleaseContent;
+  let actor: ReleaseActor;
   try {
+    actor = resolveReleaseActor(
+      input.actor === undefined ? undefined : { explicit: input.actor },
+    );
     tags = await resolveLibraryTags(declaration, input);
     sha = (await prepareCandidate(git, input.messageFile)).sha;
+    releaseContent = await resolveLibraryReleaseContent({
+      root: input.root,
+      sha,
+      version: input.version,
+      tagNames: tags.map((entry) => entry.name),
+      ...(input.releaseContent === undefined ? {} : { explicit: input.releaseContent }),
+    });
   } catch (error) {
     return { refusal: error instanceof Error ? error.message : String(error) };
   }
+  let releaseIntent = input.releaseIntent;
+  if (releaseIntent === undefined && input.git === undefined) {
+    try {
+      const prefix = declaration.tags[0]?.prefix ?? 'v';
+      const previousSha = await previousReleaseSha(git, sha, prefix);
+      releaseIntent = await collectAutoReleaseIntent({
+        repositoryRoot: input.root,
+        sha,
+        previousSha,
+        projectId: declaration.journal.projectId,
+      });
+    } catch {
+      // tolerates: fail-open automatic work-item collection never stops a library publication
+      releaseIntent = undefined;
+    }
+  }
+  const publicationId = randomUUID();
+  const attemptNumber =
+    input.attemptNumber ??
+    (input.publicationRoot !== undefined
+      ? await resolveNextPublicationAttemptNumber({
+          root: input.publicationRoot,
+          identity: declaration.journal,
+          currentInvocationId: publicationId,
+        })
+      : input.journal === undefined
+        ? await resolveNextPublicationAttemptNumber({
+            root: defaultPublicationRoot(),
+            identity: declaration.journal,
+            currentInvocationId: publicationId,
+          })
+        : undefined);
   const tag = tags[0]?.name;
   const tagNames = tags.map((entry) => entry.name);
   const report = input.report ?? ((line: string) => console.log(`→ release: ${line}`));
@@ -358,15 +499,44 @@ export async function runLibraryRelease(
     candidateSha: sha,
     ...(input.messageFile === undefined ? {} : { messageFile: input.messageFile }),
   });
+  const publicReleaseStageKind =
+    declaration.githubRelease.order === 'draft-first' &&
+    declaration.githubRelease.openedBy === 'stage'
+      ? 'publish-release'
+      : 'npm';
+  const publicReleaseUrl =
+    tag === undefined
+      ? null
+      : `https://github.com/${declaration.forge.repository}/releases/tag/${encodeURIComponent(tag)}`;
+  const publication: ConductedPublication = {
+    identity: declaration.journal,
+    id: publicationId,
+    version: input.version,
+    sha,
+    tag: tag ?? null,
+    stages: stages.map((stage) => stage.name),
+    releaseContent,
+    actor,
+    ...(attemptNumber === undefined ? {} : { attemptNumber }),
+    ciUrl: null,
+    releaseUrl: null,
+    ...(releaseIntent === undefined ? {} : { releaseIntent }),
+  };
   const conducted: ConductedStage[] = stages.map((stage, index) => {
     const planned = plan[index];
     const postPush = planned !== undefined && isPostPushStage(planned);
+    const publishesRelease = planned?.kind === publicReleaseStageKind;
     return {
       name: stage.name,
       run: async () => {
         if (postPush) await requireHeadAtReleaseTags(git, tagNames, sha);
         const exitCode = await input.run(stage.command);
-        if (exitCode === 0) return;
+        if (exitCode === 0) {
+          if (publishesRelease && publicReleaseUrl !== null) {
+            publication.releaseUrl = publicReleaseUrl;
+          }
+          return;
+        }
         if (stage.optional) {
           report(`${stage.name} exited ${exitCode}; the release stands without it`);
           return;
@@ -376,19 +546,7 @@ export async function runLibraryRelease(
     };
   });
   return await conductPublication({
-    publication: {
-      identity: declaration.journal,
-      id: randomUUID(),
-      version: input.version,
-      sha,
-      tag: tag ?? null,
-      stages: stages.map((stage) => stage.name),
-      ciUrl: null,
-      releaseUrl: null,
-      ...(input.releaseIntent === undefined
-        ? {}
-        : { releaseIntent: input.releaseIntent }),
-    },
+    publication,
     stages: conducted,
     journal: input.journal ?? commandPublicationJournal(),
     report,

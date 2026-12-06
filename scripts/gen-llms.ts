@@ -49,6 +49,8 @@ const SUBPATH_DESCRIPTIONS: Readonly<Record<string, string>> = {
     'Changelog parser, release content, task-result publication, consumer-update contracts and maintenance conformance',
   './release/artifacts/browser':
     'Browser-safe release content contracts and changelog parser (zero Node or native parser imports)',
+  './release/contracts':
+    'Browser-safe release, node-observation, publication, receipt and source-evidence contracts and pure synchronous verifiers (zero Node or native parser imports)',
   './release/library':
     'Library publication primitive: a declaration of tags, packages, proofs and signer, its stage list, and runLibraryStage/runLibraryRelease that run the shared candidate, tag, push, GitHub Release, npm and verify stages',
   './release/npm':

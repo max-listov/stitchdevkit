@@ -5,6 +5,7 @@ import {
   orNullWhenAbsent,
   readdirOrEmpty,
 } from '../../../../src/index.ts';
+import type { ReleaseMigrationsAudit } from '../../../../src/release-observability.ts';
 import type { AdapterMigrationSafety } from '../../contract/database-adapters.ts';
 import type { PrivateRuntimeEnvironment } from '../../contract/environment.ts';
 import { resolveReleaseCommand } from '../../contract/environment.ts';
@@ -111,6 +112,7 @@ export async function migrateRelease(
   /** Where the pre-migration snapshot went, when the project declares one. */
   restorePoint: string | null;
   migrationsApplied: boolean;
+  migrations: ReleaseMigrationsAudit;
   safety: AdapterMigrationSafety[] | null;
   maintenance: DatabaseMaintenanceEvidence | null;
   transition: DatabaseTransitionPlan | null;
@@ -136,6 +138,12 @@ export async function migrateRelease(
       pendingFingerprint: null,
       restorePoint: null,
       migrationsApplied: false,
+      migrations: {
+        status: 'not-applicable',
+        reason: options.project.database
+          ? 'no-database-impact'
+          : 'no-database-configured',
+      },
       safety: null,
       maintenance: null,
       transition: null,
@@ -205,6 +213,14 @@ export async function migrateRelease(
       pendingDetected: maintenance.pendingMigrations.length > 0,
       pendingFingerprint: migrationFingerprint(maintenance.pendingMigrations),
       migrationsApplied: true,
+      migrations:
+        maintenance.pendingMigrations.length > 0
+          ? {
+              status: 'applied',
+              count: maintenance.pendingMigrations.length,
+              names: [...maintenance.pendingMigrations],
+            }
+          : { status: 'none', count: 0, names: [] },
       safety: effectiveSafety,
       maintenance,
       transition,
@@ -277,6 +293,15 @@ export async function migrateRelease(
       throw new Error('Database maintenance evidence disappeared after migration');
     }
   }
+  const migrations: ReleaseMigrationsAudit = migrationsApplied
+    ? {
+        status: 'applied',
+        count: before.pending.length,
+        names: [...before.pending],
+      }
+    : before.pending.length === 0 && after.ready
+      ? { status: 'none', count: 0, names: [] }
+      : { status: 'not-measured', reason: 'migration-outcome-unknown' };
   return {
     mode: 'executed',
     strategy,
@@ -284,6 +309,7 @@ export async function migrateRelease(
     pendingDetected: before.pending.length > 0,
     pendingFingerprint: beforeFingerprint,
     migrationsApplied,
+    migrations,
     safety: effectiveSafety,
     maintenance,
     transition,

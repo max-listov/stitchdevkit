@@ -4,7 +4,9 @@ import { commandText, GitShaSchema, runFiniteCommand } from '../../../src/index.
 import { PassportRepositoryIdentitySchema } from '../../../src/passport-repository-identity.ts';
 import { REPOSITORY_CONTENT_MAX_BYTES } from '../engine/command.ts';
 import { readChangelogSections } from './changelog.ts';
+import { validateChangelogSummary } from './changelog-summary.ts';
 import {
+  assertReleaseContentNotes,
   RELEASE_CONTENT_MAX_BYTES,
   RELEASE_NOTES_MAX_CHARS,
   ReleaseContentSchema,
@@ -45,11 +47,16 @@ export function buildReleaseUnitContent(input: {
       : section.notes === ''
         ? { status: 'empty' }
         : { status: 'declared', text: section.notes };
+  const validatedSummary =
+    section?.summary === undefined || section.summary === null
+      ? null
+      : validateChangelogSummary(section.summary);
   return {
     unit: input.unit,
     version: input.version,
     manifest: releaseSourceFileIdentity(input.unit.manifest, input.manifestText),
     changelog: releaseSourceFileIdentity(input.unit.changelog, input.changelogText),
+    ...(validatedSummary?.status === 'valid' ? { summary: validatedSummary.text } : {}),
     notes,
   };
 }
@@ -137,6 +144,7 @@ export async function assertProductReleaseContentFits(input: {
       `release-content-invalid: ${input.unit.changelog} section ${input.version} does not satisfy ReleaseContentSchema (${parsed.error.issues.map((issue) => issue.message).join('; ')}). No version, commit or tag was written.`,
     );
   }
+  assertReleaseContentNotes(parsed.data);
 }
 
 /** Check committed manifest + changelog bounds at `headSha` before creating the first tag. */

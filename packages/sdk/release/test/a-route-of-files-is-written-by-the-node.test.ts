@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { ReleaseObservationIdentitySchema } from '../src/contract/observation.ts';
-import { runtimeRouteDestination } from '../src/contract/routing.ts';
+import { runtimeRouteDestination } from '../src/contract/static-site.ts';
 import { installActivationRoutes } from '../src/engine/stages/activate-routes.ts';
 import { effectiveNginxServers } from '../src/node/nginx/nginx-effective-logging.ts';
 import { NodeRouteDomainPolicySchema } from '../src/node/route/domain-policy.ts';

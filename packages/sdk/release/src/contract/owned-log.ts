@@ -1,5 +1,6 @@
-import path from 'node:path';
 import { z } from 'zod';
+import { isAbsolutePath } from '../../../src/absolute-path.ts';
+import { normalizePosixPath } from './paths.ts';
 
 /** Durable file producers share ownership independently of parser and supervisor. */
 export const OwnedLogSourceSchema = z
@@ -20,8 +21,8 @@ export const OwnedLogSourceSchema = z
       .string()
       .refine(
         (value) =>
-          path.isAbsolute(value) &&
-          path.normalize(value) === value &&
+          isAbsolutePath(value) &&
+          normalizePosixPath(value) === value &&
           !/[\r\n\0]/.test(value),
         'owned log path must be canonical absolute',
       ),

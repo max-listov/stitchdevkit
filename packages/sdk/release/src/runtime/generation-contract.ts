@@ -1,7 +1,8 @@
-import path from 'node:path';
 import { z } from 'zod';
 import { AbsolutePathSchema } from '../../../src/absolute-path.ts';
-import { canonicalDigest, GitShaSchema, Sha256HexSchema } from '../../../src/index.ts';
+import { canonicalDigestPure } from '../../../src/canonical-digest-pure.ts';
+import { GitShaSchema, Sha256HexSchema } from '../../../src/wire-primitives.ts';
+import { joinPosixPaths } from '../contract/paths.ts';
 import { ReleaseProcessSchema } from '../contract/release-process.ts';
 
 export const ContentSchema = z.strictObject({
@@ -35,13 +36,13 @@ export const RuntimeGenerationSchema = ContentSchema.extend({
   .strict()
   .superRefine((value, context) => {
     const { digest, ...content } = value;
-    if (canonicalDigest(content) !== digest)
+    if (canonicalDigestPure(content) !== digest)
       context.addIssue({
         code: 'custom',
         path: ['digest'],
         message: 'Runtime generation digest differs',
       });
-    if (value.boot.cwd !== path.join(value.releaseRoot, value.process.cwd)) {
+    if (value.boot.cwd !== joinPosixPaths(value.releaseRoot, value.process.cwd)) {
       context.addIssue({
         code: 'custom',
         path: ['boot', 'cwd'],

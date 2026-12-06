@@ -1242,7 +1242,7 @@ metadata remains absent; `created: null` is unknown and `created: []` is an expl
 Delivered and created refs may overlap. Count completed work from `delivered.inclusion`, not by
 adding both lists. Duplicate versions, blocks, mapping keys and list refs, invalid values and
 unclosed fences throw `ChangelogReadError` with structured `issues` (reason, version, line,
-column, field). The `stitchdevkit/release/artifacts/browser` subpath is browser-safe and imports no Node or runtime modules (the same symbols are also re-exported from `stitchdevkit/release/artifacts`).
+column, field). The `stitchdevkit/release/artifacts/browser` subpath is browser-safe and imports no Node or runtime modules (the same symbols are also re-exported from `stitchdevkit/release/artifacts`). For browser-safe release observation, publication, target, receipt and live-log schemas together with pure synchronous `verifyNodeSourceEvidence` and `verifyReleaseReceiptEvidence`, import from `stitchdevkit/release/contracts`.
 These are historical source notes, not delivered receipts or changes measured over an epoch.
 
 ### Probe request headers

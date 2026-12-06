@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import type { ArtifactIdentity } from '../artifact/hermetic-artifact.ts';
+import type { ArtifactIdentity } from '../artifact/artifact-identity-contract.ts';
 import { readBuildResourcePolicy } from '../build/build-resource-policy.ts';
 import type { ReleaseProject } from '../contract/project.ts';
 import { resolveHostAppsProfileFile } from '../host-apps/profile-location.ts';

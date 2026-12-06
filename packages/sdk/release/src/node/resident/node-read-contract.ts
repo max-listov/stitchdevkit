@@ -8,6 +8,7 @@ import {
   HostAppPresentationAssetReadSchema,
 } from '../../host-apps/presentation-contract.ts';
 import { CatalogReaderCapabilitySchema } from '../../read-only/catalog-reader-contract.ts';
+import { NodeReleaseLiveLogReadResultSchema } from '../../release/live-log-contract.ts';
 import { NodeExecutionCapabilitySchema } from '../../system/execution-capability.ts';
 import {
   NODE_DEV_STANDS_READ,
@@ -84,6 +85,11 @@ export const ResidentNodeReadResponseSchema = z.union([
     status: z.literal('ok'),
     operation: z.literal('node-release-log-read'),
     result: NodeReleaseLogReadResultSchema,
+  }).strict(),
+  ResponseBaseSchema.extend({
+    status: z.literal('ok'),
+    operation: z.literal('node-release-live-log-read'),
+    result: NodeReleaseLiveLogReadResultSchema,
   }).strict(),
   ResponseBaseSchema.extend({
     status: z.literal('ok'),
@@ -168,6 +174,7 @@ export const ResidentNodeReadAuditRecordSchema = z.strictObject({
     'node-execution-capability-read',
     NODE_DEV_STANDS_READ,
     'node-release-log-read',
+    'node-release-live-log-read',
     'invalid',
   ]),
   status: z.enum(['ok', 'refused', 'unavailable', 'replayed']),

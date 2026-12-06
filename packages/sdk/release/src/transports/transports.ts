@@ -1,5 +1,7 @@
 import { randomUUID } from 'node:crypto';
-import type { ArtifactIdentity } from '../artifact/hermetic-artifact.ts';
+import type { ReleaseActor } from '../../../src/release-actor.ts';
+import type { ReleaseOperatorTiming } from '../../../src/release-observability.ts';
+import type { ArtifactIdentity } from '../artifact/artifact-identity-contract.ts';
 import { partitionReleaseGatesByExecution } from '../contract/commands.ts';
 import type { ReleaseDeployConfig } from '../contract/deploy-config.ts';
 import type { ComponentReleasePlan } from '../plan/component-plan-contract.ts';
@@ -17,6 +19,7 @@ import {
   releaseSloVerdict,
   unattributedOrchestrationIntervals,
 } from '../release/slo.ts';
+import { buildDeployTimingBreakdown } from '../release/verified-release-event-contract.ts';
 import {
   type Pm2PredecessorReplacementRequest,
   Pm2PredecessorReplacementRequestsSchema,
@@ -43,12 +46,47 @@ export interface ReleaseDeployArtifact {
   identity: ArtifactIdentity;
   buildInputFingerprints?: Readonly<Record<string, string>>;
   gates: ExecutedGateEvidence;
+  /** Measured producer-side build and gate durations when built by `withProducedArtifact`. */
+  timing?: { buildMs: number; gateMs: number };
+}
+
+function buildOperatorTiming(input: {
+  startedAt: Date;
+  orchestration: readonly ReleaseOrchestrationTiming[];
+  artifact?: ReleaseDeployArtifact;
+  gateEvidencePath?: string;
+}): ReleaseOperatorTiming {
+  const sourceGateEntries = input.orchestration.filter(
+    (entry) => entry.id === 'source-gates',
+  );
+  const artifactGateMs = input.artifact?.timing?.gateMs ?? null;
+  const gateMs =
+    sourceGateEntries.length > 0 || artifactGateMs !== null
+      ? sourceGateEntries.reduce((sum, entry) => sum + entry.durationMs, 0) +
+        (artifactGateMs ?? 0)
+      : null;
+  const publishEntries = input.orchestration.filter((entry) => entry.id === 'publish');
+  const publishMs =
+    publishEntries.length > 0
+      ? publishEntries.reduce((sum, entry) => sum + entry.durationMs, 0)
+      : null;
+  return {
+    preLaunchMs: Math.max(0, Date.now() - input.startedAt.getTime()),
+    includesSourceGates:
+      sourceGateEntries.length > 0 ||
+      artifactGateMs !== null ||
+      input.gateEvidencePath !== undefined,
+    gateMs,
+    buildMs: input.artifact?.timing?.buildMs ?? null,
+    publishMs,
+  };
 }
 
 export async function executeDeployTransport(input: {
   config: ReleaseDeployConfig;
   sha: string;
   invocationId?: string;
+  actor?: ReleaseActor;
   activeSha: string | null;
   lineageAnchorSha?: string;
   plan: ComponentReleasePlan;
@@ -170,10 +208,14 @@ async function executeDeployTransportInner(
     );
   } else if (input.mode === 'dispatched') {
     const dispatchRunId = dispatchedWorkflowRunId();
-    await measure('artifact', () => preparePortableArtifact(input));
+    const operatorTiming = buildOperatorTiming(input);
+    await measure('artifact', () =>
+      preparePortableArtifact({ ...input, operatorTiming }),
+    );
     await measure('transport', () =>
       runDirect({
         ...input,
+        operatorTiming,
         executables,
         transportRunId: dispatchRunId,
         invocationId: input.invocationId,
@@ -228,12 +270,15 @@ async function executeDeployTransportInner(
               ),
           )
         : null;
+    const operatorTiming = buildOperatorTiming(input);
     await measure('artifact', () =>
       preparePortableArtifact({
         config: input.config,
         sha: input.sha,
         activeSha: input.activeSha,
         plan: input.plan,
+        operatorTiming,
+        ...(input.actor ? { actor: input.actor } : {}),
         ...(input.snapshot ? { snapshot: input.snapshot } : {}),
         ...(input.artifact ? { artifact: input.artifact } : {}),
         ...(input.releaseIntent ? { releaseIntent: input.releaseIntent } : {}),
@@ -248,6 +293,7 @@ async function executeDeployTransportInner(
     await measure('transport', () =>
       runDirect({
         ...input,
+        operatorTiming,
         executables,
         transportRunId: `direct-${input.invocationId}`,
         invocationId: input.invocationId,
@@ -258,12 +304,15 @@ async function executeDeployTransportInner(
     );
     runId = `direct-${input.sha}`;
   } else {
+    const operatorTiming = buildOperatorTiming(input);
     await measure('artifact', () =>
       preparePortableArtifact({
         config: input.config,
         sha: input.sha,
         activeSha: input.activeSha,
         plan: input.plan,
+        operatorTiming,
+        ...(input.actor ? { actor: input.actor } : {}),
         ...(input.snapshot ? { snapshot: input.snapshot } : {}),
         ...(input.artifact ? { artifact: input.artifact } : {}),
         ...(input.releaseIntent ? { releaseIntent: input.releaseIntent } : {}),
@@ -272,7 +321,7 @@ async function executeDeployTransportInner(
           : {}),
       }),
     );
-    await measure('transport', () => runLocal({ ...input, executables }));
+    await measure('transport', () => runLocal({ ...input, operatorTiming, executables }));
     runId = `local-${input.sha}`;
   }
   const outcome = await measure('evidence-read', () =>
@@ -323,6 +372,21 @@ async function executeDeployTransportInner(
     runId,
     attemptId: outcome.receipt.attemptId,
     invocationId: outcome.receipt.invocationId ?? input.invocationId,
+    ...((outcome.receipt.actor ?? input.actor)
+      ? { actor: outcome.receipt.actor ?? input.actor }
+      : {}),
+    ...(outcome.receipt.attemptNumber !== undefined
+      ? { attemptNumber: outcome.receipt.attemptNumber }
+      : {}),
+    timing: buildDeployTimingBreakdown({
+      stages: outcome.receipt.stages,
+      freshVerificationDurationMs: outcome.receipt.freshVerification.durationMs,
+      prepareOperations: outcome.receipt.prepareOperations,
+      gateEvidence: outcome.receipt.gateEvidence,
+      ...(outcome.receipt.operatorTiming
+        ? { operatorTiming: outcome.receipt.operatorTiming }
+        : {}),
+    }),
     observation: outcome.receipt.observation,
     invocationIndexFailure: outcome.receipt.invocationIndexFailure ?? null,
     observationFailure: outcome.receipt.observationFailure ?? null,

@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { GitShaSchema } from '../../../src/index.ts';
+import { GitShaSchema } from '../../../src/wire-primitives.ts';
 import { ReleaseInvocationIdSchema } from '../engine/schema-core.ts';
 
 /** The attempt identity is independent of application and supervisor lifecycle evidence. */

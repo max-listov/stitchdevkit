@@ -11,6 +11,7 @@ import {
   NodeReleaseObservationCursorSchema,
 } from '../read/read-cursors.ts';
 import {
+  NodeReleaseLiveLogReadInputSchema,
   NodeReleaseLogReadInputSchema,
   NodeReleaseReceiptReadInputSchema,
 } from '../read/read-inputs.ts';
@@ -80,6 +81,10 @@ export const ResidentNodeReadRequestSchema = z.discriminatedUnion('operation', [
   RequestBaseSchema.extend({
     operation: z.literal('node-release-log-read'),
     ...NodeReleaseLogReadInputSchema.shape,
+  }).strict(),
+  RequestBaseSchema.extend({
+    operation: z.literal('node-release-live-log-read'),
+    ...NodeReleaseLiveLogReadInputSchema.shape,
   }).strict(),
 ]);
 export type ResidentNodeReadRequest = z.infer<typeof ResidentNodeReadRequestSchema>;

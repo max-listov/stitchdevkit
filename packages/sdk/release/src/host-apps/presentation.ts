@@ -9,7 +9,7 @@ import { withAnchoredFilePath } from '../../../src/anchored-path.ts';
 import { readBoundedRegularBytes } from '../../../src/bounded-file.ts';
 import { sha256Hex } from '../../../src/canonical-json.ts';
 import { isMissing } from '../../../src/fs-presence.ts';
-import { RELEASE_CURRENT_LINK } from '../contract/static-site.ts';
+import { RELEASE_CURRENT_LINK } from '../contract/static-site-contract.ts';
 import { getActiveReleaseSha } from '../engine/layout.ts';
 import { createActiveRuntimeManifestInventoryReader } from '../read-only/active-runtime-manifest-inventory.ts';
 import {

@@ -168,6 +168,11 @@ export const ReleaseProjectBaseSchema = z.strictObject({
     })
     .optional(),
   availabilityMeasurement: ReleaseAvailabilityPolicySchema.optional(),
+  /**
+   * Explicit reason why this project omits `availabilityMeasurement`.
+   * Cannot be declared alongside `availabilityMeasurement` or `zero-downtime`.
+   */
+  availabilityMeasurementNotApplicable: z.string().trim().min(1).optional(),
   branch: z.string().min(1),
   sshHost: z.string().min(1),
   /**

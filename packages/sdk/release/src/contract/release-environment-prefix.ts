@@ -1,4 +1,4 @@
-import path from 'node:path';
+import { isAbsolutePath } from '../../../src/absolute-path.ts';
 import { isGitSha } from '../../../src/wire-primitives.ts';
 
 export const CANONICAL_RELEASE_ENV_PREFIX = 'DEVKIT';
@@ -51,12 +51,12 @@ export function readObservedReleaseBinding(
     typeof sha === 'string' &&
     isGitSha(sha) &&
     typeof root === 'string' &&
-    path.isAbsolute(root)
+    isAbsolutePath(root)
   ) {
     return {
       sha,
       releaseRoot: root,
-      ...(typeof stateRoot === 'string' && path.isAbsolute(stateRoot)
+      ...(typeof stateRoot === 'string' && isAbsolutePath(stateRoot)
         ? { stateRoot }
         : {}),
     };

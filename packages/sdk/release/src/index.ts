@@ -1,9 +1,34 @@
 export {
+  parseReleaseActorSpec,
+  type ReleaseActor,
+  ReleaseActorSchema,
+  type ReleaseAttemptNumber,
+  ReleaseAttemptNumberSchema,
+} from '../../src/release-actor.ts';
+export {
   type ReleaseAvailabilityPolicy,
   ReleaseAvailabilityPolicySchema,
   type ReleaseAvailabilityVerdict,
 } from '../../src/release-availability.ts';
+export {
+  type AvailabilityPolicySubject,
+  AvailabilityPolicySubjectSchema,
+  type AvailabilityPolicyVerdict,
+  AvailabilityPolicyVerdictSchema,
+  inspectAvailabilityMeasurementPolicy,
+} from '../../src/release-availability-policy.ts';
+export {
+  type ReleaseMigrationsAudit,
+  ReleaseMigrationsAuditSchema,
+  type ReleaseOperationCommand,
+  ReleaseOperationCommandSchema,
+  type ReleaseOperatorTiming,
+  ReleaseOperatorTimingSchema,
+  type ReleaseTimingBreakdown,
+  ReleaseTimingBreakdownSchema,
+} from '../../src/release-observability.ts';
 export { capturePm2PredecessorReplacement } from './adapters/pm2-predecessor-replacement.ts';
+export type { ArtifactIdentity } from './artifact/artifact-identity-contract.ts';
 export { assertArtifactRootSafe, buildReleaseArtifact } from './artifact/bundle.ts';
 export {
   type CandidateBytes,
@@ -13,10 +38,7 @@ export {
   compareWithCandidate,
   recordCandidateBytes,
 } from './artifact/candidate-bytes.ts';
-export {
-  type ArtifactIdentity,
-  computeArtifactIdentity,
-} from './artifact/hermetic-artifact.ts';
+export { computeArtifactIdentity } from './artifact/hermetic-artifact.ts';
 export {
   type ArtifactAssetMeasurement,
   type ArtifactChannelAction,
@@ -134,8 +156,12 @@ export {
   type StopExitPolicy,
   StopExitPolicySchema,
 } from './contract/stop-exit-policy.ts';
-export { type WireKitManifest, WireKitManifestSchema } from './contract/wire-kit.ts';
-export { type WireService, WireServiceSchema } from './contract/wire-service.ts';
+export {
+  type WireKitManifest,
+  WireKitManifestSchema,
+  type WireService,
+  WireServiceSchema,
+} from './contract/wire-service-contract.ts';
 export {
   type PreparedProductRelease,
   PreparedProductReleaseSchema,
@@ -249,6 +275,11 @@ export {
 export type { NodeIdentityLineagePage } from './node/read/identity-lineage-contract.ts';
 export { NodeIdentityLineagePageSchema } from './node/read/identity-lineage-contract.ts';
 export {
+  type NodeReleaseLiveLogReadInput,
+  NodeReleaseLiveLogReadInputSchema,
+} from './node/read/read-inputs.ts';
+export { createNodeReleaseLiveLogReader } from './node/release/live-log-read.ts';
+export {
   type NodeRouteDomainPolicy,
   NodeRouteDomainPolicySchema,
   type NodeRouteProxyPolicy,
@@ -339,16 +370,38 @@ export {
   appendPublicationEvent,
   type PublicationRunDeclaration,
 } from './publication/observation.ts';
-export type { PublicationRunsPage } from './publication/observation-contract.ts';
-export { PublicationRunsPageSchema } from './publication/observation-contract.ts';
+export type {
+  PublicationCursor,
+  PublicationRunsPage,
+} from './publication/observation-contract.ts';
+export {
+  PublicationCursorSchema,
+  PublicationRunsPageSchema,
+} from './publication/observation-contract.ts';
 export { defaultPublicationRoot } from './publication/observe-cli.ts';
 export { readPublicationRuns } from './publication/runs-read.ts';
+export {
+  type MuxSessionActorInfo,
+  resolveReleaseActor,
+} from './release/actor-resolve.ts';
 export { summarizeAvailabilitySamples } from './release/availability.ts';
 export {
   type HttpAvailabilityTarget,
   httpAvailabilityMeasurement,
   sampleHttpTargets,
 } from './release/availability-http.ts';
+export {
+  CHANGELOG_SUMMARY_MAX_CHARS,
+  CHANGELOG_SUMMARY_MIN_CHARS,
+  type ChangelogSummaryIssueCode,
+  ChangelogSummaryIssueCodeSchema,
+  type ChangelogSummaryValidation,
+  ChangelogSummaryValidationSchema,
+  extractChangelogSummary,
+  type ReleaseSummaryPolicy,
+  ReleaseSummaryPolicySchema,
+  validateChangelogSummary,
+} from './release/changelog-summary.ts';
 export { readProductReleaseContent, readReleaseContent } from './release/content.ts';
 export {
   type ReleaseContent,
@@ -370,8 +423,8 @@ export {
   sealReleaseIntentDeclaration,
   sealReleaseWorkItemTransition,
 } from './release/intent-evidence.ts';
-export type { ReleaseLifecycleEventPayload } from './release/lifecycle-events.ts';
-export { ReleaseLifecycleEventPayloadSchema } from './release/lifecycle-events.ts';
+export type { ReleaseLifecycleEventPayload } from './release/lifecycle-events-contract.ts';
+export { ReleaseLifecycleEventPayloadSchema } from './release/lifecycle-events-contract.ts';
 export type { ReleaseLifecycleTopic } from './release/lifecycle-notification.ts';
 export { ReleaseLifecycleTopicSchema } from './release/lifecycle-notification.ts';
 export type { NodeReleaseLiveLogReadResult } from './release/live-log-contract.ts';
@@ -397,6 +450,54 @@ export {
   runReleaseProjectCommand,
 } from './release/project-command.ts';
 export {
+  type AsyncPublicChangelogRule,
+  DEFAULT_BULLET_LENGTH_SOFT_LIMIT,
+  extractChangelogRelativeLinks,
+  PUBLIC_CHANGELOG_SECTION_HEADINGS,
+  type PublicChangelogBreakingMarker,
+  PublicChangelogBreakingMarkerSchema,
+  type PublicChangelogBulletItem,
+  PublicChangelogBulletItemSchema,
+  type PublicChangelogFinding,
+  PublicChangelogFindingSchema,
+  type PublicChangelogPolicy,
+  PublicChangelogPolicySchema,
+  type PublicChangelogRelativeLink,
+  PublicChangelogRelativeLinkSchema,
+  type PublicChangelogRule,
+  type PublicChangelogRuleContext,
+  PublicChangelogRuleContextSchema,
+  type PublicChangelogSectionHeading,
+  PublicChangelogSectionHeadingSchema,
+  type PublicChangelogSeverity,
+  PublicChangelogSeveritySchema,
+  type PublicChangelogSubsection,
+  PublicChangelogSubsectionSchema,
+  type PublicChangelogValidation,
+  PublicChangelogValidationSchema,
+  type RelativePathResolution,
+  type RewriteChangelogRelativeLinksOptions,
+  resolveChangelogRelativePath,
+  rewriteChangelogRelativeLinks,
+  type ValidatePublicChangelogSectionInput,
+  validatePublicChangelogSection,
+} from './release/public-changelog.ts';
+export {
+  type ReleaseReceiptEvidenceRefusalCode,
+  ReleaseReceiptEvidenceRefusalCodeSchema,
+  type ReleaseReceiptEvidenceVerdict,
+  ReleaseReceiptEvidenceVerdictSchema,
+  type ReleaseVerifiedEventAny,
+  ReleaseVerifiedEventAnySchema,
+  type ReleaseVerifiedEventV2,
+  ReleaseVerifiedEventV2Schema,
+  type ReleaseVerifiedEventV3,
+  ReleaseVerifiedEventV3Schema,
+  type VerifyReleaseReceiptEvidenceInput,
+  verifyReleaseReceiptEvidence,
+  verifyReleaseReceiptEvidenceWeb,
+} from './release/receipt-evidence-verification.ts';
+export {
   type ReleaseCommandResult,
   ReleaseCommandResultSchema,
 } from './release/result-schema.ts';
@@ -405,11 +506,16 @@ export { readReleaseTerminalResult } from './release/terminal-result.ts';
 export type {
   ReleaseVerifiedEventV4,
   ReleaseVerifiedEventV4Payload,
-} from './release/verified-release-event.ts';
+} from './release/verified-release-event-contract.ts';
 export {
   ReleaseVerifiedEventV4PayloadSchema,
   ReleaseVerifiedEventV4Schema,
-} from './release/verified-release-event.ts';
+} from './release/verified-release-event-contract.ts';
+export {
+  type CollectedWorkItemsResult,
+  collectAutoReleaseIntent,
+  collectClosedWorkItems,
+} from './release/work-items-collect.ts';
 export {
   admitRun,
   describeRunAdmission,

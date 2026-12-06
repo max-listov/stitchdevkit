@@ -1,10 +1,7 @@
-import { ProcessInstanceSchema } from 'stitchkit/process';
 import { z } from 'zod';
-import {
-  canonicalDigest,
-  Sha256HexSchema,
-  UtcInstantSchema,
-} from '../../../src/index.ts';
+import { canonicalDigestPure } from '../../../src/canonical-digest-pure.ts';
+import { Sha256HexSchema, UtcInstantSchema } from '../../../src/wire-primitives.ts';
+import { ObservedProcessInstanceSchema } from '../process/process-instance-contract.ts';
 
 export const ResourcePidSchema = z
   .number()
@@ -14,7 +11,7 @@ export const ResourcePidSchema = z
 export const ResourceDecimalSchema = z.string().regex(/^\d+$/);
 export const ResourceMemberSchema = z.strictObject({
   pid: ResourcePidSchema,
-  instance: ProcessInstanceSchema.extend({ platform: z.literal('linux') }),
+  instance: ObservedProcessInstanceSchema.extend({ platform: z.literal('linux') }),
 });
 export const ResourceProcessSchema = z.strictObject({
   pid: ResourcePidSchema,
@@ -75,11 +72,11 @@ export const Pm2PredecessorResourcesSchema = Pm2ResourceContentSchema.extend({
 }).superRefine((proof, context) => {
   const { digest, ...content } = proof;
   const refuse = (message: string) => context.addIssue({ code: 'custom', message });
-  if (canonicalDigest(content) !== digest) refuse('Resource proof checksum differs');
+  if (canonicalDigestPure(content) !== digest) refuse('Resource proof checksum differs');
   if (proof.processGroupId !== proof.leader.pid)
     refuse('Predecessor must lead its isolated process group');
   const leader = proof.members.find((member) => member.pid === proof.leader.pid);
-  if (!leader || canonicalDigest(leader) !== canonicalDigest(proof.leader))
+  if (!leader || canonicalDigestPure(leader) !== canonicalDigestPure(proof.leader))
     refuse('Captured forest does not contain its exact leader');
   for (const members of [proof.members, proof.foreignMembers])
     if (
@@ -178,7 +175,7 @@ export const Pm2ResourceClosureSchema = ClosureContentSchema.extend({
   digest: Sha256HexSchema,
 }).superRefine((proof, context) => {
   const { digest, ...content } = proof;
-  if (canonicalDigest(content) !== digest)
+  if (canonicalDigestPure(content) !== digest)
     context.addIssue({ code: 'custom', message: 'Resource closure checksum differs' });
 });
 export type Pm2ResourceClosure = z.infer<typeof Pm2ResourceClosureSchema>;

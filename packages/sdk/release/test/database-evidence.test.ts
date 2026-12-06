@@ -6,8 +6,11 @@ import { defineReleaseProject } from '../src/contract/project.ts';
 import { DatabaseMutationEvidenceSchema } from '../src/engine/database-evidence-schema.ts';
 import { createReleaseLayout } from '../src/engine/layout.ts';
 import { ReleaseOptionsSchema } from '../src/engine/options-schema.ts';
+import { ReleaseAttemptSchema } from '../src/engine/outcome-schema.ts';
+import { runRelease } from '../src/engine/release.ts';
 import { migrateRelease } from '../src/engine/stages/migrate.ts';
 import { prepareRelease } from '../src/engine/stages/prepare.ts';
+import { projectLifecycleEventFromAttempt } from '../src/release/lifecycle-events.ts';
 import { createReleaseFixture } from './project-fixture.ts';
 
 describe('database mutation evidence', () => {
@@ -22,6 +25,7 @@ describe('database mutation evidence', () => {
       pendingFingerprint: null,
       restorePoint: null,
       migrationsApplied: false,
+      migrations: { status: 'none', count: 0, names: [] },
       safety: [],
       maintenance: null,
       transition: {
@@ -76,6 +80,11 @@ describe('database mutation evidence', () => {
     expect(evidence.pendingDetected).toBeTrue();
     expect(evidence.pendingFingerprint).toMatch(/^[0-9a-f]{64}$/);
     expect(evidence.migrationsApplied).toBeTrue();
+    expect(evidence.migrations).toEqual({
+      status: 'applied',
+      count: 1,
+      names: ['001_initial'],
+    });
     expect(evidence.mutationPossible).toBeFalse();
   });
 
@@ -314,5 +323,64 @@ describe('the restore point before an irreversible migration', () => {
     expect(taken).toHaveLength(4);
     /* The two newest survive; the older two were pruned. */
     expect(await restorePointsOnDisk()).toEqual(taken.slice(-2).sort());
+  });
+
+  test('records migration-outcome-unknown instead of stage-not-entered when migrateRelease throws an ordinary Error', async () => {
+    const fixture = await createReleaseFixture();
+    const project = defineReleaseProject({
+      ...fixture.project,
+      observation: {
+        enabled: true,
+        deploymentId: 'primary',
+        environment: 'production',
+      },
+      database: {
+        adapter: {
+          id: 'stuck-pending-database',
+          safetyPolicy: () => ({
+            migrationsRoot: 'migrations',
+            migrationFile: 'migration.sql',
+            unsafeSqlPattern: 'DROP TABLE',
+            reviewedMigrations: [],
+          }),
+          async inspect() {
+            return { ready: false, pending: ['001_stuck'], details: 'still pending' };
+          },
+          async assertSafe() {
+            return [];
+          },
+        },
+        migrate: {
+          executable: 'bun',
+          args: ['-e', "console.log('ran migrate')"],
+        },
+      },
+    });
+    const options = ReleaseOptionsSchema.parse({
+      ...fixture.options,
+      command: 'bootstrap',
+      invocationId: '20000000-0000-4000-8000-000000000099',
+      project,
+    });
+    await expect(runRelease(options)).rejects.toThrow('Migrations remain pending');
+    const layout = createReleaseLayout(options);
+    const files = (await readdir(layout.attemptsRoot)).filter((f) => f.endsWith('.json'));
+    expect(files.length).toBeGreaterThan(0);
+    const latestFile = files.sort().at(-1);
+    if (!latestFile) throw new Error('expected recorded attempt file');
+    const attempt = ReleaseAttemptSchema.parse(
+      JSON.parse(await readFile(path.join(layout.attemptsRoot, latestFile), 'utf8')),
+    );
+    expect(attempt.status).toBe('failed');
+    expect(attempt.stage).toBe('migrate');
+    expect(attempt.database?.migrations).toEqual({
+      status: 'not-measured',
+      reason: 'migration-outcome-unknown',
+    });
+    const lifecycle = projectLifecycleEventFromAttempt(attempt);
+    expect(lifecycle?.payload.migrations).toEqual({
+      status: 'not-measured',
+      reason: 'migration-outcome-unknown',
+    });
   });
 });

@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { canonicalDigest } from '../../../src/canonical-json.ts';
+import { canonicalDigestPure } from '../../../src/canonical-digest-pure.ts';
 import {
   GitShaSchema,
   Sha256HexSchema,
@@ -154,12 +154,12 @@ export const ManagedApplicationRuntimePassportSchema = z.strictObject({
 export function passportMatchesItsSeal(
   passport: ManagedApplicationRuntimePassport,
 ): boolean {
-  return canonicalDigest(passport.declaration) === passport.declarationSha256;
+  return canonicalDigestPure(passport.declaration) === passport.declarationSha256;
 }
 
 /** The digest other records bind a passport by. */
 export function passportDigest(passport: ManagedApplicationRuntimePassport): string {
-  return canonicalDigest(passport);
+  return canonicalDigestPure(passport);
 }
 
 const ManagedApplicationRuntimeTargetIdentitySchema =

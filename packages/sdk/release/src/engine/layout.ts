@@ -8,7 +8,7 @@ import {
   writeFileExactMode,
 } from '../../../src/index.ts';
 import { releaseRuntimeRoot } from '../contract/project-schema.ts';
-import { RELEASE_CURRENT_LINK } from '../contract/static-site.ts';
+import { RELEASE_CURRENT_LINK } from '../contract/static-site-contract.ts';
 import { assertReleaseEnvironmentFile } from './env.ts';
 import type { ReleaseOptions } from './options-schema.ts';
 

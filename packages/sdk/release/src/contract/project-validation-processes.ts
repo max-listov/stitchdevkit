@@ -6,7 +6,7 @@ import {
   RELEASE_SHA_ENV,
 } from './environment.ts';
 import type { ProjectIssueSink, ReleaseProjectBase } from './project-validation-types.ts';
-import { STATIC_SUPERVISOR_ID } from './static-site.ts';
+import { STATIC_SUPERVISOR_ID } from './static-site-contract.ts';
 
 /**
  * A port in a start argument, when the node is the one issuing ports.

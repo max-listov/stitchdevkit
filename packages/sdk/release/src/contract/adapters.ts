@@ -21,7 +21,7 @@ import type { NodeSocketCapability } from './node-sockets.ts';
 import type { ReleaseProbePhase } from './probe-phase.ts';
 import type { ReleaseProject } from './project.ts';
 import type { SystemdManagedPolicy } from './systemd-policy.ts';
-import type { WireServiceRequest } from './wire-kit.ts';
+import type { WireServiceRequest } from './wire-service-contract.ts';
 
 export interface RuntimeIdentity {
   name: string;

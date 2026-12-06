@@ -14,7 +14,7 @@ import { releaseProgressDirectory } from '../progress/progress-location.ts';
 import {
   type ReleaseLifecycleEvent,
   ReleaseLifecycleEventSchema,
-} from '../release/lifecycle-events.ts';
+} from '../release/lifecycle-events-contract.ts';
 import { sameReleaseIdentity } from '../release/sealed-identity.ts';
 
 /** Outcomes a checkout keeps undelivered; the oldest beyond it is dropped and named. */

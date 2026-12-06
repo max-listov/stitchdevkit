@@ -53,7 +53,9 @@
         "packages/sdk/release/src/node-control.ts",
         "packages/sdk/release/src/release-artifacts.ts",
         "packages/sdk/release/src/release-artifacts-browser.ts",
+        "packages/sdk/release/src/release-contracts.ts",
         "packages/sdk/release/src/pm2-predecessor-maintenance.ts",
+        "packages/sdk/release/src/publication/conductor.ts",
         "packages/sdk/release/src/publication/observation.ts",
         "packages/sdk/release/src/process/process-activation.ts",
         "packages/sdk/release/src/desktop-dev/index.ts"

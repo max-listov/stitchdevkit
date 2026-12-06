@@ -3,7 +3,7 @@ import { sha256Hex } from '../../../../src/canonical-json.ts';
 import { canonicalJson, isMissing } from '../../../../src/index.ts';
 import type { ReleaseObservationIdentity } from '../../contract/observation.ts';
 import type { DeploymentRouteRole, RuntimeRoute } from '../../contract/routing.ts';
-import { servedDirectory } from '../../contract/static-site.ts';
+import { servedDirectory } from '../../contract/static-site-contract.ts';
 import { hostAppsPlatformPaths } from '../../host-apps/paths.ts';
 import { readHostAppsProfile } from '../../host-apps/profile.ts';
 import { effectiveNginxServers } from '../../node/nginx/nginx-effective-logging.ts';

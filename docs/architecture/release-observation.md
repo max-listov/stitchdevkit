@@ -4,7 +4,7 @@ description: Stable identity, durable journal, lifecycle events, verified verdic
 type: architecture
 status: active
 created: 2026-08-22
-updated: 2026-12-03 21:58 +08:00
+updated: 2026-12-06 00:59 +04:00
 ---
 
 # Release observation
@@ -152,12 +152,16 @@ authorized only together with the right to write — that is, never authorized, 
 equals a run that was never recorded. One name — one effect; that is exactly what the command registry
 exists for.
 
-`readPublicationRuns({ root, cursor, limit, strict: true })` and `publication-runs-read`
+`readPublicationRuns({ root, cursor, limit, maxBytes, strict: true })` and `publication-runs-read [--max-bytes N]`
 use one reader and answer `publication-runs/v2` (`publication-run-search/v2` for searches) by
 default; `--schema v2` remains accepted, while `--schema v1` is refused naming 0.291.0. The opaque
-`nextCursor` binds the position of the last record, including a record of another event type, to a
+`nextCursor` (`PublicationCursorSchema`, covering `v1` journal cursors and digest-anchored `v2`
+checkpoints) binds the position of the last record, including a record of another event type, to a
 digest of its complete source JSON. A poll that confirms this record and finds no newer one returns
-the same empty page before loading the publication fold.
+the same empty page before loading the publication fold. When `maxBytes` is supplied, page packing
+measures serialized UTF-8 payload size in O(N) time and stops before crossing the cap; if even the
+first run exceeds `maxBytes`, the reader returns `status: 'oversized'` with `maxBytes`,
+`observedBytes`, and the cursor of the oversized boundary instead of truncating JSON.
 
 Start with `null` (omit `--cursor` in the CLI). Apply the page and save `nextCursor` together, then
 continue with that value. The stage `eventId` is the replay key. `transitionOrdinal` is the
@@ -878,12 +882,33 @@ installed commands. A consumer authorizes the service and calls:
 - `node-release-observation-read` — `{ after, limit }`
 - `node-release-receipt-read` — `{ reference, maxBytes }`
 - `node-release-log-read` — `{ reference, after, maxBytes, maxLines }`
+- `node-release-live-log-read` — `{ reference, after, maxBytes, maxLines }` (bounded unary snapshot/poll over live stage logs, advertised in `node-plane-manifest/v1` `capabilities` while keeping `NODE_OBSERVATION_REVISION = '4'` and `RESIDENT_READ_OPERATIONS` unchanged; supports `AbortSignal`, oversized single-line truncation, `nodeId` stamping from the resident profile, and lazy reconcile only on `unknown-reference`)
 
-Two reads have no operation and stay installed commands. The maintenance receipt has no contract
-route yet; the log follow is a stream and will not become a unary operation at all:
+Two installed commands remain alongside the contract operations: the maintenance receipt reader has
+no contract route yet, and `node-release-log-follow` remains the streaming follow CLI over the same
+node-owned `nfc1_*` cursors:
 
 - `node-maintenance-receipt-read --reference OPAQUE [--max-bytes N]`
 - `node-release-log-follow --reference OPAQUE [--after OPAQUE] [--follow-ms N]`
+
+## Browser-safe release contracts and receipt verifiers
+
+`stitchdevkit/release/contracts` exports the pure schemas and cryptographic verifiers for release
+observation pages, verified release events (`v2`, `v3`, and `v4`), verified release receipts,
+publication runs (`publication-runs/v2`, including `status: 'oversized'` and `PublicationCursorSchema`),
+node targets (`NodeTargetsReadResultSchema`), and live-log reads (`NodeReleaseLiveLogReadInputSchema`).
+Its runtime import graph carries zero `node:*`, `Bun`, `process`, `Buffer`, or `stitchkit` modules
+(only `zod`), backed by a pure FIPS 180-4 SHA-256 implementation (`sha256-pure.ts`) and pure
+`canonicalJson`, so browser dashboards and edge readers validate wire payloads and verify evidence
+without pulling Node-only `stitchdevkit/release/read-only`.
+
+Two pure receipt verifiers prove a verified release receipt payload against its verified release
+event (`release.verified/v2`, `v3`, or `v4`), applying historical defaults (`servingDigest`,
+`publication`, `releaseIntent`) and returning either `proved` or one of five exact refusal codes:
+
+- `verifyReleaseReceiptEvidence({ event, receipt })` — synchronous verifier using pure SHA-256.
+- `verifyReleaseReceiptEvidenceWeb({ event, receipt })` — async verifier using Web Crypto SHA-256.
+- `verifyNodeSourceEvidence(record)` — proves node source evidence digests purely in Node or browser.
 
 A caller cannot steer any of them at a path, a root or a command. The commands enforced that by
 refusing those options; the requests enforce it by having no such field.
@@ -1122,3 +1147,37 @@ unknown and increases the failure backoff; it does not turn into a successful pu
 The variable contract: [GitHub CLI environment](https://cli.github.com/manual/gh_help_environment).
 
 Canonical publication resume preserves the original transition occurrence. Distinct terminal failure causes bind separate transition keys to the durable transition digest, outcome and cause; the earlier failure evidence remains unchanged.
+
+## Release observability metadata (`actor`, `attemptNumber`, `command`, `migrations`, `timing`, auto `workItems`)
+
+Deployment lifecycle events (`release.lifecycle/v1`), verified release events (`release.verified/v4`),
+and package publication events/runs (`release.publication/v1`, `PublicationRunSchema`) carry additive,
+optional observability fields so downstream dashboards and notifications read measured facts instead of
+guessing:
+
+- **`actor` (`ReleaseActorSchema`):** discriminated union (`agent | human | ci | unknown`) resolved
+  from `--actor`, `DEVKIT_RELEASE_ACTOR`, mux session metadata (`STITCHMUX_*`), harness environment
+  markers, CI metadata, or interactive TTY state. A model name is never guessed from harness identity
+  alone (`model: null` when unknown).
+- **`attemptNumber` (`ReleaseAttemptNumberSchema`):** 1-based count of prior failed, rejected,
+  abandoned, or superseded invocations for the same target and operation class (`deploy` vs `rollback`
+  or `(projectId, registry, packageName)`) since the latest `verified` anchor, computed from the
+  journal tail without returning truncated counts.
+- **`command` (`'deploy' | 'rollback'`):** propagated into `release.lifecycle/v1` and
+  `release.verified/v4` so manual rollbacks remain distinguishable from forward deploys.
+- **`migrations` (`ReleaseMigrationsAuditSchema`):** explicit audit verdict (`applied` with exact
+  `count` and `names`, verified `none` with `0`, `not-applicable`, or `not-measured`).
+- **`timing` (`ReleaseTimingBreakdownSchema`):** separates `deployMs` (node-side deployment,
+  activation and verification), `gateMs`, `buildMs`, `publishMs`, and `totalMs` under an explicit
+  `scope: 'deploy-only' | 'full-pipeline'`, using single-host measured operator `preLaunchMs` without
+  cross-host clock skew or parallel double-counting.
+- **Automatic `workItems` (`collectAutoReleaseIntent`):** when no explicit `--release-intent-file` /
+  `--work-items` declaration is passed, deployments and library publications fail-open collect closed
+  backlog cards between `previousSha` and `sha` (from both the source repository's `backlog/done/`
+  and sibling companion backlog repositories linked via `.passport.json`), sealing a V2 intent with
+  `provenance.kind: 'auto-collected'`.
+
+All new fields on strict event and run schemas are strictly `.optional()` (never `.default(...)`) so
+historical journal records and `verifyNodeSourceEvidence` digests remain unchanged. Because strict
+readers refuse unknown keys, upgrade host-installed observation readers and dashboards before upgrading
+event producers.

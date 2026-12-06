@@ -4,7 +4,7 @@ description: One declaration of tags, packages, proofs, signer and order, and th
 type: architecture
 status: active
 created: 2026-12-03
-updated: 2026-12-05
+updated: 2026-12-06
 ---
 
 # Library publication primitive
@@ -26,6 +26,7 @@ releases itself on it (`scripts/release/devkit.ts`, [release-suite.md](release-s
 | Where assets are built | `assets.builtOn` | `node` (a stage of the library builds them after the push) or `workflow` (`workflow-artifact` downloads only a completed `conclusion: 'success'` run matching its required trigger `event` and head branch; when `workflow` names a declared `workflow-run` proof and `event` is omitted, it inherits that proof's event) |
 | npm trigger | `npm` | `dispatch` of a workflow on each tag, with inputs, or `tag-push`; either accepts optional `watchTimeoutMs` (default 90 minutes) |
 | GitHub Release order | `githubRelease` | `draft-first`, opened by the `publish-release` stage after `verify`, or by the workflow when its run ends (before `verify`); `npm-first`, created public by the workflow after npm. Assets the node builds are always draft-first |
+| GitHub Release title | `releaseTitle` | optional `(tag: ResolvedLibraryTag) => string` (for example `StitchDevKit v1.2.3`); defaults to `tag.name`. Validated in `github-release` as non-empty, single-line and without a duplicated package prefix (`release-title-invalid`) |
 | `latest` | `tags[].latest` | whether that tag's public release becomes the repository's latest |
 | Candidate branch | `candidate.branchPrefix` | `<prefix><version>-<sha12>`; `release-candidate/` when absent |
 | Push timeout | `pushTimeoutMs` | timeout for `git push` in `candidate` and `push` stages in milliseconds (default 300 s, bounded by `86_400_000` ms) |
@@ -76,8 +77,9 @@ tag of the release. `runLibraryRelease` runs the whole list through `conductPubl
 Refusals keep the codes DevKit's release always had: `release-candidate-moved`, `release-origin-mismatch`,
 `release-gates-stale`, `release-gates-red`, `release-ci-red`, `release-ci-watch-failed`,
 `release-ci-evidence-missing`, `release-tag-stale`, `release-tag-moved`, `release-assets-diverged`,
-`release-draft-missing`, `release-still-draft`, `release-npm-run-missing`, `release-npm-unverified`,
-`release-npm-source-invalid`, plus `library-repository-invalid`, `library-package-source-invalid`,
+`release-title-invalid`, `release-draft-missing`, `release-still-draft`, `release-npm-run-missing`,
+`release-npm-unverified`, `release-npm-source-invalid`, `library-release-notes-invalid`, plus
+`library-repository-invalid`, `library-release-title-invalid`, `library-package-source-invalid`,
 `library-timeout-invalid` and `library-event-invalid` on declarations.
 When `githubRelease` is published or activated by the npm workflow (`order: 'npm-first'` or
 `order: 'draft-first'` with `openedBy: 'workflow'`), `npm` checks `releaseOnGithub` before taking its
@@ -130,3 +132,41 @@ retryable attempt 1 failure (`failure`, `timed_out`, `startup_failure`) for `run
 same run id and re-watches the rerun within the total `watchTimeoutMs` budget; non-settled watch
 failures, manual cancellations (`cancelled`) and attempt 2+ failures fail immediately without
 sleeping.
+
+`conductPublication` records each completed intermediate stage with its measured `durationMs` under
+`state: 'running'` and `transitionKey: 'stage-completed'`, keeping the four-state journal vocabulary
+(`running | verified | failed | superseded`). `readPublicationRuns` folds the latest measured duration
+per stage, computes `durationMs` and `timing` (`scope: 'full-pipeline'`) only when every stage in the
+completed prefix is measured, and counts unique stages in `describePublicationRun`. `runLibraryRelease`
+captures committed `releaseContent` (scoping multi-unit repositories to the release tags and refusing
+missing/invalid notes on declared units before stage 1), sets `publication.releaseUrl` as soon as the
+stage that opens the public GitHub Release finishes, resolves `actor` and `attemptNumber`, and
+fail-open collects closed `workItems` since the preceding tag when no explicit `releaseIntent` is
+supplied.
+
+## Public changelog and GitHub Release notes
+
+`stitchdevkit/release/library` builds GitHub Release bodies directly from a repository's validated
+`CHANGELOG.md` through `buildLibraryReleaseNotes`, `validatePublicChangelogFile`,
+`assertChangelogRelativeLinksExist`, and `defaultLinkBaseDir` (`packages/sdk/release/src/library/release-notes.ts`):
+
+- **Single source of truth:** `buildLibraryReleaseNotes` validates the target `## <version>` section
+  fail-closed against the Keep a Changelog 2.0.0 standard (`packages/sdk/release/src/release/public-changelog.ts`,
+  [product-release.md](product-release.md)) and refuses with `library-release-notes-invalid` rather than
+  accepting a one-line string replacement for `CHANGELOG.md`.
+- **Relative links verified and rewritten:** relative markdown links (`./...`, `../...`, bare `docs/...`)
+  outside fenced code blocks and inline code spans resolve against `linkBaseDir ?? defaultLinkBaseDir(changelogPath)`
+  (for example `packages/sdk` for `packages/sdk/CHANGELOG.md`), refuse root-relative `/...` paths, `..`
+  escapes and missing targets (with an optional `exists` seam for Git commit-tree checks), and rewrite to
+  immutable `https://github.com/<owner>/<repo>/blob/<tag>/<path>` URLs preserving `#anchor` fragments and
+  backticked link labels.
+- **Release appendices and size bound:** `buildLibraryReleaseNotes` optionally appends `### Install`
+  (`installBlock`), `### Signed Assets` (`SignedAssetsReleaseBlock` with `keyId`, asset digests/details and
+  optional `verifyCommand`), `footerLines`, and `**Full Changelog:** .../compare/<previousTag>...<tag>`
+  (auto-derived from the tag prefix and `previousVersion` unless `previousTag: null`). Bodies exceeding
+  GitHub's 125,000-byte limit (`GITHUB_RELEASE_MAX_BODY_BYTES`) fall back to a concise summary and link to
+  `https://github.com/<owner>/<repo>/blob/<tag>/<changelogPath>`.
+- **Extensible rules:** both `validatePublicChangelogFile` and `buildLibraryReleaseNotes` accept sync or
+  async `extraRules` over `PublicChangelogRuleContext` (`sections` with per-subsection `.items`,
+  `relativeLinks`, `hasBreaking`, `breakingMarkers`), allowing a library to enforce repository-specific
+  breaking-change or migration-guide invariants without maintaining a second markdown parser.

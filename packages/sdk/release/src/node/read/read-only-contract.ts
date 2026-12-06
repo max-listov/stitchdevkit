@@ -47,6 +47,7 @@ const CompatibleResidentNodeOperationSchema = z.enum([
   'node-execution-capability-read',
   NODE_DEV_STANDS_READ,
   'node-release-log-read',
+  'node-release-live-log-read',
 ]);
 
 /*
@@ -103,6 +104,10 @@ const CompatibleNodeReleaseReceiptReadResultSchema = z.looseObject({
 });
 const CompatibleNodeReleaseLogReadResultSchema = z.looseObject({
   schema: z.literal('node-release-log-read/v1'),
+  status: z.string(),
+});
+const CompatibleNodeReleaseLiveLogReadResultSchema = z.looseObject({
+  schema: z.literal('node-release-log-follow/v1'),
   status: z.string(),
 });
 
@@ -167,6 +172,11 @@ const CompatibleResidentNodeReadResponseSchema = z.union([
     status: z.literal('ok'),
     operation: z.literal('node-release-log-read'),
     result: CompatibleNodeReleaseLogReadResultSchema,
+  }),
+  CompatibleResponseBaseSchema.extend({
+    status: z.literal('ok'),
+    operation: z.literal('node-release-live-log-read'),
+    result: CompatibleNodeReleaseLiveLogReadResultSchema,
   }),
   CompatibleResponseBaseSchema.extend({
     status: z.literal('ok'),

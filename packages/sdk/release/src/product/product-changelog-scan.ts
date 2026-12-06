@@ -1,8 +1,11 @@
 import { scanMarkdownFences } from '../../../src/markdown-fence.ts';
 
 export const UNRELEASED = /^## +\[?Unreleased\]?[^\n]*$/i;
-export const SYNTHETIC_COMPONENTS_ONLY = /^Publish selected components:[^\n]*$/;
+export const SYNTHETIC_COMPONENTS_ONLY =
+  /^(?:Publish (?:selected components:[^\n]*|\d+ selected components\.(?:\n\n(?:- [^\n]+(?:\n|$))+)?)|Verify check-only release \(no deployable components selected\)\.)$/;
 const COMPONENT_HEADING = /^### +(\S+)[^\n]*$/;
+const CHANGELOG_CATEGORY_HEADING =
+  /^### +(?:⚠️?\s*Breaking changes|Security|Highlights|Added|Changed|Deprecated|Removed|Fixed)\s*$/iu;
 
 interface ScannedLine {
   text: string;
@@ -117,6 +120,7 @@ export function splitComponentParts(body: string) {
   }[] = [];
   for (const [index, line] of lines.entries()) {
     if (fences.prose[index] !== true) continue;
+    if (CHANGELOG_CATEGORY_HEADING.test(line.text)) continue;
     const match = COMPONENT_HEADING.exec(line.text);
     const component = match?.[1];
     if (component === undefined) continue;

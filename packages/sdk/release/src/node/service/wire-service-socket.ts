@@ -1,6 +1,6 @@
 import path from 'node:path';
 import { canonicalDigest } from '../../../../src/canonical-json.ts';
-import type { WireService } from '../../contract/wire-service.ts';
+import type { WireService } from '../../contract/wire-service-contract.ts';
 import {
   PORTABLE_UNIX_SOCKET_PATH_MAX_BYTES,
   SHORTER_STATE_ROOT_HINT,

@@ -1,5 +1,10 @@
 import { z } from 'zod';
 import { GitShaSchema } from '../../../src/index.ts';
+import {
+  parseReleaseActorSpec,
+  type ReleaseActor,
+  ReleaseActorSchema,
+} from '../../../src/release-actor.ts';
 import { ReleaseInvocationIdSchema } from '../engine/schema-core.ts';
 import { RequestedComponentsSchema } from '../plan/component-selection.ts';
 import { SiteAddressSchema } from '../probes/static-site.ts';
@@ -65,6 +70,7 @@ export const DeployRequestSchema = z
       .optional(),
     json: z.boolean().default(false),
     invocationId: ReleaseInvocationIdSchema.optional(),
+    actor: ReleaseActorSchema.optional(),
   })
   .superRefine((request, context) => {
     if (request.components && request.forceFull)
@@ -271,6 +277,11 @@ export const DEPLOY_OPTIONS: ReadonlyArray<{
     takes: '<uuid>',
     does: 'reuse a caller-chosen invocation id',
   },
+  {
+    flag: '--actor',
+    takes: '<spec>',
+    does: 'identify the actor initiating this release (JSON, key=value, human:<name>, or unknown)',
+  },
   { flag: '--actions', does: 'run through the hosted actions transport' },
   { flag: '--direct', does: 'run against the host directly' },
   { flag: '--local', does: 'run in this checkout' },
@@ -370,6 +381,7 @@ export function parseDeployRequest(
   let reanchorHistory: { oldSha: string; replacementSha: string } | undefined;
   let json = false;
   let invocationId: string | undefined;
+  let actor: ReleaseActor | undefined;
   for (let index = 0; index < argv.length; index += 1) {
     const argument = argv[index];
     if (argument === '--json') {
@@ -378,6 +390,11 @@ export function parseDeployRequest(
       const value = argv[index + 1];
       if (!value) throw new Error('--invocation-id requires a UUID');
       invocationId = ReleaseInvocationIdSchema.parse(value);
+      index += 1;
+    } else if (argument === '--actor') {
+      const value = argv[index + 1];
+      if (!value) throw new Error('--actor requires an actor specification');
+      actor = parseReleaseActorSpec(value);
       index += 1;
     } else if (
       argument === '--actions' ||
@@ -506,5 +523,6 @@ export function parseDeployRequest(
     ...(reanchorHistory ? { reanchorHistory } : {}),
     json,
     ...(invocationId ? { invocationId } : {}),
+    ...(actor ? { actor } : {}),
   });
 }

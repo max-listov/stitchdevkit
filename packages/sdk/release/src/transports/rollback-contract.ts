@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { GitShaSchema, UtcInstantSchema } from '../../../src/index.ts';
+import { ReleaseActorSchema } from '../../../src/release-actor.ts';
 import { ReleaseInvocationIdSchema } from '../engine/schema-core.ts';
 
 export const RollbackRequestSchema = z.strictObject({
@@ -7,6 +8,7 @@ export const RollbackRequestSchema = z.strictObject({
   previousSha: GitShaSchema,
   invocationId: ReleaseInvocationIdSchema,
   attemptId: z.uuid(),
+  actor: ReleaseActorSchema.optional(),
 });
 export type RollbackRequest = z.infer<typeof RollbackRequestSchema>;
 

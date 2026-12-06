@@ -4,8 +4,10 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { createSystemdSupervisor } from '../src/adapters/systemd.ts';
 import { defineReleaseProject } from '../src/contract/project.ts';
-import type { WireServiceRequest } from '../src/contract/wire-kit.ts';
-import type { WireService } from '../src/contract/wire-service.ts';
+import type {
+  WireService,
+  WireServiceRequest,
+} from '../src/contract/wire-service-contract.ts';
 import { hostAppsPlatformPaths } from '../src/host-apps/paths.ts';
 import { ManagedApplicationReleaseDeclarationSchema } from '../src/managed-application/managed-application-release-schema.ts';
 import { createRevisionBoundSystemdUnits } from '../src/supervisor/systemd-boot-binding.ts';

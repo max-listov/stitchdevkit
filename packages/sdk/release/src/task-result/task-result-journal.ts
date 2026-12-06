@@ -10,8 +10,8 @@ import {
   type TaskResultTaskIdentity,
 } from '../../../quality/src/task-result-contract.ts';
 import { canonicalDigest } from '../../../src/index.ts';
+import type { ObservationJournalRecord } from '../node/observation/observation-event-input.ts';
 import {
-  type ObservationJournalRecord,
   readObservationEventById,
   readObservationJournal,
 } from '../node/observation/observation-journal.ts';

@@ -1,10 +1,8 @@
 import path from 'node:path';
 import { ambientEnvironmentWithoutInspector } from '../../../../src/command.ts';
 import { commandText, runFiniteCommand } from '../../../../src/index.ts';
-import {
-  resolveWireKitService,
-  WireKitProjectIdSchema,
-} from '../../contract/wire-kit.ts';
+import { resolveWireKitService } from '../../contract/wire-kit.ts';
+import { WireKitProjectIdSchema } from '../../contract/wire-service-contract.ts';
 import {
   assertWireKitDescriptor,
   runWireKitDescriptor,

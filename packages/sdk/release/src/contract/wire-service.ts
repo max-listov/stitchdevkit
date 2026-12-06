@@ -1,23 +1,4 @@
-import path from 'node:path';
-import { ServiceBindingSchema } from '@stitchwire/client/contracts';
-import { z } from 'zod';
-import { RelativePathSchema } from './paths.ts';
-
-/** The application names its service and socket variable; the node owns callers and placement. */
-export const WireServiceSchema = z.strictObject({
-  id: z
-    .string()
-    .max(128)
-    .regex(/^[a-z0-9][a-z0-9-]*(?:\.[a-z0-9][a-z0-9-]*)+$/),
-  descriptor: RelativePathSchema.refine(
-    (value) => path.posix.normalize(value) === value && !value.includes('\\'),
-    { error: 'wire descriptor must be a canonical relative path' },
-  ),
-  /** The route the application serves its service on: the Wire agent's own rule for a binding. */
-  endpointPath: ServiceBindingSchema.shape.endpointPath,
-  socketEnvironment: z.string().regex(/^[A-Z][A-Z0-9_]*$/),
-});
-export type WireService = z.infer<typeof WireServiceSchema>;
+import type { WireService } from './wire-service-contract.ts';
 
 /**
  * What a list of services gets wrong on its own. A service asked for by its kit is judged once the

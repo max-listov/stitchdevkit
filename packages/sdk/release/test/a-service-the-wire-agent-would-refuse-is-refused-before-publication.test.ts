@@ -8,7 +8,7 @@ import {
   SERVICE_MAX_RESPONSE_BYTES,
   SERVICE_MAX_TIMEOUT_MS,
 } from '@stitchwire/client/contracts';
-import { WireServiceSchema } from '../src/contract/wire-service.ts';
+import { WireServiceSchema } from '../src/contract/wire-service-contract.ts';
 import { runNodeServiceDeclare } from '../src/node/service/declare-cli.ts';
 import {
   type WireServiceCaller,

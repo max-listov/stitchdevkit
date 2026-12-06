@@ -1,8 +1,8 @@
 import path from 'node:path';
 import { APPLICATION_ACTIVATION_CONTEXT_ENV } from '../managed-application/application-activation-context.ts';
 import type { ProjectIssueSink, ReleaseProjectBase } from './project-validation-types.ts';
-import type { WireServiceRequest } from './wire-kit.ts';
 import { wireServiceRefusals } from './wire-service.ts';
+import type { WireServiceRequest } from './wire-service-contract.ts';
 
 /**
  * One process owns each service and socket variable; node-supplied names cannot be overridden. A

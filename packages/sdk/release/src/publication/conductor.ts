@@ -5,6 +5,7 @@ import {
   overranCommandBound,
   runFiniteCommand,
 } from '../../../src/index.ts';
+import type { ReleaseActor, ReleaseAttemptNumber } from '../../../src/release-actor.ts';
 import { ReleasePublicationIdentitySchema } from '../contract/observation.ts';
 import { readDeclaredReleaseContent } from '../release/content.ts';
 import {
@@ -40,6 +41,28 @@ import { publicationFailureDetail } from './projection.ts';
  * It is derived from that schema rather than spelled a third way, so a project
  * and the ledger cannot disagree about what a publication is called.
  */
+export {
+  parseReleaseActorSpec,
+  type ReleaseActor,
+  ReleaseActorSchema,
+  type ReleaseAttemptNumber,
+  ReleaseAttemptNumberSchema,
+} from '../../../src/release-actor.ts';
+export {
+  type ReleaseMigrationsAudit,
+  ReleaseMigrationsAuditSchema,
+  type ReleaseOperationCommand,
+  ReleaseOperationCommandSchema,
+  type ReleaseOperatorTiming,
+  ReleaseOperatorTimingSchema,
+  type ReleaseTimingBreakdown,
+  ReleaseTimingBreakdownSchema,
+} from '../../../src/release-observability.ts';
+export {
+  type MuxSessionActorInfo,
+  resolveReleaseActor,
+} from '../release/actor-resolve.ts';
+
 export const PublicationConductorIdentitySchema = ReleasePublicationIdentitySchema.omit({
   schemaVersion: true,
   kind: true,
@@ -62,6 +85,8 @@ export type ConductedPublication = {
   readonly repositoryRoot?: string;
   readonly releaseContent?: ReleaseContent;
   readonly releaseIntent?: ReleaseIntentDeclaration;
+  readonly actor?: ReleaseActor;
+  readonly attemptNumber?: ReleaseAttemptNumber;
   readonly identity: PublicationConductorIdentity;
   /** The run id, one per invocation; the ledger keys a run by it. */
   readonly id: string;
@@ -81,6 +106,8 @@ export type ConductedTransition = {
   readonly stage: string;
   readonly state: 'running' | 'verified' | 'failed';
   readonly durationMs: number | null;
+  /** Stable transition discriminator within a stage (for example `'stage-completed'`). */
+  readonly transitionKey?: string;
   /** Why a failed stage failed, bounded as the journal bounds it. */
   readonly detail?: string;
 };
@@ -144,6 +171,12 @@ export function publicationObserveArgv(
     ...(publication.releaseIntent === undefined
       ? []
       : ['--release-intent', JSON.stringify(publication.releaseIntent)]),
+    ...(publication.actor === undefined
+      ? []
+      : ['--actor', JSON.stringify(publication.actor)]),
+    ...(publication.attemptNumber === undefined
+      ? []
+      : ['--attempt-number', String(publication.attemptNumber)]),
     '--stage',
     transition.stage,
     '--state',
@@ -151,6 +184,9 @@ export function publicationObserveArgv(
     ...(transition.durationMs === null
       ? []
       : ['--duration-ms', String(Math.round(transition.durationMs))]),
+    ...(transition.transitionKey === undefined
+      ? []
+      : ['--transition-key', transition.transitionKey]),
     ...(transition.detail === undefined ? [] : ['--detail', transition.detail]),
     ...(publication.ciUrl === null ? [] : ['--ci-url', publication.ciUrl]),
     ...(publication.releaseUrl === null ? [] : ['--release-url', publication.releaseUrl]),
@@ -314,6 +350,13 @@ export async function conductPublication(input: {
     report(`${stage.name} done in ${durationMs} ms`);
     if (index === stages.length - 1)
       await record({ stage: stage.name, state: 'verified', durationMs });
+    else
+      await record({
+        stage: stage.name,
+        state: 'running',
+        durationMs,
+        transitionKey: 'stage-completed',
+      });
   }
   return { state: 'verified', failedStage: null, journalFailures, durations };
 }

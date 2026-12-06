@@ -165,6 +165,12 @@ describe('the stages of a library release follow from what it declares', () => {
     expect(libraryDeclarationRefusal(nodeAssetsAfterNpm)).toStartWith(
       'library-order-unsupported',
     );
+    const badReleaseTitle: LibraryReleaseDeclaration = Object.assign(declaration(), {
+      releaseTitle: 'not-a-function',
+    });
+    expect(libraryDeclarationRefusal(badReleaseTitle)).toStartWith(
+      'library-release-title-invalid',
+    );
   });
 
   test('two tags of one name, two latest releases or a name npm refuses are refused before any proof', async () => {
@@ -642,5 +648,131 @@ describe('a whole library release', () => {
     });
     expect(okOutcome).toMatchObject({ state: 'verified', failedStage: null });
     expect(okStages).toContain('assemble');
+  });
+
+  test('carries declared releaseContent with summary and sets releaseUrl once the GitHub Release becomes public', async () => {
+    const world = await releaseRepository(await tempRoot('library-content-url-'));
+    await manifests(world.root);
+    await writeFile(
+      path.join(world.root, '.passport.json'),
+      JSON.stringify({ identity: { repositoryId: 'example/lib' } }),
+    );
+    await writeFile(
+      path.join(world.root, 'package.json'),
+      JSON.stringify({
+        name: 'example-lib',
+        version: VERSION,
+        releaseUnits: [
+          {
+            id: 'example-lib',
+            kind: 'package',
+            manifest: 'package.json',
+            changelog: 'CHANGELOG.md',
+            tagPrefix: 'v',
+            shippingPaths: ['packages/a'],
+            targets: ['npm'],
+            members: [],
+            zeroMajorBreaking: 'minor',
+          },
+        ],
+      }),
+    );
+    await writeFile(
+      path.join(world.root, 'CHANGELOG.md'),
+      `# Changelog\n\n## ${VERSION} — 2026-12-05\n\nShip declared changelog summary and release URLs for library publications.\n\n- Record per-stage durations and public release links.\n`,
+    );
+    await git(world.root, 'add', '--all');
+    await git(world.root, 'commit', '-m', 'add release unit and changelog');
+
+    const observed: Array<{
+      stage: string;
+      state: string;
+      releaseUrl: string | null;
+      releaseContent: unknown;
+    }> = [];
+    const outcome = await runLibraryRelease(declaration(), {
+      root: world.root,
+      version: VERSION,
+      journal: async (pub, transition) => {
+        observed.push({
+          stage: transition.stage,
+          state: transition.state,
+          releaseUrl: pub.releaseUrl,
+          releaseContent: pub.releaseContent,
+        });
+        return null;
+      },
+      report: () => {},
+      run: async (command) => {
+        const stageName = command[2] ?? '';
+        if (stageName === 'tag') {
+          await git(world.root, 'tag', '-a', 'v1.2.0', '-m', 'example v1.2.0', 'HEAD');
+          await git(
+            world.root,
+            'tag',
+            '-a',
+            'tools-v0.4.0',
+            '-m',
+            'example tools-v0.4.0',
+            'HEAD',
+          );
+        }
+        return 0;
+      },
+    });
+    expect(outcome).toMatchObject({ state: 'verified', failedStage: null });
+    const verifiedEvent = observed.find((entry) => entry.state === 'verified');
+    expect(verifiedEvent?.releaseUrl).toBe(
+      `https://github.com/owner/example-lib/releases/tag/v${VERSION}`,
+    );
+    expect(verifiedEvent?.releaseContent).toMatchObject({
+      status: 'declared',
+      repositoryId: 'example/lib',
+      units: [
+        {
+          version: VERSION,
+          summary:
+            'Ship declared changelog summary and release URLs for library publications.',
+        },
+      ],
+    });
+    /* Before publish-release succeeds, releaseUrl stays null. */
+    const npmDone = observed.find((entry) => entry.stage === 'npm');
+    expect(npmDone?.releaseUrl).toBeNull();
+
+    /* Negative control: failing before publish-release never emits a public releaseUrl. */
+    const failedObserved: Array<string | null> = [];
+    const failed = await runLibraryRelease(declaration(), {
+      root: world.root,
+      version: VERSION,
+      journal: async (pub) => {
+        failedObserved.push(pub.releaseUrl);
+        return null;
+      },
+      report: () => {},
+      run: async (command) => (command[2] === 'verify' ? 1 : 0),
+    });
+    expect(failed).toMatchObject({ state: 'failed', failedStage: 'verify' });
+    expect(failedObserved.every((url) => url === null)).toBe(true);
+
+    /* Negative control: declared releaseUnits with missing changelog notes refuses before stage 1. */
+    await writeFile(path.join(world.root, 'CHANGELOG.md'), '# Changelog\n');
+    await git(world.root, 'add', 'CHANGELOG.md');
+    await git(world.root, 'commit', '-m', 'remove version notes');
+    const ran: string[] = [];
+    const refused = await runLibraryRelease(declaration(), {
+      root: world.root,
+      version: VERSION,
+      journal: async () => null,
+      report: () => {},
+      run: async (command) => {
+        ran.push(command.join(' '));
+        return 0;
+      },
+    });
+    expect(refused).toEqual({
+      refusal: expect.stringContaining('release-content-notes-not-declared'),
+    });
+    expect(ran).toEqual([]);
   });
 });

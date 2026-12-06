@@ -154,7 +154,7 @@ describe('prepareProductReleaseVersion validates ReleaseContentSchema bounds bef
     const root = await createRepo({
       version: '2026.11.28.1',
       changelog:
-        '# Changelog\n\n## Unreleased\n\n- Small concise fix.\n\n## 2026.11.28.1 — 2026-11-28\n\n- Initial release.\n',
+        '# Changelog\n\n## Unreleased\n\nSmall concise fix for the application.\n\n- Small concise fix.\n\n## 2026.11.28.1 — 2026-11-28\n\nInitial application release.\n\n- Initial release.\n',
       tagExisting: true,
     });
     const prepared = await prepareProductReleaseVersion({
@@ -173,7 +173,7 @@ describe('prepareProductReleaseVersion validates ReleaseContentSchema bounds bef
     const root = await createRepo({
       version: '2026.11.28.1',
       changelog:
-        '# Changelog\n\n## Unreleased\n\n- Small concise fix.\n\n## 2026.11.28.1 — 2026-11-28\n\n- Initial release.\n',
+        '# Changelog\n\n## Unreleased\n\nSmall concise fix for the application.\n\n- Small concise fix.\n\n## 2026.11.28.1 — 2026-11-28\n\nInitial application release.\n\n- Initial release.\n',
       tagExisting: true,
     });
     /* Commit a broken JSON .passport.json in HEAD and confirm naming fails closed instead of falling back. */

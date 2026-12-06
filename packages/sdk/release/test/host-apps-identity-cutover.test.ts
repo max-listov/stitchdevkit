@@ -26,7 +26,7 @@ import type { HostAppsIdentityCutoverRequest } from '../src/host-apps/identity-c
 import { createHostAppsOperator } from '../src/host-apps/operator.ts';
 import { appendObservationEvent } from '../src/node/observation/observation-journal.ts';
 import { createNodeReleaseObservationExporter } from '../src/node/observation/release-exporter.ts';
-import { ReleaseLifecycleEventSchema } from '../src/release/lifecycle-events.ts';
+import { ReleaseLifecycleEventSchema } from '../src/release/lifecycle-events-contract.ts';
 import {
   activeRuntimeManifestSetPath,
   readActiveRuntimeManifestSet,

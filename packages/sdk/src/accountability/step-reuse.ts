@@ -7,8 +7,8 @@ import type {
   GateAttestation,
   GateQuality,
   GateStepResult,
-  GateToolIdentity,
 } from '../gate-attestation.ts';
+import type { GateToolIdentity } from '../gate-tool-identity.ts';
 import type { QualityWitnessRecord } from './gate-witness.ts';
 import type { ConsumerGateStep } from './schemas.ts';
 import { computeGateStepDigests, type GateStepDigestSnapshot } from './step-digests.ts';

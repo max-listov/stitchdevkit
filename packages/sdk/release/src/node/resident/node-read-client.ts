@@ -56,6 +56,13 @@ export function residentNodeReadRequest(
         after: string | null;
         limit: number;
         includeSourceEvidence?: boolean;
+      }
+    | {
+        operation: 'node-release-live-log-read';
+        reference: string;
+        after?: string | null;
+        maxBytes?: number;
+        maxLines?: number;
       },
 ): ResidentNodeReadRequest {
   return ResidentNodeReadRequestSchema.parse({

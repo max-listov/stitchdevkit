@@ -1,5 +1,9 @@
 import { z } from 'zod';
-import { GitShaSchema, Sha256HexSchema, UtcInstantSchema } from '../../../src/index.ts';
+import {
+  GitShaSchema,
+  Sha256HexSchema,
+  UtcInstantSchema,
+} from '../../../src/wire-primitives.ts';
 import { ReleaseObservationIdentitySchema } from '../contract/observation.ts';
 import { ReleaseInvocationIdSchema } from '../engine/schema-core.ts';
 import { ProcessStartTimeSchema } from '../process/process-binding.ts';
@@ -127,3 +131,4 @@ export const ApplicationStopReadyEventSchema = z.strictObject({
   sha: GitShaSchema,
   payload: ApplicationStopReadyEvidenceSchema,
 });
+export type ApplicationStopReadyEvent = z.infer<typeof ApplicationStopReadyEventSchema>;

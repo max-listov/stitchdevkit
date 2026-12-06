@@ -13,6 +13,7 @@ const PACKAGE_ROOT = path.resolve(import.meta.dir, '..');
 const LIGHTWEIGHT_ENTRYPOINTS: readonly string[] = [
   'release/src/host-apps/paths.ts',
   'release/src/read-only.ts',
+  'release/src/release-contracts.ts',
   'src/fs-entry.ts',
   'src/primitives.ts',
 ];

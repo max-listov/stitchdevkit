@@ -37,6 +37,8 @@ export const ChangelogSectionSchema = z.strictObject({
   version: z.string().min(1),
   date: z.iso.date().nullable(),
   notes: z.string(),
+  /** Leading plain-text summary paragraph before headings or bullet lists, when present. */
+  summary: z.string().min(1).nullable().optional(),
   releaseTasks: ReleaseTasksSchema.nullable().optional(),
 });
 export type ChangelogSection = z.infer<typeof ChangelogSectionSchema>;

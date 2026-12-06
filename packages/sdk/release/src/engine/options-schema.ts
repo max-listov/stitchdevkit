@@ -2,6 +2,8 @@ import { readFileSync } from 'node:fs';
 import { z } from 'zod';
 import { absolutePath } from '../../../src/absolute-path.ts';
 import { canonicalDigest, GitShaSchema, Sha256HexSchema } from '../../../src/index.ts';
+import { parseReleaseActorSpec, ReleaseActorSchema } from '../../../src/release-actor.ts';
+import { ReleaseOperatorTimingSchema } from '../../../src/release-observability.ts';
 import type { ReleaseProject } from '../contract/project.ts';
 import { ReleaseProjectSchema } from '../contract/project-validation.ts';
 import { DeploymentInstallApprovalSchema } from '../deployment/install-contract.ts';
@@ -36,8 +38,12 @@ export const ReleaseOptionsSchema = z
     transportRunId: z.string().min(1).optional(),
     /** Operator correlation only; lifecycle decisions must not branch on it. */
     invocationId: ReleaseInvocationIdSchema.optional(),
-    /** Checksummed human-authored purpose/work references for this exact invocation. */
+    /** Checksummed human-authored or auto-collected purpose/work references for this exact invocation. */
     releaseIntent: ReleaseIntentDeclarationSchema.optional(),
+    /** Who initiated this release invocation, when supplied by the operator or resolved from environment. */
+    actor: ReleaseActorSchema.optional(),
+    /** Single-host operator pre-launch timing passed from the operator transport to the node. */
+    operatorTiming: ReleaseOperatorTimingSchema.optional(),
     gateEvidence: TransportGateEvidenceSchema.optional(),
     plan: ComponentReleasePlanSchema.optional(),
     publication: RevisionPublicationReceiptContextSchema.optional(),
@@ -364,6 +370,8 @@ const flagNames = new Map([
   ['--transport-run-id', 'transportRunId'],
   ['--invocation-id', 'invocationId'],
   ['--release-intent', 'releaseIntent'],
+  ['--actor', 'actor'],
+  ['--operator-timing', 'operatorTiming'],
   ['--gate-evidence', 'gateEvidence'],
   ['--plan', 'plan'],
   ['--publication', 'publication'],
@@ -371,7 +379,13 @@ const flagNames = new Map([
   ['--snapshot-parent', 'snapshotParent'],
 ]);
 
-const jsonFlagKeys = new Set(['plan', 'gateEvidence', 'publication', 'releaseIntent']);
+const jsonFlagKeys = new Set([
+  'plan',
+  'gateEvidence',
+  'publication',
+  'releaseIntent',
+  'operatorTiming',
+]);
 
 /**
  * The same JSON options read from a file. A Linux argument is bounded at 128 KiB
@@ -384,6 +398,8 @@ const jsonFileFlags = new Map([
   ['--gate-evidence-file', 'gateEvidence'],
   ['--publication-file', 'publication'],
   ['--release-intent-file', 'releaseIntent'],
+  ['--actor-file', 'actor'],
+  ['--operator-timing-file', 'operatorTiming'],
   ['--deployment-install-file', 'deploymentInstall'],
 ]);
 
@@ -405,7 +421,12 @@ export function parseReleaseOptions(
     }
     const key = flagNames.get(flag);
     if (!key) throw new Error(`Unknown release option: ${flag}`);
-    raw[key] = jsonFlagKeys.has(key) ? JSON.parse(value) : value;
+    raw[key] =
+      key === 'actor'
+        ? parseReleaseActorSpec(value)
+        : jsonFlagKeys.has(key)
+          ? JSON.parse(value)
+          : value;
   }
 
   if (raw.deploymentInstall) {

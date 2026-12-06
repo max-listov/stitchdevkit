@@ -14,7 +14,7 @@ import {
   type VerifiedReleaseReceiptReader,
   VerifiedReleaseReceiptReadInputSchema,
   VerifiedReleaseReceiptReadResultSchema,
-} from '../../release/verified-release-receipt.ts';
+} from '../../release/verified-release-receipt-contract.ts';
 import {
   RevisionPublicationPolicySchema,
   RevisionSourceSchema,

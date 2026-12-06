@@ -224,6 +224,17 @@ describe('contract-derived node observation service', () => {
           },
           response: unary,
         },
+        {
+          id: 'node-release-live-log-read',
+          path: '/v1/node-observation/node-release-live-log-read',
+          ...read,
+          limits: {
+            requestBytes: 65_536,
+            responseBytes: 1_048_576,
+            timeoutMs: 30_000,
+          },
+          response: unary,
+        },
       ],
     });
   });
@@ -602,6 +613,20 @@ describe('the contract serves the reads that needed a command', () => {
       expected: { schema: 'node-release-log-read/v1', status: 'unknown-reference' },
     },
     {
+      operation: 'node-release-live-log-read',
+      request: () =>
+        nodeReadRequest({
+          operation: 'node-release-live-log-read',
+          reference: `rlf1_${'c'.repeat(43)}`,
+        }),
+      expected: {
+        schema: 'node-release-log-follow/v1',
+        status: 'denied',
+        reference: `rlf1_${'c'.repeat(43)}`,
+        reason: 'unknown-reference',
+      },
+    },
+    {
       operation: 'node-ports-read',
       request: () => nodeReadRequest({ operation: 'node-ports-read' }),
       expected: { schema: 'node-port-map/v1' },
@@ -667,6 +692,15 @@ describe('the contract serves the reads that needed a command', () => {
             reached.push('log');
             return logSlice;
           },
+          liveLog: async (request) => {
+            reached.push('liveLog');
+            return {
+              schema: 'node-release-log-follow/v1',
+              status: 'denied',
+              reference: request.reference,
+              reason: 'unknown-reference',
+            };
+          },
         },
       });
       try {
@@ -729,6 +763,15 @@ describe('the contract serves the reads that needed a command', () => {
       },
       { operation: 'node-release-receipt-read', result: receipt },
       { operation: 'node-release-log-read', result: logSlice },
+      {
+        operation: 'node-release-live-log-read',
+        result: {
+          schema: 'node-release-log-follow/v1',
+          status: 'denied',
+          reference: `rlf1_${'c'.repeat(43)}`,
+          reason: 'unknown-reference',
+        },
+      },
       { operation: 'node-ports-read', result: portMap },
       { operation: 'node-routes-read', result: routesRead },
       { operation: 'node-databases-read', result: databasesRead },
@@ -781,8 +824,8 @@ test('the ingress envelope accepts exactly the operations the contract declares'
       )
     ).status === 200;
 
-  /* The denominator: fourteen, not the four this list used to be frozen at. */
-  expect(declared).toHaveLength(14);
+  /* The denominator: fifteen, not the four this list used to be frozen at. */
+  expect(declared).toHaveLength(15);
   const refused: string[] = [];
   for (const operation of declared)
     if (!(await envelope(operation))) refused.push(operation);

@@ -1,6 +1,11 @@
 import { z } from 'zod';
 import { GitShaSchema, Sha256HexSchema, UtcInstantSchema } from '../../../src/index.ts';
+import {
+  ReleaseActorSchema,
+  ReleaseAttemptNumberSchema,
+} from '../../../src/release-actor.ts';
 import { ReleaseAvailabilityEvidenceSchema } from '../../../src/release-availability.ts';
+import { ReleaseTimingBreakdownSchema } from '../../../src/release-observability.ts';
 import { ReleaseTransitionSchema } from '../../../src/release-transition.ts';
 import { SourceGateOperationSchema } from '../build/source-gate-timing.ts';
 import { ReleaseObservationIdentitySchema } from '../contract/observation.ts';
@@ -33,17 +38,7 @@ import {
 import { RuntimePublicationEvidenceSchema } from '../runtime/publication-evidence.ts';
 import { PublicationEvidenceSchema } from '../transports/publication.ts';
 import { ReleaseIntentEvidenceSchema } from './intent-evidence.ts';
-
-export const ReleaseOrchestrationStageSchema = z.enum([
-  'repository',
-  'plan',
-  'prewarm',
-  'source-gates',
-  'publish',
-  'artifact',
-  'transport',
-  'evidence-read',
-]);
+import { ReleaseOrchestrationStageSchema } from './orchestration-stage.ts';
 
 const ReleaseOrchestrationTimingSchema = z.object({
   id: ReleaseOrchestrationStageSchema,
@@ -104,6 +99,9 @@ const ReleaseCommandResultBaseSchema = z.object({
   transport: z.enum(['actions', 'direct', 'local', 'dispatched']),
   runId: z.string().nullable(),
   invocationId: ReleaseInvocationIdSchema.nullable().optional(),
+  actor: ReleaseActorSchema.optional(),
+  attemptNumber: ReleaseAttemptNumberSchema.optional(),
+  timing: ReleaseTimingBreakdownSchema.optional(),
   observation: ReleaseObservationIdentitySchema.nullable().default(null),
   startedAt: UtcInstantSchema,
   finishedAt: UtcInstantSchema,

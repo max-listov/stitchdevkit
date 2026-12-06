@@ -3,6 +3,11 @@
 import path from 'node:path';
 import { z } from 'zod';
 import { GitShaSchema } from '../../../src/index.ts';
+import {
+  parseReleaseActorSpec,
+  type ReleaseActor,
+  ReleaseAttemptNumberSchema,
+} from '../../../src/release-actor.ts';
 import { hostAppsPlatformPaths } from '../host-apps/paths.ts';
 import { runNodeCommandMain } from '../node/commands/answer.ts';
 import {
@@ -65,11 +70,14 @@ export async function runPublicationObserve(input: {
     '--state': 'string',
     '--ordinal': 'measured-integer',
     '--duration-ms': 'measured-integer',
+    '--transition-key': 'string',
     '--ci-url': 'string',
     '--release-url': 'string',
     '--detail': 'string',
     '--release-content': 'string',
     '--release-intent': 'string',
+    '--actor': 'string',
+    '--attempt-number': 'measured-integer',
   });
   const write = input.write ?? console.log;
   const root = path.resolve(
@@ -107,6 +115,21 @@ export async function runPublicationObserve(input: {
     options['--ordinal'] === undefined
       ? plannedStages.indexOf(stage) + 1
       : nodeOption(z.number().int().nonnegative(), options, '--ordinal');
+  let actor: ReleaseActor | undefined;
+  if (options['--actor'] !== undefined) {
+    try {
+      actor = parseReleaseActorSpec(String(options['--actor']));
+    } catch (error) {
+      throw new NodeCliUsageError(
+        error instanceof Error ? error.message : String(error),
+        null,
+      );
+    }
+  }
+  const attemptNumber =
+    options['--attempt-number'] === undefined
+      ? undefined
+      : nodeOption(ReleaseAttemptNumberSchema, options, '--attempt-number');
   const record = await appendPublicationEvent({
     root,
     run: {
@@ -140,6 +163,8 @@ export async function runPublicationObserve(input: {
               '--release-intent',
             ),
           }),
+      ...(actor === undefined ? {} : { actor }),
+      ...(attemptNumber === undefined ? {} : { attemptNumber }),
       evidence: {
         ci: options['--ci-url'] === undefined ? null : String(options['--ci-url']),
         release:
@@ -157,6 +182,15 @@ export async function runPublicationObserve(input: {
         options['--duration-ms'] === undefined
           ? null
           : nodeOption(z.number().int().nonnegative(), options, '--duration-ms'),
+      ...(options['--transition-key'] === undefined
+        ? {}
+        : {
+            transitionKey: nodeOption(
+              z.string().min(1).max(128),
+              options,
+              '--transition-key',
+            ),
+          }),
       ...(options['--detail'] === undefined
         ? {}
         : { detail: publicationFailureDetail(String(options['--detail'])) }),

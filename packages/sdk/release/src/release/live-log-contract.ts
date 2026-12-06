@@ -1,16 +1,14 @@
-import { createHash } from 'node:crypto';
 import { z } from 'zod';
-import { canonicalJson, GitShaSchema } from '../../../src/index.ts';
+import { canonicalJson } from '../../../src/canonical-serialization.ts';
+import { sha256Base64UrlPure } from '../../../src/sha256-pure.ts';
+import { GitShaSchema } from '../../../src/wire-primitives.ts';
 import { ReleaseObservationIdentitySchema } from '../contract/observation.ts';
 import { ReleaseInvocationIdSchema } from '../engine/schema-core.ts';
 import {
-  MAX_RELEASE_LOG_SLICE_BYTES,
-  MAX_RELEASE_LOG_SLICE_LINES,
-} from '../node/read/read-inputs.ts';
+  NodeReleaseLiveLogCursorSchema,
+  ReleaseLiveLogReferenceSchema,
+} from '../node/read/read-cursors.ts';
 import { StageLogEntrySchema } from './log-artifact-contract.ts';
-
-export const ReleaseLiveLogReferenceSchema = z.string().regex(/^rlf1_[A-Za-z0-9_-]{43}$/);
-const NodeReleaseLiveLogCursorSchema = z.string().regex(/^nfc1_[A-Za-z0-9_-]{43}$/);
 
 export function releaseLiveLogReference(input: {
   identity: z.input<typeof ReleaseObservationIdentitySchema>;
@@ -18,27 +16,15 @@ export function releaseLiveLogReference(input: {
   attemptId: string;
   sha: string;
 }): string {
-  return `rlf1_${createHash('sha256')
-    .update(
-      canonicalJson({
-        identity: ReleaseObservationIdentitySchema.parse(input.identity),
-        invocationId: ReleaseInvocationIdSchema.parse(input.invocationId),
-        attemptId: z.uuid().parse(input.attemptId),
-        sha: GitShaSchema.parse(input.sha),
-      }),
-    )
-    .digest('base64url')}`;
+  return `rlf1_${sha256Base64UrlPure(
+    canonicalJson({
+      identity: ReleaseObservationIdentitySchema.parse(input.identity),
+      invocationId: ReleaseInvocationIdSchema.parse(input.invocationId),
+      attemptId: z.uuid().parse(input.attemptId),
+      sha: GitShaSchema.parse(input.sha),
+    }),
+  )}`;
 }
-
-export const NodeReleaseLiveLogReadInputSchema = z.strictObject({
-  reference: ReleaseLiveLogReferenceSchema,
-  after: NodeReleaseLiveLogCursorSchema.nullable().default(null),
-  maxBytes: z.number().int().min(256).max(MAX_RELEASE_LOG_SLICE_BYTES).default(32_768),
-  maxLines: z.number().int().min(1).max(MAX_RELEASE_LOG_SLICE_LINES).default(100),
-});
-export type NodeReleaseLiveLogReadInput = z.input<
-  typeof NodeReleaseLiveLogReadInputSchema
->;
 
 const LiveLogIdentitySchema = z.strictObject({
   reference: ReleaseLiveLogReferenceSchema,

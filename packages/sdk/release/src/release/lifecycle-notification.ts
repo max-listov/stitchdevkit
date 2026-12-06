@@ -4,8 +4,8 @@ import { GitShaSchema, UtcInstantSchema } from '../../../src/index.ts';
 import { ReleaseObservationIdentitySchema } from '../contract/observation.ts';
 import { errorRecordText } from '../engine/error-record.ts';
 import { ReleaseStageSchema } from '../engine/schema-core.ts';
-import type { ObservationJournalRecord } from '../node/observation/observation-journal.ts';
-import { ReleaseLifecycleEventPayloadSchema } from './lifecycle-events.ts';
+import type { ObservationJournalRecord } from '../node/observation/observation-event-input.ts';
+import { ReleaseLifecycleEventPayloadSchema } from './lifecycle-events-contract.ts';
 
 /**
  * The topic a node offers subscribers, as an opaque name.

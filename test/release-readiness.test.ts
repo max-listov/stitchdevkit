@@ -4,6 +4,7 @@ import path from 'node:path';
 import {
   breaksConsumers,
   describeReleaseReadiness,
+  describeReleaseReadinessWarnings,
   inspectReleaseReadiness,
   registeredVersions,
   releaseReadinessFailed,
@@ -111,11 +112,45 @@ describe('release readiness', () => {
     );
     await writeFile(
       path.join(root, 'packages/sdk/CHANGELOG.md'),
-      '# Changelog\n\n## 1.3.0 — 2026-08-21\n\n- the reason, while it is fresh\n',
+      '# Changelog\n\n## 1.3.0 — 2026-08-21\n\nAdd the fresh release summary and changelog checks.\n\n### Added\n\n- Record the release reason while it is fresh.\n',
     );
     const described = await inspectReleaseReadiness(root);
     expect(releaseReadinessFailed(described)).toBe(false);
     expect(describeReleaseReadiness(described)[0]).toContain('unpublished and described');
+
+    /* Soft warnings (unlinked docs path / long bullet) are surfaced without failing readiness. */
+    await writeFile(
+      path.join(root, 'packages/sdk/CHANGELOG.md'),
+      '# Changelog\n\n## 1.3.0 — 2026-08-21\n\nAdd the fresh release summary and changelog checks.\n\n### Added\n\n- Document `docs/architecture/release-library.md` and ADR 0042.\n',
+    );
+    const withWarnings = await inspectReleaseReadiness(root);
+    expect(releaseReadinessFailed(withWarnings)).toBe(false);
+    expect(withWarnings.publicChangelogWarnings).toHaveLength(1);
+    const warningText = describeReleaseReadinessWarnings(withWarnings).join('\n');
+    expect(warningText).toContain('unlinked-doc-path');
+    expect(warningText).toContain('unlinked-adr-reference');
+
+    /* Negative control: unpublished entry without leading summary paragraph is refused. */
+    await writeFile(
+      path.join(root, 'packages/sdk/CHANGELOG.md'),
+      '# Changelog\n\n## 1.3.0 — 2026-08-21\n\n### Added\n\n- Bullet without summary paragraph.\n',
+    );
+    const missingSummary = await inspectReleaseReadiness(root);
+    expect(releaseReadinessFailed(missingSummary)).toBe(true);
+    expect(describeReleaseReadiness(missingSummary).join('\n')).toContain(
+      'changelog-summary',
+    );
+
+    /* Negative control: unpublished entry with missing ### section or broken relative link is refused. */
+    await writeFile(
+      path.join(root, 'packages/sdk/CHANGELOG.md'),
+      '# Changelog\n\n## 1.3.0 — 2026-08-21\n\nAdd the fresh release summary and changelog checks.\n\n### Added\n\n- See [missing](./DOES_NOT_EXIST.md).\n',
+    );
+    const brokenLink = await inspectReleaseReadiness(root);
+    expect(releaseReadinessFailed(brokenLink)).toBe(true);
+    expect(describeReleaseReadiness(brokenLink).join('\n')).toContain(
+      'broken-relative-link',
+    );
   });
 
   test('accepts shipping bytes that still equal their published tag', async () => {
@@ -242,5 +277,22 @@ describe('the paperwork a release carries', () => {
     expect(
       describeReleaseReadiness(await inspectReleaseReadiness(root)).join('\n'),
     ).not.toContain('changelog-english');
+  });
+
+  test('allows one summary paragraph plus one blank line before bullets, while refusing two paragraphs or split bullets', async () => {
+    const root = await publishedSuite('1.2.3');
+    await writeFile(
+      path.join(root, 'packages/sdk/CHANGELOG.md'),
+      '# Changelog\n\n## 1.2.3 — 2026-08-21\n\nShip a concise plain-text summary paragraph.\n\n- one\n- two\n',
+    );
+    expect((await inspectReleaseReadiness(root)).splitChangelogs).toEqual([]);
+
+    await writeFile(
+      path.join(root, 'packages/sdk/CHANGELOG.md'),
+      '# Changelog\n\n## 1.2.3 — 2026-08-21\n\nFirst paragraph text.\n\nSecond paragraph text.\n\n- one\n',
+    );
+    expect(
+      describeReleaseReadiness(await inspectReleaseReadiness(root)).join('\n'),
+    ).toContain('changelog-one-list');
   });
 });

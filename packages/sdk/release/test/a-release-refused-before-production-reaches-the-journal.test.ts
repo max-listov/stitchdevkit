@@ -5,7 +5,7 @@ import path from 'node:path';
 import { commit, git } from '../../../../test/fixtures/git.ts';
 import { runProcess } from '../../../../test/fixtures/run-process.ts';
 import { readObservationJournal } from '../src/node/observation/observation-journal.ts';
-import { ReleaseLifecycleEventSchema } from '../src/release/lifecycle-events.ts';
+import { ReleaseLifecycleEventSchema } from '../src/release/lifecycle-events-contract.ts';
 import { ReleaseCommandResultSchema } from '../src/release/result-schema.ts';
 import {
   createLoopbackDeployFixture,

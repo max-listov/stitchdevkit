@@ -14,7 +14,7 @@ import {
 import { digest } from '../src/node/observation/release-identity.ts';
 import { readState } from '../src/node/observation/release-state.ts';
 import { retireNodeReleaseObservationSource } from '../src/node/observation/source-retirement.ts';
-import { ReleaseLifecycleEventSchema } from '../src/release/lifecycle-events.ts';
+import { ReleaseLifecycleEventSchema } from '../src/release/lifecycle-events-contract.ts';
 
 const tempRoot = temporaryRoots();
 

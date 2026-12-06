@@ -1,6 +1,8 @@
 import { chmod, copyFile, cp, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { mkdirExactMode } from '../../../src/index.ts';
+import type { ReleaseActor } from '../../../src/release-actor.ts';
+import type { ReleaseOperatorTiming } from '../../../src/release-observability.ts';
 import type { ReleaseDeployConfig } from '../contract/deploy-config.ts';
 import { releaseRuntimeRoot } from '../contract/project-schema.ts';
 import { runStageCommand, STAGE_COMMAND_CEILING_MS } from '../engine/command.ts';
@@ -68,6 +70,8 @@ export async function runLocal(input: {
   lineageAnchorSha?: string;
   publication?: RevisionPublicationReceiptContext;
   releaseIntent?: ReleaseIntentDeclaration;
+  actor?: ReleaseActor;
+  operatorTiming?: ReleaseOperatorTiming;
   predecessorReplacements?: readonly Pm2PredecessorReplacementRequest[];
 }): Promise<void> {
   // The project keeps its artifact directory; the launcher runs from a removable copy.
@@ -81,6 +85,10 @@ export async function runLocal(input: {
       input.publication !== undefined,
       input.releaseIntent !== undefined,
       input.predecessorReplacements !== undefined,
+      {
+        withActor: input.actor !== undefined,
+        withOperatorTiming: input.operatorTiming !== undefined,
+      },
     )) {
       const source = path.join(input.config.artifactRoot, name);
       const destination = path.join(stagingRoot, name);
@@ -130,6 +138,10 @@ export async function runLocal(input: {
           : []),
         ...(input.releaseIntent
           ? ['--release-intent-file', path.join(stagingRoot, 'release-intent.json')]
+          : []),
+        ...(input.actor ? ['--actor-file', path.join(stagingRoot, 'actor.json')] : []),
+        ...(input.operatorTiming
+          ? ['--operator-timing-file', path.join(stagingRoot, 'operator-timing.json')]
           : []),
         ...(input.predecessorReplacements
           ? [

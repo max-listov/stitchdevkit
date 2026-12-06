@@ -1,12 +1,16 @@
-import { ProcessInstanceSchema } from 'stitchkit/process';
 import { z } from 'zod';
-import { GitShaSchema, Sha256HexSchema, UtcInstantSchema } from '../../../src/index.ts';
+import {
+  GitShaSchema,
+  Sha256HexSchema,
+  UtcInstantSchema,
+} from '../../../src/wire-primitives.ts';
 import {
   Pm2PredecessorResourcesSchema,
   Pm2ResourceClosureSchema,
 } from '../adapters/pm2-resource-contract.ts';
 import { ReleaseCommandSchema } from '../contract/command-schema.ts';
 import { ReleaseActivationAttemptSchema } from '../managed-application/application-activation-attempt.ts';
+import { ObservedProcessInstanceSchema } from '../process/process-instance-contract.ts';
 
 /** A single live predecessor may be replaced despite its known exit 1. This is not a stop policy. */
 export const Pm2PredecessorReplacementRequestSchema = z.strictObject({
@@ -15,7 +19,7 @@ export const Pm2PredecessorReplacementRequestSchema = z.strictObject({
   sha: GitShaSchema,
   generationDigest: Sha256HexSchema,
   pid: z.number().int().positive(),
-  instance: ProcessInstanceSchema,
+  instance: ObservedProcessInstanceSchema,
   instanceDigest: Sha256HexSchema,
   acceptsDisruptiveInterruption: z.literal(true),
   reason: z.string().trim().min(1).max(2048),

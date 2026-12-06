@@ -4,7 +4,7 @@ description: The release unit version, immutable delivery and observable placeme
 type: architecture
 status: active
 created: 2026-09-12 17:12 +07:00
-updated: 2026-12-04 20:22 +04:00
+updated: 2026-12-06 00:06 +04:00
 ---
 
 # Product release
@@ -436,3 +436,45 @@ snapshot, `producer-not-declared` or `source-not-captured`. This is an explicit 
 description, not the full content of a confirmed release. `empty` and `not-declared`
 notes are distinguishable when investigating the source, but do not pass publication preflight for a
 declared unit. Optional old fields stay readable.
+
+### Plain-text changelog summary (`summary` and `summaryPolicy`)
+
+Each changelog version section may open with a single plain-text summary paragraph (10–160 characters,
+no markdown links, raw URLs, backticks, headings, lists or placeholders) before the detailed bullet
+list, optionally preceded by a fenced `release-tasks` metadata block. `readChangelogSections` extracts
+this paragraph into `ChangelogSection.summary` while preserving the full section body in `notes`, and
+`ReleaseUnitContentSchema` carries it as an optional `summary` field.
+
+`ReleaseUnit.summaryPolicy` defaults to `'required'` across the fleet and may be set to `'optional'`
+per release unit. Under `'required'`, `assertReleaseContentNotes`, `assertProductReleaseTreeReady`,
+and `prepareProductReleaseVersion` refuse missing summaries (`release-content-summary-missing`) on
+new releases while keeping historical reads and first-install (`deploymentInstall`) compatible. Under
+either policy, a summary paragraph that is present but violates the plain-text or length constraints
+is refused (`release-content-summary-invalid`). When preparing a calendar version commit,
+`productVersionCommitMessage` prefers a valid changelog summary over the first bullet item.
+
+### Public Keep a Changelog 2.0.0 standard
+
+Public library changelogs share one browser-safe pure validator (`packages/sdk/release/src/release/public-changelog.ts`,
+`validatePublicChangelogSection`, `extractChangelogRelativeLinks`, `rewriteChangelogRelativeLinks`) alongside
+its filesystem and GitHub Release layer in `stitchdevkit/release/library` ([release-library.md](release-library.md)):
+
+- **Section vocabulary (`PUBLIC_CHANGELOG_SECTION_HEADINGS`):** `⚠️ Breaking changes`, `Security`,
+  `Highlights`, `Added`, `Changed`, `Deprecated`, `Removed`, and `Fixed` (configurable via `allowedHeadings`).
+  `### ⚠️ Breaking changes` must be first when present; `### Security` must precede feature and fix sections;
+  `#### <Area>` subheadings are permitted inside `### ` sections (empty `####` headings are refused).
+- **Markdown safety:** CommonMark and list-indented (4+ space) fenced code blocks are masked cleanly;
+  unclosed code fences (`unclosed-code-fence`) and duplicate `## <version>` headings (`duplicate-version-section`)
+  are refused; HTML comments outside code blocks are stripped before checking substantive content.
+- **SemVer calibre and breaking audience:** breaking markers (`### ⚠️ Breaking changes`, `^#{2,6}\s*⚠`,
+  lines leading with `Breaking` / `Who must act`, and non-empty `### Removed`) must live under
+  `### ⚠️ Breaking changes` (not under `### Fixed`/`### Changed` — `breaking-outside-breaking-section`).
+  Under `### ⚠️ Breaking changes`, `requireBreakingAudience` demands at least one `**Who must act:** <audience>`
+  line (multiple paragraphs separated by blank lines are allowed) and at least one bullet item. Under
+  `enforceVersionCalibre`, breaking changes and non-empty `### Removed` are refused in patch bumps for
+  `0.y.z` (`y >= 1`) and `>= 1.0.0` (`breaking-in-patch`), and in `>= 1.0.0` minor bumps (`breaking-in-minor`).
+- **List hygiene, language and soft warnings:** blank lines directly splitting sibling top-level bullets
+  (`split-bullet-list`) and Cyrillic text (`non-english-cyrillic`) are errors. Soft warnings (`severity: 'warning'`,
+  never failing the gate) flag top-level bullet headlines longer than 300 characters (`bulletLengthSoftLimit`,
+  measuring the first line with markdown link URLs stripped to `[label]`), bare or backticked unlinked
+  `docs/...md` paths (`unlinked-doc-path`), and unlinked `ADR NNNN` references (`unlinked-adr-reference`).

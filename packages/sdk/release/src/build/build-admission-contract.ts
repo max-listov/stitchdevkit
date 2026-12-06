@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { BuildResourceClassSchema } from './build-resource-policy.ts';
+import { BuildResourceClassSchema } from './build-resource-class.ts';
 
 export const BuildWaitReasonSchema = z.enum(['capacity', 'serving-headroom']);
 export type BuildWaitReason = z.infer<typeof BuildWaitReasonSchema>;

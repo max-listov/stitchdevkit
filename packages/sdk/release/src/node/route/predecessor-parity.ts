@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
-import type { StaticServing } from '../../contract/static-site.ts';
+import type { StaticServing } from '../../contract/static-site-contract.ts';
 import { type NginxDirective, nginxFileDirectives } from '../nginx/nginx-grammar.ts';
 import type { NodeRouteDomainPolicy } from './domain-policy.ts';
 

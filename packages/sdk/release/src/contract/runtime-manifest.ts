@@ -1,5 +1,9 @@
 import { z } from 'zod';
-import { GitShaSchema, Sha256HexSchema, UtcInstantSchema } from '../../../src/index.ts';
+import {
+  GitShaSchema,
+  Sha256HexSchema,
+  UtcInstantSchema,
+} from '../../../src/wire-primitives.ts';
 import { ActivationSetIdentitySchema } from '../process/process-binding.ts';
 import { ProductPublicationSchema } from '../product/product-release-contract.ts';
 import { ManagedBootProbeSchema } from './boot-probe.ts';
@@ -9,7 +13,7 @@ import { ReleaseObservationIdentitySchema } from './observation.ts';
 import { PlacementNotApplicableSchema } from './placement-applicability.ts';
 import { DeploymentRouteRoleSchema, RuntimeRouteSchema } from './routing.ts';
 import { RuntimeCheckReferencesSchema } from './runtime-check-reference.ts';
-import { StaticServingSchema } from './static-site.ts';
+import { StaticServingSchema } from './static-site-contract.ts';
 import { StopTimeoutMsSchema } from './stop-timeout.ts';
 import { SystemdManagedPolicySchema } from './systemd-policy.ts';
 

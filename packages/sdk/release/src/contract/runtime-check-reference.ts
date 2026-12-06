@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { isSha256Hex } from '../../../src/index.ts';
+import { isSha256Hex } from '../../../src/wire-primitives.ts';
 
 /** Exact observation coordinates declared by the product owner, never inferred from a subject. */
 export const RuntimeCheckReferenceSchema = z

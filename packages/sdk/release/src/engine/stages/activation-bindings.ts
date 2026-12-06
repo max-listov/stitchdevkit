@@ -4,7 +4,7 @@ import type {
   ReleaseProcessBinding,
   ReleaseProcessSnapshot,
 } from '../../process/process-binding.ts';
-import { assertBindingRoot } from '../../process/process-binding.ts';
+import { assertBindingRoot } from '../../process/process-binding-runtime.ts';
 import { readRuntimeGenerationInventory } from '../../runtime/generation-read.ts';
 import { hashOutputTrees, hashOutputTreesVerbatim } from '../candidate.ts';
 import { createReleaseLayout } from '../layout.ts';

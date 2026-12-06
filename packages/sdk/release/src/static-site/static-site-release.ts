@@ -10,7 +10,7 @@ import type { ReleaseProbe } from '../contract/adapters.ts';
 import type { ReleaseGateCommand } from '../contract/commands.ts';
 import { defineReleaseProject, type ReleaseProject } from '../contract/project.ts';
 import { DeploymentRouteRoleSchema } from '../contract/routing.ts';
-import { StaticServingSchema } from '../contract/static-site.ts';
+import { StaticServingSchema } from '../contract/static-site-contract.ts';
 import {
   type ManagedApplicationProjectShorthand,
   withManagedApplicationProjectDefaults,

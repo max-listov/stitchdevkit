@@ -1,5 +1,10 @@
 import { z } from 'zod';
-import { GitShaSchema, UtcInstantSchema } from '../../../src/index.ts';
+import {
+  ReleaseActorSchema,
+  ReleaseAttemptNumberSchema,
+} from '../../../src/release-actor.ts';
+import { ReleaseTimingBreakdownSchema } from '../../../src/release-observability.ts';
+import { GitShaSchema, UtcInstantSchema } from '../../../src/wire-primitives.ts';
 import { ReleasePublicationIdentitySchema } from '../contract/observation.ts';
 import { ObservationJournalCursorSchema } from '../node/observation/journal-cursor.ts';
 import { ProductPublicationSchema } from '../product/product-release-contract.ts';
@@ -12,6 +17,11 @@ import { PublicationCoordinationEvidenceSchema } from './candidate-contract.ts';
 
 export const PUBLICATION_RUNS_PAGE_SCHEMA = 'publication-runs/v2';
 
+export const PublicationCursorSchema = z
+  .string()
+  .regex(/^(?:v1-[0-9]{20}|v2-[0-9]{20}-[0-9a-f]{64})$/);
+export type PublicationCursor = z.infer<typeof PublicationCursorSchema>;
+
 /** Why a cursor must be replayed from `null`; `journal-changed` alone is retried with the same cursor. */
 export const CursorResetReasonSchema = z.enum([
   'ahead-of-head',
@@ -20,6 +30,7 @@ export const CursorResetReasonSchema = z.enum([
   'unverified-cursor',
   'journal-changed',
 ]);
+export type CursorResetReason = z.infer<typeof CursorResetReasonSchema>;
 
 const PublicationStageSchema = z.string().regex(/^[a-z][a-z0-9-]{0,31}$/);
 const PublicationEventIdSchema = z.string().regex(/^release-publication-[0-9a-f]{64}$/);
@@ -36,6 +47,7 @@ export const PublicationPlannedStagesSchema = z
   .refine((stages) => new Set(stages).size === stages.length, {
     error: 'a publication declares each of its stages once',
   });
+export type PublicationPlannedStages = z.infer<typeof PublicationPlannedStagesSchema>;
 
 export const PublicationEvidenceSchema = z.strictObject({
   /** The run that actually published, when there is one to point at. */
@@ -48,6 +60,7 @@ export const PublicationEvidenceSchema = z.strictObject({
   taskResultBuilds: z.array(z.unknown()).min(1).max(64).optional(),
   taskResults: z.array(z.unknown()).min(1).max(64).optional(),
 });
+export type PublicationEvidence = z.infer<typeof PublicationEvidenceSchema>;
 
 export const ReleasePublicationEventPayloadSchema = z
   .strictObject({
@@ -72,6 +85,10 @@ export const ReleasePublicationEventPayloadSchema = z
     detail: PublicationStageDetailSchema.optional(),
     /** What the publisher declares this version is for, in the form an application release uses. */
     releaseIntent: ReleaseIntentDeclarationSchema.optional(),
+    /** Who initiated this publication run, when recorded. */
+    actor: ReleaseActorSchema.optional(),
+    /** 1-based attempt number for this publication target since its last verified run. */
+    attemptNumber: ReleaseAttemptNumberSchema.optional(),
     evidence: PublicationEvidenceSchema,
   })
   .superRefine((value, context) => {
@@ -90,6 +107,9 @@ export const ReleasePublicationEventPayloadSchema = z
       });
     }
   });
+export type ReleasePublicationEventPayload = z.infer<
+  typeof ReleasePublicationEventPayloadSchema
+>;
 
 export const ReleasePublicationEventSchema = z
   .strictObject({
@@ -138,6 +158,9 @@ export const PublicationRunSchema = z.strictObject({
   startedAt: UtcInstantSchema,
   updatedAt: UtcInstantSchema,
   durationMs: z.number().int().nonnegative().nullable(),
+  timing: ReleaseTimingBreakdownSchema.optional(),
+  actor: ReleaseActorSchema.optional(),
+  attemptNumber: ReleaseAttemptNumberSchema.optional(),
   evidence: PublicationEvidenceSchema,
   releaseIntent: ReleaseIntentDeclarationSchema.optional(),
   stages: z.array(
@@ -185,6 +208,13 @@ export const PublicationRunsPageSchema = z.discriminatedUnion('status', [
     reason: CursorResetReasonSchema,
     headCursor: z.string().nullable(),
     firstAvailableCursor: z.string().nullable(),
+  }),
+  z.strictObject({
+    status: z.literal('oversized'),
+    schema: z.literal(PUBLICATION_RUNS_PAGE_SCHEMA),
+    maxBytes: z.number().int().positive(),
+    observedBytes: z.number().int().nonnegative(),
+    cursor: ObservationJournalCursorSchema.nullable(),
   }),
 ]);
 export type PublicationRunsPage = z.infer<typeof PublicationRunsPageSchema>;

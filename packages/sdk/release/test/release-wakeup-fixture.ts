@@ -9,8 +9,8 @@ import {
   createNodeReleaseObservationExporter,
   registerNodeReleaseObservationSource,
 } from '../src/node/observation/release-exporter.ts';
-import { ReleaseLifecycleEventSchema } from '../src/release/lifecycle-events.ts';
-import { ReleaseVerifiedEventV4Schema } from '../src/release/verified-release-event.ts';
+import { ReleaseLifecycleEventSchema } from '../src/release/lifecycle-events-contract.ts';
+import { ReleaseVerifiedEventV4Schema } from '../src/release/verified-release-event-contract.ts';
 
 /** The caller's `tempRoot` removes the root, so the caller's own teardown order decides when. */
 export async function wakeupFixture(tempRoot: TemporaryRoot) {

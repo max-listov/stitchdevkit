@@ -11,7 +11,8 @@ export function describePublicationRun(run: PublicationRun): string {
   if (run.state === 'failed') return `✗ ${where} failed at ${run.stage}${measured}`;
   if (run.state === 'superseded') return `↪ ${where} superseded before publication`;
   if (run.state === 'running') {
-    return `→ ${where} at ${run.stage} (${run.stages.length}/${run.plannedStages.length})`;
+    const started = new Set(run.stages.map((entry) => entry.stage)).size;
+    return `→ ${where} at ${run.stage} (${started}/${run.plannedStages.length})`;
   }
   return `✓ ${where}${measured}`;
 }

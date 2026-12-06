@@ -29,6 +29,28 @@ import { workflowRunOf } from './proofs.ts';
 
 const GITHUB_RELEASES_PER_PAGE = 100;
 const GITHUB_RELEASES_MAX_PAGES = 100;
+const DUPLICATED_RELEASE_TITLE_PREFIX = /^([a-z0-9@/_-]+)\s+\1-/i;
+
+function resolveReleaseTitle(tag: string, title: string | undefined): string {
+  if (title === undefined) return tag;
+  if (/[\r\n]/.test(title)) {
+    throw new Error(
+      `release-title-invalid: GitHub Release title for ${tag} must be a single line (got ${JSON.stringify(title)})`,
+    );
+  }
+  const trimmed = title.trim();
+  if (trimmed.length === 0) {
+    throw new Error(
+      `release-title-invalid: GitHub Release title for ${tag} must not be empty`,
+    );
+  }
+  if (DUPLICATED_RELEASE_TITLE_PREFIX.test(trimmed)) {
+    throw new Error(
+      `release-title-invalid: GitHub Release title ${JSON.stringify(trimmed)} repeats its package prefix`,
+    );
+  }
+  return trimmed;
+}
 
 const ReleaseSchema = z.looseObject({
   id: z.number().int().positive().optional(),
@@ -132,10 +154,13 @@ export async function githubReleaseStage(
     repository: string;
     /** The assets of the tag, relative to the checkout. */
     directory: string;
+    /** Optional human-readable GitHub Release title; defaults to `context.tag`. */
+    title?: string;
     notes: () => Promise<string>;
   },
 ): Promise<void> {
   const { tag } = context;
+  const resolvedTitle = resolveReleaseTitle(tag, input.title);
   const { repository } = input;
   const assetsDirectory = path.join(context.root, input.directory);
   const local = await digestsOf(assetsDirectory);
@@ -177,7 +202,7 @@ export async function githubReleaseStage(
         '--draft',
         '--verify-tag',
         '--title',
-        tag,
+        resolvedTitle,
         '--notes-file',
         notesFile,
         ...[...local.keys()].map((name) => path.join(assetsDirectory, name)),

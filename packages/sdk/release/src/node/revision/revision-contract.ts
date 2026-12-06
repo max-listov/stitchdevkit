@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { GitShaSchema, Sha256HexSchema } from '../../../../src/index.ts';
+import { GitShaSchema, Sha256HexSchema } from '../../../../src/wire-primitives.ts';
 
 export const RevisionSourceSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('committed'), sha: GitShaSchema }),

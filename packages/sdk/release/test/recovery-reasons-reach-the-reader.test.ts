@@ -7,15 +7,11 @@ import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import type { ReleaseObservationIdentity } from '../src/contract/observation.ts';
 import { ReleaseAttemptSchema } from '../src/engine/outcome-schema.ts';
 import { HostAppsCatalogSchema } from '../src/host-apps/contract.ts';
-import {
-  appendObservationEvent,
-  type ObservationEventInput,
-} from '../src/node/observation/observation-journal.ts';
+import type { ObservationEventInput } from '../src/node/observation/observation-event-input.ts';
+import { appendObservationEvent } from '../src/node/observation/observation-journal.ts';
 import { createNodeReleaseObservationExporter } from '../src/node/observation/release-exporter.ts';
-import {
-  projectLifecycleEventFromAttempt,
-  ReleaseLifecycleEventPayloadSchema,
-} from '../src/release/lifecycle-events.ts';
+import { projectLifecycleEventFromAttempt } from '../src/release/lifecycle-events.ts';
+import { ReleaseLifecycleEventPayloadSchema } from '../src/release/lifecycle-events-contract.ts';
 
 const tempRoot = temporaryRoots();
 

@@ -4,7 +4,9 @@ import {
   NODE_ROOT_ENVIRONMENT,
   REFUSE_REAL_NODE_ROOT_ENVIRONMENT,
 } from '../../../../src/node-target-root.ts';
+import type { ReleaseAttemptNumber } from '../../../../src/release-actor.ts';
 import type { ReleaseAvailabilityEvidence } from '../../../../src/release-availability.ts';
+import type { ReleaseMigrationsAudit } from '../../../../src/release-observability.ts';
 import {
   openRunProgress,
   type RunProgressSession,
@@ -63,6 +65,7 @@ import type {
 } from '../schema-core.ts';
 import type { StageLog } from '../stage-log.ts';
 import type { PrepareOperation } from '../stages/prepare-types.ts';
+import { resolveNextDeployAttemptNumber } from './attempt-number.ts';
 import { openRunRecords } from './stage-runner.ts';
 
 /** Why a release is in the state `manual-required`, or none. */
@@ -92,6 +95,7 @@ export interface ReleaseRunContext {
   readonly observation: ReleaseObservationIdentity | null;
   readonly startedAt: string;
   readonly attemptId: string;
+  readonly attemptNumber: ReleaseAttemptNumber | undefined;
   readonly activationAttempt: ReleaseActivationAttempt;
   /** The release serving when the run opened. */
   readonly previousSha: string | null;
@@ -187,6 +191,14 @@ export interface ReleaseRunContext {
 /** The seed of the database evidence: what the plan says before any database stage ran. */
 function initialDatabaseEvidence(options: ReleaseOptions): DatabaseMutationEvidence {
   const skipped = options.plan?.databaseImpact === false;
+  const migrations: ReleaseMigrationsAudit =
+    options.command === 'rollback'
+      ? { status: 'not-applicable', reason: 'rollback' }
+      : !options.project.database
+        ? { status: 'not-applicable', reason: 'no-database-configured' }
+        : skipped
+          ? { status: 'not-applicable', reason: 'no-database-impact' }
+          : { status: 'not-measured', reason: 'stage-not-entered' };
   return {
     mode: skipped ? 'skipped-no-impact' : 'executed',
     strategy: skipped ? 'online' : 'legacy',
@@ -201,6 +213,7 @@ function initialDatabaseEvidence(options: ReleaseOptions): DatabaseMutationEvide
     transition: null,
     seedExecuted: false,
     mutationPossible: false,
+    migrations,
   };
 }
 
@@ -413,6 +426,16 @@ export async function openReleaseRun(
     startedAt,
     progress,
   });
+  const attemptNumber =
+    options.command === 'auto' ||
+    options.command === 'deploy' ||
+    options.command === 'rollback'
+      ? await resolveNextDeployAttemptNumber({
+          runtimeRoot: layout.runtimeRoot,
+          operation: options.command === 'rollback' ? 'rollback' : 'deploy',
+          currentInvocationId: options.invocationId,
+        })
+      : undefined;
   const { runProgress, gateProgressEnvironment } = await openReleaseRunProgress(
     options,
     route.plannedStages,
@@ -424,6 +447,7 @@ export async function openReleaseRun(
     observation: resolveReleaseObservationIdentity(options.project),
     startedAt,
     attemptId,
+    attemptNumber,
     activationAttempt: ReleaseActivationAttemptSchema.parse({
       invocationId: options.invocationId ?? null,
       attemptId,

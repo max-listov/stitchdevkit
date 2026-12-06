@@ -34,7 +34,7 @@ test('calendar naming keeps the committed public subject on the exact final sour
   await change(
     root,
     'CHANGELOG.md',
-    '# Changelog\n\n## Unreleased\n\n- Booking dates are easier to find.\n',
+    '# Changelog\n\n## Unreleased\n\nBooking dates are easier to find.\n\n- Booking dates are easier to find.\n',
     'Booking dates are easier to find',
   );
   const work = await git(root, 'rev-parse', 'HEAD');
@@ -76,7 +76,7 @@ test('the version commit says the leading note, not the gate fix committed last'
   await change(
     root,
     'CHANGELOG.md',
-    '# Changelog\n\n## Unreleased\n\n- Card payments renew the invoice on their own,\n  without a second confirmation.\n- Booking dates are easier to find.\n',
+    '# Changelog\n\n## Unreleased\n\nCard payments renew the invoice on their own, without a second confirmation.\n\n- Card payments renew the invoice on their own,\n  without a second confirmation.\n- Booking dates are easier to find.\n',
     'Card payments renew the invoice on their own',
   );
   await change(root, 'src/index.ts', 'export const value = 3;\n', 'docs: fix typo');
@@ -141,20 +141,42 @@ test('historical naming source and a forged source trailer never become public w
   ).toEqual({ status: 'unavailable', reason: 'invalid-source' });
 });
 
+test('the version commit prefers the plain-text changelog summary over the first bullet', async () => {
+  const { root } = await repository();
+  await prepare(root);
+  await change(
+    root,
+    'CHANGELOG.md',
+    '# Changelog\n\n## Unreleased\n\nAutomatic invoice renewal without a second checkout prompt.\n\n- Update webhook handler for recurring card payments.\n',
+    'feat: billing',
+  );
+  await change(root, 'src/index.ts', 'export const value = 3;\n', 'docs: fix typo');
+  const named = await prepare(root);
+  expect(await git(root, 'log', '-1', '--format=%s', named.sha)).toBe(
+    'Automatic invoice renewal without a second checkout prompt',
+  );
+});
+
 test.each(['', '\u200bhidden', 'x'.repeat(513)])(
   'calendar naming rejects an invalid work subject instead of promoting its trailer: %p',
   async (subject) => {
     const { root } = await repository();
     await prepare(root);
     await Bun.write(path.join(root, 'src/index.ts'), 'export const value = 2;\n');
-    /* Notes in prose name no leading item, so the subject is the only candidate and it is invalid. */
+    /* Notes under a subheading carry neither a leading summary nor a leading bullet, so the subject is the only candidate and it is invalid. */
     await Bun.write(
       path.join(root, 'CHANGELOG.md'),
-      '# Changelog\n\n## Unreleased\n\nA delivery change.\n',
+      '# Changelog\n\n## Unreleased\n\n### Notes\n\nA delivery change.\n',
     );
     await git(root, 'add', 'src/index.ts', 'CHANGELOG.md');
     await git(root, 'commit', '--quiet', '--allow-empty-message', '-m', subject);
-    const named = await prepare(root);
+    const named = await prepareProductReleaseVersion({
+      repositoryRoot: root,
+      branch: 'main',
+      admitNaming: admitEverySource,
+      unit: { ...calendarUnit, summaryPolicy: 'optional' },
+      now,
+    });
     expect(await git(root, 'show', '--no-patch', '--format=%s', named.sha)).toBe(
       'chore(release): version fixture-app 2026.09.24.2',
     );
@@ -197,7 +219,7 @@ describe('a release names itself before it is gated', () => {
     await prepare(root);
     await Bun.write(
       path.join(root, 'CHANGELOG.md'),
-      '# Changelog\n\n## Unreleased\n\n- The value is two now.\n\n## 2026.09.24.1 — 2026-09-24\n\n- First delivery of the fixture.\n',
+      '# Changelog\n\n## Unreleased\n\nThe value is two now.\n\n- The value is two now.\n\n## 2026.09.24.1 — 2026-09-24\n\nFirst delivery of the fixture.\n\n- First delivery of the fixture.\n',
     );
     await git(root, 'add', 'CHANGELOG.md');
     await change(root, 'src/index.ts', 'export const value = 2;\n', 'feat: two');
@@ -217,7 +239,7 @@ describe('a release names itself before it is gated', () => {
       JSON.parse(await readFile(path.join(root, 'package.json'), 'utf8')).version,
     ).toBe('2026.09.24.2');
     expect(await readFile(path.join(root, 'CHANGELOG.md'), 'utf8')).toContain(
-      '## 2026.09.24.2 — 2026-09-24\n\n- The value is two now.',
+      '## 2026.09.24.2 — 2026-09-24\n\nThe value is two now.\n\n- The value is two now.',
     );
     expect(await git(origin, 'rev-parse', 'refs/heads/main')).toBe(head);
     expect(await git(origin, 'rev-parse', 'v2026.09.24.2^{commit}')).toBe(head);
@@ -240,7 +262,7 @@ describe('a release names itself before it is gated', () => {
     );
     await Bun.write(
       path.join(root, 'CHANGELOG.md'),
-      '# Changelog\n\n## Unreleased\n\n- The value is two now.\n\n## 2026.09.24.1 — 2026-09-24\n\n- First delivery of the fixture.\n',
+      '# Changelog\n\n## Unreleased\n\nThe value is two now.\n\n- The value is two now.\n\n## 2026.09.24.1 — 2026-09-24\n\nFirst delivery of the fixture.\n\n- First delivery of the fixture.\n',
     );
     await git(
       root,

@@ -1,10 +1,11 @@
 import path from 'node:path';
 import type { z } from 'zod';
 import { canonicalDigest } from '../../../src/index.ts';
+import type { ReleaseActor, ReleaseAttemptNumber } from '../../../src/release-actor.ts';
 import { ReleasePublicationIdentitySchema } from '../contract/observation.ts';
+import type { ObservationJournalRecord } from '../node/observation/observation-event-input.ts';
 import {
   appendObservationEvent,
-  type ObservationJournalRecord,
   readObservationEventById,
 } from '../node/observation/observation-journal.ts';
 import type { ProductPublication } from '../product/product-release-contract.ts';
@@ -109,6 +110,8 @@ export interface PublicationRunDeclaration {
   plannedStages: string[];
   evidence?: z.input<typeof PublicationEvidenceSchema>;
   releaseIntent?: ReleaseIntentDeclaration;
+  actor?: ReleaseActor;
+  attemptNumber?: ReleaseAttemptNumber;
 }
 
 export function publicationEvent(input: {
@@ -164,6 +167,10 @@ export function publicationEvent(input: {
       durationMs: input.transition.durationMs ?? null,
       ...(input.transition.detail ? { detail: input.transition.detail } : {}),
       ...(input.run.releaseIntent ? { releaseIntent: input.run.releaseIntent } : {}),
+      ...(input.run.actor ? { actor: input.run.actor } : {}),
+      ...(input.run.attemptNumber !== undefined
+        ? { attemptNumber: input.run.attemptNumber }
+        : {}),
       evidence: input.run.evidence ?? { ci: null, release: null },
     },
   });
@@ -344,6 +351,10 @@ async function supersedeStaleRunningPublications(input: {
         ...(stale.productRelease ? { productRelease: stale.productRelease } : {}),
         ...(stale.releaseContent ? { releaseContent: stale.releaseContent } : {}),
         ...(stale.releaseIntent ? { releaseIntent: stale.releaseIntent } : {}),
+        ...(stale.actor ? { actor: stale.actor } : {}),
+        ...(stale.attemptNumber !== undefined
+          ? { attemptNumber: stale.attemptNumber }
+          : {}),
         evidence: stale.evidence,
       },
       transition: {

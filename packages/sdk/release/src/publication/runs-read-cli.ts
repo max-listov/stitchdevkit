@@ -32,7 +32,7 @@ export async function runPublicationRunsRead(input: {
     write(query.head);
     return 0;
   }
-  const { root, format, limit, version, projectId, tail } = query;
+  const { root, format, limit, maxBytes, version, projectId, tail } = query;
   /*
    * A question about the ledger is answered by the ledger, not by whichever page
    * came back. Asking for a version used to mean reading the first page and
@@ -60,7 +60,7 @@ export async function runPublicationRunsRead(input: {
     );
     return search.complete ? 0 : 2;
   }
-  const page = await readPublicationRunsFromTail(tail, true);
+  const page = await readPublicationRunsFromTail(tail, { strict: true, maxBytes });
   write(
     format === 'json'
       ? JSON.stringify(page)
@@ -68,14 +68,16 @@ export async function runPublicationRunsRead(input: {
         ? `the cursor needs a replay (${page.reason}); start without --cursor`
         : page.status === 'expired-cursor'
           ? `the cursor has expired; the oldest available is ${page.firstAvailableCursor ?? 'none'}; start without --cursor`
-          : [
-              ...(page.runs.length === 0 && page.complete
-                ? [
-                    'no publication runs recorded — a run is written by the pipeline that publishes it',
-                  ]
-                : page.runs.map(describePublicationRun)),
-              describePublicationPageBound(page),
-            ].join('\n'),
+          : page.status === 'oversized'
+            ? `the publication page exceeds --max-bytes (${page.observedBytes} > ${page.maxBytes} bytes${page.cursor ? ` at ${page.cursor}` : ''}); increase --max-bytes`
+            : [
+                ...(page.runs.length === 0 && page.complete
+                  ? [
+                      'no publication runs recorded — a run is written by the pipeline that publishes it',
+                    ]
+                  : page.runs.map(describePublicationRun)),
+                describePublicationPageBound(page),
+              ].join('\n'),
   );
   return 0;
 }

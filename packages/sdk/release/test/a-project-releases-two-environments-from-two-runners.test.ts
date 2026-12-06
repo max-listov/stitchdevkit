@@ -7,7 +7,7 @@ import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { sha256Hex } from '../../src/canonical-json.ts';
 import { assertArtifactRootSafe, buildReleaseArtifact } from '../src/artifact/bundle.ts';
 import { assertRunnerEntrypointInsideProject } from '../src/artifact/project-containment.ts';
-import { WireKitProjectIdSchema } from '../src/contract/wire-kit.ts';
+import { WireKitProjectIdSchema } from '../src/contract/wire-service-contract.ts';
 import { deploymentProcessPrefix } from '../src/managed-application/application-role.ts';
 import {
   inspectManagedApplicationFirstHost,

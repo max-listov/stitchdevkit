@@ -2,10 +2,12 @@ import { z } from 'zod';
 import { Sha256HexSchema } from '../../../../src/wire-primitives.ts';
 import { ReleaseObservationIdentitySchema } from '../../contract/observation.ts';
 import {
+  NodeReleaseLiveLogCursorSchema,
   NodeReleaseLogCursorSchema,
   NodeReleaseLogReferenceSchema,
   NodeReleaseObservationCursorSchema,
   NodeReleaseReceiptReferenceSchema,
+  ReleaseLiveLogReferenceSchema,
 } from './read-cursors.ts';
 
 /**
@@ -43,6 +45,9 @@ export const NodeReleaseArtifactRelocationSchema = z.strictObject({
   toNodeCursor: NodeReleaseObservationCursorSchema,
   origin: NodeReleaseArtifactOriginSchema,
 });
+export type NodeReleaseArtifactRelocation = z.infer<
+  typeof NodeReleaseArtifactRelocationSchema
+>;
 
 export const NodeReleaseReceiptReadInputSchema = z.strictObject({
   reference: NodeReleaseReceiptReferenceSchema,
@@ -61,3 +66,13 @@ export const NodeReleaseLogReadInputSchema = z.strictObject({
   maxLines: z.number().int().min(1).max(MAX_RELEASE_LOG_SLICE_LINES).default(100),
 });
 export type NodeReleaseLogReadInput = z.input<typeof NodeReleaseLogReadInputSchema>;
+
+export const NodeReleaseLiveLogReadInputSchema = z.strictObject({
+  reference: ReleaseLiveLogReferenceSchema,
+  after: NodeReleaseLiveLogCursorSchema.nullable().default(null),
+  maxBytes: z.number().int().min(256).max(MAX_RELEASE_LOG_SLICE_BYTES).default(32_768),
+  maxLines: z.number().int().min(1).max(MAX_RELEASE_LOG_SLICE_LINES).default(100),
+});
+export type NodeReleaseLiveLogReadInput = z.input<
+  typeof NodeReleaseLiveLogReadInputSchema
+>;

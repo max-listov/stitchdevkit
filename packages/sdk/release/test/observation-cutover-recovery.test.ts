@@ -20,10 +20,8 @@ import {
   ObservationCutoverRecoveryPreviewSchema,
   ObservationCutoverRecoveryResultSchema,
 } from '../src/node/observation/cutover/observation-cutover-recovery-contract.ts';
-import {
-  appendObservationEvent,
-  ObservationJournalRecordSchema,
-} from '../src/node/observation/observation-journal.ts';
+import { ObservationJournalRecordSchema } from '../src/node/observation/observation-event-input.ts';
+import { appendObservationEvent } from '../src/node/observation/observation-journal.ts';
 import {
   ObservationSourceRecordSchema,
   observationSourceEvidence,
@@ -32,7 +30,7 @@ import { createNodeReleaseObservationExporter } from '../src/node/observation/re
 import { digest } from '../src/node/observation/release-identity.ts';
 import { IndexStateSchema } from '../src/node/observation/release-state-schema.ts';
 import { verifyNodeSourceEvidence } from '../src/node/observation/source-evidence-verification.ts';
-import { ReleaseLifecycleEventSchema } from '../src/release/lifecycle-events.ts';
+import { ReleaseLifecycleEventSchema } from '../src/release/lifecycle-events-contract.ts';
 import { createIdentityCutoverFixture } from './fixtures/identity-cutover.ts';
 
 function event(

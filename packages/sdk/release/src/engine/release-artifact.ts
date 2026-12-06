@@ -13,6 +13,7 @@ import {
   ArtifactGateReceiptSchema,
   judgeArtifactGateReceipt,
 } from '../artifact/artifact-gate-receipt.ts';
+import type { ArtifactIdentity } from '../artifact/artifact-identity-contract.ts';
 import {
   isNestedWithinDeclaredDirectories,
   normalizeArtifactPosixPath,
@@ -23,7 +24,6 @@ import {
 } from '../artifact/artifact-symlinks.ts';
 import { gatedOutputsDigest } from '../artifact/gated-outputs.ts';
 import {
-  type ArtifactIdentity,
   type PortableArtifact,
   PortableArtifactSchema,
   packPortableArtifact,
@@ -33,7 +33,7 @@ import {
   type ArtifactSymlinkSource,
   verifyPortableArtifact,
 } from '../artifact/portable-artifact-verification.ts';
-import { RELEASE_CURRENT_LINK } from '../contract/static-site.ts';
+import { RELEASE_CURRENT_LINK } from '../contract/static-site-contract.ts';
 import { type ExecutedGateEvidence, sealed } from '../plan/gate-execution.ts';
 import { buildInputDigest, type ReleaseIdentity } from '../release/identity.ts';
 

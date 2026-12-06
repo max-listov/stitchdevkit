@@ -14,6 +14,7 @@ import {
 } from '../engine/command.ts';
 import { finishReleaseProgress } from '../progress/attempt-finished.ts';
 import type { ReleaseProgress } from '../progress/progress-stream.ts';
+import { resolveReleaseActor } from '../release/actor-resolve.ts';
 import { assertReleaseConfigurationCommitted } from '../release/configuration-commit.ts';
 import {
   describeJournalRecord,
@@ -70,6 +71,9 @@ export async function executeDeployRelease(
   progress: ReleaseProgress,
 ): Promise<ReleaseCommandResult | null> {
   const { invocationId } = request;
+  const actor = resolveReleaseActor(
+    request.actor ? { explicit: request.actor } : undefined,
+  );
   progress.emit({
     kind: 'attempt.started',
     command: request.rollbackSha ? 'rollback' : 'deploy',
@@ -156,6 +160,7 @@ export async function executeDeployRelease(
       startedAt,
       error,
       invocationId,
+      actor,
       observation: resolveReleaseObservationIdentity(config.project),
       targetBindingStrategy: config.project.processActivation.targetBindingStrategy,
     });
@@ -220,7 +225,7 @@ export async function executeDeployRelease(
   let cause: unknown;
   try {
     result = request.rollbackSha
-      ? await rollbackProject(config, request.rollbackSha, undefined, invocationId)
+      ? await rollbackProject(config, request.rollbackSha, undefined, invocationId, actor)
       : await deployProject(config, deploymentRequest, undefined, {
           started: (release) => {
             plannedSourceSha = release.sha;
@@ -252,6 +257,7 @@ export async function executeDeployRelease(
       error,
       mirror: mirrorOutcome,
       invocationId,
+      actor,
       observation: resolveReleaseObservationIdentity(config.project),
       targetBindingStrategy: config.project.processActivation.targetBindingStrategy,
     });

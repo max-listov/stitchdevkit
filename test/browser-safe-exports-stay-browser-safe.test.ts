@@ -27,12 +27,13 @@ const BROWSER_SAFE_EXPORTS: readonly string[] = [
   './primitives',
   './release-transition',
   './release/artifacts/browser',
+  './release/contracts',
   './quality/backlog/browser',
   './quality/requirements',
 ];
 
 /** Only pure, browser-compatible bare specifiers may enter a browser-safe import graph. */
-const ALLOWED_BROWSER_BARE_SPECIFIERS = new Set(['zod', 'yaml', 'stitchkit/primitives']);
+const ALLOWED_BROWSER_BARE_SPECIFIERS = new Set(['zod', 'yaml']);
 
 export interface BrowserGraphViolation {
   file: string;
@@ -169,12 +170,17 @@ describe('browser-safe exports stay browser-safe', () => {
         `import { canonicalDigest } from ${resolveEntry('stitchdevkit/canonical-json-web')};`,
         `import { compareSemanticVersions, GitShaSchema, parseEpochJournal, PassportRepositoryIdentitySchema } from ${resolveEntry('stitchdevkit/primitives')};`,
         `import { describeReleaseTransition, ReleaseTransitionSchema } from ${resolveEntry('stitchdevkit/release-transition')};`,
-        `import { assertReleaseContentIdentity, assertReleaseContentNotes, ChangelogIssueSchema, ChangelogReadError, ChangelogSectionSchema, readChangelogSections, ReleaseContentDeclarationSchema, ReleaseContentSchema, ReleaseTaskSchema, ReleaseTasksSchema, ReleaseUnitContentSchema } from ${resolveEntry('stitchdevkit/release/artifacts/browser')};`,
+        `import { assertReleaseContentIdentity, assertReleaseContentNotes, ChangelogIssueSchema, ChangelogReadError, ChangelogSectionSchema, readChangelogSections, ReleaseContentDeclarationSchema, ReleaseContentSchema, ReleaseTaskSchema, ReleaseTasksSchema, ReleaseUnitContentSchema, rewriteChangelogRelativeLinks, validatePublicChangelogSection } from ${resolveEntry('stitchdevkit/release/artifacts/browser')};`,
+        `import { NodeReleaseObservationPageSchema, NodeTargetsReadResultSchema, PublicationCursorSchema, PublicationRunsPageSchema, verifyNodeSourceEvidence, verifyReleaseReceiptEvidence, verifyReleaseReceiptEvidenceWeb } from ${resolveEntry('stitchdevkit/release/contracts')};`,
         `import { documentVocabulary, inspectTaskRelationGraph, PARTICIPANT_ROLES, ParticipantModelSchema, PassportCatalogSchema, PassportSchema, readTaskRelations, readTaskWaitingOn, RelationGraphIssueSchema, relationDocumentId, RESEARCH_HEADER_FIELDS, ResearchKindSchema, ResearchStatusSchema, ResearchTakeSchema, sessionNameOf, TASK_WAITING_ON_CONFORMANCE, TaskFootprintPathSchema, TaskFootprintSchema, TaskRelationIssueSchema, TaskRelationSchema } from ${resolveEntry('stitchdevkit/quality/backlog/browser')};`,
         `import { readReleaseRequirements, RELEASE_REQUIREMENTS_CONFORMANCE, ReleaseRequirementSchema } from ${resolveEntry('stitchdevkit/quality/requirements')};`,
         '',
         'export function verifyInBrowser() {',
         "  const changelog = readChangelogSections('## 1.0.0 — 2026-11-28\\n\\n- Initial release\\n');",
+        "  const publicCheck = validatePublicChangelogSection({ markdown: '# Changelog\\n\\n## 1.0.0 — 2026-11-28\\n\\nInitial public release summary.\\n\\n### Added\\n\\n- Add [guide](./GUIDE.md).\\n', version: '1.0.0' });",
+        "  const rewritten = rewriteChangelogRelativeLinks('See [guide](./GUIDE.md).', { repository: 'example/app', ref: 'v1.0.0' });",
+        "  const pubOversized = PublicationRunsPageSchema.parse({ status: 'oversized', schema: 'publication-runs/v2', maxBytes: 128, observedBytes: 256, cursor: null });",
+        "  const cursorOk = PublicationCursorSchema.safeParse('v1-00000000000000000001').success;",
         "  const passport = PassportCatalogSchema.parse({ schemaVersion: 1, identity: { repositoryId: 'example/app', policy: 'public-source' } });",
         "  const relations = readTaskRelations('related:\\n  - 2026-11-28-sample.md\\n');",
         "  const graph = inspectTaskRelationGraph({ documents: [{ repository: 'example/app', file: 'docs/backlog/planned/2026-11-28-a.md', kind: 'task', relations: relations.entries }], completeRepositories: ['example/app'] });",
@@ -187,6 +193,10 @@ describe('browser-safe exports stay browser-safe', () => {
         "  const epoch = parseEpochJournal('# invalid', '2026-11-28-prod.md', documentVocabulary('en'));",
         '  return {',
         '    changelogVersions: changelog.map((section) => section.version),',
+        '    publicChangelogOk: publicCheck.ok,',
+        "    rewrittenHasBlob: rewritten.includes('https://github.com/example/app/blob/v1.0.0/GUIDE.md'),",
+        '    pubOversizedStatus: pubOversized.status,',
+        '    cursorOk,',
         '    passportRepo: passport.identity.repositoryId,',
         '    rolesCount: PARTICIPANT_ROLES.length,',
         "    sessionName: sessionNameOf('node-a:worker'),",
@@ -226,6 +236,11 @@ describe('browser-safe exports stay browser-safe', () => {
         '      typeof ResearchStatusSchema.safeParse,',
         '      typeof ResearchTakeSchema.safeParse,',
         '      typeof ReleaseRequirementSchema.safeParse,',
+        '      typeof NodeReleaseObservationPageSchema.safeParse,',
+        '      typeof NodeTargetsReadResultSchema.safeParse,',
+        '      typeof verifyNodeSourceEvidence,',
+        '      typeof verifyReleaseReceiptEvidence,',
+        '      typeof verifyReleaseReceiptEvidenceWeb,',
         '    ].every((kind) => kind === "function"),',
         '  };',
         '}',
@@ -274,6 +289,10 @@ describe('browser-safe exports stay browser-safe', () => {
     expect(typeof rawResult).toBe('string');
     expect(JSON.parse(String(rawResult))).toEqual({
       changelogVersions: ['1.0.0'],
+      publicChangelogOk: true,
+      rewrittenHasBlob: true,
+      pubOversizedStatus: 'oversized',
+      cursorOk: true,
       passportRepo: 'example/app',
       rolesCount: 6,
       sessionName: 'worker',

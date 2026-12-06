@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { GitShaSchema, Sha256HexSchema, UtcInstantSchema } from '../../../src/index.ts';
-import { ArtifactIdentitySchema } from '../artifact/hermetic-artifact.ts';
+import { ArtifactIdentitySchema } from '../artifact/artifact-identity-contract.ts';
 import { DeploymentRouteCheckpointSchema } from '../node/route/schema.ts';
 import { ComponentReleasePlanSchema } from '../plan/component-plan-contract.ts';
 import {

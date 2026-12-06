@@ -2,10 +2,8 @@ import path from 'node:path';
 import { z } from 'zod';
 import { AbsolutePathSchema } from '../../../src/absolute-path.ts';
 import { GitShaSchema, Sha256HexSchema } from '../../../src/index.ts';
-import {
-  assertBindingRoot,
-  ReleaseProcessBindingMapSchema,
-} from '../process/process-binding.ts';
+import { ReleaseProcessBindingMapSchema } from '../process/process-binding.ts';
+import { assertBindingRoot } from '../process/process-binding-runtime.ts';
 
 const OutputPathSchema = z
   .string()

@@ -221,7 +221,7 @@ describe('a release names itself before it is gated', () => {
     await change(
       root,
       'CHANGELOG.md',
-      '# Changelog\n\n## Unreleased\n\n- A delivery change.\n',
+      '# Changelog\n\n## Unreleased\n\nA delivery change in the fixture.\n\n- A delivery change.\n',
       'docs: notes',
     );
     const head = await git(root, 'rev-parse', 'HEAD');

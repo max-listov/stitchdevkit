@@ -9,10 +9,8 @@ import {
   type HostAppsIdentityCutoverReceipt,
   HostAppsIdentityCutoverReceiptSchema,
 } from '../../../host-apps/identity-cutover-contract.ts';
-import {
-  type ObservationJournalRecord,
-  readObservationJournal,
-} from '../observation-journal.ts';
+import type { ObservationJournalRecord } from '../observation-event-input.ts';
+import { readObservationJournal } from '../observation-journal.ts';
 import type { ObservationSourceRecord } from '../observation-source-evidence.ts';
 import { digest, identityKey } from '../release-identity.ts';
 import type {

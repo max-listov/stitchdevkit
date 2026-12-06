@@ -1,7 +1,7 @@
 import { canonicalJson } from '../../../src/index.ts';
 import type { ComponentReleasePlan } from '../plan/component-plan-contract.ts';
 import type { ProcessActivationEvidence } from '../process/process-activation.ts';
-import { assertBindingRoot } from '../process/process-binding.ts';
+import { assertBindingRoot } from '../process/process-binding-runtime.ts';
 import { assertRuntimeGeneration } from '../runtime/generation.ts';
 import { readRuntimeGenerationInventory } from '../runtime/generation-read.ts';
 import { createReleaseLayout } from './layout.ts';

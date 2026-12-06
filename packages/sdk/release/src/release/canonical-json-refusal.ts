@@ -1,5 +1,18 @@
 import { CanonicalJsonError } from 'stitchkit/primitives';
+import {
+  CanonicalJsonLimitError,
+  type CanonicalJsonRefusal,
+} from '../../../src/canonical-serialization.ts';
 import { canonicalDigest, canonicalJson } from '../../../src/index.ts';
+
+function canonicalJsonErrorOf(
+  error: unknown,
+): { reason: CanonicalJsonRefusal; message: string } | null {
+  if (error instanceof CanonicalJsonLimitError || error instanceof CanonicalJsonError) {
+    return { reason: error.reason, message: error.message };
+  }
+  return null;
+}
 
 /**
  * Contextual refusal for canonical JSON limit failures during release stages.
@@ -41,10 +54,11 @@ export function canonicalJsonForRelease(
   try {
     return canonicalJson(value);
   } catch (error) {
-    if (error instanceof CanonicalJsonError) {
+    const canonical = canonicalJsonErrorOf(error);
+    if (canonical !== null) {
       throw new ReleaseCanonicalJsonRefusal({
-        reason: error.reason,
-        detail: error.message,
+        reason: canonical.reason,
+        detail: canonical.message,
         subject: context.subject,
         stage: context.stage ?? null,
         cause: error,
@@ -61,10 +75,11 @@ export function canonicalDigestForRelease(
   try {
     return canonicalDigest(value);
   } catch (error) {
-    if (error instanceof CanonicalJsonError) {
+    const canonical = canonicalJsonErrorOf(error);
+    if (canonical !== null) {
       throw new ReleaseCanonicalJsonRefusal({
-        reason: error.reason,
-        detail: error.message,
+        reason: canonical.reason,
+        detail: canonical.message,
         subject: context.subject,
         stage: context.stage ?? null,
         cause: error,
@@ -92,10 +107,11 @@ export function wrapReleaseCanonicalJsonError(
       cause: error,
     });
   }
-  if (error instanceof CanonicalJsonError) {
+  const canonical = canonicalJsonErrorOf(error);
+  if (canonical !== null) {
     return new ReleaseCanonicalJsonRefusal({
-      reason: error.reason,
-      detail: error.message,
+      reason: canonical.reason,
+      detail: canonical.message,
       subject: context.subject ?? 'release payload',
       stage: context.stage,
       cause: error,

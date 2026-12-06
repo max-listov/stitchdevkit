@@ -255,7 +255,12 @@ function nodeCapabilityIds(
     'release-log-follow',
     ...(profile.observationService ? ['declared-node-observation'] : []),
     ...(residentReadInstalled
-      ? ['resident-node-read', HOST_APPS_PRESENTATION_ASSET_READ, NODE_DEV_STANDS_READ]
+      ? [
+          'resident-node-read',
+          HOST_APPS_PRESENTATION_ASSET_READ,
+          NODE_DEV_STANDS_READ,
+          'node-release-live-log-read',
+        ]
       : []),
     ...(profile.runtimeOwnerService ? ['declared-runtime-owner'] : []),
     ...(profile.consumerUpdateIssuer ? ['declared-consumer-update-authority'] : []),

@@ -2,11 +2,7 @@ import { z } from 'zod';
 import { ReleaseObservationIdentitySchema } from './observation.ts';
 import { DeploymentRouteLoggingPolicySchema } from './route-logging.ts';
 import { RoutePathPrefixSchema } from './route-path-prefix.ts';
-import {
-  StaticServingSchema,
-  servedDirectory,
-  servedDirectoryUrl,
-} from './static-site.ts';
+import { StaticServingSchema } from './static-site-contract.ts';
 
 const IdentifierSchema = z.string().regex(/^[a-z0-9-]+$/);
 const DomainSchema = z.string().regex(/^(?:\*\.)?[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$/);
@@ -206,20 +202,6 @@ export function routeListeners(
         { port: 80, tls: false },
         { port: 443, tls: true },
       ];
-}
-
-/**
- * Where a sealed route leads on the node that holds its deployment at `runtimeRoot`, as one URL:
- * the loopback upstream, or the directory the node serves.
- */
-export function runtimeRouteDestination(
-  route: RuntimeRoute,
-  runtimeRoot: string,
-): string {
-  if (route.serving)
-    return servedDirectoryUrl(servedDirectory(runtimeRoot, route.serving));
-  if (route.upstream === undefined) throw new Error(`route ${route.id} leads nowhere`);
-  return route.upstream;
 }
 
 export const HostRouteDeclarationSchema = RuntimeRouteSchema.safeExtend({

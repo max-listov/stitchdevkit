@@ -1,6 +1,9 @@
 import { z } from 'zod';
-import { WireKitServiceSchema } from '../../contract/wire-kit.ts';
-import { WireServiceSchema, wireServiceRefusals } from '../../contract/wire-service.ts';
+import { wireServiceRefusals } from '../../contract/wire-service.ts';
+import {
+  WireKitServiceSchema,
+  WireServiceSchema,
+} from '../../contract/wire-service-contract.ts';
 
 /**
  * A Wire service a managed application serves, declared as what the application owns and nothing the

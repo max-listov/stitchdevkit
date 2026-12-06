@@ -73,8 +73,14 @@ export const DEVKIT_ASSETS: NodeSignedAssets = {
     });
   },
   directory: () => RELEASE_ASSETS_DIRECTORY,
-  notes: ({ root, version, directory }) =>
-    releaseNotes({ root, version, assetsDirectory: directory }),
+  notes: ({ root, version, tag, directory }) =>
+    releaseNotes({
+      root,
+      version,
+      tag,
+      repository: PUBLIC_RELEASE_REPOSITORY,
+      assetsDirectory: directory,
+    }),
   verify: verifyUnderPinnedKey,
 };
 
@@ -84,6 +90,7 @@ export const DEVKIT_LIBRARY: LibraryReleaseDeclaration = {
   stageEntry: 'scripts/release/stage.ts',
   tags: [{ prefix: 'v', packages: [{ name: PACKAGE_NAME }], latest: true }],
   tagMessage: (tag) => `StitchDevKit ${tag.version}`,
+  releaseTitle: ({ version }) => `StitchDevKit v${version}`,
   tagRefusal: ({ root, version }) => releaseDisciplineRefusal(root, version),
   proofs: [CLEAN_RUNNER, NODE_GATE],
   assets: DEVKIT_ASSETS,

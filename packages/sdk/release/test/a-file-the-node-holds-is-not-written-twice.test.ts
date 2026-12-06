@@ -2,8 +2,8 @@ import { expect, test } from 'bun:test';
 import { cp, mkdir, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
+import { ARTIFACT_TARGET_ANY } from '../src/artifact/artifact-identity-contract.ts';
 import {
-  ARTIFACT_TARGET_ANY,
   artifactFilesHeld,
   computeArtifactIdentity,
 } from '../src/artifact/hermetic-artifact.ts';

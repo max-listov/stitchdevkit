@@ -1,7 +1,8 @@
 import { z } from 'zod';
 import { GitShaSchema, UtcInstantSchema } from '../../../../src/index.ts';
 import { ReleaseObservationIdentitySchema } from '../../contract/observation.ts';
-import { RuntimeRouteSchema, runtimeRouteDestination } from '../../contract/routing.ts';
+import { RuntimeRouteSchema } from '../../contract/routing.ts';
+import { runtimeRouteDestination } from '../../contract/static-site.ts';
 import {
   type HostAppsCatalog,
   HostAppsCatalogSchema,

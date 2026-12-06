@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { ProductVersionStrategySchema } from '../product/product-version.ts';
+import { ReleaseSummaryPolicySchema } from './changelog-summary.ts';
 
 export const ReleaseUnitKeySchema = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/);
 export const ReleaseRelativeFileSchema = z
@@ -31,6 +32,11 @@ const ReleaseUnitBaseSchema = z.strictObject({
     .refine((values) => new Set(values).size === values.length),
   zeroMajorBreaking: z.enum(['minor', 'major']).optional(),
   versionStrategy: ProductVersionStrategySchema.optional(),
+  /**
+   * Whether the release gate requires a leading plain-text summary paragraph in `changelog`.
+   * Absent defaults to `'required'` across the fleet; set `'optional'` to opt out per unit.
+   */
+  summaryPolicy: ReleaseSummaryPolicySchema.optional(),
 });
 
 /**

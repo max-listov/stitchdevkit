@@ -6,7 +6,7 @@ import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { StageLog } from '../src/engine/stage-log.ts';
 import { appendObservationEvent } from '../src/node/observation/observation-journal.ts';
 import { MAX_RELEASE_LOG_SLICE_BYTES } from '../src/node/read/read-inputs.ts';
-import { ReleaseLifecycleEventSchema } from '../src/release/lifecycle-events.ts';
+import { ReleaseLifecycleEventSchema } from '../src/release/lifecycle-events-contract.ts';
 import { createReleaseLogArtifactReader } from '../src/release/log-artifact.ts';
 import {
   MAX_RELEASE_LOG_ARTIFACT_BYTES,

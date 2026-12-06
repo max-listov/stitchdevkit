@@ -6,7 +6,7 @@ import { createPm2Supervisor } from '../../src/adapters/index.ts';
 import type { ReleaseProcessContext } from '../../src/contract/adapters.ts';
 import { defineReleaseProject } from '../../src/contract/project.ts';
 import { resolveProcessWireServices } from '../../src/contract/wire-kit.ts';
-import type { WireService } from '../../src/contract/wire-service.ts';
+import type { WireService } from '../../src/contract/wire-service-contract.ts';
 import { hashOutputTrees } from '../../src/engine/candidate.ts';
 import { hostAppsPlatformPaths } from '../../src/host-apps/paths.ts';
 import { HostAppsProfileSchema } from '../../src/host-apps/profile.ts';

@@ -3,7 +3,10 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
 import { orNullWhenAbsent } from '../../../src/fs-presence.ts';
-import { RELEASE_CURRENT_LINK, StaticServingSchema } from '../contract/static-site.ts';
+import {
+  RELEASE_CURRENT_LINK,
+  StaticServingSchema,
+} from '../contract/static-site-contract.ts';
 import { RUNTIME_MANIFEST_RELATIVE_PATH } from '../engine/owned-release-paths.ts';
 import { effectiveNginxServers } from '../node/nginx/nginx-effective-logging.ts';
 

@@ -34,6 +34,7 @@ export async function installedNodeReadHandlers(input: {
   const exporter = createNodeReleaseObservationExporter({
     catalogFile,
     stateRoot: path.join(path.dirname(profile.stateRoot), 'node-release-observation'),
+    nodeId: profile.nodeId,
   });
   const { lifetime } = input;
   const devStandsCache = createDevStandsReadCache({ signal: lifetime });
@@ -73,6 +74,14 @@ export async function installedNodeReadHandlers(input: {
     log: async (request) => {
       await exporter.reconcile(lifetime);
       return exporter.readLog(request, lifetime);
+    },
+    liveLog: async (request) => {
+      const first = await exporter.readLiveLog(request, lifetime);
+      if (first.status === 'denied' && first.reason === 'unknown-reference') {
+        await exporter.reconcile(lifetime);
+        return exporter.readLiveLog(request, lifetime);
+      }
+      return first;
     },
   };
   return { handlers, profile };

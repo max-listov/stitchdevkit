@@ -1,8 +1,6 @@
 import { z } from 'zod';
-import {
-  type ArtifactIdentity,
-  artifactTargetMismatch,
-} from '../artifact/hermetic-artifact.ts';
+import type { ArtifactIdentity } from '../artifact/artifact-identity-contract.ts';
+import { artifactTargetMismatch } from '../artifact/hermetic-artifact.ts';
 import { resolveBuildMode } from '../build/build-mode.ts';
 import {
   BUILD_ENFORCEMENT_PLATFORM,

@@ -222,7 +222,7 @@ for (const kind of ['full', 'selective', 'calendar'])
       );
       await Bun.write(
         path.join(fixture.projectRoot, 'CHANGELOG.md'),
-        '# Changelog\n\n## 2026.10.23.1\n\n- First delivery.\n',
+        '# Changelog\n\n## 2026.10.23.1\n\nFirst delivery of the fixture.\n\n- First delivery.\n',
       );
       await git(fixture.projectRoot, 'add', 'package.json', 'CHANGELOG.md');
       await git(
@@ -239,7 +239,7 @@ for (const kind of ['full', 'selective', 'calendar'])
       });
       await Bun.write(
         path.join(fixture.projectRoot, 'CHANGELOG.md'),
-        '# Changelog\n\n## Unreleased\n\n- Booking dates are easier to find.\n',
+        '# Changelog\n\n## Unreleased\n\nBooking dates are easier to find.\n\n- Booking dates are easier to find.\n',
       );
       await Bun.write(
         path.join(fixture.projectRoot, 'scripts/public-work.ts'),

@@ -2,6 +2,7 @@ import { ChangelogReadError } from '../changelog/changelog-error.ts';
 import { readReleaseTasks } from '../changelog/changelog-release-tasks.ts';
 import type { ChangelogIssue, ChangelogSection } from './changelog-contract.ts';
 import { ChangelogSectionSchema } from './changelog-contract.ts';
+import { extractChangelogSummary } from './changelog-summary.ts';
 
 type Section = { value: ChangelogSection; lines: string[] };
 type Fence = { marker: string; openingLine: number; metadata: string[] | null };
@@ -30,8 +31,14 @@ export function readChangelogSections(markdown: string): ChangelogSection[] {
     ]);
   };
   const finish = () => {
-    if (current)
-      sections.push({ ...current.value, notes: current.lines.join('\n').trim() });
+    if (current) {
+      const notes = current.lines.join('\n').trim();
+      sections.push({
+        ...current.value,
+        notes,
+        summary: extractChangelogSummary(notes),
+      });
+    }
   };
 
   for (const [index, line] of markdown.replace(/\r\n?/g, '\n').split('\n').entries()) {

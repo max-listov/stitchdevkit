@@ -7,11 +7,14 @@ import { validateProcessWireServices } from '../contract/project-validation-wire
 import {
   type ResolvedWireKitService,
   resolveProcessWireKits,
-  WIRE_KIT_OUT,
-  WIRE_KIT_PROJECT_ID,
   type WireServiceProcess,
 } from '../contract/wire-kit.ts';
-import { type WireService, wireServiceRefusals } from '../contract/wire-service.ts';
+import { wireServiceRefusals } from '../contract/wire-service.ts';
+import {
+  WIRE_KIT_OUT,
+  WIRE_KIT_PROJECT_ID,
+  type WireService,
+} from '../contract/wire-service-contract.ts';
 import { readWireDescriptor } from '../node/service/wire-service-fence.ts';
 
 /** Every process that serves a Wire service, under PM2 or in a managed systemd unit. */

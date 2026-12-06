@@ -11,6 +11,7 @@ import {
   isSnapshotCommit,
   pathsDivergingFromProduction,
 } from '../product/production-forwardness.ts';
+import { resolveReleaseActor } from '../release/actor-resolve.ts';
 import { wrapReleaseCanonicalJsonError } from '../release/canonical-json-refusal.ts';
 import { assertReleaseConfigurationCommitted } from '../release/configuration-commit.ts';
 import {
@@ -37,6 +38,7 @@ import {
   readDispatcherProductionIdentity,
   readReleaseIntent,
   releaseSubject,
+  resolveAutoDeployIntent,
   withOneShotRetiredAddresses,
 } from './auto-deploy-execution.ts';
 
@@ -220,6 +222,9 @@ export async function deployProject(
   const releaseIntent = request.releaseIntentFile
     ? await readReleaseIntent(request.releaseIntentFile)
     : undefined;
+  const actor = resolveReleaseActor(
+    request.actor ? { explicit: request.actor } : undefined,
+  );
   const invocationId = request.invocationId ?? randomUUID();
   const invokedAt = new Date();
   const prewarmEvidence = request.prewarmEvidencePath
@@ -373,6 +378,7 @@ export async function deployProject(
       targetSha,
       mode: request.mode,
       invocationId,
+      actor,
       startedAt,
       orchestration,
       plan,
@@ -380,6 +386,15 @@ export async function deployProject(
       predecessorReplacements,
     });
   }
+  const effectiveReleaseIntent =
+    releaseIntent ??
+    (request.dirty
+      ? undefined
+      : await resolveAutoDeployIntent({
+          config,
+          sha: targetSha,
+          previousSha: lineageAnchorSha ?? activeSha,
+        }));
   /*
    * A project that is built where it is deployed gets its bytes here, from a clean checkout of
    * the commit, unless the caller brought them: the transport below then carries what was built
@@ -403,6 +418,7 @@ export async function deployProject(
     producerBuilds,
     artifact,
     invocationId,
+    actor,
     sha: targetSha,
     activeSha: lineageAnchorSha,
     lineageAnchorSha: lineageAnchorSha ?? undefined,
@@ -410,7 +426,7 @@ export async function deployProject(
     request,
     startedAt,
     orchestration,
-    releaseIntent,
+    releaseIntent: effectiveReleaseIntent,
     predecessorReplacements,
     replacedPaths,
     snapshot,

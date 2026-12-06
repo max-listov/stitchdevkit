@@ -280,6 +280,7 @@ describe('the options deploy accepts', () => {
     '<name>': 'backend',
     '<scope>': 'catalog',
     '<address>': '/retired/',
+    '<spec>': 'human:operator',
   };
 
   /*

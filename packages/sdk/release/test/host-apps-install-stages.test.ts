@@ -578,6 +578,7 @@ describe('the node profile keeps what the operator wrote and states what the nod
       'resident-node-read',
       'host-apps-presentation-asset-read',
       'node-dev-stands-read',
+      'node-release-live-log-read',
       'host-apps-catalog',
       'node-release-observation',
       'systemd',

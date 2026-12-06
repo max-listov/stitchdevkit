@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { AbsolutePathSchema } from '../../../src/absolute-path.ts';
 import { canonicalDigest, GitShaSchema, Sha256HexSchema } from '../../../src/index.ts';
-import { ArtifactIdentitySchema } from '../artifact/hermetic-artifact.ts';
+import { ArtifactIdentitySchema } from '../artifact/artifact-identity-contract.ts';
 import { ReleaseObservationIdentitySchema } from '../contract/observation.ts';
 import { ReleaseInvocationIdSchema } from '../engine/schema-core.ts';
 import { ReleaseNodeIdSchema } from '../node/identity.ts';

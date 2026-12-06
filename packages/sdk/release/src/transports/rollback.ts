@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { GitShaSchema, parseJsonOrNull } from '../../../src/index.ts';
+import type { ReleaseActor } from '../../../src/release-actor.ts';
 import type { ReleaseDeployConfig } from '../contract/deploy-config.ts';
 import { releaseRuntimeRoot } from '../contract/project-schema.ts';
 import { ReleaseInvocationPointerSchema } from '../engine/attempt.ts';
@@ -16,6 +17,7 @@ import { activationIsSettled } from '../engine/metadata.ts';
 import { ReleaseAttemptSchema } from '../engine/outcome-schema.ts';
 import { ReleaseInvocationIdSchema } from '../engine/schema-core.ts';
 import { activeReleaseProgress } from '../progress/progress-stream.ts';
+import { resolveReleaseActor } from '../release/actor-resolve.ts';
 import type { ReleaseCommandResult } from '../release/result-schema.ts';
 import { readReleaseEvidenceFile } from './outcome-read.ts';
 import { buildRemoteShellCommand } from './remote-shell.ts';
@@ -51,6 +53,7 @@ export async function rollbackProject(
   targetSha: string,
   executables?: { ssh?: string; scp?: string },
   invocationId: string = randomUUID(),
+  actor?: ReleaseActor,
 ): Promise<ReleaseCommandResult> {
   const startedAt = new Date();
   const ssh = executables?.ssh ?? 'ssh';
@@ -73,11 +76,13 @@ export async function rollbackProject(
   )
     throw new Error(await alreadyActiveRefusal(config, ssh, targetSha));
 
+  const resolvedActor = resolveReleaseActor(actor ? { explicit: actor } : undefined);
   const request = RollbackRequestSchema.parse({
     sha: targetSha,
     previousSha: activeSha,
     invocationId,
     attemptId: randomUUID(),
+    actor: resolvedActor,
   });
   await assertRetainedRollbackTarget(config, ssh, request);
   let invoked = false;

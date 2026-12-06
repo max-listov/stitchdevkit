@@ -1,3 +1,4 @@
+import { CHANGELOG_SUMMARY_MAX_CHARS } from '../release/changelog-summary.ts';
 import {
   describesRelease,
   headingNames,
@@ -94,9 +95,12 @@ export function returnVersionNotesToUnreleased(
   const existingParts = unreleased
     ? splitComponentParts(unreleased.body.replaceAll('\r\n', '\n'))
     : { preamble: '', parts: [] };
-  const mergedPreamble = [targetParts.preamble.trim(), existingParts.preamble.trim()]
-    .filter(Boolean)
-    .join('\n\n');
+  const targetPreamble = targetParts.preamble.trim();
+  const existingPreamble = existingParts.preamble.trim();
+  const mergedPreamble =
+    targetPreamble && existingPreamble && targetPreamble === existingPreamble
+      ? targetPreamble
+      : [targetPreamble, existingPreamble].filter(Boolean).join('\n\n');
   const mergedParts = new Map<string, { headingLine: string; bodies: string[] }>();
   for (const part of [...targetParts.parts, ...existingParts.parts]) {
     const trimmed = part.body.trim();
@@ -278,9 +282,12 @@ export function releaseNotesMissing(input: {
           ? 'This deployment serves no release yet.'
           : `Whether a deployment serves ${version} was not read.`;
   const deployment = deploymentStateSentence(version, superseded.deploymentState);
-  const lacking = input.components
-    ? ` Components without notes: ${input.components.join(', ')}.`
-    : '';
+  const lacking =
+    input.components === undefined
+      ? ''
+      : input.components.length > 0
+        ? ` Components without notes: ${input.components.join(', ')}.`
+        : ' Check-only release notes belong in the shared preamble under "## Unreleased" (component-specific "### <component>" subsections are kept for deployable releases).';
   const then = `${serving}${deployment}${lacking} Then commit, run \`devkit-verify --gate .\` on that commit and deploy again.`;
   if (section === null) return new Error(`${first}\n${then}`);
   const quoted = section.notes.split('\n');
@@ -305,7 +312,15 @@ function selectedComponentsSection(
   version: string,
   components: readonly string[],
 ): string {
-  return `## ${version} — ${dateOf(version)}\n\nPublish selected components: ${components.join(', ')}.\n\n`;
+  if (components.length === 0) {
+    return `## ${version} — ${dateOf(version)}\n\nVerify check-only release (no deployable components selected).\n\n`;
+  }
+  const inline = `Publish selected components: ${components.join(', ')}.`;
+  const body =
+    inline.length <= CHANGELOG_SUMMARY_MAX_CHARS
+      ? inline
+      : `Publish ${components.length} selected components.\n\n${components.map((component) => `- ${component}`).join('\n')}`;
+  return `## ${version} — ${dateOf(version)}\n\n${body}\n\n`;
 }
 
 /** Where a new version's section goes when no `## Unreleased` gives it a place: under the title. */

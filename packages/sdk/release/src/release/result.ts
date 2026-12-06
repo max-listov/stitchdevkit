@@ -1,4 +1,6 @@
+import type { ReleaseActor, ReleaseAttemptNumber } from '../../../src/release-actor.ts';
 import type { TargetBindingStrategy } from '../../../src/release-availability.ts';
+import type { ReleaseTimingBreakdown } from '../../../src/release-observability.ts';
 import type { ReleaseObservationIdentity } from '../contract/observation.ts';
 import { ReleaseInvocationFailure } from '../transports/invocation-failure.ts';
 import { LauncherObservationError } from '../transports/launcher-observation.ts';
@@ -9,6 +11,7 @@ import {
   ReleaseCommandResultSchema,
 } from './result-schema.ts';
 import { describePrepareCacheDecision, describeReleaseSlo } from './slo.ts';
+import { buildDeployTimingBreakdown } from './verified-release-event-contract.ts';
 
 /**
  * A fail-open observer whose work did not happen is part of the release's result, not
@@ -230,6 +233,9 @@ export function failedReleaseResult(input: {
   error: unknown;
   mirror?: MirrorOutcome | null;
   invocationId?: string | null;
+  actor?: ReleaseActor;
+  attemptNumber?: ReleaseAttemptNumber;
+  timing?: ReleaseTimingBreakdown;
   observation?: ReleaseObservationIdentity | null;
   targetBindingStrategy?: TargetBindingStrategy;
 }): ReleaseCommandResult {
@@ -277,6 +283,19 @@ export function failedReleaseResult(input: {
       : input.error instanceof Error
         ? input.error.message
         : String(input.error);
+  const actor = attempt?.actor ?? input.actor;
+  const attemptNumber = attempt?.attemptNumber ?? input.attemptNumber;
+  const timing =
+    input.timing ??
+    (attempt
+      ? buildDeployTimingBreakdown({
+          stages: attempt.stages,
+          freshVerificationDurationMs: attempt.freshVerification?.durationMs ?? 0,
+          prepareOperations: attempt.prepareOperations,
+          gateEvidence: attempt.gateEvidence,
+          ...(attempt.operatorTiming ? { operatorTiming: attempt.operatorTiming } : {}),
+        })
+      : undefined);
   return ReleaseCommandResultSchema.parse({
     schemaVersion: 4,
     command: input.command,
@@ -285,6 +304,9 @@ export function failedReleaseResult(input: {
     transport: input.transport,
     runId: null,
     invocationId: input.invocationId ?? null,
+    ...(actor ? { actor } : {}),
+    ...(attemptNumber !== undefined ? { attemptNumber } : {}),
+    ...(timing ? { timing } : {}),
     observation: input.observation ?? null,
     startedAt: input.startedAt.toISOString(),
     finishedAt: finishedAt.toISOString(),

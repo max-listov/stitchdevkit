@@ -1,5 +1,6 @@
 import type { z } from 'zod';
-import { BuildClassSchema, type BuildResourcePolicy } from './build-resource-policy.ts';
+import { BuildClassSchema } from './build-resource-class.ts';
+import type { BuildResourcePolicy } from './build-resource-policy.ts';
 
 /** A command may narrow its class ceilings, never its shared reservation or lease. */
 export const BuildResourceLimitsSchema = BuildClassSchema.pick({

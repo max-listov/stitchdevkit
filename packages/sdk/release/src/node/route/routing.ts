@@ -13,8 +13,8 @@ import {
 import {
   type HostRouteDeclaration,
   HostRouteDeclarationSchema,
-  runtimeRouteDestination,
 } from '../../contract/routing.ts';
+import { runtimeRouteDestination } from '../../contract/static-site.ts';
 import {
   type HostAppRow,
   HostAppRowSchema,

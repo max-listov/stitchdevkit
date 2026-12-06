@@ -1,3 +1,4 @@
+import type { ReleaseActor } from '../../../src/release-actor.ts';
 import type { ReleaseDeployConfig } from '../contract/deploy-config.ts';
 import { resolveReleaseObservationIdentity } from '../contract/observation.ts';
 import {
@@ -18,6 +19,7 @@ import {
   type ReleaseOrchestrationTiming,
 } from '../release/result-schema.ts';
 import { unattributedOrchestrationIntervals } from '../release/slo.ts';
+import { collectAutoReleaseIntent } from '../release/work-items-collect.ts';
 import type { Pm2PredecessorReplacementRequestsSchema } from '../supervisor/pm2-predecessor-replacement-contract.ts';
 import { getWorkflowRunDisplayName } from '../transports/actions.ts';
 import { withProducedArtifact } from '../transports/producer-artifact.ts';
@@ -80,6 +82,7 @@ export async function executeNoOpDeploy(input: {
   targetSha: string;
   mode: DeployMode;
   invocationId: string;
+  actor?: ReleaseActor;
   startedAt: Date;
   orchestration: ReleaseOrchestrationTiming[];
   plan: ComponentReleasePlan;
@@ -105,6 +108,7 @@ export async function executeNoOpDeploy(input: {
     transport: input.mode,
     runId: null,
     invocationId: input.invocationId,
+    ...(input.actor ? { actor: input.actor } : {}),
     observation: resolveReleaseObservationIdentity(input.config.project),
     startedAt: input.startedAt.toISOString(),
     finishedAt: finishedAt.toISOString(),
@@ -147,6 +151,7 @@ export function dispatchDeployTransport(input: {
   producerBuilds: boolean;
   artifact: ReleaseDeployArtifact | undefined;
   invocationId: string;
+  actor?: ReleaseActor;
   sha: string;
   activeSha: string | null;
   lineageAnchorSha: string | undefined;
@@ -166,6 +171,7 @@ export function dispatchDeployTransport(input: {
     executeDeployTransport({
       config: input.config,
       invocationId: input.invocationId,
+      ...(input.actor ? { actor: input.actor } : {}),
       sha: input.sha,
       activeSha: input.activeSha,
       lineageAnchorSha: input.lineageAnchorSha,
@@ -221,6 +227,61 @@ export async function readReleaseIntent(
   const sealed = ReleaseIntentDeclarationSchema.safeParse(raw);
   if (sealed.success) return sealed.data;
   return sealReleaseIntentDeclaration(ReleaseIntentDeclarationBodySchema.parse(raw));
+}
+
+async function previousProductTagSha(
+  config: ReleaseDeployConfig,
+  sha: string,
+): Promise<string | null> {
+  const unit = config.project.productRelease?.unit;
+  if (!unit) return null;
+  const described = await runStageCommand({
+    command: 'git',
+    args: [
+      'describe',
+      '--tags',
+      '--abbrev=0',
+      '--match',
+      `${unit.tagPrefix}*`,
+      `${sha}^`,
+    ],
+    cwd: config.projectRoot,
+    descendants: 'terminate-after-leader',
+    timeoutMs: STAGE_QUERY_TIMEOUT_MS,
+    output: { capture: { maxBytes: STAGE_OUTPUT_MAX_BYTES }, exit: 'judge' },
+  });
+  if (described.exitCode !== 0 || described.stdout.trim().length === 0) return null;
+  const resolved = await runStageCommand({
+    command: 'git',
+    args: ['rev-parse', `${described.stdout.trim()}^{commit}`],
+    cwd: config.projectRoot,
+    descendants: 'terminate-after-leader',
+    timeoutMs: STAGE_QUERY_TIMEOUT_MS,
+    output: { capture: { maxBytes: STAGE_OUTPUT_MAX_BYTES }, exit: 'judge' },
+  });
+  const candidate = resolved.stdout.trim();
+  return resolved.exitCode === 0 && /^[0-9a-f]{40}$/u.test(candidate) ? candidate : null;
+}
+
+/** Fail-open automatic closed work-item collection when the caller passed no explicit intent. */
+export async function resolveAutoDeployIntent(input: {
+  config: ReleaseDeployConfig;
+  sha: string;
+  previousSha: string | null;
+}): Promise<ReleaseIntentDeclaration | undefined> {
+  try {
+    const previousSha =
+      input.previousSha ?? (await previousProductTagSha(input.config, input.sha));
+    return await collectAutoReleaseIntent({
+      repositoryRoot: input.config.projectRoot,
+      sha: input.sha,
+      previousSha,
+      projectId: input.config.project.id,
+    });
+  } catch {
+    // tolerates: fail-open automatic work-item collection never stops a deployment
+    return undefined;
+  }
 }
 
 export async function releaseSubject(

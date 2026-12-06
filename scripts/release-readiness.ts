@@ -1,6 +1,8 @@
 #!/usr/bin/env bun
 import path from 'node:path';
 import { commandText, runFiniteCommand } from 'stitchdevkit';
+import { validateChangelogSummary } from 'stitchdevkit/release/artifacts';
+import { validatePublicChangelogFile } from 'stitchdevkit/release/library';
 import { cyrillicListLines, splitListLines } from './changelog-lint.ts';
 import { type LockfileVersionDrift, lockfileVersionDrift } from './lockfile-versions.ts';
 import { SHIPPING_PATHS } from './shipping-paths.ts';
@@ -44,6 +46,18 @@ export interface ReleaseReadiness {
   splitChangelogs: { file: string; lines: number[] }[];
   /** Changelogs whose entry for this version carries Cyrillic text (file, line numbers). */
   cyrillicChangelogs: { file: string; lines: number[] }[];
+  /** Unpublished changelogs whose entry for this version lacks a valid leading summary paragraph. */
+  invalidSummaryChangelogs: { file: string; code: string; message: string }[];
+  /** Unpublished changelogs failing the public Keep a Changelog 2.0.0 contract. */
+  invalidPublicChangelogs: {
+    file: string;
+    errors: { code: string; line?: number; message: string }[];
+  }[];
+  /** Non-blocking public changelog soft warnings on unpublished changelogs. */
+  publicChangelogWarnings: {
+    file: string;
+    warnings: { code: string; line?: number; message: string }[];
+  }[];
   /** Workspace versions in `bun.lock` that disagree with their manifests. */
   lockfileDrift: LockfileVersionDrift[];
 }
@@ -103,14 +117,66 @@ export async function inspectReleaseReadiness(root: string): Promise<ReleaseRead
   const silentChangelogs: string[] = [];
   const splitChangelogs: ReleaseReadiness['splitChangelogs'] = [];
   const cyrillicChangelogs: ReleaseReadiness['cyrillicChangelogs'] = [];
+  const invalidSummaryChangelogs: ReleaseReadiness['invalidSummaryChangelogs'] = [];
+  const invalidPublicChangelogs: ReleaseReadiness['invalidPublicChangelogs'] = [];
+  const publicChangelogWarnings: ReleaseReadiness['publicChangelogWarnings'] = [];
+  const tagged = await git(root, ['rev-parse', '--verify', `refs/tags/${tag}^{commit}`]);
+  const published = await git(root, ['tag', '--list', 'v*', '--sort=-v:refname']);
+  const previousVersion =
+    published.out
+      .split('\n')
+      .map((line) => line.trim().replace(/^v/, ''))
+      .find((candidate) => candidate !== '' && candidate !== version) ?? null;
+
   for (const changelog of CHANGELOGS) {
     const source = await Bun.file(path.join(root, changelog)).text();
-    if (!source.includes(`## ${version} `)) silentChangelogs.push(changelog);
+    const hasHeading = hasVersionHeading(source, version);
+    if (!hasHeading) silentChangelogs.push(changelog);
     const lines = splitListLines(source, version);
     if (lines.length > 0) splitChangelogs.push({ file: changelog, lines });
     const cyrillic = cyrillicListLines(source, version);
     if (cyrillic.length > 0)
       cyrillicChangelogs.push({ file: changelog, lines: cyrillic });
+    if (!tagged.ok && hasHeading) {
+      const publicValidation = await validatePublicChangelogFile({
+        root,
+        changelogPath: changelog,
+        version,
+        previousVersion,
+        linkBaseDir: 'packages/sdk',
+        policy: { requireDate: true },
+      });
+      if (publicValidation.warnings.length > 0) {
+        publicChangelogWarnings.push({
+          file: changelog,
+          warnings: publicValidation.warnings.map(({ code, line, message }) => ({
+            code,
+            ...(line === undefined ? {} : { line }),
+            message,
+          })),
+        });
+      }
+      if (!publicValidation.ok) {
+        invalidPublicChangelogs.push({
+          file: changelog,
+          errors: publicValidation.errors.map(({ code, line, message }) => ({
+            code,
+            ...(line === undefined ? {} : { line }),
+            message,
+          })),
+        });
+        if (publicValidation.errors.some((entry) => entry.code === 'invalid-summary')) {
+          const summaryCheck = validateChangelogSummary(publicValidation.summary);
+          if (summaryCheck.status === 'invalid') {
+            invalidSummaryChangelogs.push({
+              file: changelog,
+              code: summaryCheck.code,
+              message: summaryCheck.message,
+            });
+          }
+        }
+      }
+    }
   }
   const lockfileDrift = await lockfileVersionDrift(root);
   /*
@@ -118,12 +184,6 @@ export async function inspectReleaseReadiness(root: string): Promise<ReleaseRead
    * asked against the last version this repository actually published — not
    * against a guess about what came before.
    */
-  const published = await git(root, ['tag', '--list', 'v*', '--sort=-v:refname']);
-  const previousVersion =
-    published.out
-      .split('\n')
-      .map((line) => line.trim().replace(/^v/, ''))
-      .find((candidate) => candidate !== '' && candidate !== version) ?? null;
   // tolerates: a register that cannot be read lists no version, so a breaking release is reported as unregistered, never passed.
   const register = await Bun.file(path.join(root, BREAKING_REGISTER))
     .text()
@@ -133,7 +193,6 @@ export async function inspectReleaseReadiness(root: string): Promise<ReleaseRead
     breaksConsumers(previousVersion, version) &&
     !registeredVersions(register).includes(version);
 
-  const tagged = await git(root, ['rev-parse', '--verify', `refs/tags/${tag}^{commit}`]);
   if (!tagged.ok) {
     return {
       version,
@@ -145,6 +204,9 @@ export async function inspectReleaseReadiness(root: string): Promise<ReleaseRead
       previousVersion,
       splitChangelogs,
       cyrillicChangelogs,
+      invalidSummaryChangelogs,
+      invalidPublicChangelogs,
+      publicChangelogWarnings,
       lockfileDrift,
     };
   }
@@ -168,8 +230,19 @@ export async function inspectReleaseReadiness(root: string): Promise<ReleaseRead
     previousVersion,
     splitChangelogs,
     cyrillicChangelogs,
+    invalidSummaryChangelogs,
+    invalidPublicChangelogs,
+    publicChangelogWarnings,
     lockfileDrift,
   };
+}
+
+function hasVersionHeading(source: string, version: string): boolean {
+  const escaped = version.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return new RegExp(
+    `^##[ \\t]+(?:\\[${escaped}\\](?:\\([^)]*\\))?|${escaped})(?:[ \\t(]|$)`,
+    'm',
+  ).test(source.replace(/\r\n?/g, '\n'));
 }
 
 export function releaseReadinessFailed(readiness: ReleaseReadiness): boolean {
@@ -177,6 +250,8 @@ export function releaseReadinessFailed(readiness: ReleaseReadiness): boolean {
   if (
     readiness.splitChangelogs.length > 0 ||
     readiness.cyrillicChangelogs.length > 0 ||
+    readiness.invalidSummaryChangelogs.length > 0 ||
+    readiness.invalidPublicChangelogs.length > 0 ||
     readiness.lockfileDrift.length > 0
   ) {
     return true;
@@ -220,6 +295,38 @@ export function describeReleaseReadiness(readiness: ReleaseReadiness): string[] 
       '\n❌ rule changelog-english: the changelog is written in English, and the entry becomes the release notes a consumer reads. Write the entry in English.',
     ]);
   }
+  if (readiness.invalidSummaryChangelogs.length > 0) {
+    refusals.push([
+      `the ${readiness.version} changelog entry lacks a valid leading summary paragraph:`,
+      ...readiness.invalidSummaryChangelogs.map(
+        (item) => `  ${item.file}: ${item.code}: ${item.message}`,
+      ),
+      '\n❌ rule changelog-summary: start the unpublished changelog entry with one plain-text summary paragraph (10–160 characters, no backticks or links) followed by one blank line and Keep a Changelog 2.0.0 `### ` sections.',
+    ]);
+  }
+  const extraPublicErrors = readiness.invalidPublicChangelogs
+    .map((item) => ({
+      file: item.file,
+      errors: item.errors.filter(
+        (entry) =>
+          entry.code !== 'invalid-summary' &&
+          entry.code !== 'split-bullet-list' &&
+          entry.code !== 'non-english-cyrillic',
+      ),
+    }))
+    .filter((item) => item.errors.length > 0);
+  if (extraPublicErrors.length > 0) {
+    refusals.push([
+      `the ${readiness.version} changelog entry violates the public Keep a Changelog 2.0.0 standard:`,
+      ...extraPublicErrors.flatMap((item) =>
+        item.errors.map(
+          (entry) =>
+            `  ${item.file}${entry.line === undefined ? '' : `:${entry.line}`}: ${entry.code}: ${entry.message}`,
+        ),
+      ),
+      '\n❌ rule public-changelog: fix the changelog section structure, breaking-change calibre/audience, release date, or relative links.',
+    ]);
+  }
   if (readiness.lockfileDrift.length > 0) {
     refusals.push([
       'bun.lock records workspace versions that differ from the manifests:',
@@ -253,9 +360,24 @@ export function describeReleaseReadiness(readiness: ReleaseReadiness): string[] 
     : [`✓ release readiness: ${readiness.version} is unpublished and described`];
 }
 
+export function describeReleaseReadinessWarnings(readiness: ReleaseReadiness): string[] {
+  if (readiness.publicChangelogWarnings.length === 0) return [];
+  return [
+    `⚠ public changelog warnings for ${readiness.version} (non-blocking):`,
+    ...readiness.publicChangelogWarnings.flatMap((item) =>
+      item.warnings.map(
+        (warning) =>
+          `  ${item.file}${warning.line === undefined ? '' : `:${warning.line}`}: ${warning.code}: ${warning.message}`,
+      ),
+    ),
+  ];
+}
+
 if (import.meta.main) {
   const root = path.resolve(import.meta.dir, '..');
   const readiness = await inspectReleaseReadiness(root);
+  const warnings = describeReleaseReadinessWarnings(readiness);
+  for (const line of warnings) console.error(line);
   const lines = describeReleaseReadiness(readiness);
   const failed = releaseReadinessFailed(readiness);
   for (const line of lines) (failed ? console.error : console.log)(line);

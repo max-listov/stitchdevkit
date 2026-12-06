@@ -2,11 +2,11 @@ import path from 'node:path';
 import { devkitVersion } from '../devkit-version.ts';
 import {
   type GateAttestation,
-  type GateToolIdentity,
   gateReuseRefusal,
   gateToolIdentity,
   readGateAttestation,
 } from '../gate-attestation.ts';
+import type { GateToolIdentity } from '../gate-tool-identity.ts';
 import { gateInputDigest } from './digests.ts';
 import { gateLockFiles } from './gate-lock-paths.ts';
 import type { GateDeclaration, LoadedSelf } from './inspect.ts';

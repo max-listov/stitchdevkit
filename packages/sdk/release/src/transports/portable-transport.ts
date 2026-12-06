@@ -1,13 +1,15 @@
 import { readFile, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { orNullWhenAbsent } from '../../../src/index.ts';
+import type { ReleaseActor } from '../../../src/release-actor.ts';
+import type { ReleaseOperatorTiming } from '../../../src/release-observability.ts';
+import type { ArtifactIdentity } from '../artifact/artifact-identity-contract.ts';
 import {
   buildReleaseArtifact,
   releaseArtifactFiles,
   releaseArtifactTransferFiles,
   writeArtifactChecksums,
 } from '../artifact/bundle.ts';
-import type { ArtifactIdentity } from '../artifact/hermetic-artifact.ts';
 import type { ReleaseDeployConfig } from '../contract/deploy-config.ts';
 import {
   runStageCommand,
@@ -57,6 +59,8 @@ export async function preparePortableArtifact(input: {
   directGateRun?: { run: DirectSourceGateRun; invocationId: string };
   publication?: RevisionPublicationReceiptContext;
   releaseIntent?: ReleaseIntentDeclaration;
+  actor?: ReleaseActor;
+  operatorTiming?: ReleaseOperatorTiming;
   predecessorReplacements?: readonly Pm2PredecessorReplacementRequest[];
   snapshot?: { baseSha: string; parentSha: string; branch: string };
   /** Built bytes travel inside the checksummed directory instead of a second build. */
@@ -124,6 +128,18 @@ export async function preparePortableArtifact(input: {
       `${canonicalJsonForRelease(input.releaseIntent, { subject: 'release-intent', stage: 'artifact' })}\n`,
     );
   }
+  if (input.actor) {
+    await writeFile(
+      path.join(input.config.artifactRoot, 'actor.json'),
+      `${canonicalJsonForRelease(input.actor, { subject: 'release-actor', stage: 'artifact' })}\n`,
+    );
+  }
+  if (input.operatorTiming) {
+    await writeFile(
+      path.join(input.config.artifactRoot, 'operator-timing.json'),
+      `${canonicalJsonForRelease(input.operatorTiming, { subject: 'operator-timing', stage: 'artifact' })}\n`,
+    );
+  }
   if (predecessorReplacements) {
     await writeFile(
       path.join(input.config.artifactRoot, 'predecessor-replacements.json'),
@@ -156,6 +172,8 @@ export async function preparePortableArtifact(input: {
     ...(gateEvidenceBytes ? ['gate-evidence.json'] : []),
     ...(input.publication ? ['publication.json'] : []),
     ...(input.releaseIntent ? ['release-intent.json'] : []),
+    ...(input.actor ? ['actor.json'] : []),
+    ...(input.operatorTiming ? ['operator-timing.json'] : []),
     ...(predecessorReplacements ? ['predecessor-replacements.json'] : []),
     ...(staging ? TRANSPORT_ARTIFACT_METADATA : []),
   ]);
@@ -172,6 +190,7 @@ export async function transferredArtifactFiles(
   withPublication: boolean,
   withReleaseIntent: boolean,
   withPredecessorReplacements = false,
+  extras?: { withActor?: boolean; withOperatorTiming?: boolean },
 ): Promise<string[]> {
   return [
     ...(await releaseArtifactTransferFiles(root)),
@@ -180,6 +199,8 @@ export async function transferredArtifactFiles(
     ...(withGateEvidence ? ['gate-evidence.json'] : []),
     ...(withPublication ? ['publication.json'] : []),
     ...(withReleaseIntent ? ['release-intent.json'] : []),
+    ...(extras?.withActor ? ['actor.json'] : []),
+    ...(extras?.withOperatorTiming ? ['operator-timing.json'] : []),
     ...(withPredecessorReplacements ? ['predecessor-replacements.json'] : []),
   ];
 }
@@ -264,6 +285,8 @@ export async function runDirect(input: {
   withGateEvidence: boolean;
   publication?: RevisionPublicationReceiptContext;
   releaseIntent?: ReleaseIntentDeclaration;
+  actor?: ReleaseActor;
+  operatorTiming?: ReleaseOperatorTiming;
   predecessorReplacements?: readonly Pm2PredecessorReplacementRequest[];
   snapshot?: { baseSha: string; parentSha: string; branch: string };
   lifecycleMode?: 'auto' | 'prewarm';
@@ -295,6 +318,11 @@ export async function runDirect(input: {
       input.publication !== undefined,
       input.releaseIntent !== undefined,
       input.predecessorReplacements !== undefined,
+      {
+        withActor: input.lifecycleMode !== 'prewarm' && input.actor !== undefined,
+        withOperatorTiming:
+          input.lifecycleMode !== 'prewarm' && input.operatorTiming !== undefined,
+      },
     );
     signal?.throwIfAborted();
     await steps.time('node staging', () =>
@@ -394,6 +422,12 @@ export async function runDirect(input: {
           : []),
         ...(input.releaseIntent
           ? ['--release-intent-file', `${remoteRoot}/release-intent.json`]
+          : []),
+        ...(input.lifecycleMode !== 'prewarm' && input.actor
+          ? ['--actor-file', `${remoteRoot}/actor.json`]
+          : []),
+        ...(input.lifecycleMode !== 'prewarm' && input.operatorTiming
+          ? ['--operator-timing-file', `${remoteRoot}/operator-timing.json`]
           : []),
         ...(input.predecessorReplacements
           ? [

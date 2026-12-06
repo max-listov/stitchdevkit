@@ -4,11 +4,9 @@ import path from 'node:path';
 import { z } from 'zod';
 import { sha256Hex } from '../../../src/canonical-json.ts';
 import { isMissing } from '../../../src/fs-presence.ts';
-import {
-  ObservationEventInputSchema,
-  readObservationJournalRecord,
-} from '../node/observation/observation-journal.ts';
-import { ReleaseLifecycleEventSchema } from './lifecycle-events.ts';
+import { ObservationEventInputSchema } from '../node/observation/observation-event-input.ts';
+import { readObservationJournalRecord } from '../node/observation/observation-journal.ts';
+import { ReleaseLifecycleEventSchema } from './lifecycle-events-contract.ts';
 import {
   attemptLogFileName,
   MAX_RELEASE_LOG_ARTIFACT_BYTES,

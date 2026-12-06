@@ -6,7 +6,7 @@ import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import type { ReleaseProbeContext } from '../src/contract/adapters.ts';
 import type { ReleaseObservationIdentity } from '../src/contract/observation.ts';
 import { DeploymentRouteRoleSchema } from '../src/contract/routing.ts';
-import { servedDirectory } from '../src/contract/static-site.ts';
+import { servedDirectory } from '../src/contract/static-site-contract.ts';
 import { renderDeploymentRouteFragment } from '../src/node/route/render.ts';
 import { createStaticSiteProbe } from '../src/probes/static-site.ts';
 import { answeredAddresses, pageAddresses } from '../src/static-site/site-addresses.ts';

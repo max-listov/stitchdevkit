@@ -157,14 +157,23 @@ export function migrateStage(context: ReleaseRunContext): Promise<void> {
         context.sealedDatabaseTransition?.strategy === 'maintenance'
       )
         await startAvailabilityObserver(context, 'disruptive');
-      const evidence = await measureStageOperation('migration', () =>
-        migrateRelease(
-          options,
-          privateEnvironment,
-          context.sealedDatabaseTransition,
-          context.activationAttempt,
-        ),
-      );
+      let evidence: Awaited<ReturnType<typeof migrateRelease>>;
+      try {
+        evidence = await measureStageOperation('migration', () =>
+          migrateRelease(
+            options,
+            privateEnvironment,
+            context.sealedDatabaseTransition,
+            context.activationAttempt,
+          ),
+        );
+      } catch (error) {
+        databaseEvidence.migrations = {
+          status: 'not-measured',
+          reason: 'migration-outcome-unknown',
+        };
+        throw error;
+      }
       Object.assign(databaseEvidence, evidence);
       databaseEvidence.stageEntered = evidence.mode === 'executed';
       context.databaseChanged = evidence.migrationsApplied || evidence.mutationPossible;

@@ -17,7 +17,7 @@ import {
   type ReleaseProcessSnapshot,
   sameProcessStartTime,
 } from '../src/process/process-binding.ts';
-import { ReleaseLifecycleEventPayloadSchema } from '../src/release/lifecycle-events.ts';
+import { ReleaseLifecycleEventPayloadSchema } from '../src/release/lifecycle-events-contract.ts';
 
 const roots = temporaryRoots();
 const linuxTest = testRequiring(needs.linux());

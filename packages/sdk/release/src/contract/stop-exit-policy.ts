@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { GitShaSchema, Sha256HexSchema } from '../../../src/index.ts';
+import { GitShaSchema, Sha256HexSchema } from '../../../src/wire-primitives.ts';
 
 /** Runtime-declared signal-handler exits; this does not attest application-specific cleanup. */
 export const StopExitPolicySchema = z.strictObject({

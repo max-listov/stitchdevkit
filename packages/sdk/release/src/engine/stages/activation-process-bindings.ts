@@ -1,7 +1,7 @@
 import { canonicalJson } from '../../../../src/index.ts';
 import { getReleaseProcessBindingEnvironment } from '../../contract/environment.ts';
 import type { ReleaseProcessBinding } from '../../process/process-binding.ts';
-import { assertBindingRoot } from '../../process/process-binding.ts';
+import { assertBindingRoot } from '../../process/process-binding-runtime.ts';
 import { createRevisionBoundSystemdUnit } from '../../supervisor/systemd-boot-binding.ts';
 import { hashOutputTrees } from '../candidate.ts';
 import type { ReleaseOptions } from '../options-schema.ts';

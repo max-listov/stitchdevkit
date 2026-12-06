@@ -1,10 +1,8 @@
 import { readdir } from 'node:fs/promises';
 import path from 'node:path';
 import { orNullWhenAbsent } from '../../../src/index.ts';
-import type {
-  ArtifactIdentity,
-  PortableArtifact,
-} from '../artifact/hermetic-artifact.ts';
+import type { ArtifactIdentity } from '../artifact/artifact-identity-contract.ts';
+import type { PortableArtifact } from '../artifact/hermetic-artifact.ts';
 import { resolveBuildMode } from '../build/build-mode.ts';
 import type { ReleaseProject } from '../contract/project.ts';
 import { packReleaseArtifact } from '../engine/release-artifact.ts';

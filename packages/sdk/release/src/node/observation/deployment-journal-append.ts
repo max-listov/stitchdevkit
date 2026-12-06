@@ -3,11 +3,11 @@ import {
   deploymentJournalRegression,
   type ObservationJournalRegression,
 } from './journal-regression.ts';
-import {
-  appendObservationEventOutcome,
-  type ObservationEventInput,
-  type ObservationJournalRecord,
-} from './observation-journal.ts';
+import type {
+  ObservationEventInput,
+  ObservationJournalRecord,
+} from './observation-event-input.ts';
+import { appendObservationEventOutcome } from './observation-journal.ts';
 import { registerNodeReleaseObservationSource } from './release-exporter.ts';
 
 /** How the node's lane took the deployment: registered now, already known, held by another root, or not a node at all. */
