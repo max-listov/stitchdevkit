@@ -174,6 +174,7 @@ export async function planStepReuse(input: {
   const { prior } = input;
   if (
     prior === null ||
+    input.devkitVersion === 'unknown' ||
     prior.inputDigest !== prior.gateDigest ||
     prior.stepResults === undefined ||
     !toolIdentityMatches(prior.toolIdentity, input.toolIdentity)

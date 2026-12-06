@@ -1,13 +1,74 @@
+import { runFiniteCommand } from '../command.ts';
+import { classifyQualityPassportText } from '../doctor-project-checks.ts';
 import {
   type GateAttestation,
   type GateSource,
   gateExperimentRefusal,
   readGateAttestation,
+  recordedGateDevkitVersion,
 } from '../gate-attestation.ts';
 import { commitGateDigest, gateExclusion, gateInputDigest } from './digests.ts';
 import { currentGateToolIdentity, excludedFromDigest } from './gate-reuse.ts';
 import { loadGateDeclaration } from './inspect.ts';
 import { metadataOutput } from './support.ts';
+
+const COMMITTED_PASSPORT_MAX_BYTES = 1_048_576;
+const COMMITTED_PASSPORT_TIMEOUT_MS = 30_000;
+
+/**
+ * Reads `.passport.json` from the committed `candidate` git tree at `root` (accounting for
+ * subdirectory roots via `--show-prefix`), refusing symlinks, non-regular entries, and blobs above
+ * the bounded passport limit so working-tree edits cannot alter the candidate's passport class.
+ */
+async function readCommittedPassportText(
+  root: string,
+  candidate: string,
+): Promise<string | null> {
+  const verified = await metadataOutput(
+    ['git', 'rev-parse', '--verify', '-q', '--end-of-options', `${candidate}^{commit}`],
+    root,
+  );
+  const commitSha = verified.output.trim();
+  if (verified.exitCode !== 0 || !/^[0-9a-f]{40}$/u.test(commitSha)) return null;
+  const prefix = await metadataOutput(['git', 'rev-parse', '--show-prefix'], root);
+  if (prefix.exitCode !== 0) return null;
+  const passportPath = `${prefix.output.trim()}.passport.json`;
+  const entry = await metadataOutput(
+    ['git', 'ls-tree', '-z', '--full-tree', commitSha, '--', `:(literal)${passportPath}`],
+    root,
+  );
+  if (entry.exitCode !== 0) return null;
+  const record = entry.output.split('\0').find((line) => line.length > 0);
+  if (record === undefined) return null;
+  const match = /^(100644|100755) blob ([0-9a-f]{40})\t(.*)$/su.exec(record);
+  if (!match || match[3] !== passportPath) return null;
+  const [, , blobOid = ''] = match;
+  const sizeOutcome = await metadataOutput(['git', 'cat-file', '-s', blobOid], root);
+  if (sizeOutcome.exitCode !== 0) return null;
+  const byteSize = Number(sizeOutcome.output.trim());
+  if (
+    !Number.isSafeInteger(byteSize) ||
+    byteSize < 1 ||
+    byteSize > COMMITTED_PASSPORT_MAX_BYTES
+  ) {
+    return null;
+  }
+  const blob = await runFiniteCommand({
+    argv: ['git', 'cat-file', 'blob', blobOid],
+    cwd: root,
+    environment: 'ambient',
+    descendants: 'terminate-after-leader',
+    output: { capture: { maxBytes: COMMITTED_PASSPORT_MAX_BYTES + 65_536 } },
+    timeoutMs: COMMITTED_PASSPORT_TIMEOUT_MS,
+  });
+  if (blob.exitCode !== 0 || blob.stdout.byteLength !== byteSize) return null;
+  try {
+    return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(blob.stdout);
+  } catch {
+    // tolerates: non-UTF-8 committed .passport.json blob cannot be a valid minimal passport, failing closed.
+    return null;
+  }
+}
 
 /**
  * Every path `git status --porcelain=v1 -z` lists. A record is `XY path`; a rename or a copy is
@@ -161,10 +222,12 @@ async function storedAttestation(
 
 /**
  * Whether the consumer's gate attestation proves `candidate`, a commit: the gate this repository
- * declares ran to the end, on the DevKit that asks (`devkitVersion`, the version Quality writes in
- * its witness), with the commands declared now, on the runtime this machine has now, and on exactly
- * the bytes of the commit's files the gate reads (`commitGateDigest`). The working tree and the
- * index are not trusted for the last part: the digest is computed from git's objects.
+ * declares ran to the end, on the DevKit that asks (`devkitVersion`, read from the Quality witness,
+ * or from the attestation's verified `stepResults` / `devkitVersion` when `candidate`'s committed
+ * `.passport.json` is a minimal identity/presentation passport), with the commands declared now,
+ * on the runtime this machine has now, and on exactly the bytes of the commit's files the gate
+ * reads (`commitGateDigest`). The working tree and the index are not trusted for the last part:
+ * the digest is computed from git's objects.
  *
  * A refusal names its code and reason. One that did not prove the commit says whether the gate ran
  * on uncommitted changes of the working tree (naming the paths), or on another commit.
@@ -188,21 +251,55 @@ export async function candidateGateProof(input: {
   const stored = await storedAttestation(declaration.attestationPath);
   if (!('attestation' in stored)) return refused('absent', stored.reason);
   const { attestation } = stored;
-  if (!attestation.quality.witnessed)
-    return refused(
-      'devkit-unknown',
-      'the gate run left no Quality witness, so the DevKit it ran on is unknown; the gate declares `devkit-quality check` among its commands',
+  if (attestation.quality.witnessed) {
+    if (attestation.quality.version === 'unknown' || input.devkitVersion === 'unknown')
+      return refused(
+        'devkit-unknown',
+        `the DevKit version is unknown (the gate ran on ${attestation.quality.version}, this command runs ${input.devkitVersion})`,
+      );
+    if (attestation.quality.version !== input.devkitVersion)
+      return refused(
+        'devkit-changed',
+        `the gate ran on DevKit ${attestation.quality.version}, this command runs DevKit ${input.devkitVersion}`,
+      );
+  } else {
+    const passport = classifyQualityPassportText(
+      await readCommittedPassportText(declaration.root, candidate),
     );
-  if (attestation.quality.version === 'unknown' || input.devkitVersion === 'unknown')
-    return refused(
-      'devkit-unknown',
-      `the DevKit version is unknown (the gate ran on ${attestation.quality.version}, this command runs ${input.devkitVersion})`,
-    );
-  if (attestation.quality.version !== input.devkitVersion)
-    return refused(
-      'devkit-changed',
-      `the gate ran on DevKit ${attestation.quality.version}, this command runs DevKit ${input.devkitVersion}`,
-    );
+    if (!passport.minimalIdentityPassport)
+      return refused(
+        'devkit-unknown',
+        'the gate run left no Quality witness, so the DevKit it ran on is unknown; the gate declares `devkit-quality check` among its commands',
+      );
+    const recorded = recordedGateDevkitVersion(attestation);
+    if (input.devkitVersion === 'unknown') {
+      const ranOn =
+        recorded.kind === 'single'
+          ? recorded.version
+          : recorded.kind === 'mixed'
+            ? recorded.versions.join(', ')
+            : 'unknown';
+      return refused(
+        'devkit-unknown',
+        `the DevKit version is unknown (the gate ran on ${ranOn}, this command runs ${input.devkitVersion})`,
+      );
+    }
+    if (recorded.kind === 'unknown')
+      return refused(
+        'devkit-unknown',
+        `the gate run recorded no verified DevKit version for this minimal identity/presentation passport (this command runs DevKit ${input.devkitVersion})`,
+      );
+    if (recorded.kind === 'mixed')
+      return refused(
+        'devkit-changed',
+        `the gate steps ran on conflicting DevKit versions (${recorded.versions.join(', ')}), this command runs DevKit ${input.devkitVersion}`,
+      );
+    if (recorded.version !== input.devkitVersion)
+      return refused(
+        'devkit-changed',
+        `the gate ran on DevKit ${recorded.version}, this command runs DevKit ${input.devkitVersion}`,
+      );
+  }
   const experiment = gateExperimentRefusal({
     attestation,
     commands: declaration.gate.commands,

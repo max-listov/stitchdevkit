@@ -24,7 +24,7 @@
     },
     "packages/sdk": {
       "name": "stitchdevkit",
-      "version": "0.306.1",
+      "version": "0.306.2",
       "bin": {
         "devkit-doctor": "./src/doctor-cli.ts",
         "devkit-verify": "./src/consumer-verify-cli.ts",

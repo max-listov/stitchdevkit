@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.306.2 — 2026-12-06
+
+Allows candidate gate proofs for minimal client passports without a Quality witness and checks DevKit versions on unwitnessed gate reuse.
+
+### Fixed
+
+- Allow `candidateGateProof` and `assertNamingGateProven` to admit commits with a minimal identity/presentation `.passport.json` when `attestation.quality.witnessed` is `false` ([product-release.md](../../docs/architecture/product-release.md), [consumer-adoption.md](../../docs/architecture/consumer-adoption.md)).
+  - Reuses the single `classifyQualityPassportText` classifier from `packages/sdk/src/doctor-project-checks.ts` against the candidate commit's own `.passport.json` git blob (refusing symlinks, non-regular entries, oversized blobs, and working-tree tampering) and resolves the attested DevKit version fail-closed from `stepResults[].devkitVersion` and the new optional top-level `devkitVersion` field recorded by `verifySelf` on schema 3 `GateAttestationSchema`, refusing `devkit-unknown` or `devkit-changed` on missing, truncated, unknown, or conflicting versions while keeping `own-private` and `rules`-bearing passports strictly Quality-witnessed.
+  - Enforces the same DevKit version match for unwitnessed attestations in `gateReuseRefusal` (`packages/sdk/src/gate-attestation.ts`) and refuses `'unknown'` DevKit step reuse in `planStepReuse` (`packages/sdk/src/accountability/step-reuse.ts`) so `devkit-verify --gate .` re-runs after DevKit upgrades or on versionless legacy attestations.
+
 ## 0.306.1 — 2026-12-06
 
 Activates Linux update timers on install, aligns doctor checks with minimal client passports, and fixes retired handoffs in local gates.

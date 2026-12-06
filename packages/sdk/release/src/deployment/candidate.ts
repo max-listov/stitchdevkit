@@ -27,8 +27,10 @@ export type PreparedProductRelease = z.infer<typeof PreparedProductReleaseSchema
 /**
  * Admits a release name for one of `sources`: the consumer's own gate (`devkit-verify
  * --gate .`) proved exactly that commit on the DevKit running this command, or nothing is named.
- * The DevKit version is the one Quality writes in the gate's witness. A refusal names the first
- * source, the commit the release stands on.
+ * The DevKit version is read from the Quality witness, or from the attestation's verified DevKit
+ * version (`stepResults` / `devkitVersion`) when the candidate's committed `.passport.json` is a
+ * minimal identity/presentation passport. A refusal names the first source, the commit the release
+ * stands on.
  */
 export async function assertNamingGateProven(
   projectRoot: string,

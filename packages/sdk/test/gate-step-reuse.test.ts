@@ -22,7 +22,11 @@ import { ConsumerGateDeclarationSchema } from '../src/accountability/schemas.ts'
 import { computeGateStepDigests } from '../src/accountability/step-digests.ts';
 import { planStepReuse } from '../src/accountability/step-reuse.ts';
 import { reusedGateBeforePlace, verifySelf } from '../src/accountability/verify.ts';
-import { gateToolIdentity, readGateAttestation } from '../src/gate-attestation.ts';
+import {
+  type GateAttestation,
+  gateToolIdentity,
+  readGateAttestation,
+} from '../src/gate-attestation.ts';
 import {
   formatRunProgressEnvironment,
   RUN_PROGRESS_ENVIRONMENT,
@@ -842,5 +846,30 @@ describe('QualityWitness attribution, soundness and candidateGateProof under ste
       'execute',
     );
     expect(afterJsonc.carriedQuality).toBeNull();
+
+    /* Fail closed when devkitVersion is 'unknown', even on unwitnessed steps whose prior also recorded 'unknown'. */
+    const unknownPrior: GateAttestation = {
+      ...prior,
+      quality: { witnessed: false },
+      ...(prior.stepResults === undefined
+        ? {}
+        : {
+            stepResults: prior.stepResults.map((entry) => ({
+              ...entry,
+              devkitVersion: 'unknown',
+              qualityWitnessed: false,
+            })),
+          }),
+    };
+    const unknownVersionPlan = await planStepReuse({
+      root: value.root,
+      steps: loadedSteps,
+      prior: unknownPrior,
+      stepDigests: digestsBefore,
+      toolIdentity: prior.toolIdentity,
+      devkitVersion: 'unknown',
+    });
+    expect(unknownVersionPlan.decisions.every((d) => d.status === 'execute')).toBe(true);
+    expect(unknownVersionPlan.carriedQuality).toBeNull();
   }, 60_000);
 });

@@ -6,6 +6,7 @@ import { commit, git } from '../../../test/fixtures/git.ts';
 import { runProcess } from '../../../test/fixtures/run-process.ts';
 import metadata from '../package.json';
 import { typecheckedBy } from '../quality/test/fixtures/typescript-project.ts';
+import { assertNamingGateProven } from '../release/src/deployment/candidate.ts';
 import { candidateGateProof } from '../src/accountability/attestation-check.ts';
 import { verifySelf } from '../src/accountability/verify.ts';
 import { doctorConsumer } from '../src/doctor.ts';
@@ -323,6 +324,54 @@ describe('the gate run witnesses Quality at the consumer root', () => {
         (check) => check.status === 'failed' && check.id !== 'sdk-dependencies',
       ),
     ).toEqual([]);
+    /* Commit the verified minimal-passport tree: candidateGateProof and assertNamingGateProven both pass. */
+    await git(minimal.root, 'add', '-A', '--', '.', ':(exclude).devkit/gates.json*');
+    await commit(minimal.root, 'verified minimal client passport');
+    const minimalHead = await git(minimal.root, 'rev-parse', 'HEAD');
+    expect(
+      await candidateGateProof({
+        root: minimal.root,
+        candidate: minimalHead,
+        devkitVersion: metadata.version,
+      }),
+    ).toMatchObject({ status: 'proven', candidate: minimalHead });
+    expect(
+      await candidateGateProof({
+        root: minimal.root,
+        candidate: minimalHead,
+        devkitVersion: '0.0.1',
+      }),
+    ).toMatchObject({ status: 'refused', code: 'devkit-changed' });
+    await expect(
+      assertNamingGateProven(minimal.root, [minimalHead]),
+    ).resolves.toBeUndefined();
+
+    /* Steps-based gate on minimal client passport also records stepResults + devkitVersion and proves HEAD. */
+    const minimalSteps = await gateConsumer({
+      commands: ['echo step check'],
+      scripts: { verify: 'devkit-verify --gate .' },
+      rootPassport: MINIMAL_CLIENT_PASSPORT,
+    });
+    await writeFile(
+      path.join(minimalSteps.root, '.devkit/gate.json'),
+      `${JSON.stringify({
+        schemaVersion: 1,
+        steps: [{ name: 'check', command: 'echo step check' }],
+        impact: { excludedPaths: ['docs/**'] },
+      })}\n`,
+    );
+    await writeFile(path.join(minimalSteps.root, 'bun.lock'), '{}\n');
+    await git(minimalSteps.root, 'add', '-A', '--', '.', ':(exclude).devkit/gates.json*');
+    await commit(minimalSteps.root, 'minimal client passport with steps gate');
+    const minimalStepsHead = await git(minimalSteps.root, 'rev-parse', 'HEAD');
+    await verifySelf({
+      root: minimalSteps.root,
+      publicKeyPem: minimalSteps.publicKeyPem,
+    });
+    expect(await witnessOf(minimalSteps)).toEqual({ witnessed: false });
+    await expect(
+      assertNamingGateProven(minimalSteps.root, [minimalStepsHead]),
+    ).resolves.toBeUndefined();
 
     /* Negative control 1: own-private without rules still requires both rules.scan.roots and a Quality witness. */
     const ownPrivate = await gateConsumer({
@@ -331,6 +380,9 @@ describe('the gate run witnesses Quality at the consumer root', () => {
       rootPassport: OWN_PRIVATE_UNSCANNED_PASSPORT,
     });
     await writeFile(path.join(ownPrivate.root, 'bun.lock'), '{}\n');
+    await git(ownPrivate.root, 'add', '-A', '--', '.', ':(exclude).devkit/gates.json*');
+    await commit(ownPrivate.root, 'own-private without quality');
+    const ownPrivateHead = await git(ownPrivate.root, 'rev-parse', 'HEAD');
     await verifySelf({ root: ownPrivate.root, publicKeyPem: ownPrivate.publicKeyPem });
     const ownPrivateDoctor = await doctorConsumer({
       root: ownPrivate.root,
@@ -343,14 +395,20 @@ describe('the gate run witnesses Quality at the consumer root', () => {
       detail: expect.stringContaining('not witnessed'),
     });
     expect(ownPrivateDoctor.ready).toBe(false);
+    await expect(
+      assertNamingGateProven(ownPrivate.root, [ownPrivateHead]),
+    ).rejects.toThrow('release-gate-unproven: devkit-unknown');
 
-    /* Negative control 2: a passport declaring rules still fails quality-gate when Quality did not run. */
+    /* Negative control 2: a passport declaring rules still fails quality-gate and naming proof when Quality did not run. */
     const withRules = await gateConsumer({
       commands: ['echo rules gate without quality'],
       scripts: { verify: 'devkit-verify --gate .' },
       rootPassport: PASSPORT,
     });
     await writeFile(path.join(withRules.root, 'bun.lock'), '{}\n');
+    await git(withRules.root, 'add', '-A', '--', '.', ':(exclude).devkit/gates.json*');
+    await commit(withRules.root, 'rules passport without quality');
+    const withRulesHead = await git(withRules.root, 'rev-parse', 'HEAD');
     await verifySelf({ root: withRules.root, publicKeyPem: withRules.publicKeyPem });
     const withRulesDoctor = await doctorConsumer({
       root: withRules.root,
@@ -363,5 +421,8 @@ describe('the gate run witnesses Quality at the consumer root', () => {
       detail: expect.stringContaining('not witnessed'),
     });
     expect(withRulesDoctor.ready).toBe(false);
+    await expect(assertNamingGateProven(withRules.root, [withRulesHead])).rejects.toThrow(
+      'release-gate-unproven: devkit-unknown',
+    );
   }, 60_000);
 });

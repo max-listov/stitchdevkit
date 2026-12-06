@@ -410,3 +410,84 @@ test('the hosted workflow accepts repeated deploy intents and rejects unrecognis
   expect((await run('--force-full --component backend')).exitCode).toBe(1);
   expect((await run('--component backend; echo invalid')).exitCode).toBe(1);
 });
+
+test('public deploy prepare admits a minimal client passport without Quality witness when stepResults match DevKit', async () => {
+  const host = await createLoopbackDeployFixture();
+  await configureCalendarCandidateFixture(host);
+  await declareGate(host.projectRoot);
+  await writeFile(
+    path.join(host.projectRoot, '.passport.json'),
+    `${JSON.stringify({
+      schemaVersion: 1,
+      identity: {
+        repositoryId: 'owner/minimal-client',
+        project: 'minimal-client',
+        productName: 'Minimal Client',
+      },
+      presentation: { version: 1, icon: 'heroicons:building-office-2' },
+    })}\n`,
+  );
+  await git(
+    host.projectRoot,
+    'add',
+    'scripts/project.ts',
+    'package.json',
+    'CHANGELOG.md',
+    '.devkit/gate.json',
+    '.passport.json',
+    '.gitignore',
+  );
+  await git(
+    host.projectRoot,
+    'commit',
+    '--quiet',
+    '-m',
+    'Declare minimal client release',
+  );
+  await git(host.projectRoot, 'tag', '-a', 'v2026.09.24.1', '-m', 'Initial release');
+  const cli = await fixtureCli(host);
+  const preparedFile = path.join(host.root, 'prepared-minimal.json');
+  const prepare = () => cli('prepare', '--local', ...components, '--out', preparedFile);
+
+  /* Unwitnessed attestation with wrong stepResults DevKit version refuses with devkit-changed. */
+  await attestGate(host.projectRoot, {
+    quality: { witnessed: false },
+    change: (content) => ({
+      ...content,
+      stepResults: content.commands.map((command, index) => ({
+        name: `step-${index + 1}`,
+        command,
+        stepDigest: 'a'.repeat(64),
+        devkitVersion: '0.0.1',
+        status: 'executed',
+        qualityWitnessed: false,
+      })),
+    }),
+  });
+  const wrongVersion = await prepare();
+  expect(wrongVersion.exitCode).not.toBe(0);
+  expect(wrongVersion.stderr).toContain('release-gate-unproven: devkit-changed');
+
+  /* Unwitnessed attestation with matching current DevKit stepResults proves HEAD and names the release. */
+  const { version: currentVersion } = await Bun.file(
+    path.resolve(import.meta.dir, '../../package.json'),
+  ).json();
+  await attestGate(host.projectRoot, {
+    quality: { witnessed: false },
+    change: (content) => ({
+      ...content,
+      stepResults: content.commands.map((command, index) => ({
+        name: `step-${index + 1}`,
+        command,
+        stepDigest: 'a'.repeat(64),
+        devkitVersion: currentVersion,
+        status: 'executed',
+        qualityWitnessed: false,
+      })),
+    }),
+  });
+  const proven = await prepare();
+  if (proven.exitCode !== 0) throw new Error(proven.stdout + proven.stderr);
+  const named = PreparedProductReleaseSchema.parse(await Bun.file(preparedFile).json());
+  expect(named.status).toBe('bumped');
+}, 180_000);

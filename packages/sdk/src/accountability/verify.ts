@@ -394,6 +394,7 @@ async function executeVerifyGate(input: {
       schemaVersion: 3,
       gateDigest: input.gateDigest,
       inputDigest: input.gateDigest,
+      devkitVersion: input.currentDevkitVersion,
       commands: [...loaded.gate.commands],
       toolIdentity: input.toolIdentity,
       startedAt,

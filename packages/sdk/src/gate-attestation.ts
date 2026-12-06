@@ -68,6 +68,8 @@ const GateAttestationSchema = z.object({
   gateDigest: Sha256HexSchema,
   /** Pre-command input digest, equal to gateDigest only after a stable run. */
   inputDigest: Sha256HexSchema.optional(),
+  /** The DevKit version that executed `verifySelf` to publish this attestation. */
+  devkitVersion: z.string().min(1).optional(),
   commands: z.array(z.string().min(1)).min(1),
   toolIdentity: GateToolIdentitySchema,
   startedAt: UtcInstantSchema,
@@ -79,6 +81,40 @@ const GateAttestationSchema = z.object({
   attestationDigest: Sha256HexSchema,
 });
 export type GateAttestation = z.infer<typeof GateAttestationSchema>;
+
+/**
+ * The DevKit version recorded by a gate attestation outside its Quality witness: every step result
+ * (when `stepResults` is present and covers every declared command) and/or the attestation's
+ * top-level `devkitVersion`. Fails closed to `'unknown'` when no version is recorded, when
+ * `stepResults` does not cover every command, or when any recorded claim is `'unknown'`.
+ */
+export function recordedGateDevkitVersion(
+  attestation: GateAttestation,
+):
+  | { readonly kind: 'single'; readonly version: string }
+  | { readonly kind: 'mixed'; readonly versions: readonly string[] }
+  | { readonly kind: 'unknown' } {
+  const versions = new Set<string>();
+  if (attestation.devkitVersion !== undefined) {
+    versions.add(attestation.devkitVersion);
+  }
+  if (attestation.stepResults !== undefined) {
+    if (attestation.stepResults.length !== attestation.commands.length) {
+      return { kind: 'unknown' };
+    }
+    for (const step of attestation.stepResults) {
+      versions.add(step.devkitVersion);
+    }
+  }
+  if (versions.size === 0 || versions.has('unknown')) {
+    return { kind: 'unknown' };
+  }
+  const list = [...versions].sort();
+  if (list.length === 1 && list[0] !== undefined) {
+    return { kind: 'single', version: list[0] };
+  }
+  return { kind: 'mixed', versions: list };
+}
 
 export function gateToolIdentity(runtimeProbe?: {
   command: string;
@@ -179,7 +215,7 @@ export function gateReuseRefusal(input: {
   gateDigest: string;
   commands: readonly string[];
   toolIdentity: GateToolIdentity;
-  /** The DevKit asking; a run Quality witnessed on another one is not reused. */
+  /** The DevKit asking; a run witnessed or recorded on another (or unknown/mixed) DevKit is not reused. */
   devkitVersion: string;
 }): string | null {
   if (!input.attestation) return 'no attestation recorded yet';
@@ -195,11 +231,22 @@ export function gateReuseRefusal(input: {
     toolIdentity: input.toolIdentity,
   });
   if (experiment) return experiment.reason;
-  if (
-    input.attestation.quality.witnessed &&
-    input.attestation.quality.version !== input.devkitVersion
-  )
-    return `DevKit changed from ${input.attestation.quality.version} to ${input.devkitVersion}`;
+  if (input.attestation.quality.witnessed) {
+    if (input.attestation.quality.version !== input.devkitVersion) {
+      return `DevKit changed from ${input.attestation.quality.version} to ${input.devkitVersion}`;
+    }
+    return null;
+  }
+  const recorded = recordedGateDevkitVersion(input.attestation);
+  if (recorded.kind === 'unknown') {
+    return `DevKit version of the recorded gate run is unknown; this command runs ${input.devkitVersion}`;
+  }
+  if (recorded.kind === 'mixed') {
+    return `DevKit versions in the recorded gate run disagree (${recorded.versions.join(', ')}); this command runs ${input.devkitVersion}`;
+  }
+  if (recorded.version !== input.devkitVersion) {
+    return `DevKit changed from ${recorded.version} to ${input.devkitVersion}`;
+  }
   return null;
 }
 

@@ -22,17 +22,17 @@ import {
 const ScriptsSchema = z.object({ scripts: z.record(z.string(), z.string()) });
 
 /**
- * Classifies `.passport.json` once for both `quality-passport` and `quality-gate` so the two
- * checks never disagree on whether a minimal identity/presentation passport requires local
- * quality scanning. A minimal identity/presentation passport (no `rules`, `layout`, or `source`,
- * valid against `PassportSchema`, and not `own-private` or forbidden `client-source`) passes
- * because quality rules live in the paired private workspace.
+ * Pure `.passport.json` classification shared by `quality-passport`, `quality-gate`, and
+ * `candidateGateProof` so doctor and release naming never disagree on whether a minimal
+ * identity/presentation passport requires local quality scanning. A minimal identity/presentation
+ * passport (no `rules`, `layout`, or `source`, valid against `PassportSchema`, and not
+ * `own-private` or forbidden `client-source`) passes because quality rules live in the paired
+ * private workspace.
  */
-export async function inspectQualityPassport(root: string): Promise<{
+export function classifyQualityPassportText(text: string | null): {
   check: DoctorCheck | null;
   minimalIdentityPassport: boolean;
-}> {
-  const text = await readBoundedRegularFileOrNull(path.join(root, '.passport.json'));
+} {
   if (text === null) return { check: null, minimalIdentityPassport: false };
   const parsedJson = parseJsonOrNull(text);
   const minimalCandidate = MinimalPassportCandidateSchema.safeParse(parsedJson);
@@ -95,6 +95,17 @@ export async function inspectQualityPassport(root: string): Promise<{
             detail: `.passport.json is not in the shape \`devkit-quality check\` reads: ${actions.join('; ')}`,
           },
   };
+}
+
+/**
+ * Classifies `.passport.json` at `root` once for both `quality-passport` and `quality-gate`.
+ */
+export async function inspectQualityPassport(root: string): Promise<{
+  check: DoctorCheck | null;
+  minimalIdentityPassport: boolean;
+}> {
+  const text = await readBoundedRegularFileOrNull(path.join(root, '.passport.json'));
+  return classifyQualityPassportText(text);
 }
 
 const MinimalPassportCandidateSchema = z.looseObject({

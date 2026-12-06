@@ -4,7 +4,7 @@ description: The release unit version, immutable delivery and observable placeme
 type: architecture
 status: active
 created: 2026-09-12 17:12 +07:00
-updated: 2026-12-06 09:12 +04:00
+updated: 2026-12-06 20:04 +04:00
 ---
 
 # Product release
@@ -154,16 +154,20 @@ Only a commit that has proven the consumer's own gate gets a name. Before the fi
 `candidateGateProof` (`accountability/attestation-check.ts`) with the version of the executing DevKit (the same
 function `checkerVersion` with which Quality writes its witness). The proof is an attestation at the path
 `attestationPath` of the gate declaration (by default
-`.devkit/gates.json`), written by `devkit-verify --gate .`: a Quality run was in it, on the same
-DevKit version, with the currently declared commands and runtime, with a stable source, and its
-`gateDigest` equals the digest of the commit's own checkout (`commitGateDigest`: the same files, exclusions and
-order; the files are exported from git objects through an index of its own, so line endings and filters
-are set by the commit's own attributes, and the working tree and the repository's index are not read).
-Otherwise `release-gate-unproven: <code>:
+`.devkit/gates.json`), written by `devkit-verify --gate .`: either a Quality witness of the same DevKit version
+is recorded, or — when the candidate commit's own `.passport.json` blob is classified as a minimal
+identity/presentation passport (the same classifier `devkit-doctor` uses, read from the commit object rather
+than the working tree) — the attestation records a single verified non-`unknown` DevKit version matching the
+executing DevKit across `stepResults` and `devkitVersion`; plus the currently declared commands and runtime,
+a stable source, and a `gateDigest` equal to the digest of the commit's own checkout (`commitGateDigest`: the
+same files, exclusions and order; the files are exported from git objects through an index of its own, so line
+endings and filters are set by the commit's own attributes, and the working tree and the repository's index are
+not read). Otherwise `release-gate-unproven: <code>:
 <cause>`, and nothing is written. `current` and `unchanged` write nothing and ask nothing.
 A unit's version commit that is named again with another composition is proven by itself or by the
 commit it stands on; a new version commit must stand on a proven `HEAD`.
-`verifySelf` does not reuse a run that Quality witnessed on another DevKit version.
+`verifySelf` does not reuse a run whose witnessed or recorded DevKit version differs from (or is unknown to)
+the executing DevKit.
 
 Boundaries: rollback and a `--dirty` release are not named. Changes outside the root (a root below the
 repository root) and the `impact.excludedPaths` paths are not read or proven by the gate. The DevKit version
