@@ -42,6 +42,7 @@ export async function runInstallRunner(input: {
     await runStageCommand({
       command: process.execPath,
       args: [
+        '--no-env-file',
         path.join(runnerRoot, 'release-runner.js'),
         'auto',
         '--sha',

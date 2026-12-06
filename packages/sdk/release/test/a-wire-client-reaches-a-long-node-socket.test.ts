@@ -29,7 +29,8 @@ test('a Wire client connects to a node socket deeper than sun_path and lets its 
       unix: bound.path,
       fetch() {
         calls += 1;
-        return Response.json({}, { status: 503 });
+        /* Close each response so the post-chmod call performs a fresh dial under StitchKit's keep-alive pool. */
+        return Response.json({}, { status: 503, headers: { connection: 'close' } });
       },
     });
     try {

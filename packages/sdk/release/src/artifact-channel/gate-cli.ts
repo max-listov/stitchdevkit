@@ -1,4 +1,4 @@
-#!/usr/bin/env bun
+#!/usr/bin/env -S bun --no-env-file
 
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';

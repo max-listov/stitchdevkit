@@ -2,6 +2,7 @@ import { z } from 'zod';
 import {
   ReleaseActorSchema,
   ReleaseAttemptNumberSchema,
+  StrictReleaseActorSchema,
 } from '../../../src/release-actor.ts';
 import { ReleaseAvailabilityEvidenceSchema } from '../../../src/release-availability.ts';
 import {
@@ -10,6 +11,8 @@ import {
   type ReleaseOperatorTiming,
   type ReleaseTimingBreakdown,
   ReleaseTimingBreakdownSchema,
+  StrictReleaseMigrationsAuditSchema,
+  StrictReleaseTimingBreakdownSchema,
 } from '../../../src/release-observability.ts';
 import {
   GitShaSchema,
@@ -30,14 +33,24 @@ import { ProductPublicationSchema } from '../product/product-release-contract.ts
 import {
   assertReleaseContentIdentity,
   ReleaseContentSchema,
+  StrictReleaseContentSchema,
 } from './content-contract.ts';
-import { ReleaseIntentEvidenceSchema } from './intent-evidence.ts';
+import {
+  ReleaseIntentEvidenceSchema,
+  StrictReleaseIntentEvidenceSchema,
+} from './intent-evidence.ts';
 
-export const ReleaseVerifiedReceiptReferenceSchema = z.strictObject({
+const ReleaseVerifiedReceiptReferenceShape = {
   schemaVersion: z.literal(1),
   sha256: Sha256HexSchema,
   attemptId: z.uuid(),
-});
+};
+export const ReleaseVerifiedReceiptReferenceSchema = z.object(
+  ReleaseVerifiedReceiptReferenceShape,
+);
+const StrictReleaseVerifiedReceiptReferenceSchema = z.strictObject(
+  ReleaseVerifiedReceiptReferenceShape,
+);
 export type ReleaseVerifiedReceiptReference = z.infer<
   typeof ReleaseVerifiedReceiptReferenceSchema
 >;
@@ -86,7 +99,7 @@ export function buildDeployTimingBreakdown(input: {
     input.operatorTiming?.includesSourceGates === true || nodeGateMs !== null
       ? 'full-pipeline'
       : 'deploy-only';
-  return ReleaseTimingBreakdownSchema.parse({
+  return StrictReleaseTimingBreakdownSchema.parse({
     scope,
     deployMs,
     gateMs,
@@ -96,20 +109,17 @@ export function buildDeployTimingBreakdown(input: {
   });
 }
 
-export const ReleaseVerifiedEventV4PayloadSchema = z.strictObject({
+const VerifiedCandidateShape = {
+  digest: Sha256HexSchema,
+  reused: z.boolean(),
+};
+
+const ReleaseVerifiedEventV4PayloadCommonShape = {
   productRelease: ProductPublicationSchema.optional(),
   schemaVersion: z.literal(4),
   command: ReleaseOperationCommandSchema.optional(),
-  actor: ReleaseActorSchema.optional(),
   attemptNumber: ReleaseAttemptNumberSchema.optional(),
-  migrations: ReleaseMigrationsAuditSchema.optional(),
-  timing: ReleaseTimingBreakdownSchema.optional(),
-  receipt: ReleaseVerifiedReceiptReferenceSchema,
   previousSha: GitShaSchema.nullable(),
-  candidate: z.strictObject({
-    digest: Sha256HexSchema,
-    reused: z.boolean(),
-  }),
   verifiedAt: UtcInstantSchema,
   durationMs: z.number().int().nonnegative(),
   plannedStages: ReleasePlannedStagesSchema.nullable().default(null),
@@ -118,41 +128,86 @@ export const ReleaseVerifiedEventV4PayloadSchema = z.strictObject({
   processActivation: ProcessActivationEvidenceSchema.nullable(),
   servingDigest: Sha256HexSchema.nullable().default(null),
   publication: RevisionPublicationReceiptContextSchema.nullable().default(null),
+};
+
+export const ReleaseVerifiedEventV4PayloadSchema = z.object({
+  ...ReleaseVerifiedEventV4PayloadCommonShape,
+  actor: ReleaseActorSchema.optional(),
+  migrations: ReleaseMigrationsAuditSchema.optional(),
+  timing: ReleaseTimingBreakdownSchema.optional(),
+  receipt: ReleaseVerifiedReceiptReferenceSchema,
+  candidate: z.object(VerifiedCandidateShape),
   releaseIntent: ReleaseIntentEvidenceSchema,
   releaseContent: ReleaseContentSchema,
 });
+
+const StrictReleaseVerifiedEventV4PayloadSchema = z.strictObject({
+  ...ReleaseVerifiedEventV4PayloadCommonShape,
+  actor: StrictReleaseActorSchema.optional(),
+  migrations: StrictReleaseMigrationsAuditSchema.optional(),
+  timing: StrictReleaseTimingBreakdownSchema.optional(),
+  receipt: StrictReleaseVerifiedReceiptReferenceSchema,
+  candidate: z.strictObject(VerifiedCandidateShape),
+  releaseIntent: StrictReleaseIntentEvidenceSchema,
+  releaseContent: StrictReleaseContentSchema,
+});
+
 export type ReleaseVerifiedEventV4Payload = z.infer<
   typeof ReleaseVerifiedEventV4PayloadSchema
 >;
 
+const ReleaseVerifiedEventV4CommonShape = {
+  eventId: z.string().regex(/^release-verified-[0-9a-f]{64}$/),
+  eventType: z.literal('release.verified/v4'),
+  occurredAt: UtcInstantSchema,
+  observation: ReleaseObservationIdentitySchema,
+  invocationId: ReleaseInvocationIdSchema,
+  attemptId: z.uuid(),
+  sha: GitShaSchema,
+};
+
+function refineVerifiedEventV4(
+  event: {
+    sha: string;
+    payload: {
+      releaseContent: z.infer<typeof ReleaseContentSchema>;
+      productRelease?: z.infer<typeof ProductPublicationSchema>;
+    };
+  },
+  context: z.RefinementCtx,
+): void {
+  try {
+    assertReleaseContentIdentity(event.payload.releaseContent, {
+      sha: event.sha,
+      ...(event.payload.productRelease
+        ? {
+            unitId: event.payload.productRelease.release.unit.id,
+            version: event.payload.productRelease.release.version,
+          }
+        : {}),
+    });
+  } catch (error) {
+    context.addIssue({
+      code: 'custom',
+      path: ['payload', 'releaseContent'],
+      message: error instanceof Error ? error.message : String(error),
+    });
+  }
+}
+
 export const ReleaseVerifiedEventV4Schema = z
-  .strictObject({
-    eventId: z.string().regex(/^release-verified-[0-9a-f]{64}$/),
-    eventType: z.literal('release.verified/v4'),
-    occurredAt: UtcInstantSchema,
-    observation: ReleaseObservationIdentitySchema,
-    invocationId: ReleaseInvocationIdSchema,
-    attemptId: z.uuid(),
-    sha: GitShaSchema,
+  .object({
+    ...ReleaseVerifiedEventV4CommonShape,
     payload: ReleaseVerifiedEventV4PayloadSchema,
   })
-  .superRefine((event, context) => {
-    try {
-      assertReleaseContentIdentity(event.payload.releaseContent, {
-        sha: event.sha,
-        ...(event.payload.productRelease
-          ? {
-              unitId: event.payload.productRelease.release.unit.id,
-              version: event.payload.productRelease.release.version,
-            }
-          : {}),
-      });
-    } catch (error) {
-      context.addIssue({
-        code: 'custom',
-        path: ['payload', 'releaseContent'],
-        message: error instanceof Error ? error.message : String(error),
-      });
-    }
-  });
+  .superRefine(refineVerifiedEventV4);
+
+/** Strict producer-side verified release event schema enforced when projecting receipts. */
+export const StrictReleaseVerifiedEventV4Schema = z
+  .strictObject({
+    ...ReleaseVerifiedEventV4CommonShape,
+    payload: StrictReleaseVerifiedEventV4PayloadSchema,
+  })
+  .superRefine(refineVerifiedEventV4);
+
 export type ReleaseVerifiedEventV4 = z.infer<typeof ReleaseVerifiedEventV4Schema>;

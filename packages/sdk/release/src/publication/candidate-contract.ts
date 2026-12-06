@@ -5,10 +5,14 @@ import {
   Sha256HexSchema,
   UtcInstantSchema,
 } from '../../../src/wire-primitives.ts';
-import { ReleasePublicationIdentitySchema } from '../contract/observation.ts';
+import {
+  ReleasePublicationIdentitySchema,
+  StrictReleasePublicationIdentitySchema,
+} from '../contract/observation.ts';
 import {
   assertReleaseContentIdentity,
   ReleaseContentSchema,
+  StrictReleaseContentSchema,
 } from '../release/content-contract.ts';
 import { ReleaseIntentDeclarationSchema } from '../release/intent-evidence.ts';
 
@@ -36,14 +40,25 @@ const PublicationAuthorityStateSchema = z.enum([
 ]);
 export type PublicationAuthorityState = z.infer<typeof PublicationAuthorityStateSchema>;
 
-const PublicationJobEvidenceSchema = z.strictObject({
+const PublicationJobEvidenceShape = {
   id: z.string().min(1).max(128),
   name: z.string().min(1).max(256),
   state: PublicationAuthorityStateSchema,
   url: z.url().max(512).nullable(),
   startedAt: UtcInstantSchema.nullable(),
   completedAt: UtcInstantSchema.nullable(),
-});
+};
+
+const PublicationJobEvidenceSchema = z.object(PublicationJobEvidenceShape);
+const StrictPublicationJobEvidenceSchema = z.strictObject(PublicationJobEvidenceShape);
+
+const PublicationLaterRunBaseShape = {
+  runId: z.string().min(1).max(128),
+  attempt: z.number().int().positive(),
+  state: PublicationAuthorityStateSchema,
+  url: z.url().max(512).nullable(),
+  eventAt: UtcInstantSchema.nullable(),
+};
 
 /**
  * Another run of the same commit, kept beside the one that answered.
@@ -59,31 +74,35 @@ const PublicationJobEvidenceSchema = z.strictObject({
  * than dropped: a second run that fails is news about the tree, and silently
  * discarding it would trade one wrong answer for another.
  */
-const PublicationLaterRunSchema = z.strictObject({
-  runId: z.string().min(1).max(128),
-  attempt: z.number().int().positive(),
-  state: PublicationAuthorityStateSchema,
-  url: z.url().max(512).nullable(),
-  eventAt: UtcInstantSchema.nullable(),
+const PublicationLaterRunSchema = z.object({
+  ...PublicationLaterRunBaseShape,
   jobs: z.array(PublicationJobEvidenceSchema).max(100).optional(),
+});
+const StrictPublicationLaterRunSchema = z.strictObject({
+  ...PublicationLaterRunBaseShape,
+  jobs: z.array(StrictPublicationJobEvidenceSchema).max(100).optional(),
 });
 
 /** One older attempt of the same provider run, retained when a rerun answers. */
-const PublicationPriorAttemptSchema = z.strictObject({
-  runId: z.string().min(1).max(128),
-  attempt: z.number().int().positive(),
-  state: PublicationAuthorityStateSchema,
-  url: z.url().max(512).nullable(),
-  eventAt: UtcInstantSchema.nullable(),
+const PublicationPriorAttemptSchema = z.object({
+  ...PublicationLaterRunBaseShape,
   jobs: z.array(PublicationJobEvidenceSchema).max(100),
 });
+const StrictPublicationPriorAttemptSchema = z.strictObject({
+  ...PublicationLaterRunBaseShape,
+  jobs: z.array(StrictPublicationJobEvidenceSchema).max(100),
+});
 
-const PublicationAuthorityEvidenceSchema = z.strictObject({
+const PublicationAuthorityEvidenceBaseShape = {
   state: PublicationAuthorityStateSchema,
   runId: z.string().min(1).max(128).nullable(),
   attempt: z.number().int().positive().nullable(),
   url: z.url().max(512).nullable(),
   eventAt: UtcInstantSchema.nullable(),
+};
+
+const PublicationAuthorityEvidenceShape = {
+  ...PublicationAuthorityEvidenceBaseShape,
   jobs: z.array(PublicationJobEvidenceSchema).max(100),
   /**
    * Runs of the same ref this reading replaced, so a superseded one is set aside
@@ -111,7 +130,15 @@ const PublicationAuthorityEvidenceSchema = z.strictObject({
    * and the unchosen success was lost.
    */
   siblingRuns: z.array(PublicationLaterRunSchema).max(8).default([]),
-});
+};
+const PublicationAuthorityEvidenceSchema = z.object(PublicationAuthorityEvidenceShape);
+
+const StrictPublicationAuthorityEvidenceShape = {
+  ...PublicationAuthorityEvidenceBaseShape,
+  jobs: z.array(StrictPublicationJobEvidenceSchema).max(100),
+  supersededRuns: z.array(StrictPublicationLaterRunSchema).max(8).default([]),
+  siblingRuns: z.array(StrictPublicationLaterRunSchema).max(8).default([]),
+};
 
 /**
  * The same evidence as it is *kept*, which is not the same as what the provider
@@ -123,13 +150,19 @@ const PublicationAuthorityEvidenceSchema = z.strictObject({
  * "what this node holds" is exactly where this defect lived, and a single shape for
  * both is what made it easy to overwrite the one with the other.
  */
-export const PublicationHeldAuthorityEvidenceSchema =
-  PublicationAuthorityEvidenceSchema.extend({
-    /** Runs of this same commit seen after the one above answered. */
-    laterRuns: z.array(PublicationLaterRunSchema).max(8).default([]),
-    /** Older attempts of the primary or a later run, kept when its attempt increases. */
-    priorAttempts: z.array(PublicationPriorAttemptSchema).max(8).default([]),
-  }).strict();
+export const PublicationHeldAuthorityEvidenceSchema = z.object({
+  ...PublicationAuthorityEvidenceShape,
+  /** Runs of this same commit seen after the one above answered. */
+  laterRuns: z.array(PublicationLaterRunSchema).max(8).default([]),
+  /** Older attempts of the primary or a later run, kept when its attempt increases. */
+  priorAttempts: z.array(PublicationPriorAttemptSchema).max(8).default([]),
+});
+
+const StrictPublicationHeldAuthorityEvidenceSchema = z.strictObject({
+  ...StrictPublicationAuthorityEvidenceShape,
+  laterRuns: z.array(StrictPublicationLaterRunSchema).max(8).default([]),
+  priorAttempts: z.array(StrictPublicationPriorAttemptSchema).max(8).default([]),
+});
 
 const PublicationRegistryStateSchema = z.enum([
   'absent',
@@ -140,15 +173,19 @@ const PublicationRegistryStateSchema = z.enum([
   'unknown',
 ]);
 
-const PublicationRegistryEvidenceSchema = z.strictObject({
+const PublicationRegistryEvidenceShape = {
   state: PublicationRegistryStateSchema,
   releaseId: z.string().min(1).max(128).nullable(),
   url: z.url().max(512).nullable(),
   eventAt: UtcInstantSchema.nullable(),
   digest: Sha256HexSchema.nullable(),
-});
+};
+const PublicationRegistryEvidenceSchema = z.object(PublicationRegistryEvidenceShape);
+const StrictPublicationRegistryEvidenceSchema = z.strictObject(
+  PublicationRegistryEvidenceShape,
+);
 
-const PublicationObservationHealthSchema = z.strictObject({
+const PublicationObservationHealthShape = {
   /**
    * How the observation itself is doing — not what it found.
    *
@@ -175,21 +212,37 @@ const PublicationObservationHealthSchema = z.strictObject({
   nextPollAt: UtcInstantSchema.nullable(),
   consecutiveFailures: z.number().int().nonnegative().max(32),
   detail: z.string().min(1).max(512).nullable(),
-});
+};
+const PublicationObservationHealthSchema = z.object(PublicationObservationHealthShape);
+const StrictPublicationObservationHealthSchema = z.strictObject(
+  PublicationObservationHealthShape,
+);
 
-export const PublicationCandidateSupersessionSchema = z.strictObject({
+const PublicationCandidateSupersessionShape = {
   previousInvocationId: z.uuid(),
   previousSha: GitShaSchema,
   nextInvocationId: z.uuid(),
   nextSha: GitShaSchema,
   reason: z.string().trim().min(1).max(512),
   occurredAt: UtcInstantSchema,
-});
+};
+export const PublicationCandidateSupersessionSchema = z.object(
+  PublicationCandidateSupersessionShape,
+);
+export const StrictPublicationCandidateSupersessionSchema = z.strictObject(
+  PublicationCandidateSupersessionShape,
+);
 export type PublicationCandidateSupersession = z.infer<
   typeof PublicationCandidateSupersessionSchema
 >;
 
-export const PublicationCoordinationEvidenceSchema = z.strictObject({
+const PublicationCoordinationRetiredShape = {
+  reason: z.string().trim().min(1).max(512),
+  tagSha: GitShaSchema,
+  occurredAt: UtcInstantSchema,
+};
+
+const PublicationCoordinationBaseShape = {
   /**
    * The engine that produced this evidence, on the evidence itself.
    *
@@ -206,6 +259,10 @@ export const PublicationCoordinationEvidenceSchema = z.strictObject({
   schema: z.literal('publication-coordination/v1'),
   intentDigest: Sha256HexSchema,
   policyId: SlugSchema,
+};
+
+export const PublicationCoordinationEvidenceSchema = z.object({
+  ...PublicationCoordinationBaseShape,
   ci: PublicationHeldAuthorityEvidenceSchema,
   publication: PublicationHeldAuthorityEvidenceSchema,
   registry: PublicationRegistryEvidenceSchema,
@@ -215,19 +272,23 @@ export const PublicationCoordinationEvidenceSchema = z.strictObject({
    * The candidate was closed without a successor because its version was published from
    * another commit: its tag stands on `tagSha`, not on the declared one.
    */
-  retired: z
-    .strictObject({
-      reason: z.string().trim().min(1).max(512),
-      tagSha: GitShaSchema,
-      occurredAt: UtcInstantSchema,
-    })
-    .optional(),
+  retired: z.object(PublicationCoordinationRetiredShape).optional(),
+});
+
+export const StrictPublicationCoordinationEvidenceSchema = z.strictObject({
+  ...PublicationCoordinationBaseShape,
+  ci: StrictPublicationHeldAuthorityEvidenceSchema,
+  publication: StrictPublicationHeldAuthorityEvidenceSchema,
+  registry: StrictPublicationRegistryEvidenceSchema,
+  health: StrictPublicationObservationHealthSchema,
+  supersededBy: StrictPublicationCandidateSupersessionSchema.optional(),
+  retired: z.strictObject(PublicationCoordinationRetiredShape).optional(),
 });
 export type PublicationCoordinationEvidence = z.infer<
   typeof PublicationCoordinationEvidenceSchema
 >;
 
-const PublicationObserverPolicySchema = z.strictObject({
+const PublicationObserverPolicyShape = {
   schema: z.literal('publication-observer-policy/v1'),
   id: SlugSchema,
   provider: SlugSchema,
@@ -247,13 +308,15 @@ const PublicationObserverPolicySchema = z.strictObject({
    * final at once".
    */
   rerunWindowMs: z.number().int().min(0).max(86_400_000).optional(),
-});
+};
+const PublicationObserverPolicySchema = z.strictObject(PublicationObserverPolicyShape);
+const RecordedPublicationObserverPolicySchema = z.object(PublicationObserverPolicyShape);
 export const DEFAULT_PUBLICATION_RERUN_WINDOW_MS = 1_800_000;
 export type PublicationObserverPolicy = z.infer<typeof PublicationObserverPolicySchema>;
 
 export const PublicationObserverDefinitionSchema = z.strictObject({
   policy: PublicationObserverPolicySchema,
-  identity: ReleasePublicationIdentitySchema,
+  identity: StrictReleasePublicationIdentitySchema,
 });
 export type PublicationObserverDefinition = z.infer<
   typeof PublicationObserverDefinitionSchema
@@ -277,52 +340,77 @@ export const PublicationObserverConfigSchema = z
     }
   });
 
-export const PublicationCandidateDeclarationSchema = z
-  .strictObject({
-    schema: z.literal('publication-candidate/v1'),
-    observerId: SlugSchema,
-    identity: ReleasePublicationIdentitySchema,
-    invocationId: z.uuid(),
-    sha: GitShaSchema,
-    version: z.string().min(1).max(64),
-    tag: z.string().min(1).max(128),
-    policy: PublicationObserverPolicySchema,
-    declaredAt: UtcInstantSchema,
-    releaseContent: ReleaseContentSchema.optional(),
-    releaseIntent: ReleaseIntentDeclarationSchema.optional(),
-  })
-  .superRefine((value, context) => {
-    if (value.observerId !== value.policy.id) {
+const PublicationCandidateDeclarationBaseShape = {
+  schema: z.literal('publication-candidate/v1'),
+  observerId: SlugSchema,
+  invocationId: z.uuid(),
+  sha: GitShaSchema,
+  version: z.string().min(1).max(64),
+  tag: z.string().min(1).max(128),
+  declaredAt: UtcInstantSchema,
+  releaseIntent: ReleaseIntentDeclarationSchema.optional(),
+};
+
+function refinePublicationCandidateDeclaration(
+  value: {
+    observerId: string;
+    policy: { id: string };
+    sha: string;
+    version: string;
+    releaseContent?: z.infer<typeof ReleaseContentSchema>;
+  },
+  context: z.RefinementCtx,
+): void {
+  if (value.observerId !== value.policy.id) {
+    context.addIssue({
+      code: 'custom',
+      path: ['observerId'],
+      message: 'candidate observer id must match its policy',
+    });
+  }
+  if (value.releaseContent) {
+    try {
+      assertReleaseContentIdentity(value.releaseContent, {
+        sha: value.sha,
+        version: value.version,
+      });
+    } catch (error) {
       context.addIssue({
         code: 'custom',
-        path: ['observerId'],
-        message: 'candidate observer id must match its policy',
+        path: ['releaseContent'],
+        message: error instanceof Error ? error.message : String(error),
       });
     }
-    if (value.releaseContent) {
-      try {
-        assertReleaseContentIdentity(value.releaseContent, {
-          sha: value.sha,
-          version: value.version,
-        });
-      } catch (error) {
-        context.addIssue({
-          code: 'custom',
-          path: ['releaseContent'],
-          message: error instanceof Error ? error.message : String(error),
-        });
-      }
-    }
-  });
+  }
+}
+
+export const PublicationCandidateDeclarationSchema = z
+  .strictObject({
+    ...PublicationCandidateDeclarationBaseShape,
+    identity: StrictReleasePublicationIdentitySchema,
+    policy: PublicationObserverPolicySchema,
+    releaseContent: StrictReleaseContentSchema.optional(),
+  })
+  .superRefine(refinePublicationCandidateDeclaration);
+
+const RecordedPublicationCandidateDeclarationSchema = z
+  .object({
+    ...PublicationCandidateDeclarationBaseShape,
+    identity: ReleasePublicationIdentitySchema,
+    policy: RecordedPublicationObserverPolicySchema,
+    releaseContent: ReleaseContentSchema.optional(),
+  })
+  .superRefine(refinePublicationCandidateDeclaration);
+
 export type PublicationCandidateDeclaration = z.infer<
   typeof PublicationCandidateDeclarationSchema
 >;
 
-export const PublicationAuthoritySnapshotSchema = z.strictObject({
+export const PublicationAuthoritySnapshotSchema = z.object({
   observedAt: UtcInstantSchema,
   /** Absence is measured by the provider, never inferred from a missing release. */
   tag: z
-    .strictObject({ state: z.enum(['absent', 'present']), sha: GitShaSchema.nullable() })
+    .object({ state: z.enum(['absent', 'present']), sha: GitShaSchema.nullable() })
     .optional(),
   ci: PublicationAuthorityEvidenceSchema,
   publication: PublicationAuthorityEvidenceSchema,
@@ -336,13 +424,10 @@ export type PublicationObservationHealth = z.infer<
   typeof PublicationObservationHealthSchema
 >;
 
-export const PublicationCandidateCheckpointSchema = z.strictObject({
+const PublicationCandidateCheckpointBaseShape = {
   schema: z.literal('publication-candidate-checkpoint/v1'),
-  declaration: PublicationCandidateDeclarationSchema,
   intentDigest: Sha256HexSchema,
-  coordination: PublicationCoordinationEvidenceSchema,
   lastTransitionKey: Sha256HexSchema.nullable(),
-  supersedes: PublicationCandidateSupersessionSchema.optional(),
   /**
    * The engine version that last wrote this record.
    *
@@ -367,10 +452,31 @@ export const PublicationCandidateCheckpointSchema = z.strictObject({
    */
   writtenByVersion: ReleaseVersionSchema.nullable().default(null),
   updatedAt: UtcInstantSchema,
+};
+
+export const PublicationCandidateCheckpointSchema = z.object({
+  ...PublicationCandidateCheckpointBaseShape,
+  declaration: RecordedPublicationCandidateDeclarationSchema,
+  coordination: PublicationCoordinationEvidenceSchema,
+  supersedes: PublicationCandidateSupersessionSchema.optional(),
 });
+
+export const StrictPublicationCandidateCheckpointSchema = z.strictObject({
+  ...PublicationCandidateCheckpointBaseShape,
+  declaration: PublicationCandidateDeclarationSchema,
+  coordination: StrictPublicationCoordinationEvidenceSchema,
+  supersedes: StrictPublicationCandidateSupersessionSchema.optional(),
+});
+
 export type PublicationCandidateCheckpoint = z.infer<
   typeof PublicationCandidateCheckpointSchema
 >;
+
+const PublicationDiscoveryAttemptShape = {
+  schema: z.literal('publication-discovery-attempt/v1'),
+  writtenByVersion: ReleaseVersionSchema,
+  attemptedAt: UtcInstantSchema,
+};
 
 /**
  * The last time an observer asked its registry what had been published.
@@ -381,11 +487,12 @@ export type PublicationCandidateCheckpoint = z.infer<
  * attempt is written before the read, so a registry that fails is asked again at the next
  * interval, not at the next tick.
  */
-export const PublicationDiscoveryAttemptSchema = z.strictObject({
-  schema: z.literal('publication-discovery-attempt/v1'),
-  writtenByVersion: ReleaseVersionSchema,
-  attemptedAt: UtcInstantSchema,
-});
+export const PublicationDiscoveryAttemptSchema = z.object(
+  PublicationDiscoveryAttemptShape,
+);
+export const StrictPublicationDiscoveryAttemptSchema = z.strictObject(
+  PublicationDiscoveryAttemptShape,
+);
 
 /**
  * What a tick that changed nothing says: one line naming the candidate and where it stands.
@@ -395,7 +502,7 @@ export const PublicationDiscoveryAttemptSchema = z.strictObject({
  * JSON, seventeen thousand times a day — into a journal whose readers want to know whether the
  * observer is alive. `nextPollAt` is present on `deferred` only: a settled candidate owes none.
  */
-export const PublicationCandidateStateLineSchema = z.strictObject({
+export const PublicationCandidateStateLineSchema = z.object({
   schema: z.literal('publication-candidate-state/v1'),
   status: z.enum(['settled', 'deferred']),
   observerId: SlugSchema,
@@ -409,23 +516,23 @@ export type PublicationCandidateStateLine = z.infer<
 >;
 
 export const PublicationCandidateOutcomeSchema = z.discriminatedUnion('status', [
-  z.strictObject({
+  z.object({
     schema: z.literal('publication-candidate-outcome/v1'),
     status: z.literal('idle'),
     observerId: SlugSchema,
   }),
-  z.strictObject({
+  z.object({
     schema: z.literal('publication-candidate-outcome/v1'),
     status: z.literal('declared'),
     checkpoint: PublicationCandidateCheckpointSchema,
   }),
-  z.strictObject({
+  z.object({
     schema: z.literal('publication-candidate-outcome/v1'),
     status: z.literal('observed'),
     checkpoint: PublicationCandidateCheckpointSchema,
     appended: z.boolean(),
   }),
-  z.strictObject({
+  z.object({
     schema: z.literal('publication-candidate-outcome/v1'),
     status: z.literal('deferred'),
     checkpoint: PublicationCandidateCheckpointSchema,
@@ -440,7 +547,7 @@ export const PublicationCandidateOutcomeSchema = z.discriminatedUnion('status', 
    * a finished candidate was indistinguishable from one still in flight, and the
    * observer kept calling GitHub every ten seconds for seventeen days.
    */
-  z.strictObject({
+  z.object({
     schema: z.literal('publication-candidate-outcome/v1'),
     status: z.literal('settled'),
     checkpoint: PublicationCandidateCheckpointSchema,

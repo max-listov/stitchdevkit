@@ -7,7 +7,8 @@ import {
   PublicationCandidateCheckpointSchema,
   PublicationCandidateDeclarationSchema,
   PublicationCandidateOutcomeSchema,
-  PublicationCandidateSupersessionSchema,
+  type PublicationCandidateSupersessionSchema,
+  StrictPublicationCandidateSupersessionSchema,
 } from './candidate-contract.ts';
 import {
   appendPublicationCoordination,
@@ -29,7 +30,7 @@ const PublicationCandidateSupersedeRequestSchema = z.strictObject({
 });
 const PublicationCandidateSupersedeOutcomeSchema = z.union([
   PublicationCandidateOutcomeSchema,
-  z.strictObject({
+  z.object({
     status: z.literal('already-superseded'),
     checkpoint: PublicationCandidateCheckpointSchema,
   }),
@@ -119,7 +120,7 @@ export async function supersedePublicationCandidate(input: {
         throw new Error('publication-supersede-publication-started-or-unproven');
       const link =
         pending ??
-        PublicationCandidateSupersessionSchema.parse({
+        StrictPublicationCandidateSupersessionSchema.parse({
           previousInvocationId: request.expectedInvocationId,
           previousSha: request.expectedSha,
           nextInvocationId: next.invocationId,

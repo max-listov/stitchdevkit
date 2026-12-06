@@ -34,7 +34,7 @@ const BROWSER_SAFE_EXPORTS: readonly string[] = [
 ];
 
 /** Only pure, browser-compatible bare specifiers may enter a browser-safe import graph. */
-const ALLOWED_BROWSER_BARE_SPECIFIERS = new Set(['zod', 'yaml']);
+const ALLOWED_BROWSER_BARE_SPECIFIERS = new Set(['zod', 'yaml', 'stitchkit/primitives']);
 
 export interface BrowserGraphViolation {
   file: string;
@@ -211,7 +211,9 @@ describe('browser-safe exports stay browser-safe', () => {
         repositoryRoot,
         {
           includeTypeOnly: true,
-          ...(subpath === './release/contracts' ? { allowedBare: new Set(['zod']) } : {}),
+          ...(subpath === './release/contracts'
+            ? { allowedBare: new Set(['zod', 'stitchkit/primitives']) }
+            : {}),
         },
       );
       expect(visitedFiles).toBeGreaterThan(0);
@@ -520,6 +522,10 @@ describe('browser-safe exports stay browser-safe', () => {
     expect(leaked.visitedFiles).toContain('types/release/src/contract/project.d.ts');
     expect(leaked.externals).toContain('node:fs');
     expect(leaked.externals).toContain('@stitchwire/client');
-    expect(leaked.externals.some((spec) => spec.startsWith('stitchkit'))).toBe(true);
+    expect(
+      leaked.externals.some(
+        (spec) => spec.startsWith('stitchkit/') && spec !== 'stitchkit/primitives',
+      ),
+    ).toBe(true);
   }, 120_000);
 });

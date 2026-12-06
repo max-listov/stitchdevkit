@@ -53,13 +53,13 @@ const Envelope = {
 };
 
 /** A byte range of a file on the operator's machine that holds what the event only names. */
-export const ReleaseProgressOutputReferenceSchema = z.strictObject({
+export const ReleaseProgressOutputReferenceSchema = z.object({
   file: z.string().min(1),
   from: z.number().int().nonnegative(),
   to: z.number().int().nonnegative(),
 });
 
-export const ReleaseProgressFailureSchema = z.strictObject({
+export const ReleaseProgressFailureSchema = z.object({
   /** The engine's own refusal code when it has one (`gate-failed`, `pm2-predecessor-resources-…`). */
   code: z.string().min(1).max(200),
   message: TextSchema,
@@ -95,7 +95,7 @@ export const ReleaseProgressNextActionSchema = z.enum([
  * carried inside the lifecycle record (`operatorOutcome`), so the stream and the journal hold
  * one record of one ending rather than two descriptions that could drift apart.
  */
-export const ReleaseAttemptFinishedEventSchema = z.strictObject({
+export const ReleaseAttemptFinishedEventSchema = z.object({
   ...Envelope,
   kind: z.literal('attempt.finished'),
   outcome: ReleaseProgressOutcomeSchema,
@@ -103,14 +103,14 @@ export const ReleaseAttemptFinishedEventSchema = z.strictObject({
   /** True, false, or null when the evidence does not settle it. */
   productionTouched: z.boolean().nullable(),
   stoppedAt: z
-    .strictObject({
+    .object({
       phase: ReleaseProgressPhaseSchema,
       stage: StageSchema,
       gate: z.string().min(1).nullable(),
     })
     .nullable(),
   release: z
-    .strictObject({ tag: z.string().min(1), naming: ReleaseProgressNamingSchema })
+    .object({ tag: z.string().min(1), naming: ReleaseProgressNamingSchema })
     .nullable(),
   failure: ReleaseProgressFailureSchema.nullable(),
   downtimeMs: DurationSchema.nullable(),
@@ -124,14 +124,14 @@ export type ReleaseAttemptFinishedEvent = z.infer<
 >;
 
 export const ReleaseProgressEventSchema = z.discriminatedUnion('kind', [
-  z.strictObject({
+  z.object({
     ...Envelope,
     kind: z.literal('attempt.started'),
     command: z.enum(['deploy', 'rollback']),
     transport: z.string().min(1),
     eventsFile: z.string().min(1),
   }),
-  z.strictObject({
+  z.object({
     ...Envelope,
     kind: z.literal('release.named'),
     tag: z.string().min(1),
@@ -139,14 +139,14 @@ export const ReleaseProgressEventSchema = z.discriminatedUnion('kind', [
     naming: ReleaseProgressNamingSchema,
     carriedNotesFrom: z.string().min(1).optional(),
   }),
-  z.strictObject({
+  z.object({
     ...Envelope,
     kind: z.literal('wave.started'),
     wave: z.number().int().positive(),
     of: z.number().int().positive(),
     gates: z.array(z.string().min(1)),
   }),
-  z.strictObject({
+  z.object({
     ...Envelope,
     kind: z.literal('wave.finished'),
     wave: z.number().int().positive(),
@@ -154,7 +154,7 @@ export const ReleaseProgressEventSchema = z.discriminatedUnion('kind', [
     outcome: z.enum(['passed', 'failed']),
     durationMs: DurationSchema,
   }),
-  z.strictObject({
+  z.object({
     ...Envelope,
     kind: z.literal('gate.finished'),
     gate: z.string().min(1),
@@ -164,27 +164,27 @@ export const ReleaseProgressEventSchema = z.discriminatedUnion('kind', [
     durationMs: DurationSchema,
     failure: ReleaseProgressFailureSchema.optional(),
   }),
-  z.strictObject({
+  z.object({
     ...Envelope,
     kind: z.literal('stage.started'),
     stage: StageSchema,
     title: TextSchema,
   }),
-  z.strictObject({
+  z.object({
     ...Envelope,
     kind: z.literal('stage.finished'),
     stage: StageSchema,
     /** The engine's own words for the duration, as the stage log records it. */
     title: TextSchema,
   }),
-  z.strictObject({
+  z.object({
     ...Envelope,
     kind: z.literal('command.started'),
     stage: StageSchema,
     command: TextSchema,
     commandId: z.uuid().optional(),
   }),
-  z.strictObject({
+  z.object({
     ...Envelope,
     kind: z.literal('command.finished'),
     stage: StageSchema,
@@ -193,14 +193,14 @@ export const ReleaseProgressEventSchema = z.discriminatedUnion('kind', [
     exitCode: z.number().int().nullable(),
     durationMs: DurationSchema.optional(),
   }),
-  z.strictObject({
+  z.object({
     ...Envelope,
     kind: z.literal('build.admission'),
     stage: StageSchema,
     command: TextSchema,
     ...BuildAdmissionContextSchema.shape,
   }),
-  z.strictObject({
+  z.object({
     ...Envelope,
     kind: z.literal('failure'),
     stage: StageSchema,
@@ -211,14 +211,14 @@ export const ReleaseProgressEventSchema = z.discriminatedUnion('kind', [
    * (`quiesce/process-stop`). `outage` says the step ran while a maintenance window held the
    * service down: the terminal shows those, and the stream keeps every step.
    */
-  z.strictObject({
+  z.object({
     ...Envelope,
     kind: z.literal('step.started'),
     stage: StageSchema,
     step: TextSchema.min(1),
     outage: z.boolean(),
   }),
-  z.strictObject({
+  z.object({
     ...Envelope,
     kind: z.literal('step.finished'),
     stage: StageSchema,
@@ -228,7 +228,7 @@ export const ReleaseProgressEventSchema = z.discriminatedUnion('kind', [
     outcome: z.enum(['passed', 'failed']).optional(),
     outage: z.boolean(),
   }),
-  z.strictObject({
+  z.object({
     ...Envelope,
     kind: z.literal('heartbeat'),
     stage: StageSchema,
@@ -242,7 +242,7 @@ export const ReleaseProgressEventSchema = z.discriminatedUnion('kind', [
    * and how long the node's own clock says the verdict had been written when it was read
    * (`nodeLagMs`), which is the delay the operator saw without comparing two machines' clocks.
    */
-  z.strictObject({
+  z.object({
     ...Envelope,
     kind: z.literal('verdict'),
     outcome: z.enum(['verified', 'failed']),

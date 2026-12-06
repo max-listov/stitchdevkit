@@ -1,5 +1,40 @@
 # Changelog
 
+## 0.305.0 — 2026-12-06
+
+Adds root relocation, remote devkit run wrapper, safe retirement data removal, dotenv isolation, forward-compatible journal reads, and stitchkit 0.138.1.
+
+### ⚠️ Breaking changes
+
+**Who must act:** Consumers bundling `stitchdevkit/release` or `stitchdevkit/release/contracts`
+
+- Raise the minimum bundled `stitchkit` floor (`RELEASE_STITCHKIT_RANGE`) from `>=0.136.8 <1` to `>=0.138.1 <1` and upgrade the bundled pin to `stitchkit@0.138.1` ([CONSUMER_BREAKING_CHANGES.md](./CONSUMER_BREAKING_CHANGES.md), [release-suite.md](../../docs/architecture/release-suite.md)).
+  - Replaces the local `process-instance-contract.ts` parity copy with browser-safe `ProcessInstanceSchema` imported directly from `stitchkit/primitives`.
+  - Runtime JavaScript for `stitchdevkit/release/contracts` now imports `ProcessInstanceSchema` from `stitchkit/primitives`, while packed `.d.ts` declarations remain dependent solely on `zod` with zero `node:*`, `Bun`, `process`, or native imports ([release-observation.md](../../docs/architecture/release-observation.md)).
+
+### Added
+
+- Export `wrapRemoteDevkitRun`, `isRemoteDevkitRunUnavailable`, `RUN_REFUSED_EXIT`, and `COMMAND_NOT_STARTED_PREFIX` from `stitchdevkit/release/run-observation` ([shared-run-admission.md](../../docs/architecture/shared-run-admission.md)).
+  - Builds one POSIX-safe subshell that locates `devkit` or `devkit-run` across `PATH`, `/usr/local/bin`, and `$HOME/.local/bin`, isolates the payload inside `/bin/sh -c --` so inner redirects keep `stdout` free of runner diagnostics, and fails closed with `exit 75` and `command not started: …` without bypassing the queue when DevKit is missing.
+  - Classifies `RUN_REFUSED_EXIT` (`75`) or non-zero exits carrying a line beginning with `COMMAND_NOT_STARTED_PREFIX` (supporting both `string` and `Uint8Array`/`Buffer` `stderr` and `{ status }` or `{ exitCode }` shapes) while returning `false` on `0`, `null`, and ordinary command failures.
+- Add `apps deployment-root-relocate <project> <deployment> <environment> --to <runtimeRoot>` to relocate a retired deployment's runtime root in `deployment-roots.json` without manual JSON edits ([host-apps-operator.md](../../docs/architecture/host-apps-operator.md)).
+  - Serializes under `catalog → deployment-roots → observation-index`, refuses active deployments, foreign root overlaps, protected system, home, and state paths, symbolic links, `.git` checkouts, and foreign or corrupt journals, aligns the inactive observation checkpoint so the next deploy avoids `registration-conflict` and `node-observation-journal-regressed`, and rolls back `deployment-roots.json` if the index write fails.
+
+### Fixed
+
+- Implement fail-closed `--remove-data yes` in the installed `deployment-retire` driver and refuse `removeData: true` before any mutation when a retirement driver lacks `removeData` ([host-apps-operator.md](../../docs/architecture/host-apps-operator.md)).
+  - Validates root ownership agreement between `catalog.json` and `deployment-roots.json`, foreign overlaps (including active observation checkpoints), protected system, home, state, and working-directory paths, symbolic links, `.git` checkouts, and DevKit runtime markers before tearing down the deployment, then removes the runtime root and records `dataRemoved: true` (preserving the five-step tombstone with `dataRemoved: false` if a late filesystem failure occurs).
+- Skip process teardown for `static` targets in `deployment-retire` (`stopProcesses`) and no-profile preview cleanup fallback while keeping `deployment-retire-stop-unsupported` for unsupported `docker` targets ([host-apps-operator.md](../../docs/architecture/host-apps-operator.md)).
+- Clear `routes.json` via `forgetNodeRoutes` inside step `route` immediately after `removeRoute` ([host-apps-operator.md](../../docs/architecture/host-apps-operator.md)).
+  - Also clears orphaned entries idempotently when resuming partial retirements whose `completed` list already contains `route`, preventing stale route records from blocking replacement deployments with `domain-ownership-undeclared`.
+- Prevent compiled `devkit` (`stitchdevkit-node`) from autoloading `<cwd>/.env` or `<cwd>/bunfig.toml`, and prevent local `devkit-run`, sibling `devkit-*` CLI wrappers, and internal Bun re-entries from autoloading `<cwd>/.env` into child processes ([shared-run-admission.md](../../docs/architecture/shared-run-admission.md)).
+  - Disables `autoloadDotenv` and `autoloadBunfig` in `multicall-compile.ts` for compiled `stitchdevkit-node`, updates all packaged `bin` and `entrypoints` shebangs (and the generated updater in `package-updater.ts`) to `#!/usr/bin/env -S bun --no-env-file`, and passes `--no-env-file` on internal Bun re-entry and delegation spawns while preserving explicitly passed caller environment variables and child `bun` `.env` loading.
+  - Extends `packed-bin-contract.ts` to accept `#!/usr/bin/env -S bun --no-env-file` alongside `#!/usr/bin/env bun` while still rejecting unflagged `-S`-less arguments, non-bun interpreters, CRLF, and BOMs.
+- Separate strict write validation from forward-compatible read schemas for publication and release observation journals and pages within the same `schemaVersion` ([release-observation.md](../../docs/architecture/release-observation.md)).
+  - Converts read-side journal, page, event, receipt/log result, and checkpoint schemas (`PublicationRunsPageSchema`, `PublicationRunSearchSchema`, `ReleasePublicationEventSchema`, `NodeReleaseObservationPageSchema`, `NodeReleaseObservationEventSchema`, `ReleaseVerifiedEventV2/V3/V4Schema`, `ReleaseLifecycleEventSchema`, `ApplicationStopReadyEventSchema`, and nested read evidence) from `z.strictObject` to `z.object` so unknown additive fields written by newer releases are stripped instead of failing reads, while keeping fail-closed validation on corrupt JSON, unsupported `eventType`/`schemaVersion`, invalid field types, and identity mismatches.
+  - Keeps producer write emitters (`publicationEvent`, `projectVerifiedReleaseEvent`, `projectLifecycleEventFromAttempt`, `projectLifecycleEventFromOperatorOutcome`, `readReleaseContent`, `buildDeployTimingBreakdown`, checkpoint writers), CLI/actor parsers (`parseReleaseActorSpec`, `resolveReleaseActor`), declarations and read inputs, `IndexStateSchema` (`state-newer-than-reader`), and all digest-sealed structures strict (`z.strictObject`).
+  - Extends `statableProjectionDigests` in `source-evidence-verification.ts` so `verifyNodeSourceEvidence` verifies records from newer nodes carrying additive fields while staying fail-closed on tampering.
+
 ## 0.304.1 — 2026-12-06
 
 Fixes contract type leaks and headroom stand-recovery races, adds stitchmux whois actor resolution, and supports passport-free public library checkouts.

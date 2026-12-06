@@ -150,30 +150,30 @@ export const ReleaseLogArtifactSliceSchema = ReleaseLogArtifactIdentitySchema.ex
   entries: z.array(StageLogEntrySchema),
   returnedBytes: z.number().int().nonnegative(),
   nextCursor: LineCursorSchema.nullable(),
-}).strict();
+});
 
 export const ReleaseLogArtifactReadResultSchema = z.discriminatedUnion('status', [
   ReleaseLogArtifactSliceSchema,
-  z.strictObject({ status: z.literal('unknown-reference') }),
-  z.strictObject({ status: z.literal('expired-retention') }),
-  z.strictObject({ status: z.literal('corrupt-event') }),
-  z.strictObject({ status: z.literal('corrupt-artifact') }),
-  z.strictObject({ status: z.literal('identity-mismatch') }),
-  z.strictObject({
+  z.object({ status: z.literal('unknown-reference') }),
+  z.object({ status: z.literal('expired-retention') }),
+  z.object({ status: z.literal('corrupt-event') }),
+  z.object({ status: z.literal('corrupt-artifact') }),
+  z.object({ status: z.literal('identity-mismatch') }),
+  z.object({
     status: z.literal('digest-mismatch'),
     expectedSha256: Sha256HexSchema,
     actualSha256: Sha256HexSchema,
   }),
-  z.strictObject({
+  z.object({
     status: z.literal('oversized'),
     maxBytes: z.number().int().positive(),
     observedBytes: z.number().int().nonnegative(),
   }),
-  z.strictObject({
+  z.object({
     status: z.literal('invalid-cursor'),
     lineCount: z.number().int().nonnegative(),
   }),
-  z.strictObject({
+  z.object({
     status: z.literal('slice-too-small'),
     maxBytes: z.number().int().positive(),
     minimumBytes: z.number().int().positive(),

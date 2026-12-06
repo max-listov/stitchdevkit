@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { Sha256HexSchema, UtcInstantSchema } from '../../../src/wire-primitives.ts';
-import { StopExitPolicySchema } from '../contract/stop-exit-policy.ts';
+import { RecordedStopExitPolicySchema } from '../contract/stop-exit-policy.ts';
 import { Pm2PredecessorReplacementEvidenceSchema } from '../supervisor/pm2-predecessor-replacement-contract.ts';
 import { ProcessPredecessorStopTimeoutSchema } from './process-activation-stop-timeout.ts';
 
@@ -13,7 +13,7 @@ const ProcessActivationOperationSchema = z.enum([
   'readback',
   'save',
 ]);
-export const ProcessStopEvidenceSchema = z.strictObject({
+export const ProcessStopEvidenceSchema = z.object({
   name: ProcessNameSchema,
   wave: z.number().int().nonnegative(),
   pid: z.number().int().positive().nullable(),
@@ -29,10 +29,10 @@ export const ProcessStopEvidenceSchema = z.strictObject({
   journalExitCode: z.number().int().nullable().optional(),
   refusal: z.string().min(1).nullable().optional(),
   policy: z
-    .strictObject({
+    .object({
       source: z.enum(['generation', 'predecessor-adoption']),
       generationDigest: Sha256HexSchema,
-      contract: StopExitPolicySchema,
+      contract: RecordedStopExitPolicySchema,
     })
     .nullable()
     .optional(),
@@ -43,7 +43,7 @@ export const ProcessStopEvidenceSchema = z.strictObject({
 });
 export type ProcessStopEvidence = z.infer<typeof ProcessStopEvidenceSchema>;
 
-export const ProcessPredecessorRetirementSchema = z.strictObject({
+export const ProcessPredecessorRetirementSchema = z.object({
   supervisor: z.literal('pm2'),
   commandCompleted: z.boolean(),
   stops: z.array(ProcessStopEvidenceSchema).min(1).max(256),
@@ -52,7 +52,7 @@ export type ProcessPredecessorRetirement = z.infer<
   typeof ProcessPredecessorRetirementSchema
 >;
 
-export const ProcessActivationProgressSchema = z.strictObject({
+export const ProcessActivationProgressSchema = z.object({
   predecessorStop: z.enum(['not-attempted', 'attempted']).optional(),
   candidateStart: z.enum(['not-attempted', 'attempted', 'observed', 'unknown']),
   currentSwitch: z.enum(['not-attempted', 'attempted', 'completed', 'unknown']),

@@ -7,6 +7,15 @@ import { PACKED_UPDATER_BIN } from './package-supply-contract.ts';
 
 /** The packed updater is an executable regardless of how the source checkout recorded its mode. */
 const PACKED_UPDATER_MODE = 0o755;
+const UPDATER_SHEBANG = '#!/usr/bin/env -S bun --no-env-file\n';
+
+/** Ensure the bundled updater always starts with the non-autoloading Bun shebang. */
+export function normalizeUpdaterShebang(source: string): string {
+  const newline = source.indexOf('\n');
+  const withoutShebang =
+    source.startsWith('#!') && newline >= 0 ? source.slice(newline + 1) : source;
+  return `${UPDATER_SHEBANG}${withoutShebang}`;
+}
 
 /**
  * Delegation extracts one verified archive into an empty directory. Its executable
@@ -62,7 +71,7 @@ export async function buildPackedUpdater(input: {
     await mkdir(path.dirname(path.join(library, asset.outputPath)), { recursive: true });
     await writeFile(path.join(library, asset.outputPath), asset.bytes);
   }
-  if (!text.startsWith('#!')) await writeFile(destination, `#!/usr/bin/env bun\n${text}`);
+  await writeFile(destination, normalizeUpdaterShebang(text));
   await chmod(destination, PACKED_UPDATER_MODE);
   if (!built.metafile) throw new Error('Standalone updater build inputs missing');
   const inputs = bundleInputs(built.metafile);

@@ -200,7 +200,8 @@ async function nodeRetirementDriver(
     const deployment = await row(identity);
     if (
       deployment &&
-      (deployment.targets.length > 0 || deployment.ownedSystemdTargets.length > 0)
+      (deployment.targets.some((target) => target.kind !== 'static') ||
+        deployment.ownedSystemdTargets.length > 0)
     )
       throw new Error(
         `deployment-retire-profile-missing: the catalog names targets of ${identity.deploymentId}/${identity.environment} and this node has no profile naming the adapter that supervises them`,

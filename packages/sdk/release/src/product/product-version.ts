@@ -42,10 +42,13 @@ const CalendarTimeZoneSchema = z
     }
   }, 'calendar version timeZone must be a valid IANA time zone');
 
-export const ProductVersionStrategySchema = z.strictObject({
+const ProductVersionStrategyShape = {
   kind: z.literal('calendar'),
   timeZone: CalendarTimeZoneSchema.default(DEFAULT_CALENDAR_VERSION_TIME_ZONE),
-});
+};
+
+export const ProductVersionStrategySchema = z.strictObject(ProductVersionStrategyShape);
+export const RecordedProductVersionStrategySchema = z.object(ProductVersionStrategyShape);
 export type ProductVersionStrategy = z.infer<typeof ProductVersionStrategySchema>;
 
 export const ProductVersionSchema = z.union([

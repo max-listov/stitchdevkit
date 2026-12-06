@@ -1065,6 +1065,7 @@ export const RELEASE_SUBPATH_NAMES: SubpathNames = {
     'verifyCompatibleRuntimeManifestInventory',
   ],
   './release/run-observation': [
+    'COMMAND_NOT_STARTED_PREFIX',
     'NamedRunUnavailableReason',
     'NodeMemoryPauseConfiguredStand',
     'NodeMemoryPauseConfiguredStandSchema',
@@ -1094,6 +1095,9 @@ export const RELEASE_SUBPATH_NAMES: SubpathNames = {
     'NodeRunWorkloadOutcome',
     'OpenRunProgressInput',
     'RUN_PROGRESS_DISABLED',
+    'RUN_REFUSED_EXIT',
+    'RemoteDevkitRunExit',
+    'RemoteDevkitRunInput',
     'RunProgressActiveChildStep',
     'RunProgressActiveChildStepSchema',
     'RunProgressCurrentStep',
@@ -1119,6 +1123,7 @@ export const RELEASE_SUBPATH_NAMES: SubpathNames = {
     'RunProgressSummarySchema',
     'RunProgressUnavailableReason',
     'RunProgressUnavailableReasonSchema',
+    'isRemoteDevkitRunUnavailable',
     'openRunProgress',
     'readNodeMemoryPauses',
     'readNodeNamedRuns',
@@ -1128,5 +1133,6 @@ export const RELEASE_SUBPATH_NAMES: SubpathNames = {
     'runNodeWorkload',
     'selectActiveChildStep',
     'summarizeRunProgress',
+    'wrapRemoteDevkitRun',
   ],
 };

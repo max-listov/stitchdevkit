@@ -4,7 +4,7 @@ description: Manifest-authorized host inventory, observation, logs, reconciliati
 type: architecture
 status: active
 created: 2026-08-23
-updated: 2026-12-01 23:27 +08:00
+updated: 2026-12-06 12:51 +04:00
 ---
 
 # Host applications operator surface
@@ -88,6 +88,20 @@ deployments that declare they listen on no port, and what is free in the range. 
 the suite does not run — a database, the router, an application still started by hand — so the
 node never issues its port; a port a deployment holds is refused by name, and the same
 declaration twice is unchanged.
+
+`apps deployment-root-relocate <project> <deployment> <environment> --to <runtimeRoot>` moves a
+retired deployment's recorded runtime root in `deployment-roots.json` (setting `origin: "declared"`
+whenever `runtimeRoot` changes, and preserving the recorded `origin` during checkpoint-only recovery)
+and aligns its inactive release-observation checkpoint under the canonical `catalog → deployment-roots
+→ observation-index` lock order. Relocation refuses active catalog or observation deployments, foreign
+root overlaps, protected system, home, and state paths, symbolic links, `.git` checkouts, and foreign or
+corrupt journals, and rolls back `deployment-roots.json` if aligning the observation index fails.
+
+`deployment-retire` clears `routes.json` inside step `route` immediately after removing the nginx
+fragment (and idempotently on resume), skips process teardown for `static` targets while still
+refusing unsupported `docker` targets, and implements fail-closed `--remove-data yes` in the
+installed retirement driver with preflight safety validation before teardown and tombstone preservation
+if data removal fails after the five retirement steps complete.
 
 On Linux, `pm2` is a bootstrap profile only while the durable catalog is empty. When a
 node-surface upgrade finds registered deployments, the installer atomically adopts

@@ -9,7 +9,7 @@ import {
 import {
   parseReleaseActorSpec,
   type ReleaseActor,
-  ReleaseActorSchema,
+  StrictReleaseActorSchema,
 } from '../../../src/release-actor.ts';
 
 /** Optional agent session metadata read from a session-registry file or `stitchmux whois`. */
@@ -135,7 +135,7 @@ function resolveActorCore(
   if (input?.explicit !== undefined) {
     return typeof input.explicit === 'string'
       ? parseReleaseActorSpec(input.explicit)
-      : ReleaseActorSchema.parse(input.explicit);
+      : StrictReleaseActorSchema.parse(input.explicit);
   }
   const env = input?.env ?? Bun.env;
   const envSpec = nonEmpty(env.DEVKIT_RELEASE_ACTOR);
@@ -186,7 +186,7 @@ function resolveActorCore(
       clampField(session?.title, 160) ??
       clampField(whoisSession?.title, 160) ??
       null;
-    return ReleaseActorSchema.parse({
+    return StrictReleaseActorSchema.parse({
       kind: 'agent',
       harness,
       model,
@@ -196,7 +196,7 @@ function resolveActorCore(
   }
 
   if (external !== null) {
-    return ReleaseActorSchema.parse({
+    return StrictReleaseActorSchema.parse({
       kind: 'agent',
       harness: external.harness,
       model: clampField(env.DEVKIT_RELEASE_MODEL, 128),
@@ -206,7 +206,7 @@ function resolveActorCore(
   }
 
   if (env.GITHUB_ACTIONS === 'true') {
-    return ReleaseActorSchema.parse({
+    return StrictReleaseActorSchema.parse({
       kind: 'ci',
       provider: 'github-actions',
       actor: clampField(env.GITHUB_ACTOR, 128),
@@ -223,7 +223,7 @@ function resolveActorCore(
       clampField(env.USER, 128) ??
       clampField(env.LOGNAME, 128);
     if (name !== null) {
-      return ReleaseActorSchema.parse({ kind: 'human', name });
+      return StrictReleaseActorSchema.parse({ kind: 'human', name });
     }
   }
 

@@ -22,7 +22,7 @@ import {
 } from './product-version.ts';
 
 export const ProductReleaseImpactSchema = z
-  .strictObject({
+  .object({
     kind: z.enum(['patch', 'minor', 'breaking']),
     audience: z.array(z.string().trim().min(1)),
     migration: z.string().trim(),
@@ -40,7 +40,7 @@ export const ProductReleaseImpactSchema = z
   });
 
 export const ProductReleaseSchema = z
-  .strictObject({
+  .object({
     schema: z.literal('product-release/v1'),
     unit: RecordedReleaseUnitSchema,
     version: ProductVersionSchema,
@@ -83,14 +83,14 @@ export const ProductReleaseSchema = z
   });
 export type ProductRelease = z.infer<typeof ProductReleaseSchema>;
 
-const ProductOutputIdentitySchema = z.strictObject({
+const ProductOutputIdentitySchema = z.object({
   sha: GitShaSchema,
   digest: Sha256HexSchema,
 });
 
-const ProductArtifactSchema = z.strictObject({
+const ProductArtifactSchema = z.object({
   target: ReleaseUnitKeySchema,
-  platform: z.strictObject({
+  platform: z.object({
     os: z.string().min(1),
     arch: z.string().min(1),
     runtime: z.string().min(1),
@@ -100,7 +100,7 @@ const ProductArtifactSchema = z.strictObject({
       ReleaseRelativeFileSchema,
       z.union([
         ProductOutputIdentitySchema,
-        z.strictObject({
+        z.object({
           processes: z
             .record(ReleaseUnitKeySchema, ProductOutputIdentitySchema)
             .refine((processes) => Object.keys(processes).length > 0),
@@ -121,7 +121,7 @@ export function productOutputForProcess(
 }
 
 export const ProductPublicationSchema = z
-  .strictObject({
+  .object({
     release: ProductReleaseSchema,
     artifacts: z.array(ProductArtifactSchema).min(1),
     publishedAt: UtcInstantSchema,

@@ -1,4 +1,4 @@
-#!/usr/bin/env bun
+#!/usr/bin/env -S bun --no-env-file
 import path from 'node:path';
 import { mkdirExactMode } from '../exact-mode-directory.ts';
 import { writeFileExactMode } from '../exact-mode-file.ts';

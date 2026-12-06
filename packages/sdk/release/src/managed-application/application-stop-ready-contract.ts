@@ -10,7 +10,7 @@ import { ProcessStartTimeSchema } from '../process/process-binding.ts';
 
 const NameSchema = z.string().min(1).max(128);
 
-export const ApplicationLifecycleBoundarySchema = z.strictObject({
+export const ApplicationLifecycleBoundarySchema = z.object({
   schema: z.literal('application-lifecycle-boundary/v1'),
   kind: z.enum(['admission-stopped', 'ready']),
   invocationId: ReleaseInvocationIdSchema,
@@ -22,18 +22,18 @@ export const ApplicationLifecycleBoundarySchema = z.strictObject({
   declarationSha256: Sha256HexSchema,
   passportSha256: Sha256HexSchema,
   runtimeManifestSha256: Sha256HexSchema,
-  epoch: z.strictObject({
+  epoch: z.object({
     id: NameSchema,
     pid: z.number().int().positive(),
     startTime: ProcessStartTimeSchema,
   }),
-  clock: z.strictObject({
+  clock: z.object({
     domain: z.literal('host-monotonic/v1'),
     bootId: z.uuid(),
     milliseconds: z.number().nonnegative(),
   }),
   occurredAt: UtcInstantSchema,
-  source: z.strictObject({
+  source: z.object({
     kind: z.literal('application-attestation'),
     producerId: NameSchema,
   }),
@@ -42,7 +42,7 @@ export type ApplicationLifecycleBoundary = z.infer<
   typeof ApplicationLifecycleBoundarySchema
 >;
 
-export const ApplicationLifecycleUnavailableSchema = z.strictObject({
+export const ApplicationLifecycleUnavailableSchema = z.object({
   schema: z.literal('application-lifecycle-unavailable/v1'),
   producerId: NameSchema,
   reason: z.enum(['unavailable', 'not-exported', 'retention-gap']),
@@ -55,7 +55,7 @@ export const ApplicationStopReadyInputSchema = z.strictObject({
   successor: z.unknown(),
 });
 
-const SourceNoticeSchema = z.strictObject({
+const SourceNoticeSchema = z.object({
   side: z.enum(['predecessor', 'successor']),
   schema: z.string().max(128).nullable(),
   reason: z.enum([
@@ -70,7 +70,7 @@ const SourceNoticeSchema = z.strictObject({
 });
 
 export const ApplicationStopReadyEvidenceSchema = z
-  .strictObject({
+  .object({
     schema: z.literal('application-stop-ready-evidence/v1'),
     status: z.enum(['measured', 'unknown', 'not-applicable']),
     reason: z.enum([
@@ -121,7 +121,7 @@ export type ApplicationStopReadyEvidence = z.infer<
   typeof ApplicationStopReadyEvidenceSchema
 >;
 
-export const ApplicationStopReadyEventSchema = z.strictObject({
+export const ApplicationStopReadyEventSchema = z.object({
   eventId: z.string().regex(/^application-stop-ready-[0-9a-f]{64}$/),
   eventType: z.literal('application.stop-ready/v1'),
   occurredAt: UtcInstantSchema,

@@ -129,7 +129,7 @@ function insideTemporaryDirectory(target: string): string | null {
  * `/var/folders` while `/tmp` is a link to `/private/tmp`, and a guard that asked only the
  * first was blind to the second — the one a person types.
  */
-function temporaryDirectories(): string[] {
+export function temporaryDirectories(): string[] {
   const named = [tmpdir(), '/tmp'].map((directory) => path.resolve(directory));
   const resolved = named.flatMap((directory) => {
     try {
@@ -428,15 +428,22 @@ export async function convergeHostAppsDeploymentReleases(input: {
 export async function unregisterHostAppsDeployment(input: {
   catalogFile: string;
   identity: ReleaseObservationIdentity;
-}): Promise<{ catalog: HostAppsCatalog; removed: boolean }> {
+}): Promise<{
+  catalog: HostAppsCatalog;
+  removed: boolean;
+  removedRuntimeRoot: string | null;
+}> {
   return withHostAppsCatalogLock(input.catalogFile, async () => {
     const current = await readHostAppsCatalog(input.catalogFile);
     const identityKey = canonicalJson(input.identity);
+    const previous = current.deployments.find(
+      (entry) => canonicalJson(entry.identity) === identityKey,
+    );
     const deployments = current.deployments.filter(
       (entry) => canonicalJson(entry.identity) !== identityKey,
     );
-    if (deployments.length === current.deployments.length) {
-      return { catalog: current, removed: false };
+    if (!previous || deployments.length === current.deployments.length) {
+      return { catalog: current, removed: false, removedRuntimeRoot: null };
     }
     const next = HostAppsCatalogSchema.parse({
       ...current,
@@ -444,7 +451,11 @@ export async function unregisterHostAppsDeployment(input: {
       deployments,
     });
     await writeHostAppsCatalogUnderLock(input.catalogFile, next);
-    return { catalog: next, removed: true };
+    return {
+      catalog: next,
+      removed: true,
+      removedRuntimeRoot: previous.runtimeRoot,
+    };
   });
 }
 

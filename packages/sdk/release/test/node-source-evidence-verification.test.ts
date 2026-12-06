@@ -240,3 +240,116 @@ test('a record whose stated digest was computed before the defaulted fields exis
     field: 'sourceEvidence.acceptedProjectionDigest',
   });
 });
+
+test('a record written by a newer node with additive future fields is proved, and tampering is still refused', async () => {
+  const futureLifecycle = {
+    ...lifecycle(),
+    payload: {
+      ...lifecycle().payload,
+      futureAdditiveFlag: 'v-next',
+      futureNested: { depth: 2 },
+    },
+  };
+  const futureVerified = verifiedV4();
+  const futureVerifiedRaw = {
+    ...futureVerified,
+    payload: {
+      ...futureVerified.payload,
+      futureAdditiveMetric: 99,
+      candidate: {
+        ...futureVerified.payload.candidate,
+        futureCandidateNote: 'v-next',
+      },
+    },
+  };
+  const records = await pageOf([futureLifecycle, futureVerifiedRaw]);
+  expect(records).toHaveLength(2);
+
+  for (const record of records) {
+    if (record.sourceEvidence?.status !== 'available') throw new Error('no evidence');
+    const sourceRecord = record.sourceEvidence.source.record;
+    /* Simulate a newer node that knew the additive fields and computed acceptedProjectionDigest with them. */
+    const rawEventWithoutEnvelope = Object.fromEntries(
+      Object.entries(sourceRecord).filter(
+        ([key]) => key !== 'schemaVersion' && key !== 'cursor',
+      ),
+    );
+    const newerWithRawDigest = structuredClone(record);
+    if (newerWithRawDigest.sourceEvidence?.status !== 'available')
+      throw new Error('no evidence');
+    newerWithRawDigest.sourceEvidence.acceptedProjectionDigest = digest(
+      rawEventWithoutEnvelope,
+    );
+    expect(verifyNodeSourceEvidence(newerWithRawDigest)).toMatchObject({
+      status: 'proved',
+      projectionDigest: digest(rawEventWithoutEnvelope),
+    });
+
+    /* Newer node that ALSO populated known defaults alongside additive fields. */
+    const newerEventWithDefaults = structuredClone(record.event);
+    const rawPayload = Reflect.get(rawEventWithoutEnvelope, 'payload');
+    if (typeof rawPayload === 'object' && rawPayload !== null) {
+      const mergedPayload = {
+        ...newerEventWithDefaults.payload,
+        ...Object.fromEntries(
+          Object.entries(rawPayload).filter(
+            ([key]) => !(key in newerEventWithDefaults.payload),
+          ),
+        ),
+      };
+      if (
+        'candidate' in rawPayload &&
+        typeof rawPayload.candidate === 'object' &&
+        rawPayload.candidate !== null &&
+        'candidate' in mergedPayload &&
+        typeof mergedPayload.candidate === 'object' &&
+        mergedPayload.candidate !== null
+      ) {
+        mergedPayload.candidate = {
+          ...mergedPayload.candidate,
+          ...Object.fromEntries(
+            Object.entries(rawPayload.candidate).filter(
+              ([key]) => !(key in mergedPayload.candidate),
+            ),
+          ),
+        };
+      }
+      const newerWithDefaultsAndAdditive = {
+        ...newerEventWithDefaults,
+        payload: mergedPayload,
+      };
+      const newerPageRecord = structuredClone(record);
+      if (newerPageRecord.sourceEvidence?.status !== 'available')
+        throw new Error('no evidence');
+      Reflect.set(newerPageRecord, 'event', newerWithDefaultsAndAdditive);
+      newerPageRecord.sourceEvidence.acceptedProjectionDigest = digest(
+        newerWithDefaultsAndAdditive,
+      );
+      expect(verifyNodeSourceEvidence(newerPageRecord)).toMatchObject({
+        status: 'proved',
+        projectionDigest: digest(newerWithDefaultsAndAdditive),
+      });
+
+      /* Tampering with a known field on the delivered event is still refused. */
+      const tamperedEvent = structuredClone(newerPageRecord);
+      Reflect.set(tamperedEvent.event, 'sha', 'f'.repeat(40));
+      expect(verifyNodeSourceEvidence(tamperedEvent)).toMatchObject({
+        status: 'refused',
+        field: 'event.sha',
+      });
+
+      /* Tampering with acceptedProjectionDigest is still refused. */
+      const tamperedDigest = structuredClone(newerPageRecord);
+      if (tamperedDigest.sourceEvidence?.status !== 'available')
+        throw new Error('no evidence');
+      tamperedDigest.sourceEvidence.acceptedProjectionDigest = digest({
+        ...newerWithDefaultsAndAdditive,
+        sha: 'f'.repeat(40),
+      });
+      expect(verifyNodeSourceEvidence(tamperedDigest)).toMatchObject({
+        status: 'refused',
+        field: 'sourceEvidence.acceptedProjectionDigest',
+      });
+    }
+  }
+});

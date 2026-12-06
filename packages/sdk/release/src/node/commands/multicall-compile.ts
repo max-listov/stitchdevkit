@@ -23,7 +23,12 @@ if (process.platform === 'darwin') {
 }
 const result = await Bun.build({
   entrypoints: [entrypoint],
-  compile: { outfile },
+  /*
+   * Host multicall commands (`devkit run`, `node-*`, `apps`) supervise callers and read node state;
+   * autoloading a project's `<cwd>/.env` or `bunfig.toml` leaks application secrets and `NODE_ENV`
+   * into supervised child commands even when the caller cleared them.
+   */
+  compile: { outfile, autoloadDotenv: false, autoloadBunfig: false },
   bytecode: true,
   format: 'esm',
   plugins,

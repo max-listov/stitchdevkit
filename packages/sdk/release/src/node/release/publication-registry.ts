@@ -24,7 +24,7 @@ import { GitShaSchema, parseJsonOrNull, presenceOf } from '../../../../src/index
  * the interesting half: a publication that stops at a boundary is the thing
  * nobody could see without reading files as root.
  */
-export const NodePublicationSchema = z.strictObject({
+export const NodePublicationSchema = z.object({
   version: z.string().min(1),
   candidateSha: GitShaSchema,
   channel: z.string().min(1),
@@ -39,7 +39,7 @@ export const NodePublicationSchema = z.strictObject({
   /** Why it stopped, when it stopped. Empty is a publication that did not. */
   detail: z.string().optional(),
 });
-export const NodePublicationRegistrySchema = z.strictObject({
+export const NodePublicationRegistrySchema = z.object({
   schema: z.literal('node-publications/v1'),
   revision: z.number().int().nonnegative(),
   publications: z.array(NodePublicationSchema),

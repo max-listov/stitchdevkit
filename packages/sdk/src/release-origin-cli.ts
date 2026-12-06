@@ -1,4 +1,4 @@
-#!/usr/bin/env bun
+#!/usr/bin/env -S bun --no-env-file
 
 import { issueConsumerUpdateAuthority } from './consumer-update/issue-update-authority.ts';
 import {

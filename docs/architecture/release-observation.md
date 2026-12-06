@@ -4,7 +4,7 @@ description: Stable identity, durable journal, lifecycle events, verified verdic
 type: architecture
 status: active
 created: 2026-08-22
-updated: 2026-12-06 08:13 +04:00
+updated: 2026-12-06 11:30 +04:00
 ---
 
 # Release observation
@@ -26,8 +26,10 @@ local lock is not a GitHub lock: the sender must stop a parallel release of the 
 The old run gets a separate terminal state `superseded`, neither failed nor verified. Coordination
 keeps the CI evidence and `supersededBy` (both invocations/SHAs, the reason, the time); the new checkpoint
 carries `supersedes`. A durable pending supersession is recovered by the same request; an ordinary declare
-cannot bypass an unfinished replacement. Strict consumers must accept the extended publication schema
-before reading new terminal records. The implementation is the internal module
+cannot bypass an unfinished replacement. Readers on the same `schemaVersion` ignore unknown
+additive fields written by newer releases (while emitters enforce strict write schemas); readers
+older than `superseded` support still require the updated `state` enum before reading superseded
+terminal records. The implementation is the internal module
 `publication-candidate-supersede` (`supersedePublicationCandidate`,
 `PublicationCandidateSupersedeRequestSchema`, `PublicationCandidateSupersedeOutcomeSchema`).
 
@@ -139,7 +141,11 @@ code, and the cause is the stage's own output. A transition may also carry `rele
 declaration of the same shape as an application release's `release-intent`: the goal and the work
 items the run was released for (`declared` with the list, `none` with an empty list, `not-provided`).
 DevKit's own release declares none.
-The transition schema is strict: a reader older than 0.205.0 skips a transition with these fields.
+The write-side emitter (`publicationEvent`) validates transitions strictly so producers cannot emit
+typos or stray keys, while read-side journal and page schemas (`ReleasePublicationEventSchema`,
+`PublicationRunsPageSchema`, `PublicationRunSearchSchema`) strip unknown additive keys within the
+same `schemaVersion` so older readers keep reading journals written by newer DevKit releases.
+Readers older than 0.205.0 still used a strict read schema and skipped transitions with those fields.
 
 `publication-observe` is the write entry point: one transition per call, so that a run in flight is seen as
 a run in flight; the position is taken from the declared list (a counter kept by the caller first lies at
@@ -297,12 +303,49 @@ observer closed at 12:28:20, and the successful attempt 2 at 12:33:21 did not ge
 ## Verifying the source of a node record
 
 `node-release-observation-read` with `includeSourceEvidence: true` returns beside the event the full record
-of the owner journal (`observation-source-evidence/v1`) and `acceptedProjectionDigest`. The record carries
-the journal envelope (`schemaVersion`, `cursor`), which the event does not have, and the event schema is
-strict: **a raw record must not be parsed with the event schema**. The rule "record → event" is one
-(`projectObservationSourceRecord`: drop the envelope, then `NodeReleaseSourceEventSchema`), and it is used
-by the exporter, by the restoration of saved evidence (`captured`/`reconstructed`) and by
-`verifyNodeSourceEvidence`.
+of the owner journal (`observation-source-evidence/v1`) and `acceptedProjectionDigest`. The record carries the journal envelope (`schemaVersion`, `cursor`), which the event does not have.
+**A raw record must not be parsed with the event schema directly** — the envelope is stripped first
+and the remaining event is parsed with the forward-compatible read contract (`projectObservationSourceRecord`:
+drop the envelope, then `NodeReleaseSourceEventSchema`). The exporter, the restoration of saved
+evidence (`captured`/`reconstructed`) and `verifyNodeSourceEvidence` all call this one function.
+
+### Write-strict, read-forward-compatible schema boundary
+
+Within a single `schemaVersion`, fleet nodes and external readers upgrade on different schedules: a
+newer DevKit writer may add optional fields to journal events or observation pages before every
+installed reader upgrades. DevKit therefore separates write validation from read parsing:
+
+- **Producers stay strict (`z.strictObject`):** event emitters (`publicationEvent`,
+  `projectVerifiedReleaseEvent`, `projectLifecycleEventFromAttempt`,
+  `projectLifecycleEventFromOperatorOutcome`), actor parsers (`parseReleaseActorSpec`,
+  `resolveReleaseActor`), release content builders (`readReleaseContent`), checkpoint/discovery
+  writers (`candidate-storage.ts`, `candidate-observer.ts`, `candidate-supersede.ts`), and all
+  authored declarations and read-request input schemas (`ReleaseUnitSchema`,
+  `ReleaseContentDeclarationSchema`, `ProductReleaseDeclarationSchema`,
+  `PublicationCandidateDeclarationSchema`, `PublicationObserverConfigSchema`, `*ReadInputSchema`,
+  `ApplicationStopReadyInputSchema`) refuse unknown keys so producer typos fail immediately.
+- **Read contracts stay forward-compatible (`z.object`):** publication and deployment observation
+  read schemas (`PublicationRunsPageSchema`, `PublicationRunSearchSchema`,
+  `ReleasePublicationEventSchema`, `NodeReleaseObservationPageSchema`,
+  `NodeReleaseObservationEventSchema`, `ReleaseVerifiedEventV2/V3/V4Schema`,
+  `ReleaseLifecycleEventSchema`, `ApplicationStopReadyEventSchema`, read results for receipts/logs,
+  and nested read-only evidence objects) ignore and strip unknown additive keys on the same
+  `schemaVersion`, while staying fail-closed on corrupt JSON, unsupported `eventType` or
+  `schemaVersion`, invalid types on known fields, and identity mismatches.
+- **Explicit strict boundaries remain strict:**
+  1. `IndexStateSchema` and its container records (`release-state-schema.ts`), so
+     `parseObservationIndexDocument` detects unknown index keys and emits the typed
+     `state-newer-than-reader` notice;
+  2. Cryptographically digest-sealed structures (`ReleaseIdentitySchema`,
+     `ReleaseIntentDeclarationSchema`, `ReleaseWorkItemTransitionSchema`,
+     `ActivationSetIdentitySchema` with `RuntimeGenerationSchema` and `ArtifactIdentitySchema`,
+     `Pm2PredecessorResourcesSchema`, `Pm2ResourceClosureSchema`), whose canonical digest covers
+     exact fields;
+  3. Upstream `ProcessInstanceSchema` imported directly from browser-safe `stitchkit/primitives`.
+- **`verifyNodeSourceEvidence` across versions:** `statableProjectionDigests` accepts the exact
+  projection digest stated by a current, earlier (pre-default), or newer (additive-field) exporter
+  derived from the digest-verified owner record, while refusing any tampering with the owner
+  record, delivered event, or `acceptedProjectionDigest`.
 
 `verifyNodeSourceEvidence(record)` (`stitchdevkit/release`) takes a page record and answers
 `{ status: 'proved', sourceDigest, projectionDigest }` or `{ status: 'refused', field, reason }` with the first

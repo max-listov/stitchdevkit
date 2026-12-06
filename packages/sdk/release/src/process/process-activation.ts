@@ -107,11 +107,11 @@ export const ProcessActivationEvidenceSchema = z
       .nullable()
       .default(null),
     timeline: z
-      .strictObject({
+      .object({
         targetReadyAt: UtcInstantSchema.nullable(),
         trafficSwitches: z
           .array(
-            z.strictObject({
+            z.object({
               generation: z.enum(['candidate', 'final']),
               observedAt: UtcInstantSchema,
             }),

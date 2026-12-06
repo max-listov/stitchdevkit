@@ -4,7 +4,7 @@ description: One node slot, workload lifetime and enforcement envelope for all c
 type: architecture
 status: active
 created: 2026-10-01 22:54 +07:00
-updated: 2026-12-06 09:27 +04:00
+updated: 2026-12-06 12:51 +04:00
 ---
 
 # Shared admission of resource-bounded runs
@@ -135,7 +135,12 @@ library, node-job, consumer-update, Chromium probe and ambient workload-guard co
 stale or live editor debugger sockets never crash isolated parallel workers or attach automated runs
 to an interactive debugger; explicit caller `env` / `additions` still take precedence on APIs that
 accept them, while `verifySelf` / `devkit-verify --gate` strips them unconditionally from its gate
-child environment. The order is one for all runs of the node
+child environment. Compiled `devkit` (`stitchdevkit-node`, compiled with `autoloadDotenv: false` and
+`autoloadBunfig: false` in `multicall-compile.ts`), all packaged `devkit-*` CLI wrappers (`#!/usr/bin/env -S bun --no-env-file`),
+and DevKit's internal Bun re-entry spawns also disable Bun's automatic `<cwd>/.env` (and `<cwd>/bunfig.toml`)
+loading so a project's working-directory `.env` never leaks into the wrapper or into non-Bun children
+such as `playwright` or `vitest` before the child decides whether to load dotenv itself; explicitly
+passed caller environment variables remain intact. The order is one for all runs of the node
 (`node/run-place.ts`, `withNodeRunPlace`): envelope → place → memory headroom → scope → return of the
 place. The place is asked for before memory: on a node where the place is taken, memory is short
 because of the run that holds it, and the refusal that names that run is the one that can be acted on.
@@ -153,7 +158,11 @@ once.
 | no memory (held by another run) or disk for the budget | it waits for other runs to give them back, as for the place, the place returned meanwhile | refusal `run-headroom-insufficient`, code 75 |
 | the envelope is not declared | the command runs without resource limits and registers a local named run on macOS or Linux | the same |
 
-A refused command did not run: `devkit-run` prints a single `command not started: <reason>` line to stderr without a stack trace and exits `75` (`RUN_REFUSED_EXIT`) on any admission refusal or pre-start lock/registry/policy failure so callers distinguish «command did not start» from a failing command's exit `1`. Code `64` is a command-line or `--plan` error of `devkit-run` itself, and `130` is `SIGINT` while waiting in line. A run
+A refused command did not run: `devkit-run` prints a single `command not started: <reason>` line to stderr without a stack trace and exits `75` (`RUN_REFUSED_EXIT`) on any admission refusal or pre-start lock/registry/policy failure so callers distinguish «command did not start» from a failing command's exit `1`. Code `64` is a command-line or `--plan` error of `devkit-run` itself, and `130` is `SIGINT` while waiting in line.
+
+For remote non-interactive SSH execution through a node's queue, `stitchdevkit/release/run-observation` exports `wrapRemoteDevkitRun`, `isRemoteDevkitRunUnavailable`, `RUN_REFUSED_EXIT` (`75`), and `COMMAND_NOT_STARTED_PREFIX` (`"command not started: "`). `wrapRemoteDevkitRun` produces one POSIX subshell that resolves `devkit` and `devkit-run` across `PATH`, `/usr/local/bin`, and `$HOME/.local/bin` (ignoring shell functions, directories, and unset `HOME`), wraps the payload inside `/bin/sh -c --` so inner redirects stay isolated from `devkit run` stderr diagnostics, and exits `75` with `command not started: …` without falling back outside the queue when DevKit is absent. `isRemoteDevkitRunUnavailable` classifies `RUN_REFUSED_EXIT` or a non-zero exit carrying a line starting with `COMMAND_NOT_STARTED_PREFIX` as unavailable while returning `false` for `0`, signal termination (`null`), and ordinary user-command failures.
+
+A run
 started inside an already admitted run (the `DEVKIT_NODE_RUN` variable and a cgroup that
 ends in the named unit) takes no second place: a gate inside `devkit-run` and
 `devkit-run` inside a gate are counted once. A release's bounded build scope

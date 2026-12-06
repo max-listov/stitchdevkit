@@ -88,6 +88,8 @@ export interface DeploymentRetirementDriver {
   stopProcesses(identity: ReleaseObservationIdentity): Promise<void>;
   removeUnits(identity: ReleaseObservationIdentity): Promise<void>;
   unregister(identity: ReleaseObservationIdentity): Promise<void>;
+  /** Optional safety preflight invoked before step 1 when `removeData: true`. */
+  preflightRemoveData?(identity: ReleaseObservationIdentity): Promise<void>;
   removeData?(identity: ReleaseObservationIdentity): Promise<void>;
 }
 
@@ -131,6 +133,16 @@ async function retireDeploymentUnderLock(input: {
   now?: () => Date;
 }): Promise<DeploymentRetirement> {
   const now = input.now ?? (() => new Date());
+  if (input.removeData) {
+    if (!input.driver.removeData) {
+      throw new Error(
+        'deployment-retire-remove-data-unsupported: retirement driver does not implement data removal',
+      );
+    }
+    if (input.driver.preflightRemoveData) {
+      await input.driver.preflightRemoveData(input.identity);
+    }
+  }
   /*
    * Resume, not restart. The record on disk names the step it stopped at, so a
    * second call continues from there instead of walking the whole order again.
@@ -147,8 +159,21 @@ async function retireDeploymentUnderLock(input: {
   let releasedPorts: number[] = [...(resumed?.releasedPorts ?? [])];
   let dataRemoved = resumed?.dataRemoved ?? false;
   const revision = (previous?.revision ?? -1) + 1;
+  /*
+   * Resuming a partial retirement written before `route` cleared the route registry
+   * must also clear any orphaned entry in `routes.json` without mutating `completed`.
+   */
+  if (resumed !== null && completed.includes('route')) {
+    await forgetNodeRoutes({ stateRoot: input.stateRoot, identity: input.identity });
+  }
   const steps: Array<[DeploymentRetirementStep, () => Promise<void>]> = [
-    ['route', () => input.driver.removeRoute(input.identity)],
+    [
+      'route',
+      async () => {
+        await input.driver.removeRoute(input.identity);
+        await forgetNodeRoutes({ stateRoot: input.stateRoot, identity: input.identity });
+      },
+    ],
     ['processes', () => input.driver.stopProcesses(input.identity)],
     ['units', () => input.driver.removeUnits(input.identity)],
     [
@@ -188,21 +213,33 @@ async function retireDeploymentUnderLock(input: {
   }
   /*
    * Removing a deployment and removing its data are different decisions. The second
-   * is unrecoverable, so it never rides along with the first.
+   * is unrecoverable, so it never rides along with the first. When data removal
+   * fails after the five retirement steps have already finished, persist the
+   * five-step tombstone with `dataRemoved: false` before rethrowing so released
+   * ports and observation resolution are never lost.
    */
   if (input.removeData && input.driver.removeData) {
-    await input.driver.removeData(input.identity);
-    dataRemoved = true;
+    try {
+      await input.driver.removeData(input.identity);
+      dataRemoved = true;
+    } catch (error) {
+      const tombstone = DeploymentRetirementSchema.parse({
+        schema: 'deployment-retirement/v1',
+        revision,
+        identity: input.identity,
+        reason: input.reason,
+        startedAt,
+        completed,
+        stoppedAt: null,
+        detail: error instanceof Error ? error.message : String(error),
+        releasedPorts,
+        dataRemoved: false,
+        completedAt: now().toISOString(),
+      });
+      await writeDeploymentRetirement(input.stateRoot, tombstone);
+      throw error;
+    }
   }
-  /*
-   * A retired deployment owns no routes, so the node stops claiming it does.
-   * Fail-open, like the recording side: the fragment is already gone from the
-   * tree by the steps above, and a stale intent row is a wrong answer rather
-   * than a failed retirement.
-   */
-  await forgetNodeRoutes({ stateRoot: input.stateRoot, identity: input.identity }).catch(
-    (cause: unknown) => console.error('node-route-forget-failed', cause),
-  );
   /* A completed retirement is the tombstone: it outlives the process that ran it. */
   const record = DeploymentRetirementSchema.parse({
     schema: 'deployment-retirement/v1',

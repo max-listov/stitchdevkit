@@ -2,8 +2,8 @@ import { z } from 'zod';
 import { GitShaSchema, Sha256HexSchema } from '../../../../src/wire-primitives.ts';
 
 export const RevisionSourceSchema = z.discriminatedUnion('kind', [
-  z.strictObject({ kind: z.literal('committed'), sha: GitShaSchema }),
-  z.strictObject({
+  z.object({ kind: z.literal('committed'), sha: GitShaSchema }),
+  z.object({
     kind: z.literal('workspace-snapshot'),
     sha: GitShaSchema,
     baseSha: GitShaSchema,
@@ -13,7 +13,7 @@ export const RevisionSourceSchema = z.discriminatedUnion('kind', [
 
 export const RevisionPublicationPolicySchema = z.enum(['standard', 'expedited']);
 
-export const RevisionPublicationReceiptContextSchema = z.strictObject({
+export const RevisionPublicationReceiptContextSchema = z.object({
   schema: z.literal('revision-publication-context/v1'),
   requestId: z.uuid(),
   requestDigest: Sha256HexSchema,

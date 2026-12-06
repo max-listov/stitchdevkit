@@ -203,7 +203,7 @@ export const ReleaseGateEvidenceSchema = z.discriminatedUnion('mode', [
     artifactDigest: Sha256HexSchema,
     /** The files the gates ran on; absent from a result written before receipts named them. */
     contentDigest: Sha256HexSchema.optional(),
-    ranOn: z.strictObject({
+    ranOn: z.object({
       platform: z.string().min(1),
       arch: z.string().min(1),
       runtimeVersion: z.string().min(1),

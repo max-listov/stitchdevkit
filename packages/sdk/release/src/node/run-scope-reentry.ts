@@ -16,6 +16,7 @@ function resolveRunCliPrefix(): [string, ...string[]] {
   const extension = currentFile.endsWith('.ts') ? '.ts' : '.js';
   return [
     process.execPath,
+    '--no-env-file',
     path.join(path.dirname(currentFile), `run-place-cli${extension}`),
   ];
 }

@@ -46,7 +46,7 @@ export type ReleaseObservationIdentity = z.infer<typeof ReleaseObservationIdenti
  * exists to remove. So the kind discriminates the identity itself rather than
  * riding beside it as a flag.
  */
-export const ReleasePublicationIdentitySchema = z.strictObject({
+const ReleasePublicationIdentityShape = {
   schemaVersion: z.literal(1),
   kind: z.literal('publication'),
   projectId: ProjectIdSchema,
@@ -57,7 +57,12 @@ export const ReleasePublicationIdentitySchema = z.strictObject({
     .max(64),
   /** The name it was published under, which is the registry's key, not ours. */
   packageName: z.string().min(1).max(214),
-});
+};
+
+export const ReleasePublicationIdentitySchema = z.object(ReleasePublicationIdentityShape);
+export const StrictReleasePublicationIdentitySchema = z.strictObject(
+  ReleasePublicationIdentityShape,
+);
 export type ReleasePublicationIdentity = z.infer<typeof ReleasePublicationIdentitySchema>;
 
 /**

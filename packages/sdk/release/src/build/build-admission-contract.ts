@@ -5,11 +5,11 @@ export const BuildWaitReasonSchema = z.enum(['capacity', 'serving-headroom']);
 export type BuildWaitReason = z.infer<typeof BuildWaitReasonSchema>;
 const Milliseconds = z.number().int().nonnegative();
 
-const Waiting = z.strictObject({
+const Waiting = z.object({
   status: z.literal('waiting'),
   reason: BuildWaitReasonSchema,
 });
-const Admitted = z.strictObject({
+const Admitted = z.object({
   status: z.literal('admitted'),
   waitMs: Milliseconds,
 });
@@ -18,22 +18,22 @@ const Admitted = z.strictObject({
 export const BuildAdmissionTurnRecordSchema = z.discriminatedUnion('status', [
   Waiting,
   Admitted,
-  z.strictObject({ status: z.literal('finished'), durationMs: Milliseconds }),
+  z.object({ status: z.literal('finished'), durationMs: Milliseconds }),
 ]);
 
 export const BuildAdmissionNoticeSchema = z.discriminatedUnion('status', [
   Waiting,
   Admitted,
-  z.strictObject({
+  z.object({
     status: z.literal('refused'),
     reason: BuildWaitReasonSchema,
     waitMs: Milliseconds,
   }),
-  z.strictObject({ status: z.literal('cancelled') }),
+  z.object({ status: z.literal('cancelled') }),
 ]);
 export type BuildAdmissionNotice = z.infer<typeof BuildAdmissionNoticeSchema>;
 
-export const BuildAdmissionContextSchema = z.strictObject({
+export const BuildAdmissionContextSchema = z.object({
   commandId: z.uuid(),
   className: BuildResourceClassSchema,
   notice: BuildAdmissionNoticeSchema,

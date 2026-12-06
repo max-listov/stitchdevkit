@@ -269,21 +269,35 @@ export function sealReleaseIntentDeclaration(
   });
 }
 
+const NotProvidedIntentEvidenceShape = { status: z.literal('not-provided') };
+
+const BoundIntentDeliveryShape = {
+  relation: z.enum(['intended', 'delivered']),
+  invocationId: ReleaseInvocationIdSchema,
+  attemptId: z.uuid(),
+  sha: GitShaSchema,
+  changeSetDigest: Sha256HexSchema.nullable(),
+};
+
 export const ReleaseIntentEvidenceSchema = z.discriminatedUnion('status', [
-  z.strictObject({ status: z.literal('not-provided') }),
-  z.strictObject({
+  z.object(NotProvidedIntentEvidenceShape),
+  z.object({
     status: z.literal('bound'),
     declaration: RetainedReleaseIntentDeclarationSchema,
-    delivery: z.strictObject({
-      relation: z.enum(['intended', 'delivered']),
-      invocationId: ReleaseInvocationIdSchema,
-      attemptId: z.uuid(),
-      sha: GitShaSchema,
-      changeSetDigest: Sha256HexSchema.nullable(),
-    }),
+    delivery: z.object(BoundIntentDeliveryShape),
   }),
 ]);
 export type ReleaseIntentEvidence = z.infer<typeof ReleaseIntentEvidenceSchema>;
+
+/** Strict producer-side intent evidence envelope; sealed `declaration` stays strict in both. */
+export const StrictReleaseIntentEvidenceSchema = z.discriminatedUnion('status', [
+  z.strictObject(NotProvidedIntentEvidenceShape),
+  z.strictObject({
+    status: z.literal('bound'),
+    declaration: RetainedReleaseIntentDeclarationSchema,
+    delivery: z.strictObject(BoundIntentDeliveryShape),
+  }),
+]);
 
 export function bindReleaseIntentEvidence(input: {
   declaration?: ReleaseIntentDeclaration;
@@ -297,7 +311,7 @@ export function bindReleaseIntentEvidence(input: {
   if (!input.invocationId) {
     throw new Error('Release intent evidence requires an invocation identity');
   }
-  return ReleaseIntentEvidenceSchema.parse({
+  return StrictReleaseIntentEvidenceSchema.parse({
     status: 'bound',
     declaration: input.declaration,
     delivery: {

@@ -19,10 +19,15 @@ function declaredBinTargets(input: PackedBins): Set<string> {
   ]);
 }
 
+const ALLOWED_BUN_SHEBANGS: readonly string[] = [
+  '#!/usr/bin/env bun\n',
+  '#!/usr/bin/env -S bun --no-env-file\n',
+];
+
 function assertBunShebang(input: PackedBins, target: string, bytes: Uint8Array): void {
   // Preserve strict decoding and the first byte: BOM, CRLF and displaced shebangs refuse.
   const source = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
-  if (!source.startsWith('#!/usr/bin/env bun\n'))
+  if (!ALLOWED_BUN_SHEBANGS.some((shebang) => source.startsWith(shebang)))
     throw new Error(`${input.name} packed bin ${target} has no Bun shebang`);
 }
 

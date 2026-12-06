@@ -1,4 +1,4 @@
-#!/usr/bin/env bun
+#!/usr/bin/env -S bun --no-env-file
 import { defineCliCommand } from 'stitchkit/cli';
 import { z } from 'zod';
 import packageMetadata from '../../package.json' with { type: 'json' };

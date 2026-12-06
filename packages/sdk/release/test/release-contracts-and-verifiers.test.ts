@@ -5,7 +5,10 @@ import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import vm from 'node:vm';
 import { ServiceBindingSchema } from '@stitchwire/client/contracts';
-import { canonicalJson as stitchkitCanonicalJson } from 'stitchkit/primitives';
+import {
+  ProcessInstanceSchema as PrimitivesProcessInstanceSchema,
+  canonicalJson as stitchkitCanonicalJson,
+} from 'stitchkit/primitives';
 import { ProcessInstanceSchema } from 'stitchkit/process';
 import { requireProcess } from '../../../../test/fixtures/run-process.ts';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
@@ -21,7 +24,6 @@ import {
 import { WireServiceEndpointPathSchema } from '../src/contract/wire-service-contract.ts';
 import { observationSourceEvidence } from '../src/node/observation/observation-source-evidence.ts';
 import { projectObservationSourceRecord } from '../src/node/observation/source-evidence-verification.ts';
-import { ObservedProcessInstanceSchema } from '../src/process/process-instance-contract.ts';
 import {
   NodeReleaseObservationEventSchema,
   NodeReleaseObservationPageSchema,
@@ -160,7 +162,8 @@ describe('pure SHA-256 and canonical digest parity', () => {
 });
 
 describe('pure contract schema parity against runtime upstream packages', () => {
-  test('ObservedProcessInstanceSchema matches stitchkit/process ProcessInstanceSchema', () => {
+  test('stitchkit/primitives ProcessInstanceSchema is the exact runtime schema from stitchkit/process', () => {
+    expect(PrimitivesProcessInstanceSchema).toBe(ProcessInstanceSchema);
     const samples: unknown[] = [
       { platform: 'linux', bootId: 'boot-1', namespace: 'ns-1', startId: '123456' },
       { platform: 'darwin', bootId: 'boot-2', namespace: 'ns-2', startId: '0' },
@@ -180,7 +183,7 @@ describe('pure contract schema parity against runtime upstream packages', () => 
       {},
     ];
     for (const sample of samples) {
-      expect(ObservedProcessInstanceSchema.safeParse(sample).success).toBe(
+      expect(PrimitivesProcessInstanceSchema.safeParse(sample).success).toBe(
         ProcessInstanceSchema.safeParse(sample).success,
       );
     }
@@ -727,7 +730,7 @@ describe('verifyNodeSourceEvidence and browser-safe bundle invariants', () => {
   test('release-contracts.ts has zero forbidden transitive imports, paired schema types, and executes in a bare browser VM', async () => {
     const entry = path.join(REPO_ROOT, 'packages/sdk/release/src/release-contracts.ts');
     const transpiler = new Bun.Transpiler({ loader: 'ts' });
-    const allowedBare = new Set(['zod']);
+    const allowedBare = new Set(['zod', 'stitchkit/primitives']);
     const visited = new Set<string>();
     const forbidden: Array<{ from: string; specifier: string }> = [];
     const srcIndexHits: string[] = [];

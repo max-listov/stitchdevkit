@@ -121,7 +121,7 @@ async function guardCommand(input: NodeRunWorkloadOptions): Promise<WorkloadGuar
     throw error;
   });
   return physical?.isFile() && !file.includes('$bunfs')
-    ? { command: [process.execPath, file] }
+    ? { command: [process.execPath, '--no-env-file', file] }
     : { unavailable: missing };
 }
 

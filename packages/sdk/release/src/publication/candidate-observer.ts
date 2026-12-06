@@ -7,13 +7,13 @@ import {
   type PublicationAuthoritySnapshot,
   PublicationAuthoritySnapshotSchema,
   type PublicationCandidateCheckpoint,
-  PublicationCandidateCheckpointSchema,
   type PublicationCandidateDeclaration,
   PublicationCandidateDeclarationSchema,
   type PublicationCandidateOutcome,
   PublicationCandidateOutcomeSchema,
   type PublicationCandidateSupersession,
   type PublicationCoordinationEvidence,
+  StrictPublicationCandidateCheckpointSchema,
 } from './candidate-contract.ts';
 import {
   publicationCandidateTransitionLockPath,
@@ -183,7 +183,7 @@ export async function declarePublicationCandidateLocked(input: {
   }
   const coordination = initialCoordination(declaration, digest);
   const key = transitionKey(coordination);
-  const checkpoint = PublicationCandidateCheckpointSchema.parse({
+  const checkpoint = StrictPublicationCandidateCheckpointSchema.parse({
     schema: 'publication-candidate-checkpoint/v1',
     declaration,
     ...(input.supersedes ? { supersedes: input.supersedes } : {}),
@@ -356,7 +356,7 @@ async function reconcilePublicationCandidateLocked(input: {
         coordination,
         transitionKey: key,
       });
-    const closed = PublicationCandidateCheckpointSchema.parse({
+    const closed = StrictPublicationCandidateCheckpointSchema.parse({
       ...checkpoint,
       coordination,
       lastTransitionKey: key,
@@ -440,7 +440,7 @@ async function reconcilePublicationCandidateLocked(input: {
       transitionKey: key,
     });
   }
-  const next = PublicationCandidateCheckpointSchema.parse({
+  const next = StrictPublicationCandidateCheckpointSchema.parse({
     ...checkpoint,
     coordination: checkpointCoordination,
     lastTransitionKey: key,

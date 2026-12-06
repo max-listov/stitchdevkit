@@ -3,7 +3,7 @@ import { z } from 'zod';
 /** Per failing command, shared by stdout and stderr; the stage has a separate reserve. */
 export const MAX_COMMAND_DIAGNOSTIC_BYTES = 8_192;
 
-export const CommandDiagnosticSchema = z.strictObject({
+export const CommandDiagnosticSchema = z.object({
   stdout: z.string(),
   stderr: z.string(),
   sourceBytes: z.number().int().nonnegative(),

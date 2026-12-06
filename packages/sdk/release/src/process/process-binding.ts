@@ -95,20 +95,20 @@ export const ReleaseProcessBindingSchema = z.object({
 export type ReleaseProcessBinding = z.infer<typeof ReleaseProcessBindingSchema>;
 
 export const ProcessStartTimeSchema = z.union([
-  z.strictObject({
+  z.object({
     status: z.literal('known'),
     value: z.number().int().nonnegative(),
     domain: z.literal('unix-epoch'),
     unit: z.literal('milliseconds'),
   }),
-  z.strictObject({
+  z.object({
     status: z.literal('known'),
     value: z.number().int().nonnegative(),
     domain: z.literal('monotonic'),
     unit: z.literal('microseconds'),
     bootId: z.uuid(),
   }),
-  z.strictObject({
+  z.object({
     status: z.literal('unknown'),
     reason: z.enum([
       'not-reported',
@@ -121,12 +121,12 @@ export const ProcessStartTimeSchema = z.union([
 export type ProcessStartTime = z.infer<typeof ProcessStartTimeSchema>;
 
 const ProcessEpochStartEvidenceSchema = z.discriminatedUnion('status', [
-  z.strictObject({
+  z.object({
     status: z.literal('known'),
     milliseconds: z.number().int().positive(),
     source: z.literal('systemd-exec-main-start-timestamp'),
   }),
-  z.strictObject({ status: z.literal('unavailable'), reason: z.string().min(1) }),
+  z.object({ status: z.literal('unavailable'), reason: z.string().min(1) }),
 ]);
 export type ProcessEpochStartEvidence = z.infer<typeof ProcessEpochStartEvidenceSchema>;
 

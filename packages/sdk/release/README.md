@@ -87,6 +87,10 @@ observed version, SHA, artifact and content digests, invocation ID and catalog r
 The installed runner's `active-runtime-manifest-read` also exposes the accepted manifest for
 that SHA. `apps deployment-root <project> <deployment> <environment> --json` reads the node's
 assigned root for a deployment, including one issued to a project without a declared path.
+`apps deployment-root-relocate <project> <deployment> <environment> --to <runtimeRoot>` relocates a
+retired deployment's recorded runtime root in `deployment-roots.json` and aligns its inactive
+observation checkpoint under canonical locks (with rollback on index write failure and idempotent
+crash recovery) without manual registry edits.
 
 A refusal has `status: "refused"` and `code`. `plan-changed` returns the supplied `confirmedDigest`
 and a `currentDigest` when the inputs still yield a plan. Run `plan` again and confirm its displayed
@@ -384,8 +388,10 @@ commands are local owner operations; remote readers receive no write grant. Inst
 or newer on every writer of that node's observation index before recovery.
 
 An unavailable source remains an explicit journal barrier until its owner restores it or
-completes `deployment-retire`. Retirement also ends accepted source membership when a first
-attempt never entered the application catalog. A completed matching owner receipt yields
+completes `deployment-retire`. Retirement clears `routes.json` inside step `route`, handles
+`static` targets without failing process teardown, supports fail-closed `--remove-data yes` with
+preflight path-safety verification, and ends accepted source membership when a first attempt never
+entered the application catalog. A completed matching owner receipt yields
 `resolved-control` at the original cursor; history and consumer checkpoints are preserved.
 Source absence alone does not imply retirement. Custom native node profiles keep observation
 state under their own node state root, unless an observation root is explicitly supplied.

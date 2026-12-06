@@ -13,9 +13,12 @@ const PACKAGE_ROOT = path.resolve(import.meta.dir, '..');
 const LIGHTWEIGHT_ENTRYPOINTS: readonly string[] = [
   'release/src/host-apps/paths.ts',
   'release/src/read-only.ts',
-  'release/src/release-contracts.ts',
   'src/fs-entry.ts',
   'src/primitives.ts',
+];
+
+const BROWSER_CONTRACT_ENTRYPOINTS: readonly string[] = [
+  'release/src/release-contracts.ts',
 ];
 
 const EntrypointBuildSchema = z.array(
@@ -58,13 +61,35 @@ test('read-only and path entrypoints never pull src/index or stitchkit into a bu
       '-e',
       probe,
       PACKAGE_ROOT,
-      JSON.stringify(LIGHTWEIGHT_ENTRYPOINTS),
+      JSON.stringify([...LIGHTWEIGHT_ENTRYPOINTS, ...BROWSER_CONTRACT_ENTRYPOINTS]),
     ],
     PACKAGE_ROOT,
   );
   const results = EntrypointBuildSchema.parse(JSON.parse(raw));
-  expect(results).toHaveLength(LIGHTWEIGHT_ENTRYPOINTS.length);
-  for (const { inputs, specifiers } of results) {
+  expect(results).toHaveLength(
+    LIGHTWEIGHT_ENTRYPOINTS.length + BROWSER_CONTRACT_ENTRYPOINTS.length,
+  );
+  const browserContractSet = new Set(BROWSER_CONTRACT_ENTRYPOINTS);
+  for (const { relative, inputs, specifiers } of results) {
+    if (browserContractSet.has(relative)) {
+      const forbiddenInputs = inputs.filter(
+        (file) =>
+          file.endsWith('packages/sdk/src/index.ts') ||
+          file.includes('darwin-native.cjs') ||
+          (/(?:^|\/)stitchkit(?:\/|@)/.test(file) &&
+            /\/(?:process|files|cli|server|application|service-host)(?:\/|\.)/.test(
+              file,
+            )),
+      );
+      expect(forbiddenInputs).toEqual([]);
+      const forbiddenSpecifiers = specifiers.filter(
+        (specifier) =>
+          specifier === 'stitchkit' ||
+          (specifier.startsWith('stitchkit/') && specifier !== 'stitchkit/primitives'),
+      );
+      expect(forbiddenSpecifiers).toEqual([]);
+      continue;
+    }
     const forbiddenInputs = inputs.filter(
       (file) =>
         file.endsWith('packages/sdk/src/index.ts') ||

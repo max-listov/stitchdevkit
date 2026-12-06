@@ -3,16 +3,20 @@ import { GitShaSchema, UtcInstantSchema } from '../../../src/wire-primitives.ts'
 import { ReleaseActivationAttemptSchema } from '../managed-application/application-activation-attempt.ts';
 import { ProcessNameSchema } from './process-binding.ts';
 
-/** Names come from the adapter that creates them; the controller never derives a suffix. */
-export const Pm2TemporaryProcessDeclarationSchema = z.strictObject({
+const Pm2TemporaryProcessDeclarationShape = {
   logicalProcess: ProcessNameSchema,
   processName: ProcessNameSchema,
-});
+};
+
+/** Names come from the adapter that creates them; the controller never derives a suffix. */
+export const Pm2TemporaryProcessDeclarationSchema = z.strictObject(
+  Pm2TemporaryProcessDeclarationShape,
+);
 export type Pm2TemporaryProcessDeclaration = z.infer<
   typeof Pm2TemporaryProcessDeclarationSchema
 >;
 
-export const Pm2TemporaryProcessRegistrationSchema = z.strictObject({
+export const Pm2TemporaryProcessRegistrationSchema = z.object({
   pmId: z.number().int().nonnegative(),
   createdAt: z.number().int().positive(),
   pid: z.number().int().nonnegative(),
@@ -24,34 +28,36 @@ export type Pm2TemporaryProcessRegistration = z.infer<
   typeof Pm2TemporaryProcessRegistrationSchema
 >;
 
-export const Pm2TemporaryProcessEntrySchema = Pm2TemporaryProcessDeclarationSchema.extend(
-  {
+export const Pm2TemporaryProcessEntrySchema = z
+  .object({
+    ...Pm2TemporaryProcessDeclarationShape,
     state: z.enum(['planned', 'active', 'retired', 'unavailable']),
     registration: Pm2TemporaryProcessRegistrationSchema.nullable(),
     observedAt: UtcInstantSchema,
     cleanupStartedAt: UtcInstantSchema.nullable(),
     absentAt: UtcInstantSchema.nullable(),
-  },
-).superRefine((entry, context) => {
-  if (
-    (entry.state === 'active' && entry.registration === null) ||
-    (entry.state === 'retired' &&
-      (!entry.registration || !entry.cleanupStartedAt || !entry.absentAt))
-  )
-    context.addIssue({
-      code: 'custom',
-      message: 'temporary PM2 completion requires its registration and cleanup readback',
-    });
-  if (
-    entry.absentAt &&
-    (!entry.cleanupStartedAt ||
-      Date.parse(entry.absentAt) < Date.parse(entry.cleanupStartedAt))
-  )
-    context.addIssue({ code: 'custom', message: 'temporary PM2 cleanup time differs' });
-});
+  })
+  .superRefine((entry, context) => {
+    if (
+      (entry.state === 'active' && entry.registration === null) ||
+      (entry.state === 'retired' &&
+        (!entry.registration || !entry.cleanupStartedAt || !entry.absentAt))
+    )
+      context.addIssue({
+        code: 'custom',
+        message:
+          'temporary PM2 completion requires its registration and cleanup readback',
+      });
+    if (
+      entry.absentAt &&
+      (!entry.cleanupStartedAt ||
+        Date.parse(entry.absentAt) < Date.parse(entry.cleanupStartedAt))
+    )
+      context.addIssue({ code: 'custom', message: 'temporary PM2 cleanup time differs' });
+  });
 
 export const Pm2TemporaryProcessEvidenceSchema = z
-  .strictObject({
+  .object({
     schema: z.literal('pm2-temporary-process-lifecycle/v1'),
     activation: ReleaseActivationAttemptSchema,
     declaredAt: UtcInstantSchema,

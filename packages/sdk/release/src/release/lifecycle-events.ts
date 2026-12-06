@@ -6,7 +6,7 @@ import type { ReleaseAttemptFinishedEvent } from '../progress/progress-contract.
 import { assertReleaseContentIdentity, sourceNotCaptured } from './content-contract.ts';
 import {
   type ReleaseLifecycleEvent,
-  ReleaseLifecycleEventSchema,
+  StrictReleaseLifecycleEventSchema,
 } from './lifecycle-events-contract.ts';
 import { releaseLiveLogReference } from './live-log-contract.ts';
 import type { ReleaseCommandResult } from './result-schema.ts';
@@ -84,7 +84,7 @@ export function projectLifecycleEventFromAttempt(
       : attempt.transitionOrdinal === null
         ? (artifactOrdinal ?? ordinal)
         : ordinal;
-  return ReleaseLifecycleEventSchema.parse({
+  return StrictReleaseLifecycleEventSchema.parse({
     eventId: lifecycleId({
       phase: 'production',
       attemptId: attempt.attemptId,
@@ -194,7 +194,7 @@ export function projectLifecycleEventFromOperatorOutcome(input: {
       }
     : finished;
   const state = result.status;
-  return ReleaseLifecycleEventSchema.parse({
+  return StrictReleaseLifecycleEventSchema.parse({
     eventId: lifecycleId({ phase: 'operator', invocationId: result.invocationId, state }),
     eventType: 'release.lifecycle/v1',
     occurredAt: result.finishedAt,

@@ -27,18 +27,23 @@ import {
 export const MAX_RELEASE_LOG_SLICE_BYTES = 65_536;
 export const MAX_RELEASE_LOG_SLICE_LINES = 200;
 
-/** The accepted source binding used to resolve a remembered pre-rebuild address. */
-export const NodeReleaseArtifactOriginSchema = z.strictObject({
+const NodeReleaseArtifactOriginShape = {
   nodeCursor: NodeReleaseObservationCursorSchema,
   identity: ReleaseObservationIdentitySchema,
   ownerCursor: z.string().regex(/^v1-[0-9]{20}$/),
   eventId: z.string().min(1).max(200),
   sourceDigest: Sha256HexSchema,
   artifactSha256: Sha256HexSchema,
-});
+};
+
+/** The accepted source binding used to resolve a remembered pre-rebuild address. */
+export const NodeReleaseArtifactOriginSchema = z.object(NodeReleaseArtifactOriginShape);
+const StrictNodeReleaseArtifactOriginSchema = z.strictObject(
+  NodeReleaseArtifactOriginShape,
+);
 export type NodeReleaseArtifactOrigin = z.infer<typeof NodeReleaseArtifactOriginSchema>;
 
-export const NodeReleaseArtifactRelocationSchema = z.strictObject({
+export const NodeReleaseArtifactRelocationSchema = z.object({
   schema: z.literal('node-release-artifact-relocation/v1'),
   fromReference: z.string().regex(/^nr[rl]1_[A-Za-z0-9_-]{43}$/),
   toReference: z.string().regex(/^nr[rl]1_[A-Za-z0-9_-]{43}$/),
@@ -51,7 +56,7 @@ export type NodeReleaseArtifactRelocation = z.infer<
 
 export const NodeReleaseReceiptReadInputSchema = z.strictObject({
   reference: NodeReleaseReceiptReferenceSchema,
-  relocation: NodeReleaseArtifactOriginSchema.optional(),
+  relocation: StrictNodeReleaseArtifactOriginSchema.optional(),
   maxBytes: z.number().int().min(1_024).max(1_048_576).default(262_144),
 });
 export type NodeReleaseReceiptReadInput = z.input<
@@ -60,7 +65,7 @@ export type NodeReleaseReceiptReadInput = z.input<
 
 export const NodeReleaseLogReadInputSchema = z.strictObject({
   reference: NodeReleaseLogReferenceSchema,
-  relocation: NodeReleaseArtifactOriginSchema.optional(),
+  relocation: StrictNodeReleaseArtifactOriginSchema.optional(),
   after: NodeReleaseLogCursorSchema.nullable().default(null),
   maxBytes: z.number().int().min(256).max(MAX_RELEASE_LOG_SLICE_BYTES).default(32_768),
   maxLines: z.number().int().min(1).max(MAX_RELEASE_LOG_SLICE_LINES).default(100),

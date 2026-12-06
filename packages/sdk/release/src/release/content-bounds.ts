@@ -9,8 +9,8 @@ import {
   assertReleaseContentNotes,
   RELEASE_CONTENT_MAX_BYTES,
   RELEASE_NOTES_MAX_CHARS,
-  ReleaseContentSchema,
   type ReleaseUnitContent,
+  StrictReleaseContentSchema,
 } from './content-contract.ts';
 import type { ReleaseUnit } from './unit-contract.ts';
 
@@ -138,7 +138,7 @@ export async function assertProductReleaseContentFits(input: {
       `release-content-too-large: ${input.unit.changelog} section ${input.version} produces ${byteLength} UTF-8 bytes of release content (limit ${RELEASE_CONTENT_MAX_BYTES}). Shorten the changelog section before releasing; no version, commit or tag was written.`,
     );
   }
-  const parsed = ReleaseContentSchema.safeParse(payload);
+  const parsed = StrictReleaseContentSchema.safeParse(payload);
   if (!parsed.success) {
     throw new Error(
       `release-content-invalid: ${input.unit.changelog} section ${input.version} does not satisfy ReleaseContentSchema (${parsed.error.issues.map((issue) => issue.message).join('; ')}). No version, commit or tag was written.`,

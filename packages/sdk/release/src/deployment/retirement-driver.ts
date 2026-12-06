@@ -1,5 +1,6 @@
 import { rm } from 'node:fs/promises';
 import path from 'node:path';
+import { canonicalJson } from '../../../src/index.ts';
 import type { ReleaseObservationIdentity } from '../contract/observation.ts';
 import {
   runStageCommand,
@@ -26,6 +27,10 @@ import {
 import { retireInstalledRoutes } from '../node/route/retirement.ts';
 import type { GenerationWireServiceDriver } from '../node/service/generation-driver.ts';
 import type { DeploymentRetirementDriver } from './retirement.ts';
+import {
+  preflightRetiredDeploymentData,
+  removeRetiredDeploymentData,
+} from './retirement-data.ts';
 import { retireScopedPm2Processes } from './retirement-pm2.ts';
 
 /**
@@ -92,6 +97,7 @@ export async function createInstalledDeploymentRetirementDriver(
     input.includeRoot === undefined
       ? (profile.routes?.includeRoot ?? null)
       : input.includeRoot;
+  const capturedCatalogRoots = new Map<string, string>();
 
   return {
     /**
@@ -140,6 +146,7 @@ export async function createInstalledDeploymentRetirementDriver(
       }
       for (const target of deployment.targets) {
         if (target.kind === 'pm2') continue;
+        if (target.kind === 'static') continue;
         if (target.kind === 'systemd') {
           const loadState = await capture({
             command: 'systemctl',
@@ -230,12 +237,45 @@ export async function createInstalledDeploymentRetirementDriver(
     },
 
     async unregister(identity) {
-      await unregisterHostAppsDeployment({ catalogFile, identity });
+      const key = canonicalJson(identity);
+      const outcome = await unregisterHostAppsDeployment({ catalogFile, identity });
+      if (outcome.removed && outcome.removedRuntimeRoot !== null) {
+        capturedCatalogRoots.set(key, outcome.removedRuntimeRoot);
+      } else {
+        capturedCatalogRoots.delete(key);
+      }
       await retireNodeReleaseObservationSource({
         catalogFile,
         stateRoot: observationStateRoot,
         identity,
       });
+    },
+
+    async preflightRemoveData(identity) {
+      await preflightRetiredDeploymentData({
+        stateRoot,
+        catalogFile,
+        profileFile,
+        observationStateRoot,
+        identity,
+      });
+    },
+
+    async removeData(identity) {
+      const key = canonicalJson(identity);
+      const capturedCatalogRoot = capturedCatalogRoots.get(key);
+      try {
+        await removeRetiredDeploymentData({
+          stateRoot,
+          catalogFile,
+          profileFile,
+          observationStateRoot,
+          identity,
+          capturedCatalogRoot,
+        });
+      } finally {
+        capturedCatalogRoots.delete(key);
+      }
     },
   };
 }

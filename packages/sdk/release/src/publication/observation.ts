@@ -2,7 +2,10 @@ import path from 'node:path';
 import type { z } from 'zod';
 import { canonicalDigest } from '../../../src/index.ts';
 import type { ReleaseActor, ReleaseAttemptNumber } from '../../../src/release-actor.ts';
-import { ReleasePublicationIdentitySchema } from '../contract/observation.ts';
+import {
+  type ReleasePublicationIdentitySchema,
+  StrictReleasePublicationIdentitySchema,
+} from '../contract/observation.ts';
 import type { ObservationJournalRecord } from '../node/observation/observation-event-input.ts';
 import {
   appendObservationEvent,
@@ -21,7 +24,7 @@ import {
   type PublicationEvidenceSchema,
   type PublicationRun,
   type ReleasePublicationEvent,
-  ReleasePublicationEventSchema,
+  StrictReleasePublicationEventSchema,
 } from './observation-contract.ts';
 import { readPublicationRuns } from './runs-read.ts';
 
@@ -137,8 +140,8 @@ export function publicationEvent(input: {
   ) {
     throw new Error('product-publication-event-identity-mismatch');
   }
-  const identity = ReleasePublicationIdentitySchema.parse(input.run.identity);
-  return ReleasePublicationEventSchema.parse({
+  const identity = StrictReleasePublicationIdentitySchema.parse(input.run.identity);
+  return StrictReleasePublicationEventSchema.parse({
     eventId: publicationEventId({
       invocationId: input.run.invocationId,
       stage: input.transition.stage,

@@ -13,7 +13,7 @@ export function observationSourceDigest(record: ObservationSourceRecord): string
 }
 
 export const ObservationSourceEvidenceSchema = z
-  .strictObject({
+  .object({
     schema: z.literal('observation-source-evidence/v1'),
     algorithm: z.literal('canonical-json-sha256'),
     identity: ReleaseObservationIdentitySchema,
@@ -57,14 +57,14 @@ export function observationSourceEvidence(
 }
 
 export const NodeReleaseSourceEvidenceSchema = z.discriminatedUnion('status', [
-  z.strictObject({
+  z.object({
     status: z.literal('available'),
     source: ObservationSourceEvidenceSchema,
     /** Digest of the first accepted projection, never recomputed by a newer SDK. */
     acceptedProjectionDigest: Sha256HexSchema,
     provenance: z.enum(['captured', 'reconstructed']),
   }),
-  z.strictObject({
+  z.object({
     status: z.literal('unproven'),
     reason: z.enum(['source-evidence-unavailable', 'projection-mismatch']),
     source: ObservationSourceEvidenceSchema.optional(),
@@ -73,7 +73,7 @@ export const NodeReleaseSourceEvidenceSchema = z.discriminatedUnion('status', [
 ]);
 export type NodeReleaseSourceEvidence = z.infer<typeof NodeReleaseSourceEvidenceSchema>;
 
-export const ObservationSourceCollisionSchema = z.strictObject({
+export const ObservationSourceCollisionSchema = z.object({
   eventId: z.string().min(1).max(200),
   acceptedDigest: Sha256HexSchema,
   receivedDigest: Sha256HexSchema,

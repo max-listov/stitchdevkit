@@ -17,7 +17,7 @@ export const AVAILABILITY_REASONS_PER_INTERVAL = 4;
 
 export const ReleaseAvailabilityVerdictSchema = z.union([
   z.enum(['ready', 'unready']),
-  z.strictObject({
+  z.object({
     status: z.enum(['ready', 'unready']),
     /** Why, in the probe's own words. Truncated rather than refused. */
     reason: z.string().min(1).optional(),

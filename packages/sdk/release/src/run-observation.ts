@@ -47,6 +47,13 @@ export {
   NodeMemoryPauseOutcomeSchema,
 } from './node/memory/pause-history.ts';
 export {
+  isRemoteDevkitRunUnavailable,
+  type RemoteDevkitRunExit,
+  type RemoteDevkitRunInput,
+  wrapRemoteDevkitRun,
+} from './node/remote-devkit-run.ts';
+export { COMMAND_NOT_STARTED_PREFIX, RUN_REFUSED_EXIT } from './node/script-run.ts';
+export {
   type NamedRunUnavailableReason,
   type NodeNamedRun,
   NodeNamedRunSchema,

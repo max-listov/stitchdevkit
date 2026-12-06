@@ -37,12 +37,12 @@ import {
 } from './verified-release-event-contract.ts';
 import { VerifiedReleaseReceiptReadResultSchema } from './verified-release-receipt-contract.ts';
 
-const VerifiedEventCandidateSchema = z.strictObject({
+const VerifiedEventCandidateSchema = z.object({
   digest: Sha256HexSchema,
   reused: z.boolean(),
 });
 
-const ReleaseVerifiedEventV2PayloadSchema = z.strictObject({
+const ReleaseVerifiedEventV2PayloadSchema = z.object({
   productRelease: ProductPublicationSchema.optional(),
   schemaVersion: z.literal(2),
   command: ReleaseOperationCommandSchema.optional(),
@@ -65,7 +65,7 @@ const ReleaseVerifiedEventV2PayloadSchema = z.strictObject({
   releaseContent: ReleaseContentSchema.optional(),
 });
 
-const ReleaseVerifiedEventV3PayloadSchema = z.strictObject({
+const ReleaseVerifiedEventV3PayloadSchema = z.object({
   productRelease: ProductPublicationSchema.optional(),
   schemaVersion: z.literal(3),
   command: ReleaseOperationCommandSchema.optional(),
@@ -119,7 +119,7 @@ function validateOptionalEventContentIdentity(
 }
 
 export const ReleaseVerifiedEventV2Schema = z
-  .strictObject({
+  .object({
     eventId: z.string().regex(/^release-verified-[0-9a-f]{64}$/),
     eventType: z.literal('release.verified/v2'),
     occurredAt: UtcInstantSchema,
@@ -133,7 +133,7 @@ export const ReleaseVerifiedEventV2Schema = z
 export type ReleaseVerifiedEventV2 = z.infer<typeof ReleaseVerifiedEventV2Schema>;
 
 export const ReleaseVerifiedEventV3Schema = z
-  .strictObject({
+  .object({
     eventId: z.string().regex(/^release-verified-[0-9a-f]{64}$/),
     eventType: z.literal('release.verified/v3'),
     occurredAt: UtcInstantSchema,
@@ -165,7 +165,7 @@ export type ReleaseReceiptEvidenceRefusalCode = z.infer<
 >;
 
 export const ReleaseReceiptEvidenceVerdictSchema = z.discriminatedUnion('status', [
-  z.strictObject({
+  z.object({
     status: z.literal('proved'),
     receiptSha256: Sha256HexSchema,
     attemptId: z.uuid(),
@@ -176,7 +176,7 @@ export const ReleaseReceiptEvidenceVerdictSchema = z.discriminatedUnion('status'
     ]),
     receiptSchemaVersion: z.literal(3),
   }),
-  z.strictObject({
+  z.object({
     status: z.literal('refused'),
     code: ReleaseReceiptEvidenceRefusalCodeSchema,
     field: z.string().min(1),

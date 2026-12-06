@@ -35,7 +35,7 @@ export const NodeReleaseSourceEventSchema = z.discriminatedUnion('eventType', [
 ]);
 
 export const NodeReleaseObservationEventSchema = z
-  .strictObject({
+  .object({
     schema: z.literal('node-release-observation-event/v1'),
     sequence: z.number().int().positive(),
     cursor: NodeReleaseObservationCursorSchema,
@@ -91,7 +91,7 @@ export type NodeReleaseObservationEvent = z.infer<
  * without it and says where it was: `state-newer-than-reader` names the
  * condition, and the keys name what this reader is too old to carry.
  */
-const NodeReleaseObservationNoticeSchema = z.strictObject({
+const NodeReleaseObservationNoticeSchema = z.object({
   kind: z.literal('state-newer-than-reader'),
   unknownKeys: z.array(z.string().min(1)).min(1),
 });
@@ -105,7 +105,7 @@ const NodeReleaseObservationOutcomeBaseSchema = z.object({
   notice: NodeReleaseObservationNoticeSchema.optional(),
 });
 
-const NodeReleaseObservationRetirementResolutionSchema = z.strictObject({
+const NodeReleaseObservationRetirementResolutionSchema = z.object({
   kind: z.literal('deployment-retired'),
   receiptDigest: Sha256HexSchema,
   completedAt: UtcInstantSchema,
@@ -125,12 +125,10 @@ const NodeReleaseObservationResolvedControlSchema =
     cursor: NodeReleaseObservationCursorSchema,
     nextCursor: NodeReleaseObservationCursorSchema,
     resolution: NodeReleaseObservationRetirementResolutionSchema,
-  })
-    .strict()
-    .refine((value) => value.nextCursor === value.cursor, {
-      error: 'A resolved control advances only over its own cursor',
-      path: ['nextCursor'],
-    });
+  }).refine((value) => value.nextCursor === value.cursor, {
+    error: 'A resolved control advances only over its own cursor',
+    path: ['nextCursor'],
+  });
 
 export const NodeReleaseObservationPageSchema = z.discriminatedUnion('status', [
   NodeReleaseObservationResolvedControlSchema,
@@ -145,11 +143,11 @@ export const NodeReleaseObservationPageSchema = z.discriminatedUnion('status', [
       .nonnegative()
       .max(MAX_NODE_RELEASE_OBSERVATION_PAGE_BYTES),
     nextCursor: NodeReleaseObservationCursorSchema.nullable(),
-  }).strict(),
+  }),
   NodeReleaseObservationOutcomeBaseSchema.extend({
     status: z.literal('expired-cursor'),
     firstAvailableCursor: NodeReleaseObservationCursorSchema.nullable(),
-  }).strict(),
+  }),
   NodeReleaseObservationOutcomeBaseSchema.extend({
     status: z.literal('gap'),
     cursor: NodeReleaseObservationCursorSchema,
@@ -159,7 +157,7 @@ export const NodeReleaseObservationPageSchema = z.discriminatedUnion('status', [
       .string()
       .regex(/^v1-[0-9]{20}$/)
       .nullable(),
-  }).strict(),
+  }),
   NodeReleaseObservationOutcomeBaseSchema.extend({
     status: z.literal('corrupt-record'),
     cursor: NodeReleaseObservationCursorSchema.nullable(),
@@ -175,7 +173,7 @@ export const NodeReleaseObservationPageSchema = z.discriminatedUnion('status', [
       'source-evidence-invalid',
     ]),
     collision: ObservationSourceCollisionSchema.optional(),
-  }).strict(),
+  }),
   NodeReleaseObservationOutcomeBaseSchema.extend({
     status: z.literal('unavailable'),
     cursor: NodeReleaseObservationCursorSchema.nullable(),
@@ -192,7 +190,7 @@ export const NodeReleaseObservationPageSchema = z.discriminatedUnion('status', [
      * the new journal, after which the source's records flow again behind an explicit `gap`.
      */
     repairCommand: z.string().min(1).max(512).optional(),
-  }).strict(),
+  }),
 ]);
 export type NodeReleaseObservationPage = z.infer<typeof NodeReleaseObservationPageSchema>;
 
@@ -211,7 +209,7 @@ export type NodeReleaseObservationReadInput = z.input<
 >;
 
 export const NodeReleaseReceiptReadResultSchema = z.discriminatedUnion('status', [
-  z.strictObject({
+  z.object({
     schema: z.literal('node-release-receipt-read/v1'),
     status: z.literal('resolved'),
     reference: NodeReleaseReceiptReferenceSchema,
@@ -220,7 +218,7 @@ export const NodeReleaseReceiptReadResultSchema = z.discriminatedUnion('status',
     identity: ReleaseObservationIdentitySchema,
     result: VerifiedReleaseReceiptReadResultSchema,
   }),
-  z.strictObject({
+  z.object({
     schema: z.literal('node-release-receipt-read/v1'),
     status: z.enum(['unknown-reference', 'expired-reference']),
   }),
@@ -230,7 +228,7 @@ export type NodeReleaseReceiptReadResult = z.infer<
   typeof NodeReleaseReceiptReadResultSchema
 >;
 
-const NodeReleaseLogOkSchema = z.strictObject({
+const NodeReleaseLogOkSchema = z.object({
   status: z.literal('ok'),
   entries: z.array(StageLogEntrySchema),
   returnedBytes: z.number().int().nonnegative(),
@@ -238,7 +236,7 @@ const NodeReleaseLogOkSchema = z.strictObject({
   truncated: z.boolean(),
 });
 export const NodeReleaseLogReadResultSchema = z.discriminatedUnion('status', [
-  z.strictObject({
+  z.object({
     schema: z.literal('node-release-log-read/v1'),
     status: z.literal('resolved'),
     reference: NodeReleaseLogReferenceSchema,
@@ -247,7 +245,7 @@ export const NodeReleaseLogReadResultSchema = z.discriminatedUnion('status', [
     identity: ReleaseObservationIdentitySchema,
     result: z.union([NodeReleaseLogOkSchema, ReleaseLogArtifactReadResultSchema]),
   }),
-  z.strictObject({
+  z.object({
     schema: z.literal('node-release-log-read/v1'),
     status: z.enum(['unknown-reference', 'expired-reference', 'invalid-cursor']),
   }),
@@ -255,7 +253,7 @@ export const NodeReleaseLogReadResultSchema = z.discriminatedUnion('status', [
 
 export type NodeReleaseLogReadResult = z.infer<typeof NodeReleaseLogReadResultSchema>;
 
-export const NodeReleaseObservationReconcileResultSchema = z.strictObject({
+export const NodeReleaseObservationReconcileResultSchema = z.object({
   schema: z.literal('node-release-observation-reconcile/v1'),
   catalogRevision: z.number().int().nonnegative(),
   inspectedSources: z.number().int().nonnegative(),

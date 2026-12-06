@@ -11,8 +11,8 @@ import {
  * How an owner's journal record becomes the event a consumer is given.
  *
  * The record carries the journal's envelope (`schemaVersion`, `cursor`) beside the event; the event
- * does not, and the schema of an event is strict. So the record is never parsed as an event: the
- * envelope is taken off first, and what is left is the event. The exporter, the recovery of
+ * does not, so the envelope is taken off first and the remaining event is parsed with the
+ * forward-compatible read contract (`NodeReleaseSourceEventSchema`). The exporter, the recovery of
  * retained evidence and `verifyNodeSourceEvidence` all call this one function, so a rule written
  * three times cannot drift in one of them.
  */
@@ -49,7 +49,7 @@ function withoutUnrecordedKeys(projected: unknown, recorded: unknown): unknown {
     return projected;
   return Object.fromEntries(
     Object.entries(projected)
-      .filter(([key]) => key in recorded)
+      .filter(([key]) => Object.hasOwn(recorded, key))
       .map(([key, value]) => [
         key,
         withoutUnrecordedKeys(value, Reflect.get(recorded, key)),
@@ -57,19 +57,64 @@ function withoutUnrecordedKeys(projected: unknown, recorded: unknown): unknown {
   );
 }
 
+/** Remove only the journal envelope keys (`schemaVersion`, `cursor`), keeping all recorded event fields. */
+function stripJournalEnvelope(record: unknown): unknown {
+  if (typeof record !== 'object' || record === null || Array.isArray(record))
+    return record;
+  return Object.fromEntries(
+    Object.entries(record).filter(([key]) => key !== 'schemaVersion' && key !== 'cursor'),
+  );
+}
+
 /**
- * The digests a node may have stated for an owner record, which are the digests of the event it
- * projects to: with the keys the schema gives a default, and without the keys the record never
- * carried, as a node of an earlier release stated it. Empty when the record is no event of this
- * contract.
+ * The projection as a newer exporter that knew additive fields present in `rawEvent` would have
+ * stated it: every known key keeps its projected value (including defaults), and unknown additive
+ * keys from the authenticated owner record are preserved recursively.
+ */
+function withRecordedUnknownKeys(projected: unknown, rawEvent: unknown): unknown {
+  if (Array.isArray(projected) && Array.isArray(rawEvent))
+    return projected.map((item, index) => withRecordedUnknownKeys(item, rawEvent[index]));
+  if (
+    typeof projected !== 'object' ||
+    projected === null ||
+    Array.isArray(projected) ||
+    typeof rawEvent !== 'object' ||
+    rawEvent === null ||
+    Array.isArray(rawEvent)
+  )
+    return projected;
+  const merged: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(projected)) {
+    merged[key] = Object.hasOwn(rawEvent, key)
+      ? withRecordedUnknownKeys(value, Reflect.get(rawEvent, key))
+      : value;
+  }
+  for (const [key, value] of Object.entries(rawEvent)) {
+    if (!Object.hasOwn(merged, key)) merged[key] = value;
+  }
+  return merged;
+}
+
+/**
+ * The digests a node may have stated for an owner record:
+ * - this reader's projected event (with known defaults);
+ * - the projection without defaulted keys the owner record never carried (earlier node);
+ * - the raw owner event without the journal envelope (newer node with additive fields and no added defaults);
+ * - the projection retaining unknown additive keys from the owner record (newer node with additive fields plus defaults).
+ * Empty when the record is no event of this contract.
  */
 export function statableProjectionDigests(record: unknown): string[] {
   const projected = projectObservationSourceRecord(record);
   const recorded = ObservationEventInputSchema.safeParse(record);
   if (!projected.success || !recorded.success) return [];
+  const rawEvent = stripJournalEnvelope(record);
   return [
-    canonicalDigestPure(projected.data),
-    canonicalDigestPure(withoutUnrecordedKeys(projected.data, recorded.data)),
+    ...new Set([
+      canonicalDigestPure(projected.data),
+      canonicalDigestPure(withoutUnrecordedKeys(projected.data, recorded.data)),
+      canonicalDigestPure(rawEvent),
+      canonicalDigestPure(withRecordedUnknownKeys(projected.data, rawEvent)),
+    ]),
   ];
 }
 

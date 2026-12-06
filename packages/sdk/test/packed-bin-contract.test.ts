@@ -3,6 +3,7 @@ import { chmod, mkdir, rm, symlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { requireProcess } from '../../../test/fixtures/run-process.ts';
 import { temporaryRoots } from '../../../test/fixtures/temp-root.ts';
+import { normalizeUpdaterShebang } from '../src/package-updater.ts';
 import {
   assertExtractedPackedBins,
   packedBinMember,
@@ -79,10 +80,19 @@ async function extractedFixture(options: Parameters<typeof fixture>[0] = {}) {
 }
 
 test('frozen archive bin checks accept executable declared bins in map and string form', async () => {
-  for (const stringBin of [false, true])
+  for (const stringBin of [false, true]) {
     await expect(
       assertExtractedPackedBins(await extractedFixture({ stringBin })),
     ).resolves.toBeUndefined();
+    await expect(
+      assertExtractedPackedBins(
+        await extractedFixture({
+          stringBin,
+          source: '#!/usr/bin/env -S bun --no-env-file\nconsole.log("fixture CLI");\n',
+        }),
+      ),
+    ).resolves.toBeUndefined();
+  }
 });
 
 test('frozen archive bin checks preserve archived permissions under a restrictive extraction umask', async () => {
@@ -97,6 +107,10 @@ test('frozen archive bin checks refuse the same interpreter and archive permissi
     '\uFEFF#!/usr/bin/env bun\n',
     '#!/usr/bin/env bun\r\n',
     '#!/usr/bin/env node\n',
+    '#!/usr/bin/env bun --no-env-file\n',
+    '#!/usr/bin/env -S bun --no-env-file\r\n',
+    '\uFEFF#!/usr/bin/env -S bun --no-env-file\n',
+    '#!/usr/bin/env -S node --no-env-file\n',
   ])
     await expect(
       assertExtractedPackedBins(await extractedFixture({ source })),
@@ -134,4 +148,13 @@ test('frozen archive bin checks require a listed regular target and bounded byte
   await expect(
     assertExtractedPackedBins({ ...input, bin: '../outside' }),
   ).rejects.toThrow('Invalid packed bin target');
+});
+
+test('normalizeUpdaterShebang enforces the non-autoloading Bun shebang', () => {
+  expect(normalizeUpdaterShebang('#!/usr/bin/env bun\nconsole.log(1);\n')).toBe(
+    '#!/usr/bin/env -S bun --no-env-file\nconsole.log(1);\n',
+  );
+  expect(normalizeUpdaterShebang('console.log(2);\n')).toBe(
+    '#!/usr/bin/env -S bun --no-env-file\nconsole.log(2);\n',
+  );
 });

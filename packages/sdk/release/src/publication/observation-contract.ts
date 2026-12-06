@@ -2,18 +2,26 @@ import { z } from 'zod';
 import {
   ReleaseActorSchema,
   ReleaseAttemptNumberSchema,
+  StrictReleaseActorSchema,
 } from '../../../src/release-actor.ts';
 import { ReleaseTimingBreakdownSchema } from '../../../src/release-observability.ts';
 import { GitShaSchema, UtcInstantSchema } from '../../../src/wire-primitives.ts';
-import { ReleasePublicationIdentitySchema } from '../contract/observation.ts';
+import {
+  ReleasePublicationIdentitySchema,
+  StrictReleasePublicationIdentitySchema,
+} from '../contract/observation.ts';
 import { ObservationJournalCursorSchema } from '../node/observation/journal-cursor.ts';
 import { ProductPublicationSchema } from '../product/product-release-contract.ts';
 import {
   assertReleaseContentIdentity,
   ReleaseContentSchema,
+  StrictReleaseContentSchema,
 } from '../release/content-contract.ts';
 import { ReleaseIntentDeclarationSchema } from '../release/intent-evidence.ts';
-import { PublicationCoordinationEvidenceSchema } from './candidate-contract.ts';
+import {
+  PublicationCoordinationEvidenceSchema,
+  StrictPublicationCoordinationEvidenceSchema,
+} from './candidate-contract.ts';
 
 export const PUBLICATION_RUNS_PAGE_SCHEMA = 'publication-runs/v2';
 
@@ -49,100 +57,153 @@ export const PublicationPlannedStagesSchema = z
   });
 export type PublicationPlannedStages = z.infer<typeof PublicationPlannedStagesSchema>;
 
-export const PublicationEvidenceSchema = z.strictObject({
+const PublicationEvidenceBaseShape = {
   /** The run that actually published, when there is one to point at. */
   ci: z.url().max(512).nullable().default(null),
   /** Where the published thing can be seen, when it can. */
   release: z.url().max(512).nullable().default(null),
-  /** Provider/registry coordination, when a declared observer owns the run. */
-  coordination: PublicationCoordinationEvidenceSchema.nullable().default(null),
   /** Private observer mapping, never copied into package metadata or CI artifacts. */
   taskResultBuilds: z.array(z.unknown()).min(1).max(64).optional(),
   taskResults: z.array(z.unknown()).min(1).max(64).optional(),
+};
+
+export const PublicationEvidenceSchema = z.object({
+  ...PublicationEvidenceBaseShape,
+  /** Provider/registry coordination, when a declared observer owns the run. */
+  coordination: PublicationCoordinationEvidenceSchema.nullable().default(null),
+});
+export const StrictPublicationEvidenceSchema = z.strictObject({
+  ...PublicationEvidenceBaseShape,
+  coordination: StrictPublicationCoordinationEvidenceSchema.nullable().default(null),
 });
 export type PublicationEvidence = z.infer<typeof PublicationEvidenceSchema>;
 
+const ReleasePublicationEventPayloadCommonShape = {
+  productRelease: ProductPublicationSchema.optional(),
+  schemaVersion: z.literal(1),
+  /**
+   * `running` while a stage is in flight, then one terminal state for the run.
+   * There is deliberately no `rolled-back`: a published version is replaced,
+   * never withdrawn, and offering the word would invite the belief.
+   */
+  state: z.enum(['running', 'verified', 'failed', 'superseded']),
+  stage: PublicationStageSchema,
+  transitionOrdinal: PublicationTransitionOrdinalSchema,
+  plannedStages: PublicationPlannedStagesSchema,
+  version: z.string().min(1).max(64),
+  /** The tag the publication is cut from, when the project cuts one. */
+  tag: z.string().min(1).max(128).nullable().default(null),
+  /** How long this stage took, when the caller measured it. */
+  durationMs: z.number().int().nonnegative().nullable().default(null),
+  /** The publisher's account of this stage; a failed run names the command and tests that failed. */
+  detail: PublicationStageDetailSchema.optional(),
+  /** What the publisher declares this version is for, in the form an application release uses. */
+  releaseIntent: ReleaseIntentDeclarationSchema.optional(),
+  /** 1-based attempt number for this publication target since its last verified run. */
+  attemptNumber: ReleaseAttemptNumberSchema.optional(),
+};
+
+function refinePublicationEventPayload(
+  value: { plannedStages: string[]; stage: string; transitionOrdinal: number },
+  context: z.RefinementCtx,
+): void {
+  if (!value.plannedStages.includes(value.stage)) {
+    context.addIssue({
+      code: 'custom',
+      path: ['stage'],
+      message: `a publication cannot be in a stage it did not declare: ${value.stage}`,
+    });
+  }
+  if (value.transitionOrdinal > value.plannedStages.length) {
+    context.addIssue({
+      code: 'custom',
+      path: ['transitionOrdinal'],
+      message: 'a publication cannot be past the last stage it declared',
+    });
+  }
+}
+
 export const ReleasePublicationEventPayloadSchema = z
-  .strictObject({
-    productRelease: ProductPublicationSchema.optional(),
+  .object({
+    ...ReleasePublicationEventPayloadCommonShape,
     releaseContent: ReleaseContentSchema.optional(),
-    schemaVersion: z.literal(1),
-    /**
-     * `running` while a stage is in flight, then one terminal state for the run.
-     * There is deliberately no `rolled-back`: a published version is replaced,
-     * never withdrawn, and offering the word would invite the belief.
-     */
-    state: z.enum(['running', 'verified', 'failed', 'superseded']),
-    stage: PublicationStageSchema,
-    transitionOrdinal: PublicationTransitionOrdinalSchema,
-    plannedStages: PublicationPlannedStagesSchema,
-    version: z.string().min(1).max(64),
-    /** The tag the publication is cut from, when the project cuts one. */
-    tag: z.string().min(1).max(128).nullable().default(null),
-    /** How long this stage took, when the caller measured it. */
-    durationMs: z.number().int().nonnegative().nullable().default(null),
-    /** The publisher's account of this stage; a failed run names the command and tests that failed. */
-    detail: PublicationStageDetailSchema.optional(),
-    /** What the publisher declares this version is for, in the form an application release uses. */
-    releaseIntent: ReleaseIntentDeclarationSchema.optional(),
     /** Who initiated this publication run, when recorded. */
     actor: ReleaseActorSchema.optional(),
-    /** 1-based attempt number for this publication target since its last verified run. */
-    attemptNumber: ReleaseAttemptNumberSchema.optional(),
     evidence: PublicationEvidenceSchema,
   })
-  .superRefine((value, context) => {
-    if (!value.plannedStages.includes(value.stage)) {
-      context.addIssue({
-        code: 'custom',
-        path: ['stage'],
-        message: `a publication cannot be in a stage it did not declare: ${value.stage}`,
-      });
-    }
-    if (value.transitionOrdinal > value.plannedStages.length) {
-      context.addIssue({
-        code: 'custom',
-        path: ['transitionOrdinal'],
-        message: 'a publication cannot be past the last stage it declared',
-      });
-    }
-  });
+  .superRefine(refinePublicationEventPayload);
+
+export const StrictReleasePublicationEventPayloadSchema = z
+  .strictObject({
+    ...ReleasePublicationEventPayloadCommonShape,
+    releaseContent: StrictReleaseContentSchema.optional(),
+    actor: StrictReleaseActorSchema.optional(),
+    evidence: StrictPublicationEvidenceSchema,
+  })
+  .superRefine(refinePublicationEventPayload);
+
 export type ReleasePublicationEventPayload = z.infer<
   typeof ReleasePublicationEventPayloadSchema
 >;
 
+const ReleasePublicationEventCommonShape = {
+  eventId: PublicationEventIdSchema,
+  eventType: z.literal('release.publication/v1'),
+  occurredAt: UtcInstantSchema,
+  invocationId: z.uuid(),
+  attemptId: z.null(),
+  sha: GitShaSchema,
+};
+
+function refinePublicationEvent(
+  event: {
+    sha: string;
+    payload: {
+      version: string;
+      releaseContent?: z.infer<typeof ReleaseContentSchema>;
+      productRelease?: z.infer<typeof ProductPublicationSchema>;
+    };
+  },
+  context: z.RefinementCtx,
+): void {
+  if (!event.payload.releaseContent) return;
+  try {
+    assertReleaseContentIdentity(event.payload.releaseContent, {
+      sha: event.sha,
+      version: event.payload.version,
+      ...(event.payload.productRelease
+        ? { unitId: event.payload.productRelease.release.unit.id }
+        : {}),
+    });
+  } catch (error) {
+    context.addIssue({
+      code: 'custom',
+      path: ['payload', 'releaseContent'],
+      message: error instanceof Error ? error.message : String(error),
+    });
+  }
+}
+
 export const ReleasePublicationEventSchema = z
-  .strictObject({
-    eventId: PublicationEventIdSchema,
-    eventType: z.literal('release.publication/v1'),
-    occurredAt: UtcInstantSchema,
+  .object({
+    ...ReleasePublicationEventCommonShape,
     observation: ReleasePublicationIdentitySchema,
-    invocationId: z.uuid(),
-    attemptId: z.null(),
-    sha: GitShaSchema,
     payload: ReleasePublicationEventPayloadSchema,
   })
-  .superRefine((event, context) => {
-    if (!event.payload.releaseContent) return;
-    try {
-      assertReleaseContentIdentity(event.payload.releaseContent, {
-        sha: event.sha,
-        version: event.payload.version,
-        ...(event.payload.productRelease
-          ? { unitId: event.payload.productRelease.release.unit.id }
-          : {}),
-      });
-    } catch (error) {
-      context.addIssue({
-        code: 'custom',
-        path: ['payload', 'releaseContent'],
-        message: error instanceof Error ? error.message : String(error),
-      });
-    }
-  });
+  .superRefine(refinePublicationEvent);
+
+/** Strict producer-side publication event schema enforced by `publicationEvent`. */
+export const StrictReleasePublicationEventSchema = z
+  .strictObject({
+    ...ReleasePublicationEventCommonShape,
+    observation: StrictReleasePublicationIdentitySchema,
+    payload: StrictReleasePublicationEventPayloadSchema,
+  })
+  .superRefine(refinePublicationEvent);
+
 export type ReleasePublicationEvent = z.infer<typeof ReleasePublicationEventSchema>;
 
-export const PublicationRunSchema = z.strictObject({
+export const PublicationRunSchema = z.object({
   productRelease: ProductPublicationSchema.optional(),
   releaseContent: ReleaseContentSchema.optional(),
   identity: ReleasePublicationIdentitySchema,
@@ -164,7 +225,7 @@ export const PublicationRunSchema = z.strictObject({
   evidence: PublicationEvidenceSchema,
   releaseIntent: ReleaseIntentDeclarationSchema.optional(),
   stages: z.array(
-    z.strictObject({
+    z.object({
       /** The publisher's stable event identity and ordinal, and its physical journal order. */
       eventId: PublicationEventIdSchema,
       transitionOrdinal: PublicationTransitionOrdinalSchema,
@@ -180,7 +241,7 @@ export const PublicationRunSchema = z.strictObject({
 export type PublicationRun = z.infer<typeof PublicationRunSchema>;
 
 export const PublicationRunsPageSchema = z.discriminatedUnion('status', [
-  z.strictObject({
+  z.object({
     status: z.literal('ok'),
     schema: z.literal(PUBLICATION_RUNS_PAGE_SCHEMA),
     runs: z.array(PublicationRunSchema),
@@ -197,19 +258,19 @@ export const PublicationRunsPageSchema = z.discriminatedUnion('status', [
     recordsRead: z.number().int().nonnegative(),
     complete: z.boolean(),
   }),
-  z.strictObject({
+  z.object({
     status: z.literal('expired-cursor'),
     schema: z.literal(PUBLICATION_RUNS_PAGE_SCHEMA),
     firstAvailableCursor: z.string().nullable(),
   }),
-  z.strictObject({
+  z.object({
     status: z.literal('cursor-reset'),
     schema: z.literal(PUBLICATION_RUNS_PAGE_SCHEMA),
     reason: CursorResetReasonSchema,
     headCursor: z.string().nullable(),
     firstAvailableCursor: z.string().nullable(),
   }),
-  z.strictObject({
+  z.object({
     status: z.literal('oversized'),
     schema: z.literal(PUBLICATION_RUNS_PAGE_SCHEMA),
     maxBytes: z.number().int().positive(),
@@ -219,7 +280,7 @@ export const PublicationRunsPageSchema = z.discriminatedUnion('status', [
 ]);
 export type PublicationRunsPage = z.infer<typeof PublicationRunsPageSchema>;
 
-export const PublicationRunSearchSchema = z.strictObject({
+export const PublicationRunSearchSchema = z.object({
   status: z.literal('ok'),
   schema: z.literal('publication-run-search/v2'),
   runs: z.array(PublicationRunSchema),

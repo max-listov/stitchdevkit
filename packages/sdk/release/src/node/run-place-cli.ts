@@ -1,4 +1,4 @@
-#!/usr/bin/env bun
+#!/usr/bin/env -S bun --no-env-file
 import { signalExitStatus } from '../../../src/command.ts';
 import { TerminalCommandSignal } from '../../../src/terminal-command.ts';
 import { withNamedRun } from '../run/named-run.ts';
@@ -17,6 +17,7 @@ import {
 import { runInNodePlace, runNodeRunCommand } from './run-place-command.ts';
 import { readRunStepPlan, runStepPlanInNodePlace } from './run-step-plan.ts';
 import {
+  COMMAND_NOT_STARTED_PREFIX,
   RUN_REFUSED_EXIT as REFUSED_EXIT,
   RUN_RUNTIME_MAX_SECONDS as RUNTIME_MAX_SECONDS,
 } from './script-run.ts';
@@ -26,8 +27,6 @@ import { NodeStateLockTimeoutError } from './state-lock.ts';
 const USAGE_EXIT = 64;
 /** The run was interrupted from the terminal while it waited for its place: what a shell reports for SIGINT. */
 const INTERRUPTED_EXIT = 130;
-
-const COMMAND_NOT_STARTED_PREFIX = 'command not started: ';
 
 function formatNotStartedLine(message: string): string {
   const firstLine =

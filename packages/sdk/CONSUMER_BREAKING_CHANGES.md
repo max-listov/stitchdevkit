@@ -2,6 +2,15 @@
 
 This register records every breaking change between published minor versions of `stitchdevkit`.
 
+## 0.304.1 → 0.305.0
+
+Upgrades the bundled `stitchkit` dependency to `0.138.1` to consume browser-safe `ProcessInstanceSchema` directly from `stitchkit/primitives`, adds `apps deployment-root-relocate`, exports `wrapRemoteDevkitRun` / `isRemoteDevkitRunUnavailable` / `RUN_REFUSED_EXIT` / `COMMAND_NOT_STARTED_PREFIX` from `stitchdevkit/release/run-observation`, implements fail-closed `--remove-data yes` and static-target / `routes.json` retirement fixes, prevents `<cwd>/.env` and `<cwd>/bunfig.toml` autoloading in `devkit` / `devkit-run` wrappers, and switches publication and release-observation journal read schemas to forward-compatible `z.object`.
+
+| Area | Now | What to do when upgrading |
+|---|---|---|
+| Bundled dependency pin, `stitchdevkit/release` StitchKit floor (`RELEASE_STITCHKIT_RANGE`), and `stitchdevkit/release/contracts` runtime import | `stitchkit@0.138.1` (up from `0.136.8`); `RELEASE_STITCHKIT_RANGE` rises from `>=0.136.8 <1` to `>=0.138.1 <1` because `stitchdevkit/release` and `stitchdevkit/release/contracts` import browser-safe `ProcessInstanceSchema` directly from `stitchkit/primitives` (removing the local parity copy in `process-instance-contract.ts`). Packed `.d.ts` declarations for `stitchdevkit/release/contracts` remain dependent solely on `zod` with zero `node:*`, `Bun`, `process`, or native imports | Upgrade `stitchkit` to `>= 0.138.1` and refresh lockfiles when adopting `stitchdevkit@0.305.0` in projects that bundle `stitchdevkit/release` or `stitchdevkit/release/contracts` |
+| `retireDeployment({ removeData: true })` without `driver.removeData` | Fails fast with `deployment-retire-remove-data-unsupported` before running step `route` instead of completing with `dataRemoved: false`; the installed host retirement driver now implements fail-closed `preflightRemoveData` and `removeData` | Provide `removeData` (and optionally `preflightRemoveData`) on any custom `DeploymentRetirementDriver` invoked with `removeData: true`, or pass `removeData: false` when data deletion is not supported |
+
 ## 0.303.2 → 0.304.0
 
 Adds the browser-safe `stitchdevkit/release/contracts` subpath with pure synchronous and Web Crypto receipt verifiers, unary `node-release-live-log-read` over `RESIDENT_SOCKET`, byte-bounded `--max-bytes` publication pagination (`status: 'oversized'`), Keep a Changelog 2.0.0 public changelog validation and `buildLibraryReleaseNotes`, release `actor`, `attemptNumber`, `command`, `migrations`, `timing`, `summary`, and auto-collected closed `workItems` observability metadata, `availabilityMeasurement` policy checks for HTTP surfaces and `zero-downtime` deployments, and check-only selective deploys with `components: []`.

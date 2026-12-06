@@ -1,7 +1,7 @@
+import { ProcessInstanceSchema } from 'stitchkit/primitives';
 import { z } from 'zod';
 import { canonicalDigestPure } from '../../../src/canonical-digest-pure.ts';
 import { Sha256HexSchema, UtcInstantSchema } from '../../../src/wire-primitives.ts';
-import { ObservedProcessInstanceSchema } from '../process/process-instance-contract.ts';
 
 export const ResourcePidSchema = z
   .number()
@@ -11,7 +11,7 @@ export const ResourcePidSchema = z
 export const ResourceDecimalSchema = z.string().regex(/^\d+$/);
 export const ResourceMemberSchema = z.strictObject({
   pid: ResourcePidSchema,
-  instance: ObservedProcessInstanceSchema.extend({ platform: z.literal('linux') }),
+  instance: ProcessInstanceSchema.extend({ platform: z.literal('linux') }),
 });
 export const ResourceProcessSchema = z.strictObject({
   pid: ResourcePidSchema,

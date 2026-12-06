@@ -9,6 +9,10 @@ import { observationCutoverRecoveryCommands } from '../node/observation/cutover/
 import { runTerminalCli } from '../terminal/terminal-cli.ts';
 import { terminalCapabilities } from '../terminal/terminal-presentation.ts';
 import { appsActionCommands } from './action-commands.ts';
+import {
+  appsDeploymentRootCommands,
+  type DeploymentRootCommandLocation,
+} from './deployment-root-commands.ts';
 import { appsPortCommands } from './port-commands.ts';
 import { appsReadCommands } from './read-commands.ts';
 import {
@@ -33,6 +37,8 @@ export async function runHostAppsCli(input: {
   residentRead?: AppsResidentCall;
   /** The state root the port commands read and write; the installed command reads its profile. */
   portStateRoot?: () => Promise<string>;
+  /** Override node paths for deployment-root relocation in tests; installed CLI reads its profile. */
+  deploymentRootLocation?: DeploymentRootCommandLocation;
 }): Promise<number> {
   const write =
     input.write ??
@@ -98,6 +104,9 @@ export async function runHostAppsCli(input: {
     commandSettings: {
       exports: { positionals: ['binRoot'] },
       'deployment-root': { positionals: ['projectId', 'deploymentId', 'environment'] },
+      'deployment-root-relocate': {
+        positionals: ['projectId', 'deploymentId', 'environment'],
+      },
       list: { positionals: [] },
       asset: { positionals: ['sha256'] },
       audit: { positionals: ['requestId'] },
@@ -123,6 +132,7 @@ export async function runHostAppsCli(input: {
     commands: [
       ...observationCutoverRecoveryCommands(input.observationRecovery),
       ...appsReadCommands(context),
+      ...appsDeploymentRootCommands(input.deploymentRootLocation),
       ...appsActionCommands(context),
       ...appsPortCommands(input.portStateRoot ? { stateRoot: input.portStateRoot } : {}),
     ],

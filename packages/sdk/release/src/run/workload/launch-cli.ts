@@ -1,4 +1,4 @@
-#!/usr/bin/env bun
+#!/usr/bin/env -S bun --no-env-file
 
 import { writeFileAtomic } from 'stitchkit/files';
 import { runNodeCommandMain } from '../../node/commands/answer.ts';

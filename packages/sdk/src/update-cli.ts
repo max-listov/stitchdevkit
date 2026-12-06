@@ -1,4 +1,4 @@
-#!/usr/bin/env bun
+#!/usr/bin/env -S bun --no-env-file
 
 import path from 'node:path';
 import packageMetadata from '../package.json' with { type: 'json' };
@@ -215,6 +215,7 @@ if (
     exitCode = await runTerminalCommand({
       argv: [
         'bun',
+        '--no-env-file',
         updaterPath,
         path.resolve(consumerRoot),
         '--tag',

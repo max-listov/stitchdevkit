@@ -1,4 +1,4 @@
-#!/usr/bin/env bun
+#!/usr/bin/env -S bun --no-env-file
 
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -52,6 +52,7 @@ async function gateInNodeRunPlace(root: string): Promise<number> {
   return runTerminalCommand({
     argv: [
       process.execPath,
+      '--no-env-file',
       path.join(devkitPackageRoot, runner),
       '--label',
       'gate',
@@ -59,6 +60,7 @@ async function gateInNodeRunPlace(root: string): Promise<number> {
       'verify',
       '--',
       process.execPath,
+      '--no-env-file',
       fileURLToPath(import.meta.url),
       '--gate',
       root,

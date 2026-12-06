@@ -2,11 +2,14 @@ import { z } from 'zod';
 import {
   ReleaseActorSchema,
   ReleaseAttemptNumberSchema,
+  StrictReleaseActorSchema,
 } from '../../../src/release-actor.ts';
 import {
   ReleaseMigrationsAuditSchema,
   ReleaseOperationCommandSchema,
   ReleaseTimingBreakdownSchema,
+  StrictReleaseMigrationsAuditSchema,
+  StrictReleaseTimingBreakdownSchema,
 } from '../../../src/release-observability.ts';
 import { GitShaSchema, UtcInstantSchema } from '../../../src/wire-primitives.ts';
 import { ReleaseObservationIdentitySchema } from '../contract/observation.ts';
@@ -21,14 +24,27 @@ import { ReleaseAttemptFinishedEventSchema } from '../progress/progress-contract
 import {
   assertReleaseContentIdentity,
   ReleaseContentSchema,
+  StrictReleaseContentSchema,
 } from './content-contract.ts';
-import { ReleaseIntentEvidenceSchema } from './intent-evidence.ts';
+import {
+  ReleaseIntentEvidenceSchema,
+  StrictReleaseIntentEvidenceSchema,
+} from './intent-evidence.ts';
 import { ReleaseLogArtifactEvidenceSchema } from './log-artifact-contract.ts';
 import { ReleaseOrchestrationStageSchema } from './orchestration-stage.ts';
 
-export const ReleaseLifecycleEventPayloadSchema = z.object({
+const LifecycleEvidenceShape = {
+  kind: z.enum(['attempt', 'receipt', 'result']),
+  path: z.string().nullable(),
+};
+
+const LifecycleRollbackShape = {
+  retainedAttemptId: z.uuid(),
+  verification: z.enum(['pending', 'not-run', 'failed', 'verified']),
+};
+
+const ReleaseLifecycleEventPayloadCommonShape = {
   productRelease: ProductPublicationSchema.optional(),
-  releaseContent: ReleaseContentSchema,
   schemaVersion: z.literal(1),
   phase: z.enum(['operator', 'production']),
   state: z.enum([
@@ -46,10 +62,6 @@ export const ReleaseLifecycleEventPayloadSchema = z.object({
   productionStage: ReleaseStageSchema.nullable(),
   transitionOrdinal: z.number().int().nonnegative(),
   plannedStages: ReleasePlannedStagesSchema.nullable().default(null),
-  evidence: z.object({
-    kind: z.enum(['attempt', 'receipt', 'result']),
-    path: z.string().nullable(),
-  }),
   logArtifact: ReleaseLogArtifactEvidenceSchema.nullable().default(null),
   /** Cleanup evidence is separate from the failed production-stage identity. */
   cleanupLogArtifact: ReleaseLogArtifactEvidenceSchema.nullable().default(null),
@@ -62,7 +74,6 @@ export const ReleaseLifecycleEventPayloadSchema = z.object({
    * stopped being trustworthy and when anybody found out.
    */
   abandonment: AbandonmentSchema.default(null),
-  releaseIntent: ReleaseIntentEvidenceSchema.default({ status: 'not-provided' }),
   processActivation: ProcessActivationEvidenceSchema.nullable().default(null),
   /** How the attempt ended as far as recovery goes; null where the event is not a terminal one. */
   recovery: z
@@ -83,49 +94,87 @@ export const ReleaseLifecycleEventPayloadSchema = z.object({
    */
   operatorOutcome: ReleaseAttemptFinishedEventSchema.optional(),
   command: ReleaseOperationCommandSchema.optional(),
-  actor: ReleaseActorSchema.optional(),
   attemptNumber: ReleaseAttemptNumberSchema.optional(),
+};
+
+export const ReleaseLifecycleEventPayloadSchema = z.object({
+  ...ReleaseLifecycleEventPayloadCommonShape,
+  releaseContent: ReleaseContentSchema,
+  evidence: z.object(LifecycleEvidenceShape),
+  releaseIntent: ReleaseIntentEvidenceSchema.default({ status: 'not-provided' }),
+  actor: ReleaseActorSchema.optional(),
   migrations: ReleaseMigrationsAuditSchema.optional(),
   timing: ReleaseTimingBreakdownSchema.optional(),
-  rollback: z
-    .strictObject({
-      retainedAttemptId: z.uuid(),
-      verification: z.enum(['pending', 'not-run', 'failed', 'verified']),
-    })
-    .optional(),
+  rollback: z.object(LifecycleRollbackShape).optional(),
 });
+
+const StrictReleaseLifecycleEventPayloadSchema = z.strictObject({
+  ...ReleaseLifecycleEventPayloadCommonShape,
+  releaseContent: StrictReleaseContentSchema,
+  evidence: z.strictObject(LifecycleEvidenceShape),
+  releaseIntent: StrictReleaseIntentEvidenceSchema.default({ status: 'not-provided' }),
+  actor: StrictReleaseActorSchema.optional(),
+  migrations: StrictReleaseMigrationsAuditSchema.optional(),
+  timing: StrictReleaseTimingBreakdownSchema.optional(),
+  rollback: z.strictObject(LifecycleRollbackShape).optional(),
+});
+
 export type ReleaseLifecycleEventPayload = z.infer<
   typeof ReleaseLifecycleEventPayloadSchema
 >;
 
+const ReleaseLifecycleEventCommonShape = {
+  eventId: z.string().regex(/^release-lifecycle-[0-9a-f]{64}$/),
+  eventType: z.literal('release.lifecycle/v1'),
+  occurredAt: UtcInstantSchema,
+  observation: ReleaseObservationIdentitySchema,
+  invocationId: ReleaseInvocationIdSchema,
+  attemptId: z.uuid().nullable(),
+  sha: GitShaSchema,
+};
+
+function refineLifecycleEvent(
+  event: {
+    sha: string;
+    payload: {
+      releaseContent: z.infer<typeof ReleaseContentSchema>;
+      productRelease?: z.infer<typeof ProductPublicationSchema>;
+    };
+  },
+  context: z.RefinementCtx,
+): void {
+  try {
+    assertReleaseContentIdentity(event.payload.releaseContent, {
+      sha: event.sha,
+      ...(event.payload.productRelease
+        ? {
+            unitId: event.payload.productRelease.release.unit.id,
+            version: event.payload.productRelease.release.version,
+          }
+        : {}),
+    });
+  } catch (error) {
+    context.addIssue({
+      code: 'custom',
+      path: ['payload', 'releaseContent'],
+      message: error instanceof Error ? error.message : String(error),
+    });
+  }
+}
+
 export const ReleaseLifecycleEventSchema = z
   .object({
-    eventId: z.string().regex(/^release-lifecycle-[0-9a-f]{64}$/),
-    eventType: z.literal('release.lifecycle/v1'),
-    occurredAt: UtcInstantSchema,
-    observation: ReleaseObservationIdentitySchema,
-    invocationId: ReleaseInvocationIdSchema,
-    attemptId: z.uuid().nullable(),
-    sha: GitShaSchema,
+    ...ReleaseLifecycleEventCommonShape,
     payload: ReleaseLifecycleEventPayloadSchema,
   })
-  .superRefine((event, context) => {
-    try {
-      assertReleaseContentIdentity(event.payload.releaseContent, {
-        sha: event.sha,
-        ...(event.payload.productRelease
-          ? {
-              unitId: event.payload.productRelease.release.unit.id,
-              version: event.payload.productRelease.release.version,
-            }
-          : {}),
-      });
-    } catch (error) {
-      context.addIssue({
-        code: 'custom',
-        path: ['payload', 'releaseContent'],
-        message: error instanceof Error ? error.message : String(error),
-      });
-    }
-  });
+  .superRefine(refineLifecycleEvent);
+
+/** Strict producer-side lifecycle event schema enforced when projecting attempts/outcomes. */
+export const StrictReleaseLifecycleEventSchema = z
+  .strictObject({
+    ...ReleaseLifecycleEventCommonShape,
+    payload: StrictReleaseLifecycleEventPayloadSchema,
+  })
+  .superRefine(refineLifecycleEvent);
+
 export type ReleaseLifecycleEvent = z.infer<typeof ReleaseLifecycleEventSchema>;

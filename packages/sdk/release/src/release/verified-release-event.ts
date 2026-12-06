@@ -17,6 +17,7 @@ import {
   buildDeployTimingBreakdown,
   type ReleaseVerifiedEventV4,
   ReleaseVerifiedEventV4Schema,
+  StrictReleaseVerifiedEventV4Schema,
 } from './verified-release-event-contract.ts';
 
 export async function projectVerifiedReleaseEvent(input: {
@@ -39,7 +40,7 @@ export async function projectVerifiedReleaseEvent(input: {
   const durationMs =
     receipt.stages.reduce((sum, stage) => sum + stage.durationMs, 0) +
     receipt.freshVerification.durationMs;
-  return ReleaseVerifiedEventV4Schema.parse({
+  return StrictReleaseVerifiedEventV4Schema.parse({
     eventId,
     eventType: 'release.verified/v4',
     occurredAt: receipt.verifiedAt,

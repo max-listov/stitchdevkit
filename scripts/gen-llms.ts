@@ -41,7 +41,7 @@ const SUBPATH_DESCRIPTIONS: Readonly<Record<string, string>> = {
   './release/read-only/wire-client':
     'StitchWire-backed node observation delivery, descriptor, node surface and verification',
   './release/run-observation':
-    'Live node queue, named runs, run progress, memory pause state and workload runner',
+    'Live node queue, named runs, run progress, memory pause state, workload runner and remote SSH devkit-run wrapper/refusal classifier',
   './release/node-control':
     'Revision publication, route fragments and logging, node jobs, runtime plans and runtime owner contracts',
   './release/probes/mcp': 'Isolated MCP tool probe',

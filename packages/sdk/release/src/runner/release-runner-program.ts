@@ -101,7 +101,7 @@ export function rerunArgv(
 ): [string, ...string[]] {
   return invocation.some((part) => part.includes('$bunfs'))
     ? [execPath, ...args]
-    : [execPath, ...invocation, ...args];
+    : [execPath, '--no-env-file', ...invocation, ...args];
 }
 
 /**

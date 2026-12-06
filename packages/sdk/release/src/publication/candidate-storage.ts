@@ -10,6 +10,8 @@ import {
   PublicationCandidateCheckpointSchema,
   PublicationDiscoveryAttemptSchema,
   type PublicationObservationHealth,
+  StrictPublicationCandidateCheckpointSchema,
+  StrictPublicationDiscoveryAttemptSchema,
 } from './candidate-contract.ts';
 
 function checkpointPath(root: string, observerId: string): string {
@@ -33,7 +35,7 @@ export async function writePublicationCandidateCheckpoint(
 ): Promise<PublicationCandidateCheckpoint> {
   const target = checkpointPath(root, checkpoint.declaration.observerId);
   await mkdirExactMode(path.dirname(target), { mode: 0o750, recursive: true });
-  const stamped = PublicationCandidateCheckpointSchema.parse({
+  const stamped = StrictPublicationCandidateCheckpointSchema.parse({
     ...checkpoint,
     writtenByVersion: packageMetadata.version,
   });
@@ -114,7 +116,7 @@ export async function writePublicationDiscoveryAttempt(input: {
 }): Promise<void> {
   const target = discoveryAttemptPath(input.root, input.observerId);
   await mkdirExactMode(path.dirname(target), { mode: 0o750, recursive: true });
-  const record = PublicationDiscoveryAttemptSchema.parse({
+  const record = StrictPublicationDiscoveryAttemptSchema.parse({
     schema: 'publication-discovery-attempt/v1',
     writtenByVersion: packageMetadata.version,
     attemptedAt: input.attemptedAt,

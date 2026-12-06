@@ -37,7 +37,12 @@ function value(result: Awaited<ReturnType<typeof outcome>>): unknown {
 }
 
 const ArtifactSchema = z.object({ files: z.array(z.string()) });
-const CommandSchema = z.tuple([z.string(), z.string(), z.string()]);
+const CommandSchema = z.tuple([
+  z.string(),
+  z.literal('--no-env-file'),
+  z.string(),
+  z.string(),
+]);
 const RefusalSchema = z.object({
   status: z.literal('refused'),
   reason: z.string(),
@@ -56,10 +61,14 @@ async function assertResourcesFound(root: string, extension: '.ts' | '.js') {
     ]),
   );
 
-  const [executable, runner, manifest] = CommandSchema.parse(
+  const [executable, noEnvFlag, runner, manifest] = CommandSchema.parse(
     value(await outcome(root, 'project-run')),
   );
-  expect([executable, manifest]).toEqual([process.execPath, '/run/launch.json']);
+  expect([executable, noEnvFlag, manifest]).toEqual([
+    process.execPath,
+    '--no-env-file',
+    '/run/launch.json',
+  ]);
   expect(runner).toBe(
     path.join(root, `release/src/run/project/project-runner${extension}`),
   );

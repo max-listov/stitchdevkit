@@ -11,7 +11,7 @@ import {
   type ReleaseContent,
   type ReleaseContentDeclaration,
   ReleaseContentDeclarationSchema,
-  ReleaseContentSchema,
+  StrictReleaseContentSchema,
 } from './content-contract.ts';
 import { ReleaseUnitSchema } from './unit-contract.ts';
 
@@ -155,7 +155,7 @@ export async function readReleaseContent(input: {
       });
     }),
   );
-  return ReleaseContentSchema.parse({
+  return StrictReleaseContentSchema.parse({
     status: 'declared',
     schema: 'release-content/v1',
     repositoryId,

@@ -26,7 +26,7 @@ export function releaseLiveLogReference(input: {
   )}`;
 }
 
-const LiveLogIdentitySchema = z.strictObject({
+const LiveLogIdentitySchema = z.object({
   reference: ReleaseLiveLogReferenceSchema,
   identity: ReleaseObservationIdentitySchema,
   nodeId: z.string().regex(/^[a-z0-9-]+$/),
@@ -43,7 +43,7 @@ const LiveLogEntriesSchema = LiveLogIdentitySchema.extend({
   returnedBytes: z.number().int().nonnegative(),
   nextCursor: NodeReleaseLiveLogCursorSchema.nullable(),
   releaseState: z.enum(['running', 'rehearsed', 'verified', 'failed', 'abandoned']),
-}).strict();
+});
 
 export const NodeReleaseLiveLogReadResultSchema = z.discriminatedUnion('status', [
   LiveLogEntriesSchema,
@@ -51,8 +51,8 @@ export const NodeReleaseLiveLogReadResultSchema = z.discriminatedUnion('status',
     schema: z.literal('node-release-log-follow/v1'),
     status: z.literal('waiting'),
     nextCursor: NodeReleaseLiveLogCursorSchema.nullable(),
-  }).strict(),
-  z.strictObject({
+  }),
+  z.object({
     schema: z.literal('node-release-log-follow/v1'),
     status: z.enum(['expired', 'gap', 'denied', 'unavailable']),
     reference: ReleaseLiveLogReferenceSchema,

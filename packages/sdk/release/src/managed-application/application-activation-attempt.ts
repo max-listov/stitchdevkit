@@ -4,7 +4,7 @@ import { ReleaseInvocationIdSchema } from '../engine/schema-core.ts';
 
 /** The attempt identity is independent of application and supervisor lifecycle evidence. */
 export const ReleaseActivationAttemptSchema = z
-  .strictObject({
+  .object({
     invocationId: ReleaseInvocationIdSchema.nullable(),
     attemptId: z.uuid(),
     activationId: z.uuid(),

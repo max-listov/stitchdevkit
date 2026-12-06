@@ -72,6 +72,7 @@ describe('release runner check and gate commands take the shared node run place'
       '--scope',
       '--unit=devkit-run-0123456789ab.scope',
       '/usr/bin/bun',
+      '--no-env-file',
       '/workspace/scripts/release/runner.ts',
       'check',
     ]);
@@ -189,6 +190,7 @@ describe('release runner check and gate commands take the shared node run place'
     });
     expect(argv).toEqual([
       '/usr/bin/bun',
+      '--no-env-file',
       '/workspace/node_modules/stitchdevkit/release/src/runner/release-runner-cli.js',
       'check',
     ]);
@@ -405,6 +407,7 @@ describe('release runner check and gate commands take the shared node run place'
       '--scope',
       '--unit=devkit-run-deploy-01.scope',
       '/usr/bin/bun',
+      '--no-env-file',
       '/workspace/scripts/release/runner.ts',
       'deploy',
       '--component',

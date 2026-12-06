@@ -1,4 +1,4 @@
-#!/usr/bin/env bun
+#!/usr/bin/env -S bun --no-env-file
 import { readFile } from 'node:fs/promises';
 import { z } from 'zod';
 import { absolutePath } from '../../../src/absolute-path.ts';

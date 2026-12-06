@@ -34,6 +34,7 @@ export async function resolveProjectRunCommand(input: {
     ? [compiledRunner, input.manifestFile]
     : [
         input.executablePath,
+        '--no-env-file',
         Bun.resolveSync('./project-runner.js', input.sourceDirectory),
         input.manifestFile,
       ];

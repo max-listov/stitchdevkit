@@ -1,36 +1,54 @@
 import { z } from 'zod';
 
+const AgentReleaseActorShape = {
+  kind: z.literal('agent'),
+  harness: z.string().trim().min(1).max(64),
+  model: z.string().trim().min(1).max(128).nullable(),
+  address: z.string().trim().min(1).max(160).nullable(),
+  title: z.string().trim().min(1).max(160).nullable(),
+};
+
+const HumanReleaseActorShape = {
+  kind: z.literal('human'),
+  name: z.string().trim().min(1).max(128),
+};
+
+const CiReleaseActorShape = {
+  kind: z.literal('ci'),
+  provider: z.string().trim().min(1).max(64),
+  actor: z.string().trim().min(1).max(128).nullable(),
+  workflow: z.string().trim().min(1).max(160).nullable(),
+  runId: z.string().trim().min(1).max(64).nullable(),
+};
+
+const UnknownReleaseActorShape = {
+  kind: z.literal('unknown'),
+};
+
 /**
  * Who initiated a release or publication.
  *
- * Kept browser-safe so dashboards, journals and CLI parsers share one strict vocabulary.
+ * Kept browser-safe so dashboards, journals and CLI parsers share one vocabulary.
+ * Read-tolerant to unknown additive fields so older readers can consume journals from newer
+ * releases; CLI and emitter paths enforce `StrictReleaseActorSchema` on writes.
  * Unknown fields stay `null` rather than being invented: a harness that does not expose its
  * active model records `model: null`, and an unidentified environment records `{ kind: 'unknown' }`.
  */
 export const ReleaseActorSchema = z.discriminatedUnion('kind', [
-  z.strictObject({
-    kind: z.literal('agent'),
-    harness: z.string().trim().min(1).max(64),
-    model: z.string().trim().min(1).max(128).nullable(),
-    address: z.string().trim().min(1).max(160).nullable(),
-    title: z.string().trim().min(1).max(160).nullable(),
-  }),
-  z.strictObject({
-    kind: z.literal('human'),
-    name: z.string().trim().min(1).max(128),
-  }),
-  z.strictObject({
-    kind: z.literal('ci'),
-    provider: z.string().trim().min(1).max(64),
-    actor: z.string().trim().min(1).max(128).nullable(),
-    workflow: z.string().trim().min(1).max(160).nullable(),
-    runId: z.string().trim().min(1).max(64).nullable(),
-  }),
-  z.strictObject({
-    kind: z.literal('unknown'),
-  }),
+  z.object(AgentReleaseActorShape),
+  z.object(HumanReleaseActorShape),
+  z.object(CiReleaseActorShape),
+  z.object(UnknownReleaseActorShape),
 ]);
 export type ReleaseActor = z.infer<typeof ReleaseActorSchema>;
+
+/** Strict producer-side actor contract enforced by CLI spec parsing and emitters. */
+export const StrictReleaseActorSchema = z.discriminatedUnion('kind', [
+  z.strictObject(AgentReleaseActorShape),
+  z.strictObject(HumanReleaseActorShape),
+  z.strictObject(CiReleaseActorShape),
+  z.strictObject(UnknownReleaseActorShape),
+]);
 
 /** 1-based attempt number for reaching a verified release on a target. */
 export const ReleaseAttemptNumberSchema = z.number().int().min(1).max(10_000);
@@ -79,11 +97,11 @@ export function parseReleaseActorSpec(raw: string): ReleaseActor {
         `release-actor-invalid: malformed JSON actor specification: ${error instanceof Error ? error.message : String(error)}`,
       );
     }
-    return ReleaseActorSchema.parse(parsed);
+    return StrictReleaseActorSchema.parse(parsed);
   }
   if (trimmed === 'unknown') return { kind: 'unknown' };
   if (trimmed.startsWith('human:')) {
-    return ReleaseActorSchema.parse({
+    return StrictReleaseActorSchema.parse({
       kind: 'human',
       name: trimmed.slice('human:'.length).trim(),
     });
@@ -127,7 +145,7 @@ export function parseReleaseActorSpec(raw: string): ReleaseActor {
   };
   if (kind === 'agent') {
     assertAllowedKeysForKind('agent', new Set(['harness', 'model', 'address', 'title']));
-    return ReleaseActorSchema.parse({
+    return StrictReleaseActorSchema.parse({
       kind: 'agent',
       harness: fields.get('harness') ?? '',
       model: nullableField(fields.get('model')),
@@ -137,14 +155,14 @@ export function parseReleaseActorSpec(raw: string): ReleaseActor {
   }
   if (kind === 'human') {
     assertAllowedKeysForKind('human', new Set(['name']));
-    return ReleaseActorSchema.parse({
+    return StrictReleaseActorSchema.parse({
       kind: 'human',
       name: fields.get('name') ?? '',
     });
   }
   if (kind === 'ci') {
     assertAllowedKeysForKind('ci', new Set(['provider', 'actor', 'workflow', 'runId']));
-    return ReleaseActorSchema.parse({
+    return StrictReleaseActorSchema.parse({
       kind: 'ci',
       provider: fields.get('provider') ?? '',
       actor: nullableField(fields.get('actor')),

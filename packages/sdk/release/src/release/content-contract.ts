@@ -13,6 +13,7 @@ import {
   RecordedReleaseUnitSchema,
   ReleaseRelativeFileSchema,
   ReleaseUnitSchema,
+  StrictRecordedReleaseUnitSchema,
 } from './unit-contract.ts';
 
 /** Maximum characters in one unit's declared release notes (`ReleaseUnitContentSchema`). */
@@ -21,87 +22,144 @@ export const RELEASE_NOTES_MAX_CHARS = 32_768;
 /** Maximum serialized UTF-8 byte length of a `ReleaseContentSchema` payload. */
 export const RELEASE_CONTENT_MAX_BYTES = 65_536;
 
-const SourceFileSchema = z.strictObject({
+const SourceFileShape = {
   path: ReleaseRelativeFileSchema,
   sha256: Sha256HexSchema,
   bytes: z.number().int().nonnegative(),
-});
+};
+const SourceFileSchema = z.object(SourceFileShape);
+const StrictSourceFileSchema = z.strictObject(SourceFileShape);
+
+const DeclaredNotesShape = {
+  status: z.literal('declared'),
+  text: z.string().trim().min(1).max(RELEASE_NOTES_MAX_CHARS),
+};
+const EmptyNotesShape = { status: z.literal('empty') };
+const NotDeclaredNotesShape = { status: z.literal('not-declared') };
+
+const ReleaseUnitContentCommonShape = {
+  version: ProductVersionSchema,
+  /**
+   * Leading plain-text summary paragraph (10–160 characters) extracted from the version's
+   * changelog section. Optional so historical recorded release content remains readable.
+   */
+  summary: z
+    .string()
+    .min(CHANGELOG_SUMMARY_MIN_CHARS)
+    .max(CHANGELOG_SUMMARY_MAX_CHARS)
+    .optional(),
+};
+
+function refineReleaseUnitContent(
+  content: {
+    unit: { manifest: string; changelog: string };
+    manifest: { path: string };
+    changelog: { path: string };
+  },
+  context: z.RefinementCtx,
+): void {
+  if (
+    content.manifest.path !== content.unit.manifest ||
+    content.changelog.path !== content.unit.changelog
+  )
+    context.addIssue({
+      code: 'custom',
+      message: 'release content files must match the declared unit',
+    });
+}
 
 export const ReleaseUnitContentSchema = z
-  .strictObject({
+  .object({
+    ...ReleaseUnitContentCommonShape,
     unit: RecordedReleaseUnitSchema,
-    version: ProductVersionSchema,
     manifest: SourceFileSchema,
     changelog: SourceFileSchema,
-    /**
-     * Leading plain-text summary paragraph (10–160 characters) extracted from the version's
-     * changelog section. Optional so historical recorded release content remains readable.
-     */
-    summary: z
-      .string()
-      .min(CHANGELOG_SUMMARY_MIN_CHARS)
-      .max(CHANGELOG_SUMMARY_MAX_CHARS)
-      .optional(),
     notes: z.discriminatedUnion('status', [
-      z.strictObject({
-        status: z.literal('declared'),
-        text: z.string().trim().min(1).max(RELEASE_NOTES_MAX_CHARS),
-      }),
-      z.strictObject({ status: z.literal('empty') }),
-      z.strictObject({ status: z.literal('not-declared') }),
+      z.object(DeclaredNotesShape),
+      z.object(EmptyNotesShape),
+      z.object(NotDeclaredNotesShape),
     ]),
   })
-  .superRefine((content, context) => {
-    if (
-      content.manifest.path !== content.unit.manifest ||
-      content.changelog.path !== content.unit.changelog
-    )
-      context.addIssue({
-        code: 'custom',
-        message: 'release content files must match the declared unit',
-      });
-  });
+  .superRefine(refineReleaseUnitContent);
+
+const StrictReleaseUnitContentSchema = z
+  .strictObject({
+    ...ReleaseUnitContentCommonShape,
+    unit: StrictRecordedReleaseUnitSchema,
+    manifest: StrictSourceFileSchema,
+    changelog: StrictSourceFileSchema,
+    notes: z.discriminatedUnion('status', [
+      z.strictObject(DeclaredNotesShape),
+      z.strictObject(EmptyNotesShape),
+      z.strictObject(NotDeclaredNotesShape),
+    ]),
+  })
+  .superRefine(refineReleaseUnitContent);
+
+const UnavailableReleaseContentShape = {
+  status: z.literal('unavailable'),
+  reason: z.enum([
+    'release-unit-not-declared',
+    'source-not-captured',
+    'producer-not-declared',
+    'source-unavailable',
+  ]),
+};
+
+function refineDeclaredReleaseContent(
+  content: { units: ReadonlyArray<{ unit: { id: string } }> },
+  context: z.RefinementCtx,
+): void {
+  if (new Set(content.units.map((entry) => entry.unit.id)).size !== content.units.length)
+    context.addIssue({
+      code: 'custom',
+      message: 'release content units must be unique',
+    });
+}
+
+function fitsReleaseContentBytes(value: unknown): boolean {
+  return (
+    new TextEncoder().encode(JSON.stringify(value)).byteLength <=
+    RELEASE_CONTENT_MAX_BYTES
+  );
+}
 
 /** Source description and runtime artifact evidence answer different questions. */
 export const ReleaseContentSchema = z
   .discriminatedUnion('status', [
-    z.strictObject({
-      status: z.literal('unavailable'),
-      reason: z.enum([
-        'release-unit-not-declared',
-        'source-not-captured',
-        'producer-not-declared',
-        'source-unavailable',
-      ]),
-    }),
+    z.object(UnavailableReleaseContentShape),
     z
-      .strictObject({
+      .object({
         status: z.literal('declared'),
         schema: z.literal('release-content/v1'),
         repositoryId: PassportRepositoryIdentitySchema.shape.repositoryId,
         sha: GitShaSchema,
         units: z.array(ReleaseUnitContentSchema).min(1).max(32),
       })
-      .superRefine((content, context) => {
-        if (
-          new Set(content.units.map((entry) => entry.unit.id)).size !==
-          content.units.length
-        )
-          context.addIssue({
-            code: 'custom',
-            message: 'release content units must be unique',
-          });
-      }),
+      .superRefine(refineDeclaredReleaseContent),
   ])
-  .refine(
-    (value) =>
-      new TextEncoder().encode(JSON.stringify(value)).byteLength <=
-      RELEASE_CONTENT_MAX_BYTES,
-    {
-      error: 'release content exceeds its journal/command bound',
-    },
-  );
+  .refine(fitsReleaseContentBytes, {
+    error: 'release content exceeds its journal/command bound',
+  });
 export type ReleaseContent = z.infer<typeof ReleaseContentSchema>;
+
+/** Strict producer-side release content contract enforced when constructing/writing content. */
+export const StrictReleaseContentSchema = z
+  .discriminatedUnion('status', [
+    z.strictObject(UnavailableReleaseContentShape),
+    z
+      .strictObject({
+        status: z.literal('declared'),
+        schema: z.literal('release-content/v1'),
+        repositoryId: PassportRepositoryIdentitySchema.shape.repositoryId,
+        sha: GitShaSchema,
+        units: z.array(StrictReleaseUnitContentSchema).min(1).max(32),
+      })
+      .superRefine(refineDeclaredReleaseContent),
+  ])
+  .refine(fitsReleaseContentBytes, {
+    error: 'release content exceeds its journal/command bound',
+  });
 
 /** What a run says about its content when no source description was captured for it. */
 export function sourceNotCaptured(): ReleaseContent {

@@ -1,6 +1,7 @@
 import type { RunProgressKind } from '../../../src/run-progress-contract.ts';
 import { verifyHeldQueueRun } from '../run/held-queue-run.ts';
 import { heldNodeRun } from './held-run.ts';
+import { RUN_WAIT_SECONDS_MAX } from './run-place-args.ts';
 import { runInNodePlace } from './run-place-command.ts';
 
 /**
@@ -8,6 +9,11 @@ import { runInNodePlace } from './run-place-command.ts';
  * the conventional "try again later", so a script tells a refused run from a failed one.
  */
 export const RUN_REFUSED_EXIT = 75;
+/**
+ * Leading stderr prefix emitted by `devkit-run` / `devkit run` and remote SSH wrappers when a run
+ * is refused or DevKit is unavailable before the user command starts.
+ */
+export const COMMAND_NOT_STARTED_PREFIX = 'command not started: ';
 /**
  * Set on the script `admitScriptRun` runs again: the process that carries it is that run, so it goes
  * on with its work instead of asking for a place a second time.
@@ -108,7 +114,7 @@ function takeWait(args: readonly string[]): { waitSeconds?: number; rest: string
       continue;
     }
     const raw = args[index + 1];
-    if (!raw || !/^[1-9]\d{0,5}$/u.test(raw))
+    if (!raw || !/^[1-9]\d{0,5}$/u.test(raw) || Number(raw) > RUN_WAIT_SECONDS_MAX)
       throw new Error(
         'script-run-wait-invalid: --wait expects a positive whole number of seconds',
       );

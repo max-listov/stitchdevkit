@@ -12,30 +12,30 @@ export type VerifiedReleaseReceiptReadInput = z.input<
 >;
 
 export const VerifiedReleaseReceiptReadResultSchema = z.discriminatedUnion('status', [
-  z.strictObject({
+  z.object({
     status: z.literal('ok'),
     sha256: Sha256HexSchema,
     attemptId: z.uuid(),
     receiptSchemaVersion: z.literal(3),
     bytes: z.string(),
   }),
-  z.strictObject({ status: z.literal('unknown-digest') }),
-  z.strictObject({
+  z.object({ status: z.literal('unknown-digest') }),
+  z.object({
     status: z.literal('expired-retention'),
     reason: z.literal('attempt-overwritten').optional(),
   }),
-  z.strictObject({
+  z.object({
     status: z.literal('oversized'),
     maxBytes: z.number().int().positive(),
     observedBytes: z.number().int().nonnegative(),
   }),
-  z.strictObject({
+  z.object({
     status: z.literal('digest-mismatch'),
     expectedSha256: Sha256HexSchema,
     actualSha256: Sha256HexSchema,
   }),
-  z.strictObject({ status: z.literal('corrupt-event') }),
-  z.strictObject({ status: z.literal('invalid-receipt') }),
+  z.object({ status: z.literal('corrupt-event') }),
+  z.object({ status: z.literal('invalid-receipt') }),
 ]);
 export type VerifiedReleaseReceiptReadResult = z.infer<
   typeof VerifiedReleaseReceiptReadResultSchema

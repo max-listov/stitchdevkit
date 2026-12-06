@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { z } from 'zod';
 import {
   type RunProgressKind,
   RunProgressKindSchema,
@@ -33,7 +34,10 @@ export function formatRunUsage(command: 'devkit-run' | 'devkit run'): string {
 
 const USAGE = formatRunUsage('devkit-run');
 const LABEL = /^[a-z0-9][a-z0-9-]{0,47}$/u;
-const ProjectSchema = NodeNamedRunSchema.shape.projectId.unwrap();
+export const RunLabelSchema = z.string().regex(LABEL);
+export const RunProjectSchema = NodeNamedRunSchema.shape.projectId.unwrap();
+export const RUN_MEMORY_MB_MAX = 9_999_999;
+export const RUN_WAIT_SECONDS_MAX = 999_999;
 const CONFLICTING_SHARD_FLAGS = new Set([
   '--shard',
   '--timings',
@@ -145,8 +149,9 @@ export function parseRunArguments(args: readonly string[]): RunArguments {
       continue;
     }
     const value = own[++index];
-    if (name === '--label' && value && LABEL.test(value)) label = value;
-    else if (name === '--project' && value && ProjectSchema.safeParse(value).success)
+    if (name === '--label' && value && RunLabelSchema.safeParse(value).success)
+      label = value;
+    else if (name === '--project' && value && RunProjectSchema.safeParse(value).success)
       projectId = value;
     else if (name === '--kind' && value && RunProgressKindSchema.safeParse(value).success)
       kind = RunProgressKindSchema.parse(value);
@@ -156,10 +161,20 @@ export function parseRunArguments(args: readonly string[]): RunArguments {
       attempts = Number(value);
     else if (name === '--shards' && parseShardCount(value) !== null)
       shards = parseShardCount(value) ?? undefined;
-    else if (name === '--memory-mb' && value && /^[1-9]\d{0,6}$/u.test(value))
+    else if (
+      name === '--memory-mb' &&
+      value &&
+      /^[1-9]\d{0,6}$/u.test(value) &&
+      Number(value) <= RUN_MEMORY_MB_MAX
+    )
       memoryMb = Number(value);
     else if (name === '--plan' && value && value.length > 0) planPath = value;
-    else if (name === '--wait' && value && /^[1-9]\d{0,5}$/u.test(value)) {
+    else if (
+      name === '--wait' &&
+      value &&
+      /^[1-9]\d{0,5}$/u.test(value) &&
+      Number(value) <= RUN_WAIT_SECONDS_MAX
+    ) {
       if (wait) throw new Error(`${USAGE}\n--wait and --no-wait are one choice`);
       wait = { seconds: Number(value) };
     } else {
