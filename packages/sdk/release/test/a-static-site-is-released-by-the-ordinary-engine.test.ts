@@ -173,7 +173,7 @@ test('a first release that fails its probe is served by nobody: there is no rele
   expect(attempt.recovery).toBe('rolled-back');
 });
 
-test('a site and something that runs are two projects: every mixture is refused by name', async () => {
+test('a static-only supervisor refuses processes and a process supervisor refuses static-only manifests, while hybrid targets are admitted', async () => {
   const { fixture, project } = await staticSiteFixture();
   const declared = project.runtimeManifest;
   const target = declared?.targets[0];
@@ -197,7 +197,7 @@ test('a site and something that runs are two projects: every mixture is refused 
   expect(() =>
     defineReleaseProject({ ...project, runtimeManifest: manifest([target, running]) }),
   ).toThrow('static-supervisor-serves-static-targets: api (pm2)');
-  /* A target of files under a supervisor that runs processes. */
+  /* Only static targets under a supervisor that runs processes. */
   expect(() =>
     defineReleaseProject({
       ...fixture.project,
@@ -205,6 +205,18 @@ test('a site and something that runs are two projects: every mixture is refused 
       runtimeManifest: manifest([target]),
     }),
   ).toThrow('static-target-needs-static-supervisor: site');
+  /* A static target alongside a supervised process target is allowed for hybrid releases. */
+  const hybridTarget = {
+    ...running,
+    processName: fixture.project.processes[0]?.name ?? 'fixture-api',
+  };
+  expect(() =>
+    defineReleaseProject({
+      ...fixture.project,
+      observation: project.observation,
+      runtimeManifest: manifest([hybridTarget, target]),
+    }),
+  ).not.toThrow();
   /* A database beside files. */
   expect(() =>
     defineReleaseProject({ ...project, database: fixture.project.database }),

@@ -376,6 +376,139 @@ describe('self accountability', () => {
     expect((await judged()).map((check) => check.id)).not.toContain('release-engine');
   });
 
+  test('devkit-doctor accepts LibraryReleaseDeclaration modules in scripts/releases/declaration.ts while keeping broken modules fail-closed', async () => {
+    const value = await accountabilityConsumer();
+    await rm(path.join(value.root, 'scripts/release/project-config.ts'), {
+      force: true,
+    });
+    const declaration = path.join(value.root, 'scripts/releases/declaration.ts');
+    await mkdir(path.dirname(declaration), { recursive: true });
+
+    const judged = async () => {
+      const report = await doctorConsumer(keyed(value));
+      return {
+        report,
+        operational: report.checks.filter((entry) =>
+          [
+            'release-engine',
+            'release-observation',
+            'runtime-manifest',
+            'host-apps-registration',
+          ].includes(entry.id),
+        ),
+      };
+    };
+
+    /* Positive control 1: exported factory function importing LibraryReleaseDeclaration from stitchdevkit/release/library. */
+    await writeFile(
+      declaration,
+      [
+        "import type { LibraryReleaseDeclaration } from 'stitchdevkit/release/library';",
+        'export function createExampleLibraryDeclaration(): LibraryReleaseDeclaration {',
+        '  return {',
+        "    journal: { projectId: 'example-lib', registry: 'npm', packageName: 'example-lib' },",
+        "    forge: { repository: 'owner/example-lib' },",
+        "    stageEntry: 'scripts/releases/stage.ts',",
+        "    tags: [{ prefix: 'v', packages: [{ name: 'example-lib' }], latest: true }],",
+        '    tagMessage: (tag) => tag.version,',
+        '    proofs: [],',
+        '  } as unknown as LibraryReleaseDeclaration;',
+        '}',
+        '',
+      ].join('\n'),
+    );
+    const factoryVerdict = await judged();
+    expect(factoryVerdict.operational).toEqual([
+      expect.objectContaining({
+        id: 'release-engine',
+        status: 'passed',
+        detail: expect.stringContaining(
+          'scripts/releases/declaration.ts declares a library release',
+        ),
+      }),
+    ]);
+
+    /* Positive control 2: direct exported LibraryReleaseDeclaration object (no direct subpath import required). */
+    await writeFile(
+      declaration,
+      [
+        'export const EXAMPLE_LIBRARY = {',
+        "  journal: { projectId: 'example-lib', registry: 'npm', packageName: 'example-lib' },",
+        "  forge: { repository: 'owner/example-lib' },",
+        "  stageEntry: 'scripts/releases/stage.ts',",
+        "  tags: [{ prefix: 'v', packages: [{ name: 'example-lib' }], latest: true }],",
+        "  proofs: [{ kind: 'workflow-run', workflow: 'ci.yml', start: 'ci', settle: 'evidence' }],",
+        '};',
+        '',
+      ].join('\n'),
+    );
+    const objectVerdict = await judged();
+    expect(objectVerdict.operational).toEqual([
+      expect.objectContaining({
+        id: 'release-engine',
+        status: 'passed',
+      }),
+    ]);
+
+    /* Negative control 1: syntax error still fails closed even with stitchdevkit/release/library import. */
+    await writeFile(
+      declaration,
+      "import type { LibraryReleaseDeclaration } from 'stitchdevkit/release/library';\nexport function create( {;\n",
+    );
+    const syntaxVerdict = await judged();
+    expect(syntaxVerdict.operational.map((check) => check.id)).toEqual([
+      'release-observation',
+      'runtime-manifest',
+      'host-apps-registration',
+    ]);
+    for (const check of syntaxVerdict.operational) {
+      expect(check.status).toBe('failed');
+      expect(check.detail).toContain(
+        'cannot be checked: scripts/releases/declaration.ts does not load as a release project',
+      );
+    }
+
+    /* Negative control 2: top-level throw at import time fails closed. */
+    await writeFile(
+      declaration,
+      "import type { LibraryReleaseDeclaration } from 'stitchdevkit/release/library';\nthrow new Error('broken declaration');\nexport function create() { return null; }\n",
+    );
+    const throwVerdict = await judged();
+    for (const check of throwVerdict.operational) {
+      expect(check.status).toBe('failed');
+    }
+
+    /* Negative control 3: invalid app releaseProject export fails closed even if library contract is imported. */
+    await writeFile(
+      declaration,
+      "import type { LibraryReleaseDeclaration } from 'stitchdevkit/release/library';\nexport const releaseProject = { invalid: true };\nexport function create() { return null; }\n",
+    );
+    const invalidAppVerdict = await judged();
+    expect(invalidAppVerdict.operational.map((check) => check.id)).toEqual([
+      'release-observation',
+      'runtime-manifest',
+      'host-apps-registration',
+    ]);
+    for (const check of invalidAppVerdict.operational) {
+      expect(check.status).toBe('failed');
+    }
+
+    /* Negative control 4: commented-out library import or unrelated export fails closed. */
+    await writeFile(
+      declaration,
+      "// import type { LibraryReleaseDeclaration } from 'stitchdevkit/release/library';\nexport function helper() { return {}; }\n",
+    );
+    const commentVerdict = await judged();
+    expect(commentVerdict.operational.map((check) => check.id)).toEqual([
+      'release-observation',
+      'runtime-manifest',
+      'host-apps-registration',
+    ]);
+    for (const check of commentVerdict.operational) {
+      expect(check.status).toBe('failed');
+    }
+  });
+
   test('devkit-doctor recognizes scripts/releases/, stitchdevkit.releaseModule, and checks single-version CalVer for applications', async () => {
     /* 1. scripts/releases/project-config.ts is recognized, fails when observation is disabled, and passes when clean CalVer. */
     const plural = await accountabilityConsumer();

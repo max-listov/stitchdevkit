@@ -4,7 +4,7 @@ description: A release target without a process — a directory of ready files s
 type: architecture
 status: active
 created: 2026-11-12 10:39 +07:00
-updated: 2026-11-25 15:56 +08:00
+updated: 2026-12-06 21:05 +04:00
 ---
 
 # Releasing a static site
@@ -112,11 +112,13 @@ What comes out of this is an ordinary release project: the `static` supervisor
 (`createStaticSupervisor`), `processes: []`, one manifest target `kind: 'static'`, one route to
 it and the probe `site-pages`. A project with the `static` supervisor and processes, like a project without
 processes with another supervisor, is refused by the schema (`static-supervisor-runs-nothing`,
-`release project declares no process`); a `static` target beside targets that are started is too
-(`static-target-needs-static-supervisor`): files switch at once, a process within the time of its
-supervisor, and under one pointer one of them would serve a foreign release. Such a project does not declare
-a database (`static-supervisor-has-no-database`), and a target that is started is refused under the `static`
-supervisor as `static-supervisor-serves-static-targets`.
+`release project declares no process`); a manifest holding only `static` targets under a process
+supervisor is refused as `static-target-needs-static-supervisor`, while a hybrid managed
+application (`defineManagedApplicationRelease`, `systemd` or `pm2` supervisor) may declare
+`kind: 'static'` file targets derived from served `parts` beside its supervised process targets
+(switching `<runtimeRoot>/current` atomically after process readback). A standalone static-site
+project does not declare a database (`static-supervisor-has-no-database`), and a target that is
+started is refused under the `static` supervisor as `static-supervisor-serves-static-targets`.
 
 `serving` is four properties of serving, not a server configuration. The object is strict: there is nowhere
 to put an nginx directive into it. `root` and `notFoundPage` are simple path segments inside the release
@@ -341,8 +343,10 @@ transaction.
 
 ## Boundaries
 
-- A site and a process are not released in one project; these are two projects. A runner releases one: an
-  export of both `staticSiteRelease` and `managedApplicationRelease` is refused.
+- A runner releases one declaration shape: an export of both `staticSiteRelease` and
+  `managedApplicationRelease` is refused. A hybrid application that ships a static bundle beside
+  supervised processes declares that bundle as a served part under `defineManagedApplicationRelease`
+  (`managed-application-runtime.md`).
 - A directory's address is written with a slash. `/docs` without a slash answers with the same page without a
   redirect, and its relative links are then counted from the level above; the
   `notFoundPage` page answers 200 at its own address.

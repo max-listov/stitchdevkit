@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.306.3 — 2026-12-06
+
+Allows static file targets from served parts in hybrid managed releases and recognizes library release declarations in devkit-doctor.
+
+### Fixed
+
+- Allow `defineManagedApplicationRelease` to declare served static parts (`serving` and optional `targetId` on `ManagedApplicationPartSchema`) alongside `systemd` or `pm2` process targets ([managed-application-runtime.md](../../docs/architecture/managed-application-runtime.md), [static-site-release.md](../../docs/architecture/static-site-release.md)).
+  - Emits `kind: 'static'` runtime targets from served `application.parts` into `runtimeManifest.targets`, admits them in `application.routes` and `declaredPortsByVariable` (`runPreDeployChecks`) for portless passport sites while still failing closed on non-static portless sites (`runtime-placement-incomplete`) and ported static sites (`runtime-placement-unreadable-role` / `runtime-route-static-port`).
+  - Updates `validateRuntimeManifest` (`packages/sdk/release/src/contract/project-validation-runtime.ts`) to allow `static` targets alongside supervised process targets while keeping `static-supervisor-serves-static-targets` under the `static` supervisor and `static-target-needs-static-supervisor` for static-only manifests under a process supervisor.
+  - Validates served part declarations fail-closed (`targetId` without `serving`, `serving.root` outside part `outputs`, static target collisions with application roles or other parts) and stops `resolveEpochSubject` (`packages/sdk/release/src/epochs/subject.ts`) from misclassifying `static` targets as `docker` in `unreadTargets`.
+- Recognize `stitchdevkit/release/library` `LibraryReleaseDeclaration` modules in `devkit-doctor` operational checks (`packages/sdk/src/doctor-operational-checks.ts`) ([consumer-adoption.md](../../docs/architecture/consumer-adoption.md)).
+  - When `scripts/releases/declaration.ts` (or another resolved release module) imports cleanly with no app release export and either exports a `LibraryReleaseDeclaration` object or exports a factory function with a static `stitchdevkit/release/library` import, `operationalChecks` records a passing `release-engine` check instead of failing app-only `release-observation`, `runtime-manifest`, and `host-apps-registration` checks.
+  - Keeps syntax errors, import-time throws, invalid app project exports, commented-out imports, and unrelated modules strictly fail-closed.
+
 ## 0.306.2 — 2026-12-06
 
 Allows candidate gate proofs for minimal client passports without a Quality witness and checks DevKit versions on unwitnessed gate reuse.

@@ -4,7 +4,7 @@ description: Canonical release passport, component gates and bounded application
 type: architecture
 status: active
 created: 2026-08-23
-updated: 2026-11-24 22:53 +08:00
+updated: 2026-12-06 21:05 +04:00
 ---
 
 # Managed application runtime
@@ -50,14 +50,20 @@ project, graph and adapter contracts directly; the golden builder is not a compa
 
 An application with something no process runs — a static bundle its routes serve, a library its
 server imports — declares it under `parts`: each part has its own `id`, `inputs`, `outputs`, its
-`build` script (and optional `check` and `test`), an optional `packageRoot` and `dependencies` on
-other parts or on the application. A part becomes a component of its own with `<part>-build`, no
-process and no probe, so a change to it rebuilds it alone and restarts nothing. The application's
-own `outputs` stay the outputs of its processes and of the passport, and its own build remains
-`<id>-build`; `dependencies` on the application names the parts whose change selects its component
-too, and its build waits for theirs. A part named like the application or another part, a
-dependency on nothing declared, and an output that equals or contains another component's are
-refused. Adoption checks every part's scripts with the application's.
+`build` script (and optional `check` and `test`), an optional `packageRoot`, `dependencies` on
+other parts or on the application, and optionally `serving` (with optional `targetId`, defaulting
+to `part.id`). A part becomes a component of its own with `<part>-build`, no process and no probe,
+so a change to it rebuilds it alone and restarts nothing. When `serving` is declared on a part,
+`defineManagedApplicationRelease` also derives a `kind: 'static'` runtime target beside the
+application's supervised process targets (under `targetId ?? part.id`), so routes and passport
+sites without a port (`domain.sites[]` with `target` and no `port`) bind that static bundle while
+`<runtimeRoot>/current` switches atomically after process readback. The application's own `outputs`
+stay the outputs of its processes and of the passport, and its own build remains `<id>-build`;
+`dependencies` on the application names the parts whose change selects its component too, and its
+build waits for theirs. A part named like the application or another part, a dependency on nothing
+declared, an output that equals or contains another component's, a `targetId` without `serving`, a
+`serving.root` outside the part's declared outputs, and a static target id colliding with a role or
+another static target are refused. Adoption checks every part's scripts with the application's.
 
 The optional top-level `releaseTransition: { stateDirectory, publicSummary? }` declares terminal
 transition delivery beneath the deployment's persistent state root. The managed release carries

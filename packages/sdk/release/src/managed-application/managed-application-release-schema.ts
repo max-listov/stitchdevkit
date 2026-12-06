@@ -26,6 +26,7 @@ import {
 import {
   ManagedApplicationPartSchema,
   managedApplicationPartRefusals,
+  partStaticTargetId,
 } from './managed-application-parts.ts';
 
 const IdentifierSchema = z.string().regex(/^[a-z0-9-]+$/);
@@ -212,18 +213,26 @@ export const ManagedApplicationReleaseDeclarationSchema = z
         message: 'managed application outputs must be unique',
       });
     }
+    const resolvedRoleIds =
+      value.roles.length === 0 ? [value.id] : value.roles.map((role) => role.id);
+    const declaredParts = value.parts ?? [];
     for (const refusal of managedApplicationPartRefusals({
       applicationId: value.id,
       applicationOutputs: value.outputs,
       applicationDependencies: value.dependencies ?? [],
-      parts: value.parts ?? [],
+      roleIds: resolvedRoleIds,
+      parts: declaredParts,
     }))
       context.addIssue({ code: 'custom', path: refusal.path, message: refusal.message });
+    const staticTargetIds = declaredParts
+      .filter((part) => part.serving !== undefined)
+      .map(partStaticTargetId);
     for (const refusal of applicationRoleRefusals({
       roles: value.roles,
       outputs: value.outputs,
       supervision: value.runtime.mode,
       routeTargetIds: value.routes.map((route) => route.targetId),
+      staticTargetIds,
     })) {
       context.addIssue({ code: 'custom', path: refusal.path, message: refusal.message });
     }

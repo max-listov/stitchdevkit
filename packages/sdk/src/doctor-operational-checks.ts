@@ -34,9 +34,74 @@ export function missingDeclarationDetail(
     : `${label} cannot be checked: ${module} does not load as a release project`;
 }
 
-/** Reads the release project out of whichever form the module exports, in the consumer's own runtime. */
+const LIBRARY_RELEASE_IMPORT_RE =
+  /(?:^|[;\r\n])\s*(?:import|export)\s+(?:type\s+)?(?:\*\s+as\s+[$\w]+|\{[^}]*\}|[$\w]+(?:\s*,\s*(?:\*\s+as\s+[$\w]+|\{[^}]*\}))?)\s+from\s+['"]stitchdevkit\/release\/library['"]/;
+
+/** Strips JS/TS line and block comments while keeping string and template literals intact. */
+function stripJsComments(source: string): string {
+  let out = '';
+  let state: 'code' | 'single' | 'double' | 'template' | 'line' | 'block' = 'code';
+  for (let i = 0; i < source.length; i += 1) {
+    const ch = source[i] ?? '';
+    const next = source[i + 1] ?? '';
+    if (state === 'line') {
+      if (ch === '\n' || ch === '\r') {
+        state = 'code';
+        out += ch;
+      }
+      continue;
+    }
+    if (state === 'block') {
+      if (ch === '*' && next === '/') {
+        state = 'code';
+        i += 1;
+        out += ' ';
+      }
+      continue;
+    }
+    if (state === 'single' || state === 'double' || state === 'template') {
+      out += ch;
+      if (ch === '\\') {
+        if (i + 1 < source.length) {
+          out += next;
+          i += 1;
+        }
+        continue;
+      }
+      if (
+        (state === 'single' && ch === "'") ||
+        (state === 'double' && ch === '"') ||
+        (state === 'template' && ch === '`')
+      ) {
+        state = 'code';
+      }
+      continue;
+    }
+    if (ch === '/' && next === '/') {
+      state = 'line';
+      i += 1;
+      continue;
+    }
+    if (ch === '/' && next === '*') {
+      state = 'block';
+      i += 1;
+      continue;
+    }
+    if (ch === "'") state = 'single';
+    else if (ch === '"') state = 'double';
+    else if (ch === '`') state = 'template';
+    out += ch;
+  }
+  return out;
+}
+
+function importsLibraryReleaseContract(source: string): boolean {
+  return LIBRARY_RELEASE_IMPORT_RE.test(stripJsComments(source));
+}
+
+/** Reads the release project (or library release shape) out of whichever form the module exports, in the consumer's own runtime. */
 const READ_RELEASE_PROJECT =
-  'const m=await import(process.argv[1]); const p=m.releaseProject??m.managedApplicationRelease?.project??m.staticSiteRelease?.project??m.releaseDeployConfig?.project; const u=p?.productRelease?.unit??m.productUnit; console.log(JSON.stringify({id:p?.id,observation:p?.observation,runtimeManifest:p?.runtimeManifest,hostApps:p?.hostApps,runtimeRoot:p?.runtimeRoot,hasAvailabilityMeasurement:p?.availabilityMeasurement!==undefined,availabilityMeasurementNotApplicable:typeof p?.availabilityMeasurementNotApplicable==="string"?p.availabilityMeasurementNotApplicable:undefined,targetBindingStrategy:p?.processActivation?.targetBindingStrategy,hasHttpSurface:(Array.isArray(p?.runtimeManifest?.routes)&&p.runtimeManifest.routes.length>0)||(Array.isArray(p?.runtimeManifest?.targets)&&p.runtimeManifest.targets.some((t)=>t?.kind==="static"))||(Array.isArray(p?.environmentNames?.ports)&&p.environmentNames.ports.length>0)||(Array.isArray(p?.processes)&&p.processes.some((pr)=>Array.isArray(pr?.portEnv)&&pr.portEnv.length>0))||(Array.isArray(p?.probes)&&p.probes.some((pr)=>pr?.phase==="public")),productUnit:u&&typeof u==="object"?{kind:typeof u.kind==="string"?u.kind:undefined,versionStrategyKind:typeof u.versionStrategy?.kind==="string"?u.versionStrategy.kind:null}:undefined}))';
+  'const m=await import(process.argv[1]); const hasAppExport="releaseProject" in m||"managedApplicationRelease" in m||"staticSiteRelease" in m||"releaseDeployConfig" in m; const p=m.releaseProject??m.managedApplicationRelease?.project??m.staticSiteRelease?.project??m.releaseDeployConfig?.project; const u=p?.productRelease?.unit??m.productUnit; const isLib=(v)=>Boolean(v&&typeof v==="object"&&typeof v.stageEntry==="string"&&v.stageEntry.length>0&&typeof v.forge?.repository==="string"&&v.forge.repository.length>0&&typeof v.journal?.projectId==="string"&&v.journal.projectId.length>0&&Array.isArray(v.tags)&&v.tags.length>0&&Array.isArray(v.proofs)&&v.proofs.length>0); const hasLibraryObjectExport=!hasAppExport&&Object.values(m).some(isLib); const hasExportedFunction=!hasAppExport&&Object.values(m).some((v)=>typeof v==="function"); console.log(JSON.stringify({hasAppExport,hasLibraryObjectExport,hasExportedFunction,id:p?.id,observation:p?.observation,runtimeManifest:p?.runtimeManifest,hostApps:p?.hostApps,runtimeRoot:p?.runtimeRoot,hasAvailabilityMeasurement:p?.availabilityMeasurement!==undefined,availabilityMeasurementNotApplicable:typeof p?.availabilityMeasurementNotApplicable==="string"?p.availabilityMeasurementNotApplicable:undefined,targetBindingStrategy:p?.processActivation?.targetBindingStrategy,hasHttpSurface:(Array.isArray(p?.runtimeManifest?.routes)&&p.runtimeManifest.routes.length>0)||(Array.isArray(p?.runtimeManifest?.targets)&&p.runtimeManifest.targets.some((t)=>t?.kind==="static"))||(Array.isArray(p?.environmentNames?.ports)&&p.environmentNames.ports.length>0)||(Array.isArray(p?.processes)&&p.processes.some((pr)=>Array.isArray(pr?.portEnv)&&pr.portEnv.length>0))||(Array.isArray(p?.probes)&&p.probes.some((pr)=>pr?.phase==="public")),productUnit:u&&typeof u==="object"?{kind:typeof u.kind==="string"?u.kind:undefined,versionStrategyKind:typeof u.versionStrategy?.kind==="string"?u.versionStrategy.kind:null}:undefined}))';
 
 /**
  * Checks single-version CalVer compliance for `kind: "application"` release units: private
@@ -144,8 +209,32 @@ export async function operationalChecks(
           [process.execPath, '-e', READ_RELEASE_PROJECT, path.join(root, module)],
           root,
         );
-  const operational =
+  const rawOperationalJson =
     operationalRead === null || operationalRead.exitCode !== 0
+      ? null
+      : parseJsonOrNull(operationalRead.output);
+  const libraryProbe =
+    rawOperationalJson === null
+      ? null
+      : z
+          .object({
+            hasAppExport: z.boolean(),
+            hasLibraryObjectExport: z.boolean(),
+            hasExportedFunction: z.boolean(),
+          })
+          .loose()
+          .safeParse(rawOperationalJson);
+  const isLibraryDeclaration =
+    module !== null &&
+    libraryProbe?.success === true &&
+    !libraryProbe.data.hasAppExport &&
+    (libraryProbe.data.hasLibraryObjectExport ||
+      (libraryProbe.data.hasExportedFunction &&
+        importsLibraryReleaseContract(
+          (await readBoundedRegularFileOrNull(path.join(root, module))) ?? '',
+        )));
+  const operational =
+    rawOperationalJson === null || isLibraryDeclaration
       ? null
       : z
           .object({
@@ -167,7 +256,7 @@ export async function operationalChecks(
               .optional(),
           })
           .loose()
-          .safeParse(parseJsonOrNull(operationalRead.output));
+          .safeParse(rawOperationalJson);
   const operationalChecks = [
     {
       id: 'release-observation',
@@ -198,6 +287,13 @@ export async function operationalChecks(
       status: 'passed',
       blocking: false,
       detail: `not released by the DevKit engine: there is no ${RELEASE_PROJECT_MODULES.join(' or ')}, so release observation, the runtime manifest and host apps registration do not apply`,
+    });
+  else if (isLibraryDeclaration)
+    checks.push({
+      id: 'release-engine',
+      status: 'passed',
+      blocking: false,
+      detail: `${module} declares a library release (stitchdevkit/release/library): application release observation, the runtime manifest and host apps registration do not apply`,
     });
   else {
     for (const check of operationalChecks) {

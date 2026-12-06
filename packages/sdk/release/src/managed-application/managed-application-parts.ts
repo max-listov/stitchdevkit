@@ -1,7 +1,9 @@
 import { z } from 'zod';
 import type { BuildResourceLimitsSchema } from '../build/build-resource-limits.ts';
 import type { ReleaseBuildCommand, ReleaseGateCommand } from '../contract/commands.ts';
-import { RelativePathSchema } from '../contract/paths.ts';
+import { normalizePosixPath, RelativePathSchema } from '../contract/paths.ts';
+import type { ProductionRuntimeTarget } from '../contract/runtime-manifest.ts';
+import { StaticServingSchema } from '../contract/static-site-contract.ts';
 
 const IdentifierSchema = z.string().regex(/^[a-z0-9-]+$/);
 const PackageScriptSchema = z.string().regex(/^[a-zA-Z0-9:_-]+$/);
@@ -10,6 +12,9 @@ const PackageScriptSchema = z.string().regex(/^[a-zA-Z0-9:_-]+$/);
  * A part of a managed application that no process runs: a static bundle the routes serve, a
  * library the server imports. It is a component of its own, so a change to it rebuilds it alone
  * and restarts nothing, and its outputs are never the outputs of a process.
+ *
+ * When `serving` is declared, the part also produces a `static` runtime target beside the
+ * application's supervised process targets (under `targetId` when given, otherwise `id`).
  */
 export const ManagedApplicationPartSchema = z.strictObject({
   id: IdentifierSchema,
@@ -24,27 +29,66 @@ export const ManagedApplicationPartSchema = z.strictObject({
     check: PackageScriptSchema.optional(),
     test: PackageScriptSchema.optional(),
   }),
+  /** How the node serves this part's built files when it is a static web target. */
+  serving: StaticServingSchema.optional(),
+  /** Runtime target id for a served static part; defaults to `id` when `serving` is declared. */
+  targetId: IdentifierSchema.optional(),
 });
 export type ManagedApplicationPart = z.infer<typeof ManagedApplicationPartSchema>;
 
 type PartRefusal = { path: (string | number)[]; message: string };
 
-const nested = (outer: string, inner: string) =>
-  outer === inner || inner.startsWith(`${outer}/`);
+const canonicalRelative = (value: string) =>
+  normalizePosixPath(value).replace(/\/+$/, '');
+
+const nested = (outer: string, inner: string) => {
+  const parent = canonicalRelative(outer);
+  const child = canonicalRelative(inner);
+  return parent === '.' || parent === child || child.startsWith(`${parent}/`);
+};
+
+/** The runtime target id of a served static part. */
+export function partStaticTargetId(part: ManagedApplicationPart): string {
+  return part.targetId ?? part.id;
+}
+
+/** Static runtime targets derived from served parts of a managed application. */
+export function managedApplicationStaticTargets(
+  parts: readonly ManagedApplicationPart[],
+): Extract<ProductionRuntimeTarget, { kind: 'static' }>[] {
+  const targets: Extract<ProductionRuntimeTarget, { kind: 'static' }>[] = [];
+  for (const part of parts) {
+    if (part.serving === undefined) continue;
+    targets.push({
+      kind: 'static',
+      id: partStaticTargetId(part),
+      lifecycle: 'continuous',
+      criticality: 'critical',
+      probes: [],
+      serving: part.serving,
+    });
+  }
+  return targets;
+}
 
 /**
  * What a declaration of parts cannot mean: a part named like the application or like another
- * part, a dependency on nothing declared, and an output two components would both ship — the
- * same path, or one inside the other, which would put one component's bytes in another's.
+ * part, a dependency on nothing declared, an output two components would both ship — the same
+ * path, or one inside the other, which would put one component's bytes in another's — a
+ * `targetId` without `serving`, a `serving.root` outside the part's declared outputs, or a static
+ * target id that collides with another static target or an application role.
  */
 export function managedApplicationPartRefusals(input: {
   applicationId: string;
   applicationOutputs: readonly string[];
   applicationDependencies: readonly string[];
+  roleIds?: readonly string[];
   parts: readonly ManagedApplicationPart[];
 }): PartRefusal[] {
   const refusals: PartRefusal[] = [];
   const partIds = new Set<string>();
+  const roleIds = new Set(input.roleIds ?? []);
+  const staticTargetIds = new Set<string>();
   input.parts.forEach((part, index) => {
     if (part.id === input.applicationId || partIds.has(part.id))
       refusals.push({
@@ -52,6 +96,36 @@ export function managedApplicationPartRefusals(input: {
         message: `managed application part id is not unique: ${part.id}`,
       });
     partIds.add(part.id);
+    if (part.targetId !== undefined && part.serving === undefined) {
+      refusals.push({
+        path: ['parts', index, 'targetId'],
+        message: `managed application part ${part.id} declares targetId without serving`,
+      });
+    }
+    if (part.serving !== undefined) {
+      const servedRoot = part.serving.root;
+      if (!part.outputs.some((output) => nested(output, servedRoot))) {
+        refusals.push({
+          path: ['parts', index, 'serving', 'root'],
+          message: `managed application part ${part.id} serving root ${servedRoot} must belong to a declared output`,
+        });
+      }
+      const targetId = partStaticTargetId(part);
+      const idField = part.targetId !== undefined ? 'targetId' : 'id';
+      if (roleIds.has(targetId)) {
+        refusals.push({
+          path: ['parts', index, idField],
+          message: `managed application static target ${targetId} collides with application role ${targetId}`,
+        });
+      }
+      if (staticTargetIds.has(targetId)) {
+        refusals.push({
+          path: ['parts', index, idField],
+          message: `managed application static target id is not unique: ${targetId}`,
+        });
+      }
+      staticTargetIds.add(targetId);
+    }
   });
   input.applicationDependencies.forEach((dependency, index) => {
     if (!partIds.has(dependency))

@@ -65,6 +65,14 @@ const manifest = ProductionRuntimeManifestSchema.parse({
       probes: [],
       resourceBudget: { memoryMb: 128, cpuPercent: 20 },
     },
+    {
+      id: 'web',
+      kind: 'static',
+      lifecycle: 'continuous',
+      criticality: 'critical',
+      probes: [],
+      serving: { root: 'packages/app/dist' },
+    },
   ],
   routes: [],
 });

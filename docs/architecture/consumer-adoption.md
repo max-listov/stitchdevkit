@@ -4,7 +4,7 @@ description: One self-contained DevKit artifact and an atomic update of its inst
 type: architecture
 status: active
 created: 2026-08-09
-updated: 2026-12-06 20:04 +04:00
+updated: 2026-12-06 21:18 +04:00
 ---
 
 # Consumer adoption and updates
@@ -36,7 +36,12 @@ In this mode:
   local schema-3 attestation;
 - `devkit-doctor [consumer-root] [--json]` checks `installed-release`, `sdk-dependencies` (package-manager
   supply contract, dependency overrides, peer sharing, and pinned tool dependencies), lockfiles, gate
-  declaration and operational declarations without requiring `.devkit/dependencies.json`. Both
+  declaration and operational declarations without requiring `.devkit/dependencies.json`. When the
+  discovered release module (`scripts/release(s)/declaration.ts` or `stitchdevkit.releaseModule`)
+  loads cleanly and declares a `stitchdevkit/release/library` `LibraryReleaseDeclaration` (object or
+  factory) with no app project export, `devkit-doctor` records a passing `release-engine` check
+  instead of failing app-only observation/manifest/host-apps checks, while broken or invalid modules
+  still fail closed. Both
   `devkit-doctor --help` and `devkit-verify --help` print usage and exit `0`;
 - `devkit consumer-update [consumer-root] [--version X.Y.Z] [--check]` on a host configured with
   `surfaceUpdateSource.kind === 'github-releases'` and no local `origin-profile.json` reads the

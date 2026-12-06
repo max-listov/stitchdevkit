@@ -28,22 +28,32 @@ export function validateRuntimeManifest(
     const targetIds = new Set<string>();
     const systemdTargetUnits = new Set<string>();
     /*
-     * A site and a process in one release would be two activations under one pointer: the files
-     * switch at once and a process takes its supervisor's time, so one of them would serve the
-     * other's release. A project is one or the other.
+     * Under the static supervisor every target is files. Under a process supervisor, static file
+     * targets may sit beside the supervised process targets (for example an API unit and a static
+     * SPA bundle switched through `<runtimeRoot>/current` after process readback), while a
+     * manifest holding only static targets still belongs to the static supervisor.
      */
     const servesFiles = project.processSupervisor.id === STATIC_SUPERVISOR_ID;
-    const misplaced = project.runtimeManifest.targets.filter(
-      (target) => (target.kind === 'static') !== servesFiles,
-    );
-    if (misplaced.length > 0)
+    if (servesFiles) {
+      const nonStatic = project.runtimeManifest.targets.filter(
+        (target) => target.kind !== 'static',
+      );
+      if (nonStatic.length > 0)
+        ctx.addIssue({
+          code: 'custom',
+          path: ['runtimeManifest', 'targets'],
+          message: `static-supervisor-serves-static-targets: ${nonStatic.map((target) => `${target.id} (${target.kind})`).join(', ')} — under the static supervisor every target is \`static\`; a target that runs belongs to a project with the supervisor that runs it`,
+        });
+    } else if (
+      project.runtimeManifest.targets.length > 0 &&
+      project.runtimeManifest.targets.every((target) => target.kind === 'static')
+    ) {
       ctx.addIssue({
         code: 'custom',
         path: ['runtimeManifest', 'targets'],
-        message: servesFiles
-          ? `static-supervisor-serves-static-targets: ${misplaced.map((target) => `${target.id} (${target.kind})`).join(', ')} — under the static supervisor every target is \`static\`; a target that runs belongs to a project with the supervisor that runs it`
-          : `static-target-needs-static-supervisor: ${misplaced.map((target) => target.id).join(', ')} — a \`static\` target is served by the node and started by nobody, so its project declares the static supervisor and no process`,
+        message: `static-target-needs-static-supervisor: ${project.runtimeManifest.targets.map((target) => target.id).join(', ')} — a \`static\` target is served by the node and started by nobody, so a project with only \`static\` targets declares the static supervisor and no process`,
       });
+    }
     for (const [index, target] of project.runtimeManifest.targets.entries()) {
       if (targetIds.has(target.id)) {
         ctx.addIssue({

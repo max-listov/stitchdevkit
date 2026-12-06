@@ -116,7 +116,7 @@ export async function resolveEpochSubject(input: {
         unit: target.unit,
         logRelativePath: log?.kind === 'file' ? log.relativePath : null,
       });
-    } else {
+    } else if (target.kind === 'docker') {
       subject.unreadTargets.push({ id: target.id, kind: 'docker' });
     }
   }

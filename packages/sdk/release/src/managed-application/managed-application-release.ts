@@ -29,6 +29,7 @@ import {
 } from './managed-application-derivation.ts';
 import {
   managedApplicationPartComponents,
+  managedApplicationStaticTargets,
   partBuildId,
 } from './managed-application-parts.ts';
 import {
@@ -185,13 +186,16 @@ export function defineManagedApplicationRelease(
         build: false,
         typecheck: false,
       },
-      targets: roles.map((role) =>
-        runtimeTarget(
-          application,
-          role,
-          probeIds.has(readinessProbeId(role)) ? [readinessProbeId(role)] : [],
+      targets: [
+        ...roles.map((role) =>
+          runtimeTarget(
+            application,
+            role,
+            probeIds.has(readinessProbeId(role)) ? [readinessProbeId(role)] : [],
+          ),
         ),
-      ),
+        ...managedApplicationStaticTargets(application.parts ?? []),
+      ],
       /*
        * The roles as declared. A route's upstream used to be derived here from the
        * role's port variable, because the declaration carried a URL somebody had

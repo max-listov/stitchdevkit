@@ -224,6 +224,7 @@ export function applicationRoleRefusals(input: {
   outputs: readonly string[];
   supervision: 'pm2' | 'systemd';
   routeTargetIds: readonly string[];
+  staticTargetIds?: readonly string[];
 }): ApplicationRoleRefusal[] {
   const refusals: ApplicationRoleRefusal[] = [];
   if (input.roles.length === 0) return refusals;
@@ -289,11 +290,15 @@ export function applicationRoleRefusals(input: {
     }
   }
   const roleIds = new Set(input.roles.map((role) => role.id));
+  const staticTargetIds = new Set(input.staticTargetIds ?? []);
   for (const targetId of [...new Set(input.routeTargetIds)].sort()) {
-    if (!roleIds.has(targetId)) {
+    if (!roleIds.has(targetId) && !staticTargetIds.has(targetId)) {
       refusals.push({
         path: ['routes'],
-        message: `route target ${targetId} names no declared role`,
+        message:
+          staticTargetIds.size === 0
+            ? `route target ${targetId} names no declared role`
+            : `route target ${targetId} names no declared role or static target`,
       });
     }
   }
