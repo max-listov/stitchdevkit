@@ -18,6 +18,10 @@ import {
   DevStandRunnerRefusal,
   formatDevStandZodIssues,
 } from './contract.ts';
+import {
+  loadDevStandModuleViaBunSubprocess,
+  resolveBunForDeclarationLoader,
+} from './subprocess-loader.ts';
 
 const DEV_STAND_CONFIG_CANDIDATES: readonly string[] = [
   'devkit.dev.ts',
@@ -175,8 +179,11 @@ async function readInstalledDevkitVersion(configFile: string): Promise<string | 
 export async function loadDevStandDeclaration(input: {
   cwd: string;
   configPath?: string;
+  bunPath?: string;
+  policyDir?: string;
   skipDevkitCheck?: boolean;
   hostSurface?: boolean;
+  subprocessLoader?: boolean;
   packageRoot?: string;
   version?: string;
 }): Promise<LoadedDevStandDeclaration> {
@@ -184,7 +191,8 @@ export async function loadDevStandDeclaration(input: {
     cwd: input.cwd,
     ...(input.configPath !== undefined ? { configPath: input.configPath } : {}),
   });
-  const hostSurface = input.hostSurface ?? isCompiledHostSurface(input.packageRoot);
+  const compiledHost = isCompiledHostSurface(input.packageRoot);
+  const hostSurface = input.hostSurface ?? compiledHost;
   if (!input.skipDevkitCheck && !hostSurface) {
     await verifyDevStandDevkitMatch({
       configFile: discovered.configFile,
@@ -193,26 +201,41 @@ export async function loadDevStandDeclaration(input: {
     });
   }
 
-  let loaded: unknown;
-  try {
-    loaded = await loadOnDemand(() => import(pathToFileURL(discovered.configFile).href));
-  } catch (error) {
-    if (error instanceof DevStandRunnerRefusal) throw error;
-    const foreign = readForeignDevStandRefusal(error);
-    if (foreign !== null) {
-      throw new DevStandRunnerRefusal(foreign.code, foreign.error.message, {
-        cause: foreign.error,
-        preserveMessage: true,
-      });
+  let candidate: unknown;
+  if (input.subprocessLoader ?? compiledHost) {
+    const bunExecutable = await resolveBunForDeclarationLoader({
+      ...(input.bunPath !== undefined ? { bunPath: input.bunPath } : {}),
+      ...(input.policyDir !== undefined ? { policyDir: input.policyDir } : {}),
+    });
+    const evaluated = await loadDevStandModuleViaBunSubprocess({
+      projectRoot: discovered.projectRoot,
+      configFile: discovered.configFile,
+      bunExecutable,
+    });
+    candidate = evaluated.found ? evaluated.candidate : undefined;
+  } else {
+    let loaded: unknown;
+    try {
+      loaded = await loadOnDemand(
+        () => import(pathToFileURL(discovered.configFile).href),
+      );
+    } catch (error) {
+      if (error instanceof DevStandRunnerRefusal) throw error;
+      const foreign = readForeignDevStandRefusal(error);
+      if (foreign !== null) {
+        throw new DevStandRunnerRefusal(foreign.code, foreign.error.message, {
+          cause: foreign.error,
+          preserveMessage: true,
+        });
+      }
+      throw new DevStandRunnerRefusal(
+        'dev-stand-declaration-invalid',
+        `failed to load ${discovered.configFile}: ${error instanceof Error ? error.message : String(error)}`,
+        { cause: error },
+      );
     }
-    throw new DevStandRunnerRefusal(
-      'dev-stand-declaration-invalid',
-      `failed to load ${discovered.configFile}: ${error instanceof Error ? error.message : String(error)}`,
-      { cause: error },
-    );
+    candidate = extractDeclarationExport(loaded);
   }
-
-  const candidate = extractDeclarationExport(loaded);
   if (candidate === undefined) {
     throw new DevStandRunnerRefusal(
       'dev-stand-declaration-invalid',

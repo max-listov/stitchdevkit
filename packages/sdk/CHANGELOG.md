@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.309.1 — 2026-12-07
+
+Fixes compiled host devkit-dev and devkit dev evaluation of external devkit.dev.ts files that import repository node_modules packages.
+
+### Fixed
+
+- Evaluate `devkit.dev.ts` inside a bounded external `bun --no-env-file` subprocess when invoked from the compiled standalone host binary (`/usr/local/bin/devkit-dev` or `devkit dev`) ([systemd-migration.md](../../docs/architecture/systemd-migration.md)).
+  - Resolves bare package imports (such as `dotenv`, `stitchdevkit/release`, and workspace packages) against the repository's own `node_modules` instead of the compiled binary's virtual `/$bunfs/` bundle.
+  - Transfers the evaluated declaration through a bounded private temporary file so configuration `console.log` output cannot corrupt JSON transport, while preserving cross-realm `DevStandRunnerRefusal` codes and newer-schema version upgrade hints.
+
 ## 0.309.0 — 2026-12-07
 
 Expands managed release presets and fleet parity, adds host defaults and global devkit-dev CLI, and observes systemd dev stands in host-apps-snapshot.

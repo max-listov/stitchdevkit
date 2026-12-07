@@ -335,6 +335,10 @@ export async function runDevkitDev(input: {
   const loaded = await loadDevStandDeclaration({
     cwd: input.cwd,
     ...(parsed.configPath !== undefined ? { configPath: parsed.configPath } : {}),
+    ...(parsed.bunPath !== undefined ? { bunPath: parsed.bunPath } : {}),
+    ...(input.driver?.policyDir !== undefined
+      ? { policyDir: input.driver.policyDir }
+      : {}),
     ...(input.skipDevkitCheck !== undefined
       ? { skipDevkitCheck: input.skipDevkitCheck }
       : {}),

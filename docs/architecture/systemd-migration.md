@@ -175,7 +175,10 @@ What `devkit-dev` guarantees under the hood:
   (and `devkit dev`) alongside `node-policy`-managed `/etc/stitchdevkit/dev-stand-defaults.json`
   (`dev-stand-host-defaults/v1`, read with `O_NOFOLLOW`), providing machine-wide defaults for
   `user`, `group`, `allowRoot`, `bunPath`, and `preferredBinDirs` while explicit CLI flags always
-  take precedence. Read-only `devkit-dev status` infers `User=`/`Group=` from owned installed units
+  take precedence. When invoked from the compiled standalone host binary (`/$bunfs/`),
+  `devkit-dev` evaluates `devkit.dev.ts` in a bounded external `bun --no-env-file` subprocess so
+  bare package imports resolve against the repository's own `node_modules`. Read-only
+  `devkit-dev status` infers `User=`/`Group=` from owned installed units
   on root-owned checkouts without requiring defaults, whereas mutating commands stay fail-closed
   (with `restart` preflighting defaults and identity before stopping any unit).
 - **Shared runtime resolution & workspace PATH:** bare executables such as `bun` are ranked across
