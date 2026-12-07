@@ -139,10 +139,12 @@ describe('a node says what it exports', () => {
     expect(nodeReadCommandNames()).toContain('node-release-gc-status');
     expect(nodeReadCommandNames()).toContain('node-stand-pauses-read');
     expect(nodeReadCommandNames()).toContain('node-wire-service-status');
+    expect(nodeReadCommandNames()).not.toContain('devkit-dev');
     expect(nodeMutatingCommandNames()).toEqual([
       'deployment-register',
       'deployment-retire',
       'devkit',
+      'devkit-dev',
       'node-abandoned-runs',
       'node-dev-stand',
       'node-epoch',

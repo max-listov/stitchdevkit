@@ -3,6 +3,12 @@ import path from 'node:path';
 import { writeFileAtomic } from 'stitchkit/files';
 import { z } from 'zod';
 import { orNullWhenAbsent } from '../../../../src/fs-presence.ts';
+import {
+  DEV_STAND_HOST_DEFAULTS_FILE,
+  DevStandHostDefaultsSchema,
+  describeDevStandHostDefaults,
+} from '../../dev-stand/host-defaults-contract.ts';
+import { readBoundedRegularFileNoFollow } from '../../dev-stand/ownership.ts';
 import { NODE_RUN_ENVELOPE_FILE, NodeRunEnvelopeFileSchema } from '../run-policy.ts';
 import {
   NODE_RUN_PRIORITIES_FILE,
@@ -29,13 +35,15 @@ type PolicyFile =
   | typeof NODE_RUN_ENVELOPE_FILE
   | typeof NODE_RUN_QUEUE_POLICY_FILE
   | typeof RELEASE_MEMORY_FILE
-  | typeof NODE_RUN_PRIORITIES_FILE;
+  | typeof NODE_RUN_PRIORITIES_FILE
+  | typeof DEV_STAND_HOST_DEFAULTS_FILE;
 
 const POLICY_FILES: readonly PolicyFile[] = [
   NODE_RUN_ENVELOPE_FILE,
   NODE_RUN_QUEUE_POLICY_FILE,
   RELEASE_MEMORY_FILE,
   NODE_RUN_PRIORITIES_FILE,
+  DEV_STAND_HOST_DEFAULTS_FILE,
 ];
 
 const SCHEMA_TO_POLICY_FILE: Readonly<Record<string, PolicyFile>> = {
@@ -43,6 +51,7 @@ const SCHEMA_TO_POLICY_FILE: Readonly<Record<string, PolicyFile>> = {
   'node-run-queue/v1': NODE_RUN_QUEUE_POLICY_FILE,
   'release-memory/v1': RELEASE_MEMORY_FILE,
   'node-run-priorities/v1': NODE_RUN_PRIORITIES_FILE,
+  'dev-stand-host-defaults/v1': DEV_STAND_HOST_DEFAULTS_FILE,
 };
 
 const PolicySchemaTagSchema = z.object({ schema: z.string() });
@@ -59,23 +68,6 @@ export interface NodePolicyRequest {
   to: string;
   layout: string;
   historyDir: string | null;
-}
-
-export interface NodePolicySetPatch {
-  memoryMb?: number;
-  concurrentRuns?: number;
-  cpuPercent?: number;
-  scratchMb?: number;
-  slice?: string;
-  slicePercent?: number;
-}
-
-export interface NodePolicySetRequest {
-  to: string;
-  layout: string;
-  historyDir: string | null;
-  check: boolean;
-  patch: NodePolicySetPatch;
 }
 
 export interface NodePolicyShowRequest {
@@ -119,8 +111,43 @@ function isPolicyFileName(name: string): name is PolicyFile {
   return POLICY_FILES.some((entry) => entry === name);
 }
 
-function readOptional(file: string): Promise<string | null> {
+export function readOptionalPolicyText(file: string): Promise<string | null> {
   return orNullWhenAbsent(() => readFile(file, 'utf8'));
+}
+
+type PolicyCandidateRead =
+  | { status: 'absent' }
+  | { status: 'present'; text: string }
+  | { status: 'refused'; said: string };
+
+async function readPolicyCandidateText(
+  name: PolicyFile,
+  filePath: string,
+): Promise<PolicyCandidateRead> {
+  if (name === DEV_STAND_HOST_DEFAULTS_FILE) {
+    const read = await readBoundedRegularFileNoFollow(filePath);
+    if (read.status === 'absent') return { status: 'absent' };
+    if (read.status === 'refused') {
+      return {
+        status: 'refused',
+        said: `dev-stand-defaults-unreadable: ${read.detail}`,
+      };
+    }
+    try {
+      return {
+        status: 'present',
+        text: new TextDecoder('utf-8', { fatal: true }).decode(read.bytes),
+      };
+    } catch {
+      // tolerates: invalid UTF-8 bytes in dev-stand-defaults.json become a structured policy refusal.
+      return {
+        status: 'refused',
+        said: `dev-stand-defaults-unreadable: ${filePath} is not valid UTF-8`,
+      };
+    }
+  }
+  const text = await readOptionalPolicyText(filePath);
+  return text === null ? { status: 'absent' } : { status: 'present', text };
 }
 
 function parsedJson(text: string): { json: unknown } | { notJson: string } {
@@ -131,7 +158,7 @@ function parsedJson(text: string): { json: unknown } | { notJson: string } {
   }
 }
 
-function parsePolicyDocument<T>(
+export function parseNodePolicyDocument<T>(
   text: string,
   schema: z.ZodType<T>,
   code: string,
@@ -162,14 +189,14 @@ function parsePolicyDocument<T>(
   return { ok: true, data: parsed.data };
 }
 
-async function judgePolicyText(
+export async function judgeNodePolicyText(
   name: PolicyFile,
   text: string,
   layoutFile: string,
   deps: Pick<NodePolicyDependencies, 'pm2' | 'systemd'>,
 ): Promise<Pick<JudgedFile, 'verdict' | 'said'>> {
   if (name === NODE_RUN_ENVELOPE_FILE) {
-    const parsed = parsePolicyDocument(
+    const parsed = parseNodePolicyDocument(
       text,
       NodeRunEnvelopeFileSchema,
       'run-envelope-unreadable',
@@ -186,7 +213,7 @@ async function judgePolicyText(
       : { verdict: 'refused', said: `${fit.reason}: ${fit.detail}` };
   }
   if (name === NODE_RUN_QUEUE_POLICY_FILE) {
-    const parsed = parsePolicyDocument(
+    const parsed = parseNodePolicyDocument(
       text,
       NodeRunQueuePolicyFileSchema,
       'run-queue-policy-unreadable',
@@ -200,7 +227,7 @@ async function judgePolicyText(
     };
   }
   if (name === NODE_RUN_PRIORITIES_FILE) {
-    const parsed = parsePolicyDocument(
+    const parsed = parseNodePolicyDocument(
       text,
       NodeRunPrioritiesFileSchema,
       'run-priorities-unreadable',
@@ -212,6 +239,16 @@ async function judgePolicyText(
         .map((entry) => `${entry.project} ${entry.priority}`)
         .join(', ') || 'no project first';
     return { verdict: 'sound', said: `orders the line: ${order}` };
+  }
+  if (name === DEV_STAND_HOST_DEFAULTS_FILE) {
+    const parsed = parseNodePolicyDocument(
+      text,
+      DevStandHostDefaultsSchema,
+      'dev-stand-defaults-unreadable',
+      'dev-stand-host-defaults/v1',
+    );
+    if (!parsed.ok) return parsed.refused;
+    return { verdict: 'sound', said: describeDevStandHostDefaults(parsed.data) };
   }
   return judgeReleaseMemoryPolicy(text, deps.pm2, deps.systemd);
 }
@@ -237,7 +274,11 @@ export async function archivePreviousPolicy(
   await mkdir(historyDir, { recursive: true });
   const baseStamp = historyStamp(now);
   let snapshotFile = path.join(historyDir, `${baseStamp}-${name}`);
-  for (let suffix = 1; (await readOptional(snapshotFile)) !== null; suffix += 1) {
+  for (
+    let suffix = 1;
+    (await readOptionalPolicyText(snapshotFile)) !== null;
+    suffix += 1
+  ) {
     snapshotFile = path.join(historyDir, `${baseStamp}-${suffix}-${name}`);
   }
   await writePolicyFile(snapshotFile, previousText);
@@ -253,7 +294,7 @@ export async function archivePreviousPolicy(
   return snapshotFile;
 }
 
-async function installJudgedFile(
+export async function installNodePolicyFile(
   entry: JudgedFile,
   to: string,
   historyDir: string | null,
@@ -261,7 +302,8 @@ async function installJudgedFile(
   originLabel: string,
 ): Promise<string[]> {
   const target = path.join(to, entry.name);
-  const installed = await readOptional(target);
+  const current = await readPolicyCandidateText(entry.name, target);
+  const installed = current.status === 'present' ? current.text : null;
   if (installed === entry.text) return [`${target}: unchanged`];
   const lines: string[] = [];
   if (installed !== null && historyDir !== null) {
@@ -294,8 +336,8 @@ export async function showNodePolicy(
   const lines: string[] = [`config directory: ${request.configDir}`];
   for (const name of POLICY_FILES) {
     const filePath = path.join(request.configDir, name);
-    const text = await readOptional(filePath);
-    if (text === null) {
+    const read = await readPolicyCandidateText(name, filePath);
+    if (read.status === 'absent') {
       files.push({
         name,
         path: filePath,
@@ -307,8 +349,20 @@ export async function showNodePolicy(
       lines.push(`${name}: absent (${filePath})`);
       continue;
     }
-    const verdict = await judgePolicyText(name, text, request.layout, deps);
-    const parsed = parsedJson(text);
+    if (read.status === 'refused') {
+      files.push({
+        name,
+        path: filePath,
+        present: true,
+        verdict: 'refused',
+        said: read.said,
+        document: null,
+      });
+      lines.push(`${name}: ${read.said}`);
+      continue;
+    }
+    const verdict = await judgeNodePolicyText(name, read.text, request.layout, deps);
+    const parsed = parsedJson(read.text);
     files.push({
       name,
       path: filePath,
@@ -344,10 +398,24 @@ export async function runNodePolicy(
   const judged: JudgedFile[] = [];
 
   if (request.source.kind === 'file') {
-    const text = await readOptional(request.source.file);
-    if (text === null) {
+    const read = await readBoundedRegularFileNoFollow(request.source.file);
+    if (read.status === 'absent') {
       return failPolicy(
         `node-policy-source-absent: ${request.source.file} does not exist; nothing was written`,
+      );
+    }
+    if (read.status === 'refused') {
+      return failPolicy(
+        `node-policy-source-unreadable: ${read.detail}; nothing was written`,
+      );
+    }
+    let text: string;
+    try {
+      text = new TextDecoder('utf-8', { fatal: true }).decode(read.bytes);
+    } catch {
+      // tolerates: invalid UTF-8 bytes in a candidate policy file become a structured policy refusal.
+      return failPolicy(
+        `node-policy-source-unreadable: ${request.source.file} is not valid UTF-8; nothing was written`,
       );
     }
     const name = identifySinglePolicyFile(request.source.file, text);
@@ -356,17 +424,27 @@ export async function runNodePolicy(
         `node-policy-unknown-file: ${request.source.file} is neither a recognized policy schema nor named ${POLICY_FILES.join(' / ')}; nothing was written`,
       );
     }
-    const verdict = await judgePolicyText(name, text, request.layout, deps);
+    const verdict = await judgeNodePolicyText(name, text, request.layout, deps);
     judged.push({ name, sourcePath: request.source.file, text, ...verdict });
   } else {
     const readDir =
       request.source.kind === 'in-place' ? request.to : request.source.directory;
     for (const name of POLICY_FILES) {
       const sourcePath = path.join(readDir, name);
-      const text = await readOptional(sourcePath);
-      if (text === null) continue;
-      const verdict = await judgePolicyText(name, text, request.layout, deps);
-      judged.push({ name, sourcePath, text, ...verdict });
+      const read = await readPolicyCandidateText(name, sourcePath);
+      if (read.status === 'absent') continue;
+      if (read.status === 'refused') {
+        judged.push({
+          name,
+          sourcePath,
+          text: '',
+          verdict: 'refused',
+          said: read.said,
+        });
+        continue;
+      }
+      const verdict = await judgeNodePolicyText(name, read.text, request.layout, deps);
+      judged.push({ name, sourcePath, text: read.text, ...verdict });
     }
     if (judged.length === 0) {
       if (request.source.kind === 'in-place' && request.mode === 'check') {
@@ -394,13 +472,14 @@ export async function runNodePolicy(
     if (request.source.kind === 'in-place') {
       lines.push(`${target}: active`);
     } else {
-      const installed = await readOptional(target);
+      const current = await readPolicyCandidateText(entry.name, target);
+      const installed = current.status === 'present' ? current.text : null;
       if (installed === entry.text) lines.push(`${target}: unchanged`);
       else if (request.mode === 'check') {
-        const diff = installed === null ? 'absent' : 'differs';
+        const diff = current.status === 'absent' ? 'absent' : 'differs';
         lines.push(`${target}: ${diff}; write would install ${entry.sourcePath}`);
       } else {
-        const written = await installJudgedFile(
+        const written = await installNodePolicyFile(
           entry,
           request.to,
           request.historyDir,
@@ -412,86 +491,4 @@ export async function runNodePolicy(
     }
   }
   return { exitCode: 0, lines };
-}
-
-function patchEnvelopeDocument(
-  existing: z.infer<typeof NodeRunEnvelopeFileSchema>,
-  patch: NodePolicySetPatch,
-) {
-  const budget = { ...existing.policy.budget };
-  if (patch.memoryMb !== undefined) budget.memoryMb = patch.memoryMb;
-  if (patch.cpuPercent !== undefined) budget.cpuPercent = patch.cpuPercent;
-  if (patch.scratchMb !== undefined) budget.scratchMb = patch.scratchMb;
-  const policy = { ...existing.policy, budget };
-  if (patch.concurrentRuns !== undefined) policy.concurrentRuns = patch.concurrentRuns;
-  const systemManager = 'system';
-  const placement: z.infer<typeof NodeRunEnvelopeFileSchema>['policy']['placement'] =
-    existing.policy.placement !== undefined
-      ? { ...existing.policy.placement }
-      : patch.slice !== undefined
-        ? { manager: systemManager, slice: patch.slice }
-        : undefined;
-  if (placement !== undefined) {
-    if (patch.slice !== undefined) placement.slice = patch.slice;
-    if (patch.slicePercent !== undefined) placement.slicePercent = patch.slicePercent;
-    policy.placement = placement;
-  }
-  return { schema: existing.schema, policy };
-}
-
-/** Update numeric or slice fields in the machine's `run-envelope.json`, judging before any write. */
-export async function setRunEnvelopePolicy(
-  request: NodePolicySetRequest,
-  deps: { now?: () => Date } = {},
-): Promise<{ exitCode: number; lines: string[] }> {
-  const target = path.join(request.to, NODE_RUN_ENVELOPE_FILE);
-  const currentText = await readOptional(target);
-  const refusedNote = `node-policy-refused: nothing was written to ${request.to}`;
-  if (currentText === null) {
-    return failPolicy(
-      `run-envelope-absent: ${target} does not exist; create a candidate file and run \`node-policy write --file <path>\` first`,
-    );
-  }
-  const parsed = parsePolicyDocument(
-    currentText,
-    NodeRunEnvelopeFileSchema,
-    'run-envelope-unreadable',
-    'node-run-envelope/v2',
-    target,
-  );
-  if (!parsed.ok) return failPolicy(parsed.refused.said, refusedNote);
-  const nextDoc = patchEnvelopeDocument(parsed.data, request.patch);
-  const nextText = `${JSON.stringify(nextDoc, null, 2)}\n`;
-  const verdict = await judgePolicyText(
-    NODE_RUN_ENVELOPE_FILE,
-    nextText,
-    request.layout,
-    {},
-  );
-  const lines = [`${NODE_RUN_ENVELOPE_FILE}: ${verdict.said}`];
-  if (verdict.verdict === 'refused') return failPolicy(...lines, refusedNote);
-  if (currentText === nextText) {
-    return { exitCode: 0, lines: [...lines, `${target}: unchanged`] };
-  }
-  if (request.check) {
-    return {
-      exitCode: 0,
-      lines: [...lines, `${target}: differs; set without --check would update ${target}`],
-    };
-  }
-  const now = (deps.now ?? (() => new Date()))();
-  const entry: JudgedFile = {
-    name: NODE_RUN_ENVELOPE_FILE,
-    sourcePath: target,
-    text: nextText,
-    ...verdict,
-  };
-  const written = await installJudgedFile(
-    entry,
-    request.to,
-    request.historyDir,
-    now,
-    'node-policy set',
-  );
-  return { exitCode: 0, lines: [...lines, ...written] };
 }

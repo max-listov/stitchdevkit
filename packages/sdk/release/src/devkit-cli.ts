@@ -3,6 +3,7 @@ import { defineCliCommand } from 'stitchkit/cli';
 import { z } from 'zod';
 import packageMetadata from '../../package.json' with { type: 'json' };
 import { readBoundedRegularFile } from '../../src/bounded-file.ts';
+import { loadOnDemand } from '../../src/load-on-demand.ts';
 import type { configureConsumerUpdateIssuer } from './consumer-update/authority-configure.ts';
 import { consumerUpdateCliCommands } from './consumer-update/cli.ts';
 import type { runConsumerUpdate } from './consumer-update/run.ts';
@@ -139,6 +140,29 @@ function renderLocalCheckCacheReceipt(receipt: LocalCheckCacheReceipt): string {
     .join('')}removed ${formatTerminalBytes(receipt.removedBytes)}\n`;
 }
 
+async function delegateDevStandCli(
+  args: readonly string[],
+  stdout: (text: string) => void,
+  stderr: (text: string) => void,
+): Promise<number> {
+  const [{ runDevkitDev }, { DevStandRunnerRefusal }] = await Promise.all([
+    loadOnDemand(() => import('./dev-stand/bin.ts')),
+    loadOnDemand(() => import('./dev-stand/contract.ts')),
+  ]);
+  try {
+    return await runDevkitDev({
+      cwd: process.cwd(),
+      args,
+      hostSurface: true,
+      write: (line) => stdout(`${line}\n`),
+    });
+  } catch (error) {
+    if (!(error instanceof DevStandRunnerRefusal)) throw error;
+    stderr(`error: ${error.message}\n`);
+    return 1;
+  }
+}
+
 export async function runDevkitCli(input: {
   args: string[];
   stdout?: (text: string) => void;
@@ -175,6 +199,13 @@ export async function runDevkitCli(input: {
       cancellation.dispose();
     }
   }
+  if (input.args[0] === 'dev') {
+    try {
+      return await delegateDevStandCli(input.args.slice(1), stdout, stderr);
+    } finally {
+      cancellation.dispose();
+    }
+  }
   let exitCode = 0;
   const commands = [
     ...consumerUpdateCliCommands({
@@ -183,6 +214,15 @@ export async function runDevkitCli(input: {
       update: input.consumerUpdate,
       configure: input.consumerIssuerConfigure,
       location: input.location,
+    }),
+    defineCliCommand({
+      name: 'dev',
+      description:
+        'Manage the current repository DEV stand over systemd (<explain|apply|up|down|restart|status|logs|remove> [options]).',
+      input: z.strictObject({}),
+      output: z.strictObject({}),
+      handler: () => ({}),
+      present: () => '',
     }),
     defineCliCommand({
       name: 'run',

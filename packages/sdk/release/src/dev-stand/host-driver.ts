@@ -6,6 +6,7 @@ import {
   commandText,
   runFiniteCommand,
 } from '../../../src/command.ts';
+import { nodeTargetRoot } from '../../../src/node-target-root.ts';
 import { runTerminalCommand } from '../../../src/terminal-command.ts';
 import { parsePropertyRecords, scalarProperty } from '../foreign-text/systemctl.ts';
 import type {
@@ -18,6 +19,7 @@ import {
 } from '../run/node-memory-pauses.ts';
 import { lookupPosixGroup, lookupPosixPasswd } from '../system/os-identity.ts';
 import { type DevStandDeclaration, DevStandRunnerRefusal } from './contract.ts';
+import { scanPathForExecutables } from './executable.ts';
 import type { PosixAccessIdentity } from './ownership.ts';
 import { assertValidPosixIdentitySyntax } from './render.ts';
 
@@ -55,6 +57,8 @@ export interface DevStandHostDriver {
   stateRoot: string;
   effectiveUid: () => number | null;
   which: (name: string) => string | null;
+  whichAll?: (name: string) => readonly string[];
+  repoOwnerUid?: (canonicalRepoRoot: string) => Promise<number>;
   lookupPasswd: (
     key: string | number,
   ) => Promise<{ name: string; uid: number; gid: number }>;
@@ -140,11 +144,37 @@ export function requireSystemctlZero(outcome: CommandOutcome, label: string): vo
   );
 }
 
+function rootedDefaultPath(relativePath: string, fallback: string): string {
+  const root = nodeTargetRoot({});
+  return root === '/' ? fallback : path.join(root, relativePath);
+}
+
 /** Build the default host driver backed by real `systemctl`, `journalctl`, and `getent`. */
 export function createDefaultDevStandHostDriver(
   overrides: Partial<DevStandHostDriver> = {},
 ): DevStandHostDriver {
-  const policyDir = overrides.policyDir ?? DEFAULT_POLICY_DIR;
+  const policyDir =
+    overrides.policyDir ?? rootedDefaultPath('etc/stitchdevkit', DEFAULT_POLICY_DIR);
+  const systemdUnitDir =
+    overrides.systemdUnitDir ??
+    rootedDefaultPath('etc/systemd/system', DEFAULT_SYSTEMD_UNIT_DIR);
+  const stateRoot =
+    overrides.stateRoot ??
+    rootedDefaultPath('var/lib/stitchdevkit/apps', DEFAULT_STATE_ROOT);
+  const which = overrides.which ?? ((name: string) => Bun.which(name));
+  const whichAll: (name: string) => readonly string[] =
+    overrides.whichAll ??
+    (overrides.which !== undefined
+      ? (name) => {
+          const found = which(name);
+          return found !== null ? [found] : [];
+        }
+      : (name) => {
+          const scanned = scanPathForExecutables(name, Bun.env.PATH);
+          if (scanned.length > 0) return scanned;
+          const found = which(name);
+          return found !== null ? [found] : [];
+        });
   const runSystemctl: DevStandHostDriver['runSystemctl'] =
     overrides.runSystemctl ??
     (async (args, options) =>
@@ -177,14 +207,18 @@ export function createDefaultDevStandHostDriver(
 
   return {
     platform: overrides.platform ?? process.platform,
-    systemdUnitDir: overrides.systemdUnitDir ?? DEFAULT_SYSTEMD_UNIT_DIR,
+    systemdUnitDir,
     vendorUnitDirs: overrides.vendorUnitDirs ?? DEFAULT_VENDOR_UNIT_DIRS,
     policyDir,
-    stateRoot: overrides.stateRoot ?? DEFAULT_STATE_ROOT,
+    stateRoot,
     effectiveUid:
       overrides.effectiveUid ??
       (() => (typeof process.geteuid === 'function' ? process.geteuid() : null)),
-    which: overrides.which ?? ((name) => Bun.which(name)),
+    which,
+    whichAll,
+    ...(overrides.repoOwnerUid !== undefined
+      ? { repoOwnerUid: overrides.repoOwnerUid }
+      : {}),
     lookupPasswd: overrides.lookupPasswd ?? lookupPosixPasswd,
     lookupGroup: overrides.lookupGroup ?? lookupPosixGroup,
     previewIdentity:
@@ -283,6 +317,7 @@ export async function resolveDevStandIdentity(input: {
   user?: string;
   group?: string;
   allowRoot?: boolean;
+  allowRootOnReadOnly?: boolean;
 }): Promise<DevStandResolvedIdentity> {
   if (input.driver.platform !== 'linux') {
     const preview = input.driver.previewIdentity();
@@ -307,19 +342,22 @@ export async function resolveDevStandIdentity(input: {
       );
     }
   } else {
-    const repoStat = await stat(input.canonicalRepoRoot);
-    if (repoStat.uid === 0 && !input.allowRoot) {
+    const ownerUid =
+      input.driver.repoOwnerUid !== undefined
+        ? await input.driver.repoOwnerUid(input.canonicalRepoRoot)
+        : (await stat(input.canonicalRepoRoot)).uid;
+    if (ownerUid === 0 && !input.allowRoot && !input.allowRootOnReadOnly) {
       throw new DevStandRunnerRefusal(
         'dev-stand-root-user-refused',
         `repository "${input.canonicalRepoRoot}" is owned by root (uid 0); pass --user <account> or --allow-root explicitly to run DEV services as root`,
       );
     }
     try {
-      passwd = await input.driver.lookupPasswd(repoStat.uid);
+      passwd = await input.driver.lookupPasswd(ownerUid);
     } catch (error) {
       throw new DevStandRunnerRefusal(
         'dev-stand-identity-invalid',
-        `POSIX owner uid=${repoStat.uid} of "${input.canonicalRepoRoot}" could not be resolved`,
+        `POSIX owner uid=${ownerUid} of "${input.canonicalRepoRoot}" could not be resolved`,
         { cause: error },
       );
     }

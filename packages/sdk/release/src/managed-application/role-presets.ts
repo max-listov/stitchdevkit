@@ -1,20 +1,32 @@
 import { z } from 'zod';
 import { AbsolutePathSchema } from '../../../src/absolute-path.ts';
+import { isNextjsBinaryPath } from '../../../src/nextjs-runtime-policy.ts';
 import type { ReleaseProbe } from '../contract/adapters.ts';
 import { ManagedBootProbeSchema } from '../contract/boot-probe.ts';
 import { normalizePosixPath, RelativePathSchema } from '../contract/paths.ts';
 import { isReleaseProbe } from '../contract/project-capability-guards.ts';
 import {
+  CanonicalProcessLogsSchema,
+  ProcessRestartPolicySchema,
+} from '../contract/release-process.ts';
+import {
   type StopExitPolicy,
   StopExitPolicySchema,
 } from '../contract/stop-exit-policy.ts';
+import { StopTimeoutMsSchema } from '../contract/stop-timeout.ts';
 import { createTelegramProbe } from '../probes/telegram.ts';
-import { type ApplicationRole, ApplicationRoleSchema } from './application-role.ts';
+import {
+  type ApplicationRole,
+  ApplicationRoleResourceBudgetSchema,
+  ApplicationRoleSchema,
+  ExclusiveResourceSchema,
+} from './application-role.ts';
 import {
   ApplicationRoleScriptsSchema,
   CanonicalRuntimeStatePathSchema,
   portLikeRoleArguments,
 } from './managed-application-role-components.ts';
+import { ManagedApplicationResourceLimitsSchema } from './managed-application-universal-gates.ts';
 
 const IdentifierSchema = z.string().regex(/^[a-z0-9-]+$/);
 const EnvironmentNameSchema = z.string().regex(/^[A-Z][A-Z0-9_]*$/);
@@ -32,10 +44,6 @@ const HttpUrlSchema = z.url().refine(
   },
   { error: 'Expected an HTTP(S) URL' },
 );
-const RoleResourceBudgetSchema = z.strictObject({
-  memoryMb: z.number().int().positive(),
-  cpuPercent: z.number().positive().max(100),
-});
 const RoleProbeListSchema = z.array(
   z.custom<ReleaseProbe>(isReleaseProbe, { error: 'role probe is invalid' }),
 );
@@ -83,17 +91,61 @@ const CommonRoleFields = {
   cwd: RelativePathSchema.optional(),
   scripts: ApplicationRoleScriptsSchema.optional(),
   interpreter: AbsolutePathSchema.optional(),
-  interpreterArgs: z.array(z.string()).max(256).optional(),
+  interpreterArgs: z
+    .array(z.string().refine((value) => !/[\0\r\n]/.test(value)))
+    .max(256)
+    .optional(),
   args: z.array(z.string()).optional(),
   environment: z.record(EnvironmentNameSchema, z.string()).optional(),
-  resourceBudget: RoleResourceBudgetSchema.optional(),
+  statePathsEnv: z.record(EnvironmentNameSchema, AbsolutePathSchema).optional(),
+  stopTimeoutMs: StopTimeoutMsSchema.optional(),
+  restart: ProcessRestartPolicySchema.optional(),
+  logs: CanonicalProcessLogsSchema.optional(),
+  resourceLimits: ManagedApplicationResourceLimitsSchema.optional(),
+  resourceBudget: ApplicationRoleResourceBudgetSchema.optional(),
   unit: ServiceUnitSchema.optional(),
   processName: z.string().min(1).optional(),
   runtimeStatePaths: z.array(CanonicalRuntimeStatePathSchema).optional(),
   dependsOn: z.array(IdentifierSchema).optional(),
   componentDependencies: z.array(IdentifierSchema).optional(),
   probes: RoleProbeListSchema.optional(),
+  componentProbes: z.array(IdentifierSchema).optional(),
 };
+
+function commonRoleForwardFields(parsed: z.infer<z.ZodObject<typeof CommonRoleFields>>) {
+  return {
+    ...(parsed.interpreter !== undefined ? { interpreter: parsed.interpreter } : {}),
+    ...(parsed.interpreterArgs !== undefined
+      ? { interpreterArgs: [...parsed.interpreterArgs] }
+      : {}),
+    ...(parsed.environment !== undefined
+      ? { environment: { ...parsed.environment } }
+      : {}),
+    ...(parsed.statePathsEnv !== undefined
+      ? { statePathsEnv: { ...parsed.statePathsEnv } }
+      : {}),
+    ...(parsed.stopTimeoutMs !== undefined
+      ? { stopTimeoutMs: parsed.stopTimeoutMs }
+      : {}),
+    ...(parsed.restart !== undefined ? { restart: { ...parsed.restart } } : {}),
+    ...(parsed.logs !== undefined ? { logs: { ...parsed.logs } } : {}),
+    ...(parsed.resourceLimits !== undefined
+      ? { resourceLimits: parsed.resourceLimits }
+      : {}),
+    ...(parsed.resourceBudget !== undefined
+      ? { resourceBudget: parsed.resourceBudget }
+      : {}),
+    ...(parsed.unit !== undefined ? { unit: parsed.unit } : {}),
+    ...(parsed.processName !== undefined ? { processName: parsed.processName } : {}),
+    ...(parsed.dependsOn !== undefined ? { dependsOn: [...parsed.dependsOn] } : {}),
+    ...(parsed.componentDependencies !== undefined
+      ? { componentDependencies: [...parsed.componentDependencies] }
+      : {}),
+    ...(parsed.componentProbes !== undefined
+      ? { componentProbes: [...parsed.componentProbes] }
+      : {}),
+  };
+}
 
 export const BunApiRoleInputSchema = z
   .strictObject({
@@ -102,9 +154,43 @@ export const BunApiRoleInputSchema = z
     portEnvironmentName: EnvironmentNameSchema.default('PORT'),
     healthPath: HealthPathSchema.default('/health'),
     readinessTimeoutMs: BootProbeTimeoutSchema.default(DEFAULT_BOOT_PROBE_TIMEOUT_MS),
+    mode: z.enum(['pm2', 'systemd']).optional(),
+    exclusive: ExclusiveResourceSchema.optional(),
+    exclusiveResource: ExclusiveResourceSchema.shape.resource.optional(),
     stopExitPolicy: StopExitPolicySchema.optional(),
   })
   .superRefine((value, context) => {
+    const mode = value.mode ?? (value.unit !== undefined ? 'systemd' : 'pm2');
+    if (value.exclusive !== undefined && value.exclusiveResource !== undefined) {
+      context.addIssue({
+        code: 'custom',
+        path: ['exclusive'],
+        message: `bunApiRole ${value.id} accepts exclusive or exclusiveResource, not both`,
+      });
+    }
+    if (mode === 'systemd') {
+      if (value.stopExitPolicy !== undefined) {
+        context.addIssue({
+          code: 'custom',
+          path: ['stopExitPolicy'],
+          message: `bunApiRole ${value.id} cannot declare stopExitPolicy under systemd`,
+        });
+      }
+      if (value.exclusive?.stopExit !== undefined) {
+        context.addIssue({
+          code: 'custom',
+          path: ['exclusive', 'stopExit'],
+          message: `bunApiRole ${value.id} cannot declare exclusive.stopExit under systemd`,
+        });
+      }
+      if (value.restart !== undefined) {
+        context.addIssue({
+          code: 'custom',
+          path: ['restart'],
+          message: `bunApiRole ${value.id} cannot declare restart under systemd`,
+        });
+      }
+    }
     if (value.args !== undefined) {
       const carried = portLikeRoleArguments(value.args);
       if (carried.length > 0) {
@@ -120,6 +206,7 @@ export type BunApiRoleInput = z.infer<typeof BunApiRoleInputSchema>;
 
 /**
  * Compositional preset for a Bun API role with loopback HTTP `/health` readiness,
+ * optional exclusive resource ownership (e.g. combined HTTP + Telegram polling),
  * selective per-role `inputs`/`outputs` (`<dir>/dist`) and package scripts.
  */
 export function bunApiRole(
@@ -127,6 +214,26 @@ export function bunApiRole(
 ): ApplicationRole {
   const parsed = BunApiRoleInputSchema.parse(input);
   const dir = normalizeRoleDir(parsed.dir);
+  const mode = parsed.mode ?? (parsed.unit !== undefined ? 'systemd' : 'pm2');
+  const exclusive =
+    parsed.exclusive !== undefined
+      ? mode === 'pm2'
+        ? {
+            resource: parsed.exclusive.resource,
+            stopExit:
+              parsed.exclusive.stopExit ??
+              parsed.stopExitPolicy ??
+              DEFAULT_SIGNAL_STOP_EXIT_POLICY,
+          }
+        : { resource: parsed.exclusive.resource }
+      : parsed.exclusiveResource !== undefined
+        ? mode === 'pm2'
+          ? {
+              resource: parsed.exclusiveResource,
+              stopExit: parsed.stopExitPolicy ?? DEFAULT_SIGNAL_STOP_EXIT_POLICY,
+            }
+          : { resource: parsed.exclusiveResource }
+        : undefined;
   return ApplicationRoleSchema.parse({
     id: parsed.id,
     entrypoint: parsed.entrypoint ?? joinRolePath(dir, 'dist/index.js'),
@@ -141,28 +248,14 @@ export function bunApiRole(
     inputs: parsed.inputs ?? defaultRoleInputs(dir),
     outputs: parsed.outputs ?? [joinRolePath(dir, 'dist')],
     scripts: parsed.scripts ?? { ...DEFAULT_ROLE_SCRIPTS },
-    ...(parsed.interpreter !== undefined ? { interpreter: parsed.interpreter } : {}),
-    ...(parsed.interpreterArgs !== undefined
-      ? { interpreterArgs: [...parsed.interpreterArgs] }
-      : {}),
+    ...commonRoleForwardFields(parsed),
     ...(parsed.args !== undefined ? { args: [...parsed.args] } : {}),
-    ...(parsed.environment !== undefined
-      ? { environment: { ...parsed.environment } }
-      : {}),
     ...(parsed.stopExitPolicy !== undefined
       ? { stopExitPolicy: parsed.stopExitPolicy }
       : {}),
-    ...(parsed.resourceBudget !== undefined
-      ? { resourceBudget: parsed.resourceBudget }
-      : {}),
-    ...(parsed.unit !== undefined ? { unit: parsed.unit } : {}),
-    ...(parsed.processName !== undefined ? { processName: parsed.processName } : {}),
+    ...(exclusive !== undefined ? { exclusive } : {}),
     ...(parsed.runtimeStatePaths !== undefined
       ? { runtimeStatePaths: [...parsed.runtimeStatePaths] }
-      : {}),
-    ...(parsed.dependsOn !== undefined ? { dependsOn: [...parsed.dependsOn] } : {}),
-    ...(parsed.componentDependencies !== undefined
-      ? { componentDependencies: [...parsed.componentDependencies] }
       : {}),
     ...(parsed.probes !== undefined ? { probes: [...parsed.probes] } : {}),
   });
@@ -176,16 +269,27 @@ export const NextAppRoleInputSchema = z
     healthPath: HealthPathSchema.default('/api/health'),
     readinessTimeoutMs: BootProbeTimeoutSchema.default(DEFAULT_BOOT_PROBE_TIMEOUT_MS),
     mode: z.enum(['pm2', 'systemd']).optional(),
+    /** Use Next.js `output: 'standalone'` (`<dir>/.next/standalone/server.js`) instead of `next start`. */
+    standalone: z.boolean().optional(),
     stopExitPolicy: StopExitPolicySchema.optional(),
   })
   .superRefine((value, context) => {
     const mode = value.mode ?? (value.unit !== undefined ? 'systemd' : 'pm2');
-    if (mode === 'systemd' && value.stopExitPolicy !== undefined) {
-      context.addIssue({
-        code: 'custom',
-        path: ['stopExitPolicy'],
-        message: `nextAppRole ${value.id} cannot declare stopExitPolicy under systemd`,
-      });
+    if (mode === 'systemd') {
+      if (value.stopExitPolicy !== undefined) {
+        context.addIssue({
+          code: 'custom',
+          path: ['stopExitPolicy'],
+          message: `nextAppRole ${value.id} cannot declare stopExitPolicy under systemd`,
+        });
+      }
+      if (value.restart !== undefined) {
+        context.addIssue({
+          code: 'custom',
+          path: ['restart'],
+          message: `nextAppRole ${value.id} cannot declare restart under systemd`,
+        });
+      }
     }
     if (value.args !== undefined) {
       const carried = portLikeRoleArguments(value.args);
@@ -201,9 +305,18 @@ export const NextAppRoleInputSchema = z
 export type NextAppRoleInput = z.infer<typeof NextAppRoleInputSchema>;
 
 /**
- * Compositional preset for a Next.js SSR role with `.next/cache` and
- * `.next/server/route-cache` runtime state symlinks, selective `.next` outputs,
- * loopback HTTP health probe and PM2 signal-exit policy `[130, 143]` (omitted under systemd).
+ * Compositional preset for a Next.js SSR role.
+ *
+ * Defaults to standard `next start` (`<dir>/node_modules/.bin/next` with `args: ['start']` and
+ * `outputs: ['<dir>/.next']`, suitable for `buildSite: 'node'`). Set `standalone: true` for
+ * `output: 'standalone'` (`<dir>/.next/standalone/server.js`, required for producer-built
+ * `portable-artifact` releases), or pass an explicit `entrypoint` (such as `node_modules/.bin/next`
+ * for hoisted workspaces or a repository launcher script under `scripts/`).
+ *
+ * Defaults `runtimeStatePaths` to `[<dir>/.next/cache, <dir>/.next/server/route-cache]`. Passing
+ * `runtimeStatePaths` explicitly replaces that default (for example to scope granular subpaths
+ * like `.next/cache/images` alongside `buildCaches`); include `<dir>/.next/server/route-cache`
+ * when overriding so Next.js route-cache writes stay outside sealed outputs.
  */
 export function nextAppRole(
   input: z.input<typeof NextAppRoleInputSchema>,
@@ -211,16 +324,28 @@ export function nextAppRole(
   const parsed = NextAppRoleInputSchema.parse(input);
   const dir = normalizeRoleDir(parsed.dir);
   const mode = parsed.mode ?? (parsed.unit !== undefined ? 'systemd' : 'pm2');
-  const runtimeStatePaths = [
-    ...new Set([
-      joinRolePath(dir, '.next/cache'),
-      joinRolePath(dir, '.next/server/route-cache'),
-      ...(parsed.runtimeStatePaths ?? []),
-    ]),
-  ];
+  const standalone = parsed.standalone === true;
+  const entrypoint =
+    parsed.entrypoint ??
+    (standalone
+      ? joinRolePath(dir, '.next/standalone/server.js')
+      : joinRolePath(dir, 'node_modules/.bin/next'));
+  const normalizedEntrypoint =
+    parsed.entrypoint === undefined ? undefined : normalizePosixPath(parsed.entrypoint);
+  const args =
+    parsed.args !== undefined
+      ? [...parsed.args]
+      : !standalone &&
+          (normalizedEntrypoint === undefined || isNextjsBinaryPath(normalizedEntrypoint))
+        ? ['start']
+        : undefined;
+  const runtimeStatePaths =
+    parsed.runtimeStatePaths !== undefined
+      ? [...new Set(parsed.runtimeStatePaths)]
+      : [joinRolePath(dir, '.next/cache'), joinRolePath(dir, '.next/server/route-cache')];
   return ApplicationRoleSchema.parse({
     id: parsed.id,
-    entrypoint: parsed.entrypoint ?? joinRolePath(dir, '.next/standalone/server.js'),
+    entrypoint,
     portEnvironmentName: parsed.portEnvironmentName,
     readiness: {
       kind: 'http',
@@ -233,25 +358,10 @@ export function nextAppRole(
     outputs: parsed.outputs ?? [joinRolePath(dir, '.next')],
     scripts: parsed.scripts ?? { ...DEFAULT_ROLE_SCRIPTS },
     runtimeStatePaths,
+    ...commonRoleForwardFields(parsed),
+    ...(args !== undefined ? { args } : {}),
     ...(mode === 'pm2'
       ? { stopExitPolicy: parsed.stopExitPolicy ?? DEFAULT_SIGNAL_STOP_EXIT_POLICY }
-      : {}),
-    ...(parsed.interpreter !== undefined ? { interpreter: parsed.interpreter } : {}),
-    ...(parsed.interpreterArgs !== undefined
-      ? { interpreterArgs: [...parsed.interpreterArgs] }
-      : {}),
-    ...(parsed.args !== undefined ? { args: [...parsed.args] } : {}),
-    ...(parsed.environment !== undefined
-      ? { environment: { ...parsed.environment } }
-      : {}),
-    ...(parsed.resourceBudget !== undefined
-      ? { resourceBudget: parsed.resourceBudget }
-      : {}),
-    ...(parsed.unit !== undefined ? { unit: parsed.unit } : {}),
-    ...(parsed.processName !== undefined ? { processName: parsed.processName } : {}),
-    ...(parsed.dependsOn !== undefined ? { dependsOn: [...parsed.dependsOn] } : {}),
-    ...(parsed.componentDependencies !== undefined
-      ? { componentDependencies: [...parsed.componentDependencies] }
       : {}),
     ...(parsed.probes !== undefined ? { probes: [...parsed.probes] } : {}),
   });
@@ -265,10 +375,7 @@ export const TelegramBotRoleInputSchema = z
     apiRootEnv: EnvironmentNameSchema.optional(),
     probeRequirement: z.enum(['required', 'optional']).default('required'),
     mode: z.enum(['pm2', 'systemd']).optional(),
-    exclusiveResource: z
-      .string()
-      .regex(/^[a-z0-9][a-z0-9:._-]{0,63}$/)
-      .optional(),
+    exclusiveResource: ExclusiveResourceSchema.shape.resource.optional(),
     stopExitPolicy: StopExitPolicySchema.optional(),
     readiness: ManagedBootProbeSchema.optional(),
   })
@@ -288,12 +395,21 @@ export const TelegramBotRoleInputSchema = z
       });
     }
     const mode = value.mode ?? (value.unit !== undefined ? 'systemd' : 'pm2');
-    if (mode === 'systemd' && value.stopExitPolicy !== undefined) {
-      context.addIssue({
-        code: 'custom',
-        path: ['stopExitPolicy'],
-        message: `telegramBotRole ${value.id} cannot declare stopExitPolicy under systemd`,
-      });
+    if (mode === 'systemd') {
+      if (value.stopExitPolicy !== undefined) {
+        context.addIssue({
+          code: 'custom',
+          path: ['stopExitPolicy'],
+          message: `telegramBotRole ${value.id} cannot declare stopExitPolicy under systemd`,
+        });
+      }
+      if (value.restart !== undefined) {
+        context.addIssue({
+          code: 'custom',
+          path: ['restart'],
+          message: `telegramBotRole ${value.id} cannot declare restart under systemd`,
+        });
+      }
     }
   });
 export type TelegramBotRoleInput = z.infer<typeof TelegramBotRoleInputSchema>;
@@ -337,26 +453,11 @@ export function telegramBotRole(
           }
         : { resource },
     probes: [telegramProbe, ...(parsed.probes ?? [])],
-    ...(parsed.readiness !== undefined ? { readiness: parsed.readiness } : {}),
-    ...(parsed.interpreter !== undefined ? { interpreter: parsed.interpreter } : {}),
-    ...(parsed.interpreterArgs !== undefined
-      ? { interpreterArgs: [...parsed.interpreterArgs] }
-      : {}),
+    ...commonRoleForwardFields(parsed),
     ...(parsed.args !== undefined ? { args: [...parsed.args] } : {}),
-    ...(parsed.environment !== undefined
-      ? { environment: { ...parsed.environment } }
-      : {}),
-    ...(parsed.resourceBudget !== undefined
-      ? { resourceBudget: parsed.resourceBudget }
-      : {}),
-    ...(parsed.unit !== undefined ? { unit: parsed.unit } : {}),
-    ...(parsed.processName !== undefined ? { processName: parsed.processName } : {}),
+    ...(parsed.readiness !== undefined ? { readiness: parsed.readiness } : {}),
     ...(parsed.runtimeStatePaths !== undefined
       ? { runtimeStatePaths: [...parsed.runtimeStatePaths] }
-      : {}),
-    ...(parsed.dependsOn !== undefined ? { dependsOn: [...parsed.dependsOn] } : {}),
-    ...(parsed.componentDependencies !== undefined
-      ? { componentDependencies: [...parsed.componentDependencies] }
       : {}),
   });
 }

@@ -144,6 +144,8 @@ export interface RoleComponentBoundary {
   scripts?: ApplicationRoleScripts | undefined;
   componentDependencies?: readonly string[] | undefined;
   packageRoot?: string | undefined;
+  resourceLimits?: unknown;
+  componentProbes?: readonly string[] | undefined;
 }
 
 const canonicalRelative = (value: string) =>
@@ -185,6 +187,18 @@ export function roleComponentRefusals(input: {
         refusals.push({
           path: ['roles', index, 'scripts'],
           message: `role ${role.id} declares scripts without per-role inputs and outputs`,
+        });
+      }
+      if (role.resourceLimits !== undefined) {
+        refusals.push({
+          path: ['roles', index, 'resourceLimits'],
+          message: `role ${role.id} declares resourceLimits without per-role inputs and outputs`,
+        });
+      }
+      if (role.componentProbes && role.componentProbes.length > 0) {
+        refusals.push({
+          path: ['roles', index, 'componentProbes'],
+          message: `role ${role.id} declares componentProbes without per-role inputs and outputs`,
         });
       }
     });
@@ -301,6 +315,8 @@ export interface RoleLaunchCheckInput {
   args?: readonly string[] | undefined;
   runtimeStatePaths?: readonly string[] | undefined;
   stopExitPolicy?: unknown;
+  restart?: unknown;
+  interpreter?: string | undefined;
   interpreterArgs?: readonly string[] | undefined;
 }
 
@@ -312,18 +328,6 @@ export function roleLaunchAndBoundaryRefusals(input: {
 }): RoleValidationRefusal[] {
   const refusals: RoleValidationRefusal[] = [];
   for (const role of input.roles) {
-    const allowedOutputs = role.outputs ?? input.outputs;
-    if (
-      !allowedOutputs.some(
-        (output) =>
-          role.entrypoint === output || role.entrypoint.startsWith(`${output}/`),
-      )
-    ) {
-      refusals.push({
-        path: ['roles'],
-        message: `role ${role.id} has an entrypoint outside every declared output`,
-      });
-    }
     if (role.portEnvironmentName !== undefined && role.args !== undefined) {
       const carried = portLikeRoleArguments(role.args);
       if (carried.length > 0) {
@@ -343,6 +347,16 @@ export function roleLaunchAndBoundaryRefusals(input: {
         }
       }
     }
+    if (
+      input.supervision === 'pm2' &&
+      role.interpreterArgs !== undefined &&
+      role.interpreter === undefined
+    ) {
+      refusals.push({
+        path: ['roles'],
+        message: `role ${role.id} declares interpreterArgs without interpreter`,
+      });
+    }
     if (input.supervision === 'systemd') {
       if (role.stopExitPolicy !== undefined) {
         refusals.push({
@@ -350,10 +364,10 @@ export function roleLaunchAndBoundaryRefusals(input: {
           message: `role ${role.id} declares stopExitPolicy, which is a PM2 stop contract; systemd owns its unit exit policy`,
         });
       }
-      if (role.interpreterArgs !== undefined) {
+      if (role.restart !== undefined) {
         refusals.push({
           path: ['roles'],
-          message: `role ${role.id} declares interpreterArgs, which is a PM2 declaration; systemd units state their own launcher arguments`,
+          message: `role ${role.id} declares restart, which is a PM2 restart policy; systemd units use runtime.policy.restart`,
         });
       }
     }
@@ -369,6 +383,13 @@ export interface RoleComponentInput {
   outputs: readonly string[];
   scripts?: ApplicationRoleScripts | undefined;
   componentDependencies?: readonly string[] | undefined;
+  resourceLimits?:
+    | {
+        gates?: z.infer<typeof BuildResourceLimitsSchema> | undefined;
+        builds?: z.infer<typeof BuildResourceLimitsSchema> | undefined;
+      }
+    | undefined;
+  probes?: readonly string[] | undefined;
 }
 
 /** Build one selective component and its build/gate commands per role. */
@@ -385,15 +406,18 @@ export function managedApplicationRoleComponents(input: {
 }) {
   const gates: Record<string, ReleaseGateCommand> = {};
   const builds: Record<string, ReleaseBuildCommand> = {};
-  const gateLimits = input.resourceLimits?.gates
-    ? { buildResourceLimits: input.resourceLimits.gates }
-    : {};
   const gateExecution = input.gateExecution ? { execution: input.gateExecution } : {};
-  const buildLimits = input.resourceLimits?.builds
-    ? { buildResourceLimits: input.resourceLimits.builds }
-    : {};
 
   const components = input.roles.map((role) => {
+    const effectiveGateLimits = role.resourceLimits?.gates ?? input.resourceLimits?.gates;
+    const effectiveBuildLimits =
+      role.resourceLimits?.builds ?? input.resourceLimits?.builds;
+    const gateLimits = effectiveGateLimits
+      ? { buildResourceLimits: effectiveGateLimits }
+      : {};
+    const buildLimits = effectiveBuildLimits
+      ? { buildResourceLimits: effectiveBuildLimits }
+      : {};
     const cwd = role.packageRoot ?? input.applicationPackageRoot;
     const dependencies = [
       ...new Set([
@@ -428,7 +452,7 @@ export function managedApplicationRoleComponents(input: {
       dependsOn: dependencies.map(partBuildId),
       ...buildLimits,
     };
-    const probes: string[] = [];
+    const probes = [...new Set(role.probes ?? [])].sort();
     return {
       id: role.id,
       inputs: [...role.inputs],

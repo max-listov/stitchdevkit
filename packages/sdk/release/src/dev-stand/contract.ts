@@ -34,35 +34,39 @@ const FORBIDDEN_SHELL_EXECUTABLES: ReadonlySet<string> = new Set([
   'env',
 ]);
 
+/** Schema of typed refusal codes produced by the DEV stand declaration, reconciler, and CLI. */
+export const DevStandRefusalCodeSchema = z.enum([
+  'dev-stand-declaration-missing',
+  'dev-stand-declaration-invalid',
+  'dev-stand-devkit-mismatch',
+  'dev-stand-linux-required',
+  'dev-stand-root-required',
+  'dev-stand-root-user-refused',
+  'dev-stand-identity-invalid',
+  'dev-stand-ownership-refused',
+  'dev-stand-unit-shadows-host-unit',
+  'dev-stand-env-file-unsafe',
+  'dev-stand-executable-unsafe',
+  'dev-stand-policy-refused',
+  'dev-stand-unknown-role',
+  'dev-stand-paused-by-run',
+  'dev-stand-dependency-refused',
+  'dev-stand-readiness-failed',
+  'dev-stand-command-failed',
+  'dev-stand-args-invalid',
+]);
+
 /** Typed refusal codes produced by the DEV stand declaration, reconciler, and CLI. */
-export type DevStandRefusalCode =
-  | 'dev-stand-declaration-missing'
-  | 'dev-stand-declaration-invalid'
-  | 'dev-stand-devkit-mismatch'
-  | 'dev-stand-linux-required'
-  | 'dev-stand-root-required'
-  | 'dev-stand-root-user-refused'
-  | 'dev-stand-identity-invalid'
-  | 'dev-stand-ownership-refused'
-  | 'dev-stand-unit-shadows-host-unit'
-  | 'dev-stand-env-file-unsafe'
-  | 'dev-stand-executable-unsafe'
-  | 'dev-stand-policy-refused'
-  | 'dev-stand-unknown-role'
-  | 'dev-stand-paused-by-run'
-  | 'dev-stand-dependency-refused'
-  | 'dev-stand-readiness-failed'
-  | 'dev-stand-command-failed'
-  | 'dev-stand-args-invalid';
+export type DevStandRefusalCode = z.infer<typeof DevStandRefusalCodeSchema>;
 
 /** Structured failure thrown when a DEV stand operation refuses fail-closed. */
 export class DevStandRunnerRefusal extends Error {
   constructor(
     readonly code: DevStandRefusalCode,
     message: string,
-    options?: { cause?: unknown },
+    options?: { cause?: unknown; preserveMessage?: boolean },
   ) {
-    super(`${code}: ${message}`, options);
+    super(options?.preserveMessage ? message : `${code}: ${message}`, options);
     this.name = 'DevStandRunnerRefusal';
   }
 }

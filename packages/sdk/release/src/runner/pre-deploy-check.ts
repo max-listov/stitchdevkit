@@ -116,22 +116,32 @@ export async function runPreDeployChecks(
         announce(
           `⚠ ${process.name} declares no stopTimeoutMs: PM2 kills it ${PM2_DEFAULT_STOP_TIMEOUT_MS} ms after the stop signal; declare the window it needs to drain`,
         );
+  const systemdBindings =
+    config.project.processSupervisor.runtimeBindings?.kind === 'systemd'
+      ? config.project.processSupervisor.runtimeBindings.processes
+      : undefined;
   const nextjsPolicy = inspectNextjsRuntimePolicy({
     supervisorId: config.project.processSupervisor.id,
-    processes: config.project.processes.map((process) => ({
-      name: process.name,
-      executable: process.executable,
-      ...(process.interpreter === undefined ? {} : { interpreter: process.interpreter }),
-      ...(process.interpreterArgs === undefined
-        ? {}
-        : { interpreterArgs: process.interpreterArgs }),
-      ...(process.args === undefined ? {} : { args: process.args }),
-      outputs: process.outputs,
-      runtimeStatePaths: process.runtimeStatePaths,
-      ...(process.stopExitPolicy === undefined
-        ? {}
-        : { stopExitPolicy: process.stopExitPolicy }),
-    })),
+    processes: config.project.processes.map((process) => {
+      const boot = systemdBindings?.[process.name]?.boot;
+      const interpreter = process.interpreter ?? boot?.launcher;
+      const interpreterArgs = process.interpreterArgs ?? boot?.launcherArgs;
+      const args = process.args ?? boot?.args;
+      return {
+        name: process.name,
+        executable: process.executable,
+        ...(interpreter === undefined ? {} : { interpreter }),
+        ...(interpreterArgs === undefined
+          ? {}
+          : { interpreterArgs: [...interpreterArgs] }),
+        ...(args === undefined ? {} : { args: [...args] }),
+        outputs: process.outputs,
+        runtimeStatePaths: process.runtimeStatePaths,
+        ...(process.stopExitPolicy === undefined
+          ? {}
+          : { stopExitPolicy: process.stopExitPolicy }),
+      };
+    }),
   });
   for (const finding of nextjsPolicy.findings) announce(`⚠ ${finding.detail}`);
   const hasHttpSurface =

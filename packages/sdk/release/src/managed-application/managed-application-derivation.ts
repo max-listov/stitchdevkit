@@ -200,7 +200,14 @@ export function managedRuntimeDeclaration(
             processName: primary.processName,
           }
         : { mode: 'systemd', targetId: primary.id },
-    scripts: application.scripts,
+    scripts: {
+      check: application.scripts.check,
+      test: application.scripts.test,
+      build: application.scripts.build,
+      ...(application.scripts.lifecycle !== undefined
+        ? { lifecycle: application.scripts.lifecycle }
+        : {}),
+    },
     /* What this application's own gates and builds need, so the node is not asked
      * to reserve for them what its heaviest build would need. */
     ...(application.resourceLimits ? { resourceLimits: application.resourceLimits } : {}),
@@ -249,31 +256,40 @@ export function processSupervisor(
   const wireProjectId = deploymentProcessPrefix(application.id, observation);
   return createSystemdSupervisor({
     processes: Object.fromEntries(
-      roles.map((role) => [
-        role.processName,
-        {
-          unit: role.unit ?? runtime.unit,
-          boot: {
-            launcher: role.interpreter ?? runtime.launcher,
-            args: role.args ?? runtime.args,
-            user: runtime.user,
-            group: runtime.group,
-            policy: runtime.policy,
-            logLifecycle: runtime.logLifecycle ?? DEFAULT_MANAGED_LOG_LIFECYCLE,
-            nodeSockets: runtime.nodeSockets,
-            nodeDirectories: runtime.nodeDirectories,
-            wireServices: withWireKitProject(
-              runtime.wireServices
-                .filter(
-                  (service) => service.role === undefined || service.role === role.id,
-                )
-                .map(({ role: _role, ...service }) => service),
-              wireProjectId,
-            ),
-            probe: role.readiness ?? runtime.probe,
+      roles.map((role) => {
+        const effectiveLauncherArgs = role.interpreterArgs ?? runtime.launcherArgs ?? [];
+        return [
+          role.processName,
+          {
+            unit: role.unit ?? runtime.unit,
+            boot: {
+              launcher: role.interpreter ?? runtime.launcher,
+              ...(effectiveLauncherArgs.length > 0
+                ? { launcherArgs: [...effectiveLauncherArgs] }
+                : {}),
+              args: role.args ?? runtime.args,
+              user: runtime.user,
+              group: runtime.group,
+              policy: runtime.policy,
+              ...(role.stopTimeoutMs !== undefined
+                ? { stopTimeoutMs: role.stopTimeoutMs }
+                : {}),
+              logLifecycle: runtime.logLifecycle ?? DEFAULT_MANAGED_LOG_LIFECYCLE,
+              nodeSockets: runtime.nodeSockets,
+              nodeDirectories: runtime.nodeDirectories,
+              wireServices: withWireKitProject(
+                runtime.wireServices
+                  .filter(
+                    (service) => service.role === undefined || service.role === role.id,
+                  )
+                  .map(({ role: _role, ...service }) => service),
+                wireProjectId,
+              ),
+              probe: role.readiness ?? runtime.probe,
+            },
           },
-        },
-      ]),
+        ];
+      }),
     ),
     ...(systemdDriver ? { driver: systemdDriver } : {}),
     ...(systemdTargetBindingHandoff

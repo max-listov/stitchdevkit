@@ -3,6 +3,7 @@ import { readFile, readlink } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
 import { canonicalJson, GitShaSchema, orNullWhenAbsent } from '../../../src/index.ts';
+import { PortVariableKeySchema } from '../contract/port-variable.ts';
 import { ProductionRuntimeManifestSchema } from '../contract/runtime-manifest.ts';
 import { RUNTIME_MANIFEST_RELATIVE_PATH } from '../engine/owned-release-paths.ts';
 import {
@@ -171,7 +172,7 @@ export function parseDeclaredPorts(
       const [variable, port, ...rest] = entry.split('=');
       const declared = z
         .strictObject({
-          variable: z.string().regex(/^[A-Z][A-Z0-9_]*$/),
+          variable: PortVariableKeySchema,
           port: z.coerce.number().int().min(1).max(65_535),
         })
         .safeParse({ variable, port });

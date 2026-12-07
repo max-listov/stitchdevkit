@@ -7,8 +7,14 @@ import { statOrNull } from '../../../src/fs-presence.ts';
 import { loadOnDemand } from '../../../src/load-on-demand.ts';
 import { devkitPackageRoot } from '../../../src/package-root.ts';
 import {
+  compareSemanticVersions,
+  SemanticVersionSchema,
+} from '../../../src/semantic-version.ts';
+import {
   type DevStandDeclaration,
   DevStandDeclarationSchema,
+  type DevStandRefusalCode,
+  DevStandRefusalCodeSchema,
   DevStandRunnerRefusal,
   formatDevStandZodIssues,
 } from './contract.ts';
@@ -134,11 +140,43 @@ function extractDeclarationExport(loaded: unknown): unknown {
   return undefined;
 }
 
+function isCompiledHostSurface(packageRoot?: string): boolean {
+  const root = packageRoot ?? devkitPackageRoot;
+  return import.meta.url.includes('$bunfs') || root.includes('$bunfs');
+}
+
+function readForeignDevStandRefusal(
+  error: unknown,
+): { code: DevStandRefusalCode; error: Error } | null {
+  if (!(error instanceof Error) || error.name !== 'DevStandRunnerRefusal') return null;
+  if (!('code' in error) || typeof error.code !== 'string') return null;
+  const parsed = DevStandRefusalCodeSchema.safeParse(error.code);
+  if (!parsed.success) return null;
+  return { code: parsed.data, error };
+}
+
+async function readInstalledDevkitVersion(configFile: string): Promise<string | null> {
+  const manifest = await findInstalledDevkitManifest(path.dirname(configFile));
+  if (manifest === null) return null;
+  try {
+    const parsed = InstalledManifestSchema.safeParse(
+      JSON.parse(await readFile(manifest, 'utf8')),
+    );
+    if (!parsed.success) return null;
+    const version = SemanticVersionSchema.safeParse(parsed.data.version);
+    return version.success ? version.data : null;
+  } catch {
+    // tolerates: an unreadable local stitchdevkit manifest only omits the version upgrade hint.
+    return null;
+  }
+}
+
 /** Discover, verify DevKit installation alignment, dynamically load, and validate `devkit.dev.ts`. */
 export async function loadDevStandDeclaration(input: {
   cwd: string;
   configPath?: string;
   skipDevkitCheck?: boolean;
+  hostSurface?: boolean;
   packageRoot?: string;
   version?: string;
 }): Promise<LoadedDevStandDeclaration> {
@@ -146,7 +184,8 @@ export async function loadDevStandDeclaration(input: {
     cwd: input.cwd,
     ...(input.configPath !== undefined ? { configPath: input.configPath } : {}),
   });
-  if (!input.skipDevkitCheck) {
+  const hostSurface = input.hostSurface ?? isCompiledHostSurface(input.packageRoot);
+  if (!input.skipDevkitCheck && !hostSurface) {
     await verifyDevStandDevkitMatch({
       configFile: discovered.configFile,
       ...(input.packageRoot !== undefined ? { packageRoot: input.packageRoot } : {}),
@@ -159,6 +198,13 @@ export async function loadDevStandDeclaration(input: {
     loaded = await loadOnDemand(() => import(pathToFileURL(discovered.configFile).href));
   } catch (error) {
     if (error instanceof DevStandRunnerRefusal) throw error;
+    const foreign = readForeignDevStandRefusal(error);
+    if (foreign !== null) {
+      throw new DevStandRunnerRefusal(foreign.code, foreign.error.message, {
+        cause: foreign.error,
+        preserveMessage: true,
+      });
+    }
     throw new DevStandRunnerRefusal(
       'dev-stand-declaration-invalid',
       `failed to load ${discovered.configFile}: ${error instanceof Error ? error.message : String(error)}`,
@@ -175,9 +221,23 @@ export async function loadDevStandDeclaration(input: {
   }
   const parsed = DevStandDeclarationSchema.safeParse(candidate);
   if (!parsed.success) {
+    let versionHint = '';
+    if (hostSurface) {
+      const declaredVersion = await readInstalledDevkitVersion(discovered.configFile);
+      const runningVersion = SemanticVersionSchema.safeParse(
+        input.version ?? devkitVersion(),
+      );
+      if (
+        declaredVersion !== null &&
+        runningVersion.success &&
+        compareSemanticVersions(declaredVersion, runningVersion.data) > 0
+      ) {
+        versionHint = `; repository uses stitchdevkit ${declaredVersion} while global devkit-dev is ${runningVersion.data} — update the host surface with \`devkit update\` or run \`bun x devkit-dev\``;
+      }
+    }
     throw new DevStandRunnerRefusal(
       'dev-stand-declaration-invalid',
-      `${discovered.configFile} is not a valid DevStandDeclaration: ${formatDevStandZodIssues(parsed.error)}`,
+      `${discovered.configFile} is not a valid DevStandDeclaration: ${formatDevStandZodIssues(parsed.error)}${versionHint}`,
       { cause: parsed.error },
     );
   }

@@ -5,6 +5,7 @@ import {
   type ReleaseObservationIdentity,
   ReleaseObservationIdentitySchema,
 } from '../contract/observation.ts';
+import { PortVariableKeySchema } from '../contract/port-variable.ts';
 
 /**
  * Which deployment holds which port on this node.
@@ -25,8 +26,8 @@ export const DEFAULT_QUARANTINE_MS = 24 * 60 * 60 * 1_000;
 
 export const DeploymentReservationSchema = z.strictObject({
   identity: ReleaseObservationIdentitySchema,
-  /** The name the repository declared; the node supplies only the value. */
-  variable: z.string().regex(/^[A-Z][A-Z0-9_]*$/),
+  /** The port reservation key declared by the repository (`VARIABLE` or `<target>:VARIABLE`). */
+  variable: PortVariableKeySchema,
   port: z.number().int().min(1).max(65_535),
   assignedAt: UtcInstantSchema,
   /**

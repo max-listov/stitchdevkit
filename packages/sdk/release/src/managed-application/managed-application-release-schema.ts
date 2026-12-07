@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { BuildResourceLimitsSchema } from '../build/build-resource-limits.ts';
+import { AbsolutePathSchema } from '../../../src/absolute-path.ts';
 import type { ReleaseProbe } from '../contract/adapters.ts';
 import { type ManagedBootProbe, ManagedBootProbeSchema } from '../contract/boot-probe.ts';
 import { ManagedApplicationShutdownBudgetSchema } from '../contract/managed-application-runtime.ts';
@@ -7,7 +7,9 @@ import { ManagedLogLifecycleSchema } from '../contract/managed-log-lifecycle.ts'
 import { NodeDirectoryCapabilitySchema } from '../contract/node-directories.ts';
 import { NodeSocketCapabilitySchema } from '../contract/node-sockets.ts';
 import { RelativePathSchema } from '../contract/paths.ts';
+import { CanonicalProcessLogsSchema } from '../contract/release-process.ts';
 import { DeploymentRouteRoleSchema } from '../contract/routing.ts';
+import { RuntimeResourceBudgetSchema } from '../contract/runtime-manifest.ts';
 import {
   DEFAULT_SYSTEMD_START_LIMIT,
   SystemdManagedPolicySchema,
@@ -18,11 +20,13 @@ import {
 } from '../node/service/managed-application-wire-service.ts';
 import {
   ApplicationRoleSchema,
-  applicationRoleRefusals,
   ExclusiveResourceSchema,
-  exclusiveResourceRefusals,
   resolveApplicationRoles,
 } from './application-role.ts';
+import {
+  applicationRoleRefusals,
+  exclusiveResourceRefusals,
+} from './application-role-validation.ts';
 import {
   ManagedApplicationPartSchema,
   managedApplicationPartRefusals,
@@ -33,8 +37,14 @@ import {
   roleComponentRefusals,
   runtimeStatePathRefusals,
 } from './managed-application-role-components.ts';
+import {
+  ManagedApplicationResourceLimitsSchema,
+  ManagedApplicationUniversalGateSchema,
+  managedApplicationUniversalGateRefusals,
+} from './managed-application-universal-gates.ts';
 
 const IdentifierSchema = z.string().regex(/^[a-z0-9-]+$/);
+const EnvironmentNameSchema = z.string().regex(/^[A-Z][A-Z0-9_]*$/);
 
 /**
  * Where the application lives, when the application is the one who knows.
@@ -48,10 +58,7 @@ const RuntimeRootDeclarationSchema = z.string().startsWith('/').optional();
 
 const PackageScriptSchema = z.string().regex(/^[a-zA-Z0-9:_-]+$/);
 
-const ResourceBudgetSchema = z.strictObject({
-  memoryMb: z.number().int().positive(),
-  cpuPercent: z.number().positive().max(400),
-});
+const ResourceBudgetSchema = RuntimeResourceBudgetSchema;
 
 /*
  * Of a managed unit's policy, two fields have exactly one permitted value and the rest were the
@@ -72,11 +79,6 @@ const DEFAULT_MANAGED_APPLICATION_SHUTDOWN = {
   gracePeriodMs: 30_000,
   forceTimeoutMs: 5_000,
 } satisfies z.output<typeof ManagedApplicationShutdownBudgetSchema>;
-
-const ManagedApplicationResourceLimitsSchema = z.strictObject({
-  gates: BuildResourceLimitsSchema.optional(),
-  builds: BuildResourceLimitsSchema.optional(),
-});
 
 const FALLBACK_BOOT_PROBE: ManagedBootProbe = {
   kind: 'application-state',
@@ -111,9 +113,16 @@ export const ManagedApplicationReleaseDeclarationSchema = z
     scripts: z.strictObject({
       check: PackageScriptSchema,
       test: PackageScriptSchema,
-      lifecycle: PackageScriptSchema,
+      lifecycle: PackageScriptSchema.optional(),
       build: PackageScriptSchema,
     }),
+    /** Additional repository-wide gates that always run regardless of selective component impact. */
+    universalGates: z.array(ManagedApplicationUniversalGateSchema).optional(),
+    /**
+     * Explicit universal probe ids when selective probe ownership is enabled.
+     * Absent keeps every probe universal (default).
+     */
+    universalProbes: z.array(IdentifierSchema).min(1).optional(),
     /**
      * What the application's own gates and builds need, measured by whoever owns
      * them. Without it every managed application is admitted against the node's
@@ -127,6 +136,7 @@ export const ManagedApplicationReleaseDeclarationSchema = z
         mode: z.literal('pm2'),
         runtimeRoot: RuntimeRootDeclarationSchema,
         environmentFile: z.string().startsWith('/'),
+        wireServices: z.array(ManagedWireServiceSchema).max(8).optional(),
       }),
       z.strictObject({
         mode: z.literal('systemd'),
@@ -137,6 +147,11 @@ export const ManagedApplicationReleaseDeclarationSchema = z
           .regex(/^[A-Za-z0-9][A-Za-z0-9_.@:-]*\.service$/)
           .optional(),
         launcher: z.string().startsWith('/'),
+        /** Arguments passed to `launcher` before the entrypoint (for example `['--bun']`). */
+        launcherArgs: z
+          .array(z.string().refine((value) => !/[\0\r\n]/.test(value)))
+          .max(256)
+          .optional(),
         args: z.array(z.string()).default([]),
         user: z.string().regex(/^[A-Za-z_][A-Za-z0-9_-]*$/),
         group: z.string().regex(/^[A-Za-z_][A-Za-z0-9_-]*$/),
@@ -182,7 +197,11 @@ export const ManagedApplicationReleaseDeclarationSchema = z
      * real application has had all along.
      */
     roles: z.array(ApplicationRoleSchema).default([]),
-    stateRootEnvironment: z.array(z.string().regex(/^[A-Z][A-Z0-9_]*$/)).default([]),
+    stateRootEnvironment: z.array(EnvironmentNameSchema).default([]),
+    /** Explicit existing absolute state paths exported as environment variables for application processes. */
+    statePathsEnv: z.record(EnvironmentNameSchema, AbsolutePathSchema).optional(),
+    /** Custom relative log file paths for the single-role shorthand; multi-role apps declare `logs` on each role. */
+    logs: CanonicalProcessLogsSchema.optional(),
     stateExporter: z
       .enum(['stitchkit-application-snapshot/v1', 'stitchkit-managed-server/v1'])
       .optional(),
@@ -274,18 +293,6 @@ export const ManagedApplicationReleaseDeclarationSchema = z
     }
     if (effectiveEntrypoint === undefined || effectiveOutputs === undefined) return;
 
-    if (
-      !effectiveOutputs.some(
-        (output) =>
-          effectiveEntrypoint === output || effectiveEntrypoint.startsWith(`${output}/`),
-      )
-    ) {
-      context.addIssue({
-        code: 'custom',
-        path: ['entrypoint'],
-        message: 'managed application entrypoint must belong to a declared output',
-      });
-    }
     if (new Set(effectiveOutputs).size !== effectiveOutputs.length) {
       context.addIssue({
         code: 'custom',
@@ -374,13 +381,47 @@ export const ManagedApplicationReleaseDeclarationSchema = z
         });
       }
     }
-    if (value.runtime.mode === 'systemd') {
+    if (value.logs !== undefined && value.roles.length > 0) {
+      context.addIssue({
+        code: 'custom',
+        path: ['logs'],
+        message:
+          'an application of several roles declares logs on each role that writes them',
+      });
+    }
+    if (value.universalGates && value.universalGates.length > 0) {
+      const reservedGateIds = new Set<string>([
+        `${value.id}-check`,
+        `${value.id}-test`,
+        ...(value.scripts.lifecycle !== undefined ? [`${value.id}-lifecycle`] : []),
+      ]);
+      for (const role of value.roles) {
+        if (role.scripts?.check) reservedGateIds.add(`${role.id}-check`);
+        if (role.scripts?.test) reservedGateIds.add(`${role.id}-test`);
+      }
+      for (const part of declaredParts) {
+        if (part.scripts.check) reservedGateIds.add(`${part.id}-check`);
+        if (part.scripts.test) reservedGateIds.add(`${part.id}-test`);
+      }
+      for (const refusal of managedApplicationUniversalGateRefusals({
+        gates: value.universalGates,
+        reservedGateIds,
+      })) {
+        context.addIssue({
+          code: 'custom',
+          path: refusal.path,
+          message: refusal.message,
+        });
+      }
+    }
+    const declaredWireServices = value.runtime.wireServices ?? [];
+    if (declaredWireServices.length > 0) {
       const allRuntimeStatePaths =
         value.roles.length === 0
           ? (value.runtimeStatePaths ?? [])
           : value.roles.flatMap((role) => role.runtimeStatePaths ?? []);
       for (const refusal of managedWireServiceRefusals({
-        services: value.runtime.wireServices,
+        services: declaredWireServices,
         outputs: effectiveOutputs,
         roleIds: resolvedRoleIds,
         runtimeStatePaths: allRuntimeStatePaths,

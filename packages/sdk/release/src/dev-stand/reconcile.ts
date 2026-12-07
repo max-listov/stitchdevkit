@@ -10,6 +10,16 @@ import {
   resolveDevStandRoleUnit,
 } from './contract.ts';
 import {
+  resolveAccessibleDevStandExecutable,
+  resolveDevStandExecutablePath,
+  verifyDevStandExecutable,
+} from './executable.ts';
+import {
+  readDevStandHostDefaults,
+  resolveEffectiveDevStandOptions,
+} from './host-defaults.ts';
+import type { DevStandHostDefaults } from './host-defaults-contract.ts';
+import {
   assertLinuxHost,
   assertRootForSystemUnitDir,
   createDefaultDevStandHostDriver,
@@ -22,10 +32,8 @@ import {
 import {
   findStaleDevStandUnits,
   readBoundedRegularFileNoFollow,
-  resolveDevStandExecutablePath,
   type StaleDevStandUnit,
   verifyDevStandEnvFile,
-  verifyDevStandExecutable,
   verifyDevStandOwnership,
   verifyNoHostUnitShadowing,
 } from './ownership.ts';
@@ -91,25 +99,51 @@ export async function explainDevStand(input: {
   group?: string;
   allowRoot?: boolean;
   bunPath?: string;
+  hostDefaults?: DevStandHostDefaults | null;
 }): Promise<ExplainDevStandResult> {
   const driver = input.driver ?? createDefaultDevStandHostDriver();
   const canonicalRepoRoot = await realpath(input.repoRoot);
+  const hostDefaults =
+    input.hostDefaults !== undefined
+      ? input.hostDefaults
+      : await readDevStandHostDefaults(driver.policyDir);
+  const effective = resolveEffectiveDevStandOptions({
+    cli: {
+      ...(input.user !== undefined ? { user: input.user } : {}),
+      ...(input.group !== undefined ? { group: input.group } : {}),
+      ...(input.allowRoot !== undefined ? { allowRoot: input.allowRoot } : {}),
+      ...(input.bunPath !== undefined ? { bunPath: input.bunPath } : {}),
+    },
+    hostDefaults,
+  });
   const identity = await resolveDevStandIdentity({
     canonicalRepoRoot,
     driver,
-    ...(input.user !== undefined ? { user: input.user } : {}),
-    ...(input.group !== undefined ? { group: input.group } : {}),
-    ...(input.allowRoot !== undefined ? { allowRoot: input.allowRoot } : {}),
+    ...(effective.user !== undefined ? { user: effective.user } : {}),
+    ...(effective.group !== undefined ? { group: effective.group } : {}),
+    allowRoot: effective.allowRoot,
   });
 
   const resolvedExecutables: Record<string, string> = {};
   for (const role of input.declaration.roles) {
-    resolvedExecutables[role.id] = resolveDevStandExecutablePath({
+    const baseInput = {
       declared: role.command.executable,
       canonicalRepoRoot,
-      ...(input.bunPath !== undefined ? { bunPath: input.bunPath } : {}),
+      ...(effective.bunPath !== undefined ? { bunPath: effective.bunPath } : {}),
       which: driver.which,
-    });
+      ...(driver.whichAll !== undefined ? { whichAll: driver.whichAll } : {}),
+      ...(effective.preferredBinDirs !== undefined
+        ? { preferredBinDirs: effective.preferredBinDirs }
+        : {}),
+    };
+    resolvedExecutables[role.id] =
+      identity.uid >= 0
+        ? await resolveAccessibleDevStandExecutable({
+            ...baseInput,
+            identity,
+            strict: false,
+          })
+        : resolveDevStandExecutablePath(baseInput);
   }
 
   const plan = renderDevStandPlan({
@@ -146,18 +180,32 @@ export async function applyDevStand(input: {
   allowRoot?: boolean;
   bunPath?: string;
   syncMemoryPolicy?: boolean;
+  hostDefaults?: DevStandHostDefaults | null;
 }): Promise<ApplyDevStandResult> {
   const driver = input.driver ?? createDefaultDevStandHostDriver();
   assertLinuxHost(driver, 'apply');
   assertRootForSystemUnitDir(driver, 'apply');
 
   const canonicalRepoRoot = await realpath(input.repoRoot);
+  const hostDefaults =
+    input.hostDefaults !== undefined
+      ? input.hostDefaults
+      : await readDevStandHostDefaults(driver.policyDir);
+  const effective = resolveEffectiveDevStandOptions({
+    cli: {
+      ...(input.user !== undefined ? { user: input.user } : {}),
+      ...(input.group !== undefined ? { group: input.group } : {}),
+      ...(input.allowRoot !== undefined ? { allowRoot: input.allowRoot } : {}),
+      ...(input.bunPath !== undefined ? { bunPath: input.bunPath } : {}),
+    },
+    hostDefaults,
+  });
   const identity = await resolveDevStandIdentity({
     canonicalRepoRoot,
     driver,
-    ...(input.user !== undefined ? { user: input.user } : {}),
-    ...(input.group !== undefined ? { group: input.group } : {}),
-    ...(input.allowRoot !== undefined ? { allowRoot: input.allowRoot } : {}),
+    ...(effective.user !== undefined ? { user: effective.user } : {}),
+    ...(effective.group !== undefined ? { group: effective.group } : {}),
+    allowRoot: effective.allowRoot,
   });
 
   const resolvedExecutables: Record<string, string> = {};
@@ -165,8 +213,12 @@ export async function applyDevStand(input: {
     resolvedExecutables[role.id] = await verifyDevStandExecutable({
       declared: role.command.executable,
       canonicalRepoRoot,
-      ...(input.bunPath !== undefined ? { bunPath: input.bunPath } : {}),
+      ...(effective.bunPath !== undefined ? { bunPath: effective.bunPath } : {}),
       which: driver.which,
+      ...(driver.whichAll !== undefined ? { whichAll: driver.whichAll } : {}),
+      ...(effective.preferredBinDirs !== undefined
+        ? { preferredBinDirs: effective.preferredBinDirs }
+        : {}),
       identity,
     });
   }

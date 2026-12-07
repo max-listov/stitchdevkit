@@ -26,10 +26,12 @@ import {
 import {
   type ApplicationRole,
   ApplicationRoleSchema,
-  applicationRolePortNames,
-  applicationRoleRefusals,
   resolveApplicationRoles,
 } from '../src/managed-application/application-role.ts';
+import {
+  applicationRolePortNames,
+  applicationRoleRefusals,
+} from '../src/managed-application/application-role-validation.ts';
 import { defineManagedApplicationRelease } from '../src/managed-application/managed-application-release.ts';
 import {
   type ManagedApplicationReleaseDeclaration,
@@ -407,10 +409,12 @@ describe('what a set of roles cannot be', () => {
       observation: { deploymentId: 'primary', environment: 'production' },
     });
 
-  test('two roles cannot share one port name', () => {
-    expect(refuse([WEB, { ...ADMIN, portEnvironmentName: 'WEB_PORT' }])).toThrow(
-      /names the port of more than one role/,
-    );
+  test('two roles sharing one port name receive target-scoped port reservation keys', () => {
+    const shared = refuse([WEB, { ...ADMIN, portEnvironmentName: 'WEB_PORT' }])();
+    expect(shared.project.environmentNames?.ports).toEqual([
+      'web:WEB_PORT',
+      'admin:WEB_PORT',
+    ]);
   });
 
   test('two roles cannot share one unit', () => {
@@ -433,10 +437,9 @@ describe('what a set of roles cannot be', () => {
     ).toThrow(/has nothing to answer it with/);
   });
 
-  test('an entrypoint outside every declared output is refused by role name', () => {
-    expect(refuse([{ ...WEB, entrypoint: 'elsewhere/web.js' }])).toThrow(
-      /role web has an entrypoint outside every declared output/,
-    );
+  test('an entrypoint outside declared outputs (such as a workspace binary or shared launcher) is accepted', () => {
+    const external = refuse([{ ...WEB, entrypoint: 'node_modules/.bin/next' }])();
+    expect(external.project.processes[0]?.executable).toBe('node_modules/.bin/next');
   });
 
   test('several systemd roles must each name a unit and a readiness', () => {

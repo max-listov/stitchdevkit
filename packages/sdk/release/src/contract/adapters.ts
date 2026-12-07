@@ -266,6 +266,8 @@ export interface ReleaseProcessActivationInput extends ReleaseProcessActivationP
 export interface SystemdManagedBootBinding {
   /** Absolute, fixed interpreter/runtime. The release process executable is appended. */
   launcher: string;
+  /** Fixed argv passed to `launcher` before the release process executable (e.g. `['--bun']`). */
+  launcherArgs?: readonly string[];
   /** Fixed argv appended after the release process executable. Shell execution is forbidden. */
   args?: readonly string[];
   user: string;

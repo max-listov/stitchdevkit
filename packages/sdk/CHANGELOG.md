@@ -1,5 +1,53 @@
 # Changelog
 
+## 0.309.0 — 2026-12-07
+
+Expands managed release presets and fleet parity, adds host defaults and global devkit-dev CLI, and observes systemd dev stands in host-apps-snapshot.
+
+### ⚠️ Breaking changes
+
+**Who must act:** Consumers using `nextAppRole`, `bunApiRole` under `systemd`, or host-level `devkit-dev` defaults and new strict host schemas
+
+- Switch `nextAppRole` default launch from `.next/standalone/server.js` to `next start` (`node_modules/.bin/next`) and replace default `runtimeStatePaths` when overridden ([CONSUMER_BREAKING_CHANGES.md](./CONSUMER_BREAKING_CHANGES.md), [managed-application-runtime.md](../../docs/architecture/managed-application-runtime.md)).
+  - Defaults `entrypoint` to `<dir>/node_modules/.bin/next` and `args` to `['start']`; pass `standalone: true` to keep `.next/standalone/server.js`, or pass explicit `entrypoint`/`args` (and explicit `interpreterArgs: ['--bun']` / `runtime.launcherArgs` when Bun mode is needed).
+  - Passing `runtimeStatePaths` replaces the default `['.next/cache', '.next/server/route-cache']` list instead of appending to it; include `<dir>/.next/server/route-cache` explicitly when overriding.
+- Refuse PM2-only fields (`stopExitPolicy`, `exclusive.stopExit`, and `restart`) in `bunApiRole` and `nextAppRole` when resolved to `mode: 'systemd'` ([CONSUMER_BREAKING_CHANGES.md](./CONSUMER_BREAKING_CHANGES.md), [managed-application-runtime.md](../../docs/architecture/managed-application-runtime.md)).
+  - `mode` defaults to `'systemd'` when `unit` is declared and `'pm2'` otherwise; `exclusive` / `exclusiveResource` remain optional (`undefined` by default).
+- Upgrade host-installed `stitchdevkit` (`devkit update`) before adopting new strict host-read fields, `/etc/stitchdevkit/dev-stand-defaults.json`, global `devkit-dev`, or hybrid systemd dev-stand observation ([CONSUMER_BREAKING_CHANGES.md](./CONSUMER_BREAKING_CHANGES.md), [systemd-migration.md](../../docs/architecture/systemd-migration.md)).
+  - Ensures host surfaces accept `RuntimeResourceBudgetSchema.cpuPercent` up to `400`, optional `scripts.lifecycle`, target-scoped `<targetId>:VARIABLE` port keys, `dev-stand-host-defaults/v1`, `/usr/local/bin/devkit-dev` / `devkit dev`, and `host-apps-snapshot/v2` dev-stand merging before projects rely on them.
+
+### Added
+
+#### Managed release presets and fleet parity
+
+- Expand `defineManagedApplicationRelease`, role presets, and `devkit-release` for multi-role monorepos across both `systemd` and `pm2` supervisors ([managed-application-runtime.md](../../docs/architecture/managed-application-runtime.md)).
+  - Supports external entrypoints and explicit `launcherArgs` (such as `['--bun']`) in `systemd` unit rendering, per-role `stopTimeoutMs`, a raised 400% CPU budget cap, optional `scripts.lifecycle`, optional `exclusive`/`exclusiveResource` on `bunApiRole`, target-scoped `<roleId>:PORT` `environmentNames.ports` when sibling roles share `PORT`, custom `logs` (auto-merged into `stateDirectories`), PM2 `restart` policy, per-role and per-part `resourceLimits`, `universalGates`, and selective `universalProbes` / `componentProbes`.
+  - Wires `wireServices` and per-process `statePathsEnv` uniformly for both `pm2` and `systemd` roles in `defineManagedApplicationRelease`.
+  - Adds canonical `releaseDeployConfig` loading and verified npm dual-install delegation in `devkit-release` (`release-runner-delegation.ts`).
+
+#### Host defaults, shared runtime selection, and global devkit-dev
+
+- Add `/etc/stitchdevkit/dev-stand-defaults.json` (`dev-stand-host-defaults/v1`) managed by `node-policy` (`show`, `check`, `write`) and consumed by `devkit-dev` (`explain`, `apply`, `up`, `restart`, `status`) with strict `O_NOFOLLOW` reading and CLI-override precedence ([systemd-migration.md](../../docs/architecture/systemd-migration.md)).
+  - Allows flagless `devkit-dev status` on root-owned repositories via consensus `User=`/`Group=` inference from owned installed units and read-only `uid=0` fallback, while keeping mutating commands fail-closed when neither defaults nor `--user`/`--allow-root` are provided and preflighting `restart` before stopping any unit.
+  - Selects shared accessible executables across four ranked tiers (`preferredBinDirs`, standard shared directories such as `/usr/local/bin`, other accessible `PATH` entries, and `/root` last) while verifying every intermediate symlink hop for non-root target traversal.
+- Install `devkit-dev` as a global host command in `NODE_COMMANDS` and add the `devkit dev` subcommand in `devkit` (`multicall-cli.ts`, `devkit-cli.ts`) ([systemd-migration.md](../../docs/architecture/systemd-migration.md)).
+  - Supports executing the compiled host binary across external repositories without physical package-root mismatch refusals, normalizes cross-realm `DevStandRunnerRefusal` errors structurally, and emits actionable version hints when a repository uses a newer `stitchdevkit` schema.
+
+#### Managed systemd dev-stand observation
+
+- Observe managed `systemd` dev stands inside `host-apps-snapshot/v2`, `apps list`, and `host-apps-presentation-asset-read` on Linux hosts with `'systemd'` in `adapters` ([host-apps-operator.md](../../docs/architecture/host-apps-operator.md), [dev-stands.md](../../docs/architecture/dev-stands.md)).
+  - Discovers units strictly from `dev-stands.json` (`kind: 'systemd'` roles) and `[X-StitchDevKit-DevStand]` unit files on both hybrid `mode: 'pm2'` (`adapters: ['pm2', 'systemd']`) and `mode: 'systemd'` nodes, excluding foreign units, symlinks, reserved infrastructure prefixes, and `permanentServices.units`.
+  - Populates `identity.projectId`, `repositoryId`, `presentation`, cgroup metrics with `withHostAppsCpuWarmup`, honest `running`/`stopped`/`missing`/`failed`/`starting`/`degraded`/`observer-unknown` states, and `null` `pid`/`uptimeMs` for inactive units without mutating `revisionSha256` or `catalogRevision`.
+  - Updates `hostAppsDoctor` (`apps doctor`) to accept `stopped` development rows while continuing to degrade on `failed`/`missing` dev rows and `stopped` production rows.
+
+### Fixed
+
+- Measure build-directory quota age from the most recent modification inside each entry's subtree instead of only its top-level `lstat().mtimeMs`, and name removed entries in the quota report ([shared-run-admission.md](../../docs/architecture/shared-run-admission.md)).
+  - Prevents incremental builds that write into nested output trees from being evicted as oldest when another run of the same project finishes, without following symlinks or crossing mount boundaries.
+  - Fails closed for the directory if age scanning exceeds its time budget, leaves unreadable entries untouched, subtracts concurrently vanished entries, and names removed entries inline (bounded to 8 names plus `+N more`).
+- Include `repoRoot/node_modules/.bin` beside role-local `node_modules/.bin` in `devkit-dev` unit `PATH` rendering so hoisted workspace binaries resolve under systemd ([systemd-migration.md](../../docs/architecture/systemd-migration.md)).
+- Verify every intermediate symlink hop during `devkit-dev` executable traversal checks so links passing through `/root` or unreadable private directories fail closed for non-root target accounts ([systemd-migration.md](../../docs/architecture/systemd-migration.md)).
+
 ## 0.308.0 — 2026-12-07
 
 Adds declared release probes to managed applications alongside derived readiness probes and adds TLS SNI and CA options to HTTP and JSON probes.

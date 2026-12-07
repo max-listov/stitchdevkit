@@ -47,7 +47,7 @@ export const ManagedApplicationRuntimeDeclarationSchema = z
     scripts: z.strictObject({
       check: PackageScriptSchema,
       test: PackageScriptSchema,
-      lifecycle: PackageScriptSchema,
+      lifecycle: PackageScriptSchema.optional(),
       build: PackageScriptSchema,
     }),
     /**
@@ -118,20 +118,6 @@ export const ManagedApplicationRuntimeDeclarationSchema = z
     runtime: ManagedApplicationRuntimeBindingSchema,
   })
   .superRefine((value, context) => {
-    if (
-      !value.artifactPaths.some(
-        (artifactPath) =>
-          value.entrypoint === artifactPath ||
-          value.entrypoint.startsWith(`${artifactPath}/`),
-      )
-    ) {
-      context.addIssue({
-        code: 'custom',
-        path: ['entrypoint'],
-        message:
-          'managed-application-runtime entrypoint must belong to a declared artifact path',
-      });
-    }
     if (new Set(value.artifactPaths).size !== value.artifactPaths.length) {
       context.addIssue({
         code: 'custom',

@@ -265,7 +265,14 @@ export function createHostAppsRestarter(config: HostAppsRestarter) {
         emit,
       }) => {
         try {
-          await driver.restart(unit, control);
+          const restartTimeoutMs =
+            boot.stopTimeoutMs !== undefined
+              ? Math.max(control.timeoutMs, boot.stopTimeoutMs + 30_000)
+              : control.timeoutMs;
+          await driver.restart(unit, {
+            signal: control.signal,
+            timeoutMs: restartTimeoutMs,
+          });
         } catch {
           if (control.signal.aborted) {
             await events.appendCancelledEvent(eventBase);

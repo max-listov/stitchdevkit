@@ -56,7 +56,7 @@ function normalizePath(value: string): string {
   return absolute ? `/${joined}` : joined;
 }
 
-function isNextjsBinaryPath(normalizedPath: string): boolean {
+export function isNextjsBinaryPath(normalizedPath: string): boolean {
   return /(?:^|\/)(?:node_modules\/\.bin\/next|node_modules\/next\/dist\/bin\/next)$/.test(
     normalizedPath,
   );

@@ -87,14 +87,17 @@ async function snapshot(
     ([name, value]) => runtime.environment[name] === value,
   );
   const expectedExecutable = generation.boot.executable;
+  const preArgs = generation.boot.interpreterArgs ?? [];
+  const executableIndex = 1 + preArgs.length;
   const executableCanonical = generation.boot.interpreter
     ? runtime.executable === generation.boot.interpreter &&
-      runtime.argv[1] === expectedExecutable
-    : runtime.executable === expectedExecutable || runtime.argv[1] === expectedExecutable;
+      runtime.argv[executableIndex] === expectedExecutable
+    : runtime.executable === expectedExecutable ||
+      runtime.argv[executableIndex] === expectedExecutable;
   const expectedArgv =
-    runtime.executable === expectedExecutable
+    !generation.boot.interpreter && runtime.executable === expectedExecutable
       ? [runtime.argv[0], ...generation.boot.args]
-      : [runtime.argv[0], expectedExecutable, ...generation.boot.args];
+      : [runtime.argv[0], ...preArgs, expectedExecutable, ...generation.boot.args];
   const argsCanonical = JSON.stringify(runtime.argv) === JSON.stringify(expectedArgv);
   const mismatches = [
     ...(canonicalEnvironment ? [] : ['environment']),

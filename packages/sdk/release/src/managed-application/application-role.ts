@@ -6,26 +6,32 @@ import { type ManagedBootProbe, ManagedBootProbeSchema } from '../contract/boot-
 import { RelativePathSchema } from '../contract/paths.ts';
 import { isReleaseProbe } from '../contract/project-capability-guards.ts';
 import {
+  type CanonicalProcessLogs,
+  CanonicalProcessLogsSchema,
+  type ProcessRestartPolicy,
+  ProcessRestartPolicySchema,
+} from '../contract/release-process.ts';
+import { RuntimeResourceBudgetSchema } from '../contract/runtime-manifest.ts';
+import {
   type StopExitPolicy,
   StopExitPolicySchema,
 } from '../contract/stop-exit-policy.ts';
+import { StopTimeoutMsSchema } from '../contract/stop-timeout.ts';
 import {
   type ApplicationRoleScripts,
   ApplicationRoleScriptsSchema,
   CanonicalRuntimeStatePathSchema,
-  roleDependencyRefusals,
-  roleLaunchAndBoundaryRefusals,
-  runtimeStatePathRefusals,
 } from './managed-application-role-components.ts';
+import {
+  type ManagedApplicationResourceLimits,
+  ManagedApplicationResourceLimitsSchema,
+} from './managed-application-universal-gates.ts';
 
 const IdentifierSchema = z.string().regex(/^[a-z0-9-]+$/);
 const EnvironmentNameSchema = z.string().regex(/^[A-Z][A-Z0-9_]*$/);
 const ServiceUnitSchema = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.@:-]*\.service$/);
 
-const ApplicationRoleResourceBudgetSchema = z.strictObject({
-  memoryMb: z.number().int().positive(),
-  cpuPercent: z.number().positive().max(100),
-});
+export const ApplicationRoleResourceBudgetSchema = RuntimeResourceBudgetSchema;
 type ApplicationRoleResourceBudget = z.infer<typeof ApplicationRoleResourceBudgetSchema>;
 
 /**
@@ -88,7 +94,7 @@ export const ApplicationRoleSchema = z
     packageRoot: RelativePathSchema.optional(),
     /** Selective component input globs for this role; must be paired with `outputs`. */
     inputs: z.array(z.string().min(1)).min(1).optional(),
-    /** Selective component outputs for this role; must be paired with `inputs` and contain `entrypoint`. */
+    /** Selective component outputs for this role; must be paired with `inputs`. */
     outputs: z.array(RelativePathSchema).min(1).optional(),
     /** Package scripts for building and validating this role's component. */
     scripts: ApplicationRoleScriptsSchema.optional(),
@@ -96,16 +102,31 @@ export const ApplicationRoleSchema = z
     componentDependencies: z.array(IdentifierSchema).optional(),
     /** Explicit absolute interpreter for PM2 process launch or per-role systemd launcher override. */
     interpreter: AbsolutePathSchema.optional(),
-    /** Arguments passed to `interpreter` before the entrypoint under PM2. */
-    interpreterArgs: z.array(z.string()).max(256).optional(),
+    /** Arguments passed to `interpreter` / `runtime.launcher` before the entrypoint (e.g. `['--bun']`). */
+    interpreterArgs: z
+      .array(z.string().refine((value) => !/[\0\r\n]/.test(value)))
+      .max(256)
+      .optional(),
     /** Fixed non-secret environment variables declared for this role's process. */
     environment: z.record(EnvironmentNameSchema, z.string()).optional(),
+    /** Explicit existing absolute state paths exported as environment variables for this role. */
+    statePathsEnv: z.record(EnvironmentNameSchema, AbsolutePathSchema).optional(),
+    /** Per-role graceful stop window in milliseconds (PM2 `kill_timeout`, systemd `TimeoutStopSec`). */
+    stopTimeoutMs: StopTimeoutMsSchema.optional(),
     /** PM2-only admissible signal exit codes for this role's stop contract (never under systemd). */
     stopExitPolicy: StopExitPolicySchema.optional(),
+    /** PM2-only restart policy for this role (never under systemd; systemd uses `runtime.policy.restart`). */
+    restart: ProcessRestartPolicySchema.optional(),
+    /** Custom relative log file paths for this role under the deployment state root. */
+    logs: CanonicalProcessLogsSchema.optional(),
+    /** Per-role build and gate resource limits overriding `application.resourceLimits`. */
+    resourceLimits: ManagedApplicationResourceLimitsSchema.optional(),
     /** Additional release probes bound to this role (for example a Telegram Bot API probe). */
     probes: z
       .array(z.custom<ReleaseProbe>(isReleaseProbe, { error: 'role probe is invalid' }))
       .optional(),
+    /** Additional declared probe ids attached selectively to this role's component when `universalProbes` is set. */
+    componentProbes: z.array(IdentifierSchema).optional(),
     /** Output-nested writable subtrees materialized as release-scoped state symlinks. */
     runtimeStatePaths: z.array(CanonicalRuntimeStatePathSchema).optional(),
     /** Other role ids of this application that this role depends on for drain and start ordering. */
@@ -120,12 +141,6 @@ export const ApplicationRoleSchema = z
         `role ${value.id} declares no port and an HTTP readiness probe: a role that opens no port has nothing to answer it with`,
       );
     }
-    if (value.interpreterArgs !== undefined && value.interpreter === undefined) {
-      add(
-        ['interpreterArgs'],
-        `role ${value.id} declares interpreterArgs without interpreter`,
-      );
-    }
     if ((value.inputs !== undefined) !== (value.outputs !== undefined)) {
       add(
         [value.inputs === undefined ? 'inputs' : 'outputs'],
@@ -135,16 +150,6 @@ export const ApplicationRoleSchema = z
     if (value.outputs !== undefined) {
       if (new Set(value.outputs).size !== value.outputs.length) {
         add(['outputs'], `role ${value.id} outputs must be unique`);
-      }
-      const inOutputs = value.outputs.some(
-        (output) =>
-          value.entrypoint === output || value.entrypoint.startsWith(`${output}/`),
-      );
-      if (!inOutputs) {
-        add(
-          ['entrypoint'],
-          `role ${value.id} has an entrypoint outside its declared outputs`,
-        );
       }
     }
     if (value.stopExitPolicy !== undefined && value.exclusive?.stopExit !== undefined) {
@@ -190,10 +195,22 @@ export interface ResolvedApplicationRole {
   interpreterArgs?: string[];
   /** Fixed non-secret environment variables for this role; omitted when empty. */
   environment?: Record<string, string>;
+  /** Explicit existing absolute state paths for this role; omitted when empty. */
+  statePathsEnv?: Record<string, string>;
+  /** Per-role stop timeout override in milliseconds; omitted when inheriting application shutdown. */
+  stopTimeoutMs?: number;
   /** PM2 stop exit policy declared on this role; omitted when absent. */
   stopExitPolicy?: StopExitPolicy;
+  /** PM2 restart policy declared on this role; omitted when absent. */
+  restart?: ProcessRestartPolicy;
+  /** Custom log file paths declared for this role; omitted when using default layout. */
+  logs?: CanonicalProcessLogs;
+  /** Per-role build/gate resource limits overriding application defaults; omitted when absent. */
+  resourceLimits?: ManagedApplicationResourceLimits;
   /** Extra release probes bound to this role; omitted when empty. */
   probes?: ReleaseProbe[];
+  /** Additional declared probe ids attached selectively to this role's component; omitted when empty. */
+  componentProbes?: string[];
   /** Output-nested writable subtrees declared for this role; omitted when empty. */
   runtimeStatePaths?: string[];
   /** Resolved dependency process names for this role; omitted when empty. */
@@ -338,12 +355,16 @@ export function resolveApplicationRoles(input: {
         ? { componentDependencies: [...role.componentDependencies] }
         : {}),
       ...(role.interpreter !== undefined ? { interpreter: role.interpreter } : {}),
-      ...(role.interpreterArgs?.length
+      ...(role.interpreterArgs !== undefined
         ? { interpreterArgs: [...role.interpreterArgs] }
         : {}),
       ...(role.environment && Object.keys(role.environment).length > 0
         ? { environment: { ...role.environment } }
         : {}),
+      ...(role.statePathsEnv && Object.keys(role.statePathsEnv).length > 0
+        ? { statePathsEnv: { ...role.statePathsEnv } }
+        : {}),
+      ...(role.stopTimeoutMs !== undefined ? { stopTimeoutMs: role.stopTimeoutMs } : {}),
       ...(role.stopExitPolicy !== undefined
         ? {
             stopExitPolicy: {
@@ -352,141 +373,27 @@ export function resolveApplicationRoles(input: {
             },
           }
         : {}),
+      ...(role.restart !== undefined ? { restart: { ...role.restart } } : {}),
+      ...(role.logs !== undefined ? { logs: { ...role.logs } } : {}),
+      ...(role.resourceLimits !== undefined
+        ? {
+            resourceLimits: {
+              ...(role.resourceLimits.gates
+                ? { gates: { ...role.resourceLimits.gates } }
+                : {}),
+              ...(role.resourceLimits.builds
+                ? { builds: { ...role.resourceLimits.builds } }
+                : {}),
+            },
+          }
+        : {}),
       ...(role.probes?.length ? { probes: [...role.probes] } : {}),
+      ...(role.componentProbes?.length
+        ? { componentProbes: [...role.componentProbes] }
+        : {}),
       ...(runtimeStatePaths ? { runtimeStatePaths } : {}),
       ...(dependsOnProcessNames ? { dependsOnProcessNames } : {}),
       primary: index === 0,
     };
   });
-}
-
-type ApplicationRoleRefusal = { path: (string | number)[]; message: string };
-
-/**
- * Everything a set of roles can be wrong about, checked where it is written.
- *
- * Each of these becomes a wrong answer rather than a crash if it survives to
- * runtime: two roles on one port name get one reservation between them, two
- * roles on one unit overwrite each other's supervision, and a route pointing at
- * a role nobody declared is a domain sending traffic to nothing.
- */
-export function applicationRoleRefusals(input: {
-  roles: readonly ApplicationRole[];
-  outputs: readonly string[];
-  supervision: 'pm2' | 'systemd';
-  routeTargetIds: readonly string[];
-  staticTargetIds?: readonly string[];
-}): ApplicationRoleRefusal[] {
-  const refusals: ApplicationRoleRefusal[] = [];
-  if (input.roles.length === 0) return refusals;
-  const declared = (values: readonly (string | null | undefined)[]) =>
-    values.filter((value): value is string => typeof value === 'string');
-  const duplicates = (values: readonly string[]) =>
-    [...new Set(values.filter((value, index) => values.indexOf(value) !== index))].sort();
-
-  for (const duplicate of duplicates(input.roles.map((role) => role.id))) {
-    refusals.push({ path: ['roles'], message: `role ${duplicate} is declared twice` });
-  }
-  refusals.push(
-    ...roleLaunchAndBoundaryRefusals({
-      roles: input.roles,
-      outputs: input.outputs,
-      supervision: input.supervision,
-    }),
-  );
-  for (const duplicate of duplicates(
-    declared(input.roles.map((role) => role.portEnvironmentName)),
-  )) {
-    refusals.push({
-      path: ['roles'],
-      message: `${duplicate} names the port of more than one role: two roles cannot share one name and expect two ports`,
-    });
-  }
-  for (const duplicate of duplicates(declared(input.roles.map((role) => role.unit)))) {
-    refusals.push({
-      path: ['roles'],
-      message: `${duplicate} is the unit of more than one role`,
-    });
-  }
-  if (input.supervision === 'systemd' && input.roles.length > 1) {
-    for (const role of input.roles) {
-      if (!role.unit) {
-        refusals.push({
-          path: ['roles'],
-          message: `role ${role.id} declares no unit: with more than one role the node cannot supervise them all as one service`,
-        });
-      }
-      if (!role.readiness) {
-        refusals.push({
-          path: ['roles'],
-          message: `role ${role.id} declares no readiness: a supervised unit that proves nothing came up is a unit nobody can call failed`,
-        });
-      }
-    }
-  }
-  const roleIds = new Set(input.roles.map((role) => role.id));
-  const staticTargetIds = new Set(input.staticTargetIds ?? []);
-  for (const targetId of [...new Set(input.routeTargetIds)].sort()) {
-    if (!roleIds.has(targetId) && !staticTargetIds.has(targetId)) {
-      refusals.push({
-        path: ['routes'],
-        message:
-          staticTargetIds.size === 0
-            ? `route target ${targetId} names no declared role`
-            : `route target ${targetId} names no declared role or static target`,
-      });
-    }
-  }
-  refusals.push(
-    ...runtimeStatePathRefusals({
-      paths: input.roles.flatMap((role) => role.runtimeStatePaths ?? []),
-      outputs: input.outputs,
-      entrypoints: input.roles.map((role) => role.entrypoint),
-      issuePath: ['roles'],
-    }),
-    ...roleDependencyRefusals(input.roles),
-  );
-  return refusals;
-}
-
-/**
- * What the exclusive resources of the resolved roles cannot be: held by two roles, or declared the
- * wrong way for the supervision that stops them.
- */
-export function exclusiveResourceRefusals(input: {
-  roles: readonly ResolvedApplicationRole[];
-  supervision: 'pm2' | 'systemd';
-}): ApplicationRoleRefusal[] {
-  const refusals: ApplicationRoleRefusal[] = [];
-  const seen = new Map<string, string>();
-  for (const role of input.roles) {
-    if (!role.exclusive) continue;
-    const holder = seen.get(role.exclusive.resource);
-    if (holder !== undefined)
-      refusals.push({
-        path: ['roles'],
-        message: `roles ${holder} and ${role.id} both hold the exclusive resource ${role.exclusive.resource}: one resource has one holder`,
-      });
-    seen.set(role.exclusive.resource, role.id);
-    if (input.supervision === 'pm2' && !role.exclusive.stopExit)
-      refusals.push({
-        path: ['roles'],
-        message: `role ${role.id} holds the exclusive resource ${role.exclusive.resource} and declares no stopExit: its predecessor must be proven gone by a stop that exits by a declared code, and a deleted name proves nothing`,
-      });
-    if (input.supervision === 'systemd' && role.exclusive.stopExit)
-      refusals.push({
-        path: ['roles'],
-        message: `role ${role.id} declares stopExit and runs under a systemd unit, which states its own exit policy`,
-      });
-  }
-  return refusals;
-}
-
-/** The port names a set of roles asks the node to fill, in declaration order. */
-export function applicationRolePortNames(
-  roles: readonly ResolvedApplicationRole[],
-): string[] {
-  return roles
-    .map((role) => role.portEnvironmentName)
-    .filter((name): name is string => name !== null);
 }

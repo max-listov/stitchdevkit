@@ -4,7 +4,7 @@ description: Canonical release passport, component gates and bounded application
 type: architecture
 status: active
 created: 2026-08-23
-updated: 2026-12-07 19:57 +04:00
+updated: 2026-12-07 23:15 +04:00
 ---
 
 # Managed application runtime
@@ -41,19 +41,26 @@ lifecycle conformance and tests) plus one build and feeds the existing component
 package-script names, never shell fragments.
 
 `defineManagedApplicationRelease` is the preferred consumer boundary. One strict declaration owns
-the application id, package root, entrypoint, inputs, outputs, package scripts, resource budget,
-state exporter, shutdown policy, routes and runtime placement. DevKit derives the `ReleaseProject`,
-component graph (including per-role selective `componentGraph` boundaries when roles declare their
-own `inputs`/`outputs`/`scripts`), process activation (including ephemeral PM2 `ecosystem.json`
-without a hand-written `ecosystem.config.cjs`), target, readiness probe, observation identity and
-immutable passport from it. Compositional role presets (`bunApiRole`, `nextAppRole`,
-`telegramBotRole`) and the built-in deployment profile loader (`loadReleaseProfile`,
-`resolveReleaseProfilePath`, `ReleaseDeployProfileSchema` — wired to `devkit-release --profile/--env`)
-are exported from `stitchdevkit/release`. Database migration semantics remain consumer-owned, so a
-database-enabled project must explicitly declare its migration inputs (for Prisma,
-`createPrismaMigrationAdapter` from `stitchdevkit/release/adapters`). Advanced projects may continue
-to use the lower-level project, graph and adapter contracts directly; the golden builder is not a
-compatibility alias.
+the application id, package root, entrypoint, inputs, outputs, package scripts (with `scripts.lifecycle`
+optional for applications without a separate lifecycle suite), resource budget (up to 400% CPU, plus
+optional per-role and per-part `resourceLimits`), state exporter, shutdown policy (with optional per-role
+`stopTimeoutMs`), routes, `wireServices` with per-process `statePathsEnv` across both `pm2` and `systemd`,
+and runtime placement. DevKit derives the `ReleaseProject`, component graph (including per-role selective
+`componentGraph` boundaries, `universalGates`, and selective `universalProbes` / `componentProbes`),
+process activation (including ephemeral PM2 `ecosystem.json` without a hand-written `ecosystem.config.cjs`,
+configurable PM2 `restart`, custom `logs` whose directories are auto-merged into `stateDirectories`,
+external entrypoints and `systemd` `launcherArgs`, and target-scoped `<roleId>:PORT` `environmentNames.ports`
+when sibling roles share `PORT`), target, readiness probe, observation identity and immutable passport from
+it. Compositional role presets (`bunApiRole` with optional `mode`, `exclusive`, and `exclusiveResource`;
+`nextAppRole` defaulting to `next start` with `standalone?: boolean`, explicit `entrypoint`/`args`, and full
+`runtimeStatePaths` replacement; `telegramBotRole`) and the built-in
+deployment profile loader (`loadReleaseProfile`, `resolveReleaseProfilePath`, `ReleaseDeployProfileSchema` —
+wired to `devkit-release --profile/--env` with canonical `releaseDeployConfig` loading and verified npm
+dual-install delegation) are exported from `stitchdevkit/release`. Database migration semantics remain
+consumer-owned, so a database-enabled project must explicitly declare its migration inputs (for Prisma,
+`createPrismaMigrationAdapter` from `stitchdevkit/release/adapters`). Advanced projects may continue to use
+the lower-level project, graph and adapter contracts directly; the golden builder is not a compatibility
+alias.
 
 An application with something no process runs — a static bundle its routes serve, a library its
 server imports — declares it under `parts`: each part has its own `id`, `inputs`, `outputs`, its

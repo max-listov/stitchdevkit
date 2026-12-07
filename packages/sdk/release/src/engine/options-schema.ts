@@ -4,6 +4,7 @@ import { absolutePath } from '../../../src/absolute-path.ts';
 import { canonicalDigest, GitShaSchema, Sha256HexSchema } from '../../../src/index.ts';
 import { parseReleaseActorSpec, ReleaseActorSchema } from '../../../src/release-actor.ts';
 import { ReleaseOperatorTimingSchema } from '../../../src/release-observability.ts';
+import { PortVariableKeySchema } from '../contract/port-variable.ts';
 import type { ReleaseProject } from '../contract/project.ts';
 import { ReleaseProjectSchema } from '../contract/project-validation.ts';
 import { DeploymentInstallApprovalSchema } from '../deployment/install-contract.ts';
@@ -145,10 +146,7 @@ export const ReleaseOptionsSchema = z
      * with no state root — it issued nothing, so it supplies nothing.
      */
     nodeIssuedPorts: z
-      .record(
-        z.string().regex(/^[A-Z][A-Z0-9_]*$/),
-        z.string().regex(/^[1-9][0-9]{0,4}$/),
-      )
+      .record(PortVariableKeySchema, z.string().regex(/^[1-9][0-9]{0,4}$/))
       .default({}),
     /**
      * The database this node issued this deployment, by declared name.

@@ -4,7 +4,7 @@ description: Manifest-authorized host inventory, observation, logs, reconciliati
 type: architecture
 status: active
 created: 2026-08-23
-updated: 2026-12-06 18:50 +04:00
+updated: 2026-12-07 23:15 +04:00
 ---
 
 # Host applications operator surface
@@ -76,7 +76,15 @@ initialization is lazy and shared within the command invocation; inventory and m
 require valid node configuration and report initialization failures through the CLI error contract.
 `systemd` reads authoritative active manifests plus systemd/cgroups; `pm2`
 reads bounded native PM2 RPC inventory in the installed profile's manager scopes only on nodes
-where PM2 remains explicitly allowed.
+where PM2 remains explicitly allowed. On Linux nodes whose `apps-profile.json` `adapters` include
+`'systemd'` (both hybrid `mode: 'pm2'` with `adapters: ['pm2', 'systemd']` and `mode: 'systemd'`),
+the read-only operator also merges managed `systemd` development stands discovered strictly from
+`dev-stands.json` (`kind: 'systemd'` roles, never `permanentServices.units`) and `[X-StitchDevKit-DevStand]`
+unit files into `host-apps-snapshot/v2` and `operator.presentations()` (`host-apps-presentation-asset-read`).
+Foreign systemd units, symlinks, and reserved infrastructure prefixes are ignored; base `revisionSha256`
+and `catalogRevision` remain unchanged so observed restarts stay fenced, while `hostAppsStateRevision`
+observes row transitions. `apps doctor` accepts `stopped` rows in `environment: 'development'` while
+degrading on `failed`, `missing`, `degraded`, or `observer-unknown` dev rows and any `stopped` production row.
 It does not supervise processes, persist a mutable process dump, discover projects from the
 filesystem or introduce a daemon. Production installation defaults to `systemd`; macOS
 accepts only `pm2`.

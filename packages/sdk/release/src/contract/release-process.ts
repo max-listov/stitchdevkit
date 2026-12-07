@@ -1,12 +1,27 @@
 import { z } from 'zod';
 import { AbsolutePathSchema } from '../../../src/absolute-path.ts';
-import { RelativePathSchema } from './paths.ts';
+import { CanonicalRelativePosixPathSchema, RelativePathSchema } from './paths.ts';
 import { RuntimeOsIdentitySchema } from './runtime-os-identity.ts';
 import { StopExitPolicySchema } from './stop-exit-policy.ts';
 import { StopTimeoutMsSchema } from './stop-timeout.ts';
 import { WireServiceRequestSchema } from './wire-service-contract.ts';
 
 const ENVIRONMENT_NAME = z.string().regex(/^[A-Z][A-Z0-9_]*$/);
+
+export const ProcessRestartPolicySchema = z.strictObject({
+  maxMemoryBytes: z.number().int().positive().optional(),
+  minUptimeMs: z.number().int().nonnegative().optional(),
+  maxRestarts: z.number().int().nonnegative().optional(),
+  backoffMs: z.number().int().positive().optional(),
+});
+export type ProcessRestartPolicy = z.infer<typeof ProcessRestartPolicySchema>;
+
+export const CanonicalProcessLogsSchema = z.strictObject({
+  out: CanonicalRelativePosixPathSchema,
+  error: CanonicalRelativePosixPathSchema,
+  combined: CanonicalRelativePosixPathSchema,
+});
+export type CanonicalProcessLogs = z.infer<typeof CanonicalProcessLogsSchema>;
 
 export const ReleaseProcessSchema = z.object({
   name: z.string().min(1),
@@ -93,14 +108,7 @@ export const ReleaseProcessSchema = z.object({
    * exponential backoff. Units are the ones PM2 reports, so the definition check compares them
    * as they are. Absent fields keep PM2's own behaviour; a systemd unit states its own policy.
    */
-  restart: z
-    .strictObject({
-      maxMemoryBytes: z.number().int().positive().optional(),
-      minUptimeMs: z.number().int().nonnegative().optional(),
-      maxRestarts: z.number().int().nonnegative().optional(),
-      backoffMs: z.number().int().positive().optional(),
-    })
-    .optional(),
+  restart: ProcessRestartPolicySchema.optional(),
   logs: z.object({
     out: RelativePathSchema,
     error: RelativePathSchema,

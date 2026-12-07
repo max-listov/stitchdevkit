@@ -46,6 +46,43 @@ function presentationAssetRefusal(
     : 'asset-unreadable';
 }
 
+/**
+ * Project a parsed `.passport.json` object into a `ReleasePresentationRead` anchored strictly to
+ * `directory` (without following symlinks through `directory`).
+ */
+export async function readHostAppDirectoryPresentationFromPassport(
+  directory: string,
+  releaseSha: string,
+  written: unknown,
+): Promise<ReleasePresentationRead | null> {
+  const declared = presentationFromPassport(written);
+  if (declared.status !== 'declared') return null;
+  if (declared.icon === null && declared.asset === null) return null;
+  const read = { releaseSha, releaseRoot: directory, assetPath: declared.asset };
+  if (declared.asset === null)
+    return { ...read, presentation: { icon: declared.icon, asset: null } };
+  const asset = await readProjectPresentationAsset({
+    root: directory,
+    asset: declared.asset,
+    singleLink: true,
+  })
+    .then(
+      ({ bytes, mediaType }): HostAppPresentationAsset => ({
+        status: 'available',
+        sha256: sha256Hex(bytes),
+        bytes: bytes.length,
+        mediaType,
+      }),
+    )
+    .catch(
+      (error: unknown): HostAppPresentationAsset => ({
+        status: 'unavailable',
+        reason: presentationAssetRefusal(error),
+      }),
+    );
+  return { ...read, presentation: { icon: declared.icon, asset } };
+}
+
 /** What one release tree declares, or `null` when its passport declares none or cannot be read. */
 export async function readHostAppReleasePresentation(
   runtimeRoot: string,
@@ -65,32 +102,7 @@ export async function readHostAppReleasePresentation(
     // tolerates: a release tree whose passport cannot be read shows no presentation; its identity is judged elsewhere.
     return null;
   }
-  const declared = presentationFromPassport(written);
-  if (declared.status !== 'declared') return null;
-  if (declared.icon === null && declared.asset === null) return null;
-  const read = { releaseSha, releaseRoot, assetPath: declared.asset };
-  if (declared.asset === null)
-    return { ...read, presentation: { icon: declared.icon, asset: null } };
-  const asset = await readProjectPresentationAsset({
-    root: releaseRoot,
-    asset: declared.asset,
-    singleLink: true,
-  })
-    .then(
-      ({ bytes, mediaType }): HostAppPresentationAsset => ({
-        status: 'available',
-        sha256: sha256Hex(bytes),
-        bytes: bytes.length,
-        mediaType,
-      }),
-    )
-    .catch(
-      (error: unknown): HostAppPresentationAsset => ({
-        status: 'unavailable',
-        reason: presentationAssetRefusal(error),
-      }),
-    );
-  return { ...read, presentation: { icon: declared.icon, asset } };
+  return readHostAppDirectoryPresentationFromPassport(releaseRoot, releaseSha, written);
 }
 
 const ZERO_RELEASE_SHA = '0'.repeat(40);

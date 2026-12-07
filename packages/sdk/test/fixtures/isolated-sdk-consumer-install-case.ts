@@ -281,14 +281,23 @@ export async function verifyIsolatedSdkConsumerInstall(input: {
   const archives = path.join(input.root, 'archives');
   const artifact = await packDevkitArtifact(archives);
   if (input.checkArchive) await verifyPackedArchiveNativeContract(artifact.archivePath);
-  for (const application of [null, '0.108.1']) {
-    await verifyConsumerLinkerCase({
-      root: input.root,
-      socketRoot: input.socketRoot,
-      archives,
-      archivePath: artifact.archivePath,
-      linker: input.linker,
-      application,
-    });
+  const settled = await Promise.allSettled(
+    [null, '0.108.1'].map((application) =>
+      verifyConsumerLinkerCase({
+        root: input.root,
+        socketRoot: input.socketRoot,
+        archives,
+        archivePath: artifact.archivePath,
+        linker: input.linker,
+        application,
+      }),
+    ),
+  );
+  const failures = settled.flatMap((result) =>
+    result.status === 'rejected' ? [result.reason] : [],
+  );
+  if (failures.length === 1) throw failures[0];
+  if (failures.length > 1) {
+    throw new AggregateError(failures, 'isolated SDK consumer install cases failed');
   }
 }

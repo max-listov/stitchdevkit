@@ -5,6 +5,11 @@ import { z } from 'zod';
 import { sha256Hex } from '../../../src/canonical-json.ts';
 import { orNullWhenAbsent } from '../../../src/fs-presence.ts';
 import { commandText, runFiniteCommand } from '../../../src/index.ts';
+import {
+  type EntryWriteAge,
+  type EntryWriteAgeOptions,
+  latestEntryWriteAge,
+} from './build-directory-age.ts';
 import { resolveBuildDirectory, userCacheRoots } from './build-directory-target.ts';
 
 /** The file beside the node's run policy that names how full its disk may get. */
@@ -22,6 +27,8 @@ export const DEFAULT_BUILD_DIRECTORY_QUOTA_GB = 20;
 const GIB = 1024 ** 3;
 /** Projects one refusal names. */
 const NAMED_DIRECTORIES = 8;
+/** Removed or skipped entries named inline in one quota report line. */
+const NAMED_QUOTA_ENTRIES = 8;
 const MEASURE_TIMEOUT_MS = 120_000;
 
 /**
@@ -171,6 +178,13 @@ export interface DiskGuardDeps {
   freeBytes?: (directory: string) => Promise<number>;
   /** Kibibytes each path holds, by `du`. */
   measure?: (paths: readonly string[]) => Promise<Map<string, number>>;
+  /** Most recent write age of one build-directory entry, across its subtree. */
+  entryWriteAge?: (
+    entry: string,
+    options?: EntryWriteAgeOptions,
+  ) => Promise<EntryWriteAge>;
+  /** Monotonic clock in milliseconds for bounding age scans; defaults to `performance.now`. */
+  clock?: () => number;
   now?: () => Date;
   /** Where a build directory outside its project may live; the user's cache roots by default. */
   cacheRoots?: readonly string[];
@@ -205,6 +219,96 @@ async function measureWithDu(paths: readonly string[]): Promise<Map<string, numb
 }
 
 const gib = (bytes: number) => `${(bytes / GIB).toFixed(1)} GiB`;
+
+function formatNamedEntries(names: readonly string[]): string {
+  if (names.length <= NAMED_QUOTA_ENTRIES) return names.join(', ');
+  const shown = names.slice(0, NAMED_QUOTA_ENTRIES).join(', ');
+  return `${shown}, +${names.length - NAMED_QUOTA_ENTRIES} more`;
+}
+
+/**
+ * Trim one over-quota build directory by removing entries whose subtrees were written longest ago.
+ *
+ * Fails closed for the directory if any entry scan exceeds the time budget (never evicts measured
+ * fresh entries when older large entries went unscanned), skips unreadable entries without deleting
+ * them, subtracts concurrently vanished entries from the running size, and names removed entries.
+ */
+async function trimBuildDirectory(input: {
+  directory: string;
+  entries: readonly { name: string; entry: string }[];
+  sizes: ReadonlyMap<string, number>;
+  sizeBytes: number;
+  quotaBytes: number;
+  report: (line: string) => void;
+  entryWriteAge: (
+    entry: string,
+    options?: EntryWriteAgeOptions,
+  ) => Promise<EntryWriteAge>;
+  clock: () => number;
+}): Promise<number> {
+  const before = input.sizeBytes;
+  let sizeBytes = input.sizeBytes;
+  const deadlineMs = input.clock() + MEASURE_TIMEOUT_MS;
+  const byAge: { entry: string; name: string; writtenMs: number }[] = [];
+  const unreadable: string[] = [];
+
+  for (const { name, entry } of input.entries) {
+    const entryKib = input.sizes.get(entry);
+    if (entryKib === undefined || entryKib <= 0) continue;
+    const age = await input.entryWriteAge(entry, { deadlineMs, clock: input.clock });
+    if (age.status === 'budget-exceeded') {
+      const remaining = Math.max(0, sizeBytes);
+      input.report(
+        `→ build directory ${input.directory} holds ${gib(remaining)} of ${gib(input.quotaBytes)}; left as it is, scanning entry ages exceeded its time budget`,
+      );
+      return remaining;
+    }
+    if (age.status === 'absent') {
+      sizeBytes -= entryKib * 1024;
+      if (sizeBytes <= input.quotaBytes) return Math.max(0, sizeBytes);
+      continue;
+    }
+    if (age.status === 'unreadable') {
+      unreadable.push(name);
+      continue;
+    }
+    byAge.push({ entry, name, writtenMs: age.writtenMs });
+  }
+
+  byAge.sort(
+    (left, right) =>
+      left.writtenMs - right.writtenMs || left.name.localeCompare(right.name),
+  );
+  unreadable.sort((left, right) => left.localeCompare(right));
+
+  const removed: string[] = [];
+  for (const { entry, name } of byAge) {
+    if (sizeBytes <= input.quotaBytes) break;
+    await rm(entry, { recursive: true, force: true });
+    sizeBytes -= (input.sizes.get(entry) ?? 0) * 1024;
+    removed.push(name);
+  }
+
+  const remaining = Math.max(0, sizeBytes);
+  if (removed.length > 0) {
+    const unreadNote =
+      unreadable.length > 0
+        ? `, left ${unreadable.length} unreadable entr${unreadable.length === 1 ? 'y' : 'ies'} untouched (${formatNamedEntries(unreadable)})`
+        : '';
+    input.report(
+      `→ build directory ${input.directory} held ${gib(before)} of ${gib(input.quotaBytes)}: removed its ${removed.length} oldest entr${removed.length === 1 ? 'y' : 'ies'} (${formatNamedEntries(removed)})${unreadNote}, ${gib(remaining)} left`,
+    );
+  } else if (remaining > input.quotaBytes) {
+    const reason =
+      unreadable.length > 0
+        ? `${unreadable.length} entr${unreadable.length === 1 ? 'y' : 'ies'} could not be read (${formatNamedEntries(unreadable)})`
+        : 'no entries could be aged for removal';
+    input.report(
+      `→ build directory ${input.directory} holds ${gib(remaining)} of ${gib(input.quotaBytes)}; left as it is, ${reason}`,
+    );
+  }
+  return remaining;
+}
 
 /**
  * The refusal of a heavy run on a disk fuller than the node allows, or `null`.
@@ -266,6 +370,8 @@ export async function enforceBuildDirectoryQuotas(
 ): Promise<void> {
   const guard = await readNodeDiskGuard(input.policyDirectory);
   const measure = deps.measure ?? measureWithDu;
+  const entryWriteAge = deps.entryWriteAge ?? latestEntryWriteAge;
+  const clock = deps.clock ?? (() => performance.now());
   const measuredAt = (deps.now ?? (() => new Date()))().toISOString();
   const directories: NodeBuildDirectories['directories'] = [];
   const cacheRoots = deps.cacheRoots ?? userCacheRoots();
@@ -289,34 +395,29 @@ export async function enforceBuildDirectoryQuotas(
       directories.push({ path: directory, quotaBytes, sizeBytes: 0, measuredAt });
       continue;
     }
-    const entries = names.map((name) => path.join(directory, name));
-    const sizes = await measure(entries);
+    const namedEntries = [...names]
+      .sort((left, right) => left.localeCompare(right))
+      .map((name) => ({
+        name,
+        entry: path.join(directory, name),
+      }));
+    const sizes = await measure(namedEntries.map((item) => item.entry));
     let sizeBytes = [...sizes.values()].reduce((sum, kib) => sum + kib * 1024, 0);
     if (sizeBytes > quotaBytes && input.busy)
       input.report(
         `→ build directory ${directory} holds ${gib(sizeBytes)} of ${gib(quotaBytes)}; left as it is, another run of ${input.project} holds a place`,
       );
     else if (sizeBytes > quotaBytes) {
-      const before = sizeBytes;
-      const byAge: { entry: string; writtenMs: number }[] = [];
-      for (const entry of entries) {
-        const status = await orNullWhenAbsent(() => lstat(entry));
-        if (status) byAge.push({ entry, writtenMs: status.mtimeMs });
-      }
-      byAge.sort(
-        (left, right) =>
-          left.writtenMs - right.writtenMs || left.entry.localeCompare(right.entry),
-      );
-      let removed = 0;
-      for (const { entry } of byAge) {
-        if (sizeBytes <= quotaBytes) break;
-        await rm(entry, { recursive: true, force: true });
-        sizeBytes -= (sizes.get(entry) ?? 0) * 1024;
-        removed++;
-      }
-      input.report(
-        `→ build directory ${directory} held ${gib(before)} of ${gib(quotaBytes)}: removed its ${removed} oldest entr${removed === 1 ? 'y' : 'ies'}, ${gib(Math.max(0, sizeBytes))} left`,
-      );
+      sizeBytes = await trimBuildDirectory({
+        directory,
+        entries: namedEntries,
+        sizes,
+        sizeBytes,
+        quotaBytes,
+        report: input.report,
+        entryWriteAge,
+        clock,
+      });
     }
     directories.push({
       path: directory,

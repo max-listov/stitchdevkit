@@ -323,6 +323,7 @@ export async function runDevkitDev(input: {
   driver?: DevStandHostDriver;
   write?: (line: string) => void;
   skipDevkitCheck?: boolean;
+  hostSurface?: boolean;
 }): Promise<number> {
   const write = input.write ?? ((line: string) => console.log(line));
   const parsed = parseDevkitDevArgs(input.args);
@@ -337,6 +338,7 @@ export async function runDevkitDev(input: {
     ...(input.skipDevkitCheck !== undefined
       ? { skipDevkitCheck: input.skipDevkitCheck }
       : {}),
+    ...(input.hostSurface !== undefined ? { hostSurface: input.hostSurface } : {}),
   });
 
   const commonIdentity = {

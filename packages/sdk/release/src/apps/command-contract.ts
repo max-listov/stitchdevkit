@@ -239,7 +239,12 @@ export async function hostAppsDoctor(
       snapshot.outcome === 'ok' &&
       eventEvidence.status === 'ok' &&
       git.status === 'supported' &&
-      snapshot.rows.every((row) => row.state === 'running' || row.state === 'retired') &&
+      snapshot.rows.every(
+        (row) =>
+          row.state === 'running' ||
+          row.state === 'retired' ||
+          (row.state === 'stopped' && row.identity.environment === 'development'),
+      ) &&
       intents.size === 0 &&
       written.length === 0 &&
       (outsideQueue.status === 'not-declared' ||

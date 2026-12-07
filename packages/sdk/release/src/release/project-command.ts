@@ -29,6 +29,7 @@ import {
 } from '../managed-application/managed-application-release.ts';
 import { ComponentGraphSchema } from '../plan/component-plan.ts';
 import { type ReleaseCliObserver, runDeployCli } from '../runner/deploy.ts';
+import { isCanonicalGeneratedReleaseDeployConfigSync } from '../runner/release-runner-delegation.ts';
 import { releaseRunnerProgram } from '../runner/release-runner-program.ts';
 import { ReleaseUsageError } from '../runner/release-usage-error.ts';
 import { isReleaseEngineCommand, runReleaseEngineCli } from '../runner/runner.ts';
@@ -209,14 +210,27 @@ export function releaseDeployConfigOf(
   options?: ReleaseDeployConfigOptions,
 ): ReleaseDeployConfig {
   if (declaration.releaseDeployConfig) {
-    if (
-      options?.runner !== undefined ||
-      options?.artifactRoot !== undefined ||
-      options?.generatedRunner !== undefined
-    ) {
+    if (options?.runner !== undefined || options?.artifactRoot !== undefined) {
       throw new Error(
         'Release declaration already exports releaseDeployConfig and cannot be combined with runner or artifactRoot overrides, nor with a runner generated from the declaration',
       );
+    }
+    if (options?.generatedRunner !== undefined) {
+      if (
+        !isCanonicalGeneratedReleaseDeployConfigSync(
+          declaration.releaseDeployConfig,
+          options.generatedRunner.declaration,
+          projectRoot,
+        )
+      ) {
+        throw new Error(
+          'Release declaration already exports releaseDeployConfig and cannot be combined with runner or artifactRoot overrides, nor with a runner generated from the declaration',
+        );
+      }
+      return defineReleaseDeployConfig({
+        ...declaration.releaseDeployConfig,
+        generatedRunner: options.generatedRunner,
+      });
     }
     return declaration.releaseDeployConfig;
   }

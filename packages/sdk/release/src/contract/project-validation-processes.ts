@@ -47,18 +47,19 @@ interface ProcessIssue {
   message: string;
 }
 
-/** Names whose value the engine or the node supplies; a declared fixed value may not take one. */
-function suppliedEnvironmentNames(project: ReleaseProjectBase): Set<string> {
+/** Names whose value the engine or the node supplies to a specific process; a declared fixed value may not take one. */
+function suppliedEnvironmentNamesForProcess(
+  project: ReleaseProjectBase,
+  process: ReleaseProjectBase['processes'][number],
+): Set<string> {
   return new Set<string>([
     RELEASE_SHA_ENV,
     RELEASE_ROOT_ENV,
     RELEASE_STATE_ROOT_ENV,
     RELEASE_IDENTITY_FILE_ENV,
-    ...project.processes.flatMap((entry) => [
-      ...entry.stateRootEnv,
-      ...Object.keys(entry.statePathsEnv),
-      ...entry.portEnv,
-    ]),
+    ...process.stateRootEnv,
+    ...Object.keys(process.statePathsEnv),
+    ...process.portEnv,
     ...(project.environmentNames?.database ?? []),
   ]);
 }
@@ -69,10 +70,10 @@ function suppliedEnvironmentNames(project: ReleaseProjectBase): Set<string> {
  * engine or the node supplies.
  */
 function processDeclarationIssues(project: ReleaseProjectBase): ProcessIssue[] {
-  const supplied = suppliedEnvironmentNames(project);
   const systemd = project.processSupervisor.runtimeBindings?.kind === 'systemd';
   const issues: ProcessIssue[] = [];
   for (const [index, process] of project.processes.entries()) {
+    const supplied = suppliedEnvironmentNamesForProcess(project, process);
     if (systemd && process.osIdentity)
       issues.push({
         code: 'custom',

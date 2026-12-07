@@ -4,7 +4,7 @@ description: One node slot, workload lifetime and enforcement envelope for all c
 type: architecture
 status: active
 created: 2026-10-01 22:54 +07:00
-updated: 2026-12-07 11:00 +04:00
+updated: 2026-12-08 01:18 +04:00
 ---
 
 # Shared admission of resource-bounded runs
@@ -284,11 +284,15 @@ A project names the directories its builds fill in `.devkit/build-directories.js
 (`devkit-build-directories/v1`: `directories: [{ path, quotaGb? }]`, paths inside the project); a
 directory without its own quota takes the node's, else 20 GiB. The run that finishes measures them
 while it still holds its place and brings each back under its quota by removing whole entries of
-the directory, the one written longest ago first: an entry is the unit a build tool keeps apart,
-and half of one is worse than none. When another run of the same project holds a place nothing is
-removed, because its build is writing there. The sizes go to the node's record
-(`<stateRoot>/build-directories/`), which is what the refusal reads. A node without the file
-refuses nothing; a project without a declaration has nothing measured.
+the directory, ordering entries by the most recent modification anywhere inside each entry's
+subtree (without following symlinks or crossing filesystem mounts) rather than only the top-level
+directory's own `mtime`: an entry is the unit a build tool keeps apart, and a build that writes
+deep inside an existing output tree stays newer than untouched caches. If scanning entry ages
+exceeds its time budget, eviction fails closed for that directory; unreadable entries are left
+untouched and named alongside the removed entry names in the report line. When another run of the
+same project holds a place nothing is removed, because its build is writing there. The sizes go to
+the node's record (`<stateRoot>/build-directories/`), which is what the refusal reads. A node
+without the file refuses nothing; a project without a declaration has nothing measured.
 
 A declared path that is a link is followed (`resolveBuildDirectory`): a native build that keeps its
 output outside the checkout — a Rust `target` linked to `~/.cache/<project>-target.noindex` — is

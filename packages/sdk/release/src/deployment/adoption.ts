@@ -4,6 +4,7 @@ import {
   type ReleaseObservationIdentity,
   ReleaseObservationIdentitySchema,
 } from '../contract/observation.ts';
+import { PortVariableKeySchema } from '../contract/port-variable.ts';
 import { importDeploymentReservation } from './reservations.ts';
 import {
   assignDeploymentRoot,
@@ -38,7 +39,7 @@ const DeploymentPlacementSchema = z.strictObject({
    */
   port: z
     .strictObject({
-      variable: z.string().regex(/^[A-Z][A-Z0-9_]*$/),
+      variable: PortVariableKeySchema,
       port: z.number().int().min(1).max(65_535),
     })
     .nullable()

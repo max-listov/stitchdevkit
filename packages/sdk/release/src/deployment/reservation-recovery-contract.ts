@@ -6,6 +6,7 @@ import {
   UtcInstantSchema,
 } from '../../../src/index.ts';
 import { ReleaseObservationIdentitySchema } from '../contract/observation.ts';
+import { PortVariableKeySchema } from '../contract/port-variable.ts';
 
 const PortSchema = z.number().int().min(1).max(65_535);
 export const DeploymentReservationRecoveryRequestSchema = z.strictObject({
@@ -34,7 +35,7 @@ export const DeploymentReservationRecoveryReceiptSchema = z
     changes: z
       .array(
         z.strictObject({
-          variable: z.string().regex(/^[A-Z][A-Z0-9_]*$/u),
+          variable: PortVariableKeySchema,
           from: PortSchema,
           to: PortSchema,
         }),

@@ -3,6 +3,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { runProcess } from '../../../../test/fixtures/run-process.ts';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
+import { NODE_ROOT_ENVIRONMENT } from '../../src/node-target-root.ts';
 import { runDevkitDev } from '../src/dev-stand/bin.ts';
 import { createDefaultDevStandHostDriver } from '../src/dev-stand/host-driver.ts';
 import { createMockHost, expectRefusalCode } from './fixtures/dev-stand-launcher-host.ts';
@@ -67,7 +68,8 @@ describe('devkit-dev CLI discovery, help, and explain --json', () => {
     expect(parsed.plan.units[0].unit).toBe('cli-demo-api-dev.service');
     expect(parsed.startWaves).toEqual([['api']]);
 
-    // Also run via real executable cli.ts with --config and --user
+    // Also run via real executable cli.ts with --config and --user against an isolated node root
+    const isolatedNodeRoot = await tempRoot('dev-stand-cli-node-');
     const execResult = await runProcess(
       [
         'bun',
@@ -82,6 +84,7 @@ describe('devkit-dev CLI discovery, help, and explain --json', () => {
         '/usr/local/bin/bun',
       ],
       root,
+      { environmentWith: { [NODE_ROOT_ENVIRONMENT]: isolatedNodeRoot } },
     );
     expect(execResult.stderr).toBe('');
     expect(execResult.exitCode).toBe(0);

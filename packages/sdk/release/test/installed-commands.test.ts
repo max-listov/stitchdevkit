@@ -71,6 +71,7 @@ describe('every installed command answers when it is run', () => {
   const bounded: Record<string, readonly string[]> = {
     apps: ['list'],
     devkit: ['--help'],
+    'devkit-dev': ['--help'],
     /*
      * No owner-issued reference means a typed refusal before any receipt is
      * selected. This proves the installed entry point without granting a path.
@@ -168,23 +169,40 @@ describe('every installed command answers when it is run', () => {
     'node-release-runs-read': ['--format', 'human'],
   };
 
-  for (const [name, source] of Object.entries(INSTALLED_COMMAND_SOURCES)) {
-    if (name === 'event-capture' || name === 'node-read-service') continue;
-    const args = bounded[name];
-    if (!args) throw new Error(`installed command has no bounded invocation: ${name}`);
-
-    test(`${name} prints an answer instead of exiting silently`, async () => {
-      const node = await isolatedNode();
-      const outcome = await run(source, args, {
-        [NODE_ROOT_ENVIRONMENT]: node.nodeRoot,
-      });
-
-      const answered = `${outcome.stdout}${outcome.stderr}`.trim();
-      expect(answered.length).toBeGreaterThan(0);
-      /* The failure this exists to catch, stated as itself. */
-      expect(outcome.exitCode === 0 && outcome.stdout.trim() === '').toBeFalse();
-    }, 120_000);
-  }
+  test('every compiled command prints an answer instead of exiting silently', async () => {
+    const entries = Object.entries(INSTALLED_COMMAND_SOURCES).filter(
+      ([name]) => name !== 'event-capture' && name !== 'node-read-service',
+    );
+    const batchSize = 5;
+    for (let index = 0; index < entries.length; index += batchSize) {
+      const settled = await Promise.allSettled(
+        entries.slice(index, index + batchSize).map(async ([name, source]) => {
+          const args = bounded[name];
+          if (!args) {
+            throw new Error(`installed command has no bounded invocation: ${name}`);
+          }
+          const node = await isolatedNode();
+          const outcome = await run(source, args, {
+            [NODE_ROOT_ENVIRONMENT]: node.nodeRoot,
+          });
+          const answered = `${outcome.stdout}${outcome.stderr}`.trim();
+          expect(answered.length, `${name} exited silently`).toBeGreaterThan(0);
+          /* The failure this exists to catch, stated as itself. */
+          expect(
+            outcome.exitCode === 0 && outcome.stdout.trim() === '',
+            `${name} exited 0 with empty stdout`,
+          ).toBeFalse();
+        }),
+      );
+      const failures = settled.flatMap((result) =>
+        result.status === 'rejected' ? [result.reason] : [],
+      );
+      if (failures.length === 1) throw failures[0];
+      if (failures.length > 1) {
+        throw new AggregateError(failures, 'installed command batch checks failed');
+      }
+    }
+  }, 120_000);
 
   /*
    * The list is the installer's own, so a command added tomorrow is covered the

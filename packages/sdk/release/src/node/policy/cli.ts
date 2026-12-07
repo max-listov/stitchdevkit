@@ -14,13 +14,15 @@ import {
   NODE_POLICY_HISTORY_DIRECTORY,
   type NodePolicyDependencies,
   type NodePolicyRequest,
-  type NodePolicySetPatch,
-  type NodePolicySetRequest,
   type NodePolicyShowRequest,
   runNodePolicy,
-  setRunEnvelopePolicy,
   showNodePolicy,
 } from './policy.ts';
+import {
+  type NodePolicySetPatch,
+  type NodePolicySetRequest,
+  setRunEnvelopePolicy,
+} from './set-envelope.ts';
 
 const USAGE_TEXT = [
   'usage: node-policy <show|check|write|set> [options]',

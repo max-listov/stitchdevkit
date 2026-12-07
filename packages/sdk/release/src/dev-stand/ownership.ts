@@ -3,7 +3,7 @@ import { open, realpath, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { isMissing, lstatOrNull, readdirOrEmpty } from '../../../src/fs-presence.ts';
 import { errnoCodeOf } from '../../../src/os-errno.ts';
-import { DevStandRunnerRefusal, isForbiddenShellExecutable } from './contract.ts';
+import { DevStandRunnerRefusal } from './contract.ts';
 import { parseDevStandOwnership } from './render.ts';
 
 const MAX_SYSTEMD_UNIT_BYTES = 1_048_576;
@@ -173,7 +173,7 @@ function canPosixIdentityRead(
   });
 }
 
-function canPosixIdentityExecute(
+export function canPosixIdentityExecute(
   fileStat: Pick<Stats, 'uid' | 'gid' | 'mode'>,
   identity: PosixAccessIdentity,
 ): boolean {
@@ -184,7 +184,7 @@ function canPosixIdentityExecute(
   });
 }
 
-function isInsideRoot(canonicalRoot: string, candidate: string): boolean {
+export function isInsideRoot(canonicalRoot: string, candidate: string): boolean {
   return (
     candidate === canonicalRoot || candidate.startsWith(`${canonicalRoot}${path.sep}`)
   );
@@ -296,159 +296,6 @@ export async function verifyDevStandEnvFile(input: {
   } finally {
     await handle.close();
   }
-}
-
-/**
- * Resolve a role's declared executable (`bun`, bare runtime name, `./...`, or absolute path)
- * into an absolute path without checking host permissions (safe for cross-platform `explain`).
- */
-export function resolveDevStandExecutablePath(input: {
-  declared: string;
-  canonicalRepoRoot: string;
-  bunPath?: string;
-  which: (name: string) => string | null;
-}): string {
-  const { declared, canonicalRepoRoot, bunPath, which } = input;
-  if (isForbiddenShellExecutable(declared)) {
-    throw new DevStandRunnerRefusal(
-      'dev-stand-executable-unsafe',
-      `shell launcher "${declared}" is not permitted`,
-    );
-  }
-  let resolved: string;
-  if (declared === 'bun' && bunPath !== undefined) {
-    if (!path.isAbsolute(bunPath)) {
-      throw new DevStandRunnerRefusal(
-        'dev-stand-executable-unsafe',
-        `--bun-path must be an absolute path: ${bunPath}`,
-      );
-    }
-    resolved = bunPath;
-  } else if (!declared.includes('/')) {
-    const found = which(declared);
-    const currentBase = path.basename(process.execPath).toLowerCase();
-    if (found !== null) {
-      resolved = found;
-    } else if (
-      declared === 'bun' &&
-      (currentBase === 'bun' || currentBase === 'bun.exe')
-    ) {
-      resolved = process.execPath;
-    } else {
-      throw new DevStandRunnerRefusal(
-        'dev-stand-executable-unsafe',
-        `executable "${declared}" could not be resolved on PATH`,
-      );
-    }
-  } else if (declared.startsWith('./')) {
-    resolved = path.resolve(canonicalRepoRoot, declared);
-  } else {
-    resolved = declared;
-  }
-
-  if (isForbiddenShellExecutable(resolved)) {
-    throw new DevStandRunnerRefusal(
-      'dev-stand-executable-unsafe',
-      `resolved executable "${resolved}" is a forbidden shell launcher`,
-    );
-  }
-  return resolved;
-}
-
-async function verifyAncestorsTraversable(
-  absoluteFilePath: string,
-  identity: PosixAccessIdentity,
-): Promise<void> {
-  if (identity.uid === 0) return;
-  if (absoluteFilePath === '/root' || absoluteFilePath.startsWith('/root/')) {
-    throw new DevStandRunnerRefusal(
-      'dev-stand-executable-unsafe',
-      `executable "${absoluteFilePath}" is inside /root and cannot be traversed by non-root uid=${identity.uid}; install the runtime in a shared location (e.g. /usr/local/bin) or pass --bun-path`,
-    );
-  }
-  const ancestors: string[] = [];
-  for (
-    let dir = path.dirname(absoluteFilePath);
-    dir !== path.dirname(dir);
-    dir = path.dirname(dir)
-  ) {
-    ancestors.push(dir);
-  }
-  ancestors.reverse();
-  for (const dir of ancestors) {
-    let dirStat: Stats;
-    try {
-      dirStat = await stat(dir);
-    } catch (error) {
-      throw new DevStandRunnerRefusal(
-        'dev-stand-executable-unsafe',
-        `directory "${dir}" on executable path "${absoluteFilePath}" does not exist or cannot be inspected: ${error instanceof Error ? error.message : String(error)}`,
-        { cause: error },
-      );
-    }
-    if (!canPosixIdentityExecute(dirStat, identity)) {
-      throw new DevStandRunnerRefusal(
-        'dev-stand-executable-unsafe',
-        `directory "${dir}" on executable path "${absoluteFilePath}" is not traversable by uid=${identity.uid} gid=${identity.gid}`,
-      );
-    }
-  }
-}
-
-/**
- * Resolve and verify a role's executable on disk before `apply`: rejects missing files,
- * non-executable files, symlinks to forbidden shells, repo-relative escapes, and paths
- * under directories untraversable by the target non-root user (such as `/root/...`).
- */
-export async function verifyDevStandExecutable(input: {
-  declared: string;
-  canonicalRepoRoot: string;
-  bunPath?: string;
-  which: (name: string) => string | null;
-  identity: PosixAccessIdentity;
-}): Promise<string> {
-  const resolved = resolveDevStandExecutablePath(input);
-  await verifyAncestorsTraversable(resolved, input.identity);
-  let realExecutable: string;
-  try {
-    realExecutable = await realpath(resolved);
-  } catch (error) {
-    throw new DevStandRunnerRefusal(
-      'dev-stand-executable-unsafe',
-      `executable "${resolved}" does not exist or cannot be resolved`,
-      { cause: error },
-    );
-  }
-  if (isForbiddenShellExecutable(realExecutable)) {
-    throw new DevStandRunnerRefusal(
-      'dev-stand-executable-unsafe',
-      `executable "${resolved}" resolves to forbidden shell launcher "${realExecutable}"`,
-    );
-  }
-  if (
-    input.declared.startsWith('./') &&
-    !isInsideRoot(input.canonicalRepoRoot, realExecutable)
-  ) {
-    throw new DevStandRunnerRefusal(
-      'dev-stand-executable-unsafe',
-      `repo-relative executable "${input.declared}" resolves outside repository root (${realExecutable})`,
-    );
-  }
-  await verifyAncestorsTraversable(realExecutable, input.identity);
-  const execStat = await stat(realExecutable);
-  if (!execStat.isFile()) {
-    throw new DevStandRunnerRefusal(
-      'dev-stand-executable-unsafe',
-      `executable "${realExecutable}" must be a regular file`,
-    );
-  }
-  if (!canPosixIdentityExecute(execStat, input.identity)) {
-    throw new DevStandRunnerRefusal(
-      'dev-stand-executable-unsafe',
-      `executable "${realExecutable}" is not executable by target uid=${input.identity.uid} gid=${input.identity.gid}`,
-    );
-  }
-  return resolved;
 }
 
 /**

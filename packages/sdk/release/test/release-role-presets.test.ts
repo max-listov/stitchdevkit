@@ -105,7 +105,8 @@ describe('compositional role presets and multi-component managed releases', () =
     });
     expect(byName.get('shop-frontend')).toMatchObject({
       cwd: 'apps/frontend',
-      executable: 'apps/frontend/.next/standalone/server.js',
+      executable: 'apps/frontend/node_modules/.bin/next',
+      args: ['start'],
       outputs: ['apps/frontend/.next'],
       portEnv: ['PORT'],
       interpreter: '/usr/bin/node',
@@ -134,10 +135,20 @@ describe('compositional role presets and multi-component managed releases', () =
     );
     expect(pm2Launch(gen.boot)).toEqual({
       script: '/usr/bin/node',
-      args: ['/srv/shop/releases/a/apps/frontend/.next/standalone/server.js'],
+      args: ['/srv/shop/releases/a/apps/frontend/node_modules/.bin/next', 'start'],
       interpreter: 'none',
       interpreterArgs: [],
     });
+    const standaloneNext = nextAppRole({
+      id: 'frontend',
+      dir: 'apps/frontend',
+      port: 3_001,
+      portEnvironmentName: 'PORT',
+      mode: 'pm2',
+      standalone: true,
+    });
+    expect(standaloneNext.entrypoint).toBe('apps/frontend/.next/standalone/server.js');
+    expect(standaloneNext.args).toBeUndefined();
     expect(() =>
       defineReleaseDeployConfig({
         project: pm2.project,

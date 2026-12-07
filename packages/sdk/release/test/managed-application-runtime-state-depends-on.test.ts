@@ -10,9 +10,9 @@ import type { ManagedBootProbe } from '../src/contract/boot-probe.ts';
 import { ManagedApplicationRuntimeDeclarationSchema } from '../src/contract/managed-application-runtime.ts';
 import {
   type ApplicationRole,
-  applicationRoleRefusals,
   resolveApplicationRoles,
 } from '../src/managed-application/application-role.ts';
+import { applicationRoleRefusals } from '../src/managed-application/application-role-validation.ts';
 import { defineManagedApplicationRelease } from '../src/managed-application/managed-application-release.ts';
 import { ManagedApplicationReleaseDeclarationSchema } from '../src/managed-application/managed-application-release-schema.ts';
 import { createRuntimeGeneration } from '../src/runtime/generation.ts';

@@ -47,7 +47,7 @@ function activationSetOf(active: ActiveDeployment): HostAppRow['activationSet'] 
 }
 
 /** What the cgroup says of a unit, as one row states it with the evidence of each figure. */
-function cgroupFields(input: {
+export function cgroupFields(input: {
   observation: HostAppsSystemdObservation;
   cpu: CpuReading;
   capturedAt: string;

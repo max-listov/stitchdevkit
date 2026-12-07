@@ -1,0 +1,58 @@
+import { type DevStandRole, DevStandRunnerRefusal } from './contract.ts';
+import type { DevStandHostDriver, DevStandSystemdUnitSnapshot } from './host-driver.ts';
+
+const READINESS_POLL_INTERVAL_MS = 200;
+const READINESS_PROBE_REQUEST_CAP_MS = 5_000;
+
+function isUnitDeadOrRestarting(
+  snapshot: DevStandSystemdUnitSnapshot | undefined,
+): boolean {
+  if (snapshot === undefined) return false;
+  return (
+    snapshot.activeState === 'failed' ||
+    snapshot.activeState === 'inactive' ||
+    (snapshot.activeState === 'activating' && snapshot.subState === 'auto-restart')
+  );
+}
+
+/** Poll systemd state and optional loopback HTTP readiness until healthy, crashed, or timed out. */
+export async function waitForDevStandRoleReadiness(
+  role: DevStandRole,
+  unit: string,
+  driver: DevStandHostDriver,
+): Promise<void> {
+  const readiness = role.readiness;
+  const nowMs = () => (driver.now ?? (() => new Date()))().getTime();
+  const sleep = driver.sleep ?? ((ms: number) => Bun.sleep(ms));
+  const deadline = readiness === undefined ? 0 : nowMs() + readiness.timeoutMs;
+
+  for (;;) {
+    const state = (await driver.showUnits([unit])).get(unit);
+    if (isUnitDeadOrRestarting(state)) {
+      const detail =
+        readiness === undefined
+          ? `failed immediately after start (${state?.activeState}/${state?.subState})`
+          : `entered ${state?.activeState}/${state?.subState} while waiting for readiness at ${readiness.url}`;
+      throw new DevStandRunnerRefusal(
+        'dev-stand-readiness-failed',
+        `role "${role.id}" (${unit}) ${detail}`,
+      );
+    }
+    if (readiness === undefined) return;
+    const remaining = deadline - nowMs();
+    const probeTimeout = Math.max(
+      1,
+      Math.min(READINESS_PROBE_REQUEST_CAP_MS, remaining > 0 ? remaining : 1),
+    );
+    const probe = await driver.probeHttp(readiness.url, probeTimeout);
+    if (probe.ok) return;
+    const afterRemaining = deadline - nowMs();
+    if (afterRemaining <= 0) {
+      throw new DevStandRunnerRefusal(
+        'dev-stand-readiness-failed',
+        `role "${role.id}" (${unit}) did not pass readiness probe ${readiness.url} within ${readiness.timeoutMs}ms`,
+      );
+    }
+    await sleep(Math.min(READINESS_POLL_INTERVAL_MS, afterRemaining));
+  }
+}

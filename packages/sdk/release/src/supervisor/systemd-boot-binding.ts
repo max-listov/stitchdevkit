@@ -5,7 +5,7 @@ import {
   type ManagedBootProbe,
   normalizeManagedBootProbe,
 } from '../contract/boot-probe.ts';
-import { getReleaseProcessEnvironment } from '../contract/environment.ts';
+import { getReleaseProcessBindingEnvironment } from '../contract/environment.ts';
 import type {
   ManagedApplicationRuntimeDeclaration,
   ManagedApplicationShutdownBudget,
@@ -71,8 +71,13 @@ function systemdStopTimeoutMs(
   declared?: number,
 ): number {
   /*
-   * The shutdown budget is the application's, so every role drains under it: matched against the
-   * first role alone, a second role's unit stopped under systemd's default and was killed mid-drain.
+   * An explicit per-unit / per-role stop window wins over the application-wide shutdown budget
+   * so long-draining workers can declare a larger boundary than lightweight web roles.
+   */
+  if (declared !== undefined) return declared;
+  /*
+   * Otherwise every role of a managed application drains under the application's shutdown budget:
+   * matched against the first role alone, a second role's unit stopped under systemd's default.
    */
   if (
     declaration &&
@@ -81,12 +86,7 @@ function systemdStopTimeoutMs(
   ) {
     return managedApplicationSystemdStopTimeoutMs(declaration.shutdown);
   }
-  /*
-   * A unit declared without the managed preset has no shutdown budget to derive
-   * one from, so it states its own: an application that drains for a minute
-   * under a 30-second stop boundary is killed mid-drain on every release.
-   */
-  return declared ?? DEFAULT_SYSTEMD_STOP_TIMEOUT_MS;
+  return DEFAULT_SYSTEMD_STOP_TIMEOUT_MS;
 }
 
 /**
@@ -279,6 +279,7 @@ export function createRevisionBoundSystemdUnit(input: {
     ? [assertAbsoluteExecutable(start.executable), ...start.args]
     : [
         assertAbsoluteExecutable(boot.launcher),
+        ...(boot.launcherArgs ?? []),
         start.executable,
         ...(boot.args ?? []),
         ...start.args,
@@ -288,16 +289,21 @@ export function createRevisionBoundSystemdUnit(input: {
     path.join(releaseRuntimeRoot(input.project), 'state'),
     input.processName,
   );
-  const releaseEnvironment = getReleaseProcessEnvironment(input.project, {
-    sha: input.releaseSha,
-    releaseRoot,
-    stateRoot: path.join(releaseRuntimeRoot(input.project), 'state'),
-    ...(input.issuedPorts ? { issuedPorts: input.issuedPorts } : {}),
-  });
+  const releaseEnvironment = getReleaseProcessBindingEnvironment(
+    input.project,
+    input.processName,
+    {
+      sha: input.releaseSha,
+      releaseRoot,
+      stateRoot: path.join(releaseRuntimeRoot(input.project), 'state'),
+      ...(input.issuedPorts ? { issuedPorts: input.issuedPorts } : {}),
+    },
+  );
   const environment = Object.entries(releaseEnvironment)
     .filter(
       ([name]) =>
         releaseProcess.stateRootEnv.includes(name) ||
+        Object.hasOwn(releaseProcess.statePathsEnv, name) ||
         releaseProcess.portEnv.includes(name) ||
         name.startsWith('DEVKIT_RELEASE_'),
     )

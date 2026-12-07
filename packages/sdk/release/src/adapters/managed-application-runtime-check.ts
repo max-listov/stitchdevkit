@@ -18,7 +18,7 @@ const ManagedApplicationRuntimeCheckSchema = z.strictObject({
   applicationId: z.string().regex(/^[a-z0-9-]+$/),
   componentId: z.string().regex(/^[a-z0-9-]+$/),
   runtimeMode: z.enum(['pm2', 'systemd']),
-  verifiedScripts: z.array(z.string().min(1)).length(4),
+  verifiedScripts: z.array(z.string().min(1)).min(3).max(4),
   rollback: z.literal('previous-immutable-release'),
 });
 export type ManagedApplicationRuntimeCheck = z.infer<
@@ -44,7 +44,7 @@ export async function assertPackageScripts(input: {
       throw new Error(`Managed application runtime package script is missing: ${script}`);
 }
 
-/** The Bun lock and the four scripts the declaration names exist; no file is written. */
+/** The Bun lock and the declared scripts exist; no file is written. */
 export async function checkManagedApplicationRuntime(input: {
   projectRoot: string;
   declaration: ManagedApplicationRuntimeDeclaration;
@@ -55,7 +55,9 @@ export async function checkManagedApplicationRuntime(input: {
   const scripts = [
     declaration.scripts.check,
     declaration.scripts.test,
-    declaration.scripts.lifecycle,
+    ...(declaration.scripts.lifecycle !== undefined
+      ? [declaration.scripts.lifecycle]
+      : []),
     declaration.scripts.build,
   ];
   await assertPackageScripts({

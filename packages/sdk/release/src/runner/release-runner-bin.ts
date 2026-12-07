@@ -22,6 +22,11 @@ import {
   ReleaseProfileError,
   withReleaseProfileContext,
 } from './release-profile.ts';
+import {
+  type DevkitReleasePinVerification,
+  isCanonicalGeneratedReleaseDeployConfig,
+  tryDelegateDualInstalledDevkitRelease,
+} from './release-runner-delegation.ts';
 
 /** A refusal of `devkit-release` before any command runs, by its code. */
 export class ReleaseRunnerRefusal extends Error {
@@ -107,7 +112,7 @@ export async function assertReleaseRunnerDevkit(input: {
   declaration: string;
   packageRoot?: string;
   version?: string;
-  verify?: (root: string) => Promise<{ version: string }>;
+  verify?: (root: string) => Promise<DevkitReleasePinVerification>;
 }): Promise<void> {
   const packageRoot = await realpath(input.packageRoot ?? devkitPackageRoot);
   const version = input.version ?? devkitVersion();
@@ -181,6 +186,19 @@ export async function runDevkitRelease(input: {
   }
   const { projectRoot, declaration } = await findReleaseProject(input.cwd);
   await assertNoRunnerFile(projectRoot, declaration);
+  const delegation = await tryDelegateDualInstalledDevkitRelease({
+    cwd: input.cwd,
+    projectRoot,
+    declaration,
+    args: input.args,
+    ...input.devkit,
+  });
+  if (delegation.delegated) {
+    if (delegation.exitCode !== undefined && delegation.exitCode !== 0) {
+      process.exitCode = delegation.exitCode;
+    }
+    return;
+  }
   await assertReleaseRunnerDevkit({ projectRoot, declaration, ...input.devkit });
   const outer = getActiveReleaseProfileContext();
   const profileContext = {
@@ -196,10 +214,17 @@ export async function runDevkitRelease(input: {
     const module: ReleaseProjectDeclaration = await loadOnDemand(
       () => import(declaration),
     );
-    if (module.releaseDeployConfig !== undefined)
+    if (
+      module.releaseDeployConfig !== undefined &&
+      !(await isCanonicalGeneratedReleaseDeployConfig(
+        module.releaseDeployConfig,
+        declaration,
+        projectRoot,
+      ))
+    )
       throw new ReleaseRunnerRefusal(
         'release-runner-deploy-config-exported',
-        `${path.relative(projectRoot, declaration)} exports releaseDeployConfig, which names a runner file of its own; export managedApplicationRelease or staticSiteRelease, or keep the runner file`,
+        `${path.relative(projectRoot, declaration)} exports releaseDeployConfig, which names a runner file of its own; export managedApplicationRelease or staticSiteRelease, use the canonical runner.ts path beside the declaration, or keep the runner file`,
       );
     await runReleaseProjectCommand({
       declaration: module,

@@ -2,6 +2,7 @@ import path from 'node:path';
 import { sha256Hex } from '../../../../src/canonical-json.ts';
 import { canonicalJson, isMissing } from '../../../../src/index.ts';
 import type { ReleaseObservationIdentity } from '../../contract/observation.ts';
+import { scopedPortVariableKey } from '../../contract/port-variable.ts';
 import type { DeploymentRouteRole, RuntimeRoute } from '../../contract/routing.ts';
 import { servedDirectory } from '../../contract/static-site-contract.ts';
 import { hostAppsPlatformPaths } from '../../host-apps/paths.ts';
@@ -149,7 +150,9 @@ export async function installActivationRoutes(
   const makePlan = (route: RuntimeRoute) => {
     const upstream = route.upstream === undefined ? null : new URL(route.upstream);
     const issued = route.upstreamPortEnvironmentName
-      ? context.issuedPorts[route.upstreamPortEnvironmentName]
+      ? (context.issuedPorts[
+          scopedPortVariableKey(route.targetId, route.upstreamPortEnvironmentName)
+        ] ?? context.issuedPorts[route.upstreamPortEnvironmentName])
       : undefined;
     const role: DeploymentRouteRole = {
       id: route.id,

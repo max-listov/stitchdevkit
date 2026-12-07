@@ -288,7 +288,26 @@ describe('pure systemd rendering and ownership parser', () => {
       'EnvironmentFile=-/srv/work/demo\\x20app\\x20%%100/.env',
     );
     expect(apiUnit.contents).toContain(
-      'Environment="PATH=/usr/local/bin:/srv/work/demo app %%100/apps/api/node_modules/.bin:/usr/bin:/bin"',
+      'Environment="PATH=/usr/local/bin:/srv/work/demo app %%100/apps/api/node_modules/.bin:/srv/work/demo app %%100/node_modules/.bin:/usr/bin:/bin"',
+    );
+    const rootCwdPlan = renderDevStandPlan({
+      declaration: makeSampleDeclaration({
+        roles: [
+          {
+            id: 'root',
+            cwd: '.',
+            command: { executable: 'bun', args: ['run', 'dev'] },
+            memoryPause: { mode: 'pausable', reason: 'Root dev watcher' },
+          },
+        ],
+      }),
+      repoRoot: '/srv/work/mono',
+      user: 'devuser',
+      group: 'devgroup',
+      resolvedExecutables: { root: '/usr/local/bin/bun' },
+    });
+    expect(rootCwdPlan.units[0]?.contents).toContain(
+      'Environment="PATH=/usr/local/bin:/srv/work/mono/node_modules/.bin:/usr/bin:/bin"',
     );
     expect(apiUnit.contents).not.toContain('PartOf=');
     expect(apiUnit.contents).not.toContain('Requires=');

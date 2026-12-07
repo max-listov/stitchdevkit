@@ -160,15 +160,19 @@ export function createManagedApplicationRuntimeComponentPreset(
       ...gateLimits,
       ...gateExecution,
     },
-    [`${prefix}-lifecycle`]: {
-      executable: 'bun',
-      args: ['run', declaration.scripts.lifecycle],
-      cwd: commandCwd,
-      phase: 'validate',
-      dependsOn: [],
-      ...gateLimits,
-      ...gateExecution,
-    },
+    ...(declaration.scripts.lifecycle !== undefined
+      ? {
+          [`${prefix}-lifecycle`]: {
+            executable: 'bun',
+            args: ['run', declaration.scripts.lifecycle],
+            cwd: commandCwd,
+            phase: 'validate',
+            dependsOn: [],
+            ...gateLimits,
+            ...gateExecution,
+          },
+        }
+      : {}),
     [`${prefix}-test`]: {
       executable: 'bun',
       args: ['run', declaration.scripts.test],
@@ -188,12 +192,17 @@ export function createManagedApplicationRuntimeComponentPreset(
       ...buildLimits,
     },
   };
+  const componentGates = [
+    `${prefix}-check`,
+    ...(declaration.scripts.lifecycle !== undefined ? [`${prefix}-lifecycle`] : []),
+    `${prefix}-test`,
+  ].sort();
   return {
     component: {
       id: declaration.componentId,
       inputs: declaration.inputs,
       dependencies: [],
-      gates: [`${prefix}-check`, `${prefix}-lifecycle`, `${prefix}-test`].sort(),
+      gates: componentGates,
       builds: [`${prefix}-build`],
       outputs: [...declaration.artifactPaths].sort(),
       processes: componentProcesses(declaration),

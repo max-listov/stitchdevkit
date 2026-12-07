@@ -32,6 +32,10 @@ import {
 } from './observation.ts';
 import { RelativePathSchema } from './paths.ts';
 import {
+  mixedScopedAndBarePortVariables,
+  PortVariableKeySchema,
+} from './port-variable.ts';
+import {
   ReleaseBuildCacheSchema,
   ReleaseGateCacheSchema,
   ReleasePrepareCacheSchema,
@@ -127,11 +131,15 @@ export const ReleaseProjectBaseSchema = z.strictObject({
        * unreserved or somebody else's problem.
        */
       ports: z
-        .array(z.string().regex(/^[A-Z][A-Z0-9_]*$/))
+        .array(PortVariableKeySchema)
         .default([])
         .refine(
           (names) => new Set(names).size === names.length,
           'each port name is declared once: two roles cannot share one name and expect two ports',
+        )
+        .refine(
+          (names) => mixedScopedAndBarePortVariables(names).length === 0,
+          'a port variable cannot be declared both unscoped and target-scoped in the same project',
         ),
       /**
        * The names the node fills with the database it issued this deployment.

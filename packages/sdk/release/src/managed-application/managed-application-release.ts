@@ -14,12 +14,14 @@ import {
   type ReleaseTransitionDeclaration,
 } from '../contract/deploy-config.ts';
 import { defineReleaseProject, type ReleaseProject } from '../contract/project.ts';
+import { withWireKitProject } from '../contract/wire-kit.ts';
 import { type ComponentGraph, ComponentGraphSchema } from '../plan/component-plan.ts';
 import { managedApplicationSystemdStopTimeoutMs } from '../supervisor/systemd-boot-binding.ts';
 import {
-  applicationRolePortNames,
+  deploymentProcessPrefix,
   type ResolvedApplicationRole,
 } from './application-role.ts';
+import { applicationRolePortNames } from './application-role-validation.ts';
 import {
   applicationRoles,
   derivedProbes,
@@ -51,6 +53,8 @@ import {
   managedApplicationRoleComponents,
 } from './managed-application-role-components.ts';
 import { createManagedApplicationRuntimeComponentPreset } from './managed-application-runtime-preset.ts';
+import { resolveManagedApplicationGraphProbes } from './managed-application-selective-probes.ts';
+import { buildManagedApplicationUniversalGates } from './managed-application-universal-gates.ts';
 
 export interface DefineManagedApplicationReleaseInput {
   application: z.input<typeof ManagedApplicationReleaseDeclarationSchema>;
@@ -101,10 +105,31 @@ function buildManagedProcesses(
   application: ManagedApplicationReleaseDeclaration,
   roles: readonly ResolvedApplicationRole[],
   logRootOf: (role: ResolvedApplicationRole) => string,
+  observation: { deploymentId: string; environment: string },
 ) {
+  const wireProjectId = deploymentProcessPrefix(application.id, observation);
   return roles.map((role) => {
     const effectiveStopExitPolicy = role.stopExitPolicy ?? role.exclusive?.stopExit;
     const isPm2 = application.runtime.mode === 'pm2';
+    const mergedStatePathsEnv = {
+      ...(application.statePathsEnv ?? {}),
+      ...(role.statePathsEnv ?? {}),
+    };
+    const pm2WireServices =
+      isPm2 && application.runtime.wireServices?.length
+        ? withWireKitProject(
+            application.runtime.wireServices
+              .filter((service) => service.role === undefined || service.role === role.id)
+              .map(({ role: _role, ...service }) => service),
+            wireProjectId,
+          )
+        : [];
+    const pm2StopTimeoutMs =
+      isPm2 && (role.stopTimeoutMs !== undefined || effectiveStopExitPolicy !== undefined)
+        ? (role.stopTimeoutMs ??
+          managedApplicationSystemdStopTimeoutMs(application.shutdown))
+        : undefined;
+    const customLogs = application.roles.length === 0 ? application.logs : role.logs;
     return {
       name: role.processName,
       cwd: role.cwd ?? role.packageRoot ?? application.packageRoot,
@@ -118,6 +143,9 @@ function buildManagedProcesses(
         ? { dependsOn: [...role.dependsOnProcessNames] }
         : {}),
       stateRootEnv: application.stateRootEnvironment,
+      ...(Object.keys(mergedStatePathsEnv).length > 0
+        ? { statePathsEnv: mergedStatePathsEnv }
+        : {}),
       portEnv: role.portEnvironmentName ? [role.portEnvironmentName] : [],
       ...(isPm2 && role.args?.length ? { args: [...role.args] } : {}),
       ...(isPm2 && role.interpreter ? { interpreter: role.interpreter } : {}),
@@ -128,17 +156,21 @@ function buildManagedProcesses(
         ? { environment: { ...role.environment } }
         : {}),
       ...(role.exclusive ? { exclusiveResource: role.exclusive.resource } : {}),
-      ...(isPm2 && effectiveStopExitPolicy
-        ? {
-            stopExitPolicy: effectiveStopExitPolicy,
-            stopTimeoutMs: managedApplicationSystemdStopTimeoutMs(application.shutdown),
-          }
+      ...(pm2WireServices && pm2WireServices.length > 0
+        ? { wireServices: pm2WireServices }
         : {}),
-      logs: {
-        out: `${logRootOf(role)}/out.log`,
-        error: `${logRootOf(role)}/error.log`,
-        combined: `${logRootOf(role)}/combined.log`,
-      },
+      ...(isPm2 && effectiveStopExitPolicy
+        ? { stopExitPolicy: effectiveStopExitPolicy }
+        : {}),
+      ...(pm2StopTimeoutMs !== undefined ? { stopTimeoutMs: pm2StopTimeoutMs } : {}),
+      ...(isPm2 && role.restart ? { restart: { ...role.restart } } : {}),
+      logs: customLogs
+        ? { ...customLogs }
+        : {
+            out: `${logRootOf(role)}/out.log`,
+            error: `${logRootOf(role)}/error.log`,
+            combined: `${logRootOf(role)}/combined.log`,
+          },
     };
   });
 }
@@ -180,6 +212,7 @@ export function defineManagedApplicationRelease(
           outputs: role.outputs ?? application.outputs,
           scripts: role.scripts,
           componentDependencies: role.componentDependencies,
+          resourceLimits: role.resourceLimits,
         })),
         applicationPackageRoot: application.packageRoot,
         applicationBuildScript: application.scripts.build,
@@ -190,6 +223,12 @@ export function defineManagedApplicationRelease(
           : {}),
       })
     : null;
+  const universalGates = buildManagedApplicationUniversalGates({
+    gates: application.universalGates ?? [],
+    applicationPackageRoot: application.packageRoot,
+    applicationGateExecution: application.gateExecution,
+    applicationGateLimits: application.resourceLimits?.gates,
+  });
   const applicationBuildId = partBuildId(application.id);
   const applicationBuild = preset.commands.builds[applicationBuildId];
   if (!applicationBuild)
@@ -197,6 +236,7 @@ export function defineManagedApplicationRelease(
   const componentCommands = {
     gates: {
       ...preset.commands.gates,
+      ...universalGates.commands,
       ...(roleComponents ? roleComponents.commands.gates : {}),
       ...parts.commands.gates,
     },
@@ -220,6 +260,12 @@ export function defineManagedApplicationRelease(
     roles.length === 1
       ? `runtime/${application.id}/logs`
       : `runtime/${application.id}/${role.id}/logs`;
+  const processes = buildManagedProcesses(application, roles, logRootOf, observation);
+  const processLogDirectories = processes.flatMap((process) =>
+    [process.logs.out, process.logs.error, process.logs.combined]
+      .map((file) => path.posix.dirname(file))
+      .filter((directory) => directory !== '.'),
+  );
   const autoAvailabilityNotApplicable =
     isNonHttpOnlyApplication(application, roles) &&
     !probes.some((probe) => probe.phase === 'public') &&
@@ -275,32 +321,47 @@ export function defineManagedApplicationRelease(
     },
     hostApps: { enabled: true },
     stateDirectories: [
-      ...new Set([...projectInput.stateDirectories, ...roles.map(logRootOf)]),
+      ...new Set([...projectInput.stateDirectories, ...processLogDirectories]),
     ].sort(),
     environmentNames: {
       required: projectInput.environmentNames?.required ?? [],
       ports: applicationRolePortNames(roles),
     },
-    processes: buildManagedProcesses(application, roles, logRootOf),
+    processes,
     probes,
+  });
+  const graphProbes = resolveManagedApplicationGraphProbes({
+    probes,
+    roles,
+    parts: application.parts ?? [],
+    declaredProbes,
+    perRole,
+    declaredUniversalProbes: application.universalProbes,
+    roleProbeIds,
   });
   const componentGraph = ComponentGraphSchema.parse({
     schemaVersion: 2,
     ignoredPaths: project.impact?.ignoredPaths ?? [],
-    universalGates: [],
-    universalProbes: [...probeIds].sort(),
+    universalGates: universalGates.gateIds,
+    universalProbes: graphProbes.universalProbes,
     databaseInputs: application.databaseInputs,
     components: [
       ...(roleComponents
-        ? roleComponents.components
+        ? roleComponents.components.map((component) => ({
+            ...component,
+            probes: graphProbes.roleComponentProbes[component.id] ?? [],
+          }))
         : [
             {
               ...preset.component,
               dependencies: application.dependencies ?? [],
-              probes: [],
+              probes: graphProbes.singleComponentProbes,
             },
           ]),
-      ...parts.components,
+      ...parts.components.map((component) => ({
+        ...component,
+        probes: graphProbes.partComponentProbes[component.id] ?? [],
+      })),
     ],
   });
   return {
@@ -352,6 +413,16 @@ export async function adoptManagedApplicationRelease(input: {
       scripts: [role.scripts.build, role.scripts.check, role.scripts.test].filter(
         (script): script is string => script !== undefined,
       ),
+    });
+  }
+  for (const gate of input.release.declaration.universalGates ?? []) {
+    await assertPackageScripts({
+      packageFile: path.join(
+        path.resolve(input.projectRoot),
+        gate.packageRoot ?? rootPackageRoot,
+        'package.json',
+      ),
+      scripts: [gate.script],
     });
   }
   return check;

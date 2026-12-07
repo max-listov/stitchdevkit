@@ -4,7 +4,7 @@ description: Complete generic step-by-step migration plan for moving single-proc
 type: architecture
 status: active
 created: 2026-12-07 11:00 +04:00
-updated: 2026-12-07 12:12 +04:00
+updated: 2026-12-07 23:15 +04:00
 ---
 
 # Migrating from PM2 to systemd
@@ -171,6 +171,18 @@ apps doctor --json
 
 What `devkit-dev` guarantees under the hood:
 
+- **Global host surface & host defaults:** the host installer exposes `/usr/local/bin/devkit-dev`
+  (and `devkit dev`) alongside `node-policy`-managed `/etc/stitchdevkit/dev-stand-defaults.json`
+  (`dev-stand-host-defaults/v1`, read with `O_NOFOLLOW`), providing machine-wide defaults for
+  `user`, `group`, `allowRoot`, `bunPath`, and `preferredBinDirs` while explicit CLI flags always
+  take precedence. Read-only `devkit-dev status` infers `User=`/`Group=` from owned installed units
+  on root-owned checkouts without requiring defaults, whereas mutating commands stay fail-closed
+  (with `restart` preflighting defaults and identity before stopping any unit).
+- **Shared runtime resolution & workspace PATH:** bare executables such as `bun` are ranked across
+  four tiers (`preferredBinDirs`, shared system directories such as `/usr/local/bin`, other
+  accessible `PATH` entries, and `/root` last) while verifying every intermediate symlink hop for
+  non-root target traversal; rendered units prepend both role-local and repository-root
+  `node_modules/.bin` to `PATH`.
 - **Ownership fence:** every rendered unit carries a `[X-StitchDevKit-DevStand]` section (`Id`,
   `Role`, canonical checkout `Root`, and `Digest`). `apply` and `remove` open targets with
   `O_NOFOLLOW`, check vendor/host unit shadowing, and refuse to touch production or foreign units.
@@ -182,6 +194,12 @@ What `devkit-dev` guarantees under the hood:
   `<stateRoot>/release-memory-pauses/<pid>.json` (omitting `standKinds` when all paused stands are
   PM2), run `systemctl reset-failed` + `systemctl start` on return, skip manually restarted units,
   and detect `auto-restart` crash loops during the 30-second settle window.
+- **Unified observation in `apps list` and `host-apps-snapshot/v2`:** on Linux hosts whose
+  `apps-profile.json` `adapters` include `'systemd'` (both hybrid `mode: 'pm2'` and `mode: 'systemd'`),
+  managed `systemd` dev stands (`dev-stands.json` `kind: 'systemd'` roles and `[X-StitchDevKit-DevStand]`
+  unit files) appear alongside PM2 or catalog deployments with `.passport.json` identity, presentation
+  assets (`host-apps-presentation-asset-read`), cgroup metrics, and honest `stopped`/`missing`/`failed`
+  states; `apps doctor` accepts `stopped` development rows while degrading on `failed` or `missing` roles.
 
 ---
 

@@ -1,6 +1,7 @@
 import { lstat, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { canonicalDigest, canonicalJson } from '../../../src/index.ts';
+import { resolveIssuedPortForProcess } from '../contract/environment.ts';
 import { resolveReleaseObservationIdentity } from '../contract/observation.ts';
 import { getReleaseProcesses } from '../contract/project.ts';
 import {
@@ -98,15 +99,16 @@ export async function readReservationRecoverySource(options: ReleaseOptions) {
     ),
     expectedSelectedProcesses: activation.selectedProcesses,
   });
+  const issuedPorts = Object.fromEntries(
+    [...ports].map(([variable, port]) => [variable, String(port)]),
+  );
   const snapshots = await options.project.processSupervisor.inspect({
     project: options.project,
     sha: options.sha,
     releaseRoot: layout.releaseRoot,
     currentLink: layout.currentLink,
     stateRoot: layout.stateRoot,
-    issuedPorts: Object.fromEntries(
-      [...ports].map(([variable, port]) => [variable, String(port)]),
-    ),
+    issuedPorts,
   });
   for (const processDeclaration of getReleaseProcesses(options.project)) {
     const observed = snapshots[processDeclaration.name];
@@ -128,16 +130,21 @@ export async function readReservationRecoverySource(options: ReleaseOptions) {
         `reservation-recovery-serving-process-mismatch: ${processDeclaration.name}`,
       );
     for (const variable of processDeclaration.portEnv) {
-      const port = ports.get(variable);
+      const port = resolveIssuedPortForProcess(
+        options.project,
+        processDeclaration.name,
+        variable,
+        issuedPorts,
+      );
       const sealed = binding.releaseEnvironment?.[variable];
-      if (port !== undefined && sealed !== undefined && sealed !== String(port))
+      if (port !== undefined && sealed !== undefined && sealed !== port)
         throw new Error(`reservation-recovery-sealed-port-mismatch: ${variable}`);
       if (port === undefined) continue;
       const live = observed.releaseEnvironment?.[variable];
       if (live !== undefined) {
-        if (live !== String(port))
+        if (live !== port)
           throw new Error(`reservation-recovery-serving-port-mismatch: ${variable}`);
-      } else if (environment[variable] !== String(port)) {
+      } else if (environment[variable] !== port) {
         throw new Error(`reservation-recovery-serving-environment-mismatch: ${variable}`);
       }
     }

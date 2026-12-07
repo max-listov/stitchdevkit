@@ -11,6 +11,13 @@ import {
   DevStandRunnerRefusal,
   resolveDevStandRoleUnit,
 } from './contract.ts';
+import { verifyDevStandExecutable } from './executable.ts';
+import {
+  type EffectiveDevStandOptions,
+  readDevStandHostDefaults,
+  resolveEffectiveDevStandOptions,
+} from './host-defaults.ts';
+import type { DevStandHostDefaults } from './host-defaults-contract.ts';
 import {
   assertLinuxHost,
   assertRootForSystemUnitDir,
@@ -31,13 +38,10 @@ import {
 import {
   readBoundedRegularFileNoFollow,
   verifyDevStandEnvFile,
-  verifyDevStandExecutable,
   verifyDevStandOwnership,
 } from './ownership.ts';
+import { waitForDevStandRoleReadiness } from './readiness.ts';
 import { type ApplyDevStandResult, applyDevStand } from './reconcile.ts';
-
-const READINESS_POLL_INTERVAL_MS = 200;
-const READINESS_PROBE_REQUEST_CAP_MS = 5_000;
 
 /** Result of `upDevStand`. */
 export interface UpDevStandResult {
@@ -78,6 +82,7 @@ interface DevStandUpInput extends DevStandIdentityOptions {
   noApply?: boolean;
   force?: boolean;
   syncMemoryPolicy?: boolean;
+  hostDefaults?: DevStandHostDefaults | null;
 }
 
 function identityOptionsOf(input: DevStandIdentityOptions): DevStandIdentityOptions {
@@ -153,6 +158,7 @@ async function assertSelectedUnitsOwned(
 
 async function verifySelectedRolesBeforeStart(
   input: DevStandUpInput,
+  effective: EffectiveDevStandOptions,
   canonicalRepoRoot: string,
   selectedRoles: readonly DevStandRole[],
   driver: DevStandHostDriver,
@@ -160,14 +166,20 @@ async function verifySelectedRolesBeforeStart(
   const identity = await resolveDevStandIdentity({
     canonicalRepoRoot,
     driver,
-    ...identityOptionsOf(input),
+    ...(effective.user !== undefined ? { user: effective.user } : {}),
+    ...(effective.group !== undefined ? { group: effective.group } : {}),
+    allowRoot: effective.allowRoot,
   });
   for (const role of selectedRoles) {
     await verifyDevStandExecutable({
       declared: role.command.executable,
       canonicalRepoRoot,
-      ...(input.bunPath !== undefined ? { bunPath: input.bunPath } : {}),
+      ...(effective.bunPath !== undefined ? { bunPath: effective.bunPath } : {}),
       which: driver.which,
+      ...(driver.whichAll !== undefined ? { whichAll: driver.whichAll } : {}),
+      ...(effective.preferredBinDirs !== undefined
+        ? { preferredBinDirs: effective.preferredBinDirs }
+        : {}),
       identity,
     });
   }
@@ -185,60 +197,10 @@ async function verifySelectedRolesBeforeStart(
   }
 }
 
-function isUnitDeadOrRestarting(
-  snapshot: DevStandSystemdUnitSnapshot | undefined,
-): boolean {
-  if (snapshot === undefined) return false;
-  return (
-    snapshot.activeState === 'failed' ||
-    snapshot.activeState === 'inactive' ||
-    (snapshot.activeState === 'activating' && snapshot.subState === 'auto-restart')
-  );
-}
-
-async function waitForRoleReadiness(
-  role: DevStandRole,
-  unit: string,
-  driver: DevStandHostDriver,
-): Promise<void> {
-  const readiness = role.readiness;
-  const nowMs = () => (driver.now ?? (() => new Date()))().getTime();
-  const sleep = driver.sleep ?? ((ms: number) => Bun.sleep(ms));
-  const deadline = readiness === undefined ? 0 : nowMs() + readiness.timeoutMs;
-
-  for (;;) {
-    const state = (await driver.showUnits([unit])).get(unit);
-    if (isUnitDeadOrRestarting(state)) {
-      const detail =
-        readiness === undefined
-          ? `failed immediately after start (${state?.activeState}/${state?.subState})`
-          : `entered ${state?.activeState}/${state?.subState} while waiting for readiness at ${readiness.url}`;
-      throw new DevStandRunnerRefusal(
-        'dev-stand-readiness-failed',
-        `role "${role.id}" (${unit}) ${detail}`,
-      );
-    }
-    if (readiness === undefined) return;
-    const remaining = deadline - nowMs();
-    const probeTimeout = Math.max(
-      1,
-      Math.min(READINESS_PROBE_REQUEST_CAP_MS, remaining > 0 ? remaining : 1),
-    );
-    const probe = await driver.probeHttp(readiness.url, probeTimeout);
-    if (probe.ok) return;
-    const afterRemaining = deadline - nowMs();
-    if (afterRemaining <= 0) {
-      throw new DevStandRunnerRefusal(
-        'dev-stand-readiness-failed',
-        `role "${role.id}" (${unit}) did not pass readiness probe ${readiness.url} within ${readiness.timeoutMs}ms`,
-      );
-    }
-    await sleep(Math.min(READINESS_POLL_INTERVAL_MS, afterRemaining));
-  }
-}
-
 async function reconcileBeforeUpIfNeeded(
   input: DevStandUpInput,
+  effective: EffectiveDevStandOptions,
+  hostDefaults: DevStandHostDefaults | null,
   canonicalRepoRoot: string,
   selectedIds: readonly string[],
   roleById: ReadonlyMap<string, DevStandRole>,
@@ -261,15 +223,13 @@ async function reconcileBeforeUpIfNeeded(
     return null;
   }
 
-  const shared = {
+  const applyInput = {
     declaration: input.declaration,
     driver,
+    repoRoot: canonicalRepoRoot,
     ...identityOptionsOf(input),
     ...(input.bunPath !== undefined ? { bunPath: input.bunPath } : {}),
-  };
-  const applyInput = {
-    ...shared,
-    repoRoot: canonicalRepoRoot,
+    hostDefaults,
     ...(input.syncMemoryPolicy !== undefined
       ? { syncMemoryPolicy: input.syncMemoryPolicy }
       : {}),
@@ -277,8 +237,16 @@ async function reconcileBeforeUpIfNeeded(
   if (input.apply) return await applyDevStand(applyInput);
 
   const desiredPlan = await computeDesiredDevStandPlan({
-    ...shared,
+    declaration: input.declaration,
     canonicalRepoRoot,
+    driver,
+    ...(effective.user !== undefined ? { user: effective.user } : {}),
+    ...(effective.group !== undefined ? { group: effective.group } : {}),
+    allowRoot: effective.allowRoot,
+    ...(effective.bunPath !== undefined ? { bunPath: effective.bunPath } : {}),
+    ...(effective.preferredBinDirs !== undefined
+      ? { preferredBinDirs: effective.preferredBinDirs }
+      : {}),
   });
   const sliceRead = await readBoundedRegularFileNoFollow(
     path.join(driver.systemdUnitDir, desiredPlan.slice.unit),
@@ -296,6 +264,32 @@ async function reconcileBeforeUpIfNeeded(
     }
   }
   return needsApply ? await applyDevStand(applyInput) : null;
+}
+
+async function checkActivePauseHolds(
+  targetUnits: readonly string[],
+  driver: DevStandHostDriver,
+  force: boolean | undefined,
+): Promise<string[]> {
+  const holds = activePauseHoldByUnit(await driver.readMemoryPauses());
+  const pausedTargets: Array<{ unit: string; hold: DevStandPauseHold }> = [];
+  for (const unit of targetUnits) {
+    const hold = holds.get(unit);
+    if (hold !== undefined) pausedTargets.push({ unit, hold });
+  }
+  if (pausedTargets.length === 0) return [];
+  const first = pausedTargets[0];
+  const unitsList = pausedTargets.map((entry) => entry.unit).join(', ');
+  const ownerLabel = first?.hold.label ?? 'active heavy run';
+  if (!force) {
+    throw new DevStandRunnerRefusal(
+      'dev-stand-paused-by-run',
+      `unit(s) ${unitsList} are paused by ${ownerLabel} (pid=${first?.hold.pid}); wait for the run to restore them or pass --force`,
+    );
+  }
+  return [
+    `--force bypassed active memory pause by ${ownerLabel} (pid=${first?.hold.pid}) on ${unitsList}`,
+  ];
 }
 
 /**
@@ -316,42 +310,41 @@ export async function upDevStand(input: DevStandUpInput): Promise<UpDevStandResu
     .map((roleId) => roleById.get(roleId))
     .filter((role): role is DevStandRole => role !== undefined);
   const canonicalRepoRoot = await realpath(input.repoRoot);
+  const hostDefaults =
+    input.hostDefaults !== undefined
+      ? input.hostDefaults
+      : await readDevStandHostDefaults(driver.policyDir);
+  const effective = resolveEffectiveDevStandOptions({
+    cli: {
+      ...identityOptionsOf(input),
+      ...(input.bunPath !== undefined ? { bunPath: input.bunPath } : {}),
+    },
+    hostDefaults,
+  });
 
   const applied = await reconcileBeforeUpIfNeeded(
     input,
+    effective,
+    hostDefaults,
     canonicalRepoRoot,
     selectedIds,
     roleById,
     driver,
   );
   if (applied === null) {
-    await verifySelectedRolesBeforeStart(input, canonicalRepoRoot, selectedRoles, driver);
+    await verifySelectedRolesBeforeStart(
+      input,
+      effective,
+      canonicalRepoRoot,
+      selectedRoles,
+      driver,
+    );
   }
   const warnings: string[] = applied ? [...applied.warnings] : [];
   const targetUnits = selectedRoles.map((role) =>
     resolveDevStandRoleUnit(input.declaration.id, role),
   );
-
-  const holds = activePauseHoldByUnit(await driver.readMemoryPauses());
-  const pausedTargets: Array<{ unit: string; hold: DevStandPauseHold }> = [];
-  for (const unit of targetUnits) {
-    const hold = holds.get(unit);
-    if (hold !== undefined) pausedTargets.push({ unit, hold });
-  }
-  if (pausedTargets.length > 0) {
-    const first = pausedTargets[0];
-    const unitsList = pausedTargets.map((entry) => entry.unit).join(', ');
-    const ownerLabel = first?.hold.label ?? 'active heavy run';
-    if (!input.force) {
-      throw new DevStandRunnerRefusal(
-        'dev-stand-paused-by-run',
-        `unit(s) ${unitsList} are paused by ${ownerLabel} (pid=${first?.hold.pid}); wait for the run to restore them or pass --force`,
-      );
-    }
-    warnings.push(
-      `--force bypassed active memory pause by ${ownerLabel} (pid=${first?.hold.pid}) on ${unitsList}`,
-    );
-  }
+  warnings.push(...(await checkActivePauseHolds(targetUnits, driver, input.force)));
 
   const allStopWaves = processStopWaves(
     roleGraphNodes(input.declaration),
@@ -381,7 +374,7 @@ export async function upDevStand(input: DevStandUpInput): Promise<UpDevStandResu
     await Promise.all(
       waveRoles.map(async (role) => {
         const unit = resolveDevStandRoleUnit(input.declaration.id, role);
-        await waitForRoleReadiness(role, unit, driver);
+        await waitForDevStandRoleReadiness(role, unit, driver);
         readyRoles.push(role.id);
       }),
     );
@@ -478,12 +471,44 @@ export async function downDevStand(input: {
 export async function restartDevStand(
   input: DevStandUpInput,
 ): Promise<RestartDevStandResult> {
+  const driver = input.driver ?? createDefaultDevStandHostDriver();
+  assertLinuxHost(driver, 'restart');
+  assertRootForSystemUnitDir(driver, 'restart');
+  const canonicalRepoRoot = await realpath(input.repoRoot);
+  const hostDefaults =
+    input.hostDefaults !== undefined
+      ? input.hostDefaults
+      : await readDevStandHostDefaults(driver.policyDir);
+  const effective = resolveEffectiveDevStandOptions({
+    cli: {
+      ...identityOptionsOf(input),
+      ...(input.bunPath !== undefined ? { bunPath: input.bunPath } : {}),
+    },
+    hostDefaults,
+  });
+  const selectedIds = selectDevStandRoleIds(input.declaration, input.roles);
+  const roleById = new Map(input.declaration.roles.map((role) => [role.id, role]));
+  const selectedRoles = selectedIds
+    .map((roleId) => roleById.get(roleId))
+    .filter((role): role is DevStandRole => role !== undefined);
+  await verifySelectedRolesBeforeStart(
+    input,
+    effective,
+    canonicalRepoRoot,
+    selectedRoles,
+    driver,
+  );
+  const targetUnits = selectedRoles.map((role) =>
+    resolveDevStandRoleUnit(input.declaration.id, role),
+  );
+  await checkActivePauseHolds(targetUnits, driver, input.force);
+
   const down = await downDevStand({
     declaration: input.declaration,
     repoRoot: input.repoRoot,
     ...(input.roles !== undefined ? { roles: input.roles } : {}),
-    ...(input.driver !== undefined ? { driver: input.driver } : {}),
+    driver,
   });
-  const up = await upDevStand(input);
+  const up = await upDevStand({ ...input, driver, hostDefaults });
   return { id: input.declaration.id, down, up };
 }

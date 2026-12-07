@@ -4,6 +4,7 @@ import type { ReleaseBuildCommand, ReleaseGateCommand } from '../contract/comman
 import { normalizePosixPath, RelativePathSchema } from '../contract/paths.ts';
 import type { ProductionRuntimeTarget } from '../contract/runtime-manifest.ts';
 import { StaticServingSchema } from '../contract/static-site-contract.ts';
+import { ManagedApplicationResourceLimitsSchema } from './managed-application-universal-gates.ts';
 
 const IdentifierSchema = z.string().regex(/^[a-z0-9-]+$/);
 const PackageScriptSchema = z.string().regex(/^[a-zA-Z0-9:_-]+$/);
@@ -33,6 +34,10 @@ export const ManagedApplicationPartSchema = z.strictObject({
   serving: StaticServingSchema.optional(),
   /** Runtime target id for a served static part; defaults to `id` when `serving` is declared. */
   targetId: IdentifierSchema.optional(),
+  /** Per-part build and gate resource limits overriding `application.resourceLimits`. */
+  resourceLimits: ManagedApplicationResourceLimitsSchema.optional(),
+  /** Declared probe ids attached selectively to this part's component when `universalProbes` is set. */
+  componentProbes: z.array(IdentifierSchema).optional(),
 });
 export type ManagedApplicationPart = z.infer<typeof ManagedApplicationPartSchema>;
 
@@ -170,16 +175,20 @@ export function managedApplicationPartComponents(input: {
     gates?: z.infer<typeof BuildResourceLimitsSchema>;
     builds?: z.infer<typeof BuildResourceLimitsSchema>;
   };
+  partProbes?: Readonly<Record<string, readonly string[]>>;
 }) {
   const gates: Record<string, ReleaseGateCommand> = {};
   const builds: Record<string, ReleaseBuildCommand> = {};
-  const gateLimits = input.resourceLimits?.gates
-    ? { buildResourceLimits: input.resourceLimits.gates }
-    : {};
-  const buildLimits = input.resourceLimits?.builds
-    ? { buildResourceLimits: input.resourceLimits.builds }
-    : {};
   const components = input.parts.map((part) => {
+    const effectiveGateLimits = part.resourceLimits?.gates ?? input.resourceLimits?.gates;
+    const effectiveBuildLimits =
+      part.resourceLimits?.builds ?? input.resourceLimits?.builds;
+    const gateLimits = effectiveGateLimits
+      ? { buildResourceLimits: effectiveGateLimits }
+      : {};
+    const buildLimits = effectiveBuildLimits
+      ? { buildResourceLimits: effectiveBuildLimits }
+      : {};
     const cwd = part.packageRoot ?? input.applicationPackageRoot;
     const partGates: string[] = [];
     const declaredGates: { kind: string; script: string | undefined }[] = [
@@ -214,7 +223,7 @@ export function managedApplicationPartComponents(input: {
       builds: [partBuildId(part.id)],
       outputs: [...part.outputs].sort(),
       processes: [],
-      probes: [],
+      probes: [...new Set(input.partProbes?.[part.id] ?? [])].sort(),
     };
   });
   return { components, commands: { gates, builds } };

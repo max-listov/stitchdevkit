@@ -22,9 +22,22 @@ export function gateStateEnvironment(input: {
   const environment: Record<string, string> = {
     [RELEASE_STATE_ROOT_ENV]: input.stateRoot,
   };
+  const seenPaths = new Map<string, string>();
+  const ambiguous = new Set<string>();
+  for (const process of input.project.processes) {
+    for (const [name, value] of Object.entries(process.statePathsEnv)) {
+      const existing = seenPaths.get(name);
+      if (existing !== undefined && existing !== value) ambiguous.add(name);
+      else seenPaths.set(name, value);
+    }
+  }
   for (const process of input.project.processes) {
     for (const name of process.stateRootEnv) environment[name] = input.stateRoot;
     for (const [name, value] of Object.entries(process.statePathsEnv)) {
+      if (ambiguous.has(name)) {
+        environment[name] = path.join(input.stateRoot, 'paths', name);
+        continue;
+      }
       const relative =
         input.deploymentStateRoot === undefined
           ? null

@@ -2,6 +2,11 @@ import path from 'node:path';
 import { RELEASE_STATE_ROOT_ENV } from '../../../src/application-state-root.ts';
 import { wireServiceSocketPath } from '../node/service/wire-service-socket.ts';
 import type { ReleaseCommand } from './command-schema.ts';
+import {
+  barePortEnvironmentName,
+  isScopedPortVariableKey,
+  scopedPortVariableKey,
+} from './port-variable.ts';
 import type { ReleaseProject } from './project.ts';
 import { CANONICAL_RELEASE_ENV_NAMES } from './release-environment-prefix.ts';
 import { resolveProcessWireServices } from './wire-kit.ts';
@@ -55,6 +60,76 @@ export interface ReleaseBinding {
  */
 export type PrivateRuntimeEnvironment = Readonly<Record<string, string>>;
 
+/** Resolve the runtime target / role id owning `processName` within `project`, if known. */
+export function resolveProcessTargetId(
+  project: Pick<
+    ReleaseProject,
+    'managedApplicationRuntime' | 'runtimeManifest' | 'processSupervisor'
+  >,
+  processName: string,
+): string | undefined {
+  const role = project.managedApplicationRuntime?.roles.find(
+    (entry) => entry.processName === processName,
+  );
+  if (role) return role.id;
+  const targets = project.runtimeManifest?.targets ?? [];
+  const pm2Target = targets.find(
+    (target) => target.kind === 'pm2' && target.processName === processName,
+  );
+  if (pm2Target) return pm2Target.id;
+  const systemdUnit =
+    project.processSupervisor.runtimeBindings?.kind === 'systemd'
+      ? project.processSupervisor.runtimeBindings.processes[processName]?.unit
+      : undefined;
+  if (systemdUnit !== undefined) {
+    const systemdTarget = targets.find(
+      (target) => target.kind === 'systemd' && target.unit === systemdUnit,
+    );
+    if (systemdTarget) return systemdTarget.id;
+  }
+  return undefined;
+}
+
+/** Whether `project.environmentNames.ports` carries scoped keys (`<target>:<variable>`) for `variable`. */
+function hasScopedPortKeyForVariable(
+  project: Pick<ReleaseProject, 'environmentNames'>,
+  variable: string,
+): boolean {
+  return (project.environmentNames?.ports ?? []).some(
+    (key) => isScopedPortVariableKey(key) && barePortEnvironmentName(key) === variable,
+  );
+}
+
+/**
+ * Resolve the node-issued port value for `processName` and bare environment variable `variable`.
+ *
+ * Uses `<targetId>:<variable>` first when the process belongs to a declared role/target. Falls back
+ * to the bare `<variable>` key only when the project declares no target-scoped keys for `variable`
+ * (checked against `project.environmentNames.ports` rather than `project.processes.length`, because
+ * `generationProject()` narrows `project.processes` to a single process).
+ */
+export function resolveIssuedPortForProcess(
+  project: Pick<
+    ReleaseProject,
+    | 'environmentNames'
+    | 'managedApplicationRuntime'
+    | 'runtimeManifest'
+    | 'processSupervisor'
+  >,
+  processName: string,
+  variable: string,
+  issuedPorts: Readonly<Record<string, string>> | undefined,
+): string | undefined {
+  if (!issuedPorts) return undefined;
+  const targetId = resolveProcessTargetId(project, processName);
+  if (targetId !== undefined) {
+    const scoped = issuedPorts[scopedPortVariableKey(targetId, variable)];
+    if (scoped !== undefined) return scoped;
+  }
+  if (hasScopedPortKeyForVariable(project, variable)) return undefined;
+  return issuedPorts[variable];
+}
+
 export function getReleaseEnvironment(
   project: ReleaseProject,
   input: ReleaseBinding,
@@ -64,10 +139,13 @@ export function getReleaseEnvironment(
     [RELEASE_ROOT_ENV]: input.releaseRoot,
     [RELEASE_STATE_ROOT_ENV]: input.stateRoot,
   };
-  for (const name of project.environmentNames?.database ?? []) {
+  const databaseNames = project.environmentNames?.database ?? [];
+  for (const name of databaseNames) {
     const issued = input.issuedDatabase?.[name];
     if (issued !== undefined) environment[name] = issued;
   }
+  const seenStatePaths = new Map<string, string>();
+  const ambiguousStatePaths = new Set<string>();
   for (const process of project.processes) {
     for (const name of process.stateRootEnv) environment[name] = input.stateRoot;
     for (const [name, value] of Object.entries(process.statePathsEnv)) {
@@ -76,23 +154,32 @@ export function getReleaseEnvironment(
         project.processes.some(
           (entry) => entry.stateRootEnv.includes(name) || entry.portEnv.includes(name),
         ) ||
-        (project.environmentNames?.database ?? []).includes(name)
+        databaseNames.includes(name)
       ) {
         throw new Error(
           `State path environment collides with a reserved binding: ${name}`,
         );
       }
-      if (environment[name] !== undefined && environment[name] !== value)
-        throw new Error(`Conflicting state path binding: ${name}`);
-      environment[name] = value;
+      const existing = seenStatePaths.get(name);
+      if (existing !== undefined && existing !== value) {
+        ambiguousStatePaths.add(name);
+        delete environment[name];
+      } else if (!ambiguousStatePaths.has(name)) {
+        seenStatePaths.set(name, value);
+        environment[name] = value;
+      }
     }
     /*
      * A name the node issued nothing for keeps whatever the deployment already
      * arranges for it. That is the same rule the runtime root follows: a project
      * that brought its own placement keeps it, and the registry records
      * ownership rather than moving a live deployment.
+     *
+     * When multiple roles share one port variable name (`backend:PORT`, `frontend:PORT`),
+     * no single project-wide value exists; per-process bindings resolve each role's own port.
      */
     for (const name of process.portEnv) {
+      if (hasScopedPortKeyForVariable(project, name)) continue;
       const issued = input.issuedPorts?.[name];
       if (issued !== undefined) environment[name] = issued;
     }
@@ -151,12 +238,24 @@ export function getReleaseProcessBindingEnvironment(
   );
   if (!releaseProcess) throw new Error(`Unknown release process: ${processName}`);
   const names = bindingEnvironmentNames(project, releaseProcess, input);
+  const processPorts: Record<string, string> = {};
+  for (const name of releaseProcess.portEnv) {
+    const issued = resolveIssuedPortForProcess(
+      project,
+      processName,
+      name,
+      input.issuedPorts,
+    );
+    if (issued !== undefined) processPorts[name] = issued;
+  }
   return {
     ...Object.fromEntries(
       Object.entries(getReleaseProcessEnvironment(project, input)).filter(([name]) =>
         names.has(name),
       ),
     ),
+    ...releaseProcess.statePathsEnv,
+    ...processPorts,
     ...releaseProcess.environment,
     ...Object.fromEntries(
       processWireServices(releaseProcess, input).map((service) => [
@@ -223,7 +322,12 @@ export function assertReleaseProcessBindingEnvironment(
    * whatever was actually listening.
    */
   for (const name of releaseProcess.portEnv) {
-    const issued = input.issuedPorts?.[name];
+    const issued = resolveIssuedPortForProcess(
+      project,
+      processName,
+      name,
+      input.issuedPorts,
+    );
     if (issued === undefined) continue;
     if (environment[name] !== issued) {
       throw new Error(

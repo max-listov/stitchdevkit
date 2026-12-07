@@ -4,9 +4,9 @@ import { defineReleaseProject } from '../src/contract/project.ts';
 import type { StopExitPolicy } from '../src/contract/stop-exit-policy.ts';
 import {
   type ApplicationRole,
-  exclusiveResourceRefusals,
   resolveApplicationRoles,
 } from '../src/managed-application/application-role.ts';
+import { exclusiveResourceRefusals } from '../src/managed-application/application-role-validation.ts';
 import { defineManagedApplicationRelease } from '../src/managed-application/managed-application-release.ts';
 import { ManagedApplicationReleaseDeclarationSchema } from '../src/managed-application/managed-application-release-schema.ts';
 import { managedApplicationSystemdStopTimeoutMs } from '../src/supervisor/systemd-boot-binding.ts';

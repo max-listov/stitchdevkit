@@ -2,6 +2,10 @@ import path from 'node:path';
 import { canonicalJson } from '../../../src/index.ts';
 import type { ReleaseObservationIdentity } from '../contract/observation.ts';
 import { resolveReleaseObservationIdentity } from '../contract/observation.ts';
+import {
+  barePortEnvironmentName,
+  isScopedPortVariableKey,
+} from '../contract/port-variable.ts';
 import type { ReleaseProject } from '../contract/project.ts';
 import {
   describeDeploymentDatabase,
@@ -86,6 +90,14 @@ export async function resolveNodeBinding(input: {
     if (!declaredRoot) {
       throw new Error(
         'node-binding-unavailable: a project without runtimeRoot needs a node state root to be issued one',
+      );
+    }
+    const scopedPorts = (input.project.environmentNames?.ports ?? []).filter(
+      isScopedPortVariableKey,
+    );
+    if (scopedPorts.length > 0) {
+      throw new Error(
+        `node-binding-shared-port-requires-node-state: roles share a port variable (${scopedPorts.join(', ')}), which requires a node state root (host-apps-profile.json or --node-state-root) to bind distinct per-role ports, or distinct portEnvironmentName values per role`,
       );
     }
     return {
@@ -221,9 +233,15 @@ export async function readIssuedNodePorts(
 ): Promise<Record<string, string> | undefined> {
   const identity = resolveReleaseObservationIdentity(project);
   if (!nodeStateRoot || !identity) return undefined;
+  const declaredPorts = project.environmentNames?.ports ?? [];
+  const scopedBareVariables = new Set(
+    declaredPorts.filter(isScopedPortVariableKey).map(barePortEnvironmentName),
+  );
   const names = new Set([
-    ...(project.environmentNames?.ports ?? []),
-    ...project.processes.flatMap((process) => process.portEnv),
+    ...declaredPorts,
+    ...project.processes
+      .flatMap((process) => process.portEnv)
+      .filter((name) => !scopedBareVariables.has(name)),
   ]);
   const key = canonicalJson(identity);
   const issued = (await readDeploymentReservations(nodeStateRoot)).reservations.filter(

@@ -7,9 +7,9 @@ import {
 } from '../packages/sdk/release/src/node/policy/cli.ts';
 import {
   runNodePolicy,
-  setRunEnvelopePolicy,
   showNodePolicy,
 } from '../packages/sdk/release/src/node/policy/policy.ts';
+import { setRunEnvelopePolicy } from '../packages/sdk/release/src/node/policy/set-envelope.ts';
 import { temporaryRoots } from './fixtures/temp-root.ts';
 
 const tempRoot = temporaryRoots();

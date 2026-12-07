@@ -30,7 +30,7 @@ export const ProductionRuntimePolicySchema = z.strictObject({
   typecheck: z.literal(false),
 });
 
-const RuntimeResourceBudgetSchema = z.strictObject({
+export const RuntimeResourceBudgetSchema = z.strictObject({
   memoryMb: z.number().int().positive(),
   cpuPercent: z.number().positive().max(400),
 });

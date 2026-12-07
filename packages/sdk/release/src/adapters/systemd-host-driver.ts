@@ -33,6 +33,10 @@ export const SystemdManagedBootBindingSchema = z.strictObject({
     (value) => !['sh', 'bash', 'dash', 'zsh', 'fish'].includes(path.basename(value)),
     { error: 'systemd managed binding cannot use a shell launcher' },
   ),
+  launcherArgs: z
+    .array(z.string().refine((value) => !/[\0\r\n]/.test(value)))
+    .max(256)
+    .optional(),
   args: z.array(z.string().refine((value) => !/[\0\r\n]/.test(value))).default([]),
   user: z.string().regex(/^[A-Za-z_][A-Za-z0-9_-]*$/),
   group: z.string().regex(/^[A-Za-z_][A-Za-z0-9_-]*$/),
@@ -45,7 +49,7 @@ export const SystemdManagedBootBindingSchema = z.strictObject({
   nodeSockets: z.array(NodeSocketCapabilitySchema).default([]),
   nodeDirectories: z.array(NodeDirectoryCapabilitySchema).default([]),
   wireServices: z.array(WireServiceRequestSchema).default([]),
-  /** Stop boundary for a unit declared without the managed preset; the preset derives its own. */
+  /** Explicit unit stop boundary; overrides the application shutdown default when set. */
   stopTimeoutMs: StopTimeoutMsSchema.optional(),
   probe: ManagedBootProbeSchema,
 });

@@ -5,16 +5,14 @@ import { runProcess } from '../../../../test/fixtures/run-process.ts';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { buildScopeReentryArgv } from '../src/node/run-scope-reentry.ts';
 import { rerunArgv } from '../src/runner/release-runner-program.ts';
+import { cachedBuildBinary } from './fixtures/compiled-binary.ts';
 
 const tempRoot = temporaryRoots({ lifetime: 'file' });
 const SDK_ROOT = path.resolve(import.meta.dir, '../..');
+const RELEASE_SRC_ROOT = path.resolve(import.meta.dir, '../src');
 const MULTICALL_CLI = path.resolve(
   import.meta.dir,
   '../src/node/commands/multicall-cli.ts',
-);
-const MULTICALL_COMPILE = path.resolve(
-  import.meta.dir,
-  '../src/node/commands/multicall-compile.ts',
 );
 const RUN_PLACE_CLI = path.resolve(import.meta.dir, '../src/node/run-place-cli.ts');
 
@@ -104,12 +102,10 @@ describe('devkit run and devkit-run do not autoload <cwd>/.env', () => {
     const compiledBinary = path.join(compiledDir, 'stitchdevkit-node');
     const devkitLink = path.join(compiledDir, 'devkit');
 
-    const built = await runProcess(
-      [process.execPath, MULTICALL_COMPILE, MULTICALL_CLI, compiledBinary],
-      SDK_ROOT,
-      { timeoutMs: 120_000 },
+    await cachedBuildBinary({ sourceRoot: RELEASE_SRC_ROOT })(
+      MULTICALL_CLI,
+      compiledBinary,
     );
-    expect([built.exitCode, built.stderr]).toEqual([0, '']);
     await chmod(compiledBinary, 0o755);
     await symlink(compiledBinary, devkitLink);
 

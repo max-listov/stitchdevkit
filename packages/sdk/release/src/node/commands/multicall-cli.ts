@@ -7,6 +7,7 @@ import { NodeCliUsageError } from '../release/cli-arguments.ts';
 import {
   answerNodeCommand,
   flushNodeProcessStreams,
+  type NodeCommandOutput,
   runNodeCommandMain,
 } from './answer.ts';
 import { installCompleteNodeCliOutput } from './cli-output.ts';
@@ -17,7 +18,7 @@ import {
   type NodeMulticallCommand,
 } from './multicall-commands.ts';
 
-type NodeCommandRunner = (args: string[]) => Promise<unknown>;
+type NodeCommandRunner = (args: string[], output?: NodeCommandOutput) => Promise<unknown>;
 
 /*
  * Each command loads its own module when it is the one invoked.
@@ -33,6 +34,26 @@ type NodeCommandRunner = (args: string[]) => Promise<unknown>;
 const RUNNERS: Readonly<Record<NodeMulticallCommand, NodeCommandRunner>> = {
   devkit: async (args) =>
     (await loadOnDemand(() => import('../../devkit-cli.ts'))).runDevkitCli({ args }),
+  'devkit-dev': async (args, output) => {
+    const [{ runDevkitDev }, { DevStandRunnerRefusal }] = await Promise.all([
+      loadOnDemand(() => import('../../dev-stand/bin.ts')),
+      loadOnDemand(() => import('../../dev-stand/contract.ts')),
+    ]);
+    try {
+      return await runDevkitDev({
+        cwd: process.cwd(),
+        args,
+        hostSurface: true,
+        ...(output?.write ? { write: (line) => output.write?.(`${line}\n`) } : {}),
+      });
+    } catch (error) {
+      if (!(error instanceof DevStandRunnerRefusal)) throw error;
+      (output?.writeError ?? ((text) => process.stderr.write(text)))(
+        `error: ${error.message}\n`,
+      );
+      return 1;
+    }
+  },
   'node-workload-run': async (args) =>
     (
       await loadOnDemand(() => import('../../run/workload/launch-cli.ts'))
@@ -187,7 +208,7 @@ export async function runNodeMulticall(input: {
     );
     return 2;
   }
-  return answerNodeCommand(input.command, () => run(input.args), input);
+  return answerNodeCommand(input.command, () => run(input.args, input), input);
 }
 
 if (import.meta.main) {

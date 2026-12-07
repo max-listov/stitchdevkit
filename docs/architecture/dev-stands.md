@@ -4,7 +4,7 @@ description: How a node moves dev stands between the hot, idle, cold and pinned 
 type: architecture
 status: active
 created: 2026-11-23 21:38 +08:00
-updated: 2026-11-28 09:48 +08:00
+updated: 2026-12-07 23:15 +04:00
 ---
 
 # Parking and waking a node's dev stands
@@ -99,6 +99,12 @@ writes the record.
   | `delivery-failed` | any other connection error, for example `EACCES` on a closed directory | the reader has no right to reach the socket |
 
   Whether DevKit is installed on the node is not decided by these codes: that is a separate fact of installation.
+- **Host applications snapshot integration:** on Linux nodes whose `apps-profile.json` `adapters`
+  include `'systemd'` (both hybrid `mode: 'pm2'` and `mode: 'systemd'`), managed `systemd` dev-stand
+  roles from `dev-stands.json` and `[X-StitchDevKit-DevStand]` unit files are also projected into
+  `host-apps-snapshot/v2` (`apps list` and `node-read.sock`) and `host-apps-presentation-asset-read`
+  with anchored `.passport.json` identity and presentation, while keeping `node-dev-stands-read/v1`
+  unchanged for park/wake/pin telemetry.
 - **Remote hold:** runtime-owner accepts the operations `dev-stand-pin`, `dev-stand-unpin` and
   the read-only check of grants `dev-stand-pin-grants` (`effect: 'read'`, returns
   `{ schema: 'dev-stand-pin-grants/v1', targets }`) only under the dedicated narrow scope

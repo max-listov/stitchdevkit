@@ -4,6 +4,7 @@ import {
   assertDeclaredEnvironmentIsRead,
   describeBuildInputVerdict,
 } from '../../build/hermetic-build.ts';
+import { barePortEnvironmentName } from '../../contract/port-variable.ts';
 import { readProductReleaseContent } from '../../release/content.ts';
 import {
   assertReleaseContentIdentity,
@@ -102,12 +103,34 @@ export async function finalizePreparedBuild({
    * that takes its port from a supervision argument instead comes up on the
    * wrong port and looks like a success from every side the node can see.
    */
-  const portVariables = options.project.environmentNames?.ports ?? [];
+  const portVariables = [
+    ...new Set(
+      (options.project.environmentNames?.ports ?? []).map(barePortEnvironmentName),
+    ),
+  ];
   if (portVariables.length > 0) {
     /*
      * A selective release builds some outputs and binds the rest to the release that serves
      * them; those bytes keep serving, so they are read where they are rather than skipped.
+     * Processes whose executable lives outside `outputs` (installed package binaries such as
+     * `node_modules/.bin/next` or repository launcher scripts) are scanned alongside outputs.
      */
+    const processExecutableRoots = options.project.processes.flatMap((process) => {
+      const reusedRoots = new Set<string>();
+      for (const output of process.outputs) {
+        const binding = reusedOutputBindings[output];
+        const processBinding = binding?.processes[process.name];
+        if (processBinding) reusedRoots.add(processBinding.releaseRoot);
+      }
+      const roots =
+        reusedRoots.size > 0 &&
+        process.outputs.every(
+          (output) => reusedOutputBindings[output]?.processes[process.name] !== undefined,
+        )
+          ? [...reusedRoots]
+          : [layout.releaseRoot];
+      return roots.map((root) => ({ root, output: process.executable }));
+    });
     const read = await assertDeclaredEnvironmentIsRead({
       outputs: [
         ...candidateOutputs.map((output) => ({ root: layout.releaseRoot, output })),
@@ -116,6 +139,7 @@ export async function finalizePreparedBuild({
             ...new Set(Object.values(binding.processes).map((one) => one.releaseRoot)),
           ].map((root) => ({ root, output })),
         ),
+        ...processExecutableRoots,
       ],
       names: portVariables,
     });

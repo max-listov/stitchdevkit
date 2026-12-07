@@ -44,8 +44,13 @@ export function createRuntimeGeneration(
       ...(!start.declaredCommand && (boot?.launcher ?? releaseProcess.interpreter)
         ? { interpreter: boot?.launcher ?? releaseProcess.interpreter }
         : {}),
-      ...(!start.declaredCommand && releaseProcess.interpreterArgs
-        ? { interpreterArgs: releaseProcess.interpreterArgs }
+      ...(!start.declaredCommand &&
+      (boot?.launcherArgs?.length ? boot.launcherArgs : releaseProcess.interpreterArgs)
+        ? {
+            interpreterArgs: boot?.launcherArgs?.length
+              ? [...boot.launcherArgs]
+              : releaseProcess.interpreterArgs,
+          }
         : {}),
       ...(!start.declaredCommand && !boot && releaseProcess.interpreter
         ? { launch: 'command' }
@@ -187,7 +192,13 @@ function runtimeGenerationDeclarationDigest(project: ReleaseProject): string {
             Object.entries(runtime.processes).map(([name, entry]) => [
               name,
               entry.boot
-                ? { launcher: entry.boot.launcher, args: entry.boot.args ?? [] }
+                ? {
+                    launcher: entry.boot.launcher,
+                    ...(entry.boot.launcherArgs?.length
+                      ? { launcherArgs: [...entry.boot.launcherArgs] }
+                      : {}),
+                    args: entry.boot.args ?? [],
+                  }
                 : null,
             ]),
           )

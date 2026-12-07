@@ -10,6 +10,15 @@ import {
   resolveDevStandRoleUnit,
 } from './contract.ts';
 import {
+  resolveAccessibleDevStandExecutable,
+  resolveDevStandExecutablePath,
+} from './executable.ts';
+import {
+  readDevStandHostDefaults,
+  resolveEffectiveDevStandOptions,
+} from './host-defaults.ts';
+import type { DevStandHostDefaults } from './host-defaults-contract.ts';
+import {
   assertLinuxHost,
   createDefaultDevStandHostDriver,
   type DevStandHostDriver,
@@ -20,11 +29,11 @@ import {
 import {
   findStaleDevStandUnits,
   readBoundedRegularFileNoFollow,
-  resolveDevStandExecutablePath,
   type StaleDevStandUnit,
 } from './ownership.ts';
 import {
   parseDevStandOwnership,
+  parseInstalledDevStandServiceIdentity,
   type RenderedDevStandPlan,
   renderDevStandPlan,
 } from './render.ts';
@@ -99,7 +108,9 @@ export async function computeDesiredDevStandPlan(input: {
   user?: string;
   group?: string;
   allowRoot?: boolean;
+  allowRootOnReadOnly?: boolean;
   bunPath?: string;
+  preferredBinDirs?: readonly string[];
 }): Promise<RenderedDevStandPlan> {
   const identity = await resolveDevStandIdentity({
     canonicalRepoRoot: input.canonicalRepoRoot,
@@ -107,15 +118,28 @@ export async function computeDesiredDevStandPlan(input: {
     ...(input.user !== undefined ? { user: input.user } : {}),
     ...(input.group !== undefined ? { group: input.group } : {}),
     ...(input.allowRoot !== undefined ? { allowRoot: input.allowRoot } : {}),
+    ...(input.allowRootOnReadOnly ? { allowRootOnReadOnly: true } : {}),
   });
   const resolvedExecutables: Record<string, string> = {};
   for (const role of input.declaration.roles) {
-    resolvedExecutables[role.id] = resolveDevStandExecutablePath({
+    const baseInput = {
       declared: role.command.executable,
       canonicalRepoRoot: input.canonicalRepoRoot,
       ...(input.bunPath !== undefined ? { bunPath: input.bunPath } : {}),
       which: input.driver.which,
-    });
+      ...(input.driver.whichAll !== undefined ? { whichAll: input.driver.whichAll } : {}),
+      ...(input.preferredBinDirs !== undefined
+        ? { preferredBinDirs: input.preferredBinDirs }
+        : {}),
+    };
+    resolvedExecutables[role.id] =
+      identity.uid >= 0
+        ? await resolveAccessibleDevStandExecutable({
+            ...baseInput,
+            identity,
+            strict: false,
+          })
+        : resolveDevStandExecutablePath(baseInput);
   }
   return renderDevStandPlan({
     declaration: input.declaration,
@@ -124,6 +148,39 @@ export async function computeDesiredDevStandPlan(input: {
     group: identity.group,
     resolvedExecutables,
   });
+}
+
+function inferInstalledOwnedIdentity(input: {
+  declaration: DevStandDeclaration;
+  canonicalRepoRoot: string;
+  unitReads: ReadonlyMap<
+    string,
+    Awaited<ReturnType<typeof readBoundedRegularFileNoFollow>>
+  >;
+}): { user: string; group: string } | null {
+  let consensus: { user: string; group: string } | null = null;
+  for (const role of input.declaration.roles) {
+    const unit = resolveDevStandRoleUnit(input.declaration.id, role);
+    const read = input.unitReads.get(unit);
+    if (read?.status !== 'present') continue;
+    const ownership = parseDevStandOwnership(read.bytes);
+    if (
+      ownership === null ||
+      ownership.id !== input.declaration.id ||
+      ownership.role !== role.id ||
+      ownership.root !== input.canonicalRepoRoot
+    ) {
+      continue;
+    }
+    const parsed = parseInstalledDevStandServiceIdentity(read.bytes);
+    if (parsed === null) return null;
+    if (consensus === null) {
+      consensus = parsed;
+    } else if (consensus.user !== parsed.user || consensus.group !== parsed.group) {
+      return null;
+    }
+  }
+  return consensus;
 }
 
 /**
@@ -139,6 +196,7 @@ export async function statusDevStand(input: {
   group?: string;
   allowRoot?: boolean;
   bunPath?: string;
+  hostDefaults?: DevStandHostDefaults | null;
 }): Promise<DevStandStatusResult> {
   const driver = input.driver ?? createDefaultDevStandHostDriver();
   assertLinuxHost(driver, 'status');
@@ -146,14 +204,56 @@ export async function statusDevStand(input: {
   const selectedIds = selectDevStandRoleIds(input.declaration, input.roles);
   const selectedSet = new Set(selectedIds);
   const canonicalRepoRoot = await realpath(input.repoRoot);
+  const hostDefaults =
+    input.hostDefaults !== undefined
+      ? input.hostDefaults
+      : await readDevStandHostDefaults(driver.policyDir);
+  const effective = resolveEffectiveDevStandOptions({
+    cli: {
+      ...(input.user !== undefined ? { user: input.user } : {}),
+      ...(input.group !== undefined ? { group: input.group } : {}),
+      ...(input.allowRoot !== undefined ? { allowRoot: input.allowRoot } : {}),
+      ...(input.bunPath !== undefined ? { bunPath: input.bunPath } : {}),
+    },
+    hostDefaults,
+  });
+
+  const unitReads = new Map<
+    string,
+    Awaited<ReturnType<typeof readBoundedRegularFileNoFollow>>
+  >();
+  for (const role of input.declaration.roles) {
+    const unit = resolveDevStandRoleUnit(input.declaration.id, role);
+    unitReads.set(
+      unit,
+      await readBoundedRegularFileNoFollow(path.join(driver.systemdUnitDir, unit)),
+    );
+  }
+
+  const inferredIdentity = effective.hasExplicitIdentity
+    ? null
+    : inferInstalledOwnedIdentity({
+        declaration: input.declaration,
+        canonicalRepoRoot,
+        unitReads,
+      });
+
   const desiredPlan = await computeDesiredDevStandPlan({
     declaration: input.declaration,
     canonicalRepoRoot,
     driver,
-    ...(input.user !== undefined ? { user: input.user } : {}),
-    ...(input.group !== undefined ? { group: input.group } : {}),
-    ...(input.allowRoot !== undefined ? { allowRoot: input.allowRoot } : {}),
-    ...(input.bunPath !== undefined ? { bunPath: input.bunPath } : {}),
+    ...(inferredIdentity !== null
+      ? { user: inferredIdentity.user, group: inferredIdentity.group }
+      : {
+          ...(effective.user !== undefined ? { user: effective.user } : {}),
+          ...(effective.group !== undefined ? { group: effective.group } : {}),
+          allowRoot: effective.allowRoot,
+          allowRootOnReadOnly: true,
+        }),
+    ...(effective.bunPath !== undefined ? { bunPath: effective.bunPath } : {}),
+    ...(effective.preferredBinDirs !== undefined
+      ? { preferredBinDirs: effective.preferredBinDirs }
+      : {}),
   });
 
   const selectedUnitPlans = desiredPlan.units.filter((entry) =>
@@ -165,8 +265,11 @@ export async function statusDevStand(input: {
 
   const roles: DevStandRoleStatus[] = [];
   for (const unitPlan of selectedUnitPlans) {
-    const unitPath = path.join(driver.systemdUnitDir, unitPlan.unit);
-    const read = await readBoundedRegularFileNoFollow(unitPath);
+    const read =
+      unitReads.get(unitPlan.unit) ??
+      (await readBoundedRegularFileNoFollow(
+        path.join(driver.systemdUnitDir, unitPlan.unit),
+      ));
     let unitFileState: DevStandRoleStatus['unitFileState'];
     let installedSha256: string | null = null;
 

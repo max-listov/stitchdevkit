@@ -103,10 +103,15 @@ function assertAbsolutePosixPath(value: string, label: string): string {
     : normalized;
 }
 
-function buildRolePathEnvironment(resolvedExecutable: string, roleCwd: string): string {
+function buildRolePathEnvironment(
+  resolvedExecutable: string,
+  roleCwd: string,
+  repoRoot: string,
+): string {
   const entries = [
     path.posix.dirname(resolvedExecutable),
     path.posix.join(roleCwd, 'node_modules', '.bin'),
+    path.posix.join(repoRoot, 'node_modules', '.bin'),
     '/usr/local/bin',
     '/usr/bin',
     '/bin',
@@ -159,7 +164,7 @@ function renderRoleUnit(input: {
   const argv = [resolvedExecutable, ...role.command.args];
   for (const token of argv) assertSingleLine(token, 'ExecStart argument');
 
-  const pathEnv = buildRolePathEnvironment(resolvedExecutable, roleCwd);
+  const pathEnv = buildRolePathEnvironment(resolvedExecutable, roleCwd, repoRoot);
   const extraEnv = Object.entries(role.environment ?? {}).sort(([left], [right]) =>
     left.localeCompare(right),
   );
@@ -376,4 +381,63 @@ export function parseDevStandOwnership(
     return null;
   }
   return { id, role, root, digest: rawDigest };
+}
+
+/**
+ * Parse `User=` and `Group=` from the `[Service]` section of an owned DEV stand unit file.
+ * Rejects duplicate `[Service]` sections, trailing `\` line continuations, lines without `=`,
+ * duplicate `User`/`Group` keys, or invalid POSIX identity syntax while permitting repeated
+ * keys such as `Environment=` and `EnvironmentFile=`.
+ */
+export function parseInstalledDevStandServiceIdentity(
+  contents: string | Uint8Array,
+): { user: string; group: string } | null {
+  const text =
+    typeof contents === 'string'
+      ? contents
+      : new TextDecoder('utf-8', { fatal: false }).decode(contents);
+  let insideService = false;
+  let sawService = false;
+  let user: string | undefined;
+  let group: string | undefined;
+
+  for (const rawLine of text.split('\n')) {
+    const trimmed = rawLine.trim();
+    if (trimmed.length === 0 || trimmed.startsWith('#') || trimmed.startsWith(';')) {
+      continue;
+    }
+    if (trimmed.startsWith('[') && trimmed.endsWith(']')) {
+      if (trimmed === '[Service]') {
+        if (sawService) return null;
+        sawService = true;
+        insideService = true;
+      } else {
+        insideService = false;
+      }
+      continue;
+    }
+    if (!insideService) continue;
+    if (rawLine.replace(/\r$/, '').endsWith('\\')) return null;
+    const eqIndex = trimmed.indexOf('=');
+    if (eqIndex < 1) return null;
+    const key = trimmed.slice(0, eqIndex).trim();
+    const value = trimmed.slice(eqIndex + 1).trim();
+    if (key === 'User') {
+      if (user !== undefined) return null;
+      user = value;
+    } else if (key === 'Group') {
+      if (group !== undefined) return null;
+      group = value;
+    }
+  }
+  if (!sawService || user === undefined || group === undefined) return null;
+  if (
+    !POSIX_IDENTITY_PATTERN.test(user) ||
+    user.includes('..') ||
+    !POSIX_IDENTITY_PATTERN.test(group) ||
+    group.includes('..')
+  ) {
+    return null;
+  }
+  return { user, group };
 }

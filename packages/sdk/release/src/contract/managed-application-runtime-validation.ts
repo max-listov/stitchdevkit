@@ -72,7 +72,12 @@ export function validateManagedApplicationRuntimeProject(
     });
   }
   const prefix = declaration.componentId;
-  for (const gate of [`${prefix}-check`, `${prefix}-lifecycle`, `${prefix}-test`]) {
+  const requiredGates = [
+    `${prefix}-check`,
+    ...(declaration.scripts.lifecycle !== undefined ? [`${prefix}-lifecycle`] : []),
+    `${prefix}-test`,
+  ];
+  for (const gate of requiredGates) {
     if (!project.componentCommands?.gates[gate]) {
       context.addIssue({
         code: 'custom',
