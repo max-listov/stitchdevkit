@@ -122,10 +122,14 @@ export function readinessProbeId(role: ResolvedApplicationRole): string {
 export function roleProbeIds(
   role: ResolvedApplicationRole,
   probeIds: ReadonlySet<string>,
+  declaredProbes: readonly ReleaseProbe[] = [],
 ): string[] {
   const ids = [
     ...(probeIds.has(readinessProbeId(role)) ? [readinessProbeId(role)] : []),
     ...(role.probes ?? []).map((probe) => probe.id).filter((id) => probeIds.has(id)),
+    ...declaredProbes
+      .filter((probe) => probe.process === role.processName && probeIds.has(probe.id))
+      .map((probe) => probe.id),
   ];
   return [...new Set(ids)];
 }

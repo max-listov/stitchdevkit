@@ -5,9 +5,12 @@ import { ReleaseProbePhaseSchema } from '../contract/probe-phase.ts';
 import {
   fetchProbeResponse,
   ProbeJsonRequestFields,
+  ProbeTlsOptionsSchema,
   readJsonResponse,
   readProbeBody,
+  refineProbeTlsUrl,
   refineTemporaryStatuses,
+  resolveProbeTlsInit,
 } from './http-response.ts';
 import { RequestHeadersSchema, redactRequestFailure } from './request-headers.ts';
 
@@ -90,6 +93,8 @@ export function createHttpProbe(input: {
   dependsOn?: string[];
   url: string;
   requestHeaders?: Record<string, string>;
+  tls?: { serverName?: string; certificateAuthorityFile?: string };
+  redirect?: 'follow' | 'manual';
   expectedStatus: number;
   bodyIncludes?: string[];
   expectedHeaders?: Record<string, string>;
@@ -105,6 +110,8 @@ export function createHttpProbe(input: {
       dependsOn: z.array(z.string().min(1)).default([]),
       url: z.url(),
       requestHeaders: RequestHeadersSchema.optional(),
+      tls: ProbeTlsOptionsSchema.optional(),
+      redirect: z.enum(['follow', 'manual']).optional(),
       expectedStatus: z.number().int().min(100).max(599),
       bodyIncludes: z.array(z.string().min(1)).default([]),
       expectedHeaders: z.record(z.string().min(1), z.string().min(1)).default({}),
@@ -112,6 +119,7 @@ export function createHttpProbe(input: {
       requireNonEmptyBody: z.boolean().default(false),
       phase: ReleaseProbePhaseSchema,
     })
+    .superRefine(refineProbeTlsUrl)
     .parse(input);
   return {
     id: config.id,
@@ -120,8 +128,11 @@ export function createHttpProbe(input: {
     retry: TRANSIENT_RETRY,
     async verify(): Promise<ReleaseProbeAttemptDetail | undefined> {
       try {
+        const tlsInit = await resolveProbeTlsInit(config.tls);
         const response = await fetchProbeResponse(config.url, {
           headers: config.requestHeaders,
+          ...(config.redirect ? { redirect: config.redirect } : {}),
+          ...tlsInit,
         });
         if (response.status !== config.expectedStatus) {
           throw new Error(
@@ -177,6 +188,7 @@ export function createJsonProbe(input: {
   dependsOn?: string[];
   url: string;
   requestHeaders?: Record<string, string>;
+  tls?: { serverName?: string; certificateAuthorityFile?: string };
   expectedStatus: number;
   expectedNull?: boolean;
   releasePath?: string;
@@ -205,6 +217,7 @@ export function createJsonProbe(input: {
   })
     .superRefine((value, context) => {
       refineTemporaryStatuses(value, context);
+      refineProbeTlsUrl(value, context);
       if (value.temporaryStatuses.length > 0 !== Boolean(value.retry)) {
         context.addIssue({
           code: 'custom',

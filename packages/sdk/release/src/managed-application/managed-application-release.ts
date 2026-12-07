@@ -156,7 +156,9 @@ export function defineManagedApplicationRelease(
   }
   const observation = resolveManagedApplicationObservation(input);
   const roles = applicationRoles(application, observation);
-  const probes = derivedProbes(roles, input.readiness, readinessProbeId);
+  const derived = derivedProbes(roles, input.readiness, readinessProbeId);
+  const declaredProbes = input.project.probes ?? [];
+  const probes = [...derived, ...declaredProbes];
   const probeIds = new Set(probes.map((probe) => probe.id));
   const declaration = managedRuntimeDeclaration(application, roles, probeIds);
   const preset = createManagedApplicationRuntimeComponentPreset(declaration, {
@@ -220,6 +222,7 @@ export function defineManagedApplicationRelease(
       : `runtime/${application.id}/${role.id}/logs`;
   const autoAvailabilityNotApplicable =
     isNonHttpOnlyApplication(application, roles) &&
+    !probes.some((probe) => probe.phase === 'public') &&
     projectInput.availabilityMeasurement === undefined &&
     projectInput.availabilityMeasurementNotApplicable === undefined &&
     projectInput.processActivation?.targetBindingStrategy !== 'zero-downtime';
@@ -264,7 +267,7 @@ export function defineManagedApplicationRelease(
       },
       targets: [
         ...roles.map((role) =>
-          runtimeTarget(application, role, roleProbeIds(role, probeIds)),
+          runtimeTarget(application, role, roleProbeIds(role, probeIds, declaredProbes)),
         ),
         ...managedApplicationStaticTargets(application.parts ?? []),
       ],

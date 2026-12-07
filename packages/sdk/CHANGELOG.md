@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.308.0 — 2026-12-07
+
+Adds declared release probes to managed applications alongside derived readiness probes and adds TLS SNI and CA options to HTTP and JSON probes.
+
+### Added
+
+- Accept `project.probes` in `defineManagedApplicationRelease` (`ManagedApplicationProjectShorthand`) and merge declared probes alongside derived role readiness probes ([managed-application-runtime.md](../../docs/architecture/managed-application-runtime.md)).
+  - Preserves derived `<role>-readiness` and role-scoped probes without overwriting them, refusing duplicate ids, unknown dependencies, and phase cycles fail-closed through `validateProbes`.
+  - Propagates all derived and declared probe ids into `componentGraph.universalProbes`, `planComponentRelease`, and `explainReleaseProject`, binds process-scoped declared probes to the matching role's `runtimeManifest.targets[].probes`, and disables automatic non-HTTP availability exemptions when any `phase: 'public'` probe is declared.
+  - Keeps `defineStaticSiteRelease` unambiguous by omitting `probes` from its `project` shorthand in favour of its existing top-level `probes` field.
+- Support optional TLS handshake overrides (`tls: { serverName?, certificateAuthorityFile? }`) across `createHttpProbe`, `createJsonProbe`, and `readProbeJson`, plus optional `redirect: 'follow' | 'manual'` on `createHttpProbe` ([managed-application-runtime.md](../../docs/architecture/managed-application-runtime.md)).
+  - Enables public HTTPS release verification against either public domains or loopback reverse-proxy listeners with explicit `Host`, SNI `serverName`, and certificate hostname validation, refusing `tls` on non-HTTPS URLs and unreadable CA files fail-closed as `configuration` probe failures.
+
 ## 0.307.1 — 2026-12-07
 
 Fixes large npm package lookups in devkit-deps upgrade and adds Prisma 7 workspace cwd and config support to createPrismaMigrationAdapter.

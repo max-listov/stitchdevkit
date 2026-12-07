@@ -2,6 +2,15 @@
 
 This register records every breaking change between published minor versions of `stitchdevkit`.
 
+## 0.307.1 → 0.308.0
+
+Additive release probe expansion: allows managed applications to declare additional release probes (such as public `/health` `releasePath` SHA checks and HTTPS site probes) via `project.probes` in `defineManagedApplicationRelease` alongside derived role readiness probes, and adds optional `tls` (`serverName`, `certificateAuthorityFile`) to `createHttpProbe`, `createJsonProbe`, and `readProbeJson` plus optional `redirect` to `createHttpProbe`. Existing callers require no changes.
+
+| Area | Now | What to do when upgrading |
+|---|---|---|
+| `ManagedApplicationProjectShorthand` (`project.probes`) | Moves `probes` from `DerivedProjectField` to an optional project shorthand field merged after derived role probes (`[...derived, ...declared]`), propagated into `componentGraph.universalProbes`, `explainReleaseProject`, and matching `runtimeManifest.targets[].probes` | Existing managed applications require no changes; consumers may now declare public probes directly under `project.probes` without overwriting derived `<role>-readiness` probes |
+| `createHttpProbe`, `createJsonProbe`, and `readProbeJson` (`tls`, `redirect`) | Accepts optional `tls: { serverName?, certificateAuthorityFile? }` (validated to require an `https://` URL) on all three helpers and optional `redirect: 'follow' | 'manual'` on `createHttpProbe` | Additive; omit `tls` and `redirect` to keep prior behaviour unchanged |
+
 ## 0.306.3 → 0.307.0
 
 Upgrades the bundled `stitchkit` dependency and `RELEASE_STITCHKIT_RANGE` floor to `0.140.0` (delegating macOS bundle swap and LaunchServices cleanup to `stitchkit/service-host/macos`), adds systemd-first production and development support (`runtimeStatePaths` + DAC permissions, `dependsOn` ordering with `After=` and waves, `createSystemdTargetBindingHandoff`, `DEFAULT_MANAGED_LOG_LIFECYCLE`, `release-memory/v1` `pauseSystemd`/`keepSystemd`/`systemdSlice`, `defineDevStand` + `devkit-dev` CLI, and `docs/architecture/systemd-migration.md`), adds role presets (`bunApiRole`, `nextAppRole`, `telegramBotRole`) with `loadReleaseProfile`/`devkit-release --profile/--env` and PM2 without `ecosystem.config.cjs`, adds `createPrismaMigrationAdapter`, optional `.devkit/gate.json` default gates, `devkit-deps upgrade` with `.passport.json` `rules.dependencies.pin`, sibling metadata propagation in `publication-coordination/v1`, `lstat`-cached `node-read-service` observation reads with a 4 MiB index cap, pre-activation `deployment-roots.json` in `node-targets-read`, `adoptedRuntimeStatePaths` for legacy Next.js PM2 predecessors, and GritQL rules against handwritten `renameatx_np` / `lsregister` wrappers.

@@ -1,10 +1,78 @@
+import { readFile } from 'node:fs/promises';
 import { z } from 'zod';
 import {
+  ReleaseProbeFailure,
   semanticProbeFailure,
   transientReadinessFailure,
   transientTransportFailure,
 } from '../release/probe-failure.ts';
 import { RequestHeadersSchema, redactRequestFailure } from './request-headers.ts';
+
+/** TLS handshake overrides for HTTPS probes (for example SNI over a node loopback listener or a private CA). */
+export const ProbeTlsOptionsSchema = z
+  .strictObject({
+    /** Hostname for TLS SNI and certificate identity verification; defaults to the URL host. */
+    serverName: z
+      .string()
+      .regex(
+        /^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$/iu,
+        'TLS serverName must be a DNS hostname',
+      )
+      .optional(),
+    /** Path to a PEM certificate authority bundle when the certificate is not issued by a system root. */
+    certificateAuthorityFile: z.string().startsWith('/').optional(),
+  })
+  .refine(
+    (value) =>
+      value.serverName !== undefined || value.certificateAuthorityFile !== undefined,
+    {
+      error: 'tls options must declare serverName, certificateAuthorityFile, or both',
+    },
+  );
+
+export type ProbeTlsOptions = z.infer<typeof ProbeTlsOptionsSchema>;
+
+/** TLS overrides belong only to HTTPS requests. */
+export function refineProbeTlsUrl(
+  value: { url: string; tls?: ProbeTlsOptions },
+  context: z.RefinementCtx,
+): void {
+  if (!value.tls) return;
+  if (new URL(value.url).protocol !== 'https:') {
+    context.addIssue({
+      code: 'custom',
+      path: ['tls'],
+      message: 'tls options require an https:// URL',
+    });
+  }
+}
+
+/** Resolved TLS handshake options forwarded to `fetch`. */
+export interface ProbeTlsInit {
+  tls: { serverName?: string; ca?: string };
+}
+
+/** Loads any declared CA bundle and returns the fetch TLS init block, failing closed as configuration. */
+export async function resolveProbeTlsInit(
+  tls: ProbeTlsOptions | undefined,
+): Promise<ProbeTlsInit | undefined> {
+  if (!tls) return undefined;
+  const ca = tls.certificateAuthorityFile
+    ? await readFile(tls.certificateAuthorityFile, 'utf8').catch((error: unknown) => {
+        throw new ReleaseProbeFailure(
+          'configuration',
+          `TLS certificate authority file could not be read: ${tls.certificateAuthorityFile}`,
+          { cause: error },
+        );
+      })
+    : undefined;
+  return {
+    tls: {
+      ...(tls.serverName ? { serverName: tls.serverName } : {}),
+      ...(ca ? { ca } : {}),
+    },
+  };
+}
 
 /** One request of one probe attempt: long enough for a slow start, short of a hung release. */
 const PROBE_REQUEST_TIMEOUT_MS = 10_000;
@@ -23,7 +91,7 @@ function retryAfterMs(response: Response): number | undefined {
 /** A request that did not complete is a transport failure, which the engine may retry. */
 export async function fetchProbeResponse(
   url: string,
-  init?: Omit<RequestInit, 'signal'>,
+  init?: Omit<RequestInit, 'signal'> & Partial<ProbeTlsInit>,
 ): Promise<Response> {
   try {
     return await fetch(url, {
@@ -62,6 +130,7 @@ export const ProbeJsonRequestFields = z.strictObject({
   id: z.string().min(1),
   url: z.url(),
   requestHeaders: RequestHeadersSchema.optional(),
+  tls: ProbeTlsOptionsSchema.optional(),
   expectedStatus: z.number().int().min(100).max(599),
   temporaryStatuses: z.array(z.number().int().min(100).max(599)).max(16).default([]),
 });
@@ -89,9 +158,10 @@ export function refineTemporaryStatuses(
   }
 }
 
-const ReadProbeJsonInputSchema = ProbeJsonRequestFields.superRefine(
-  refineTemporaryStatuses,
-);
+const ReadProbeJsonInputSchema = ProbeJsonRequestFields.superRefine((value, context) => {
+  refineTemporaryStatuses(value, context);
+  refineProbeTlsUrl(value, context);
+});
 
 /** What one attempt read: the parsed body and the status it arrived with. */
 interface ProbeJsonResponse {
@@ -103,8 +173,10 @@ interface ProbeJsonResponse {
 export async function readJsonResponse(
   request: ProbeJsonRequest,
 ): Promise<ProbeJsonResponse> {
+  const tlsInit = await resolveProbeTlsInit(request.tls);
   const response = await fetchProbeResponse(request.url, {
     headers: request.requestHeaders,
+    ...tlsInit,
   });
   const responseStatus = response.status;
   if (responseStatus !== request.expectedStatus) {
@@ -153,6 +225,7 @@ export async function readProbeJson(input: {
   id: string;
   url: string;
   requestHeaders?: Record<string, string>;
+  tls?: { serverName?: string; certificateAuthorityFile?: string };
   expectedStatus: number;
   temporaryStatuses?: number[];
 }): Promise<ProbeJsonResponse> {

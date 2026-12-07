@@ -79,6 +79,7 @@ type DefaultedField =
   | 'impact'
   | 'recovery'
   | 'commands'
+  | 'probes'
   | 'productRelease';
 
 /** What a managed application's project leaves to its release: see `managed-application-release.ts`. */
@@ -91,7 +92,6 @@ type DerivedProjectField =
   | 'observation'
   | 'processSupervisor'
   | 'processes'
-  | 'probes'
   | 'runtimeManifest'
   | 'runtimeRoot';
 
@@ -208,6 +208,7 @@ export function withManagedApplicationProjectDefaults(
       build: context.build,
       ...commands,
     },
+    probes: project.probes ? [...project.probes] : [],
     ...(productRelease ? { productRelease } : {}),
   };
 }

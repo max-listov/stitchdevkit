@@ -133,7 +133,7 @@ export interface DefineStaticSiteReleaseInput {
    */
   project: Omit<
     ManagedApplicationProjectShorthand,
-    'runtimeErrorSignals' | 'stateDirectories' | 'productRelease'
+    'runtimeErrorSignals' | 'stateDirectories' | 'productRelease' | 'probes'
   > & {
     runtimeRoot: string;
     /**

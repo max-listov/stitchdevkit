@@ -4,7 +4,7 @@ description: Canonical release passport, component gates and bounded application
 type: architecture
 status: active
 created: 2026-08-23
-updated: 2026-12-07 12:06 +04:00
+updated: 2026-12-07 19:57 +04:00
 ---
 
 # Managed application runtime
@@ -78,6 +78,22 @@ the validated declaration into `releaseDeployConfigOf` and `runReleaseProjectCom
 deploy configuration is needed. Absence stays absent. What an application tells its readers
 about a release is the [release card](release-cards.md); reading the directory and sending the
 card stay with the application and are no readiness dependency of its required work.
+
+### Declared release probes
+
+`project.probes` accepts additional `ReleaseProbe` definitions (such as `createJsonProbe` with
+`releasePath`, `createHttpProbe` with optional `tls` and `redirect`, or `createStaticSiteProbe`
+targeting a served static part) alongside the role readiness probes derived from `application.roles`.
+`defineManagedApplicationRelease` appends declared probes after derived probes without overwriting
+derived readiness probes (such as `<role>-readiness`), propagates every probe id into
+`componentGraph.universalProbes` and `explainReleaseProject`, and binds process-scoped declared
+probes onto the matching role target in `runtimeManifest.targets`. Duplicate probe ids, unknown
+dependencies, cross-phase cycles, and non-HTTPS `tls` probe overrides are refused fail-closed.
+Declaring any `phase: 'public'` probe marks the application as HTTP-surfaced so non-HTTP automatic
+availability exemptions are not applied. During verification, a failing public probe (including a
+`/health` `releasePath` mismatch against the candidate SHA or a TLS certificate hostname mismatch)
+aborts verification and rolls back to the previous verified release under the project's recovery
+policy.
 
 The project half is a shorthand (`managed-application-project-defaults.ts`). What every managed
 application wrote identically — report files, environment link, retention, lock wait, candidate
