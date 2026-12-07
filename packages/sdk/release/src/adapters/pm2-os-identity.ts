@@ -3,6 +3,7 @@ import path from 'node:path';
 import type { RuntimeOsIdentity } from '../contract/runtime-os-identity.ts';
 import { runStageCommand } from '../engine/command.ts';
 import type { RuntimeGeneration } from '../runtime/generation-contract.ts';
+import { lookupPosixGroup, lookupPosixPasswd } from '../system/os-identity.ts';
 
 /** Check real, effective, saved and filesystem credentials, not PM2's claimed configuration. */
 export async function assertPm2OsIdentity(
@@ -74,22 +75,17 @@ export async function assertPm2IdentityReady(
       output: { capture: { maxBytes: 64 * 1024 }, exit: 'require-zero' },
       timeoutMs: 30_000,
     });
-  const account = (await capture('getent', ['passwd', String(identity.uid)])).stdout
-    .trim()
-    .split(':');
+  const account = await lookupPosixPasswd(identity.uid);
   if (
-    account.length !== 7 ||
-    Number(account[2]) !== identity.uid ||
-    Number(account[3]) !== identity.gid ||
-    !/\/(?:nologin|false)$/.test(account[6] ?? '')
+    account.uid !== identity.uid ||
+    account.gid !== identity.gid ||
+    !/\/(?:nologin|false)$/.test(account.shell)
   )
     throw new Error(
       `pm2-os-identity-account-unsafe: uid ${identity.uid} requires a locked service account with the declared primary group`,
     );
-  const group = (await capture('getent', ['group', String(identity.gid)])).stdout
-    .trim()
-    .split(':');
-  if (group.length !== 4 || /^(?:root|sudo|wheel|docker|adm)$/.test(group[0] ?? ''))
+  const group = await lookupPosixGroup(identity.gid);
+  if (/^(?:root|sudo|wheel|docker|adm)$/.test(group.name))
     throw new Error(`pm2-os-identity-group-unsafe: gid ${identity.gid}`);
   const probe = (args: string[]) =>
     capture('setpriv', [

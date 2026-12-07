@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { normalizePosixPath } from '../../contract/paths.ts';
 import { wireServiceRefusals } from '../../contract/wire-service.ts';
 import {
   WireKitServiceSchema,
@@ -32,8 +33,12 @@ export function managedWireServiceRefusals(input: {
   services: readonly ManagedWireService[];
   outputs: readonly string[];
   roleIds: readonly string[];
+  runtimeStatePaths?: readonly string[];
 }): Array<{ path: (string | number)[]; message: string }> {
   const refusals = wireServiceRefusals(input);
+  const runtimeStatePaths = (input.runtimeStatePaths ?? []).map((state) =>
+    normalizePosixPath(state).replace(/\/$/, ''),
+  );
   input.services.forEach((service, index) => {
     const name = 'kit' in service ? `the service of ${service.kit}` : service.id;
     if (service.role === undefined && input.roleIds.length > 1)
@@ -46,6 +51,19 @@ export function managedWireServiceRefusals(input: {
         path: ['wireServices', index, 'role'],
         message: `${name} names the role ${service.role}, which the application does not declare`,
       });
+    if (
+      !('kit' in service) &&
+      runtimeStatePaths.some(
+        (state) =>
+          service.descriptor === state || service.descriptor.startsWith(`${state}/`),
+      )
+    ) {
+      refusals.push({
+        path: ['wireServices', index, 'descriptor'],
+        message:
+          'wire descriptor must be an immutable output, outside every runtime state path',
+      });
+    }
   });
   return refusals;
 }

@@ -15,6 +15,11 @@ import {
   systemPm2,
 } from '../node/memory/stand-pause.ts';
 import {
+  type SystemdStandControl,
+  systemdDriftProbe,
+  systemSystemd,
+} from '../node/memory/systemd-stand-control.ts';
+import {
   type ReleaseMemory,
   releaseMemoryListDrift,
 } from '../node/policy/release-memory-contract.ts';
@@ -31,6 +36,7 @@ export interface LocalReleaseMemoryReclaimerDeps {
   readNodePolicy?: typeof readNodeRunPolicy;
   readMemory?: (policyDirectory: string) => ReleaseMemory | null;
   pm2?: Pm2Control;
+  systemd?: SystemdStandControl;
   recover?: typeof recoverReleaseMemoryPause;
   prepareStands?: typeof prepareHeadroomStands;
   pauseStands?: typeof pauseStandsForRun;
@@ -63,6 +69,7 @@ export function createLocalReleaseMemoryReclaimer(input: {
   const report = input.report ?? ((line: string) => console.log(line));
   const measure = input.deps?.measure ?? measureLocalBuildMemory;
   const pm2 = input.deps?.pm2 ?? systemPm2;
+  const systemd = input.deps?.systemd ?? systemSystemd;
   let recovered = false;
   let pausedStands: string[] = [];
   let restoreCurrent: (options?: ReleaseMemoryPauseRestoreOptions) => Promise<void> =
@@ -106,6 +113,7 @@ export function createLocalReleaseMemoryReclaimer(input: {
           await input.deps.recover({
             records: recordsDirectory,
             pm2,
+            systemd,
             report,
           });
         } else {
@@ -113,6 +121,7 @@ export function createLocalReleaseMemoryReclaimer(input: {
             memory,
             records: recordsDirectory,
             pm2,
+            systemd,
             report,
             ...(input.runContext ? { runContext: input.runContext } : {}),
           });
@@ -135,6 +144,7 @@ export function createLocalReleaseMemoryReclaimer(input: {
         const session = await (input.deps?.pauseStands ?? pauseStandsForRun)({
           memory,
           pm2,
+          systemd,
           report,
           records: recordsDirectory,
           ...(hadPriorPause ? { previouslyPaused: pausedStands } : {}),
@@ -147,7 +157,11 @@ export function createLocalReleaseMemoryReclaimer(input: {
             return lastMeasured.availableMemoryBytes >= requiredBytes;
           },
         });
-        const drift = await (input.deps?.drift ?? releaseMemoryListDrift)(memory, pm2);
+        const drift = await (input.deps?.drift ?? releaseMemoryListDrift)(
+          memory,
+          pm2,
+          systemdDriftProbe(systemd),
+        );
         if (drift !== null) report(`→ release memory: ${drift.said}`);
         if (session.newlyPaused.length === 0 && !adoptedOnEntry) return false;
         if (session.newlyPaused.length > 0) activeRestore = session.restore;

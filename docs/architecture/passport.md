@@ -4,7 +4,7 @@ description: The current form of `.passport.json` — what it holds, why the doc
 type: architecture
 status: active
 created: 2026-09-15
-updated: 2026-12-06 16:30 +04:00
+updated: 2026-12-07 12:06 +04:00
 ---
 
 # Repository passport
@@ -63,7 +63,7 @@ and the full Node passport surface through `stitchdevkit/quality/passport` (see
 - `identity` — `repositoryId`, `project`, `productName`, `role`, `originRepositoryId`,
   `supersededBy`, `policy`
 - `layout` — `documentationRoots`, `backlogRoots`, `surfaces`, `ruleFiles` (`files` and `linkRoots`: rule files and the roots under which every path in backticks must exist; checked by the `rule-links` mode)
-- `rules` — backlog requirements, the rule threshold, plugin acceptance, `workspaceVersions` (allowlist of independent workspace release lines allowed to declare `"version"`), boundaries (`boundaries.restrictedImports` — the repository's own forbidden imports: `group`, `message`, `except`; materialized together with DevKit's own prohibitions)
+- `rules` — backlog requirements, the rule threshold, plugin acceptance, `workspaceVersions` (allowlist of independent workspace release lines allowed to declare `"version"`), `dependencies.pin` (declarative dependency version pins with mandatory `reason`, globally as `<pkg>` or workspace-scoped as `<workspace-rel>:<pkg>`, consumed by `devkit-deps upgrade` and validated by `devkit-quality check` and `devkit-doctor` while keeping `PassportCatalogSchema` backward-compatible via loose `rules`), boundaries (`boundaries.restrictedImports` — the repository's own forbidden imports: `group`, `message`, `except`; materialized together with DevKit's own prohibitions)
 - `domain` — `client`, `finance`, `orderSource`
 - `presentation` — optional versioned icon token, repository-owned image, and/or compact display `shortName`
 - `source` — the paired source of a private half

@@ -5,14 +5,18 @@ import {
   tryAppendPauseHistory,
 } from './pause-history.ts';
 import {
-  buildPauseHistoryEntry,
-  describeGoneStands,
+  narrowPauseRecord,
   type ReleaseMemoryPause,
   type ReleaseMemoryPauseContext,
   removePauseContext,
-  standsPm2Holds,
+  standKindOf,
   writePause,
 } from './pause-records.ts';
+import {
+  buildPauseHistoryEntry,
+  describeGoneStands,
+  standsPm2Holds,
+} from './pause-settle.ts';
 
 /** Options explaining why a pause is being restored (for example, after a signal or stop failure). */
 export interface ReleaseMemoryPauseRestoreOptions {
@@ -20,10 +24,10 @@ export interface ReleaseMemoryPauseRestoreOptions {
   detail?: string | null;
 }
 
-/** Minimal PM2 control surface required to return or recover paused stands. */
+/** Minimal supervisor control surface required to return or recover paused stands. */
 export interface RestorePausedStandsControl {
   online(names: readonly string[]): Promise<string[]>;
-  held(): Promise<string[] | null>;
+  held(names?: readonly string[]): Promise<string[] | null>;
   start(names: readonly string[]): Promise<void>;
 }
 
@@ -46,6 +50,20 @@ function formatErrorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+function manualStartToolFor(
+  stands: readonly string[],
+  standKinds: ReleaseMemoryPause['standKinds'],
+): string {
+  let hasPm2 = false;
+  let hasSystemd = false;
+  for (const name of stands) {
+    if (standKindOf(standKinds, name) === 'systemd') hasSystemd = true;
+    else hasPm2 = true;
+  }
+  if (hasPm2 && hasSystemd) return 'pm2/systemctl';
+  return hasSystemd ? 'systemctl' : 'pm2';
+}
+
 /**
  * Return paused stands during run teardown (`restore`) or post-crash cleanup (`recover`),
  * preserving externally started stands, recording partial/full `start` failures as `left-down`
@@ -66,10 +84,18 @@ export async function restoreOrRecoverPausedStands(input: {
   const alreadyOnline = await input.control.online(input.pause.stands);
   const notOnline = input.pause.stands.filter((name) => !alreadyOnline.includes(name));
   const { present: toStart, gone } = await standsPm2Holds(input.control, notOnline);
+  const gonePm2 = gone.filter(
+    (name) => standKindOf(input.pause.standKinds, name) === 'pm2',
+  );
+  const goneSystemd = gone.filter(
+    (name) => standKindOf(input.pause.standKinds, name) === 'systemd',
+  );
+  const reportGone = () => {
+    if (gonePm2.length > 0) input.report(describeGoneStands(gonePm2, 'pm2'));
+    if (goneSystemd.length > 0) input.report(describeGoneStands(goneSystemd, 'systemd'));
+  };
 
-  if (input.mode === 'recover' && gone.length > 0) {
-    input.report(describeGoneStands(gone));
-  }
+  if (input.mode === 'recover') reportGone();
 
   let startError: unknown;
   let startedStands: string[] = toStart;
@@ -121,16 +147,29 @@ export async function restoreOrRecoverPausedStands(input: {
       }),
     );
   }
-  if (gone.length > 0) {
+  if (gonePm2.length > 0) {
     historyEntries.push(
       buildPauseHistoryEntry({
         pause: input.pause,
         context: input.context,
-        stands: gone,
+        stands: gonePm2,
         endedAt,
         interrupted: input.interrupted,
         outcome: 'left-down',
         detail: 'left-pm2',
+      }),
+    );
+  }
+  if (goneSystemd.length > 0) {
+    historyEntries.push(
+      buildPauseHistoryEntry({
+        pause: input.pause,
+        context: input.context,
+        stands: goneSystemd,
+        endedAt,
+        interrupted: input.interrupted,
+        outcome: 'left-down',
+        detail: 'left-systemd',
       }),
     );
   }
@@ -156,16 +195,14 @@ export async function restoreOrRecoverPausedStands(input: {
   if (startError !== undefined) {
     const errorMessage = formatErrorMessage(startError);
     /* Keep only unrecovered stands in `<pid>.json` (without `returnedAt`) so observers flag them as orphaned and later recovery retries them. */
-    await writePause(input.record, {
-      ...input.pause,
-      stands: failedStands,
-    });
+    await writePause(input.record, narrowPauseRecord(input.pause, failedStands));
     input.report(
       `→ release memory: ALERT — ${failedStands.join(', ')} left down after ${input.mode === 'recover' ? 'recovery' : 'return'} start failed (${errorMessage}); record kept for recovery (${input.record})`,
     );
     if (input.mode === 'recover') {
+      const startTool = manualStartToolFor(failedStands, input.pause.standKinds);
       throw new Error(
-        `release-memory-return-failed: ${failedStands.join(', ')} were paused by a release that ended without returning them, and starting them failed (${errorMessage}); start them with pm2 and remove ${input.record}`,
+        `release-memory-return-failed: ${failedStands.join(', ')} were paused by a release that ended without returning them, and starting them failed (${errorMessage}); start them with ${startTool} and remove ${input.record}`,
         { cause: startError },
       );
     }
@@ -174,11 +211,10 @@ export async function restoreOrRecoverPausedStands(input: {
 
   if (input.mode === 'restore') {
     if (toStart.length > 0) {
-      await writePause(input.record, {
-        ...input.pause,
-        stands: toStart,
-        returnedAt: endedAt,
-      });
+      await writePause(
+        input.record,
+        narrowPauseRecord(input.pause, toStart, { returnedAt: endedAt }),
+      );
     } else {
       await rm(input.record, { force: true });
       await removePauseContext(input.records, input.pause.pid);
@@ -191,7 +227,7 @@ export async function restoreOrRecoverPausedStands(input: {
         `→ release memory: ${alreadyOnline.join(', ')} already online before return; left running`,
       );
     }
-    if (gone.length > 0) input.report(describeGoneStands(gone));
+    reportGone();
     return toStart;
   }
 

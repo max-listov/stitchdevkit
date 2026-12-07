@@ -201,7 +201,19 @@ test('a named version whose delivery changed since its tag warns offline when su
  * kill as an abnormal exit. The check says so for each such process and lets the release go on.
  */
 test('a PM2 process without a stop window is named with the default it will get, and one that declares it is not', async () => {
-  const config = await project("console.log('runner');\n");
+  const baseConfig = await project("console.log('runner');\n");
+  const config = {
+    ...baseConfig,
+    project: {
+      ...baseConfig.project,
+      processes: baseConfig.project.processes.map((proc) => ({
+        ...proc,
+        runtimeStatePaths: proc.outputs.includes('services/web/.next')
+          ? [...proc.runtimeStatePaths, 'services/web/.next/server/route-cache']
+          : proc.runtimeStatePaths,
+      })),
+    },
+  };
   const warned: string[] = [];
   await expect(runPreDeployChecks(config, (line) => warned.push(line))).rejects.toThrow(
     'Migration compatibility is unknown',
@@ -269,6 +281,9 @@ test('a runtime-manifest project without productRelease warns unless productRele
   const quietProcesses = base.project.processes.map((proc) => ({
     ...proc,
     stopTimeoutMs: 100_000,
+    runtimeStatePaths: proc.outputs.includes('services/web/.next')
+      ? [...proc.runtimeStatePaths, 'services/web/.next/server/route-cache']
+      : proc.runtimeStatePaths,
   }));
 
   /* Missing productRelease warns. */

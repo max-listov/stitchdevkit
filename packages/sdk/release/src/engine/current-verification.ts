@@ -21,6 +21,7 @@ import { withResolvedNodeSocketGrants } from './node-sockets.ts';
 import { type ReleaseOptions, ReleaseOptionsSchema } from './options-schema.ts';
 import { resolveReleasePlannedStages } from './planned-stages.ts';
 import { readReleasePrivateEnvironment } from './release-binding.ts';
+import { ReleaseInvocationIdSchema } from './schema-core.ts';
 import { verifyRelease } from './stages/verify.ts';
 
 /**
@@ -138,7 +139,10 @@ export async function verifyCurrentRelease(
   plan?: ReleaseOptions['plan'],
   nodeContext: ReleaseNodeContext = {},
   expectedSha?: string,
+  invocationId?: string,
 ): Promise<void> {
+  const correlatedInvocationId =
+    invocationId === undefined ? null : ReleaseInvocationIdSchema.parse(invocationId);
   const project = await resolveExistingReleaseRuntimeProject(
     declaredProject,
     nodeContext.nodeStateRoot,
@@ -178,6 +182,7 @@ export async function verifyCurrentRelease(
       {
         schemaVersion: 2,
         attemptId,
+        invocationId: correlatedInvocationId,
         releaseContent:
           (await readReleaseMetadata(layout)).releaseContent ?? sourceNotCaptured(),
         prepareOperations: [],

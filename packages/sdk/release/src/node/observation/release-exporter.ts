@@ -19,7 +19,7 @@ import type {
   NodeReleaseLogReadInput,
   NodeReleaseReceiptReadInput,
 } from '../read/read-inputs.ts';
-import { createNodeReleaseLiveLogReader } from '../release/live-log-read.ts';
+import { createCachedNodeReleaseLiveLogReader } from '../release/live-log-read.ts';
 import { pruneNodeReleaseSourceArtifacts } from '../release/source-artifacts.ts';
 import type {
   NodeReleaseLogReadResult,
@@ -31,12 +31,15 @@ import { identityKey } from './release-identity.ts';
 import { createNodeReleaseObservationReaders } from './release-read.ts';
 import { createNodeReleaseObservationReconciler } from './release-reconcile.ts';
 import {
+  MAX_INDEX_BYTES,
+  RETAINED_OBSERVATION_INDEX_MAX_BYTES,
   RETAINED_OBSERVATION_RECORDS,
   readState,
   retainObservationRecords,
   withObservationIndexLock,
   writeState,
 } from './release-state.ts';
+import { createObservationIndexStateCache } from './release-state-cache.ts';
 
 /**
  * Where a node keeps its release-observation lane.
@@ -61,6 +64,10 @@ export type NodeReleaseObservationNotification = {
 export type NodeReleaseObservationExporter = {
   reconcile: (signal?: AbortSignal) => Promise<NodeReleaseObservationReconcileResult>;
   read: (input?: unknown, signal?: AbortSignal) => Promise<NodeReleaseObservationPage>;
+  reconcileAndRead: (
+    input?: unknown,
+    signal?: AbortSignal,
+  ) => Promise<NodeReleaseObservationPage>;
   readControlStatuses: () => Promise<NodeReleaseControlSnapshot[]>;
   readReceipt: (
     input: NodeReleaseReceiptReadInput,
@@ -190,6 +197,8 @@ export function createNodeReleaseObservationExporter(
     nodeId?: string;
     /** The record budget, so a test can reach it without a thousand events. */
     retainedRecords?: number;
+    /** The byte budget for retained index records, overriding the 4 MiB default. */
+    retainedBytes?: number;
   } = {},
 ): NodeReleaseObservationExporter {
   const catalogFile = path.resolve(input.catalogFile ?? defaultHostAppsCatalogFile());
@@ -206,6 +215,13 @@ export function createNodeReleaseObservationExporter(
     .min(1)
     .max(RETAINED_OBSERVATION_RECORDS)
     .parse(input.retainedRecords ?? RETAINED_OBSERVATION_RECORDS);
+  const retainedBytes = z
+    .number()
+    .int()
+    .min(1)
+    .max(MAX_INDEX_BYTES)
+    .parse(input.retainedBytes ?? RETAINED_OBSERVATION_INDEX_MAX_BYTES);
+  const stateCache = createObservationIndexStateCache();
 
   const readControlStatuses = async (): Promise<NodeReleaseControlSnapshot[]> => {
     const sources = await readNodeObservationSources({ stateRoot, catalogFile });
@@ -220,32 +236,44 @@ export function createNodeReleaseObservationExporter(
     );
   };
 
-  const reconcile = createNodeReleaseObservationReconciler({
+  const { reconcile, reconcileAndRead } = createNodeReleaseObservationReconciler({
     catalogFile,
     stateRoot,
     timeoutMs,
     retainedRecords,
+    retainedBytes,
+    stateCache,
     notify: input.notify,
   });
   const { read, readReceipt, readLog } = createNodeReleaseObservationReaders(
     stateRoot,
     catalogFile,
+    undefined,
+    stateCache,
   );
-  const readLiveLog = createNodeReleaseLiveLogReader({ stateRoot, nodeId: input.nodeId });
+  const readLiveLog = createCachedNodeReleaseLiveLogReader({
+    stateRoot,
+    nodeId: input.nodeId,
+    stateCache,
+  });
 
   const compact = async (retainRecords: number) => {
     const retain = z.number().int().nonnegative().parse(retainRecords);
     return withObservationIndexLock(stateRoot, async () => {
+      stateCache.invalidate();
       const { state } = await readState(stateRoot);
-      const expiredSourceKeys = new Set(
-        state.records
-          .slice(0, Math.max(0, state.records.length - retain))
-          .filter((record) => record.kind === 'event')
-          .map((record) => record.dedupeKey),
+      const { discarded, expiredSourceKeys } = retainObservationRecords(
+        state,
+        retain,
+        retainedBytes,
       );
-      const discarded = retainObservationRecords(state, retain);
       await writeState(stateRoot, state);
       await pruneNodeReleaseSourceArtifacts(stateRoot, expiredSourceKeys);
+      await stateCache.storeAfterPersist({
+        stateRoot,
+        state,
+        unknownKeys: [],
+      });
       const first = state.records.at(0);
       return {
         discarded,
@@ -258,6 +286,7 @@ export function createNodeReleaseObservationExporter(
   return {
     reconcile,
     read,
+    reconcileAndRead,
     readControlStatuses,
     readReceipt,
     readLog,

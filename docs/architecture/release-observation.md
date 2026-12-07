@@ -4,7 +4,7 @@ description: Stable identity, durable journal, lifecycle events, verified verdic
 type: architecture
 status: active
 created: 2026-08-22
-updated: 2026-12-06 11:30 +04:00
+updated: 2026-12-07 05:41 +04:00
 ---
 
 # Release observation
@@ -47,6 +47,16 @@ activation, rollback or the release verdict.
 goes through the ordinary read-only client; the page schema `NodeIdentityLineagePageSchema` and its type `NodeIdentityLineagePage` are available from the root of `stitchdevkit/release`.
 A request without `lineage` keeps the answer as it was and reads no receipts. An owner surface ≥ 0.170.0
 is required; a missing field on an old owner is the absence of the capability, not the absence of renames.
+
+`node-targets-read` returns every deployment owned or actively observed by the node in `deployments`:
+activated deployments from `catalog.json` (with their declared `targets`, `releaseSha`, and `repositoryId`),
+declared or issued pre-activation entries from `deployment-roots.json` (excluding cleanly retired
+deployments without a newly accepted observation checkpoint), and accepted observation checkpoints
+(`accepted: true`) before their first `activate`. Pre-activation deployments report `targets: []`,
+omit `releaseSha`, and carry `repositoryId` when a declared `release-content/v1` record exists in
+the node observation index. This guarantees that the owner never emits lifecycle events for an
+identity absent from its own `deployments` surface, including first deployments that fail during
+`prepare`, `preflight`, `candidate`, or `migrate`.
 
 The additional answer field `lineage` has the schema `node-identity-lineage-page/v1`:
 

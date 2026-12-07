@@ -244,14 +244,16 @@ describe('public publication pipeline', () => {
     await writeFile(pubKeyPath, publicKeyPem);
 
     // Both compile for real: a run keeps compiled libraries, and a copy agrees with its original.
-    const buildA = await firstPublicAssembly();
-    const buildB = await assemblePublicRelease({
-      repositoryRoot: REPOSITORY_ROOT,
-      outputRoot: path.join(root, 'build-b'),
-      privateKeyPem,
-      publicKeyPem,
-      libraryCacheRoot: null,
-    });
+    const [buildA, buildB] = await Promise.all([
+      firstPublicAssembly(),
+      assemblePublicRelease({
+        repositoryRoot: REPOSITORY_ROOT,
+        outputRoot: path.join(root, 'build-b'),
+        privateKeyPem,
+        publicKeyPem,
+        libraryCacheRoot: null,
+      }),
+    ]);
 
     // Two independent builds produce identical archive SHA-256 and deterministic manifest.json.
     expect(buildA.tarballSha256).toBe(buildB.tarballSha256);
@@ -728,32 +730,39 @@ describe('public publication pipeline', () => {
     const compiler = path.join(REPOSITORY_ROOT, 'node_modules/.bin/tsc');
     const modes: readonly ('Bundler' | 'NodeNext')[] = ['Bundler', 'NodeNext'];
     // First prove pure-Node consumer compilation (no @types/bun installed).
-    for (const mode of modes) {
-      const configPath = path.join(consumer, `tsconfig.node.${mode}.json`);
-      await writeFile(
-        configPath,
-        JSON.stringify({
-          compilerOptions: {
-            target: 'ES2023',
-            module: mode === 'NodeNext' ? 'NodeNext' : 'ESNext',
-            moduleResolution: mode,
-            strict: true,
-            skipLibCheck: false,
-            noEmit: true,
-            types: ['node'],
-          },
-          include: ['app.ts'],
-        }),
-      );
-      const checked = await withCompilerSlot(() =>
-        runProcess([compiler, '-p', configPath, ...compilerThreadArguments()], consumer, {
-          timeoutMs: 120_000,
-        }),
-      );
-      expect(checked.exitCode, `node/${mode}: ${checked.stdout}\n${checked.stderr}`).toBe(
-        0,
-      );
-    }
+    await Promise.all(
+      modes.map(async (mode) => {
+        const configPath = path.join(consumer, `tsconfig.node.${mode}.json`);
+        await writeFile(
+          configPath,
+          JSON.stringify({
+            compilerOptions: {
+              target: 'ES2023',
+              module: mode === 'NodeNext' ? 'NodeNext' : 'ESNext',
+              moduleResolution: mode,
+              strict: true,
+              skipLibCheck: false,
+              noEmit: true,
+              types: ['node'],
+            },
+            include: ['app.ts'],
+          }),
+        );
+        const checked = await withCompilerSlot(() =>
+          runProcess(
+            [compiler, '-p', configPath, ...compilerThreadArguments()],
+            consumer,
+            {
+              timeoutMs: 120_000,
+            },
+          ),
+        );
+        expect(
+          checked.exitCode,
+          `node/${mode}: ${checked.stdout}\n${checked.stderr}`,
+        ).toBe(0);
+      }),
+    );
 
     // Then add @types/bun + bun-types and prove Bun+Node consumer compilation too.
     await cp(
@@ -766,32 +775,39 @@ describe('public publication pipeline', () => {
       path.join(consumer, 'node_modules/bun-types'),
       { recursive: true, dereference: true },
     );
-    for (const mode of modes) {
-      const configPath = path.join(consumer, `tsconfig.bun.${mode}.json`);
-      await writeFile(
-        configPath,
-        JSON.stringify({
-          compilerOptions: {
-            target: 'ES2023',
-            module: mode === 'NodeNext' ? 'NodeNext' : 'ESNext',
-            moduleResolution: mode,
-            strict: true,
-            skipLibCheck: false,
-            noEmit: true,
-            types: ['node', 'bun'],
-          },
-          include: ['app.ts'],
-        }),
-      );
-      const checked = await withCompilerSlot(() =>
-        runProcess([compiler, '-p', configPath, ...compilerThreadArguments()], consumer, {
-          timeoutMs: 120_000,
-        }),
-      );
-      expect(checked.exitCode, `bun/${mode}: ${checked.stdout}\n${checked.stderr}`).toBe(
-        0,
-      );
-    }
+    await Promise.all(
+      modes.map(async (mode) => {
+        const configPath = path.join(consumer, `tsconfig.bun.${mode}.json`);
+        await writeFile(
+          configPath,
+          JSON.stringify({
+            compilerOptions: {
+              target: 'ES2023',
+              module: mode === 'NodeNext' ? 'NodeNext' : 'ESNext',
+              moduleResolution: mode,
+              strict: true,
+              skipLibCheck: false,
+              noEmit: true,
+              types: ['node', 'bun'],
+            },
+            include: ['app.ts'],
+          }),
+        );
+        const checked = await withCompilerSlot(() =>
+          runProcess(
+            [compiler, '-p', configPath, ...compilerThreadArguments()],
+            consumer,
+            {
+              timeoutMs: 120_000,
+            },
+          ),
+        );
+        expect(
+          checked.exitCode,
+          `bun/${mode}: ${checked.stdout}\n${checked.stderr}`,
+        ).toBe(0);
+      }),
+    );
 
     await writeFile(
       path.join(consumer, 'runtime-probe.mjs'),

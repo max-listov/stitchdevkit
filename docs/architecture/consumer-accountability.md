@@ -4,7 +4,7 @@ description: Self-verification, a single gate attestation and receipt schema 5 w
 type: architecture
 status: active
 created: 2026-08-09
-updated: 2026-12-05 10:38 +04:00
+updated: 2026-12-07 12:06 +04:00
 ---
 
 # Consumer accountability
@@ -54,7 +54,17 @@ speaks about, and a repeated `devkit:verify` after the commit rewrites nothing.
 
 ## Consumer-owned inputs
 
-`.devkit/gate.json` holds exactly one declaration:
+`.devkit/gate.json` is optional for standard repositories. When `.devkit/gate.json` is absent
+(`ENOENT`), `resolveConsumerGateDeclaration` derives a deterministic wave-based gate from
+`package.json` `scripts` (requiring at least `check` and `test`): `db:generate` (if present) →
+parallel wave (`check`, optional `lint`, and `bun devkit-quality check` when a non-minimal
+`.passport.json` exists and `scripts.lint` does not already invoke `devkit-quality check`) →
+`test` → `build` (if present), writing its attestation to `.devkit/gates.json` and hashing
+`package.json` and `.passport.json` without requiring `.devkit/gate.json` on disk. If
+`.devkit/gate.json` exists and is unreadable, symlinked, or invalid, the resolver fails closed
+without falling back to defaults.
+
+When present, `.devkit/gate.json` overrides the derived defaults with one explicit declaration:
 
 ```json
 {

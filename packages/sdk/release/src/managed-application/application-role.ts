@@ -1,8 +1,22 @@
 import { z } from 'zod';
+import { AbsolutePathSchema } from '../../../src/absolute-path.ts';
 import { canonicalDigest } from '../../../src/index.ts';
+import type { ReleaseProbe } from '../contract/adapters.ts';
 import { type ManagedBootProbe, ManagedBootProbeSchema } from '../contract/boot-probe.ts';
 import { RelativePathSchema } from '../contract/paths.ts';
-import { StopExitPolicySchema } from '../contract/stop-exit-policy.ts';
+import { isReleaseProbe } from '../contract/project-capability-guards.ts';
+import {
+  type StopExitPolicy,
+  StopExitPolicySchema,
+} from '../contract/stop-exit-policy.ts';
+import {
+  type ApplicationRoleScripts,
+  ApplicationRoleScriptsSchema,
+  CanonicalRuntimeStatePathSchema,
+  roleDependencyRefusals,
+  roleLaunchAndBoundaryRefusals,
+  runtimeStatePathRefusals,
+} from './managed-application-role-components.ts';
 
 const IdentifierSchema = z.string().regex(/^[a-z0-9-]+$/);
 const EnvironmentNameSchema = z.string().regex(/^[A-Z][A-Z0-9_]*$/);
@@ -64,20 +78,84 @@ export const ApplicationRoleSchema = z
     /** The resource this role alone may hold; see `ExclusiveResourceSchema`. */
     exclusive: ExclusiveResourceSchema.optional(),
     /**
-     * The arguments this role's systemd launcher passes after the entrypoint; absent means the
-     * application's `runtime.args`. One list for every role made a web role that needs a mode
-     * argument hand it to an API role that only ignores it, and two roles that disagreed could
-     * not be declared at all.
+     * The arguments this role's launcher passes after the entrypoint; under systemd absent means
+     * the application's `runtime.args`, and under PM2 absent means none.
      */
     args: z.array(z.string()).optional(),
+    /** Process working directory relative to the release root; absent means `packageRoot` or the application's. */
+    cwd: RelativePathSchema.optional(),
+    /** Package directory where this role's scripts run; absent means the application's `packageRoot`. */
+    packageRoot: RelativePathSchema.optional(),
+    /** Selective component input globs for this role; must be paired with `outputs`. */
+    inputs: z.array(z.string().min(1)).min(1).optional(),
+    /** Selective component outputs for this role; must be paired with `inputs` and contain `entrypoint`. */
+    outputs: z.array(RelativePathSchema).min(1).optional(),
+    /** Package scripts for building and validating this role's component. */
+    scripts: ApplicationRoleScriptsSchema.optional(),
+    /** Shared parts or sibling role component ids whose change selects this role's component too. */
+    componentDependencies: z.array(IdentifierSchema).optional(),
+    /** Explicit absolute interpreter for PM2 process launch or per-role systemd launcher override. */
+    interpreter: AbsolutePathSchema.optional(),
+    /** Arguments passed to `interpreter` before the entrypoint under PM2. */
+    interpreterArgs: z.array(z.string()).max(256).optional(),
+    /** Fixed non-secret environment variables declared for this role's process. */
+    environment: z.record(EnvironmentNameSchema, z.string()).optional(),
+    /** PM2-only admissible signal exit codes for this role's stop contract (never under systemd). */
+    stopExitPolicy: StopExitPolicySchema.optional(),
+    /** Additional release probes bound to this role (for example a Telegram Bot API probe). */
+    probes: z
+      .array(z.custom<ReleaseProbe>(isReleaseProbe, { error: 'role probe is invalid' }))
+      .optional(),
+    /** Output-nested writable subtrees materialized as release-scoped state symlinks. */
+    runtimeStatePaths: z.array(CanonicalRuntimeStatePathSchema).optional(),
+    /** Other role ids of this application that this role depends on for drain and start ordering. */
+    dependsOn: z.array(IdentifierSchema).optional(),
   })
   .superRefine((value, context) => {
+    const add = (path: string[], message: string) =>
+      context.addIssue({ code: 'custom', path, message });
     if (value.portEnvironmentName === undefined && value.readiness?.kind === 'http') {
-      context.addIssue({
-        code: 'custom',
-        path: ['readiness'],
-        message: `role ${value.id} declares no port and an HTTP readiness probe: a role that opens no port has nothing to answer it with`,
-      });
+      add(
+        ['readiness'],
+        `role ${value.id} declares no port and an HTTP readiness probe: a role that opens no port has nothing to answer it with`,
+      );
+    }
+    if (value.interpreterArgs !== undefined && value.interpreter === undefined) {
+      add(
+        ['interpreterArgs'],
+        `role ${value.id} declares interpreterArgs without interpreter`,
+      );
+    }
+    if ((value.inputs !== undefined) !== (value.outputs !== undefined)) {
+      add(
+        [value.inputs === undefined ? 'inputs' : 'outputs'],
+        `role ${value.id} must declare both inputs and outputs to define a per-role component boundary`,
+      );
+    }
+    if (value.outputs !== undefined) {
+      if (new Set(value.outputs).size !== value.outputs.length) {
+        add(['outputs'], `role ${value.id} outputs must be unique`);
+      }
+      const inOutputs = value.outputs.some(
+        (output) =>
+          value.entrypoint === output || value.entrypoint.startsWith(`${output}/`),
+      );
+      if (!inOutputs) {
+        add(
+          ['entrypoint'],
+          `role ${value.id} has an entrypoint outside its declared outputs`,
+        );
+      }
+    }
+    if (value.stopExitPolicy !== undefined && value.exclusive?.stopExit !== undefined) {
+      const left = [...value.stopExitPolicy.codes].sort().join(',');
+      const right = [...value.exclusive.stopExit.codes].sort().join(',');
+      if (left !== right) {
+        add(
+          ['stopExitPolicy'],
+          `role ${value.id} declares conflicting stopExitPolicy and exclusive.stopExit`,
+        );
+      }
     }
   });
 export type ApplicationRole = z.infer<typeof ApplicationRoleSchema>;
@@ -94,6 +172,32 @@ export interface ResolvedApplicationRole {
   exclusive: ExclusiveResource | null;
   /** The launcher arguments this role declared; null means the application's. */
   args: string[] | null;
+  /** Process working directory declared for this role; omitted when inheriting the application's. */
+  cwd?: string;
+  /** Package root declared for this role's scripts; omitted when inheriting the application's. */
+  packageRoot?: string;
+  /** Per-role component input globs; omitted when using the single-component layout. */
+  inputs?: string[];
+  /** Per-role component outputs; omitted when using the single-component layout. */
+  outputs?: string[];
+  /** Per-role scripts; omitted when inheriting the application's scripts. */
+  scripts?: ApplicationRoleScripts;
+  /** Per-role component dependencies; omitted when empty. */
+  componentDependencies?: string[];
+  /** Explicit interpreter declared for this role; omitted when absent. */
+  interpreter?: string;
+  /** Explicit interpreter arguments declared for this role; omitted when absent. */
+  interpreterArgs?: string[];
+  /** Fixed non-secret environment variables for this role; omitted when empty. */
+  environment?: Record<string, string>;
+  /** PM2 stop exit policy declared on this role; omitted when absent. */
+  stopExitPolicy?: StopExitPolicy;
+  /** Extra release probes bound to this role; omitted when empty. */
+  probes?: ReleaseProbe[];
+  /** Output-nested writable subtrees declared for this role; omitted when empty. */
+  runtimeStatePaths?: string[];
+  /** Resolved dependency process names for this role; omitted when empty. */
+  dependsOnProcessNames?: string[];
   /** True for the role the single-role shorthand describes, false for the rest. */
   primary: boolean;
 }
@@ -161,6 +265,7 @@ export function resolveApplicationRoles(input: {
   readiness?: ManagedBootProbe | undefined;
   portEnvironmentName?: string | undefined;
   exclusive?: ExclusiveResource | undefined;
+  runtimeStatePaths?: readonly string[] | undefined;
 }): ResolvedApplicationRole[] {
   const prefix = deploymentProcessPrefix(input.applicationId, input.observation);
   /*
@@ -179,6 +284,9 @@ export function resolveApplicationRoles(input: {
     }
   }
   if (input.roles.length === 0) {
+    const runtimeStatePaths = input.runtimeStatePaths?.length
+      ? [...input.runtimeStatePaths]
+      : undefined;
     return [
       {
         id: input.applicationId,
@@ -190,26 +298,69 @@ export function resolveApplicationRoles(input: {
         unit: input.unit ?? null,
         exclusive: input.exclusive ?? null,
         args: null,
+        ...(runtimeStatePaths ? { runtimeStatePaths } : {}),
         primary: true,
       },
     ];
   }
-  return input.roles.map((role, index) => ({
-    id: role.id,
-    entrypoint: role.entrypoint,
-    processName: role.processName ?? `${prefix}-${role.id}`,
-    portEnvironmentName: role.portEnvironmentName ?? null,
-    readiness: role.readiness ?? null,
-    resourceBudget: role.resourceBudget ?? input.resourceBudget,
-    /* One role and no unit of its own reads as the application's unit. */
-    unit: role.unit ?? (input.roles.length === 1 ? (input.unit ?? null) : null),
-    exclusive: role.exclusive ?? null,
-    args: role.args ? [...role.args] : null,
-    primary: index === 0,
-  }));
+  const processNameByRoleId = new Map<string, string>(
+    input.roles.map((role) => [role.id, role.processName ?? `${prefix}-${role.id}`]),
+  );
+  return input.roles.map((role, index) => {
+    const runtimeStatePaths = role.runtimeStatePaths?.length
+      ? [...role.runtimeStatePaths]
+      : undefined;
+    const dependsOnProcessNames = role.dependsOn?.length
+      ? role.dependsOn.map((dependencyId) => {
+          const target = processNameByRoleId.get(dependencyId);
+          if (target === undefined)
+            throw new Error(`role ${role.id} depends on unknown role ${dependencyId}`);
+          return target;
+        })
+      : undefined;
+    return {
+      id: role.id,
+      entrypoint: role.entrypoint,
+      processName: role.processName ?? `${prefix}-${role.id}`,
+      portEnvironmentName: role.portEnvironmentName ?? null,
+      readiness: role.readiness ?? null,
+      resourceBudget: role.resourceBudget ?? input.resourceBudget,
+      /* One role and no unit of its own reads as the application's unit. */
+      unit: role.unit ?? (input.roles.length === 1 ? (input.unit ?? null) : null),
+      exclusive: role.exclusive ?? null,
+      args: role.args ? [...role.args] : null,
+      ...(role.cwd !== undefined ? { cwd: role.cwd } : {}),
+      ...(role.packageRoot !== undefined ? { packageRoot: role.packageRoot } : {}),
+      ...(role.inputs !== undefined ? { inputs: [...role.inputs] } : {}),
+      ...(role.outputs !== undefined ? { outputs: [...role.outputs] } : {}),
+      ...(role.scripts !== undefined ? { scripts: { ...role.scripts } } : {}),
+      ...(role.componentDependencies?.length
+        ? { componentDependencies: [...role.componentDependencies] }
+        : {}),
+      ...(role.interpreter !== undefined ? { interpreter: role.interpreter } : {}),
+      ...(role.interpreterArgs?.length
+        ? { interpreterArgs: [...role.interpreterArgs] }
+        : {}),
+      ...(role.environment && Object.keys(role.environment).length > 0
+        ? { environment: { ...role.environment } }
+        : {}),
+      ...(role.stopExitPolicy !== undefined
+        ? {
+            stopExitPolicy: {
+              ...role.stopExitPolicy,
+              codes: [...role.stopExitPolicy.codes],
+            },
+          }
+        : {}),
+      ...(role.probes?.length ? { probes: [...role.probes] } : {}),
+      ...(runtimeStatePaths ? { runtimeStatePaths } : {}),
+      ...(dependsOnProcessNames ? { dependsOnProcessNames } : {}),
+      primary: index === 0,
+    };
+  });
 }
 
-type ApplicationRoleRefusal = { path: string[]; message: string };
+type ApplicationRoleRefusal = { path: (string | number)[]; message: string };
 
 /**
  * Everything a set of roles can be wrong about, checked where it is written.
@@ -236,19 +387,13 @@ export function applicationRoleRefusals(input: {
   for (const duplicate of duplicates(input.roles.map((role) => role.id))) {
     refusals.push({ path: ['roles'], message: `role ${duplicate} is declared twice` });
   }
-  for (const role of input.roles) {
-    if (
-      !input.outputs.some(
-        (output) =>
-          role.entrypoint === output || role.entrypoint.startsWith(`${output}/`),
-      )
-    ) {
-      refusals.push({
-        path: ['roles'],
-        message: `role ${role.id} has an entrypoint outside every declared output`,
-      });
-    }
-  }
+  refusals.push(
+    ...roleLaunchAndBoundaryRefusals({
+      roles: input.roles,
+      outputs: input.outputs,
+      supervision: input.supervision,
+    }),
+  );
   for (const duplicate of duplicates(
     declared(input.roles.map((role) => role.portEnvironmentName)),
   )) {
@@ -279,16 +424,6 @@ export function applicationRoleRefusals(input: {
       }
     }
   }
-  if (input.supervision === 'pm2') {
-    for (const role of input.roles) {
-      if (role.args) {
-        refusals.push({
-          path: ['roles'],
-          message: `role ${role.id} declares args under PM2, which starts the entrypoint itself: launcher arguments belong to a systemd role`,
-        });
-      }
-    }
-  }
   const roleIds = new Set(input.roles.map((role) => role.id));
   const staticTargetIds = new Set(input.staticTargetIds ?? []);
   for (const targetId of [...new Set(input.routeTargetIds)].sort()) {
@@ -302,6 +437,15 @@ export function applicationRoleRefusals(input: {
       });
     }
   }
+  refusals.push(
+    ...runtimeStatePathRefusals({
+      paths: input.roles.flatMap((role) => role.runtimeStatePaths ?? []),
+      outputs: input.outputs,
+      entrypoints: input.roles.map((role) => role.entrypoint),
+      issuePath: ['roles'],
+    }),
+    ...roleDependencyRefusals(input.roles),
+  );
   return refusals;
 }
 

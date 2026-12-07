@@ -16,6 +16,12 @@ import {
   type ReleaseProjectDeclaration,
   runReleaseProjectCommand,
 } from '../release/project-command.ts';
+import {
+  extractReleaseProfileArgs,
+  getActiveReleaseProfileContext,
+  ReleaseProfileError,
+  withReleaseProfileContext,
+} from './release-profile.ts';
 
 /** A refusal of `devkit-release` before any command runs, by its code. */
 export class ReleaseRunnerRefusal extends Error {
@@ -24,7 +30,8 @@ export class ReleaseRunnerRefusal extends Error {
       | 'release-declaration-missing'
       | 'release-runner-file-present'
       | 'release-runner-deploy-config-exported'
-      | 'release-runner-devkit-mismatch',
+      | 'release-runner-devkit-mismatch'
+      | 'release-profile-args-invalid',
     message: string,
   ) {
     super(`${code}: ${message}`);
@@ -163,21 +170,43 @@ export async function runDevkitRelease(input: {
     'projectRoot' | 'declaration'
   >;
 }): Promise<void> {
+  let extracted: ReturnType<typeof extractReleaseProfileArgs>;
+  try {
+    extracted = extractReleaseProfileArgs(input.args);
+  } catch (cause) {
+    if (cause instanceof ReleaseProfileError) {
+      throw new ReleaseRunnerRefusal('release-profile-args-invalid', cause.message);
+    }
+    throw cause;
+  }
   const { projectRoot, declaration } = await findReleaseProject(input.cwd);
   await assertNoRunnerFile(projectRoot, declaration);
   await assertReleaseRunnerDevkit({ projectRoot, declaration, ...input.devkit });
-  /* The declaration's path is known only here, at run time, and only after the DevKit it imports is held to this one. */
-  const module: ReleaseProjectDeclaration = await loadOnDemand(() => import(declaration));
-  if (module.releaseDeployConfig !== undefined)
-    throw new ReleaseRunnerRefusal(
-      'release-runner-deploy-config-exported',
-      `${path.relative(projectRoot, declaration)} exports releaseDeployConfig, which names a runner file of its own; export managedApplicationRelease or staticSiteRelease, or keep the runner file`,
+  const outer = getActiveReleaseProfileContext();
+  const profileContext = {
+    ...(outer?.profilePath !== undefined ? { profilePath: outer.profilePath } : {}),
+    ...(outer?.envName !== undefined ? { envName: outer.envName } : {}),
+    ...(extracted.profilePath !== undefined
+      ? { profilePath: path.resolve(input.cwd, extracted.profilePath) }
+      : {}),
+    ...(extracted.envName !== undefined ? { envName: extracted.envName } : {}),
+  };
+  await withReleaseProfileContext(profileContext, async () => {
+    /* The declaration's path is known only here, at run time, and only after the DevKit it imports is held to this one. */
+    const module: ReleaseProjectDeclaration = await loadOnDemand(
+      () => import(declaration),
     );
-  await runReleaseProjectCommand({
-    declaration: module,
-    projectRoot,
-    args: input.args,
-    generatedRunner: { declaration, program: input.program },
-    ...(input.write ? { write: input.write } : {}),
+    if (module.releaseDeployConfig !== undefined)
+      throw new ReleaseRunnerRefusal(
+        'release-runner-deploy-config-exported',
+        `${path.relative(projectRoot, declaration)} exports releaseDeployConfig, which names a runner file of its own; export managedApplicationRelease or staticSiteRelease, or keep the runner file`,
+      );
+    await runReleaseProjectCommand({
+      declaration: module,
+      projectRoot,
+      args: extracted.remainingArgs,
+      generatedRunner: { declaration, program: input.program },
+      ...(input.write ? { write: input.write } : {}),
+    });
   });
 }

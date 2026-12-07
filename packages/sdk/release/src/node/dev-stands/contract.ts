@@ -78,7 +78,7 @@ const DevStandActivityDeclarationSchema = z.strictObject({
   ignoredPaths: z.array(z.string().min(1).max(256)).max(64).default([]),
 });
 
-const DevStandDeclarationSchema = z
+const NodeDevStandDeclarationSchema = z
   .strictObject({
     id: DevStandIdSchema,
     projectId: z.string().min(1).max(128),
@@ -105,7 +105,7 @@ const DevStandDeclarationSchema = z
       }
     }
   });
-export type DevStandDeclaration = z.infer<typeof DevStandDeclarationSchema>;
+export type NodeDevStandDeclaration = z.infer<typeof NodeDevStandDeclarationSchema>;
 
 export const NodeDevStandsPolicySchema = z
   .strictObject({
@@ -126,7 +126,7 @@ export const NodeDevStandsPolicySchema = z
         processes: z.array(z.string().min(1).max(256)).max(128).default([]),
       })
       .optional(),
-    stands: z.array(DevStandDeclarationSchema).max(128),
+    stands: z.array(NodeDevStandDeclarationSchema).max(128),
   })
   .refine(
     (policy) =>
@@ -272,7 +272,7 @@ export type DevStandWakeOutcome = z.infer<typeof DevStandWakeOutcomeSchema>;
 
 /** Resolved wake declaration with defaults applied when the stand omits optional wake settings. */
 export function resolveWakeDeclaration(
-  stand: DevStandDeclaration,
+  stand: NodeDevStandDeclaration,
 ): DevStandWakeDeclaration {
   return stand.wake ?? DevStandWakeDeclarationSchema.parse({});
 }

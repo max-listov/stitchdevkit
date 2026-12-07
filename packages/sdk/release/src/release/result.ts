@@ -67,8 +67,15 @@ function stageAccountingLines(stages: ReleaseCommandResult['stages']): string[] 
 
 export function formatReleaseResult(result: ReleaseCommandResult): string {
   if (result.status === 'failed' || result.status === 'rejected') {
+    const detail = result.failure?.detail ?? 'unknown failure';
+    const engineDetail = result.failure?.engineDetail ?? null;
     return [
-      `✗ deploy failed: ${result.failure?.detail ?? 'unknown failure'}`,
+      `✗ deploy failed: ${detail}`,
+      ...(engineDetail
+        ? [
+            `  reason      ${result.failure?.stage ? `${result.failure.stage}: ` : ''}${engineDetail}`,
+          ]
+        : []),
       ...(result.processActivation?.progress
         ? [
             `  candidate start ${result.processActivation.progress.candidateStart} · current switch ${result.processActivation.progress.currentSwitch}`,

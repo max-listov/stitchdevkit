@@ -5,7 +5,7 @@ test('only root reads and returns paused stands; anyone else is told so', async 
   expect(await releaseMemoryLine({ uid: 1000 })).toEqual({
     subject: 'release memory',
     state: 'unknown',
-    detail: 'read as root: PM2 stands and their pause records are root-owned',
+    detail: 'read as root: development stands and their pause records are root-owned',
   });
 });
 
@@ -60,6 +60,7 @@ test('the owner starts what a release left paused, and a pause it cannot judge i
   for (const pending of [
     '→ release memory: stand-e returned at T, not judged yet (30 s after a return)',
     '→ release memory: stand-e returned at T, and PM2 cannot be read to judge them; the record is kept (/x)',
+    '→ release memory: stand-e.service returned at T, and systemd cannot be read to judge them; the record is kept (/x)',
   ])
     expect(await said([pending], [])).toMatchObject({ state: 'unknown' });
   expect(
@@ -98,5 +99,41 @@ test('a node that declares no run policy pauses nothing, and says so in green', 
     subject: 'release memory',
     state: 'ok',
     detail: 'this node declares no run policy, so no run pauses a stand',
+  });
+});
+
+test('systemd stand drift reports absent units as unknown and unlisted slice services as ok', async () => {
+  const absentLine = await releaseMemoryLine({
+    uid: 0,
+    records: '/srv/release-state/release-memory-pauses',
+    recover: async () => [],
+    drift: async () => ({
+      absent: ['dev-web.service'],
+      unlisted: [],
+      said: 'release-memory.json names dev-web.service, which systemd does not have loaded',
+    }),
+  });
+  expect(absentLine).toEqual({
+    subject: 'release memory',
+    state: 'unknown',
+    detail:
+      'no stand left paused by a release; release-memory.json names dev-web.service, which systemd does not have loaded',
+  });
+
+  const unlistedLine = await releaseMemoryLine({
+    uid: 0,
+    records: '/srv/release-state/release-memory-pauses',
+    recover: async () => [],
+    drift: async () => ({
+      absent: [],
+      unlisted: ['dev-extra.service'],
+      said: 'systemd slice dev-stands.slice holds dev-extra.service, which release-memory.json does not name and no release pauses',
+    }),
+  });
+  expect(unlistedLine).toEqual({
+    subject: 'release memory',
+    state: 'ok',
+    detail:
+      'no stand left paused by a release; systemd slice dev-stands.slice holds dev-extra.service, which release-memory.json does not name and no release pauses',
   });
 });

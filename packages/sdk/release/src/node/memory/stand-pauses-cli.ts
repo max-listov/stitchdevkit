@@ -76,16 +76,16 @@ export function renderStandPauses(
         (entry) => entry.name === options.stand,
       );
       return configured
-        ? `No active hold or pause history in the last ${options.hours}h for ${safeStand} (configured in pausePm2: ${sanitizeTerminalText(configured.reason)}).\n`
-        : `No active hold or pause history in the last ${options.hours}h for ${safeStand} (not configured in pausePm2).\n`;
+        ? `No active hold or pause history in the last ${options.hours}h for ${safeStand} (configured in release-memory.json: ${sanitizeTerminalText(configured.reason)}).\n`
+        : `No active hold or pause history in the last ${options.hours}h for ${safeStand} (not configured as a pausable stand in release-memory.json).\n`;
     }
     if (snapshot.configuredStands.length > 0) {
       const names = snapshot.configuredStands
         .map((entry) => sanitizeTerminalText(entry.name))
         .join(', ');
-      return `No active stand pauses or history in the last ${options.hours}h.\nConfigured pausePm2 stands: ${names}.\n`;
+      return `No active stand pauses or history in the last ${options.hours}h.\nConfigured pausable stands: ${names}.\n`;
     }
-    return `No active stand pauses or history in the last ${options.hours}h (no pausePm2 stands configured).\n`;
+    return `No active stand pauses or history in the last ${options.hours}h (no pausable stands configured in release-memory.json).\n`;
   }
 
   const lines: string[] = [];
@@ -181,7 +181,7 @@ export function standPausesCliCommand(
   return defineCliCommand({
     name: 'stand-pauses',
     description:
-      'Show which run currently pauses a PM2 stand, when it is expected back, and recent pause history: [stand] [--hours <n>] [--json].',
+      'Show which run currently pauses a development stand, when it is expected back, and recent pause history: [stand] [--hours <n>] [--json].',
     input: StandPausesInputSchema,
     output: NodeMemoryPauseSnapshotSchema,
     handler: ({ input: options }) => {

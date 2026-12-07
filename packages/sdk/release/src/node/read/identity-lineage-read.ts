@@ -7,6 +7,7 @@ import {
 } from '../observation/cutover/observation-cutover-history.ts';
 import { digest } from '../observation/release-identity.ts';
 import { readState } from '../observation/release-state.ts';
+import type { IndexState } from '../observation/release-state-schema.ts';
 import {
   type NodeIdentityLineagePage,
   NodeIdentityLineagePageSchema,
@@ -19,14 +20,19 @@ export async function readNodeIdentityLineage(input: {
   catalog: HostAppsCatalog;
   ownerStateRoot: string;
   request: NodeIdentityLineageReadInput;
+  observationState?: IndexState;
 }): Promise<NodeIdentityLineagePage> {
   const request = NodeIdentityLineageReadInputSchema.parse(input.request);
   const schema = 'node-identity-lineage-page/v1';
   try {
     const receipts = await readIdentityCutoverReceipts(input.ownerStateRoot);
-    const { state } = await readState(
-      path.join(path.dirname(input.ownerStateRoot), 'node-release-observation'),
-    );
+    const state =
+      input.observationState ??
+      (
+        await readState(
+          path.join(path.dirname(input.ownerStateRoot), 'node-release-observation'),
+        )
+      ).state;
     const proven = committedIdentityLineages(
       input.catalog,
       receipts,

@@ -4,6 +4,11 @@ import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
 import { GitShaSchema } from '../../../src/index.ts';
+import {
+  parseReleaseActorSpec,
+  type ReleaseActor,
+  ReleaseAttemptNumberSchema,
+} from '../../../src/release-actor.ts';
 import { runNodeCommandMain } from '../node/commands/answer.ts';
 import {
   NodeCliUsageError,
@@ -142,6 +147,8 @@ export async function runPublicationCandidate(input: {
           '--run': 'string',
           '--release-content': 'string',
           '--release-intent': 'string',
+          '--actor': 'string',
+          '--attempt-number': 'measured-integer',
           ...(command === 'supersede'
             ? {
                 '--expected-run': 'string',
@@ -160,6 +167,21 @@ export async function runPublicationCandidate(input: {
   );
   const root = path.resolve(input.root ?? defaultPublicationRoot());
   const now = input.now ?? new Date();
+  let actor: ReleaseActor | undefined;
+  if (command !== 'reconcile' && options['--actor'] !== undefined) {
+    try {
+      actor = parseReleaseActorSpec(String(options['--actor']));
+    } catch (error) {
+      throw new NodeCliUsageError(
+        error instanceof Error ? error.message : String(error),
+        null,
+      );
+    }
+  }
+  const attemptNumber =
+    command === 'reconcile' || options['--attempt-number'] === undefined
+      ? undefined
+      : nodeOption(ReleaseAttemptNumberSchema, options, '--attempt-number');
   const declaration =
     command === 'reconcile'
       ? null
@@ -191,6 +213,8 @@ export async function runPublicationCandidate(input: {
                   '--release-intent',
                 ),
               }),
+          ...(actor === undefined ? {} : { actor }),
+          ...(attemptNumber === undefined ? {} : { attemptNumber }),
         };
   if (declaration === null) {
     const reconciled = await reconcilePublicationCandidate({

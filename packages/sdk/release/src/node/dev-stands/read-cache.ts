@@ -3,7 +3,7 @@ import {
   scanStandSources,
   standSourceScanKey,
 } from './activity.ts';
-import type { DevStandDeclaration } from './contract.ts';
+import type { NodeDevStandDeclaration } from './contract.ts';
 import {
   inspectStandRecoverablePresence,
   measureStandReclaimableBytes,
@@ -39,15 +39,15 @@ export interface DevStandsReadCacheOptions {
     projectRoot: string,
     recoverablePaths: readonly string[],
   ) => Promise<{ existingCount: number; reclaimableBytes: number }>;
-  scanSources?: (stand: DevStandDeclaration) => Promise<StandSourceScanResult>;
+  scanSources?: (stand: NodeDevStandDeclaration) => Promise<StandSourceScanResult>;
 }
 
 export interface DevStandsReadCache {
   measureReclaimable(input: {
-    stand: DevStandDeclaration;
+    stand: NodeDevStandDeclaration;
     generation: string;
   }): Promise<{ existingCount: number | null; reclaimableBytes: number | null }>;
-  scanSources(stand: DevStandDeclaration): Promise<StandSourceScanResult>;
+  scanSources(stand: NodeDevStandDeclaration): Promise<StandSourceScanResult>;
 }
 
 function pruneOldest<V>(map: Map<string, V>): void {
@@ -108,7 +108,7 @@ export function createDevStandsReadCache(
 
   function startReclaimableRefresh(
     key: string,
-    stand: DevStandDeclaration,
+    stand: NodeDevStandDeclaration,
     generation: string,
   ): Promise<number | null> {
     const existing = reclaimableInFlight.get(key);

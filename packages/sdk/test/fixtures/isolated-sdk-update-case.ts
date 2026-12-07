@@ -250,17 +250,20 @@ bindReleasedApplication({id:'invalid'},{onError:()=>{}});
       );
       projects.push(name);
     }
-  for (const name of projects)
-    await withCompilerSlot(() =>
-      requireProcess(
-        [
-          'bun',
-          'node_modules/typescript/bin/tsc',
-          '-p',
-          path.join(checks, name),
-          ...compilerThreadArguments(),
-        ],
-        consumerRoot,
+  await Promise.all(
+    projects.map((name) =>
+      withCompilerSlot(() =>
+        requireProcess(
+          [
+            'bun',
+            'node_modules/typescript/bin/tsc',
+            '-p',
+            path.join(checks, name),
+            ...compilerThreadArguments(),
+          ],
+          consumerRoot,
+        ),
       ),
-    );
+    ),
+  );
 }

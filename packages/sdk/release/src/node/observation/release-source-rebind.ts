@@ -15,7 +15,8 @@ export async function rebindRetainedObservationSources(
   state: IndexState,
   acceptedProjections: ReadonlyMap<string, ObservationSourceRecord>,
   lineages: ReturnType<typeof observationLineages>,
-): Promise<void> {
+): Promise<boolean> {
+  let mutated = false;
   for (const record of state.records) {
     if (record.kind !== 'event') continue;
     const lineage = lineages.find(
@@ -37,15 +38,23 @@ export async function rebindRetainedObservationSources(
         owner.status === 'ok' &&
         digest(ObservationEventInputSchema.parse(owner.record)) ===
           digest(record.event.event)
-      )
+      ) {
         record.runtimeRoot = lineage.runtimeRoot;
+        mutated = true;
+      }
     }
   }
   for (const lineage of lineages) {
     const source = state.checkpoints[identityKey(lineage.receipt.sourceIdentity)];
-    if (source && source.runtimeRoot === lineage.history.sourceRuntimeRoot) {
+    if (
+      source &&
+      source.runtimeRoot === lineage.history.sourceRuntimeRoot &&
+      source.accepted
+    ) {
       source.accepted = false;
+      mutated = true;
     }
   }
   await captureRetainedNodeReleaseSources(stateRoot, state, acceptedProjections);
+  return mutated;
 }

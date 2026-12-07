@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { BuildResourceLimitsSchema } from '../build/build-resource-limits.ts';
 import type { ReleaseProbe } from '../contract/adapters.ts';
-import { ManagedBootProbeSchema } from '../contract/boot-probe.ts';
+import { type ManagedBootProbe, ManagedBootProbeSchema } from '../contract/boot-probe.ts';
 import { ManagedApplicationShutdownBudgetSchema } from '../contract/managed-application-runtime.ts';
 import { ManagedLogLifecycleSchema } from '../contract/managed-log-lifecycle.ts';
 import { NodeDirectoryCapabilitySchema } from '../contract/node-directories.ts';
@@ -28,6 +28,11 @@ import {
   managedApplicationPartRefusals,
   partStaticTargetId,
 } from './managed-application-parts.ts';
+import {
+  CanonicalRuntimeStatePathSchema,
+  roleComponentRefusals,
+  runtimeStatePathRefusals,
+} from './managed-application-role-components.ts';
 
 const IdentifierSchema = z.string().regex(/^[a-z0-9-]+$/);
 
@@ -73,6 +78,11 @@ const ManagedApplicationResourceLimitsSchema = z.strictObject({
   builds: BuildResourceLimitsSchema.optional(),
 });
 
+const FALLBACK_BOOT_PROBE: ManagedBootProbe = {
+  kind: 'application-state',
+  timeoutMs: 5_000,
+};
+
 export const ManagedApplicationReleaseDeclarationSchema = z
   .strictObject({
     schema: z
@@ -80,10 +90,18 @@ export const ManagedApplicationReleaseDeclarationSchema = z
       .default('managed-application-release/v1'),
     id: IdentifierSchema,
     packageRoot: RelativePathSchema.default('.'),
-    entrypoint: RelativePathSchema,
-    inputs: z.array(z.string().min(1)).min(1),
+    /** May be omitted when `roles` are declared (defaults to the primary role's entrypoint). */
+    entrypoint: RelativePathSchema.optional(),
+    /** May be omitted when every declared role supplies its own `inputs`. */
+    inputs: z.array(z.string().min(1)).min(1).optional(),
     databaseInputs: z.array(z.string().min(1)).default([]),
-    outputs: z.array(RelativePathSchema).min(1),
+    /** May be omitted when every declared role supplies its own `outputs`. */
+    outputs: z.array(RelativePathSchema).min(1).optional(),
+    /**
+     * Output-nested writable subtrees for the single-role shorthand (for example `.next/cache`).
+     * Multi-role declarations place `runtimeStatePaths` on each owning role instead.
+     */
+    runtimeStatePaths: z.array(CanonicalRuntimeStatePathSchema).optional(),
     /**
      * The parts no process runs, each a component of its own (a static bundle, a library), and the
      * parts whose change selects the application's own component too.
@@ -114,7 +132,10 @@ export const ManagedApplicationReleaseDeclarationSchema = z
         mode: z.literal('systemd'),
         runtimeRoot: RuntimeRootDeclarationSchema,
         environmentFile: z.string().startsWith('/'),
-        unit: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.@:-]*\.service$/),
+        unit: z
+          .string()
+          .regex(/^[A-Za-z0-9][A-Za-z0-9_.@:-]*\.service$/)
+          .optional(),
         launcher: z.string().startsWith('/'),
         args: z.array(z.string()).default([]),
         user: z.string().regex(/^[A-Za-z_][A-Za-z0-9_-]*$/),
@@ -142,7 +163,7 @@ export const ManagedApplicationReleaseDeclarationSchema = z
          * withdraws it when the unit stops. See `ManagedWireServiceSchema`.
          */
         wireServices: z.array(ManagedWireServiceSchema).max(8).default([]),
-        probe: ManagedBootProbeSchema,
+        probe: ManagedBootProbeSchema.optional(),
       }),
     ]),
     resourceBudget: ResourceBudgetSchema,
@@ -194,10 +215,69 @@ export const ManagedApplicationReleaseDeclarationSchema = z
       .optional(),
   })
   .superRefine((value, context) => {
+    const allRolesHaveInputs =
+      value.roles.length > 0 && value.roles.every((role) => role.inputs !== undefined);
+    const allRolesHaveOutputs =
+      value.roles.length > 0 && value.roles.every((role) => role.outputs !== undefined);
+    const effectiveEntrypoint = value.entrypoint ?? value.roles[0]?.entrypoint;
+    const effectiveInputs =
+      value.inputs ??
+      (allRolesHaveInputs
+        ? [...new Set(value.roles.flatMap((role) => role.inputs ?? []))]
+        : undefined);
+    const effectiveOutputs =
+      value.outputs ??
+      (allRolesHaveOutputs
+        ? [...new Set(value.roles.flatMap((role) => role.outputs ?? []))]
+        : undefined);
+
+    if (effectiveEntrypoint === undefined) {
+      context.addIssue({
+        code: 'custom',
+        path: ['entrypoint'],
+        message: 'managed application entrypoint is required when no roles are declared',
+      });
+    }
+    if (effectiveInputs === undefined) {
+      context.addIssue({
+        code: 'custom',
+        path: ['inputs'],
+        message:
+          'managed application inputs are required unless every role declares its own inputs',
+      });
+    }
+    if (effectiveOutputs === undefined) {
+      context.addIssue({
+        code: 'custom',
+        path: ['outputs'],
+        message:
+          'managed application outputs are required unless every role declares its own outputs',
+      });
+    }
+    if (value.runtime.mode === 'systemd') {
+      if ((value.runtime.unit ?? value.roles[0]?.unit) === undefined) {
+        context.addIssue({
+          code: 'custom',
+          path: ['runtime', 'unit'],
+          message:
+            'systemd runtime unit is required when the primary role does not declare one',
+        });
+      }
+      if ((value.runtime.probe ?? value.roles[0]?.readiness) === undefined) {
+        context.addIssue({
+          code: 'custom',
+          path: ['runtime', 'probe'],
+          message:
+            'systemd runtime probe is required when the primary role does not declare readiness',
+        });
+      }
+    }
+    if (effectiveEntrypoint === undefined || effectiveOutputs === undefined) return;
+
     if (
-      !value.outputs.some(
+      !effectiveOutputs.some(
         (output) =>
-          value.entrypoint === output || value.entrypoint.startsWith(`${output}/`),
+          effectiveEntrypoint === output || effectiveEntrypoint.startsWith(`${output}/`),
       )
     ) {
       context.addIssue({
@@ -206,7 +286,7 @@ export const ManagedApplicationReleaseDeclarationSchema = z
         message: 'managed application entrypoint must belong to a declared output',
       });
     }
-    if (new Set(value.outputs).size !== value.outputs.length) {
+    if (new Set(effectiveOutputs).size !== effectiveOutputs.length) {
       context.addIssue({
         code: 'custom',
         path: ['outputs'],
@@ -218,9 +298,15 @@ export const ManagedApplicationReleaseDeclarationSchema = z
     const declaredParts = value.parts ?? [];
     for (const refusal of managedApplicationPartRefusals({
       applicationId: value.id,
-      applicationOutputs: value.outputs,
+      applicationOutputs: effectiveOutputs,
       applicationDependencies: value.dependencies ?? [],
       roleIds: resolvedRoleIds,
+      parts: declaredParts,
+    }))
+      context.addIssue({ code: 'custom', path: refusal.path, message: refusal.message });
+    for (const refusal of roleComponentRefusals({
+      applicationId: value.id,
+      roles: value.roles,
       parts: declaredParts,
     }))
       context.addIssue({ code: 'custom', path: refusal.path, message: refusal.message });
@@ -229,12 +315,34 @@ export const ManagedApplicationReleaseDeclarationSchema = z
       .map(partStaticTargetId);
     for (const refusal of applicationRoleRefusals({
       roles: value.roles,
-      outputs: value.outputs,
+      outputs: effectiveOutputs,
       supervision: value.runtime.mode,
       routeTargetIds: value.routes.map((route) => route.targetId),
       staticTargetIds,
     })) {
       context.addIssue({ code: 'custom', path: refusal.path, message: refusal.message });
+    }
+    if (value.runtimeStatePaths !== undefined && value.roles.length > 0) {
+      context.addIssue({
+        code: 'custom',
+        path: ['runtimeStatePaths'],
+        message:
+          'an application of several roles declares runtimeStatePaths on each role that owns them',
+      });
+    }
+    if (value.roles.length === 0 && value.runtimeStatePaths !== undefined) {
+      for (const refusal of runtimeStatePathRefusals({
+        paths: value.runtimeStatePaths,
+        outputs: effectiveOutputs,
+        entrypoints: [effectiveEntrypoint],
+        issuePath: ['runtimeStatePaths'],
+      })) {
+        context.addIssue({
+          code: 'custom',
+          path: refusal.path,
+          message: refusal.message,
+        });
+      }
     }
     if (value.exclusive && value.roles.length > 0)
       context.addIssue({
@@ -243,35 +351,71 @@ export const ManagedApplicationReleaseDeclarationSchema = z
         message:
           'an application of several roles declares its exclusive resource on the role that holds it',
       });
-    for (const refusal of exclusiveResourceRefusals({
-      roles: resolveApplicationRoles({
-        applicationId: value.id,
-        entrypoint: value.entrypoint,
-        roles: value.roles,
-        resourceBudget: value.resourceBudget,
-        exclusive: value.exclusive,
-      }),
-      supervision: value.runtime.mode,
-    })) {
-      context.addIssue({ code: 'custom', path: refusal.path, message: refusal.message });
-    }
-    if (value.runtime.mode === 'systemd')
-      for (const refusal of managedWireServiceRefusals({
-        services: value.runtime.wireServices,
-        outputs: value.outputs,
-        roleIds: resolveApplicationRoles({
+    const roleIdSet = new Set(value.roles.map((role) => role.id));
+    const hasUnknownRoleDependency = value.roles.some((role) =>
+      (role.dependsOn ?? []).some((dependencyId) => !roleIdSet.has(dependencyId)),
+    );
+    if (!hasUnknownRoleDependency) {
+      for (const refusal of exclusiveResourceRefusals({
+        roles: resolveApplicationRoles({
           applicationId: value.id,
-          entrypoint: value.entrypoint,
+          entrypoint: effectiveEntrypoint,
           roles: value.roles,
           resourceBudget: value.resourceBudget,
           exclusive: value.exclusive,
-        }).map((role) => role.id),
+          runtimeStatePaths: value.runtimeStatePaths,
+        }),
+        supervision: value.runtime.mode,
+      })) {
+        context.addIssue({
+          code: 'custom',
+          path: refusal.path,
+          message: refusal.message,
+        });
+      }
+    }
+    if (value.runtime.mode === 'systemd') {
+      const allRuntimeStatePaths =
+        value.roles.length === 0
+          ? (value.runtimeStatePaths ?? [])
+          : value.roles.flatMap((role) => role.runtimeStatePaths ?? []);
+      for (const refusal of managedWireServiceRefusals({
+        services: value.runtime.wireServices,
+        outputs: effectiveOutputs,
+        roleIds: resolvedRoleIds,
+        runtimeStatePaths: allRuntimeStatePaths,
       }))
         context.addIssue({
           code: 'custom',
           path: ['runtime', ...refusal.path],
           message: refusal.message,
         });
+    }
+  })
+  .transform((value) => {
+    const entrypoint = value.entrypoint ?? value.roles[0]?.entrypoint ?? '';
+    const inputs = value.inputs ?? [
+      ...new Set(value.roles.flatMap((role) => role.inputs ?? [])),
+    ];
+    const outputs = value.outputs ?? [
+      ...new Set(value.roles.flatMap((role) => role.outputs ?? [])),
+    ];
+    const runtime =
+      value.runtime.mode === 'pm2'
+        ? value.runtime
+        : {
+            ...value.runtime,
+            unit: value.runtime.unit ?? value.roles[0]?.unit ?? '',
+            probe:
+              value.runtime.probe ?? value.roles[0]?.readiness ?? FALLBACK_BOOT_PROBE,
+          };
+    return {
+      ...value,
+      entrypoint,
+      inputs,
+      outputs,
+      runtime,
+    };
   });
 
 export type ManagedApplicationReleaseDeclaration = z.infer<

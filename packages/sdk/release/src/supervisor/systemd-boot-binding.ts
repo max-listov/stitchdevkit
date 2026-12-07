@@ -204,6 +204,30 @@ export function revisionBoundSystemdUnitArtifactPath(
   return path.join(releaseRoot, SYSTEMD_UNIT_ARTIFACT_DIRECTORY, unit);
 }
 
+function dependencyUnits(
+  project: ReleaseProject,
+  processName: string,
+  dependsOn: readonly string[] | undefined,
+): string[] {
+  if (!dependsOn?.length) return [];
+  const bindings = project.processSupervisor.runtimeBindings;
+  if (bindings?.kind !== 'systemd') {
+    throw new Error(
+      `Systemd process dependencies require systemd runtime bindings: ${processName}`,
+    );
+  }
+  const units = dependsOn.map((dependency) => {
+    const unit = bindings.processes[dependency]?.unit;
+    if (!unit) {
+      throw new Error(
+        `Managed systemd dependency binding is missing for ${processName}: ${dependency}`,
+      );
+    }
+    return unit;
+  });
+  return [...new Set(units)].sort();
+}
+
 export function createRevisionBoundSystemdUnit(input: {
   project: ReleaseProject;
   releaseSha: string;
@@ -312,11 +336,17 @@ export function createRevisionBoundSystemdUnit(input: {
     input.processName,
     boot.stopTimeoutMs,
   );
+  const afterUnits = dependencyUnits(
+    input.project,
+    input.processName,
+    releaseProcess.dependsOn,
+  );
   const contents = `${[
     '[Unit]',
     `Description=${encodeScalar(`${input.project.id} ${input.processName} (${input.releaseSha})`, 'Description')}`,
     'After=network-online.target',
     'Wants=network-online.target',
+    ...afterUnits.map((unit) => `After=${unit}`),
     /*
      * Written even when it equals the host default, because inherited is the
      * one thing a revision-bound unit must not be: this pair decides whether a

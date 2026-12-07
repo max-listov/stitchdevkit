@@ -1,5 +1,8 @@
 import { z } from 'zod';
 import { GitShaSchema, Sha256HexSchema } from '../../../src/wire-primitives.ts';
+import { CanonicalRelativePosixPathSchema } from './paths.ts';
+
+export const CanonicalAdoptedRuntimeStatePathSchema = CanonicalRelativePosixPathSchema;
 
 const StopExitPolicyShape = {
   kind: z.literal('signal-exit-code'),
@@ -25,6 +28,20 @@ export const PredecessorStopPolicyAdoptionSchema = z.strictObject({
   sha: GitShaSchema,
   generationDigest: Sha256HexSchema,
   policy: StopExitPolicySchema,
+  /**
+   * Runtime-writable subtrees inside the predecessor's outputs that were absent or empty at
+   * activation and written later by the runtime (for example Next.js `.next/server/route-cache`).
+   * Each path must also be declared in the successor process's own `runtimeStatePaths`.
+   */
+  adoptedRuntimeStatePaths: z
+    .array(CanonicalAdoptedRuntimeStatePathSchema)
+    .min(1)
+    .max(64)
+    .refine(
+      (paths) => new Set(paths).size === paths.length,
+      'adopted runtime state paths must be unique',
+    )
+    .optional(),
 });
 export type PredecessorStopPolicyAdoption = z.infer<
   typeof PredecessorStopPolicyAdoptionSchema

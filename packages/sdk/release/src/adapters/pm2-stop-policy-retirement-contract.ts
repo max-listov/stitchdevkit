@@ -143,11 +143,16 @@ export const Pm2StopPolicyRetirementSchema = Pm2StopPolicyRetirementContentSchem
       refuse('Retirement predecessor differs from the adopted generation');
     if (
       !newGeneration?.process.stopExitPolicy ||
+      !(adoption.adoptedRuntimeStatePaths ?? []).every((entry) =>
+        newGeneration.process.runtimeStatePaths.includes(entry),
+      ) ||
       newGeneration.sha === adoption.sha ||
       newGeneration.digest === adoption.generationDigest ||
       newGeneration.sha !== report.sha
     )
-      refuse('Retirement requires a successor with its own stop policy');
+      refuse(
+        'Retirement requires a successor with its own stop policy and adopted runtime state paths',
+      );
     const stop = predecessor.stop;
     if (
       stop.name !== adoption.processName ||

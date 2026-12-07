@@ -37,7 +37,7 @@ Adopt StitchDevKit in this repository: read https://raw.githubusercontent.com/ma
 ```
 
 > [!TIP]
-> **LLM-native by design:** [`llms.txt`](./llms.txt) maps all 36 entrypoints, 10 CLIs and 41 architecture specs · [`AGENTS.md`](./AGENTS.md) & [`CLAUDE.md`](./CLAUDE.md) encode every invariant · `devkit-doctor --json` returns machine-readable diagnostics.
+> **LLM-native by design:** [`llms.txt`](./llms.txt) maps all 36 entrypoints, 12 CLIs and 42 architecture specs · [`AGENTS.md`](./AGENTS.md) & [`CLAUDE.md`](./CLAUDE.md) encode every invariant · `devkit-doctor --json` returns machine-readable diagnostics.
 
 ---
 
@@ -222,7 +222,7 @@ const probe = createHttpProbe({
 const [queue, progress] = await Promise.all([readNodeQueue(), readNodeRunProgress()]);
 ```
 
-Runnable examples: [`quality-check.ts`](./examples/quality-check.ts) · [`release-project.ts`](./examples/release-project.ts) · [`run-admission.ts`](./examples/run-admission.ts)
+Runnable examples: [`quality-check.ts`](./examples/quality-check.ts) · [`release-project.ts`](./examples/release-project.ts) · [`bun-systemd-nextjs-release.ts`](./examples/bun-systemd-nextjs-release.ts) · [`bun-dev-stand.ts`](./examples/bun-dev-stand.ts) · [`run-admission.ts`](./examples/run-admission.ts)
 
 ---
 
@@ -249,11 +249,11 @@ Compiled `.js` + strict `.d.ts` (`Bundler` & `NodeNext`, `skipLibCheck: false`).
 | `stitchdevkit/release/artifacts` | Node / Bun | Changelog, release content, task-result builds, consumer updates & maintenance |
 
 <details>
-<summary>All 36 subpaths and 10 CLI binaries</summary>
+<summary>All 36 subpaths and 12 CLI binaries</summary>
 
 **Remaining subpaths:** `stitchdevkit/canonical-json-web`, `stitchdevkit/program-stitchkit`, `stitchdevkit/darwin-native-packaging`, `stitchdevkit/vendored-archives`, `stitchdevkit/batch-land`, `stitchdevkit/pm2-predecessor-maintenance`, `stitchdevkit/release/adapters`, `stitchdevkit/release/epochs`, `stitchdevkit/release/read-only/wire-client`, `stitchdevkit/release/probes/mcp`, `stitchdevkit/release/library`, `stitchdevkit/release/npm`, `stitchdevkit/release/publication`, `stitchdevkit/release/desktop-dev`, `stitchdevkit/quality/biome`, `stitchdevkit/quality/biome-core`, `stitchdevkit/quality/biome-tailwind`, `stitchdevkit/quality/plugins/*`, `stitchdevkit/quality/passport`, `stitchdevkit/quality/backlog`, `stitchdevkit/quality/policy`.
 
-**CLI binaries:** `devkit-doctor`, `devkit-verify`, `devkit-quality`, `devkit-update`, `devkit-vendored`, `devkit-land`, `devkit-run`, `devkit-apps-install`, `devkit-release`, `devkit-artifact-gate`.
+**CLI binaries:** `devkit-doctor`, `devkit-verify`, `devkit-quality`, `devkit-update`, `devkit-vendored`, `devkit-land`, `devkit-deps`, `devkit-dev`, `devkit-run`, `devkit-apps-install`, `devkit-release`, `devkit-artifact-gate`.
 
 </details>
 
@@ -312,7 +312,7 @@ Signed host tarball install: [`contrib/install.sh`](./contrib/install.sh) · [`d
 | **Operating & hacking** | [Vision](./docs/VISION.md) · [Boundaries](docs/architecture/package-boundaries.md) · [Release Engine](docs/architecture/release-engine.md) · [Control Plane](docs/architecture/node-control-plane.md) · [`CONTRIBUTING.md`](./CONTRIBUTING.md) · [`CLAUDE.md`](./CLAUDE.md) |
 
 <details>
-<summary>Full architecture &amp; decision reference (41 architecture docs + ADR)</summary>
+<summary>Full architecture &amp; decision reference (42 architecture docs + ADR)</summary>
 
 #### Quality, passports & repository contracts
 - [`passport.md`](docs/architecture/passport.md) — Current shape of `.passport.json`, naming history and schema/reader boundary
@@ -349,6 +349,7 @@ Signed host tarball install: [`contrib/install.sh`](./contrib/install.sh) · [`d
 - [`managed-deployment.md`](docs/architecture/managed-deployment.md) — One declaration, verified producer artifacts and exact supervisor bindings
 - [`production-runtime-manifest.md`](docs/architecture/production-runtime-manifest.md) — Typed desired runtime state sealed into exact releases
 - [`runtime-generation.md`](docs/architecture/runtime-generation.md) — Per-generation environment/boot declarations, PM2/systemd verification and rollback
+- [`systemd-migration.md`](docs/architecture/systemd-migration.md) — Migrating single-process, multi-role, zero-downtime and DEV stand workloads from PM2 to systemd
 - [`migration-safety.md`](docs/architecture/migration-safety.md) — Destructive migration verdicts
 - [`static-site-release.md`](docs/architecture/static-site-release.md) — Releasing prebuilt static sites with directory routes and node probes
 - [`desktop-release.md`](docs/architecture/desktop-release.md) — Signing nested macOS binaries, notarization, Gatekeeper verification and update packages

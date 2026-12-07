@@ -5,7 +5,7 @@ import path from 'node:path';
 import { requireProcess } from '../../../../test/fixtures/run-process.ts';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { fileSha256, readTextOrNull } from '../../src/index.ts';
-import type { DevStandDeclaration } from '../src/node/dev-stands/contract.ts';
+import type { NodeDevStandDeclaration } from '../src/node/dev-stands/contract.ts';
 import {
   parkDevStand,
   sweepIdleDevStands,
@@ -199,7 +199,7 @@ describe('dev stands end-to-end lifecycle (park, idle sweep, wake)', () => {
       stateRoot,
     };
     await writeFile(profileFile, `${JSON.stringify(profileJson)}\n`);
-    const standDecl: DevStandDeclaration = {
+    const standDecl: NodeDevStandDeclaration = {
       id: 'demo-stand',
       projectId: 'example-service',
       projectRoot,

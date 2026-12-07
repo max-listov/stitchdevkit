@@ -1,4 +1,9 @@
 import type {
+  ReleaseProcessActivationInput,
+  ReleaseProcessContext,
+} from '../contract/adapters.ts';
+import type { ProcessActivationResult } from '../process/process-activation.ts';
+import type {
   ReleaseProcessBinding,
   ReleaseProcessSnapshot,
 } from '../process/process-binding.ts';
@@ -11,12 +16,20 @@ import {
   assertExactBindingSnapshot,
 } from './systemd-observation.ts';
 
+/** Callback accepted by `createSystemdSupervisor` to overlap a zero-downtime release. */
+export type SystemdTargetBindingHandoff = (
+  context: ReleaseProcessContext,
+  input: ReleaseProcessActivationInput,
+  runtime: SystemdRuntime,
+) => Promise<ProcessActivationResult>;
+
 /** The units a systemd supervisor manages and the driver it manages them with. */
 export interface SystemdRuntime {
   readonly processes: Readonly<Record<string, SystemdProcessBinding>>;
   readonly driver: SystemdSupervisorDriver;
   readonly stabilityWindowMs: number;
   readonly pollIntervalMs: number;
+  readonly targetBindingHandoff?: SystemdTargetBindingHandoff;
 }
 
 /**

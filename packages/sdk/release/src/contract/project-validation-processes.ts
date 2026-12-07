@@ -86,13 +86,6 @@ function processDeclarationIssues(project: ReleaseProjectBase): ProcessIssue[] {
         path: ['processes', index, 'interpreterArgs'],
         message: `process ${process.name} declares interpreter arguments and no interpreter to pass them to`,
       });
-    if (systemd && process.dependsOn?.length)
-      issues.push({
-        code: 'custom',
-        path: ['processes', index, 'dependsOn'],
-        message:
-          'dependsOn stop ordering is supported by the PM2 adapter; systemd dependencies belong to its unit contract',
-      });
     if (systemd && process.stopExitPolicy)
       issues.push({
         code: 'custom',
@@ -145,15 +138,34 @@ function processDeclarationIssues(project: ReleaseProjectBase): ProcessIssue[] {
   for (const [index, adoption] of (
     project.processActivation.predecessorStopPolicyAdoptions ?? []
   ).entries()) {
-    if (
-      systemd ||
-      !project.processes.some((process) => process.name === adoption.processName)
-    )
+    const targetProcess = project.processes.find(
+      (entry) => entry.name === adoption.processName,
+    );
+    if (systemd || !targetProcess) {
       issues.push({
         code: 'custom',
         path: ['processActivation', 'predecessorStopPolicyAdoptions', index],
         message: 'predecessor stop policy must name a declared PM2 process',
       });
+      continue;
+    }
+    for (const [pathIndex, statePath] of (
+      adoption.adoptedRuntimeStatePaths ?? []
+    ).entries()) {
+      if (!targetProcess.runtimeStatePaths.includes(statePath)) {
+        issues.push({
+          code: 'custom',
+          path: [
+            'processActivation',
+            'predecessorStopPolicyAdoptions',
+            index,
+            'adoptedRuntimeStatePaths',
+            pathIndex,
+          ],
+          message: `adopted runtime state path ${statePath} must also be declared in process ${targetProcess.name} runtimeStatePaths`,
+        });
+      }
+    }
   }
   return issues;
 }

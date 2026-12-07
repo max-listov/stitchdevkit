@@ -107,6 +107,9 @@ describe('availability policy in defineReleaseProject, release:check and devkit-
     const quietProcesses = portableProject.processes.map((proc) => ({
       ...proc,
       stopTimeoutMs: 100_000,
+      runtimeStatePaths: proc.outputs.includes('services/web/.next')
+        ? [...proc.runtimeStatePaths, 'services/web/.next/server/route-cache']
+        : proc.runtimeStatePaths,
     }));
     const observation: Parameters<typeof defineReleaseProject>[0]['observation'] = {
       enabled: true,

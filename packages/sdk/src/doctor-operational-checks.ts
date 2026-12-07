@@ -1,18 +1,16 @@
 import { readFile, readlink } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
-import { PassportSchema } from '../quality/src/passport-schema.ts';
-import { inspectWorkspaceVersions } from '../quality/src/workspace-versions.ts';
 import type { LoadedReleaseContext } from './accountability/inspect.ts';
 import { metadataOutput } from './accountability/support.ts';
 import { readBoundedRegularFileOrNull } from './bounded-file.ts';
 import { classifyReleaseEngineLayout, inspectConsumerLayout } from './consumer-layout.ts';
+import { operationalPolicyChecks } from './doctor-availability-check.ts';
 import { type DoctorCheck, fileState, unreadableReason } from './doctor-schema.ts';
 import { type Presence, presenceOf } from './fs-presence.ts';
 import { parseJsonOrNull } from './json-text.ts';
 import { nodeTargetRoot } from './node-target-root.ts';
 import { TargetBindingStrategySchema } from './release-availability.ts';
-import { inspectAvailabilityMeasurementPolicy } from './release-availability-policy.ts';
 import {
   PROJECT_CONFIG_MODULE,
   RELEASE_PROJECT_MODULES,
@@ -101,67 +99,7 @@ function importsLibraryReleaseContract(source: string): boolean {
 
 /** Reads the release project (or library release shape) out of whichever form the module exports, in the consumer's own runtime. */
 const READ_RELEASE_PROJECT =
-  'const m=await import(process.argv[1]); const hasAppExport="releaseProject" in m||"managedApplicationRelease" in m||"staticSiteRelease" in m||"releaseDeployConfig" in m; const p=m.releaseProject??m.managedApplicationRelease?.project??m.staticSiteRelease?.project??m.releaseDeployConfig?.project; const u=p?.productRelease?.unit??m.productUnit; const isLib=(v)=>Boolean(v&&typeof v==="object"&&typeof v.stageEntry==="string"&&v.stageEntry.length>0&&typeof v.forge?.repository==="string"&&v.forge.repository.length>0&&typeof v.journal?.projectId==="string"&&v.journal.projectId.length>0&&Array.isArray(v.tags)&&v.tags.length>0&&Array.isArray(v.proofs)&&v.proofs.length>0); const hasLibraryObjectExport=!hasAppExport&&Object.values(m).some(isLib); const hasExportedFunction=!hasAppExport&&Object.values(m).some((v)=>typeof v==="function"); console.log(JSON.stringify({hasAppExport,hasLibraryObjectExport,hasExportedFunction,id:p?.id,observation:p?.observation,runtimeManifest:p?.runtimeManifest,hostApps:p?.hostApps,runtimeRoot:p?.runtimeRoot,hasAvailabilityMeasurement:p?.availabilityMeasurement!==undefined,availabilityMeasurementNotApplicable:typeof p?.availabilityMeasurementNotApplicable==="string"?p.availabilityMeasurementNotApplicable:undefined,targetBindingStrategy:p?.processActivation?.targetBindingStrategy,hasHttpSurface:(Array.isArray(p?.runtimeManifest?.routes)&&p.runtimeManifest.routes.length>0)||(Array.isArray(p?.runtimeManifest?.targets)&&p.runtimeManifest.targets.some((t)=>t?.kind==="static"))||(Array.isArray(p?.environmentNames?.ports)&&p.environmentNames.ports.length>0)||(Array.isArray(p?.processes)&&p.processes.some((pr)=>Array.isArray(pr?.portEnv)&&pr.portEnv.length>0))||(Array.isArray(p?.probes)&&p.probes.some((pr)=>pr?.phase==="public")),productUnit:u&&typeof u==="object"?{kind:typeof u.kind==="string"?u.kind:undefined,versionStrategyKind:typeof u.versionStrategy?.kind==="string"?u.versionStrategy.kind:null}:undefined}))';
-
-/**
- * Checks single-version CalVer compliance for `kind: "application"` release units: private
- * workspace sub-packages must not carry duplicate `"version"` fields, and applications without
- * `versionStrategy: { kind: "calendar" }` surface an explicit advisory warning.
- */
-async function applicationVersioningCheck(input: {
-  root: string;
-  versionStrategyKind: string | null;
-}): Promise<DoctorCheck> {
-  const rawPassport = await readBoundedRegularFileOrNull(
-    path.join(input.root, '.passport.json'),
-  );
-  const parsedPassport =
-    rawPassport === null ? null : PassportSchema.safeParse(parseJsonOrNull(rawPassport));
-  const passport = parsedPassport?.success ? parsedPassport.data : null;
-  let workspaceFindings: string[];
-  try {
-    const report = await inspectWorkspaceVersions({ root: input.root, passport });
-    workspaceFindings = report.findings.map((finding) => finding.detail);
-  } catch (error) {
-    return {
-      id: 'application-versioning',
-      status: 'failed',
-      blocking: false,
-      detail: `cannot inspect workspace package versions for application unit: ${error instanceof Error ? error.message : String(error)}`,
-    };
-  }
-  const calendarWarning =
-    input.versionStrategyKind === 'calendar'
-      ? null
-      : 'application release unit does not declare versionStrategy: { kind: "calendar", timeZone: "UTC" }';
-  if (workspaceFindings.length > 0) {
-    const parts = [
-      ...workspaceFindings,
-      ...(calendarWarning === null ? [] : [calendarWarning]),
-    ];
-    return {
-      id: 'application-versioning',
-      status: 'failed',
-      blocking: false,
-      detail: parts.join('; '),
-    };
-  }
-  if (calendarWarning !== null) {
-    return {
-      id: 'application-versioning',
-      status: 'warning',
-      blocking: false,
-      detail: calendarWarning,
-    };
-  }
-  return {
-    id: 'application-versioning',
-    status: 'passed',
-    blocking: false,
-    detail:
-      'application uses calendar versioning with a single root version across workspace packages',
-  };
-}
+  'const m=await import(process.argv[1]); const hasAppExport="releaseProject" in m||"managedApplicationRelease" in m||"staticSiteRelease" in m||"releaseDeployConfig" in m; const p=m.releaseProject??m.managedApplicationRelease?.project??m.staticSiteRelease?.project??m.releaseDeployConfig?.project; const u=p?.productRelease?.unit??m.productUnit; const isLib=(v)=>Boolean(v&&typeof v==="object"&&typeof v.stageEntry==="string"&&v.stageEntry.length>0&&typeof v.forge?.repository==="string"&&v.forge.repository.length>0&&typeof v.journal?.projectId==="string"&&v.journal.projectId.length>0&&Array.isArray(v.tags)&&v.tags.length>0&&Array.isArray(v.proofs)&&v.proofs.length>0); const hasLibraryObjectExport=!hasAppExport&&Object.values(m).some(isLib); const hasExportedFunction=!hasAppExport&&Object.values(m).some((v)=>typeof v==="function"); console.log(JSON.stringify({hasAppExport,hasLibraryObjectExport,hasExportedFunction,id:p?.id,observation:p?.observation,runtimeManifest:p?.runtimeManifest,hostApps:p?.hostApps,runtimeRoot:p?.runtimeRoot,supervisorId:typeof p?.processSupervisor?.id==="string"?p.processSupervisor.id:undefined,processes:Array.isArray(p?.processes)?p.processes.map((pr)=>({name:pr?.name,executable:pr?.executable,...(typeof pr?.interpreter==="string"?{interpreter:pr.interpreter}:{}),...(Array.isArray(pr?.interpreterArgs)?{interpreterArgs:pr.interpreterArgs}:{}),...(Array.isArray(pr?.args)?{args:pr.args}:{}),outputs:Array.isArray(pr?.outputs)?pr.outputs:[],runtimeStatePaths:Array.isArray(pr?.runtimeStatePaths)?pr.runtimeStatePaths:[],...(pr?.stopExitPolicy&&typeof pr.stopExitPolicy==="object"?{stopExitPolicy:{kind:pr.stopExitPolicy.kind,codes:Array.isArray(pr.stopExitPolicy.codes)?pr.stopExitPolicy.codes:[]}}:{})})):[],hasAvailabilityMeasurement:p?.availabilityMeasurement!==undefined,availabilityMeasurementNotApplicable:typeof p?.availabilityMeasurementNotApplicable==="string"?p.availabilityMeasurementNotApplicable:undefined,targetBindingStrategy:p?.processActivation?.targetBindingStrategy,hasHttpSurface:(Array.isArray(p?.runtimeManifest?.routes)&&p.runtimeManifest.routes.length>0)||(Array.isArray(p?.runtimeManifest?.targets)&&p.runtimeManifest.targets.some((t)=>t?.kind==="static"))||(Array.isArray(p?.environmentNames?.ports)&&p.environmentNames.ports.length>0)||(Array.isArray(p?.processes)&&p.processes.some((pr)=>Array.isArray(pr?.portEnv)&&pr.portEnv.length>0))||(Array.isArray(p?.probes)&&p.probes.some((pr)=>pr?.phase==="public")),productUnit:u&&typeof u==="object"?{kind:typeof u.kind==="string"?u.kind:undefined,versionStrategyKind:typeof u.versionStrategy?.kind==="string"?u.versionStrategy.kind:null}:undefined}))';
 
 /** What a failed node-catalog check says, from how the catalog read ended and what it held. */
 export function catalogRowDetail(input: {
@@ -243,6 +181,8 @@ export async function operationalChecks(
             runtimeManifest: z.unknown().optional(),
             hostApps: z.object({ enabled: z.boolean() }).optional(),
             runtimeRoot: z.string().startsWith('/').optional(),
+            supervisorId: z.string().min(1).optional(),
+            processes: z.array(z.unknown()).optional(),
             hasAvailabilityMeasurement: z.boolean().optional(),
             availabilityMeasurementNotApplicable: z.string().trim().min(1).optional(),
             targetBindingStrategy: TargetBindingStrategySchema.optional(),
@@ -307,31 +247,7 @@ export async function operationalChecks(
       });
     }
     if (operational?.success === true) {
-      const verdict = inspectAvailabilityMeasurementPolicy({
-        targetBindingStrategy: operational.data.targetBindingStrategy ?? 'disruptive',
-        hasAvailabilityMeasurement: operational.data.hasAvailabilityMeasurement === true,
-        ...(operational.data.availabilityMeasurementNotApplicable === undefined
-          ? {}
-          : {
-              availabilityMeasurementNotApplicable:
-                operational.data.availabilityMeasurementNotApplicable,
-            }),
-        hasHttpSurface: operational.data.hasHttpSurface === true,
-      });
-      checks.push({
-        id: 'availability-measurement',
-        status: verdict.status,
-        blocking: verdict.status === 'failed',
-        detail: verdict.detail,
-      });
-      if (operational.data.productUnit?.kind === 'application') {
-        checks.push(
-          await applicationVersioningCheck({
-            root,
-            versionStrategyKind: operational.data.productUnit.versionStrategyKind ?? null,
-          }),
-        );
-      }
+      checks.push(...(await operationalPolicyChecks(root, operational.data)));
     }
   }
   if (operational?.success && operational.data.runtimeRoot) {

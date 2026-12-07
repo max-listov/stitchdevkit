@@ -235,6 +235,7 @@ export function isolatedTestEnvironment(
           XDG_STATE_HOME: path.join(scratchRoot, 'xdg-state'),
           DEVKIT_NODE_ROOT: path.join(scratchRoot, 'node-root'),
           DEVKIT_REFUSE_REAL_NODE_ROOT: '1',
+          STITCHKIT_DISABLE_HOST_LSREGISTER: '1',
           /*
            * One compilation per library input and one preparation per library tree for the whole
            * run; named by content, dies with it. Inside the gates the run is the gate run:

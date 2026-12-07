@@ -1,0 +1,395 @@
+import { stat } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import {
+  type CommandOutcome,
+  commandText,
+  runFiniteCommand,
+} from '../../../src/command.ts';
+import { runTerminalCommand } from '../../../src/terminal-command.ts';
+import { parsePropertyRecords, scalarProperty } from '../foreign-text/systemctl.ts';
+import type {
+  ReleaseMemoryPm2Probe,
+  ReleaseMemorySystemdProbe,
+} from '../node/policy/release-memory-contract.ts';
+import {
+  type NodeMemoryPauseSnapshot,
+  readNodeMemoryPauses,
+} from '../run/node-memory-pauses.ts';
+import { lookupPosixGroup, lookupPosixPasswd } from '../system/os-identity.ts';
+import { type DevStandDeclaration, DevStandRunnerRefusal } from './contract.ts';
+import type { PosixAccessIdentity } from './ownership.ts';
+import { assertValidPosixIdentitySyntax } from './render.ts';
+
+const DEFAULT_SYSTEMD_UNIT_DIR = '/etc/systemd/system';
+const DEFAULT_VENDOR_UNIT_DIRS: readonly string[] = [
+  '/run/systemd/system',
+  '/usr/lib/systemd/system',
+  '/lib/systemd/system',
+];
+const DEFAULT_POLICY_DIR = '/etc/stitchdevkit';
+const DEFAULT_STATE_ROOT = '/var/lib/stitchdevkit/apps';
+
+/** Live systemd properties queried for a DEV stand unit. */
+export interface DevStandSystemdUnitSnapshot {
+  unit: string;
+  loadState: string;
+  activeState: string;
+  subState: string;
+  fragmentPath: string;
+  mainPid: number | null;
+  memoryCurrentBytes: number | null;
+}
+
+interface DevStandResolvedIdentity extends PosixAccessIdentity {
+  user: string;
+  group: string;
+}
+
+/** Injectable host seam for systemd, POSIX identity, policy files, probes, and clocks. */
+export interface DevStandHostDriver {
+  platform: NodeJS.Platform;
+  systemdUnitDir: string;
+  vendorUnitDirs: readonly string[];
+  policyDir: string;
+  stateRoot: string;
+  effectiveUid: () => number | null;
+  which: (name: string) => string | null;
+  lookupPasswd: (
+    key: string | number,
+  ) => Promise<{ name: string; uid: number; gid: number }>;
+  lookupGroup: (key: string | number) => Promise<{ name: string; gid: number }>;
+  previewIdentity: () => { user: string; group: string };
+  runSystemctl: (
+    args: readonly string[],
+    options?: { timeoutMs?: number },
+  ) => Promise<CommandOutcome>;
+  runJournalctlCapture: (
+    args: readonly string[],
+    options?: { timeoutMs?: number },
+  ) => Promise<CommandOutcome>;
+  runJournalctlFollow: (args: readonly string[]) => Promise<number>;
+  showUnits: (
+    units: readonly string[],
+  ) => Promise<ReadonlyMap<string, DevStandSystemdUnitSnapshot>>;
+  probeHttp: (
+    url: string,
+    timeoutMs: number,
+  ) => Promise<{ ok: boolean; status: number | null }>;
+  readMemoryPauses: () => Promise<NodeMemoryPauseSnapshot>;
+  releaseMemoryJudges?: {
+    pm2?: ReleaseMemoryPm2Probe;
+    systemd?: ReleaseMemorySystemdProbe;
+  };
+  now?: () => Date;
+  sleep?: (ms: number) => Promise<void>;
+}
+
+function parseOptionalPositiveInt(raw: string | undefined): number | null {
+  if (raw === undefined || !/^\d+$/.test(raw)) return null;
+  const parsed = Number(raw);
+  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : null;
+}
+
+function parseOptionalNonNegativeBytes(raw: string | undefined): number | null {
+  if (raw === undefined || !/^\d+$/.test(raw)) return null;
+  const parsed = Number(raw);
+  return Number.isSafeInteger(parsed) && parsed >= 0 ? parsed : null;
+}
+
+function parseUnitSnapshots(
+  units: readonly string[],
+  stdout: string,
+): Map<string, DevStandSystemdUnitSnapshot> {
+  const records = parsePropertyRecords(stdout);
+  if (records.length !== units.length) {
+    throw new DevStandRunnerRefusal(
+      'dev-stand-command-failed',
+      `systemctl show returned ${records.length} record(s) for ${units.length} requested unit(s)`,
+    );
+  }
+  const snapshots = new Map<string, DevStandSystemdUnitSnapshot>();
+  for (let index = 0; index < units.length; index += 1) {
+    const unit = units[index];
+    const record = records[index];
+    if (unit === undefined || record === undefined) continue;
+    snapshots.set(unit, {
+      unit,
+      loadState: scalarProperty(record, 'LoadState') ?? 'unknown',
+      activeState: scalarProperty(record, 'ActiveState') ?? 'unknown',
+      subState: scalarProperty(record, 'SubState') ?? 'unknown',
+      fragmentPath: scalarProperty(record, 'FragmentPath') ?? '',
+      mainPid: parseOptionalPositiveInt(scalarProperty(record, 'MainPID')),
+      memoryCurrentBytes: parseOptionalNonNegativeBytes(
+        scalarProperty(record, 'MemoryCurrent'),
+      ),
+    });
+  }
+  return snapshots;
+}
+
+/** Require a zero exit code from a driver command or throw a typed `DevStandRunnerRefusal`. */
+export function requireSystemctlZero(outcome: CommandOutcome, label: string): void {
+  if (outcome.exitCode === 0) return;
+  const how =
+    outcome.exitCode === null ? `signal ${outcome.signal}` : `exit ${outcome.exitCode}`;
+  const stderr = commandText(outcome, 'stderr', { trim: true, invalid: 'replace' });
+  throw new DevStandRunnerRefusal(
+    'dev-stand-command-failed',
+    `${label} failed (${how})${stderr ? `: ${stderr}` : ''}`,
+  );
+}
+
+/** Build the default host driver backed by real `systemctl`, `journalctl`, and `getent`. */
+export function createDefaultDevStandHostDriver(
+  overrides: Partial<DevStandHostDriver> = {},
+): DevStandHostDriver {
+  const policyDir = overrides.policyDir ?? DEFAULT_POLICY_DIR;
+  const runSystemctl: DevStandHostDriver['runSystemctl'] =
+    overrides.runSystemctl ??
+    (async (args, options) =>
+      await runFiniteCommand({
+        argv: ['systemctl', '--no-ask-password', ...args],
+        environment: 'ambient',
+        descendants: 'terminate-after-leader',
+        output: { capture: { maxBytes: 8 * 1024 * 1024 } },
+        timeoutMs: options?.timeoutMs ?? 60_000,
+      }));
+
+  const showUnits: DevStandHostDriver['showUnits'] =
+    overrides.showUnits ??
+    (async (units) => {
+      const unique = [...new Set(units)];
+      if (unique.length === 0) return new Map();
+      const outcome = await runSystemctl([
+        'show',
+        '--no-pager',
+        '--property=Id,LoadState,ActiveState,SubState,FragmentPath,MainPID,MemoryCurrent',
+        '--',
+        ...unique,
+      ]);
+      requireSystemctlZero(outcome, `systemctl show ${unique.join(' ')}`);
+      return parseUnitSnapshots(
+        unique,
+        commandText(outcome, 'stdout', { trim: false, invalid: 'replace' }),
+      );
+    });
+
+  return {
+    platform: overrides.platform ?? process.platform,
+    systemdUnitDir: overrides.systemdUnitDir ?? DEFAULT_SYSTEMD_UNIT_DIR,
+    vendorUnitDirs: overrides.vendorUnitDirs ?? DEFAULT_VENDOR_UNIT_DIRS,
+    policyDir,
+    stateRoot: overrides.stateRoot ?? DEFAULT_STATE_ROOT,
+    effectiveUid:
+      overrides.effectiveUid ??
+      (() => (typeof process.geteuid === 'function' ? process.geteuid() : null)),
+    which: overrides.which ?? ((name) => Bun.which(name)),
+    lookupPasswd: overrides.lookupPasswd ?? lookupPosixPasswd,
+    lookupGroup: overrides.lookupGroup ?? lookupPosixGroup,
+    previewIdentity:
+      overrides.previewIdentity ??
+      (() => {
+        const name = os.userInfo().username;
+        return { user: name, group: name };
+      }),
+    runSystemctl,
+    runJournalctlCapture:
+      overrides.runJournalctlCapture ??
+      (async (args, options) =>
+        await runFiniteCommand({
+          argv: ['journalctl', '--no-pager', ...args],
+          environment: 'ambient',
+          descendants: 'terminate-after-leader',
+          output: { capture: { maxBytes: 8 * 1024 * 1024 } },
+          timeoutMs: options?.timeoutMs ?? 30_000,
+        })),
+    runJournalctlFollow:
+      overrides.runJournalctlFollow ??
+      (async (args) =>
+        await runTerminalCommand({
+          argv: ['journalctl', ...args],
+          environment: 'ambient',
+        })),
+    showUnits,
+    probeHttp:
+      overrides.probeHttp ??
+      (async (url, timeoutMs) => {
+        try {
+          const response = await fetch(url, {
+            method: 'GET',
+            redirect: 'manual',
+            signal: AbortSignal.timeout(timeoutMs),
+          });
+          return {
+            ok: response.status >= 200 && response.status < 400,
+            status: response.status,
+          };
+        } catch {
+          // tolerates: endpoint is still starting; caller retries until readiness timeout expires.
+          return { ok: false, status: null };
+        }
+      }),
+    readMemoryPauses:
+      overrides.readMemoryPauses ??
+      (() =>
+        readNodeMemoryPauses({
+          profileFile: path.join(policyDir, 'apps-profile.json'),
+        })),
+    ...(overrides.releaseMemoryJudges !== undefined
+      ? { releaseMemoryJudges: overrides.releaseMemoryJudges }
+      : {}),
+    ...(overrides.now !== undefined ? { now: overrides.now } : {}),
+    ...(overrides.sleep !== undefined ? { sleep: overrides.sleep } : {}),
+  };
+}
+
+/** Guard commands that talk to Linux systemd against running on non-Linux hosts. */
+export function assertLinuxHost(driver: DevStandHostDriver, command: string): void {
+  if (driver.platform !== 'linux') {
+    throw new DevStandRunnerRefusal(
+      'dev-stand-linux-required',
+      `devkit-dev ${command} requires Linux systemd (current platform: ${driver.platform}); use \`devkit-dev explain\` on non-Linux hosts`,
+    );
+  }
+}
+
+/** Fail fast when a mutating command targets `/etc/systemd/system` without root privileges. */
+export function assertRootForSystemUnitDir(
+  driver: DevStandHostDriver,
+  command: string,
+): void {
+  if (
+    path.resolve(driver.systemdUnitDir) === DEFAULT_SYSTEMD_UNIT_DIR &&
+    driver.effectiveUid() !== 0
+  ) {
+    throw new DevStandRunnerRefusal(
+      'dev-stand-root-required',
+      `devkit-dev ${command} requires root privileges to manage units in ${driver.systemdUnitDir}; re-run with sudo`,
+    );
+  }
+}
+
+/**
+ * Resolve target `User=` and `Group=` for rendering or host reconciliation.
+ * On non-Linux (`explain`), validates syntax purely without calling `getent`.
+ * On Linux, resolves via `lookupPasswd`/`lookupGroup`, resolves omitted `--group` from
+ * `passwd.gid`, and refuses defaulting to `User=root` when `stat(repoRoot).uid === 0`
+ * unless `--user root` or `--allow-root` was explicitly passed.
+ */
+export async function resolveDevStandIdentity(input: {
+  canonicalRepoRoot: string;
+  driver: DevStandHostDriver;
+  user?: string;
+  group?: string;
+  allowRoot?: boolean;
+}): Promise<DevStandResolvedIdentity> {
+  if (input.driver.platform !== 'linux') {
+    const preview = input.driver.previewIdentity();
+    const user = assertValidPosixIdentitySyntax(input.user ?? preview.user, 'user');
+    const group = assertValidPosixIdentitySyntax(
+      input.group ?? input.user ?? preview.group,
+      'group',
+    );
+    return { user, group, uid: -1, gid: -1 };
+  }
+
+  let passwd: { name: string; uid: number; gid: number };
+  if (input.user !== undefined) {
+    const userName = assertValidPosixIdentitySyntax(input.user, 'user');
+    try {
+      passwd = await input.driver.lookupPasswd(userName);
+    } catch (error) {
+      throw new DevStandRunnerRefusal(
+        'dev-stand-identity-invalid',
+        `POSIX user "${userName}" could not be resolved`,
+        { cause: error },
+      );
+    }
+  } else {
+    const repoStat = await stat(input.canonicalRepoRoot);
+    if (repoStat.uid === 0 && !input.allowRoot) {
+      throw new DevStandRunnerRefusal(
+        'dev-stand-root-user-refused',
+        `repository "${input.canonicalRepoRoot}" is owned by root (uid 0); pass --user <account> or --allow-root explicitly to run DEV services as root`,
+      );
+    }
+    try {
+      passwd = await input.driver.lookupPasswd(repoStat.uid);
+    } catch (error) {
+      throw new DevStandRunnerRefusal(
+        'dev-stand-identity-invalid',
+        `POSIX owner uid=${repoStat.uid} of "${input.canonicalRepoRoot}" could not be resolved`,
+        { cause: error },
+      );
+    }
+  }
+
+  let groupEntry: { name: string; gid: number };
+  if (input.group !== undefined) {
+    const groupName = assertValidPosixIdentitySyntax(input.group, 'group');
+    try {
+      groupEntry = await input.driver.lookupGroup(groupName);
+    } catch (error) {
+      throw new DevStandRunnerRefusal(
+        'dev-stand-identity-invalid',
+        `POSIX group "${groupName}" could not be resolved`,
+        { cause: error },
+      );
+    }
+  } else {
+    try {
+      groupEntry = await input.driver.lookupGroup(passwd.gid);
+    } catch (error) {
+      throw new DevStandRunnerRefusal(
+        'dev-stand-identity-invalid',
+        `primary POSIX group gid=${passwd.gid} for user "${passwd.name}" could not be resolved`,
+        { cause: error },
+      );
+    }
+  }
+
+  return {
+    user: passwd.name,
+    group: groupEntry.name,
+    uid: passwd.uid,
+    gid: groupEntry.gid,
+  };
+}
+
+/** Validate optional role filters against `declaration.roles` and return deduplicated role IDs. */
+export function selectDevStandRoleIds(
+  declaration: DevStandDeclaration,
+  requestedRoles?: readonly string[],
+): string[] {
+  const declaredIds = declaration.roles.map((role) => role.id);
+  if (requestedRoles === undefined || requestedRoles.length === 0) return declaredIds;
+  const declaredSet = new Set(declaredIds);
+  const unknown = requestedRoles.filter((roleId) => !declaredSet.has(roleId));
+  if (unknown.length > 0) {
+    throw new DevStandRunnerRefusal(
+      'dev-stand-unknown-role',
+      `unknown role(s) for stand "${declaration.id}": ${unknown.join(', ')} (declared: ${declaredIds.join(', ')})`,
+    );
+  }
+  return [...new Set(requestedRoles)];
+}
+
+/** Whether systemd currently considers a unit running or transitioning (`active`/`activating`/`reloading`/`deactivating`). */
+export function isSystemdUnitActive(
+  snapshot: DevStandSystemdUnitSnapshot | undefined,
+): boolean {
+  if (snapshot === undefined) return false;
+  return (
+    snapshot.activeState === 'active' ||
+    snapshot.activeState === 'activating' ||
+    snapshot.activeState === 'reloading' ||
+    snapshot.activeState === 'deactivating'
+  );
+}
+
+/** Compute the dynamic command timeout for stopping a wave of DEV stand roles. */
+export function waveStopCommandTimeoutMs(stopTimeoutsMs: readonly number[]): number {
+  const maxStop = stopTimeoutsMs.length > 0 ? Math.max(...stopTimeoutsMs) : 0;
+  return Math.max(60_000, maxStop + 30_000);
+}

@@ -1,11 +1,6 @@
-import { readFile } from 'node:fs/promises';
 import path from 'node:path';
-import {
-  CONSUMER_GATE_DECLARATION_PATH,
-  ConsumerGateDeclarationSchema,
-} from '../accountability/schemas.ts';
-import { isMissing } from '../fs-presence.ts';
-import { parseJsonOrNull } from '../json-text.ts';
+import { resolveConsumerGateDeclaration } from '../accountability/default-gate.ts';
+import { CONSUMER_GATE_DECLARATION_PATH } from '../accountability/schemas.ts';
 import type { ReleaseOriginEvidence } from '../release-origin-contract.ts';
 import { type ReleaseBinding, resolveReleaseBinding } from '../signed-release-record.ts';
 import {
@@ -140,26 +135,20 @@ export async function applyConsumerUpdateWithOwner(
 export async function inspectConsumerUpdateAdoptionRequirement(
   consumerRoot: string,
 ): Promise<ConsumerUpdateAdoptionRequirement | null> {
-  const gatePath = path.join(consumerRoot, CONSUMER_GATE_DECLARATION_PATH);
-  const bytes = await readFile(gatePath, 'utf8').catch((error: unknown) => {
-    if (isMissing(error)) {
-      return null;
-    }
-    throw error;
+  const resolved = await resolveConsumerGateDeclaration(consumerRoot);
+  if (resolved.status === 'ok') return null;
+  const requirement =
+    resolved.status === 'missing-default-requirements'
+      ? 'missing-gate-declaration'
+      : 'invalid-gate-declaration';
+  return ConsumerUpdateAdoptionRequirementSchema.parse({
+    schemaVersion: 1,
+    mode: 'adoption-required',
+    requirement,
+    path: CONSUMER_GATE_DECLARATION_PATH,
+    nextAction: {
+      kind: 'define-consumer-gate-declaration',
+      documentation: 'release/templates/consumer/README.md#consumer-gate-declaration',
+    },
   });
-  const requirement = (reason: ConsumerUpdateAdoptionRequirement['requirement']) =>
-    ConsumerUpdateAdoptionRequirementSchema.parse({
-      schemaVersion: 1,
-      mode: 'adoption-required',
-      requirement: reason,
-      path: CONSUMER_GATE_DECLARATION_PATH,
-      nextAction: {
-        kind: 'define-consumer-gate-declaration',
-        documentation: 'release/templates/consumer/README.md#consumer-gate-declaration',
-      },
-    });
-  if (bytes === null) return requirement('missing-gate-declaration');
-  return ConsumerGateDeclarationSchema.safeParse(parseJsonOrNull(bytes)).success
-    ? null
-    : requirement('invalid-gate-declaration');
 }

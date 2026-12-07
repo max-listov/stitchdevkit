@@ -1,4 +1,3 @@
-import { CONSUMER_GATE_DECLARATION_PATH } from '../../../src/accountability/schemas.ts';
 import { createBunRuntimeAdapter } from '../adapters/bun-runtime.ts';
 import type { ReleaseProjectInput } from '../contract/project.ts';
 
@@ -41,14 +40,16 @@ export const MANAGED_APPLICATION_PROJECT_DEFAULTS: ManagedApplicationProjectDefa
   retainedReleases: 3,
   lockWaitSeconds: 300,
   /*
-   * The root lock and the gate declaration, which every consumer holds. A project whose release
+   * The root lockfile every consumer holds. An explicit consumer gate declaration is optional
+   * (standard repositories derive their gate from `package.json`), so requiring it in candidate
+   * identity would break projects without a custom gate declaration. A project whose release
    * tooling is a package of its own names that package's lock itself: the runner refuses to build
    * from an installation whose lock the identity leaves out (`release-runner-lock-unbound`), and a
    * project that keeps only its declaration has no second lock to name.
    */
   candidate: {
     ttlSeconds: 86_400,
-    identityFiles: ['bun.lock', CONSUMER_GATE_DECLARATION_PATH],
+    identityFiles: ['bun.lock'],
   },
   impact: { ignoredPaths: ['docs/**', 'README.md'] },
   recovery: {

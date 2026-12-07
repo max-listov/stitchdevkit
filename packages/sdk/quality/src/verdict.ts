@@ -4,6 +4,7 @@ import { lstatOrNull } from '../../src/fs-presence.ts';
 import { DEVKIT_PACKAGE_NAME } from '../../src/package-identity.ts';
 import { resolveReleaseProjectModule } from '../../src/release-project-modules.ts';
 import { readPassport } from './passport.ts';
+import { validatePassportDependencyPins } from './passport-dependencies.ts';
 import { PASSPORT_FILE } from './passport-schema.ts';
 import {
   inspectMaterialisedPolicy,
@@ -97,6 +98,17 @@ export async function evaluateQuality(input: { root: string }): Promise<QualityV
     );
   }
   await assertPolicyIsThisSuite(root, declared);
+  const dependencyPinViolations = await validatePassportDependencyPins(
+    root,
+    declared.rules,
+  );
+  if (dependencyPinViolations.length > 0) {
+    throw new Error(
+      `${PASSPORT_FILE} rules.dependencies.pin validation failed: ${dependencyPinViolations
+        .map((violation) => violation.message)
+        .join('; ')}`,
+    );
+  }
   const files = (
     await collectSourceFiles(
       roots.map((scanRoot) => path.resolve(root, scanRoot)),

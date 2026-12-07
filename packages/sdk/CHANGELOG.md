@@ -1,5 +1,54 @@
 # Changelog
 
+## 0.307.0 — 2026-12-07
+
+Adds systemd-first production and dev tooling, role presets, devkit-dev and devkit-deps CLIs, Prisma adapter, cached reads, and stitchkit 0.140.0.
+
+### ⚠️ Breaking changes
+
+**Who must act:** Consumers bundling `stitchdevkit/release` or adopting `stitchkit-consumer-contract.grit`
+
+- Raise the minimum bundled `stitchkit` floor (`RELEASE_STITCHKIT_RANGE`) from `>=0.138.1 <1` to `>=0.140.0 <1` and upgrade the bundled pin to `stitchkit@0.140.0` ([CONSUMER_BREAKING_CHANGES.md](./CONSUMER_BREAKING_CHANGES.md), [release-suite.md](../../docs/architecture/release-suite.md)).
+  - Delegates macOS `renameatx_np` bundle swaps and ordered LaunchServices `lsregister -u`/`-f` registration across `host-apps/macos-bundle`, `desktop/desktop-release`, and `desktop-dev/bundle-swap` to `stitchkit/service-host/macos`.
+- Extend `stitchkit-consumer-contract.grit` (`packages/sdk/quality/plugins/stitchkit-consumer-contract.grit`) to refuse handwritten `renameatx_np` FFI symbol entries and hardcoded `LaunchServices.framework/.../lsregister` paths ([quality-adoption.md](../../docs/architecture/quality-adoption.md)).
+
+### Added
+
+#### Systemd-first production and development
+
+- Add end-to-end `systemd` parity with PM2 across `defineManagedApplicationRelease`, `createSystemdSupervisor`, and `release-memory/v1` while keeping PM2 fully supported ([systemd-migration.md](../../docs/architecture/systemd-migration.md), [managed-application-runtime.md](../../docs/architecture/managed-application-runtime.md), [shared-run-admission.md](../../docs/architecture/shared-run-admission.md)).
+  - Adds `runtimeStatePaths` and role-level `dependsOn` to `defineManagedApplicationRelease`, fixes Linux DAC traversal (`0o751`) and ownership (`chown` + `0o750`) for non-root `systemd` units in `materializeRuntimeState`, adds `LogNamespace=` and `systemctl cat` resolution of `StandardOutput=append|file|truncate` in `systemd-driver.ts`, and exports `DEFAULT_MANAGED_LOG_LIFECYCLE` / `ManagedLogLifecycleSchema` from `stitchdevkit/release/adapters`.
+  - Enables `process.dependsOn` for `systemd`, emitting canonical sorted `After=<depUnit>` directives in revision-bound unit files and enforcing wave-ordered `stop`, `start`, and two-phase rollback recovery via `processStopWaves`.
+  - Extracts a shared supervisor-agnostic `target-binding-handoff.ts` state machine (shared with `createPm2TargetBindingHandoff`) and exports `createSystemdTargetBindingHandoff` plus `systemdTargetBindingHandoff` wiring for `zero-downtime` `systemd` releases.
+  - Extends `release-memory/v1` and `release-memory-pause/v1` with `pauseSystemd`, `keepSystemd`, `systemdSlice`, and `standKinds` so shared development hosts can pause and restore `systemd` stands in hybrid or completely PM2-free configurations (`node-policy`, `admitRunPlaceHeadroom`, `stand-pauses`, `status`).
+  - Publishes the five-phase client migration guide ([systemd-migration.md](../../docs/architecture/systemd-migration.md)) and runnable reference example `examples/bun-systemd-nextjs-release.ts`.
+- Add the typed repository-level DEV launcher (`defineDevStand` in `stitchdevkit/release` and `devkit-dev` CLI binary) over `systemd` (`dev-stands.slice`) without hand-written unit files ([systemd-migration.md](../../docs/architecture/systemd-migration.md)).
+  - Provides `explain`, `apply`, `up`, `down`, `restart`, `status`, `logs`, and `remove` with automatic config discovery (`devkit.dev.ts`), `[X-StitchDevKit-DevStand]` ownership fencing across all mutations and lifecycle commands, `O_NOFOLLOW` and `envFile`/`executable` symlink checks, wave-ordered start/stop, locked `release-memory.json` sync, `outside-queue.json` cgroup verification (`dev.slice/dev-stands.slice`), and runnable example `examples/bun-dev-stand.ts`.
+
+#### Role presets, profiles, dependencies, and defaults
+
+- Add composable role presets (`bunApiRole`, `nextAppRole`, `telegramBotRole`), deploy profile auto-resolution, per-role selective `componentGraph`, and PM2 releases without `ecosystem.config.cjs` ([managed-application-runtime.md](../../docs/architecture/managed-application-runtime.md)).
+  - Exports `loadReleaseProfile` and `resolveReleaseProfilePath`, adds `devkit-release --profile/--env` (preserved across `devkit-run` re-entry in `runner-run-place.ts`), and supports both `pm2` and `systemd` supervisors.
+- Add `createPrismaMigrationAdapter` and `DEFAULT_PRISMA_UNSAFE_SQL_PATTERN` to `stitchdevkit/release/adapters` ([migration-safety.md](../../docs/architecture/migration-safety.md)).
+  - Infers `migrationsRoot` from `schema`, invokes `bun x --no-install prisma migrate status`, validates `databaseUrlEnv` fail-closed, strictly parses unapplied migration blocks, rejects failed/diverged states, and updates `examples/bun-pm2-prisma-nextjs-release.ts`.
+- Make `.devkit/gate.json` optional in `devkit-verify --gate .`, `devkit-doctor`, and `consumer-update` via `resolveConsumerGateDeclaration` ([consumer-accountability.md](../../docs/architecture/consumer-accountability.md)).
+  - Derives a deterministic wave gate from `package.json` (`db:generate` → parallel `check` + `lint` + deduplicated `bun devkit-quality check` for non-minimal `.passport.json` → `test` → `build`) when `.devkit/gate.json` is absent while keeping an explicit `.devkit/gate.json` authoritative and fail-closed.
+- Add the built-in `devkit-deps upgrade` CLI (`--dry-run`, `--json`, `--cwd`) and declarative `.passport.json` dependency pins (`rules.dependencies.pin`) validated by `devkit-quality check` and `devkit-doctor` ([passport.md](../../docs/architecture/passport.md)).
+  - Supports both workspace monorepos and single-package repositories, skips prerelease and deprecated registry versions, preserves range prefixes and exact `stitchdevkit` pins, leaves `peerDependencies` untouched, verifies `bun outdated` stdout, and enforces `realpath` workspace containment.
+
+### Fixed
+
+- Cache parsed `node-release-observation/index.json` state by `lstat` fingerprints in `node-read-service` and bound retained index size to 4 MiB ([release-observation.md](../../docs/architecture/release-observation.md)).
+  - Adds a single-lock `reconcileAndRead` path, replaces double `JSON.stringify` diffing with explicit mutation tracking across all state write sites, and cleans up expired `source-evidence` files when byte retention trims old records.
+- Propagate declared `releaseContent`, `releaseIntent`, `actor`, and `attemptNumber` from sibling runs into `github-release` entries in `publication-coordination/v1` ([release-observation.md](../../docs/architecture/release-observation.md)).
+  - Inherits metadata from both `verified` and still-`running` siblings of the same `(projectId, packageName, sha, version)`, folds enriched payloads into `transitionKey` to prevent evidence collisions on retries, and prevents `runs-read` tail folds from downgrading declared content or known actors.
+- Eliminate macOS LaunchServices `DEAD` bundle leaks across `prepareDesktopUpdate`, `host-apps/macos-bundle`, and `desktop-dev/bundle-swap`.
+  - Unpacks temporary desktop archives under `unpacked.noindex` with `forgetUnpackedBundles` cleanup, moves `StitchDevKit.app` staging to `~/Library/Caches` via `replaceAppBundle`, and calls `forgetRegistration` before removing displaced dev bundles with `STITCHKIT_DISABLE_HOST_LSREGISTER=1` test isolation.
+- Include declared `deployment-roots.json` entries and `accepted: true` checkpoints in `readNodeTargets` (`node-targets-read`) before first activation ([release-observation.md](../../docs/architecture/release-observation.md)).
+  - Emits `targets: []` and the declared `repositoryId` from `release-content/v1` so early pre-activate deployment failures are recognized by owner lineage readers rather than quarantined.
+- Add `adoptedRuntimeStatePaths` to `PredecessorStopPolicyAdoptionSchema` for legacy Next.js PM2 predecessors and improve `deploy verify` failure diagnostics ([runtime-generation.md](../../docs/architecture/runtime-generation.md)).
+  - Verifies adopted runtime state paths cryptographically during predecessor transition, adds a non-blocking `nextjs-runtime-contract` warning check to `devkit-doctor` and `release:check`, and correlates `--invocation-id` so `deploy` prints clear one-line verification failure reasons.
+
 ## 0.306.3 — 2026-12-06
 
 Allows static file targets from served parts in hybrid managed releases and recognizes library release declarations in devkit-doctor.

@@ -232,6 +232,33 @@ export type {
   DesktopStepResult,
   DesktopStepRunner,
 } from './desktop/desktop-release-steps.ts';
+export {
+  type DevStandCommand,
+  DevStandCommandSchema,
+  type DevStandDeclaration,
+  type DevStandDeclarationInput,
+  DevStandDeclarationSchema,
+  type DevStandMemoryPause,
+  DevStandMemoryPauseSchema,
+  type DevStandReadiness,
+  DevStandReadinessSchema,
+  type DevStandRefusalCode,
+  type DevStandRole,
+  DevStandRoleSchema,
+  DevStandRunnerRefusal,
+  defineDevStand,
+  resolveDevStandRoleUnit,
+} from './dev-stand/contract.ts';
+export {
+  type DevStandOwnershipRecord,
+  parseDevStandOwnership,
+  type RenderDevStandPlanInput,
+  type RenderedDevStandPlan,
+  type RenderedDevStandSlice,
+  type RenderedDevStandUnit,
+  renderDevStandPlan,
+  renderDevStandSlice,
+} from './dev-stand/render.ts';
 export type { MigrationSafetyEvidence } from './engine/database-evidence-schema.ts';
 export { MigrationSafetyEvidenceSchema } from './engine/database-evidence-schema.ts';
 export { readPrivateRuntimeEnvironment } from './engine/env.ts';
@@ -263,6 +290,17 @@ export {
   adoptManagedApplicationRelease,
   defineManagedApplicationRelease,
 } from './managed-application/managed-application-release.ts';
+export {
+  type BunApiRoleInput,
+  BunApiRoleInputSchema,
+  bunApiRole,
+  type NextAppRoleInput,
+  NextAppRoleInputSchema,
+  nextAppRole,
+  type TelegramBotRoleInput,
+  TelegramBotRoleInputSchema,
+  telegramBotRole,
+} from './managed-application/role-presets.ts';
 export { type HeldNodeRun, heldNodeRun } from './node/held-run.ts';
 export type {
   NodeReleaseSourceEvidence,
@@ -564,6 +602,21 @@ export {
   stopRunEnvelopeScope,
 } from './run/envelope-stop.ts';
 export { deployProject, resolveRequestedPlan } from './runner/auto-deploy.ts';
+export {
+  getActiveReleaseProfileContext,
+  type LoadReleaseProfileOptions,
+  loadReleaseProfile,
+  type ReleaseDeployProfile,
+  ReleaseDeployProfileSchema,
+  type ReleaseProfileContext,
+  ReleaseProfileError,
+  type ReleaseProfileErrorCode,
+  type ResolveReleaseProfileOptions,
+  releaseProfileEnvVarName,
+  resolveReleaseProfilePath,
+  setActiveReleaseProfileContext,
+  withReleaseProfileContext,
+} from './runner/release-profile.ts';
 export { createPm2RuntimeAdapter } from './runtime/driver/pm2-driver.ts';
 export { createRuntimeGeneration } from './runtime/generation.ts';
 export type { RuntimeGeneration } from './runtime/generation-contract.ts';

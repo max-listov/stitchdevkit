@@ -1,6 +1,14 @@
 import { randomUUID } from 'node:crypto';
-import { rename, rm } from 'node:fs/promises';
+import { rm } from 'node:fs/promises';
 import path from 'node:path';
+import {
+  forgetRegistration,
+  MacosBundleInstallError,
+  type MacosCommandRunner,
+  registerBundle,
+  replaceAppBundle,
+  swapDirectoriesDarwin,
+} from 'stitchkit/service-host/macos';
 import {
   canonicalDigest,
   commandText,
@@ -11,7 +19,6 @@ import {
   runFiniteCommand,
   writeFileExactMode,
 } from '../../../../src/index.ts';
-import { loadOnDemand } from '../../../../src/load-on-demand.ts';
 import { loadAdjustedTimeoutMs } from '../../node/update/load-budget.ts';
 import {
   discoverSigningIdentity,
@@ -32,11 +39,9 @@ import {
   devkitBundlePaths,
 } from './paths.ts';
 
-const LSREGISTER_PATH =
-  '/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister';
 const PLUTIL_PATH = '/usr/bin/plutil';
-/** What a bundle being built, or one swapped out, is called beside the installed one; Spotlight skips `.noindex`. */
-const BUNDLE_STAGING_SUFFIX = '.install.noindex';
+/** Legacy staging suffix written inside `~/Applications` by earlier DevKit versions. */
+const LEGACY_BUNDLE_STAGING_SUFFIX = '.install.noindex';
 const TOOL_TIMEOUT_MS = 30_000;
 const TOOL_TIMEOUT_MAX_MS = 120_000;
 const TOOL_OUTPUT_MAX_BYTES = 512 * 1024;
@@ -44,8 +49,6 @@ const TOOL_OUTPUT_MAX_BYTES = 512 * 1024;
 function toolTimeoutMs(): number {
   return loadAdjustedTimeoutMs(TOOL_TIMEOUT_MS, { maxMs: TOOL_TIMEOUT_MAX_MS });
 }
-const DARWIN_AT_FDCWD = -2;
-const DARWIN_RENAME_SWAP = 0x00000002;
 
 interface BundleInfoRecord {
   CFBundleDevelopmentRegion: string;
@@ -162,75 +165,24 @@ function readBundleDigestFromPlist(plistXml: string): string | null {
   return match?.[1] ?? null;
 }
 
-type RenameAtxFn = (
-  fromFd: number,
-  fromPath: Buffer,
-  toFd: number,
-  toPath: Buffer,
-  flags: number,
-) => number;
-
-let loadedRenameAtx: Promise<RenameAtxFn> | undefined;
-
-async function darwinRenameAtx(): Promise<RenameAtxFn> {
-  loadedRenameAtx ??= (async () => {
-    if (process.platform !== 'darwin') {
-      throw new MacosBundleError(
-        'macos-bundle-requires-darwin',
-        'renameatx_np(RENAME_SWAP) is only available on macOS',
-      );
-    }
-    const { dlopen, FFIType } = await loadOnDemand(() => import('bun:ffi'));
-    const lib = dlopen('libSystem.B.dylib', {
-      renameatx_np: {
-        args: [FFIType.i32, FFIType.cstring, FFIType.i32, FFIType.cstring, FFIType.u32],
-        returns: FFIType.i32,
-      },
-    });
-    return lib.symbols.renameatx_np;
-  })();
-  return loadedRenameAtx;
-}
-
-/** Atomically exchanges two paths on macOS via `renameatx_np(..., RENAME_SWAP)`. */
-async function swapDirectoriesAtomic(
-  stagingPath: string,
-  targetPath: string,
-): Promise<void> {
-  const renameatx = await darwinRenameAtx();
-  const rc = renameatx(
-    DARWIN_AT_FDCWD,
-    Buffer.from(`${stagingPath}\0`, 'utf8'),
-    DARWIN_AT_FDCWD,
-    Buffer.from(`${targetPath}\0`, 'utf8'),
-    DARWIN_RENAME_SWAP,
-  );
-  if (rc !== 0) {
-    throw new MacosBundleError(
-      'bundle-swap-failed',
-      `renameatx_np(RENAME_SWAP) failed between ${stagingPath} and ${targetPath} (rc=${rc})`,
-    );
-  }
-}
-
-async function registerWithLaunchServices(
-  bundlePath: string,
-  run: typeof runFiniteCommand,
-): Promise<void> {
-  const registered = await run({
-    argv: [LSREGISTER_PATH, '-f', bundlePath],
-    environment: 'ambient',
-    descendants: 'terminate-after-leader',
-    output: { capture: { maxBytes: TOOL_OUTPUT_MAX_BYTES } },
-    timeoutMs: toolTimeoutMs(),
-  });
-  if (registered.exitCode !== 0) {
-    throw new MacosBundleError(
-      'lsregister-failed',
-      commandText(registered, 'stderr', { trim: true }) ||
-        `lsregister exited ${registered.exitCode ?? 'signal'}`,
-    );
-  }
+function createBundleMacosRunner(run: typeof runFiniteCommand): MacosCommandRunner {
+  return {
+    async runCommand(executable, args, options) {
+      const result = await run({
+        argv: [executable, ...args],
+        environment: 'ambient',
+        descendants: 'terminate-after-leader',
+        output: { capture: { maxBytes: TOOL_OUTPUT_MAX_BYTES } },
+        timeoutMs: options?.timeoutMs ?? toolTimeoutMs(),
+        ...(options?.cwd ? { cwd: options.cwd } : {}),
+      });
+      return {
+        exitCode: result.exitCode ?? 1,
+        stdout: commandText(result, 'stdout', { trim: false }),
+        stderr: commandText(result, 'stderr', { trim: false }),
+      };
+    },
+  };
 }
 
 /**
@@ -239,9 +191,10 @@ async function registerWithLaunchServices(
  *
  * Idempotent by default: when the installed bundle already matches the current spec digest
  * and passes `verifySignedBundle`, returns `state: 'current'` without rebuilding or changing
- * `CDHash`. When `force` is set or the bundle is missing/stale/invalid, stages into a
- * `*.install.noindex` directory, verifies before and after atomic `renameatx_np(RENAME_SWAP)`
- * with rollback on failure, and registers with `lsregister -f`.
+ * `CDHash`. When `force` is set or the bundle is missing/stale/invalid, delegates staging
+ * outside LaunchServices-watched `~/Applications`, pre/post-swap verification, Darwin N-API
+ * `renameatx_np(RENAME_SWAP)` exchange, rollback with `RECOVERY` markers, and ordered
+ * `lsregister -u`/`-f` registration to `stitchkit/service-host/macos`.
  */
 export async function ensureSignedBundle(
   input: EnsureSignedBundleInput,
@@ -258,7 +211,8 @@ export async function ensureSignedBundle(
     ...(input.env !== undefined ? { env: input.env } : {}),
   });
   const run = input.run ?? runFiniteCommand;
-  const swap = input.swapDirectories ?? swapDirectoriesAtomic;
+  const swap = input.swapDirectories ?? swapDirectoriesDarwin;
+  const macosRunner = createBundleMacosRunner(run);
   const paths = devkitBundlePaths(input.homeDirectory);
   const expectedDigest = bundleSpecDigest();
 
@@ -300,84 +254,101 @@ export async function ensureSignedBundle(
     }));
 
   const applicationsDir = path.dirname(paths.bundlePath);
+  const cachesDir = path.join(input.homeDirectory, 'Library', 'Caches');
   await mkdirExactMode(applicationsDir, { mode: 0o755, recursive: true });
-  const stagingPath = path.join(
-    applicationsDir,
-    `.${path.basename(paths.bundlePath)}.${randomUUID()}${BUNDLE_STAGING_SUFFIX}`,
-  );
-  const stagedContents = path.join(stagingPath, 'Contents');
-  const stagedMacOs = path.join(stagedContents, 'MacOS');
-  const stagedResources = path.join(stagedContents, 'Resources');
-  const stagedExecutable = path.join(stagedMacOs, DEVKIT_BUNDLE_EXECUTABLE);
-  const stagedIcon = path.join(stagedResources, `${DEVKIT_BUNDLE_ICON_NAME}.icns`);
-  const stagedInfoPlist = path.join(stagedContents, 'Info.plist');
+  await mkdirExactMode(cachesDir, { mode: 0o700, recursive: true });
 
-  await mkdirExactMode(stagedMacOs, { mode: 0o755, recursive: true });
-  await mkdirExactMode(stagedResources, { mode: 0o755, recursive: true });
-
-  let swapped = false;
-  let installedFresh = false;
   try {
-    await compileLauncherBinary({
-      outputPath: stagedExecutable,
-      ...(input.allowNonLaunchd ? { allowNonLaunchd: true } : {}),
-      ...(input.compiler ? { compiler: input.compiler } : {}),
-      run,
-    });
-    await writeAppIconIcns(stagedIcon);
-    await writeBundleInfoPlist({
-      infoPlistPath: stagedInfoPlist,
-      info: buildBundleInfoRecord(expectedDigest),
-      run,
-    });
-    await signBundle({
-      bundlePath: stagingPath,
-      identity,
-      identifier: DEVKIT_BUNDLE_IDENTIFIER,
-      run,
-    });
-
-    const preVerify = await verifySignedBundle({
-      bundlePath: stagingPath,
-      expectedIdentifier: DEVKIT_BUNDLE_IDENTIFIER,
-      expectedIdentity: identity,
-      run,
-    });
-    if (!preVerify.ok) {
-      throw new MacosBundleError(
-        'codesign-verify-failed',
-        `pre-swap verification failed (${preVerify.reason}): ${preVerify.detail}`,
-      );
-    }
-
-    const existed = (await lstatOrNull(paths.bundlePath)) !== null;
-    if (existed) {
-      await swap(stagingPath, paths.bundlePath);
-      swapped = true;
-    } else {
-      await rename(stagingPath, paths.bundlePath);
-      installedFresh = true;
-    }
-
-    const postVerify = await verifySignedBundle({
+    const replaced = await replaceAppBundle({
       bundlePath: paths.bundlePath,
-      expectedIdentifier: DEVKIT_BUNDLE_IDENTIFIER,
-      expectedIdentity: identity,
-      run,
+      bundleIdentifier: DEVKIT_BUNDLE_IDENTIFIER,
+      staging: {
+        watchedDirs: [applicationsDir, '/Applications'],
+        cachesDir,
+      },
+      adapter: {
+        swapDirectories: swap,
+        async registerBundle(bundlePath) {
+          try {
+            await registerBundle({
+              bundlePath,
+              timeoutMs: toolTimeoutMs(),
+              runner: macosRunner,
+            });
+          } catch (cause) {
+            throw new MacosBundleError(
+              'lsregister-failed',
+              cause instanceof Error ? cause.message : String(cause),
+              { cause },
+            );
+          }
+        },
+        async forgetRegistration(bundlePath) {
+          await forgetRegistration({
+            bundlePath,
+            timeoutMs: toolTimeoutMs(),
+            runner: macosRunner,
+          });
+        },
+      },
+      async stage(stagedAppPath) {
+        const stagedContents = path.join(stagedAppPath, 'Contents');
+        const stagedMacOs = path.join(stagedContents, 'MacOS');
+        const stagedResources = path.join(stagedContents, 'Resources');
+        const stagedExecutable = path.join(stagedMacOs, DEVKIT_BUNDLE_EXECUTABLE);
+        const stagedIcon = path.join(stagedResources, `${DEVKIT_BUNDLE_ICON_NAME}.icns`);
+        const stagedInfoPlist = path.join(stagedContents, 'Info.plist');
+
+        await mkdirExactMode(stagedMacOs, { mode: 0o755, recursive: true });
+        await mkdirExactMode(stagedResources, { mode: 0o755, recursive: true });
+        await compileLauncherBinary({
+          outputPath: stagedExecutable,
+          ...(input.allowNonLaunchd ? { allowNonLaunchd: true } : {}),
+          ...(input.compiler ? { compiler: input.compiler } : {}),
+          run,
+        });
+        await writeAppIconIcns(stagedIcon);
+        await writeBundleInfoPlist({
+          infoPlistPath: stagedInfoPlist,
+          info: buildBundleInfoRecord(expectedDigest),
+          run,
+        });
+        await signBundle({
+          bundlePath: stagedAppPath,
+          identity,
+          identifier: DEVKIT_BUNDLE_IDENTIFIER,
+          run,
+        });
+      },
+      async verify(appPath, phase) {
+        const checked = await verifySignedBundle({
+          bundlePath: appPath,
+          expectedIdentifier: DEVKIT_BUNDLE_IDENTIFIER,
+          expectedIdentity: identity,
+          run,
+        });
+        if (!checked.ok) {
+          throw new MacosBundleError(
+            'codesign-verify-failed',
+            `${phase} verification failed (${checked.reason}): ${checked.detail}`,
+          );
+        }
+        return checked;
+      },
     });
-    if (!postVerify.ok) {
+    const postVerify = replaced.verified;
+    if (!postVerify) {
       throw new MacosBundleError(
         'codesign-verify-failed',
-        `post-swap verification failed (${postVerify.reason}): ${postVerify.detail}`,
+        `post-swap verification returned no signature for ${paths.bundlePath}`,
       );
     }
 
-    await registerWithLaunchServices(paths.bundlePath, run);
-
-    /* Installed, verified and registered: from here nothing is rolled back, and what is left is tidying. */
-    swapped = false;
-    installedFresh = false;
-    await removeBundleStagings(applicationsDir, path.basename(paths.bundlePath));
+    await removeLegacyApplicationsStagings(
+      applicationsDir,
+      path.basename(paths.bundlePath),
+      macosRunner,
+    );
 
     return {
       state: 'installed',
@@ -389,51 +360,52 @@ export async function ensureSignedBundle(
       cdHash: postVerify.cdHash,
     };
   } catch (error) {
-    if (swapped) {
-      try {
-        await swap(stagingPath, paths.bundlePath);
-      } catch (rollbackError) {
-        /* The bundle that worked is in the staging directory and is left there for the operator. */
+    if (error instanceof MacosBundleError) throw error;
+    if (error instanceof MacosBundleInstallError) {
+      if (error.code === 'ROLLBACK_FAILED') {
+        const preservedDetail = error.preservedPreviousBundlePath
+          ? `; previous bundle kept at ${error.preservedPreviousBundlePath}`
+          : '';
         throw new MacosBundleError(
           'bundle-rollback-failed',
-          `the bundle was not installed (${error instanceof Error ? error.message : String(error)}) and the one before it could not be put back: it is kept at ${stagingPath}`,
-          {
-            cause: new AggregateError([error, rollbackError], undefined, {
-              cause: error,
-            }),
-          },
+          `${error.message}${preservedDetail}`,
+          { cause: error },
         );
       }
-    } else if (installedFresh) {
-      // tolerates: cleanup of a failed fresh bundle cannot override the primary error.
-      await rm(paths.bundlePath, { recursive: true, force: true }).catch(() => undefined);
+      if (error.cause instanceof MacosBundleError) throw error.cause;
+      if (error.code === 'SWAP_FAILED') {
+        throw new MacosBundleError('bundle-swap-failed', error.message, { cause: error });
+      }
     }
-    // tolerates: staging cleanup failure cannot override the primary error.
-    await rm(stagingPath, { recursive: true, force: true }).catch(() => undefined);
     throw error;
   }
 }
 
 /**
- * Removes every staging directory beside an installed bundle: the one this installation swapped
- * out, and any an earlier one left when its tidying or its rollback failed.
- *
- * It runs only after an installation is complete, so a bundle kept in staging by a failed
- * rollback stays until a later installation has put a working bundle in its place.
+ * Removes legacy `.<bundleName>.*.install.noindex` directories left beside the installed
+ * bundle by earlier DevKit versions, unregistering each from LaunchServices before removal.
  */
-async function removeBundleStagings(
+async function removeLegacyApplicationsStagings(
   applicationsDir: string,
   bundleName: string,
+  runner: MacosCommandRunner,
 ): Promise<void> {
   const entries = await readDirentsOrEmpty(applicationsDir);
   for (const entry of entries) {
     if (
       !entry.name.startsWith(`.${bundleName}.`) ||
-      !entry.name.endsWith(BUNDLE_STAGING_SUFFIX)
+      !entry.name.endsWith(LEGACY_BUNDLE_STAGING_SUFFIX)
     )
       continue;
+    const legacyPath = path.join(applicationsDir, entry.name);
+    // tolerates: legacy staging cleanup is best-effort after the replacement bundle is live.
+    await forgetRegistration({
+      bundlePath: legacyPath,
+      timeoutMs: toolTimeoutMs(),
+      runner,
+    }).catch(() => undefined);
     // tolerates: a staging directory that cannot be removed now; the next installation removes it.
-    await rm(path.join(applicationsDir, entry.name), {
+    await rm(legacyPath, {
       recursive: true,
       force: true,
     }).catch(() => undefined);

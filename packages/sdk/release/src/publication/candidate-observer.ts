@@ -28,6 +28,7 @@ import {
   transitionFor,
 } from './candidate-verdict.ts';
 import { appendPublicationEvent } from './observation.ts';
+import { enrichCoordinationMetadata } from './sibling-metadata.ts';
 
 export interface PublicationAuthorityObserver {
   observe(
@@ -48,6 +49,10 @@ export function publicationCandidateIntentDigest(
     policy: declaration.policy,
     ...(declaration.releaseContent ? { releaseContent: declaration.releaseContent } : {}),
     ...(declaration.releaseIntent ? { releaseIntent: declaration.releaseIntent } : {}),
+    ...(declaration.actor ? { actor: declaration.actor } : {}),
+    ...(declaration.attemptNumber !== undefined
+      ? { attemptNumber: declaration.attemptNumber }
+      : {}),
   });
 }
 
@@ -119,6 +124,11 @@ export async function appendPublicationCoordination(input: {
   };
 }): Promise<void> {
   const transition = input.transition ?? transitionFor(input.coordination);
+  const metadata = await enrichCoordinationMetadata({
+    root: input.root,
+    declaration: input.declaration,
+    transitionKey: input.transitionKey,
+  });
   await appendPublicationEvent({
     root: input.root,
     run: {
@@ -128,11 +138,11 @@ export async function appendPublicationCoordination(input: {
       version: input.declaration.version,
       tag: input.declaration.tag,
       plannedStages: ['intent', 'ci', 'publish'],
-      ...(input.declaration.releaseContent
-        ? { releaseContent: input.declaration.releaseContent }
-        : {}),
-      ...(input.declaration.releaseIntent
-        ? { releaseIntent: input.declaration.releaseIntent }
+      ...(metadata.releaseContent ? { releaseContent: metadata.releaseContent } : {}),
+      ...(metadata.releaseIntent ? { releaseIntent: metadata.releaseIntent } : {}),
+      ...(metadata.actor ? { actor: metadata.actor } : {}),
+      ...(metadata.attemptNumber !== undefined
+        ? { attemptNumber: metadata.attemptNumber }
         : {}),
       evidence: {
         ci: input.coordination.ci.url,
@@ -145,7 +155,7 @@ export async function appendPublicationCoordination(input: {
       state: transition.state,
       transitionOrdinal: transition.ordinal,
       occurredAt: input.coordination.health.observedAt,
-      transitionKey: input.transitionKey,
+      transitionKey: metadata.transitionKey,
     },
   });
 }

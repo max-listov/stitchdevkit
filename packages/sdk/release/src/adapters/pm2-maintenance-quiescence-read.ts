@@ -11,12 +11,14 @@ import {
 } from '../supervisor/pm2-maintenance-quiescence-contract.ts';
 import { readApps, snapshots } from './pm2-inspection.ts';
 import { assertPm2ManagerIdentity } from './pm2-manager-identity.ts';
-import { readAuthenticatedPm2PredecessorBinding } from './pm2-predecessor-binding.ts';
 import { assertPm2PredecessorResourcesStillReleased } from './pm2-predecessor-resources.ts';
 import { verifyPm2PredecessorStopTimeouts } from './pm2-predecessor-stop-timeout.ts';
 import { pm2ResourceClosureOwner } from './pm2-resource-owner.ts';
 import { parsePm2StopRow, stopInstanceDigest } from './pm2-stop-instance.ts';
-import { resolvePm2StopPolicies } from './pm2-stop-policy.ts';
+import {
+  readAuthenticatedPm2PredecessorForContext,
+  resolvePm2StopPolicies,
+} from './pm2-stop-policy.ts';
 
 function assertQuiescenceContext(
   context: ReleaseProcessContext,
@@ -54,7 +56,11 @@ export async function assertPm2QuiescedEntry(
   const generation = entry.snapshot.runtimeGeneration;
   if (!generation)
     throw new Error(`pm2-maintenance-quiescence-generation-missing: ${name}`);
-  const binding = await readAuthenticatedPm2PredecessorBinding(name, generation);
+  const binding = await readAuthenticatedPm2PredecessorForContext(
+    context,
+    name,
+    generation,
+  );
   if (canonicalJson(binding) !== canonicalJson(entry.binding))
     throw new Error(`pm2-maintenance-quiescence-binding-changed: ${name}`);
   const policies = await resolvePm2StopPolicies({
@@ -112,7 +118,11 @@ export async function assertPm2MaintenanceQuiesced(
       !snapshot.runtimeGeneration
     )
       throw new Error(`pm2-maintenance-predecessor-unproven: ${name}`);
-    await readAuthenticatedPm2PredecessorBinding(name, snapshot.runtimeGeneration);
+    await readAuthenticatedPm2PredecessorForContext(
+      context,
+      name,
+      snapshot.runtimeGeneration,
+    );
   }
   await resolvePm2StopPolicies({ context, names: remaining, snapshots: observed });
   await verifyPm2PredecessorStopTimeouts({

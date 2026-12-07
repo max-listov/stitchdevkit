@@ -270,7 +270,7 @@ export async function readObservationPage(input: {
       ) > pageLimit
     )
       break;
-    selected.push(NodeReleaseObservationEventSchema.parse(event));
+    selected.push(event);
     recordBytes += entryBytes;
     nextCursor = cursor;
   }

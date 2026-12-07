@@ -575,4 +575,76 @@ describe('owned PM2 target-binding handoff', () => {
     expect(processActivationFailureRequiresRollback(error)).toBeTrue();
     expect(cleaned).toBeFalse();
   });
+
+  test('routes traffic back to candidate before cleanupFinal on final failure, calls cleanupFinal once, skips switchCurrent on sameRelease, and records oldProcessStops only for mutated processes', async () => {
+    let route: 'previous' | 'candidate' | 'final' = 'previous';
+    const order: string[] = [];
+    let cleanupFinalCalls = 0;
+    let switchCurrentCalls = 0;
+    const input = mixedActivation('selective');
+    input.sameRelease = true;
+    input.switchCurrent = async () => {
+      switchCurrentCalls += 1;
+    };
+    const handoff = createPm2TargetBindingHandoff({
+      async startCandidate() {},
+      async inspectCandidate(context) {
+        return targetSnapshots(context.activation, 10);
+      },
+      async assertCandidateReady() {},
+      async switchTrafficToCandidate() {
+        route = 'candidate';
+        order.push('switchTrafficToCandidate');
+      },
+      async observeTraffic() {
+        return route;
+      },
+      async assertServing(_context, generation) {
+        order.push(`assertServing:${generation}`);
+        if (generation === 'final') {
+          throw new Error('final serving regression');
+        }
+      },
+      async stopPrevious() {},
+      async restorePrevious() {
+        order.push('restorePrevious');
+      },
+      async inspectPrevious(context) {
+        return context.activation.before;
+      },
+      async assertPreviousReady() {},
+      async startFinal() {},
+      async inspectFinal(context) {
+        return targetSnapshots(context.activation, 20);
+      },
+      async assertFinalReady() {},
+      async switchTrafficToFinal() {
+        route = 'final';
+        order.push('switchTrafficToFinal');
+      },
+      async restoreTraffic() {
+        route = 'previous';
+        order.push('restoreTraffic');
+      },
+      async cleanupCandidate() {
+        order.push('cleanupCandidate');
+      },
+      async cleanupFinal() {
+        cleanupFinalCalls += 1;
+        order.push(`cleanupFinal:${route}`);
+      },
+    });
+    const error = await handoff(processContext, input).catch((cause) => cause);
+    const failure = activationFailure(error);
+    expect(failure.result.servingGeneration).toBe('previous');
+    expect(switchCurrentCalls).toBe(0);
+    expect(cleanupFinalCalls).toBe(1);
+    expect(Object.keys(failure.result.timeline?.oldProcessStops ?? {})).toEqual([
+      'service',
+    ]);
+    expect(order).toContain('cleanupFinal:candidate');
+    expect(order.lastIndexOf('switchTrafficToCandidate')).toBeLessThan(
+      order.indexOf('cleanupFinal:candidate'),
+    );
+  });
 });

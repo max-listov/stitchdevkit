@@ -12,7 +12,6 @@ import type { RuntimeGeneration } from '../runtime/generation-contract.ts';
 import { readRuntimeGeneration } from '../runtime/generation-read.ts';
 import type { Pm2App } from './pm2-definition.ts';
 import { readApps } from './pm2-inspection.ts';
-import { readAuthenticatedPm2PredecessorBinding } from './pm2-predecessor-binding.ts';
 import {
   type Pm2StopRow,
   pm2StopRowReleaseRoot,
@@ -20,6 +19,7 @@ import {
   safeParsePm2StopRow,
   stopInstanceDigest,
 } from './pm2-stop-instance.ts';
+import { readAuthenticatedPm2PredecessorForContext } from './pm2-stop-policy.ts';
 
 type StopWindow = Pick<RuntimeGeneration['process'], 'stopTimeoutMs'>;
 
@@ -128,7 +128,7 @@ export async function verifyPm2PredecessorStopTimeouts(input: {
       if ((await realpath(row.pm2_env.pm_cwd)) !== (await realpath(generation.boot.cwd)))
         throw new Error('Predecessor cwd differs');
       if (generation.sha !== input.context.sha)
-        await readAuthenticatedPm2PredecessorBinding(name, generation);
+        await readAuthenticatedPm2PredecessorForContext(input.context, name, generation);
       const observation = await observeProcessInstance(row.pid);
       if (observation.state !== 'observed')
         throw new Error('Native process instance unavailable', {

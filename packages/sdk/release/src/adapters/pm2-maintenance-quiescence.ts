@@ -28,7 +28,6 @@ import {
   maintenanceInstance,
   readPm2ManagerIdentity,
 } from './pm2-manager-identity.ts';
-import { readAuthenticatedPm2PredecessorBinding } from './pm2-predecessor-binding.ts';
 import {
   assertPm2PredecessorResourcesReleased,
   capturePm2PredecessorResources,
@@ -48,7 +47,10 @@ import {
   stopInstanceDigest,
 } from './pm2-stop-instance.ts';
 import { capturePm2StopLog } from './pm2-stop-log.ts';
-import { resolvePm2StopPolicies } from './pm2-stop-policy.ts';
+import {
+  readAuthenticatedPm2PredecessorForContext,
+  resolvePm2StopPolicies,
+} from './pm2-stop-policy.ts';
 import { preparePm2WireServices } from './pm2-wire-services.ts';
 
 type AdmitInput = Parameters<
@@ -71,7 +73,7 @@ interface Pm2MaintenanceAdmission {
   /** Each predecessor's binding, authenticated once: the stop hashes its trees no more. */
   bindings: Map<
     string,
-    Awaited<ReturnType<typeof readAuthenticatedPm2PredecessorBinding>>
+    Awaited<ReturnType<typeof readAuthenticatedPm2PredecessorForContext>>
   >;
   capabilityId: string;
 }
@@ -133,7 +135,10 @@ export async function admitPm2Maintenance(
       generation.stateRoot !== context.stateRoot
     )
       throw new Error(`pm2-maintenance-predecessor-unproven: ${name}`);
-    bindings.set(name, await readAuthenticatedPm2PredecessorBinding(name, generation));
+    bindings.set(
+      name,
+      await readAuthenticatedPm2PredecessorForContext(context, name, generation),
+    );
   }
   const policies = await resolvePm2StopPolicies({
     context,

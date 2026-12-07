@@ -16,8 +16,9 @@ async function machineListDrift() {
 }
 
 /**
- * A list that names a stand PM2 does not hold is not green: the entry frees nothing, and the
- * person who reads it believes it does. Apps the list does not name are said and judged no worse.
+ * A list that names a stand the declared supervisor does not hold is not green: the entry frees
+ * nothing, and the person who reads it believes it does. Unlisted stands are said and judged no
+ * worse.
  *
  * Stands a release paused and never returned are started here too, so a status read after an
  * interrupted release brings them back without waiting for the next release. Only the release
@@ -48,7 +49,7 @@ export async function releaseMemoryLine(
     return {
       subject: 'release memory',
       state: 'unknown',
-      detail: 'read as root: PM2 stands and their pause records are root-owned',
+      detail: 'read as root: development stands and their pause records are root-owned',
     };
   const records = input.records === undefined ? await nodePauseRecords() : input.records;
   if (records === null)

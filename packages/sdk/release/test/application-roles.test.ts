@@ -458,16 +458,32 @@ describe('what a set of roles cannot be', () => {
     ]);
   });
 
-  test('a role under PM2 cannot declare launcher args', () => {
+  test('a role under PM2 allows non-port args and refuses port-like args when portEnvironmentName is set', () => {
+    expect(
+      applicationRoleRefusals({
+        roles: [{ id: 'web', entrypoint: 'build-output/web.js', args: ['production'] }],
+        outputs: ['build-output'],
+        supervision: 'pm2',
+        routeTargetIds: [],
+      }),
+    ).toEqual([]);
+
     const refusals = applicationRoleRefusals({
-      roles: [{ id: 'web', entrypoint: 'build-output/web.js', args: ['production'] }],
+      roles: [
+        {
+          id: 'web',
+          entrypoint: 'build-output/web.js',
+          portEnvironmentName: 'PORT',
+          args: ['-p', '3000'],
+        },
+      ],
       outputs: ['build-output'],
       supervision: 'pm2',
       routeTargetIds: [],
     });
-    expect(refusals.map((refusal) => refusal.message)).toEqual([
-      'role web declares args under PM2, which starts the entrypoint itself: launcher arguments belong to a systemd role',
-    ]);
+    expect(refusals).toHaveLength(1);
+    expect(refusals[0]?.path).toEqual(['roles']);
+    expect(refusals[0]?.message).toContain('port');
   });
 
   test('a route pointing at no declared role is refused', () => {

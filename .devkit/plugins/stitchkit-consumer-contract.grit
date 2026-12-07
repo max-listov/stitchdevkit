@@ -41,5 +41,13 @@ or {
       }
     },
     register_diagnostic(span=$rawRequire, message=$message)
+  },
+  JsPropertyObjectMember() as $rawRenameSwap where {
+    $rawRenameSwap <: r"(?s)^['\"]?renameatx_np['\"]?\s*:.*",
+    register_diagnostic(span=$rawRenameSwap, message="Use replaceAppBundle or swapDirectoriesDarwin from stitchkit/service-host/macos instead of a handwritten renameatx_np FFI wrapper.")
+  },
+  JsStringLiteralExpression() as $rawLsregister where {
+    $rawLsregister <: r"['\"][^'\"]*LaunchServices\.framework[^'\"]*/lsregister['\"]",
+    register_diagnostic(span=$rawLsregister, message="Use forgetRegistration, forgetBuildTree or registerBundle from stitchkit/service-host/macos instead of hardcoding the LaunchServices lsregister path.")
   }
 }

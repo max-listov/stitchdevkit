@@ -1,7 +1,9 @@
 import { ambientEnvironmentWith, type runFiniteCommand } from '../../../../src/index.ts';
 import type { RuntimeTarget } from '../../contract/runtime-owner.ts';
+import { parseProperties, scalarProperty } from '../../foreign-text/systemctl.ts';
 import { hostOutputText, RUNTIME_HOST_OUTPUT_MAX_BYTES } from '../logs/host-output.ts';
 import { readSystemdJournalLog } from '../logs/journal-logs.ts';
+import { readTargetFileLog } from '../logs/target-logs.ts';
 import { RuntimeTargetLogSliceSchema } from '../owner/owner-outcomes.ts';
 import type {
   ObservedTargetListing,
@@ -18,6 +20,172 @@ import { startedAtFromTimestamp } from './start-time.ts';
 import { withPackageOwners } from './systemd-ownership.ts';
 
 type SystemdTarget = Extract<RuntimeTarget, { kind: 'systemd' }>;
+
+const FILE_STANDARD_OUTPUT_MODES = new Set(['append', 'file', 'truncate']);
+const STANDARD_OUTPUT_FILE_PREFIXES: readonly string[] = [
+  'append:',
+  'file:',
+  'truncate:',
+];
+
+function parseInlineStandardOutputFilePath(standardOutput: string): string | null {
+  for (const prefix of STANDARD_OUTPUT_FILE_PREFIXES) {
+    if (standardOutput.startsWith(prefix)) {
+      const target = standardOutput.slice(prefix.length).trim();
+      if (target.startsWith('/') && !/[\0\r\n]/.test(target)) return target;
+      return null;
+    }
+  }
+  return null;
+}
+
+function unescapeSystemdPath(raw: string): string | null {
+  const bytes: number[] = [];
+  const encoder = new TextEncoder();
+  let index = 0;
+  while (index < raw.length) {
+    const ch = raw[index];
+    if (ch === undefined) break;
+    if (ch === '%') {
+      if (raw[index + 1] !== '%') return null;
+      bytes.push(0x25);
+      index += 2;
+      continue;
+    }
+    if (ch === '\\' && index + 1 < raw.length) {
+      const next = raw[index + 1];
+      if (next === 'x' && index + 3 < raw.length) {
+        const hex = raw.slice(index + 2, index + 4);
+        if (/^[0-9a-fA-F]{2}$/.test(hex)) {
+          bytes.push(Number.parseInt(hex, 16));
+          index += 4;
+          continue;
+        }
+      }
+      const simpleEscape: Record<string, number> = {
+        '\\': 0x5c,
+        '"': 0x22,
+        "'": 0x27,
+        s: 0x20,
+        t: 0x09,
+        n: 0x0a,
+        r: 0x0d,
+      };
+      if (next !== undefined && next in simpleEscape) {
+        const escaped = simpleEscape[next];
+        if (escaped !== undefined) bytes.push(escaped);
+        index += 2;
+        continue;
+      }
+    }
+    const codePoint = raw.codePointAt(index);
+    if (codePoint === undefined) break;
+    const glyph = String.fromCodePoint(codePoint);
+    for (const byte of encoder.encode(glyph)) {
+      bytes.push(byte);
+    }
+    index += glyph.length;
+  }
+  const decoded = new TextDecoder('utf-8', { fatal: false }).decode(
+    new Uint8Array(bytes),
+  );
+  if (!decoded.startsWith('/') || /[\0\r\n]/.test(decoded)) return null;
+  return decoded;
+}
+
+function joinSystemdUnitLines(unitCat: string): string[] {
+  const lines: string[] = [];
+  let pending: string | null = null;
+  for (const rawLine of unitCat.split(/\r?\n/)) {
+    const trimmedStart = rawLine.trimStart();
+    if (trimmedStart.startsWith('#') || trimmedStart.startsWith(';')) continue;
+    const combined: string = pending === null ? rawLine : `${pending} ${rawLine}`;
+    if (combined.endsWith('\\')) {
+      pending = combined.slice(0, -1);
+    } else {
+      lines.push(combined);
+      pending = null;
+    }
+  }
+  if (pending !== null) lines.push(pending);
+  return lines;
+}
+
+function extractCatStandardOutputFilePath(unitCat: string): string | null {
+  let section: string | null = null;
+  let effective: string | null = null;
+  for (const line of joinSystemdUnitLines(unitCat)) {
+    const trimmed = line.trim();
+    if (trimmed.length === 0) continue;
+    if (trimmed.startsWith('[') && trimmed.endsWith(']')) {
+      section = trimmed.slice(1, -1).trim();
+      continue;
+    }
+    if (section !== 'Service') continue;
+    const separator = trimmed.indexOf('=');
+    if (separator < 1) continue;
+    const key = trimmed.slice(0, separator).trim();
+    if (key !== 'StandardOutput') continue;
+    effective = trimmed.slice(separator + 1).trim();
+  }
+  if (!effective) return null;
+  for (const prefix of STANDARD_OUTPUT_FILE_PREFIXES) {
+    if (effective.startsWith(prefix)) {
+      return unescapeSystemdPath(effective.slice(prefix.length).trim());
+    }
+  }
+  return null;
+}
+
+type StandardOutputResolution =
+  | { kind: 'journal' }
+  | { kind: 'file'; path: string }
+  | { kind: 'unsupported'; reason: string };
+
+async function resolveStandardOutputTarget(input: {
+  command: typeof runFiniteCommand;
+  systemctl: string;
+  domainArgs: string[];
+  unit: string;
+  standardOutput: string | undefined;
+  signal: AbortSignal;
+}): Promise<StandardOutputResolution> {
+  const value = input.standardOutput;
+  if (!value) return { kind: 'journal' };
+  if (STANDARD_OUTPUT_FILE_PREFIXES.some((prefix) => value.startsWith(prefix))) {
+    const inlinePath = parseInlineStandardOutputFilePath(value);
+    if (inlinePath !== null) return { kind: 'file', path: inlinePath };
+    return {
+      kind: 'unsupported',
+      reason: `systemd unit StandardOutput=${value} does not specify an absolute log file path`,
+    };
+  }
+  if (!FILE_STANDARD_OUTPUT_MODES.has(value)) return { kind: 'journal' };
+  const cat = await input.command({
+    argv: [input.systemctl, ...input.domainArgs, 'cat', input.unit, '--no-pager'],
+    environment: ambientEnvironmentWith({ LC_ALL: 'C', TZ: 'UTC' }),
+    descendants: 'terminate-after-leader',
+    output: { capture: { maxBytes: RUNTIME_HOST_OUTPUT_MAX_BYTES } },
+    signal: input.signal,
+  });
+  if (cat.exitCode !== 0) {
+    return {
+      kind: 'unsupported',
+      reason: `systemd file log path for StandardOutput=${value} is unavailable: ${
+        hostOutputText(cat, 'stderr').trim().slice(0, 160) || 'systemctl cat failed'
+      }`,
+    };
+  }
+  const filePath = extractCatStandardOutputFilePath(hostOutputText(cat, 'stdout'));
+  if (filePath === null) {
+    return {
+      kind: 'unsupported',
+      reason: `systemd unit reports StandardOutput=${value} but systemctl cat yielded no absolute log file path`,
+    };
+  }
+  return { kind: 'file', path: filePath };
+}
+
 export function createSystemdRuntimeAdapter(input: {
   nodeId: string;
   bootId: () => Promise<string>;
@@ -180,12 +348,68 @@ export function createSystemdRuntimeAdapter(input: {
         availableStreams: ['combined'],
       });
     }
+    const config = await input.command({
+      argv: [
+        input.systemctl ?? '/usr/bin/systemctl',
+        ...args(request.target, [
+          'show',
+          request.target.unit,
+          '--property=LogNamespace,StandardOutput',
+        ]),
+      ],
+      environment: ambientEnvironmentWith({ LC_ALL: 'C', TZ: 'UTC' }),
+      descendants: 'terminate-after-leader',
+      output: { capture: { maxBytes: RUNTIME_HOST_OUTPUT_MAX_BYTES } },
+      signal: request.signal,
+    });
+    if (config.exitCode !== 0) {
+      return RuntimeTargetLogSliceSchema.parse({
+        schema: 'runtime-target-log-slice/v1',
+        status: 'unsupported',
+        stream: request.stream,
+        reason: `systemd log configuration is unavailable: ${
+          hostOutputText(config, 'stderr').trim().slice(0, 160) || 'systemctl show failed'
+        }`,
+      });
+    }
+    const properties = parseProperties(hostOutputText(config, 'stdout'));
+    const outputTarget = await resolveStandardOutputTarget({
+      command: input.command,
+      systemctl: input.systemctl ?? '/usr/bin/systemctl',
+      domainArgs: args(request.target, []),
+      unit: request.target.unit,
+      standardOutput: scalarProperty(properties, 'StandardOutput')?.trim(),
+      signal: request.signal,
+    });
+    if (outputTarget.kind === 'unsupported') {
+      return RuntimeTargetLogSliceSchema.parse({
+        schema: 'runtime-target-log-slice/v1',
+        status: 'unsupported',
+        stream: request.stream,
+        reason: outputTarget.reason,
+      });
+    }
+    if (outputTarget.kind === 'file') {
+      return readTargetFileLog({
+        file: outputTarget.path,
+        stream: 'combined',
+        ...(request.after === undefined ? { from: 'end' } : { after: request.after }),
+        maxBytes: request.maxBytes,
+        maxLines: request.maxLines,
+        ...(request.secrets === undefined ? {} : { secrets: request.secrets }),
+        ...(request.declaredSecretNames === undefined
+          ? {}
+          : { declaredSecretNames: request.declaredSecretNames }),
+      });
+    }
+    const logNamespace = scalarProperty(properties, 'LogNamespace')?.trim();
     return readSystemdJournalLog({
       query: {
         command: input.command,
         ...(input.journalctl ? { journalctl: input.journalctl } : {}),
         domainArgs: args(request.target, []),
         unit: request.target.unit,
+        ...(logNamespace ? { namespace: logNamespace } : {}),
         signal: request.signal,
       },
       ...(request.after === undefined ? {} : { after: request.after }),

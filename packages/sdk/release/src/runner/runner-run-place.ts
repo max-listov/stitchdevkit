@@ -7,6 +7,11 @@ import { NodeRunInterruptedError, withNodeRunPlace } from '../node/run-place.ts'
 import { runNodeRunCommand } from '../node/run-place-command.ts';
 import { verifyHeldQueueRun } from '../run/held-queue-run.ts';
 import type { OperatorDeployMode } from '../transports/schemas.ts';
+import {
+  extractReleaseProfileArgs,
+  getActiveReleaseProfileContext,
+  ReleaseProfileError,
+} from './release-profile.ts';
 import { rerunArgv } from './release-runner-program.ts';
 
 /** Marks a re-executed runner invocation that already passed through node run admission. */
@@ -103,7 +108,17 @@ function isDirectCliInvocation(
   cliArgv: readonly string[],
 ): boolean {
   const command = args[0];
-  return command !== undefined && cliArgv[2] === command;
+  if (command === undefined) return false;
+  const rawCliArgs = cliArgv.slice(2);
+  let remainingArgs: readonly string[];
+  try {
+    remainingArgs = extractReleaseProfileArgs(rawCliArgs).remainingArgs;
+  } catch (error) {
+    if (!(error instanceof ReleaseProfileError)) throw error;
+    // tolerates: malformed --profile/--env flags in unrelated CLI invocations fall back to raw argv matching.
+    remainingArgs = rawCliArgs;
+  }
+  return remainingArgs[0] === command;
 }
 
 /**
@@ -148,10 +163,16 @@ export async function withRunnerNodeRunPlace(input: {
   }
   const report = input.deps?.report ?? ((line: string) => console.error(line));
   const execPath = input.deps?.execPath ?? process.execPath;
+  const activeProfile = getActiveReleaseProfileContext();
+  const rerunArgs = [
+    ...(activeProfile?.profilePath ? ['--profile', activeProfile.profilePath] : []),
+    ...(activeProfile?.envName ? ['--env', activeProfile.envName] : []),
+    ...input.args,
+  ];
   const runnerArgv = rerunArgv(
     execPath,
     input.invocation ?? [input.deps?.mainScript ?? Bun.main],
-    input.args,
+    rerunArgs,
   );
   const execute = input.deps?.execute ?? runNodeRunCommand;
   try {

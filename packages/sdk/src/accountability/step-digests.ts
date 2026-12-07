@@ -1,10 +1,14 @@
 import { lstat, readFile, readlink } from 'node:fs/promises';
 import path from 'node:path';
 import { canonicalDigest, sha256Hex } from '../canonical-json.ts';
+import { orNullWhenAbsent } from '../fs-presence.ts';
+import type { GateDeclarationSource } from './default-gate.ts';
 import { gateExclusion, trackedFiles } from './digests.ts';
 import { CONSUMER_GATE_DECLARATION_PATH, type ConsumerGateStep } from './schemas.ts';
 
 const DIGEST_READ_BATCH = 64;
+const PACKAGE_MANIFEST_PATH = 'package.json';
+const PASSPORT_PATH = '.passport.json';
 
 export interface GateStepDigestInput {
   readonly root: string;
@@ -12,6 +16,7 @@ export interface GateStepDigestInput {
   readonly sharedInputs?: readonly string[];
   readonly excludedPaths: readonly string[];
   readonly excludedPatterns: readonly string[];
+  readonly declarationSource?: GateDeclarationSource;
 }
 
 export interface GateStepDigestSnapshot {
@@ -75,12 +80,37 @@ export async function computeGateStepDigests(
   });
   const files = (await trackedFiles(input.root)).filter((file) => !excluded(file));
   const fileDigests = await digestAllFiles(input.root, files);
-  if (!fileDigests.has(CONSUMER_GATE_DECLARATION_PATH)) {
-    fileDigests.set(
-      CONSUMER_GATE_DECLARATION_PATH,
-      await digestSingleFile(input.root, CONSUMER_GATE_DECLARATION_PATH),
-    );
+  const declarationSource = input.declarationSource ?? 'declared';
+  const declarationFiles: string[] = [];
+  if (declarationSource === 'declared') {
+    declarationFiles.push(CONSUMER_GATE_DECLARATION_PATH);
+    if (!fileDigests.has(CONSUMER_GATE_DECLARATION_PATH)) {
+      fileDigests.set(
+        CONSUMER_GATE_DECLARATION_PATH,
+        await digestSingleFile(input.root, CONSUMER_GATE_DECLARATION_PATH),
+      );
+    }
+  } else {
+    declarationFiles.push(PACKAGE_MANIFEST_PATH);
+    if (!fileDigests.has(PACKAGE_MANIFEST_PATH)) {
+      fileDigests.set(
+        PACKAGE_MANIFEST_PATH,
+        await digestSingleFile(input.root, PACKAGE_MANIFEST_PATH),
+      );
+    }
+    if (fileDigests.has(PASSPORT_PATH)) {
+      declarationFiles.push(PASSPORT_PATH);
+    } else {
+      const passportDigest = await orNullWhenAbsent(() =>
+        digestSingleFile(input.root, PASSPORT_PATH),
+      );
+      if (passportDigest !== null) {
+        fileDigests.set(PASSPORT_PATH, passportDigest);
+        declarationFiles.push(PASSPORT_PATH);
+      }
+    }
   }
+  const declarationFileSet = new Set(declarationFiles);
 
   const sharedInputs = input.sharedInputs ?? [];
   const sharedGlobs = sharedInputs.map((pattern) => new Bun.Glob(pattern));
@@ -108,7 +138,7 @@ export async function computeGateStepDigests(
         matchedScoped = true;
       }
     }
-    if (!isShared && !matchedScoped && file !== CONSUMER_GATE_DECLARATION_PATH) {
+    if (!isShared && !matchedScoped && !declarationFileSet.has(file)) {
       unclassifiedFiles.push(file);
     }
   }
@@ -118,7 +148,7 @@ export async function computeGateStepDigests(
   for (const step of input.steps) {
     if (step.inputs === undefined) {
       const selected = new Set<string>(files);
-      selected.add(CONSUMER_GATE_DECLARATION_PATH);
+      for (const file of declarationFiles) selected.add(file);
       const sorted = [...selected].sort();
       digestsByName.set(
         step.name,
@@ -136,7 +166,7 @@ export async function computeGateStepDigests(
     }
 
     const selected = new Set<string>([
-      CONSUMER_GATE_DECLARATION_PATH,
+      ...declarationFiles,
       ...sharedFiles,
       ...unclassifiedFiles,
       ...(scopedMatches.get(step.name) ?? []),

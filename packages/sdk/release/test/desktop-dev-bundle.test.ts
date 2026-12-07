@@ -61,17 +61,47 @@ describe('bundle-swap and bundle-stage', () => {
     // No staged bundle -> no-staged.
     expect(await swapAppBundle(appPath)).toEqual({ status: 'no-staged' });
 
-    // Happy path: live v1 + staged v2 -> live becomes v2, .staged and .previous removed.
+    // Happy path: live v1 + staged v2 -> live becomes v2, .staged and .previous removed, LaunchServices updated in order.
+    const events: string[] = [];
     await mkdir(appPath, { recursive: true });
     await writeFile(path.join(appPath, 'ver'), 'v1');
     await mkdir(stagedPath, { recursive: true });
     await writeFile(path.join(stagedPath, 'ver'), 'v2');
-    expect(await swapAppBundle(appPath)).toEqual({ status: 'swapped' });
+    expect(
+      await swapAppBundle(appPath, {
+        exists: async (target) => (await stat(target).catch(() => null)) !== null,
+        rename: async (from, to) => {
+          events.push(`rename:${path.basename(from)}->${path.basename(to)}`);
+          await rename(from, to);
+        },
+        remove: async (target) => {
+          events.push(`remove:${path.basename(target)}`);
+          await rm(target, { recursive: true, force: true });
+        },
+        forgetRegistration: async (target) => {
+          events.push(`forget:${path.basename(target)}`);
+        },
+        registerBundle: async (target) => {
+          events.push(`register:${path.basename(target)}`);
+        },
+      }),
+    ).toEqual({ status: 'swapped' });
     expect(await readFile(path.join(appPath, 'ver'), 'utf8')).toBe('v2');
     expect(await Bun.file(path.join(stagedPath, 'ver')).exists()).toBe(false);
     expect(await Bun.file(path.join(previousPath, 'ver')).exists()).toBe(false);
+    expect(events).toEqual([
+      'remove:Studio Dev.app.previous',
+      'forget:Studio Dev.app',
+      'rename:Studio Dev.app->Studio Dev.app.previous',
+      'forget:Studio Dev.app.staged',
+      'rename:Studio Dev.app.staged->Studio Dev.app',
+      'forget:Studio Dev.app.previous',
+      'remove:Studio Dev.app.previous',
+      'register:Studio Dev.app',
+    ]);
 
-    // Commit failure rolls .previous -> .app back and leaves .staged intact.
+    // Commit failure rolls .previous -> .app back, re-registers .app, and leaves .staged intact.
+    const rollbackEvents: string[] = [];
     await mkdir(stagedPath, { recursive: true });
     await writeFile(path.join(stagedPath, 'ver'), 'v3');
     const rolled = await swapAppBundle(appPath, {
@@ -83,10 +113,17 @@ describe('bundle-swap and bundle-stage', () => {
         await rename(from, to);
       },
       remove: (target) => rm(target, { recursive: true, force: true }),
+      forgetRegistration: async (target) => {
+        rollbackEvents.push(`forget:${path.basename(target)}`);
+      },
+      registerBundle: async (target) => {
+        rollbackEvents.push(`register:${path.basename(target)}`);
+      },
     });
     expect(rolled.status).toBe('rolled-back');
     expect(await readFile(path.join(appPath, 'ver'), 'utf8')).toBe('v2');
     expect(await readFile(path.join(stagedPath, 'ver'), 'utf8')).toBe('v3');
+    expect(rollbackEvents).toContain('register:Studio Dev.app');
 
     // Recovery safety: if .app is absent while .previous still exists and commit fails, .previous is restored!
     await rm(appPath, { recursive: true, force: true });

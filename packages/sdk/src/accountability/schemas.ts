@@ -7,6 +7,9 @@ export const CONSUMER_RECEIPT_PATH = '.devkit/dependencies.json';
 /** Where a consumer states its gate, relative to its root. */
 export const CONSUMER_GATE_DECLARATION_PATH = '.devkit/gate.json';
 
+/** Where a consumer writes its local gate attestation by default, relative to its root. */
+export const DEFAULT_GATE_ATTESTATION_PATH = '.devkit/gates.json';
+
 /**
  * Which files are allowed not to affect the gate result.
  *
@@ -71,7 +74,7 @@ export const ConsumerGateDeclarationSchema = z
     maxConcurrency: z.int().min(1).max(32).optional(),
     sharedInputs: z.array(SharedInputPatternSchema).min(1).optional(),
     impact: GateImpactSchema.default({ excludedPaths: [] }),
-    attestationPath: z.string().min(1).default('.devkit/gates.json'),
+    attestationPath: z.string().min(1).default(DEFAULT_GATE_ATTESTATION_PATH),
     runtimeProbe: z.string().min(1).optional(),
     /** Historical records outside the canonical documentation roles, without excluding them from gates. */
     referencePurposes: z

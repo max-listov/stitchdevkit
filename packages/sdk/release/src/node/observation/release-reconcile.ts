@@ -1,13 +1,20 @@
 import path from 'node:path';
-import { readHostAppsCatalog, withHostAppsCatalogLock } from '../../host-apps/catalog.ts';
+import { withHostAppsCatalogLock } from '../../host-apps/catalog.ts';
 import {
+  type NodeReleaseObservationPage,
+  NodeReleaseObservationReadInputSchema,
   type NodeReleaseObservationReconcileResult,
   NodeReleaseObservationReconcileResultSchema,
 } from './release-contract.ts';
 import type { NodeReleaseObservationNotification } from './release-exporter.ts';
 import { opaque } from './release-identity.ts';
+import {
+  buildObservationPageFromState,
+  finalizeObservationPage,
+} from './release-read.ts';
 import { reconcileSources, type WalkedJournals } from './release-reconcile-pass.ts';
 import { lastTemporarySweep, withObservationIndexLock } from './release-state.ts';
+import type { ObservationIndexStateCache } from './release-state-cache.ts';
 
 async function deliverNotification(
   notify:
@@ -60,9 +67,18 @@ export function createNodeReleaseObservationReconciler(input: {
   stateRoot: string;
   timeoutMs: number;
   retainedRecords: number;
+  retainedBytes?: number;
+  stateCache?: ObservationIndexStateCache;
   notify?: (notification: NodeReleaseObservationNotification) => Promise<void>;
 }) {
-  const { catalogFile, stateRoot, timeoutMs, retainedRecords } = input;
+  const {
+    catalogFile,
+    stateRoot,
+    timeoutMs,
+    retainedRecords,
+    retainedBytes,
+    stateCache,
+  } = input;
   /**
    * What each source's journal looked like when this process last walked it.
    *
@@ -81,6 +97,21 @@ export function createNodeReleaseObservationReconciler(input: {
    */
   lastTemporarySweep.delete(stateRoot);
 
+  const notifyAfterReconcile = async (durable: {
+    appendedRecords: number;
+    catalogRevision: number;
+    nextCursor: string | undefined;
+  }): Promise<'not-configured' | 'not-needed' | 'delivered' | 'failed'> => {
+    if (durable.appendedRecords === 0) return 'not-needed';
+    const nextCursor = durable.nextCursor ?? opaque('nro1', { sequence: 0, empty: true });
+    return deliverNotification(input.notify, timeoutMs, {
+      schema: 'node-release-observation-change/v1',
+      catalogRevision: durable.catalogRevision,
+      appendedRecords: durable.appendedRecords,
+      nextCursor,
+    });
+  };
+
   const reconcile = async (
     signal?: AbortSignal,
   ): Promise<NodeReleaseObservationReconcileResult> => {
@@ -94,24 +125,16 @@ export function createNodeReleaseObservationReconciler(input: {
               catalogFile,
               stateRoot,
               retainedRecords,
+              ...(retainedBytes !== undefined ? { retainedBytes } : {}),
               walkedJournals,
-              catalog: await readHostAppsCatalog(catalogFile),
               cutoverDirectory: path.dirname(catalogFile),
+              ...(stateCache ? { stateCache } : {}),
             }),
           signal,
         ),
       signal,
     );
-    const nextCursor = durable.nextCursor ?? opaque('nro1', { sequence: 0, empty: true });
-    const notification =
-      durable.appendedRecords === 0
-        ? 'not-needed'
-        : await deliverNotification(input.notify, timeoutMs, {
-            schema: 'node-release-observation-change/v1',
-            catalogRevision: durable.catalogRevision,
-            appendedRecords: durable.appendedRecords,
-            nextCursor,
-          });
+    const notification = await notifyAfterReconcile(durable);
     return NodeReleaseObservationReconcileResultSchema.parse({
       schema: 'node-release-observation-reconcile/v1',
       catalogRevision: durable.catalogRevision,
@@ -123,5 +146,42 @@ export function createNodeReleaseObservationReconciler(input: {
     });
   };
 
-  return reconcile;
+  const reconcileAndRead = async (
+    rawInput: unknown = {},
+    signal?: AbortSignal,
+  ): Promise<NodeReleaseObservationPage> => {
+    const request = NodeReleaseObservationReadInputSchema.parse(rawInput);
+    const outcome = await withHostAppsCatalogLock(
+      catalogFile,
+      () =>
+        withObservationIndexLock(
+          stateRoot,
+          async () => {
+            const durable = await reconcileSources({
+              catalogFile,
+              stateRoot,
+              retainedRecords,
+              ...(retainedBytes !== undefined ? { retainedBytes } : {}),
+              walkedJournals,
+              cutoverDirectory: path.dirname(catalogFile),
+              ...(stateCache ? { stateCache } : {}),
+            });
+            const built = await buildObservationPageFromState({
+              stateRoot,
+              catalogFile,
+              state: durable.state,
+              unknownKeys: durable.unknownKeys,
+              request,
+            });
+            return { durable, ...built };
+          },
+          signal,
+        ),
+      signal,
+    );
+    await notifyAfterReconcile(outcome.durable);
+    return finalizeObservationPage(outcome.page, outcome.notice);
+  };
+
+  return { reconcile, reconcileAndRead };
 }

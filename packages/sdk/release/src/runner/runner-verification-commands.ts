@@ -4,6 +4,7 @@ import {
   verifyCurrentReleaseEvidence,
 } from '../engine/current-verification.ts';
 import { ReleaseOptionsSchema } from '../engine/options-schema.ts';
+import { ReleaseInvocationIdSchema } from '../engine/schema-core.ts';
 import { ComponentReleasePlanSchema } from '../plan/component-plan-contract.ts';
 import type { RunnerCommand } from './runner-command.ts';
 import {
@@ -23,11 +24,21 @@ export const VERIFICATION_COMMANDS: Readonly<Record<string, RunnerCommand>> = {
     const plan = planValue
       ? ComponentReleasePlanSchema.parse(JSON.parse(planValue))
       : undefined;
+    const invocationIndex = args.indexOf('--invocation-id');
+    const invocationValue = invocationIndex < 0 ? undefined : args[invocationIndex + 1];
+    if (invocationIndex >= 0 && !invocationValue) {
+      throw new Error('verify --invocation-id requires a value');
+    }
+    const invocationId = invocationValue
+      ? ReleaseInvocationIdSchema.parse(invocationValue)
+      : undefined;
     await verifyCurrentRelease(
       project,
       readRunnerProcessMode(args),
       plan,
       await readReleaseNodeContext(readReleaseNodeContextArguments(args), project),
+      undefined,
+      invocationId,
     );
   },
   'verify-evidence': async ({ project, args }) => {

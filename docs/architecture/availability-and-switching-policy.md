@@ -4,7 +4,7 @@ description: Standard availability measurement for HTTP services and the criteri
 type: architecture
 status: active
 created: 2026-12-05
-updated: 2026-12-05
+updated: 2026-12-07 11:00 +04:00
 ---
 
 # Availability measurement and switching policy
@@ -18,7 +18,7 @@ across that switch so interruption is measured rather than assumed.
 
 | Workload class | Recommended strategy | Availability measurement | Why |
 |---|---|---|---|
-| Stateless or dual-slot HTTP web/API application | `zero-downtime` | Required (`httpAvailabilityMeasurement`) | The candidate boots on an alternate port/slot, passes health probes, receives upstream cutover, and drains the predecessor without dropping requests. |
+| Stateless or dual-slot HTTP web/API application | `zero-downtime` | Required (`httpAvailabilityMeasurement`) | The candidate boots on an alternate port/slot (`createSystemdTargetBindingHandoff` for systemd or `createPm2TargetBindingHandoff` for PM2), passes health probes, receives upstream cutover, and drains the predecessor without dropping requests. |
 | Static website (`createStaticSupervisor`) | `disruptive` (atomic symlink switch) | Recommended (`httpAvailabilityMeasurement`) or explicit `availabilityMeasurementNotApplicable` | Serving files switches via an atomic symlink swap with no process restart, so external probing verifies route continuity across the switch. |
 | Stateful HTTP service with an exclusive lock or single-writer port constraint | `disruptive` | Required (`httpAvailabilityMeasurement`) unless explicitly waived via `availabilityMeasurementNotApplicable` | The predecessor must stop before the candidate binds the shared resource; external HTTP sampling records the exact interruption bound. |
 | Background worker, queue consumer, scheduler or polling bot with no HTTP surface | `disruptive` | Not required (optional `availabilityMeasurementNotApplicable`) | No HTTP endpoint exists to sample; supervisor restart timing provides the upper bound when applicable. |

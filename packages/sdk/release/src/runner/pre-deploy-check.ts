@@ -1,4 +1,5 @@
 import { acquireRunScratch } from '../../../src/index.ts';
+import { inspectNextjsRuntimePolicy } from '../../../src/nextjs-runtime-policy.ts';
 import { inspectAvailabilityMeasurementPolicy } from '../../../src/release-availability-policy.ts';
 import type { ReleaseDeployConfig } from '../contract/deploy-config.ts';
 import { resolveReleaseObservationIdentity } from '../contract/observation.ts';
@@ -115,6 +116,24 @@ export async function runPreDeployChecks(
         announce(
           `⚠ ${process.name} declares no stopTimeoutMs: PM2 kills it ${PM2_DEFAULT_STOP_TIMEOUT_MS} ms after the stop signal; declare the window it needs to drain`,
         );
+  const nextjsPolicy = inspectNextjsRuntimePolicy({
+    supervisorId: config.project.processSupervisor.id,
+    processes: config.project.processes.map((process) => ({
+      name: process.name,
+      executable: process.executable,
+      ...(process.interpreter === undefined ? {} : { interpreter: process.interpreter }),
+      ...(process.interpreterArgs === undefined
+        ? {}
+        : { interpreterArgs: process.interpreterArgs }),
+      ...(process.args === undefined ? {} : { args: process.args }),
+      outputs: process.outputs,
+      runtimeStatePaths: process.runtimeStatePaths,
+      ...(process.stopExitPolicy === undefined
+        ? {}
+        : { stopExitPolicy: process.stopExitPolicy }),
+    })),
+  });
+  for (const finding of nextjsPolicy.findings) announce(`⚠ ${finding.detail}`);
   const hasHttpSurface =
     (config.project.runtimeManifest?.routes?.length ?? 0) > 0 ||
     (config.project.runtimeManifest?.targets?.some(

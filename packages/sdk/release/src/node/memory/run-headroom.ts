@@ -22,6 +22,11 @@ import {
   type recoverReleaseMemoryPause,
   systemPm2,
 } from './stand-pause.ts';
+import {
+  type SystemdStandControl,
+  systemdDriftProbe,
+  systemSystemd,
+} from './systemd-stand-control.ts';
 
 export type RunPlaceHeadroomOutcome =
   | {
@@ -35,6 +40,7 @@ export interface RunPlaceHeadroomDeps {
   measure?: () => Promise<Awaited<ReturnType<typeof measureReleaseHeadroom>>>;
   readMemory?: () => ReleaseMemory | null;
   pm2?: Pm2Control;
+  systemd?: SystemdStandControl;
   recover?: typeof recoverReleaseMemoryPause;
   prepareStands?: typeof prepareHeadroomStands;
   pauseStands?: typeof pauseStandsForRun;
@@ -51,28 +57,28 @@ function describeNonWaitableMemoryRefusal(input: {
 }): string {
   if (input.nonPausable.length > 0) {
     const policyNote = input.hasPolicy
-      ? 'not in pausePm2'
+      ? 'not declared pausable in release-memory.json'
       : 'no release-memory.json allows pausing them';
     const pausedNote =
       input.paused.length > 0 ? ` (after pausing ${input.paused.join(', ')})` : '';
-    return `${input.refusal} No other run holds a place on this node; non-pausable PM2 stand(s) remain online${pausedNote}: ${input.nonPausable.join(', ')} (${policyNote}). Waiting will not free this memory.`;
+    return `${input.refusal} No other run holds a place on this node; non-pausable stand(s) remain online${pausedNote}: ${input.nonPausable.join(', ')} (${policyNote}). Waiting will not free this memory.`;
   }
   const pausedNote =
     input.paused.length > 0
       ? `pausing declared stands (${input.paused.join(', ')}) did not free enough memory`
-      : 'no declared pausePm2 stand was online to pause';
+      : 'no declared pausable stand was online to pause';
   return `${input.refusal} No other run holds a place on this node and ${pausedNote}; waiting will not free this memory.`;
 }
 
 /**
  * Judge memory and disk headroom for a heavy run that already holds a node run place.
  *
- * Before measuring memory, adopts orphaned `pausePm2` holds from exited runs rather than
+ * Before measuring memory, adopts orphaned pausable stand holds from exited runs rather than
  * restarting them right before a heavy run, and identifies recently returned stands still
  * inside their startup warmup window so cold RSS cannot fool admission. When memory is short
- * (or warming stands remain online), pauses declared stands incrementally in `pausePm2` order
- * and re-measures. Any refusal, disk-only shortage, or error immediately restores adopted and
- * newly paused stands so no stand is left stranded down.
+ * (or warming stands remain online), pauses declared stands incrementally (`pausePm2`, then
+ * `pauseSystemd`) and re-measures. Any refusal, disk-only shortage, or error immediately restores
+ * adopted and newly paused stands so no stand is left stranded down.
  */
 export async function admitRunPlaceHeadroom(input: {
   budget: Pick<RunBudget, 'memoryMb' | 'scratchMb'>;
@@ -88,6 +94,7 @@ export async function admitRunPlaceHeadroom(input: {
   const required = releaseHeadroomRequirement(input.budget);
   const measure = input.deps?.measure ?? input.measure;
   const pm2 = input.deps?.pm2 ?? systemPm2;
+  const systemd = input.deps?.systemd ?? systemSystemd;
   const memory = (
     input.deps?.readMemory ?? (() => readReleaseMemory(input.policyDirectory))
   )();
@@ -103,6 +110,7 @@ export async function admitRunPlaceHeadroom(input: {
       await input.deps.recover({
         records: input.recordsDirectory,
         pm2,
+        systemd,
         report: input.report,
       });
     } else {
@@ -110,6 +118,7 @@ export async function admitRunPlaceHeadroom(input: {
         memory,
         records: input.recordsDirectory,
         pm2,
+        systemd,
         report: input.report,
         ...(input.runContext ? { runContext: input.runContext } : {}),
         ...(input.deps?.now ? { now: input.deps.now } : {}),
@@ -157,6 +166,7 @@ export async function admitRunPlaceHeadroom(input: {
       const nonPausable = await (input.deps?.nonPausable ?? onlineNonPausableStands)(
         null,
         pm2,
+        systemd,
       );
       if (nonPausable.length > 0) {
         return {
@@ -188,6 +198,7 @@ export async function admitRunPlaceHeadroom(input: {
     const session = await (input.deps?.pauseStands ?? pauseStandsForRun)({
       memory,
       pm2,
+      systemd,
       report: input.report,
       records: input.recordsDirectory,
       ...(adopted.length > 0 ? { previouslyPaused: adopted } : {}),
@@ -203,7 +214,11 @@ export async function admitRunPlaceHeadroom(input: {
     if (session.newlyPaused.length > 0) {
       activeRestore = session.restore;
     }
-    const drift = await (input.deps?.drift ?? releaseMemoryListDrift)(memory, pm2);
+    const drift = await (input.deps?.drift ?? releaseMemoryListDrift)(
+      memory,
+      pm2,
+      systemdDriftProbe(systemd),
+    );
     if (drift !== null) input.report(`→ release memory: ${drift.said}`);
 
     if (session.paused.length > 0) {
@@ -230,6 +245,7 @@ export async function admitRunPlaceHeadroom(input: {
       const nonPausable = await (input.deps?.nonPausable ?? onlineNonPausableStands)(
         memory,
         pm2,
+        systemd,
       );
       return {
         status: 'refused',
@@ -253,6 +269,7 @@ export async function admitRunPlaceHeadroom(input: {
     const nonPausable = await (input.deps?.nonPausable ?? onlineNonPausableStands)(
       memory,
       pm2,
+      systemd,
     );
     return {
       status: 'refused',

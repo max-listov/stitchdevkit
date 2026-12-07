@@ -533,14 +533,16 @@ retention loss, corrupt evidence and catalog/release changes are typed. Only an 
 selector and opaque resume token are public; unit names, paths, journal cursors and commands are not
 accepted.
 
-`createSystemdSupervisor({ processes })` from `stitchdevkit/release/adapters` binds every release process to one explicit `.service`
+`createSystemdSupervisor({ processes, targetBindingHandoff? })` from `stitchdevkit/release/adapters` binds every release process to one explicit `.service`
 unit. The adapter reads machine fields with `systemctl show`, writes the exact SHA/root environment
-to `systemdBindingEnvironmentFile(stateRoot, processName)`, restarts only selected units and proves
-the live process environment, cwd and declared executable (kernel executable or absolute argv)
-through `/proc` before activation can succeed.
+to `systemdBindingEnvironmentFile(stateRoot, processName)`, orders multi-process stop and start
+waves by `dependsOn` (rendering sorted `After=<depUnit>` directives without `PartOf=`/`Requires=`),
+restarts only selected units and proves the live process environment, cwd and declared executable
+(kernel executable or absolute argv) through `/proc` before activation can succeed.
 An unmanaged consumer-owned unit must load that environment file and launch directly from
 `DEVKIT_RELEASE_ROOT`. For an exact reboot-safe binding, add `boot` to the process binding with a
-fixed absolute non-shell `launcher`, fixed `args`, `user`, `group` and loopback `probe`. Prepare then
+fixed absolute non-shell `launcher`, fixed `args`, `user`, `group`, optional `logLifecycle`
+(for example `DEFAULT_MANAGED_LOG_LIFECYCLE`) and loopback `probe`. Prepare then
 seals a deterministic revision-bound unit and derived digest into the release. An optional strict
 `policy` adds `memoryHigh: 'memory-max'`, `memorySwap: 'disabled'`, bounded `tasksMax`, fixed
 `oomPolicy: 'stop'`, `killMode: 'mixed' | 'control-group'` (`mixed` by default for a managed application) and a typed `always | on-failure` restart with a
@@ -548,8 +550,11 @@ bounded delay. No raw directive name or value is accepted. Activation verifies, 
 reloads, enables and restarts only that declared unit, restoring its previous bytes and process
 binding on failure. Linux account creation remains host provisioning. Wildcard, caller-selected unit
 paths and manager-wide process operations are outside the adapter contract.
-The built-in systemd lifecycle is disruptive; zero-downtime requires a separate generation handoff
-capability.
+The built-in systemd lifecycle is disruptive; for real zero-downtime overlap under systemd, pass
+`createSystemdTargetBindingHandoff(...)` (using `observeSystemdStandbyUnits(...)` for standby
+readback) as `targetBindingHandoff` (or `systemdTargetBindingHandoff` on
+`defineManagedApplicationRelease`). See [`docs/architecture/systemd-migration.md`](../../../docs/architecture/systemd-migration.md)
+for the complete single-process, multi-role, zero-downtime and DEV stand migration guide.
 
 An existing PM2 process from before engine adoption is accepted only when both release SHA and
 root metadata are absent. Its first canonical cutover uses the explicit disruptive reconcile;
@@ -826,7 +831,10 @@ records the ordering plus the structured basis for each admitted migration. A bu
 migration activates nothing; the rehearse/deploy split refuses the ordering it cannot honour.
 
 Compatibility-aware consumers add `compatibilityVerdicts` to
-`createCommandMigrationAdapter`. Presence of that array enables strict mode: every pending
+`createCommandMigrationAdapter` (or `createPrismaMigrationAdapter` from `stitchdevkit/release/adapters`,
+which wraps Prisma `migrate status` via `bun x --no-install`, derives `migrationsRoot` from `schema`,
+parses only the unapplied block, applies `DEFAULT_PRISMA_UNSAFE_SQL_PATTERN`, and remaps `databaseUrlEnv`
+fail-closed). Presence of that array enables strict mode: every pending
 migration needs exact bytes, reason and `online-compatible` or `maintenance-required`;
 pattern-clean SQL is not accepted as implicit compatibility. Existing `maintenanceVerdicts`
 remain source-compatible and normalize to `maintenance-required` only in strict mode.

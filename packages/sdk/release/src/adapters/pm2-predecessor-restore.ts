@@ -19,10 +19,10 @@ import { withKernelFileLock } from '../system/kernel-file-lock.ts';
 import { hasProvenPm2BootDefinition } from './pm2-definition.ts';
 import { readApps, snapshots } from './pm2-inspection.ts';
 import { mutateProcesses } from './pm2-mutation.ts';
-import { readAuthenticatedPm2PredecessorBinding } from './pm2-predecessor-binding.ts';
 import { assertPm2ReplacementResourcesReleased } from './pm2-replacement-probe.ts';
 import { reservePm2ReplacementRecovery } from './pm2-replacement-recovery.ts';
 import { parsePm2StopRow, stopInstanceDigest } from './pm2-stop-instance.ts';
+import { readAuthenticatedPm2PredecessorForContext } from './pm2-stop-policy.ts';
 
 type PredecessorReady = (input: {
   name: string;
@@ -141,8 +141,9 @@ async function restoreOwned(input: {
       !binding ||
       binding.sha !== captured.releaseSha ||
       binding.runtimeGeneration?.digest !== generation.digest ||
-      canonicalJson(await readAuthenticatedPm2PredecessorBinding(name, generation)) !==
-        canonicalJson(binding)
+      canonicalJson(
+        await readAuthenticatedPm2PredecessorForContext(context, name, generation),
+      ) !== canonicalJson(binding)
     )
       throw new Error(`pm2-predecessor-restore-bytes-unproven: ${name}`);
     bindings[name] = binding;
@@ -223,7 +224,8 @@ async function restoreOwned(input: {
     if (
       !retainedBinding?.runtimeGeneration ||
       canonicalJson(
-        await readAuthenticatedPm2PredecessorBinding(
+        await readAuthenticatedPm2PredecessorForContext(
+          context,
           stop.name,
           retainedBinding.runtimeGeneration,
         ),

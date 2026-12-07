@@ -134,9 +134,11 @@ function componentProcesses(declaration: ManagedApplicationRuntimeDeclaration): 
 
 export function createManagedApplicationRuntimeComponentPreset(
   declarationInput: ManagedApplicationRuntimeDeclaration,
+  options?: { commandCwd?: string },
 ) {
   const declaration = ManagedApplicationRuntimeDeclarationSchema.parse(declarationInput);
   const prefix = declaration.componentId;
+  const commandCwd = options?.commandCwd ?? declaration.packageRoot;
   /* Declared once for all three gates, because they are one kind of work; a
    * command that declares nothing keeps asking for the node's default class. */
   const gateLimits = declaration.resourceLimits?.gates
@@ -152,7 +154,7 @@ export function createManagedApplicationRuntimeComponentPreset(
     [`${prefix}-check`]: {
       executable: 'bun',
       args: ['run', declaration.scripts.check],
-      cwd: declaration.packageRoot,
+      cwd: commandCwd,
       phase: 'validate',
       dependsOn: [],
       ...gateLimits,
@@ -161,7 +163,7 @@ export function createManagedApplicationRuntimeComponentPreset(
     [`${prefix}-lifecycle`]: {
       executable: 'bun',
       args: ['run', declaration.scripts.lifecycle],
-      cwd: declaration.packageRoot,
+      cwd: commandCwd,
       phase: 'validate',
       dependsOn: [],
       ...gateLimits,
@@ -170,7 +172,7 @@ export function createManagedApplicationRuntimeComponentPreset(
     [`${prefix}-test`]: {
       executable: 'bun',
       args: ['run', declaration.scripts.test],
-      cwd: declaration.packageRoot,
+      cwd: commandCwd,
       phase: 'validate',
       dependsOn: [],
       ...gateLimits,
@@ -181,7 +183,7 @@ export function createManagedApplicationRuntimeComponentPreset(
     [`${prefix}-build`]: {
       executable: 'bun',
       args: ['run', declaration.scripts.build],
-      cwd: declaration.packageRoot,
+      cwd: commandCwd,
       dependsOn: [],
       ...buildLimits,
     },

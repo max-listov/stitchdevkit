@@ -6,6 +6,32 @@ export const SemanticVersionSchema = z
     /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-((?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*)(?:\.(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*))*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/,
   );
 
+const NON_NEGATIVE_INTEGER_PATTERN = /^(?:0|[1-9]\d*)$/u;
+
+function isWildcardSegment(segment: string): boolean {
+  return segment === 'x' || segment === 'X' || segment === '*';
+}
+
+/**
+ * Whether `token` is a concrete SemVer version (`1.2.3`, `1.2.3-rc.1`) or a concrete partial
+ * (`1`, `1.2`, `1.x`, `1.2.x`, `1.x.x`) with an explicit numeric major version.
+ */
+export function isConcreteSemverPartial(token: string): boolean {
+  if (SemanticVersionSchema.safeParse(token).success) return true;
+  const parts = token.split('.');
+  if (parts.length < 1 || parts.length > 3) return false;
+  const [major, minor, patch] = parts;
+  if (major === undefined || !NON_NEGATIVE_INTEGER_PATTERN.test(major)) return false;
+  if (parts.length === 1) return true;
+  if (minor === undefined) return false;
+  if (parts.length === 2) {
+    return NON_NEGATIVE_INTEGER_PATTERN.test(minor) || isWildcardSegment(minor);
+  }
+  if (patch === undefined) return false;
+  if (isWildcardSegment(minor)) return isWildcardSegment(patch);
+  return NON_NEGATIVE_INTEGER_PATTERN.test(minor) && isWildcardSegment(patch);
+}
+
 /** SemVer precedence excludes build metadata. */
 export function compareSemanticVersions(left: string, right: string): number {
   const parts = (value: string) => {

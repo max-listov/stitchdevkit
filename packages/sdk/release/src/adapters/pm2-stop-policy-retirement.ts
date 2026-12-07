@@ -94,6 +94,9 @@ export async function retireVerifiedPm2StopPolicyAdoptions(input: {
       !successorBinding ||
       !oldGeneration ||
       !newGeneration?.process.stopExitPolicy ||
+      !(adoption.adoptedRuntimeStatePaths ?? []).every((entry) =>
+        newGeneration.process.runtimeStatePaths.includes(entry),
+      ) ||
       oldGeneration.sha !== adoption.sha ||
       oldGeneration.digest !== adoption.generationDigest ||
       activation.actions[adoption.processName] !== 'reconcile' ||
@@ -107,6 +110,9 @@ export async function retireVerifiedPm2StopPolicyAdoptions(input: {
     const authenticatedOld = await readAuthenticatedPm2PredecessorBinding(
       adoption.processName,
       oldGeneration,
+      adoption.adoptedRuntimeStatePaths?.length
+        ? { adoptedRuntimeStatePaths: adoption.adoptedRuntimeStatePaths }
+        : undefined,
     );
     const authenticatedNew = await readAuthenticatedPm2PredecessorBinding(
       adoption.processName,

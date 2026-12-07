@@ -58,6 +58,16 @@ const probes: Record<string, Probe> = {
     exitCode: 0,
     evidence: 'Usage: devkit-land',
   },
+  'devkit-deps': {
+    args: ['--help'],
+    exitCode: 0,
+    evidence: 'Usage: devkit-deps upgrade',
+  },
+  'devkit-dev': {
+    args: ['--help'],
+    exitCode: 0,
+    evidence: 'Usage: devkit-dev',
+  },
 };
 
 /** Additional side-effect-free subcommand probes exercised after the 1:1 bin map check. */
@@ -67,6 +77,12 @@ const subcommandProbes: readonly SubcommandProbe[] = [
     args: ['client-source-names', '--help'],
     exitCode: 0,
     evidence: 'Usage: devkit-quality client-source-names',
+  },
+  {
+    command: 'devkit-dev',
+    args: ['explain'],
+    exitCode: 1,
+    evidence: 'dev-stand-declaration-missing',
   },
 ];
 

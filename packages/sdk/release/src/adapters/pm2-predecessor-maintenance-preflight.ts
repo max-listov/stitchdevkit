@@ -12,12 +12,12 @@ import {
 } from './pm2-definition.ts';
 import { snapshots } from './pm2-inspection.ts';
 import { maintenanceInstance, readPm2ManagerIdentity } from './pm2-manager-identity.ts';
-import { readAuthenticatedPm2PredecessorBinding } from './pm2-predecessor-binding.ts';
 import type { Pm2PredecessorMaintenanceRequest } from './pm2-predecessor-maintenance-contract.ts';
 import { maintenanceSupport } from './pm2-predecessor-maintenance-support.ts';
 import { capturePm2PredecessorResources } from './pm2-predecessor-resources.ts';
 import { requiredPm2StopTimeoutMs } from './pm2-predecessor-stop-timeout.ts';
 import { parsePm2StopRow, stopInstanceDigest } from './pm2-stop-instance.ts';
+import { readAuthenticatedPm2PredecessorForContext } from './pm2-stop-policy.ts';
 
 export async function maintenanceScope() {
   const identity = await readPm2ManagerIdentity();
@@ -82,7 +82,11 @@ export async function maintenancePredecessors(
       app.pm2_env.status !== 'online'
     )
       throw new Error(`pm2-maintenance-predecessor-unproven: ${name}`);
-    const binding = await readAuthenticatedPm2PredecessorBinding(name, generation);
+    const binding = await readAuthenticatedPm2PredecessorForContext(
+      context,
+      name,
+      generation,
+    );
     // Maintenance authenticates every boot field. Only the absent/short stop window is being replaced.
     const normalized = {
       ...app,

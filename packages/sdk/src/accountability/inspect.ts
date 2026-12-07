@@ -11,14 +11,16 @@ import { InstalledReleaseRefusal } from '../installed-release-refusal.ts';
 import { DEVKIT_PACKAGE_NAME } from '../package-identity.ts';
 import { SemanticVersionSchema } from '../semantic-version.ts';
 import { GitShaSchema, isGitSha, Sha256HexSchema } from '../wire-primitives.ts';
+import {
+  type GateDeclarationSource,
+  resolveConsumerGateDeclaration,
+} from './default-gate.ts';
 import { canonicalSourceDigest } from './digests.ts';
 import { excludedFromDigest, gateReuseDecision } from './gate-reuse.ts';
 import { readConsumerReceiptFile } from './receipt-read.ts';
 import {
-  CONSUMER_GATE_DECLARATION_PATH,
   CONSUMER_RECEIPT_PATH,
   type ConsumerGateDeclaration,
-  ConsumerGateDeclarationSchema,
   type ConsumerReceipt,
   ConsumerReceiptSchema,
   type ConsumerState,
@@ -58,6 +60,7 @@ export type GateDeclaration = {
   gateDeclarationPath: string;
   gate: ConsumerGateDeclaration;
   attestationPath: string;
+  declarationSource: GateDeclarationSource;
 };
 
 /** Installed-release state independent of `.devkit/gate.json`, shared by doctor and SDK checks. */
@@ -128,19 +131,23 @@ function packageSpec(packageJson: Record<string, unknown>, packageName: string):
  * not the verification of the installed release `loadSelf` adds, which asks this machine's key.
  */
 export async function loadGateDeclaration(rootInput: string): Promise<GateDeclaration> {
-  const root = path.resolve(rootInput);
-  const gateDeclarationPath = relativeFile(
-    root,
-    CONSUMER_GATE_DECLARATION_PATH,
-    'gateDeclarationPath',
-  );
-  const gate = ConsumerGateDeclarationSchema.parse(await json(gateDeclarationPath));
+  const resolved = await resolveConsumerGateDeclaration(rootInput);
+  if (resolved.status !== 'ok') {
+    throw resolved.cause !== undefined
+      ? new Error(resolved.reason, { cause: resolved.cause })
+      : new Error(resolved.reason);
+  }
   return {
-    root,
-    receiptPath: relativeFile(root, CONSUMER_RECEIPT_PATH, 'receiptPath'),
-    gateDeclarationPath,
-    gate,
-    attestationPath: relativeFile(root, gate.attestationPath, 'attestationPath'),
+    root: resolved.root,
+    receiptPath: relativeFile(resolved.root, CONSUMER_RECEIPT_PATH, 'receiptPath'),
+    gateDeclarationPath: resolved.gateDeclarationPath,
+    gate: resolved.gate,
+    attestationPath: relativeFile(
+      resolved.root,
+      resolved.gate.attestationPath,
+      'attestationPath',
+    ),
+    declarationSource: resolved.declarationSource,
   };
 }
 

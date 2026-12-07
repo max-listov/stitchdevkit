@@ -14,12 +14,7 @@ import {
   RunProgressKindSchema,
 } from '../../../../src/run-progress-contract.ts';
 import { UtcInstantSchema } from '../../../../src/wire-primitives.ts';
-import {
-  type NodeMemoryPauseHistoryEntry,
-  NodeMemoryPauseHistoryEntrySchema,
-  type NodeMemoryPauseOutcome,
-  tryAppendPauseHistory,
-} from './pause-history.ts';
+import type { ReleaseMemoryStandKind } from './systemd-stand-control.ts';
 
 /** Subdirectory under `<records>` holding per-PID pause attribution sidecars (`context/<pid>.json`). */
 export const PAUSE_CONTEXT_DIRECTORY = 'context';
@@ -33,22 +28,101 @@ const MAX_PAUSE_CONTEXT_BYTES = 256 * 1_024;
  * that ended before its return ran leaves its file behind, and the next run or status starts those
  * stands.
  *
- * The return does not remove the record either: it marks it `returnedAt`, because PM2 answering a
- * start says nothing about the stand a second later. Whoever reads the records next removes it once
- * the stands stayed up, and starts once more a stand PM2 gave up on (`startedOnceMore`); one that
- * falls again is named and left.
+ * The return does not remove the record either: it marks it `returnedAt`, because a supervisor
+ * answering a start says nothing about the stand a second later. Whoever reads the records next
+ * removes it once the stands stayed up, and starts once more a stand the supervisor gave up on
+ * (`startedOnceMore`); one that falls again is named and left.
+ *
+ * `standKinds` is omitted when every stand in `stands` is supervised by PM2 so older DevKit
+ * binaries can read PM2-only records unchanged, and is recorded whenever at least one stand is
+ * supervised by systemd.
  */
-export const ReleaseMemoryPauseSchema = z.strictObject({
-  schema: z.literal('release-memory-pause/v1'),
-  pid: z.number().int().positive(),
-  /** The pausing process as the kernel knows it, so a reused pid is not taken for it. */
-  process: ProcessInstanceSchema,
-  stands: z.array(z.string().min(1)).min(1),
-  pausedAt: UtcInstantSchema,
-  returnedAt: UtcInstantSchema.optional(),
-  startedOnceMore: z.boolean().optional(),
-});
+export const ReleaseMemoryPauseSchema = z
+  .strictObject({
+    schema: z.literal('release-memory-pause/v1'),
+    pid: z.number().int().positive(),
+    /** The pausing process as the kernel knows it, so a reused pid is not taken for it. */
+    process: ProcessInstanceSchema,
+    stands: z.array(z.string().min(1)).min(1),
+    standKinds: z.record(z.string().min(1), z.enum(['pm2', 'systemd'])).optional(),
+    pausedAt: UtcInstantSchema,
+    returnedAt: UtcInstantSchema.optional(),
+    startedOnceMore: z.boolean().optional(),
+  })
+  .superRefine((pause, context) => {
+    if (pause.standKinds === undefined) return;
+    const keys = Object.keys(pause.standKinds);
+    if (keys.length === 0) {
+      context.addIssue({
+        code: 'custom',
+        path: ['standKinds'],
+        message: 'standKinds must not be empty when present',
+      });
+      return;
+    }
+    const standSet = new Set(pause.stands);
+    for (const key of keys) {
+      if (!standSet.has(key)) {
+        context.addIssue({
+          code: 'custom',
+          path: ['standKinds', key],
+          message: `${key} in standKinds is not listed in stands`,
+        });
+      }
+    }
+  });
 export type ReleaseMemoryPause = z.infer<typeof ReleaseMemoryPauseSchema>;
+
+/** Resolve a stand's supervisor from `standKinds`, defaulting historical records to `'pm2'`. */
+export function standKindOf(
+  standKinds: Readonly<Record<string, ReleaseMemoryStandKind>> | undefined,
+  name: string,
+): ReleaseMemoryStandKind {
+  return standKinds?.[name] ?? 'pm2';
+}
+
+/**
+ * Build `standKinds` for `stands`, omitting the field completely (`undefined`) when all stands
+ * are PM2 so PM2-only pause records stay wire-compatible with older DevKit releases.
+ */
+export function buildStandKindsForStands(
+  stands: readonly string[],
+  kindsByName: Readonly<Record<string, ReleaseMemoryStandKind>> | undefined,
+): Record<string, ReleaseMemoryStandKind> | undefined {
+  if (kindsByName === undefined || stands.length === 0) return undefined;
+  const hasSystemd = stands.some((name) => standKindOf(kindsByName, name) === 'systemd');
+  if (!hasSystemd) return undefined;
+  const narrowed: Record<string, ReleaseMemoryStandKind> = {};
+  for (const name of stands) {
+    narrowed[name] = standKindOf(kindsByName, name);
+  }
+  return narrowed;
+}
+
+/**
+ * Narrow an existing pause record to a subset of `stands`, filtering `standKinds` to match and
+ * dropping `standKinds` completely whenever all remaining stands are PM2.
+ */
+export function narrowPauseRecord(
+  pause: ReleaseMemoryPause,
+  stands: readonly string[],
+  extra: { returnedAt?: string; startedOnceMore?: boolean } = {},
+): ReleaseMemoryPause {
+  const standKinds = buildStandKindsForStands(stands, pause.standKinds);
+  const next: ReleaseMemoryPause = {
+    schema: pause.schema,
+    pid: pause.pid,
+    process: pause.process,
+    stands: [...stands],
+    pausedAt: pause.pausedAt,
+  };
+  if (standKinds !== undefined) next.standKinds = standKinds;
+  const returnedAt = extra.returnedAt ?? pause.returnedAt;
+  if (returnedAt !== undefined) next.returnedAt = returnedAt;
+  const startedOnceMore = extra.startedOnceMore ?? pause.startedOnceMore;
+  if (startedOnceMore !== undefined) next.startedOnceMore = startedOnceMore;
+  return next;
+}
 
 /** Run identity metadata passed into stand pausing so observers can name who paused a stand. */
 export interface ReleaseMemoryPauseRunContext {
@@ -135,6 +209,59 @@ export async function removePauseContext(records: string, pid: number): Promise<
   await rm(pauseContextFile(records, pid), { force: true });
 }
 
+async function readValidatedJsonFileOrNull<T>(input: {
+  file: string;
+  maxBytes: number;
+  schema: z.ZodType<T>;
+  nonRegularReason: 'records-unreadable' | 'record-invalid';
+  makeError: (
+    reason: 'records-unreadable' | 'record-invalid',
+    detail: string,
+    cause?: unknown,
+  ) => Error;
+}): Promise<T | null> {
+  let metadata: Awaited<ReturnType<typeof lstatOrNull>>;
+  try {
+    metadata = await lstatOrNull(input.file);
+  } catch (cause) {
+    throw input.makeError(
+      'records-unreadable',
+      cause instanceof Error ? cause.message : String(cause),
+      cause,
+    );
+  }
+  if (metadata === null) return null;
+  if (!metadata.isFile()) {
+    throw input.makeError(input.nonRegularReason, 'not a regular file');
+  }
+  let bytes: Buffer | null;
+  try {
+    bytes = await orNullWhenAbsent(() =>
+      readBoundedRegularBytes(input.file, input.maxBytes, { sharedInode: true }),
+    );
+  } catch (cause) {
+    if (cause instanceof BoundedFileReadError) {
+      throw input.makeError('record-invalid', cause.message, cause);
+    }
+    throw input.makeError(
+      'records-unreadable',
+      cause instanceof Error ? cause.message : String(cause),
+      cause,
+    );
+  }
+  if (bytes === null) return null;
+  try {
+    const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+    return input.schema.parse(JSON.parse(text));
+  } catch (cause) {
+    throw input.makeError(
+      'record-invalid',
+      cause instanceof Error ? cause.message : String(cause),
+      cause,
+    );
+  }
+}
+
 /**
  * Read and validate one context sidecar file at `file`.
  * Returns `null` when absent (including concurrent unlink); throws `PauseContextReadError` on
@@ -143,51 +270,18 @@ export async function removePauseContext(records: string, pid: number): Promise<
 export async function readPauseContextFileOrNull(
   file: string,
 ): Promise<ReleaseMemoryPauseContext | null> {
-  let metadata: Awaited<ReturnType<typeof lstatOrNull>>;
-  try {
-    metadata = await lstatOrNull(file);
-  } catch (cause) {
-    throw new PauseContextReadError(
-      'records-unreadable',
-      `cannot inspect ${file}: ${cause instanceof Error ? cause.message : String(cause)}`,
-      { cause },
-    );
-  }
-  if (metadata === null) return null;
-  if (!metadata.isFile()) {
-    throw new PauseContextReadError(
-      'records-unreadable',
-      `${file} is not a regular file`,
-    );
-  }
-  let bytes: Buffer | null;
-  try {
-    bytes = await orNullWhenAbsent(() =>
-      readBoundedRegularBytes(file, MAX_PAUSE_CONTEXT_BYTES, { sharedInode: true }),
-    );
-  } catch (cause) {
-    if (cause instanceof BoundedFileReadError) {
-      throw new PauseContextReadError('record-invalid', `${file}: ${cause.message}`, {
-        cause,
-      });
-    }
-    throw new PauseContextReadError(
-      'records-unreadable',
-      `${file}: ${cause instanceof Error ? cause.message : String(cause)}`,
-      { cause },
-    );
-  }
-  if (bytes === null) return null;
-  try {
-    const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
-    return ReleaseMemoryPauseContextSchema.parse(JSON.parse(text));
-  } catch (cause) {
-    throw new PauseContextReadError(
-      'record-invalid',
-      `${file}: ${cause instanceof Error ? cause.message : String(cause)}`,
-      { cause },
-    );
-  }
+  return await readValidatedJsonFileOrNull({
+    file,
+    maxBytes: MAX_PAUSE_CONTEXT_BYTES,
+    schema: ReleaseMemoryPauseContextSchema,
+    nonRegularReason: 'records-unreadable',
+    makeError: (reason, detail, cause) =>
+      new PauseContextReadError(
+        reason,
+        `${file}: ${detail}`,
+        cause === undefined ? undefined : { cause },
+      ),
+  });
 }
 
 /**
@@ -202,67 +296,6 @@ export async function readPauseContext(
   const parsed = await readPauseContextFileOrNull(pauseContextFile(records, pause.pid));
   if (parsed === null) return null;
   return pauseContextMatches(parsed, pause) ? parsed : null;
-}
-
-/** Assemble a validated pause history journal entry for a subset of stands from a pause record. */
-export function buildPauseHistoryEntry(input: {
-  pause: ReleaseMemoryPause;
-  context: ReleaseMemoryPauseContext | null;
-  stands: readonly string[];
-  endedAt: string;
-  interrupted: boolean;
-  outcome: NodeMemoryPauseOutcome;
-  detail: string | null;
-}): NodeMemoryPauseHistoryEntry {
-  return NodeMemoryPauseHistoryEntrySchema.parse({
-    schema: 'release-memory-pause-history/v1',
-    pid: input.pause.pid,
-    admissionId: input.context?.admissionId ?? null,
-    label: input.context?.label ?? null,
-    project: input.context?.project ?? null,
-    kind: input.context?.kind ?? null,
-    stands: input.stands.map((name) => ({
-      name,
-      reason: input.context?.reasons[name] ?? null,
-    })),
-    pausedAt: input.pause.pausedAt,
-    endedAt: input.endedAt,
-    interrupted: input.interrupted,
-    outcome: input.outcome,
-    detail: input.detail,
-  });
-}
-
-/** Minimal PM2 control surface needed to judge and restore paused stands. */
-export interface PauseRecordPm2 {
-  held(): Promise<string[] | null>;
-  fallen(names: readonly string[]): Promise<string[] | null>;
-  start(names: readonly string[]): Promise<void>;
-}
-
-/**
- * The paused stands PM2 still holds, and the ones it no longer does.
- *
- * A stand is paused by name, and while it is paused something else can delete that name from PM2:
- * a PM2 daemon restarted from an old dump forgets every app the dump does not list. A name PM2 no
- * longer holds has nothing to start; it is named, and its owner registers it again. PM2 that
- * cannot be read is asked to start them all, which is what it was asked before.
- */
-export async function standsPm2Holds(
-  control: Pick<PauseRecordPm2, 'held'>,
-  names: readonly string[],
-): Promise<{ present: string[]; gone: string[] }> {
-  if (names.length === 0) return { present: [], gone: [] };
-  const held = await control.held();
-  if (held === null) return { present: [...names], gone: [] };
-  return {
-    present: names.filter((name) => held.includes(name)),
-    gone: names.filter((name) => !held.includes(name)),
-  };
-}
-
-export function describeGoneStands(gone: readonly string[]): string {
-  return `→ release memory: ${gone.join(', ')} left PM2 while paused (no app of that name is registered now); nothing to start — their owner registers them again`;
 }
 
 export async function writePause(
@@ -285,57 +318,18 @@ export async function writePause(
 export async function readReleaseMemoryPauseOrNull(
   record: string,
 ): Promise<ReleaseMemoryPause | null> {
-  const unreadable = (
-    reason: 'records-unreadable' | 'record-invalid',
-    detail: string,
-    cause?: unknown,
-  ) =>
-    new PauseRecordReadError(
-      reason,
-      `release-memory-pause-unreadable: ${record} (${detail}); start the stands it names with pm2 and remove it`,
-      cause === undefined ? undefined : { cause },
-    );
-
-  let metadata: Awaited<ReturnType<typeof lstatOrNull>>;
-  try {
-    metadata = await lstatOrNull(record);
-  } catch (cause) {
-    throw unreadable(
-      'records-unreadable',
-      cause instanceof Error ? cause.message : String(cause),
-      cause,
-    );
-  }
-  if (metadata === null) return null;
-  if (!metadata.isFile()) {
-    throw unreadable('record-invalid', 'not a regular file');
-  }
-  let bytes: Buffer | null;
-  try {
-    bytes = await orNullWhenAbsent(() =>
-      readBoundedRegularBytes(record, MAX_PAUSE_RECORD_BYTES, { sharedInode: true }),
-    );
-  } catch (cause) {
-    if (cause instanceof BoundedFileReadError) {
-      throw unreadable('record-invalid', cause.message, cause);
-    }
-    throw unreadable(
-      'records-unreadable',
-      cause instanceof Error ? cause.message : String(cause),
-      cause,
-    );
-  }
-  if (bytes === null) return null;
-  try {
-    const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
-    return ReleaseMemoryPauseSchema.parse(JSON.parse(text));
-  } catch (cause) {
-    throw unreadable(
-      'record-invalid',
-      cause instanceof Error ? cause.message : String(cause),
-      cause,
-    );
-  }
+  return await readValidatedJsonFileOrNull({
+    file: record,
+    maxBytes: MAX_PAUSE_RECORD_BYTES,
+    schema: ReleaseMemoryPauseSchema,
+    nonRegularReason: 'record-invalid',
+    makeError: (reason, detail, cause) =>
+      new PauseRecordReadError(
+        reason,
+        `release-memory-pause-unreadable: ${record} (${detail}); start the stands it names with pm2/systemctl and remove it`,
+        cause === undefined ? undefined : { cause },
+      ),
+  });
 }
 
 export async function pausingProcess(
@@ -347,126 +341,4 @@ export async function pausingProcess(
   if (['pid-gone', 'reused-pid', 'different-boot'].includes(owner.identity))
     return 'gone';
   return 'unknown';
-}
-
-/**
- * Judge stands a run returned: remove the record when they stayed up, start once more the ones PM2
- * gave up on, and name the ones that fell after that. A return younger than `settleMs` and a PM2
- * that cannot be read are left for the next reader, and said: a record nobody has judged is not a
- * stand known to be up.
- */
-export async function settleReturnedStands(input: {
-  record: string;
-  records?: string;
-  pause: ReleaseMemoryPause;
-  context?: ReleaseMemoryPauseContext | null;
-  returnedAt: string;
-  control: Pick<PauseRecordPm2, 'fallen' | 'start'>;
-  report: (line: string) => void;
-  now: number;
-  settleMs: number;
-}): Promise<string[]> {
-  const stands = input.pause.stands.join(', ');
-  if (input.now - Date.parse(input.returnedAt) < input.settleMs) {
-    input.report(
-      `→ release memory: ${stands} returned at ${input.returnedAt}, not judged yet (${input.settleMs / 1_000} s after a return)`,
-    );
-    return [];
-  }
-  const fallen = await input.control.fallen(input.pause.stands);
-  if (fallen === null) {
-    input.report(
-      `→ release memory: ${stands} returned at ${input.returnedAt}, and PM2 cannot be read to judge them; the record is kept (${input.record})`,
-    );
-    return [];
-  }
-  const records = input.records ?? path.dirname(input.record);
-  if (fallen.length === 0) {
-    await rm(input.record, { force: true });
-    await removePauseContext(records, input.pause.pid);
-    return [];
-  }
-  const context =
-    input.context !== undefined
-      ? input.context
-      : // tolerates: corrupt pause context sidecar must not block settling a returned stand.
-        await readPauseContext(records, input.pause).catch(() => null);
-  const nowIso = new Date(input.now).toISOString();
-  if (input.pause.startedOnceMore) {
-    await tryAppendPauseHistory(
-      records,
-      [
-        buildPauseHistoryEntry({
-          pause: input.pause,
-          context,
-          stands: fallen,
-          endedAt: nowIso,
-          interrupted: false,
-          outcome: 'left-down',
-          detail: 'fell-again-after-retry',
-        }),
-      ],
-      input.report,
-      { nowMs: input.now },
-    );
-    await rm(input.record, { force: true });
-    await removePauseContext(records, input.pause.pid);
-    input.report(
-      `→ release memory: ${fallen.join(', ')} left down — a release returned them at ${input.pause.returnedAt}, they fell, and one more start did not keep them up; read their pm2 logs`,
-    );
-    return [];
-  }
-  try {
-    await input.control.start(fallen);
-  } catch (cause) {
-    const causeMessage = cause instanceof Error ? cause.message : String(cause);
-    await tryAppendPauseHistory(
-      records,
-      [
-        buildPauseHistoryEntry({
-          pause: input.pause,
-          context,
-          stands: fallen,
-          endedAt: nowIso,
-          interrupted: false,
-          outcome: 'left-down',
-          detail: `retry-start-failed: ${causeMessage}`,
-        }),
-      ],
-      input.report,
-      { nowMs: input.now },
-    );
-    await rm(input.record, { force: true });
-    await removePauseContext(records, input.pause.pid);
-    input.report(
-      `→ release memory: ${fallen.join(', ')} left down — a release returned them at ${input.returnedAt}, they fell, and PM2 refused to start them once more (${causeMessage}); read their pm2 logs`,
-    );
-    return [];
-  }
-  await tryAppendPauseHistory(
-    records,
-    [
-      buildPauseHistoryEntry({
-        pause: input.pause,
-        context,
-        stands: fallen,
-        endedAt: nowIso,
-        interrupted: false,
-        outcome: 'started-again',
-        detail: null,
-      }),
-    ],
-    input.report,
-    { nowMs: input.now },
-  );
-  await writePause(input.record, {
-    ...input.pause,
-    stands: fallen,
-    returnedAt: nowIso,
-    startedOnceMore: true,
-  });
-  input.report(
-    `→ release memory: started ${fallen.join(', ')} once more — returned by a release at ${input.returnedAt}, and PM2 did not keep them up`,
-  );
-  return fallen;
 }

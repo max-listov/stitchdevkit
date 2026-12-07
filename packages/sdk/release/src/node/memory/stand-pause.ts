@@ -1,30 +1,31 @@
 import { existsSync, readFileSync } from 'node:fs';
-import { readdir, rm } from 'node:fs/promises';
+import { readdir } from 'node:fs/promises';
 import path from 'node:path';
 import { observeProcessInstance, type ProcessInstanceSchema } from 'stitchkit/process';
 import type { z } from 'zod';
 import { requireExitZero, runFiniteCommand } from '../../../../src/command.ts';
 import { mkdirExactMode } from '../../../../src/exact-mode-directory.ts';
-import { lstatOrNull, orNullWhenAbsent } from '../../../../src/fs-presence.ts';
+import { orNullWhenAbsent } from '../../../../src/fs-presence.ts';
 import { runStageCommand } from '../../engine/command.ts';
 import { pm2DaemonProbe, readPm2HostInventory } from '../../host-apps/pm2/inventory.ts';
 import {
+  declaredPausableStands,
   RELEASE_MEMORY_FILE,
   type ReleaseMemory,
   ReleaseMemoryFileSchema,
   readSystemPm2Held,
+  releaseMemoryHasPm2,
+  releaseMemoryHasSystemd,
+  releaseMemoryStandKinds,
 } from '../policy/release-memory-contract.ts';
 import {
-  PAUSE_CONTEXT_DIRECTORY,
-  PauseContextReadError,
+  buildStandKindsForStands,
   pausingProcess,
   type ReleaseMemoryPause,
   type ReleaseMemoryPauseContext,
   type ReleaseMemoryPauseRunContext,
   readPauseContext,
-  readPauseContextFileOrNull,
   readReleaseMemoryPauseOrNull,
-  settleReturnedStands,
   writePause,
   writePauseContext,
 } from './pause-records.ts';
@@ -33,6 +34,12 @@ import {
   type ReleaseMemoryPauseRestoreOptions,
   restoreOrRecoverPausedStands,
 } from './pause-restore.ts';
+import { settleReturnedStands, sweepOrphanedPauseContexts } from './pause-settle.ts';
+import {
+  bindStandControl,
+  type SystemdStandControl,
+  systemSystemd,
+} from './systemd-stand-control.ts';
 
 /** Under a node or release state root: one record per process that paused stands. */
 export const RELEASE_MEMORY_PAUSES = 'release-memory-pauses';
@@ -61,7 +68,7 @@ export type Pm2Control = {
    */
   fallen(names: readonly string[]): Promise<string[] | null>;
   /** Every app PM2 holds, in any state (its own modules are not apps); null when it cannot be read. */
-  held(): Promise<string[] | null>;
+  held(names?: readonly string[]): Promise<string[] | null>;
 };
 
 /** What PM2 calls an app it runs, is bringing up, or holds stopped because it was asked to. */
@@ -113,28 +120,25 @@ export async function eachStandAtOnce(
   for (const outcome of outcomes) if (outcome.status === 'rejected') throw outcome.reason;
 }
 
+async function readPm2Inventory() {
+  return await readPm2HostInventory({
+    capture: runStageCommand,
+    command: 'pm2',
+    daemon: pm2DaemonProbe('pm2'),
+  });
+}
+
 export const systemPm2: Pm2Control = {
   async online(names) {
-    /*
-     * Read from PM2's own daemon, never through `pm2 jlist`: a daemon that is not running has
-     * nothing online and is not started by the asking, and one that cannot be read pauses nothing.
-     */
-    const read = await readPm2HostInventory({
-      capture: runStageCommand,
-      command: 'pm2',
-      daemon: pm2DaemonProbe('pm2'),
-    });
+    /* Read from PM2's daemon, never `pm2 jlist`: a stopped daemon has nothing online and is not started by asking. */
+    const read = await readPm2Inventory();
     if (read.status !== 'ok') return [];
     return names.filter((name) =>
       read.processes.some((app) => app.name === name && app.pm2_env.status === 'online'),
     );
   },
   async fallen(names) {
-    const read = await readPm2HostInventory({
-      capture: runStageCommand,
-      command: 'pm2',
-      daemon: pm2DaemonProbe('pm2'),
-    });
+    const read = await readPm2Inventory();
     return read.status === 'ok' ? fallenAmong(names, read.processes) : null;
   },
   async held() {
@@ -152,29 +156,56 @@ export const systemPm2: Pm2Control = {
   },
 };
 
-/** Online PM2 stands this node does not allow pausing (either in `keepPm2` or unlisted). */
+/** Online stands this node does not allow pausing (kept or unlisted under declared supervisors). */
 export async function onlineNonPausableStands(
   memory: ReleaseMemory | null,
   control: Pm2Control = systemPm2,
+  systemd: SystemdStandControl = systemSystemd,
 ): Promise<string[]> {
-  const held = await control.held();
-  if (held === null || held.length === 0) return [];
-  const pausable = new Set(memory?.pausePm2.map((entry) => entry.name) ?? []);
-  const candidates = held.filter((name) => !pausable.has(name));
-  if (candidates.length === 0) return [];
-  return await control.online(candidates);
+  if (memory === null) {
+    const held = await control.held();
+    if (held === null || held.length === 0) return [];
+    return await control.online(held);
+  }
+  const result: string[] = [];
+  if (releaseMemoryHasPm2(memory)) {
+    const held = await control.held();
+    if (held !== null && held.length > 0) {
+      const pausablePm2 = new Set((memory.pausePm2 ?? []).map((entry) => entry.name));
+      const candidates = held.filter((name) => !pausablePm2.has(name));
+      if (candidates.length > 0) result.push(...(await control.online(candidates)));
+    }
+  }
+  if (releaseMemoryHasSystemd(memory)) {
+    const pausableSystemd = new Set(
+      (memory.pauseSystemd ?? []).map((entry) => entry.unit),
+    );
+    const candidateSet = new Set((memory.keepSystemd ?? []).map((entry) => entry.unit));
+    if (memory.systemdSlice !== undefined) {
+      const sliceUnits = await systemd.sliceServices(memory.systemdSlice);
+      if (sliceUnits !== null) {
+        for (const unit of sliceUnits) {
+          if (!pausableSystemd.has(unit)) candidateSet.add(unit);
+        }
+      }
+    }
+    const candidates = [...candidateSet];
+    if (candidates.length > 0) result.push(...(await systemd.online(candidates)));
+  }
+  return result;
 }
 
 /**
  * Pause the declared stands that run now; returns the paused stand names and the `restore` that
- * starts them again. When `stopWhen` is supplied, stands are paused one by one in `pausePm2`
- * order and pausing stops as soon as `stopWhen()` returns `true` so later stands are left
- * untouched. `restore` runs once however often and from wherever it is called, and any failure or
- * abort while pausing immediately restores the stands stopped so far.
+ * starts them again. When `stopWhen` is supplied, stands are paused one by one in declared order
+ * (`pausePm2`, then `pauseSystemd`) and pausing stops as soon as `stopWhen()` returns `true` so
+ * later stands are left untouched. `restore` runs once however often and from wherever it is
+ * called, and any failure or abort while pausing immediately restores the stands stopped so far.
  */
 export async function pauseStandsForRun(input: {
   memory: ReleaseMemory;
   pm2?: Pm2Control;
+  systemd?: SystemdStandControl;
   report: (line: string) => void;
   records: string;
   runContext?: ReleaseMemoryPauseRunContext;
@@ -196,11 +227,21 @@ export async function pauseStandsForRun(input: {
   newlyPaused: string[];
   restore: (options?: ReleaseMemoryPauseRestoreOptions) => Promise<void>;
 }> {
-  const control = input.pm2 ?? systemPm2;
+  const pm2Control = input.pm2 ?? systemPm2;
+  const systemdControl = input.systemd ?? systemSystemd;
+  const declared = declaredPausableStands(input.memory);
+  const reasonByName = new Map(declared.map((entry) => [entry.name, entry.reason]));
+  const kindsByName = releaseMemoryStandKinds(input.memory);
+  const control = bindStandControl({
+    pm2: pm2Control,
+    systemd: systemdControl,
+    standKinds: kindsByName,
+  });
+
   const prior = [...(input.previouslyPaused ?? [])];
   const priorSet = new Set(prior);
   const onlineCandidates = (
-    await control.online(input.memory.pausePm2.map((entry) => entry.name))
+    await control.online(declared.map((entry) => entry.name))
   ).filter((name) => !priorSet.has(name));
   const mustPauseSet = new Set(
     (input.mustPause ?? []).filter((name) => onlineCandidates.includes(name)),
@@ -231,14 +272,16 @@ export async function pauseStandsForRun(input: {
   const persistCurrent = async () => {
     const reasons: Record<string, string> = {};
     for (const name of paused) {
-      const reason = input.memory.pausePm2.find((entry) => entry.name === name)?.reason;
+      const reason = reasonByName.get(name);
       if (reason !== undefined) reasons[name] = reason;
     }
+    const standKinds = buildStandKindsForStands(paused, kindsByName);
     currentPause = {
       schema: 'release-memory-pause/v1',
       pid: process.pid,
       process: own.instance,
       stands: [...paused],
+      ...(standKinds === undefined ? {} : { standKinds }),
       pausedAt,
     };
     currentContext = {
@@ -269,7 +312,11 @@ export async function pauseStandsForRun(input: {
       record,
       pause: pauseSnapshot,
       context: contextSnapshot,
-      control,
+      control: bindStandControl({
+        pm2: pm2Control,
+        systemd: systemdControl,
+        standKinds: pauseSnapshot.standKinds,
+      }),
       report: input.report,
       interrupted: Boolean(options?.interrupted),
       detail: options?.detail ?? null,
@@ -282,52 +329,44 @@ export async function pauseStandsForRun(input: {
     await runRestore({ interrupted: true, detail }).catch(() => {});
   };
 
-  const reportPaused = (name: string) => {
-    const reason =
-      input.memory.pausePm2.find((entry) => entry.name === name)?.reason ?? '';
-    input.report(`→ release memory: paused ${name} — ${reason}`);
+  const checkAborted = async () => {
+    if (!input.signal?.aborted) return;
+    if (paused.length > 0) {
+      await restoreOnFailure(describePauseInterruption(input.signal.reason));
+    }
+    throw input.signal.reason;
+  };
+
+  const stopBatch = async (names: readonly string[]) => {
+    try {
+      await control.stop(names);
+    } catch (error) {
+      await restoreOnFailure(
+        `pause-stop-failed: ${error instanceof Error ? error.message : String(error)}`,
+      );
+      throw error;
+    }
+    for (const name of names) {
+      input.report(`→ release memory: paused ${name} — ${reasonByName.get(name) ?? ''}`);
+    }
   };
 
   if (input.stopWhen === undefined) {
     paused.push(...candidates);
     newlyPaused.push(...candidates);
     await persistCurrent();
-    try {
-      await control.stop(candidates);
-    } catch (error) {
-      await restoreOnFailure(
-        `pause-stop-failed: ${error instanceof Error ? error.message : String(error)}`,
-      );
-      throw error;
-    }
-    for (const name of candidates) reportPaused(name);
-    if (input.signal?.aborted) {
-      await restoreOnFailure(describePauseInterruption(input.signal.reason));
-      throw input.signal.reason;
-    }
+    await stopBatch(candidates);
+    await checkAborted();
     return { paused: [...paused], newlyPaused: [...newlyPaused], restore: runRestore };
   }
 
   const remainingMustPause = new Set(mustPauseSet);
   for (const name of candidates) {
-    if (input.signal?.aborted) {
-      if (paused.length > 0) {
-        await restoreOnFailure(describePauseInterruption(input.signal.reason));
-      }
-      throw input.signal.reason;
-    }
+    await checkAborted();
     paused.push(name);
     newlyPaused.push(name);
     await persistCurrent();
-    try {
-      await control.stop([name]);
-    } catch (error) {
-      await restoreOnFailure(
-        `pause-stop-failed: ${error instanceof Error ? error.message : String(error)}`,
-      );
-      throw error;
-    }
-    reportPaused(name);
+    await stopBatch([name]);
     remainingMustPause.delete(name);
     if (remainingMustPause.size > 0) continue;
     let satisfied: boolean;
@@ -342,57 +381,12 @@ export async function pauseStandsForRun(input: {
     if (satisfied) break;
   }
 
-  if (input.signal?.aborted) {
-    if (paused.length > 0) {
-      await restoreOnFailure(describePauseInterruption(input.signal.reason));
-    }
-    throw input.signal.reason;
-  }
-
+  await checkAborted();
   return { paused: [...paused], newlyPaused: [...newlyPaused], restore: runRestore };
 }
 
 /** Whether the recorded process still runs: the same process, gone, or not known. */
 export type PausingProcess = 'running' | 'gone' | 'unknown';
-
-export async function sweepOrphanedPauseContexts(
-  records: string,
-  owner: (
-    pid: number,
-    instance: z.infer<typeof ProcessInstanceSchema>,
-  ) => Promise<PausingProcess>,
-): Promise<void> {
-  const contextDir = path.join(records, PAUSE_CONTEXT_DIRECTORY);
-  const contextNames = await orNullWhenAbsent(() => readdir(contextDir));
-  if (contextNames === null || contextNames.length === 0) return;
-  const remaining = new Set(
-    ((await orNullWhenAbsent(() => readdir(records))) ?? []).filter((entry) =>
-      entry.endsWith('.json'),
-    ),
-  );
-  for (const name of contextNames) {
-    if (!name.endsWith('.json') || remaining.has(name)) continue;
-    const contextFile = path.join(contextDir, name);
-    let context: ReleaseMemoryPauseContext | null;
-    try {
-      context = await readPauseContextFileOrNull(contextFile);
-    } catch (error) {
-      if (error instanceof PauseContextReadError && error.reason === 'record-invalid') {
-        /* Atomic writes prevent partial sidecars; a corrupt unmatched file is safe to sweep once absence of `<pid>.json` is re-checked. */
-        if ((await lstatOrNull(path.join(records, name))) === null) {
-          await rm(contextFile, { force: true });
-        }
-      }
-      continue;
-    }
-    if (context === null) continue;
-    /* Preserve sidecars whose writer is still alive (or unverifiable) to avoid racing between `writePauseContext` and `writePause`. */
-    const status = await owner(context.pid, context.process);
-    if (status !== 'gone') continue;
-    if ((await lstatOrNull(path.join(records, name))) !== null) continue;
-    await rm(contextFile, { force: true });
-  }
-}
 
 /**
  * Start again the stands a release or run paused and never returned: each recorded pause whose
@@ -403,6 +397,7 @@ export async function sweepOrphanedPauseContexts(
 export async function recoverReleaseMemoryPause(input: {
   records: string;
   pm2?: Pm2Control;
+  systemd?: SystemdStandControl;
   report: (line: string) => void;
   /** Whether a recorded process still runs; the process table by default. */
   owner?: (
@@ -412,6 +407,8 @@ export async function recoverReleaseMemoryPause(input: {
   /** The time a return is judged against; the clock by default. */
   now?: () => number;
 }): Promise<string[]> {
+  const pm2Control = input.pm2 ?? systemPm2;
+  const systemdControl = input.systemd ?? systemSystemd;
   const names = await orNullWhenAbsent(() => readdir(input.records));
   const started: string[] = [];
   const returned: Array<{
@@ -449,7 +446,11 @@ export async function recoverReleaseMemoryPause(input: {
       record,
       pause,
       context,
-      control: input.pm2 ?? systemPm2,
+      control: bindStandControl({
+        pm2: pm2Control,
+        systemd: systemdControl,
+        standKinds: pause.standKinds,
+      }),
       report: input.report,
       interrupted: true,
       detail: 'recovered-after-owner-exit',
@@ -468,7 +469,11 @@ export async function recoverReleaseMemoryPause(input: {
       ...(await settleReturnedStands({
         ...one,
         records: input.records,
-        control: input.pm2 ?? systemPm2,
+        control: bindStandControl({
+          pm2: pm2Control,
+          systemd: systemdControl,
+          standKinds: one.pause.standKinds,
+        }),
         report: input.report,
         now: (input.now ?? Date.now)(),
         settleMs: RETURN_SETTLE_MS,

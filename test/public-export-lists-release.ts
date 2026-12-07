@@ -609,6 +609,76 @@ export const RELEASE_ROOT: PublicList = {
   verifyReleaseReceiptEvidence: null,
   verifyReleaseReceiptEvidenceWeb:
     'verifies a release receipt payload against its verified release event using Web Crypto SHA-256',
+  /* Role presets and declarative release profile loader. */
+  BunApiRoleInput: TYPE_BESIDE,
+  BunApiRoleInputSchema:
+    'validates input options for the bunApiRole managed-application role preset',
+  bunApiRole:
+    'builds a managed-application role declaration for a Bun HTTP API service with selective component boundaries',
+  NextAppRoleInput: TYPE_BESIDE,
+  NextAppRoleInputSchema:
+    'validates input options for the nextAppRole managed-application role preset',
+  nextAppRole:
+    'builds a managed-application role declaration for a Next.js SSR application with runtime caches and PM2 stopExitPolicy',
+  TelegramBotRoleInput: TYPE_BESIDE,
+  TelegramBotRoleInputSchema:
+    'validates input options for the telegramBotRole managed-application role preset',
+  telegramBotRole:
+    'builds an exclusive managed-application role declaration for a Telegram bot with explicit Telegram probe wiring',
+  ReleaseDeployProfile: TYPE_BESIDE,
+  ReleaseDeployProfileSchema:
+    'validates standard deployment profile files loaded by loadReleaseProfile',
+  ReleaseProfileContext: SIGNATURE_TYPE,
+  ReleaseProfileErrorCode: SIGNATURE_TYPE,
+  ReleaseProfileError:
+    'typed refusal thrown by resolveReleaseProfilePath and loadReleaseProfile on missing, unreadable or invalid profiles',
+  ResolveReleaseProfileOptions: SIGNATURE_TYPE,
+  LoadReleaseProfileOptions: SIGNATURE_TYPE,
+  releaseProfileEnvVarName:
+    'derives the canonical <UPPER_SNAKE_ID>_RELEASE_PROFILE environment variable name for a release project id',
+  resolveReleaseProfilePath:
+    'resolves the deployment profile path across CLI flags, environment override, /etc/<id>/releases and ~/.config/<id>/releases',
+  loadReleaseProfile:
+    'reads and validates a deployment profile file with ReleaseDeployProfileSchema or a consumer Zod schema',
+  withReleaseProfileContext:
+    'runs a callback with explicit --profile and --env context bound for loadReleaseProfile without mutating process.env',
+  setActiveReleaseProfileContext:
+    'sets or clears the active --profile/--env context used by top-level loadReleaseProfile calls inside declaration modules',
+  getActiveReleaseProfileContext:
+    'reads the active --profile/--env context bound by devkit-release or withReleaseProfileContext',
+  /* Typed repository-level DEV stand declaration and systemd unit renderer. */
+  DevStandCommand: TYPE_BESIDE,
+  DevStandCommandSchema:
+    'validates a non-shell executable and argument list for a repository DEV stand role',
+  DevStandDeclaration: TYPE_BESIDE,
+  DevStandDeclarationInput: SIGNATURE_TYPE,
+  DevStandDeclarationSchema:
+    'validates a repository-level DEV stand declaration consumed by devkit-dev',
+  DevStandMemoryPause: TYPE_BESIDE,
+  DevStandMemoryPauseSchema:
+    'validates pausable or keep release-memory policy for a repository DEV stand role',
+  DevStandReadiness: TYPE_BESIDE,
+  DevStandReadinessSchema:
+    'validates an optional loopback HTTP readiness probe for a repository DEV stand role',
+  DevStandRefusalCode: SIGNATURE_TYPE,
+  DevStandRole: TYPE_BESIDE,
+  DevStandRoleSchema:
+    'validates a single supervised role inside a repository DEV stand declaration',
+  DevStandRunnerRefusal:
+    'typed refusal thrown by devkit-dev on missing declarations, ownership collisions or unsupported platforms',
+  defineDevStand: null,
+  resolveDevStandRoleUnit:
+    'derives the canonical systemd .service unit name for a repository DEV stand role',
+  DevStandOwnershipRecord: SIGNATURE_TYPE,
+  parseDevStandOwnership:
+    'parses the [X-StitchDevKit-DevStand] ownership section from an installed systemd unit file',
+  RenderDevStandPlanInput: SIGNATURE_TYPE,
+  RenderedDevStandPlan: SIGNATURE_TYPE,
+  RenderedDevStandSlice: SIGNATURE_TYPE,
+  RenderedDevStandUnit: SIGNATURE_TYPE,
+  renderDevStandPlan:
+    'renders deterministic systemd unit and slice artifacts with SHA-256 digests from a DEV stand declaration',
+  renderDevStandSlice: 'renders the base systemd slice unit file for a DEV stand slice',
 };
 
 /** The `./release/` export group, with its namespace omitted from the keys. */

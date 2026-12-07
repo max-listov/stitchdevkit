@@ -2,17 +2,22 @@ import type {
   ReleaseProcessActivationInput,
   ReleaseProcessContext,
 } from '../contract/adapters.ts';
-import { getReleaseProcesses } from '../contract/project.ts';
+import { getReleaseProcesses, type ReleaseProject } from '../contract/project.ts';
 import {
   ProcessActivationFailure,
   type ProcessActivationResult,
 } from '../process/process-activation.ts';
 import type { ProcessActivationOperationTiming } from '../process/process-activation-stop.ts';
-import { sameInstance } from '../process/process-binding.ts';
+import { type ReleaseProcessSnapshot, sameInstance } from '../process/process-binding.ts';
+import {
+  type ProcessDependency,
+  processStopWaves,
+} from '../process/process-stop-order.ts';
 import { exactEnvironment } from '../runtime/generation-read.ts';
 import { createRevisionBoundSystemdUnit } from '../supervisor/systemd-boot-binding.ts';
 import type {
   SystemdUnitInstallCheckpoint,
+  SystemdUnitObservation,
   SystemdUnitState,
 } from './systemd-host-driver.ts';
 import {
@@ -27,12 +32,51 @@ import { assertBoundSnapshot, type SystemdRuntime } from './systemd-runtime.ts';
 interface Activation {
   readonly operations: ProcessActivationOperationTiming[];
   readonly mutated: string[];
+  readonly lifecycleMutated: Set<string>;
   readonly installedUnits: Map<string, SystemdUnitInstallCheckpoint>;
+  readonly stopProcesses: readonly ProcessDependency[];
   interruptionStartedAt: number | null;
   currentSwitchAttempted: boolean;
 }
 
 type Observed = Awaited<ReturnType<typeof observeAll>>;
+
+/** The processes as the stop barrier sees them: declared dependencies plus those of live predecessors. */
+export function systemdStopProcesses(
+  project: ReleaseProject,
+  snapshots: Readonly<Record<string, ReleaseProcessSnapshot>>,
+): ProcessDependency[] {
+  return getReleaseProcesses(project).map((process) => ({
+    name: process.name,
+    dependsOn: [
+      ...new Set([
+        ...(process.dependsOn ?? []),
+        ...(snapshots[process.name]?.runtimeGeneration?.process.dependsOn ?? []),
+      ]),
+    ],
+  }));
+}
+
+/** Fail-closed set of processes currently running or not proven stopped. */
+export function systemdRunningProcesses(
+  project: ReleaseProject,
+  input: Pick<ReleaseProcessActivationInput, 'before'>,
+  observations: Readonly<Record<string, SystemdUnitObservation>>,
+): Set<string> {
+  const running = new Set<string>();
+  for (const process of getReleaseProcesses(project)) {
+    const observation = observations[process.name];
+    if (
+      input.before[process.name] !== undefined ||
+      (observation !== undefined &&
+        observation.state !== 'inactive' &&
+        observation.state !== 'failed')
+    ) {
+      running.add(process.name);
+    }
+  }
+  return running;
+}
 
 /** A process the plan leaves alone must still be the instance the plan was made against. */
 function assertSkippedUnchanged(
@@ -62,11 +106,14 @@ function assertSkippedUnchanged(
  *
  * Returns the units to restart.
  */
-async function writeUnitsAndBindings(
+export async function writeSystemdUnitsAndBindings(
   runtime: SystemdRuntime,
   context: ReleaseProcessContext,
   input: ReleaseProcessActivationInput,
-  activation: Activation,
+  state: {
+    readonly mutated: string[];
+    readonly installedUnits: Map<string, SystemdUnitInstallCheckpoint>;
+  },
 ): Promise<Array<{ name: string; unit: string }>> {
   const { driver } = runtime;
   const deferCommit = driver.commitUnits !== undefined;
@@ -99,7 +146,7 @@ async function writeUnitsAndBindings(
         ...(context.issuedPorts ? { issuedPorts: context.issuedPorts } : {}),
       });
       if (!desired) throw new Error(`Managed systemd unit is missing: ${unit}`);
-      activation.installedUnits.set(
+      state.installedUnits.set(
         name,
         await driver.installUnit(
           context,
@@ -110,7 +157,7 @@ async function writeUnitsAndBindings(
       );
     }
     /* Bound means recovered: a binding written is one recovery must put back. */
-    activation.mutated.push(name);
+    state.mutated.push(name);
     await driver.writeBinding(
       context,
       name,
@@ -191,7 +238,9 @@ async function failedActivation(
       context,
       input,
       activation.mutated,
+      activation.lifecycleMutated,
       activation.installedUnits,
+      activation.stopProcesses,
     );
     result = {
       actions: input.actions,
@@ -222,14 +271,6 @@ export async function activateSystemd(
   input: ReleaseProcessActivationInput,
 ): Promise<ProcessActivationResult> {
   const { processes, driver } = runtime;
-  if (
-    input.targetBindingStrategy === 'zero-downtime' &&
-    Object.values(input.actions).some((action) => action !== 'skip')
-  ) {
-    throw new Error(
-      'systemd restart activation is disruptive; use an explicit generation handoff supervisor for zero-downtime activation',
-    );
-  }
   const operations: ProcessActivationOperationTiming[] = [];
   const inspectStartedAt = Date.now();
   const initial = await observeAll(context, processes, driver);
@@ -239,11 +280,58 @@ export async function activateSystemd(
         `Historical systemd boot definition is unproven: ${name} differs from its recorded generation in ${(initial.definitionMismatches[name] ?? []).join(', ') || 'its boot definition'}; restart the unit of ${name} on its current release so it runs its recorded definition, then release again`,
       );
   }
+  const stopProcesses = systemdStopProcesses(context.project, initial.snapshots);
+  const running = systemdRunningProcesses(context.project, input, initial.observations);
+  const mutatingNames = Object.entries(input.actions)
+    .filter(([, action]) => action !== 'skip')
+    .map(([name]) => name)
+    .sort();
+  const stopWaves = processStopWaves(stopProcesses, new Set(mutatingNames), running);
   operations.push({ id: 'inspect', durationMs: Date.now() - inspectStartedAt });
+
+  if (input.targetBindingStrategy === 'zero-downtime' && mutatingNames.length > 0) {
+    assertSkippedUnchanged(initial, input);
+    const firstAdoptions = mutatingNames.filter((name) => {
+      const obs = initial.observations[name];
+      return (
+        initial.snapshots[name] === undefined &&
+        obs !== undefined &&
+        obs.state !== 'inactive' &&
+        obs.state !== 'failed'
+      );
+    });
+    if (firstAdoptions.length > 0) {
+      throw new Error(
+        `Zero-downtime activation cannot adopt unbound systemd units: ${firstAdoptions.join(', ')}; use the explicit disruptive strategy for the first canonical reconcile`,
+      );
+    }
+    const anyLiveMutating = mutatingNames.some((name) => {
+      const obs = initial.observations[name];
+      return (
+        input.before[name] !== undefined ||
+        (obs !== undefined && obs.state !== 'inactive' && obs.state !== 'failed')
+      );
+    });
+    if (anyLiveMutating) {
+      if (!runtime.targetBindingHandoff) {
+        throw new Error(
+          'systemd restart activation is disruptive; use an explicit generation handoff supervisor for zero-downtime activation',
+        );
+      }
+      const handoffResult = await runtime.targetBindingHandoff(context, input, runtime);
+      if (handoffResult.handoff?.mode !== 'target-binding') {
+        throw new Error('systemd target-binding handoff returned no lifecycle evidence');
+      }
+      return handoffResult;
+    }
+  }
+
   const activation: Activation = {
     operations,
     mutated: [],
+    lifecycleMutated: new Set(),
     installedUnits: new Map(),
+    stopProcesses,
     interruptionStartedAt: null,
     currentSwitchAttempted: false,
   };
@@ -251,29 +339,46 @@ export async function activateSystemd(
     assertSkippedUnchanged(initial, input);
     operations.push({ id: 'delete', durationMs: 0 });
     const mutationStartedAt = Date.now();
-    const restarting = await writeUnitsAndBindings(runtime, context, input, activation);
+    await writeSystemdUnitsAndBindings(runtime, context, input, activation);
     await driver.commitUnits?.([...activation.installedUnits.values()]);
-    for (const { name, unit } of restarting) {
-      const initialObservation = initial.observations[name];
-      if (
+    const hadAnyLiveMutating = mutatingNames.some((name) => {
+      const obs = initial.observations[name];
+      return (
         input.before[name] !== undefined ||
-        (initialObservation !== undefined && initialObservation.state !== 'inactive')
-      ) {
-        if (activation.interruptionStartedAt === null)
-          activation.interruptionStartedAt = Date.now();
-        await driver.stop(unit);
+        (obs !== undefined && obs.state !== 'inactive')
+      );
+    });
+    for (const wave of stopWaves) {
+      for (const name of wave) {
+        const unit = processes[name]?.unit;
+        if (!unit) throw new Error(`Systemd process binding is missing: ${name}`);
+        const initialObservation = initial.observations[name];
+        if (
+          input.before[name] !== undefined ||
+          (initialObservation !== undefined && initialObservation.state !== 'inactive')
+        ) {
+          activation.lifecycleMutated.add(name);
+          if (activation.interruptionStartedAt === null)
+            activation.interruptionStartedAt = Date.now();
+          await driver.stop(unit);
+        }
       }
     }
     if (activation.mutated.length > 0) {
       await input.beforeCandidateStart?.(activation.mutated);
     }
-    for (const { unit } of restarting) {
-      if (activation.interruptionStartedAt === null)
-        activation.interruptionStartedAt = Date.now();
-      if (driver.start) {
-        await driver.start(unit);
-      } else {
-        await driver.restart(unit);
+    for (const wave of [...stopWaves].reverse()) {
+      for (const name of wave) {
+        const unit = processes[name]?.unit;
+        if (!unit) throw new Error(`Systemd process binding is missing: ${name}`);
+        activation.lifecycleMutated.add(name);
+        if (hadAnyLiveMutating && activation.interruptionStartedAt === null)
+          activation.interruptionStartedAt = Date.now();
+        if (driver.start) {
+          await driver.start(unit);
+        } else {
+          await driver.restart(unit);
+        }
       }
     }
     operations.push({ id: 'start-reload', durationMs: Date.now() - mutationStartedAt });
@@ -294,7 +399,7 @@ export async function activateSystemd(
       observation: 'complete',
       supervisorStates: observedStates(readback.observations),
       operations,
-      interruptionMs: interruptionMsOf(activation),
+      interruptionMs: hadAnyLiveMutating ? interruptionMsOf(activation) : 0,
     } satisfies ProcessActivationResult;
   } catch (error) {
     throw await failedActivation(runtime, context, input, activation, error);

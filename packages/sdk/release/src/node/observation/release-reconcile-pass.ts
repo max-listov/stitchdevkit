@@ -1,7 +1,7 @@
-import { lstat, stat } from 'node:fs/promises';
+import { lstat } from 'node:fs/promises';
 import path from 'node:path';
 import { canonicalJson } from '../../../../src/index.ts';
-import type { readHostAppsCatalog } from '../../host-apps/catalog.ts';
+import { readHostAppsCatalog } from '../../host-apps/catalog.ts';
 import { pruneNodeReleaseSourceArtifacts } from '../release/source-artifacts.ts';
 import {
   historicalEventLineage,
@@ -20,6 +20,13 @@ import {
   retainObservationRecords,
   writeState,
 } from './release-state.ts';
+import {
+  catalogStatKey,
+  cutoverSignature,
+  type ObservationIndexStateCache,
+  type SourceJournalFingerprint,
+  sourceJournalFingerprint,
+} from './release-state-cache.ts';
 import { projectObservationSourceRecord } from './source-evidence-verification.ts';
 
 type Catalog = Awaited<ReturnType<typeof readHostAppsCatalog>>;
@@ -49,39 +56,8 @@ interface Pass {
   inspectedSources: number;
   appendedRecords: number;
   duplicateRecords: number;
-}
-
-/**
- * What a source's journal looks like from outside, without reading it.
- *
- * A reconcile asks every registered application for records after a cursor, and
- * every such question costs a directory listing and a retention read even when
- * the answer is "nothing new" — measured on a live node, seven of each per six
- * seconds, about 90 ms of CPU per read request with no new observations in it.
- *
- * Appending an entry changes the entries directory, and compacting changes the
- * retention file, so when neither has changed since the last pass asked, and the
- * cursor this pass would ask from is the same one, the answer cannot have changed
- * either. The nanosecond timestamp is used rather than the millisecond one
- * because two appends inside one millisecond are ordinary, and size is carried
- * beside it so that an entry added and another removed in the same tick is still
- * a change.
- */
-async function journalIdentity(runtimeRoot: string): Promise<string | null> {
-  const journal = path.join(runtimeRoot, 'state', 'runtime', 'observation');
-  const [entries, retention] = await Promise.all([
-    // tolerates: a journal that cannot be stat'ed has no identity, so the cheap skip is not taken and the full pass runs.
-    stat(path.join(journal, 'entries'), { bigint: true }).catch(() => null),
-    // tolerates: a retention file that cannot be stat'ed counts as none in the identity; a change is still seen through the entries.
-    stat(path.join(journal, 'retention.json'), { bigint: true }).catch(() => null),
-  ]);
-  if (!entries) return null;
-  return [
-    entries.mtimeNs.toString(),
-    entries.size.toString(),
-    retention === null ? 'none' : retention.mtimeNs.toString(),
-    retention === null ? '0' : retention.size.toString(),
-  ].join(':');
+  walkedJournalCount: number;
+  mutated: boolean;
 }
 
 type Control = Omit<Parameters<typeof appendControl>[1], 'identity'>;
@@ -168,6 +144,9 @@ async function followSource(
     active: true,
     accepted: false,
   };
+  if (!existingCheckpoint || !checkpoint.active) {
+    pass.mutated = true;
+  }
   checkpoint.active = true;
   state.checkpoints[key] = checkpoint;
   if (!(await isRealDirectory(checkpoint.runtimeRoot))) {
@@ -196,7 +175,10 @@ async function appendPage(
         reason: 'source-event-invalid',
         firstAvailableOwnerCursor: record.cursor,
       });
-      checkpoint.ownerCursor = record.cursor;
+      if (checkpoint.ownerCursor !== record.cursor) {
+        checkpoint.ownerCursor = record.cursor;
+        pass.mutated = true;
+      }
       continue;
     }
     if (
@@ -213,7 +195,10 @@ async function appendPage(
         reason: 'source-identity-mismatch',
         firstAvailableOwnerCursor: record.cursor,
       });
-      checkpoint.ownerCursor = record.cursor;
+      if (checkpoint.ownerCursor !== record.cursor) {
+        checkpoint.ownerCursor = record.cursor;
+        pass.mutated = true;
+      }
       continue;
     }
     const original = page.sourceRecords[sourceIndex];
@@ -228,7 +213,10 @@ async function appendPage(
     );
     if (appended === 'duplicate') pass.duplicateRecords += 1;
     else if (appended !== 'retained-refusal') pass.appendedRecords += 1;
-    checkpoint.ownerCursor = record.cursor;
+    if (checkpoint.ownerCursor !== record.cursor) {
+      checkpoint.ownerCursor = record.cursor;
+      pass.mutated = true;
+    }
   }
 }
 
@@ -237,7 +225,7 @@ async function walkJournal(
   pass: Pass,
   deployment: Source,
   checkpoint: SourceCheckpoint,
-): Promise<void> {
+): Promise<boolean> {
   let after = checkpoint.ownerCursor;
   let recoveredExpiry = false;
   while (true) {
@@ -254,7 +242,7 @@ async function walkJournal(
         reason: 'source-unavailable',
         firstAvailableOwnerCursor: null,
       });
-      return;
+      return false;
     }
     if (page.status === 'expired-cursor') {
       report(pass, deployment.identity, {
@@ -262,10 +250,13 @@ async function walkJournal(
         reason: 'source-cursor-expired',
         firstAvailableOwnerCursor: page.firstAvailableCursor,
       });
-      if (recoveredExpiry) return;
+      if (recoveredExpiry) return false;
       recoveredExpiry = true;
       after = null;
-      checkpoint.ownerCursor = null;
+      if (checkpoint.ownerCursor !== null) {
+        checkpoint.ownerCursor = null;
+        pass.mutated = true;
+      }
       continue;
     }
     if (page.status === 'corrupt-record') {
@@ -274,11 +265,11 @@ async function walkJournal(
         reason: 'source-record-corrupt',
         firstAvailableOwnerCursor: page.cursor,
       });
-      return;
+      return false;
     }
     await appendPage(pass, deployment, checkpoint, page);
     after = page.nextCursor;
-    if (page.records.length < PAGE) return;
+    if (page.records.length < PAGE) return true;
   }
 }
 
@@ -292,8 +283,8 @@ async function walkSource(
   pass: Pass,
   deployment: Source,
   checkpoint: SourceCheckpoint,
-): Promise<void> {
-  const identityNow = await journalIdentity(checkpoint.runtimeRoot);
+  identityNow: string | null,
+): Promise<boolean> {
   const walked = pass.walkedJournals.get(checkpoint.runtimeRoot);
   if (
     identityNow !== null &&
@@ -301,19 +292,24 @@ async function walkSource(
     walked.identity === identityNow &&
     walked.ownerCursor === checkpoint.ownerCursor
   )
-    return;
+    return true;
+  pass.walkedJournalCount += 1;
+  let healthy = true;
   /*
    * A journal behind what the node read of it was removed, or removed and begun again: read on
    * from the old cursor it would give only its records after that cursor, and lose the ones before
    * it without a word. The source holds until its owner seals the loss (`observation-journal-reseal`).
    */
-  if (await observationJournalRegression(checkpoint))
+  if (await observationJournalRegression(checkpoint)) {
+    healthy = false;
     report(pass, deployment.identity, {
       status: 'unavailable',
       reason: 'source-unavailable',
       firstAvailableOwnerCursor: null,
     });
-  else await walkJournal(pass, deployment, checkpoint);
+  } else {
+    healthy = await walkJournal(pass, deployment, checkpoint);
+  }
   /*
    * Remembered as it looked BEFORE the walk: a journal that grew while it was
    * being read is remembered as the older shape, so the next pass reads it
@@ -325,19 +321,28 @@ async function walkSource(
       ownerCursor: checkpoint.ownerCursor,
     });
   }
+  return healthy;
 }
 
 /** Desired state governs from the moment it names the deployment; sources no one names retire. */
-function retireUnnamedSources(pass: Pass, catalogKeys: Set<string>): number {
-  let retired = 0;
+function retireUnnamedSources(
+  pass: Pass,
+  catalogKeys: Set<string>,
+): { retiredSources: number; mutated: boolean } {
+  let retiredSources = 0;
+  let mutated = false;
   for (const [key, checkpoint] of Object.entries(pass.state.checkpoints)) {
-    if (catalogKeys.has(key)) checkpoint.accepted = false;
+    if (catalogKeys.has(key) && checkpoint.accepted) {
+      checkpoint.accepted = false;
+      mutated = true;
+    }
     if (checkpoint.active && !pass.active.has(key)) {
       checkpoint.active = false;
-      retired += 1;
+      retiredSources += 1;
+      mutated = true;
     }
   }
-  return retired;
+  return { retiredSources, mutated };
 }
 
 /**
@@ -348,14 +353,12 @@ export async function reconcileSources(input: {
   catalogFile: string;
   stateRoot: string;
   retainedRecords: number;
+  retainedBytes?: number;
   walkedJournals: WalkedJournals;
-  catalog: Catalog;
   cutoverDirectory: string;
+  stateCache?: ObservationIndexStateCache;
 }) {
-  const { stateRoot, catalog, retainedRecords } = input;
-  const { state, acceptedProjections } = await readState(stateRoot, {
-    captureAcceptedProjections: true,
-  });
+  const { stateRoot, retainedRecords, retainedBytes, stateCache } = input;
   /*
    * Asked on the pass, not only on the write.
    *
@@ -367,21 +370,50 @@ export async function reconcileSources(input: {
    * where hygiene belongs, and its own ten-minute interval keeps it cheap.
    */
   await collectAbandonedTemporaries(stateRoot, Date.now());
-  /*
-   * What the state looked like before this pass touched anything.
-   *
-   * `JSON.stringify` rather than the canonical form on purpose: this is an
-   * equality test against the same object in the same process, where key
-   * order cannot drift, and the canonical form costs three times as much on
-   * the state this exists to stop rewriting.
-   */
-  const stateBefore = JSON.stringify(state);
+  const quietHit = stateCache
+    ? await stateCache.checkQuietReconcile({
+        stateRoot,
+        catalogFile: input.catalogFile,
+        cutoverDirectory: input.cutoverDirectory,
+      })
+    : null;
+  if (quietHit) {
+    const latest = quietHit.state.records.at(-1);
+    return {
+      catalogRevision: quietHit.snapshot.catalogRevision,
+      inspectedSources: quietHit.snapshot.inspectedSources,
+      appendedRecords: 0,
+      duplicateRecords: 0,
+      discardedRecords: 0,
+      retiredSources: 0,
+      walkedJournals: 0,
+      nextCursor: latest ? recordCursor(latest) : undefined,
+      state: quietHit.state,
+      unknownKeys: quietHit.unknownKeys,
+    };
+  }
+  stateCache?.invalidate();
+  const [preCatalogStatKey, preCutoverSignature] = stateCache
+    ? await Promise.all([
+        catalogStatKey(input.catalogFile),
+        cutoverSignature(input.cutoverDirectory),
+      ])
+    : [null, null];
+  const catalog = await readHostAppsCatalog(input.catalogFile);
+  const { state, acceptedProjections, unknownKeys } = await readState(stateRoot, {
+    captureAcceptedProjections: true,
+  });
   const lineages = observationLineages(
     catalog,
     await readIdentityCutoverReceipts(input.cutoverDirectory),
     state.cutoverHistory,
   );
-  await rebindRetainedObservationSources(stateRoot, state, acceptedProjections, lineages);
+  const reboundMutated = await rebindRetainedObservationSources(
+    stateRoot,
+    state,
+    acceptedProjections,
+    lineages,
+  );
   const pass: Pass = {
     stateRoot,
     state,
@@ -393,41 +425,59 @@ export async function reconcileSources(input: {
     inspectedSources: 0,
     appendedRecords: 0,
     duplicateRecords: 0,
+    walkedJournalCount: 0,
+    mutated: false,
   };
   const { catalogKeys, deployments } = sourcesOf(catalog, state);
+  const sourceFingerprints: SourceJournalFingerprint[] = [];
+  let allSourcesQuietEligible = true;
   for (const deployment of deployments) {
     const checkpoint = await followSource(pass, deployment);
-    if (checkpoint) await walkSource(pass, deployment, checkpoint);
+    if (!checkpoint) {
+      allSourcesQuietEligible = false;
+      continue;
+    }
+    const preWalkFingerprint = await sourceJournalFingerprint(checkpoint.runtimeRoot);
+    if (preWalkFingerprint === null) {
+      allSourcesQuietEligible = false;
+    } else {
+      sourceFingerprints.push({
+        runtimeRoot: checkpoint.runtimeRoot,
+        fingerprint: preWalkFingerprint,
+      });
+    }
+    const healthy = await walkSource(pass, deployment, checkpoint, preWalkFingerprint);
+    if (!healthy) {
+      allSourcesQuietEligible = false;
+    }
   }
-  const retiredSources = retireUnnamedSources(pass, catalogKeys);
-  const expiredSourceKeys = new Set(
-    state.records
-      .slice(0, Math.max(0, state.records.length - retainedRecords))
-      .filter((record) => record.kind === 'event')
-      .map((record) => record.dedupeKey),
-  );
-  const discardedRecords = retainObservationRecords(state, retainedRecords);
-  /*
-   * A pass that learned nothing writes nothing.
-   *
-   * This write was unconditional, and the check for new records happened
-   * below it, where the only question was whether to send a notification.
-   * So a node with no new observations still revalidated its whole index
-   * through the schema, canonicalised it — the most expensive stage of the
-   * three — wrote every byte and fsynced, once per reconcile, holding the
-   * same kernel lock every read has to wait on. Measured on a production
-   * node: the index was rewritten every fifteen seconds at exactly the same
-   * size for hours, while reading it costs 28ms and the reads queued behind
-   * that write averaged 1486ms with spikes to 7952ms.
-   */
+  const retired = retireUnnamedSources(pass, catalogKeys);
+  const retained = retainObservationRecords(state, retainedRecords, retainedBytes);
   const changed =
+    reboundMutated ||
+    pass.mutated ||
+    retired.mutated ||
     pass.appendedRecords > 0 ||
-    retiredSources > 0 ||
-    discardedRecords > 0 ||
-    JSON.stringify(state) !== stateBefore;
+    pass.duplicateRecords > 0 ||
+    retired.retiredSources > 0 ||
+    retained.discarded > 0;
   if (changed) {
     await writeState(stateRoot, state);
-    await pruneNodeReleaseSourceArtifacts(stateRoot, expiredSourceKeys);
+    await pruneNodeReleaseSourceArtifacts(stateRoot, retained.expiredSourceKeys);
+  }
+  const finalUnknownKeys = changed ? [] : unknownKeys;
+  if (stateCache) {
+    await stateCache.storeAfterReconcile({
+      stateRoot,
+      state,
+      unknownKeys: finalUnknownKeys,
+      eligible: allSourcesQuietEligible,
+      catalogStatKey: preCatalogStatKey,
+      cutoverSignature: preCutoverSignature,
+      sourceJournalFingerprints: sourceFingerprints,
+      catalogRevision: catalog.revision,
+      inspectedSources: pass.inspectedSources,
+    });
   }
   const latest = state.records.at(-1);
   return {
@@ -435,7 +485,11 @@ export async function reconcileSources(input: {
     inspectedSources: pass.inspectedSources,
     appendedRecords: pass.appendedRecords,
     duplicateRecords: pass.duplicateRecords,
-    retiredSources,
+    discardedRecords: retained.discarded,
+    retiredSources: retired.retiredSources,
+    walkedJournals: pass.walkedJournalCount,
     nextCursor: latest ? recordCursor(latest) : undefined,
+    state,
+    unknownKeys: finalUnknownKeys,
   };
 }

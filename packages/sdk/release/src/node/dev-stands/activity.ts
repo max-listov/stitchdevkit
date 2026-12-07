@@ -9,10 +9,10 @@ import { canonicalRepositoryPath } from '../../system/repository-path.ts';
 import { readNodeRunPolicy } from '../run-policy.ts';
 import type {
   DevStandActivityObservation,
-  DevStandDeclaration,
   DevStandRoleObservation,
   DevStandState,
   DevStandStoredState,
+  NodeDevStandDeclaration,
 } from './contract.ts';
 import { DEV_STAND_PARKING_PREFIX } from './recoverable-path-validation.ts';
 
@@ -131,7 +131,7 @@ function lstatSyncOrNull(target: string): Stats | null {
 }
 
 /** Canonical cache key for a stand's source tree scan. */
-export function standSourceScanKey(stand: DevStandDeclaration): string {
+export function standSourceScanKey(stand: NodeDevStandDeclaration): string {
   const extraIgnored = normalizeRelativeSet([
     ...stand.recoverablePaths,
     ...(stand.activity?.ignoredPaths ?? []),
@@ -141,7 +141,7 @@ export function standSourceScanKey(stand: DevStandDeclaration): string {
 
 /** Walks a stand's source tree in synchronous slices so resident reads stay fast and responsive. */
 export async function scanStandSources(
-  stand: DevStandDeclaration,
+  stand: NodeDevStandDeclaration,
 ): Promise<StandSourceScanResult> {
   let rootStat: Stats | null;
   try {
@@ -207,7 +207,7 @@ export async function scanStandSources(
 
 /** Measures fail-closed activity for a stand from active node runs and bounded source walk. */
 export async function measureStandActivity(input: {
-  stand: DevStandDeclaration;
+  stand: NodeDevStandDeclaration;
   stateRoot: string;
   profileFile?: string;
   cgroupRoot?: string;
@@ -250,7 +250,7 @@ export async function measureStandActivity(input: {
  * `'cold'` is returned only when every declared role is confirmed stopped AND no recoverable path exists.
  */
 export function computeDevStandState(input: {
-  stand: DevStandDeclaration;
+  stand: NodeDevStandDeclaration;
   stored: DevStandStoredState | undefined;
   roles: readonly DevStandRoleObservation[];
   recoverableExistingCount: number | null;

@@ -229,7 +229,9 @@ console.log('packed Quality product exclusion refused');`,
 
 test('two neutral packs of the same review tree carry identical bytes', async () => {
   const root = await tempRoot('sdk-pack-determinism-');
-  const first = await packDevkitArtifact(path.join(root, 'first'), 'fresh');
-  const second = await packDevkitArtifact(path.join(root, 'second'), 'fresh');
+  const [first, second] = await Promise.all([
+    packDevkitArtifact(path.join(root, 'first'), 'fresh'),
+    packDevkitArtifact(path.join(root, 'second'), 'fresh'),
+  ]);
   expect(await fileSha256(first.archivePath)).toBe(await fileSha256(second.archivePath));
 }, 120_000);

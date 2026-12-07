@@ -12,11 +12,11 @@ import {
   NodeReleaseLiveLogReadResultSchema,
 } from '../../release/live-log-contract.ts';
 import { opaque } from '../observation/release-identity.ts';
+import { withObservationIndexLock, writeState } from '../observation/release-state.ts';
 import {
-  readState,
-  withObservationIndexLock,
-  writeState,
-} from '../observation/release-state.ts';
+  createObservationIndexStateCache,
+  type ObservationIndexStateCache,
+} from '../observation/release-state-cache.ts';
 import type { IndexState } from '../observation/release-state-schema.ts';
 import {
   type NodeReleaseLiveLogReadInput,
@@ -32,11 +32,77 @@ function eventByLiveLogReference(state: IndexState, reference: string) {
   );
 }
 
-export function createNodeReleaseLiveLogReader(input: {
+function parseLiveLogLines(
+  available: Buffer,
+  bytesRead: number,
+  maxBytes: number,
+  maxLines: number,
+): {
+  entries: unknown[];
+  consumed: number;
+  returnedBytes: number;
+  oversizedLine: boolean;
+} {
+  const entries: unknown[] = [];
+  let consumed = 0;
+  let returnedBytes = 0;
+  let oversizedLine = false;
+  const lastCompleteLine = available.lastIndexOf(0x0a);
+  const completeBytes =
+    lastCompleteLine < 0 ? Buffer.alloc(0) : available.subarray(0, lastCompleteLine + 1);
+  if (lastCompleteLine < 0 && bytesRead >= maxBytes) {
+    oversizedLine = true;
+  }
+  for (const line of completeBytes.toString('utf8').split('\n')) {
+    const lineBytes = Buffer.byteLength(line) + 1;
+    if (line.length === 0) break;
+    if (entries.length >= maxLines) break;
+    if (returnedBytes + lineBytes > maxBytes) {
+      if (entries.length === 0) oversizedLine = true;
+      break;
+    }
+    entries.push(JSON.parse(line));
+    returnedBytes += lineBytes;
+    consumed += lineBytes;
+  }
+  return { entries, consumed, returnedBytes, oversizedLine };
+}
+
+async function persistLiveLogCursor(input: {
+  stateRoot: string;
+  stateCache: ObservationIndexStateCache;
+  state: IndexState;
+  reference: string;
+  cursor: string;
+  byteOffset: number;
+}): Promise<IndexState> {
+  input.stateCache.invalidate();
+  const nextState: IndexState = {
+    ...input.state,
+    liveLogCursors: {
+      ...input.state.liveLogCursors,
+      [input.cursor]: {
+        reference: input.reference,
+        byteOffset: input.byteOffset,
+      },
+    },
+  };
+  await writeState(input.stateRoot, nextState);
+  await input.stateCache.storeAfterPersist({
+    stateRoot: input.stateRoot,
+    state: nextState,
+    unknownKeys: [],
+  });
+  return nextState;
+}
+
+export function createCachedNodeReleaseLiveLogReader(input: {
   stateRoot: string;
   nodeId?: string;
+  stateCache?: ObservationIndexStateCache;
 }) {
   const { stateRoot } = input;
+  const stateCache = input.stateCache ?? createObservationIndexStateCache();
   const readLiveLog = async (
     rawInput: NodeReleaseLiveLogReadInput,
     signal?: AbortSignal,
@@ -45,7 +111,8 @@ export function createNodeReleaseLiveLogReader(input: {
     return withObservationIndexLock(
       stateRoot,
       async () => {
-        const { state } = await readState(stateRoot);
+        const loaded = await stateCache.loadForRead(stateRoot);
+        let state = loaded.state;
         if (state.expiredReferences.includes(request.reference)) {
           return NodeReleaseLiveLogReadResultSchema.parse({
             schema: 'node-release-log-follow/v1',
@@ -170,11 +237,14 @@ export function createNodeReleaseLiveLogReader(input: {
             live: request.reference,
             byteOffset,
           });
-          state.liveLogCursors[issued] = {
+          state = await persistLiveLogCursor({
+            stateRoot,
+            stateCache,
+            state,
             reference: request.reference,
+            cursor: issued,
             byteOffset,
-          };
-          await writeState(stateRoot, state);
+          });
           return issued;
         };
         if (!handle) {
@@ -213,31 +283,12 @@ export function createNodeReleaseLiveLogReader(input: {
           }
           const buffer = Buffer.alloc(request.maxBytes + 32_768 + 1);
           const { bytesRead } = await handle.read(buffer, 0, buffer.length, byteOffset);
-          const available = buffer.subarray(0, bytesRead);
-          const entries: unknown[] = [];
-          let consumed = 0;
-          let returnedBytes = 0;
-          let oversizedLine = false;
-          const lastCompleteLine = available.lastIndexOf(0x0a);
-          const completeBytes =
-            lastCompleteLine < 0
-              ? Buffer.alloc(0)
-              : available.subarray(0, lastCompleteLine + 1);
-          if (lastCompleteLine < 0 && bytesRead >= request.maxBytes) {
-            oversizedLine = true;
-          }
-          for (const line of completeBytes.toString('utf8').split('\n')) {
-            const lineBytes = Buffer.byteLength(line) + 1;
-            if (line.length === 0) break;
-            if (entries.length >= request.maxLines) break;
-            if (returnedBytes + lineBytes > request.maxBytes) {
-              if (entries.length === 0) oversizedLine = true;
-              break;
-            }
-            entries.push(JSON.parse(line));
-            returnedBytes += lineBytes;
-            consumed += lineBytes;
-          }
+          const { entries, consumed, returnedBytes, oversizedLine } = parseLiveLogLines(
+            buffer.subarray(0, bytesRead),
+            bytesRead,
+            request.maxBytes,
+            request.maxLines,
+          );
           const nextOffset = byteOffset + consumed;
           let nextCursor = request.after;
           if (consumed > 0) {
@@ -245,11 +296,14 @@ export function createNodeReleaseLiveLogReader(input: {
               live: request.reference,
               byteOffset: nextOffset,
             });
-            state.liveLogCursors[nextCursor] = {
+            state = await persistLiveLogCursor({
+              stateRoot,
+              stateCache,
+              state,
               reference: request.reference,
+              cursor: nextCursor,
               byteOffset: nextOffset,
-            };
-            await writeState(stateRoot, state);
+            });
           }
           if (entries.length === 0) {
             nextCursor = await ensureLiveCursor(nextCursor, nextOffset);
@@ -312,4 +366,11 @@ export function createNodeReleaseLiveLogReader(input: {
   };
 
   return readLiveLog;
+}
+
+export function createNodeReleaseLiveLogReader(input: {
+  stateRoot: string;
+  nodeId?: string;
+}) {
+  return createCachedNodeReleaseLiveLogReader(input);
 }

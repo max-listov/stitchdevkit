@@ -101,6 +101,7 @@ export const COVERAGE_LAYERS: CoverageLayer[] = [
  * reaches at all.
  */
 export const SUBPROCESS_ENTRY_POINTS = [
+  'packages/sdk/src/deps-cli.ts',
   'packages/sdk/src/doctor-cli.ts',
   'packages/sdk/src/consumer-verify-cli.ts',
   'packages/sdk/src/package-cli.ts',
@@ -122,6 +123,8 @@ export const SUBPROCESS_ENTRY_POINTS = [
   'packages/sdk/release/src/run/workload/guard-cli.ts',
   /* Installed full launcher is exercised as a binary by run-workload-launch.test.ts. */
   'packages/sdk/release/src/run/workload/launch-cli.ts',
+  /* `devkit-dev`: repository DEV stand CLI runs as a subprocess in dev-stand-cli.test.ts. */
+  'packages/sdk/release/src/dev-stand/cli.ts',
   /* `devkit-release`: a declaration's release runs through it as a process in a-declaration-alone-releases-through-devkit-release.test.ts. */
   'packages/sdk/release/src/runner/release-runner-cli.ts',
   'scripts/consumer-fetch.ts',

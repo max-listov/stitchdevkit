@@ -18,7 +18,7 @@ import {
 import { indexFile } from './release-identity.ts';
 import type { IndexState } from './release-state-schema.ts';
 
-const MAX_INDEX_BYTES = 64 * 1024 * 1024;
+export const MAX_INDEX_BYTES = 64 * 1024 * 1024;
 
 function emptyState(): IndexState {
   return {
@@ -191,6 +191,16 @@ export async function readState(
  * than a consumer polling twice a second can fall behind.
  */
 export const RETAINED_OBSERVATION_RECORDS = 1_000;
+/**
+ * Serialized byte ceiling for retained records in `index.json`.
+ *
+ * Lifecycle events with full `processActivation` evidence can weigh 30–50 KB each,
+ * so a pure 1,000-record count ceiling lets `index.json` grow past 18–25 MB. Bounding
+ * total retained record bytes to 4 MiB keeps cold loads and writes bounded while still
+ * preserving a minimum window of recent records.
+ */
+export const RETAINED_OBSERVATION_INDEX_MAX_BYTES = 4 * 1024 * 1024;
+export const MIN_RETAINED_OBSERVATION_RECORDS = 16;
 
 /**
  * How many aged-out cursors and references are remembered by name.
@@ -259,11 +269,50 @@ export function forgetRetiredRecords(
   }
 }
 
-/** Drop the oldest records past the budget, keeping their cursors answerable. */
-export function retainObservationRecords(state: IndexState, retain: number): number {
-  const discarded = Math.max(0, state.records.length - retain);
-  forgetRetiredRecords(state, state.records.splice(0, discarded).map(retiredRecordOf));
-  return discarded;
+export interface RetainObservationRecordsResult {
+  discarded: number;
+  expiredSourceKeys: Set<string>;
+}
+
+/** Drop the oldest records past the record or byte budget, keeping their cursors answerable. */
+export function retainObservationRecords(
+  state: IndexState,
+  retain: number,
+  maxBytes: number = RETAINED_OBSERVATION_INDEX_MAX_BYTES,
+): RetainObservationRecordsResult {
+  let discardedCount: number;
+  if (retain <= 0 || state.records.length === 0) {
+    discardedCount = retain <= 0 ? state.records.length : 0;
+  } else {
+    const minKeep = Math.min(retain, MIN_RETAINED_OBSERVATION_RECORDS);
+    let kept = 0;
+    let accumulatedBytes = 0;
+    for (let index = state.records.length - 1; index >= 0 && kept < retain; index -= 1) {
+      const record = state.records[index];
+      if (!record) continue;
+      const recordBytes = Buffer.byteLength(JSON.stringify(record)) + (kept > 0 ? 1 : 0);
+      if (kept >= minKeep && accumulatedBytes + recordBytes > maxBytes) break;
+      accumulatedBytes += recordBytes;
+      kept += 1;
+    }
+    discardedCount = Math.max(0, state.records.length - kept);
+  }
+  if (discardedCount === 0) {
+    return { discarded: 0, expiredSourceKeys: new Set() };
+  }
+  const removed = state.records.splice(0, discardedCount);
+  const retainedEventKeys = new Set<string>();
+  for (const record of state.records) {
+    if (record.kind === 'event') retainedEventKeys.add(record.dedupeKey);
+  }
+  const expiredSourceKeys = new Set<string>();
+  for (const record of removed) {
+    if (record.kind === 'event' && !retainedEventKeys.has(record.dedupeKey)) {
+      expiredSourceKeys.add(record.dedupeKey);
+    }
+  }
+  forgetRetiredRecords(state, removed.map(retiredRecordOf));
+  return { discarded: removed.length, expiredSourceKeys };
 }
 
 /**

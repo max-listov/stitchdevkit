@@ -14,6 +14,7 @@ import {
   writePublicationDiscoveryAttempt,
 } from './candidate-storage.ts';
 import { terminal } from './candidate-verdict.ts';
+import { findSiblingReleaseMetadata } from './sibling-metadata.ts';
 
 /** A release the registry reports as published. */
 interface RegistryRelease {
@@ -141,6 +142,12 @@ export async function discoverPublicationCandidate(input: {
       observerId: policy.id,
     });
     if (latest?.intentDigest !== current?.intentDigest) return null;
+    const sibling = await findSiblingReleaseMetadata({
+      root: input.root,
+      identity,
+      sha,
+      version: next.version,
+    });
     return declarePublicationCandidateLocked({
       root: input.root,
       declaration: PublicationCandidateDeclarationSchema.parse({
@@ -153,6 +160,12 @@ export async function discoverPublicationCandidate(input: {
         tag: next.tag,
         policy,
         declaredAt: now.toISOString(),
+        ...(sibling.releaseContent ? { releaseContent: sibling.releaseContent } : {}),
+        ...(sibling.releaseIntent ? { releaseIntent: sibling.releaseIntent } : {}),
+        ...(sibling.actor ? { actor: sibling.actor } : {}),
+        ...(sibling.attemptNumber !== undefined
+          ? { attemptNumber: sibling.attemptNumber }
+          : {}),
       }),
     });
   });

@@ -4,12 +4,19 @@ description: Exact-byte compatibility admission, online/maintenance strategy and
 type: architecture
 status: active
 created: 2026-08-09
-updated: 2026-12-05
+updated: 2026-12-07 12:06 +04:00
 ---
 
 # Migration safety
 
-The command migration adapter checks every pending migration before the database changes. A legacy consumer
+The command migration adapter checks every pending migration before the database changes. For
+Prisma projects, use `createPrismaMigrationAdapter` from `stitchdevkit/release/adapters` instead of
+repeating `createCommandMigrationAdapter` boilerplate: pass `{ schema, migrationsRoot?, databaseUrlEnv?, maintenanceVerdicts?, compatibilityVerdicts? }`
+and DevKit derives `migrationsRoot` (`<dirname(schema)>/migrations`), runs
+`bun x --no-install prisma migrate status --schema <schema>`, fails closed on failed/diverged/missing
+sections (extracting pending IDs strictly from the unapplied block), injects `DATABASE_URL` fail-closed
+when `databaseUrlEnv` is set, and applies `DEFAULT_PRISMA_UNSAFE_SQL_PATTERN` (matching `DROP`,
+`TRUNCATE`, and `ALTER COLUMN ... [SET DATA] TYPE` without crossing `;`). A legacy consumer
 that has not declared `compatibilityVerdicts` keeps the previous contract: destructive SQL requires a
 checksum-bound `maintenanceVerdict`, pattern-clean SQL gets `sql-scan`, and the lifecycle stays
 legacy. These grounds permit execution but do not claim compatibility of the old runtime.

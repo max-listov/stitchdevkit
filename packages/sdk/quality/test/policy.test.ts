@@ -25,11 +25,10 @@ const BIOME_CORE_CONFIG = resolve(ROOT, 'configs/biome-core.json');
  * exists at all: the shipped rules carry no directory names. The declaration is
  * materialised exactly as a consumer materialises it.
  */
-async function lintDeclaredProject(input: {
-  source: string;
-  relativePath: string;
+async function lintDeclaredProjectBatch(input: {
+  files: ReadonlyArray<{ relativePath: string; source: string }>;
   boundaries: PolicyDeclaration['boundaries'];
-}): Promise<{ exitCode: number; output: string }> {
+}): Promise<{ exitCode: number; output: string; diagnosedPaths: ReadonlySet<string> }> {
   const projectRoot = await tempRoot('devkit-quality-project-');
   const declaration: PolicyDeclaration = {
     biomeProfile: 'strict',
@@ -45,7 +44,6 @@ async function lintDeclaredProject(input: {
   for (const [name, content] of materialised) {
     await writeFile(resolve(projectRoot, '.devkit/plugins', name), content);
   }
-  /* The half of this policy that is configuration rather than a plugin. */
   const restricted = resolve(projectRoot, '.devkit/plugins', RESTRICTED_IMPORTS_FILE);
   await writeFile(
     restricted,
@@ -69,31 +67,51 @@ async function lintDeclaredProject(input: {
       ],
     }),
   );
-  const fixture = resolve(projectRoot, input.relativePath);
-  await mkdir(resolve(fixture, '..'), { recursive: true });
-  await writeFile(fixture, input.source);
-
-  /*
-   * Both halves of the policy, not only the plugins.
-   *
-   * `--only=plugin` used to be enough because every rule this package shipped
-   * was a plugin. The raw-dependency ban is a configured Biome rule now — a
-   * GritQL snippet matches an exact arity and could never see a re-export of
-   * three names — so filtering to plugins would run half the policy and call
-   * the other half silent.
-   */
+  const fixtures: string[] = [];
+  for (const entry of input.files) {
+    const fixture = resolve(projectRoot, entry.relativePath);
+    await mkdir(resolve(fixture, '..'), { recursive: true });
+    await writeFile(fixture, entry.source);
+    fixtures.push(fixture);
+  }
   const { exitCode, stdout, stderr } = await runProcess(
     [
       BIOME,
       'lint',
+      '--reporter=github',
+      '--max-diagnostics=none',
       '--only=plugin',
       '--only=style/noRestrictedImports',
       `--config-path=${resolve(projectRoot, 'biome.json')}`,
-      fixture,
+      ...fixtures,
     ],
     projectRoot,
   );
-  return { exitCode, output: `${stdout}${stderr}` };
+  const output = `${stdout}${stderr}`;
+  const diagnosedPaths = new Set<string>();
+  for (const line of output.split('\n')) {
+    const match = /^::(?:error|warning)\s+[^:]*,file=([^,]+),/u.exec(line);
+    if (match?.[1]) diagnosedPaths.add(resolve(projectRoot, match[1]));
+  }
+  const relativeDiagnosed = new Set<string>();
+  for (const entry of input.files) {
+    if (diagnosedPaths.has(resolve(projectRoot, entry.relativePath))) {
+      relativeDiagnosed.add(entry.relativePath);
+    }
+  }
+  return { exitCode, output, diagnosedPaths: relativeDiagnosed };
+}
+
+async function lintDeclaredProject(input: {
+  source: string;
+  relativePath: string;
+  boundaries: PolicyDeclaration['boundaries'];
+}): Promise<{ exitCode: number; output: string }> {
+  const result = await lintDeclaredProjectBatch({
+    files: [{ relativePath: input.relativePath, source: input.source }],
+    boundaries: input.boundaries,
+  });
+  return { exitCode: result.exitCode, output: result.output };
 }
 
 async function lintPlugin(
@@ -790,6 +808,31 @@ describe('ML quality Biome plugins', () => {
     expect(tools.exitCode).toBe(0);
   }, 120_000);
 
+  test('refuses handwritten renameatx_np FFI wrappers and hardcoded lsregister paths', async () => {
+    const lsregisterFramework = 'LaunchServices.framework';
+    const hardcodedPath = `/System/Library/Frameworks/CoreServices.framework/Frameworks/${lsregisterFramework}/Support/lsregister`;
+    for (const source of [
+      "import { dlopen } from 'bun:ffi'; const lib = dlopen('libSystem.B.dylib', { renameatx_np: { args: ['ptr', 'ptr', 'u32'], returns: 'i32' } }); export { lib };",
+      "const symbols = { 'renameatx_np': { args: ['ptr'], returns: 'i32' } }; export { symbols };",
+    ]) {
+      const result = await lintPlugin(source, 'ts');
+      expect(result.exitCode).not.toBe(0);
+      expect(result.output).toContain('stitchkit/service-host/macos');
+    }
+    const hardcoded = await lintPlugin(`export const BIN = '${hardcodedPath}';`, 'ts');
+    expect(hardcoded.exitCode).not.toBe(0);
+    expect(hardcoded.output).toContain(
+      'forgetRegistration, forgetBuildTree or registerBundle',
+    );
+
+    for (const allowed of [
+      "import { LSREGISTER_PATH, forgetRegistration, replaceAppBundle } from 'stitchkit/service-host/macos'; export { LSREGISTER_PATH, forgetRegistration, replaceAppBundle };",
+      "export function matchesFake(exe: string): boolean { return exe.endsWith('/lsregister'); }",
+    ]) {
+      expect((await lintPlugin(allowed, 'ts')).exitCode).toBe(0);
+    }
+  }, 120_000);
+
   test('allows raw MCP SDK only inside the adapter boundary the project declares', async () => {
     const source = `
       import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
@@ -934,13 +977,17 @@ describe('ML quality Biome plugins', () => {
       "const app = import('@modelcontextprotocol/ext-apps/react');",
       "const app = require('@modelcontextprotocol/ext-apps/react');",
     ];
-    for (const source of cases) {
-      const result = await lintDeclaredProject({
-        source,
-        relativePath: 'src/services/raw.ts',
-        boundaries,
-      });
-      expect(result.exitCode).not.toBe(0);
+    const files = cases.map((source, index) => ({
+      relativePath: `src/services/raw-${index}.ts`,
+      source,
+    }));
+    const result = await lintDeclaredProjectBatch({ files, boundaries });
+    expect(result.exitCode).not.toBe(0);
+    for (const file of files) {
+      expect({
+        source: file.source,
+        diagnosed: result.diagnosedPaths.has(file.relativePath),
+      }).toEqual({ source: file.source, diagnosed: true });
     }
   });
 
@@ -970,27 +1017,35 @@ describe('ML quality Biome plugins', () => {
       'src/widgets/mcp': ['ext-apps'],
     };
 
+    const files: Array<{
+      directory: string;
+      pkg: string;
+      exempt: boolean;
+      relativePath: string;
+      source: string;
+    }> = [];
     for (const [directory, exempt] of Object.entries(directories)) {
       for (const pkg of ['sdk', 'server', 'client', 'ext-apps']) {
-        const result = await lintDeclaredProject({
-          source: `import { Thing } from '@modelcontextprotocol/${pkg}/x';`,
-          relativePath: `${directory}/subject.ts`,
-          boundaries,
-        });
-        if (exempt.includes(pkg)) {
-          expect({ directory, pkg, exitCode: result.exitCode }).toEqual({
-            directory,
-            pkg,
-            exitCode: 0,
-          });
-          continue;
-        }
-        expect({ directory, pkg, exitCode: result.exitCode }).not.toEqual({
+        files.push({
           directory,
           pkg,
-          exitCode: 0,
+          exempt: exempt.includes(pkg),
+          relativePath: `${directory}/subject-${pkg}.ts`,
+          source: `import { Thing } from '@modelcontextprotocol/${pkg}/x';`,
         });
       }
+    }
+    const result = await lintDeclaredProjectBatch({ files, boundaries });
+    for (const entry of files) {
+      expect({
+        directory: entry.directory,
+        pkg: entry.pkg,
+        diagnosed: result.diagnosedPaths.has(entry.relativePath),
+      }).toEqual({
+        directory: entry.directory,
+        pkg: entry.pkg,
+        diagnosed: !entry.exempt,
+      });
     }
   }, 120_000);
 
@@ -1033,19 +1088,28 @@ describe('ML quality Biome plugins', () => {
       ];
     };
 
+    const files: Array<{ pkg: string; relativePath: string; source: string }> = [];
     for (const pkg of ['sdk', 'server', 'client', 'ext-apps']) {
-      for (const source of form(pkg)) {
-        const result = await lintDeclaredProject({
-          source,
-          relativePath: 'src/services/raw.ts',
-          boundaries,
-        });
-        expect({ pkg, source, exitCode: result.exitCode }).not.toEqual({
+      for (const [index, source] of form(pkg).entries()) {
+        files.push({
           pkg,
+          relativePath: `src/services/raw-${pkg}-${index}.ts`,
           source,
-          exitCode: 0,
         });
       }
+    }
+    const result = await lintDeclaredProjectBatch({ files, boundaries });
+    expect(result.exitCode).not.toBe(0);
+    for (const entry of files) {
+      expect({
+        pkg: entry.pkg,
+        source: entry.source,
+        diagnosed: result.diagnosedPaths.has(entry.relativePath),
+      }).toEqual({
+        pkg: entry.pkg,
+        source: entry.source,
+        diagnosed: true,
+      });
     }
   }, 300_000);
 
@@ -1080,19 +1144,28 @@ describe('ML quality Biome plugins', () => {
       ];
     };
 
+    const files: Array<{ pkg: string; relativePath: string; source: string }> = [];
     for (const pkg of ['sdk', 'server', 'client', 'ext-apps']) {
-      for (const source of escapes(pkg)) {
-        const result = await lintDeclaredProject({
-          source,
-          relativePath: 'src/services/raw.ts',
-          boundaries,
-        });
-        expect({ pkg, source, exitCode: result.exitCode }).not.toEqual({
+      for (const [index, source] of escapes(pkg).entries()) {
+        files.push({
           pkg,
+          relativePath: `src/services/escape-${pkg}-${index}.ts`,
           source,
-          exitCode: 0,
         });
       }
+    }
+    const result = await lintDeclaredProjectBatch({ files, boundaries });
+    expect(result.exitCode).not.toBe(0);
+    for (const entry of files) {
+      expect({
+        pkg: entry.pkg,
+        source: entry.source,
+        diagnosed: result.diagnosedPaths.has(entry.relativePath),
+      }).toEqual({
+        pkg: entry.pkg,
+        source: entry.source,
+        diagnosed: true,
+      });
     }
   }, 300_000);
 

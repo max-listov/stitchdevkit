@@ -89,7 +89,7 @@ check of signed bytes are not rewritten. A missing export of the selected versio
 the SDK. Explicit paths to the loader of another physical installation are not rewritten and get the
 standard native packaging refusal. `doctor` uses the same resolver and names such foreign paths separately.
 The application's StitchKit + the native-free `stitchdevkit/runtime` remains an independent supported graph.
-Entrypoints that bundle `stitchdevkit/release` require StitchKit `>=0.138.1 <1` (plus the published Wire client's StitchKit peer range). The release runner uses its provider's contract effects.
+Entrypoints that bundle `stitchdevkit/release` require StitchKit `>=0.140.0 <1` (plus the published Wire client's StitchKit peer range). The release runner uses its provider's contract effects.
 
 The runtime builder keeps one `entry/file/digest` row for identical Bun outputs of one
 entrypoint. Different versions of an installed dependency may produce identical native assets;

@@ -15,6 +15,7 @@ import {
 } from './release-contract.ts';
 import { opaque } from './release-identity.ts';
 import { readState, withObservationIndexLock, writeState } from './release-state.ts';
+import type { ObservationIndexStateCache } from './release-state-cache.ts';
 import type { IndexState } from './release-state-schema.ts';
 
 function eventByReceiptReference(state: IndexState, reference: string) {
@@ -33,12 +34,15 @@ export async function readNodeReleaseReceipt(
   stateRoot: string,
   rawInput: NodeReleaseReceiptReadInput,
   signal?: AbortSignal,
+  stateCache?: ObservationIndexStateCache,
 ): Promise<NodeReleaseReceiptReadResult> {
   const request = NodeReleaseReceiptReadInputSchema.parse(rawInput);
   return withObservationIndexLock(
     stateRoot,
     async () => {
-      const { state } = await readState(stateRoot);
+      const { state } = stateCache
+        ? await stateCache.loadForRead(stateRoot)
+        : await readState(stateRoot);
       const relocated = request.relocation
         ? await resolveNodeReleaseArtifactRelocation({
             state,
@@ -89,12 +93,15 @@ export async function readNodeReleaseLog(
   stateRoot: string,
   rawInput: NodeReleaseLogReadInput,
   signal?: AbortSignal,
+  stateCache?: ObservationIndexStateCache,
 ): Promise<NodeReleaseLogReadResult> {
   const request = NodeReleaseLogReadInputSchema.parse(rawInput);
   return withObservationIndexLock(
     stateRoot,
     async () => {
-      const { state } = await readState(stateRoot);
+      const { state } = stateCache
+        ? await stateCache.loadForRead(stateRoot)
+        : await readState(stateRoot);
       const relocated = request.relocation
         ? await resolveNodeReleaseArtifactRelocation({
             state,
@@ -150,11 +157,23 @@ export async function readNodeReleaseLog(
             ownerCursor,
           });
           nextCursor = nodeCursor;
-          state.logCursors[nodeCursor] = {
-            reference: request.reference,
-            ownerCursor,
+          stateCache?.invalidate();
+          const nextState: IndexState = {
+            ...state,
+            logCursors: {
+              ...state.logCursors,
+              [nodeCursor]: {
+                reference: request.reference,
+                ownerCursor,
+              },
+            },
           };
-          await writeState(stateRoot, state);
+          await writeState(stateRoot, nextState);
+          await stateCache?.storeAfterPersist({
+            stateRoot,
+            state: nextState,
+            unknownKeys: [],
+          });
         }
         result = {
           status: 'ok',

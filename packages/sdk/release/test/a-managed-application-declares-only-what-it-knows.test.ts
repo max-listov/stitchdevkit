@@ -148,7 +148,7 @@ const longForm = (): DefineManagedApplicationReleaseInput => ({
     },
     candidate: {
       ttlSeconds: 86_400,
-      identityFiles: ['bun.lock', '.devkit/gate.json'],
+      identityFiles: ['bun.lock'],
     },
     impact: { ignoredPaths: ['docs/**', 'README.md'] },
     runtimeErrorSignals,
@@ -196,7 +196,7 @@ describe('a managed application declares only what it knows', () => {
   test('a field the project declares wins over the default, one level deep', () => {
     const input = shortForm();
     input.project.lockWaitSeconds = 1_200;
-    input.project.candidate = { identityFiles: ['bun.lock'] };
+    input.project.candidate = { identityFiles: ['bun.lock', 'scripts/release/bun.lock'] };
     input.project.productRelease = {
       unit: { shippingPaths, versionStrategy, tagPrefix: 'release-' },
     };
@@ -204,7 +204,7 @@ describe('a managed application declares only what it knows', () => {
     expect(project.lockWaitSeconds).toBe(1_200);
     expect(project.candidate).toEqual({
       ttlSeconds: 86_400,
-      identityFiles: ['bun.lock'],
+      identityFiles: ['bun.lock', 'scripts/release/bun.lock'],
     });
     expect(project.productRelease?.unit.tagPrefix).toBe('release-');
     expect(project.productRelease?.unit.changelog).toBe('CHANGELOG.md');
@@ -310,7 +310,8 @@ describe('the default candidate identity', () => {
     expect(Object.keys(await hashIdentityFiles(root, [...identityFiles])).sort()).toEqual(
       [...identityFiles].sort(),
     );
-    expect(identityFiles).toEqual(['bun.lock', '.devkit/gate.json']);
+    expect(identityFiles).toEqual(['bun.lock']);
+    expect(identityFiles).not.toContain('.devkit/gate.json');
     /* The lock of a separate release package is the project's to name; the runner refuses it unnamed. */
     expect(identityFiles).not.toContain('scripts/release/bun.lock');
     expect(identityFiles).not.toContain('.devkit/dependencies.json');

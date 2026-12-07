@@ -11,12 +11,12 @@ import { readHostAppsProfile } from '../../host-apps/profile.ts';
 import { resolveHostAppsProfileFile } from '../../host-apps/profile-location.ts';
 import { NodeStateLockTimeoutError, withNodeStateLock } from '../state-lock.ts';
 import {
-  type DevStandDeclaration,
   DevStandIdSchema,
   type DevStandPinOutcome,
   DevStandPinOutcomeSchema,
   type DevStandStoredState,
   NODE_DEV_STANDS_POLICY_FILE,
+  type NodeDevStandDeclaration,
   type NodeDevStandsPolicy,
   NodeDevStandsPolicySchema,
   type NodeDevStandsState,
@@ -38,7 +38,7 @@ function normalizeUnitName(unit: string): string {
 /** Whether a stand is permanent by declaration, policy list or built-in infrastructure guard. */
 export function isStandPermanent(
   policy: NodeDevStandsPolicy,
-  stand: DevStandDeclaration,
+  stand: NodeDevStandDeclaration,
 ): boolean {
   if (stand.permanent) return true;
   if (matchesInfrastructure(stand.id) || matchesInfrastructure(stand.projectId))

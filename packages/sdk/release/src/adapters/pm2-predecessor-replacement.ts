@@ -13,7 +13,6 @@ import {
   Pm2PredecessorReplacementRequestSchema,
 } from '../supervisor/pm2-predecessor-replacement-contract.ts';
 import { readApps, snapshots } from './pm2-inspection.ts';
-import { readAuthenticatedPm2PredecessorBinding } from './pm2-predecessor-binding.ts';
 import { capturePm2PredecessorResources } from './pm2-predecessor-resources.ts';
 import { probePm2ReplacementResources } from './pm2-replacement-probe.ts';
 import {
@@ -21,6 +20,7 @@ import {
   parsePm2StopRow,
   stopInstanceDigest,
 } from './pm2-stop-instance.ts';
+import { readAuthenticatedPm2PredecessorForContext } from './pm2-stop-policy.ts';
 
 async function assertGeneration(
   context: ReleaseProcessContext,
@@ -48,7 +48,8 @@ async function assertGeneration(
     throw new Error(
       `pm2-predecessor-replacement-generation-mismatch: ${request.processName}`,
     );
-  await readAuthenticatedPm2PredecessorBinding(
+  await readAuthenticatedPm2PredecessorForContext(
+    context,
     request.processName,
     RuntimeGenerationSchema.parse(generation),
   );

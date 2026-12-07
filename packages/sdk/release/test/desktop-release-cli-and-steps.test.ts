@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { LSREGISTER_PATH } from 'stitchkit/service-host/macos';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { loadPreparedDesktopUpdate } from '../src/desktop/desktop-release.ts';
 import { runDesktopReleaseCommand } from '../src/desktop/desktop-release-command.ts';
@@ -88,6 +89,7 @@ async function macFixture() {
             : '[]',
         );
       if (tool === 'xcrun' || tool === 'ditto') return ok();
+      if (tool === LSREGISTER_PATH) return ok();
       if (tool === 'spctl')
         return ok('', `accepted\nsource=Notarized Developer ID\norigin=${IDENTITY}`);
       if (tool === 'codesign' && args[0] === '-dv')

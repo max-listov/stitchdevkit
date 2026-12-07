@@ -1,6 +1,10 @@
 import { afterEach, describe, expect, test } from 'bun:test';
-import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import {
+  KLS_APPLICATION_NOT_FOUND_ERR,
+  LSREGISTER_PATH,
+} from 'stitchkit/service-host/macos';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import {
   assertOfflineProfileHolds,
@@ -90,6 +94,7 @@ interface MacAnswers {
   entitlements: (file: string) => string[];
   bundleVersion: string;
   bundleExecutable: string;
+  lsregister?: DesktopStepResult;
   onStep?: (step: DesktopStep) => Promise<void> | void;
   sandbox?: OfflineSandboxAnswers;
 }
@@ -155,6 +160,7 @@ async function mac(overrides: Partial<MacAnswers> = {}) {
       await mkdir(path.join(last, 'Example.app/Contents'), { recursive: true });
       return ok();
     }
+    if (tool === LSREGISTER_PATH) return answers.lsregister ?? ok();
     if (step.name === 'update signature') {
       await writeFile(`${last}.sig`, 'minisign-signature\n');
       return ok();
@@ -267,7 +273,9 @@ describe('a desktop release', () => {
       OFFLINE_SANDBOX_PROFILE,
       'bun',
     ]);
-    expect(smoke?.argv.at(-1)).toEndWith('/unpacked/Example.app/Contents/MacOS/Example');
+    expect(smoke?.argv.at(-1)).toEndWith(
+      '/unpacked.noindex/Example.app/Contents/MacOS/Example',
+    );
     expect(smoke?.cwd).toBe(host.projectRoot);
     expect(smoke?.environment?.HOME).toEndWith('/smoke-home');
 
@@ -894,5 +902,87 @@ describe('the runner command', () => {
         args: ['desktop', 'verify'],
       }),
     ).rejects.toThrow('desktop needs a desktop application: export desktopRelease');
+  });
+});
+
+describe('LaunchServices cleanup for unpacked temporary bundles', () => {
+  test('unpacks into unpacked.noindex and unregisters the temporary .app before scratch removal', async () => {
+    let existedDuringUnregister = false;
+    let unregisteredTarget = '';
+    const host = await mac({
+      onStep: async (step) => {
+        if (step.argv[0] === LSREGISTER_PATH && step.argv[1] === '-u') {
+          unregisteredTarget = step.argv[2] ?? '';
+          existedDuringUnregister = (await stat(unregisteredTarget)).isDirectory();
+        }
+      },
+    });
+    await prepare(host);
+
+    const unpack = host.steps.find((step) => step.name === 'unpack update');
+    expect(unpack?.argv.at(-1)?.endsWith('/unpacked.noindex')).toBe(true);
+    expect(unregisteredTarget.endsWith('/unpacked.noindex/Example.app')).toBe(true);
+    expect(existedDuringUnregister).toBe(true);
+    expect(await stat(unregisteredTarget).catch(() => null)).toBeNull();
+    const order = names(host.steps);
+    expect(order.indexOf('offline smoke')).toBeLessThan(
+      order.indexOf('launchservices lsregister'),
+    );
+    expect(order.indexOf('launchservices lsregister')).toBeLessThan(
+      order.indexOf('update signature'),
+    );
+  });
+
+  test('unregisters the temporary .app even when verification or offline smoke fails, preserving the primary error', async () => {
+    const unregistered: string[] = [];
+    const host = await mac({
+      sandbox: { smokeExitCode: 1 },
+      onStep: (step) => {
+        if (step.argv[0] === LSREGISTER_PATH && step.argv[1] === '-u') {
+          unregistered.push(step.argv[2] ?? '');
+        }
+      },
+    });
+
+    await expect(prepare(host)).rejects.toThrow('health never answered');
+    expect(unregistered).toHaveLength(1);
+    expect(unregistered[0]?.endsWith('/unpacked.noindex/Example.app')).toBe(true);
+
+    /* Even if lsregister fails during error cleanup, the primary failure is preserved. */
+    const doubleFault = await mac({
+      sandbox: { smokeExitCode: 1 },
+      lsregister: {
+        exitCode: 1,
+        stdout: '',
+        stderr: 'lsregister: database locked (-50)',
+      },
+    });
+    await expect(prepare(doubleFault)).rejects.toThrow('health never answered');
+  });
+
+  test('treats kLSApplicationNotFoundErr (-10814) as already absent and fails closed on unexpected lsregister errors without writing a receipt', async () => {
+    const notRegistered = await mac({
+      lsregister: {
+        exitCode: 1,
+        stdout: '',
+        stderr: `lsregister: failed (${KLS_APPLICATION_NOT_FOUND_ERR})`,
+      },
+    });
+    await expect(prepare(notRegistered)).resolves.toContain('prepared-update.json');
+
+    const hardFailure = await mac({
+      lsregister: {
+        exitCode: 1,
+        stdout: '',
+        stderr: 'lsregister: database locked (-50)',
+      },
+    });
+    await expect(prepare(hardFailure)).rejects.toThrow('database locked');
+    expect(
+      hardFailure.steps.filter((step) => step.argv[0] === LSREGISTER_PATH),
+    ).toHaveLength(1);
+    expect(
+      await readdir(path.join(hardFailure.projectRoot, 'out')).catch(() => []),
+    ).toEqual([]);
   });
 });

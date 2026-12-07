@@ -63,6 +63,8 @@ type SystemdJournalQuery = {
   /** The domain arguments this target already uses for systemctl, as they are. */
   domainArgs: readonly string[];
   unit: string;
+  /** Optional systemd journal namespace (`LogNamespace=`), passed via `--namespace=...`. */
+  namespace?: string;
   signal: AbortSignal;
 };
 
@@ -79,6 +81,7 @@ async function journalEntries(
     argv: [
       query.journalctl ?? '/usr/bin/journalctl',
       ...query.domainArgs,
+      ...(query.namespace ? [`--namespace=${query.namespace}`] : []),
       '--unit',
       query.unit,
       '--output',

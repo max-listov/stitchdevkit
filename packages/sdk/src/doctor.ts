@@ -1,6 +1,10 @@
 import path from 'node:path';
 import { z } from 'zod';
 import {
+  type ResolvedConsumerGateDeclaration,
+  resolveConsumerGateDeclaration,
+} from './accountability/default-gate.ts';
+import {
   inspectSelf,
   loadNpmReleaseContext,
   loadSelf,
@@ -18,7 +22,6 @@ import { installedReleaseChecks } from './doctor-release-checks.ts';
 import {
   type ConsumerDoctorResult,
   ConsumerDoctorResultSchema,
-  fileState,
   unreadableReason,
 } from './doctor-schema.ts';
 import {
@@ -44,15 +47,15 @@ function singleDependencyVersion(
   return versions.length === 1 ? (versions[0] ?? null) : null;
 }
 
-/** Run doctor checks for an npm consumer that has not declared `.devkit/gate.json` yet. */
+/** Run doctor checks for an npm consumer whose gate declaration cannot be resolved. */
 async function doctorNpmWithoutGate(input: {
   root: string;
   nodeRoot?: string;
   ownerFile?: OwnerFileCheckOptions;
   discovery: NpmDevkitDiscovery;
-  gateState: Exclude<Awaited<ReturnType<typeof fileState>>, { status: 'ok' }>;
+  gateFailure: Exclude<ResolvedConsumerGateDeclaration, { status: 'ok' }>;
 }): Promise<ConsumerDoctorResult> {
-  const { root, nodeRoot, ownerFile, discovery, gateState } = input;
+  const { root, nodeRoot, ownerFile, discovery, gateFailure } = input;
   const loaded = await loadNpmReleaseContext(root, discovery);
   const checks: ConsumerDoctorResult['checks'] = [
     ...(await installedReleaseChecks(root, loaded)),
@@ -67,10 +70,7 @@ async function doctorNpmWithoutGate(input: {
     id: 'gate-declaration',
     status: 'failed',
     blocking: true,
-    detail:
-      gateState.status === 'absent'
-        ? `${CONSUMER_GATE_DECLARATION_PATH} is missing; declare the consumer gate commands before running devkit-verify --gate`
-        : `${CONSUMER_GATE_DECLARATION_PATH} cannot be read (${unreadableReason(gateState.cause)})`,
+    detail: gateFailure.reason,
   });
   const currentVersion = singleDependencyVersion(loaded.dependencies);
   checks.push(
@@ -135,14 +135,14 @@ export async function doctorConsumer(input: {
       });
     }
     if (npmDiscovery.status === 'declared') {
-      const gateState = await fileState(path.join(root, CONSUMER_GATE_DECLARATION_PATH));
-      if (gateState.status !== 'ok') {
+      const gateResolution = await resolveConsumerGateDeclaration(root);
+      if (gateResolution.status !== 'ok') {
         return await doctorNpmWithoutGate({
           root,
           nodeRoot: input.nodeRoot,
           ownerFile: input.ownerFile,
           discovery: npmDiscovery,
-          gateState,
+          gateFailure: gateResolution,
         });
       }
     }
@@ -191,6 +191,25 @@ export async function doctorConsumer(input: {
           },
         ],
         nextCommand: `devkit consumer-update ${root}`,
+      });
+    }
+    const gateResolution = await resolveConsumerGateDeclaration(root);
+    if (gateResolution.status !== 'ok') {
+      return ConsumerDoctorResultSchema.parse({
+        schemaVersion: 1,
+        state: 'adopted-unverified',
+        ready: false,
+        currentVersion: null,
+        targetVersion: null,
+        checks: [
+          {
+            id: 'gate-declaration',
+            status: 'failed',
+            blocking: true,
+            detail: gateResolution.reason,
+          },
+        ],
+        nextCommand: gateResolution.reason,
       });
     }
   }

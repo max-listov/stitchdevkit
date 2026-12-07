@@ -1,6 +1,7 @@
 import { createPm2Supervisor } from '../adapters/pm2.ts';
 import { createSystemdSupervisor } from '../adapters/systemd.ts';
 import type { SystemdSupervisorDriver } from '../adapters/systemd-host-driver.ts';
+import type { SystemdTargetBindingHandoff } from '../adapters/systemd-runtime.ts';
 import type { ReleaseProbe, ReleaseProcessSupervisor } from '../contract/adapters.ts';
 import type { ManagedBootProbe } from '../contract/boot-probe.ts';
 import type { ReleaseCommand } from '../contract/command-schema.ts';
@@ -49,13 +50,21 @@ export function derivedProbes(
     const declared =
       (role.primary ? readiness : undefined) ??
       (role.readiness ? readinessFromDeclaration(role.readiness) : null);
-    if (!declared) continue;
-    probes.push({
-      ...declared,
-      id: probeIdOf(role),
-      phase: 'post-activation',
-      process: role.processName,
-    });
+    if (declared) {
+      probes.push({
+        ...declared,
+        id: probeIdOf(role),
+        phase: 'post-activation',
+        process: role.processName,
+      });
+    }
+    for (const roleProbe of role.probes ?? []) {
+      probes.push(
+        roleProbe.phase === 'pre-activation' || roleProbe.process !== undefined
+          ? roleProbe
+          : { ...roleProbe, process: role.processName },
+      );
+    }
   }
   return probes;
 }
@@ -109,6 +118,33 @@ export function readinessProbeId(role: ResolvedApplicationRole): string {
   return `${role.id}-readiness`;
 }
 
+/** All declared probe ids bound to `role` that exist in `probeIds`. */
+export function roleProbeIds(
+  role: ResolvedApplicationRole,
+  probeIds: ReadonlySet<string>,
+): string[] {
+  const ids = [
+    ...(probeIds.has(readinessProbeId(role)) ? [readinessProbeId(role)] : []),
+    ...(role.probes ?? []).map((probe) => probe.id).filter((id) => probeIds.has(id)),
+  ];
+  return [...new Set(ids)];
+}
+
+/** Whether every declared role is non-HTTP and the application declares no HTTP routes or served static parts. */
+export function isNonHttpOnlyApplication(
+  application: ManagedApplicationReleaseDeclaration,
+  roles: readonly ResolvedApplicationRole[],
+): boolean {
+  return (
+    application.roles.length > 0 &&
+    application.routes.length === 0 &&
+    !(application.parts ?? []).some((part) => part.serving !== undefined) &&
+    !roles.some(
+      (role) => role.portEnvironmentName !== null || role.readiness?.kind === 'http',
+    )
+  );
+}
+
 /** Every role of this application, with the shorthand and the list resolved alike. */
 export function applicationRoles(
   application: ManagedApplicationReleaseDeclaration,
@@ -130,18 +166,28 @@ export function applicationRoles(
 export function managedRuntimeDeclaration(
   application: ManagedApplicationReleaseDeclaration,
   roles: readonly ResolvedApplicationRole[],
+  probeIds?: ReadonlySet<string>,
 ) {
   const primary = roles[0];
   if (!primary) throw new Error('managed application must resolve at least one role');
+  const primaryPackageRoot =
+    primary.cwd ?? primary.packageRoot ?? application.packageRoot;
+  const primaryOutputs = primary.outputs ?? application.outputs;
+  const primaryInputs = primary.inputs ?? application.inputs;
+  const defaultReadinessId = readinessProbeId(primary);
+  const resolvedReadinessProbeId =
+    probeIds && !probeIds.has(defaultReadinessId)
+      ? (primary.probes?.[0]?.id ?? defaultReadinessId)
+      : defaultReadinessId;
   return {
     schema: 'managed-application-runtime-declaration/v1',
     applicationId: application.id,
     componentId: application.id,
     processName: primary.processName,
-    packageRoot: application.packageRoot,
+    packageRoot: primaryPackageRoot,
     entrypoint: primary.entrypoint,
-    artifactPaths: application.outputs,
-    inputs: application.inputs,
+    artifactPaths: primaryOutputs,
+    inputs: primaryInputs,
     runtime:
       application.runtime.mode === 'pm2'
         ? {
@@ -155,7 +201,7 @@ export function managedRuntimeDeclaration(
      * to reserve for them what its heaviest build would need. */
     ...(application.resourceLimits ? { resourceLimits: application.resourceLimits } : {}),
     ...(application.gateExecution ? { gateExecution: application.gateExecution } : {}),
-    readinessProbeId: readinessProbeId(primary),
+    readinessProbeId: resolvedReadinessProbeId,
     /*
      * Named here so the passport a running process reads describes the whole
      * application rather than only the role that happens to be first. Without
@@ -187,8 +233,12 @@ export function processSupervisor(
   pm2Supervisor?: ReleaseProcessSupervisor,
   systemdDriver?: SystemdSupervisorDriver,
   observation?: { deploymentId: string; environment: string },
+  systemdTargetBindingHandoff?: SystemdTargetBindingHandoff,
 ) {
   if (application.runtime.mode === 'pm2') {
+    if (systemdTargetBindingHandoff) {
+      throw new Error('systemdTargetBindingHandoff cannot be used with pm2 runtime mode');
+    }
     return pm2Supervisor ?? createPm2Supervisor({});
   }
   const runtime = application.runtime;
@@ -200,7 +250,7 @@ export function processSupervisor(
         {
           unit: role.unit ?? runtime.unit,
           boot: {
-            launcher: runtime.launcher,
+            launcher: role.interpreter ?? runtime.launcher,
             args: role.args ?? runtime.args,
             user: runtime.user,
             group: runtime.group,
@@ -222,6 +272,9 @@ export function processSupervisor(
       ]),
     ),
     ...(systemdDriver ? { driver: systemdDriver } : {}),
+    ...(systemdTargetBindingHandoff
+      ? { targetBindingHandoff: systemdTargetBindingHandoff }
+      : {}),
   });
 }
 

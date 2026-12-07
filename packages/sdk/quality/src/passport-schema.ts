@@ -18,6 +18,7 @@ import { refinePassport } from './passport-refinements.ts';
 import {
   BiomeProfileSchema,
   DeferredRulesSchema,
+  DependenciesPolicySchema,
   OutboxRecipientKeySchema,
   QualityScanSchema,
   RepositoryBoundariesSchema,
@@ -221,6 +222,8 @@ export const PassportRulesSchema = z.strictObject({
   scan: QualityScanSchema.optional(),
   /** Workspace packages explicitly permitted to declare their own `"version"` field. */
   workspaceVersions: WorkspaceVersionsDeclarationSchema.optional(),
+  /** Declarative dependency pins with mandatory reasons, enforced by quality checks and `devkit-deps upgrade`. */
+  dependencies: DependenciesPolicySchema.optional(),
   /** Optional opt-in strict-signal boundaries for external readers and collectors. */
   strictSignals: StrictSignalsProfileSchema.optional(),
   biomeProfile: BiomeProfileSchema.optional(),

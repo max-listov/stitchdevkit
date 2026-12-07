@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { isConcreteSemverPartial } from '../../src/semantic-version.ts';
 import { BacklogStageSchema } from './backlog-reference.ts';
 import { DATE_OR_TIMESTAMP, isDocumentTime } from './document-time.ts';
 import { RepositoryRelativePathSchema } from './repository-content-contract.ts';
@@ -213,3 +214,95 @@ export const RepositoryBoundariesSchema = z.strictObject({
   /** Who may own frontend server state, when this repository has that layer. */
   frontendQuery: FrontendQueryBoundarySchema.optional(),
 });
+
+const MAX_NPM_PACKAGE_NAME_LENGTH = 214;
+const NPM_PACKAGE_NAME_PATTERN =
+  /^(@[a-z0-9-~][a-z0-9-._~]*\/)?[a-z0-9-~][a-z0-9-._~]*$/u;
+
+function isValidNpmPackageName(name: string): boolean {
+  return (
+    name.length > 0 &&
+    name.length <= MAX_NPM_PACKAGE_NAME_LENGTH &&
+    NPM_PACKAGE_NAME_PATTERN.test(name)
+  );
+}
+
+/**
+ * Parse a `rules.dependencies.pin` key into its optional workspace-relative directory and npm
+ * package name, returning `null` for any malformed key.
+ */
+export function parseDependencyPinKey(
+  key: string,
+): { readonly workspace: string | null; readonly packageName: string } | null {
+  const colonIndex = key.indexOf(':');
+  if (colonIndex === -1) {
+    return isValidNpmPackageName(key) ? { workspace: null, packageName: key } : null;
+  }
+  const workspace = key.slice(0, colonIndex);
+  const packageName = key.slice(colonIndex + 1);
+  if (packageName.includes(':')) return null;
+  if (!RepositoryRelativePathSchema.safeParse(workspace).success) return null;
+  if (!isValidNpmPackageName(packageName)) return null;
+  return { workspace, packageName };
+}
+
+function isValidSemverComparator(token: string): boolean {
+  const versionPart = token.replace(/^(?:>=|<=|>|<|=|\^|~)/u, '');
+  return versionPart.length > 0 && isConcreteSemverPartial(versionPart);
+}
+
+function isValidDependencyPinRange(raw: string): boolean {
+  if (raw.length === 0 || raw.trim() !== raw || raw.includes(':')) return false;
+  const branches = raw.split('||');
+  for (const branch of branches) {
+    const trimmed = branch.trim();
+    if (trimmed.length === 0) return false;
+    if (trimmed.includes(' - ')) {
+      const bounds = trimmed.split(/\s+-\s+/u);
+      if (bounds.length !== 2) return false;
+      const [low, high] = bounds;
+      if (
+        low === undefined ||
+        high === undefined ||
+        !isConcreteSemverPartial(low.trim()) ||
+        !isConcreteSemverPartial(high.trim())
+      ) {
+        return false;
+      }
+      continue;
+    }
+    const normalized = trimmed.replace(/(>=|<=|>|<|=|\^|~)\s+/gu, '$1');
+    const tokens = normalized.split(/\s+/u);
+    if (tokens.length === 0 || !tokens.every(isValidSemverComparator)) return false;
+  }
+  return true;
+}
+
+/** A global npm package name (`<pkg>`) or workspace-scoped key (`<workspace-rel>:<pkg>`). */
+export const DependencyPinKeySchema = z
+  .string()
+  .min(1)
+  .refine(
+    (value) => parseDependencyPinKey(value) !== null,
+    'must be an npm package name (<pkg>) or normalized workspace-scoped key (<workspace-rel>:<pkg>)',
+  );
+export type DependencyPinKey = z.infer<typeof DependencyPinKeySchema>;
+
+/** One declared dependency pin with its concrete SemVer range and mandatory explanation. */
+export const DependencyPinSchema = z.strictObject({
+  range: z
+    .string()
+    .min(1)
+    .refine(
+      isValidDependencyPinRange,
+      'must be a concrete SemVer version or range (workspace:*, latest, next, *, file:, link:, http(s): and git+ are refused)',
+    ),
+  reason: z.string().trim().min(1, 'reason must be a non-empty string'),
+});
+export type DependencyPin = z.infer<typeof DependencyPinSchema>;
+
+/** Declarative dependency policy under `rules.dependencies`, enforced by quality checks and `devkit-deps upgrade`. */
+export const DependenciesPolicySchema = z.strictObject({
+  pin: z.record(DependencyPinKeySchema, DependencyPinSchema).optional(),
+});
+export type DependenciesPolicy = z.infer<typeof DependenciesPolicySchema>;

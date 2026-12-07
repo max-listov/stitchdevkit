@@ -1,6 +1,15 @@
 import { describe, expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
-import { chmod, readdir, readFile, rename, symlink, writeFile } from 'node:fs/promises';
+import {
+  chmod,
+  mkdir,
+  readdir,
+  readFile,
+  rename,
+  rm,
+  symlink,
+  writeFile,
+} from 'node:fs/promises';
 import path from 'node:path';
 import { runProcess, spawnUnderTest } from '../../../../test/fixtures/run-process.ts';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
@@ -573,8 +582,12 @@ describe('ensureSignedBundle idempotence, atomic swap, rollback and Info.json cl
         });
       }
       if (exe.endsWith('/lsregister')) {
-        expect(command.argv.slice(1)).toEqual(['-f', paths.bundlePath]);
-        lsregisterCount += 1;
+        if (command.argv[1] === '-f') {
+          expect(command.argv.slice(1)).toEqual(['-f', paths.bundlePath]);
+          lsregisterCount += 1;
+        } else {
+          expect(command.argv[1]).toBe('-u');
+        }
         return fakeCommandOutcome({ exitCode: 0 });
       }
       throw new Error(`unexpected command in test: ${command.argv.join(' ')}`);
@@ -608,7 +621,11 @@ describe('ensureSignedBundle idempotence, atomic swap, rollback and Info.json cl
     expect(first.cdHash).toBe(`01${'a'.repeat(38)}`);
     expect(signCount).toBe(1);
     expect(lsregisterCount).toBe(1);
-    expect(stagedPathsSeen[0]).toMatch(/\.install\.noindex$/);
+    /* Staging happens outside LaunchServices-watched ~/Applications under ~/Library/Caches/<id>/install.noindex. */
+    expect(stagedPathsSeen[0]).toContain(
+      path.join('Library', 'Caches', DEVKIT_BUNDLE_IDENTIFIER, 'install.noindex'),
+    );
+    expect(stagedPathsSeen[0]?.startsWith(path.dirname(paths.bundlePath))).toBe(false);
 
     // Verify Info.plist parses via plistlib and has required keys; Info.json was cleaned up.
     const parsedPlist = await runProcess(
@@ -689,6 +706,14 @@ describe('ensureSignedBundle idempotence, atomic swap, rollback and Info.json cl
     failPostSwapVerify = false;
     expect(swapCount).toBe(3); // swap in + rollback swap back
     expect(await readFile(markerFile, 'utf8')).toBe('preserved');
+    const cacheStagingRoot = path.join(
+      home,
+      'Library',
+      'Caches',
+      DEVKIT_BUNDLE_IDENTIFIER,
+      'install.noindex',
+    );
+    expect(await Bun.file(cacheStagingRoot).exists()).toBe(false);
     const appDirEntries = await readdir(path.dirname(paths.bundlePath));
     expect(appDirEntries.some((entry) => entry.endsWith('.install.noindex'))).toBe(false);
 
@@ -725,6 +750,7 @@ describe('ensureSignedBundle idempotence, atomic swap, rollback and Info.json cl
     let failPostSwapVerify = false;
     let failRollbackSwap = false;
 
+    const lsregisterLog: string[][] = [];
     const runMock: typeof runFiniteCommand = async (command) => {
       const exe = command.argv[0] ?? '';
       if (exe === 'cc' || exe === '/usr/bin/clang') {
@@ -768,7 +794,8 @@ describe('ensureSignedBundle idempotence, atomic swap, rollback and Info.json cl
         });
       }
       if (exe.endsWith('/lsregister')) {
-        if (failLsregister) {
+        lsregisterLog.push([...command.argv.slice(1)]);
+        if (failLsregister && command.argv[1] === '-f') {
           return fakeCommandOutcome({ exitCode: 1, stderr: 'lsregister unavailable' });
         }
         return fakeCommandOutcome({ exitCode: 0 });
@@ -785,7 +812,7 @@ describe('ensureSignedBundle idempotence, atomic swap, rollback and Info.json cl
       await swapViaTemp(stagingPath, targetPath);
     };
 
-    // 1. Fresh install with lsregister failure rolls back the fresh bundle so the next run does not return 'current'.
+    // 1. Fresh install surfaces lsregister -f failure as lsregister-failed after unregistering staging.
     failLsregister = true;
     await expect(
       ensureSignedBundle({
@@ -797,20 +824,37 @@ describe('ensureSignedBundle idempotence, atomic swap, rollback and Info.json cl
         swapDirectories: swapMock,
       }),
     ).rejects.toThrow('lsregister-failed');
-    expect(await Bun.file(paths.infoPlistPath).exists()).toBe(false);
     failLsregister = false;
+    expect(lsregisterLog.some((args) => args[0] === '-u')).toBe(true);
 
-    // 2. Subsequent install succeeds with state='installed' (not 'current').
+    // 2. Subsequent force install succeeds with ordered lsregister -u (displaced) before lsregister -f.
+    lsregisterLog.length = 0;
     const installed = await ensureSignedBundle({
       homeDirectory: home,
       platform: 'darwin',
       env: { DEVKIT_SIGNING_IDENTITY: SAMPLE_IDENTITY },
+      force: true,
       compiler: 'cc',
       run: runMock,
       swapDirectories: swapMock,
     });
     expect(installed.state).toBe('installed');
     expect(installed.authority).toBe(SAMPLE_IDENTITY);
+    const registerIndex = lsregisterLog.findIndex(
+      (args) => args[0] === '-f' && args[1] === paths.bundlePath,
+    );
+    expect(registerIndex).toBeGreaterThan(0);
+    expect(
+      lsregisterLog
+        .slice(0, registerIndex)
+        .some(
+          (args) =>
+            args[0] === '-u' &&
+            args[1]?.includes(
+              path.join('Library', 'Caches', DEVKIT_BUNDLE_IDENTIFIER, 'install.noindex'),
+            ),
+        ),
+    ).toBe(true);
 
     // 3. Ad-hoc or empty DEVKIT_SIGNING_IDENTITY in env fails closed even on already-installed bundle.
     for (const badEnv of ['-', '']) {
@@ -826,7 +870,13 @@ describe('ensureSignedBundle idempotence, atomic swap, rollback and Info.json cl
       ).rejects.toThrow('adhoc-signing-forbidden');
     }
 
-    // 4. Rotating to a new Developer ID via env re-signs without --force.
+    // 4. Rotating to a new Developer ID via env re-signs without --force and cleans legacy ~/Applications stagings after lsregister -u.
+    const legacyStaging = path.join(
+      path.dirname(paths.bundlePath),
+      `.${path.basename(paths.bundlePath)}.legacy.install.noindex`,
+    );
+    await mkdir(legacyStaging, { recursive: true });
+    lsregisterLog.length = 0;
     const rotated = await ensureSignedBundle({
       homeDirectory: home,
       platform: 'darwin',
@@ -838,11 +888,19 @@ describe('ensureSignedBundle idempotence, atomic swap, rollback and Info.json cl
     expect(rotated.state).toBe('installed');
     expect(rotated.authority).toBe(rotatedIdentity);
     expect(rotated.teamIdentifier).toBe('TEAM999999');
+    expect(
+      lsregisterLog.some((args) => args[0] === '-u' && args[1] === legacyStaging),
+    ).toBe(true);
+    expect(
+      (await readdir(path.dirname(paths.bundlePath))).some((entry) =>
+        entry.endsWith('.install.noindex'),
+      ),
+    ).toBe(false);
 
-    // 5. Upgrade where lsregister fails rolls back to previous working bundle and removes staging.
+    // 5. Post-swap verification failure rolls back to previous working bundle and restores its LaunchServices registration.
     const upgradeMarker = path.join(paths.contentsPath, 'working-bundle-marker');
     await writeFile(upgradeMarker, 'keep-me');
-    failLsregister = true;
+    failPostSwapVerify = true;
     await expect(
       ensureSignedBundle({
         homeDirectory: home,
@@ -853,16 +911,11 @@ describe('ensureSignedBundle idempotence, atomic swap, rollback and Info.json cl
         run: runMock,
         swapDirectories: swapMock,
       }),
-    ).rejects.toThrow('lsregister-failed');
-    failLsregister = false;
+    ).rejects.toThrow('codesign-verify-failed');
+    failPostSwapVerify = false;
     expect(await readFile(upgradeMarker, 'utf8')).toBe('keep-me');
-    expect(
-      (await readdir(path.dirname(paths.bundlePath))).some((entry) =>
-        entry.endsWith('.install.noindex'),
-      ),
-    ).toBe(false);
 
-    // 6. When rollback swap itself fails, stagingPath holding the previous working bundle is preserved.
+    // 6. When rollback swap itself fails, StitchKit preserves the previous working bundle under caches staging with a RECOVERY marker and refuses subsequent installs until cleared.
     swapCalls = 0;
     failPostSwapVerify = true;
     failRollbackSwap = true;
@@ -878,23 +931,44 @@ describe('ensureSignedBundle idempotence, atomic swap, rollback and Info.json cl
       }),
     ).rejects.toMatchObject({
       code: 'bundle-rollback-failed',
-      /* The first failure, and where the bundle that worked is kept. */
-      message: expect.stringMatching(/codesign-verify-failed[\s\S]*\.install\.noindex/),
+      message: expect.stringMatching(
+        /post-swap verification failed[\s\S]*install\.noindex/,
+      ),
     });
     failPostSwapVerify = false;
     failRollbackSwap = false;
-    const preservedStaging = (await readdir(path.dirname(paths.bundlePath))).filter(
-      (entry) => entry.endsWith('.install.noindex'),
+    const cacheStagingRoot = path.join(
+      home,
+      'Library',
+      'Caches',
+      DEVKIT_BUNDLE_IDENTIFIER,
+      'install.noindex',
     );
-    expect(preservedStaging).toHaveLength(1);
+    const preservedWorkDirs = await readdir(cacheStagingRoot);
+    expect(preservedWorkDirs).toHaveLength(1);
+    const preservedDir = path.join(cacheStagingRoot, preservedWorkDirs[0] ?? '');
+    expect(await Bun.file(path.join(preservedDir, 'RECOVERY')).exists()).toBe(true);
     const preservedMarker = path.join(
-      path.dirname(paths.bundlePath),
-      preservedStaging[0] ?? '',
+      preservedDir,
+      path.basename(paths.bundlePath),
       'Contents',
       'working-bundle-marker',
     );
     expect(await readFile(preservedMarker, 'utf8')).toBe('keep-me');
-    // 7. A later installation that completes removes every staging an earlier one left behind.
+
+    // Subsequent run refuses while RECOVERY marker is present; clearing the marker allows recovery install.
+    await expect(
+      ensureSignedBundle({
+        homeDirectory: home,
+        platform: 'darwin',
+        env: { DEVKIT_SIGNING_IDENTITY: rotatedIdentity },
+        force: true,
+        compiler: 'cc',
+        run: runMock,
+        swapDirectories: swapMock,
+      }),
+    ).rejects.toThrow(/RECOVERY/);
+    await rm(cacheStagingRoot, { recursive: true, force: true });
     swapCalls = 0;
     const recovered = await ensureSignedBundle({
       homeDirectory: home,
@@ -906,11 +980,6 @@ describe('ensureSignedBundle idempotence, atomic swap, rollback and Info.json cl
       swapDirectories: swapMock,
     });
     expect(recovered.state).toBe('installed');
-    expect(
-      (await readdir(path.dirname(paths.bundlePath))).filter((entry) =>
-        entry.endsWith('.install.noindex'),
-      ),
-    ).toEqual([]);
   });
 });
 

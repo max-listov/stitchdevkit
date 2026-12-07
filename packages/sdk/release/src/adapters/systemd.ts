@@ -12,19 +12,24 @@ import {
   type SystemdSupervisorDriver,
 } from './systemd-host-driver.ts';
 import { observeAll } from './systemd-observation.ts';
-import type { SystemdRuntime } from './systemd-runtime.ts';
+import type { SystemdRuntime, SystemdTargetBindingHandoff } from './systemd-runtime.ts';
 import { SystemdUnitSchema } from './systemd-unit-name.ts';
+
+export interface SystemdSupervisorConfig {
+  processes: Record<string, SystemdProcessBinding>;
+  driver?: SystemdSupervisorDriver;
+  stabilityWindowMs?: number;
+  pollIntervalMs?: number;
+  targetBindingHandoff?: SystemdTargetBindingHandoff;
+}
 
 function defaultDriver(): SystemdSupervisorDriver {
   return createSystemdHostDriver();
 }
 
-export function createSystemdSupervisor(config: {
-  processes: Record<string, SystemdProcessBinding>;
-  driver?: SystemdSupervisorDriver;
-  stabilityWindowMs?: number;
-  pollIntervalMs?: number;
-}): ReleaseProcessSupervisor {
+export function createSystemdSupervisor(
+  config: SystemdSupervisorConfig,
+): ReleaseProcessSupervisor {
   const units = new Set<string>();
   const processes = Object.fromEntries(
     Object.entries(config.processes).map(([name, binding]) => {
@@ -46,12 +51,15 @@ export function createSystemdSupervisor(config: {
     driver,
     stabilityWindowMs,
     pollIntervalMs,
+    ...(config.targetBindingHandoff
+      ? { targetBindingHandoff: config.targetBindingHandoff }
+      : {}),
   };
 
   return {
     id: 'systemd',
     runtimeBindings: { kind: 'systemd', processes },
-    capabilities: { targetBindingHandoff: false },
+    capabilities: { targetBindingHandoff: config.targetBindingHandoff !== undefined },
     async captureRuntimeLogCursor(_context, processName) {
       const binding = processes[processName];
       if (!binding?.boot?.logLifecycle || !driver.captureJournalCursor) {

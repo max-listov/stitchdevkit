@@ -9,6 +9,7 @@ import type {
   GateStepResult,
 } from '../gate-attestation.ts';
 import type { GateToolIdentity } from '../gate-tool-identity.ts';
+import type { GateDeclarationSource } from './default-gate.ts';
 import type { QualityWitnessRecord } from './gate-witness.ts';
 import type { ConsumerGateStep } from './schemas.ts';
 import { computeGateStepDigests, type GateStepDigestSnapshot } from './step-digests.ts';
@@ -271,6 +272,7 @@ export async function resolveStepPlan(input: {
   readonly sharedInputs: readonly string[] | undefined;
   readonly excludedPaths: readonly string[];
   readonly excludedPatterns: readonly string[];
+  readonly declarationSource?: GateDeclarationSource;
   readonly prior: GateAttestation | null;
   readonly toolIdentity: GateToolIdentity;
   readonly currentDevkitVersion: string;
@@ -285,6 +287,9 @@ export async function resolveStepPlan(input: {
     ...(input.sharedInputs === undefined ? {} : { sharedInputs: input.sharedInputs }),
     excludedPaths: input.excludedPaths,
     excludedPatterns: input.excludedPatterns,
+    ...(input.declarationSource === undefined
+      ? {}
+      : { declarationSource: input.declarationSource }),
   });
   const reusePlan = await planStepReuse({
     root: input.root,

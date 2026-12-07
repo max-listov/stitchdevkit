@@ -1,6 +1,6 @@
 {
   "name": "stitchdevkit",
-  "version": "0.306.3",
+  "version": "0.307.0",
   "private": true,
   "type": "module",
   "license": "MIT",
@@ -57,7 +57,9 @@
     "devkit-apps-install": "./release/src/host-apps/install-cli.ts",
     "devkit-release": "./release/src/runner/release-runner-cli.ts",
     "devkit-artifact-gate": "./release/src/artifact-channel/gate-cli.ts",
-    "devkit-land": "./src/batch-land/cli.ts"
+    "devkit-land": "./src/batch-land/cli.ts",
+    "devkit-deps": "./src/deps-cli.ts",
+    "devkit-dev": "./release/src/dev-stand/cli.ts"
   },
   "entrypoints": {
     "update": "./src/update-cli.ts",
@@ -99,7 +101,7 @@
   },
   "dependencies": {
     "yaml": "2.9.1",
-    "stitchkit": "0.138.1",
+    "stitchkit": "0.140.0",
     "@stitchwire/client": "0.33.0",
     "ky": "2.2.0",
     "pm2-axon": "4.0.1",

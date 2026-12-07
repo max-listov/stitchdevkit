@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { z } from 'zod';
 import { GitShaSchema } from '../../../src/index.ts';
@@ -36,38 +37,55 @@ export async function verifyServingRelease(input: {
 }): Promise<ServingReleaseVerification> {
   const { config } = input;
   const ssh = input.executables?.ssh ?? 'ssh';
+  const invocationId = randomUUID();
   const run = await runServingRunner({
     config,
-    command: 'verify',
+    command: `verify --invocation-id ${invocationId}`,
     lock: true,
     purpose: 'verification',
     ...(input.executables ? { executables: input.executables } : {}),
   });
   const sha = run.sha;
-  const failureDetail = run.exitCode === 0 ? null : run.stderr.trim().slice(-2_000);
+  const stderrDetail =
+    run.exitCode === 0 ? null : run.stderr.trim().slice(-2_000) || null;
   const attemptPath = path.join(
     releaseRuntimeRoot(config.project),
     'state',
     config.project.attemptReportFile,
   );
-  const attempt = ReleaseAttemptSchema.safeParse(
-    JSON.parse(
+  let rawAttempt: unknown;
+  let attemptReadError: string | null = null;
+  try {
+    rawAttempt = JSON.parse(
       await readReleaseEvidenceFile({ config, ssh, mode: 'direct', file: attemptPath }),
-    ),
-  );
+    );
+  } catch (error) {
+    if (run.exitCode === 0) throw error;
+    attemptReadError = error instanceof Error ? error.message : String(error);
+  }
+  const attempt =
+    attemptReadError === null ? ReleaseAttemptSchema.safeParse(rawAttempt) : null;
   const ours =
-    attempt.success && attempt.data.command === 'verify' && attempt.data.sha === sha
+    attempt?.success &&
+    attempt.data.command === 'verify' &&
+    attempt.data.sha === sha &&
+    attempt.data.invocationId === invocationId
       ? attempt.data
       : null;
+  const verified = run.exitCode === 0 && ours?.status === 'verified';
+  const failedAttempt = ours?.status === 'failed' ? ours : null;
   return ServingReleaseVerificationSchema.parse({
     schema: 'release-serving-verification/v1',
-    status: failureDetail === null && ours?.status === 'verified' ? 'verified' : 'failed',
+    status: verified ? 'verified' : 'failed',
     sha,
-    attemptId: ours?.attemptId ?? null,
-    failureDetail:
-      failureDetail ??
-      (ours?.status === 'verified'
-        ? null
-        : (ours?.failureDetail ?? 'the node wrote no verification attempt')),
+    attemptId: verified ? (ours?.attemptId ?? null) : (failedAttempt?.attemptId ?? null),
+    failureDetail: verified
+      ? null
+      : (failedAttempt?.failureDetail ??
+        stderrDetail ??
+        attemptReadError ??
+        (run.exitCode !== 0
+          ? `remote verify exited with code ${run.exitCode}`
+          : 'the node wrote no verification attempt')),
   });
 }

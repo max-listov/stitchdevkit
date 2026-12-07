@@ -4,9 +4,54 @@ import type { ReleaseProcessContext } from '../contract/adapters.ts';
 import { getReleaseProcesses } from '../contract/project.ts';
 import type { ProcessStopEvidence } from '../process/process-activation-stop.ts';
 import type { ReleaseProcessSnapshot } from '../process/process-binding.ts';
-import { RuntimeGenerationSchema } from '../runtime/generation-contract.ts';
+import {
+  type RuntimeGeneration,
+  RuntimeGenerationSchema,
+} from '../runtime/generation-contract.ts';
 import { readAuthenticatedPm2PredecessorBinding } from './pm2-predecessor-binding.ts';
 import { readPm2StopPolicyRetirement } from './pm2-stop-policy-retirement-store.ts';
+
+/**
+ * Adopted runtime-state paths for a live predecessor whose stop-policy adoption has not yet been
+ * retired. Fail-closed on corrupt retirement state: never catches errors from the retirement store.
+ */
+export async function adoptedRuntimeStatePathsForPredecessor(
+  context: ReleaseProcessContext,
+  name: string,
+  generation: RuntimeGeneration,
+): Promise<readonly string[] | undefined> {
+  const adoption = (
+    context.project.processActivation.predecessorStopPolicyAdoptions ?? []
+  ).find(
+    (entry) =>
+      entry.processName === name &&
+      entry.sha === generation.sha &&
+      entry.generationDigest === generation.digest &&
+      (entry.adoptedRuntimeStatePaths?.length ?? 0) > 0,
+  );
+  if (!adoption?.adoptedRuntimeStatePaths?.length) return undefined;
+  const retired = await readPm2StopPolicyRetirement(context, adoption);
+  if (retired !== null) return undefined;
+  return adoption.adoptedRuntimeStatePaths;
+}
+
+/** Authenticates a PM2 predecessor binding, honoring non-retired `adoptedRuntimeStatePaths` when declared. */
+export async function readAuthenticatedPm2PredecessorForContext(
+  context: ReleaseProcessContext,
+  name: string,
+  generation: RuntimeGeneration,
+) {
+  const adoptedRuntimeStatePaths = await adoptedRuntimeStatePathsForPredecessor(
+    context,
+    name,
+    generation,
+  );
+  return readAuthenticatedPm2PredecessorBinding(
+    name,
+    generation,
+    adoptedRuntimeStatePaths ? { adoptedRuntimeStatePaths } : undefined,
+  );
+}
 
 /** The predecessor's own contract wins. An adoption is exact, independently authenticated evidence. */
 export async function resolvePm2StopPolicies(input: {
@@ -72,6 +117,9 @@ export async function resolvePm2StopPolicies(input: {
       await readAuthenticatedPm2PredecessorBinding(
         name,
         RuntimeGenerationSchema.parse(generation),
+        adoption && !retired && adoption.adoptedRuntimeStatePaths?.length
+          ? { adoptedRuntimeStatePaths: adoption.adoptedRuntimeStatePaths }
+          : undefined,
       );
     } catch (cause) {
       throw new Error(`pm2-stop-policy-bytes-unproven: ${name}`, { cause });

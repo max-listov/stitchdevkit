@@ -153,6 +153,7 @@ async function computeStepPlan(input: {
     sharedInputs: input.loaded.gate.sharedInputs,
     excludedPaths: input.excludedPaths,
     excludedPatterns: input.loaded.gate.impact.excludedPaths,
+    declarationSource: input.loaded.declarationSource,
     prior: input.decision.attestation,
     toolIdentity: input.decision.toolIdentity,
     currentDevkitVersion: input.currentDevkitVersion,
@@ -365,6 +366,7 @@ async function executeVerifyGate(input: {
         ...(loaded.gate.sharedInputs === undefined
           ? {}
           : { sharedInputs: loaded.gate.sharedInputs }),
+        declarationSource: loaded.declarationSource,
       });
       stepDigestsStable = stepDigestsEqual(
         input.stepState.stepDigests.digestsByName,

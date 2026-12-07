@@ -3,6 +3,7 @@ import path from 'node:path';
 import { writeFileAtomic } from 'stitchkit/files';
 import { ignoreMissing, lstatOrNull, orNullWhenAbsent } from '../../../src/index.ts';
 import { withRunScratch } from '../../../src/run-scratch.ts';
+import { forgetUnpackedBundles } from './desktop-launch-services.ts';
 import {
   assertOfflineProfileHolds,
   runOfflineSmoke,
@@ -267,99 +268,128 @@ export async function prepareDesktopUpdate(input: {
 
   return withRunScratch({ prefix: 'devkit-desktop-release' }, async (scratch) => {
     const work = scratch.root;
-    if (notarized) {
-      const steps = notarizationSteps({
-        appPath,
-        archive: path.join(work, `${path.basename(appPath, '.app')}.zip`),
-        keychainProfile: declaration.notarization.keychainProfile,
-      });
-      await requireStep(run, steps.archive);
-      const submission = judgeNotarization((await requireStep(run, steps.submit)).stdout);
-      await requireStep(run, steps.staple);
-      write(`→ desktop: notarized (submission ${submission.id}) and stapled`);
-    }
-    await verifyDesktopBundle({ release: declaration, appPath, notarized, run });
-
-    const packagePath = path.join(work, packageFile);
-    await requireStep(run, packStep(appPath, packagePath));
-    const unpacked = path.join(work, 'unpacked');
-    await mkdir(unpacked);
-    await requireStep(run, unpackStep(packagePath, unpacked));
-    const roots = await readdir(unpacked);
-    if (roots.length !== 1 || roots[0] !== path.basename(appPath))
-      throw new Error(
-        `desktop-release-package-shape: the package root holds ${roots.join(', ') || 'nothing'}, not ${path.basename(appPath)} alone`,
-      );
-    const unpackedApp = path.join(unpacked, path.basename(appPath));
-    if ((await bundleVersion(unpackedApp, run)) !== version)
-      throw new Error('desktop-release-package-version-mismatch');
-    await verifyDesktopBundle({
-      release: declaration,
-      appPath: unpackedApp,
-      notarized,
-      run,
-    });
-    write('→ desktop: the unpacked package verifies as the bundle did');
-    const smoke = await runOfflineSmoke({
-      release: input.release,
-      appPath: unpackedApp,
-      scratch: work,
-      run,
-      cwd: input.projectRoot,
-    });
-    write(
-      `→ desktop: the unpacked application started offline in ${smoke.durationMs} ms`,
-    );
-
-    await requireStep(
-      run,
-      updateSignatureStep({
-        release: declaration,
-        projectRoot: input.projectRoot,
-        packagePath,
-        version,
-      }),
-    );
-    const signature = (await Bun.file(`${packagePath}.sig`).text()).trim();
-    if ((await exactSource(input.projectRoot, run)) !== sourceSha)
-      throw new Error(
-        'desktop-release-source-moved: the revision changed while the release was built',
-      );
-
-    const packageStat = await stat(packagePath);
-    const receipt = PreparedDesktopUpdateSchema.parse({
-      schema: 'desktop-prepared-update/v2',
-      applicationId: declaration.id,
-      channel: input.channel,
-      channelUrl,
-      version,
-      platform: declaration.update.platform,
-      sourceSha,
-      notes: input.notes,
-      packageFile,
-      sha256: await sha256(packagePath),
-      totalBytes: packageStat.size,
-      signature,
-      notarized,
-      smoke: { offline: true, durationMs: smoke.durationMs },
-    } satisfies PreparedDesktopUpdate);
-
-    await mkdir(input.outputDirectory, { recursive: true });
-    const packageBytes = new Uint8Array(await Bun.file(packagePath).arrayBuffer());
-    await writeFileAtomic(target, packageBytes, { replace: true, mode: 0o644 });
+    const unpacked = path.join(work, 'unpacked.noindex');
+    let unpackedCreated = false;
+    let unpackedForgetAttempted = false;
+    let unpackedApp: string | undefined;
     try {
-      await writeFileAtomic(receiptPath, `${JSON.stringify(receipt, null, 2)}\n`, {
-        replace: false,
-        mode: 0o644,
+      if (notarized) {
+        const steps = notarizationSteps({
+          appPath,
+          archive: path.join(work, `${path.basename(appPath, '.app')}.zip`),
+          keychainProfile: declaration.notarization.keychainProfile,
+        });
+        await requireStep(run, steps.archive);
+        const submission = judgeNotarization(
+          (await requireStep(run, steps.submit)).stdout,
+        );
+        await requireStep(run, steps.staple);
+        write(`→ desktop: notarized (submission ${submission.id}) and stapled`);
+      }
+      await verifyDesktopBundle({ release: declaration, appPath, notarized, run });
+
+      const packagePath = path.join(work, packageFile);
+      await requireStep(run, packStep(appPath, packagePath));
+      await mkdir(unpacked);
+      unpackedCreated = true;
+      await requireStep(run, unpackStep(packagePath, unpacked));
+      const roots = await readdir(unpacked);
+      if (roots.length !== 1 || roots[0] !== path.basename(appPath))
+        throw new Error(
+          `desktop-release-package-shape: the package root holds ${roots.join(', ') || 'nothing'}, not ${path.basename(appPath)} alone`,
+        );
+      unpackedApp = path.join(unpacked, path.basename(appPath));
+      if ((await bundleVersion(unpackedApp, run)) !== version)
+        throw new Error('desktop-release-package-version-mismatch');
+      await verifyDesktopBundle({
+        release: declaration,
+        appPath: unpackedApp,
+        notarized,
+        run,
       });
-    } catch (error) {
-      await rm(target, { force: true }).catch(ignoreMissing(target));
-      throw error;
+      write('→ desktop: the unpacked package verifies as the bundle did');
+      const smoke = await runOfflineSmoke({
+        release: input.release,
+        appPath: unpackedApp,
+        scratch: work,
+        run,
+        cwd: input.projectRoot,
+      });
+      write(
+        `→ desktop: the unpacked application started offline in ${smoke.durationMs} ms`,
+      );
+      unpackedForgetAttempted = true;
+      await forgetUnpackedBundles({
+        unpackedDir: unpacked,
+        expectedAppPath: unpackedApp,
+        run,
+      });
+
+      await requireStep(
+        run,
+        updateSignatureStep({
+          release: declaration,
+          projectRoot: input.projectRoot,
+          packagePath,
+          version,
+        }),
+      );
+      const signature = (await Bun.file(`${packagePath}.sig`).text()).trim();
+      if ((await exactSource(input.projectRoot, run)) !== sourceSha)
+        throw new Error(
+          'desktop-release-source-moved: the revision changed while the release was built',
+        );
+
+      const packageStat = await stat(packagePath);
+      const receipt = PreparedDesktopUpdateSchema.parse({
+        schema: 'desktop-prepared-update/v2',
+        applicationId: declaration.id,
+        channel: input.channel,
+        channelUrl,
+        version,
+        platform: declaration.update.platform,
+        sourceSha,
+        notes: input.notes,
+        packageFile,
+        sha256: await sha256(packagePath),
+        totalBytes: packageStat.size,
+        signature,
+        notarized,
+        smoke: { offline: true, durationMs: smoke.durationMs },
+      } satisfies PreparedDesktopUpdate);
+
+      await mkdir(input.outputDirectory, { recursive: true });
+      const packageBytes = new Uint8Array(await Bun.file(packagePath).arrayBuffer());
+      await writeFileAtomic(target, packageBytes, { replace: true, mode: 0o644 });
+      try {
+        await writeFileAtomic(receiptPath, `${JSON.stringify(receipt, null, 2)}\n`, {
+          replace: false,
+          mode: 0o644,
+        });
+      } catch (error) {
+        await rm(target, { force: true }).catch(ignoreMissing(target));
+        throw error;
+      }
+      write(
+        `→ desktop: prepared ${target} (${receipt.sha256.slice(0, 12)}), receipt ${receiptPath}`,
+      );
+      return receiptPath;
+    } finally {
+      /* On the happy path `forgetUnpackedBundles` already ran before writing output; here we only clean up after an earlier failure. */
+      if (unpackedCreated && !unpackedForgetAttempted) {
+        try {
+          await forgetUnpackedBundles({
+            unpackedDir: unpacked,
+            ...(unpackedApp ? { expectedAppPath: unpackedApp } : {}),
+            run,
+          });
+        } catch (cleanupError) {
+          write(
+            `! desktop: failed to unregister unpacked bundle from LaunchServices: ${cleanupError instanceof Error ? cleanupError.message : String(cleanupError)}`,
+          );
+        }
+      }
     }
-    write(
-      `→ desktop: prepared ${target} (${receipt.sha256.slice(0, 12)}), receipt ${receiptPath}`,
-    );
-    return receiptPath;
   });
 }
 

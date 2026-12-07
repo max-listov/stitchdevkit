@@ -60,9 +60,12 @@ export function rewriteDeclarationSpecifiers(file: string, source: string): stri
 }
 
 async function rewriteDeclarationExtensions(typesRoot: string): Promise<void> {
+  const declarations: string[] = [];
   await visitLibraryFiles(typesRoot, async (file) => {
-    if (!file.endsWith('.d.ts') && !file.endsWith('.d.mts') && !file.endsWith('.d.cts'))
-      return;
+    if (file.endsWith('.d.ts') || file.endsWith('.d.mts') || file.endsWith('.d.cts'))
+      declarations.push(file);
+  });
+  await inLibraryBatches(declarations, async (file) => {
     const source = await readFile(file, 'utf8');
     const rewritten = rewriteDeclarationSpecifiers(file, source);
     if (rewritten !== source) await writeFile(file, rewritten);

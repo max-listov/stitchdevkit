@@ -1,20 +1,13 @@
 import { z } from 'zod';
 import type { ReleaseTimingBreakdown } from '../../../src/release-observability.ts';
-import { ReleasePublicationIdentitySchema } from '../contract/observation.ts';
 import { readSelectedObservationRecords } from '../node/observation/observation-journal.ts';
-import {
-  assertReleaseContentIdentity,
-  producerNotDeclared,
-} from '../release/content-contract.ts';
 import {
   PUBLICATION_RUNS_PAGE_SCHEMA,
   type PublicationRun,
-  PublicationRunSchema,
   type PublicationRunSearch,
   PublicationRunSearchSchema,
   type PublicationRunsPage,
   PublicationRunsPageSchema,
-  ReleasePublicationEventPayloadSchema,
 } from './observation-contract.ts';
 import {
   type OpenPublicationTail,
@@ -25,6 +18,11 @@ import {
   publicationJournalChanged,
   publicationTailRefusal,
 } from './runs-cursor.ts';
+import {
+  exactPublicationPageBytes,
+  foldPublicationRecord,
+  type PublicationStageTimingEntry,
+} from './runs-read-helpers.ts';
 
 /**
  * Fold raw stage transitions into the latest measured duration per stage, ignoring `superseded`
@@ -54,11 +52,7 @@ export function measuredPublicationStageDurations(
  * a run across pages from returning a partial sum for the trailing slice.
  */
 function totalDuration(
-  stages: ReadonlyArray<{
-    stage: string;
-    state: 'running' | 'verified' | 'failed' | 'superseded';
-    durationMs: number | null;
-  }>,
+  stages: readonly PublicationStageTimingEntry[],
   plannedStages: readonly string[],
   runState: 'running' | 'verified' | 'failed' | 'superseded',
   currentStage: string,
@@ -101,11 +95,7 @@ const PUBLISH_STAGE_NAMES = new Set([
 ]);
 
 function publicationTimingBreakdown(
-  stages: ReadonlyArray<{
-    stage: string;
-    state: 'running' | 'verified' | 'failed' | 'superseded';
-    durationMs: number | null;
-  }>,
+  stages: readonly PublicationStageTimingEntry[],
   durationMs: number | null,
 ): ReleaseTimingBreakdown | undefined {
   const measured = measuredPublicationStageDurations(stages);
@@ -133,6 +123,24 @@ function publicationTimingBreakdown(
     buildMs,
     publishMs,
     totalMs: durationMs,
+  };
+}
+
+function summarizePublicationTiming(input: {
+  stages: readonly PublicationStageTimingEntry[];
+  plannedStages: readonly string[];
+  runState: 'running' | 'verified' | 'failed' | 'superseded';
+  currentStage: string;
+}): { durationMs: number | null; timing: ReleaseTimingBreakdown | undefined } {
+  const durationMs = totalDuration(
+    input.stages,
+    input.plannedStages,
+    input.runState,
+    input.currentStage,
+  );
+  return {
+    durationMs,
+    timing: publicationTimingBreakdown(input.stages, durationMs),
   };
 }
 
@@ -214,40 +222,6 @@ async function readConfirmedRecords(
   return page;
 }
 
-function publicationRunKey(
-  invocationId: string,
-  identity: { projectId: string; registry: string; packageName: string },
-): string {
-  return JSON.stringify([
-    invocationId,
-    identity.projectId,
-    identity.registry,
-    identity.packageName,
-  ]);
-}
-
-function exactPublicationPageBytes(input: {
-  nextCursor: string | null;
-  recordsRead: number;
-  complete: boolean;
-  runsCount: number;
-  runsBytesSum: number;
-}): number {
-  const envelopeBytes = Buffer.byteLength(
-    JSON.stringify({
-      status: 'ok',
-      schema: PUBLICATION_RUNS_PAGE_SCHEMA,
-      runs: [],
-      nextCursor: input.nextCursor,
-      recordsRead: input.recordsRead,
-      complete: input.complete,
-    }),
-    'utf8',
-  );
-  const commas = input.runsCount > 1 ? input.runsCount - 1 : 0;
-  return envelopeBytes + input.runsBytesSum + commas;
-}
-
 async function foldPublicationTail(input: {
   tail: OpenPublicationTail;
   strict?: boolean;
@@ -300,129 +274,14 @@ async function foldPublicationTail(input: {
         : record.cursor;
     const candidateRecordsRead = index + 1;
     const candidateComplete = page.complete && index === page.records.length - 1;
-    let runUpdate: { key: string; nextRun: PublicationRun } | null = null;
-    /*
-     * The journal wraps every event with its own sequence and cursor, so the
-     * strict event schema cannot be pointed at a stored record: what is
-     * validated here is the part the event owns. A deployment record in the
-     * same journal simply is not a publication and is skipped, which is how one
-     * lane carries both.
-     */
-    if (record.eventType !== 'release.publication/v1') {
-      if (input.strict && record.eventType.startsWith('release.publication/'))
-        throw new Error(
-          `Publication journal event schema is unsupported: ${record.cursor}`,
-        );
-    } else {
-      const identity = ReleasePublicationIdentitySchema.safeParse(record.observation);
-      const payload = ReleasePublicationEventPayloadSchema.safeParse(record.payload);
-      if (!identity.success || !payload.success) {
-        if (input.strict)
-          throw new Error(`Publication journal event is invalid: ${record.cursor}`);
-      } else {
-        const value = {
-          observation: identity.data,
-          invocationId: record.invocationId,
-          sha: record.sha,
-          occurredAt: record.occurredAt,
-          payload: payload.data,
-        };
-        if (value.payload.releaseContent)
-          assertReleaseContentIdentity(value.payload.releaseContent, {
-            sha: value.sha,
-            version: value.payload.version,
-            ...(value.payload.productRelease
-              ? { unitId: value.payload.productRelease.release.unit.id }
-              : {}),
-          });
-        const matchesFilter =
-          (input.version === undefined || value.payload.version === input.version) &&
-          (input.projectId === undefined ||
-            value.observation.projectId === input.projectId);
-        if (matchesFilter) {
-          const key = publicationRunKey(value.invocationId, value.observation);
-          const existing = runs.get(key);
-          const stages = [
-            ...(existing?.stages ?? []),
-            {
-              eventId: record.eventId,
-              transitionOrdinal: value.payload.transitionOrdinal,
-              ownerCursor: record.cursor,
-              stage: value.payload.stage,
-              state: value.payload.state,
-              occurredAt: value.occurredAt,
-              durationMs: value.payload.durationMs,
-              ...(value.payload.detail ? { detail: value.payload.detail } : {}),
-            },
-          ];
-          const durationMs = totalDuration(
-            stages,
-            value.payload.plannedStages,
-            value.payload.state,
-            value.payload.stage,
-          );
-          const timing = publicationTimingBreakdown(stages, durationMs);
-          const actor = value.payload.actor ?? existing?.actor;
-          const attemptNumber = value.payload.attemptNumber ?? existing?.attemptNumber;
-          runUpdate = {
-            key,
-            nextRun: PublicationRunSchema.parse({
-              identity: value.observation,
-              invocationId: value.invocationId,
-              sha: value.sha,
-              version: value.payload.version,
-              releaseContent:
-                value.payload.releaseContent ??
-                existing?.releaseContent ??
-                producerNotDeclared(),
-              ...(value.payload.productRelease
-                ? { productRelease: value.payload.productRelease }
-                : {}),
-              tag: value.payload.tag,
-              plannedStages: value.payload.plannedStages,
-              state: value.payload.state,
-              stage: value.payload.stage,
-              startedAt: existing?.startedAt ?? value.occurredAt,
-              updatedAt: value.occurredAt,
-              durationMs,
-              ...(timing ? { timing } : {}),
-              ...(actor ? { actor } : {}),
-              ...(attemptNumber !== undefined ? { attemptNumber } : {}),
-              ...((value.payload.releaseIntent ?? existing?.releaseIntent)
-                ? {
-                    releaseIntent: value.payload.releaseIntent ?? existing?.releaseIntent,
-                  }
-                : {}),
-              evidence: {
-                ...((value.payload.evidence.taskResultBuilds ??
-                existing?.evidence.taskResultBuilds)
-                  ? {
-                      taskResultBuilds:
-                        value.payload.evidence.taskResultBuilds ??
-                        existing?.evidence.taskResultBuilds,
-                    }
-                  : {}),
-                ...((value.payload.evidence.taskResults ?? existing?.evidence.taskResults)
-                  ? {
-                      taskResults:
-                        value.payload.evidence.taskResults ??
-                        existing?.evidence.taskResults,
-                    }
-                  : {}),
-                ci: value.payload.evidence.ci ?? existing?.evidence.ci ?? null,
-                release:
-                  value.payload.evidence.release ?? existing?.evidence.release ?? null,
-                coordination:
-                  value.payload.evidence.coordination ??
-                  existing?.evidence.coordination ??
-                  null,
-              },
-              stages,
-            }),
-          };
-        }
-      }
-    }
+    const runUpdate = foldPublicationRecord({
+      record,
+      strict: input.strict,
+      version: input.version,
+      projectId: input.projectId,
+      runs,
+      summarizeTiming: summarizePublicationTiming,
+    });
     if (maxBytes !== undefined) {
       const nextRunBytes =
         runUpdate === null

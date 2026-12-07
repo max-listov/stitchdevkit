@@ -27,6 +27,11 @@ export {
   PairedSourceSchema,
 } from './passport-declared-schema.ts';
 export {
+  type PassportDependencyPinViolation,
+  type PassportDependencyPinViolationCode,
+  validatePassportDependencyPins,
+} from './passport-dependencies.ts';
+export {
   conflictingPairedSources,
   conflictingProductSources,
   type DeclaredRepositoryMember,
@@ -57,7 +62,14 @@ export {
 export {
   BiomeProfileSchema,
   DeferredRulesSchema,
+  type DependenciesPolicy,
+  DependenciesPolicySchema,
+  type DependencyPin,
+  type DependencyPinKey,
+  DependencyPinKeySchema,
+  DependencyPinSchema,
   FrontendQueryBoundarySchema,
+  parseDependencyPinKey,
   QualityScanSchema,
   RepositoryBoundariesSchema,
   RequiredFieldSchema,

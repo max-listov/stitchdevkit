@@ -4,7 +4,7 @@ description: One node slot, workload lifetime and enforcement envelope for all c
 type: architecture
 status: active
 created: 2026-10-01 22:54 +07:00
-updated: 2026-12-06 12:51 +04:00
+updated: 2026-12-07 11:00 +04:00
 ---
 
 # Shared admission of resource-bounded runs
@@ -154,7 +154,7 @@ once.
 | the place is free and nobody waits | the run goes | the run goes |
 | the place is taken, or another run is before this one in line | queue: a line saying whom it waits for, when that changes and once a minute; the place goes to the first in line; when the time is up, `command not started: …` with the waiting time, code 75 | `command not started: run-admission-full` or `run-admission-queued` naming the holder or the first in line, code 75 |
 | the `run-admissions` lock is held past one write window (10 s) | treated as busy (`run-admission-lock-busy`): waits and retries both asking and queue entry within `--wait` (bounding each lock attempt to the remaining wait); when the time is up, one-line `command not started: …`, code 75 | one-line `command not started: run-admission-lock-busy: …`, code 75 |
-| no memory for the budget, stands hold it | pauses online `pausePm2` stands incrementally in declared `release-memory.json` order, stopping as soon as live headroom fits the run's memory budget, and restores them on any outcome (success, failure, signal); if still short with no other run active, refuses immediately naming online non-pausable stands | the same |
+| no memory for the budget, stands hold it | pauses online `pausePm2` and active `pauseSystemd` stands incrementally in declared `release-memory.json` order, stopping as soon as live headroom fits the run's memory budget, and restores them on any outcome (success, failure, signal); if still short with no other run active, refuses immediately naming online non-pausable stands | the same |
 | no memory (held by another run) or disk for the budget | it waits for other runs to give them back, as for the place, the place returned meanwhile | refusal `run-headroom-insufficient`, code 75 |
 | the envelope is not declared | the command runs without resource limits and registers a local named run on macOS or Linux | the same |
 
@@ -479,52 +479,58 @@ pause history are read through `readNodeMemoryPauses()` from `stitchdevkit/relea
 
 ### Stand pause attribution, expected return, and history
 
-When a heavy run pauses PM2 stands declared in `release-memory.json` (`pauseStandsForRun`),
+When a heavy run pauses PM2 or systemd stands declared in `release-memory.json` (`pauseStandsForRun`),
 `admitRunPlaceHeadroom` prepares existing pause records before measuring (`prepareHeadroomStands`)
-and then pauses online stands incrementally in `pausePm2` order, stopping as soon as live available
-memory covers the run's requested memory budget and leaving later stands untouched. Orphaned holds
-left by exited runs whose stands remain stopped and listed in `pausePm2` are adopted directly into
-the incoming run's `<pid>.json` (written atomically before removing the dead owner's record) rather
-than restarted right before a heavy run, and are restored when the adopting run finishes (or at
-once if the run is refused or waits on disk space). Stands recently started by DevKit within the
-startup warmup window (`STAND_WARMUP_MS`, 120 s, observed from both active `returnedAt` records and
-recent `history.jsonl` entries) cannot be trusted at their cold startup RSS and are re-paused
-before measuring headroom rather than letting a queued run admit on fake free memory and overflow
-the shared slice once those servers warm up; once past `STAND_WARMUP_MS`, warm stands whose real
-memory already fits are left untouched. The per-PID pause file
-`<stateRoot>/release-memory-pauses/<pid>.json` remains strictly
-`release-memory-pause/v1` with no extra keys so older DevKit installations sharing the host keep
-reading it cleanly. Attribution metadata live in the companion sidecar
-`release-memory-pauses/context/<pid>.json` (`release-memory-pause-context/v1`, mode `0640` under a
-`02770` Linux / `0750` non-Linux directory), written before each stop and bound to `<pid>.json` by
-`(pid, process, pausedAt)`. It records `admissionId`, `label`, `project`, `kind`, and per-stand
-`reasons` captured from `release-memory.json`, and is removed whenever `<pid>.json` is removed or
-swept when orphaned during `recoverReleaseMemoryPause`. Any abort signal or PM2 stop failure
-mid-pause restores the stands already stopped before propagating the error.
+and then pauses active stands incrementally in declared `pausePm2` then `pauseSystemd` order, stopping
+as soon as live available memory covers the run's requested memory budget and leaving later stands
+untouched. `release-memory/v1` accepts optional `pausePm2`, `keepPm2`, `pauseSystemd` (`{ unit, reason }`),
+`keepSystemd` (`{ unit, reason }`), and `systemdSlice` (`*.slice`) with at least 1 and at most 32
+pausable stands combined across `pausePm2` and `pauseSystemd`, so shared development hosts can migrate
+gradually from PM2 to `dev-stands.slice` systemd units (exempted via `outside-queue.json`
+`exemptCgroups`). Orphaned holds left by exited runs whose stands remain stopped and listed in
+`pausePm2` or `pauseSystemd` are adopted directly into the incoming run's `<pid>.json` (written
+atomically before removing the dead owner's record) rather than restarted right before a heavy run,
+and are restored when the adopting run finishes (or at once if the run is refused or waits on disk
+space). Stands recently started by DevKit within the startup warmup window (`STAND_WARMUP_MS`, 120 s,
+observed from both active `returnedAt` records and recent `history.jsonl` entries) cannot be trusted
+at their cold startup RSS and are re-paused before measuring headroom rather than letting a queued
+run admit on fake free memory and overflow the shared slice once those servers warm up; once past
+`STAND_WARMUP_MS`, warm stands whose real memory already fits are left untouched. The per-PID pause
+file `<stateRoot>/release-memory-pauses/<pid>.json` remains strictly `release-memory-pause/v1`,
+omitting the optional `standKinds` map whenever all paused entries are PM2 so older DevKit
+installations sharing the host keep reading PM2-only records cleanly. Attribution metadata live in
+the companion sidecar `release-memory-pauses/context/<pid>.json` (`release-memory-pause-context/v1`,
+mode `0640` under a `02770` Linux / `0750` non-Linux directory), written before each stop and bound
+to `<pid>.json` by `(pid, process, pausedAt)`. It records `admissionId`, `label`, `project`, `kind`,
+and per-stand `reasons` captured from `release-memory.json`, and is removed whenever `<pid>.json` is
+removed or swept when orphaned during `recoverReleaseMemoryPause`. Any abort signal or supervisor
+stop failure mid-pause restores the stands already stopped before propagating the error.
 
-Restoring stands (`runRestore`) checks which paused stands are already online before calling PM2 so
-a stand started manually during the pause is left running rather than restarted. If all paused
-stands are already online or have left PM2, `<pid>.json` and its context sidecar are removed at
-once instead of waiting through the 30-second settle window. Every transition appends a
-`release-memory-pause-history/v1` record (`returned`, `started-again`, `left-down`, or
-`started-externally`, with `interrupted: true` and interruption `detail` on `SIGINT`/`SIGTERM`/
-`SIGHUP`, mid-pause abort/stop failure, and `SIGKILL`/crash recovery) under a kernel file lock
-(`.history.lock`) into `release-memory-pauses/history.jsonl` (mode `0640`), pruned on write to 7
-days and at most 1,024 entries. If `pm2 start` fails during return or crash recovery, stands that
-did come up are recorded as `returned`, failed stands are recorded as `left-down`
-(`restore-start-failed` / `recovery-start-failed`) and retained in `<pid>.json` without
+Restoring stands (`runRestore`) checks which paused stands are already active before calling PM2 or
+`systemctl start` (running `systemctl reset-failed` when recovering a failed unit) so a stand
+started manually during the pause is left running rather than restarted. If all paused stands are
+already active or have left their supervisor (`left-pm2` / `left-systemd`), `<pid>.json` and its
+context sidecar are removed at once instead of waiting through the 30-second settle window; during
+settlement, systemd units stuck in `auto-restart` are detected as fallen just like crashed PM2
+processes. Every transition appends a `release-memory-pause-history/v1` record (`returned`,
+`started-again`, `left-down`, or `started-externally`, with `interrupted: true` and interruption
+`detail` on `SIGINT`/`SIGTERM`/`SIGHUP`, mid-pause abort/stop failure, and `SIGKILL`/crash recovery)
+under a kernel file lock (`.history.lock`) into `release-memory-pauses/history.jsonl` (mode `0640`),
+pruned on write to 7 days and at most 1,024 entries. If stand restart fails during return or crash
+recovery, stands that did come up are recorded as `returned`, failed stands are recorded as
+`left-down` (`restore-start-failed` / `recovery-start-failed`) and retained in `<pid>.json` without
 `returnedAt` so observers and later recovery retry them.
 
 `readNodeMemoryPauses()` joins each record with its matched context (falling back to live queue
-holders by PID for active pauses without a sidecar), configured `pausePm2` stands, and recent
-history (`historyWindowMs`, defaulting to 24 hours). For `state: 'active'` holds only, it derives
-`expectedDurationMs` and `expectedReturnAt` from live `run-progress/v1` (`summarizeRunProgress`),
-falling back to the newest non-zero `run-progress/history` entry matching `project` and `kind`
-(only when unambiguous if `kind` is `null`); orphaned and returning holds always report `null` ETA.
-Corrupt or unreadable `release-memory.json`, pause records, context sidecars, or `history.jsonl`
-fail closed as `status: 'unavailable'`. `apps doctor` (`host-apps-doctor/v1`) includes
-`standPauses` and degrades whenever orphaned or unknown holds, unrecovered `left-down` stands, or
-unreadable pause records are present.
+holders by PID for active pauses without a sidecar), configured `pausePm2` and `pauseSystemd`
+stands, and recent history (`historyWindowMs`, defaulting to 24 hours). For `state: 'active'` holds
+only, it derives `expectedDurationMs` and `expectedReturnAt` from live `run-progress/v1`
+(`summarizeRunProgress`), falling back to the newest non-zero `run-progress/history` entry matching
+`project` and `kind` (only when unambiguous if `kind` is `null`); orphaned and returning holds
+always report `null` ETA. Corrupt or unreadable `release-memory.json`, pause records, context
+sidecars, or `history.jsonl` fail closed as `status: 'unavailable'`. `apps doctor`
+(`host-apps-doctor/v1`) includes `standPauses` and degrades whenever orphaned or unknown holds,
+unrecovered `left-down` stands, or unreadable pause records are present.
 
 Operators inspect current holds and history locally with
 `devkit stand-pauses [stand] [--hours <n>] [--json]` and over read-only node lanes with
@@ -923,8 +929,10 @@ refusal writes nothing:
   `run-envelope-exceeds-layout` (both numbers and the share). The live `memory.max` of the layer is
   still checked by every run (`run-envelope-exceeds-slice`): the receipt judges the claim before the
   write, the kernel judges the run.
-- `release-memory.json` must name exactly the applications PM2 holds (`release-memory-drift`), and PM2
-  must be readable (`release-memory-unjudged`).
+- `release-memory.json` must match the applications PM2 holds (when `pausePm2`/`keepPm2` are
+  configured) and every loaded `.service` unit with `SliceOf=` equal to `systemdSlice` plus every
+  declared `pauseSystemd`/`keepSystemd` unit (`release-memory-drift`), and each referenced
+  supervisor must be readable (`release-memory-unjudged`).
 - `run-priorities.json` must parse as `node-run-priorities/v1` with each project named at most once.
 
 The file is written atomically, with mode 644; one identical to the installed one is not rewritten

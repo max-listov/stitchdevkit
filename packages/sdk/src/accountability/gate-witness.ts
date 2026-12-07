@@ -7,11 +7,9 @@ import { sha256Hex } from '../canonical-json.ts';
 import { readTextOrNull } from '../fs-presence.ts';
 import type { GateQuality } from '../gate-attestation.ts';
 import { Sha256HexSchema, UtcInstantSchema } from '../wire-primitives.ts';
+import { readDeclaredGateDeclaration } from './default-gate.ts';
 import { gateRunPath, gateWitnessPath } from './gate-lock-paths.ts';
-import {
-  CONSUMER_GATE_DECLARATION_PATH,
-  ConsumerGateDeclarationSchema,
-} from './schemas.ts';
+import { DEFAULT_GATE_ATTESTATION_PATH } from './schemas.ts';
 
 /*
  * How a gate run learns that Quality passed in it.
@@ -104,33 +102,30 @@ export async function openGateRun(input: {
 /**
  * The run of the root Quality stands in, or `null` when no gate run of that root is going on.
  *
- * A directory with no gate declaration, a declaration that does not parse and a declaration with no
- * run record are all "no run": Quality is used in many places that have no gate. A run record that
- * is there and cannot be read is corruption of the run, and is refused.
+ * When `.devkit/gate.json` is absent (`ENOENT`), falls back to the default attestation path
+ * (`.devkit/gates.json`) so default-gate runs still record Quality witnesses. A present but
+ * invalid, corrupt, symlinked, or unreadable `.devkit/gate.json` returns `null` fail-closed
+ * without falling back. A run record that is there and cannot be read is corruption of the run,
+ * and is refused.
  */
 async function activeRun(
   root: string,
 ): Promise<{ attestationPath: string; nonce: string } | null> {
-  const declaration = ConsumerGateDeclarationSchema.safeParse(
-    parseJson(await readTextOrNull(path.join(root, CONSUMER_GATE_DECLARATION_PATH))),
-  );
-  if (!declaration.success) return null;
-  const attestationPath = path.resolve(root, declaration.data.attestationPath);
+  const declared = await readDeclaredGateDeclaration(root);
+  let relativeAttestationPath: string;
+  if (declared.status === 'ok') {
+    relativeAttestationPath = declared.gate.attestationPath;
+  } else if (declared.status === 'absent') {
+    relativeAttestationPath = DEFAULT_GATE_ATTESTATION_PATH;
+  } else {
+    return null;
+  }
+  const attestationPath = path.resolve(root, relativeAttestationPath);
   if (!attestationPath.startsWith(`${root}${path.sep}`)) return null;
   const text = await readTextOrNull(gateRunPath(attestationPath));
   if (text === null) return null;
   const record = GateRunRecordSchema.parse(JSON.parse(text));
   return record.root === root ? { attestationPath, nonce: record.nonce } : null;
-}
-
-function parseJson(text: string | null): unknown {
-  if (text === null) return null;
-  try {
-    return JSON.parse(text);
-  } catch {
-    // tolerates: a gate declaration that is not JSON is "no gate here", the same as no declaration; Quality is used in many places with no gate, and verify refuses the broken declaration on its own.
-    return null;
-  }
 }
 
 /**

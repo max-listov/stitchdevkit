@@ -1,4 +1,9 @@
 export {
+  DEFAULT_MANAGED_LOG_LIFECYCLE,
+  type ManagedLogLifecycle,
+  ManagedLogLifecycleSchema,
+} from '../contract/managed-log-lifecycle.ts';
+export {
   type Pm2TemporaryProcessCapabilities,
   type Pm2TemporaryProcessDeclaration,
   type Pm2TemporaryProcessEvidence,
@@ -37,6 +42,21 @@ export type {
   PostgresMigrationPrecondition,
   PostgresPreconditionResult,
 } from './postgres-preconditions.ts';
+export {
+  createPrismaMigrationAdapter,
+  DEFAULT_PRISMA_UNSAFE_SQL_PATTERN,
+  type PrismaMigrationAdapterInput,
+  PrismaMigrationAdapterInputSchema,
+} from './prisma-migrations.ts';
 export { createStaticSupervisor } from './static.ts';
+export type { SystemdSupervisorConfig } from './systemd.ts';
 export { createSystemdSupervisor } from './systemd.ts';
+export {
+  createSystemdTargetBindingHandoff,
+  observeSystemdStandbyUnits,
+  type SystemdTargetBindingHandoffCapabilities,
+  type SystemdTargetBindingHandoffContext,
+  type SystemdTrafficGeneration,
+} from './systemd-handoff.ts';
 export { systemdBindingEnvironmentFile } from './systemd-host-driver.ts';
+export type { SystemdTargetBindingHandoff } from './systemd-runtime.ts';

@@ -29,11 +29,12 @@ import {
   readReleaseMemoryPauseOrNull,
 } from '../node/memory/pause-records.ts';
 import { RELEASE_MEMORY_PAUSES, readReleaseMemory } from '../node/memory/stand-pause.ts';
+import { declaredPausableStands } from '../node/policy/release-memory-contract.ts';
 import { readNodeRunPolicy } from '../node/run-policy.ts';
 import { readNodeRunProgress } from './node-progress.ts';
 import { type NodeQueueHolder, readNodeQueue } from './node-queue.ts';
 
-/** A PM2 stand declared pausable in `release-memory.json`, with the machine's stated reason. */
+/** A development stand declared pausable in `release-memory.json`, with the machine's stated reason. */
 export const NodeMemoryPauseConfiguredStandSchema = z.strictObject({
   name: z.string().min(1),
   reason: z.string(),
@@ -95,7 +96,7 @@ function isPermissionError(error: unknown): boolean {
 function readConfiguredStands(policyDirectory: string): NodeMemoryPauseConfiguredStand[] {
   const memory = readReleaseMemory(policyDirectory);
   if (memory === null) return [];
-  return memory.pausePm2.map(({ name, reason }) => ({ name, reason }));
+  return declaredPausableStands(memory).map(({ name, reason }) => ({ name, reason }));
 }
 
 function resolveExpectedReturn(input: {
@@ -168,7 +169,7 @@ function reasonsFromConfigured(
 /**
  * Read active, orphaned, and settling stand pauses plus recent pause history recorded under this
  * node's admission state root without mutating them, so operators and monitors can see which run
- * paused a PM2 stand, why, and when it is expected back.
+ * paused a development stand, why, and when it is expected back.
  */
 export async function readNodeMemoryPauses(
   input: {
@@ -409,7 +410,7 @@ export async function readNodeMemoryPauses(
   });
 }
 
-/** A stand whose newest pause history event is an unresolved `left-down` failure (excluding `left-pm2`). */
+/** A stand whose newest pause history event is an unresolved `left-down` failure (excluding `left-pm2` and `left-systemd`). */
 export interface UnresolvedLeftDownStand {
   name: string;
   endedAt: string;
@@ -422,8 +423,9 @@ export interface UnresolvedLeftDownStand {
 
 /**
  * Find stands whose most recent history entry is a return/recovery failure (`outcome: 'left-down'`,
- * excluding `detail: 'left-pm2'`). Any later `returned`, `started-again`, or `started-externally`
- * entry clears the stand. Expects `history` sorted newest-first as returned by `readNodeMemoryPauses`.
+ * excluding `detail: 'left-pm2'` and `detail: 'left-systemd'`). Any later `returned`,
+ * `started-again`, or `started-externally` entry clears the stand. Expects `history` sorted
+ * newest-first as returned by `readNodeMemoryPauses`.
  */
 export function unresolvedLeftDownStands(
   history: readonly NodeMemoryPauseHistoryEntry[],
@@ -434,7 +436,11 @@ export function unresolvedLeftDownStands(
     for (const stand of entry.stands) {
       if (seen.has(stand.name)) continue;
       seen.add(stand.name);
-      if (entry.outcome === 'left-down' && entry.detail !== 'left-pm2') {
+      if (
+        entry.outcome === 'left-down' &&
+        entry.detail !== 'left-pm2' &&
+        entry.detail !== 'left-systemd'
+      ) {
         unrecovered.push({
           name: stand.name,
           endedAt: entry.endedAt,

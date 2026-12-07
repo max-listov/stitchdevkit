@@ -1,6 +1,11 @@
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
+import { validatePassportDependencyPins } from '../quality/src/passport-dependencies.ts';
+import {
+  type DependenciesPolicy,
+  DependenciesPolicySchema,
+} from '../quality/src/passport-rules-schema.ts';
 import { PassportSchema } from '../quality/src/passport-schema.ts';
 import type { LoadedReleaseContext } from './accountability/inspect.ts';
 import { readBoundedRegularFileOrNull } from './bounded-file.ts';
@@ -25,10 +30,17 @@ const ScriptsSchema = z.object({ scripts: z.record(z.string(), z.string()) });
  * Pure `.passport.json` classification shared by `quality-passport`, `quality-gate`, and
  * `candidateGateProof` so doctor and release naming never disagree on whether a minimal
  * identity/presentation passport requires local quality scanning. A minimal identity/presentation
- * passport (no `rules`, `layout`, or `source`, valid against `PassportSchema`, and not
- * `own-private` or forbidden `client-source`) passes because quality rules live in the paired
- * private workspace.
+ * passport (no `layout` or `source`, no local quality rules — either no `rules` or only
+ * `rules.dependencies` — valid against `PassportSchema`, and not `own-private` or forbidden
+ * `client-source`) passes because quality rules live in the paired private workspace.
  */
+function hasNoLocalQualityRules(rules: unknown): boolean {
+  if (rules === undefined) return true;
+  if (typeof rules !== 'object' || rules === null || Array.isArray(rules)) return false;
+  const keys = Object.keys(rules);
+  return keys.length === 1 && keys[0] === 'dependencies';
+}
+
 export function classifyQualityPassportText(text: string | null): {
   check: DoctorCheck | null;
   minimalIdentityPassport: boolean;
@@ -38,7 +50,7 @@ export function classifyQualityPassportText(text: string | null): {
   const minimalCandidate = MinimalPassportCandidateSchema.safeParse(parsedJson);
   if (
     minimalCandidate.success &&
-    minimalCandidate.data.rules === undefined &&
+    hasNoLocalQualityRules(minimalCandidate.data.rules) &&
     minimalCandidate.data.layout === undefined &&
     minimalCandidate.data.source === undefined &&
     minimalCandidate.data.identity !== undefined
@@ -78,6 +90,15 @@ export function classifyQualityPassportText(text: string | null): {
       ? ['declare rules.scan.roots in .passport.json, the directories with source']
       : []),
   ];
+  if (rules?.dependencies !== undefined) {
+    const validatedDependencies = DependenciesPolicySchema.safeParse(rules.dependencies);
+    if (!validatedDependencies.success) {
+      for (const issue of validatedDependencies.error.issues) {
+        const location = ['rules', 'dependencies', ...issue.path].join('.');
+        actions.push(`${location}: ${issue.message}`);
+      }
+    }
+  }
   return {
     minimalIdentityPassport: false,
     check:
@@ -97,15 +118,42 @@ export function classifyQualityPassportText(text: string | null): {
   };
 }
 
+function extractValidatedDependenciesPolicy(
+  text: string | null,
+): DependenciesPolicy | undefined {
+  if (text === null) return undefined;
+  const shaped = PassportShapeSchema.safeParse(parseJsonOrNull(text));
+  if (!shaped.success || shaped.data.rules?.dependencies === undefined) return undefined;
+  const parsed = DependenciesPolicySchema.safeParse(shaped.data.rules.dependencies);
+  return parsed.success ? parsed.data : undefined;
+}
+
 /**
- * Classifies `.passport.json` at `root` once for both `quality-passport` and `quality-gate`.
+ * Classifies `.passport.json` at `root` once for both `quality-passport` and `quality-gate`,
+ * and validates any declared `rules.dependencies.pin` entries against workspace manifests on disk.
  */
 export async function inspectQualityPassport(root: string): Promise<{
   check: DoctorCheck | null;
   minimalIdentityPassport: boolean;
 }> {
   const text = await readBoundedRegularFileOrNull(path.join(root, '.passport.json'));
-  return classifyQualityPassportText(text);
+  const classified = classifyQualityPassportText(text);
+  if (classified.check?.status !== 'passed') return classified;
+  const dependencies = extractValidatedDependenciesPolicy(text);
+  if (dependencies === undefined) return classified;
+  const violations = await validatePassportDependencyPins(root, { dependencies });
+  if (violations.length === 0) return classified;
+  return {
+    minimalIdentityPassport: classified.minimalIdentityPassport,
+    check: {
+      id: 'quality-passport',
+      status: 'failed',
+      blocking: true,
+      detail: `.passport.json rules.dependencies.pin validation failed: ${violations
+        .map((violation) => violation.message)
+        .join('; ')}`,
+    },
+  };
 }
 
 const MinimalPassportCandidateSchema = z.looseObject({
@@ -119,6 +167,7 @@ const PassportShapeSchema = z.looseObject({
   rules: z
     .looseObject({
       scan: z.looseObject({ roots: z.array(z.string()).optional() }).optional(),
+      dependencies: z.unknown().optional(),
     })
     .optional(),
 });

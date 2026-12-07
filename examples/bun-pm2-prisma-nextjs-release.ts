@@ -17,8 +17,8 @@ import {
 } from 'stitchdevkit/release';
 import {
   createBunRuntimeAdapter,
-  createCommandMigrationAdapter,
   createPm2Supervisor,
+  createPrismaMigrationAdapter,
 } from 'stitchdevkit/release/adapters';
 
 const exampleRoot = path.resolve('/srv/example-shop-checkout');
@@ -152,14 +152,8 @@ export const exampleReleaseProject = defineReleaseProject({
     lockFile: 'packages/db/prisma/migrations/migration_lock.toml',
   },
   database: {
-    adapter: createCommandMigrationAdapter({
-      id: 'prisma-migrations',
-      status: { executable: 'bun', args: ['run', 'db:status'] },
-      pendingLinePattern:
-        'Following migration have not yet been applied:\\s*\\n([\\s\\S]+)',
-      migrationsRoot: 'packages/db/prisma/migrations',
-      migrationFile: 'migration.sql',
-      unsafeSqlPattern: '\\b(DROP\\s+(TABLE|COLUMN)|TRUNCATE)\\b',
+    adapter: createPrismaMigrationAdapter({
+      schema: 'packages/db/prisma/schema.prisma',
     }),
     migrate: { executable: 'bun', args: ['run', 'db:deploy'] },
   },
@@ -192,7 +186,10 @@ export const exampleReleaseProject = defineReleaseProject({
       executable: 'packages/web/node_modules/.bin/next',
       args: ['start'],
       outputs: ['packages/web/.next'],
-      runtimeStatePaths: ['packages/web/.next/cache'],
+      runtimeStatePaths: [
+        'packages/web/.next/cache',
+        'packages/web/.next/server/route-cache',
+      ],
       stateRootEnv: [],
       portEnv: ['PORT'],
       restart: {

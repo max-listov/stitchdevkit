@@ -34,6 +34,48 @@ import { assertNoNewRuntimeErrors, captureLogOffsets } from './logs.ts';
 import { runProbePhase } from './preflight.ts';
 import { assertDeclaredProcessEnvironment } from './undeclared-environment.ts';
 
+function driftedOutputNames(
+  observed: Record<string, string>,
+  recorded: Record<string, string>,
+): string {
+  const drifted = [...new Set([...Object.keys(observed), ...Object.keys(recorded)])]
+    .filter((output) => observed[output] !== recorded[output])
+    .sort();
+  return drifted.length > 0 ? ` (${drifted.join(', ')})` : '';
+}
+
+async function verifyServingOutputIntegrity(input: {
+  bindings: ProcessActivationEvidence['bindings'];
+  processOutputs: Record<string, string[]>;
+  runtimeStatePaths: Record<string, string[]>;
+  verifiedReusedOutputBindings: ReusedOutputBindingMap | undefined;
+}): Promise<void> {
+  const verified = input.verifiedReusedOutputBindings ?? {};
+  for (const [name, binding] of Object.entries(input.bindings)) {
+    const canReuseVerifiedIdentity = (input.processOutputs[name] ?? []).every(
+      (output) => {
+        const evidence = reusedOutputForProcess(verified, output, name);
+        return (
+          evidence?.sha === binding.sha &&
+          evidence.releaseRoot === binding.releaseRoot &&
+          evidence.digest === binding.outputs[output]
+        );
+      },
+    );
+    if (canReuseVerifiedIdentity) continue;
+    const observed = await hashOutputTrees(
+      binding.releaseRoot,
+      input.processOutputs[name] ?? [],
+      { runtimeStatePaths: input.runtimeStatePaths[name] ?? [] },
+    );
+    if (canonicalJson(observed) !== canonicalJson(binding.outputs)) {
+      throw new Error(
+        `Process runtime output digest changed: ${name}${driftedOutputNames(observed, binding.outputs)}`,
+      );
+    }
+  }
+}
+
 /**
  * Verify the active release. Probes and the database check run with `privateEnvironment`, the
  * snapshot of the operation that verifies: the release run's own, or one a recovery read at its start.
@@ -166,28 +208,14 @@ export async function verifyRelease(
       for (const [name, binding] of Object.entries(processActivation.bindings))
         assertSnapshotMatchesBinding(name, input.recoveryProcessSnapshots[name], binding);
     }
-    await measure('output-integrity', async () => {
-      for (const [name, binding] of Object.entries(processActivation.bindings)) {
-        const verified = input.verifiedReusedOutputBindings ?? {};
-        const canReuseVerifiedIdentity = (processOutputs[name] ?? []).every((output) => {
-          const evidence = reusedOutputForProcess(verified, output, name);
-          return (
-            evidence?.sha === binding.sha &&
-            evidence.releaseRoot === binding.releaseRoot &&
-            evidence.digest === binding.outputs[output]
-          );
-        });
-        if (canReuseVerifiedIdentity) continue;
-        const observed = await hashOutputTrees(
-          binding.releaseRoot,
-          processOutputs[name] ?? [],
-          { runtimeStatePaths: runtimeStatePaths[name] ?? [] },
-        );
-        if (canonicalJson(observed) !== canonicalJson(binding.outputs)) {
-          throw new Error(`Process runtime output digest changed: ${name}`);
-        }
-      }
-    });
+    await measure('output-integrity', () =>
+      verifyServingOutputIntegrity({
+        bindings: processActivation.bindings,
+        processOutputs,
+        runtimeStatePaths,
+        verifiedReusedOutputBindings: input.verifiedReusedOutputBindings,
+      }),
+    );
     await measure('process-stability', () =>
       options.project.processSupervisor.assertHealthy(
         {

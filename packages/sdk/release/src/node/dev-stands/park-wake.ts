@@ -9,12 +9,12 @@ import {
 } from './activity.ts';
 import { verifyRegularFileInsideRoot } from './anchored-walk.ts';
 import {
-  type DevStandDeclaration,
   type DevStandParkOutcome,
   DevStandParkOutcomeSchema,
   type DevStandParkRecord,
   type DevStandWakeOutcome,
   DevStandWakeOutcomeSchema,
+  type NodeDevStandDeclaration,
   type NodeDevStandsPolicy,
   resolveWakeDeclaration,
 } from './contract.ts';
@@ -43,7 +43,7 @@ import {
 function requireDeclaredStand(
   policy: NodeDevStandsPolicy | null,
   standId: string,
-): { policy: NodeDevStandsPolicy; stand: DevStandDeclaration } {
+): { policy: NodeDevStandsPolicy; stand: NodeDevStandDeclaration } {
   if (!policy) {
     throw new DevStandError(
       'policy-unreadable',
@@ -302,7 +302,7 @@ export interface SweepStandAction {
  */
 async function sweepColdStand(
   stateRoot: string,
-  stand: DevStandDeclaration,
+  stand: NodeDevStandDeclaration,
 ): Promise<SweepStandAction> {
   try {
     const removedBytes = await withDevStandLock(stateRoot, stand.id, () =>

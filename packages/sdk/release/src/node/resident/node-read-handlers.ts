@@ -48,10 +48,7 @@ export async function installedNodeReadHandlers(input: {
         request.after ?? undefined,
       ),
     targets: (request) => readNodeTargets(catalogFile, request),
-    observations: async (request) => {
-      await exporter.reconcile(lifetime);
-      return exporter.read(request, lifetime);
-    },
+    observations: (request) => exporter.reconcileAndRead(request, lifetime),
     plane: () => readNodePlane({ stateRoot: profile.stateRoot }),
     ports: () => readNodePortMap({ stateRoot: profile.stateRoot }),
     routes: () => readNodeRoutes({ profile }),

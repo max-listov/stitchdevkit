@@ -4,7 +4,7 @@ description: Canonical release passport, component gates and bounded application
 type: architecture
 status: active
 created: 2026-08-23
-updated: 2026-12-06 21:05 +04:00
+updated: 2026-12-07 12:06 +04:00
 ---
 
 # Managed application runtime
@@ -43,10 +43,17 @@ package-script names, never shell fragments.
 `defineManagedApplicationRelease` is the preferred consumer boundary. One strict declaration owns
 the application id, package root, entrypoint, inputs, outputs, package scripts, resource budget,
 state exporter, shutdown policy, routes and runtime placement. DevKit derives the `ReleaseProject`,
-component graph, process activation, target, readiness probe, observation identity and immutable
-passport from it. Database migration semantics remain consumer-owned, so a database-enabled project
-must explicitly declare its migration inputs. Advanced projects may continue to use the lower-level
-project, graph and adapter contracts directly; the golden builder is not a compatibility alias.
+component graph (including per-role selective `componentGraph` boundaries when roles declare their
+own `inputs`/`outputs`/`scripts`), process activation (including ephemeral PM2 `ecosystem.json`
+without a hand-written `ecosystem.config.cjs`), target, readiness probe, observation identity and
+immutable passport from it. Compositional role presets (`bunApiRole`, `nextAppRole`,
+`telegramBotRole`) and the built-in deployment profile loader (`loadReleaseProfile`,
+`resolveReleaseProfilePath`, `ReleaseDeployProfileSchema` — wired to `devkit-release --profile/--env`)
+are exported from `stitchdevkit/release`. Database migration semantics remain consumer-owned, so a
+database-enabled project must explicitly declare its migration inputs (for Prisma,
+`createPrismaMigrationAdapter` from `stitchdevkit/release/adapters`). Advanced projects may continue
+to use the lower-level project, graph and adapter contracts directly; the golden builder is not a
+compatibility alias.
 
 An application with something no process runs — a static bundle its routes serve, a library its
 server imports — declares it under `parts`: each part has its own `id`, `inputs`, `outputs`, its
@@ -106,8 +113,13 @@ step that must not fail the run catches its own error.
 - `pm2` binds one exact declared PM2 target and process name. It permits adoption without a
   process-manager migration, but remains transitional and never promotes PM2 discovery into desired
   production state.
-- `systemd` binds one declared systemd target. Normal host-app catalog, exact boot binding,
-  cgroup inspection and restart fencing remain authoritative.
+- `systemd` binds one or more declared systemd targets (`roles[]`). Normal host-app catalog, exact
+  boot binding, `runtimeStatePaths` (with Linux root-to-non-root `0o751` traverse + `0o750` chowned
+  state directories under `ProtectSystem=strict`), inter-role `dependsOn` (`After=<depUnit>` and
+  dependency-ordered activation/recovery waves), managed `logLifecycle`
+  (`DEFAULT_MANAGED_LOG_LIFECYCLE`), optional zero-downtime `systemdTargetBindingHandoff`, cgroup
+  inspection and restart fencing remain authoritative. See
+  [`systemd-migration.md`](./systemd-migration.md) for the migration playbook.
 
 ## Node sockets: a capability, not a path
 

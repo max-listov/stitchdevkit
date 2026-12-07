@@ -186,7 +186,15 @@ export async function runDeployCli(
       throw new ReleaseUsageError('deploy verify takes no arguments', deployUsage());
     const verification = await verifyServingRelease({ config });
     console.log(JSON.stringify(verification));
-    if (verification.status !== 'verified') process.exitCode = 1;
+    if (verification.status !== 'verified') {
+      const detail = (verification.failureDetail ?? 'unknown failure')
+        .replace(/\s+/g, ' ')
+        .trim();
+      console.error(
+        `✗ deploy verify failed (${verification.sha.slice(0, 7)}): ${detail}`,
+      );
+      process.exitCode = 1;
+    }
     return null;
   }
   /*

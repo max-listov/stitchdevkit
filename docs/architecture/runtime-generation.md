@@ -4,7 +4,7 @@ description: Each generation's own environment and boot declaration, PM2 and sys
 type: architecture
 status: active
 created: 2026-10-02 17:03 +07:00
-updated: 2026-11-24 22:55 +08:00
+updated: 2026-12-07 11:00 +04:00
 ---
 
 Every release stores `runtimeGenerations` in `.release.json` and in the rehearsal receipt.
@@ -138,13 +138,15 @@ the original failure is not rewritten. Systemd host actions in this control are 
 an isolated driver; engine/filesystem/SDK are real. A real production rollout
 remains a separate check of the published signed suite.
 
-## Dependency-aware disruptive PM2 stop
+## Dependency-aware disruptive stop and systemd wave ordering
 
 `process.dependsOn` names the services a process needs until its shutdown drain finishes.
-The entire graph is validated before activation. Stop waves put dependents first and run
-independent stops concurrently. A retained registered dependent prevents stopping its dependency.
-The effective stop graph includes both the next declaration and authenticated predecessor
-runtime generations, so removing an edge cannot remove a running worker's requirement.
+The entire graph is validated before activation (for both PM2 and systemd). Stop waves put
+dependents first and run independent stops concurrently; under systemd, rendered unit files also
+carry sorted `After=<depUnit>` directives (without `PartOf=`/`Requires=`), and start/recovery waves
+bring up providers before dependents. A retained registered dependent prevents stopping its
+dependency. The effective stop graph includes both the next declaration and authenticated
+predecessor runtime generations, so removing an edge cannot remove a running worker's requirement.
 
 PM2 `stop` is followed by bounded readback before row deletion. Per-process evidence is carried
 under the `delete` operation's `stops`: name, wave, original PID, start/completion timestamps,
@@ -186,11 +188,23 @@ Zero is the default accepted exit code. An optional process `stopExitPolicy` of
 codes; arbitrary nonzero, SIGKILL and conflicting readback still refuse. The policy belongs
 to the authenticated frozen predecessor generation. A new declaration cannot retroactively
 change the serving process. For an older generation, `predecessorStopPolicyAdoptions`
-binds an explicit policy to its exact process name, SHA and generation digest. The SDK
+binds an explicit policy to its exact process name, SHA and generation digest. When that older
+generation also omitted a runtime-writable subtree inside one of its outputs (such as Next.js
+`.next/server/route-cache`) that held zero files at activation and was written only at runtime, the
+adoption may additionally list `adoptedRuntimeStatePaths` (canonical normalized relative POSIX
+paths that must also be declared in the successor process's own `runtimeStatePaths` and cannot
+cover the process executable). Predecessor authentication across stop policy resolution, stop
+timeout admission, predecessor restoration, predecessor maintenance preflight, database maintenance
+quiescence and predecessor replacement re-hashes the predecessor's outputs omitting those adopted
+paths and accepts the binding only when the resulting digest still equals the retained
+`binding.outputs` bit-for-bit, keeping every byte outside `adoptedRuntimeStatePaths`
+cryptographically verified. Wire-service descriptor verification (`pm2-wire-services`) stays
+strict and does not apply `adoptedRuntimeStatePaths`. The SDK
 authenticates retained metadata, boot definition and output bytes before issuing any stop.
 The entry is retired by the full verification of the successor that replaced the adopted
-generation, at activation or by a database maintenance recovery of that activated release;
-a recovery that finds the successor restarted since activation leaves the entry declared.
+generation (and declares both its own `stopExitPolicy` and every path in
+`adoptedRuntimeStatePaths`), at activation or by a database maintenance recovery of that activated
+release; a recovery that finds the successor restarted since activation leaves the entry declared.
 
 Failed activation retains the observed stop records, captured predecessor bindings,
 candidate-start and current-switch progress. `restoreStoppedPm2Predecessors` restores only

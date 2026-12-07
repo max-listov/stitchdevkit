@@ -1,10 +1,27 @@
 import { describe, expect, test } from 'bun:test';
-import { cp, lstat, mkdir, readlink, realpath, stat, writeFile } from 'node:fs/promises';
+import {
+  chmod,
+  cp,
+  lstat,
+  mkdir,
+  readlink,
+  realpath,
+  stat,
+  writeFile,
+} from 'node:fs/promises';
 import path from 'node:path';
+import {
+  missingFrom,
+  needs,
+  testRequiring,
+} from '../../../../test/fixtures/native-required.ts';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
+import { mkdirExactMode, writeFileExactMode } from '../../src/index.ts';
+import { createSystemdSupervisor } from '../src/adapters/systemd.ts';
 import { defineReleaseProject } from '../src/contract/project.ts';
 import { hashOutputTrees } from '../src/engine/candidate.ts';
 import { materializeRuntimeState } from '../src/engine/runtime-state.ts';
+import { resolvePosixOwner } from '../src/system/os-identity.ts';
 import { createReleaseFixture } from './project-fixture.ts';
 
 const tempRoot = temporaryRoots();
@@ -42,6 +59,66 @@ async function createRuntimeStateFixture() {
     ],
   });
   return { project, releaseRoot, runtimeStateRoot, output, runtimeStatePath };
+}
+
+async function createSystemdRuntimeStateProject(input: {
+  fixture: Awaited<ReturnType<typeof createReleaseFixture>>;
+  output: string;
+  runtimeStatePaths: string[];
+  user: string;
+  group: string;
+}) {
+  const fixtureProcess = input.fixture.project.processes.at(0);
+  if (!fixtureProcess) throw new Error('Fixture process is required');
+  return defineReleaseProject({
+    ...input.fixture.project,
+    observation: { enabled: true, deploymentId: 'primary', environment: 'production' },
+    runtimeErrorSignals: { errorLog: [], combinedLog: ['\\bReferenceError\\b'] },
+    processSupervisor: createSystemdSupervisor({
+      processes: {
+        [fixtureProcess.name]: {
+          unit: 'fixture-web.service',
+          boot: {
+            launcher: '/usr/bin/bun',
+            user: input.user,
+            group: input.group,
+            probe: { kind: 'application-state', timeoutMs: 5_000 },
+          },
+        },
+      },
+    }),
+    runtimeManifest: {
+      policy: {
+        mode: 'production',
+        dev: false,
+        watch: false,
+        hmr: false,
+        build: false,
+        typecheck: false,
+      },
+      targets: [
+        {
+          id: fixtureProcess.name,
+          kind: 'systemd',
+          unit: 'fixture-web.service',
+          lifecycle: 'continuous',
+          criticality: 'critical',
+          probes: [],
+          resourceBudget: { memoryMb: 256, cpuPercent: 50 },
+        },
+      ],
+      routes: [],
+    },
+    processes: [
+      {
+        ...fixtureProcess,
+        cwd: 'packages/frontend',
+        executable: `${input.output}/server.js`,
+        outputs: [input.output],
+        runtimeStatePaths: input.runtimeStatePaths,
+      },
+    ],
+  });
 }
 
 describe('runtime-writable output state', () => {
@@ -198,4 +275,213 @@ describe('runtime-writable output state', () => {
       }),
     ).toThrow('runtime state');
   });
+
+  test('sets traverse-only 0751 intermediate dirs and chowns statePath for non-root systemd units', async () => {
+    const fixture = await createReleaseFixture();
+    const fixtureProcess = fixture.project.processes.at(0);
+    if (!fixtureProcess) throw new Error('Fixture process is required');
+    const releaseRoot = await tempRoot('devkit-runtime-state-systemd-release-');
+    const stateRoot = path.join(fixture.runtimeRoot, 'state');
+    const runtimeDir = path.join(stateRoot, 'runtime');
+    const runtimeStateRoot = path.join(runtimeDir, 'releases', fixture.sha);
+    const output = 'packages/frontend/.next';
+    const imageCache = `${output}/cache/images`;
+    const routeCache = `${output}/server/route-cache`;
+    await mkdir(path.join(releaseRoot, imageCache), { recursive: true });
+    await mkdir(path.join(releaseRoot, routeCache), { recursive: true });
+    await writeFile(path.join(releaseRoot, output, 'server.js'), 'immutable');
+
+    /* Pre-create state/runtime at 0750 and an existing systemd env file at 0600. */
+    await mkdirExactMode(path.join(runtimeDir, 'systemd'), {
+      mode: 0o750,
+      recursive: true,
+    });
+    await chmod(runtimeDir, 0o750);
+    const envFile = path.join(
+      runtimeDir,
+      'systemd',
+      `${fixtureProcess.name}.environment`,
+    );
+    await writeFileExactMode(envFile, 'PORT=3000\n', { mode: 0o600 });
+
+    const project = await createSystemdRuntimeStateProject({
+      fixture,
+      output,
+      runtimeStatePaths: [imageCache, routeCache],
+      user: 'appuser',
+      group: 'appgroup',
+    });
+
+    const resolvedOwners: Array<{ user: string; group: string }> = [];
+    const chowned: Array<{ targetPath: string; uid: number; gid: number }> = [];
+    await materializeRuntimeState({
+      project,
+      releaseRoot,
+      runtimeStateRoot,
+      platform: 'linux',
+      geteuid: () => 0,
+      resolveOwner: async (user, group) => {
+        resolvedOwners.push({ user, group });
+        return { uid: 1001, gid: 1002 };
+      },
+      chown: async (targetPath, uid, gid) => {
+        chowned.push({ targetPath, uid, gid });
+      },
+    });
+
+    /* Owner lookup is cached across multiple runtimeStatePaths of the same role. */
+    expect(resolvedOwners).toEqual([{ user: 'appuser', group: 'appgroup' }]);
+    const expectedImagePath = path.join(runtimeStateRoot, imageCache);
+    const expectedRoutePath = path.join(runtimeStateRoot, routeCache);
+    expect(chowned).toEqual([
+      { targetPath: expectedImagePath, uid: 1001, gid: 1002 },
+      { targetPath: expectedRoutePath, uid: 1001, gid: 1002 },
+    ]);
+
+    const intermediatePaths = [
+      runtimeDir,
+      path.join(runtimeDir, 'releases'),
+      runtimeStateRoot,
+      path.join(runtimeStateRoot, 'packages'),
+      path.join(runtimeStateRoot, 'packages', 'frontend'),
+      path.join(runtimeStateRoot, output),
+      path.join(runtimeStateRoot, output, 'cache'),
+      path.join(runtimeStateRoot, output, 'server'),
+    ];
+    for (const dir of intermediatePaths) {
+      expect((await stat(dir)).mode & 0o777).toBe(0o751);
+    }
+    expect((await stat(expectedImagePath)).mode & 0o777).toBe(0o750);
+    expect((await stat(expectedRoutePath)).mode & 0o777).toBe(0o750);
+    /* Private systemd environment files under state/runtime/systemd keep 0600 untouched. */
+    expect((await stat(envFile)).mode & 0o777).toBe(0o600);
+  });
+
+  test('skips systemd owner chown when unprivileged or when boot.user is root', async () => {
+    const fixture = await createReleaseFixture();
+    const output = 'packages/frontend/.next';
+    const imageCache = `${output}/cache/images`;
+
+    let resolveCalls = 0;
+    let chownCalls = 0;
+    const unprivilegedReleaseRoot = await tempRoot('devkit-runtime-state-nonroot-');
+    const unprivilegedRuntimeDir = path.join(
+      fixture.runtimeRoot,
+      'state-unpriv',
+      'runtime',
+    );
+    const unprivilegedStateRoot = path.join(
+      unprivilegedRuntimeDir,
+      'releases',
+      fixture.sha,
+    );
+    await mkdir(path.join(unprivilegedReleaseRoot, imageCache), { recursive: true });
+    await materializeRuntimeState({
+      project: await createSystemdRuntimeStateProject({
+        fixture,
+        output,
+        runtimeStatePaths: [imageCache],
+        user: 'appuser',
+        group: 'appgroup',
+      }),
+      releaseRoot: unprivilegedReleaseRoot,
+      runtimeStateRoot: unprivilegedStateRoot,
+      platform: 'linux',
+      geteuid: () => 1000,
+      resolveOwner: async () => {
+        resolveCalls += 1;
+        return { uid: 1001, gid: 1002 };
+      },
+      chown: async () => {
+        chownCalls += 1;
+      },
+    });
+    expect(resolveCalls).toBe(0);
+    expect(chownCalls).toBe(0);
+    expect((await stat(unprivilegedRuntimeDir)).mode & 0o777).toBe(0o750);
+
+    const rootUserReleaseRoot = await tempRoot('devkit-runtime-state-rootuser-');
+    const rootUserRuntimeDir = path.join(
+      fixture.runtimeRoot,
+      'state-rootuser',
+      'runtime',
+    );
+    const rootUserStateRoot = path.join(rootUserRuntimeDir, 'releases', fixture.sha);
+    await mkdir(path.join(rootUserReleaseRoot, imageCache), { recursive: true });
+    await materializeRuntimeState({
+      project: await createSystemdRuntimeStateProject({
+        fixture,
+        output,
+        runtimeStatePaths: [imageCache],
+        user: 'root',
+        group: 'root',
+      }),
+      releaseRoot: rootUserReleaseRoot,
+      runtimeStateRoot: rootUserStateRoot,
+      platform: 'linux',
+      geteuid: () => 0,
+      resolveOwner: async () => {
+        resolveCalls += 1;
+        return { uid: 0, gid: 0 };
+      },
+      chown: async () => {
+        chownCalls += 1;
+      },
+    });
+    expect(resolveCalls).toBe(0);
+    expect(chownCalls).toBe(0);
+    expect((await stat(rootUserRuntimeDir)).mode & 0o777).toBe(0o750);
+  });
+
+  test('fails closed before mutating release tree when systemd boot account cannot be resolved', async () => {
+    const fixture = await createReleaseFixture();
+    const releaseRoot = await tempRoot('devkit-runtime-state-failclosed-');
+    const runtimeStateRoot = path.join(
+      fixture.runtimeRoot,
+      'state',
+      'runtime',
+      'releases',
+      fixture.sha,
+    );
+    const output = 'packages/frontend/.next';
+    const imageCache = `${output}/cache/images`;
+    await mkdir(path.join(releaseRoot, imageCache), { recursive: true });
+    await writeFile(path.join(releaseRoot, imageCache, 'marker'), 'untouched');
+    const project = await createSystemdRuntimeStateProject({
+      fixture,
+      output,
+      runtimeStatePaths: [imageCache],
+      user: 'ghost-account',
+      group: 'ghost-group',
+    });
+
+    await expect(
+      materializeRuntimeState({
+        project,
+        releaseRoot,
+        runtimeStateRoot,
+        platform: 'linux',
+        geteuid: () => 0,
+        resolveOwner: async (user) => {
+          throw new Error(`os-identity-passwd-unavailable: ${user}`);
+        },
+      }),
+    ).rejects.toThrow('os-identity-passwd-unavailable: ghost-account');
+    expect((await lstat(path.join(releaseRoot, imageCache))).isSymbolicLink()).toBe(
+      false,
+    );
+    expect(await Bun.file(path.join(releaseRoot, imageCache, 'marker')).text()).toBe(
+      'untouched',
+    );
+  });
+
+  testRequiring(missingFrom(needs.linux(), needs.command('getent')))(
+    'resolvePosixOwner resolves existing accounts and fails closed on missing ones',
+    async () => {
+      expect(await resolvePosixOwner('root', 'root')).toEqual({ uid: 0, gid: 0 });
+      await expect(
+        resolvePosixOwner('devkit-nonexistent-user-404', 'root'),
+      ).rejects.toThrow();
+    },
+  );
 });

@@ -9,9 +9,9 @@ import {
 import { pm2JlistCommand } from '../../adapters/pm2-jlist-command.ts';
 import { runStageCommand } from '../../engine/command.ts';
 import type {
-  DevStandDeclaration,
   DevStandRoleDeclaration,
   DevStandRoleObservation,
+  NodeDevStandDeclaration,
 } from './contract.ts';
 import { DevStandError } from './errors.ts';
 import { observePidfileRole, startPidfileRole, stopPidfileRole } from './pidfile-role.ts';
@@ -249,7 +249,7 @@ async function inspectPm2Role(
 
 /** Observes all declared roles of a dev stand, sharing one PM2 census per daemon. */
 export async function observeStandRoles(
-  stand: DevStandDeclaration,
+  stand: NodeDevStandDeclaration,
   options: RoleControlOptions = {},
 ): Promise<DevStandRoleObservation[]> {
   const pm2Snapshots = options.pm2Snapshots ?? new Map();
@@ -380,7 +380,7 @@ async function stopPm2Role(
 
 /** Stops every declared role of a stand and confirms full quiescence before returning. */
 export async function stopStandRoles(
-  stand: DevStandDeclaration,
+  stand: NodeDevStandDeclaration,
   options: RoleControlOptions = {},
 ): Promise<void> {
   for (const role of stand.roles) {
@@ -457,7 +457,7 @@ async function startPm2Role(role: Pm2Role, projectRoot: string): Promise<void> {
 
 /** Starts every declared role of a stand and confirms it reaches running state. */
 export async function startStandRoles(
-  stand: DevStandDeclaration,
+  stand: NodeDevStandDeclaration,
   options: RoleControlOptions = {},
 ): Promise<void> {
   for (const role of stand.roles) {

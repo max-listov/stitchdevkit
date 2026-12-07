@@ -8,8 +8,8 @@ import {
 } from '../../../../test/fixtures/run-process.ts';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import type {
-  DevStandDeclaration,
   DevStandRoleDeclaration,
+  NodeDevStandDeclaration,
 } from '../src/node/dev-stands/contract.ts';
 import {
   observePidfileRole,
@@ -38,8 +38,8 @@ const SAMPLE_INSTANCE: ProcessInstance = {
 
 function makeStand(
   projectRoot: string,
-  roles: DevStandDeclaration['roles'],
-): DevStandDeclaration {
+  roles: NodeDevStandDeclaration['roles'],
+): NodeDevStandDeclaration {
   return {
     id: 'role-test-stand',
     projectId: 'example-service',
