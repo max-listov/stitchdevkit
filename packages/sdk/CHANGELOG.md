@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.307.1 — 2026-12-07
+
+Fixes large npm package lookups in devkit-deps upgrade and adds Prisma 7 workspace cwd and config support to createPrismaMigrationAdapter.
+
+### Fixed
+
+- Resolve clean stable `latest` versions through `GET /<pkg>/latest` before downloading full abbreviated packuments in `devkit-deps upgrade` ([passport.md](../../docs/architecture/passport.md)).
+  - Keeps single-version `Accept: application/json` lookups bounded at 2 MiB (`REGISTRY_LATEST_MAX_RESPONSE_BYTES`) so large packages such as `@prisma/client` resolve without downloading >32 MiB packuments.
+  - Falls back to the abbreviated packument `GET /<pkg>` (raised from 32 MiB to a bounded 128 MiB cap via `REGISTRY_PACKUMENT_MAX_RESPONSE_BYTES`, stripping unused fields with `z.object`) when `latest` is prerelease, deprecated, oversized, mismatched, or unsupported (`400`/`404`/`405`/`406`/`501`), while failing fast on auth/server/network errors and aborted signals.
+  - Refreshes cached metadata once in `evaluateOutdatedRows` when `bun outdated` reports a `latest` version absent from a lightweight `/latest` cache entry.
+- Support Bun workspace monorepos and Prisma 7 configuration files in `createPrismaMigrationAdapter` ([migration-safety.md](../../docs/architecture/migration-safety.md)).
+  - Adds optional repository-root-relative `cwd` (including `'.'` to pin execution to the release root) and `config` (`--config`) fields to `PrismaMigrationAdapterInputSchema`, rewriting `--schema` and `--config` relative to the effective working directory while keeping `migrationsRoot` release-root-relative.
+  - Auto-discovers a workspace database package strictly below `releaseRoot` when `cwd` is omitted by probing `node_modules/.bin/prisma`, standard Prisma 7 config filenames (`prisma7.config.*`, `prisma.config.*`, `.config/prisma*`, and index forms), or an explicit config's owning `package.json`, with fail-closed `realpath` containment inside `releaseRoot`.
+
 ## 0.307.0 — 2026-12-07
 
 Adds systemd-first production and dev tooling, role presets, devkit-dev and devkit-deps CLIs, Prisma adapter, cached reads, and stitchkit 0.140.0.

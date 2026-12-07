@@ -1,12 +1,14 @@
 import path from 'node:path';
 import { z } from 'zod';
 import { Sha256HexSchema } from '../../../src/wire-primitives.ts';
+import type { ReleaseCommand } from '../contract/command-schema.ts';
 import type {
   ReleaseDatabaseAdapter,
   ReleaseDatabaseInspectionContext,
 } from '../contract/database-adapters.ts';
 import { CanonicalRelativePosixPathSchema } from '../contract/paths.ts';
 import { createCommandMigrationAdapter } from './command-migrations.ts';
+import { resolvePrismaExecutionCwd } from './prisma-workspace.ts';
 
 /**
  * Default destructive SQL pattern for Prisma migrations.
@@ -73,16 +75,70 @@ const PrismaCompatibilityVerdictSchema = z.strictObject({
   reason: z.string().min(1),
 });
 
-/** Configuration input accepted by `createPrismaMigrationAdapter`. */
-export const PrismaMigrationAdapterInputSchema = z.strictObject({
-  schema: CanonicalRelativePosixPathSchema,
-  migrationsRoot: CanonicalRelativePosixPathSchema.optional(),
-  databaseUrlEnv: EnvironmentVariableNameSchema.optional(),
-  id: NonBlankStringSchema.optional(),
-  unsafeSqlPattern: NonBlankStringSchema.optional(),
-  maintenanceVerdicts: z.array(PrismaMaintenanceVerdictSchema).optional(),
-  compatibilityVerdicts: z.array(PrismaCompatibilityVerdictSchema).optional(),
-});
+/**
+ * Configuration input accepted by `createPrismaMigrationAdapter`.
+ *
+ * All path fields (`schema`, `migrationsRoot`, `cwd`, `config`) are uniformly relative to the
+ * repository/release root. Pass `cwd: '.'` to explicitly pin execution to the release root and
+ * disable Prisma 7 workspace auto-discovery.
+ */
+export const PrismaMigrationAdapterInputSchema = z
+  .strictObject({
+    schema: CanonicalRelativePosixPathSchema,
+    migrationsRoot: CanonicalRelativePosixPathSchema.optional(),
+    cwd: z.union([z.literal('.'), CanonicalRelativePosixPathSchema]).optional(),
+    config: CanonicalRelativePosixPathSchema.optional(),
+    databaseUrlEnv: EnvironmentVariableNameSchema.optional(),
+    id: NonBlankStringSchema.optional(),
+    unsafeSqlPattern: NonBlankStringSchema.optional(),
+    maintenanceVerdicts: z.array(PrismaMaintenanceVerdictSchema).optional(),
+    compatibilityVerdicts: z.array(PrismaCompatibilityVerdictSchema).optional(),
+  })
+  .superRefine((value, ctx) => {
+    if (value.cwd !== undefined && value.cwd !== '.') {
+      if (value.cwd === value.schema) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['cwd'],
+          message: 'cwd must name a directory rather than the schema path itself',
+        });
+      }
+      if (value.config !== undefined && value.cwd === value.config) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['cwd'],
+          message: 'cwd must name a directory rather than the config file itself',
+        });
+      }
+    }
+    if (value.config !== undefined) {
+      if (value.config === value.schema) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['config'],
+          message: 'config must name a Prisma config file rather than the schema path',
+        });
+      }
+      if (
+        value.cwd !== undefined &&
+        value.cwd !== '.' &&
+        value.cwd.startsWith(`${value.config}/`)
+      ) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['cwd'],
+          message: 'cwd cannot be nested under the Prisma config file path',
+        });
+      }
+      if (value.schema.startsWith(`${value.config}/`)) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['schema'],
+          message: 'schema cannot be nested under the Prisma config file path',
+        });
+      }
+    }
+  });
 
 /** Typed input for `createPrismaMigrationAdapter`. */
 export type PrismaMigrationAdapterInput = z.input<
@@ -179,12 +235,38 @@ function parsePrismaPendingMigrations(details: string): string[] {
   return pending;
 }
 
+function buildPrismaStatusCommand(input: {
+  readonly schema: string;
+  readonly effectiveCwd: string | undefined;
+  readonly configPath: string | undefined;
+}): ReleaseCommand {
+  const schemaArg =
+    input.effectiveCwd === undefined
+      ? input.schema
+      : path.posix.relative(input.effectiveCwd, input.schema);
+  const args = ['x', '--no-install', 'prisma', 'migrate', 'status'];
+  if (input.configPath !== undefined) {
+    const configArg =
+      input.effectiveCwd === undefined
+        ? input.configPath
+        : path.posix.relative(input.effectiveCwd, input.configPath);
+    args.push('--config', configArg);
+  }
+  args.push('--schema', schemaArg);
+  return {
+    executable: 'bun',
+    args,
+    ...(input.effectiveCwd === undefined ? {} : { cwd: input.effectiveCwd }),
+  };
+}
+
 /**
  * Creates a Prisma-configured `ReleaseDatabaseAdapter` over `createCommandMigrationAdapter`.
  *
- * Runs `bun x --no-install prisma migrate status --schema <schema>`, derives
- * `migrationsRoot` from `schema` when omitted, validates `databaseUrlEnv` fail-closed,
- * and parses pending migrations strictly from Prisma's unapplied-migrations section.
+ * Runs `bun x --no-install prisma migrate status`, resolving `--schema` and optional `--config`
+ * relative to either the explicit `cwd` or an auto-discovered Prisma 7 workspace directory inside
+ * the release root. Derives `migrationsRoot` from `schema` when omitted, validates `databaseUrlEnv`
+ * fail-closed, and parses pending migrations strictly from Prisma's unapplied-migrations section.
  */
 export function createPrismaMigrationAdapter(
   input: PrismaMigrationAdapterInput,
@@ -195,38 +277,43 @@ export function createPrismaMigrationAdapter(
   const unsafeSqlPattern = config.unsafeSqlPattern ?? DEFAULT_PRISMA_UNSAFE_SQL_PATTERN;
   assertValidSqlPattern(unsafeSqlPattern);
 
-  const inner = createCommandMigrationAdapter({
-    id,
-    status: {
-      executable: 'bun',
-      args: [
-        'x',
-        '--no-install',
-        'prisma',
-        'migrate',
-        'status',
-        '--schema',
-        config.schema,
-      ],
-    },
-    pendingLinePattern: PRISMA_MIGRATION_ID_PATTERN,
-    migrationsRoot,
-    migrationFile: PRISMA_MIGRATION_FILE,
-    unsafeSqlPattern,
-    ...(config.maintenanceVerdicts === undefined
-      ? {}
-      : { maintenanceVerdicts: config.maintenanceVerdicts }),
-    ...(config.compatibilityVerdicts === undefined
-      ? {}
-      : { compatibilityVerdicts: config.compatibilityVerdicts }),
-  });
+  const staticEffectiveCwd = config.cwd === '.' ? undefined : config.cwd;
+  const buildInnerAdapter = (effectiveCwd: string | undefined): ReleaseDatabaseAdapter =>
+    createCommandMigrationAdapter({
+      id,
+      status: buildPrismaStatusCommand({
+        schema: config.schema,
+        effectiveCwd,
+        configPath: config.config,
+      }),
+      pendingLinePattern: PRISMA_MIGRATION_ID_PATTERN,
+      migrationsRoot,
+      migrationFile: PRISMA_MIGRATION_FILE,
+      unsafeSqlPattern,
+      ...(config.maintenanceVerdicts === undefined
+        ? {}
+        : { maintenanceVerdicts: config.maintenanceVerdicts }),
+      ...(config.compatibilityVerdicts === undefined
+        ? {}
+        : { compatibilityVerdicts: config.compatibilityVerdicts }),
+    });
+
+  const inner = buildInnerAdapter(staticEffectiveCwd);
 
   return {
     id: inner.id,
     safetyPolicy: () => inner.safetyPolicy(),
     async inspect(context) {
       const effectiveContext = resolveInspectionContext(context, config.databaseUrlEnv);
-      const status = await inner.inspect(effectiveContext);
+      const effectiveCwd = await resolvePrismaExecutionCwd({
+        releaseRoot: effectiveContext.releaseRoot,
+        schema: config.schema,
+        cwd: config.cwd,
+        config: config.config,
+      });
+      const adapter =
+        effectiveCwd === staticEffectiveCwd ? inner : buildInnerAdapter(effectiveCwd);
+      const status = await adapter.inspect(effectiveContext);
       if (status.ready) return status;
       return {
         ...status,

@@ -173,6 +173,7 @@ export async function evaluateOutdatedRows(input: {
   const workspaceLookup = buildWorkspaceLookup(input.manifests);
   const remainingUnpinnedStable: OutdatedPackageRow[] = [];
   const exempted: ExemptedOutdatedRow[] = [];
+  const refreshedPackages = new Set<string>();
 
   for (const row of input.rows) {
     if (row.section === 'peer') {
@@ -198,11 +199,17 @@ export async function evaluateOutdatedRows(input: {
       continue;
     }
     let metadata = input.metadataCache.get(row.packageName);
-    if (metadata === undefined) {
+    if (
+      metadata === undefined ||
+      (!refreshedPackages.has(row.packageName) &&
+        (metadata.versions === undefined ||
+          !Object.hasOwn(metadata.versions, row.latest)))
+    ) {
       metadata = await input.fetchRegistryMetadata(row.packageName, {
         registryUrl: registryUrlForPackage(row.packageName, input.registryConfig),
       });
       input.metadataCache.set(row.packageName, metadata);
+      refreshedPackages.add(row.packageName);
     }
     if (isDeprecatedVersion(metadata, row.latest)) {
       exempted.push({
