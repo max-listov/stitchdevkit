@@ -302,6 +302,8 @@ export async function runEveryReleaseGate(input: {
     Object.keys(selectedDefinitions),
     selectedDefinitions,
   );
+  input.signal?.throwIfAborted();
+  if (idBatches.length === 0) return [];
   await withProjectRetiredHandoff(
     {
       project: input.project,

@@ -392,6 +392,28 @@ export interface RoleComponentInput {
   probes?: readonly string[] | undefined;
 }
 
+function roleComponentGateEntries(role: {
+  id: string;
+  scripts?: ApplicationRoleScripts | undefined;
+}): { id: string; script: string }[] {
+  const entries: { id: string; script: string }[] = [];
+  if (role.scripts?.check)
+    entries.push({ id: `${role.id}-check`, script: role.scripts.check });
+  if (role.scripts?.test)
+    entries.push({ id: `${role.id}-test`, script: role.scripts.test });
+  return entries.sort((left, right) =>
+    left.id < right.id ? -1 : left.id > right.id ? 1 : 0,
+  );
+}
+
+/** Declared gate ids for one per-role component, sorted canonically. */
+export function roleComponentGateIds(role: {
+  id: string;
+  scripts?: ApplicationRoleScripts | undefined;
+}): string[] {
+  return roleComponentGateEntries(role).map((entry) => entry.id);
+}
+
 /** Build one selective component and its build/gate commands per role. */
 export function managedApplicationRoleComponents(input: {
   roles: readonly RoleComponentInput[];
@@ -426,13 +448,7 @@ export function managedApplicationRoleComponents(input: {
       ]),
     ].sort();
     const roleGates: string[] = [];
-    const declaredGates: { kind: string; script: string | undefined }[] = [
-      { kind: 'check', script: role.scripts?.check },
-      { kind: 'test', script: role.scripts?.test },
-    ];
-    for (const { kind, script } of declaredGates) {
-      if (!script) continue;
-      const id = `${role.id}-${kind}`;
+    for (const { id, script } of roleComponentGateEntries(role)) {
       gates[id] = {
         executable: 'bun',
         args: ['run', script],

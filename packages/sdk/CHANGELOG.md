@@ -1,11 +1,18 @@
 # Changelog
 
-## 0.309.2 — 2026-12-08
+## 0.309.3 — 2026-12-08
 
-Retries transient status-less gh network transport errors in watchWorkflowRun, readWorkflowRun, and findWorkflowRun.
+Fixes per-role preset commands, dual-install devkit-doctor layout detection, and transient gh transport retries in workflow run queries.
 
 ### Fixed
 
+- Recognize dual-install declaration-only release layouts without `scripts/release/runner.ts` in `classifyReleaseEngineLayout`, `inspectConsumerLayout`, and `devkit-doctor` ([managed-application-runtime.md](../../docs/architecture/managed-application-runtime.md)).
+  - Classifies `release:check: "bun run release:prepare && devkit-release check"` as `prepared-declaration` when the declaration, `release:prepare`, and `scripts/release/package.json` exist without a competing `runner.ts`, allowing `devkit-doctor .` to report `verified: ready`.
+  - Continues refusing leftover `scripts/release/runner.ts`, missing `release:prepare` or `scripts/release/package.json`, and bare `devkit-release check` beside `scripts/release/package.json` with blocking `layout-release-engine-partial` findings.
+- Drop orphaned single-component preset commands (`<appId>-check`, `<appId>-test`, `<appId>-lifecycle`, `<appId>-build`) from `project.componentCommands` when per-role components replace the preset in `defineManagedApplicationRelease` ([managed-application-runtime.md](../../docs/architecture/managed-application-runtime.md)).
+  - Builds `project.componentCommands` strictly from per-role components, `universalGates`, and `parts` whenever roles declare per-role `inputs`/`outputs` (including `nextAppRole`, `bunApiRole`, and `telegramBotRole`), preventing `devkit-release check` and `devkit-release gate` from running duplicate gates or concurrent builds against `.next/lock`.
+  - Records build-time per-role command ownership on `ReleaseProjectBaseSchema.managedApplicationComponents` and validates role builds and declared role gates in `validateManagedApplicationRuntimeProject` without altering the sealed `ManagedApplicationRuntimeDeclaration` passport schema.
+  - Updates `universalGates` reserved-id checks for per-role applications and returns early in `runEveryReleaseGate` when no component gates are selected.
 - Retry status-less Go/`gh` network transport errors (`i/o timeout`, `TLS handshake timeout`, `connection reset by peer`, `EOF`, temporary DNS/dial failures) in `watchWorkflowRun`, `readWorkflowRun`, and `findWorkflowRun` ([release-library.md](../../docs/architecture/release-library.md)).
   - Classifies status-less transport interruptions in `foreign-text/gh.ts` (`isTransientGhTransportError` / `isRetryableGhFailure`) only when no HTTP status is present, keeping permanent auth (`gh auth login`), CLI argument, `x509` certificate, and non-retryable HTTP errors (`401`/`403`/`404` after first observation) fail-closed on attempt 1.
   - Shares `watchWorkflowRun`'s existing `consecutiveTransientFailures < attempts` budget, linear `backoffMs`, and `remainingBudgetMs` deadline clamping, and applies bounded retries (`runReadOnlyGhApi`) to read-only `readWorkflowRun` and `findWorkflowRun` queries.

@@ -88,6 +88,7 @@ type DerivedProjectField =
   | 'environmentFile'
   | 'hostApps'
   | 'id'
+  | 'managedApplicationComponents'
   | 'managedApplicationRuntime'
   | 'observation'
   | 'processSupervisor'

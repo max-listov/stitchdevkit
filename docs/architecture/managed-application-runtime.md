@@ -4,7 +4,7 @@ description: Canonical release passport, component gates and bounded application
 type: architecture
 status: active
 created: 2026-08-23
-updated: 2026-12-07 23:15 +04:00
+updated: 2026-12-08 09:40 +04:00
 ---
 
 # Managed application runtime
@@ -56,11 +56,21 @@ it. Compositional role presets (`bunApiRole` with optional `mode`, `exclusive`, 
 `runtimeStatePaths` replacement; `telegramBotRole`) and the built-in
 deployment profile loader (`loadReleaseProfile`, `resolveReleaseProfilePath`, `ReleaseDeployProfileSchema` —
 wired to `devkit-release --profile/--env` with canonical `releaseDeployConfig` loading and verified npm
-dual-install delegation) are exported from `stitchdevkit/release`. Database migration semantics remain
+dual-install delegation, recognized by `devkit-doctor` when `scripts/release/package.json` and
+`release:prepare` accompany `release:check: "bun run release:prepare && devkit-release check"` without a
+`scripts/release/runner.ts`) are exported from `stitchdevkit/release`. Database migration semantics remain
 consumer-owned, so a database-enabled project must explicitly declare its migration inputs (for Prisma,
 `createPrismaMigrationAdapter` from `stitchdevkit/release/adapters`). Advanced projects may continue to use
 the lower-level project, graph and adapter contracts directly; the golden builder is not a compatibility
 alias.
+
+When roles declare per-role component boundaries (`inputs` and `outputs`, including `bunApiRole`,
+`nextAppRole`, and `telegramBotRole`), `defineManagedApplicationRelease` builds
+`project.componentCommands` strictly from those per-role components, `universalGates`, and `parts`
+— omitting single-component `<appId>-check`, `<appId>-test`, `<appId>-lifecycle`, and
+`<appId>-build` preset commands — and records build-time role command ownership in
+`project.managedApplicationComponents` without changing the sealed runtime passport schema.
+Per-role applications declare repository-wide lifecycle checks via `universalGates`.
 
 An application with something no process runs — a static bundle its routes serve, a library its
 server imports — declares it under `parts`: each part has its own `id`, `inputs`, `outputs`, its
@@ -72,7 +82,8 @@ so a change to it rebuilds it alone and restarts nothing. When `serving` is decl
 application's supervised process targets (under `targetId ?? part.id`), so routes and passport
 sites without a port (`domain.sites[]` with `target` and no `port`) bind that static bundle while
 `<runtimeRoot>/current` switches atomically after process readback. The application's own `outputs`
-stay the outputs of its processes and of the passport, and its own build remains `<id>-build`;
+stay the outputs of its processes and of the passport, and in single-component mode its own build
+remains `<id>-build`;
 `dependencies` on the application names the parts whose change selects its component too, and its
 build waits for theirs. A part named like the application or another part, a dependency on nothing
 declared, an output that equals or contains another component's, a `targetId` without `serving`, a

@@ -29,10 +29,19 @@ const CANONICAL_RELEASE_SCRIPTS: readonly string[] = [
 const CANONICAL_RELEASE_CHECK = `bun run release:prepare && bun ${RELEASE_RUNNER_PATH} check`;
 /** The check of a project that keeps only its declaration: DevKit generates the runner. */
 const DECLARATION_RELEASE_CHECK = 'devkit-release check';
+/** The check of a dual-install project that installs its release boundary before delegating to `devkit-release`. */
+const PREPARED_DECLARATION_RELEASE_CHECK =
+  'bun run release:prepare && devkit-release check';
 
 const ReleaseEngineLayoutSchema = z.object({
   state: z.enum(['absent', 'adopted', 'partial']),
-  releaseCheck: z.enum(['missing', 'canonical', 'declaration', 'custom']),
+  releaseCheck: z.enum([
+    'missing',
+    'canonical',
+    'declaration',
+    'prepared-declaration',
+    'custom',
+  ]),
   hasReleasePrepare: z.boolean(),
   hasCanonicalRunner: z.boolean(),
   hasDeclaration: z.boolean(),
@@ -46,11 +55,13 @@ type ReleaseEngineLayout = z.infer<typeof ReleaseEngineLayoutSchema>;
  * `deploy` command is deliberately not evidence that the DevKit engine was
  * adopted.
  *
- * Two layouts are adopted. The release tooling as a package of its own: the canonical check, a
- * `release:prepare` that installs it and the runner file. And the declaration alone: the check is
- * `devkit-release check`, the project holds its declaration, and neither a runner file nor a
- * release package, because the generated runner would compete with the one and the bin would run
- * from the other installation.
+ * Three layouts are adopted. The release tooling as a package of its own: the canonical check, a
+ * `release:prepare` that installs it and the runner file. A single-boundary declaration alone: the
+ * check is `devkit-release check`, the project holds its declaration, and neither a runner file nor
+ * a release package. And a dual-install declaration without a runner file: the check is
+ * `bun run release:prepare && devkit-release check`, the project holds its declaration,
+ * `release:prepare` and its release package (`scripts/release/package.json`), and no runner file
+ * competing with the generated runner.
  */
 export async function classifyReleaseEngineLayout(input: {
   consumerRoot: string;
@@ -64,7 +75,9 @@ export async function classifyReleaseEngineLayout(input: {
         ? 'canonical'
         : check === DECLARATION_RELEASE_CHECK
           ? 'declaration'
-          : 'custom';
+          : check === PREPARED_DECLARATION_RELEASE_CHECK
+            ? 'prepared-declaration'
+            : 'custom';
   const hasReleasePrepare = Boolean(input.rootScripts['release:prepare']);
   const resolved = await resolveReleaseProjectModule(input.consumerRoot);
   const hasDeclaration = resolved.status === 'found';
@@ -73,32 +86,49 @@ export async function classifyReleaseEngineLayout(input: {
       ? path.dirname(resolved.module)
       : path.dirname(RELEASE_RUNNER_PATH);
   const declarationRunnerPath = path.posix.join(declarationDir, 'runner.ts');
-  const hasCanonicalRunner =
-    (await Bun.file(path.join(input.consumerRoot, RELEASE_RUNNER_PATH)).exists()) ||
-    (declarationRunnerPath !== RELEASE_RUNNER_PATH &&
-      (await Bun.file(path.join(input.consumerRoot, declarationRunnerPath)).exists()));
+  const hasDefaultRunner = await Bun.file(
+    path.join(input.consumerRoot, RELEASE_RUNNER_PATH),
+  ).exists();
+  const hasDeclarationRunner =
+    declarationRunnerPath !== RELEASE_RUNNER_PATH &&
+    (await Bun.file(path.join(input.consumerRoot, declarationRunnerPath)).exists());
+  const hasCanonicalRunner = hasDefaultRunner || hasDeclarationRunner;
+  const existingRunnerPath = hasDefaultRunner
+    ? RELEASE_RUNNER_PATH
+    : declarationRunnerPath;
   const declarationPackagePath = path.posix.join(declarationDir, 'package.json');
   const hasReleasePackage =
     declarationDir !== '.' &&
     (await Bun.file(path.join(input.consumerRoot, declarationPackagePath)).exists());
   const hasAnyMarker =
     releaseCheck !== 'missing' || hasReleasePrepare || hasCanonicalRunner;
+  const declarationRequirement =
+    'scripts/release(s)/project-config.ts, scripts/release(s)/declaration.ts, or package.json stitchdevkit.releaseModule';
   const missingPrerequisites =
     releaseCheck === 'declaration'
       ? [
-          ...(hasDeclaration
-            ? []
-            : [
-                'scripts/release(s)/project-config.ts, scripts/release(s)/declaration.ts, or package.json stitchdevkit.releaseModule',
-              ]),
-          ...(hasCanonicalRunner ? [`no ${RELEASE_RUNNER_PATH}`] : []),
+          ...(hasDeclaration ? [] : [declarationRequirement]),
+          ...(hasCanonicalRunner ? [`no ${existingRunnerPath}`] : []),
           ...(hasReleasePackage ? [`no ${declarationPackagePath}`] : []),
         ]
-      : [
-          ...(releaseCheck === 'canonical' ? [] : ['canonical release:check']),
-          ...(hasReleasePrepare ? [] : ['release:prepare']),
-          ...(hasCanonicalRunner ? [] : [RELEASE_RUNNER_PATH]),
-        ];
+      : releaseCheck === 'prepared-declaration'
+        ? [
+            ...(hasDeclaration ? [] : [declarationRequirement]),
+            ...(hasReleasePrepare ? [] : ['release:prepare']),
+            ...(hasReleasePackage
+              ? []
+              : [
+                  declarationDir === '.'
+                    ? 'scripts/release/package.json'
+                    : declarationPackagePath,
+                ]),
+            ...(hasCanonicalRunner ? [`no ${existingRunnerPath}`] : []),
+          ]
+        : [
+            ...(releaseCheck === 'canonical' ? [] : ['canonical release:check']),
+            ...(hasReleasePrepare ? [] : ['release:prepare']),
+            ...(hasCanonicalRunner ? [] : [RELEASE_RUNNER_PATH]),
+          ];
   const adopted = releaseCheck !== 'custom' && missingPrerequisites.length === 0;
   return ReleaseEngineLayoutSchema.parse({
     state: adopted ? 'adopted' : hasAnyMarker ? 'partial' : 'absent',
@@ -222,7 +252,7 @@ export async function inspectConsumerLayout(input: {
       blocking: true,
       detail:
         `custom release:check is preserved; set it exactly to "${CANONICAL_RELEASE_CHECK}" ` +
-        `(or "${DECLARATION_RELEASE_CHECK}" for a project that keeps only its declaration) ` +
+        `(or "${DECLARATION_RELEASE_CHECK}" / "${PREPARED_DECLARATION_RELEASE_CHECK}" for a project that keeps only its declaration) ` +
         'to run current bytes in the isolated DevKit candidate. Declared gates and builds now ' +
         'run from the component graph: declare anything inlined here that the graph does not ' +
         'already name, or it stops running',

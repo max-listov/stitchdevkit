@@ -129,6 +129,115 @@ describe('consumer layout conventions', () => {
     });
   });
 
+  test('recognizes dual-install declaration-only layout with release:prepare and refuses leftover runner or missing boundary', async () => {
+    const consumerRoot = await tempRoot('devkit-layout-dual-declaration-');
+    const releaseRoot = path.join(consumerRoot, 'scripts/release');
+    await mkdir(releaseRoot, { recursive: true });
+    await writeFile(path.join(releaseRoot, 'project-config.ts'), 'export {};\n');
+    await writeFile(path.join(releaseRoot, 'package.json'), '{"name":"release"}\n');
+    await writeFile(path.join(releaseRoot, 'bun.lock'), '{}\n');
+    const dualScripts = {
+      'quality:check': 'devkit-quality check',
+      gate: 'bun run check && bun run test',
+      'release:prepare': 'cd scripts/release && bun install --frozen-lockfile',
+      'release:check': 'bun run release:prepare && devkit-release check',
+      deploy: 'bun run release:prepare && devkit-release deploy',
+    };
+
+    expect(
+      await classifyReleaseEngineLayout({ consumerRoot, rootScripts: dualScripts }),
+    ).toEqual({
+      state: 'adopted',
+      releaseCheck: 'prepared-declaration',
+      hasReleasePrepare: true,
+      hasCanonicalRunner: false,
+      hasDeclaration: true,
+      hasReleasePackage: true,
+      missingPrerequisites: [],
+    });
+    expect(
+      await inspectConsumerLayout({
+        consumerRoot,
+        releaseRoot,
+        rootScripts: dualScripts,
+        version: null,
+        updaterOwnedFiles: ownedFiles(releaseRoot),
+      }),
+    ).toEqual([]);
+
+    // Negative control: leftover scripts/release/runner.ts fails layout check.
+    await writeFile(path.join(releaseRoot, 'runner.ts'), '// leftover\n');
+    expect(
+      await classifyReleaseEngineLayout({ consumerRoot, rootScripts: dualScripts }),
+    ).toMatchObject({
+      state: 'partial',
+      releaseCheck: 'prepared-declaration',
+      missingPrerequisites: ['no scripts/release/runner.ts'],
+    });
+    const withRunnerFindings = await inspectConsumerLayout({
+      consumerRoot,
+      releaseRoot,
+      rootScripts: dualScripts,
+      version: null,
+      updaterOwnedFiles: ownedFiles(releaseRoot),
+    });
+    expect(withRunnerFindings).toContainEqual(
+      expect.objectContaining({
+        id: 'layout-release-engine-partial',
+        blocking: true,
+        detail: expect.stringContaining('no scripts/release/runner.ts'),
+      }),
+    );
+    await rm(path.join(releaseRoot, 'runner.ts'));
+
+    // Negative control: missing release:prepare with scripts/release/package.json fails layout check.
+    const { 'release:prepare': _droppedPrepare, ...withoutPrepare } = dualScripts;
+    expect(
+      await classifyReleaseEngineLayout({ consumerRoot, rootScripts: withoutPrepare }),
+    ).toMatchObject({
+      state: 'partial',
+      releaseCheck: 'prepared-declaration',
+      missingPrerequisites: ['release:prepare'],
+    });
+    expect(
+      await inspectConsumerLayout({
+        consumerRoot,
+        releaseRoot,
+        rootScripts: withoutPrepare,
+        version: null,
+        updaterOwnedFiles: ownedFiles(releaseRoot),
+      }),
+    ).toContainEqual(
+      expect.objectContaining({
+        id: 'layout-release-engine-partial',
+        blocking: true,
+        detail: expect.stringContaining('release:prepare'),
+      }),
+    );
+
+    // Negative control: bare `devkit-release check` with scripts/release/package.json still fails.
+    expect(
+      await classifyReleaseEngineLayout({
+        consumerRoot,
+        rootScripts: { ...withoutPrepare, 'release:check': 'devkit-release check' },
+      }),
+    ).toMatchObject({
+      state: 'partial',
+      releaseCheck: 'declaration',
+      missingPrerequisites: ['no scripts/release/package.json'],
+    });
+
+    // Negative control: prepared-declaration without scripts/release/package.json fails layout check.
+    await rm(path.join(releaseRoot, 'package.json'));
+    expect(
+      await classifyReleaseEngineLayout({ consumerRoot, rootScripts: dualScripts }),
+    ).toMatchObject({
+      state: 'partial',
+      releaseCheck: 'prepared-declaration',
+      missingPrerequisites: ['scripts/release/package.json'],
+    });
+  });
+
   test('reports a graph kept as code and a missing canonical script', async () => {
     const { consumerRoot, releaseRoot } = await releaseBoundary();
     await writeFile(

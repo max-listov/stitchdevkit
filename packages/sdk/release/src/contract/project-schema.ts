@@ -74,6 +74,24 @@ export const ReleaseProjectBaseSchema = z.strictObject({
   /** One single-process application bound to the normal release/runtime graph. */
   managedApplicationRuntime: ManagedApplicationRuntimeDeclarationSchema.optional(),
   /**
+   * Build-time per-role component ownership for managed applications whose roles own distinct
+   * selective components instead of the single application-wide preset. Stays on the release
+   * project and never enters the sealed runtime passport.
+   */
+  managedApplicationComponents: z
+    .strictObject({
+      model: z.literal('per-role'),
+      roles: z
+        .array(
+          z.strictObject({
+            id: ProjectIdSchema,
+            gates: z.array(ProjectIdSchema),
+          }),
+        )
+        .min(1),
+    })
+    .optional(),
+  /**
    * The name of this deployment: `deploymentId × environment`, completing
    * `project.id` into the key every node-owned resource is filed under.
    * Independent of whether observation records anything.

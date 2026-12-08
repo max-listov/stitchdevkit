@@ -9,6 +9,7 @@ import {
 import type { SystemdSupervisorDriver } from '../adapters/systemd-host-driver.ts';
 import type { SystemdTargetBindingHandoff } from '../adapters/systemd-runtime.ts';
 import type { ReleaseProcessSupervisor } from '../contract/adapters.ts';
+import type { ReleaseBuildCommand, ReleaseGateCommand } from '../contract/commands.ts';
 import {
   defineReleaseTransitionDeclaration,
   type ReleaseTransitionDeclaration,
@@ -51,6 +52,7 @@ import {
 import {
   hasPerRoleComponents,
   managedApplicationRoleComponents,
+  roleComponentGateIds,
 } from './managed-application-role-components.ts';
 import { createManagedApplicationRuntimeComponentPreset } from './managed-application-runtime-preset.ts';
 import { resolveManagedApplicationGraphProbes } from './managed-application-selective-probes.ts';
@@ -175,6 +177,58 @@ function buildManagedProcesses(
   });
 }
 
+interface ManagedComponentCommandSet {
+  gates: Record<string, ReleaseGateCommand>;
+  builds: Record<string, ReleaseBuildCommand>;
+}
+
+/**
+ * Assemble project component commands from the exact components present in `componentGraph`.
+ * Per-role components replace the single application-wide preset, so preset commands are omitted
+ * whenever `roleCommands` is non-null.
+ */
+function buildManagedComponentCommands(input: {
+  applicationId: string;
+  applicationDependencies: readonly string[];
+  presetCommands: ManagedComponentCommandSet;
+  universalGates: Record<string, ReleaseGateCommand>;
+  roleCommands: ManagedComponentCommandSet | null;
+  partCommands: ManagedComponentCommandSet;
+}): ManagedComponentCommandSet {
+  if (input.roleCommands) {
+    return {
+      gates: {
+        ...input.universalGates,
+        ...input.roleCommands.gates,
+        ...input.partCommands.gates,
+      },
+      builds: {
+        ...input.roleCommands.builds,
+        ...input.partCommands.builds,
+      },
+    };
+  }
+  const applicationBuildId = partBuildId(input.applicationId);
+  const applicationBuild = input.presetCommands.builds[applicationBuildId];
+  if (!applicationBuild)
+    throw new Error(`managed application preset has no ${applicationBuildId} build`);
+  return {
+    gates: {
+      ...input.presetCommands.gates,
+      ...input.universalGates,
+      ...input.partCommands.gates,
+    },
+    builds: {
+      ...input.presetCommands.builds,
+      [applicationBuildId]: {
+        ...applicationBuild,
+        dependsOn: input.applicationDependencies.map(partBuildId),
+      },
+      ...input.partCommands.builds,
+    },
+  };
+}
+
 export function defineManagedApplicationRelease(
   input: DefineManagedApplicationReleaseInput,
 ): ManagedApplicationRelease {
@@ -229,27 +283,14 @@ export function defineManagedApplicationRelease(
     applicationGateExecution: application.gateExecution,
     applicationGateLimits: application.resourceLimits?.gates,
   });
-  const applicationBuildId = partBuildId(application.id);
-  const applicationBuild = preset.commands.builds[applicationBuildId];
-  if (!applicationBuild)
-    throw new Error(`managed application preset has no ${applicationBuildId} build`);
-  const componentCommands = {
-    gates: {
-      ...preset.commands.gates,
-      ...universalGates.commands,
-      ...(roleComponents ? roleComponents.commands.gates : {}),
-      ...parts.commands.gates,
-    },
-    builds: {
-      ...preset.commands.builds,
-      [applicationBuildId]: {
-        ...applicationBuild,
-        dependsOn: (application.dependencies ?? []).map(partBuildId),
-      },
-      ...(roleComponents ? roleComponents.commands.builds : {}),
-      ...parts.commands.builds,
-    },
-  };
+  const componentCommands = buildManagedComponentCommands({
+    applicationId: application.id,
+    applicationDependencies: application.dependencies ?? [],
+    presetCommands: preset.commands,
+    universalGates: universalGates.commands,
+    roleCommands: roleComponents?.commands ?? null,
+    partCommands: parts.commands,
+  });
   const projectInput = withManagedApplicationProjectDefaults(input.project, {
     id: application.id,
     runtimeRoot: application.runtime.runtimeRoot,
@@ -301,6 +342,17 @@ export function defineManagedApplicationRelease(
       input.systemdTargetBindingHandoff,
     ),
     managedApplicationRuntime: declaration,
+    ...(roleComponents
+      ? {
+          managedApplicationComponents: {
+            model: 'per-role' satisfies 'per-role',
+            roles: roles.map((role) => ({
+              id: role.id,
+              gates: roleComponentGateIds(role),
+            })),
+          },
+        }
+      : {}),
     componentCommands,
     runtimeManifest: {
       policy: {

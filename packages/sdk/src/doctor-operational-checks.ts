@@ -379,10 +379,14 @@ export async function layoutChecks(input: {
     resolvedModule.status === 'found'
       ? path.dirname(resolvedModule.module)
       : path.dirname(RELEASE_RUNNER_PATH);
+  const releaseCheckKind = (
+    await classifyReleaseEngineLayout({ consumerRoot: root, rootScripts })
+  ).releaseCheck;
   const releaseRoot =
     installRoots.find((installRoot) => installRoot !== root) ??
-    ((await classifyReleaseEngineLayout({ consumerRoot: root, rootScripts }))
-      .releaseCheck === 'declaration' && declarationDirectory !== '.'
+    ((releaseCheckKind === 'declaration' ||
+      releaseCheckKind === 'prepared-declaration') &&
+    declarationDirectory !== '.'
       ? path.join(root, declarationDirectory)
       : undefined);
   if (releaseRoot) {

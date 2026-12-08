@@ -12,13 +12,16 @@ export type ReleaseProjectInput = z.input<typeof ReleaseProjectSchema>;
 
 export function defineReleaseProject(project: ReleaseProjectInput): ReleaseProject {
   const parsed = ReleaseProjectSchema.parse(project);
+  const { managedApplicationComponents: _omitComponents, ...withoutComponents } = parsed;
+  const normalized =
+    parsed.managedApplicationRuntime === undefined ? withoutComponents : parsed;
   return {
-    ...parsed,
-    processes: parsed.processes.map((process) =>
+    ...normalized,
+    processes: normalized.processes.map((process) =>
       process.wireServices
         ? {
             ...process,
-            wireServices: withWireKitProject(process.wireServices, parsed.id),
+            wireServices: withWireKitProject(process.wireServices, normalized.id),
           }
         : process,
     ),

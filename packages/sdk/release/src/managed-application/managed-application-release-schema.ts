@@ -34,6 +34,8 @@ import {
 } from './managed-application-parts.ts';
 import {
   CanonicalRuntimeStatePathSchema,
+  hasPerRoleComponents,
+  roleComponentGateIds,
   roleComponentRefusals,
   runtimeStatePathRefusals,
 } from './managed-application-role-components.ts';
@@ -390,14 +392,17 @@ export const ManagedApplicationReleaseDeclarationSchema = z
       });
     }
     if (value.universalGates && value.universalGates.length > 0) {
-      const reservedGateIds = new Set<string>([
-        `${value.id}-check`,
-        `${value.id}-test`,
-        ...(value.scripts.lifecycle !== undefined ? [`${value.id}-lifecycle`] : []),
-      ]);
+      const reservedGateIds = new Set<string>(
+        hasPerRoleComponents(value.roles)
+          ? []
+          : [
+              `${value.id}-check`,
+              `${value.id}-test`,
+              ...(value.scripts.lifecycle !== undefined ? [`${value.id}-lifecycle`] : []),
+            ],
+      );
       for (const role of value.roles) {
-        if (role.scripts?.check) reservedGateIds.add(`${role.id}-check`);
-        if (role.scripts?.test) reservedGateIds.add(`${role.id}-test`);
+        for (const gateId of roleComponentGateIds(role)) reservedGateIds.add(gateId);
       }
       for (const part of declaredParts) {
         if (part.scripts.check) reservedGateIds.add(`${part.id}-check`);
