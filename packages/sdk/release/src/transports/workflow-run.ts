@@ -7,8 +7,19 @@ import {
   STAGE_QUERY_TIMEOUT_MS,
   type StageCapture,
 } from '../engine/command.ts';
-import { parseGhHttpStatus, TRANSIENT_GH_STATUSES } from '../foreign-text/gh.ts';
+import {
+  isTransientGhTransportError,
+  parseGhHttpStatus,
+  TRANSIENT_GH_STATUSES,
+} from '../foreign-text/gh.ts';
 import { isValidGithubRepositorySlug } from '../npm/contracts.ts';
+import {
+  type FindWorkflowRunInput,
+  queryWorkflowRunsPage,
+  runReadOnlyGhApi,
+  WORKFLOW_RUNS_PER_PAGE,
+  type WorkflowRunCandidate,
+} from './workflow-run-query.ts';
 
 /**
  * One GitHub Actions run, as a release asks about it: started by a dispatch whose answer names it,
@@ -72,8 +83,8 @@ function parseWorkflowRunPayload(
 /**
  * Watch one GitHub Actions workflow run until `status === 'completed'` via REST polling
  * (`gh api repos/<repo>/actions/runs/<runId>`), keeping every poll within `STAGE_OUTPUT_MAX_BYTES`.
- * Retries transient HTTP/timeout errors and pre-first-success `HTTP 404` (post-dispatch eventual
- * consistency) up to `attempts`; fails closed on `404` once the run has been observed.
+ * Retries transient HTTP/transport/timeout errors and pre-first-success `HTTP 404` (post-dispatch
+ * eventual consistency) up to `attempts`; fails closed on `404` once the run has been observed.
  */
 export async function watchWorkflowRun(input: {
   runId: number;
@@ -185,19 +196,27 @@ export async function watchWorkflowRun(input: {
     }
 
     if (result.exitCode !== 0) {
-      const status = parseGhHttpStatus(`${result.stdout}\n${result.stderr}`);
+      const diagnostic = `${result.stdout}\n${result.stderr}`;
+      const status = parseGhHttpStatus(diagnostic);
       const earlyNotFound = status === 404 && !seenRun;
-      if (status === null || (!TRANSIENT_GH_STATUSES.has(status) && !earlyNotFound))
+      const retryable =
+        earlyNotFound ||
+        (status !== null
+          ? TRANSIENT_GH_STATUSES.has(status)
+          : isTransientGhTransportError(diagnostic));
+      if (!retryable)
         throw watchError(
           `GitHub Actions run ${input.runId} failed${repoSuffix}: ${result.stderr || result.stdout}`,
         );
       consecutiveTransientFailures += 1;
-      if (consecutiveTransientFailures >= attempts)
+      if (consecutiveTransientFailures >= attempts) {
+        const detail = result.stderr || result.stdout;
         throw watchError(
           earlyNotFound
-            ? `GitHub Actions run ${input.runId} not found${repoSuffix} after ${attempts} attempt(s): ${result.stderr || result.stdout}`
-            : `GitHub Actions watch exhausted for existing run ${input.runId}${repoSuffix}`,
+            ? `GitHub Actions run ${input.runId} not found${repoSuffix} after ${attempts} attempt(s): ${detail}`
+            : `GitHub Actions watch exhausted for existing run ${input.runId}${repoSuffix}${detail ? `: ${detail}` : ''}`,
         );
+      }
       const remainingAfter = remainingBudgetMs();
       if (remainingAfter <= 0) throw timeoutError();
       await sleepBounded(backoffMs * consecutiveTransientFailures, remainingAfter);
@@ -255,21 +274,6 @@ const WorkflowRunRecordSchema = z.looseObject({
   run_attempt: z.number().int().positive().optional(),
 });
 
-const WorkflowRunsPageSchema = z.looseObject({
-  total_count: z.number().int().nonnegative(),
-  workflow_runs: z.array(
-    z.looseObject({
-      id: z.number().int().positive(),
-      head_sha: z.string(),
-      head_branch: z.string().nullable().optional(),
-      event: z.string().optional(),
-      run_attempt: z.number().int().positive().optional(),
-      status: z.string(),
-      conclusion: z.string().nullable(),
-    }),
-  ),
-});
-
 /** A workflow run as GitHub lists it: `status` is `completed` once it has a `conclusion`. */
 export type WorkflowRun = {
   id: number;
@@ -278,68 +282,8 @@ export type WorkflowRun = {
   runAttempt?: number;
 };
 
-const WORKFLOW_RUNS_PER_PAGE = 100;
 const WORKFLOW_RUNS_MAX_PAGES = 100;
 const WORKFLOW_RUNS_DRIFT_RETRIES = 3;
-
-type WorkflowRunsPage = z.infer<typeof WorkflowRunsPageSchema>;
-type WorkflowRunCandidate = WorkflowRunsPage['workflow_runs'][number];
-
-interface FindWorkflowRunInput {
-  repository: string;
-  workflow: string;
-  sha: string;
-  cwd: string;
-  event?: string;
-  branch?: string;
-  conclusion?: string;
-  gh?: string;
-  execute?: StageCapture;
-}
-
-async function queryWorkflowRunsPage(
-  input: FindWorkflowRunInput,
-  options: { page: number; includeHeadSha: boolean },
-): Promise<WorkflowRunsPage> {
-  const params = new URLSearchParams({
-    per_page: String(WORKFLOW_RUNS_PER_PAGE),
-    page: String(options.page),
-  });
-  if (options.includeHeadSha) params.set('head_sha', input.sha);
-  if (input.event !== undefined) params.set('event', input.event);
-  if (input.branch !== undefined) params.set('branch', input.branch);
-  const args = [
-    'api',
-    `repos/${input.repository}/actions/workflows/${encodeURIComponent(input.workflow)}/runs?${params.toString()}`,
-  ];
-  const listed = await (input.execute ?? runStageCommand)({
-    command: input.gh ?? 'gh',
-    args,
-    cwd: input.cwd,
-    descendants: 'terminate-after-leader',
-    timeoutMs: STAGE_QUERY_TIMEOUT_MS,
-    output: { capture: { maxBytes: STAGE_OUTPUT_MAX_BYTES }, exit: 'judge' },
-  });
-  if (listed.exitCode !== 0)
-    throw new Error(
-      `${input.gh ?? 'gh'} ${args.join(' ')} exited ${listed.exitCode}: ${listed.stderr || listed.stdout}`,
-    );
-  let raw: unknown;
-  try {
-    raw = JSON.parse(listed.stdout);
-  } catch (cause) {
-    throw new Error(
-      `GitHub Actions workflow runs for ${input.workflow} in ${input.repository} (page ${options.page}) returned invalid JSON`,
-      { cause },
-    );
-  }
-  const parsed = WorkflowRunsPageSchema.safeParse(raw);
-  if (!parsed.success)
-    throw new Error(
-      `GitHub Actions workflow runs for ${input.workflow} in ${input.repository} (page ${options.page}) returned an invalid payload: ${parsed.error.message}`,
-    );
-  return parsed.data;
-}
 
 function matchesWorkflowRunCandidate(
   candidate: WorkflowRunCandidate,
@@ -372,7 +316,10 @@ export async function readWorkflowRun(input: {
   runId: number;
   cwd: string;
   gh?: string;
+  attempts?: number;
+  backoffMs?: number;
   execute?: StageCapture;
+  sleep?: (milliseconds: number) => Promise<void>;
 }): Promise<WorkflowRun> {
   if (!Number.isSafeInteger(input.runId) || input.runId <= 0) {
     throw new Error(
@@ -385,13 +332,14 @@ export async function readWorkflowRun(input: {
     );
   }
   const args = ['api', `repos/${input.repository}/actions/runs/${input.runId}`];
-  const response = await (input.execute ?? runStageCommand)({
-    command: input.gh ?? 'gh',
+  const response = await runReadOnlyGhApi({
+    ...(input.gh === undefined ? {} : { command: input.gh }),
     args,
     cwd: input.cwd,
-    descendants: 'terminate-after-leader',
-    timeoutMs: STAGE_QUERY_TIMEOUT_MS,
-    output: { capture: { maxBytes: STAGE_OUTPUT_MAX_BYTES }, exit: 'judge' },
+    ...(input.execute === undefined ? {} : { execute: input.execute }),
+    ...(input.attempts === undefined ? {} : { attempts: input.attempts }),
+    ...(input.backoffMs === undefined ? {} : { backoffMs: input.backoffMs }),
+    ...(input.sleep === undefined ? {} : { sleep: input.sleep }),
   });
   if (response.exitCode !== 0)
     throw new Error(

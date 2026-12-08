@@ -1,5 +1,10 @@
 import { describe, expect, test } from 'bun:test';
-import { parseGhHttpStatus, TRANSIENT_GH_STATUSES } from '../src/foreign-text/gh.ts';
+import {
+  isRetryableGhFailure,
+  isTransientGhTransportError,
+  parseGhHttpStatus,
+  TRANSIENT_GH_STATUSES,
+} from '../src/foreign-text/gh.ts';
 import { parseNginxTestFailure } from '../src/foreign-text/nginx.ts';
 import {
   formatNpmCommandOutput,
@@ -110,6 +115,50 @@ describe('gh', () => {
       expect(TRANSIENT_GH_STATUSES.has(status)).toBe(true);
     for (const status of [400, 401, 403, 404, 422])
       expect(TRANSIENT_GH_STATUSES.has(status)).toBe(false);
+  });
+
+  test('classifies status-less Go/gh network transport failures as retryable without matching permanent or HTTP errors', () => {
+    const transientTransportSamples = [
+      'Get "https://api.github.com/repos/example-org/example-lib/actions/runs/47935164600": dial tcp 140.82.121.6:443: i/o timeout',
+      'Get "https://api.github.com/repos/example-org/example-lib/actions/runs/1": net/http: TLS handshake timeout',
+      'Get "https://api.github.com/repos/example-org/example-lib/actions/runs/1": read tcp 10.0.0.2:54321->140.82.121.6:443: read: connection reset by peer',
+      'Get "https://api.github.com/repos/example-org/example-lib/actions/runs/1": unexpected EOF',
+      'Get "https://api.github.com/repos/example-org/example-lib/actions/runs/1": EOF',
+      'Get "https://api.github.com/repos/example-org/example-lib/actions/runs/1": context deadline exceeded (Client.Timeout exceeded while awaiting headers)',
+      'Get "https://api.github.com/repos/example-org/example-lib/actions/runs/1": dial tcp: lookup api.github.com: temporary failure in name resolution',
+      'Get "https://api.github.com/repos/example-org/example-lib/actions/runs/1": dial tcp 140.82.121.5:443: connect: connection refused',
+      'http2: client connection lost',
+      'error connecting to api.github.com\ncheck your internet connection',
+    ];
+    for (const sample of transientTransportSamples) {
+      expect(parseGhHttpStatus(sample), sample).toBeNull();
+      expect(isTransientGhTransportError(sample), sample).toBe(true);
+      expect(isRetryableGhFailure(sample), sample).toBe(true);
+    }
+
+    const nonTransientSamples = [
+      '',
+      'workflow failed',
+      'To get started with GitHub CLI, please run:  gh auth login',
+      'You are not logged into any GitHub hosts. To log in, run: gh auth login',
+      'unknown flag: --nonexistent',
+      'unknown command "bogus" for "gh"',
+      'invalid argument "abc" for "--limit"',
+      'Get "https://api.github.com/": tls: failed to verify certificate: x509: certificate signed by unknown authority',
+      'Get "https://invalid.example/": dial tcp: lookup invalid.example: no such host',
+      'EOF',
+      'job timed out after 30 minutes',
+      'gh: Bad credentials (HTTP 401)',
+      'gh: Forbidden (HTTP 403): dial tcp 140.82.121.6:443: i/o timeout',
+      'gh: Not Found (HTTP 404)',
+    ];
+    for (const sample of nonTransientSamples) {
+      expect(isTransientGhTransportError(sample), sample).toBe(false);
+      expect(isRetryableGhFailure(sample), sample).toBe(false);
+    }
+
+    expect(isTransientGhTransportError('HTTP 502: Bad Gateway')).toBe(false);
+    expect(isRetryableGhFailure('HTTP 502: Bad Gateway')).toBe(true);
   });
 });
 

@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.309.2 — 2026-12-08
+
+Retries transient status-less gh network transport errors in watchWorkflowRun, readWorkflowRun, and findWorkflowRun.
+
+### Fixed
+
+- Retry status-less Go/`gh` network transport errors (`i/o timeout`, `TLS handshake timeout`, `connection reset by peer`, `EOF`, temporary DNS/dial failures) in `watchWorkflowRun`, `readWorkflowRun`, and `findWorkflowRun` ([release-library.md](../../docs/architecture/release-library.md)).
+  - Classifies status-less transport interruptions in `foreign-text/gh.ts` (`isTransientGhTransportError` / `isRetryableGhFailure`) only when no HTTP status is present, keeping permanent auth (`gh auth login`), CLI argument, `x509` certificate, and non-retryable HTTP errors (`401`/`403`/`404` after first observation) fail-closed on attempt 1.
+  - Shares `watchWorkflowRun`'s existing `consecutiveTransientFailures < attempts` budget, linear `backoffMs`, and `remainingBudgetMs` deadline clamping, and applies bounded retries (`runReadOnlyGhApi`) to read-only `readWorkflowRun` and `findWorkflowRun` queries.
+
 ## 0.309.1 — 2026-12-07
 
 Fixes compiled host devkit-dev and devkit dev evaluation of external devkit.dev.ts files that import repository node_modules packages.

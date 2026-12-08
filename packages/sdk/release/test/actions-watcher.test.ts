@@ -400,4 +400,161 @@ describe('GitHub Actions watcher', () => {
     expect(forbiddenCalls).toBe(1);
     expect(forbiddenSlept).toEqual([]);
   });
+
+  test('retries status-less gh transport failures with backoff, respects budget, exhausts attempts, and fails closed on non-transport status-less errors', async () => {
+    /* Recovers after 3 consecutive dial/TLS/reset transport errors, resets counter on valid poll, then recovers again after EOF/DNS errors. */
+    const slept: number[] = [];
+    const outcomes = [
+      {
+        exitCode: 1,
+        stdout: '',
+        stderr:
+          'Get "https://api.github.com/repos/example-org/example-lib/actions/runs/47935164600": dial tcp 140.82.121.6:443: i/o timeout',
+      },
+      {
+        exitCode: 1,
+        stdout: '',
+        stderr:
+          'Get "https://api.github.com/repos/example-org/example-lib/actions/runs/47935164600": net/http: TLS handshake timeout',
+      },
+      {
+        exitCode: 1,
+        stdout: '',
+        stderr:
+          'Get "https://api.github.com/repos/example-org/example-lib/actions/runs/47935164600": read tcp 10.0.0.1:42000->140.82.121.6:443: read: connection reset by peer',
+      },
+      { exitCode: 0, stdout: runJson(47935164600, 'in_progress', null), stderr: '' },
+      {
+        exitCode: 1,
+        stdout: '',
+        stderr:
+          'Get "https://api.github.com/repos/example-org/example-lib/actions/runs/47935164600": EOF',
+      },
+      {
+        exitCode: 1,
+        stdout: '',
+        stderr:
+          'Get "https://api.github.com/repos/example-org/example-lib/actions/runs/47935164600": dial tcp: lookup api.github.com: temporary failure in name resolution',
+      },
+      { exitCode: 0, stdout: runJson(47935164600, 'completed', 'success'), stderr: '' },
+    ];
+    await watchWorkflowRun({
+      runId: 47935164600,
+      cwd: '/tmp',
+      repository: 'example-org/example-lib',
+      attempts: 4,
+      backoffMs: 1_000,
+      pollMs: 250,
+      now: () => 0,
+      sleep: async (ms) => {
+        slept.push(ms);
+      },
+      execute: async () => {
+        const next = outcomes.shift();
+        if (!next) throw new Error('missing transport outcome');
+        return next;
+      },
+    });
+    expect(outcomes).toHaveLength(0);
+    expect(slept).toEqual([1_000, 2_000, 3_000, 250, 1_000, 2_000]);
+
+    /* Exhausting attempts on repeated dial tcp i/o timeout throws WorkflowWatchError with diagnostic detail. */
+    let exhaustedCalls = 0;
+    const exhaustedSlept: number[] = [];
+    let exhaustedErr: unknown;
+    try {
+      await watchWorkflowRun({
+        runId: 47935164601,
+        cwd: '/tmp',
+        repository: 'example-org/example-lib',
+        attempts: 3,
+        backoffMs: 500,
+        now: () => 0,
+        sleep: async (ms) => {
+          exhaustedSlept.push(ms);
+        },
+        execute: async () => {
+          exhaustedCalls += 1;
+          return {
+            exitCode: 1,
+            stdout: '',
+            stderr:
+              'Get "https://api.github.com/repos/example-org/example-lib/actions/runs/47935164601": dial tcp 140.82.121.5:443: i/o timeout',
+          };
+        },
+      });
+    } catch (error) {
+      exhaustedErr = error;
+    }
+    expect(exhaustedErr).toBeInstanceOf(WorkflowWatchError);
+    expect(exhaustedErr instanceof WorkflowWatchError ? exhaustedErr.runId : null).toBe(
+      47935164601,
+    );
+    const exhaustedMsg = exhaustedErr instanceof Error ? exhaustedErr.message : '';
+    expect(exhaustedMsg).toContain('exhausted for existing run 47935164601');
+    expect(exhaustedMsg).toContain('dial tcp 140.82.121.5:443: i/o timeout');
+    expect(exhaustedCalls).toBe(3);
+    expect(exhaustedSlept).toEqual([500, 1_000]);
+
+    /* Remaining watch budget clamps transport backoff sleeps and times out cleanly. */
+    const budgetSlept: number[] = [];
+    await expect(
+      watchWorkflowRun({
+        runId: 47935164602,
+        cwd: '/tmp',
+        attempts: 5,
+        backoffMs: 2_000,
+        timeoutMs: 3_000,
+        now: () => 0,
+        sleep: async (ms) => {
+          budgetSlept.push(ms);
+        },
+        execute: async () => ({
+          exitCode: 1,
+          stdout: '',
+          stderr:
+            'Get "https://api.github.com/repos/example-org/example-lib/actions/runs/47935164602": dial tcp 140.82.121.6:443: i/o timeout',
+        }),
+      }),
+    ).rejects.toThrow('timed out for run 47935164602 after 3000 ms');
+    expect(budgetSlept).toEqual([2_000, 1_000]);
+
+    /* Negative control: permanent status-less failures fail closed immediately with 0 retries. */
+    for (const stderr of [
+      'To get started with GitHub CLI, please run:  gh auth login',
+      'unknown flag: --invalid',
+      'invalid argument "foo" for "--field"',
+      'Get "https://api.github.com/": tls: failed to verify certificate: x509: certificate has expired',
+      'gh: command not found',
+    ]) {
+      let calls = 0;
+      const permSlept: number[] = [];
+      let caught: unknown;
+      try {
+        await watchWorkflowRun({
+          runId: 47935164603,
+          cwd: '/tmp',
+          repository: 'example-org/example-lib',
+          attempts: 4,
+          backoffMs: 1_000,
+          now: () => 0,
+          sleep: async (ms) => {
+            permSlept.push(ms);
+          },
+          execute: async () => {
+            calls += 1;
+            return { exitCode: 1, stdout: '', stderr };
+          },
+        });
+      } catch (error) {
+        caught = error;
+      }
+      expect(caught, stderr).toBeInstanceOf(WorkflowWatchError);
+      expect(caught instanceof Error ? caught.message : '', stderr).toContain(
+        'run 47935164603 failed',
+      );
+      expect(calls, stderr).toBe(1);
+      expect(permSlept, stderr).toEqual([]);
+    }
+  });
 });

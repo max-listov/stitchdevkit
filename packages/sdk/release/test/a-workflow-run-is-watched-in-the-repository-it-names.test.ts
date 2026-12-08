@@ -84,6 +84,7 @@ describe('readWorkflowRun reads one run by exact id', () => {
         repository: 'example-org/example-lib',
         runId: 71,
         cwd: '/checkout',
+        backoffMs: 0,
         execute: async () => ({ exitCode: 1, stdout: '', stderr: 'HTTP 502' }),
       }),
     ).rejects.toThrow('exited 1');
@@ -147,6 +148,71 @@ describe('readWorkflowRun reads one run by exact id', () => {
       ).rejects.toThrow('invalid run id');
     }
     expect(invoked).toBe(0);
+  });
+
+  test('retries transient transport errors and fails closed immediately on permanent status-less or 4xx errors', async () => {
+    const slept: number[] = [];
+    const outcomes = [
+      {
+        exitCode: 1,
+        stdout: '',
+        stderr:
+          'Get "https://api.github.com/repos/example-org/example-lib/actions/runs/71": dial tcp 140.82.121.6:443: i/o timeout',
+      },
+      {
+        exitCode: 1,
+        stdout: '',
+        stderr:
+          'Get "https://api.github.com/repos/example-org/example-lib/actions/runs/71": unexpected EOF',
+      },
+      {
+        exitCode: 0,
+        stdout: JSON.stringify({ id: 71, status: 'completed', conclusion: 'success' }),
+        stderr: '',
+      },
+    ];
+    const run = await readWorkflowRun({
+      repository: 'example-org/example-lib',
+      runId: 71,
+      cwd: '/checkout',
+      attempts: 3,
+      backoffMs: 250,
+      sleep: async (ms) => {
+        slept.push(ms);
+      },
+      execute: async () => {
+        const next = outcomes.shift();
+        if (!next) throw new Error('missing outcome');
+        return next;
+      },
+    });
+    expect(run).toEqual({ id: 71, status: 'completed', conclusion: 'success' });
+    expect(slept).toEqual([250, 500]);
+
+    let authCalls = 0;
+    const authSlept: number[] = [];
+    await expect(
+      readWorkflowRun({
+        repository: 'example-org/example-lib',
+        runId: 71,
+        cwd: '/checkout',
+        attempts: 3,
+        backoffMs: 250,
+        sleep: async (ms) => {
+          authSlept.push(ms);
+        },
+        execute: async () => {
+          authCalls += 1;
+          return {
+            exitCode: 1,
+            stdout: '',
+            stderr: 'To get started with GitHub CLI, please run:  gh auth login',
+          };
+        },
+      }),
+    ).rejects.toThrow('gh auth login');
+    expect(authCalls).toBe(1);
+    expect(authSlept).toEqual([]);
   });
 });
 
@@ -560,9 +626,74 @@ describe('findWorkflowRun paginates workflow runs beyond page 1', () => {
         workflow: 'ci.yml',
         sha: TARGET_SHA,
         cwd: '/checkout',
+        backoffMs: 0,
         execute: async () => ({ exitCode: 1, stdout: '', stderr: 'HTTP 503' }),
       }),
     ).rejects.toThrow('exited 1');
+
+    /* Transient transport error recovers within attempts; permanent auth error fails on attempt 1. */
+    const findSlept: number[] = [];
+    let findCalls = 0;
+    const recovered = await findWorkflowRun({
+      repository: 'example-org/example-lib',
+      workflow: 'ci.yml',
+      sha: TARGET_SHA,
+      cwd: '/checkout',
+      attempts: 3,
+      backoffMs: 100,
+      sleep: async (ms) => {
+        findSlept.push(ms);
+      },
+      execute: async () => {
+        findCalls += 1;
+        if (findCalls === 1) {
+          return {
+            exitCode: 1,
+            stdout: '',
+            stderr:
+              'Get "https://api.github.com/repos/example-org/example-lib/actions/workflows/ci.yml/runs": dial tcp 140.82.121.6:443: i/o timeout',
+          };
+        }
+        return {
+          exitCode: 0,
+          stdout: JSON.stringify({
+            total_count: 1,
+            workflow_runs: [
+              {
+                id: 901,
+                head_sha: TARGET_SHA,
+                status: 'completed',
+                conclusion: 'success',
+              },
+            ],
+          }),
+          stderr: '',
+        };
+      },
+    });
+    expect(recovered).toEqual({ id: 901, status: 'completed', conclusion: 'success' });
+    expect(findCalls).toBe(2);
+    expect(findSlept).toEqual([100]);
+
+    let forbiddenFindCalls = 0;
+    await expect(
+      findWorkflowRun({
+        repository: 'example-org/example-lib',
+        workflow: 'ci.yml',
+        sha: TARGET_SHA,
+        cwd: '/checkout',
+        attempts: 3,
+        backoffMs: 100,
+        sleep: async () => {
+          throw new Error('should not retry HTTP 403');
+        },
+        execute: async () => {
+          forbiddenFindCalls += 1;
+          return { exitCode: 1, stdout: '', stderr: 'gh: Forbidden (HTTP 403)' };
+        },
+      }),
+    ).rejects.toThrow('HTTP 403');
+    expect(forbiddenFindCalls).toBe(1);
 
     /* Invalid schema -> throws. */
     await expect(
