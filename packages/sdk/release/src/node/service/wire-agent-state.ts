@@ -16,15 +16,6 @@ export type WireAgentDeclarations = StatusResult['services']['declarations'];
 /** Asks the agent behind `socketPath` for its declarations; a failure to answer throws. */
 export type WireAgentReader = (socketPath: string) => Promise<WireAgentDeclarations>;
 
-/** How often the agent re-reads its bound declaration files; the agent exports no constant for it. */
-export const WIRE_AGENT_DECLARATION_POLL_MS = 5_000;
-
-/**
- * How long a freshly written declaration may wait for the agent to load it: one full re-read interval and
- * room for the read itself, so a declaration written just after a poll is still seen by the next one.
- */
-export const WIRE_AGENT_LOAD_WAIT_MS = WIRE_AGENT_DECLARATION_POLL_MS + 2_500;
-
 export type WireAgentFact = {
   /**
    * `loaded`, `invalid` and `missing` are the agent's own states for the file; `refused` is the agent

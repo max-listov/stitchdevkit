@@ -1,7 +1,11 @@
 import { serviceCaller } from '@stitchwire/client';
 import { implement } from 'stitchkit/server';
+import { NODE_TRAFFIC_SWITCH_READ } from '../../traffic-switch/node-report.ts';
 import { NODE_DEV_STANDS_READ } from '../dev-stands/contract.ts';
+import { NODE_EVENTS_READ } from '../events/contract.ts';
+import { NODE_TARGET_LOG_READ } from '../logs/contract.ts';
 import { nodeObservationContract } from '../observation/contract.ts';
+import { NODE_SNAPSHOT_READ } from '../snapshot/contract.ts';
 import type { WorktreeObservationService } from '../worktree/observation-service.ts';
 import type { createResidentNodeReadProcessor } from './node-read-processor.ts';
 
@@ -71,6 +75,7 @@ export function residentNodeObservationService(input: {
         schema: 'resident-node-read-request/v1',
         requestId: request.requestId,
         operation: 'node-ports-read',
+        ...(request.portMapSchema ? { portMapSchema: request.portMapSchema } : {}),
       }),
     'node-routes-read': ({ input: request, req }) =>
       processRequest(callerOf(req), {
@@ -102,6 +107,12 @@ export function residentNodeObservationService(input: {
         requestId: request.requestId,
         operation: NODE_DEV_STANDS_READ,
       }),
+    [NODE_TRAFFIC_SWITCH_READ]: ({ input: request, req }) =>
+      processRequest(callerOf(req), {
+        schema: 'resident-node-read-request/v1',
+        requestId: request.requestId,
+        operation: NODE_TRAFFIC_SWITCH_READ,
+      }),
     'node-release-receipt-read': ({ input: request, req }) =>
       processRequest(callerOf(req), {
         schema: 'resident-node-read-request/v1',
@@ -132,6 +143,36 @@ export function residentNodeObservationService(input: {
         maxBytes: request.maxBytes,
         maxLines: request.maxLines,
       }),
+    [NODE_SNAPSHOT_READ]: ({ input: request, req }) =>
+      processRequest(
+        callerOf(req),
+        {
+          schema: 'resident-node-read-request/v1',
+          operation: NODE_SNAPSHOT_READ,
+          ...request,
+        },
+        'observation',
+      ),
+    [NODE_EVENTS_READ]: ({ input: request, req }) =>
+      processRequest(
+        callerOf(req),
+        {
+          schema: 'resident-node-read-request/v1',
+          operation: NODE_EVENTS_READ,
+          ...request,
+        },
+        'observation',
+      ),
+    [NODE_TARGET_LOG_READ]: ({ input: request, req }) =>
+      processRequest(
+        callerOf(req),
+        {
+          schema: 'resident-node-read-request/v1',
+          operation: NODE_TARGET_LOG_READ,
+          ...request,
+        },
+        'observation',
+      ),
     /*
      * The caller is refused rather than defaulted when the header is absent:
      * it is absent only when the request did not come through the declared

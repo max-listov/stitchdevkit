@@ -1,219 +1,33 @@
 import { describe, expect, test } from 'bun:test';
-import { chmod, mkdir, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, symlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { runProcess } from '../../../../test/fixtures/run-process.ts';
-import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import type {
   ReleaseProcessContext,
   ReleaseProcessSupervisor,
 } from '../src/contract/adapters.ts';
-import { defineReleaseDeployConfig } from '../src/contract/deploy-config.ts';
-import { defineReleaseProject } from '../src/contract/project.ts';
 import { ReleaseOptionsSchema } from '../src/engine/options-schema.ts';
-import { ReleaseAttemptSchema } from '../src/engine/outcome-schema.ts';
 import { verifyRelease } from '../src/engine/stages/verify.ts';
 import type { ReleaseProcessSnapshot } from '../src/process/process-binding.ts';
 import { failedReleaseResult, formatReleaseResult } from '../src/release/result.ts';
 import type { ReleaseCommandResult } from '../src/release/result-schema.ts';
 import { verifyServingRelease } from '../src/transports/verify.ts';
+import { boundReleaseProject } from './fixtures/bound-release-project.ts';
 import {
-  RETIREMENT_PROCESS,
-  retirementActivation,
-  retirementIdentity,
-  retirementMetadata,
-} from './fixtures/pm2-stop-policy-retirement-state.ts';
-import { portableProject } from './fixtures/portable-project.ts';
+  ATTEMPT_ID,
+  buildAttemptTemplate,
+  createFakeVerifyHost,
+  INVOCATION_PLACEHOLDER,
+  SHA,
+  STALE_INVOCATION_ID,
+} from './fixtures/fake-verify-host.ts';
+import {
+  VERIFY_FIXTURE_PROCESS,
+  verifyFixtureActivation,
+  verifyFixtureIdentity,
+  verifyFixtureMetadata,
+} from './fixtures/verify-release-state.ts';
 import { createReleaseFixture } from './project-fixture.ts';
-
-const tempRoot = temporaryRoots();
-
-const SHA = 'a'.repeat(40);
-const ATTEMPT_ID = '11111111-1111-4111-8111-111111111111';
-const STALE_INVOCATION_ID = '00000000-0000-4000-8000-000000000000';
-const INVOCATION_PLACEHOLDER = '__INVOCATION_ID__';
-
-function buildAttemptTemplate(overrides: {
-  status: 'verified' | 'failed';
-  failureDetail: string | null;
-  invocationId?: string | null;
-  attemptId?: string;
-}) {
-  const now = new Date().toISOString();
-  const placeholderId = '99999999-9999-4999-8999-999999999999';
-  const validated = ReleaseAttemptSchema.parse({
-    schemaVersion: 2,
-    attemptId: overrides.attemptId ?? ATTEMPT_ID,
-    invocationId:
-      overrides.invocationId === INVOCATION_PLACEHOLDER
-        ? placeholderId
-        : (overrides.invocationId ?? null),
-    releaseContent: { status: 'unavailable', reason: 'source-not-captured' },
-    prepareOperations: [],
-    prepareCommands: { count: 0, totalDurationMs: 0, totalWaitMs: 0 },
-    observation: null,
-    availability: {
-      status: 'not-measured',
-      targetBindingStrategy: 'disruptive',
-      interruptionMs: null,
-    },
-    command: 'verify',
-    sha: SHA,
-    previousSha: SHA,
-    currentSha: SHA,
-    status: overrides.status,
-    stage: 'verify',
-    startedAt: now,
-    finishedAt: now,
-    failureCount: overrides.status === 'failed' ? 1 : 0,
-    failureKind: overrides.status === 'failed' ? 'Error' : null,
-    failureDetail: overrides.failureDetail,
-    transitionAt: now,
-    transitionOrdinal: 0,
-    recovery: 'not-needed',
-    recoverySteps: [],
-    recoveryReasons: [],
-    releaseIntent: { status: 'not-provided' },
-    candidateDigest: null,
-    servingDigest: null,
-    publication: null,
-    candidateReused: false,
-    candidateSealReused: null,
-    database: {
-      mode: 'executed',
-      strategy: 'legacy',
-      ordering: 'build-before-migrate',
-      stageEntered: false,
-      pendingDetected: false,
-      pendingFingerprint: null,
-      migrationsApplied: false,
-      restorePoint: null,
-      safety: null,
-      maintenance: null,
-      transition: null,
-      seedExecuted: false,
-      mutationPossible: false,
-    },
-    contentProgress: null,
-    content: null,
-    plan: null,
-    gateEvidence: null,
-    processActivation: null,
-    plannedStages: null,
-    stages: [],
-    cleanup: null,
-    freshVerification: null,
-    snapshotBase: null,
-    snapshotParent: null,
-    workspace: null,
-    coldPrepare: null,
-    prepareCache: null,
-    slowestCommands: [],
-    gateCaches: [],
-    buildCaches: [],
-    buildInputFingerprints: {},
-    abandonment: null,
-    lifecycleNotification: { delivery: 'not-configured', detail: null },
-    invocationIndexFailure: null,
-    observationFailure: null,
-    logArtifacts: [],
-    probeAttempts: {},
-    probeAttemptEvidence: {},
-  });
-  const text = JSON.stringify(validated);
-  return overrides.invocationId === INVOCATION_PLACEHOLDER
-    ? text.replace(placeholderId, INVOCATION_PLACEHOLDER)
-    : text;
-}
-
-async function createFakeVerifyHost(scenario: {
-  verifyExitCode: number;
-  verifyStderr: string;
-  attemptTemplate?: string | null;
-  writeAttemptDuringVerify?: boolean;
-}) {
-  const root = await tempRoot('deploy-verify-reporting-');
-  const projectRoot = path.join(root, 'project');
-  const runtimeRoot = path.join(root, 'runtime');
-  const binRoot = path.join(root, 'bin');
-  await mkdir(path.join(projectRoot, 'scripts'), { recursive: true });
-  await mkdir(path.join(runtimeRoot, 'state/runtime'), { recursive: true });
-  await mkdir(binRoot, { recursive: true });
-  await writeFile(path.join(projectRoot, 'scripts/runner.ts'), "console.log('ok');\n");
-  const attemptFile = path.join(runtimeRoot, 'state/runtime/attempt.json');
-  const templateFile = path.join(root, 'attempt.template.json');
-  if (scenario.attemptTemplate !== undefined && scenario.attemptTemplate !== null) {
-    if (scenario.writeAttemptDuringVerify) {
-      await writeFile(templateFile, scenario.attemptTemplate);
-    } else {
-      await writeFile(attemptFile, scenario.attemptTemplate);
-    }
-  }
-
-  const sshPath = path.join(binRoot, 'ssh');
-  const scpPath = path.join(binRoot, 'scp');
-  await writeFile(
-    sshPath,
-    `#!/usr/bin/env bash
-set -euo pipefail
-cmd="\${@: -1}"
-if [[ "$cmd" == *"release-current"* ]]; then
-  printf '%s %s\\n' '${SHA}' '${SHA}'
-  exit 0
-fi
-if [[ "$cmd" == *"install -d"* ]] || [[ "$cmd" == *"rm -rf"* ]]; then
-  exit 0
-fi
-if [[ "$cmd" == *"release-runner.js verify"* ]]; then
-  if [ -f ${JSON.stringify(templateFile)} ]; then
-    inv_id=""
-    if [[ "$cmd" =~ --invocation-id[[:space:]]+([0-9a-fA-F-]+) ]]; then
-      inv_id="\${BASH_REMATCH[1]}"
-    fi
-    if [ -n "$inv_id" ]; then
-      python3 -c 'import pathlib, sys; pathlib.Path(sys.argv[2]).write_text(pathlib.Path(sys.argv[1]).read_text().replace(sys.argv[3], sys.argv[4]))' ${JSON.stringify(templateFile)} ${JSON.stringify(attemptFile)} ${JSON.stringify(INVOCATION_PLACEHOLDER)} "$inv_id"
-    fi
-  fi
-  if [ -n ${JSON.stringify(scenario.verifyStderr)} ]; then
-    printf '%s\\n' ${JSON.stringify(scenario.verifyStderr)} >&2
-  fi
-  exit ${scenario.verifyExitCode}
-fi
-if [[ "$cmd" == *"attempt.json"* ]]; then
-  if [ ! -f ${JSON.stringify(attemptFile)} ]; then
-    echo "attempt file missing" >&2
-    exit 1
-  fi
-  cat ${JSON.stringify(attemptFile)}
-  exit 0
-fi
-exit 0
-`,
-  );
-  await writeFile(scpPath, '#!/usr/bin/env bash\nexit 0\n');
-  await chmod(sshPath, 0o755);
-  await chmod(scpPath, 0o755);
-
-  const config = defineReleaseDeployConfig({
-    project: defineReleaseProject({
-      ...portableProject,
-      runtimeRoot,
-      attemptReportFile: 'runtime/attempt.json',
-      database: undefined,
-    }),
-    projectRoot,
-    artifactRoot: path.join(projectRoot, '.release-artifacts'),
-    runnerEntrypoint: path.join(projectRoot, 'scripts/runner.ts'),
-  });
-
-  return {
-    root,
-    projectRoot,
-    runtimeRoot,
-    binRoot,
-    config,
-    executables: { ssh: sshPath, scp: scpPath },
-  };
-}
 
 describe('deploy verify and deploy failure reason reporting', () => {
   test('prefers correlated attempt.failureDetail over empty or noisy stderr', async () => {
@@ -348,21 +162,17 @@ describe('deploy verify and deploy failure reason reporting', () => {
       import.meta.dir,
       '../src/contract/deploy-config.ts',
     );
-    const projectModule = path.resolve(import.meta.dir, '../src/contract/project.ts');
-    const fixtureModule = path.resolve(import.meta.dir, './fixtures/portable-project.ts');
+    const fixtureModule = path.resolve(
+      import.meta.dir,
+      './fixtures/verify-host-project.ts',
+    );
     await writeFile(
       cliDriver,
       `import { runDeployCli } from ${JSON.stringify(deployModule)};
 import { defineReleaseDeployConfig } from ${JSON.stringify(deployConfigModule)};
-import { defineReleaseProject } from ${JSON.stringify(projectModule)};
-import { portableProject } from ${JSON.stringify(fixtureModule)};
+import { verifyHostProject } from ${JSON.stringify(fixtureModule)};
 const config = defineReleaseDeployConfig({
-  project: defineReleaseProject({
-    ...portableProject,
-    runtimeRoot: ${JSON.stringify(host.runtimeRoot)},
-    attemptReportFile: 'runtime/attempt.json',
-    database: undefined,
-  }),
+  project: verifyHostProject(${JSON.stringify(host.runtimeRoot)}),
   projectRoot: ${JSON.stringify(host.projectRoot)},
   artifactRoot: ${JSON.stringify(path.join(host.projectRoot, '.release-artifacts'))},
   runnerEntrypoint: ${JSON.stringify(path.join(host.projectRoot, 'scripts/runner.ts'))},
@@ -406,14 +216,17 @@ await runDeployCli(config, ['verify']);
 
     let servingSnapshot: ReleaseProcessSnapshot | null = null;
     const supervisor: ReleaseProcessSupervisor = {
-      id: 'pm2',
+      id: 'systemd',
       capabilities: { targetBindingHandoff: false },
       async inspect(): Promise<Record<string, ReleaseProcessSnapshot>> {
-        return servingSnapshot ? { [RETIREMENT_PROCESS]: servingSnapshot } : {};
+        return servingSnapshot ? { [VERIFY_FIXTURE_PROCESS]: servingSnapshot } : {};
       },
       async plan() {
         return {
-          [RETIREMENT_PROCESS]: { action: 'reconcile', reason: 'target-binding-change' },
+          [VERIFY_FIXTURE_PROCESS]: {
+            action: 'reconcile',
+            reason: 'target-binding-change',
+          },
         };
       },
       async activate() {
@@ -421,12 +234,12 @@ await runDeployCli(config, ['verify']);
       },
       async assertHealthy() {},
     };
-    const project = defineReleaseProject({
+    const project = boundReleaseProject({
       ...f.project,
       processSupervisor: supervisor,
       processes: [
         {
-          name: RETIREMENT_PROCESS,
+          name: VERIFY_FIXTURE_PROCESS,
           cwd: 'web',
           executable: 'web/start.js',
           outputs: ['web/start.js', 'web/.next'],
@@ -447,11 +260,11 @@ await runDeployCli(config, ['verify']);
       stateRoot,
       currentLink,
     };
-    const identity = await retirementIdentity(context, 303);
+    const identity = await verifyFixtureIdentity(context, 303);
     servingSnapshot = identity.snapshot;
-    await retirementMetadata(
+    await verifyFixtureMetadata(
       context,
-      retirementActivation({
+      verifyFixtureActivation({
         sha: f.sha,
         binding: identity.binding,
         snapshot: identity.snapshot,
@@ -466,7 +279,7 @@ await runDeployCli(config, ['verify']);
       project,
     });
     await expect(verifyRelease(options, {})).rejects.toThrow(
-      `Process runtime output digest changed: ${RETIREMENT_PROCESS} (web/.next)`,
+      `Process runtime output digest changed: ${VERIFY_FIXTURE_PROCESS} (web/.next)`,
     );
   });
 

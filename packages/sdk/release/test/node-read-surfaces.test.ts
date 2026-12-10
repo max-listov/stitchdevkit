@@ -281,12 +281,24 @@ describe('the node exports the targets it is supposed to be running', () => {
       targets: [
         {
           id: 'api',
-          kind: 'pm2',
-          processName: 'example-worker-api',
+          kind: 'systemd',
+          unit: 'example-worker-api.service',
           lifecycle: 'continuous',
           criticality: 'critical',
           probes: [],
           resourceBudget: { memoryMb: 256, cpuPercent: 50 },
+          operator: {
+            app: 'example-worker',
+            process: 'example-worker-api',
+            log: { kind: 'journal' },
+            boot: {
+              unitFragmentSha256: 'f'.repeat(64),
+              executable: 'dist/index.js',
+              cwd: '.',
+              environmentFile: 'runtime/systemd/example-worker-api.environment',
+              probe: { kind: 'application-state', timeoutMs: 5_000 },
+            },
+          },
         },
       ],
       routes: [],

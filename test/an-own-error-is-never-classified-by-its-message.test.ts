@@ -84,8 +84,14 @@ function classification(node: Node, sourceFile: SourceFile): string | null {
       return `.${method}(...) over the text`;
     return null;
   }
-  if (isBinaryExpression(parent) && COMPARISONS.has(parent.operatorToken.kind))
-    return 'compared with another value';
+  if (isBinaryExpression(parent) && COMPARISONS.has(parent.operatorToken.kind)) {
+    /* Whether a value is there at all says nothing about its text. */
+    const other = sameNode(parent.left, node) ? parent.right : parent.left;
+    const absent =
+      other.kind === SyntaxKind.NullKeyword ||
+      (isIdentifier(other) && other.getText(sourceFile) === 'undefined');
+    return absent ? null : 'compared with another value';
+  }
   if (isElementAccessExpression(parent) && sameNode(parent.argumentExpression, node))
     return 'used as a table key';
   if (
@@ -123,9 +129,25 @@ const isMessageAccess = (node: Node, sourceFile: SourceFile): boolean => {
   return ERROR_NAME.test(name);
 };
 
-function containsMessageAccess(node: Node, sourceFile: SourceFile): boolean {
+const FUNCTIONS: ReadonlySet<SyntaxKind> = new Set([
+  SyntaxKind.ArrowFunction,
+  SyntaxKind.FunctionExpression,
+  SyntaxKind.FunctionDeclaration,
+  SyntaxKind.MethodDeclaration,
+]);
+
+/**
+ * Whether `node` reads an error's message. With `ownValueOnly`, a message read inside a nested
+ * function (a callback that logs) is not the value of `node`, so it does not count.
+ */
+function containsMessageAccess(
+  node: Node,
+  sourceFile: SourceFile,
+  ownValueOnly = false,
+): boolean {
   let found = false;
   const visit = (child: Node): undefined => {
+    if (ownValueOnly && FUNCTIONS.has(child.kind)) return undefined;
     if (isMessageAccess(child, sourceFile)) found = true;
     if (!found) child.forEachChild(visit);
     return undefined;
@@ -139,7 +161,10 @@ function inspectSource(file: string, sourceFile: SourceFile): Finding[] {
   const findings: Finding[] = [];
   const found = (node: Node, reason: string) =>
     findings.push({ file, line: lineOf(sourceFile, node), reason });
-  /* Names bound from a message anywhere in the file: `const detail = error.message`. */
+  /*
+   * Names bound from a message anywhere in the file, at their declaration
+   * (`const detail = error.message`) or by a later assignment (`fell = error.message`).
+   */
   const derived = new Set<string>();
   const collect = (node: Node): undefined => {
     if (
@@ -149,6 +174,13 @@ function inspectSource(file: string, sourceFile: SourceFile): Finding[] {
       containsMessageAccess(node.initializer, sourceFile)
     )
       derived.add(node.name.getText(sourceFile));
+    if (
+      isBinaryExpression(node) &&
+      node.operatorToken.kind === SyntaxKind.EqualsToken &&
+      isIdentifier(node.left) &&
+      containsMessageAccess(node.right, sourceFile, true)
+    )
+      derived.add(node.left.getText(sourceFile));
     node.forEachChild(collect);
     return undefined;
   };
@@ -237,9 +269,12 @@ describe('an error of ours is classified by its type, never by its text', () => 
         "if (detail.includes('limit')) throw error;",
         'declare const outcome: { stderr: string };',
         "if (outcome.stderr.includes('not found')) throw error;",
+        'let fell: string | null = null;',
+        'fell = error.message;',
+        "if (fell.includes('after')) throw error;",
       ].join('\n'),
     );
-    expect(findings.map((entry) => entry.line)).toEqual([2, 3, 4, 6, 7, 9, 11]);
+    expect(findings.map((entry) => entry.line)).toEqual([2, 3, 4, 6, 7, 9, 11, 14]);
     expect(findings.map((entry) => entry.reason).join('\n')).toContain(
       '`detail` holds an error message',
     );
@@ -261,6 +296,13 @@ describe('an error of ours is classified by its type, never by its text', () => 
         'const prose = "error.message === limit";',
         'declare const outcome: { stderr: string };',
         'log(outcome.stderr);',
+        'let fell: string | null = null;',
+        'fell = error.message;',
+        'if (fell === null || fell !== undefined) log(fell);',
+        'let state = "open";',
+        'state = run(() => log(error.message));',
+        'declare function run(f: () => void): string;',
+        'if (state === "sealed") log(state);',
       ].join('\n'),
     );
     expect(findings).toEqual([]);

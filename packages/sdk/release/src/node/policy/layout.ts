@@ -2,7 +2,7 @@ import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
 import { isMissing } from '../../../../src/fs-presence.ts';
-import { nodeTargetRoot } from '../../../../src/node-target-root.ts';
+import { nodeTargetRoot, underNodeRoot } from '../../../../src/node-target-root.ts';
 import type { RunEnvelopePolicy } from '../../run/envelope.ts';
 
 /**
@@ -28,8 +28,7 @@ export function hostLayoutReceiptPath(
   if (configured && targetRoot === undefined) return path.resolve(configured);
   const receiptPath =
     configured && path.isAbsolute(configured) ? configured : HOST_LAYOUT_RECEIPT;
-  const root = nodeTargetRoot({ targetRoot });
-  return root === '/' ? receiptPath : path.join(root, receiptPath.slice(1));
+  return underNodeRoot(nodeTargetRoot({ targetRoot }), receiptPath);
 }
 
 /*

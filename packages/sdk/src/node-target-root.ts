@@ -28,3 +28,8 @@ export function nodeTargetRoot(input: { targetRoot?: string | undefined } = {}):
     );
   return root;
 }
+
+/** `absolutePath` of the machine as it lies under the node root `targetRoot`. */
+export function underNodeRoot(targetRoot: string, absolutePath: string): string {
+  return targetRoot === '/' ? absolutePath : path.join(targetRoot, absolutePath.slice(1));
+}

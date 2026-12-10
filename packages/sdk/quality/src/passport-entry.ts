@@ -32,6 +32,11 @@ export {
   validatePassportDependencyPins,
 } from './passport-dependencies.ts';
 export {
+  type PassportDependencyTarballViolation,
+  type PassportDependencyTarballViolationCode,
+  validatePassportDependencyTarballs,
+} from './passport-dependency-tarballs.ts';
+export {
   conflictingPairedSources,
   conflictingProductSources,
   type DeclaredRepositoryMember,
@@ -68,6 +73,8 @@ export {
   type DependencyPinKey,
   DependencyPinKeySchema,
   DependencyPinSchema,
+  type DependencyTarballKey,
+  DependencyTarballKeySchema,
   FrontendQueryBoundarySchema,
   parseDependencyPinKey,
   QualityScanSchema,
@@ -77,6 +84,8 @@ export {
   RequirementBasisSchema,
   RestrictedImportSchema,
   RuleSinceSchema,
+  type SignedTarballDependency,
+  SignedTarballDependencySchema,
   VersionedWorkspacePackageSchema,
   WorkspaceVersionsDeclarationSchema,
 } from './passport-rules-schema.ts';

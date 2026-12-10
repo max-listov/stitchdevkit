@@ -40,23 +40,42 @@ test('systemd control captures noisy native children without contaminating the o
   expect(output).toEqual([]);
   expect(calls).toMatchObject([
     { args: ['restart', 'fixture.service'], timeoutMs: 2_000, signal },
-    { args: ['start', 'fixture.service'], timeoutMs: 300_000 },
+    /* A start asks first whether the unit fell into its start limit (`startSystemdUnit`). */
+    {
+      args: [
+        'show',
+        '--no-pager',
+        '--property=LoadState,ActiveState,SubState',
+        '--',
+        'fixture.service',
+      ],
+      timeoutMs: 300_000,
+    },
+    { args: ['start', '--', 'fixture.service'], timeoutMs: 300_000 },
   ]);
 });
 
 test('systemd control reports safe failures with the captured manager cause preserved', async () => {
   const cause = { exitCode: 7, stdout: 'manager details', stderr: 'manager failure' };
   const driver = createDefaultHostAppsDriver({ capture: async () => cause });
-  for (const operation of [
-    () => driver.start('fixture.service'),
-    () => driver.restart('fixture.service'),
-  ]) {
-    const error = await operation().catch((error: unknown) => error);
-    expect(error).toBeInstanceOf(Error);
-    if (!(error instanceof Error)) throw new Error('Control failure absent');
-    expect(error.message).toMatch(/^systemd (start|restart) failed$/);
-    expect(error.cause).toBe(cause);
-  }
+  const restart = await driver
+    .restart('fixture.service')
+    .catch((error: unknown) => error);
+  if (!(restart instanceof Error)) throw new Error('Control failure absent');
+  expect(restart.message).toBe('systemd restart failed');
+  expect(restart.cause).toBe(cause);
+  /*
+   * A start says which unit did not start and nothing the manager printed; the manager's own
+   * answer stays in the cause, under the call that failed.
+   */
+  const start = await driver.start('fixture.service').catch((error: unknown) => error);
+  if (!(start instanceof Error)) throw new Error('Control failure absent');
+  expect(start.message).toStartWith(
+    'systemd-unit-start-failed: fixture.service did not start',
+  );
+  expect(start.message).not.toContain('manager');
+  expect(start.cause).toBeInstanceOf(Error);
+  expect(start.cause instanceof Error ? start.cause.cause : null).toBe(cause);
 });
 
 test('systemd boot proof rejects a FIFO fragment without blocking the native reader', async () => {

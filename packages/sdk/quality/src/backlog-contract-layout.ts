@@ -1,5 +1,5 @@
 import type { BacklogFinding } from './backlog-contract-schema.ts';
-import type { BacklogStage } from './backlog-reference.ts';
+import { type BacklogStage, isTaskFileName } from './backlog-reference.ts';
 
 /** The denominator before the numerator, and the identity of a task being one name. */
 export function inspectTaskNames(input: {
@@ -36,6 +36,20 @@ export function inspectTaskNames(input: {
     });
   }
   for (const [name, stages] of tasks) {
+    /*
+     * The name is the task's identity, and a reference to it is checked against the same grammar:
+     * a task named without its date can be found on disk and never referred to, since every
+     * `related:` naming it is refused as `malformed-task-name`.
+     */
+    if (!isTaskFileName(name))
+      findings.push({
+        file: stages.map((stage) => `${stage}/${name}`).join(', '),
+        line: 1,
+        token: name,
+        reason: 'task-name-undated',
+        hint: `A task's name is its creation date and its words (\`YYYY-MM-DD-<words>.md\`), and a reference to this one would be refused as malformed; rename it to the date of its \`created:\``,
+        repairable: false,
+      });
     if (stages.length > 1) {
       findings.push({
         file: `${name}`,

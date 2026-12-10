@@ -64,6 +64,7 @@ describe('a build that is never admitted says so', () => {
       pid: number;
       turnFile: string;
       memoryStat: string;
+      exited: Promise<number>;
     }) => Promise<void>;
   }): Promise<{ exitCode: number; refusal: string | null; elapsedMs: number }> {
     const locks = path.join(input.root, 'locks');
@@ -109,6 +110,7 @@ describe('a build that is never admitted says so', () => {
           pid: child.pid,
           turnFile,
           memoryStat: path.join(slice, 'memory.stat'),
+          exited: child.exited,
         }),
       ]);
       return {
@@ -253,17 +255,22 @@ describe('a build that is never admitted says so', () => {
   test('a floor the node keeps approaching is waited for and admitted', async () => {
     const root = await bench();
     const available = await memAvailableBytes();
-    const step = 256 * 1024 * 1024;
+    const step = 512 * 1024 * 1024;
     const outcome = await runGuard({
       root,
       minimumAvailableBytes: available + 24 * step,
       waitSeconds: 120,
       stallSeconds: 3,
       commandLabel: 'bun run build',
-      during: async ({ memoryStat }) => {
-        for (let returned = 1; returned <= 36; returned += 1) {
+      during: async ({ memoryStat, exited }) => {
+        let done = false;
+        void exited.then(() => {
+          done = true;
+        });
+        for (let returned = 1; returned <= 80 && !done; returned += 1) {
           // sleeps: paces the memory samples the guard reads; the guard measures a clock.
           await Bun.sleep(250);
+          if (done) break;
           await writeFile(memoryStat, `anon ${returned * step}\nfile 0\n`);
         }
       },

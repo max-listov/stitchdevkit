@@ -8,7 +8,7 @@ import {
   buildResourceEnforcementRefusal,
 } from '../build/build-resource-enforcement.ts';
 import type { ReleaseCommand } from '../contract/command-schema.ts';
-import type { ReleaseProject } from '../contract/project.ts';
+import type { RepositoryReleaseProject } from '../contract/project.ts';
 import { anchoredCopyRefusal } from '../engine/stages/prepare-tree.ts';
 import type { GitVersionCapability } from './git-version.ts';
 
@@ -59,9 +59,8 @@ const NO_RUNTIME_BOUNDS: RuntimeBounds = {
 /**
  * What the supervisor holds for the process it runs.
  *
- * A systemd unit sets MemoryMax, CPUQuota and TasksMax and kills its whole control group. PM2 has a
- * restart policy on resident memory, which looks and then restarts, and no CPU or process-tree
- * bound at all. A supervisor that cannot run on this platform holds nothing here.
+ * A systemd unit sets MemoryMax, CPUQuota and TasksMax and kills its whole control group.
+ * A supervisor that cannot run on this platform holds nothing here.
  */
 export function runtimeBounds(
   supervisor: string,
@@ -69,8 +68,6 @@ export function runtimeBounds(
 ): RuntimeBounds {
   if (supervisor === 'systemd' && platform === BUILD_ENFORCEMENT_PLATFORM)
     return { memory: 'enforced', cpu: 'enforced', processTree: 'enforced' };
-  if (supervisor === 'pm2')
-    return { memory: 'watched', cpu: 'unavailable', processTree: 'unavailable' };
   return NO_RUNTIME_BOUNDS;
 }
 
@@ -102,7 +99,7 @@ export function sourceBuildBounds(
 }
 
 /** The commands the node runs to produce a release from source. */
-function sourceBuildCommands(project: ReleaseProject): ReleaseCommand[] {
+function sourceBuildCommands(project: RepositoryReleaseProject): ReleaseCommand[] {
   const { install, generate, build, gates } = project.commands;
   return [
     install,
@@ -115,7 +112,7 @@ function sourceBuildCommands(project: ReleaseProject): ReleaseCommand[] {
 }
 
 /** The gates that read the database run on the receiver whichever way the release arrived. */
-function databaseGateCommands(project: ReleaseProject): ReleaseCommand[] {
+function databaseGateCommands(project: RepositoryReleaseProject): ReleaseCommand[] {
   return Object.values(project.componentCommands?.gates ?? {}).filter((gate) =>
     gate.reads?.includes('database'),
   );
@@ -151,7 +148,7 @@ const REFUSAL_DETAIL: Record<
 };
 
 export function evaluateSourceBuild(input: {
-  project: ReleaseProject;
+  project: RepositoryReleaseProject;
   host: CapabilityHostShape;
   nodeBuildPolicy: boolean;
   git: GitVersionCapability;
@@ -228,7 +225,7 @@ export function hostBoundaries(
 }
 
 export function evaluateArtifactDelivery(input: {
-  project: ReleaseProject;
+  project: RepositoryReleaseProject;
   host: CapabilityHostShape;
   nodeBuildPolicy: boolean;
   supervisor: string;

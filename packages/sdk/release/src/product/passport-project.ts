@@ -12,12 +12,10 @@ const PassportIdentitySchema = z.object({ identity: PassportRepositoryIdentitySc
 /**
  * The project a working directory belongs to by the nearest passport above it, or `null`.
  *
- * An observed PM2 process used to be identified by a digest of its name: four processes of one
- * project became four projects named `pm2-<digest>`, and nothing tied them to the project's runs,
- * although the directory each runs in declares the project in its passport. The product key is
- * `identity.project`; a passport that declares none names its repository, whose name part is the
- * key when it is one. A passport that is unreadable (a link, an empty or oversized file) or names
- * no usable key answers `null`: guessing a project is worse than naming none.
+ * The product key is `identity.project`; a passport that declares none names its repository,
+ * whose name part is the key when it is one. A passport that is unreadable (a link, an empty or
+ * oversized file) or names no usable key answers `null`: guessing a project is worse than naming
+ * none.
  */
 export async function passportProjectOf(directory: string): Promise<string | null> {
   let current = path.resolve(directory);

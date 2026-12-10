@@ -8,9 +8,11 @@ import {
 } from '../src/contract/systemd-policy.ts';
 import type { HostAppsSystemdObservation } from '../src/host-apps/driver-contract.ts';
 import { systemdManagedPolicyMatches } from '../src/host-apps/systemd-observation.ts';
-import { defineManagedApplicationRelease } from '../src/managed-application/managed-application-release.ts';
-import type { ManagedApplicationReleaseDeclaration } from '../src/managed-application/managed-application-release-schema.ts';
 import { createRevisionBoundSystemdUnits } from '../src/supervisor/systemd-boot-binding.ts';
+import {
+  type BoundManagedApplicationReleaseInput,
+  boundManagedApplicationRelease,
+} from './fixtures/bound-release-project.ts';
 import { createReleaseFixture } from './project-fixture.ts';
 
 /**
@@ -42,7 +44,7 @@ function declaration(
   runtimeRoot: string,
   environmentFile: string,
   policy: SystemdManagedPolicy,
-): ManagedApplicationReleaseDeclaration {
+): BoundManagedApplicationReleaseInput['application'] {
   return {
     schema: 'managed-application-release/v1',
     id: 'ceiling-worker',
@@ -63,7 +65,6 @@ function declaration(
     routes: [],
     roles: [],
     runtime: {
-      mode: 'systemd',
       runtimeRoot,
       environmentFile,
       unit: 'ceiling-worker.service',
@@ -88,7 +89,7 @@ function declaration(
 
 async function renderUnit(policy: SystemdManagedPolicy): Promise<string> {
   const fixture = await createReleaseFixture();
-  const release = defineManagedApplicationRelease({
+  const release = boundManagedApplicationRelease({
     application: declaration(fixture.runtimeRoot, fixture.environmentFile, policy),
     project: {
       ...fixture.project,
@@ -290,4 +291,60 @@ describe('the unit path this proof depends on', () => {
     expect(contents).toContain('MemorySwapMax=0');
     expect(path.isAbsolute('/usr/bin/bun')).toBe(true);
   });
+});
+
+test("a declared restart backoff is compared with the unit, the default one is the release renderer's", () => {
+  const declared = SystemdManagedPolicySchema.parse({
+    memoryHigh: 'memory-max',
+    memorySwap: 'disabled',
+    tasksMax: 128,
+    oomPolicy: 'stop',
+    killMode: 'control-group',
+    restart: {
+      condition: 'always',
+      delayMs: 2_000,
+      backoff: { maxDelayMs: 30_000, steps: 4 },
+    },
+  });
+  const unit = (restartSteps: number, restartMaxDelayMs: number | null) =>
+    systemdManagedPolicyMatches({
+      memoryLimitBytes: 256 * 1_048_576,
+      memoryHighBytes: 256 * 1_048_576,
+      memorySwapLimitBytes: 0,
+      tasksMax: 128,
+      oomPolicy: 'stop',
+      killMode: 'control-group',
+      restart: 'always',
+      restartDelayMs: 2_000,
+      startLimitIntervalMs: 10_000,
+      startLimitBurst: 5,
+      restartSteps,
+      restartMaxDelayMs,
+      policy: declared,
+    });
+  expect(unit(4, 30_000)).toBe(true);
+  expect(unit(5, 30_000)).toBe(false);
+  expect(unit(4, 60_000)).toBe(false);
+  /* Without a declared backoff a unit of an older release, which has none, is not drift. */
+  const undeclared = SystemdManagedPolicySchema.parse({
+    ...declared,
+    restart: { condition: 'always', delayMs: 2_000 },
+  });
+  expect(
+    systemdManagedPolicyMatches({
+      memoryLimitBytes: 256 * 1_048_576,
+      memoryHighBytes: 256 * 1_048_576,
+      memorySwapLimitBytes: 0,
+      tasksMax: 128,
+      oomPolicy: 'stop',
+      killMode: 'control-group',
+      restart: 'always',
+      restartDelayMs: 2_000,
+      startLimitIntervalMs: 10_000,
+      startLimitBurst: 5,
+      restartSteps: 0,
+      restartMaxDelayMs: null,
+      policy: undeclared,
+    }),
+  ).toBe(true);
 });

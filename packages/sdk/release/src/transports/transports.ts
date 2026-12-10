@@ -21,12 +21,13 @@ import {
   unattributedOrchestrationIntervals,
 } from '../release/slo.ts';
 import { buildDeployTimingBreakdown } from '../release/verified-release-event-contract.ts';
-import {
-  type Pm2PredecessorReplacementRequest,
-  Pm2PredecessorReplacementRequestsSchema,
-} from '../supervisor/pm2-predecessor-replacement-contract.ts';
 import { assertPlanExecutedAsRequested, dispatchActions } from './actions.ts';
-import { executeDirectSourceGateRun } from './direct-gate-evidence.ts';
+import {
+  type DirectSourceGateRun,
+  executeDirectSourceGateRun,
+  operatorStateRoot,
+  type ReusedSourceGateRun,
+} from './direct-gate-evidence.ts';
 import { defaultTransportExecutables, type TransportExecutables } from './executables.ts';
 import { type FailedReleaseOutcome, readFailedReleaseOutcome } from './failed-outcome.ts';
 import { gatesBesidePrewarm } from './gates-beside-prewarm.ts';
@@ -38,6 +39,7 @@ import { preparePortableArtifact, runDirect } from './portable-transport.ts';
 import { dispatchedWorkflowRunId, publishDeploySource } from './publication.ts';
 import { dispatcherKnowsProductionIdentity } from './repository.ts';
 import type { DeployMode } from './schemas.ts';
+import { countedSourceGateRun } from './source-gate-count.ts';
 
 /**
  * Producer bytes and sealed gate evidence carried by the canonical transport. Which bytes — the
@@ -97,7 +99,6 @@ export async function executeDeployTransport(input: {
   gateEvidencePath?: string;
   planIntent?: string;
   releaseIntent?: ReleaseIntentDeclaration;
-  predecessorReplacements?: readonly Pm2PredecessorReplacementRequest[];
   snapshot?: { baseSha: string; parentSha: string; branch: string };
   replacedPaths?: string[];
   executables?: Partial<TransportExecutables>;
@@ -110,28 +111,15 @@ export async function executeDeployTransport(input: {
   /** Verified retired-deployment handoff for relocated pre-activation source gates. */
   retiredHandoff?: RetiredDeploymentHandoff | null;
 }): Promise<ReleaseCommandResult> {
-  const predecessorReplacements = input.predecessorReplacements
-    ? Pm2PredecessorReplacementRequestsSchema.parse(input.predecessorReplacements)
-    : undefined;
-  if (
-    predecessorReplacements &&
-    (input.mode === 'actions' ||
-      input.mode === 'dispatched' ||
-      input.plan.kind === 'no-op')
-  )
-    throw new Error('Predecessor replacements require a direct or local forward deploy');
   const invocationId = input.invocationId ?? randomUUID();
   let launcherInvoked = input.mode === 'actions' || input.mode === 'local';
   /* The release reaches the node exactly when its launcher is invoked; the stream's phase says so. */
   if (launcherInvoked) activeReleaseProgress()?.enter('node');
   try {
-    return await executeDeployTransportInner(
-      { ...input, invocationId, predecessorReplacements },
-      () => {
-        launcherInvoked = true;
-        activeReleaseProgress()?.enter('node');
-      },
-    );
+    return await executeDeployTransportInner({ ...input, invocationId }, () => {
+      launcherInvoked = true;
+      activeReleaseProgress()?.enter('node');
+    });
   } catch (error) {
     if (error instanceof ReleaseInvocationFailure) throw error;
     if (error instanceof LauncherObservationError && error.reason === 'engine-failed') {
@@ -160,6 +148,76 @@ export async function executeDeployTransport(input: {
       { invocationId, sha: input.sha },
     );
   }
+}
+
+/**
+ * The source gates of a direct release: counted from a green run of the same tree, run beside the
+ * node prewarm, or none when the plan has no source gate or the release carries its own proof.
+ */
+async function directReleaseSourceGates(
+  input: Parameters<typeof executeDeployTransport>[0] & { invocationId: string },
+  measure: <T>(
+    id: ReleaseOrchestrationTiming['id'],
+    action: () => Promise<T>,
+  ) => Promise<T>,
+  executables: TransportExecutables,
+): Promise<DirectSourceGateRun | ReusedSourceGateRun | null> {
+  const sourceGates = partitionReleaseGatesByExecution(
+    input.config.project,
+    input.plan,
+  ).source;
+  const stateRoot = operatorStateRoot({
+    project: input.config.project,
+    operatorStateRoot: input.config.operatorStateRoot,
+  });
+  const prewarm = (signal?: AbortSignal) =>
+    measure('prewarm', () =>
+      prewarmDeployTransport({
+        config: input.config,
+        sha: input.sha,
+        activeSha: input.activeSha,
+        plan: input.plan,
+        executables,
+        ...(signal ? { signal } : {}),
+        ...(input.lineageAnchorSha ? { lineageAnchorSha: input.lineageAnchorSha } : {}),
+      }),
+    );
+  if (sourceGates.length === 0 || input.snapshot || input.artifact) return null;
+  const counted = await countedSourceGateRun({
+    project: input.config.project,
+    projectRoot: input.config.projectRoot,
+    sha: input.sha,
+    plan: input.plan,
+    stateRoot,
+    retiredHandoff: input.retiredHandoff,
+    onTiming: (timing) => input.orchestration.push(timing),
+  });
+  if (counted) {
+    await prewarm();
+    return counted;
+  }
+  return gatesBesidePrewarm(
+    (signal) =>
+      executeDirectSourceGateRun({
+        project: input.config.project,
+        projectRoot: input.config.projectRoot,
+        sha: input.sha,
+        plan: input.plan,
+        stateRoot,
+        runId: `direct-${input.invocationId}`,
+        signal,
+        retiredHandoff: input.retiredHandoff,
+        onTiming: (timing) => input.orchestration.push(timing),
+      }).catch((cause: unknown) => {
+        if (signal.aborted && cause === signal.reason) throw cause;
+        throw new ReleaseInvocationFailure('launcher-not-invoked', cause, undefined, {
+          invocationId: input.invocationId,
+          sha: input.sha,
+          stage: 'candidate',
+        });
+      }),
+    prewarm,
+  );
 }
 
 async function executeDeployTransportInner(
@@ -229,51 +287,7 @@ async function executeDeployTransportInner(
     );
     runId = dispatchRunId;
   } else if (input.mode === 'direct') {
-    const sourceGates = partitionReleaseGatesByExecution(
-      input.config.project,
-      input.plan,
-    ).source;
-    const directGateRun =
-      sourceGates.length > 0 && !input.snapshot && !input.artifact
-        ? await gatesBesidePrewarm(
-            (signal) =>
-              executeDirectSourceGateRun({
-                project: input.config.project,
-                projectRoot: input.config.projectRoot,
-                sha: input.sha,
-                plan: input.plan,
-                signal,
-                retiredHandoff: input.retiredHandoff,
-                onTiming: (timing) => input.orchestration.push(timing),
-              }).catch((cause: unknown) => {
-                if (signal.aborted && cause === signal.reason) throw cause;
-                throw new ReleaseInvocationFailure(
-                  'launcher-not-invoked',
-                  cause,
-                  undefined,
-                  {
-                    invocationId: input.invocationId,
-                    sha: input.sha,
-                    stage: 'candidate',
-                  },
-                );
-              }),
-            (signal) =>
-              measure('prewarm', () =>
-                prewarmDeployTransport({
-                  config: input.config,
-                  sha: input.sha,
-                  activeSha: input.activeSha,
-                  plan: input.plan,
-                  executables,
-                  signal,
-                  ...(input.lineageAnchorSha
-                    ? { lineageAnchorSha: input.lineageAnchorSha }
-                    : {}),
-                }),
-              ),
-          )
-        : null;
+    const directGateRun = await directReleaseSourceGates(input, measure, executables);
     const operatorTiming = buildOperatorTiming(input);
     await measure('artifact', () =>
       preparePortableArtifact({
@@ -286,9 +300,6 @@ async function executeDeployTransportInner(
         ...(input.snapshot ? { snapshot: input.snapshot } : {}),
         ...(input.artifact ? { artifact: input.artifact } : {}),
         ...(input.releaseIntent ? { releaseIntent: input.releaseIntent } : {}),
-        ...(input.predecessorReplacements
-          ? { predecessorReplacements: input.predecessorReplacements }
-          : {}),
         ...(directGateRun
           ? { directGateRun: { run: directGateRun, invocationId: input.invocationId } }
           : {}),
@@ -320,9 +331,6 @@ async function executeDeployTransportInner(
         ...(input.snapshot ? { snapshot: input.snapshot } : {}),
         ...(input.artifact ? { artifact: input.artifact } : {}),
         ...(input.releaseIntent ? { releaseIntent: input.releaseIntent } : {}),
-        ...(input.predecessorReplacements
-          ? { predecessorReplacements: input.predecessorReplacements }
-          : {}),
       }),
     );
     await measure('transport', () => runLocal({ ...input, operatorTiming, executables }));

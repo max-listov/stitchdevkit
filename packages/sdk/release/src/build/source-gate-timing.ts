@@ -11,6 +11,8 @@ export const SourceGateOperationSchema = RunScratchCleanupOperationSchema.extend
     'gate-cache-save',
     'source-digest',
     'tool-identity',
+    'proof-lookup',
+    'proof-record',
     ...RunScratchCleanupOperationSchema.shape.id.options,
   ]),
 });

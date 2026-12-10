@@ -9,16 +9,15 @@ import {
   nextjsRuntimeDoctorCheck,
 } from '../../src/nextjs-runtime-policy.ts';
 import { defineReleaseDeployConfig } from '../src/contract/deploy-config.ts';
-import { defineReleaseProject } from '../src/contract/project.ts';
 import { runPreDeployChecks } from '../src/runner/pre-deploy-check.ts';
+import { boundReleaseProject } from './fixtures/bound-release-project.ts';
 import { portableProject } from './fixtures/portable-project.ts';
 
 const tempRoot = temporaryRoots();
 
 describe('inspectNextjsRuntimePolicy', () => {
-  test('warns on missing route-cache runtimeStatePaths and missing PM2 bun --bun stopExitPolicy', () => {
+  test('warns on missing route-cache runtimeStatePaths', () => {
     const verdict = inspectNextjsRuntimePolicy({
-      supervisorId: 'pm2',
       processes: [
         {
           name: 'web',
@@ -35,15 +34,12 @@ describe('inspectNextjsRuntimePolicy', () => {
     expect(verdict.matchedProcesses).toEqual(['web']);
     expect(verdict.findings.map((finding) => finding.code)).toEqual([
       'missing-route-cache-runtime-state',
-      'missing-bun-stop-exit-policy',
     ]);
     expect(verdict.detail).toContain('packages/frontend/.next/server/route-cache');
-    expect(verdict.detail).toContain('codes: [130, 143]');
   });
 
-  test('detects bun executable with --bun next start and rejects partial stopExitPolicy or prefix collision', () => {
+  test('detects bun executable with --bun next start and rejects prefix collision', () => {
     const verdict = inspectNextjsRuntimePolicy({
-      supervisorId: 'pm2',
       processes: [
         {
           name: 'frontend',
@@ -51,20 +47,17 @@ describe('inspectNextjsRuntimePolicy', () => {
           args: ['--bun', 'next', 'start', '-H', '127.0.0.1'],
           outputs: ['packages/frontend/.next/'],
           runtimeStatePaths: ['packages/frontend/.next/server/route'],
-          stopExitPolicy: { kind: 'signal-exit-code', codes: [130] },
         },
       ],
     });
     expect(verdict.status).toBe('warning');
     expect(verdict.findings.map((finding) => finding.code)).toEqual([
       'missing-route-cache-runtime-state',
-      'missing-bun-stop-exit-policy',
     ]);
   });
 
-  test('passes when route-cache and [143, 130] stopExitPolicy are declared', () => {
+  test('passes when route-cache runtimeStatePaths is declared', () => {
     const verdict = inspectNextjsRuntimePolicy({
-      supervisorId: 'pm2',
       processes: [
         {
           name: 'web',
@@ -77,7 +70,6 @@ describe('inspectNextjsRuntimePolicy', () => {
             './packages/frontend/.next/cache',
             'packages/frontend/.next/server/route-cache/',
           ],
-          stopExitPolicy: { kind: 'signal-exit-code', codes: [143, 130] },
         },
       ],
     });
@@ -85,25 +77,8 @@ describe('inspectNextjsRuntimePolicy', () => {
     expect(verdict.findings).toEqual([]);
   });
 
-  test('does not require PM2 stopExitPolicy under systemd and ignores non-Next.js processes', () => {
-    const systemdVerdict = inspectNextjsRuntimePolicy({
-      supervisorId: 'systemd',
-      processes: [
-        {
-          name: 'web',
-          executable: 'packages/frontend/node_modules/.bin/next',
-          interpreter: '/usr/local/bin/bun',
-          interpreterArgs: ['--bun'],
-          args: ['start'],
-          outputs: ['packages/frontend/.next'],
-          runtimeStatePaths: ['packages/frontend/.next/server/route-cache'],
-        },
-      ],
-    });
-    expect(systemdVerdict.status).toBe('passed');
-
+  test('ignores non-Next.js processes', () => {
     const nonNext = nextjsRuntimeDoctorCheck({
-      supervisorId: 'pm2',
       processes: [
         {
           name: 'api',
@@ -130,13 +105,12 @@ describe('devkit-doctor and release:check Next.js runtime contract integration',
         observation: { enabled: true },
         runtimeManifest: { targets: [], routes: [] },
         hostApps: { enabled: true },
-        processSupervisor: { id: 'pm2' },
+        processSupervisor: { id: 'systemd' },
         processes: [
           {
             name: 'example-web',
             executable: 'packages/frontend/node_modules/.bin/next',
             interpreter: '/usr/local/bin/bun',
-            interpreterArgs: ['--bun'],
             args: ['start'],
             outputs: ['packages/frontend/.next'],
             runtimeStatePaths: ['packages/frontend/.next/cache'],
@@ -153,7 +127,6 @@ describe('devkit-doctor and release:check Next.js runtime contract integration',
       blocking: false,
     });
     expect(check?.detail).toContain('packages/frontend/.next/server/route-cache');
-    expect(check?.detail).toContain('codes: [130, 143]');
 
     await writeFile(
       path.join(root, 'scripts/release/project-config.ts'),
@@ -162,20 +135,18 @@ describe('devkit-doctor and release:check Next.js runtime contract integration',
         observation: { enabled: true },
         runtimeManifest: { targets: [], routes: [] },
         hostApps: { enabled: true },
-        processSupervisor: { id: 'pm2' },
+        processSupervisor: { id: 'systemd' },
         processes: [
           {
             name: 'example-web',
             executable: 'packages/frontend/node_modules/.bin/next',
             interpreter: '/usr/local/bin/bun',
-            interpreterArgs: ['--bun'],
             args: ['start'],
             outputs: ['packages/frontend/.next'],
             runtimeStatePaths: [
               'packages/frontend/.next/cache',
               'packages/frontend/.next/server/route-cache',
             ],
-            stopExitPolicy: { kind: 'signal-exit-code', codes: [130, 143] },
           },
         ],
       };\n`,
@@ -230,7 +201,7 @@ describe('devkit-doctor and release:check Next.js runtime contract integration',
     await git(root, 'commit', '--quiet', '-m', 'init');
 
     const config = defineReleaseDeployConfig({
-      project: defineReleaseProject({
+      project: boundReleaseProject({
         ...portableProject,
         database: undefined,
         runtimeManifest: undefined,
@@ -240,7 +211,6 @@ describe('devkit-doctor and release:check Next.js runtime contract integration',
             cwd: 'packages/frontend',
             executable: 'packages/frontend/node_modules/.bin/next',
             interpreter: '/usr/local/bin/bun',
-            interpreterArgs: ['--bun'],
             args: ['start'],
             outputs: ['packages/frontend/.next'],
             runtimeStatePaths: ['packages/frontend/.next/cache'],
@@ -267,9 +237,6 @@ describe('devkit-doctor and release:check Next.js runtime contract integration',
           line.startsWith('⚠') &&
           line.includes('packages/frontend/.next/server/route-cache'),
       ),
-    ).toBeTrue();
-    expect(
-      lines.some((line) => line.startsWith('⚠') && line.includes('codes: [130, 143]')),
     ).toBeTrue();
   });
 });

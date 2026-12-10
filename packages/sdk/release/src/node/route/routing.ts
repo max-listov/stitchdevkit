@@ -6,6 +6,7 @@ import {
   Sha256HexSchema,
   UtcInstantSchema,
 } from '../../../../src/index.ts';
+import type { ReleaseObservationIdentity } from '../../contract/observation.ts';
 import {
   DeploymentRouteLogInventorySchema,
   type NodeRouteLoggingOwnership,
@@ -39,6 +40,7 @@ import {
   RouteCertificateStatusSchema,
   routeCertificateKey,
 } from './route-tls.ts';
+import type { NodeRouteFragment } from './schema.ts';
 
 const DomainSchema = z.string().regex(/^(?:\*\.)?[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$/);
 const EffectiveListenerSchema = z.strictObject({
@@ -236,6 +238,31 @@ export function createHostRoutingInventoryReader(input: {
   };
 }
 
+/** What the node knows of the routes it sent through its traffic switch. */
+export interface SwitchedRouteEvidence {
+  /** The address the node's switch listens on, `<host>:<port>`. */
+  listen: string;
+  /** The fragments the node installed, as its route registry records them. */
+  installed: readonly NodeRouteFragment[];
+}
+
+const switchedRouteKey = (identity: ReleaseObservationIdentity, routeId: string) =>
+  `${canonicalJson(identity)} ${routeId}`;
+
+/**
+ * A route the node installed to its switch is answered by the switch, so nginx proxying it there
+ * is the route as installed, not a mismatch with the port of its process.
+ */
+function switchedRouteUpstreams(evidence: SwitchedRouteEvidence | undefined) {
+  const switched = new Map<string, string>();
+  if (!evidence) return switched;
+  const origin = new URL(`http://${evidence.listen}`).origin;
+  for (const fragment of evidence.installed)
+    if (new URL(fragment.upstream).origin === origin)
+      switched.set(switchedRouteKey(fragment.identity, fragment.routeId), origin);
+  return switched;
+}
+
 /** Resolve routes only from the trusted installed catalog; callers select no domain or path. */
 export function createCatalogHostRoutingInventoryReader(input: {
   nodeId: z.input<typeof ReleaseNodeIdSchema>;
@@ -246,8 +273,11 @@ export function createCatalogHostRoutingInventoryReader(input: {
   now?: () => Date;
   loggingOwnership?: NodeRouteLoggingOwnership;
   domainPolicies?: readonly NodeRouteDomainPolicy[];
+  /** The routes the node installed and the address of its traffic switch, when it has one. */
+  throughSwitch?: SwitchedRouteEvidence | undefined;
 }) {
   const catalog = HostAppsCatalogSchema.parse(input.catalog);
+  const switched = switchedRouteUpstreams(input.throughSwitch);
   const apps = HostAppsSnapshotSchema.parse(input.apps);
   if (apps.catalogRevision !== catalog.revision) {
     throw new Error('Routing inventory requires the exact host apps catalog revision');
@@ -258,6 +288,10 @@ export function createCatalogHostRoutingInventoryReader(input: {
         schema: 'host-route-declaration/v1',
         deployment: deployment.identity,
         ...route,
+        ...(route.upstream !== undefined &&
+        switched.has(switchedRouteKey(deployment.identity, route.id))
+          ? { upstream: switched.get(switchedRouteKey(deployment.identity, route.id)) }
+          : {}),
         ...(route.serving
           ? { servedDirectory: runtimeRouteDestination(route, deployment.runtimeRoot) }
           : {}),

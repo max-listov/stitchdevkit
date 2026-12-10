@@ -14,7 +14,7 @@ import type { ReleaseProject } from '../contract/project.ts';
 /** The node's exact answer to this process, never grants requested by another process. */
 export function systemdNodeAccess(
   project: ReleaseProject,
-  boot: SystemdManagedBootBinding,
+  boot: Pick<SystemdManagedBootBinding, 'nodeSockets' | 'nodeDirectories'>,
 ) {
   const sockets = resolveNodeSocketPaths({
     declared: boot.nodeSockets ?? [],

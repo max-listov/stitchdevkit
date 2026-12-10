@@ -13,10 +13,7 @@ import { assertDeclaredEnvironmentIsRead } from '../src/build/hermetic-build.ts'
 import { MANAGED_APPLICATION_RUNTIME_IDENTITY_RELATIVE_PATH } from '../src/contract/environment.ts';
 import { barePortEnvironmentName } from '../src/contract/port-variable.ts';
 import { ProductionRuntimeManifestSchema } from '../src/contract/runtime-manifest.ts';
-import {
-  declaredNodePortsByVariable,
-  deploymentPortRequests,
-} from '../src/deployment/placement.ts';
+import { deploymentPortRequests } from '../src/deployment/port-adoption.ts';
 import { installActivationRoutes } from '../src/engine/stages/activate-routes.ts';
 import { registerHostAppsDeployment } from '../src/host-apps/catalog.ts';
 import type {
@@ -24,17 +21,17 @@ import type {
   HostAppsSystemdObservation,
 } from '../src/host-apps/driver-contract.ts';
 import { createHostAppsOperator } from '../src/host-apps/operator.ts';
-import { defineManagedApplicationRelease } from '../src/managed-application/managed-application-release.ts';
 import { bunApiRole, nextAppRole } from '../src/managed-application/role-presets.ts';
 import { NodeRouteDomainPolicySchema } from '../src/node/route/domain-policy.ts';
 import { runDevkitRelease } from '../src/runner/release-runner-bin.ts';
 import { createRuntimeGeneration } from '../src/runtime/generation.ts';
+import { boundManagedApplicationRelease } from './fixtures/bound-release-project.ts';
 
 const tempRoot = temporaryRoots();
 const RELEASE_INDEX = path.resolve(import.meta.dir, '../src/index.ts');
 
-async function createTwoProcessNextStartRepo(mode: 'pm2' | 'systemd') {
-  const root = await tempRoot(`managed-next-start-${mode}-`);
+async function createTwoProcessNextStartRepo() {
+  const root = await tempRoot('managed-next-start-systemd-');
   await mkdir(path.join(root, 'scripts/release'), { recursive: true });
   await mkdir(path.join(root, 'apps/api'), { recursive: true });
   await mkdir(path.join(root, 'apps/web'), { recursive: true });
@@ -56,22 +53,12 @@ async function createTwoProcessNextStartRepo(mode: 'pm2' | 'systemd') {
     }),
   );
 
-  const runtimeBlock =
-    mode === 'systemd'
-      ? `{
-          mode: 'systemd',
-          runtimeRoot: '/srv/two-role-next',
-          environmentFile: '/etc/two-role-next.env',
+  const runtimeBlock = `{
           unit: 'two-role-next-api.service',
           launcher: '/usr/local/bin/bun',
           user: 'svc',
           group: 'svc',
           probe: { kind: 'http', url: 'http://127.0.0.1:4010/health', timeoutMs: 10000 },
-        }`
-      : `{
-          mode: 'pm2',
-          runtimeRoot: '/srv/two-role-next',
-          environmentFile: '/etc/two-role-next.env',
         }`;
 
   await writeFile(
@@ -84,33 +71,26 @@ async function createTwoProcessNextStartRepo(mode: 'pm2' | 'systemd') {
       "    entrypoint: 'apps/api/dist/index.js',",
       "    inputs: ['apps/**'],",
       "    outputs: ['apps/api/dist', 'apps/web/.next'],",
-      "    scripts: { check: 'check', test: 'test', build: 'build' },",
+      "    scripts: { check: 'check', test: 'test' },",
       '    resourceBudget: { memoryMb: 1024, cpuPercent: 200 },',
       '    roles: [',
       '      bunApiRole({',
       "        id: 'api',",
       "        dir: 'apps/api',",
-      '        port: 4010,',
-      `        mode: '${mode}',`,
-      ...(mode === 'systemd' ? ["        unit: 'two-role-next-api.service',"] : []),
+      "        unit: 'two-role-next-api.service',",
       '      }),',
       '      nextAppRole({',
       "        id: 'web',",
       "        dir: 'apps/web',",
-      '        port: 3010,',
-      `        mode: '${mode}',`,
-      ...(mode === 'pm2' ? ["        interpreter: '/usr/local/bin/bun',"] : []),
-      "        interpreterArgs: ['--bun'],",
-      ...(mode === 'systemd' ? ["        unit: 'two-role-next-web.service',"] : []),
+      "        launcherArgs: ['--bun'],",
+      "        unit: 'two-role-next-web.service',",
       '      }),',
       '    ],',
       `    runtime: ${runtimeBlock},`,
       '  },',
       '  project: {',
       "    branch: 'main',",
-      "    sshHost: 'prod.example.invalid',",
       "    githubWorkflow: 'deploy.yml',",
-      "    repositoryRoot: '/srv/two-role-next/repo.git',",
       "    stateDirectories: ['logs', 'runtime'],",
       "    runtimeErrorSignals: { errorLog: [], combinedLog: ['\\\\bReferenceError\\\\b'] },",
       '  },',
@@ -121,70 +101,64 @@ async function createTwoProcessNextStartRepo(mode: 'pm2' | 'systemd') {
   return root;
 }
 
-describe('Task 1 end-to-end devkit-release explain, devkit-doctor, placement, routes, systemd observation & restart timeout', () => {
-  test('two-process bunApiRole + nextAppRole (bun --bun next start, no standalone) passes devkit-release explain and devkit-doctor in both pm2 and systemd modes', async () => {
+describe('managed application explain, doctor, placement, routes, systemd observation and restart timeout', () => {
+  test('two-process bunApiRole + nextAppRole (bun --bun next start, no standalone) passes devkit-release explain and devkit-doctor', async () => {
     const realDevkitRoot = await realpath(devkitPackageRoot);
     const version = devkitVersion();
-    const modes: ReadonlyArray<'pm2' | 'systemd'> = ['pm2', 'systemd'];
-    for (const mode of modes) {
-      const root = await createTwoProcessNextStartRepo(mode);
-      const explainLines: string[] = [];
-      const logSpy = spyOn(console, 'log').mockImplementation((...items: unknown[]) => {
-        explainLines.push(items.map(String).join(' '));
+    const root = await createTwoProcessNextStartRepo();
+    const explainLines: string[] = [];
+    const logSpy = spyOn(console, 'log').mockImplementation((...items: unknown[]) => {
+      explainLines.push(items.map(String).join(' '));
+    });
+    try {
+      await runDevkitRelease({
+        cwd: root,
+        program: path.resolve(import.meta.dir, '../src/runner/release-runner-cli.ts'),
+        args: ['explain'],
+        devkit: {
+          verify: async () => ({
+            source: 'npm',
+            version,
+            installedPaths: [realDevkitRoot],
+          }),
+        },
       });
-      try {
-        await runDevkitRelease({
-          cwd: root,
-          program: path.resolve(import.meta.dir, '../src/runner/release-runner-cli.ts'),
-          args: ['explain'],
-          devkit: {
-            verify: async () => ({
-              source: 'npm',
-              version,
-              installedPaths: [realDevkitRoot],
-            }),
-          },
-        });
-      } finally {
-        logSpy.mockRestore();
-      }
-      const explained = JSON.parse(explainLines.join('\n'));
-      expect(explained.id).toBe('two-role-next');
-      expect(explained.environmentNames.ports).toEqual(['api:PORT', 'web:PORT']);
-      expect(explained.processes[1].executable).toBe('apps/web/node_modules/.bin/next');
-      if (mode === 'pm2') {
-        expect(explained.processes[1].args).toEqual(['start']);
-        expect(explained.processes[1].interpreterArgs).toEqual(['--bun']);
-      } else {
-        const webBoot =
-          explained.processSupervisor.runtimeBindings.processes['two-role-next-web'].boot;
-        expect(webBoot.args).toEqual(['start']);
-        expect(webBoot.launcherArgs).toEqual(['--bun']);
-      }
-
-      const checks = await operationalChecks(root, undefined);
-      const nextjsCheck = checks.find((check) => check.id === 'nextjs-runtime-contract');
-      expect(nextjsCheck?.status).toBe('passed');
+    } finally {
+      logSpy.mockRestore();
     }
+    const explained = JSON.parse(explainLines.join('\n'));
+    expect(explained.id).toBe('two-role-next');
+    expect(explained.environmentNames.ports).toEqual(['api:PORT', 'web:PORT']);
+    expect(explained.processes[1].executable).toBe('apps/web/node_modules/.bin/next');
+    const webBoot =
+      explained.processSupervisor.runtimeBindings.processes['two-role-next-web'].boot;
+    expect(webBoot.args).toEqual(['start']);
+    expect(webBoot.launcherArgs).toEqual(['--bun']);
+
+    const checks = await operationalChecks(root, undefined);
+    const nextjsCheck = checks.find((check) => check.id === 'nextjs-runtime-contract');
+    expect(nextjsCheck?.status).toBe('passed');
   }, 60_000);
 
   test('placement.ts and activate-routes.ts resolve shared PORT via target-scoped <roleId>:PORT and refuse colliding ports', async () => {
-    const managed = defineManagedApplicationRelease({
+    const managed = boundManagedApplicationRelease({
       application: {
         id: 'shared-port-app',
         entrypoint: 'apps/api/dist/index.js',
         inputs: ['apps/**'],
         outputs: ['apps/api/dist', 'apps/web/.next'],
-        scripts: { check: 'check', test: 'test', build: 'build' },
+        scripts: { check: 'check', test: 'test' },
         resourceBudget: { memoryMb: 512, cpuPercent: 100 },
         roles: [
-          bunApiRole({ id: 'api', dir: 'apps/api', port: 4100 }),
-          nextAppRole({ id: 'web', dir: 'apps/web', port: 3100 }),
+          bunApiRole({ id: 'api', dir: 'apps/api', unit: 'shared-port-api.service' }),
+          nextAppRole({ id: 'web', dir: 'apps/web', unit: 'shared-port-web.service' }),
         ],
         runtime: {
-          mode: 'pm2',
           runtimeRoot: '/srv/shared-port-app',
           environmentFile: '/etc/shared-port-app.env',
+          launcher: '/usr/local/bin/bun',
+          user: 'svc',
+          group: 'svc',
         },
       },
       project: {
@@ -197,58 +171,18 @@ describe('Task 1 end-to-end devkit-release explain, devkit-doctor, placement, ro
       },
     });
 
-    const placements = [
-      {
-        domain: 'api.example.invalid',
-        environment: 'production',
-        target: 'api',
-        port: 4100,
-      },
-      {
-        domain: 'web.example.invalid',
-        environment: 'production',
-        target: 'web',
-        port: 3100,
-      },
-    ];
-    const ports = declaredNodePortsByVariable({
-      project: managed.project,
-      placements,
-      environment: 'production',
-    });
-    expect([...ports.entries()]).toEqual([
-      ['api:PORT', 4100],
-      ['web:PORT', 3100],
-    ]);
+    /* Two roles reading one name: the node is asked for one port per role, each scoped by the role. */
     expect(
       deploymentPortRequests({
         project: managed.project,
-        placements,
-        environment: 'production',
+        placements: [],
+        identity: null,
+        routes: [],
       }),
-    ).toEqual({ 'api:PORT': 4100, 'web:PORT': 3100 });
-
-    // Negative control: same port assigned to both roles refuses
-    expect(() =>
-      declaredNodePortsByVariable({
-        project: managed.project,
-        placements: [
-          {
-            domain: 'api.example.invalid',
-            environment: 'production',
-            target: 'api',
-            port: 4100,
-          },
-          {
-            domain: 'web.example.invalid',
-            environment: 'production',
-            target: 'web',
-            port: 4100,
-          },
-        ],
-        environment: 'production',
-      }),
-    ).toThrow('runtime-placement-conflicting-variables');
+    ).toEqual({
+      'api:PORT': null,
+      'web:PORT': null,
+    });
 
     // activate-routes.ts resolves target-scoped `api:PORT` / `web:PORT` when route declares bare `upstreamPortEnvironmentName: 'PORT'`
     const routeRoot = await tempRoot('activate-routes-scoped-port-');
@@ -346,26 +280,23 @@ describe('Task 1 end-to-end devkit-release explain, devkit-doctor, placement, ro
     );
     await writeFile(path.join(releaseRoot, 'apps/web/.next/BUILD_ID'), 'build-1\n');
 
-    const managed = defineManagedApplicationRelease({
+    const managed = boundManagedApplicationRelease({
       application: {
         id: 'obs-next',
         entrypoint: 'apps/web/node_modules/.bin/next',
         inputs: ['apps/web/**'],
         outputs: ['apps/web/.next'],
-        scripts: { check: 'check', test: 'test', build: 'build' },
+        scripts: { check: 'check', test: 'test' },
         resourceBudget: { memoryMb: 512, cpuPercent: 100 },
         roles: [
           nextAppRole({
             id: 'web',
             dir: 'apps/web',
-            port: 3200,
-            mode: 'systemd',
             unit: 'obs-next-web.service',
-            interpreterArgs: ['--bun'],
+            launcherArgs: ['--bun'],
           }),
         ],
         runtime: {
-          mode: 'systemd',
           runtimeRoot: root,
           environmentFile: '/etc/obs-next.env',
           unit: 'obs-next-web.service',

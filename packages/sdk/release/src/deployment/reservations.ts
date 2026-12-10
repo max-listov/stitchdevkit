@@ -17,6 +17,8 @@ import {
   readDeploymentReservations,
   writeDeploymentReservationRegistryUnderLock,
 } from './reservation-registry.ts';
+import { standbyReservationKey } from './standby-reservation.ts';
+import { deploymentPortInTheWay, nodeTakenPorts } from './taken-ports.ts';
 
 /**
  * Reserve at deployment creation, not at process start.
@@ -43,6 +45,151 @@ type ReservationDecision<T> = {
   registry: DeploymentReservationRegistry;
 };
 
+type PortSearch =
+  | { port: number; outcome: 'free' | 'not-probed' }
+  | { port: null; occupied: number[] };
+
+/**
+ * The first port of the range nobody holds (`nodeTakenPorts`: no reservation, a standby port
+ * included, no runtime lease, no external occupant, no quarantine) and, when the request probes,
+ * nothing listening on it.
+ *
+ * The probe decides, it does not merely get written down. Recording `occupied` on a port and
+ * handing that port out anyway is how a foreign listener became a started run: the neighbouring
+ * `acquireRuntimePortLease` has always skipped an occupied port.
+ */
+async function firstFreePort(
+  range: { from: number; to: number },
+  taken: ReadonlySet<number>,
+  probe: PortReservationRequest['probe'],
+): Promise<PortSearch> {
+  const occupied: number[] = [];
+  for (let candidate = range.from; candidate <= range.to; candidate += 1) {
+    if (taken.has(candidate)) continue;
+    if (!probe) return { port: candidate, outcome: 'not-probed' };
+    // tolerates: a probe that cannot answer; the port is read as occupied, which only withholds a port and never grants one.
+    const probed: 'free' | 'occupied' = await probe(candidate).catch(() => 'occupied');
+    if (probed === 'free') return { port: candidate, outcome: probed };
+    occupied.push(candidate);
+  }
+  return { port: null, occupied };
+}
+
+function unavailable(
+  search: { occupied: number[] },
+  range: { from: number; to: number },
+): Extract<
+  DeploymentReservationOutcome,
+  { status: 'port-occupied' | 'range-exhausted' }
+> {
+  return search.occupied.length > 0
+    ? { status: 'port-occupied', ports: search.occupied }
+    : { status: 'range-exhausted', range };
+}
+
+/** Every port of the registry somebody holds, as `nodeTakenPorts` reads it. */
+function takenPorts(
+  registry: DeploymentReservationRegistry,
+  nowMs: number,
+  quarantineMs: number,
+): ReadonlySet<number> {
+  return new Set(nodeTakenPorts(registry, nowMs, quarantineMs).keys());
+}
+
+export type StandbyReservationOutcome =
+  | { status: 'reserved'; standby: DeploymentReservation }
+  | Exclude<DeploymentReservationOutcome, { status: 'reserved' }>
+  | { status: 'refused'; reason: 'standby-key-declared'; detail: string };
+
+/**
+ * The standby port of a reservation whose role the node serves through its traffic switch: a
+ * second port from the same range, beside the one the reservation holds however it was placed
+ * (issued, imported or fixed by the passport), filed as a reservation of its own under the role's
+ * standby key (`standby-reservation.ts`). A role that has one keeps it, renewed with the role's
+ * time to live.
+ *
+ * `declared` is every port name the deployment declares. A name among them that is the standby key
+ * is not this writer's, whatever the registry holds under it: a release before DevKit 0.310.0 could
+ * declare it, and the port it holds is the port a role of that release listens on. That is refused
+ * by name rather than taken as the standby port.
+ */
+export async function decideStandbyPort(
+  input: Pick<
+    PortReservationRequest,
+    'identity' | 'variable' | 'range' | 'quarantineMs' | 'probe' | 'now'
+  > & { declared: readonly string[] },
+  registry: DeploymentReservationRegistry,
+): Promise<ReservationDecision<StandbyReservationOutcome>> {
+  const key = canonicalJson(input.identity);
+  const own = (variable: string) =>
+    registry.reservations.find(
+      (entry) => canonicalJson(entry.identity) === key && entry.variable === variable,
+    );
+  const role = own(input.variable);
+  if (!role)
+    throw new Error(
+      `deployment-standby-without-reservation: ${input.variable} holds no port to stand beside`,
+    );
+  const standbyKey = standbyReservationKey(input.variable);
+  if (input.declared.includes(standbyKey))
+    return {
+      registry,
+      outcome: {
+        status: 'refused',
+        reason: 'standby-key-declared',
+        detail: `${standbyKey} is declared by this deployment as a port of its own, and the node files the standby port of ${input.variable} under that name; rename the port or its target, because names under devkit-standby are the node's`,
+      },
+    };
+  const existing = own(standbyKey);
+  if (existing) {
+    if (existing.profile === role.profile && existing.expiresAt === role.expiresAt)
+      return { registry, outcome: { status: 'reserved', standby: existing } };
+    const renewed = DeploymentReservationSchema.parse({
+      ...existing,
+      profile: role.profile,
+      expiresAt: role.expiresAt,
+    });
+    return {
+      outcome: { status: 'reserved', standby: renewed },
+      registry: DeploymentReservationRegistrySchema.parse({
+        ...registry,
+        revision: registry.revision + 1,
+        reservations: registry.reservations.map((entry) =>
+          entry === existing ? renewed : entry,
+        ),
+      }),
+    };
+  }
+  const range = input.range ?? registry.range;
+  const now = (input.now ?? (() => new Date()))();
+  const search = await firstFreePort(
+    range,
+    takenPorts(registry, now.getTime(), input.quarantineMs ?? registry.quarantineMs),
+    input.probe,
+  );
+  if (search.port === null) return { registry, outcome: unavailable(search, range) };
+  /* The standby port belongs to the role: it expires, is released and is quarantined with it. */
+  const standby = DeploymentReservationSchema.parse({
+    identity: role.identity,
+    variable: standbyKey,
+    port: search.port,
+    assignedAt: now.toISOString(),
+    probe: { outcome: search.outcome, observedAt: now.toISOString() },
+    profile: role.profile,
+    expiresAt: role.expiresAt,
+  });
+  return {
+    outcome: { status: 'reserved', standby },
+    registry: DeploymentReservationRegistrySchema.parse({
+      ...registry,
+      revision: registry.revision + 1,
+      reservations: [...registry.reservations, standby].sort(
+        (left, right) => left.port - right.port,
+      ),
+    }),
+  };
+}
+
 export async function decideDeploymentPort(
   input: PortReservationRequest,
   registry: DeploymentReservationRegistry,
@@ -50,30 +197,38 @@ export async function decideDeploymentPort(
   const now = input.now ?? (() => new Date());
   const range = input.range ?? registry.range;
   const key = canonicalJson(input.identity);
+  const quarantineMs = input.quarantineMs ?? registry.quarantineMs;
+  const nowMs = now().getTime();
+  const quarantined = activePortQuarantines(registry, nowMs, quarantineMs).map(
+    ({ port, releasedAt }) => ({ port, releasedAt }),
+  );
+  const taken = takenPorts(registry, nowMs, quarantineMs);
   const existing = registry.reservations.find(
     (entry) => canonicalJson(entry.identity) === key && entry.variable === input.variable,
   );
   if (existing) {
-    if (existing.expiresAt === null)
-      return { registry, outcome: { status: 'reserved', reservation: existing } };
+    let reservation = existing;
     /*
      * A preview's time to live runs from its latest deployment, not its first: the reservation
      * a release reuses is renewed, or a preview redeployed after its first TTL was retired by
      * the cleanup of the very release that had just deployed it.
      */
-    const renewed = DeploymentReservationSchema.parse({
-      ...existing,
-      expiresAt: new Date(
-        now().getTime() + (input.ttlMs ?? DEFAULT_PREVIEW_TTL_MS),
-      ).toISOString(),
-    });
+    if (existing.expiresAt !== null)
+      reservation = DeploymentReservationSchema.parse({
+        ...reservation,
+        expiresAt: new Date(
+          nowMs + (input.ttlMs ?? DEFAULT_PREVIEW_TTL_MS),
+        ).toISOString(),
+      });
+    if (reservation === existing)
+      return { registry, outcome: { status: 'reserved', reservation: existing } };
     return {
-      outcome: { status: 'reserved', reservation: renewed },
+      outcome: { status: 'reserved', reservation },
       registry: DeploymentReservationRegistrySchema.parse({
         ...registry,
         revision: registry.revision + 1,
         reservations: registry.reservations.map((entry) =>
-          entry === existing ? renewed : entry,
+          entry === existing ? reservation : entry,
         ),
       }),
     };
@@ -95,59 +250,15 @@ export async function decideDeploymentPort(
         outcome: { status: 'exclusive-conflict', holder: holder.identity },
       };
   }
-  const quarantineMs = input.quarantineMs ?? registry.quarantineMs;
-  const nowMs = now().getTime();
-  const held = new Set([
-    ...registry.reservations.map((entry) => entry.port),
-    ...registry.runtimeLeases.map((entry) => entry.port),
-    /* An external occupant owns its port as firmly as a deployment owns one. */
-    ...registry.occupants.map((entry) => entry.port),
-  ]);
-  const quarantined = activePortQuarantines(registry, nowMs, quarantineMs).map(
-    ({ port, releasedAt }) => ({ port, releasedAt }),
-  );
-  const serving = new Set(quarantined.map((entry) => entry.port));
-  /*
-   * The probe decides, it does not merely get written down. Recording `occupied`
-   * on a port and handing that port out anyway is how a foreign listener became a
-   * started run: the neighbouring `acquireRuntimePortLease` has always skipped an
-   * occupied port, and this function only differed by forgetting to.
-   */
-  let port: number | null = null;
-  let outcome: 'free' | 'occupied' | 'not-probed' = 'not-probed';
-  const occupied: number[] = [];
-  for (let candidate = range.from; candidate <= range.to; candidate += 1) {
-    if (held.has(candidate) || serving.has(candidate)) continue;
-    if (input.probe) {
-      // tolerates: a probe that cannot answer; the port is read as occupied, which only withholds a port and never grants one.
-      const probed: 'free' | 'occupied' = await input
-        .probe(candidate)
-        .catch(() => 'occupied');
-      if (probed !== 'free') {
-        occupied.push(candidate);
-        continue;
-      }
-      outcome = probed;
-    }
-    port = candidate;
-    break;
-  }
-  if (port === null) {
-    return {
-      registry,
-      outcome:
-        occupied.length > 0
-          ? { status: 'port-occupied', ports: occupied }
-          : { status: 'range-exhausted', range },
-    };
-  }
+  const search = await firstFreePort(range, taken, input.probe);
+  if (search.port === null) return { registry, outcome: unavailable(search, range) };
   const profile = input.profile ?? 'production';
   const reservation = DeploymentReservationSchema.parse({
     identity: input.identity,
     variable: input.variable,
-    port,
+    port: search.port,
     assignedAt: now().toISOString(),
-    probe: { outcome, observedAt: now().toISOString() },
+    probe: { outcome: search.outcome, observedAt: now().toISOString() },
     profile,
     expiresAt:
       profile === 'preview'
@@ -175,6 +286,7 @@ type DeploymentReservationImportOutcome =
       reason:
         | 'port-owned-by-another-deployment'
         | 'port-held-by-occupant'
+        | 'port-is-a-standby-port'
         | 'variable-conflict';
       detail: string;
     };
@@ -224,34 +336,51 @@ type PortImportRequest = {
   now?: () => Date;
 };
 
+function describeIdentity(identity: ReleaseObservationIdentity): string {
+  return `${identity.projectId}/${identity.deploymentId}/${identity.environment}`;
+}
+
 function inspectDeploymentReservationImport(
   input: PortImportRequest,
   registry: DeploymentReservationRegistry,
 ): DeploymentReservationImportOutcome | null {
   const key = canonicalJson(input.identity);
-  const holder = registry.reservations.find(
-    (entry) => entry.port === input.port && canonicalJson(entry.identity) !== key,
-  );
-  if (holder) {
-    return {
-      status: 'refused',
-      reason: 'port-owned-by-another-deployment',
-      detail: `port ${input.port} is held by ${holder.identity.projectId}/${holder.identity.deploymentId}/${holder.identity.environment}`,
-    };
-  }
+  const now = (input.now ?? (() => new Date()))();
   /*
-   * An external occupant holds its port as firmly as a deployment holds one, and
-   * until now only the allocator knew that: import walked past it, so a product
-   * that declared a port somebody else had already been declared on would have had
-   * it filed to two owners. Refused by the occupant's name, because the reader of
-   * this message needs to know who to talk to.
+   * An external occupant holds its port as firmly as a deployment holds one, so it is refused by
+   * the occupant's name: the reader of this message needs to know who to talk to. A standby port
+   * and another variable of the same deployment are refused too: two roles of one deployment
+   * cannot share a port, and a role's candidate listens on its standby port during every release
+   * through the switch.
    */
-  const occupant = registry.occupants.find((entry) => entry.port === input.port);
-  if (occupant) {
+  const holder = deploymentPortInTheWay(
+    nodeTakenPorts(registry, now.getTime()),
+    input.port,
+    input,
+  );
+  if (holder?.kind === 'occupant')
     return {
       status: 'refused',
       reason: 'port-held-by-occupant',
-      detail: `port ${input.port} is held by ${occupant.name}, which was declared on this node as an external occupant`,
+      detail: `port ${input.port} is held by ${holder.occupant.name}, which was declared on this node as an external occupant`,
+    };
+  if (holder?.kind === 'standby')
+    return {
+      status: 'refused',
+      reason: 'port-is-a-standby-port',
+      detail: `port ${input.port} is the standby port ${holder.reservation.variable} of ${describeIdentity(holder.reservation.identity)}, where its candidate listens during a release through the traffic switch`,
+    };
+  if (holder) {
+    if (canonicalJson(holder.reservation.identity) === key)
+      return {
+        status: 'refused',
+        reason: 'variable-conflict',
+        detail: `port ${input.port} is already held by ${holder.reservation.variable} of this deployment`,
+      };
+    return {
+      status: 'refused',
+      reason: 'port-owned-by-another-deployment',
+      detail: `port ${input.port} is held by ${describeIdentity(holder.reservation.identity)}`,
     };
   }
   const existing = registry.reservations.find(
@@ -270,7 +399,7 @@ function inspectDeploymentReservationImport(
   return null;
 }
 
-export function decideDeploymentPortImport(
+function decideDeploymentPortImport(
   input: PortImportRequest,
   registry: DeploymentReservationRegistry,
 ): ReservationDecision<DeploymentReservationImportOutcome> {
@@ -300,29 +429,43 @@ export function decideDeploymentPortImport(
   };
 }
 
-/** A new deployment has to acquire the port; a serving import already owns it. */
-export function decideInstallationPort(
+/**
+ * A deployment the registry does not hold yet, already served on a port, files that port.
+ *
+ * Ports do not change under a running product: the first release of such a deployment adopts the
+ * port its passport site or the node's current route already serves it on, if the port is free or
+ * already this deployment's. A port another deployment, an external occupant or a runtime lease
+ * holds, or one still in quarantine, is refused by the holder's name; so is a port another variable
+ * of this same deployment holds, because two roles on one port is the second one failing to bind.
+ * A new port is never issued in its place.
+ */
+export function decideAdoptedPort(
   input: PortImportRequest,
   registry: DeploymentReservationRegistry,
-) {
-  const { port, variable } = input;
+): ReservationDecision<DeploymentReservationImportOutcome> {
+  const { port } = input;
   const now = (input.now ?? (() => new Date()))();
   const lease = registry.runtimeLeases.find((entry) => entry.port === port);
   if (lease)
-    throw new Error(
-      `deployment-install-plan-changed: port ${port} is held by a runtime lease`,
-    );
-  if (activePortQuarantines(registry, now.getTime()).some((entry) => entry.port === port))
-    throw new Error(`deployment-install-plan-changed: port ${port} is quarantined`);
-  const otherVariable = registry.reservations.find(
-    (entry) =>
-      entry.port === port &&
-      entry.variable !== variable &&
-      canonicalJson(entry.identity) === canonicalJson(input.identity),
+    return {
+      registry,
+      outcome: {
+        status: 'refused',
+        reason: 'port-owned-by-another-deployment',
+        detail: `port ${port} is held by the runtime lease ${lease.leaseId} of ${lease.definitionId}`,
+      },
+    };
+  const quarantine = activePortQuarantines(registry, now.getTime()).find(
+    (entry) => entry.port === port,
   );
-  if (otherVariable)
-    throw new Error(
-      `deployment-install-plan-changed: port ${port} is already bound to ${otherVariable.variable}`,
-    );
+  if (quarantine)
+    return {
+      registry,
+      outcome: {
+        status: 'refused',
+        reason: 'port-owned-by-another-deployment',
+        detail: `port ${port} was released at ${quarantine.releasedAt} and is quarantined until ${quarantine.until}, for whoever was served on it`,
+      },
+    };
   return decideDeploymentPortImport({ ...input, now: () => now }, registry);
 }

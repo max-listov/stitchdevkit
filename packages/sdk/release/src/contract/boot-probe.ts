@@ -57,6 +57,66 @@ export const ManagedBootProbeSchema = z.union([
 ]);
 export type ManagedBootProbe = z.infer<typeof ManagedBootProbeSchema>;
 
+/**
+ * The third form, a role's own: the path its HTTP listener answers on, and nothing about where.
+ * The port is not the repository's to write — the node issues it to the role, by the name the role
+ * reads it from — so a declaration names the path and the release completes the address once the
+ * issued port is known (`addressBootProbe`). A URL with a port in it is the first form, kept for
+ * the lower level that knows its address; a preset writes this one.
+ */
+const HealthJsonPrimitiveSchema = z.union([
+  z.string(),
+  z.number(),
+  z.boolean(),
+  z.null(),
+]);
+
+const RoleHttpBootProbeSchema = z.strictObject({
+  kind: z.literal('http'),
+  path: z.string().startsWith('/').max(2_048),
+  timeoutMs: BootProbeTimeoutSchema,
+  json: z.record(z.string().min(1), HealthJsonPrimitiveSchema).optional(),
+});
+export type RoleHttpBootProbe = z.infer<typeof RoleHttpBootProbeSchema>;
+
+/** What a declaration may write: an addressed probe, or a role's path the release addresses. */
+export const DeclaredBootProbeSchema = z.union([
+  HttpBootProbeSchema,
+  ApplicationStateBootProbeSchema,
+  RoleHttpBootProbeSchema,
+  ShortHttpBootProbeSchema,
+]);
+export type DeclaredBootProbe = z.infer<typeof DeclaredBootProbeSchema>;
+
+/** Whether a declared probe is a role's path, still waiting for the port the node issues. */
+export function isRoleHttpBootProbe(
+  probe: DeclaredBootProbe | { url: string; timeoutMs: number },
+): probe is RoleHttpBootProbe {
+  return 'path' in probe;
+}
+
+/**
+ * A declared probe with its address completed: a role's path on the loopback port the node issued
+ * the role. The one place that address is made, for the unit a node keeps and the probe a release
+ * runs, so the two cannot ask different ports. A role's path with no issued port is refused by
+ * name: a release that guessed one would prove some other listener.
+ */
+export function addressBootProbe(
+  probe: DeclaredBootProbe | { url: string; timeoutMs: number },
+  issued: { process: string; variable: string | null; port: string | undefined },
+): ManagedBootProbe {
+  if (!isRoleHttpBootProbe(probe)) return normalizeManagedBootProbe(probe);
+  if (issued.variable === null || issued.port === undefined)
+    throw new Error(
+      `role-port-unissued: ${issued.process} answers its readiness on ${probe.path} of the port the node issues it${issued.variable === null ? ', and it reads no port' : ` in ${issued.variable}`}, and this release holds no issued port for it. The node issues ports from its state (host-apps-profile.json or --node-state-root); a release without one cannot address the role`,
+    );
+  return ManagedBootProbeSchema.parse({
+    kind: 'http',
+    url: `http://127.0.0.1:${issued.port}${probe.path}`,
+    timeoutMs: probe.timeoutMs,
+  });
+}
+
 /** One place turns a declared probe into the discriminated form used downstream. */
 export function normalizeManagedBootProbe(
   probe: ManagedBootProbe | { url: string; timeoutMs: number },

@@ -2,13 +2,13 @@ import { expect, test } from 'bun:test';
 import { cp, mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { resolveReleaseCommand } from '../src/contract/environment.ts';
-import { defineReleaseProject } from '../src/contract/project.ts';
 import { STAGE_COMMAND_CEILING_MS } from '../src/engine/command.ts';
 import { runCommandWithWitness } from '../src/engine/command-satisfaction.ts';
 import { saveGateCaches } from '../src/engine/gate-cache.ts';
 import { createReleaseLayout } from '../src/engine/layout.ts';
 import { ReleaseOptionsSchema } from '../src/engine/options-schema.ts';
 import { gateReleaseSources } from '../src/engine/stages/prepare-source-gates.ts';
+import { boundReleaseProject } from './fixtures/bound-release-project.ts';
 import { createReleaseFixture } from './project-fixture.ts';
 
 test('actual gate-cache restoration revokes a prior successful generate witness', async () => {
@@ -22,7 +22,7 @@ test('actual gate-cache restoration revokes a prior successful generate witness'
       `await Bun.write('generated.txt','fresh'); await Bun.write(${JSON.stringify(counter)},(await Bun.file(${JSON.stringify(counter)}).text())+'run\\n');`,
     ],
   };
-  const project = defineReleaseProject({
+  const project = boundReleaseProject({
     ...f.project,
     stateDirectories: [...f.project.stateDirectories, 'gate-cache'],
     commands: { ...f.project.commands, generate },

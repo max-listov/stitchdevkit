@@ -200,9 +200,9 @@ describe('createDesktopDevControl lifecycle and 3-state status reporting', () =>
       otherVariants: [{ productName: 'Studio Prod', bundleId: 'com.example.studio' }],
       restartGate: { sealDirectory: path.join(root, 'seals') },
       manager: {
-        kind: 'pm2',
-        name: 'studio-dev',
-        configFile: path.join(root, 'ecosystem.config.cjs'),
+        kind: 'launchd',
+        label: 'com.example.studio.dev',
+        plistPath: path.join(root, 'com.example.studio.dev.plist'),
       },
       inspectRuntime: (appPid) => `runtime-for-${appPid}`,
       siblingApps: () => ['Companion pid 555'],
@@ -215,13 +215,13 @@ describe('createDesktopDevControl lifecycle and 3-state status reporting', () =>
     let persistedCount = 0;
 
     const fakeManager: DesktopDevManagerDriver = {
-      kind: 'pm2',
-      name: 'studio-dev',
+      kind: 'launchd',
+      name: 'com.example.studio.dev',
       status: async () => ({
-        kind: 'pm2',
+        kind: 'launchd',
         online,
         pid: online ? 100 : null,
-        summary: online ? 'studio-dev online (pid 100)' : 'down',
+        summary: online ? 'gui/501/com.example.studio.dev online (pid 100)' : 'unloaded',
       }),
       restart: async () => {
         const wasOnline = online;
@@ -353,13 +353,13 @@ describe('createDesktopDevControl lifecycle and 3-state status reporting', () =>
         manager: {
           ...fakeManager,
           status: async () => ({
-            kind: 'pm2',
+            kind: 'launchd',
             online: false,
             pid: null,
-            summary: 'down',
+            summary: 'unloaded',
           }),
           restart: async () => {
-            throw new Error('pm2 daemon unreachable');
+            throw new Error('launchd domain unreachable');
           },
         },
         appPids: async () => [888],
@@ -377,8 +377,8 @@ describe('createDesktopDevControl lifecycle and 3-state status reporting', () =>
         log: () => undefined,
       },
     });
-    await expect(throwingControl.restart()).rejects.toThrow('pm2 daemon unreachable');
-    await expect(throwingControl.up()).rejects.toThrow('pm2 daemon unreachable');
+    await expect(throwingControl.restart()).rejects.toThrow('launchd domain unreachable');
+    await expect(throwingControl.up()).rejects.toThrow('launchd domain unreachable');
     expect(sealEvents).toEqual(['seal:7777', 'lift:7777', 'seal:7777', 'lift:7777']);
 
     // When passGate does not place a seal (force: true or no-app), neither success nor failure nor stop lifts a seal.
@@ -392,10 +392,10 @@ describe('createDesktopDevControl lifecycle and 3-state status reporting', () =>
         manager: {
           ...fakeManager,
           status: async () => ({
-            kind: 'pm2',
+            kind: 'launchd',
             online: false,
             pid: null,
-            summary: 'down',
+            summary: 'unloaded',
           }),
           restart: async () => {
             if (unsealedRestartThrows) throw new Error('restart failed unsealed');

@@ -22,20 +22,16 @@ const scratch = await tempRoot('resource-probe-');
 async function releaseConfig() {
   const { defineReleaseDeployConfig, defineReleaseProject } =
     await load('release/src/index.js');
-  const { createBunRuntimeAdapter, createPm2Supervisor } = await load(
+  const { createBunRuntimeAdapter, createSystemdSupervisor } = await load(
     'release/src/adapters/index.js',
   );
   const projectRoot = path.join(scratch, 'project');
   await mkdir(projectRoot);
   await writeFile(path.join(projectRoot, 'runner.ts'), "console.log('runner');\n");
-  const project = defineReleaseProject({
+  const repository = defineReleaseProject({
     id: 'resource-probe',
     branch: 'main',
-    sshHost: 'production-host',
     githubWorkflow: 'deploy.yml',
-    repositoryRoot: '/srv/resource-probe/repository.git',
-    runtimeRoot: path.join(scratch, 'runtime'),
-    environmentFile: '/etc/resource-probe/environment',
     environmentLink: '.env',
     verificationReportFile: 'runtime/last-release-verification.json',
     attemptReportFile: 'runtime/last-release-attempt.json',
@@ -47,7 +43,11 @@ async function releaseConfig() {
       packageFile: 'package.json',
       lockfile: 'bun.lock',
     }),
-    processSupervisor: createPm2Supervisor({}),
+    processSupervisor: createSystemdSupervisor({
+      processes: {
+        'resource-probe-api': { unit: 'resource-probe-api.service' },
+      },
+    }),
     commands: {
       gates: { executable: 'bun', args: ['run', 'gates'] },
       install: { executable: 'bun', args: ['install', '--frozen-lockfile'] },
@@ -58,7 +58,7 @@ async function releaseConfig() {
     buildCaches: [],
     candidate: { ttlSeconds: 86_400, identityFiles: ['package.json'] },
     impact: { ignoredPaths: ['docs/**'] },
-    runtimeErrorSignals: { errorLog: ['Error'], combinedLog: ['Error'] },
+    runtimeErrorSignals: { errorLog: [], combinedLog: ['Error'] },
     processes: [
       {
         name: 'resource-probe-api',
@@ -81,6 +81,14 @@ async function releaseConfig() {
       },
     },
   });
+  /* The node's answer, written here: the builder stages under the root the node will use. */
+  const project = {
+    ...repository,
+    sshHost: 'production-host',
+    repositoryRoot: '/srv/resource-probe/repo.git',
+    runtimeRoot: path.join(scratch, 'runtime'),
+    environmentFile: '/etc/resource-probe/environment',
+  };
   return defineReleaseDeployConfig({
     project,
     projectRoot,

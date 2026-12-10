@@ -51,6 +51,26 @@ async function resolveDeclaredBuildData(
   return { snapshots, names };
 }
 
+export interface StableBuildExecutionHook {
+  buildRoot: string;
+  transferOutputs: () => Promise<void>;
+}
+
+async function assertCleanTrackedFiles(root: string): Promise<void> {
+  const dirty = (
+    await runStageCommand({
+      command: 'git',
+      args: ['status', '--porcelain', '--untracked-files=no'],
+      cwd: root,
+      pathPolicy: 'bounded-system',
+      descendants: 'terminate-after-leader',
+      timeoutMs: STAGE_QUERY_TIMEOUT_MS,
+      output: { capture: { maxBytes: STAGE_OUTPUT_MAX_BYTES }, exit: 'require-zero' },
+    })
+  ).stdout;
+  if (dirty) throw new Error(`Release build changed tracked files:\n${dirty}`);
+}
+
 export async function executePreparedBuild(
   options: ReleaseOptions,
   layout: ReleaseLayout,
@@ -59,6 +79,7 @@ export async function executePreparedBuild(
   reusedOutputBindings: ReusedOutputBindingMap,
   /** `prebuilt`: the commands already ran on this tree in a prewarm; resolve and check, run nothing. */
   commands: 'run' | 'prebuilt' = 'run',
+  stableBuild?: StableBuildExecutionHook,
 ) {
   await verifyPreparedReleaseArtifact(options, layout.releaseRoot);
   const declaredBatches = options.releaseArtifact
@@ -92,12 +113,16 @@ export async function executePreparedBuild(
     building: declaredBatches.length > 0,
   });
   await runReleaseBuildWaves({
-    root: layout.releaseRoot,
+    root: stableBuild?.buildRoot ?? layout.releaseRoot,
     batches: buildBatches,
     environment: buildEnvironment,
     buildMode,
     wrapper: bounds.wrapper,
   });
+  if (commands === 'run' && stableBuild) {
+    await assertCleanTrackedFiles(stableBuild.buildRoot);
+    await stableBuild.transferOutputs();
+  }
 
   const built = options.plan ? new Set(builtOutputsOf(options.plan)) : null;
   if (commands === 'run')
@@ -126,17 +151,6 @@ export async function executePreparedBuild(
         }),
     });
 
-  const dirty = (
-    await runStageCommand({
-      command: 'git',
-      args: ['status', '--porcelain', '--untracked-files=no'],
-      cwd: layout.releaseRoot,
-      pathPolicy: 'bounded-system',
-      descendants: 'terminate-after-leader',
-      timeoutMs: STAGE_QUERY_TIMEOUT_MS,
-      output: { capture: { maxBytes: STAGE_OUTPUT_MAX_BYTES }, exit: 'require-zero' },
-    })
-  ).stdout;
-  if (dirty) throw new Error(`Release build changed tracked files:\n${dirty}`);
+  await assertCleanTrackedFiles(layout.releaseRoot);
   return { buildMode, bounds, suppliedBuildData, releaseEnvironment };
 }

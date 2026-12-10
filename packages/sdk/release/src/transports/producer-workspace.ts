@@ -4,7 +4,7 @@ import { orNullWhenAbsent, restoreDevkitArchive } from '../../../src/index.ts';
 import { runDisposableInstall } from '../build/managed-install.ts';
 import { sourceBenchProject } from '../build/source-install.ts';
 import { resolveReleaseCommand } from '../contract/environment.ts';
-import type { ReleaseProject } from '../contract/project.ts';
+import type { RepositoryReleaseProject } from '../contract/project.ts';
 import { clearedRetiredHandoffEnvironment } from '../deployment/retired-handoff.ts';
 import {
   REPOSITORY_CONTENT_MAX_BYTES,
@@ -144,7 +144,7 @@ export async function checkoutExactCommit(input: {
  * way the node does, or its verdict is about a different tree.
  */
 export async function installAndGenerate(input: {
-  project: ReleaseProject;
+  project: RepositoryReleaseProject;
   projectRoot: string;
   workspace: string;
   /** The state names of the candidate's own root (`gateStateEnvironment`), which its gates get too. */

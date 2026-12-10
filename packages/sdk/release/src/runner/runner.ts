@@ -4,6 +4,7 @@ import {
 } from '../artifact/launcher-refusal.ts';
 import type { ReleaseProject } from '../contract/project.ts';
 import { ReleaseCommandSchema } from '../engine/schema-core.ts';
+import { withReleaseUmask } from './release-umask.ts';
 import type { RunnerCommand, RunnerContext } from './runner-command.ts';
 import { runGate } from './runner-gate.ts';
 import { runGc } from './runner-gc.ts';
@@ -46,12 +47,14 @@ export async function runReleaseEngineCli(
       Object.hasOwn(INSPECTION_COMMANDS, args[0])
         ? await projectWithNodeRuntimeRoot(project)
         : project;
-    await (command ?? runReleaseCommand)({
-      project: inspectedProject,
-      projectRoot,
-      args,
-      capabilities,
-    });
+    await withReleaseUmask(() =>
+      (command ?? runReleaseCommand)({
+        project: inspectedProject,
+        projectRoot,
+        args,
+        capabilities,
+      }),
+    );
   } catch (error) {
     /*
      * A run its launcher started, refused before the engine admitted it, has no attempt to say

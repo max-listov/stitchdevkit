@@ -2,7 +2,7 @@
 
 import path from 'node:path';
 import { z } from 'zod';
-import { nodeTargetRoot } from '../../../../src/node-target-root.ts';
+import { nodeTargetRoot, underNodeRoot } from '../../../../src/node-target-root.ts';
 import { declareConsumerUpdateAuthority } from '../../consumer-update/authority-declare.ts';
 import { CONSUMER_UPDATE_AUTHORITY_SERVICE } from '../../consumer-update/authority-policy.ts';
 import { hostAppsPlatformPaths } from '../../host-apps/paths.ts';
@@ -250,10 +250,7 @@ export async function runNodeServiceDeclare(input: {
   const serviceRoot = platformPaths.serviceRoot;
   const descriptorPath = nodeObservationDescriptorFileIn(serviceRoot);
   const declarationPath = nodeObservationDeclarationFileIn(serviceRoot);
-  const nodeConfigFile =
-    targetRoot === '/'
-      ? declared.nodeConfigFile
-      : path.join(path.resolve(targetRoot), declared.nodeConfigFile.slice(1));
+  const nodeConfigFile = underNodeRoot(path.resolve(targetRoot), declared.nodeConfigFile);
   const declaration = nodeObservationDeclaration({
     descriptorPath,
     /*

@@ -11,13 +11,25 @@ import { ManagedApplicationRuntimePassportSchema } from './managed-application-r
 import { ManagedLogLifecycleEvidenceSchema } from './managed-log-lifecycle.ts';
 import { ReleaseObservationIdentitySchema } from './observation.ts';
 import { PlacementNotApplicableSchema } from './placement-applicability.ts';
+import { isReservedInfrastructureName } from './reserved-names.ts';
 import { DeploymentRouteRoleSchema, RuntimeRouteSchema } from './routing.ts';
 import { RuntimeCheckReferencesSchema } from './runtime-check-reference.ts';
 import { StaticServingSchema } from './static-site-contract.ts';
 import { StopTimeoutMsSchema } from './stop-timeout.ts';
 import { SystemdManagedPolicySchema } from './systemd-policy.ts';
+import { SystemdScheduledRunSchema } from './systemd-schedule.ts';
 
-const RuntimeTargetIdSchema = z.string().regex(/^[a-z0-9-]+$/);
+const RuntimeTargetIdSchema = z
+  .string()
+  .regex(/^[a-z0-9-]+$/)
+  .superRefine((id, context) => {
+    /* The node files its own reservations under these names: a target there would read as the node's. */
+    if (isReservedInfrastructureName(id))
+      context.addIssue({
+        code: 'custom',
+        message: `target-id-reserved: ${id} is a name DevKit keeps for itself (devkit-standby, stitchdevkit, stitchwire, devkitbuild); rename the target`,
+      });
+  });
 const RuntimeLifecycleSchema = z.enum(['continuous', 'scheduled', 'one-shot']);
 const RuntimeCriticalitySchema = z.enum(['critical', 'non-critical']);
 
@@ -97,6 +109,8 @@ const RuntimeOperatorBootSchema = z.strictObject({
     .min(1)
     .refine((value) => value.startsWith('/'))
     .optional(),
+  /** SHA-256 of the node-installed runtime launcher bound to this unit. */
+  launcherSha256: Sha256HexSchema.optional(),
   args: z.array(z.string()).optional(),
   /** Exact supervisor stop boundary; historical manifests used the 30s default. */
   stopTimeoutMs: StopTimeoutMsSchema.optional(),
@@ -124,6 +138,25 @@ const RuntimeOperatorBootSchema = z.strictObject({
   probe: ManagedBootProbeSchema,
 });
 
+/**
+ * What a scheduled role's release recorded of it: the digests of its service and timer, as the
+ * release carries them, and the schedule they run. Derived, like `boot`, never declared.
+ */
+const RuntimeOperatorScheduleSchema = z.strictObject({
+  timer: z.string().regex(/^[A-Za-z0-9_.@:-]+\.timer$/),
+  unitFragmentSha256: Sha256HexSchema,
+  timerFragmentSha256: Sha256HexSchema,
+  /** Node-installed launcher bound to this scheduled service unit, when node-managed. */
+  launcher: z
+    .string()
+    .min(1)
+    .refine((value) => value.startsWith('/'))
+    .optional(),
+  /** SHA-256 of the node-installed runtime launcher bound to this scheduled service unit. */
+  launcherSha256: Sha256HexSchema.optional(),
+  run: SystemdScheduledRunSchema,
+});
+
 export const RuntimeOperatorDeclarationSchema = z.strictObject({
   app: z.string().regex(/^[a-z0-9-]+$/),
   process: z
@@ -141,6 +174,8 @@ export const RuntimeOperatorDeclarationSchema = z.strictObject({
    */
   log: RuntimeOperatorLogSchema.optional(),
   boot: RuntimeOperatorBootSchema.optional(),
+  /** A scheduled target's units, in place of `boot`, which describes a process that stays up. */
+  schedule: RuntimeOperatorScheduleSchema.optional(),
 });
 
 const RuntimeTargetCommonSchema = z.object({
@@ -162,21 +197,6 @@ const RuntimeTargetCommonSchema = z.object({
 });
 
 export const ProductionRuntimeTargetSchema = z.discriminatedUnion('kind', [
-  RuntimeTargetCommonSchema.extend({
-    kind: z.literal('pm2'),
-    processName: z.string().min(1),
-    /**
-     * Derived, never declared — the same rule `boot` follows above it.
-     *
-     * PM2's combined log is bound to `logs.combined` of the declared process
-     * and that binding is asserted as a canonicality condition on every
-     * activation, so the engine already knows where this target's output goes.
-     * Letting a caller state it a second time would be a second copy of a fact
-     * free to disagree with the first, which is how a manifest came to declare
-     * `journal` over a unit appending to a file.
-     */
-    operator: RuntimeOperatorDeclarationSchema.optional(),
-  }).strict(),
   RuntimeTargetCommonSchema.extend({
     kind: z.literal('systemd'),
     unit: z.string().regex(/^[A-Za-z0-9_.@:-]+\.service$/),

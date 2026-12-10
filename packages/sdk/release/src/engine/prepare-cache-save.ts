@@ -3,7 +3,7 @@ import { cp, mkdir, readdir, rename, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { isAtomicStagingName } from 'stitchkit/files';
 import { ignoreMissing, mkdirExactMode, writeFileExactMode } from '../../../src/index.ts';
-import type { ReleaseProject } from '../contract/project.ts';
+import type { RepositoryReleaseProject } from '../contract/project.ts';
 import { keyedCacheEntries, removeEntriesBeyond } from './cache-entries.ts';
 import { hashOutputTrees } from './candidate.ts';
 import { pathExists } from './layout.ts';
@@ -24,7 +24,7 @@ import {
 } from './prepare-cache-verdict.ts';
 
 export async function savePrepareCache(input: {
-  project: ReleaseProject;
+  project: RepositoryReleaseProject;
   releaseRoot: string;
   stateRoot: string;
   runnerSha256?: string;
@@ -216,7 +216,7 @@ interface PrepareCachePruneReport {
  * save; a running one is younger than the age floor and survives.
  */
 export async function prunePrepareCache(input: {
-  project: ReleaseProject;
+  project: RepositoryReleaseProject;
   stateRoot: string;
 }): Promise<PrepareCachePruneReport> {
   const report: PrepareCachePruneReport = {

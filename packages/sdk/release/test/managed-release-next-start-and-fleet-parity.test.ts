@@ -2,35 +2,24 @@ import { describe, expect, test } from 'bun:test';
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
-import { pm2Launch } from '../src/adapters/pm2-launch.ts';
 import { defineReleaseDeployConfig } from '../src/contract/deploy-config.ts';
 import { getReleaseProcessBindingEnvironment } from '../src/contract/environment.ts';
 import { resolveNodeBinding } from '../src/engine/node-binding.ts';
-import {
-  adoptManagedApplicationRelease,
-  defineManagedApplicationRelease,
-} from '../src/managed-application/managed-application-release.ts';
+import { adoptManagedApplicationRelease } from '../src/managed-application/managed-application-adopt.ts';
 import { bunApiRole, nextAppRole } from '../src/managed-application/role-presets.ts';
 import { createRuntimeGeneration } from '../src/runtime/generation.ts';
 import { createRevisionBoundSystemdUnits } from '../src/supervisor/systemd-boot-binding.ts';
+import { boundManagedApplicationRelease } from './fixtures/bound-release-project.ts';
 
 const tempRoot = temporaryRoots();
 
-const PM2 = {
-  mode: 'pm2',
-  runtimeRoot: '/srv/fleet-app',
-  environmentFile: '/etc/fleet-app.env',
-} satisfies { mode: 'pm2'; runtimeRoot: string; environmentFile: string };
-
 const SYSTEMD = {
-  mode: 'systemd',
   runtimeRoot: '/srv/fleet-app',
   environmentFile: '/etc/fleet-app.env',
   launcher: '/usr/local/bin/bun',
   user: 'appuser',
   group: 'appuser',
 } satisfies {
-  mode: 'systemd';
   runtimeRoot: string;
   environmentFile: string;
   launcher: string;
@@ -50,7 +39,6 @@ const PROJECT = {
 const SCRIPTS = {
   check: 'check',
   test: 'test',
-  build: 'build',
 };
 
 async function writeJson(file: string, value: unknown) {
@@ -59,15 +47,13 @@ async function writeJson(file: string, value: unknown) {
 }
 
 describe('managed release next-start, launcherArgs, shared PORT, and fleet role parity', () => {
-  test('two-process bunApiRole + nextAppRole (next start, --bun, shared PORT) works in both PM2 and systemd', async () => {
-    const sharedRoles = (mode: 'pm2' | 'systemd') => [
+  test('two-process bunApiRole + nextAppRole (next start, --bun, shared PORT) works under systemd', async () => {
+    const sharedRoles = () => [
       bunApiRole({
         id: 'backend',
         dir: 'apps/backend',
-        port: 4_001,
         portEnvironmentName: 'PORT',
-        mode,
-        ...(mode === 'systemd' ? { unit: 'fleet-backend.service' } : {}),
+        unit: 'fleet-backend.service',
         interpreter: '/usr/local/bin/bun',
         resourceBudget: { memoryMb: 1024, cpuPercent: 200 },
         stopTimeoutMs: 45_000,
@@ -76,12 +62,10 @@ describe('managed release next-start, launcherArgs, shared PORT, and fleet role 
       nextAppRole({
         id: 'frontend',
         dir: 'apps/frontend',
-        port: 3_001,
         portEnvironmentName: 'PORT',
-        mode,
-        ...(mode === 'systemd' ? { unit: 'fleet-frontend.service' } : {}),
+        unit: 'fleet-frontend.service',
         interpreter: '/usr/local/bin/bun',
-        interpreterArgs: ['--bun'],
+        launcherArgs: ['--bun'],
         dependsOn: ['backend'],
         resourceBudget: { memoryMb: 2048, cpuPercent: 250 },
         stopTimeoutMs: 310_000,
@@ -89,68 +73,13 @@ describe('managed release next-start, launcherArgs, shared PORT, and fleet role 
       }),
     ];
 
-    const pm2 = defineManagedApplicationRelease({
-      application: {
-        id: 'fleet-app',
-        scripts: SCRIPTS,
-        runtime: PM2,
-        resourceBudget: { memoryMb: 512, cpuPercent: 200 },
-        roles: sharedRoles('pm2'),
-      },
-      project: PROJECT,
-    });
-
-    expect(pm2.project.environmentNames?.ports).toEqual([
-      'backend:PORT',
-      'frontend:PORT',
-    ]);
-    expect(pm2.project.managedApplicationRuntime?.scripts.lifecycle).toBeUndefined();
-    expect(pm2.project.componentCommands?.gates['fleet-app-lifecycle']).toBeUndefined();
-
-    const pm2Frontend = pm2.project.processes.find(
-      (p) => p.name === 'fleet-app-frontend',
-    );
-    expect(pm2Frontend).toMatchObject({
-      executable: 'apps/frontend/node_modules/.bin/next',
-      args: ['start'],
-      interpreter: '/usr/local/bin/bun',
-      interpreterArgs: ['--bun'],
-      portEnv: ['PORT'],
-      stopTimeoutMs: 310_000,
-      statePathsEnv: { DATA_DIR: '/var/lib/fleet-app/frontend-data' },
-    });
-    const pm2Backend = pm2.project.processes.find((p) => p.name === 'fleet-app-backend');
-    expect(pm2Backend?.stopTimeoutMs).toBe(45_000);
-    expect(pm2Backend?.stopExitPolicy).toBeUndefined();
-
-    const pm2Gen = createRuntimeGeneration(
-      {
-        project: pm2.project,
-        sha: 'a'.repeat(40),
-        releaseRoot: '/srv/fleet-app/releases/a',
-        currentLink: '/srv/fleet-app/current',
-        stateRoot: '/srv/fleet-app/state',
-      },
-      'fleet-app-frontend',
-    );
-    expect(pm2Launch(pm2Gen.boot)).toEqual({
-      script: '/usr/local/bin/bun',
-      args: [
-        '--bun',
-        '/srv/fleet-app/releases/a/apps/frontend/node_modules/.bin/next',
-        'start',
-      ],
-      interpreter: 'none',
-      interpreterArgs: [],
-    });
-
-    const sysd = defineManagedApplicationRelease({
+    const sysd = boundManagedApplicationRelease({
       application: {
         id: 'fleet-app',
         scripts: SCRIPTS,
         runtime: SYSTEMD,
         resourceBudget: { memoryMb: 512, cpuPercent: 200 },
-        roles: sharedRoles('systemd'),
+        roles: sharedRoles(),
       },
       project: PROJECT,
     });
@@ -158,6 +87,27 @@ describe('managed release next-start, launcherArgs, shared PORT, and fleet role 
       'backend:PORT',
       'frontend:PORT',
     ]);
+    expect(sysd.project.managedApplicationRuntime?.scripts.lifecycle).toBeUndefined();
+    expect(sysd.project.componentCommands?.gates['fleet-app-lifecycle']).toBeUndefined();
+
+    const sysdFrontend = sysd.project.processes.find(
+      (p) => p.name === 'fleet-app-frontend',
+    );
+    expect(sysdFrontend).toMatchObject({
+      executable: 'apps/frontend/node_modules/.bin/next',
+      portEnv: ['PORT'],
+      statePathsEnv: { DATA_DIR: '/var/lib/fleet-app/frontend-data' },
+    });
+    const sysdBindings = sysd.project.processSupervisor.runtimeBindings;
+    expect(sysdBindings?.kind).toBe('systemd');
+    if (sysdBindings?.kind !== 'systemd') throw new Error('expected systemd bindings');
+    expect(sysdBindings.processes['fleet-app-frontend']?.boot).toMatchObject({
+      launcher: '/usr/local/bin/bun',
+      launcherArgs: ['--bun'],
+      args: ['start'],
+      stopTimeoutMs: 310_000,
+    });
+    expect(sysdBindings.processes['fleet-app-backend']?.boot?.stopTimeoutMs).toBe(45_000);
 
     const sha = 'b'.repeat(40);
     const units = createRevisionBoundSystemdUnits({
@@ -238,7 +188,7 @@ describe('managed release next-start, launcherArgs, shared PORT, and fleet role 
     const repo = await tempRoot('adopt-no-lifecycle-');
     await writeFile(path.join(repo, 'bun.lock'), '{}\n');
     await writeJson(path.join(repo, 'package.json'), {
-      scripts: { check: 'true', test: 'true', build: 'true' },
+      scripts: { check: 'true', test: 'true' },
     });
     await writeJson(path.join(repo, 'apps/backend/package.json'), {
       scripts: { check: 'true', test: 'true', build: 'true' },
@@ -247,10 +197,10 @@ describe('managed release next-start, launcherArgs, shared PORT, and fleet role 
       scripts: { check: 'true', test: 'true', build: 'true' },
     });
     const adopted = await adoptManagedApplicationRelease({
-      release: pm2,
+      release: sysd,
       projectRoot: repo,
     });
-    expect(adopted.verifiedScripts).toEqual(['build', 'check', 'test']);
+    expect(adopted.verifiedScripts).toEqual(['check', 'test']);
   });
 
   test('bunApiRole exclusive/mode, CPU cap 400%, PM2 wireServices/restart/logs, runtimeStatePaths replace, universalGates & selective probes', async () => {
@@ -309,7 +259,7 @@ describe('managed release next-start, launcherArgs, shared PORT, and fleet role 
       verify: async () => undefined,
     } satisfies { id: string; phase: 'public'; verify: () => Promise<undefined> };
 
-    const pm2 = defineManagedApplicationRelease({
+    const mono = boundManagedApplicationRelease({
       application: {
         id: 'mono',
         scripts: SCRIPTS,
@@ -327,7 +277,7 @@ describe('managed release next-start, launcherArgs, shared PORT, and fleet role 
         ],
         universalProbes: ['web-public-probe'],
         runtime: {
-          ...PM2,
+          ...SYSTEMD,
           wireServices: [
             {
               id: 'mono.api',
@@ -355,14 +305,11 @@ describe('managed release next-start, launcherArgs, shared PORT, and fleet role 
           bunApiRole({
             id: 'api',
             dir: 'apps/api',
-            port: 4000,
+            unit: 'mono-api.service',
             portEnvironmentName: 'API_PORT',
-            mode: 'pm2',
             exclusive: {
               resource: 'mono:bot-polling',
-              stopExit: { kind: 'signal-exit-code', codes: [130, 143] },
             },
-            restart: { maxRestarts: 5, minUptimeMs: 10_000, backoffMs: 2_000 },
             logs: {
               out: 'logs/api/out.log',
               error: 'logs/api/err.log',
@@ -374,9 +321,8 @@ describe('managed release next-start, launcherArgs, shared PORT, and fleet role 
           nextAppRole({
             id: 'web',
             dir: 'apps/web',
-            port: 3000,
+            unit: 'mono-web.service',
             portEnvironmentName: 'WEB_PORT',
-            mode: 'pm2',
             entrypoint: 'node_modules/.bin/next',
             runtimeStatePaths: [
               'apps/web/.next/cache/images',
@@ -396,34 +342,37 @@ describe('managed release next-start, launcherArgs, shared PORT, and fleet role 
       },
     });
 
-    expect(pm2.project.componentCommands?.gates['schema-check']).toMatchObject({
+    expect(mono.project.componentCommands?.gates['schema-check']).toMatchObject({
       args: ['run', 'check:schema'],
       execution: 'source',
       buildResourceLimits: { memoryMb: 1024, cpuPercent: 100 },
     });
-    expect(pm2.componentGraph.universalGates).toEqual(['schema-check']);
-    expect(pm2.componentGraph.universalProbes).toEqual(['web-public-probe']);
-    const apiComp = pm2.componentGraph.components.find((c) => c.id === 'api');
-    const webComp = pm2.componentGraph.components.find((c) => c.id === 'web');
-    const sharedComp = pm2.componentGraph.components.find((c) => c.id === 'shared');
+    // The application's own check and test run once per release beside the declared universal gate.
+    expect(mono.componentGraph.universalGates).toEqual([
+      'mono-check',
+      'mono-test',
+      'schema-check',
+    ]);
+    expect(mono.componentGraph.universalProbes).toEqual(['web-public-probe']);
+    const apiComp = mono.componentGraph.components.find((c) => c.id === 'api');
+    const webComp = mono.componentGraph.components.find((c) => c.id === 'web');
+    const sharedComp = mono.componentGraph.components.find((c) => c.id === 'shared');
     expect(apiComp?.probes).toEqual(['api-contract-probe', 'api-readiness']);
     expect(webComp?.probes).toEqual(['web-readiness']);
     expect(sharedComp?.probes).toEqual(['shared-part-probe']);
     expect(
-      pm2.project.componentCommands?.builds['api-build']?.buildResourceLimits,
+      mono.project.componentCommands?.builds['api-build']?.buildResourceLimits,
     ).toEqual({ memoryMb: 3072, cpuPercent: 150 });
     expect(
-      pm2.project.componentCommands?.builds['shared-build']?.buildResourceLimits,
+      mono.project.componentCommands?.builds['shared-build']?.buildResourceLimits,
     ).toEqual({ memoryMb: 1536, cpuPercent: 100 });
 
-    const apiProc = pm2.project.processes.find((p) => p.name === 'mono-api');
+    const apiProc = mono.project.processes.find((p) => p.name === 'mono-api');
     expect(apiProc?.exclusiveResource).toBe('mono:bot-polling');
-    expect(apiProc?.restart).toEqual({
-      maxRestarts: 5,
-      minUptimeMs: 10_000,
-      backoffMs: 2_000,
-    });
-    expect(apiProc?.wireServices).toHaveLength(1);
+    const monoBindings = mono.project.processSupervisor.runtimeBindings;
+    expect(monoBindings?.kind).toBe('systemd');
+    if (monoBindings?.kind !== 'systemd') throw new Error('expected systemd bindings');
+    expect(monoBindings.processes['mono-api']?.boot?.wireServices).toHaveLength(1);
     expect(apiProc?.statePathsEnv).toEqual({ SHARED_DATA: '/var/lib/mono/shared' });
     expect(apiProc?.logs).toEqual({
       out: 'logs/api/out.log',
@@ -431,77 +380,64 @@ describe('managed release next-start, launcherArgs, shared PORT, and fleet role 
       combined: 'logs/api/combined.log',
     });
 
-    const webProc = pm2.project.processes.find((p) => p.name === 'mono-web');
+    const webProc = mono.project.processes.find((p) => p.name === 'mono-web');
     expect(webProc?.executable).toBe('node_modules/.bin/next');
-    expect(webProc?.args).toEqual(['start']);
+    expect(monoBindings.processes['mono-web']?.boot?.args).toEqual(['start']);
     expect(webProc?.runtimeStatePaths).toEqual([
       'apps/web/.next/cache/images',
       'apps/web/.next/cache/fetch-cache',
     ]);
-    expect(pm2.project.stateDirectories).toContain('logs/api');
-    expect(pm2.project.stateDirectories).toContain('logs/web');
+    expect(mono.project.stateDirectories).toContain('logs/api');
+    expect(mono.project.stateDirectories).toContain('logs/web');
 
     expect(() =>
       defineReleaseDeployConfig({
-        project: pm2.project,
+        project: mono.project,
         projectRoot: '/srv/mono',
         artifactRoot: '/srv/mono/.release-artifacts',
         runnerEntrypoint: '/srv/mono/scripts/release/runner.ts',
-        componentGraph: pm2.componentGraph,
+        componentGraph: mono.componentGraph,
       }),
     ).not.toThrow();
 
-    await adoptManagedApplicationRelease({ release: pm2, projectRoot: repo });
+    await adoptManagedApplicationRelease({ release: mono, projectRoot: repo });
 
     // Negative controls
     expect(() =>
       bunApiRole({
         id: 'api',
         dir: 'apps/api',
-        port: 4000,
         portEnvironmentName: 'API_PORT',
-        mode: 'systemd',
         exclusive: { resource: 'a:b' },
         exclusiveResource: 'a:b',
       }),
     ).toThrow(/accepts exclusive or exclusiveResource, not both/);
     expect(() =>
-      bunApiRole({
-        id: 'api',
-        dir: 'apps/api',
-        port: 4000,
-        portEnvironmentName: 'API_PORT',
-        mode: 'systemd',
-        restart: { maxRestarts: 3 },
-      }),
-    ).toThrow(/cannot declare restart under systemd/);
-    expect(() =>
-      defineManagedApplicationRelease({
+      boundManagedApplicationRelease({
         application: {
           id: 'cpu-over',
           entrypoint: 'dist/index.js',
           inputs: ['src/**'],
           outputs: ['dist'],
           scripts: SCRIPTS,
-          runtime: PM2,
+          runtime: SYSTEMD,
           resourceBudget: { memoryMb: 512, cpuPercent: 401 },
         },
         project: PROJECT,
       }),
     ).toThrow();
     expect(() =>
-      defineManagedApplicationRelease({
+      boundManagedApplicationRelease({
         application: {
           id: 'orphan-probe',
           scripts: SCRIPTS,
-          runtime: PM2,
+          runtime: SYSTEMD,
           resourceBudget: { memoryMb: 512, cpuPercent: 100 },
           universalProbes: ['probe-a'],
           roles: [
             bunApiRole({
               id: 'api',
               dir: 'apps/api',
-              port: 4001,
               portEnvironmentName: 'API_PORT',
             }),
           ],
@@ -516,17 +452,17 @@ describe('managed release next-start, launcherArgs, shared PORT, and fleet role 
       }),
     ).toThrow(/not assigned to universalProbes or any component: probe-orphan/);
     expect(() =>
-      defineManagedApplicationRelease({
+      boundManagedApplicationRelease({
         application: {
           id: 'dup-logs',
           scripts: SCRIPTS,
-          runtime: PM2,
+          runtime: SYSTEMD,
           resourceBudget: { memoryMb: 512, cpuPercent: 100 },
           roles: [
             bunApiRole({
               id: 'api',
               dir: 'apps/api',
-              port: 4001,
+              unit: 'dup-api.service',
               portEnvironmentName: 'API_PORT',
               logs: {
                 out: 'logs/shared.log',
@@ -537,7 +473,7 @@ describe('managed release next-start, launcherArgs, shared PORT, and fleet role 
             bunApiRole({
               id: 'worker',
               dir: 'apps/worker',
-              port: 4002,
+              unit: 'dup-worker.service',
               portEnvironmentName: 'WORKER_PORT',
               logs: {
                 out: 'logs/shared.log',

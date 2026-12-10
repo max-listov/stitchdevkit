@@ -2,8 +2,6 @@ import { describe, expect, test } from 'bun:test';
 import { mkdir, readFile, symlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
-import { createPm2TargetBindingHandoff } from '../src/adapters/pm2-handoff.ts';
-import { mutateProcesses } from '../src/adapters/pm2-mutation.ts';
 import { createSystemdSupervisor } from '../src/adapters/systemd.ts';
 import type {
   SystemdSupervisorDriver,
@@ -11,62 +9,118 @@ import type {
   SystemdUnitObservation,
 } from '../src/adapters/systemd-host-driver.ts';
 import type {
-  ReleaseProcessActivationInput,
   ReleaseProcessContext,
   ReleaseProcessSupervisor,
 } from '../src/contract/adapters.ts';
-import { defineReleaseProject } from '../src/contract/project.ts';
-import { readReleaseMetadata } from '../src/engine/metadata.ts';
+import type { ReleaseProject } from '../src/contract/project.ts';
+import { hashOutputTrees } from '../src/engine/candidate.ts';
+import { ReleaseMetadataSchema } from '../src/engine/evidence-schema.ts';
+import { createReleaseLayout } from '../src/engine/layout.ts';
+import { readReleaseMetadata, writeReleaseMetadata } from '../src/engine/metadata.ts';
+import { ReleaseOptionsSchema } from '../src/engine/options-schema.ts';
 import { activateRelease } from '../src/engine/stages/activate.ts';
 import { verifyRelease } from '../src/engine/stages/verify.ts';
-import type { ReleaseProcessSnapshot } from '../src/process/process-binding.ts';
+import { ComponentReleasePlanSchema } from '../src/plan/component-plan-contract.ts';
+import type {
+  ReleaseProcessBinding,
+  ReleaseProcessSnapshot,
+} from '../src/process/process-binding.ts';
 import { createRuntimeGeneration } from '../src/runtime/generation.ts';
-import {
-  installFakePm2,
-  makePm2Row,
-  newSha,
-  oldSha,
-  preparePm2Release,
-  setupOrdinaryPm2Activation,
-  withFakePm2Env,
-} from './fixtures/fake-pm2-activation.ts';
+import { boundReleaseProject } from './fixtures/bound-release-project.ts';
 import { portableProject } from './fixtures/portable-project.ts';
-import { createReleaseFixture } from './project-fixture.ts';
+import { createReleaseFixture, prepareDeclaredReleaseRoot } from './project-fixture.ts';
 
 const tempRoot = temporaryRoots();
+const oldSha = '1'.repeat(40);
+const newSha = '2'.repeat(40);
+
+async function prepareReleaseForLogWindow(input: {
+  project: ReleaseProject;
+  baseOptions: Awaited<ReturnType<typeof createReleaseFixture>>['options'];
+  sha: string;
+  previousSha: string | null;
+  processNames: string[];
+}) {
+  const sortedNames = [...input.processNames].sort();
+  const plan = ComponentReleasePlanSchema.parse({
+    schemaVersion: 5,
+    kind: 'full',
+    reason: 'ordinary release activation',
+    changedPaths: ['build-output'],
+    adoptionPaths: [],
+    controlPlanePaths: [],
+    components: ['fixture'],
+    gates: [],
+    builds: [],
+    outputs: sortedNames.map((name) => `${name}.js`),
+    reusedOutputs: [],
+    processes: sortedNames,
+    processOutputs: Object.fromEntries(sortedNames.map((name) => [name, [`${name}.js`]])),
+    probes: [],
+    databaseImpact: false,
+  });
+  const options = ReleaseOptionsSchema.parse({
+    ...input.baseOptions,
+    sha: input.sha,
+    command: 'deploy',
+    processMode: 'supervisor',
+    project: input.project,
+    plan,
+  });
+  const layout = createReleaseLayout(options);
+  await prepareDeclaredReleaseRoot(layout.releaseRoot);
+  for (const name of sortedNames) {
+    await writeFile(
+      path.join(layout.releaseRoot, `${name}.js`),
+      `// ${name} ${input.sha}\n`,
+    );
+  }
+  const context: ReleaseProcessContext = {
+    project: input.project,
+    sha: input.sha,
+    releaseRoot: layout.releaseRoot,
+    stateRoot: layout.stateRoot,
+    currentLink: layout.currentLink,
+    nodeProfileFile: options.nodeProfileFile,
+  };
+  await writeReleaseMetadata(
+    layout,
+    ReleaseMetadataSchema.parse({
+      sha: input.sha,
+      subject: 'activation test fixture',
+      runtime: { name: 'bun', version: Bun.version, lockfileSha256: '0'.repeat(64) },
+      runtimeGenerations: Object.fromEntries(
+        sortedNames.map((name) => [name, createRuntimeGeneration(context, name)]),
+      ),
+      preparedAt: new Date().toISOString(),
+      previousSha: input.previousSha,
+      activatedAt: null,
+      processActivation: null,
+      logOffsets: null,
+      preflightProbes: {},
+      gateEvidence: { mode: 'executed', reason: 'test metadata', gates: [] },
+    }),
+  );
+  const bindings: Record<string, ReleaseProcessBinding> = Object.fromEntries(
+    await Promise.all(
+      sortedNames.map(async (name) => [
+        name,
+        {
+          sha: input.sha,
+          releaseRoot: layout.releaseRoot,
+          outputs: await hashOutputTrees(layout.releaseRoot, [`${name}.js`], {
+            project: input.project,
+          }),
+          runtimeGeneration: createRuntimeGeneration(context, name),
+        },
+      ]),
+    ),
+  );
+  return { options, layout, context, bindings };
+}
 
 describe('post-stop candidate log window', () => {
-  test('ordinary PM2 activation does not blame candidate for predecessor error written before stop completes', async () => {
-    const f = await setupOrdinaryPm2Activation(await tempRoot('fake-pm2-window-'), {
-      writeErrorOnDelete: 'ReferenceError: predecessor shutdown line',
-    });
-    await withFakePm2Env(f.pm2Dir, f.pm2HomeDir, async () => {
-      const evidence = await activateRelease(f.candidate.options, {});
-      expect(evidence.progress?.activationCompleted).toBeTrue();
-      await verifyRelease({ ...f.candidate.options, command: 'verify' }, {});
-      const metadata = await readReleaseMetadata(f.candidate.layout);
-      expect(metadata.predecessorLogOffsets?.['fixture-api']?.error).toBe(0);
-      expect(metadata.logOffsets?.['fixture-api']?.error).toBeGreaterThan(0);
-      expect(await readFile(f.errorLogFile, 'utf8')).toContain(
-        'ReferenceError: predecessor shutdown line',
-      );
-    });
-  });
-
-  test('negative control: error written by candidate after pm2 start still fails verify', async () => {
-    const f = await setupOrdinaryPm2Activation(await tempRoot('fake-pm2-window-'), {
-      writeErrorOnDelete: 'ReferenceError: predecessor shutdown line',
-      writeErrorOnStart: 'ReferenceError: candidate startup defect',
-    });
-    await withFakePm2Env(f.pm2Dir, f.pm2HomeDir, async () => {
-      await activateRelease(f.candidate.options, {});
-      await expect(
-        verifyRelease({ ...f.candidate.options, command: 'verify' }, {}),
-      ).rejects.toThrow('New runtime error in fixture-api');
-    });
-  });
-
-  test('beforeCandidateStart called twice preserves initial predecessorLogOffsets and orders reconcile before reload', async () => {
+  test('beforeCandidateStart called twice preserves initial predecessorLogOffsets', async () => {
     const fixture = await createReleaseFixture();
     const stateRoot = path.join(fixture.runtimeRoot, 'state');
     await mkdir(path.join(stateRoot, 'logs'), { recursive: true });
@@ -119,7 +173,7 @@ describe('post-stop candidate log window', () => {
       },
       async assertHealthy() {},
     };
-    const project = defineReleaseProject({
+    const project = boundReleaseProject({
       ...fixture.project,
       processSupervisor: dualSupervisor,
       processActivation: { targetBindingStrategy: 'disruptive' },
@@ -137,7 +191,7 @@ describe('post-stop candidate log window', () => {
         },
       })),
     });
-    const candidate = await preparePm2Release({
+    const candidate = await prepareReleaseForLogWindow({
       project,
       baseOptions: fixture.options,
       sha: newSha,
@@ -158,51 +212,6 @@ describe('post-stop candidate log window', () => {
     expect(metadata.logOffsets?.beta?.error).toBe(
       Buffer.byteLength('init-b\nReferenceError: beta old stop\n'),
     );
-
-    const pm2Dir = await tempRoot('fake-pm2-dual-order-');
-    const pm2HomeDir = path.join(pm2Dir, 'pm2-home');
-    const stateFile = path.join(pm2Dir, 'rows.json');
-    const callsFile = path.join(pm2Dir, 'calls.jsonl');
-    await writeFile(
-      stateFile,
-      JSON.stringify([
-        makePm2Row(candidate.context, 'alpha', 0, 3001),
-        makePm2Row(candidate.context, 'beta', 1, 3002),
-      ]),
-    );
-    await installFakePm2(pm2Dir, { stateFile, callsFile });
-    const events: string[] = [];
-    await withFakePm2Env(pm2Dir, pm2HomeDir, async () => {
-      await mutateProcesses({
-        context: candidate.context,
-        bindings: candidate.bindings,
-        actions: { alpha: 'reconcile', beta: 'reload' },
-        registeredNames: new Set(['alpha', 'beta']),
-        privateEnvironment: {},
-        beforeCandidateStart: async (names) => {
-          const calls = (await readFile(callsFile, 'utf8'))
-            .trim()
-            .split('\n')
-            .filter(Boolean)
-            .map((line) => JSON.parse(line)[0]);
-          events.push(`beforeCandidateStart:${names.join(',')}@calls=${calls.join(',')}`);
-        },
-        checkpoint: async () => {
-          events.push('checkpoint');
-        },
-      });
-    });
-    expect(
-      (await readFile(callsFile, 'utf8'))
-        .trim()
-        .split('\n')
-        .map((line) => JSON.parse(line)[0]),
-    ).toEqual(['delete', 'start', 'reload']);
-    expect(events).toEqual([
-      'beforeCandidateStart:alpha@calls=delete',
-      'checkpoint',
-      'beforeCandidateStart:beta@calls=delete,start',
-    ]);
   });
 
   test('systemd activation stops predecessor before beforeCandidateStart and starts candidate after', async () => {
@@ -310,7 +319,7 @@ describe('post-stop candidate log window', () => {
       driver,
       stabilityWindowMs: 0,
     });
-    const project = defineReleaseProject({
+    const project = boundReleaseProject({
       ...portableProject,
       runtimeErrorSignals: { errorLog: [], combinedLog: ['\\bReferenceError\\b'] },
       processSupervisor: supervisor,
@@ -507,7 +516,7 @@ describe('post-stop candidate log window', () => {
         driver,
         stabilityWindowMs: 0,
       });
-      const project = defineReleaseProject({
+      const project = boundReleaseProject({
         ...fixture.project,
         runtimeErrorSignals: { errorLog: [], combinedLog: ['\\bReferenceError\\b'] },
         processSupervisor: supervisor,
@@ -528,7 +537,7 @@ describe('post-stop candidate log window', () => {
           },
         ],
       });
-      await preparePm2Release({
+      await prepareReleaseForLogWindow({
         project,
         baseOptions: fixture.options,
         sha: oldSha,
@@ -536,7 +545,7 @@ describe('post-stop candidate log window', () => {
         processNames: ['fixture-api'],
       });
       await symlink(previousRoot, path.join(fixture.runtimeRoot, 'current'));
-      const candidate = await preparePm2Release({
+      const candidate = await prepareReleaseForLogWindow({
         project,
         baseOptions: fixture.options,
         sha: newSha,
@@ -566,100 +575,5 @@ describe('post-stop candidate log window', () => {
     await expect(
       verifyRelease({ ...failed.candidate.options, command: 'verify' }, {}),
     ).rejects.toThrow('New runtime error in fixture-api');
-  });
-
-  test('PM2 target-binding handoff calls beforeCandidateStart with mutated process names between stopPrevious and startFinal', async () => {
-    const trace: string[] = [];
-    const snap = (sha: string, root: string, pid: number): ReleaseProcessSnapshot => ({
-      pid,
-      restartCount: 0,
-      startedAt: pid,
-      status: 'online',
-      cwd: root,
-      executable: `${root}/service.js`,
-      releaseSha: sha,
-      releaseRoot: root,
-      definitionCanonical: true,
-    });
-    const prevRoot = `/srv/example/releases/${oldSha}`;
-    const targetRoot = `/srv/example/releases/${newSha}`;
-    const before = {
-      service: snap(oldSha, prevRoot, 10),
-      companion: snap(oldSha, prevRoot, 11),
-    };
-    let route: 'previous' | 'candidate' | 'final' = 'previous';
-    const handoff = createPm2TargetBindingHandoff({
-      async startCandidate() {},
-      async inspectCandidate() {
-        return { service: snap(newSha, targetRoot, 20), companion: before.companion };
-      },
-      async assertCandidateReady() {},
-      async switchTrafficToCandidate() {
-        route = 'candidate';
-      },
-      async observeTraffic() {
-        return route;
-      },
-      async assertServing() {},
-      async stopPrevious() {
-        trace.push('stopPrevious');
-      },
-      async restorePrevious() {},
-      async inspectPrevious() {
-        return before;
-      },
-      async assertPreviousReady() {},
-      async startFinal() {
-        trace.push('startFinal');
-      },
-      async inspectFinal() {
-        return { service: snap(newSha, targetRoot, 30), companion: before.companion };
-      },
-      async assertFinalReady() {},
-      async switchTrafficToFinal() {
-        route = 'final';
-      },
-      async restoreTraffic() {
-        route = 'previous';
-      },
-      async cleanupCandidate() {},
-      async cleanupFinal() {},
-    });
-    const project: ReleaseProcessContext['project'] = Object.create(null);
-    const context: ReleaseProcessContext = {
-      project,
-      sha: newSha,
-      releaseRoot: targetRoot,
-      currentLink: '/srv/example/current',
-      stateRoot: '/srv/example/state',
-    };
-    const input: ReleaseProcessActivationInput = {
-      privateEnvironment: {},
-      sameRelease: false,
-      previouslyVerified: false,
-      targetBindingStrategy: 'zero-downtime',
-      selectedProcesses: ['service'],
-      bindings: {
-        service: {
-          sha: newSha,
-          releaseRoot: targetRoot,
-          outputs: { 'service.js': 'a'.repeat(64) },
-        },
-        companion: {
-          sha: oldSha,
-          releaseRoot: prevRoot,
-          outputs: { 'companion.js': 'b'.repeat(64) },
-        },
-      },
-      before,
-      actions: { service: 'reconcile', companion: 'skip' },
-      beforeCandidateStart: async (names) => {
-        trace.push(`beforeCandidateStart:${names.join(',')}`);
-      },
-      async switchCurrent() {},
-      async restoreCurrent() {},
-    };
-    await handoff(context, input);
-    expect(trace).toEqual(['stopPrevious', 'beforeCandidateStart:service', 'startFinal']);
   });
 });

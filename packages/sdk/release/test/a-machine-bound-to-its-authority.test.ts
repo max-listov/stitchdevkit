@@ -145,7 +145,7 @@ describe('a machine bound to its authority', () => {
           },
           profile: {
             schema: 'host-apps-profile/v1',
-            mode: 'pm2',
+            mode: 'systemd',
             nodeId: 'example',
             environment: 'production',
             stateRoot: '/var/lib/example',

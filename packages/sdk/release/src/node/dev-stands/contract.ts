@@ -11,35 +11,21 @@ export const DevStandIdSchema = z.string().regex(/^[a-z0-9][a-z0-9._-]{0,127}$/)
 const DevStandStateSchema = z.enum(['hot', 'idle', 'cold', 'pinned', 'unknown']);
 export type DevStandState = z.infer<typeof DevStandStateSchema>;
 
-const DevStandRoleDeclarationSchema = z.discriminatedUnion('kind', [
-  z.strictObject({
-    kind: z.literal('systemd'),
-    id: z.string().min(1).max(128),
-    unit: z.string().min(1).max(256),
-    stopTimeoutMs: z.number().int().min(200).max(120_000).default(15_000),
-    startTimeoutMs: z.number().int().min(200).max(120_000).default(30_000),
+const DevStandRoleDeclarationSchema = z.strictObject({
+  kind: z.literal('systemd', {
+    error: (issue) => {
+      const received =
+        typeof issue.input === 'string'
+          ? JSON.stringify(issue.input)
+          : String(issue.input);
+      return `unsupported dev-stand role kind ${received}; declare stand roles in devkit.dev.ts (export default defineDevStand({ id, roles })) and omit "roles" in dev-stands.json, or declare an explicit "systemd" role for external units`;
+    },
   }),
-  z.strictObject({
-    kind: z.literal('pm2'),
-    id: z.string().min(1).max(128),
-    processName: z.string().min(1).max(256),
-    pm2Home: AbsolutePathSchema.optional(),
-    pm2Command: AbsolutePathSchema.optional(),
-    stopTimeoutMs: z.number().int().min(200).max(120_000).default(15_000),
-    startTimeoutMs: z.number().int().min(200).max(120_000).default(30_000),
-  }),
-  z.strictObject({
-    kind: z.literal('pidfile'),
-    id: z.string().min(1).max(128),
-    pidFile: AbsolutePathSchema,
-    startArgv: z.array(z.string().min(1)).min(1).max(32),
-    cwd: AbsolutePathSchema.optional(),
-    env: z.record(z.string().min(1), z.string()).optional(),
-    stopTimeoutMs: z.number().int().min(100).max(120_000).default(15_000),
-    startTimeoutMs: z.number().int().min(200).max(120_000).default(30_000),
-    forceKillOnTimeout: z.boolean().default(true),
-  }),
-]);
+  id: z.string().min(1).max(128),
+  unit: z.string().min(1).max(256),
+  stopTimeoutMs: z.number().int().min(200).max(120_000).default(15_000),
+  startTimeoutMs: z.number().int().min(200).max(120_000).default(30_000),
+});
 export type DevStandRoleDeclaration = z.infer<typeof DevStandRoleDeclarationSchema>;
 
 const DevStandWakeDeclarationSchema = z.strictObject({
@@ -174,7 +160,7 @@ export type NodeDevStandsState = z.infer<typeof NodeDevStandsStateSchema>;
 
 const DevStandRoleObservationSchema = z.strictObject({
   id: z.string().min(1).max(128),
-  kind: z.enum(['systemd', 'pm2', 'pidfile']),
+  kind: z.literal('systemd'),
   status: z.enum(['running', 'stopped', 'unknown']),
   pid: z.number().int().positive().nullable(),
   unit: z.string().min(1).nullable(),

@@ -10,15 +10,11 @@ import {
   releaseMemoryListDrift,
 } from '../src/node/policy/release-memory-contract.ts';
 import { readNodeMemoryPauses } from '../src/run/node-memory-pauses.ts';
-import {
-  throwingPm2Probe,
-  throwingSystemdProbe,
-} from './fixtures/release-memory-systemd-fixture.ts';
 
 const tempRoot = temporaryRoots();
 
 describe('release-memory/v1 systemd stand policy drift and CLI reporting', () => {
-  test('strictly gates probes: systemd-only never touches PM2 and PM2-only never touches systemd in drift and node-policy', async () => {
+  test('judges systemd units and slice drift, refuses unjudged when unreadable, and refuses removed keys', async () => {
     const systemdOnly: ReleaseMemory = {
       schema: 'release-memory/v1',
       pauseSystemd: [{ unit: 'dev-web.service', reason: 'holds 3 GiB' }],
@@ -35,9 +31,7 @@ describe('release-memory/v1 systemd stand policy drift and CLI reporting', () =>
         ),
       sliceServices: async () => ['dev-web.service', 'dev-agent.service'],
     };
-    expect(
-      await releaseMemoryListDrift(systemdOnly, throwingPm2Probe(), loadedProbe),
-    ).toBeNull();
+    expect(await releaseMemoryListDrift(systemdOnly, loadedProbe)).toBeNull();
 
     const driftProbe: ReleaseMemorySystemdProbe = {
       inspectUnits: async () =>
@@ -53,11 +47,7 @@ describe('release-memory/v1 systemd stand policy drift and CLI reporting', () =>
         ]),
       sliceServices: async () => ['dev-web.service', 'dev-extra.service'],
     };
-    const drift = await releaseMemoryListDrift(
-      systemdOnly,
-      throwingPm2Probe(),
-      driftProbe,
-    );
+    const drift = await releaseMemoryListDrift(systemdOnly, driftProbe);
     expect(drift?.absent).toEqual(['dev-agent.service']);
     expect(drift?.unlisted).toEqual(['dev-extra.service']);
     expect(drift?.said).toContain('systemd does not have loaded');
@@ -65,7 +55,6 @@ describe('release-memory/v1 systemd stand policy drift and CLI reporting', () =>
       'systemd slice dev-stands.slice holds dev-extra.service',
     );
 
-    /* node-policy check succeeds sound on systemd-only with throwing PM2 probe, and refuses unjudged when systemd is null. */
     const root = await tempRoot('node-policy-systemd-');
     const sourceDir = path.join(root, 'src');
     const etcDir = path.join(root, 'etc');
@@ -83,7 +72,7 @@ describe('release-memory/v1 systemd stand policy drift and CLI reporting', () =>
         layout: path.join(root, 'absent-layout.json'),
         historyDir: null,
       },
-      { pm2: throwingPm2Probe(), systemd: loadedProbe },
+      { systemd: loadedProbe },
     );
     expect(sound.exitCode).toBe(0);
     expect(sound.lines[0]).toContain(
@@ -99,7 +88,6 @@ describe('release-memory/v1 systemd stand policy drift and CLI reporting', () =>
         historyDir: null,
       },
       {
-        pm2: throwingPm2Probe(),
         systemd: { inspectUnits: async () => null, sliceServices: async () => null },
       },
     );
@@ -108,23 +96,15 @@ describe('release-memory/v1 systemd stand policy drift and CLI reporting', () =>
       'release-memory.json: release-memory-unjudged:',
     );
 
-    /* Negative control: PM2-only config never calls systemd probe. */
-    const pm2Only: ReleaseMemory = {
-      schema: 'release-memory/v1',
-      pausePm2: [{ name: 'stand-a', reason: 'pm2 stand' }],
-    };
-    expect(
-      await releaseMemoryListDrift(
-        pm2Only,
-        { held: async () => ['stand-a'] },
-        throwingSystemdProbe(),
-      ),
-    ).toBeNull();
+    /* Legacy pausePm2 key is refused by name. */
     await writeFile(
       path.join(sourceDir, 'release-memory.json'),
-      `${JSON.stringify(pm2Only, null, 2)}\n`,
+      `${JSON.stringify({
+        schema: 'release-memory/v1',
+        pausePm2: [{ name: 'stand-a', reason: 'removed supervisor' }],
+      })}\n`,
     );
-    const pm2Checked = await runNodePolicy(
+    const refusedLegacy = await runNodePolicy(
       {
         mode: 'check',
         source: { kind: 'directory', directory: sourceDir },
@@ -132,15 +112,13 @@ describe('release-memory/v1 systemd stand policy drift and CLI reporting', () =>
         layout: path.join(root, 'absent-layout.json'),
         historyDir: null,
       },
-      { pm2: { held: async () => ['stand-a'] }, systemd: throwingSystemdProbe() },
+      { systemd: loadedProbe },
     );
-    expect(pm2Checked.exitCode).toBe(0);
-    expect(pm2Checked.lines[0]).toBe(
-      'release-memory.json: names every stand PM2 holds: 1 paused by a release, 0 kept running',
-    );
+    expect(refusedLegacy.exitCode).toBe(1);
+    expect(refusedLegacy.lines[0]).toContain('pausePm2');
   });
 
-  test('readNodeMemoryPauses and devkit stand-pauses surface configured systemd and hybrid stands cleanly', async () => {
+  test('readNodeMemoryPauses and devkit stand-pauses surface configured systemd stands cleanly', async () => {
     const targetRoot = await tempRoot('stand-pauses-systemd-cli-');
     const policyDir = path.join(targetRoot, 'etc/stitchdevkit');
     const stateRoot = path.join(targetRoot, 'var/lib/stitchdevkit/apps');
@@ -195,7 +173,6 @@ describe('release-memory/v1 systemd stand policy drift and CLI reporting', () =>
       }),
     ).toBe(0);
     expect(cliOut.join('')).toContain('Configured pausable stands: dev-web.service.');
-    expect(cliOut.join('')).not.toContain('pausePm2');
 
     const standOut: string[] = [];
     expect(

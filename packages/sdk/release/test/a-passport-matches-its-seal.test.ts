@@ -9,7 +9,7 @@ import {
 
 describe('the passport a release is sealed with', () => {
   /** The declaration as the engine seals it: parsed, so its defaults are in the bytes the digest names. */
-  const declaration = (mode: 'systemd' | 'pm2') =>
+  const declaration = () =>
     ManagedApplicationRuntimeDeclarationSchema.parse({
       schema: 'managed-application-runtime-declaration/v1',
       applicationId: 'example-worker',
@@ -20,9 +20,7 @@ describe('the passport a release is sealed with', () => {
       artifactPaths: ['apps/worker/dist'],
       inputs: ['apps/worker'],
       runtime: {
-        mode,
         targetId: 'worker',
-        ...(mode === 'pm2' ? { processName: 'example-worker' } : {}),
       },
       scripts: { check: 'check', test: 'test', lifecycle: 'lifecycle', build: 'build' },
       readinessProbeId: 'worker-ready',
@@ -31,7 +29,7 @@ describe('the passport a release is sealed with', () => {
     });
 
   const passport = () => {
-    const current = declaration('systemd');
+    const current = declaration();
     return ManagedApplicationRuntimePassportSchema.parse({
       schema: 'managed-application-runtime-passport/v2',
       identity: {

@@ -11,7 +11,7 @@ import { temporaryRoots } from './fixtures/temp-root.ts';
 const tempRoot = temporaryRoots();
 
 describe('contrib/install.sh --bootstrap-host-apps', () => {
-  test('--bootstrap-host-apps forwards flags and repeatable scopes safely, keeps --json valid, and still runs on fast-path re-runs', async () => {
+  test('--bootstrap-host-apps forwards flags safely, keeps --json valid, and still runs on fast-path re-runs', async () => {
     const root = await tempRoot('install-bootstrap-');
     const logPath = path.join(root, 'bootstrap-calls.jsonl');
     const appsInstallBody = [
@@ -37,7 +37,6 @@ describe('contrib/install.sh --bootstrap-host-apps', () => {
     const binDir = path.join(root, 'bin');
     const targetRoot = path.join(root, 'projected-host');
     const relPubKey = path.relative(root, release.pubKeyPath);
-    const scopeWithSpaceAndDollar = '/srv/my $app/.pm2:1001';
 
     const first = await runProcess(
       [
@@ -60,16 +59,8 @@ describe('contrib/install.sh --bootstrap-host-apps', () => {
         'production',
         '--profile',
         'systemd',
-        '--adapters',
-        'systemd,pm2',
-        '--pm2-command',
-        '/usr/local/bin/pm2',
         '--target-root',
         targetRoot,
-        '--observed-pm2-scope',
-        '/root/.pm2:0',
-        '--observed-pm2-scope',
-        scopeWithSpaceAndDollar,
         '--json',
       ],
       root,
@@ -107,16 +98,8 @@ describe('contrib/install.sh --bootstrap-host-apps', () => {
         'production',
         '--profile',
         'systemd',
-        '--adapters',
-        'systemd,pm2',
-        '--pm2-command',
-        '/usr/local/bin/pm2',
         '--target-root',
         targetRoot,
-        '--observed-pm2-scope',
-        '/root/.pm2:0',
-        '--observed-pm2-scope',
-        scopeWithSpaceAndDollar,
         '--json',
       ],
       root,
@@ -144,16 +127,8 @@ describe('contrib/install.sh --bootstrap-host-apps', () => {
       'production',
       '--profile',
       'systemd',
-      '--adapters',
-      'systemd,pm2',
-      '--pm2-command',
-      '/usr/local/bin/pm2',
       '--target-root',
       targetRoot,
-      '--observed-pm2-scope',
-      '/root/.pm2:0',
-      '--observed-pm2-scope',
-      scopeWithSpaceAndDollar,
     ];
     expect(invocations[0]).toEqual(expectedArgs);
     expect(invocations[1]).toEqual(expectedArgs);
@@ -191,12 +166,20 @@ describe('contrib/install.sh --bootstrap-host-apps', () => {
         pattern: '--github-releases must not be empty',
       },
       {
-        args: ['--bootstrap-host-apps', '--observed-pm2-scope', ''],
-        pattern: '--observed-pm2-scope must not be empty',
+        args: ['--bootstrap-host-apps', '--profile', 'pm2'],
+        pattern: "unsupported --profile 'pm2'",
       },
       {
-        args: ['--bootstrap-host-apps', '--observed-pm2-scope', '/root/.pm2\n/srv/.pm2'],
-        pattern: '--observed-pm2-scope must not contain newlines',
+        args: ['--bootstrap-host-apps', '--adapters', 'systemd,pm2'],
+        pattern: '--adapters was removed',
+      },
+      {
+        args: ['--bootstrap-host-apps', '--pm2-command', '/usr/local/bin/pm2'],
+        pattern: '--pm2-command was removed',
+      },
+      {
+        args: ['--bootstrap-host-apps', '--observed-pm2-scope', '/root/.pm2:0'],
+        pattern: '--observed-pm2-scope was removed',
       },
     ];
     for (const testCase of cases) {

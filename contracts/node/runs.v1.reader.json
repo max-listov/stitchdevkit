@@ -1,0 +1,201 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "runs-section/v1",
+  "type": "object",
+  "properties": {
+    "limits": {
+      "type": "object",
+      "properties": {
+        "maxConcurrentRuns": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "maxMemoryMb": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": ["maxConcurrentRuns", "maxMemoryMb"],
+      "additionalProperties": true
+    },
+    "active": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "label": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "kind": {
+            "type": "string",
+            "minLength": 1,
+            "x-devkit-open-enum": ["test", "build", "gate", "release", "other"]
+          },
+          "requestedMemoryMb": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "pid": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "scopeUnit": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "startedAt": {
+            "type": "string",
+            "minLength": 20
+          },
+          "usage": {
+            "type": "object",
+            "properties": {
+              "cpuUsageNSec": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 32
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "memoryCurrentBytes": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "metricEvidence": {
+                "type": "object",
+                "properties": {
+                  "cpuUsageNSec": {
+                    "type": "object",
+                    "properties": {
+                      "status": {
+                        "type": "string",
+                        "minLength": 1,
+                        "x-devkit-open-enum": [
+                          "available",
+                          "unavailable",
+                          "not-applicable"
+                        ]
+                      },
+                      "reason": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 128
+                      }
+                    },
+                    "required": ["reason", "status"],
+                    "additionalProperties": true
+                  },
+                  "memoryCurrentBytes": {
+                    "type": "object",
+                    "properties": {
+                      "status": {
+                        "type": "string",
+                        "minLength": 1,
+                        "x-devkit-open-enum": [
+                          "available",
+                          "unavailable",
+                          "not-applicable"
+                        ]
+                      },
+                      "reason": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 128
+                      }
+                    },
+                    "required": ["reason", "status"],
+                    "additionalProperties": true
+                  }
+                },
+                "required": ["cpuUsageNSec", "memoryCurrentBytes"],
+                "additionalProperties": true
+              }
+            },
+            "required": ["cpuUsageNSec", "memoryCurrentBytes", "metricEvidence"],
+            "additionalProperties": true
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "label",
+          "pid",
+          "requestedMemoryMb",
+          "scopeUnit",
+          "startedAt",
+          "usage"
+        ],
+        "additionalProperties": true
+      }
+    },
+    "queued": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "label": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "kind": {
+            "type": "string",
+            "minLength": 1,
+            "x-devkit-open-enum": ["test", "build", "gate", "release", "other"]
+          },
+          "requestedMemoryMb": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "enqueuedAt": {
+            "type": "string",
+            "minLength": 20
+          }
+        },
+        "required": ["enqueuedAt", "id", "kind", "label", "requestedMemoryMb"],
+        "additionalProperties": true
+      }
+    }
+  },
+  "required": ["active", "limits", "queued"],
+  "additionalProperties": true
+}

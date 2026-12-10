@@ -1,6 +1,6 @@
 import path from 'node:path';
 import { RELEASE_STATE_ROOT_ENV } from '../../../src/application-state-root.ts';
-import type { ReleaseProject } from '../contract/project.ts';
+import type { RepositoryReleaseProject } from '../contract/project.ts';
 
 /**
  * The state names of a project, all pointed at a root of the gates' own: `DEVKIT_RELEASE_STATE_ROOT`,
@@ -14,7 +14,7 @@ import type { ReleaseProject } from '../contract/project.ts';
  * environment, and a gate that saw another one would run generate again.
  */
 export function gateStateEnvironment(input: {
-  project: ReleaseProject;
+  project: RepositoryReleaseProject;
   stateRoot: string;
   /** The deployment's state root, under which a declared state path keeps its relative place. */
   deploymentStateRoot?: string;

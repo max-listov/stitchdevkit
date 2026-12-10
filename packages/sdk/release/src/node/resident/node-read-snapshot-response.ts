@@ -1,20 +1,34 @@
 import { hostAppsStateRevision } from '../../host-apps/conditional-read.ts';
 import type { HostAppsSnapshot } from '../../host-apps/contract.ts';
 import { NODE_OBSERVATION_MAX_RESPONSE_BYTES } from '../observation/policy.ts';
+import type { NodeSnapshotWriter } from '../snapshot/contract.ts';
 import type {
   HostAppsSnapshotResponse,
   ResidentNodeReadWireResponse,
 } from './node-read-contract.ts';
 import { UNIX_READ_PAYLOAD_BYTES } from './node-read-limits.ts';
-import type { HostAppsSnapshotReadRequest } from './node-read-request.ts';
+import type {
+  HostAppsSnapshotReadRequest,
+  NodeSnapshotReadRequest,
+} from './node-read-request.ts';
 import type { HostAppsGzipSnapshotResponse } from './node-read-response-envelope.ts';
-import { gzipHostAppsSnapshot } from './node-read-snapshot-encoding.ts';
+import { gzipHostAppsSnapshot, gzipNodeSnapshot } from './node-read-snapshot-encoding.ts';
+import {
+  type HostAppsSnapshotV2Response,
+  snapshotResponseForReader,
+} from './node-read-snapshot-version.ts';
 
-export function measureReadResponse(response: ResidentNodeReadWireResponse) {
+export type MeasuredReadResponse = {
+  response: ResidentNodeReadWireResponse;
+  bytes: number;
+};
+
+export function measureReadResponse(
+  response: ResidentNodeReadWireResponse,
+): MeasuredReadResponse {
   return { response, bytes: Buffer.byteLength(JSON.stringify(response)) };
 }
 
-type MeasuredReadResponse = ReturnType<typeof measureReadResponse>;
 export type ResidentReadTransport = 'unix' | 'observation';
 export type ResidentReadReplies = {
   local: MeasuredReadResponse;
@@ -24,7 +38,7 @@ export type ResidentReadReplies = {
 export function readReplyForTransport(
   replies: ResidentReadReplies,
   transport: ResidentReadTransport,
-) {
+): ResidentNodeReadWireResponse {
   return (
     transport === 'observation' ? (replies.observation ?? replies.local) : replies.local
   ).response;
@@ -45,12 +59,47 @@ type SnapshotReplyContext = {
   caller: string | null;
 };
 
+export async function fitNodeSnapshotResponse(
+  response: {
+    schema: 'resident-node-read-response/v1';
+    requestId: string;
+    status: 'ok';
+    operation: 'node-snapshot-read';
+    result: NodeSnapshotWriter;
+  },
+  request: NodeSnapshotReadRequest,
+  oversized: () => MeasuredReadResponse,
+): Promise<ResidentReadReplies> {
+  const full = measureReadResponse(response);
+  if (request.acceptGzip) {
+    const encoded = await gzipNodeSnapshot(response.result);
+    if (encoded !== null) {
+      const compressed = measureReadResponse({ ...response, result: encoded });
+      const fitCompressed = (budget: number) =>
+        compressed.bytes <= budget
+          ? compressed
+          : full.bytes <= budget
+            ? full
+            : oversized();
+      return {
+        local: fitCompressed(UNIX_READ_PAYLOAD_BYTES),
+        observation: fitCompressed(NODE_OBSERVATION_MAX_RESPONSE_BYTES),
+      };
+    }
+  }
+  const refusal = oversized();
+  return {
+    local: full.bytes <= UNIX_READ_PAYLOAD_BYTES ? full : refusal,
+    observation: full.bytes <= NODE_OBSERVATION_MAX_RESPONSE_BYTES ? full : refusal,
+  };
+}
+
 export async function fitHostAppsSnapshotResponse(
   response: HostAppsSnapshotResponse,
   input: SnapshotReplyContext,
   oversized: () => MeasuredReadResponse,
 ): Promise<ResidentReadReplies> {
-  const full = measureReadResponse(response);
+  const full = measureReadResponse(snapshotResponseForReader(response, input.request));
   if (full.bytes <= NODE_OBSERVATION_MAX_RESPONSE_BYTES) return { local: full };
   const bounded = await compactHostAppsSnapshotResponse(response, input);
   const compact = bounded ? measureReadResponse(bounded) : null;
@@ -66,26 +115,42 @@ export async function fitHostAppsSnapshotResponse(
   };
 }
 
+/** The compact answer, in the version its reader parses. */
 async function compactHostAppsSnapshotResponse(
   response: HostAppsSnapshotResponse,
   input: SnapshotReplyContext,
-): Promise<HostAppsSnapshotResponse | HostAppsGzipSnapshotResponse | null> {
-  const { result } = response;
+): Promise<
+  | HostAppsSnapshotResponse
+  | HostAppsSnapshotV2Response
+  | HostAppsGzipSnapshotResponse
+  | null
+> {
   if (input.request.acceptGzip) {
-    const encoded = await gzipHostAppsSnapshot(result);
+    const encoded = await gzipHostAppsSnapshot(
+      snapshotResponseForReader(response, input.request).result,
+    );
     return encoded ? { ...response, result: encoded } : null;
   }
+  const bounded = withoutPresentation(response, input);
+  return bounded ? snapshotResponseForReader(bounded, input.request) : null;
+}
+
+function withoutPresentation(
+  response: HostAppsSnapshotResponse,
+  input: SnapshotReplyContext,
+): HostAppsSnapshotResponse | null {
+  const { result } = response;
 
   // An older reader keeps the same capacity for its original row fields.
   if (result.schema === 'host-apps-conditional-read/v1' && result.status === 'unchanged')
     return null;
-  const snapshot = result.schema === 'host-apps-snapshot/v2' ? result : result.snapshot;
+  const snapshot = result.schema === 'host-apps-snapshot/v3' ? result : result.snapshot;
   if (!snapshot.rows.some((row) => row.presentation !== undefined)) return null;
   const legacy: HostAppsSnapshot = {
     ...snapshot,
     rows: snapshot.rows.map(({ presentation: _presentation, ...row }) => row),
   };
-  if (result.schema === 'host-apps-snapshot/v2') return { ...response, result: legacy };
+  if (result.schema === 'host-apps-snapshot/v3') return { ...response, result: legacy };
   const revision = hostAppsStateRevision({
     generation: input.generation,
     caller: input.caller,

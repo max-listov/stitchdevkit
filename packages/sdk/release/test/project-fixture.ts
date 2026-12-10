@@ -8,7 +8,10 @@ import type {
   ReleaseProcessSupervisor,
   ReleaseRuntimeAdapter,
 } from '../src/contract/adapters.ts';
-import { defineReleaseProject, type ReleaseProject } from '../src/contract/project.ts';
+import type {
+  ReachableReleaseProject,
+  RepositoryReleaseProject,
+} from '../src/contract/project.ts';
 import {
   type ReleaseOptions,
   ReleaseOptionsSchema,
@@ -24,6 +27,7 @@ import {
 } from '../src/plan/gate-execution.ts';
 import type { ReleaseProcessSnapshot } from '../src/process/process-binding.ts';
 import { overrideReleaseCapacity } from '../src/release/capacity.ts';
+import { boundReleaseProject } from './fixtures/bound-release-project.ts';
 
 export interface ReleaseFixture {
   root: string;
@@ -32,7 +36,7 @@ export interface ReleaseFixture {
   runtimeRoot: string;
   environmentFile: string;
   sha: string;
-  project: ReleaseProject;
+  project: ReachableReleaseProject;
   options: ReleaseOptions;
 }
 
@@ -106,7 +110,7 @@ beforeEach(() => {
  * that a comment would not.
  */
 export async function executedGatesFor(input: {
-  project: ReleaseProject;
+  project: RepositoryReleaseProject;
   releaseRoot: string;
   plan?: ComponentReleasePlan | null;
   /** Outputs the plan names beyond the fixture's own, for an artifact that packs them. */
@@ -275,6 +279,10 @@ export async function createReleaseFixture(
   let processSnapshots: Record<string, ReleaseProcessSnapshot> = {};
   const processSupervisor: ReleaseProcessSupervisor = {
     id: 'fixture-supervisor',
+    runtimeBindings: {
+      kind: 'systemd',
+      processes: { 'fixture-api': { unit: 'fixture-api.service' } },
+    },
     capabilities: { targetBindingHandoff: true },
     async inspect() {
       return processSnapshots;
@@ -341,7 +349,7 @@ export async function createReleaseFixture(
     },
     async assertHealthy() {},
   };
-  const project = defineReleaseProject({
+  const project = boundReleaseProject({
     id: 'fixture',
     runtimeErrorSignals: {
       errorLog: ['\\bReferenceError\\b'],

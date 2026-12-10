@@ -4,10 +4,10 @@ import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
 import type { ReleaseProject } from '../src/contract/project.ts';
-import { defineReleaseProject } from '../src/contract/project.ts';
 import { restorePrepareCache } from '../src/engine/prepare-cache.ts';
 import { savePrepareCache } from '../src/engine/prepare-cache-save.ts';
 import { PREPARE_CACHE_VERDICT_TTL_MS } from '../src/engine/prepare-cache-verdict.ts';
+import { boundReleaseProject } from './fixtures/bound-release-project.ts';
 import { createReleaseFixture } from './project-fixture.ts';
 
 /**
@@ -31,7 +31,7 @@ async function preparedTree(): Promise<{
   await writeFile(path.join(releaseRoot, 'package.json'), '{"name":"fixture"}\n');
   await writeFile(path.join(releaseRoot, 'node_modules/pkg/index.js'), 'cached');
   return {
-    project: defineReleaseProject({
+    project: boundReleaseProject({
       ...fixture.project,
       stateDirectories: [...fixture.project.stateDirectories, 'prepare-cache'],
       prepareCache: {
@@ -271,7 +271,7 @@ describe('a publication refused by its own budget', () => {
     await rewriteManifest(stateRoot, cold.key, { coldPreparationDurationMs: 1_000 });
     await rm(path.join(releaseRoot, 'node_modules'), { recursive: true });
 
-    const demanding = defineReleaseProject({
+    const demanding = boundReleaseProject({
       ...project,
       prepareCache: {
         id: 'dependencies',

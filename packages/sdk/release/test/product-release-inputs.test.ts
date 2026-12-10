@@ -1,7 +1,6 @@
 import { expect, test } from 'bun:test';
 import path from 'node:path';
 import { git } from '../../../../test/fixtures/git.ts';
-import { defineReleaseProject } from '../src/contract/project.ts';
 import { ReleaseOptionsSchema } from '../src/engine/options-schema.ts';
 import {
   preflightEngineProductRelease,
@@ -10,6 +9,7 @@ import {
 import { syncSource } from '../src/engine/stages/sync.ts';
 import { initializeProductReleaseRegistry } from '../src/product/product-release-registry.ts';
 import { buildInputDigest } from '../src/release/identity.ts';
+import { boundReleaseProject } from './fixtures/bound-release-project.ts';
 import { manifestReleaseFixture } from './runtime-manifest-fixture.ts';
 
 async function inputFixture() {
@@ -34,7 +34,7 @@ async function inputFixture() {
   const sha = await git(f.publisherRoot, 'rev-parse', 'HEAD');
   const registryFile = path.join(f.root, 'products.json');
   await initializeProductReleaseRegistry(registryFile);
-  const project = defineReleaseProject({
+  const project = boundReleaseProject({
     ...f.project,
     buildInputs: [
       { id: 'catalog', components: ['fixture'], fingerprint: async () => 'a'.repeat(64) },
@@ -107,7 +107,7 @@ test('portable product data expectations come from declaration, not measured key
   if (!options.plan) throw new Error('fixture requires plan');
   const portable = {
     ...options,
-    project: defineReleaseProject({
+    project: boundReleaseProject({
       ...options.project,
       buildMode: 'portable-artifact',
       buildBounds: ['environment', 'network'],
@@ -149,7 +149,7 @@ test('publication preflight preserves sealed fingerprints instead of measuring a
   const planless = {
     ...options,
     plan: undefined,
-    project: defineReleaseProject({
+    project: boundReleaseProject({
       ...options.project,
       buildInputs: [
         {

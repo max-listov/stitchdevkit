@@ -3,13 +3,14 @@ import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { git } from '../../../../test/fixtures/git.ts';
 import type { ReleaseDatabaseCapability } from '../src/contract/database-adapters.ts';
-import { defineReleaseProject, type ReleaseProject } from '../src/contract/project.ts';
+import type { ReleaseProject } from '../src/contract/project.ts';
 import { ReleaseProjectSchema } from '../src/contract/project-validation.ts';
 import { runStageCommand, STAGE_COMMAND_CEILING_MS } from '../src/engine/command.ts';
 import { createReleaseLayout, getActiveReleaseSha } from '../src/engine/layout.ts';
 import { ReleaseOptionsSchema } from '../src/engine/options-schema.ts';
 import { ReleaseAttemptSchema } from '../src/engine/outcome-schema.ts';
 import { runRelease } from '../src/engine/release.ts';
+import { boundReleaseProject } from './fixtures/bound-release-project.ts';
 import { createReleaseFixture } from './project-fixture.ts';
 
 /*
@@ -101,7 +102,7 @@ async function commitDatabaseReadingBuild(
 }
 
 function withFileDatabase(project: ReleaseProject, databaseState: string) {
-  return defineReleaseProject({ ...project, database: fileDatabase(databaseState) });
+  return boundReleaseProject({ ...project, database: fileDatabase(databaseState) });
 }
 
 describe('migrate-before-build ordering', () => {

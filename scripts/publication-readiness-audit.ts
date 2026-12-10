@@ -1,10 +1,9 @@
 import { createHash } from 'node:crypto';
-import { readdir, readFile, stat } from 'node:fs/promises';
+import { readdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import {
   commandText,
   GitShaSchema,
-  orNullWhenAbsent,
   runFiniteCommand,
   Sha256HexSchema,
   withRunScratch,
@@ -12,8 +11,9 @@ import {
 import { z } from 'zod';
 import { prepareLibraryPackage } from '../packages/sdk/src/package-library.ts';
 import {
-  CURRENT_PUBLICATION_PATHS,
   inspectPublicationPaths,
+  inspectPublicationTree,
+  publicationTreeFiles,
 } from './publication-privacy.ts';
 import { withPublishedDependencyBytes } from './publication-upstream.ts';
 
@@ -121,34 +121,9 @@ async function packAndInspect(root: string, packageRoot: string) {
   });
 }
 
-async function selectedFiles(
-  root: string,
-  selected: readonly string[],
-): Promise<string[]> {
-  const output: string[] = [];
-  async function visit(relative: string): Promise<void> {
-    const target = path.join(root, relative);
-    const metadata = await orNullWhenAbsent(() => stat(target));
-    if (!metadata) {
-      throw new Error(`Publication surface is missing: ${relative}`);
-    }
-    if (metadata.isFile()) {
-      output.push(relative);
-      return;
-    }
-    if (!metadata.isDirectory())
-      throw new Error(`Unsupported publication entry: ${relative}`);
-    for (const entry of (await readdir(target)).sort()) {
-      await visit(path.join(relative, entry));
-    }
-  }
-  for (const relative of selected) await visit(relative);
-  return output.sort();
-}
-
 async function publicationFingerprint(root: string): Promise<string> {
   const digest = createHash('sha256');
-  for (const relative of await selectedFiles(root, CURRENT_PUBLICATION_PATHS)) {
+  for (const relative of await publicationTreeFiles(root, 'working-tree')) {
     digest.update(relative);
     digest.update('\0');
     digest.update(await readFile(path.join(root, relative)));
@@ -170,9 +145,9 @@ export async function auditPublicationReadiness(root: string) {
     command(root, ['git', 'for-each-ref', '--format=%(refname)']),
     command(root, ['git', 'rev-list', '--all']),
     publicationFingerprint(root),
-    inspectPublicationPaths({
+    inspectPublicationTree({
       root,
-      paths: CURRENT_PUBLICATION_PATHS,
+      scope: 'working-tree',
       exempt: new Set(['test/public-surface.test.ts', 'scripts/publication-privacy.ts']),
     }),
     Promise.all(['packages/sdk'].map((packageRoot) => packAndInspect(root, packageRoot))),

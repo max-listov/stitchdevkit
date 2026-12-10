@@ -2,6 +2,7 @@ import { lstat, readFile, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { canonicalDigest, canonicalJson, isMissing } from '../../../src/index.ts';
 import type { ReleaseBuildCommand, ReleaseGateCommand } from '../contract/commands.ts';
+import { managedApplicationGates } from '../contract/managed-application-gates.ts';
 import {
   type ManagedApplicationRuntimeDeclaration,
   ManagedApplicationRuntimeDeclarationSchema,
@@ -43,7 +44,7 @@ function unknownProjection(
   return ManagedApplicationRuntimeProjectionSchema.parse({
     schema: 'managed-application-runtime-projection/v1',
     applicationId: passport.declaration.applicationId,
-    runtimeMode: passport.declaration.runtime.mode,
+    runtimeMode: 'systemd',
     passportSha256: passport.declarationSha256,
     state: { status: 'unknown', reason },
   });
@@ -105,7 +106,7 @@ export async function readManagedApplicationRuntimeProjection(input: {
     return ManagedApplicationRuntimeProjectionSchema.parse({
       schema: 'managed-application-runtime-projection/v1',
       applicationId: passport.declaration.applicationId,
-      runtimeMode: passport.declaration.runtime.mode,
+      runtimeMode: 'systemd',
       passportSha256: passport.declarationSha256,
       state: { status: 'observed', value: state },
     });
@@ -150,60 +151,40 @@ export function createManagedApplicationRuntimeComponentPreset(
   const buildLimits = declaration.resourceLimits?.builds
     ? { buildResourceLimits: declaration.resourceLimits.builds }
     : {};
-  const gates: Record<string, ReleaseGateCommand> = {
-    [`${prefix}-check`]: {
-      executable: 'bun',
-      args: ['run', declaration.scripts.check],
-      cwd: commandCwd,
-      phase: 'validate',
-      dependsOn: [],
-      ...gateLimits,
-      ...gateExecution,
-    },
-    ...(declaration.scripts.lifecycle !== undefined
+  const applicationGates = managedApplicationGates(declaration);
+  const gates: Record<string, ReleaseGateCommand> = Object.fromEntries(
+    applicationGates.map(({ id, script }) => [
+      id,
+      {
+        executable: 'bun',
+        args: ['run', script],
+        cwd: commandCwd,
+        phase: 'validate',
+        dependsOn: [],
+        ...gateLimits,
+        ...gateExecution,
+      } satisfies ReleaseGateCommand,
+    ]),
+  );
+  const builds: Record<string, ReleaseBuildCommand> =
+    declaration.scripts.build !== undefined
       ? {
-          [`${prefix}-lifecycle`]: {
+          [`${prefix}-build`]: {
             executable: 'bun',
-            args: ['run', declaration.scripts.lifecycle],
+            args: ['run', declaration.scripts.build],
             cwd: commandCwd,
-            phase: 'validate',
             dependsOn: [],
-            ...gateLimits,
-            ...gateExecution,
+            ...buildLimits,
           },
         }
-      : {}),
-    [`${prefix}-test`]: {
-      executable: 'bun',
-      args: ['run', declaration.scripts.test],
-      cwd: commandCwd,
-      phase: 'validate',
-      dependsOn: [],
-      ...gateLimits,
-      ...gateExecution,
-    },
-  };
-  const builds: Record<string, ReleaseBuildCommand> = {
-    [`${prefix}-build`]: {
-      executable: 'bun',
-      args: ['run', declaration.scripts.build],
-      cwd: commandCwd,
-      dependsOn: [],
-      ...buildLimits,
-    },
-  };
-  const componentGates = [
-    `${prefix}-check`,
-    ...(declaration.scripts.lifecycle !== undefined ? [`${prefix}-lifecycle`] : []),
-    `${prefix}-test`,
-  ].sort();
+      : {};
   return {
     component: {
       id: declaration.componentId,
       inputs: declaration.inputs,
       dependencies: [],
-      gates: componentGates,
-      builds: [`${prefix}-build`],
+      gates: applicationGates.map((gate) => gate.id),
+      builds: Object.keys(builds),
       outputs: [...declaration.artifactPaths].sort(),
       processes: componentProcesses(declaration),
       probes: [declaration.readinessProbeId],

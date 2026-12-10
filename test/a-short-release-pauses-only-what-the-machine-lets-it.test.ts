@@ -14,15 +14,17 @@ import {
   writePause,
 } from '../packages/sdk/release/src/node/memory/pause-records.ts';
 import {
-  eachStandAtOnce,
-  fallenAmong,
   type PausingProcess,
-  type Pm2Control,
   pauseStandsForRun,
   RETURN_SETTLE_MS,
   readReleaseMemory,
   recoverReleaseMemoryPause,
 } from '../packages/sdk/release/src/node/memory/stand-pause.ts';
+import {
+  eachStandAtOnce,
+  type SystemdStandControl,
+  systemdDriftProbe,
+} from '../packages/sdk/release/src/node/memory/systemd-stand-control.ts';
 import {
   type ReleaseMemory,
   releaseMemoryListDrift,
@@ -54,29 +56,35 @@ async function restoreReleaseMemory(): Promise<void> {
   await returning;
 }
 
-/** PM2 holds a stopped stand as well as a running one: `held` defaults to every stand named here. */
-function recordingPm2(
+/** Systemd holds a stopped stand as well as a running one: `held` defaults to every stand named here. */
+function recordingSystemd(
   online: string[],
   fallen: string[] | null = [],
-  held: string[] = ['stand-frontend', 'stand-backend', ...online],
+  held: string[] | null = ['stand-frontend.service', 'stand-backend.service', ...online],
 ) {
   const running = new Set(online);
   const calls: string[] = [];
-  const pm2: Pm2Control = {
-    online: async (names) => names.filter((name) => running.has(name)),
-    fallen: async (names) =>
-      fallen === null ? null : names.filter((name) => fallen.includes(name)),
-    held: async () => held,
-    stop: async (names) => {
-      calls.push(`stop ${names.join(',')}`);
-      for (const name of names) running.delete(name);
+  const systemd: SystemdStandControl = {
+    online: async (units) => units.filter((unit) => running.has(unit)),
+    fallen: async (units) =>
+      fallen === null ? null : units.filter((unit) => fallen.includes(unit)),
+    held: async (units) =>
+      held === null
+        ? null
+        : units === undefined
+          ? [...held]
+          : units.filter((unit) => held.includes(unit)),
+    stop: async (units) => {
+      calls.push(`stop ${units.join(',')}`);
+      for (const unit of units) running.delete(unit);
     },
-    start: async (names) => {
-      calls.push(`start ${names.join(',')}`);
-      for (const name of names) running.add(name);
+    start: async (units) => {
+      calls.push(`start ${units.join(',')}`);
+      for (const unit of units) running.add(unit);
     },
+    sliceServices: async () => (held === null ? null : [...held]),
   };
-  return { pm2, calls, running };
+  return { systemd, calls, running };
 }
 
 async function pauseRecordFiles(records: string): Promise<string[]> {
@@ -105,35 +113,37 @@ async function returnedStands(records: string): Promise<string[][]> {
 
 const memory: ReleaseMemory = {
   schema: 'release-memory/v1',
-  pausePm2: [
-    { name: 'stand-frontend', reason: 'dev frontend holds 2.3 GB' },
-    { name: 'stand-backend', reason: 'dev backend' },
+  pauseSystemd: [
+    { unit: 'stand-frontend.service', reason: 'dev frontend holds 2.3 GB' },
+    { unit: 'stand-backend.service', reason: 'dev backend' },
   ],
+  systemdSlice: 'dev-stands.slice',
 };
 
 test('concurrent signal and finally returns wait for the same stand restoration and receipt removal', async () => {
   const records = path.join(await tempRoot('release-memory-overlap-'), 'pauses');
   const started = Promise.withResolvers<void>();
   const finish = Promise.withResolvers<void>();
-  const online = new Set(['stand-frontend']);
+  const online = new Set(['stand-frontend.service']);
   let calls = 0;
   await pauseForRelease({
     memory,
     records,
     report: () => {},
-    pm2: {
-      online: async (names) => names.filter((name) => online.has(name)),
+    systemd: {
+      online: async (units) => units.filter((unit) => online.has(unit)),
       fallen: async () => [],
-      held: async () => ['stand-frontend'],
-      stop: async (names) => {
-        for (const name of names) online.delete(name);
+      held: async () => ['stand-frontend.service'],
+      stop: async (units) => {
+        for (const unit of units) online.delete(unit);
       },
-      start: async (names) => {
+      start: async (units) => {
         calls += 1;
-        for (const name of names) online.add(name);
+        for (const unit of units) online.add(unit);
         started.resolve();
         await finish.promise;
       },
+      sliceServices: async () => ['stand-frontend.service'],
     },
   });
   const first = restoreReleaseMemory();
@@ -152,16 +162,16 @@ test('concurrent signal and finally returns wait for the same stand restoration 
   }
   expect(returned).toBe(true);
   expect(calls).toBe(1);
-  expect(await returnedStands(records)).toEqual([['stand-frontend']]);
+  expect(await returnedStands(records)).toEqual([['stand-frontend.service']]);
 });
 
 test('only what runs is paused, and it comes back once when the release ends', async () => {
-  const { pm2, calls } = recordingPm2(['stand-frontend']);
+  const { systemd, calls } = recordingSystemd(['stand-frontend.service']);
   const lines: string[] = [];
   const records = path.join(await tempRoot('release-memory-pause-'), 'pauses');
   const paused = await pauseForRelease({
     memory,
-    pm2,
+    systemd,
     report: (line) => lines.push(line),
     records,
   });
@@ -169,31 +179,32 @@ test('only what runs is paused, and it comes back once when the release ends', a
   expect(JSON.parse(await readFile(record, 'utf8'))).toMatchObject({
     schema: 'release-memory-pause/v1',
     pid: process.pid,
-    stands: ['stand-frontend'],
+    stands: ['stand-frontend.service'],
+    standKinds: { 'stand-frontend.service': 'systemd' },
   });
-  expect(paused).toEqual(['stand-frontend']);
-  expect(calls).toEqual(['stop stand-frontend']);
+  expect(paused).toEqual(['stand-frontend.service']);
+  expect(calls).toEqual(['stop stand-frontend.service']);
   expect(lines).toContain(
-    '→ release memory: paused stand-frontend — dev frontend holds 2.3 GB',
+    '→ release memory: paused stand-frontend.service — dev frontend holds 2.3 GB',
   );
   await restoreReleaseMemory();
   await restoreReleaseMemory();
-  expect(calls).toEqual(['stop stand-frontend', 'start stand-frontend']);
-  expect(lines).toContain('→ release memory: started stand-frontend again');
-  expect(await returnedStands(records)).toEqual([['stand-frontend']]);
+  expect(calls).toEqual(['stop stand-frontend.service', 'start stand-frontend.service']);
+  expect(lines).toContain('→ release memory: started stand-frontend.service again');
+  expect(await returnedStands(records)).toEqual([['stand-frontend.service']]);
 });
 
 test('stands a release paused and never returned are started by the next one, and only those', async () => {
   const records = path.join(await tempRoot('release-memory-orphan-'), 'pauses');
-  const paused = recordingPm2(['stand-frontend', 'stand-backend']);
-  await pauseForRelease({ memory, pm2: paused.pm2, report: () => {}, records });
+  const paused = recordingSystemd(['stand-frontend.service', 'stand-backend.service']);
+  await pauseForRelease({ memory, systemd: paused.systemd, report: () => {}, records });
   /* The process that paused them ended without its return: only its record is left. */
-  const next = recordingPm2([]);
+  const next = recordingSystemd([]);
   const lines: string[] = [];
   const recover = (owner: PausingProcess) =>
     recoverReleaseMemoryPause({
       records,
-      pm2: next.pm2,
+      systemd: next.systemd,
       report: (line) => lines.push(line),
       owner: async () => owner,
     });
@@ -201,8 +212,11 @@ test('stands a release paused and never returned are started by the next one, an
   expect(await recover('unknown')).toEqual([]);
   expect(lines.at(-1)).toContain('cannot be told running or gone; left paused');
   expect(next.calls).toEqual([]);
-  expect(await recover('gone')).toEqual(['stand-frontend', 'stand-backend']);
-  expect(next.calls).toEqual(['start stand-frontend,stand-backend']);
+  expect(await recover('gone')).toEqual([
+    'stand-frontend.service',
+    'stand-backend.service',
+  ]);
+  expect(next.calls).toEqual(['start stand-frontend.service,stand-backend.service']);
   expect(lines.at(-1)).toContain('ended without returning them');
   expect(await pauseRecordFiles(records)).toEqual([]);
   expect(await contextRecordFiles(records)).toEqual([]);
@@ -223,38 +237,34 @@ test('a return that cannot start the stands says how to finish it by hand', asyn
   const records = path.join(await tempRoot('release-memory-failed-'), 'pauses');
   await pauseForRelease({
     memory,
-    pm2: recordingPm2(['stand-backend']).pm2,
+    systemd: recordingSystemd(['stand-backend.service']).systemd,
     report: () => {},
     records,
   });
-  const failing: Pm2Control = {
+  const failing: SystemdStandControl = {
     online: async () => [],
     fallen: async () => [],
-    held: async () => ['stand-backend'],
+    held: async () => ['stand-backend.service'],
     stop: async () => {},
     start: async () => {
-      throw new Error('process stand-backend not found');
+      throw new Error('unit stand-backend.service not found');
     },
+    sliceServices: async () => ['stand-backend.service'],
   };
   await expect(
     recoverReleaseMemoryPause({
       records,
-      pm2: failing,
+      systemd: failing,
       report: () => {},
       owner: async () => 'gone',
     }),
-  ).rejects.toThrow('start them with pm2 and remove');
+  ).rejects.toThrow('start them with systemctl and remove');
   await restoreReleaseMemory();
 });
 
-/*
- * A PM2 daemon restarted from an old dump while a release held its stands forgot two of them, and
- * `pm2 start <name>` read each name as a script path: the release ended in that failure's stack
- * and said nothing of the stands it did return. A name PM2 no longer holds is named, not started.
- */
-test('a stand PM2 forgot while it was paused is named and the rest come back', async () => {
+test('a stand systemd no longer holds while it was paused is named and the rest come back', async () => {
   const records = path.join(await tempRoot('release-memory-gone-'), 'pauses');
-  let held = ['stand-frontend', 'stand-backend'];
+  let held = ['stand-frontend.service', 'stand-backend.service'];
   const online = new Set(held);
   const started: string[] = [];
   const lines: string[] = [];
@@ -262,130 +272,150 @@ test('a stand PM2 forgot while it was paused is named and the rest come back', a
     memory,
     records,
     report: (line) => lines.push(line),
-    pm2: {
-      online: async (names) =>
-        names.filter((name) => online.has(name) && held.includes(name)),
+    systemd: {
+      online: async (units) =>
+        units.filter((unit) => online.has(unit) && held.includes(unit)),
       fallen: async () => [],
       held: async () => held,
-      stop: async (names) => {
-        for (const name of names) online.delete(name);
+      stop: async (units) => {
+        for (const unit of units) online.delete(unit);
       },
-      start: async (names) => {
-        started.push(...names);
-        for (const name of names) online.add(name);
+      start: async (units) => {
+        started.push(...units);
+        for (const unit of units) online.add(unit);
       },
+      sliceServices: async () => held,
     },
   });
-  held = ['stand-frontend'];
+  held = ['stand-frontend.service'];
   await restoreReleaseMemory();
-  expect(started).toEqual(['stand-frontend']);
-  expect(lines).toContain('→ release memory: started stand-frontend again');
+  expect(started).toEqual(['stand-frontend.service']);
+  expect(lines).toContain('→ release memory: started stand-frontend.service again');
   expect(lines).toContain(
-    '→ release memory: stand-backend left PM2 while paused (no app of that name is registered now); nothing to start — their owner registers them again',
+    '→ release memory: stand-backend.service left systemd while paused (no loaded unit of that name exists now); nothing to start — their owner restores them',
   );
-  expect(await returnedStands(records)).toEqual([['stand-frontend']]);
+  expect(await returnedStands(records)).toEqual([['stand-frontend.service']]);
   expect(await readPauseHistory(records)).toMatchObject([
     {
       outcome: 'left-down',
       interrupted: false,
-      detail: 'left-pm2',
-      stands: [{ name: 'stand-backend', reason: 'dev backend' }],
+      detail: 'left-systemd',
+      stands: [{ name: 'stand-backend.service', reason: 'dev backend' }],
     },
     {
       outcome: 'returned',
       interrupted: false,
       detail: null,
-      stands: [{ name: 'stand-frontend', reason: 'dev frontend holds 2.3 GB' }],
+      stands: [{ name: 'stand-frontend.service', reason: 'dev frontend holds 2.3 GB' }],
     },
   ]);
 });
 
-test('a release that ended without returning a stand PM2 has since forgotten leaves nothing to start', async () => {
+test('a release that ended without returning a stand systemd has since unloaded leaves nothing to start', async () => {
   const records = path.join(await tempRoot('release-memory-gone-orphan-'), 'pauses');
   await pauseForRelease({
     memory,
-    pm2: recordingPm2(['stand-backend']).pm2,
+    systemd: recordingSystemd(['stand-backend.service']).systemd,
     report: () => {},
     records,
   });
-  const { pm2, calls } = recordingPm2([], [], []);
+  const { systemd, calls } = recordingSystemd([], [], []);
   const lines: string[] = [];
   await recoverReleaseMemoryPause({
     records,
-    pm2,
+    systemd,
     report: (line) => lines.push(line),
     owner: async () => 'gone',
   });
   expect(calls).toEqual([]);
-  expect(lines.join('\n')).toContain('stand-backend left PM2 while paused');
+  expect(lines.join('\n')).toContain('stand-backend.service left systemd while paused');
   expect(await pauseRecordFiles(records)).toEqual([]);
   expect(await contextRecordFiles(records)).toEqual([]);
   expect(await readPauseHistory(records)).toMatchObject([
     {
       outcome: 'left-down',
       interrupted: true,
-      detail: 'left-pm2',
-      stands: [{ name: 'stand-backend', reason: 'dev backend' }],
+      detail: 'left-systemd',
+      stands: [{ name: 'stand-backend.service', reason: 'dev backend' }],
     },
   ]);
   await restoreReleaseMemory();
 });
 
 test('a release that pauses nothing writes nothing', async () => {
-  const { pm2, calls } = recordingPm2([]);
+  const { systemd, calls } = recordingSystemd([]);
   const records = path.join(await tempRoot('release-memory-none-'), 'pauses');
-  expect(await pauseForRelease({ memory, pm2, report: () => {}, records })).toEqual([]);
+  expect(await pauseForRelease({ memory, systemd, report: () => {}, records })).toEqual(
+    [],
+  );
   expect(await readdir(records).catch(() => 'none')).toBe('none');
   await restoreReleaseMemory();
   expect(calls).toEqual([]);
 });
 
-test('a machine without the file lets a release pause nothing; a malformed one is refused', async () => {
+test('a machine without the file lets a release pause nothing; a malformed or legacy pausePm2 file is refused', async () => {
   const root = await tempRoot('release-memory-');
   expect(readReleaseMemory(root)).toBeNull();
   await writeFile(
     path.join(root, 'release-memory.json'),
-    JSON.stringify({ schema: 'release-memory/v1', pausePm2: [{ name: 'x' }] }),
+    JSON.stringify({
+      schema: 'release-memory/v1',
+      pauseSystemd: [{ unit: 'x.service' }],
+    }),
+  );
+  expect(() => readReleaseMemory(root)).toThrow('release-memory-unreadable');
+
+  await writeFile(
+    path.join(root, 'release-memory.json'),
+    JSON.stringify({
+      schema: 'release-memory/v1',
+      pausePm2: [{ name: 'legacy-stand', reason: 'removed supervisor' }],
+    }),
   );
   expect(() => readReleaseMemory(root)).toThrow('release-memory-unreadable');
 });
 
-test('a returned stand PM2 gave up on is started once more, and named when it falls again', async () => {
+test('a returned stand systemd gave up on is started once more, and named when it falls again', async () => {
   const records = path.join(await tempRoot('release-memory-fallen-'), 'pauses');
   await pauseForRelease({
     memory,
-    pm2: recordingPm2(['stand-frontend', 'stand-backend']).pm2,
+    systemd: recordingSystemd(['stand-frontend.service', 'stand-backend.service'])
+      .systemd,
     report: () => {},
     records,
   });
   await restoreReleaseMemory();
   const lines: string[] = [];
-  const settle = (pm2: Pm2Control, afterMs: number) =>
+  const settle = (systemd: SystemdStandControl, afterMs: number) =>
     recoverReleaseMemoryPause({
       records,
-      pm2,
+      systemd,
       report: (line) => lines.push(line),
       /* The pausing process is this test and runs: a returned record is judged whoever wrote it. */
       owner: async () => 'running',
       now: () => Date.now() + afterMs,
     });
-  /* Too soon to judge, and a PM2 that cannot be read, leave the record for the next reader. */
-  const fell = recordingPm2([], ['stand-frontend']);
-  expect(await settle(fell.pm2, RETURN_SETTLE_MS - 5_000)).toEqual([]);
-  expect(await settle(recordingPm2([], null).pm2, RETURN_SETTLE_MS)).toEqual([]);
+  /* Too soon to judge, and a systemd that cannot be read, leave the record for the next reader. */
+  const fell = recordingSystemd([], ['stand-frontend.service']);
+  expect(await settle(fell.systemd, RETURN_SETTLE_MS - 5_000)).toEqual([]);
+  expect(await settle(recordingSystemd([], null).systemd, RETURN_SETTLE_MS)).toEqual([]);
   expect(fell.calls).toEqual([]);
-  expect(await returnedStands(records)).toEqual([['stand-frontend', 'stand-backend']]);
+  expect(await returnedStands(records)).toEqual([
+    ['stand-frontend.service', 'stand-backend.service'],
+  ]);
 
-  expect(await settle(fell.pm2, RETURN_SETTLE_MS)).toEqual(['stand-frontend']);
-  expect(fell.calls).toEqual(['start stand-frontend']);
-  expect(lines.at(-1)).toContain('started stand-frontend once more');
+  expect(await settle(fell.systemd, RETURN_SETTLE_MS)).toEqual([
+    'stand-frontend.service',
+  ]);
+  expect(fell.calls).toEqual(['start stand-frontend.service']);
+  expect(lines.at(-1)).toContain('started stand-frontend.service once more');
   /* The second start is judged after its own settling time, not the first return's. */
-  expect(await settle(fell.pm2, RETURN_SETTLE_MS)).toEqual([]);
-  expect(await returnedStands(records)).toEqual([['stand-frontend']]);
+  expect(await settle(fell.systemd, RETURN_SETTLE_MS)).toEqual([]);
+  expect(await returnedStands(records)).toEqual([['stand-frontend.service']]);
 
-  expect(await settle(fell.pm2, 2 * RETURN_SETTLE_MS)).toEqual([]);
-  expect(fell.calls).toEqual(['start stand-frontend']);
-  expect(lines.at(-1)).toContain('stand-frontend left down');
+  expect(await settle(fell.systemd, 2 * RETURN_SETTLE_MS)).toEqual([]);
+  expect(fell.calls).toEqual(['start stand-frontend.service']);
+  expect(lines.at(-1)).toContain('stand-frontend.service left down');
   expect(await pauseRecordFiles(records)).toEqual([]);
   expect(await contextRecordFiles(records)).toEqual([]);
   expect(
@@ -400,72 +430,78 @@ test('a returned stand PM2 gave up on is started once more, and named when it fa
       outcome: 'left-down',
       interrupted: false,
       detail: 'fell-again-after-retry',
-      stands: ['stand-frontend'],
+      stands: ['stand-frontend.service'],
     },
     {
       outcome: 'started-again',
       interrupted: false,
       detail: null,
-      stands: ['stand-frontend'],
+      stands: ['stand-frontend.service'],
     },
     {
       outcome: 'returned',
       interrupted: false,
       detail: null,
-      stands: ['stand-frontend', 'stand-backend'],
+      stands: ['stand-frontend.service', 'stand-backend.service'],
     },
   ]);
 });
 
-test('a stand is fallen when PM2 holds it and neither runs it nor was asked to stop it', () => {
-  const held = (name: string, status?: string) => ({
-    name,
-    pm2_env: status === undefined ? {} : { status },
-  });
-  expect(
-    fallenAmong(
-      ['up', 'starting', 'asked', 'gave-up', 'delayed', 'unstated', 'unknown-to-pm2'],
-      [
-        held('up', 'online'),
-        held('starting', 'launching'),
-        held('asked', 'stopped'),
-        held('gave-up', 'errored'),
-        /* What PM2 shows for an app with a restart delay once it has given up on it. */
-        held('delayed', 'waiting restart'),
-        held('unstated'),
-        held('somebody-else', 'errored'),
-      ],
-    ),
-  ).toEqual(['gave-up', 'delayed', 'unstated']);
+test('a legacy pause record without systemd standKinds is refused cleanly on read', async () => {
+  const records = path.join(await tempRoot('release-memory-legacy-pause-'), 'pauses');
+  await mkdir(records, { recursive: true });
+  const own = await observeProcessInstance(process.pid);
+  expect(own.state).toBe('observed');
+  if (own.state !== 'observed') return;
+  const legacyFile = path.join(records, '77777.json');
+  await writeFile(
+    legacyFile,
+    JSON.stringify({
+      schema: 'release-memory-pause/v1',
+      pid: 77_777,
+      process: own.instance,
+      stands: ['legacy-stand'],
+      pausedAt: '2026-12-03T05:00:00.000Z',
+    }),
+  );
+  await expect(readReleaseMemoryPauseOrNull(legacyFile)).rejects.toThrow(
+    'pause record from a previous version holds stands this version does not control: legacy-stand',
+  );
 });
 
 test('returned stands are judged aloud, never under a running release, and a refused start does not stop the next release', async () => {
   const records = path.join(await tempRoot('release-memory-judged-'), 'pauses');
   await pauseForRelease({
     memory,
-    pm2: recordingPm2(['stand-frontend']).pm2,
+    systemd: recordingSystemd(['stand-frontend.service']).systemd,
     report: () => {},
     records,
   });
   await restoreReleaseMemory();
   const [returned] = await pauseRecordFiles(records);
   const lines: string[] = [];
-  const fell = recordingPm2([], ['stand-frontend']);
-  const settle = (pm2: Pm2Control, afterMs: number, owner: PausingProcess = 'gone') =>
+  const fell = recordingSystemd([], ['stand-frontend.service']);
+  const settle = (
+    systemd: SystemdStandControl,
+    afterMs: number,
+    owner: PausingProcess = 'gone',
+  ) =>
     recoverReleaseMemoryPause({
       records,
-      pm2,
+      systemd,
       report: (line) => lines.push(line),
       owner: async () => owner,
       now: () => Date.now() + afterMs,
     });
 
   /* A record nobody has judged is said, not passed over as a stand that is up. */
-  await settle(fell.pm2, 0);
-  expect(lines.at(-1)).toContain('stand-frontend returned at');
+  await settle(fell.systemd, 0);
+  expect(lines.at(-1)).toContain('stand-frontend.service returned at');
   expect(lines.at(-1)).toContain('not judged yet');
-  await settle(recordingPm2([], null).pm2, RETURN_SETTLE_MS);
-  expect(lines.at(-1)).toContain('PM2 cannot be read to judge them; the record is kept');
+  await settle(recordingSystemd([], null).systemd, RETURN_SETTLE_MS);
+  expect(lines.at(-1)).toContain(
+    'systemd cannot be read to judge them; the record is kept',
+  );
 
   /* Another release holds stands paused: the fallen stand is not started under its gates. */
   const other = path.join(records, '999999.json');
@@ -477,41 +513,42 @@ test('returned stands are judged aloud, never under a running release, and a ref
     JSON.stringify({
       ...pausedNow,
       pid: 999_999,
-      stands: ['stand-backend'],
+      stands: ['stand-backend.service'],
+      standKinds: { 'stand-backend.service': 'systemd' },
       returnedAt: undefined,
     }),
   );
-  expect(await settle(fell.pm2, RETURN_SETTLE_MS, 'running')).toEqual([]);
+  expect(await settle(fell.systemd, RETURN_SETTLE_MS, 'running')).toEqual([]);
   expect(fell.calls).toEqual([]);
   expect(lines.at(-1)).toContain(
     'are not judged while another release holds stands paused',
   );
   await rm(other);
 
-  /* PM2 refuses the start: the stand is named, and the record does not stay to fail every release after. */
-  const refusing: Pm2Control = {
-    ...fell.pm2,
+  /* Systemd refuses the start: the stand is named, and the record does not stay to fail every release after. */
+  const refusing: SystemdStandControl = {
+    ...fell.systemd,
     start: async () => {
-      throw new Error('pm2 start stand-frontend exited 1');
+      throw new Error('systemctl start stand-frontend.service exited 1');
     },
   };
   expect(await settle(refusing, RETURN_SETTLE_MS)).toEqual([]);
-  expect(lines.at(-1)).toContain('stand-frontend left down');
-  expect(lines.at(-1)).toContain('PM2 refused to start them once more');
+  expect(lines.at(-1)).toContain('stand-frontend.service left down');
+  expect(lines.at(-1)).toContain('systemd refused to start them once more');
   expect(await pauseRecordFiles(records)).toEqual([]);
   expect(await contextRecordFiles(records)).toEqual([]);
   expect(await readPauseHistory(records)).toMatchObject([
     {
       outcome: 'left-down',
       interrupted: false,
-      detail: 'retry-start-failed: pm2 start stand-frontend exited 1',
-      stands: [{ name: 'stand-frontend', reason: 'dev frontend holds 2.3 GB' }],
+      detail: 'retry-start-failed: systemctl start stand-frontend.service exited 1',
+      stands: [{ name: 'stand-frontend.service', reason: 'dev frontend holds 2.3 GB' }],
     },
     {
       outcome: 'returned',
       interrupted: false,
       detail: null,
-      stands: [{ name: 'stand-frontend', reason: 'dev frontend holds 2.3 GB' }],
+      stands: [{ name: 'stand-frontend.service', reason: 'dev frontend holds 2.3 GB' }],
     },
   ]);
   expect(await settle(refusing, RETURN_SETTLE_MS)).toEqual([]);
@@ -521,17 +558,17 @@ test('returned stands that stayed up cost nothing: the record goes and nothing i
   const records = path.join(await tempRoot('release-memory-stayed-'), 'pauses');
   await pauseForRelease({
     memory,
-    pm2: recordingPm2(['stand-frontend']).pm2,
+    systemd: recordingSystemd(['stand-frontend.service']).systemd,
     report: () => {},
     records,
   });
   await restoreReleaseMemory();
-  const up = recordingPm2(['stand-frontend']);
+  const up = recordingSystemd(['stand-frontend.service']);
   const lines: string[] = [];
   expect(
     await recoverReleaseMemoryPause({
       records,
-      pm2: up.pm2,
+      systemd: up.systemd,
       report: (line) => lines.push(line),
       now: () => Date.now() + RETURN_SETTLE_MS,
     }),
@@ -550,32 +587,33 @@ test('a stand already running again is not restarted by the return', async () =>
   const records = path.join(await tempRoot('release-memory-running-'), 'pauses');
   await pauseForRelease({
     memory,
-    pm2: recordingPm2(['stand-frontend', 'stand-backend']).pm2,
+    systemd: recordingSystemd(['stand-frontend.service', 'stand-backend.service'])
+      .systemd,
     report: () => {},
     records,
   });
-  const next = recordingPm2(['stand-frontend']);
+  const next = recordingSystemd(['stand-frontend.service']);
   expect(
     await recoverReleaseMemoryPause({
       records,
-      pm2: next.pm2,
+      systemd: next.systemd,
       report: () => {},
       owner: async () => 'gone',
     }),
-  ).toEqual(['stand-backend']);
-  expect(next.calls).toEqual(['start stand-backend']);
+  ).toEqual(['stand-backend.service']);
+  expect(next.calls).toEqual(['start stand-backend.service']);
   expect(await readPauseHistory(records)).toMatchObject([
     {
       outcome: 'returned',
       interrupted: true,
       detail: 'recovered-after-owner-exit',
-      stands: [{ name: 'stand-backend', reason: 'dev backend' }],
+      stands: [{ name: 'stand-backend.service', reason: 'dev backend' }],
     },
     {
       outcome: 'started-externally',
       interrupted: true,
       detail: null,
-      stands: [{ name: 'stand-frontend', reason: 'dev frontend holds 2.3 GB' }],
+      stands: [{ name: 'stand-frontend.service', reason: 'dev frontend holds 2.3 GB' }],
     },
   ]);
   await restoreReleaseMemory();
@@ -584,7 +622,7 @@ test('a stand already running again is not restarted by the return', async () =>
 test('the stands are asked all at once, and a stand that refuses is reported after the others have ended', async () => {
   const seen: string[] = [];
   const allAsked = Promise.withResolvers<void>();
-  const names = ['stand-a', 'stand-b', 'stand-c'];
+  const names = ['stand-a.service', 'stand-b.service', 'stand-c.service'];
   await eachStandAtOnce(names, async (name) => {
     seen.push(`asked ${name}`);
     if (seen.length === names.length) allAsked.resolve();
@@ -592,54 +630,70 @@ test('the stands are asked all at once, and a stand that refuses is reported aft
     await allAsked.promise;
     seen.push(`ended ${name}`);
   });
-  expect(seen.slice(0, 3)).toEqual(['asked stand-a', 'asked stand-b', 'asked stand-c']);
+  expect(seen.slice(0, 3)).toEqual([
+    'asked stand-a.service',
+    'asked stand-b.service',
+    'asked stand-c.service',
+  ]);
 
   const ended: string[] = [];
   const refused = Promise.withResolvers<void>();
   await expect(
     eachStandAtOnce(names, async (name) => {
-      if (name === 'stand-a') {
+      if (name === 'stand-a.service') {
         refused.resolve();
-        throw new Error('pm2 stop stand-a exited 1');
+        throw new Error('systemctl stop stand-a.service exited 1');
       }
       await refused.promise;
       ended.push(name);
     }),
-  ).rejects.toThrow('pm2 stop stand-a exited 1');
-  expect(ended).toEqual(['stand-b', 'stand-c']);
+  ).rejects.toThrow('systemctl stop stand-a.service exited 1');
+  expect(ended).toEqual(['stand-b.service', 'stand-c.service']);
 });
 
-test('a list that parted from PM2 names the stands on each side, and one that matches says nothing', async () => {
-  const held = (names: string[] | null) => ({ held: async () => names });
+test('a list that parted from systemd names the stands on each side, and one that matches says nothing', async () => {
+  const probe = (units: string[] | null) =>
+    systemdDriftProbe(recordingSystemd([], [], units).systemd);
   expect(
-    await releaseMemoryListDrift(memory, held(['stand-frontend', 'stand-backend'])),
+    await releaseMemoryListDrift(
+      memory,
+      probe(['stand-frontend.service', 'stand-backend.service']),
+    ),
   ).toBeNull();
-  /* PM2 that cannot be read is not a list that is behind. */
-  expect(await releaseMemoryListDrift(memory, held(null))).toBeNull();
+  /* Systemd that cannot be read is not a list that is behind. */
+  expect(await releaseMemoryListDrift(memory, probe(null))).toBeNull();
   const drift = await releaseMemoryListDrift(
     memory,
-    held(['stand-backend', 'stand-worker', 'stand-api']),
+    probe(['stand-backend.service', 'stand-worker.service', 'stand-api.service']),
   );
-  expect(drift?.absent).toEqual(['stand-frontend']);
-  expect(drift?.unlisted).toEqual(['stand-worker', 'stand-api']);
+  expect(drift?.absent).toEqual(['stand-frontend.service']);
+  expect(drift?.unlisted).toEqual(['stand-worker.service', 'stand-api.service']);
   expect(drift?.said).toBe(
-    'release-memory.json names stand-frontend, which PM2 does not hold; PM2 holds stand-worker, stand-api, which release-memory.json does not name and no release pauses',
+    'release-memory.json names stand-frontend.service, which systemd does not have loaded; systemd slice dev-stands.slice holds stand-worker.service, stand-api.service, which release-memory.json does not name and no release pauses',
   );
-  expect((await releaseMemoryListDrift(memory, held(['stand-backend'])))?.said).toBe(
-    'release-memory.json names stand-frontend, which PM2 does not hold',
+  expect(
+    (await releaseMemoryListDrift(memory, probe(['stand-backend.service'])))?.said,
+  ).toBe(
+    'release-memory.json names stand-frontend.service, which systemd does not have loaded',
   );
 });
 
 test('a stand the machine keeps through a release is neither paused nor named as the list falling behind', async () => {
-  const held = (names: string[]) => ({ held: async () => names });
+  const probe = (units: string[]) =>
+    systemdDriftProbe(recordingSystemd([], [], units).systemd);
   const keeping: ReleaseMemory = {
     ...memory,
-    keepPm2: [{ name: 'stand-voice', reason: 'the owner works with it; it is small' }],
+    keepSystemd: [
+      {
+        unit: 'stand-voice.service',
+        reason: 'the owner works with it; it is small',
+      },
+    ],
   };
   expect(
     await releaseMemoryListDrift(
       keeping,
-      held(['stand-frontend', 'stand-backend', 'stand-voice']),
+      probe(['stand-frontend.service', 'stand-backend.service', 'stand-voice.service']),
     ),
   ).toBeNull();
   /* The same stand left out of both lists is what the drift line exists to find. */
@@ -647,15 +701,19 @@ test('a stand the machine keeps through a release is neither paused nor named as
     (
       await releaseMemoryListDrift(
         memory,
-        held(['stand-frontend', 'stand-backend', 'stand-voice']),
+        probe(['stand-frontend.service', 'stand-backend.service', 'stand-voice.service']),
       )
     )?.unlisted,
-  ).toEqual(['stand-voice']);
-  /* A kept stand PM2 no longer holds is behind like a paused one. */
+  ).toEqual(['stand-voice.service']);
+  /* A kept stand systemd no longer holds is behind like a paused one. */
   expect(
-    (await releaseMemoryListDrift(keeping, held(['stand-frontend', 'stand-backend'])))
-      ?.absent,
-  ).toEqual(['stand-voice']);
+    (
+      await releaseMemoryListDrift(
+        keeping,
+        probe(['stand-frontend.service', 'stand-backend.service']),
+      )
+    )?.absent,
+  ).toEqual(['stand-voice.service']);
 });
 
 test('a stand both paused and kept is refused when the file is read', async () => {
@@ -664,22 +722,22 @@ test('a stand both paused and kept is refused when the file is read', async () =
     path.join(root, 'release-memory.json'),
     JSON.stringify({
       schema: 'release-memory/v1',
-      pausePm2: [{ name: 'stand-voice', reason: 'dev stand' }],
-      keepPm2: [{ name: 'stand-voice', reason: 'the owner works with it' }],
+      pauseSystemd: [{ unit: 'stand-voice.service', reason: 'dev stand' }],
+      keepSystemd: [{ unit: 'stand-voice.service', reason: 'the owner works with it' }],
     }),
   );
   expect(() => readReleaseMemory(root)).toThrow(
-    'keepPm2.0.name: stand-voice is both paused and kept; a stand is in one list',
+    'keepSystemd.0.unit: stand-voice.service is both paused and kept; a stand is in one list',
   );
 });
 
 test('a stand started manually during a pause is not restarted by runRestore and clears immediately when all are online', async () => {
   const records = path.join(await tempRoot('release-memory-manual-all-'), 'pauses');
-  const mock = recordingPm2(['stand-frontend', 'stand-backend']);
+  const mock = recordingSystemd(['stand-frontend.service', 'stand-backend.service']);
   const lines: string[] = [];
   const session = await pauseStandsForRun({
     memory,
-    pm2: mock.pm2,
+    systemd: mock.systemd,
     report: (line) => lines.push(line),
     records,
     runContext: {
@@ -689,18 +747,18 @@ test('a stand started manually during a pause is not restarted by runRestore and
       kind: 'gate',
     },
   });
-  expect(session.paused).toEqual(['stand-frontend', 'stand-backend']);
-  expect(mock.calls).toEqual(['stop stand-frontend,stand-backend']);
+  expect(session.paused).toEqual(['stand-frontend.service', 'stand-backend.service']);
+  expect(mock.calls).toEqual(['stop stand-frontend.service,stand-backend.service']);
   expect(await contextRecordFiles(records)).toEqual([`${process.pid}.json`]);
 
   /* Operator starts both stands manually before the run ends. */
-  mock.running.add('stand-frontend');
-  mock.running.add('stand-backend');
+  mock.running.add('stand-frontend.service');
+  mock.running.add('stand-backend.service');
 
   await session.restore();
-  expect(mock.calls).toEqual(['stop stand-frontend,stand-backend']);
+  expect(mock.calls).toEqual(['stop stand-frontend.service,stand-backend.service']);
   expect(lines).toContain(
-    '→ release memory: stand-frontend, stand-backend already online before return; left running',
+    '→ release memory: stand-frontend.service, stand-backend.service already online before return; left running',
   );
   /* Nothing left to wait 30s to settle: both record and context sidecar are removed immediately. */
   expect(await pauseRecordFiles(records)).toEqual([]);
@@ -716,8 +774,8 @@ test('a stand started manually during a pause is not restarted by runRestore and
       outcome: 'started-externally',
       detail: null,
       stands: [
-        { name: 'stand-frontend', reason: 'dev frontend holds 2.3 GB' },
-        { name: 'stand-backend', reason: 'dev backend' },
+        { name: 'stand-frontend.service', reason: 'dev frontend holds 2.3 GB' },
+        { name: 'stand-backend.service', reason: 'dev backend' },
       ],
     },
   ]);
@@ -725,47 +783,47 @@ test('a stand started manually during a pause is not restarted by runRestore and
 
 test('when one stand is started manually during a pause, only the remaining stand is restarted and tracked for settling', async () => {
   const records = path.join(await tempRoot('release-memory-manual-partial-'), 'pauses');
-  const mock = recordingPm2(['stand-frontend', 'stand-backend']);
+  const mock = recordingSystemd(['stand-frontend.service', 'stand-backend.service']);
   const lines: string[] = [];
   const session = await pauseStandsForRun({
     memory,
-    pm2: mock.pm2,
+    systemd: mock.systemd,
     report: (line) => lines.push(line),
     records,
   });
 
-  mock.running.add('stand-frontend');
+  mock.running.add('stand-frontend.service');
   await session.restore();
 
   expect(mock.calls).toEqual([
-    'stop stand-frontend,stand-backend',
-    'start stand-backend',
+    'stop stand-frontend.service,stand-backend.service',
+    'start stand-backend.service',
   ]);
-  expect(lines).toContain('→ release memory: started stand-backend again');
+  expect(lines).toContain('→ release memory: started stand-backend.service again');
   expect(lines).toContain(
-    '→ release memory: stand-frontend already online before return; left running',
+    '→ release memory: stand-frontend.service already online before return; left running',
   );
-  expect(await returnedStands(records)).toEqual([['stand-backend']]);
+  expect(await returnedStands(records)).toEqual([['stand-backend.service']]);
   expect(await readPauseHistory(records)).toMatchObject([
     {
       outcome: 'returned',
       interrupted: false,
-      stands: [{ name: 'stand-backend', reason: 'dev backend' }],
+      stands: [{ name: 'stand-backend.service', reason: 'dev backend' }],
     },
     {
       outcome: 'started-externally',
       interrupted: false,
-      stands: [{ name: 'stand-frontend', reason: 'dev frontend holds 2.3 GB' }],
+      stands: [{ name: 'stand-frontend.service', reason: 'dev frontend holds 2.3 GB' }],
     },
   ]);
 });
 
 test('recoverReleaseMemoryPause preserves in-flight context sidecars and sweeps only those whose process is gone', async () => {
   const records = path.join(await tempRoot('release-memory-sweep-ctx-'), 'pauses');
-  const mock = recordingPm2(['stand-frontend']);
+  const mock = recordingSystemd(['stand-frontend.service']);
   const session = await pauseStandsForRun({
     memory,
-    pm2: mock.pm2,
+    systemd: mock.systemd,
     report: () => {},
     records,
   });
@@ -775,7 +833,7 @@ test('recoverReleaseMemoryPause preserves in-flight context sidecars and sweeps 
   /* While the writer is still running (e.g. between writePauseContext and writePause), keep the sidecar. */
   await recoverReleaseMemoryPause({
     records,
-    pm2: mock.pm2,
+    systemd: mock.systemd,
     report: () => {},
     owner: async () => 'running',
   });
@@ -784,7 +842,7 @@ test('recoverReleaseMemoryPause preserves in-flight context sidecars and sweeps 
   /* When process liveness is unknown, keep the sidecar rather than risking a race. */
   await recoverReleaseMemoryPause({
     records,
-    pm2: mock.pm2,
+    systemd: mock.systemd,
     report: () => {},
     owner: async () => 'unknown',
   });
@@ -793,7 +851,7 @@ test('recoverReleaseMemoryPause preserves in-flight context sidecars and sweeps 
   /* Once the writer process is gone, sweep removes the orphaned sidecar. */
   await recoverReleaseMemoryPause({
     records,
-    pm2: mock.pm2,
+    systemd: mock.systemd,
     report: () => {},
     owner: async () => 'gone',
   });
@@ -809,20 +867,21 @@ test('pause records, context sidecars, and history keep exact group-readable mod
   ).href;
   const script = `
     import { pauseStandsForRun } from ${JSON.stringify(standPauseUrl)};
-    const running = new Set(['stand-frontend']);
-    const pm2 = {
-      online: async (names) => names.filter((n) => running.has(n)),
+    const running = new Set(['stand-frontend.service']);
+    const systemd = {
+      online: async (units) => units.filter((u) => running.has(u)),
       fallen: async () => [],
-      held: async () => ['stand-frontend'],
-      stop: async (names) => { for (const n of names) running.delete(n); },
-      start: async (names) => { for (const n of names) running.add(n); },
+      held: async () => ['stand-frontend.service'],
+      stop: async (units) => { for (const u of units) running.delete(u); },
+      start: async (units) => { for (const u of units) running.add(u); },
+      sliceServices: async () => ['stand-frontend.service'],
     };
     const session = await pauseStandsForRun({
       memory: {
         schema: 'release-memory/v1',
-        pausePm2: [{ name: 'stand-frontend', reason: 'holds memory' }],
+        pauseSystemd: [{ unit: 'stand-frontend.service', reason: 'holds memory' }],
       },
-      pm2,
+      systemd,
       report: () => {},
       records: ${JSON.stringify(records)},
       runContext: {
@@ -903,21 +962,23 @@ test('recoverReleaseMemoryPause skips a pause record that vanishes concurrently 
     schema: 'release-memory-pause/v1',
     pid: 10_001,
     process: own.instance,
-    stands: ['stand-frontend'],
+    stands: ['stand-frontend.service'],
+    standKinds: { 'stand-frontend.service': 'systemd' },
     pausedAt,
   });
   await writePause(path.join(records, '10002.json'), {
     schema: 'release-memory-pause/v1',
     pid: 10_002,
     process: own.instance,
-    stands: ['stand-backend'],
+    stands: ['stand-backend.service'],
+    standKinds: { 'stand-backend.service': 'systemd' },
     pausedAt,
   });
 
-  const next = recordingPm2([]);
+  const next = recordingSystemd([]);
   const recovered = await recoverReleaseMemoryPause({
     records,
-    pm2: next.pm2,
+    systemd: next.systemd,
     report: () => {},
     owner: async (pid) => {
       if (pid === 10_001) {
@@ -928,8 +989,8 @@ test('recoverReleaseMemoryPause skips a pause record that vanishes concurrently 
     },
   });
 
-  expect(recovered).toEqual(['stand-frontend']);
-  expect(next.calls).toEqual(['start stand-frontend']);
+  expect(recovered).toEqual(['stand-frontend.service']);
+  expect(next.calls).toEqual(['start stand-frontend.service']);
   expect(await pauseRecordFiles(records)).toEqual([]);
 });
 
@@ -939,18 +1000,21 @@ test('corrupt history.jsonl never blocks runRestore, recoverReleaseMemoryPause, 
     await tempRoot('release-memory-bad-hist-restore-'),
     'pauses',
   );
-  const restorePm2 = recordingPm2(['stand-frontend']);
+  const restoreSystemd = recordingSystemd(['stand-frontend.service']);
   const restoreLines: string[] = [];
   const session = await pauseStandsForRun({
     memory,
-    pm2: restorePm2.pm2,
+    systemd: restoreSystemd.systemd,
     report: (line) => restoreLines.push(line),
     records: restoreRecords,
   });
   await writeFile(path.join(restoreRecords, 'history.jsonl'), '{corrupt-line\n');
   await session.restore();
-  expect(restorePm2.calls).toEqual(['stop stand-frontend', 'start stand-frontend']);
-  expect(await returnedStands(restoreRecords)).toEqual([['stand-frontend']]);
+  expect(restoreSystemd.calls).toEqual([
+    'stop stand-frontend.service',
+    'start stand-frontend.service',
+  ]);
+  expect(await returnedStands(restoreRecords)).toEqual([['stand-frontend.service']]);
   expect(
     restoreLines.some((line) => line.includes('could not update pause history')),
   ).toBe(true);
@@ -960,15 +1024,15 @@ test('corrupt history.jsonl never blocks runRestore, recoverReleaseMemoryPause, 
     await tempRoot('release-memory-bad-hist-manual-'),
     'pauses',
   );
-  const manualPm2 = recordingPm2(['stand-frontend']);
+  const manualSystemd = recordingSystemd(['stand-frontend.service']);
   const manualLines: string[] = [];
   const manualSession = await pauseStandsForRun({
     memory,
-    pm2: manualPm2.pm2,
+    systemd: manualSystemd.systemd,
     report: (line) => manualLines.push(line),
     records: manualRecords,
   });
-  manualPm2.running.add('stand-frontend');
+  manualSystemd.running.add('stand-frontend.service');
   await writeFile(path.join(manualRecords, 'history.jsonl'), '{corrupt-line\n');
   await manualSession.restore();
   expect(await pauseRecordFiles(manualRecords)).toEqual([]);
@@ -982,24 +1046,24 @@ test('corrupt history.jsonl never blocks runRestore, recoverReleaseMemoryPause, 
     await tempRoot('release-memory-bad-hist-recover-'),
     'pauses',
   );
-  const pausedPm2 = recordingPm2(['stand-frontend']);
+  const pausedSystemd = recordingSystemd(['stand-frontend.service']);
   const orphanSession = await pauseStandsForRun({
     memory,
-    pm2: pausedPm2.pm2,
+    systemd: pausedSystemd.systemd,
     report: () => {},
     records: recoverRecords,
   });
   await writeFile(path.join(recoverRecords, 'history.jsonl'), '{corrupt-line\n');
-  const recoverPm2 = recordingPm2([]);
+  const recoverSystemd = recordingSystemd([]);
   const recoverLines: string[] = [];
   expect(
     await recoverReleaseMemoryPause({
       records: recoverRecords,
-      pm2: recoverPm2.pm2,
+      systemd: recoverSystemd.systemd,
       report: (line) => recoverLines.push(line),
       owner: async () => 'gone',
     }),
-  ).toEqual(['stand-frontend']);
+  ).toEqual(['stand-frontend.service']);
   expect(await pauseRecordFiles(recoverRecords)).toEqual([]);
   expect(await contextRecordFiles(recoverRecords)).toEqual([]);
   expect(
@@ -1012,29 +1076,29 @@ test('corrupt history.jsonl never blocks runRestore, recoverReleaseMemoryPause, 
     await tempRoot('release-memory-bad-hist-settle-'),
     'pauses',
   );
-  const settleStartPm2 = recordingPm2(['stand-frontend']);
+  const settleStartSystemd = recordingSystemd(['stand-frontend.service']);
   const settleSession = await pauseStandsForRun({
     memory,
-    pm2: settleStartPm2.pm2,
+    systemd: settleStartSystemd.systemd,
     report: () => {},
     records: settleRecords,
   });
   await settleSession.restore();
   await writeFile(path.join(settleRecords, 'history.jsonl'), '{corrupt-line\n');
 
-  const fell = recordingPm2([], ['stand-frontend']);
+  const fell = recordingSystemd([], ['stand-frontend.service']);
   const settleLines: string[] = [];
   expect(
     await recoverReleaseMemoryPause({
       records: settleRecords,
-      pm2: fell.pm2,
+      systemd: fell.systemd,
       report: (line) => settleLines.push(line),
       owner: async () => 'gone',
       now: () => Date.now() + RETURN_SETTLE_MS,
     }),
-  ).toEqual(['stand-frontend']);
-  expect(fell.calls).toEqual(['start stand-frontend']);
-  expect(await returnedStands(settleRecords)).toEqual([['stand-frontend']]);
+  ).toEqual(['stand-frontend.service']);
+  expect(fell.calls).toEqual(['start stand-frontend.service']);
+  expect(await returnedStands(settleRecords)).toEqual([['stand-frontend.service']]);
   expect(
     settleLines.some((line) => line.includes('could not update pause history')),
   ).toBe(true);
@@ -1043,7 +1107,7 @@ test('corrupt history.jsonl never blocks runRestore, recoverReleaseMemoryPause, 
   expect(
     await recoverReleaseMemoryPause({
       records: settleRecords,
-      pm2: fell.pm2,
+      systemd: fell.systemd,
       report: (line) => settleLines.push(line),
       owner: async () => 'gone',
       now: () => Date.now() + 2 * RETURN_SETTLE_MS,
@@ -1064,7 +1128,7 @@ test('corrupt context sidecar never blocks recoverReleaseMemoryPause or settleRe
   );
   const session = await pauseStandsForRun({
     memory,
-    pm2: recordingPm2(['stand-frontend']).pm2,
+    systemd: recordingSystemd(['stand-frontend.service']).systemd,
     report: () => {},
     records: orphanRecords,
   });
@@ -1072,15 +1136,15 @@ test('corrupt context sidecar never blocks recoverReleaseMemoryPause or settleRe
     path.join(orphanRecords, PAUSE_CONTEXT_DIRECTORY, `${process.pid}.json`),
     '{corrupt-context',
   );
-  const recoverPm2 = recordingPm2([]);
+  const recoverSystemd = recordingSystemd([]);
   expect(
     await recoverReleaseMemoryPause({
       records: orphanRecords,
-      pm2: recoverPm2.pm2,
+      systemd: recoverSystemd.systemd,
       report: () => {},
       owner: async () => 'gone',
     }),
-  ).toEqual(['stand-frontend']);
+  ).toEqual(['stand-frontend.service']);
   expect(await pauseRecordFiles(orphanRecords)).toEqual([]);
   expect(await contextRecordFiles(orphanRecords)).toEqual([]);
   expect(await readPauseHistory(orphanRecords)).toMatchObject([
@@ -1088,7 +1152,7 @@ test('corrupt context sidecar never blocks recoverReleaseMemoryPause or settleRe
       label: null,
       interrupted: true,
       outcome: 'returned',
-      stands: [{ name: 'stand-frontend', reason: null }],
+      stands: [{ name: 'stand-frontend.service', reason: null }],
     },
   ]);
   await session.restore();
@@ -1100,7 +1164,7 @@ test('corrupt context sidecar never blocks recoverReleaseMemoryPause or settleRe
   );
   const settleSession = await pauseStandsForRun({
     memory,
-    pm2: recordingPm2(['stand-frontend']).pm2,
+    systemd: recordingSystemd(['stand-frontend.service']).systemd,
     report: () => {},
     records: settleRecords,
   });
@@ -1109,23 +1173,23 @@ test('corrupt context sidecar never blocks recoverReleaseMemoryPause or settleRe
     path.join(settleRecords, PAUSE_CONTEXT_DIRECTORY, `${process.pid}.json`),
     '{corrupt-context',
   );
-  const fell = recordingPm2([], ['stand-frontend']);
+  const fell = recordingSystemd([], ['stand-frontend.service']);
   expect(
     await recoverReleaseMemoryPause({
       records: settleRecords,
-      pm2: fell.pm2,
+      systemd: fell.systemd,
       report: () => {},
       owner: async () => 'gone',
       now: () => Date.now() + RETURN_SETTLE_MS,
     }),
-  ).toEqual(['stand-frontend']);
-  expect(fell.calls).toEqual(['start stand-frontend']);
+  ).toEqual(['stand-frontend.service']);
+  expect(fell.calls).toEqual(['start stand-frontend.service']);
   expect(await readPauseHistory(settleRecords)).toMatchObject([
     {
       label: null,
       interrupted: false,
       outcome: 'started-again',
-      stands: [{ name: 'stand-frontend', reason: null }],
+      stands: [{ name: 'stand-frontend.service', reason: null }],
     },
     {
       outcome: 'returned',
@@ -1141,7 +1205,7 @@ test('pause history prunes entries older than 7 days, caps at 1024 newest entrie
     label: `run-${pid}`,
     project: 'demo-app',
     kind: 'gate',
-    stands: [{ name: 'stand-frontend', reason: 'holds memory' }],
+    stands: [{ name: 'stand-frontend.service', reason: 'holds memory' }],
     pausedAt: new Date(endedMs - 1_000).toISOString(),
     endedAt: new Date(endedMs).toISOString(),
     interrupted: false,

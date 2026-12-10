@@ -182,7 +182,7 @@ async function createResidentFixture() {
     JSON.stringify(
       HostAppsProfileSchema.parse({
         schema: 'host-apps-profile/v1',
-        mode: 'pm2',
+        mode: 'systemd',
         nodeId: 'node-live-test',
         environment: 'development',
         stateRoot: appsStateRoot,

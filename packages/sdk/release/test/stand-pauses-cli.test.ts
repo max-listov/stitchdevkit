@@ -8,12 +8,12 @@ import {
 import {
   writeRunProgressFile,
   writeRunProgressHistory,
-} from '../../src/run-progress-store.ts';
+} from '../../src/run-progress-files.ts';
 import { pauseStandsForRun } from '../src/node/memory/stand-pause.ts';
 import { readNodeMemoryPauses } from '../src/run/node-memory-pauses.ts';
 import {
   createIsolatedManagedNode,
-  memoryPm2,
+  memorySystemd,
   POLICY,
 } from './stand-pauses-cli-harness.ts';
 
@@ -21,10 +21,10 @@ describe('stand pause ETA resolution', () => {
   test('computes expectedReturnAt from live run-progress previousSuccess and clears it after return', async () => {
     const node = await createIsolatedManagedNode();
     const admissionId = '44444444-4444-4444-8444-444444444444';
-    const fake = memoryPm2(['dev-frontend']);
+    const fake = memorySystemd(['dev-frontend.service']);
     const session = await pauseStandsForRun({
       memory: POLICY,
-      pm2: fake.pm2,
+      systemd: fake.systemd,
       report: () => {},
       records: node.recordsDirectory,
       runContext: {
@@ -143,7 +143,7 @@ describe('stand pause ETA resolution', () => {
 
   test('falls back to run-progress/history by project and kind, ignores zero-duration entries, and refuses ambiguous multi-kind history', async () => {
     const node = await createIsolatedManagedNode();
-    const fake = memoryPm2(['dev-frontend']);
+    const fake = memorySystemd(['dev-frontend.service']);
     const gateSteps = [{ name: 'gate', wave: 1 }];
     const zeroSteps = [{ name: 'noop', wave: 1 }];
     const testSteps = [{ name: 'unit', wave: 1 }];
@@ -178,7 +178,7 @@ describe('stand pause ETA resolution', () => {
     /* Case 1: explicit kind matches non-zero gate history and ignores newer 0 ms entry. */
     const sessionGate = await pauseStandsForRun({
       memory: POLICY,
-      pm2: fake.pm2,
+      systemd: fake.systemd,
       report: () => {},
       records: node.recordsDirectory,
       runContext: {
@@ -206,7 +206,7 @@ describe('stand pause ETA resolution', () => {
     /* Case 2: kind is null, single unique kind exists -> unambiguous ETA succeeds. */
     const sessionSingleKind = await pauseStandsForRun({
       memory: POLICY,
-      pm2: fake.pm2,
+      systemd: fake.systemd,
       report: () => {},
       records: node.recordsDirectory,
       runContext: {
@@ -255,7 +255,7 @@ describe('stand pause ETA resolution', () => {
 
   test('disambiguates multi-kind history via live root.kind when context.kind is null and filters reasons to remaining pause.stands', async () => {
     const node = await createIsolatedManagedNode();
-    const fake = memoryPm2(['dev-frontend', 'dev-backend']);
+    const fake = memorySystemd(['dev-frontend.service', 'dev-backend.service']);
     const admissionId = '88888888-8888-4888-8888-888888888888';
     const gateSteps = [{ name: 'gate', wave: 1 }];
     const testSteps = [{ name: 'unit', wave: 1 }];
@@ -289,7 +289,7 @@ describe('stand pause ETA resolution', () => {
 
     const session = await pauseStandsForRun({
       memory: POLICY,
-      pm2: fake.pm2,
+      systemd: fake.systemd,
       report: () => {},
       records: node.recordsDirectory,
       runContext: {
@@ -360,8 +360,8 @@ describe('stand pause ETA resolution', () => {
       expect(liveDisambiguated.pauses[0]?.expectedDurationMs).toBe(240_000);
     }
 
-    /* Operator manually starts dev-frontend; restore narrows pause.stands to ['dev-backend']. */
-    fake.online.add('dev-frontend');
+    /* Operator manually starts dev-frontend.service; restore narrows pause.stands to ['dev-backend.service']. */
+    fake.online.add('dev-frontend.service');
     await session.restore();
     const narrowedSnapshot = await readNodeMemoryPauses({
       recordsDirectory: node.recordsDirectory,
@@ -371,9 +371,9 @@ describe('stand pause ETA resolution', () => {
     });
     expect(narrowedSnapshot.status).toBe('ok');
     if (narrowedSnapshot.status === 'ok') {
-      expect(narrowedSnapshot.pauses[0]?.stands).toEqual(['dev-backend']);
+      expect(narrowedSnapshot.pauses[0]?.stands).toEqual(['dev-backend.service']);
       expect(narrowedSnapshot.pauses[0]?.reasons).toEqual({
-        'dev-backend': 'dev API holds 1 GiB',
+        'dev-backend.service': 'dev API holds 1 GiB',
       });
     }
   });

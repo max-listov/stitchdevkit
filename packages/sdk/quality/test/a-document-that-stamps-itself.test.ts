@@ -4,8 +4,8 @@ import path from 'node:path';
 import { runProcess } from '../../../../test/fixtures/run-process.ts';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { inspectBacklogContract } from '../src/backlog-contract.ts';
+import { appendParticipant } from '../src/document-participants.ts';
 import {
-  appendParticipant,
   declaredHeaderOrder,
   documentStamp,
   type StampableField,

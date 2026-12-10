@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { chmod, mkdir, readFile, rm, symlink, utimes, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, rm, symlink, utimes, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { readNodeDevStands } from '../src/node/dev-stands/read.ts';
@@ -7,35 +7,37 @@ import { createDevStandsReadCache } from '../src/node/dev-stands/read-cache.ts';
 
 const tempRoot = temporaryRoots();
 
-async function createPm2CounterStub(root: string): Promise<{
-  pm2Command: string;
-  counterFile: string;
+async function createSystemctlStub(root: string): Promise<{
+  systemctlCommand: string;
 }> {
-  const counterFile = path.join(root, 'pm2-jlist.count');
-  const pm2Command = path.join(root, 'fake-pm2.sh');
-  const payload = JSON.stringify([
-    { name: 'alpha-api', pid: 4101, pm2_env: { status: 'online' } },
-    { name: 'alpha-web', pid: 4102, pm2_env: { status: 'online' } },
-    { name: 'beta-tma', pid: 4201, pm2_env: { status: 'online' } },
-    { name: 'beta-web', pid: 4202, pm2_env: { status: 'online' } },
-    { name: 'beta-api', pid: 4203, pm2_env: { status: 'online' } },
-    { name: 'beta-worker', pid: 4204, pm2_env: { status: 'online' } },
-  ]);
+  const systemctlCommand = path.join(root, 'fake-systemctl');
+  const pidByUnit: Record<string, number> = {
+    'alpha-api.service': 4101,
+    'alpha-web.service': 4102,
+    'beta-tma.service': 4201,
+    'beta-web.service': 4202,
+    'beta-api.service': 4203,
+    'beta-worker.service': 4204,
+  };
   await writeFile(
-    pm2Command,
-    ['#!/bin/sh', `echo 1 >> "${counterFile}"`, `printf '%s\\n' '${payload}'`].join('\n'),
+    systemctlCommand,
+    [
+      '#!/usr/bin/env bun',
+      `const pidByUnit = ${JSON.stringify(pidByUnit)};`,
+      'const [cmd, unit] = Bun.argv.slice(2);',
+      'if (cmd === "show" && unit && unit in pidByUnit) {',
+      '  console.log("LoadState=loaded\\nActiveState=active\\nMainPID=" + pidByUnit[unit] + "\\nTasksCurrent=1");',
+      '  process.exit(0);',
+      '}',
+      'process.exit(1);',
+    ].join('\n'),
   );
-  await chmod(pm2Command, 0o755);
-  return { pm2Command, counterFile };
+  await chmod(systemctlCommand, 0o755);
+  return { systemctlCommand };
 }
 
-async function countLines(file: string): Promise<number> {
-  const text = await readFile(file, 'utf8');
-  return text.split('\n').filter(Boolean).length;
-}
-
-describe('dev stands resident read performance and shared census', () => {
-  test('shares one pm2 jlist across 3 stands (6 roles), deduplicates shared projectRoot scans and ignores .next-dev', async () => {
+describe('dev stands resident read performance and shared source scans', () => {
+  test('observes 3 systemd stands (6 roles), deduplicates shared projectRoot scans and ignores .next-dev', async () => {
     const root = await tempRoot('dev-stands-shared-census-');
     const etcDir = path.join(root, 'etc');
     const stateRoot = path.join(root, 'state');
@@ -63,16 +65,14 @@ describe('dev stands resident read performance and shared census', () => {
     );
     await writeFile(path.join(betaRoot, 'src/index.ts'), 'export const beta = 1;\n');
 
-    const { pm2Command, counterFile } = await createPm2CounterStub(root);
-    const pm2Home = path.join(root, 'pm2-home');
-    await mkdir(pm2Home, { recursive: true });
+    const { systemctlCommand } = await createSystemctlStub(root);
 
     const profileFile = path.join(etcDir, 'apps-profile.json');
     await writeFile(
       profileFile,
       `${JSON.stringify({
         schema: 'host-apps-profile/v1',
-        mode: 'pm2',
+        mode: 'systemd',
         nodeId: 'census-test-node',
         environment: 'development',
         stateRoot,
@@ -91,8 +91,8 @@ describe('dev stands resident read performance and shared census', () => {
             permanent: false,
             recoverablePaths: ['packages/frontend/.next'],
             roles: [
-              { kind: 'pm2', id: 'api', processName: 'alpha-api', pm2Home, pm2Command },
-              { kind: 'pm2', id: 'web', processName: 'alpha-web', pm2Home, pm2Command },
+              { kind: 'systemd', id: 'api', unit: 'alpha-api.service' },
+              { kind: 'systemd', id: 'web', unit: 'alpha-web.service' },
             ],
           },
           {
@@ -102,8 +102,8 @@ describe('dev stands resident read performance and shared census', () => {
             permanent: false,
             recoverablePaths: [],
             roles: [
-              { kind: 'pm2', id: 'tma', processName: 'beta-tma', pm2Home, pm2Command },
-              { kind: 'pm2', id: 'web', processName: 'beta-web', pm2Home, pm2Command },
+              { kind: 'systemd', id: 'tma', unit: 'beta-tma.service' },
+              { kind: 'systemd', id: 'web', unit: 'beta-web.service' },
             ],
           },
           {
@@ -113,14 +113,8 @@ describe('dev stands resident read performance and shared census', () => {
             permanent: true,
             recoverablePaths: [],
             roles: [
-              { kind: 'pm2', id: 'api', processName: 'beta-api', pm2Home, pm2Command },
-              {
-                kind: 'pm2',
-                id: 'worker',
-                processName: 'beta-worker',
-                pm2Home,
-                pm2Command,
-              },
+              { kind: 'systemd', id: 'api', unit: 'beta-api.service' },
+              { kind: 'systemd', id: 'worker', unit: 'beta-worker.service' },
             ],
           },
         ],
@@ -140,8 +134,12 @@ describe('dev stands resident read performance and shared census', () => {
       },
     });
 
-    const result = await readNodeDevStands({ profileFile, stateRoot, cache });
-    expect(await countLines(counterFile)).toBe(1);
+    const result = await readNodeDevStands({
+      profileFile,
+      stateRoot,
+      cache,
+      roleOptions: { systemctlCommand },
+    });
     expect(scannedRoots).toEqual([alphaRoot, betaRoot]);
     expect(result.stands.map((s) => `${s.id}:${s.state}`)).toEqual([
       'alpha-dev:idle',
@@ -149,21 +147,24 @@ describe('dev stands resident read performance and shared census', () => {
       'beta-core-dev:hot',
     ]);
     expect(
-      result.stands.flatMap((s) => s.roles.map((r) => `${r.processName}:${r.pid}`)),
+      result.stands.flatMap((s) => s.roles.map((r) => `${r.unit}:${r.pid}`)),
     ).toEqual([
-      'alpha-api:4101',
-      'alpha-web:4102',
-      'beta-tma:4201',
-      'beta-web:4202',
-      'beta-api:4203',
-      'beta-worker:4204',
+      'alpha-api.service:4101',
+      'alpha-web.service:4102',
+      'beta-tma.service:4201',
+      'beta-web.service:4202',
+      'beta-api.service:4203',
+      'beta-worker.service:4204',
     ]);
 
     // Also verify default uncached scanStandSources ignores .next-dev and still marks alpha-dev idle.
-    const direct = await readNodeDevStands({ profileFile, stateRoot });
+    const direct = await readNodeDevStands({
+      profileFile,
+      stateRoot,
+      roleOptions: { systemctlCommand },
+    });
     expect(direct.stands[0]?.state).toBe('idle');
     expect(direct.stands[0]?.activity.sourceFileCount).toBe(1);
-    expect(await countLines(counterFile)).toBe(2);
   });
 
   test('resident cache bounds slow reclaimable walks, deduplicates refreshes, invalidates on absence and fails closed on symlinks', async () => {

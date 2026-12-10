@@ -26,6 +26,8 @@ import {
 import { orderBatchWritePaths } from './order.ts';
 import { comparePaths, resolveDirectoryRoot, rootsOverlap } from './paths.ts';
 import { preflightBatch, validateLandOptions } from './preflight.ts';
+import { collectStandRestartWarnings } from './stand-contract.ts';
+import { resolveCheckoutStandRestarts } from './stand-loader.ts';
 
 export type BatchLandEvent =
   | { readonly phase: 'staged'; readonly writeOrder: readonly string[] }
@@ -97,10 +99,12 @@ function buildRefusedReport(
 function collectSensitivePrefixWarnings(
   allBatchPaths: readonly string[],
   prefixes: readonly string[],
+  coveredPaths: ReadonlySet<string>,
 ): BatchLandWarning[] {
   if (prefixes.length === 0) return [];
   const warnings: BatchLandWarning[] = [];
   for (const relativePath of [...allBatchPaths].sort(comparePaths)) {
+    if (coveredPaths.has(relativePath)) continue;
     for (const prefix of prefixes) {
       if (relativePath === prefix || relativePath.startsWith(`${prefix}/`)) {
         warnings.push({
@@ -199,11 +203,30 @@ export async function landPreparedBatch(
         readTextOrNull(path.join(staged.realPath, ...relativePath.split('/'))),
     });
 
+    const allBatchPaths = [...writePaths, ...removePaths];
+    const standResolution = await resolveCheckoutStandRestarts({
+      realCheckout: checkout.realPath,
+      ...(options.signal === undefined ? {} : { signal: options.signal }),
+    });
+    if (!standResolution.ok) {
+      return buildRefusedReport(mode, standResolution.refusals, {
+        writeOrder: ordering.writeOrder,
+        brokenCycles: ordering.brokenCycles,
+        warnings: ordering.warnings,
+      });
+    }
+    const standWarnings = collectStandRestartWarnings(
+      allBatchPaths,
+      standResolution.stands,
+    );
+
     const warnings: BatchLandWarning[] = [
       ...ordering.warnings,
+      ...standWarnings.warnings,
       ...collectSensitivePrefixWarnings(
-        [...writePaths, ...removePaths],
+        allBatchPaths,
         validated.warnPathPrefixes,
+        standWarnings.coveredPaths,
       ),
     ];
 

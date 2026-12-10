@@ -4,6 +4,7 @@ import {
   runFiniteCommand,
 } from '../../../src/command.ts';
 import { errnoCodeOf } from '../../../src/os-errno.ts';
+import { causeTree } from '../terminal/cause-tree.ts';
 
 /** Default HTTP probe timeout resilient to heavy build load while staying finite. */
 export const DEFAULT_DEV_SERVER_PROBE_TIMEOUT_MS = 10_000;
@@ -38,26 +39,19 @@ export interface HttpProbeOptions {
 }
 
 function isTimeoutOrAbortError(error: unknown): boolean {
-  let current: unknown = error;
-  for (let depth = 0; depth < 4 && current instanceof Error; depth += 1) {
-    if (current.name === 'TimeoutError' || current.name === 'AbortError') return true;
-    current = current.cause;
-  }
-  return false;
+  return [...causeTree(error, 3)].some(
+    (value) =>
+      value instanceof Error &&
+      (value.name === 'TimeoutError' || value.name === 'AbortError'),
+  );
 }
 
 function isConnectionRefusedError(error: unknown): boolean {
-  let current: unknown = error;
-  for (
-    let depth = 0;
-    depth < 4 && current !== null && current !== undefined;
-    depth += 1
-  ) {
-    const code = errnoCodeOf(current);
-    if (code === 'ConnectionRefused' || code === 'ECONNREFUSED') return true;
-    current = current instanceof Error ? current.cause : undefined;
-  }
-  return false;
+  return [...causeTree(error, 3)].some((value) => {
+    if (value === null || value === undefined) return false;
+    const code = errnoCodeOf(value);
+    return code === 'ConnectionRefused' || code === 'ECONNREFUSED';
+  });
 }
 
 /**

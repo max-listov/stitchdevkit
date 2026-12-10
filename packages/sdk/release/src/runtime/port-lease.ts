@@ -1,6 +1,5 @@
 import { randomUUID } from 'node:crypto';
 import {
-  activePortQuarantines,
   DEFAULT_RESERVATION_RANGE,
   DeploymentReservationRegistrySchema,
   type RuntimePortLeaseOutcome,
@@ -10,6 +9,7 @@ import {
   readDeploymentReservations,
   writeDeploymentReservationRegistryUnderLock,
 } from '../deployment/reservation-registry.ts';
+import { nodeTakenPorts } from '../deployment/taken-ports.ts';
 import { withNodeStateLock } from '../node/state-lock.ts';
 
 export async function acquireRuntimePortLease(input: {
@@ -48,12 +48,8 @@ export async function acquireRuntimePortLease(input: {
       );
       if (existing) return { status: 'leased', lease: existing };
       const range = input.range ?? registry.range;
-      const held = new Set([
-        ...registry.reservations.map((entry) => entry.port),
-        ...registry.occupants.map((entry) => entry.port),
-        ...active.map((entry) => entry.port),
-        ...activePortQuarantines(registry, nowMs).map((entry) => entry.port),
-      ]);
+      /* A standby port is a reservation of its own, so no lease is given the port a candidate takes. */
+      const held = new Set(nodeTakenPorts(registry, nowMs).keys());
       let selected: number | null = null;
       if (input.requestedPort !== undefined) {
         if (held.has(input.requestedPort))

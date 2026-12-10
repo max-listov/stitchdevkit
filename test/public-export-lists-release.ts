@@ -17,12 +17,11 @@ export const RELEASE_ROOT: PublicList = {
     'release readers use clock-qualified process starts without treating monotonic counters as epoch milliseconds',
   RuntimeOsIdentity: TYPE_BESIDE,
   RuntimeOsIdentitySchema:
-    'the public PM2 declaration seals the non-root operating-system credentials in each runtime generation',
+    'seals the non-root operating-system credentials in each runtime generation',
   WireService: null,
   WireServiceSchema: null,
   WireKitManifestSchema: null,
   WireKitManifest: TYPE_BESIDE,
-  Pm2PredecessorReplacementRequests: TYPE_BESIDE,
   ComponentPublication: TYPE_BESIDE,
   ComponentSelection: TYPE_BESIDE,
   RequestedComponents: TYPE_BESIDE,
@@ -101,21 +100,9 @@ export const RELEASE_ROOT: PublicList = {
   NodeReleaseSourceEventSchema: RESTORED,
   publishApplicationStopReadyEvidence: APPLICATION_EVIDENCE,
   recoverDatabaseMaintenance: REQUESTED,
-  Pm2MaintenanceQuiescence: REQUESTED,
-  Pm2MaintenanceQuiescenceSchema: REQUESTED,
-  Pm2PredecessorReplacementEvidence: REQUESTED,
-  Pm2PredecessorReplacementEvidenceSchema: REQUESTED,
-  Pm2PredecessorReplacementProbe: REQUESTED,
-  Pm2PredecessorReplacementProbeSchema: REQUESTED,
-  Pm2PredecessorReplacementRequest: REQUESTED,
-  Pm2PredecessorReplacementRequestSchema: REQUESTED,
-  Pm2PredecessorReplacementRequestsSchema: REQUESTED,
-  capturePm2PredecessorReplacement: REQUESTED,
   prepareDeploymentCandidate: REQUESTED,
   PreparedProductRelease: REQUESTED,
   PreparedProductReleaseSchema: null,
-  PredecessorStopPolicyAdoption: REQUESTED,
-  PredecessorStopPolicyAdoptionSchema: REQUESTED,
   ProcessActivationEvidence: REQUESTED,
   ProcessActivationProgress: REQUESTED,
   ProcessActivationProgressSchema: REQUESTED,
@@ -125,8 +112,6 @@ export const RELEASE_ROOT: PublicList = {
   ProcessStopEvidenceSchema: REQUESTED,
   RuntimePublicationEvidence: REQUESTED,
   RuntimePublicationEvidenceSchema: REQUESTED,
-  StopExitPolicy: REQUESTED,
-  StopExitPolicySchema: REQUESTED,
   ComponentPublicationSchema: REQUESTED,
   ComponentReleasePlanSchema: REQUESTED,
   ComponentSelectionRefusal: REQUESTED,
@@ -149,15 +134,7 @@ export const RELEASE_ROOT: PublicList = {
   DatabaseMaintenanceOperatorValidationSchema:
     'projects authenticate an explicit owner-authorized external restoration without claiming database equality',
   DeploymentRootRegistrySchema: CONSUMER_SCAN,
-  HostAppsPm2Observation:
-    'Typed PM2 observation for external adapters that implement the bounded owner reader.',
-  HostAppsPm2ObservationSchema:
-    'Canonical validation of PM2 metadata and bounded diagnostics for external readers.',
   HostAppsProfileSchema: CONSUMER_SCAN,
-  Pm2ManagerScope:
-    'Canonical scope/UID used by public PM2 process instances and profile declarations.',
-  Pm2ManagerScopeSchema:
-    'Consumers validate exact PM2 manager ownership with the owning SDK schema.',
   MigrationSafetyEvidenceSchema: CONSUMER_SCAN,
   MixedGenerationLifecycleEvidenceSchema: null,
   MixedGenerationRestartProof: null,
@@ -173,10 +150,6 @@ export const RELEASE_ROOT: PublicList = {
     'Complete owner record evidence for external observation readers.',
   ObservationSourceEvidenceSchema:
     'Owner record evidence validation for external observation readers.',
-  Pm2ObservationFailure:
-    'Safe typed PM2 refusal diagnostics for external observation consumers.',
-  Pm2ObservationFailureSchema:
-    'Canonical validation of bounded PM2 failure diagnostics for external consumers.',
   observationSourceDigest:
     'Independent complete owner record hashing for external observation readers.',
   NodeReleaseReceiptReadResultSchema: RESTORED,
@@ -280,7 +253,6 @@ export const RELEASE_ROOT: PublicList = {
   transientTransportFailure: null,
   createMixedGenerationConformanceReceipt: null,
   createNextAssetProbe: CONSUMER_SCAN,
-  createPm2RuntimeAdapter: CONSUMER_SCAN,
   createProductionRuntimeManifest: CONSUMER_SCAN,
   createRuntimeExternalCloseOwner: RESTORED,
   createRuntimeGeneration: CONSUMER_SCAN,
@@ -291,10 +263,29 @@ export const RELEASE_ROOT: PublicList = {
   databaseDeploymentStrategy: CONSUMER_SCAN,
   defaultPublicationRoot: CONSUMER_SCAN,
   defineManagedApplicationRelease: null,
+  ManagedApplicationRelease: TYPE_BESIDE,
+  defineApp: null,
+  AppDeclaration: TYPE_BESIDE,
+  AppRole: TYPE_BESIDE,
+  PrismaMigration: TYPE_BESIDE,
+  bunApi: null,
+  bunWorker: 'the defineApp role preset for a Bun process with no listener',
+  nextApp: null,
+  prisma: null,
+  telegramBot:
+    'the defineApp role preset for a long-polling Telegram bot that names its Bot API and holds its polling session alone',
   defineStaticSiteRelease: null,
   StaticSiteRelease: TYPE_BESIDE,
-  defineReleaseDeployConfig: null,
+  defineReleaseDeployConfig: CONSUMER_SCAN,
   defineReleaseProject: null,
+  RepositoryReleaseProject: TYPE_BESIDE,
+  RepositoryReleaseProjectInput: SIGNATURE_TYPE,
+  bindReleaseProject:
+    'a library caller of deployProject binds the repository half to the facts its node answered',
+  ReleaseNodeFacts: SIGNATURE_TYPE,
+  reachableReleaseProject:
+    'a library caller of deployProject names the alias the deployment binding gives the node',
+  ReachableReleaseProject: SIGNATURE_TYPE,
   defineWorkspacePrepareCache: CONSUMER_SCAN,
   describeRunAdmission:
     'the line an operator reads for the answer of nodeRunAdmission: a caller prints the node’s refusal in the node’s words',
@@ -407,6 +398,10 @@ export const RELEASE_ROOT: PublicList = {
   ReleaseDeployArtifact: ARTIFACT_DELIVERY,
   computeArtifactIdentity: ARTIFACT_DELIVERY,
   deployProject: ARTIFACT_DELIVERY,
+  ReleaseRefusal:
+    'a declaration or a library caller recognises a refusal with its action by its code, not by its text',
+  isReleaseRefusal:
+    'a refusal is recognised by its brand across two installed copies of the package, where instanceof is not',
   packReleaseArtifact: null,
   resolveRequestedPlan: ARTIFACT_DELIVERY,
   verifyNodeSourceEvidence: null,
@@ -609,7 +604,7 @@ export const RELEASE_ROOT: PublicList = {
   verifyReleaseReceiptEvidence: null,
   verifyReleaseReceiptEvidenceWeb:
     'verifies a release receipt payload against its verified release event using Web Crypto SHA-256',
-  /* Role presets and declarative release profile loader. */
+  /* Role presets. */
   BunApiRoleInput: TYPE_BESIDE,
   BunApiRoleInputSchema:
     'validates input options for the bunApiRole managed-application role preset',
@@ -619,66 +614,143 @@ export const RELEASE_ROOT: PublicList = {
   NextAppRoleInputSchema:
     'validates input options for the nextAppRole managed-application role preset',
   nextAppRole:
-    'builds a managed-application role declaration for a Next.js SSR application with runtime caches and PM2 stopExitPolicy',
+    'builds a managed-application role declaration for a Next.js SSR application with runtime caches',
   TelegramBotRoleInput: TYPE_BESIDE,
   TelegramBotRoleInputSchema:
     'validates input options for the telegramBotRole managed-application role preset',
   telegramBotRole:
     'builds an exclusive managed-application role declaration for a Telegram bot with explicit Telegram probe wiring',
-  ReleaseDeployProfile: TYPE_BESIDE,
-  ReleaseDeployProfileSchema:
-    'validates standard deployment profile files loaded by loadReleaseProfile',
-  ReleaseProfileContext: SIGNATURE_TYPE,
-  ReleaseProfileErrorCode: SIGNATURE_TYPE,
-  ReleaseProfileError:
-    'typed refusal thrown by resolveReleaseProfilePath and loadReleaseProfile on missing, unreadable or invalid profiles',
-  ResolveReleaseProfileOptions: SIGNATURE_TYPE,
-  LoadReleaseProfileOptions: SIGNATURE_TYPE,
-  releaseProfileEnvVarName:
-    'derives the canonical <UPPER_SNAKE_ID>_RELEASE_PROFILE environment variable name for a release project id',
-  resolveReleaseProfilePath:
-    'resolves the deployment profile path across CLI flags, environment override, /etc/<id>/releases and ~/.config/<id>/releases',
-  loadReleaseProfile:
-    'reads and validates a deployment profile file with ReleaseDeployProfileSchema or a consumer Zod schema',
-  withReleaseProfileContext:
-    'runs a callback with explicit --profile and --env context bound for loadReleaseProfile without mutating process.env',
-  setActiveReleaseProfileContext:
-    'sets or clears the active --profile/--env context used by top-level loadReleaseProfile calls inside declaration modules',
-  getActiveReleaseProfileContext:
-    'reads the active --profile/--env context bound by devkit-release or withReleaseProfileContext',
-  /* Typed repository-level DEV stand declaration and systemd unit renderer. */
-  DevStandCommand: TYPE_BESIDE,
-  DevStandCommandSchema:
-    'validates a non-shell executable and argument list for a repository DEV stand role',
-  DevStandDeclaration: TYPE_BESIDE,
-  DevStandDeclarationInput: SIGNATURE_TYPE,
-  DevStandDeclarationSchema:
-    'validates a repository-level DEV stand declaration consumed by devkit-dev',
-  DevStandMemoryPause: TYPE_BESIDE,
-  DevStandMemoryPauseSchema:
-    'validates pausable or keep release-memory policy for a repository DEV stand role',
-  DevStandReadiness: TYPE_BESIDE,
-  DevStandReadinessSchema:
-    'validates an optional loopback HTTP readiness probe for a repository DEV stand role',
-  DevStandRefusalCode: SIGNATURE_TYPE,
-  DevStandRole: TYPE_BESIDE,
-  DevStandRoleSchema:
-    'validates a single supervised role inside a repository DEV stand declaration',
-  DevStandRunnerRefusal:
-    'typed refusal thrown by devkit-dev on missing declarations, ownership collisions or unsupported platforms',
-  defineDevStand: null,
-  resolveDevStandRoleUnit:
-    'derives the canonical systemd .service unit name for a repository DEV stand role',
-  DevStandOwnershipRecord: SIGNATURE_TYPE,
-  parseDevStandOwnership:
-    'parses the [X-StitchDevKit-DevStand] ownership section from an installed systemd unit file',
-  RenderDevStandPlanInput: SIGNATURE_TYPE,
-  RenderedDevStandPlan: SIGNATURE_TYPE,
-  RenderedDevStandSlice: SIGNATURE_TYPE,
-  RenderedDevStandUnit: SIGNATURE_TYPE,
-  renderDevStandPlan:
-    'renders deterministic systemd unit and slice artifacts with SHA-256 digests from a DEV stand declaration',
-  renderDevStandSlice: 'renders the base systemd slice unit file for a DEV stand slice',
+  /* Pre-release process launch diff against a live systemd node or legacy process dump. */
+  LAUNCH_DIFF_EXIT_CODES:
+    'canonical three-way exit code map (0 unchanged, 2 changed, 3 unknown) for pre-release launch-diff callers',
+  LAUNCH_DIFF_REPORT_SCHEMA:
+    'versioned schema identifier for machine-readable launch-diff JSON reports',
+  LAUNCH_DIFF_USAGE: 'usage text for the read-only devkit-release launch-diff command',
+  LaunchSourceKind: TYPE_BESIDE,
+  LaunchSourceKindSchema:
+    'validates the origin of a normalized process launch definition (systemd, legacy-dump or declaration)',
+  LaunchRestartPolicy: TYPE_BESIDE,
+  LaunchRestartPolicySchema:
+    'validates normalized restart condition, delay, backoff and start-limit fields of a process launch',
+  LaunchLogs: TYPE_BESIDE,
+  LaunchLogsSchema:
+    'validates normalized file or journal-namespace log targets of a process launch',
+  LaunchDefinition: TYPE_BESIDE,
+  LaunchDefinitionSchema:
+    'validates the normalized launch specification of one process without reading EnvironmentFile secrets',
+  LaunchSemanticMapping: TYPE_BESIDE,
+  LaunchSemanticMappingSchema:
+    'validates cross-supervisor semantic field mappings reported when migrating legacy dumps to systemd',
+  LaunchDiffValue: TYPE_BESIDE,
+  LaunchDiffValueSchema:
+    'validates JSON-safe before/after field values in a launch-diff report',
+  LaunchFieldDiff: TYPE_BESIDE,
+  LaunchFieldDiffSchema:
+    'validates one per-field now/after difference entry in a launch-diff report',
+  LaunchProcessOutcome: TYPE_BESIDE,
+  LaunchProcessOutcomeSchema:
+    'validates per-process launch-diff verdicts (unchanged, changed, added, removed or unknown)',
+  LaunchProcessDiff: TYPE_BESIDE,
+  LaunchProcessDiffSchema:
+    'validates per-process field diffs and failure reasons in a launch-diff report',
+  LaunchDiffOutcome: TYPE_BESIDE,
+  LaunchDiffOutcomeSchema:
+    'validates the overall three-way launch-diff verdict (unchanged, changed or unknown)',
+  LaunchDiffReport: TYPE_BESIDE,
+  LaunchDiffReportSchema:
+    'validates the complete launch-diff-report/v1 JSON document emitted by devkit-release launch-diff --json',
+  EvaluateLaunchDiffInput: SIGNATURE_TYPE,
+  LaunchDiffOptions: SIGNATURE_TYPE,
+  DesiredLaunchExtraction: SIGNATURE_TYPE,
+  ExtractDesiredLaunchOptions: SIGNATURE_TYPE,
+  DiffLaunchOptions: SIGNATURE_TYPE,
+  LaunchDiffEvaluation: SIGNATURE_TYPE,
+  ParsedSystemdLaunch: SIGNATURE_TYPE,
+  extractDesiredLaunchDefinitions:
+    'derives normalized desired LaunchDefinition records from a DevKit release project declaration',
+  normalizeLegacyProcessLaunch:
+    'normalizes one legacy process-manager JSON record into a LaunchDefinition for semantic systemd comparison',
+  parseLegacyProcessDump:
+    'parses a legacy process-manager JSON snapshot into normalized LaunchDefinition records',
+  parseSystemdLaunchDefinition:
+    'parses read-only systemctl show and unit file text into a LaunchDefinition without reading EnvironmentFile',
+  diffLaunchDefinitions:
+    'compares live and desired process LaunchDefinition lists field by field with three-way exit verdicts',
+  formatLaunchDiffReport:
+    'formats a LaunchDiffReport into human-readable per-process now -> after lines',
+  parseLaunchDiffArgs:
+    'parses CLI options (--json, --legacy-dump, --local, --help) for devkit-release launch-diff',
+  evaluateLaunchDiff:
+    'evaluates a read-only pre-release launch diff against local systemd, SSH systemd or a legacy dump file',
+  runLaunchDiffCommand:
+    'executes the devkit-release launch-diff CLI subcommand and returns exit code 0, 2 or 3',
+  /* Versioned release-explain/v1 schema, plan diffing and semantic test assertions. */
+  RELEASE_EXPLAIN_SCHEMA:
+    'schema discriminator literal for versioned release-explain/v1 JSON output',
+  NODE_ANSWERED_FIELDS:
+    'ordered list of node-answered fields omitted from repository-only explain output',
+  ExplainedNodeFacts: TYPE_BESIDE,
+  ExplainedNodeFactsSchema:
+    'validates live node-answered facts populated when explain runs with --node',
+  ReleaseExplainRole: TYPE_BESIDE,
+  ReleaseExplainRoleSchema:
+    'validates a declared role entry inside versioned release-explain/v1 output',
+  ReleaseExplainComponent: TYPE_BESIDE,
+  ReleaseExplainComponentSchema:
+    'validates a declared component entry inside versioned release-explain/v1 output',
+  ReleaseExplainProbe: TYPE_BESIDE,
+  ReleaseExplainProbeSchema:
+    'validates a declared probe entry inside versioned release-explain/v1 output',
+  ReleaseExplainRoute: TYPE_BESIDE,
+  ReleaseExplainRouteSchema:
+    'validates a declared route entry inside versioned release-explain/v1 output',
+  TrafficSwitchingExplanation: TYPE_BESIDE,
+  TrafficSwitchingExplanationSchema:
+    'validates declared traffic-switching details inside versioned release-explain/v1 output',
+  ReleaseExplain: TYPE_BESIDE,
+  ReleaseExplainSchema:
+    'strict producer schema for versioned release-explain/v1 JSON output',
+  ReleaseExplainReader: TYPE_BESIDE,
+  ReleaseExplainReaderSchema:
+    'forward-compatible reader schema for release-explain/v1 tolerating additive fields',
+  BuildReleaseExplainInput: SIGNATURE_TYPE,
+  buildReleaseExplain:
+    'builds a validated release-explain/v1 document from a project declaration and optional node facts or graph',
+  explainReleaseProject:
+    'explains a release project into a versioned release-explain/v1 document',
+  parseReleaseExplain:
+    'parses a release-explain/v1 document with forward-compatible tolerance for additive fields',
+  RELEASE_EXPLAIN_DIFF_SCHEMA:
+    'schema discriminator literal for release-explain-diff/v1 structural comparison output',
+  ReleaseExplainDiffSection: TYPE_BESIDE,
+  ReleaseExplainDiffSectionSchema:
+    'validates structural diff section identifiers across release-explain/v1 comparisons',
+  ReleaseExplainDiffChange: TYPE_BESIDE,
+  ReleaseExplainDiffChangeSchema:
+    'validates one field-level added, removed or changed entry in a release-explain diff',
+  ReleaseExplainDiffSummary: TYPE_BESIDE,
+  ReleaseExplainDiffSummarySchema:
+    'validates added, removed and changed counters in a release-explain diff',
+  ReleaseExplainDiff: TYPE_BESIDE,
+  ReleaseExplainDiffSchema:
+    'validates the structured output of comparing two release-explain/v1 plans',
+  diffReleaseExplain:
+    'compares two release-explain/v1 documents and reports structural field-level differences',
+  formatReleaseExplainDiff:
+    'formats a ReleaseExplainDiff into human-readable lines for CLI output',
+  ReleasePlanRoleExpectation: SIGNATURE_TYPE,
+  ReleasePlanComponentExpectation: SIGNATURE_TYPE,
+  ReleasePlanCommandExpectation: SIGNATURE_TYPE,
+  ReleasePlanProbeExpectation: SIGNATURE_TYPE,
+  ReleasePlanRouteExpectation: SIGNATURE_TYPE,
+  ReleasePlanTrafficSwitchingExpectation: SIGNATURE_TYPE,
+  ReleasePlanExpectation: SIGNATURE_TYPE,
+  ReleasePlanViolation: SIGNATURE_TYPE,
+  ReleasePlanCheckResult: SIGNATURE_TYPE,
+  inspectReleasePlan:
+    'checks semantic expectations against a release plan without brittle full-JSON snapshots',
+  assertReleasePlan:
+    'asserts semantic release-plan expectations in consumer tests, remaining resilient to additive explain fields',
 };
 
 /** The `./release/` export group, with its namespace omitted from the keys. */
@@ -697,4 +769,5 @@ export const RELEASE_SUBPATHS: PublicList = {
   './npm': null,
   './publication': null,
   './desktop-dev': null,
+  './dev-stand': null,
 };

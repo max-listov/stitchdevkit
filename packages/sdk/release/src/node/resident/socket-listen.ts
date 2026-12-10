@@ -1,4 +1,4 @@
-import { lstat, stat, unlink } from 'node:fs/promises';
+import { chown, lstat, stat, unlink } from 'node:fs/promises';
 import { createConnection, type Server } from 'node:net';
 import path from 'node:path';
 import { isMissing, mkdirExactMode, orNullWhenAbsent } from '../../../../src/index.ts';
@@ -12,6 +12,8 @@ export async function listenResidentSocket(input: {
   label: string;
   ownership: ReturnType<typeof createResidentSocketOwnership>;
   sealedParent?: boolean;
+  socketGid?: number;
+  parentGid?: number;
 }) {
   if (input.sealedParent) {
     const parent = await lstat(path.dirname(input.file));
@@ -22,7 +24,13 @@ export async function listenResidentSocket(input: {
       parent.mode & 0o222
     )
       throw new Error(`${input.label}-socket-parent-untrusted`);
-  } else await mkdirExactMode(path.dirname(input.file), { mode: 0o750, recursive: true });
+  } else {
+    const parentDir = path.dirname(input.file);
+    await mkdirExactMode(parentDir, { mode: 0o750, recursive: true });
+    if (input.parentGid !== undefined && process.getuid?.() === 0) {
+      await chown(parentDir, -1, input.parentGid);
+    }
+  }
   const stale = await orNullWhenAbsent(() => stat(input.file));
   if (stale) {
     if (!stale.isSocket()) throw new Error(`${input.label}-socket-path-not-socket`);
@@ -58,5 +66,9 @@ export async function listenResidentSocket(input: {
     if (serving) throw new Error(`${input.label}-service-already-running`);
     await unlink(input.file);
   }
-  await input.ownership.bind(input.server, input.file);
+  await input.ownership.bind(
+    input.server,
+    input.file,
+    input.socketGid !== undefined ? { gid: input.socketGid } : undefined,
+  );
 }

@@ -4,6 +4,11 @@ import { getActiveReleaseSha, type ReleaseLayout } from '../layout.ts';
 import type { ReleaseOptions } from '../options-schema.ts';
 import type { ReleaseInventoryOperation } from '../release-fit.ts';
 import type { ReusedOutputBindingMap } from '../reused-output.ts';
+import {
+  resolveStableBuildPlan,
+  transferWorkspaceOutputs,
+  withStableBuildWorkspace,
+} from '../stable-build-workspace.ts';
 import { measureStageOperation } from '../stage-operations.ts';
 import { executePreparedBuild } from './prepare-build-execution.ts';
 import { reusePreparedOutputs } from './prepare-output-reuse.ts';
@@ -35,17 +40,6 @@ export async function runBuildPhase(input: {
   const artifactOperations: ArtifactOperationEvidence[] = input.releaseInventoryOperation
     ? [input.releaseInventoryOperation]
     : [];
-  const buildCaches = options.releaseArtifact
-    ? []
-    : await measureStageOperation('build-cache-restore', () =>
-        restoreBuildCaches(
-          options.project,
-          layout.releaseRoot,
-          layout.stateRoot,
-          reusedOutputs,
-          input.buildInputFingerprints,
-        ),
-      );
   const reusedOutputBindings = await measureStageOperation('output-reuse', () =>
     reusePreparedOutputs({
       options,
@@ -55,9 +49,46 @@ export async function runBuildPhase(input: {
       artifactOperations,
     }),
   );
-  const execution = await measureStageOperation('build-execution', () =>
-    executePreparedBuild(options, layout, input.releaseEnvironment, reusedOutputBindings),
-  );
+  const stableBuild = resolveStableBuildPlan(options, layout);
+  const runInRoot = async (buildRoot: string) => {
+    const buildCaches = options.releaseArtifact
+      ? []
+      : await measureStageOperation('build-cache-restore', () =>
+          restoreBuildCaches(
+            options.project,
+            buildRoot,
+            layout.stateRoot,
+            reusedOutputs,
+            input.buildInputFingerprints,
+          ),
+        );
+    const execution = await measureStageOperation('build-execution', () =>
+      executePreparedBuild(
+        options,
+        layout,
+        input.releaseEnvironment,
+        reusedOutputBindings,
+        'run',
+        stableBuild
+          ? {
+              buildRoot,
+              transferOutputs: () =>
+                measureStageOperation('build-workspace-transfer', () =>
+                  transferWorkspaceOutputs({
+                    workspaceRoot: buildRoot,
+                    releaseRoot: layout.releaseRoot,
+                    plan: stableBuild,
+                  }),
+                ),
+            }
+          : undefined,
+      ),
+    );
+    return { buildCaches, execution };
+  };
+  const { buildCaches, execution } = stableBuild
+    ? await withStableBuildWorkspace({ options, layout, plan: stableBuild }, runInRoot)
+    : await runInRoot(layout.releaseRoot);
   return {
     previousSha,
     buildCaches,

@@ -17,13 +17,12 @@ export const ContentSchema = z.strictObject({
   boot: z.strictObject({
     executable: AbsolutePathSchema,
     interpreter: AbsolutePathSchema.optional(),
+    /** SHA-256 of the node-installed launcher binary bound to this generation. */
+    launcherSha256: Sha256HexSchema.optional(),
     /** Exact command spelling from authenticated historical supervisor source. */
     interpreterCommand: z.string().min(1).optional(),
     interpreterArgs: z.array(z.string()).max(256).optional(),
-    /**
-     * `command`: PM2 starts the interpreter as the program, the entry as its argument.
-     * Absent: PM2 was given the interpreter by name, as earlier generations ran.
-     */
+    /** Retained optional launch mode field for reading historical sealed generations. */
     launch: z.literal('command').optional(),
     args: z.array(z.string()).max(256),
     cwd: AbsolutePathSchema,
@@ -47,6 +46,13 @@ export const RuntimeGenerationSchema = ContentSchema.extend({
         code: 'custom',
         path: ['boot', 'cwd'],
         message: 'Generation cwd differs from its declaration',
+      });
+    }
+    if (value.boot.launcherSha256 !== undefined && value.boot.interpreter === undefined) {
+      context.addIssue({
+        code: 'custom',
+        path: ['boot', 'launcherSha256'],
+        message: 'Generation launcher digest requires an interpreter path',
       });
     }
   });

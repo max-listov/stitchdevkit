@@ -15,7 +15,7 @@ import {
 } from '../src/node/observation/declaration.ts';
 import { wireSocketState } from '../src/node/service/socket-state.ts';
 import { declareWireService } from '../src/node/service/wire-service.ts';
-import { createWireStand, WIRE } from './fixtures/pm2-wire-stand.ts';
+import { createWireStand, WIRE } from './fixtures/wire-stand.ts';
 
 const tempRoot = temporaryRoots();
 

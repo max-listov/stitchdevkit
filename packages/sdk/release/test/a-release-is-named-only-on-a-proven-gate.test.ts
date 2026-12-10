@@ -44,7 +44,7 @@ async function fixtureCli(host: LoopbackDeployFixture, nodeRoot?: string) {
     `import { defineReleaseDeployConfig, runReleaseProjectCommand } from ${JSON.stringify(Bun.resolveSync('stitchdevkit/release', import.meta.dir))};
 import { project } from ${JSON.stringify(path.join(host.projectRoot, 'scripts/project.ts'))};
 const releaseDeployConfig = defineReleaseDeployConfig({ ...${JSON.stringify(host.config)}, project });
-await runReleaseProjectCommand({ declaration: { releaseDeployConfig }, projectRoot: releaseDeployConfig.projectRoot, args: ['deploy', ...Bun.argv.slice(2)] });
+await runReleaseProjectCommand({ declaration: { releaseDeployConfig }, projectRoot: releaseDeployConfig.projectRoot, node: { targetRoot: ${JSON.stringify(host.nodeRoot)} }, args: ['deploy', ...Bun.argv.slice(2)] });
 `,
   );
   return (...args: string[]) =>
@@ -336,7 +336,10 @@ test('a hosted dispatcher keeps the prepared partial selection and a deploy keep
   const { project } = await loadOnDemand(
     () => import(path.join(host.projectRoot, 'scripts/project.ts')),
   );
-  const config = defineReleaseDeployConfig({ ...host.config, project });
+  const config = defineReleaseDeployConfig({
+    ...host.config,
+    project: host.bind(project),
+  });
   const req = DeployRequestSchema.parse({ mode: 'actions' });
   await git(host.projectRoot, 'push', 'origin', 'main');
   await expect(prepareDeploymentCandidate(config, req)).rejects.toThrow(

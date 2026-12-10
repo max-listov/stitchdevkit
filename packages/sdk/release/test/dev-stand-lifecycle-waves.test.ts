@@ -2,7 +2,8 @@ import { describe, expect, test } from 'bun:test';
 import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { defineDevStand } from '../src/dev-stand/contract.ts';
-import { downDevStand, restartDevStand, upDevStand } from '../src/dev-stand/lifecycle.ts';
+import { restartDevStand, upDevStand } from '../src/dev-stand/lifecycle.ts';
+import { downDevStand } from '../src/dev-stand/lifecycle-down.ts';
 import { logsDevStand, statusDevStand } from '../src/dev-stand/observe.ts';
 import { applyDevStand } from '../src/dev-stand/reconcile.ts';
 import {

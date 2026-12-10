@@ -41,12 +41,12 @@ async function packageBins(): Promise<{ name: string; bins: Set<string> }> {
 describe('a documented command runs a package, not a bin by its name', () => {
   test('finds a bin typed after bunx and leaves a package name alone', async () => {
     const { name, bins } = await packageBins();
-    expect(bins.has('devkit-apps-install')).toBe(true);
-    expect(binsRunAsPackages('bunx devkit-apps-install --help', bins)).toEqual([
-      'devkit-apps-install',
+    expect(bins.has('devkit')).toBe(true);
+    expect(binsRunAsPackages('bunx devkit apps-install --help', bins)).toEqual([
+      'devkit',
     ]);
-    expect(binsRunAsPackages('bunx --bun devkit-quality check', bins)).toEqual([
-      'devkit-quality',
+    expect(binsRunAsPackages('bunx --bun devkit quality check', bins)).toEqual([
+      'devkit',
     ]);
     expect(
       binsRunAsPackages(

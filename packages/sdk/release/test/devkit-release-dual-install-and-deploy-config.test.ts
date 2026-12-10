@@ -6,8 +6,7 @@ import { devkitVersion } from '../../src/devkit-version.ts';
 import { loadOnDemand } from '../../src/load-on-demand.ts';
 import { devkitPackageRoot } from '../../src/package-root.ts';
 import { TerminalCommandSignal } from '../../src/terminal-command.ts';
-import { releaseDeployConfigOf } from '../src/release/project-command.ts';
-import { withReleaseProfileContext } from '../src/runner/release-profile.ts';
+import { releaseDeployConfigOf } from '../src/release/project-declaration.ts';
 import { runDevkitRelease } from '../src/runner/release-runner-bin.ts';
 import {
   DEVKIT_RELEASE_DELEGATED_ENVIRONMENT,
@@ -43,13 +42,11 @@ async function writeProjectWithDeployConfig(input: { runnerEntrypointExpr: strin
       '    outputs: ["dist"],',
       '    scripts: { check: "check", test: "test", build: "build" },',
       '    resourceBudget: { memoryMb: 256, cpuPercent: 100 },',
-      '    runtime: { mode: "pm2", runtimeRoot: "/srv/demo", environmentFile: "/etc/demo.env" },',
+      '    runtime: { launcher: "/usr/local/bin/bun", user: "app", group: "app" },',
       '  },',
       '  project: {',
       '    branch: "main",',
-      '    sshHost: "prod.example.invalid",',
       '    githubWorkflow: "deploy.yml",',
-      '    repositoryRoot: "/srv/demo/repo.git",',
       '    stateDirectories: ["logs", "runtime"],',
       '    runtimeErrorSignals: { errorLog: [], combinedLog: ["\\\\bReferenceError\\\\b"] },',
       '  },',
@@ -131,7 +128,7 @@ describe('devkit-release canonical releaseDeployConfig and dual-install delegati
     const root = await tempRoot('devkit-release-dual-');
     const releaseDir = path.join(root, 'scripts/release');
     const nestedDevkit = path.join(releaseDir, 'node_modules/stitchdevkit');
-    const nestedBin = path.join(nestedDevkit, 'bin/devkit-release.ts');
+    const nestedBin = path.join(nestedDevkit, 'bin/devkit.ts');
     await mkdir(path.dirname(nestedBin), { recursive: true });
     await writeFile(nestedBin, '#!/usr/bin/env bun\nconsole.log("delegated");\n');
     await chmod(nestedBin, 0o755);
@@ -142,7 +139,7 @@ describe('devkit-release canonical releaseDeployConfig and dual-install delegati
       JSON.stringify({
         name: 'stitchdevkit',
         version,
-        bin: { 'devkit-release': './bin/devkit-release.ts' },
+        bin: { devkit: './bin/devkit.ts' },
       }),
     );
     const declaration = path.join(releaseDir, 'project.ts');
@@ -158,7 +155,7 @@ describe('devkit-release canonical releaseDeployConfig and dual-install delegati
       cwd: root,
       projectRoot: root,
       declaration,
-      args: ['explain', '--profile', 'stage'],
+      args: ['explain', '--node'],
       packageRoot: devkitPackageRoot,
       version,
       env: {},
@@ -178,9 +175,9 @@ describe('devkit-release canonical releaseDeployConfig and dual-install delegati
       process.execPath,
       '--no-env-file',
       realNestedBin,
+      'release',
       'explain',
-      '--profile',
-      'stage',
+      '--node',
     ]);
     const delegatedFlag =
       typeof capturedEnv === 'object' &&
@@ -274,7 +271,7 @@ describe('devkit-release canonical releaseDeployConfig and dual-install delegati
       JSON.stringify({
         name: 'stitchdevkit',
         version: mismatchVersion,
-        bin: { 'devkit-release': './bin/devkit-release.ts' },
+        bin: { devkit: './bin/devkit.ts' },
       }),
     );
     expect(await readFile(path.join(nestedDevkit, 'package.json'), 'utf8')).toContain(
@@ -297,43 +294,40 @@ describe('devkit-release canonical releaseDeployConfig and dual-install delegati
       }),
     ).toEqual({ delegated: false });
 
-    // --profile=... and --env=... forms are recognized and never duplicated under active ReleaseProfileContext
+    // The command line reaches the delegated runner as it was written: nothing is added to it
     await writeFile(
       path.join(nestedDevkit, 'package.json'),
       JSON.stringify({
         name: 'stitchdevkit',
         version,
-        bin: { 'devkit-release': './bin/devkit-release.ts' },
+        bin: { devkit: './bin/devkit.ts' },
       }),
     );
     const equalsCaptured: string[][] = [];
-    const equalsDelegated = await withReleaseProfileContext(
-      { profilePath: '/tmp/outer-profile.json', envName: 'outer' },
-      () =>
-        tryDelegateDualInstalledDevkitRelease({
-          cwd: root,
-          projectRoot: root,
-          declaration,
-          args: ['explain', '--profile=/tmp/explicit.json', '--env=prod'],
-          packageRoot: devkitPackageRoot,
-          version,
-          env: {},
-          verify: async () => ({
-            source: 'npm',
-            version,
-            installedPaths: [realNestedDevkit],
-          }),
-          execute: async ({ argv }) => {
-            equalsCaptured.push([...argv]);
-            return 0;
-          },
-        }),
-    );
+    const equalsDelegated = await tryDelegateDualInstalledDevkitRelease({
+      cwd: root,
+      projectRoot: root,
+      declaration,
+      args: ['deploy', '--local', '--retire-address=/legacy/'],
+      packageRoot: devkitPackageRoot,
+      version,
+      env: {},
+      verify: async () => ({
+        source: 'npm',
+        version,
+        installedPaths: [realNestedDevkit],
+      }),
+      execute: async ({ argv }) => {
+        equalsCaptured.push([...argv]);
+        return 0;
+      },
+    });
     expect(equalsDelegated).toEqual({ delegated: true, exitCode: 0 });
     expect(equalsCaptured[0]?.slice(3)).toEqual([
-      'explain',
-      '--profile=/tmp/explicit.json',
-      '--env=prod',
+      'release',
+      'deploy',
+      '--local',
+      '--retire-address=/legacy/',
     ]);
   });
 });

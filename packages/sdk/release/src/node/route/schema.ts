@@ -2,12 +2,11 @@ import { z } from 'zod';
 import { AbsolutePathSchema, absolutePath } from '../../../../src/absolute-path.ts';
 import { Sha256HexSchema } from '../../../../src/index.ts';
 import { ReleaseObservationIdentitySchema } from '../../contract/observation.ts';
+import { KebabIdentifierSchema, PortSchema } from '../../contract/primitives.ts';
 import { DeploymentRouteLogInventorySchema } from '../../contract/route-logging.ts';
 import { RouteExposureSchema } from '../../contract/routing.ts';
 import { servedDirectoryUrl } from '../../contract/static-site.ts';
 import { RouteCertificateStatusSchema } from './route-tls.ts';
-
-const IdentifierSchema = z.string().regex(/^[a-z0-9-]+$/);
 
 /*
  * Everything that reaches the config text passes a grammar for its own kind.
@@ -75,13 +74,9 @@ export type StaticRouteServing = z.infer<typeof StaticRouteServingSchema>;
 export const DeploymentRouteBindingSchema = z
   .strictObject({
     domains: z.array(DomainSchema).min(1),
-    listeners: z
-      .array(
-        z.strictObject({ port: z.number().int().min(1).max(65_535), tls: z.boolean() }),
-      )
-      .min(1),
+    listeners: z.array(z.strictObject({ port: PortSchema, tls: z.boolean() })).min(1),
     /** The loopback port the reservation issued to this deployment; absent for files. */
-    upstreamPort: z.number().int().min(1).max(65_535).optional(),
+    upstreamPort: PortSchema.optional(),
     upstreamHost: NginxUpstreamHostSchema.default('127.0.0.1'),
     /** The directory served instead of an upstream. */
     serving: StaticRouteServingSchema.optional(),
@@ -105,18 +100,14 @@ export function routeBindingDestination(binding: DeploymentRouteBinding): string
 export const NodeRouteFragmentSchema = z.strictObject({
   schema: z.literal('node-route-fragment/v1'),
   identity: ReleaseObservationIdentitySchema,
-  routeId: IdentifierSchema,
+  routeId: KebabIdentifierSchema,
   /** Derived by the node from the include directory it owns; never declared. */
   file: absolutePath('route fragment path must be absolute'),
   sha256: Sha256HexSchema,
   exposure: RouteExposureSchema,
   bindAddress: z.string().min(1),
   domains: z.array(DomainSchema).min(1),
-  listeners: z
-    .array(
-      z.strictObject({ port: z.number().int().min(1).max(65_535), tls: z.boolean() }),
-    )
-    .min(1),
+  listeners: z.array(z.strictObject({ port: PortSchema, tls: z.boolean() })).min(1),
   upstream: z.string().min(1),
   certificate: RouteCertificateStatusSchema.nullable().default(null),
   logging: DeploymentRouteLogInventorySchema.optional(),

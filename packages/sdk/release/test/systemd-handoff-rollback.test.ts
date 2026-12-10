@@ -2,9 +2,9 @@ import { describe, expect, test } from 'bun:test';
 import path from 'node:path';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import {
-  createSystemdTargetBindingHandoff,
   observeSystemdStandbyUnits,
   type SystemdTrafficGeneration,
+  systemdHandoffLifecycle,
 } from '../src/adapters/systemd-handoff.ts';
 import type {
   ReleaseProcessActivationInput,
@@ -44,7 +44,7 @@ describe('systemd zero-downtime target-binding handoff rollback', () => {
       let currentTarget: 'previous' | 'target' = 'previous';
       let standbyAlive = false;
 
-      const handoff = createSystemdTargetBindingHandoff({
+      const handoff = systemdHandoffLifecycle({
         async startCandidate(ctx) {
           standbyAlive = true;
           events.push('startCandidate');

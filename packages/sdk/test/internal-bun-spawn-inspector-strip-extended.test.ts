@@ -8,12 +8,7 @@ import {
   acceptLauncher,
   runGuardedLauncher,
 } from '../release/src/artifact/launcher-guardian.ts';
-import type { DevStandRoleDeclaration } from '../release/src/node/dev-stands/contract.ts';
 import { wakeDevStand } from '../release/src/node/dev-stands/park-wake.ts';
-import {
-  startPidfileRole,
-  stopPidfileRole,
-} from '../release/src/node/dev-stands/pidfile-role.ts';
 import { resolveKitWireService } from '../release/src/node/service/wire-kit-declaration.ts';
 import { RUNTIME_OUTPUTS } from '../release/src/runtime/artifact.ts';
 import { runFiniteCommand } from '../src/command.ts';
@@ -336,41 +331,5 @@ describe('shipped SDK spawns strip inherited BUN_INSPECT* variables (extended)',
     expect(outcome.state).toBe('hot');
     expect(coreCaptured(await readCaptured(installOutput))).toEqual(EXPECTED_STRIPPED);
     expect(coreCaptured(await readCaptured(buildOutput))).toEqual(EXPECTED_STRIPPED);
-  });
-
-  test('startPidfileRole strips BUN_INSPECT* both with and without role.env', async () => {
-    const root = await tempRoot('inspector-pidfile-role-');
-    for (const variant of [
-      { name: 'with-env', env: { ROLE_EXTRA: 'from-role' }, expectedExtra: 'from-role' },
-      { name: 'without-env', env: undefined, expectedExtra: null },
-    ]) {
-      const pidFile = path.join(root, `${variant.name}.pid`);
-      const output = path.join(root, `${variant.name}-seen.json`);
-      const starter = path.join(root, `${variant.name}-start.sh`);
-      await writeEnvDumpScript(starter, output, {
-        extraVar: 'ROLE_EXTRA',
-        tail: `sleep 30 </dev/null >/dev/null 2>&1 &\necho "$!" > ${JSON.stringify(pidFile)}\nexit 0`,
-      });
-      const role: Extract<DevStandRoleDeclaration, { kind: 'pidfile' }> = {
-        kind: 'pidfile',
-        id: variant.name,
-        pidFile,
-        startArgv: [starter],
-        ...(variant.env ? { env: variant.env } : {}),
-        stopTimeoutMs: 2_000,
-        startTimeoutMs: 5_000,
-        forceKillOnTimeout: true,
-      };
-      try {
-        await withTemporaryEnvironment(INJECTED_INSPECTOR_ENV, () =>
-          startPidfileRole(role, root),
-        );
-        const captured = await readCaptured(output);
-        expect(coreCaptured(captured)).toEqual(EXPECTED_STRIPPED);
-        expect(captured.extra ?? null).toBe(variant.expectedExtra);
-      } finally {
-        await stopPidfileRole(role);
-      }
-    }
   });
 });

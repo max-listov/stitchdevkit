@@ -19,37 +19,64 @@ const tempRoot = temporaryRoots();
 
 /*
  * A site without DevKit installs it with no file written by hand. The ownership of one root is
- * the default; the gate declaration is the repository's own policy and is never invented, so an
- * install without one stops before anything is written and names the command that writes it from
- * the scripts the repository has.
+ * the default, and so is the gate: a repository with `check` and `test` scripts is verified by the
+ * default gate `devkit-verify --gate` derives from them, and no declaration is written for it. A
+ * repository that gives no default gate stops before anything is written, says which script it
+ * lacks, and names the command that writes a declaration from the scripts it has.
  */
-test('a first installation without a gate declaration is refused with the command that writes one, and installs after it', async () => {
+test('a first installation without a gate declaration installs by the default gate, and is refused by name without one', async () => {
+  const input = await createSuiteFixture(tempRoot);
+  const scripts = {
+    build: 'astro build',
+    check: 'astro check',
+    lint: 'biome check',
+    test: 'bun test',
+  };
+  await rm(path.join(input.consumerRoot, '.devkit/gate.json'));
+  const install = { ...input, declaration: defaultConsumerInstallDeclaration() };
+  expect(install.declaration).toEqual(input.declaration);
+
+  const { test: _test, ...withoutTest } = scripts;
+  await writeFile(
+    path.join(input.consumerRoot, 'package.json'),
+    JSON.stringify({ name: 'site', private: true, scripts: withoutTest }),
+  );
+  await expect(createConsumerInstallPlan(install)).rejects.toThrow(
+    `consumer-install-gate-declaration-missing: .devkit/gate.json is absent and package.json is missing required default gate script(s): test; add "test" to package.json scripts or declare .devkit/gate.json. A first installation is verified by the repository's gates: add the scripts, or write ${input.consumerRoot}/.devkit/gate.json, then install again: devkit gate-declaration '${input.consumerRoot}' --scripts check,lint`,
+  );
+
+  await writeFile(
+    path.join(input.consumerRoot, 'package.json'),
+    JSON.stringify({ name: 'site', private: true, scripts }),
+  );
+  expect((await applyPlanUnderTest(await createConsumerInstallPlan(install))).mode).toBe(
+    'applied',
+  );
+  expect(
+    await Bun.file(path.join(input.consumerRoot, '.devkit/gate.json')).exists(),
+  ).toBe(false);
+});
+
+test('a first installation with a written gate declaration installs by it', async () => {
   const input = await createSuiteFixture(tempRoot);
   await writeFile(
     path.join(input.consumerRoot, 'package.json'),
     JSON.stringify({
       name: 'site',
       private: true,
-      scripts: {
-        build: 'astro build',
-        check: 'astro check',
-        lint: 'biome check',
-        test: 'bun test',
-      },
+      scripts: { check: 'astro check', lint: 'biome check' },
     }),
   );
   await rm(path.join(input.consumerRoot, '.devkit/gate.json'));
   const install = { ...input, declaration: defaultConsumerInstallDeclaration() };
-  expect(install.declaration).toEqual(input.declaration);
   await expect(createConsumerInstallPlan(install)).rejects.toThrow(
-    `consumer-install-gate-declaration-missing: ${input.consumerRoot}/.devkit/gate.json is absent; a first installation is verified by the gates the repository declares there. Write it, then install again: devkit gate-declaration '${input.consumerRoot}' --scripts check,lint,test`,
+    'consumer-install-gate-declaration-missing:',
   );
-
   const written = await writeGateDeclaration({
     root: input.consumerRoot,
-    scripts: 'check,lint,test',
+    scripts: 'check,lint',
   });
-  expect(written.commands).toEqual(['bun run check', 'bun run lint', 'bun run test']);
+  expect(written.commands).toEqual(['bun run check', 'bun run lint']);
   expect(
     ConsumerGateDeclarationSchema.parse(
       JSON.parse(

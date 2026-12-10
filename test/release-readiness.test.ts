@@ -63,6 +63,8 @@ async function publishedSuite(version: string): Promise<string> {
     path.join(root, 'packages/sdk/release/src/index.ts'),
     'export const a = 1;\n',
   );
+  await mkdir(path.join(root, 'traffic-switch'), { recursive: true });
+  await writeFile(path.join(root, 'traffic-switch/main.go'), 'package main\n');
   /*
    * The declaration, because readiness asks it which product a release reports
    * itself under. A suite without one is a real refusal and has its own case
@@ -179,6 +181,18 @@ describe('release readiness', () => {
     expect(describeReleaseReadiness(readiness).join('\n')).toContain(
       'Bump the lockstep version',
     );
+  });
+
+  test('refuses a change to the source of a release asset past its published version', async () => {
+    const root = await publishedSuite('1.2.3');
+    await writeFile(
+      path.join(root, 'traffic-switch/main.go'),
+      'package main // changed\n',
+    );
+
+    const readiness = await inspectReleaseReadiness(root);
+
+    expect(readiness.movedPaths).toEqual(['traffic-switch/main.go']);
   });
 
   test('leaves repository machinery outside the shipping boundary', async () => {

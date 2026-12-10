@@ -20,7 +20,6 @@ import {
   type ReleaseOrchestrationTiming,
   ReleasePrewarmEvidenceSchema,
 } from '../release/result-schema.ts';
-import { Pm2PredecessorReplacementRequestsSchema } from '../supervisor/pm2-predecessor-replacement-contract.ts';
 import {
   assertExecutionModelSupported,
   readExecutionCapability,
@@ -44,14 +43,9 @@ import {
 
 export async function prewarmProject(
   config: ReleaseDeployConfig,
-  request: Pick<
-    DeployRequest,
-    'forceFull' | 'components' | 'contentOverwriteScopes' | 'predecessorReplacementsFile'
-  >,
+  request: Pick<DeployRequest, 'forceFull' | 'components' | 'contentOverwriteScopes'>,
   executables?: { ssh?: string; scp?: string },
 ): Promise<{ sha: string; plan: ComponentReleasePlan }> {
-  if (request.predecessorReplacementsFile !== undefined)
-    throw new Error('Prewarm does not accept predecessor replacements');
   const { targetSha, lineageAnchorSha, plan, snapshotBase, snapshotParent } =
     await resolveRequestedPlan(
       config,
@@ -102,17 +96,10 @@ export async function resolveRequestedPlan(
   config: ReleaseDeployConfig,
   request: Pick<
     DeployRequest,
-    | 'mode'
-    | 'forceFull'
-    | 'components'
-    | 'contentOverwriteScopes'
-    | 'dirty'
-    | 'predecessorReplacementsFile'
+    'mode' | 'forceFull' | 'components' | 'contentOverwriteScopes' | 'dirty'
   >,
   executables?: { ssh?: string },
 ) {
-  if (request.predecessorReplacementsFile !== undefined)
-    throw new Error('Planning does not accept predecessor replacements');
   assertSingleCommandDeployConfig(config);
   if (config.componentGraph)
     selectReleaseComponents({
@@ -214,11 +201,6 @@ export async function deployProject(
     );
   if (artifact && !sealed(artifact.gates))
     throw new Error('artifact-gate-evidence-unsealed');
-  const predecessorReplacements = request.predecessorReplacementsFile
-    ? Pm2PredecessorReplacementRequestsSchema.parse(
-        await Bun.file(request.predecessorReplacementsFile).json(),
-      )
-    : undefined;
   const releaseIntent = request.releaseIntentFile
     ? await readReleaseIntent(request.releaseIntentFile)
     : undefined;
@@ -298,13 +280,6 @@ export async function deployProject(
     );
   if (artifact && artifact.identity.release.sha !== targetSha)
     throw new Error('artifact-delivery-source-identity-mismatch');
-  if (
-    predecessorReplacements?.some(
-      (replacement) =>
-        replacement.candidateSha !== targetSha || replacement.sha === targetSha,
-    )
-  )
-    throw new Error('Predecessor replacement grants must name this exact forward SHA');
   if (prewarmEvidence && prewarmEvidence.sha !== targetSha) {
     throw new Error(
       `Prewarm evidence is for ${prewarmEvidence.sha}, deploy is ${targetSha}`,
@@ -383,7 +358,6 @@ export async function deployProject(
       orchestration,
       plan,
       snapshot,
-      predecessorReplacements,
     });
   }
   const effectiveReleaseIntent =
@@ -427,7 +401,6 @@ export async function deployProject(
     startedAt,
     orchestration,
     releaseIntent: effectiveReleaseIntent,
-    predecessorReplacements,
     replacedPaths,
     snapshot,
     executables,

@@ -14,10 +14,7 @@ import {
   type ReleaseDeployConfig,
 } from '../../src/contract/deploy-config.ts';
 import type { ReleaseObservationDeclaration } from '../../src/contract/observation.ts';
-import {
-  defineReleaseProject,
-  type ReleaseProjectInput,
-} from '../../src/contract/project.ts';
+import type { ReleaseProjectInput } from '../../src/contract/project.ts';
 import {
   runStageCommand,
   STAGE_OUTPUT_MAX_BYTES,
@@ -25,7 +22,9 @@ import {
 } from '../../src/engine/command.ts';
 import type { ComponentGraphSchema } from '../../src/plan/component-plan.ts';
 import { ComponentReleasePlanSchema } from '../../src/plan/component-plan-contract.ts';
+import { boundReleaseProject } from './bound-release-project.ts';
 import { bundledEngine } from './loopback-engine.ts';
+import { type LoopbackNode, stageLoopbackNode } from './loopback-node.ts';
 import { openSshStandIn, STAND_IN_SCP } from './openssh-stand-in.ts';
 
 /*
@@ -110,9 +109,20 @@ async function stagingOfTheHostGone(root: string): Promise<void> {
  * (`openssh-stand-in.ts`), everything after the host arrives as one already-quoted string
  * for a shell to parse, and `scp` takes the destination last as `host:path`.
  */
-const SSH =
-  openSshStandIn(`export PATH="$(cd "$(dirname "\${BASH_SOURCE[0]}")" && pwd):$PATH"
+/*
+ * The command runs on the loopback node, so it runs under that node's root: the runner reads the
+ * node's profiles there and never the profiles of the machine the test happens to run on.
+ */
+const sshStandIn = (nodeRoot: string) =>
+  openSshStandIn(`export DEVKIT_NODE_ROOT=${JSON.stringify(nodeRoot)}
+export PATH="$(cd "$(dirname "\${BASH_SOURCE[0]}")" && pwd):$PATH"
 exec bash -c "$2"`);
+
+/* A local release runs its launcher here, on the same loopback node, so under the same root. */
+const bashStandIn = (nodeRoot: string) => `#!/usr/bin/env bash
+export DEVKIT_NODE_ROOT=${JSON.stringify(nodeRoot)}
+exec bash "$@"
+`;
 
 /*
  * Housekeeping is scheduled as a transient unit, and the launcher already
@@ -159,8 +169,18 @@ export const loopbackComponentGraph: z.input<typeof ComponentGraphSchema> = {
 export interface LoopbackDeployFixture {
   root: string;
   runtimeRoot: string;
+  /** The root the loopback node's `/etc` lives under: its profile and the deployment's binding. */
+  nodeRoot: string;
+  /** The product registry the node answers for the deployment. */
+  registryFile: string;
+  /** For a test that calls the library directly instead of through the runner. */
+  bind: LoopbackNode['bind'];
+  /** What `bind` adds, for a child process that binds its own project. */
+  node: LoopbackNode['node'];
   projectRoot: string;
   artifactRoot: string;
+  /** Where the operator's source gates keep their caches and records: the fixture's, never the user's. */
+  operatorStateRoot: string;
   sha: string;
   config: ReleaseDeployConfig;
   executables: { ssh: string; scp: string; bash: string; gh: string };
@@ -264,12 +284,23 @@ const processSupervisor: ReleaseProcessSupervisor = {
   assertHealthy: async () => {},
 };
 
-/** The deployment an observed host names, so its releases are recorded in its journal. */
 const loopbackObservation: ReleaseObservationDeclaration = {
   enabled: true,
   deploymentId: 'primary',
   environment: 'production',
 };
+
+/** What the consumer's declaration writes: the project without the facts its node answers. */
+function repositoryDeclaration(
+  declared: ReturnType<typeof projectDeclaration>,
+): Omit<
+  ReturnType<typeof projectDeclaration>,
+  'sshHost' | 'repositoryRoot' | 'runtimeRoot' | 'environmentFile'
+> {
+  const { sshHost, repositoryRoot, runtimeRoot, environmentFile, ...repository } =
+    declared;
+  return repository;
+}
 
 /*
  * The host declaration exists twice on purpose and from one set of values: the
@@ -283,7 +314,10 @@ function projectDeclaration(
 ): Omit<ReleaseProjectInput, 'runtime' | 'processSupervisor' | 'probes'> {
   return {
     id: 'loopback',
-    ...(input.observed ? { observation: loopbackObservation } : {}),
+    /* A node is bound to a deployment, so even an unobserved loopback project names its own. */
+    ...(input.observed
+      ? { observation: loopbackObservation }
+      : { deployment: { deploymentId: 'primary', environment: 'production' } }),
     ...(input.artifactDelivery || input.producerBuild
       ? { buildMode: 'portable-artifact' }
       : {}),
@@ -445,7 +479,7 @@ function projectSource(
   return `import { defineReleaseProject } from ${JSON.stringify(releaseSource)};
 
 export const project = defineReleaseProject({
-  ...${JSON.stringify(projectDeclaration(paths, input), null, 2)},
+  ...${JSON.stringify(repositoryDeclaration(projectDeclaration(paths, input)), null, 2)},
   probes: [{ id: 'service-ready', phase: ${JSON.stringify(input.publicProbes ? 'public' : 'post-activation')}, verify: async () => {} }],
   availabilityMeasurement: ${input.measuredAvailability ? `{ probeId: 'service-ready', sampleIntervalMs: 10, preWindowMs: 0, postWindowMs: 0, timeoutMs: ${availabilityMeasurement.timeoutMs}, sample: async () => 'ready' }` : 'undefined'},
   runtime: {
@@ -467,12 +501,19 @@ function runnerSource(
   releaseSource: string,
   projectRoot: string,
   processMode: 'supervisor' | 'filesystem',
+  nodeRoot: string,
 ): string {
   return `import path from 'node:path';
 import { defineReleaseDeployConfig, runReleaseProjectCommand } from ${JSON.stringify(releaseSource)};
 import { project } from './project';
 
 const projectRoot = ${JSON.stringify(projectRoot)};
+/*
+ * This runner is the loopback node's, however it was started (the SSH stand-in, or the launcher of
+ * a local release the test ran in its own process): it reads that node's profiles, never the
+ * machine's or the test run's.
+ */
+Bun.env.DEVKIT_NODE_ROOT = ${JSON.stringify(nodeRoot)};
 await runReleaseProjectCommand({
   declaration: {
     releaseDeployConfig: defineReleaseDeployConfig({
@@ -483,6 +524,7 @@ await runReleaseProjectCommand({
     }),
   },
   projectRoot,
+  node: { targetRoot: ${JSON.stringify(nodeRoot)} },
   args: [
     ...Bun.argv.slice(2),
     '--process-mode',
@@ -505,11 +547,14 @@ export async function createLoopbackDeployFixture(
   const projectRoot = path.join(root, 'project');
   const upstreamRoot = path.join(root, 'upstream.git');
   const binRoot = path.join(root, 'bin');
+  const loopbackNode = await stageLoopbackNode({ root, binRoot });
+  const { nodeRoot, answer } = loopbackNode;
   const paths: HostPaths = {
-    repositoryRoot: path.join(root, 'repository.git'),
-    runtimeRoot: path.join(root, 'runtime'),
-    environmentFile: path.join(root, 'environment'),
+    repositoryRoot: answer.facts.repositoryRoot,
+    runtimeRoot: answer.deploymentRoot,
+    environmentFile: answer.facts.environmentFile,
   };
+  await mkdir(path.dirname(paths.environmentFile), { recursive: true });
   const releaseSource = await bundledEngine();
 
   await mkdir(path.join(projectRoot, 'scripts'), { recursive: true });
@@ -548,7 +593,7 @@ export async function createLoopbackDeployFixture(
   );
   await writeFile(
     path.join(projectRoot, 'scripts/build.ts'),
-    `${input.artifactDelivery || input.producerBuild ? "if (process.cwd().includes('/runtime/releases/')) throw new Error('receiver build ran');\n" : ''}await Bun.write('build-output', 'built');\n${input.producerBuild ? "for (const name of ['a.txt', 'b.txt', 'big.bin']) await Bun.write('site/' + name, Bun.file('content/' + name));\nawait Bun.write('site/built-at.txt', process.cwd() + '\\n');\n" : ''}`,
+    `${input.artifactDelivery || input.producerBuild ? "if (process.cwd().includes('/loopback-primary-production/releases/')) throw new Error('receiver build ran');\n" : ''}await Bun.write('build-output', 'built');\n${input.producerBuild ? "for (const name of ['a.txt', 'b.txt', 'big.bin']) await Bun.write('site/' + name, Bun.file('content/' + name));\nawait Bun.write('site/built-at.txt', process.cwd() + '\\n');\n" : ''}`,
   );
   if (input.producerBuild) {
     await mkdir(path.join(projectRoot, 'content'), { recursive: true });
@@ -569,6 +614,7 @@ export async function createLoopbackDeployFixture(
       releaseSource,
       projectRoot,
       input.supervisedProcesses ? 'supervisor' : 'filesystem',
+      nodeRoot,
     ),
   );
   await git(projectRoot, 'init', '-b', 'main');
@@ -581,7 +627,8 @@ export async function createLoopbackDeployFixture(
   await git(projectRoot, 'push', '-u', 'origin', 'main');
   await git(root, 'clone', '--bare', upstreamRoot, paths.repositoryRoot);
 
-  const ssh = await executable(path.join(binRoot, 'ssh'), SSH);
+  const ssh = await executable(path.join(binRoot, 'ssh'), sshStandIn(nodeRoot));
+  const bash = await executable(path.join(binRoot, 'node-bash'), bashStandIn(nodeRoot));
   const scp = await executable(path.join(binRoot, 'scp'), STAND_IN_SCP);
   await executable(path.join(binRoot, 'systemd-run'), SYSTEMD_RUN);
 
@@ -596,14 +643,20 @@ export async function createLoopbackDeployFixture(
     })
   ).stdout;
   const artifactRoot = path.join(projectRoot, '.release-artifacts');
+  const operatorStateRoot = path.join(root, 'operator-state');
   return {
     root,
     runtimeRoot: paths.runtimeRoot,
+    nodeRoot,
+    registryFile: answer.facts.productReleaseRegistryFile,
+    bind: loopbackNode.bind,
+    node: loopbackNode.node,
     projectRoot,
     artifactRoot,
+    operatorStateRoot,
     sha,
     config: defineReleaseDeployConfig({
-      project: defineReleaseProject({
+      project: boundReleaseProject({
         ...projectDeclaration(paths, input),
         probes: probes(input),
         availabilityMeasurement: input.measuredAvailability
@@ -614,6 +667,7 @@ export async function createLoopbackDeployFixture(
       }),
       projectRoot,
       artifactRoot,
+      operatorStateRoot,
       runnerEntrypoint: path.join(projectRoot, 'scripts/runner.ts'),
       componentGraph: input.producerBuild
         ? {
@@ -626,6 +680,6 @@ export async function createLoopbackDeployFixture(
           }
         : loopbackComponentGraph,
     }),
-    executables: { ssh, scp, bash: 'bash', gh: 'gh' },
+    executables: { ssh, scp, bash, gh: 'gh' },
   };
 }

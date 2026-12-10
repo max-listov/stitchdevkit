@@ -3,7 +3,6 @@ import type { ActiveRuntimeManifestInventoryReadResult } from '../read-only/acti
 import type { processBindingForTarget } from './binding-projection.ts';
 import type { HostAppRow, HostAppsCatalog } from './contract.ts';
 import type { HostAppsSystemdObservation } from './driver-contract.ts';
-import type { projectHostAppsPm2Binding } from './pm2/binding.ts';
 import type { HostAppProcessInstance } from './process-instance.ts';
 import {
   type createHostAppsCpuSampler,
@@ -11,7 +10,6 @@ import {
   incidentOf,
   selector,
   stateOf,
-  unsupportedRow,
   valueEvidence,
 } from './row-projection.ts';
 import { systemdManagedPolicyMatches } from './systemd-observation.ts';
@@ -22,7 +20,6 @@ type ActiveInventory = Extract<
 >;
 export type ActiveDeployment = ActiveInventory['deployments'][number];
 type RuntimeTarget = ActiveDeployment['manifest']['targets'][number];
-export type Pm2Target = Extract<RuntimeTarget, { kind: 'pm2' }>;
 type SystemdTarget = Extract<RuntimeTarget, { kind: 'systemd' }>;
 /** A systemd target the operator contract covers: the only kind this node restarts and measures. */
 export type OperatorTarget = SystemdTarget & {
@@ -98,58 +95,6 @@ export function cgroupFields(input: {
   };
 }
 
-/**
- * A deployment this node hosts but does not supervise. It answers beside the systemd deployments,
- * with its own contract: CPU and memory are what PM2 `monit` measured (`unavailable` when PM2
- * answered without them, never zero), and every proof only a cgroup can give is `unsupported`.
- */
-export function pm2Row(input: {
-  deployment: CatalogDeployment;
-  target: Pm2Target;
-  active: ActiveDeployment;
-  projection: ReturnType<typeof projectHostAppsPm2Binding>;
-  application: ApplicationProjection | undefined;
-  capturedAt: string;
-}): HostAppRow {
-  const { deployment, target, active, projection, application, capturedAt } = input;
-  const { observed } = projection;
-  const row = unsupportedRow({
-    deployment,
-    target,
-    releaseSha: active.manifest.releaseSha,
-    state: projection.state,
-    incident: projection.incident,
-    capturedAt,
-    metricStatus: 'unsupported',
-    metricSource: 'pm2-process',
-    ...(application ? { application } : {}),
-  });
-  const cpuPercent = observed.cpuPercent ?? null;
-  const memoryCurrentBytes = observed.memoryCurrentBytes ?? null;
-  return {
-    ...row,
-    activeReleaseSha: active.manifest.releaseSha,
-    activationSet: activationSetOf(active),
-    binding: projection.binding,
-    cpuPercent,
-    memoryCurrentBytes,
-    metricEvidence: {
-      ...row.metricEvidence,
-      cpuPercent: valueEvidence(cpuPercent, 'pm2-process', capturedAt),
-      memoryCurrentBytes: valueEvidence(memoryCurrentBytes, 'pm2-process', capturedAt),
-    },
-    observation: {
-      status: observed.status,
-      ...(observed.failure ? { failure: observed.failure } : {}),
-    },
-    pid: observed.pid,
-    ...(observed.instance ? { instance: observed.instance } : {}),
-    restarts: observed.restarts,
-    uptimeMs: observed.uptimeMs ?? null,
-    contract: 'pm2',
-  };
-}
-
 /** Whether the unit's cgroup limits are not the budget the manifest declares. */
 function resourceMismatch(
   observation: HostAppsSystemdObservation,
@@ -170,6 +115,8 @@ function resourceMismatch(
         restartDelayMs: observation.restartDelayMs,
         startLimitIntervalMs: observation.startLimitIntervalMs,
         startLimitBurst: observation.startLimitBurst,
+        restartSteps: observation.restartSteps,
+        restartMaxDelayMs: observation.restartMaxDelayMs,
         policy: target.operator.boot.policy,
       }))
   );
@@ -226,6 +173,7 @@ export function systemdOperatorRow(input: {
       : {}),
     uptimeMs: input.uptimeMs,
     restarts: observation.restarts,
+    nextRestartDelayMs: observation.nextRestartDelayMs ?? null,
     ...cgroupFields({ observation, cpu: input.cpu, capturedAt }),
     contract: 'operator-v1',
     ...(input.application ? { application: input.application } : {}),

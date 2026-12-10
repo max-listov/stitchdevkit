@@ -9,6 +9,7 @@ import {
   renderCliView,
   scanCliInvocation,
 } from 'stitchkit/cli';
+import { suggestNextCommand } from '../cli/errors.ts';
 import { sanitizeTerminalText } from './terminal-presentation.ts';
 
 function humanValue(value: unknown): string {
@@ -43,8 +44,13 @@ export async function runTerminalCli(config: CliConfig): Promise<void> {
     ((code: number) => {
       process.exitCode = code;
     });
-  const refuse = (message: string, code = 2) => {
-    stderr(`${config.name}: ${sanitizeTerminalText(message)}\n`);
+  const refuse = (message: string, code = 2, commandName = '') => {
+    const clean = sanitizeTerminalText(message);
+    const next =
+      config.name === 'devkit'
+        ? `\nNext: ${suggestNextCommand(commandName || 'devkit', new Error(clean))}`
+        : '';
+    stderr(`${config.name}: ${clean}${next}\n`);
     exit(code);
   };
   const scan = scanCliInvocation(argv, {
@@ -83,7 +89,7 @@ export async function runTerminalCli(config: CliConfig): Promise<void> {
     });
   } catch (error) {
     if (!(error instanceof CliArgumentError)) throw error;
-    return refuse(error.message);
+    return refuse(error.message, 2, definition.name);
   }
   const options = scan.framework;
   const { toolArgs } = parsed;
@@ -127,6 +133,7 @@ export async function runTerminalCli(config: CliConfig): Promise<void> {
     return refuse(
       `${error?.code ?? 'failed'}: ${error?.message ?? 'Command failed'}${error?.hint ? `. ${error.hint}` : ''}`,
       error?.code === 'VALIDATION_ERROR' ? 2 : result.exitCode,
+      definition.name,
     );
   }
   if (options.view) {

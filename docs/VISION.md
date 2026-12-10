@@ -131,7 +131,7 @@ classifies rebuild/reuse/unaffected explicitly, so unchanged outputs and process
 touched.
 
 The standalone `apps` on production aggregates only registered active runtime manifests, while an
-explicit transitional profile on development/macOS projects a bounded PM2 discovery without
+explicit `systemd` or `launchd` profile without discovering unmanaged host processes.
 turning it into production authority. The command shows missing/failed
 targets together with systemd/cgroup counters, and gives bounded logs, durable terminal-event cursors and an exact revision-fenced restart. Boot
 reconciliation remains a oneshot on top of systemd, not a new application daemon or process manager.
@@ -148,7 +148,7 @@ project-specific reader.
 
 The Managed Application Runtime brings StitchKit applications into the same pipeline through a
 versioned application passport: standard component gates/build, immutable artifact binding, an
-explicit `pm2` or managed systemd target and bounded sanitized application-state evidence. The
+explicit managed `systemd` target and bounded sanitized application-state evidence. The
 size of an application is not part of the contract. The provider-neutral `ApplicationSnapshot` is
 the canonical state boundary, and the HTTP managed-server is only one compatible adapter. The
 lightweight runtime subpath receives the engine-owned immutable passport from the activation
@@ -161,7 +161,7 @@ once: DevKit derives the project, component graph, process activation, runtime m
 observation and passport from this declaration. A read-only first-host readiness before transport
 shows all missing/conflicting host facts in one typed result, but provisions nothing. The public
 reference conveyor proves the full chain adoption → immutable release → persisted observation →
-restart → next revision → rollback for the transitional PM2 and the canonical managed systemd,
+restart → next revision → rollback for the canonical managed systemd supervisor,
 keeping the low-level API for non-standard projects.
 
 The execution node owns **placements**: `projectId × deploymentId × environment`, port

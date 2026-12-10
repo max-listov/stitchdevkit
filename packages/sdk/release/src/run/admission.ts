@@ -1,22 +1,22 @@
 import { randomUUID } from 'node:crypto';
 import { readFile, rm } from 'node:fs/promises';
 import path from 'node:path';
-import { writeFileAtomic } from 'stitchkit/files';
-import { ProcessInstanceSchema } from 'stitchkit/process';
 import type { WorkOwner } from 'stitchkit/service-host/work';
 import { z } from 'zod';
 import { isMissing } from '../../../src/fs-presence.ts';
-import { mkdirExactMode, UtcInstantSchema } from '../../../src/index.ts';
 import type { RunProgressKind } from '../../../src/run-progress-contract.ts';
 import {
   measureRunCache,
   measureRunDisk,
   type RunCacheAccess,
-  RunCacheAccessSchema,
   type RunDiskRequest,
-  RunDiskReservationSchema,
   runDiskRefusal,
 } from './admission-disk.ts';
+import {
+  admissionProbeKey,
+  livingAdmissions,
+  type StopRunPlaceScope,
+} from './admission-liveness.ts';
 import { withAdmissionLock } from './admission-lock.ts';
 import { type RunMemoryRequest, runMemoryRefusal } from './admission-memory.ts';
 import {
@@ -25,8 +25,13 @@ import {
   type ProcessInstanceProbe,
 } from './admission-process.ts';
 import { ageRunWaiters, preProbeQueueWaiters } from './admission-queue.ts';
-import { RunBudgetSchema } from './envelope.ts';
-import { type RunScopeStop, stopRunEnvelopeScope } from './envelope-stop.ts';
+import {
+  parseRegistry,
+  type RunAdmissionRegistry,
+  RunAdmissionSchema,
+  runAdmissionsFile,
+  writeRunAdmissions,
+} from './admission-registry.ts';
 import {
   acquireRunHolderLease,
   probeRunHolderLease,
@@ -35,78 +40,13 @@ import {
 import { type RunInitiator, runInitiatorOf } from './run-origin.ts';
 import {
   type RunPlaceOwner,
-  readRunPlaceRecord,
   removeRunLauncherRecord,
   removeRunPlaceRecord,
   writeRunLauncherRecord,
   writeRunPlaceRecord,
 } from './run-place-record.ts';
 import { RunWorkloadError } from './workload/errors.ts';
-import {
-  closeRunWorkloadScope,
-  type RunWorkloadScope,
-  RunWorkloadScopeSchema,
-} from './workload/scope.ts';
-
-/**
- * The count that was declared and never enforced.
- *
- * `resolveRunEnvelope` checks that `budget × concurrentRuns` fits inside the
- * share of the machine a node says runs may take. That is a check on a policy
- * for self-consistency, and it was the only thing standing behind the number:
- * every run that asked got its own correct budget, nothing counted them, and
- * the third, fourth and tenth simultaneous run started exactly as happily as
- * the first. Together they took whatever they took.
- *
- * Which is the state the whole envelope exists to prevent, now with a file on
- * disk asserting otherwise — worse than no policy, because a policy nobody
- * enforces is read as one that is enforced.
- *
- * So a run asks the node for a place and is told no when there is none. The
- * registry is the node's, under the node's lock, beside the reservations: the
- * same authority that says which port a deployment holds says how many runs the
- * machine is holding.
- */
-const RunAdmissionSchema = z
-  .strictObject({
-    admissionId: z.uuid(),
-    /** The process holding this place, so a dead one can be reclaimed. */
-    pid: z.number().int().positive(),
-    /** What the run is, in the operator's words rather than the scheduler's. */
-    label: z.string().min(1),
-    admittedAt: UtcInstantSchema,
-    process: ProcessInstanceSchema,
-    workload: RunWorkloadScopeSchema.optional(),
-    disk: RunDiskReservationSchema.optional(),
-    cache: RunCacheAccessSchema.optional(),
-    budget: RunBudgetSchema.optional(),
-  })
-  .refine(
-    (entry) => (!entry.disk && !entry.cache) || entry.workload !== undefined,
-    'resource leases require a verifiable workload scope',
-  )
-  .refine(
-    (entry) => !entry.cache || entry.cache.filesystem === entry.disk?.filesystem,
-    'cache access requires a reservation on the same filesystem',
-  );
-export type RunAdmission = z.infer<typeof RunAdmissionSchema>;
-
-const RunAdmissionRegistrySchema = z
-  .strictObject({
-    schema: z.literal('run-admissions/v2'),
-    admissions: z.array(RunAdmissionSchema),
-  })
-  .refine(
-    (value) =>
-      new Set(value.admissions.map((entry) => entry.admissionId)).size ===
-      value.admissions.length,
-    'run admission tokens must be unique',
-  );
-type RunAdmissionRegistry = z.infer<typeof RunAdmissionRegistrySchema>;
-
-export function runAdmissionsFile(stateRoot: string): string {
-  return path.join(stateRoot, 'run-admissions.json');
-}
+import { closeRunWorkloadScope, type RunWorkloadScope } from './workload/scope.ts';
 
 export async function readRunAdmissions(
   stateRoot: string,
@@ -129,69 +69,7 @@ export async function readRunAdmissions(
   return parseRegistry(raw, runAdmissionsFile(stateRoot));
 }
 
-/**
- * The registry a file holds. Bytes that do not parse or do not fit the schema are unreadable
- * (with the parser's own failure as the cause); a v1 registry that still lists participants
- * is a migration the operator must finish, a different refusal reached without a catch.
- */
-function parseRegistry(raw: string, file: string): RunAdmissionRegistry {
-  const unreadable = (cause: unknown) =>
-    new RunWorkloadError(
-      'run-admissions-unreadable',
-      `${file} does not parse, so this node cannot say how many runs it is holding`,
-      { cause },
-    );
-  let value: unknown;
-  try {
-    value = JSON.parse(raw);
-  } catch (cause) {
-    throw unreadable(cause);
-  }
-  const prior = z
-    .strictObject({
-      schema: z.literal('run-admissions/v1'),
-      admissions: z.array(
-        z.strictObject({
-          pid: z.number().int().positive(),
-          label: z.string().min(1),
-          admittedAt: UtcInstantSchema,
-        }),
-      ),
-    })
-    .safeParse(value);
-  if (prior.success) {
-    if (prior.data.admissions.length > 0)
-      throw new RunWorkloadError(
-        'run-admissions-migration-required',
-        'drain v1 participants before v2 admission',
-      );
-    return { schema: 'run-admissions/v2', admissions: [] };
-  }
-  const parsed = RunAdmissionRegistrySchema.safeParse(value);
-  if (!parsed.success) throw unreadable(parsed.error);
-  return parsed.data;
-}
-
-/**
- * Places held by processes that are still there to give them back.
- *
- * Liveness decides, not age — the same rule the scratch sweep follows, and for
- * the same reason: a run that legitimately takes an hour must not be counted
- * out from under itself, and a run killed with SIGKILL reaches no handler and
- * gives nothing back on its own.
- */
-type StopRunPlaceScope = (scope: {
-  unit: string;
-  manager: 'user' | 'system';
-}) => Promise<RunScopeStop>;
-
 const RELEASE_LOCK_WAIT_MS = 30_000;
-
-function admissionProbeKey(
-  entry: Pick<RunAdmission, 'admissionId' | 'pid' | 'process'>,
-): string {
-  return `${entry.admissionId}:${entry.pid}:${entry.process.startId}`;
-}
 
 async function preProbeAdmissions(
   stateRoot: string,
@@ -215,86 +93,6 @@ async function preProbeAdmissions(
     }),
   );
   return new Map(entries);
-}
-
-async function livingAdmissions(
-  registry: RunAdmissionRegistry,
-  probe: ProcessInstanceProbe,
-  stateRoot: string,
-  options: {
-    liveScopes?: readonly string[];
-    stopRunPlaceScope?: StopRunPlaceScope;
-    preProbed?: ReadonlyMap<string, boolean>;
-  } = {},
-): Promise<{ held: RunAdmission[]; reclaimedScopes: Set<string> }> {
-  const held: RunAdmission[] = [];
-  const reclaimedScopes = new Set<string>();
-  const ownerStates = await Promise.all(
-    registry.admissions.map(async (entry) => {
-      const leaseState = await probeRunHolderLease(stateRoot, entry.admissionId);
-      if (leaseState === 'released') return false;
-      if (leaseState === 'held' && probe.probeOwner === undefined) return true;
-      const cached = options.preProbed?.get(admissionProbeKey(entry));
-      if (cached !== undefined) return cached;
-      return admissionProcessIsHeld(entry, probe);
-    }),
-  );
-  for (let index = 0; index < registry.admissions.length; index += 1) {
-    const entry = registry.admissions[index];
-    if (!entry) continue;
-    const ownerHeld = ownerStates[index] === true;
-    if (!entry.workload) {
-      if (entry.disk || entry.cache)
-        throw new RunWorkloadError(
-          'run-admission-lifetime-unverifiable',
-          'resource lease lacks a scope',
-        );
-      if (ownerHeld) held.push(entry);
-      else {
-        // tolerates: a missing or damaged sidecar cannot prevent reclaiming a dead owner entry; liveScopes still fails closed if a scope remains.
-        const place = await readRunPlaceRecord(stateRoot, entry.admissionId).catch(
-          () => null,
-        );
-        const shouldStop =
-          place !== null &&
-          (options.stopRunPlaceScope !== undefined ||
-            (process.platform === 'linux' &&
-              options.liveScopes !== undefined &&
-              options.liveScopes.includes(place.unit)));
-        if (place !== null && shouldStop) {
-          const stop = options.stopRunPlaceScope ?? stopRunEnvelopeScope;
-          const stopped = await stop({ unit: place.unit, manager: place.manager }).catch(
-            // tolerates: an unstoppable orphan scope remains in liveScopes so admission still fails closed.
-            (cause: unknown): RunScopeStop => ({
-              status: 'unstoppable',
-              unit: place.unit,
-              detail: cause instanceof Error ? cause.message : String(cause),
-            }),
-          );
-          if (stopped.status !== 'unstoppable') reclaimedScopes.add(place.unit);
-        }
-        await removeRunPlaceRecord(stateRoot, entry.admissionId);
-        await removeRunLauncherRecord(stateRoot, entry.admissionId);
-        await removeRunHolderLease(stateRoot, entry.admissionId);
-      }
-      continue;
-    }
-    if (ownerHeld && entry.workload.phase !== 'closing') {
-      held.push(entry);
-      continue;
-    }
-    entry.workload.phase = 'closing';
-    await writeRunAdmissions(stateRoot, registry.admissions);
-    await closeRunWorkloadScope(entry.workload);
-    await rm(path.join(stateRoot, 'workloads', entry.admissionId), {
-      recursive: true,
-      force: true,
-    });
-    await removeRunPlaceRecord(stateRoot, entry.admissionId);
-    await removeRunLauncherRecord(stateRoot, entry.admissionId);
-    await removeRunHolderLease(stateRoot, entry.admissionId);
-  }
-  return { held, reclaimedScopes };
 }
 
 export type RunAdmissionOutcome =
@@ -582,36 +380,6 @@ export async function releaseRun(input: {
       await removeRunLauncherRecord(input.stateRoot, input.admissionId);
       await removeRunHolderLease(input.stateRoot, input.admissionId);
     },
-  );
-}
-
-export async function writeRunAdmissions(
-  stateRoot: string,
-  admissions: readonly RunAdmission[],
-): Promise<void> {
-  const file = runAdmissionsFile(stateRoot);
-  await mkdirExactMode(path.dirname(file), { mode: 0o750, recursive: true });
-  /*
-   * Written beside and renamed over, never rewritten in place. Runs of two users
-   * share an admission root — root's own gates and the release's unprivileged
-   * ones — and a file rewritten in place belongs to whoever created it: the
-   * release's gates were refused with EACCES on a registry root had written.
-   * A rename needs the directory, which the operator grants to both.
-   */
-  await writeFileAtomic(
-    file,
-    `${JSON.stringify(
-      RunAdmissionRegistrySchema.parse({
-        schema: 'run-admissions/v2',
-        admissions: [...admissions].sort(
-          (left, right) =>
-            left.pid - right.pid || left.admissionId.localeCompare(right.admissionId),
-        ),
-      }),
-      null,
-      2,
-    )}\n`,
-    { mode: 0o640, durability: 'directory' },
   );
 }
 

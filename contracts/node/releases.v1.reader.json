@@ -1,0 +1,324 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "releases-section/v1",
+  "type": "object",
+  "properties": {
+    "deployments": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "identity": {
+            "type": "object",
+            "properties": {
+              "schemaVersion": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 1
+              },
+              "projectId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              "deploymentId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              "environment": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64
+              }
+            },
+            "required": ["deploymentId", "environment", "projectId", "schemaVersion"],
+            "additionalProperties": true
+          },
+          "repositoryId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "runtimeRoot": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1024
+          },
+          "activeReleaseSha": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 40,
+                "maxLength": 40
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "productRelease": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "registeredAt": {
+            "type": "string",
+            "minLength": 20
+          },
+          "targets": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 128
+                },
+                "kind": {
+                  "type": "string",
+                  "minLength": 1,
+                  "x-devkit-open-enum": [
+                    "systemd",
+                    "static",
+                    "scheduled",
+                    "desktop",
+                    "other"
+                  ]
+                },
+                "unit": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 256
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "lifecycle": {
+                  "type": "string",
+                  "minLength": 1,
+                  "x-devkit-open-enum": ["continuous", "scheduled", "static", "other"]
+                }
+              },
+              "required": ["id", "kind", "lifecycle", "unit"],
+              "additionalProperties": true
+            }
+          },
+          "retained": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "releaseSha": {
+                  "type": "string",
+                  "minLength": 40,
+                  "maxLength": 40
+                },
+                "productRelease": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 128
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "recordedAt": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "minLength": 20
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "active": {
+                  "type": "boolean"
+                },
+                "manifestPresent": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "active",
+                "manifestPresent",
+                "productRelease",
+                "recordedAt",
+                "releaseSha"
+              ],
+              "additionalProperties": true
+            }
+          }
+        },
+        "required": [
+          "activeReleaseSha",
+          "identity",
+          "productRelease",
+          "registeredAt",
+          "repositoryId",
+          "retained",
+          "runtimeRoot",
+          "targets"
+        ],
+        "additionalProperties": true
+      }
+    },
+    "observation": {
+      "type": "object",
+      "properties": {
+        "status": {
+          "type": "string",
+          "minLength": 1,
+          "x-devkit-open-enum": ["ok", "unavailable"]
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "detail": {
+          "type": "string",
+          "maxLength": 512
+        }
+      },
+      "required": ["status"],
+      "additionalProperties": true
+    },
+    "publications": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "status": {
+            "type": "string",
+            "minLength": 1,
+            "x-devkit-open-enum": [
+              "pending",
+              "running",
+              "succeeded",
+              "failed",
+              "cancelled",
+              "superseded",
+              "unknown"
+            ]
+          },
+          "projectId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "deploymentId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "environment": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "releaseSha": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 40,
+                "maxLength": 40
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "updatedAt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 20
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "deploymentId",
+          "environment",
+          "id",
+          "projectId",
+          "releaseSha",
+          "status",
+          "updatedAt"
+        ],
+        "additionalProperties": true
+      }
+    },
+    "databases": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "engine": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "status": {
+            "type": "string",
+            "minLength": 1,
+            "x-devkit-open-enum": ["ok", "degraded", "unavailable", "unknown"]
+          },
+          "detail": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 512
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": ["engine", "id", "status"],
+        "additionalProperties": true
+      }
+    }
+  },
+  "required": ["databases", "deployments", "observation", "publications"],
+  "additionalProperties": true
+}

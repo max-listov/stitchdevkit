@@ -2,7 +2,6 @@ import { expect, test } from 'bun:test';
 import { writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { RELEASE_SHA_ENV } from '../src/contract/environment.ts';
-import { defineReleaseProject } from '../src/contract/project.ts';
 import { createReleaseLayout } from '../src/engine/layout.ts';
 import { ReleaseOptionsSchema } from '../src/engine/options-schema.ts';
 import {
@@ -11,6 +10,7 @@ import {
   releaseEnvironmentFor,
   runtimeEnvironmentFor,
 } from '../src/engine/release-binding.ts';
+import { boundReleaseProject } from './fixtures/bound-release-project.ts';
 import { createReleaseFixture } from './project-fixture.ts';
 
 /*
@@ -44,7 +44,7 @@ test('issued database, port and release identity override private file bindings 
     ...fixture.options,
     nodeIssuedDatabase: { DATABASE_URL: 'postgres:///issued' },
     nodeIssuedPorts: { FIXTURE_PORT: '41000' },
-    project: defineReleaseProject({
+    project: boundReleaseProject({
       ...fixture.project,
       environmentNames: { database: ['DATABASE_URL'], ports: ['FIXTURE_PORT'] },
       processes: fixture.project.processes.map((process) => ({

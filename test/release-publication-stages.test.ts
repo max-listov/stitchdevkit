@@ -4,6 +4,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { NPM_VISIBILITY_TIMEOUT_MS } from '../packages/sdk/release/src/library/npm-registry-wait.ts';
+import { trafficSwitchReleaseArtifacts } from '../scripts/publication-guard.ts';
 import { publishSignedArchive } from '../scripts/release/npm-publish.ts';
 import {
   assembleStage,
@@ -52,7 +53,8 @@ const ASSETS = [
   'install.sh',
   'manifest.json',
   'stitchdevkit-1.0.1.tgz',
-];
+  ...trafficSwitchReleaseArtifacts('1.0.1').map((artifact) => artifact.name),
+].sort();
 const body = (name: string, generation = 1) => `${name} generation ${generation}\n`;
 const digest = (text: string) =>
   `sha256:${createHash('sha256').update(text).digest('hex')}`;
@@ -138,7 +140,7 @@ describe('the signed assets as a draft GitHub Release', () => {
     expect(notes).toMatch(
       /- `stitchdevkit-1\.0\.1\.tgz` \(SHA-256 `[0-9a-f]{64}`\), the same bytes npm serves/,
     );
-    expect(notes).toContain('devkit-verify --signed-release');
+    expect(notes).toContain('devkit verify --signed-release');
     expect(notes).toContain(
       `**Full Changelog:** https://github.com/${REPOSITORY}/compare/v1.0.0...v1.0.1`,
     );
@@ -176,7 +178,9 @@ describe('the signed assets as a draft GitHub Release', () => {
       '--title',
       'StitchDevKit v1.0.1',
     ]);
-    expect(created?.slice(-6).map((file) => path.basename(file))).toEqual(ASSETS);
+    expect(created?.slice(-ASSETS.length).map((file) => path.basename(file))).toEqual(
+      ASSETS,
+    );
   });
 
   test('a release that holds exactly these bytes is left alone, draft or public', async () => {

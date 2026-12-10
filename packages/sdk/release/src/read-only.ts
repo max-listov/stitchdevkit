@@ -1,12 +1,52 @@
 /** Lightweight read-only node contracts, client and local delivery without StitchKit. */
 export {
-  type Pm2TemporaryProcessHistoryRecord,
-  Pm2TemporaryProcessHistoryRecordSchema,
-  type Pm2TemporaryProcessPage,
-  Pm2TemporaryProcessPageSchema,
-  type Pm2TemporaryProcessReadInput,
-  Pm2TemporaryProcessReadInputSchema,
-} from './node/read/pm2-temporary-contract.ts';
+  type CompatibleDeploymentInstallResult,
+  CompatibleDeploymentInstallResultSchema,
+  type CompatibleLocalCheckCachePlan,
+  CompatibleLocalCheckCachePlanSchema,
+  type CompatibleLocalCheckCacheReceipt,
+  CompatibleLocalCheckCacheReceiptSchema,
+  type CompatibleNodeMemoryPauseSnapshot,
+  CompatibleNodeMemoryPauseSnapshotSchema,
+} from './contract/compatible-cli-contracts.ts';
+export {
+  isUnknownEnumValue,
+  type NodeAppCondition,
+  NodeAppConditionSchema,
+  type OpenEnumValue,
+  type UnknownEnumValue,
+} from './contract/node-contract-shape.ts';
+export {
+  type NodeEvent,
+  type NodeEventPage,
+  NodeEventPageSchema,
+  NodeEventSchema,
+  type NodeEventsReadInput,
+  NodeEventsReadInputSchema,
+} from './node/events/contract.ts';
+export {
+  type NodeEventCursor,
+  NodeEventCursorSchema,
+} from './node/events/cursor.ts';
+export {
+  type NodeTargetLogLine,
+  NodeTargetLogLineSchema,
+  type NodeTargetLogPage,
+  NodeTargetLogPageSchema,
+  type NodeTargetLogReadInput,
+  NodeTargetLogReadInputSchema,
+} from './node/logs/contract.ts';
+export {
+  type NodeTargetLogCursor,
+  NodeTargetLogCursorSchema,
+} from './node/logs/target-log-cursor.ts';
+export {
+  followNodeEvents,
+  type NodeContractReadOutcome,
+  readNodeEvents,
+  readNodeSnapshot,
+  readTargetLog,
+} from './node/read/node-contract-client.ts';
 export {
   type NodeReleaseArtifactOrigin,
   NodeReleaseArtifactOriginSchema,
@@ -33,6 +73,37 @@ export {
   readCompatibleResidentNodeResponse,
 } from './node/read/read-only-contract.ts';
 export { createLocalResidentNodeReadDelivery } from './node/read/read-only-local.ts';
+export {
+  type NodeSnapshot,
+  type NodeSnapshotReadInput,
+  NodeSnapshotReadInputSchema,
+  NodeSnapshotSchema,
+  type NodeSnapshotSectionName,
+} from './node/snapshot/contract.ts';
+export {
+  type AppsSectionData,
+  AppsSectionDataSchema,
+  type MemorySectionData,
+  MemorySectionDataSchema,
+  type NodeSectionData,
+  NodeSectionDataSchema,
+  type ReleasesSectionData,
+  ReleasesSectionDataSchema,
+  type RunsSectionData,
+  RunsSectionDataSchema,
+} from './node/snapshot/section-contracts.ts';
+export {
+  type GateSectionData,
+  GateSectionDataSchema,
+  type ScheduledSectionData,
+  ScheduledSectionDataSchema,
+  type StandsSectionData,
+  StandsSectionDataSchema,
+  type TrafficSwitchSectionData,
+  TrafficSwitchSectionDataSchema,
+  type UnitsSectionData,
+  UnitsSectionDataSchema,
+} from './node/snapshot/section-contracts-extra.ts';
 export type { CompatibleNodeDevStandsReadResult } from './read-only/read-only-dev-stands-contract.ts';
 export {
   type CompatibleHostAppsConditionalReadResult,

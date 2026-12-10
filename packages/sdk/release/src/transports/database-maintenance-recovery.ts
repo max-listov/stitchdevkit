@@ -1,7 +1,6 @@
 import path from 'node:path';
 import { canonicalDigest } from '../../../src/index.ts';
 import type { ReleaseDeployConfig } from '../contract/deploy-config.ts';
-import { releaseRuntimeRoot } from '../contract/project-schema.ts';
 import {
   DatabaseMaintenancePreMutationRecoveryResultSchema,
   DatabaseMaintenanceRecoveryPreviewResultSchema,
@@ -9,7 +8,7 @@ import {
   DatabaseMaintenanceRecoveryResultSchema,
 } from '../deployment/database-maintenance-recovery-contract.ts';
 import { parseDatabaseMaintenanceRecoveryArguments } from '../runner/runner-database-maintenance-recovery.ts';
-import { readReleaseEvidenceFile } from './outcome-read.ts';
+import { readReleaseEvidence } from './outcome-read.ts';
 import { buildRemoteShellCommand } from './remote-shell.ts';
 import { runServingRunner } from './serving-runner.ts';
 
@@ -136,22 +135,19 @@ export async function previewServingDatabaseMaintenanceRecovery(input: RecoveryR
 export async function recoverServingDatabaseMaintenance(input: RecoveryRequest) {
   const { args, run, preMutation } = await runRecoveryCommand(input, false);
   if (preMutation) return preMutation;
-  const root = path.join(
-    releaseRuntimeRoot(input.config.project),
-    'state/runtime/database-maintenance-recovery',
-  );
   const terminal = DatabaseMaintenanceRecoveryResultSchema.parse(
     JSON.parse(run.stdout.trim().split('\n').at(-1) ?? ''),
   ).databaseMaintenanceRecovery;
   const receipt = DatabaseMaintenanceRecoveryReceiptSchema.parse(
-    JSON.parse(
-      await readReleaseEvidenceFile({
-        config: input.config,
-        ssh: input.executables?.ssh ?? 'ssh',
-        mode: 'direct',
-        file: path.join(root, 'receipts', `${terminal.recoveryId}.json`),
-      }),
-    ),
+    await readReleaseEvidence({
+      config: input.config,
+      ssh: input.executables?.ssh ?? 'ssh',
+      mode: 'direct',
+      evidence: path.posix.join(
+        'state/runtime/database-maintenance-recovery/receipts',
+        `${terminal.recoveryId}.json`,
+      ),
+    }),
   );
   const { digest, ...body } = receipt;
   if (

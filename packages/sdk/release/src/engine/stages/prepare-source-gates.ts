@@ -23,7 +23,7 @@ import {
 } from '../layout.ts';
 import type { ReleaseOptions } from '../options-schema.ts';
 import { gateEnvironmentFor } from '../release-binding.ts';
-import { resolveReleaseProgressIsolation } from '../run/context.ts';
+import { resolveReleaseProgressIsolation } from '../run/run-progress-isolation.ts';
 import { PrebuiltCandidateUnusable } from './prebuilt-candidate.ts';
 import type { InstalledSources } from './prepare-install.ts';
 import {

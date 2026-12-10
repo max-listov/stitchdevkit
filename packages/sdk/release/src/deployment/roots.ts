@@ -2,13 +2,11 @@ import path from 'node:path';
 import { writeFileAtomic } from 'stitchkit/files';
 import { z } from 'zod';
 import { AbsolutePathSchema } from '../../../src/absolute-path.ts';
-import {
-  canonicalJson,
-  mkdirExactMode,
-  parseJsonOrNull,
-  readTextOrNull,
-  UtcInstantSchema,
-} from '../../../src/index.ts';
+import { canonicalJson } from '../../../src/canonical-serialization.ts';
+import { mkdirExactMode } from '../../../src/exact-mode-directory.ts';
+import { readTextOrNull } from '../../../src/fs-presence.ts';
+import { parseJsonOrNull } from '../../../src/json-text.ts';
+import { UtcInstantSchema } from '../../../src/wire-primitives.ts';
 import {
   type ReleaseObservationIdentity,
   ReleaseObservationIdentitySchema,
@@ -86,7 +84,7 @@ export async function readDeploymentRootRegistry(
   return parsed.data;
 }
 
-function rootEntry(
+export function rootEntry(
   registry: DeploymentRootRegistry,
   identity: ReleaseObservationIdentity,
 ) {
@@ -120,7 +118,17 @@ export async function readAssignedDeploymentRoot(
  * possible answer, which made every issued root a statement about one machine's
  * layout written into generic code.
  */
-const DEFAULT_ISSUED_DEPLOYMENT_BASE = '/srv';
+export const DEFAULT_ISSUED_DEPLOYMENT_BASE = '/srv';
+
+/** Where, under a deployment's root, the node keeps the registry of the products it published. */
+export const PRODUCT_REGISTRY_RELATIVE_SEGMENTS: readonly string[] = [
+  'state',
+  'runtime',
+  'product-release-registry.json',
+];
+
+/** The bare repository a deployment's releases are fetched from, under its root. */
+export const DEPLOYMENT_REPOSITORY_DIRECTORY = 'repo.git';
 
 export function issuedDeploymentRoot(input: {
   base: string;

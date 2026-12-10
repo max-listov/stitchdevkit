@@ -3,13 +3,15 @@ import {
   SemanticVersionSchema,
 } from '../../../src/semantic-version.ts';
 import {
+  scanChangelogFences,
+  stripHtmlComments,
+  stripTrailingCr,
+} from './public-changelog-fences.ts';
+import { scanMarkdownLinksOnLine } from './public-changelog-links.ts';
+import {
   type ScannedSubsection,
   SUB_BULLET_RE,
   SUBSECTION_HEADING_RE,
-  scanChangelogFences,
-  scanMarkdownLinksOnLine,
-  stripHtmlComments,
-  stripTrailingCr,
   subsectionHasContent,
   TOP_BULLET_RE,
 } from './public-changelog-scan.ts';

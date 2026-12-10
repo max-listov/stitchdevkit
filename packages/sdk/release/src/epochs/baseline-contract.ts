@@ -129,10 +129,6 @@ export const EpochsDeclarationSchema = z.strictObject({
 });
 
 const LogFileKindSchema = z.enum([
-  'pm2-out',
-  'pm2-error',
-  'pm2-combined',
-  'pm2-rotation',
   'systemd-file',
   'route-access',
   'route-error',

@@ -12,6 +12,7 @@ import { withEvidenceRecordWrite } from '../node/release/evidence-write-lock.ts'
 import { readReleasePassportFacts } from '../release/passport-read.ts';
 import { assertProductionRuntimeManifestForActivation } from '../runtime/manifest.ts';
 import { createRevisionBoundSystemdUnits } from '../supervisor/systemd-boot-binding.ts';
+import { createScheduledSystemdUnitsOf } from '../supervisor/systemd-schedule-units.ts';
 import { verifyRevisionBoundSystemdUnits } from '../supervisor/systemd-unit-artifact.ts';
 import {
   assertBuildInputFingerprints,
@@ -351,7 +352,13 @@ async function assertReceiptBodyIntegrity(
     issuedPorts: options.nodeIssuedPorts,
   });
   const engineOwnedPaths = createEngineOwnedReleasePaths(
-    managedUnits.map((unit) => unit.unit),
+    [
+      ...managedUnits.map((unit) => unit.unit),
+      ...createScheduledSystemdUnitsOf({
+        project: options.project,
+        releaseSha: options.sha,
+      }).flatMap((units) => [units.service.unit, units.timer.unit]),
+    ],
     options.project.stateDirectories,
     managedUnits.flatMap((unit) => (unit.logPolicyContents ? [unit.unit] : [])),
     wireKitDescriptorPaths(options.project, layout.releaseRoot),

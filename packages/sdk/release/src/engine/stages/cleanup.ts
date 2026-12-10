@@ -5,6 +5,7 @@ import type {
   CapacityRetentionResult,
 } from '../../release/capacity-retention-contract.ts';
 import { withRuntimeManifestRegistryLock } from '../../runtime/manifest-registry.ts';
+import { collectUnusedNodeRuntimes } from '../../runtime/node-runtime-inventory.ts';
 import type { CleanupReport, CleanupRetentionVerdict } from '../cleanup-schema.ts';
 import { createReleaseLayout } from '../layout.ts';
 import type { ReleaseOptions } from '../options-schema.ts';
@@ -265,6 +266,19 @@ export async function cleanupReleases(
   }
   await drainQuarantine(deferredDeletes);
   await sweepExpiredDeployments(options);
+  if (options.nodeStateRoot) {
+    const gc = await collectUnusedNodeRuntimes({
+      nodeStateRoot: options.nodeStateRoot,
+      extraRuntimeRoots: [layout.runtimeRoot],
+    });
+    if (gc.skippedReason !== null) {
+      console.log(`! node runtime cleanup skipped: ${gc.skippedReason}`);
+    } else if (gc.removed.length > 0) {
+      console.log(
+        `✓ removed ${gc.removed.length} unused node runtime(s): ${gc.removed.join(', ')}`,
+      );
+    }
+  }
   return report;
 }
 

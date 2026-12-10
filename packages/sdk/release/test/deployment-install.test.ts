@@ -17,10 +17,44 @@ import {
   target,
 } from './fixtures/deployment-install.ts';
 
+/*
+ * What the node keeps under the deployment's root before any install: the repository and the
+ * product registry its facts name. An install neither owns nor removes them, so the state an install
+ * is judged by leaves them out, and a case that starts again keeps them.
+ */
+const NODE_HELD = [
+  'repo.git',
+  'state/runtime/product-release-registry.json',
+  'state/runtime/product-release-registry.json.lock',
+];
+const heldParents = new Set(['state', 'state/runtime']);
+const isNodeHeld = (root: string, file: string) => {
+  const relative = path.relative(root, file);
+  /* A release reads the registry through its own `runtime` link, which names the same file. */
+  return NODE_HELD.some(
+    (held) =>
+      relative === held ||
+      relative.startsWith(`${held}/`) ||
+      (held !== 'repo.git' && relative.endsWith(`/${path.basename(held)}`)),
+  );
+};
+
+/** Everything an install made under the root goes; what the node holds stays. */
+async function clearInstall(root: string, directory = root): Promise<void> {
+  for (const entry of await readdir(directory, { withFileTypes: true })) {
+    const file = path.join(directory, entry.name);
+    const relative = path.relative(root, file);
+    if (isNodeHeld(root, file)) continue;
+    if (heldParents.has(relative) && entry.isDirectory()) await clearInstall(root, file);
+    else await rm(file, { recursive: true, force: true });
+  }
+}
+
 async function snapshot(root: string) {
   if (!(await lstatOrNull(root))) return null;
   return Promise.all(
     (await readdir(root, { recursive: true, withFileTypes: true }))
+      .filter((entry) => !isNodeHeld(root, path.join(entry.parentPath, entry.name)))
       .sort((left, right) =>
         path
           .join(left.parentPath, left.name)
@@ -37,6 +71,16 @@ async function snapshot(root: string) {
       }),
   );
 }
+
+test('the first install on a node whose apps root is not /srv plans the root the node places by its profile', async () => {
+  const node = await fixtureForInstall({ registered: false });
+  expect(node.runtimeRoot.startsWith(`${node.fixture.root}${path.sep}`)).toBe(true);
+  await node.releaseFixture('1.0.0');
+  const preview = await node.invoke('plan');
+  if (preview.result.status !== 'planned') throw new Error(preview.stderr);
+  /* One root: the release, its repository and its product registry under the same one. */
+  expect(preview.result.plan.target.runtimeRoot).toBe(node.runtimeRoot);
+}, 300_000);
 
 test('CLI previews without writes, rejects drift and installs one confirmed published artifact', async () => {
   const node = await fixtureForInstall();
@@ -92,6 +136,7 @@ test('CLI previews without writes, rejects drift and installs one confirmed publ
 
   const foreign = path.join(node.fixture.root, 'foreign-state');
   await mkdir(foreign);
+  const keptState = path.join(node.fixture.root, 'kept-state');
   for (const directory of [
     'state',
     'state/runtime/receipts',
@@ -99,15 +144,28 @@ test('CLI previews without writes, rejects drift and installs one confirmed publ
     path.join('state/runtime/runners', first.sha),
   ]) {
     const link = path.join(runtimeRoot, directory);
+    if (directory === 'state') await rename(link, keptState);
     await mkdir(path.dirname(link), { recursive: true });
     await symlink(foreign, link);
     const linked = await targetState();
     const unsafe = await node.invoke('apply', ['--confirm', firstDigest]);
     expect(unsafe.result).toMatchObject({ status: 'refused', code: 'plan-changed' });
-    expect(unsafe.stderr).toContain(`deployment-install-directory-conflict: ${link}`);
+    /*
+     * The registry the node answers with lives under `state`, so a foreign `state` is refused
+     * when the registry is read, before any directory is judged; the others reach that judgement.
+     */
+    expect(unsafe.stderr).toContain(
+      directory === 'state'
+        ? `product-registry-unavailable: ENOENT: no such file or directory, open '${link}/runtime/product-release-registry.json'`
+        : `deployment-install-directory-conflict: ${link}`,
+    );
     expect(await targetState()).toEqual(linked);
     expect(await readdir(foreign)).toEqual([]);
-    await rm(runtimeRoot, { recursive: true });
+    if (directory === 'state') {
+      await unlink(link);
+      await rename(keptState, link);
+    }
+    await clearInstall(runtimeRoot);
   }
 
   await Bun.write(
@@ -176,7 +234,7 @@ test('CLI previews without writes, rejects drift and installs one confirmed publ
   expect(unowned.result).toMatchObject({ status: 'refused', code: 'plan-changed' });
   expect(unowned.stderr).toContain('deployment-install-unowned-candidate');
   expect(await targetState()).toEqual(unownedTarget);
-  await rm(runtimeRoot, { recursive: true });
+  await clearInstall(runtimeRoot);
 
   const dirtyCandidate = path.join(
     runtimeRoot,
@@ -195,7 +253,7 @@ test('CLI previews without writes, rejects drift and installs one confirmed publ
     'deployment-install-prewarmed-candidate-conflict',
   );
   expect(await targetState()).toEqual(prewarmed);
-  await rm(runtimeRoot, { recursive: true });
+  await clearInstall(runtimeRoot);
 
   const published = await fileSha256(node.registryFile);
   const [one, two] = await Promise.all([

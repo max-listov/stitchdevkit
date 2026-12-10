@@ -144,7 +144,6 @@ describe('a node says what it exports', () => {
       'deployment-register',
       'deployment-retire',
       'devkit',
-      'devkit-dev',
       'node-abandoned-runs',
       'node-dev-stand',
       'node-epoch',

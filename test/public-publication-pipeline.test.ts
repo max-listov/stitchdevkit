@@ -54,6 +54,7 @@ import {
   PUBLIC_RELEASE_MANIFEST_FILE,
   PUBLIC_RELEASE_PLATFORMS,
   PublicReleaseManifestSchema,
+  trafficSwitchReleaseArtifacts,
   verifyPublicReleaseDirectory,
 } from '../scripts/publication-guard.ts';
 import { runReleaseKeyRingCli } from '../scripts/release-key-ring.ts';
@@ -279,8 +280,18 @@ describe('public publication pipeline', () => {
         PUBLIC_RELEASE_INSTALLER_FILE,
         PUBLIC_RELEASE_MANIFEST_FILE,
         path.basename(buildA.tarballPath),
+        ...trafficSwitchReleaseArtifacts(buildA.version).map((artifact) => artifact.name),
       ].sort(),
     );
+    /* The switch binaries are signed like the archive, and two builds made the same bytes. */
+    expect(
+      parsedManifest.artifacts
+        .filter((artifact) => artifact.kind === 'node-binary')
+        .map((artifact) => [artifact.name, artifact.platforms]),
+    ).toEqual([
+      [`devkit-switch-${buildA.version}-linux-amd64`, ['linux-x64']],
+      [`devkit-switch-${buildA.version}-linux-arm64`, ['linux-arm64']],
+    ]);
     expect(
       await Bun.file(path.join(buildA.rollbackDir, 'rollback-note.json')).exists(),
     ).toBe(true);
@@ -874,7 +885,14 @@ describe('public publication pipeline', () => {
     expect(sourceFiles.length).toBeGreaterThan(100);
     const missing: string[] = [];
     for (const relative of sourceFiles) {
-      const text = await readFile(path.join(REPOSITORY_ROOT, relative), 'utf8');
+      // tolerates: a tracked file deleted from the working tree (ENOENT only) holds no import.
+      const text = await readFile(path.join(REPOSITORY_ROOT, relative), 'utf8').catch(
+        (error: unknown) => {
+          if (isMissing(error)) return null;
+          throw error;
+        },
+      );
+      if (text === null) continue;
       const lines = text.split('\n');
       for (let index = 0; index < lines.length; index++) {
         const line = lines[index] ?? '';

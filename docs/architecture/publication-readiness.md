@@ -4,17 +4,19 @@ description: Distinguish reusable current bytes from private evidence and unclea
 type: architecture
 status: active
 created: 2026-08-30
-updated: 2026-10-11 19:17 +07:00
+updated: 2026-12-09 19:54 +04:00
 ---
 
 # Publication readiness
 
 Publication readiness is a collection of independent verdicts, never one grep over the checkout.
-`bun run publication:readiness` fingerprints the selected worktree bytes, packs the single DevKit package,
-scans the extracted archives and inventories reachable refs/commits. The report is fail-honest:
-current source and package archives may be `ready` while the whole repository remains `not-ready`
-because reachable Git history, remote release attachments, licensing or security review is not yet
-cleared.
+`bun run publication:readiness` (`scripts/publication-readiness-audit.ts`, emitting
+`publication-readiness-report/v1`) fingerprints the Git working-tree file set
+(`publicationTreeFiles`), packs the single DevKit package (`packages/sdk`), unpacks and scans the
+extracted archive bytes against `bun.lock` (`withPublishedDependencyBytes`), and inventories
+reachable refs/commits. The report is fail-honest: current source and package archives may be
+`ready` while the whole repository remains `not-ready` because reachable Git history, remote release
+attachments, licensing or security review is not yet cleared.
 
 The current-tree scanner uses structural rules and synthetic negative controls. It does not carry a
 list of private deployments inside the product. Missing paths, unreadable entries and file types

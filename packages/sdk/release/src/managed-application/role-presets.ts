@@ -1,18 +1,22 @@
 import { z } from 'zod';
 import { AbsolutePathSchema } from '../../../src/absolute-path.ts';
 import { isNextjsBinaryPath } from '../../../src/nextjs-runtime-policy.ts';
+import { normalizePosixPath } from '../../../src/posix-path.ts';
 import type { ReleaseProbe } from '../contract/adapters.ts';
-import { ManagedBootProbeSchema } from '../contract/boot-probe.ts';
-import { normalizePosixPath, RelativePathSchema } from '../contract/paths.ts';
+import { DeclaredBootProbeSchema } from '../contract/boot-probe.ts';
+import {
+  CanonicalRelativePosixPathSchema,
+  RelativePathSchema,
+} from '../contract/paths.ts';
+import {
+  EnvironmentNameSchema,
+  KebabIdentifierSchema,
+  ServiceUnitSchema,
+} from '../contract/primitives.ts';
 import { isReleaseProbe } from '../contract/project-capability-guards.ts';
-import {
-  CanonicalProcessLogsSchema,
-  ProcessRestartPolicySchema,
-} from '../contract/release-process.ts';
-import {
-  type StopExitPolicy,
-  StopExitPolicySchema,
-} from '../contract/stop-exit-policy.ts';
+import { CanonicalProcessLogsSchema } from '../contract/release-process.ts';
+import { ReleaseRefusal } from '../contract/release-refusal.ts';
+import { SingleInstanceSchema } from '../contract/single-instance.ts';
 import { StopTimeoutMsSchema } from '../contract/stop-timeout.ts';
 import { createTelegramProbe } from '../probes/telegram.ts';
 import {
@@ -23,19 +27,18 @@ import {
 } from './application-role.ts';
 import {
   ApplicationRoleScriptsSchema,
-  CanonicalRuntimeStatePathSchema,
   portLikeRoleArguments,
 } from './managed-application-role-components.ts';
 import { ManagedApplicationResourceLimitsSchema } from './managed-application-universal-gates.ts';
 
-const IdentifierSchema = z.string().regex(/^[a-z0-9-]+$/);
-const EnvironmentNameSchema = z.string().regex(/^[A-Z][A-Z0-9_]*$/);
-const ServiceUnitSchema = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.@:-]*\.service$/);
-const PortSchema = z.number().int().min(1).max(65_535);
 const HealthPathSchema = z
   .string()
   .startsWith('/')
   .refine((value) => !/[\s\r\n\0]/.test(value), 'healthPath must not contain whitespace');
+const HealthJsonSchema = z.record(
+  z.string().min(1),
+  z.union([z.string(), z.number(), z.boolean(), z.null()]),
+);
 const BootProbeTimeoutSchema = z.number().int().min(100).max(30_000);
 const HttpUrlSchema = z.url().refine(
   (value) => {
@@ -54,11 +57,6 @@ const DEFAULT_ROLE_SCRIPTS = {
   check: 'check',
   test: 'test',
 };
-const DEFAULT_SIGNAL_STOP_EXIT_POLICY: StopExitPolicy = {
-  kind: 'signal-exit-code',
-  codes: [130, 143],
-};
-const LOOPBACK_HOST = '127.0.0.1';
 
 function normalizeRoleDir(dir: string): string {
   const normalized = normalizePosixPath(dir).replace(/\/+$/, '');
@@ -77,12 +75,24 @@ function defaultRoleInputs(dir: string): string[] {
     : [`${normalized}/**`, 'package.json', 'bun.lock'];
 }
 
-function loopbackHttpUrl(port: number, healthPath: string): string {
-  return `http://${LOOPBACK_HOST}:${port}${healthPath}`;
+/**
+ * A preset that still names a port is refused, and told that deleting it moves nothing.
+ *
+ * The port a running role answers on is kept: the first release adopts it from the passport site
+ * that names it (`port` beside the site's `target`) or from the route the node holds, and the node
+ * keeps that reservation across releases.
+ */
+function refuseDeclaredPort(input: object, preset: string): void {
+  if (!Object.hasOwn(input, 'port')) return;
+  const port = Reflect.get(input, 'port');
+  throw new ReleaseRefusal(
+    'role-port-issued-by-node',
+    `${preset} names port ${String(port)}, and a role's port is issued by the node it runs on, in the variable the role reads (portEnvironmentName, PORT by default). Delete port from ${preset}({ ... }); the port the role is served on today is kept: the first release adopts it from the passport site whose target is this role (its port) or from the node's route, and keeps it across releases. Readiness is the role's healthPath on that port`,
+  );
 }
 
 const CommonRoleFields = {
-  id: IdentifierSchema,
+  id: KebabIdentifierSchema,
   dir: RelativePathSchema.default('.'),
   entrypoint: RelativePathSchema.optional(),
   outputs: z.array(RelativePathSchema).min(1).optional(),
@@ -91,32 +101,28 @@ const CommonRoleFields = {
   cwd: RelativePathSchema.optional(),
   scripts: ApplicationRoleScriptsSchema.optional(),
   interpreter: AbsolutePathSchema.optional(),
-  interpreterArgs: z
-    .array(z.string().refine((value) => !/[\0\r\n]/.test(value)))
-    .max(256)
-    .optional(),
+  launcherArgs: z.array(z.string().min(1)).max(32).optional(),
   args: z.array(z.string()).optional(),
   environment: z.record(EnvironmentNameSchema, z.string()).optional(),
   statePathsEnv: z.record(EnvironmentNameSchema, AbsolutePathSchema).optional(),
   stopTimeoutMs: StopTimeoutMsSchema.optional(),
-  restart: ProcessRestartPolicySchema.optional(),
   logs: CanonicalProcessLogsSchema.optional(),
   resourceLimits: ManagedApplicationResourceLimitsSchema.optional(),
   resourceBudget: ApplicationRoleResourceBudgetSchema.optional(),
   unit: ServiceUnitSchema.optional(),
-  processName: z.string().min(1).optional(),
-  runtimeStatePaths: z.array(CanonicalRuntimeStatePathSchema).optional(),
-  dependsOn: z.array(IdentifierSchema).optional(),
-  componentDependencies: z.array(IdentifierSchema).optional(),
+  runtimeStatePaths: z.array(CanonicalRelativePosixPathSchema).optional(),
+  dependsOn: z.array(KebabIdentifierSchema).optional(),
+  componentDependencies: z.array(KebabIdentifierSchema).optional(),
   probes: RoleProbeListSchema.optional(),
-  componentProbes: z.array(IdentifierSchema).optional(),
+  componentProbes: z.array(KebabIdentifierSchema).optional(),
+  singleInstance: SingleInstanceSchema.optional(),
 };
 
 function commonRoleForwardFields(parsed: z.infer<z.ZodObject<typeof CommonRoleFields>>) {
   return {
     ...(parsed.interpreter !== undefined ? { interpreter: parsed.interpreter } : {}),
-    ...(parsed.interpreterArgs !== undefined
-      ? { interpreterArgs: [...parsed.interpreterArgs] }
+    ...(parsed.launcherArgs !== undefined
+      ? { launcherArgs: [...parsed.launcherArgs] }
       : {}),
     ...(parsed.environment !== undefined
       ? { environment: { ...parsed.environment } }
@@ -127,7 +133,6 @@ function commonRoleForwardFields(parsed: z.infer<z.ZodObject<typeof CommonRoleFi
     ...(parsed.stopTimeoutMs !== undefined
       ? { stopTimeoutMs: parsed.stopTimeoutMs }
       : {}),
-    ...(parsed.restart !== undefined ? { restart: { ...parsed.restart } } : {}),
     ...(parsed.logs !== undefined ? { logs: { ...parsed.logs } } : {}),
     ...(parsed.resourceLimits !== undefined
       ? { resourceLimits: parsed.resourceLimits }
@@ -136,7 +141,6 @@ function commonRoleForwardFields(parsed: z.infer<z.ZodObject<typeof CommonRoleFi
       ? { resourceBudget: parsed.resourceBudget }
       : {}),
     ...(parsed.unit !== undefined ? { unit: parsed.unit } : {}),
-    ...(parsed.processName !== undefined ? { processName: parsed.processName } : {}),
     ...(parsed.dependsOn !== undefined ? { dependsOn: [...parsed.dependsOn] } : {}),
     ...(parsed.componentDependencies !== undefined
       ? { componentDependencies: [...parsed.componentDependencies] }
@@ -144,52 +148,32 @@ function commonRoleForwardFields(parsed: z.infer<z.ZodObject<typeof CommonRoleFi
     ...(parsed.componentProbes !== undefined
       ? { componentProbes: [...parsed.componentProbes] }
       : {}),
+    ...(parsed.singleInstance !== undefined
+      ? {
+          singleInstance:
+            parsed.singleInstance === true ? true : { ...parsed.singleInstance },
+        }
+      : {}),
   };
 }
 
 export const BunApiRoleInputSchema = z
   .strictObject({
     ...CommonRoleFields,
-    port: PortSchema,
     portEnvironmentName: EnvironmentNameSchema.default('PORT'),
     healthPath: HealthPathSchema.default('/health'),
+    healthJson: HealthJsonSchema.optional(),
     readinessTimeoutMs: BootProbeTimeoutSchema.default(DEFAULT_BOOT_PROBE_TIMEOUT_MS),
-    mode: z.enum(['pm2', 'systemd']).optional(),
     exclusive: ExclusiveResourceSchema.optional(),
     exclusiveResource: ExclusiveResourceSchema.shape.resource.optional(),
-    stopExitPolicy: StopExitPolicySchema.optional(),
   })
   .superRefine((value, context) => {
-    const mode = value.mode ?? (value.unit !== undefined ? 'systemd' : 'pm2');
     if (value.exclusive !== undefined && value.exclusiveResource !== undefined) {
       context.addIssue({
         code: 'custom',
         path: ['exclusive'],
         message: `bunApiRole ${value.id} accepts exclusive or exclusiveResource, not both`,
       });
-    }
-    if (mode === 'systemd') {
-      if (value.stopExitPolicy !== undefined) {
-        context.addIssue({
-          code: 'custom',
-          path: ['stopExitPolicy'],
-          message: `bunApiRole ${value.id} cannot declare stopExitPolicy under systemd`,
-        });
-      }
-      if (value.exclusive?.stopExit !== undefined) {
-        context.addIssue({
-          code: 'custom',
-          path: ['exclusive', 'stopExit'],
-          message: `bunApiRole ${value.id} cannot declare exclusive.stopExit under systemd`,
-        });
-      }
-      if (value.restart !== undefined) {
-        context.addIssue({
-          code: 'custom',
-          path: ['restart'],
-          message: `bunApiRole ${value.id} cannot declare restart under systemd`,
-        });
-      }
     }
     if (value.args !== undefined) {
       const carried = portLikeRoleArguments(value.args);
@@ -212,27 +196,14 @@ export type BunApiRoleInput = z.infer<typeof BunApiRoleInputSchema>;
 export function bunApiRole(
   input: z.input<typeof BunApiRoleInputSchema>,
 ): ApplicationRole {
+  refuseDeclaredPort(input, 'bunApiRole');
   const parsed = BunApiRoleInputSchema.parse(input);
   const dir = normalizeRoleDir(parsed.dir);
-  const mode = parsed.mode ?? (parsed.unit !== undefined ? 'systemd' : 'pm2');
   const exclusive =
     parsed.exclusive !== undefined
-      ? mode === 'pm2'
-        ? {
-            resource: parsed.exclusive.resource,
-            stopExit:
-              parsed.exclusive.stopExit ??
-              parsed.stopExitPolicy ??
-              DEFAULT_SIGNAL_STOP_EXIT_POLICY,
-          }
-        : { resource: parsed.exclusive.resource }
+      ? { resource: parsed.exclusive.resource }
       : parsed.exclusiveResource !== undefined
-        ? mode === 'pm2'
-          ? {
-              resource: parsed.exclusiveResource,
-              stopExit: parsed.stopExitPolicy ?? DEFAULT_SIGNAL_STOP_EXIT_POLICY,
-            }
-          : { resource: parsed.exclusiveResource }
+        ? { resource: parsed.exclusiveResource }
         : undefined;
   return ApplicationRoleSchema.parse({
     id: parsed.id,
@@ -240,8 +211,9 @@ export function bunApiRole(
     portEnvironmentName: parsed.portEnvironmentName,
     readiness: {
       kind: 'http',
-      url: loopbackHttpUrl(parsed.port, parsed.healthPath),
+      path: parsed.healthPath,
       timeoutMs: parsed.readinessTimeoutMs,
+      ...(parsed.healthJson !== undefined ? { json: parsed.healthJson } : {}),
     },
     packageRoot: parsed.packageRoot ?? dir,
     cwd: parsed.cwd ?? dir,
@@ -250,9 +222,6 @@ export function bunApiRole(
     scripts: parsed.scripts ?? { ...DEFAULT_ROLE_SCRIPTS },
     ...commonRoleForwardFields(parsed),
     ...(parsed.args !== undefined ? { args: [...parsed.args] } : {}),
-    ...(parsed.stopExitPolicy !== undefined
-      ? { stopExitPolicy: parsed.stopExitPolicy }
-      : {}),
     ...(exclusive !== undefined ? { exclusive } : {}),
     ...(parsed.runtimeStatePaths !== undefined
       ? { runtimeStatePaths: [...parsed.runtimeStatePaths] }
@@ -264,33 +233,14 @@ export function bunApiRole(
 export const NextAppRoleInputSchema = z
   .strictObject({
     ...CommonRoleFields,
-    port: PortSchema,
     portEnvironmentName: EnvironmentNameSchema.default('PORT'),
     healthPath: HealthPathSchema.default('/api/health'),
+    healthJson: HealthJsonSchema.optional(),
     readinessTimeoutMs: BootProbeTimeoutSchema.default(DEFAULT_BOOT_PROBE_TIMEOUT_MS),
-    mode: z.enum(['pm2', 'systemd']).optional(),
     /** Use Next.js `output: 'standalone'` (`<dir>/.next/standalone/server.js`) instead of `next start`. */
     standalone: z.boolean().optional(),
-    stopExitPolicy: StopExitPolicySchema.optional(),
   })
   .superRefine((value, context) => {
-    const mode = value.mode ?? (value.unit !== undefined ? 'systemd' : 'pm2');
-    if (mode === 'systemd') {
-      if (value.stopExitPolicy !== undefined) {
-        context.addIssue({
-          code: 'custom',
-          path: ['stopExitPolicy'],
-          message: `nextAppRole ${value.id} cannot declare stopExitPolicy under systemd`,
-        });
-      }
-      if (value.restart !== undefined) {
-        context.addIssue({
-          code: 'custom',
-          path: ['restart'],
-          message: `nextAppRole ${value.id} cannot declare restart under systemd`,
-        });
-      }
-    }
     if (value.args !== undefined) {
       const carried = portLikeRoleArguments(value.args);
       if (carried.length > 0) {
@@ -321,9 +271,9 @@ export type NextAppRoleInput = z.infer<typeof NextAppRoleInputSchema>;
 export function nextAppRole(
   input: z.input<typeof NextAppRoleInputSchema>,
 ): ApplicationRole {
+  refuseDeclaredPort(input, 'nextAppRole');
   const parsed = NextAppRoleInputSchema.parse(input);
   const dir = normalizeRoleDir(parsed.dir);
-  const mode = parsed.mode ?? (parsed.unit !== undefined ? 'systemd' : 'pm2');
   const standalone = parsed.standalone === true;
   const entrypoint =
     parsed.entrypoint ??
@@ -349,8 +299,9 @@ export function nextAppRole(
     portEnvironmentName: parsed.portEnvironmentName,
     readiness: {
       kind: 'http',
-      url: loopbackHttpUrl(parsed.port, parsed.healthPath),
+      path: parsed.healthPath,
       timeoutMs: parsed.readinessTimeoutMs,
+      ...(parsed.healthJson !== undefined ? { json: parsed.healthJson } : {}),
     },
     packageRoot: parsed.packageRoot ?? dir,
     cwd: parsed.cwd ?? dir,
@@ -360,9 +311,6 @@ export function nextAppRole(
     runtimeStatePaths,
     ...commonRoleForwardFields(parsed),
     ...(args !== undefined ? { args } : {}),
-    ...(mode === 'pm2'
-      ? { stopExitPolicy: parsed.stopExitPolicy ?? DEFAULT_SIGNAL_STOP_EXIT_POLICY }
-      : {}),
     ...(parsed.probes !== undefined ? { probes: [...parsed.probes] } : {}),
   });
 }
@@ -374,10 +322,8 @@ export const TelegramBotRoleInputSchema = z
     apiRoot: HttpUrlSchema.optional(),
     apiRootEnv: EnvironmentNameSchema.optional(),
     probeRequirement: z.enum(['required', 'optional']).default('required'),
-    mode: z.enum(['pm2', 'systemd']).optional(),
     exclusiveResource: ExclusiveResourceSchema.shape.resource.optional(),
-    stopExitPolicy: StopExitPolicySchema.optional(),
-    readiness: ManagedBootProbeSchema.optional(),
+    readiness: DeclaredBootProbeSchema.optional(),
   })
   .superRefine((value, context) => {
     if (value.apiRoot !== undefined && value.apiRootEnv !== undefined) {
@@ -394,23 +340,6 @@ export const TelegramBotRoleInputSchema = z
         message: 'telegramBotRole requires explicit apiRoot or apiRootEnv',
       });
     }
-    const mode = value.mode ?? (value.unit !== undefined ? 'systemd' : 'pm2');
-    if (mode === 'systemd') {
-      if (value.stopExitPolicy !== undefined) {
-        context.addIssue({
-          code: 'custom',
-          path: ['stopExitPolicy'],
-          message: `telegramBotRole ${value.id} cannot declare stopExitPolicy under systemd`,
-        });
-      }
-      if (value.restart !== undefined) {
-        context.addIssue({
-          code: 'custom',
-          path: ['restart'],
-          message: `telegramBotRole ${value.id} cannot declare restart under systemd`,
-        });
-      }
-    }
   });
 export type TelegramBotRoleInput = z.infer<typeof TelegramBotRoleInputSchema>;
 
@@ -418,16 +347,14 @@ export type TelegramBotRoleInput = z.infer<typeof TelegramBotRoleInputSchema>;
  * Compositional preset for a Telegram polling bot role.
  *
  * Requires an explicit `apiRoot` or `apiRootEnv` (never defaults to a public endpoint),
- * wires `createTelegramProbe` into the role's probes, sets exclusive polling ownership
- * (with `[130, 143]` stop exit under PM2 and without `stopExit` under systemd), and
- * leaves `readiness` unset unless the application configures `stateExporter`.
+ * wires `createTelegramProbe` into the role's probes, sets exclusive polling ownership,
+ * and leaves `readiness` unset unless the application configures `stateExporter`.
  */
 export function telegramBotRole(
   input: z.input<typeof TelegramBotRoleInputSchema>,
 ): ApplicationRole {
   const parsed = TelegramBotRoleInputSchema.parse(input);
   const dir = normalizeRoleDir(parsed.dir);
-  const mode = parsed.mode ?? (parsed.unit !== undefined ? 'systemd' : 'pm2');
   const resource = parsed.exclusiveResource ?? `telegram-polling:${parsed.id}`;
   const telegramProbe = createTelegramProbe({
     id: parsed.readiness ? `${parsed.id}-telegram` : `${parsed.id}-readiness`,
@@ -445,13 +372,7 @@ export function telegramBotRole(
     inputs: parsed.inputs ?? defaultRoleInputs(dir),
     outputs: parsed.outputs ?? [joinRolePath(dir, 'dist')],
     scripts: parsed.scripts ?? { ...DEFAULT_ROLE_SCRIPTS },
-    exclusive:
-      mode === 'pm2'
-        ? {
-            resource,
-            stopExit: parsed.stopExitPolicy ?? DEFAULT_SIGNAL_STOP_EXIT_POLICY,
-          }
-        : { resource },
+    exclusive: { resource },
     probes: [telegramProbe, ...(parsed.probes ?? [])],
     ...commonRoleForwardFields(parsed),
     ...(parsed.args !== undefined ? { args: [...parsed.args] } : {}),

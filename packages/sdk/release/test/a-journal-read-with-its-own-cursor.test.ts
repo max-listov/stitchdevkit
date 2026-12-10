@@ -2,96 +2,10 @@ import { describe, expect, test } from 'bun:test';
 import { appendFile, mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
-import type { RuntimeTarget } from '../src/contract/runtime-owner.ts';
-import { createSystemdRuntimeAdapter } from '../src/runtime/driver/systemd-driver.ts';
 import { encodeSystemdAbsolutePath } from '../src/supervisor/systemd-unit-values.ts';
-import { hostCommandStub } from './fixtures/host-command-stub.ts';
+import { entry, read } from './fixtures/systemd-journal-reader.ts';
 
 const tempRoot = temporaryRoots();
-
-const target: Extract<RuntimeTarget, { kind: 'systemd' }> = {
-  kind: 'systemd',
-  domain: 'system',
-  osUid: null,
-  unit: 'fixture-api.service',
-};
-
-const entry = (cursor: string, message: string) =>
-  JSON.stringify({ __CURSOR: cursor, MESSAGE: message, PRIORITY: '6' });
-
-/** A journal that answers the way `systemctl show`/`cat` + `journalctl -o json` do, and records the asking. */
-function adapter(input: {
-  unitConfig?: { exitCode?: number; stdout: string; stderr?: string };
-  unitCat?: { exitCode?: number; stdout: string; stderr?: string };
-  pages?: { exitCode?: number; stdout: string; stderr?: string }[];
-  seen?: string[][];
-  systemctlSeen?: string[][];
-}) {
-  let call = 0;
-  return createSystemdRuntimeAdapter({
-    nodeId: 'node-alpha',
-    bootId: async () => 'b'.repeat(64),
-    systemctl: '/usr/bin/systemctl',
-    journalctl: '/usr/bin/journalctl',
-    command: hostCommandStub(async (request) => {
-      if (request.command === '/usr/bin/systemctl') {
-        input.systemctlSeen?.push([...request.args]);
-        const isCat = request.args.includes('cat');
-        const reply = isCat
-          ? (input.unitCat ?? {
-              exitCode: 1,
-              stdout: '',
-              stderr: 'unexpected systemctl cat',
-            })
-          : (input.unitConfig ?? {
-              exitCode: 0,
-              stdout: 'LogNamespace=\nStandardOutput=journal\n',
-              stderr: '',
-            });
-        return {
-          exitCode: reply.exitCode ?? 0,
-          stdout: reply.stdout,
-          stderr: reply.stderr ?? '',
-        };
-      }
-      input.seen?.push([...(request.args ?? [])]);
-      const page = input.pages?.[call] ?? { stdout: '' };
-      call += 1;
-      return {
-        exitCode: page.exitCode ?? 0,
-        stdout: page.stdout,
-        stderr: page.stderr ?? '',
-      };
-    }),
-  });
-}
-
-function read(
-  input: Parameters<typeof adapter>[0],
-  request: {
-    stream?: 'out' | 'err' | 'combined';
-    after?: string;
-    maxBytes?: number;
-    maxLines?: number;
-    secrets?: string[];
-    declaredSecretNames?: number;
-  } = {},
-) {
-  const reader = adapter(input).readLog;
-  if (!reader) throw new Error('the systemd adapter must read its own journal');
-  return reader({
-    target,
-    stream: request.stream ?? 'combined',
-    ...(request.after === undefined ? {} : { after: request.after }),
-    maxBytes: request.maxBytes ?? 64 * 1024,
-    maxLines: request.maxLines ?? 100,
-    ...(request.secrets === undefined ? {} : { secrets: request.secrets }),
-    ...(request.declaredSecretNames === undefined
-      ? {}
-      : { declaredSecretNames: request.declaredSecretNames }),
-    signal: new AbortController().signal,
-  });
-}
 
 describe('a unit journal read with the journal’s own cursor', () => {
   test('a page carries the lines and a cursor that continues from them', async () => {
@@ -123,9 +37,22 @@ describe('a unit journal read with the journal’s own cursor', () => {
       'fixture-api.service',
       '--output',
       'json',
+      '--all',
       '--no-pager',
       '--lines',
       '100',
+    ]);
+    /* The tail is only a cursor: its fields are shortened, so a newest entry of any size is one short line. */
+    expect(seen[1]).toEqual([
+      '--system',
+      '--unit',
+      'fixture-api.service',
+      '--output',
+      'json',
+      '--no-pager',
+      '--lines',
+      '1',
+      '--reverse',
     ]);
 
     /* And the next page is asked from that cursor, not from a byte offset. */
@@ -148,8 +75,10 @@ describe('a unit journal read with the journal’s own cursor', () => {
    * "no new lines" would describe a quiet service when the service was not quiet.
    */
   test('a cursor the journal will not seek to answers truncated with a usable one', async () => {
+    const seen: string[][] = [];
     const slice = await read(
       {
+        seen,
         pages: [
           {
             exitCode: 1,
@@ -169,6 +98,37 @@ describe('a unit journal read with the journal’s own cursor', () => {
     expect(
       Buffer.from(slice.firstAvailableCursor.slice(4), 'base64url').toString(),
     ).toContain('s=2;i=40');
+    /* The oldest entry the journal holds (`+1`), not the newest (`1`), and only its cursor. */
+    expect(seen[1]).toEqual([
+      '--system',
+      '--unit',
+      'fixture-api.service',
+      '--output',
+      'json',
+      '--no-pager',
+      '--lines',
+      '+1',
+    ]);
+  });
+
+  test('a journalctl that does not take +1 offers the start of the journal, not its newest entry', async () => {
+    const slice = await read(
+      {
+        pages: [
+          {
+            exitCode: 1,
+            stdout: '',
+            stderr: 'Failed to seek to cursor: Invalid argument',
+          },
+          { exitCode: 1, stdout: '', stderr: "Failed to parse lines '+1'" },
+        ],
+      },
+      {
+        after: `jl1_${Buffer.from(JSON.stringify({ journal: 's=1;i=2' })).toString('base64url')}`,
+      },
+    );
+    if (slice.status !== 'truncated') throw new Error('expected a truncated page');
+    expect(slice.firstAvailableCursor).toBe('jl1_');
   });
 
   test('a foreign cursor does not read anything, and offers where to start', async () => {
@@ -263,6 +223,7 @@ describe('a unit journal read with the journal’s own cursor', () => {
       'fixture-api.service',
       '--output',
       'json',
+      '--all',
       '--no-pager',
       '--lines',
       '100',

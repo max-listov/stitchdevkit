@@ -1,7 +1,7 @@
 import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { ConsumerDoctorResultSchema } from '../packages/sdk/src/doctor-schema.ts';
-import { runInstalledCli } from './packaged-cli-smoke.ts';
+import { runInstalledCli, runInstalledEntrypoint } from './packaged-cli-smoke.ts';
 import {
   type PackagedCommandResult,
   requirePackagedCommand,
@@ -17,7 +17,7 @@ function doctorDiagnostic(result: PackagedCommandResult): string {
 
 /** A command refusal is diagnosed before interpreting its output as the JSON contract. */
 export async function readInstalledDoctor(root: string) {
-  const result = await runInstalledCli(root, 'devkit-doctor', ['.', '--json']);
+  const result = await runInstalledCli(root, 'devkit', ['doctor', '.', '--json']);
   if (result.exitCode !== 0)
     throw new Error(
       `Packed suite doctor command failed (exit ${result.exitCode}):\n${doctorDiagnostic(result)}`,
@@ -102,9 +102,9 @@ console.log('packed terminal lexical record controls verified');
       throw new Error(
         `Application dependency change affected DevKit: ${redactReleaseLog(JSON.stringify(isolation))}`,
       );
-    const update = await runInstalledCli(
+    const update = await runInstalledEntrypoint(
       input.updaterRoot,
-      'devkit-update',
+      'update',
       input.updateArguments,
     );
     if (update.exitCode !== 0)

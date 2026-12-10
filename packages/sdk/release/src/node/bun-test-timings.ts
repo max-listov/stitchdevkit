@@ -25,7 +25,8 @@ function isPathInside(candidate: string, root: string): boolean {
   return relative === '' || (!relative.startsWith('..') && !path.isAbsolute(relative));
 }
 
-function resolveCacheBaseDirectory(
+/** The account's cache directory: `XDG_CACHE_HOME`, else `~/.cache`, or `null` when neither is absolute. */
+export function resolveCacheBaseDirectory(
   environment: Readonly<Record<string, string | undefined>>,
 ): string | null {
   const xdg = environment.XDG_CACHE_HOME?.trim();

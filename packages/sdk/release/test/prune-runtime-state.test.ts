@@ -2,10 +2,10 @@ import { describe, expect, test } from 'bun:test';
 import { mkdir, utimes, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { runProcess } from '../../../../test/fixtures/run-process.ts';
-import { defineReleaseProject } from '../src/contract/project.ts';
 import { createReleaseLayout } from '../src/engine/layout.ts';
 import { ReleaseOptionsSchema } from '../src/engine/options-schema.ts';
 import { pruneRuntimeState } from '../src/engine/stages/prune-runtime-state.ts';
+import { boundReleaseProject } from './fixtures/bound-release-project.ts';
 import { createReleaseFixture } from './project-fixture.ts';
 
 async function agedPath(target: string, minutes: number, file = false): Promise<void> {
@@ -24,7 +24,7 @@ describe('runtime state pruning', () => {
     const fixture = await createReleaseFixture();
     const keptSha = 'a'.repeat(40);
     const deadSha = 'b'.repeat(40);
-    const project = defineReleaseProject({
+    const project = boundReleaseProject({
       ...fixture.project,
       stateDirectories: [...fixture.project.stateDirectories, 'build-cache/frontend'],
       buildCaches: [
@@ -109,7 +109,7 @@ describe('runtime state pruning', () => {
 
   test('reports zeros when nothing exists yet', async () => {
     const fixture = await createReleaseFixture();
-    const project = defineReleaseProject(fixture.project);
+    const project = boundReleaseProject(fixture.project);
     const options = ReleaseOptionsSchema.parse({
       command: 'verify',
       sha: 'a'.repeat(40),
@@ -132,7 +132,7 @@ describe('runtime state pruning', () => {
 
   test('prunes snapshot refs whose release is no longer retained', async () => {
     const fixture = await createReleaseFixture();
-    const project = defineReleaseProject(fixture.project);
+    const project = boundReleaseProject(fixture.project);
     const options = ReleaseOptionsSchema.parse({
       command: 'verify',
       sha: fixture.sha,

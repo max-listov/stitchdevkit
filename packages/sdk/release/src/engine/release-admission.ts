@@ -9,10 +9,12 @@ import {
 import { readReleasePassportAtSha } from './declared-placements.ts';
 import {
   nodeBindingEnvironment,
+  nodeBindingStandbyPorts,
   readExistingReleaseRuntimeProject,
   resolveNodeBinding,
 } from './node-binding.ts';
 import { withResolvedNodeDirectoryGrants } from './node-directories.ts';
+import { withResolvedNodeRuntimeLauncher } from './node-runtime-launcher.ts';
 import { withResolvedNodeSocketGrants } from './node-sockets.ts';
 import type { ReleaseOptions } from './options-schema.ts';
 import { validateRollbackTarget } from './rollback-target.ts';
@@ -90,6 +92,7 @@ export async function admitRelease(input: ReleaseOptions): Promise<ReleaseAdmiss
     sha: input.sha,
     ...(input.nodeStateRoot ? { nodeStateRoot: input.nodeStateRoot } : {}),
     ...(input.nodeRuntimeBase ? { nodeRuntimeBase: input.nodeRuntimeBase } : {}),
+    ...(input.nodePortRange ? { nodePortRange: input.nodePortRange } : {}),
     ...(input.deploymentInstall
       ? {
           approvedPlacement: {
@@ -106,11 +109,17 @@ export async function admitRelease(input: ReleaseOptions): Promise<ReleaseAdmiss
       : { ...input.project, runtimeRoot: binding.runtimeRoot };
   const options: ReleaseOptions = {
     ...input,
-    project: await withResolvedNodeDirectoryGrants(
-      await withResolvedNodeSocketGrants(boundProject, input.nodeProfileFile),
-      input.nodeProfileFile,
-    ),
+    project: await withResolvedNodeRuntimeLauncher({
+      project: await withResolvedNodeDirectoryGrants(
+        await withResolvedNodeSocketGrants(boundProject, input.nodeProfileFile),
+        input.nodeProfileFile,
+      ),
+      sha: input.sha,
+      command: input.command,
+      nodeStateRoot: input.nodeStateRoot,
+    }),
     nodeIssuedPorts: nodeBindingEnvironment(binding),
+    nodeIssuedStandbyPorts: nodeBindingStandbyPorts(binding),
     nodeIssuedDatabase: binding.database,
   };
   // A newly issued root is checked too; existing roots are rechecked after binding.

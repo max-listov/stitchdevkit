@@ -13,19 +13,19 @@ import {
   inspectManagedApplicationFirstHost,
   type ManagedApplicationFirstHostDriver,
 } from '../src/managed-application/managed-application-first-host.ts';
+import { runReleaseProjectCommand } from '../src/release/project-command.ts';
+import { releaseDeployConfigOf } from '../src/release/project-declaration.ts';
 import {
-  type DefineManagedApplicationReleaseInput,
-  defineManagedApplicationRelease,
-} from '../src/managed-application/managed-application-release.ts';
-import {
-  releaseDeployConfigOf,
-  runReleaseProjectCommand,
-} from '../src/release/project-command.ts';
+  type BoundManagedApplicationReleaseInput,
+  boundDeployConfig,
+  boundManagedApplicationRelease,
+} from './fixtures/bound-release-project.ts';
+import { releaseNodeContext } from './fixtures/release-node-context.ts';
 
 const projectRoot = '/work/small-worker';
 const tempRoot = temporaryRoots();
 
-const managedInput: DefineManagedApplicationReleaseInput = {
+const managedInput: BoundManagedApplicationReleaseInput = {
   application: {
     id: 'small-worker',
     entrypoint: 'dist/index.js',
@@ -34,7 +34,6 @@ const managedInput: DefineManagedApplicationReleaseInput = {
     scripts: { check: 'check', test: 'test', lifecycle: 'lifecycle', build: 'build' },
     resourceLimits: { gates: { memoryMb: 2048 }, builds: { memoryMb: 512 } },
     runtime: {
-      mode: 'systemd',
       runtimeRoot: '/srv/small-worker',
       environmentFile: '/etc/small-worker/env',
       unit: 'small-worker.service',
@@ -59,7 +58,7 @@ const managedInput: DefineManagedApplicationReleaseInput = {
     runtimeErrorSignals: { errorLog: [], combinedLog: ['"level":"error"'] },
   },
 };
-const managedApplicationRelease = defineManagedApplicationRelease(managedInput);
+const managedApplicationRelease = boundManagedApplicationRelease(managedInput);
 
 const readyHostDriver: ManagedApplicationFirstHostDriver = {
   observePath: async (target) => ({
@@ -286,7 +285,6 @@ describe('a project releases two environments from two runners', () => {
       unit: string;
       wireServices?: { kit: string }[];
     }): {
-      mode: 'systemd';
       runtimeRoot: string;
       environmentFile: string;
       unit: string;
@@ -296,7 +294,6 @@ describe('a project releases two environments from two runners', () => {
       probe: { kind: 'application-state'; timeoutMs: number };
       wireServices?: { kit: string }[];
     } => ({
-      mode: 'systemd',
       runtimeRoot: overrides.runtimeRoot ?? '/srv/small-worker',
       environmentFile: overrides.environmentFile ?? '/etc/small-worker/env',
       unit: overrides.unit,
@@ -309,7 +306,7 @@ describe('a project releases two environments from two runners', () => {
       },
       ...(overrides.wireServices ? { wireServices: overrides.wireServices } : {}),
     });
-    const prodRelease = defineManagedApplicationRelease({
+    const prodRelease = boundManagedApplicationRelease({
       ...managedInput,
       application: {
         ...managedInput.application,
@@ -320,7 +317,7 @@ describe('a project releases two environments from two runners', () => {
       },
       observation: { deploymentId: 'primary', environment: 'production' },
     });
-    const stageRelease = defineManagedApplicationRelease({
+    const stageRelease = boundManagedApplicationRelease({
       ...managedInput,
       application: {
         ...managedInput.application,
@@ -371,7 +368,7 @@ describe('a project releases two environments from two runners', () => {
       detail: 'Managed systemd binding is revision-bound to small-worker-stage.service',
     });
 
-    const multiRoleSystemdStage = defineManagedApplicationRelease({
+    const multiRoleSystemdStage = boundManagedApplicationRelease({
       ...managedInput,
       application: {
         ...managedInput.application,
@@ -391,7 +388,6 @@ describe('a project releases two environments from two runners', () => {
             id: 'worker',
             entrypoint: 'dist/worker.js',
             unit: 'small-worker-stage-worker.service',
-            processName: 'small-worker-stage-custom-worker',
             readiness: { kind: 'application-state', timeoutMs: 30_000 },
           },
         ],
@@ -400,60 +396,8 @@ describe('a project releases two environments from two runners', () => {
     });
     expect(multiRoleSystemdStage.project.processes.map((entry) => entry.name)).toEqual([
       'small-worker-stage-api',
-      'small-worker-stage-custom-worker',
+      'small-worker-stage-worker',
     ]);
-
-    /* A process name outside the deployment's prefix may be the one production holds: refused where it is declared. */
-    const rolesNamedOutside = (processName: string) => () =>
-      defineManagedApplicationRelease({
-        ...managedInput,
-        application: {
-          ...managedInput.application,
-          runtime: systemdRuntime({
-            runtimeRoot: '/srv/small-worker-stage',
-            environmentFile: '/etc/small-worker/stage.env',
-            unit: 'small-worker-stage-api.service',
-          }),
-          roles: [
-            {
-              id: 'api',
-              entrypoint: 'dist/api.js',
-              unit: 'small-worker-stage-api.service',
-              processName,
-              readiness: { kind: 'application-state', timeoutMs: 30_000 },
-            },
-          ],
-        },
-        observation: { deploymentId: 'primary', environment: 'stage' },
-      });
-    for (const outside of [
-      'custom-worker',
-      'small-worker-api',
-      'small-worker-stagecoach',
-    ])
-      expect(rolesNamedOutside(outside)).toThrow(
-        'keeps its process names under small-worker-stage',
-      );
-    expect(rolesNamedOutside('small-worker-stage')).not.toThrow();
-
-    /* Primary production is the one deployment whose names are its own to choose. */
-    expect(
-      defineManagedApplicationRelease({
-        ...managedInput,
-        application: {
-          ...managedInput.application,
-          roles: [
-            {
-              id: 'api',
-              entrypoint: 'dist/api.js',
-              unit: 'small-worker.service',
-              processName: 'custom-worker',
-              readiness: { kind: 'application-state', timeoutMs: 30_000 },
-            },
-          ],
-        },
-      }).project.processes.map((entry) => entry.name),
-    ).toEqual(['custom-worker']);
     const multiRoleFirstHost = await inspectManagedApplicationFirstHost({
       release: multiRoleSystemdStage,
       driver: readyHostDriver,
@@ -497,9 +441,11 @@ describe('a project releases two environments from two runners', () => {
       }),
     ).rejects.toThrow('resolves outside the project root');
 
-    const config = releaseDeployConfigOf({ managedApplicationRelease }, root, {
-      runner: 'scripts/release/escape-runner.ts',
-    });
+    const config = boundDeployConfig(
+      releaseDeployConfigOf({ managedApplicationRelease }, root, {
+        runner: 'scripts/release/escape-runner.ts',
+      }),
+    );
     await expect(buildReleaseArtifact(config)).rejects.toThrow(
       'resolves outside the project root',
     );
@@ -612,22 +558,32 @@ describe('a project releases two environments from two runners', () => {
     await git(root, 'add', '.');
     await git(root, 'commit', '-m', 'two runners');
 
-    const pm2EnvRelease = (environment: string) =>
-      defineManagedApplicationRelease({
+    const envRelease = (environment: string) =>
+      boundManagedApplicationRelease({
         ...managedInput,
         application: {
           ...managedInput.application,
           runtime: {
-            mode: 'pm2',
-            runtimeRoot: path.join(root, `runtime-${environment}`),
-            environmentFile: path.join(root, `env-${environment}`),
+            launcher: '/usr/local/bin/bun',
+            user: 'worker',
+            group: 'worker',
+            probe: { kind: 'application-state', timeoutMs: 30_000 },
           },
         },
         observation: { deploymentId: 'primary', environment },
         readiness: { async verify() {} },
       });
-    const prodRelease = pm2EnvRelease('production');
-    const stageRelease = pm2EnvRelease('stage');
+    const prodRelease = envRelease('production');
+    const stageRelease = envRelease('stage');
+    /* Each environment is bound to its own node, and each artifact carries the root its node gave. */
+    const nodeOf = (environment: string) =>
+      releaseNodeContext({
+        projectId: 'small-worker',
+        deploymentId: 'primary',
+        environment,
+      });
+    const prodNode = await nodeOf('production');
+    const stageNode = await nodeOf('stage');
     const stageRunner = 'scripts/release/stage-runner.ts';
     const stageArtifactRoot = releaseDeployConfigOf(
       { managedApplicationRelease: stageRelease },
@@ -646,12 +602,14 @@ describe('a project releases two environments from two runners', () => {
     await runReleaseProjectCommand({
       declaration: { managedApplicationRelease: stageRelease },
       projectRoot: root,
+      node: stageNode,
       args: ['bundle'],
       runner: stageRunner,
     });
     await runReleaseProjectCommand({
       declaration: { managedApplicationRelease: prodRelease },
       projectRoot: root,
+      node: prodNode,
       args: ['bundle'],
     });
     expect(
@@ -664,11 +622,18 @@ describe('a project releases two environments from two runners', () => {
       'production',
     );
     expect((await readContext(stageArtifactRoot)).observation.environment).toBe('stage');
+    expect((await readContext(prodArtifactRoot)).runtimeRoot).toBe(
+      path.join(prodNode.appsRoot, 'small-worker-primary-production'),
+    );
+    expect((await readContext(stageArtifactRoot)).runtimeRoot).toBe(
+      path.join(stageNode.appsRoot, 'small-worker-primary-stage'),
+    );
 
     /* Re-bundling stage leaves production untouched as well. */
     await runReleaseProjectCommand({
       declaration: { managedApplicationRelease: stageRelease },
       projectRoot: root,
+      node: stageNode,
       args: ['bundle'],
       runner: stageRunner,
     });
@@ -680,38 +645,12 @@ describe('a project releases two environments from two runners', () => {
     ).toBe(true);
   }, 60_000);
 
-  test('project.deployment propagates to observation, PM2/systemd process names and WireKit ids, and fails closed on disagreement', () => {
-    const stagePm2 = defineManagedApplicationRelease({
+  test('project.deployment propagates to observation, systemd process names and WireKit ids, and fails closed on disagreement', () => {
+    const stageSystemd = boundManagedApplicationRelease({
       ...managedInput,
       application: {
         ...managedInput.application,
         runtime: {
-          mode: 'pm2',
-          runtimeRoot: '/srv/small-worker-stage',
-          environmentFile: '/etc/small-worker/stage.env',
-        },
-      },
-      project: {
-        ...managedInput.project,
-        deployment: { deploymentId: 'primary', environment: 'stage' },
-      },
-      readiness: { async verify() {} },
-    });
-    expect(stagePm2.project.observation).toEqual({
-      enabled: true,
-      deploymentId: 'primary',
-      environment: 'stage',
-    });
-    expect(stagePm2.project.processes.map((entry) => entry.name)).toEqual([
-      'small-worker-stage',
-    ]);
-
-    const stageSystemd = defineManagedApplicationRelease({
-      ...managedInput,
-      application: {
-        ...managedInput.application,
-        runtime: {
-          mode: 'systemd',
           runtimeRoot: '/srv/small-worker-stage',
           environmentFile: '/etc/small-worker/stage.env',
           unit: 'small-worker-stage.service',
@@ -727,6 +666,11 @@ describe('a project releases two environments from two runners', () => {
         deployment: { deploymentId: 'primary', environment: 'stage' },
       },
     });
+    expect(stageSystemd.project.observation).toEqual({
+      enabled: true,
+      deploymentId: 'primary',
+      environment: 'stage',
+    });
     expect(stageSystemd.project.processes.map((entry) => entry.name)).toEqual([
       'small-worker-stage',
     ]);
@@ -739,7 +683,7 @@ describe('a project releases two environments from two runners', () => {
     }
 
     /* Matching observation + project.deployment agrees cleanly. */
-    const matching = defineManagedApplicationRelease({
+    const matching = boundManagedApplicationRelease({
       ...managedInput,
       project: {
         ...managedInput.project,
@@ -753,7 +697,7 @@ describe('a project releases two environments from two runners', () => {
 
     /* Disagreeing observation and project.deployment fail closed. */
     expect(() =>
-      defineManagedApplicationRelease({
+      boundManagedApplicationRelease({
         ...managedInput,
         project: {
           ...managedInput.project,
@@ -763,7 +707,7 @@ describe('a project releases two environments from two runners', () => {
       }),
     ).toThrow('disagrees with project.deployment');
     expect(() =>
-      defineManagedApplicationRelease({
+      boundManagedApplicationRelease({
         ...managedInput,
         project: {
           ...managedInput.project,
@@ -797,7 +741,11 @@ describe('a project releases two environments from two runners', () => {
     await git(root, 'add', '.');
     await git(root, 'commit', '-m', 'init');
 
-    const baseConfig = releaseDeployConfigOf({ managedApplicationRelease }, root);
+    /* Rebinding takes only the repository half: the node's root is named again, as a node answers it. */
+    const baseConfig = boundDeployConfig(
+      releaseDeployConfigOf({ managedApplicationRelease }, root),
+      { runtimeRoot: '/srv/small-worker' },
+    );
 
     /* Direct ancestor of projectRoot is refused before cleaning. */
     await expect(

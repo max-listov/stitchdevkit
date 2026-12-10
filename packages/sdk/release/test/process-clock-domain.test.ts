@@ -1,6 +1,4 @@
 import { describe, expect, test } from 'bun:test';
-import type { Pm2App } from '../src/adapters/pm2-definition.ts';
-import { snapshots } from '../src/adapters/pm2-inspection.ts';
 import {
   type ReleaseProcessSnapshot,
   ReleaseProcessSnapshotSchema,
@@ -8,11 +6,9 @@ import {
   sameInstance,
   sameProcessStartTime,
 } from '../src/process/process-binding.ts';
-import { portableProject } from './fixtures/portable-project.ts';
 
 const sha = 'a'.repeat(40);
 const releaseRoot = `/srv/example/releases/${sha}`;
-const stateRoot = '/srv/example/state';
 
 function snapshot(
   startTime: ReleaseProcessSnapshot['startTime'],
@@ -80,43 +76,5 @@ describe('process snapshot clock domains', () => {
     expect(sameInstance(first, sameBoot)).toBeTrue();
     expect(sameInstance(first, nextBoot)).toBeFalse();
     expect(sameInstance(first, snapshot(undefined))).toBeFalse();
-  });
-
-  test('publishes PM2 uptime as Unix epoch milliseconds', async () => {
-    const app: Pm2App = {
-      name: 'example-api',
-      pid: 42,
-      pm2_env: {
-        exec_interpreter: 'none',
-        status: 'online',
-        restart_time: 0,
-        pm_uptime: 1_788_000_000_000,
-        pm_cwd: `${releaseRoot}/services/api`,
-        pm_exec_path: `${releaseRoot}/services/api/dist/index.js`,
-        pm_out_log_path: `${stateRoot}/logs/api-out.log`,
-        pm_err_log_path: `${stateRoot}/logs/api-error.log`,
-        pm_log_path: `${stateRoot}/logs/api-combined.log`,
-        RUNTIME_DATA_ROOT: stateRoot,
-        DEVKIT_RELEASE_SHA: sha,
-        DEVKIT_RELEASE_ROOT: releaseRoot,
-        DEVKIT_RELEASE_STATE_ROOT: stateRoot,
-      },
-    };
-    const result = await snapshots(
-      {
-        project: portableProject,
-        sha,
-        releaseRoot,
-        currentLink: '/srv/example/current',
-        stateRoot,
-      },
-      [app],
-    );
-    expect(result['example-api']?.startTime).toEqual({
-      status: 'known',
-      value: app.pm2_env.pm_uptime,
-      domain: 'unix-epoch',
-      unit: 'milliseconds',
-    });
   });
 });

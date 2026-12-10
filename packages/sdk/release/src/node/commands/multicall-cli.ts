@@ -6,11 +6,11 @@ import { preparePublicationRead } from '../../publication/runs-head.ts';
 import { NodeCliUsageError } from '../release/cli-arguments.ts';
 import {
   answerNodeCommand,
-  flushNodeProcessStreams,
   type NodeCommandOutput,
   runNodeCommandMain,
 } from './answer.ts';
 import { installCompleteNodeCliOutput } from './cli-output.ts';
+import { flushNodeProcessStreams } from './flush-streams.ts';
 import {
   INTERNAL_NODE_MULTICALL_COMMAND,
   isNodeMulticallCommand,
@@ -34,26 +34,6 @@ type NodeCommandRunner = (args: string[], output?: NodeCommandOutput) => Promise
 const RUNNERS: Readonly<Record<NodeMulticallCommand, NodeCommandRunner>> = {
   devkit: async (args) =>
     (await loadOnDemand(() => import('../../devkit-cli.ts'))).runDevkitCli({ args }),
-  'devkit-dev': async (args, output) => {
-    const [{ runDevkitDev }, { DevStandRunnerRefusal }] = await Promise.all([
-      loadOnDemand(() => import('../../dev-stand/bin.ts')),
-      loadOnDemand(() => import('../../dev-stand/contract.ts')),
-    ]);
-    try {
-      return await runDevkitDev({
-        cwd: process.cwd(),
-        args,
-        hostSurface: true,
-        ...(output?.write ? { write: (line) => output.write?.(`${line}\n`) } : {}),
-      });
-    } catch (error) {
-      if (!(error instanceof DevStandRunnerRefusal)) throw error;
-      (output?.writeError ?? ((text) => process.stderr.write(text)))(
-        `error: ${error.message}\n`,
-      );
-      return 1;
-    }
-  },
   'node-workload-run': async (args) =>
     (
       await loadOnDemand(() => import('../../run/workload/launch-cli.ts'))

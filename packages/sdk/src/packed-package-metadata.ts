@@ -44,15 +44,10 @@ export function packedPackageMetadata(
           : target,
       ]),
     ),
-    /*
-     * `devkit-update` is the entry an installed controller of the previous release looks the
-     * target updater up by. It stays, pointing at the same bundled updater as `entrypoints.update`,
-     * until no node runs that controller; the removal is its own task.
-     */
     bin: Object.fromEntries(
       Object.entries(author.bin).map(([key, target]) => [
         key,
-        key === 'devkit-update' ? PACKED_UPDATER_BIN : target.replace(/\.ts$/, '.js'),
+        target.replace(/\.ts$/, '.js'),
       ]),
     ),
     entrypoints: Object.fromEntries(

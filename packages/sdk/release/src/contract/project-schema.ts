@@ -22,8 +22,10 @@ import type {
 import { ReleaseCommandSchema } from './command-schema.ts';
 import { ReleaseBuildCommandSchema, ReleaseGateCommandSchema } from './commands.ts';
 import type { ReleaseDatabaseCapability } from './database-adapters.ts';
+import { DeploymentReaderSchema } from './deployment-readers.ts';
 import { ManagedApplicationRuntimeDeclarationSchema } from './managed-application-runtime.ts';
 import { NodeDirectoryGrantsSchema } from './node-directories.ts';
+import { NodeRuntimeLauncherSchema } from './node-runtime-launcher.ts';
 import { NodeSocketGrantsSchema } from './node-sockets.ts';
 import {
   ProjectIdSchema,
@@ -34,6 +36,7 @@ import { RelativePathSchema } from './paths.ts';
 import {
   mixedScopedAndBarePortVariables,
   PortVariableKeySchema,
+  reservedPortVariableKeys,
 } from './port-variable.ts';
 import {
   ReleaseBuildCacheSchema,
@@ -52,7 +55,6 @@ import {
 } from './project-capability-guards.ts';
 import { ReleaseProcessSchema } from './release-process.ts';
 import { ProductionRuntimeManifestDeclarationSchema } from './runtime-manifest.ts';
-import { PredecessorStopPolicyAdoptionSchema } from './stop-exit-policy.ts';
 
 /** Whether an ssh agent may authenticate DevKit to the release host (`transports/target-ssh.ts`). */
 export const SshAgentPolicySchema = z.enum(['none', 'allowed']);
@@ -158,7 +160,15 @@ export const ReleaseProjectBaseSchema = z.strictObject({
         .refine(
           (names) => mixedScopedAndBarePortVariables(names).length === 0,
           'a port variable cannot be declared both unscoped and target-scoped in the same project',
-        ),
+        )
+        .superRefine((names, context) => {
+          const reserved = reservedPortVariableKeys(names);
+          if (reserved.length > 0)
+            context.addIssue({
+              code: 'custom',
+              message: `port-name-reserved: ${reserved.join(', ')} ${reserved.length === 1 ? 'is' : 'are'} under a target name DevKit keeps for itself (devkit-standby, stitchdevkit, stitchwire, devkitbuild); rename the target`,
+            });
+        }),
       /**
        * The names the node fills with the database it issued this deployment.
        *
@@ -200,7 +210,12 @@ export const ReleaseProjectBaseSchema = z.strictObject({
    */
   availabilityMeasurementNotApplicable: z.string().trim().min(1).optional(),
   branch: z.string().min(1),
-  sshHost: z.string().min(1),
+  /**
+   * The SSH alias the release machine reaches the node by. It is the release machine's fact, from
+   * its deployment binding (`devkit-release bind`), never the repository's; on the node itself a
+   * project carries none, because nothing there reaches the node over SSH.
+   */
+  sshHost: z.string().min(1).optional(),
   /**
    * Whether an ssh agent may authenticate DevKit to `sshHost`. `'none'` adds `IdentityAgent=none`,
    * so a release never depends on, or lends itself to, whoever has an agent connected to the
@@ -221,7 +236,7 @@ export const ReleaseProjectBaseSchema = z.strictObject({
    * blocked, slowed or failed by its reflection either way.
    */
   mirror: z
-    .object({
+    .strictObject({
       repository: z.string().regex(/^[\w.-]+\/[\w.-]+$/),
       workflow: z.string().min(1),
       environment: z.string().min(1),
@@ -253,6 +268,12 @@ export const ReleaseProjectBaseSchema = z.strictObject({
    * stayed permitted so that six live consumers do not have to move a byte.
    */
   runtimeRoot: AbsolutePathSchema.optional(),
+  /**
+   * The accounts besides the deployment's units that read its releases (see
+   * `DeploymentReaderSchema`): a node fact, the node's web server for a deployment whose files it
+   * serves (`bindReleaseProject`). A repository never states it.
+   */
+  deploymentReaders: z.array(DeploymentReaderSchema).default([]),
   environmentFile: AbsolutePathSchema,
   environmentLink: RelativePathSchema,
   verificationReportFile: RelativePathSchema,
@@ -295,23 +316,15 @@ export const ReleaseProjectBaseSchema = z.strictObject({
     .optional(),
   /** The node's answer for declared directory capabilities; see `node-directories`. */
   nodeDirectoryGrants: NodeDirectoryGrantsSchema.optional(),
+  nodeRuntimeLauncher: NodeRuntimeLauncherSchema.optional(),
   processActivation: z
-    .object({
+    .strictObject({
       targetBindingStrategy: TargetBindingStrategySchema.default('disruptive'),
       /** What verification does with a process carrying names its generation did not declare. */
       undeclaredEnvironment: z.enum(['warn', 'refuse']).optional(),
-      predecessorStopPolicyAdoptions: z
-        .array(PredecessorStopPolicyAdoptionSchema)
-        .max(256)
-        .refine(
-          (entries) =>
-            new Set(entries.map((entry) => entry.processName)).size === entries.length,
-          'one predecessor stop policy adoption per process',
-        )
-        .optional(),
     })
     .default({ targetBindingStrategy: 'disruptive' }),
-  commands: z.object({
+  commands: z.strictObject({
     gates: ReleaseCommandSchema,
     install: ReleaseCommandSchema,
     /** The install a source gate bench runs, when it needs more than the production install. */
@@ -321,7 +334,7 @@ export const ReleaseProjectBaseSchema = z.strictObject({
     preflight: ReleaseCommandSchema.optional(),
   }),
   componentCommands: z
-    .object({
+    .strictObject({
       gates: z.record(z.string().regex(/^[a-z0-9-]+$/), ReleaseGateCommandSchema),
       builds: z.record(z.string().regex(/^[a-z0-9-]+$/), ReleaseBuildCommandSchema),
     })
@@ -348,11 +361,11 @@ export const ReleaseProjectBaseSchema = z.strictObject({
    * is never touched when dirty — its workspace revision has not been captured yet.
    */
   workspace: z
-    .object({
+    .strictObject({
       path: absolutePath('workspace path must be absolute'),
     })
     .optional(),
-  candidate: z.object({
+  candidate: z.strictObject({
     ttlSeconds: z.number().int().min(60).max(604800),
     identityFiles: z.array(RelativePathSchema).min(1),
   }),
@@ -374,7 +387,7 @@ export const ReleaseProjectBaseSchema = z.strictObject({
     )
     .default([]),
   impact: z
-    .object({
+    .strictObject({
       ignoredPaths: z.array(z.string().min(1)).min(1),
     })
     .optional(),
@@ -425,8 +438,8 @@ export const ReleaseProjectBaseSchema = z.strictObject({
       error: 'release probe is invalid',
     }),
   ),
-  recovery: z.object({
-    verificationFailure: z.object({
+  recovery: z.strictObject({
+    verificationFailure: z.strictObject({
       withoutDatabaseChanges: z.enum(['rollback', 'manual']),
       withDatabaseChanges: z.enum(['rollback', 'manual']),
     }),

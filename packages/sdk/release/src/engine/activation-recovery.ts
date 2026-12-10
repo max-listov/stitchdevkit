@@ -6,6 +6,7 @@ import {
 } from '../managed-application/application-activation-attempt.ts';
 import type { ProcessActivationEvidence } from '../process/process-activation.ts';
 import { recoverInitialRelease } from './initial-recovery.ts';
+import { withResolvedNodeRuntimeLauncher } from './node-runtime-launcher.ts';
 import { type ReleaseOptions, ReleaseOptionsSchema } from './options-schema.ts';
 import type { ReleaseRecoveryReason } from './recovery-reason.ts';
 import { activateRelease } from './stages/activate.ts';
@@ -179,8 +180,16 @@ export async function recoverFailedActivation({
     );
   } else {
     try {
+      const previousProject = await withResolvedNodeRuntimeLauncher({
+        project: options.project,
+        sha: previousSha,
+        command: 'rollback',
+        mode: 'retained-only',
+        nodeStateRoot: options.nodeStateRoot,
+      });
       const rollbackOptions = ReleaseOptionsSchema.parse({
         ...options,
+        project: previousProject,
         command: 'rollback',
         sha: previousSha,
         expectedCurrent: activeAfterFailure ?? undefined,
@@ -189,7 +198,6 @@ export async function recoverFailedActivation({
         /* A project of files has no process to name: the link alone returns. */
         rollbackProcesses:
           options.project.processes.length === 0 ? undefined : options.plan?.processes,
-        predecessorReplacements: undefined,
       });
       const recoveryAttempt = ReleaseActivationAttemptSchema.parse({
         ...activationAttempt,

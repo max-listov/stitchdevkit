@@ -1,22 +1,14 @@
-import { realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { sha256Hex } from '../../../src/canonical-json.ts';
 import { commandText } from '../../../src/command.ts';
 import type { NodeMemoryPauseSnapshot } from '../run/node-memory-pauses.ts';
+import { parseSystemdServiceIdentity } from '../supervisor/systemd-service-identity.ts';
 import {
   type DevStandDeclaration,
   type DevStandRole,
   DevStandRunnerRefusal,
   resolveDevStandRoleUnit,
 } from './contract.ts';
-import {
-  resolveAccessibleDevStandExecutable,
-  resolveDevStandExecutablePath,
-} from './executable.ts';
-import {
-  readDevStandHostDefaults,
-  resolveEffectiveDevStandOptions,
-} from './host-defaults.ts';
 import type { DevStandHostDefaults } from './host-defaults-contract.ts';
 import {
   assertLinuxHost,
@@ -31,12 +23,12 @@ import {
   readBoundedRegularFileNoFollow,
   type StaleDevStandUnit,
 } from './ownership.ts';
+import { parseDevStandOwnership } from './ownership-section.ts';
+import { type RenderedDevStandPlan, renderDevStandPlan } from './render.ts';
 import {
-  parseDevStandOwnership,
-  parseInstalledDevStandServiceIdentity,
-  type RenderedDevStandPlan,
-  renderDevStandPlan,
-} from './render.ts';
+  readDevStandHostOptions,
+  resolveDevStandRoleExecutables,
+} from './stand-options.ts';
 
 /** Active heavy-run memory pause currently holding one or more units of a DEV stand. */
 export interface DevStandPauseHold {
@@ -47,6 +39,19 @@ export interface DevStandPauseHold {
   expectedReturnAt: string | null;
 }
 
+type DevStandUnitFileState = 'in-sync' | 'drifted' | 'absent' | 'foreign' | 'unsafe';
+
+/** A scheduled role's timer: the unit that is up while the stand is, its service runs between. */
+interface DevStandTimerStatus {
+  unit: string;
+  loadState: string;
+  activeState: string;
+  subState: string;
+  unitFileState: DevStandUnitFileState;
+  installedSha256: string | null;
+  desiredSha256: string;
+}
+
 interface DevStandRoleStatus {
   roleId: string;
   unit: string;
@@ -55,10 +60,12 @@ interface DevStandRoleStatus {
   subState: string;
   mainPid: number | null;
   memoryCurrentBytes: number | null;
-  unitFileState: 'in-sync' | 'drifted' | 'absent' | 'foreign' | 'unsafe';
+  unitFileState: DevStandUnitFileState;
   installedSha256: string | null;
   desiredSha256: string;
   pausedByRun: DevStandPauseHold | null;
+  /** Present for a scheduled role: its timer, read as the service is. */
+  timer: DevStandTimerStatus | null;
 }
 
 /** Result of `statusDevStand`. */
@@ -120,27 +127,19 @@ export async function computeDesiredDevStandPlan(input: {
     ...(input.allowRoot !== undefined ? { allowRoot: input.allowRoot } : {}),
     ...(input.allowRootOnReadOnly ? { allowRootOnReadOnly: true } : {}),
   });
-  const resolvedExecutables: Record<string, string> = {};
-  for (const role of input.declaration.roles) {
-    const baseInput = {
-      declared: role.command.executable,
-      canonicalRepoRoot: input.canonicalRepoRoot,
+  const resolvedExecutables = await resolveDevStandRoleExecutables({
+    roles: input.declaration.roles,
+    canonicalRepoRoot: input.canonicalRepoRoot,
+    lookup: {
       ...(input.bunPath !== undefined ? { bunPath: input.bunPath } : {}),
-      which: input.driver.which,
-      ...(input.driver.whichAll !== undefined ? { whichAll: input.driver.whichAll } : {}),
       ...(input.preferredBinDirs !== undefined
         ? { preferredBinDirs: input.preferredBinDirs }
         : {}),
-    };
-    resolvedExecutables[role.id] =
-      identity.uid >= 0
-        ? await resolveAccessibleDevStandExecutable({
-            ...baseInput,
-            identity,
-            strict: false,
-          })
-        : resolveDevStandExecutablePath(baseInput);
-  }
+    },
+    driver: input.driver,
+    identity,
+    mode: 'observe',
+  });
   return renderDevStandPlan({
     declaration: input.declaration,
     repoRoot: input.canonicalRepoRoot,
@@ -172,7 +171,7 @@ function inferInstalledOwnedIdentity(input: {
     ) {
       continue;
     }
-    const parsed = parseInstalledDevStandServiceIdentity(read.bytes);
+    const parsed = parseSystemdServiceIdentity(read.bytes);
     if (parsed === null) return null;
     if (consensus === null) {
       consensus = parsed;
@@ -183,9 +182,37 @@ function inferInstalledOwnedIdentity(input: {
   return consensus;
 }
 
+/** How an installed unit file stands against the one the plan renders for its role. */
+function unitFileStateOf(input: {
+  read: Awaited<ReturnType<typeof readBoundedRegularFileNoFollow>>;
+  standId: string;
+  roleId: string;
+  canonicalRepoRoot: string;
+  desiredSha256: string;
+}): { unitFileState: DevStandUnitFileState; installedSha256: string | null } {
+  if (input.read.status === 'absent')
+    return { unitFileState: 'absent', installedSha256: null };
+  if (input.read.status === 'refused')
+    return { unitFileState: 'unsafe', installedSha256: null };
+  const installedSha256 = sha256Hex(input.read.bytes);
+  const ownership = parseDevStandOwnership(input.read.bytes);
+  if (
+    ownership === null ||
+    ownership.id !== input.standId ||
+    ownership.role !== input.roleId ||
+    ownership.root !== input.canonicalRepoRoot
+  )
+    return { unitFileState: 'foreign', installedSha256 };
+  return {
+    unitFileState: installedSha256 === input.desiredSha256 ? 'in-sync' : 'drifted',
+    installedSha256,
+  };
+}
+
 /**
  * Inspect live systemd state (`ActiveState`, `SubState`, `MainPID`, `MemoryCurrent`), exact
- * full-file SHA-256 unit drift, stale units, and active heavy-run memory pauses.
+ * full-file SHA-256 unit drift, stale units, and active heavy-run memory pauses. A scheduled
+ * role is read twice: its timer, which is what is up while the stand is, and its service.
  */
 export async function statusDevStand(input: {
   declaration: DevStandDeclaration;
@@ -203,20 +230,7 @@ export async function statusDevStand(input: {
 
   const selectedIds = selectDevStandRoleIds(input.declaration, input.roles);
   const selectedSet = new Set(selectedIds);
-  const canonicalRepoRoot = await realpath(input.repoRoot);
-  const hostDefaults =
-    input.hostDefaults !== undefined
-      ? input.hostDefaults
-      : await readDevStandHostDefaults(driver.policyDir);
-  const effective = resolveEffectiveDevStandOptions({
-    cli: {
-      ...(input.user !== undefined ? { user: input.user } : {}),
-      ...(input.group !== undefined ? { group: input.group } : {}),
-      ...(input.allowRoot !== undefined ? { allowRoot: input.allowRoot } : {}),
-      ...(input.bunPath !== undefined ? { bunPath: input.bunPath } : {}),
-    },
-    hostDefaults,
-  });
+  const { canonicalRepoRoot, effective } = await readDevStandHostOptions(input, driver);
 
   const unitReads = new Map<
     string,
@@ -259,7 +273,11 @@ export async function statusDevStand(input: {
   const selectedUnitPlans = desiredPlan.units.filter((entry) =>
     selectedSet.has(entry.roleId),
   );
-  const snapshots = await driver.showUnits(selectedUnitPlans.map((entry) => entry.unit));
+  const snapshots = await driver.showUnits(
+    selectedUnitPlans.flatMap((entry) =>
+      entry.timer === null ? [entry.unit] : [entry.unit, entry.timer.unit],
+    ),
+  );
   const pauseSnapshot = await driver.readMemoryPauses();
   const pauseHolds = activePauseHoldByUnit(pauseSnapshot);
 
@@ -270,29 +288,35 @@ export async function statusDevStand(input: {
       (await readBoundedRegularFileNoFollow(
         path.join(driver.systemdUnitDir, unitPlan.unit),
       ));
-    let unitFileState: DevStandRoleStatus['unitFileState'];
-    let installedSha256: string | null = null;
-
-    if (read.status === 'absent') {
-      unitFileState = 'absent';
-    } else if (read.status === 'refused') {
-      unitFileState = 'unsafe';
-    } else {
-      installedSha256 = sha256Hex(read.bytes);
-      const ownership = parseDevStandOwnership(read.bytes);
-      if (
-        ownership === null ||
-        ownership.id !== input.declaration.id ||
-        ownership.role !== unitPlan.roleId ||
-        ownership.root !== canonicalRepoRoot
-      ) {
-        unitFileState = 'foreign';
-      } else if (installedSha256 === unitPlan.contentSha256) {
-        unitFileState = 'in-sync';
-      } else {
-        unitFileState = 'drifted';
-      }
-    }
+    const owner = {
+      standId: input.declaration.id,
+      roleId: unitPlan.roleId,
+      canonicalRepoRoot,
+    };
+    const { unitFileState, installedSha256 } = unitFileStateOf({
+      read,
+      ...owner,
+      desiredSha256: unitPlan.contentSha256,
+    });
+    const timerPlan = unitPlan.timer;
+    const timerLive = timerPlan === null ? undefined : snapshots.get(timerPlan.unit);
+    const timer: DevStandTimerStatus | null =
+      timerPlan === null
+        ? null
+        : {
+            unit: timerPlan.unit,
+            loadState: timerLive?.loadState ?? 'unknown',
+            activeState: timerLive?.activeState ?? 'unknown',
+            subState: timerLive?.subState ?? 'unknown',
+            ...unitFileStateOf({
+              read: await readBoundedRegularFileNoFollow(
+                path.join(driver.systemdUnitDir, timerPlan.unit),
+              ),
+              ...owner,
+              desiredSha256: timerPlan.contentSha256,
+            }),
+            desiredSha256: timerPlan.contentSha256,
+          };
 
     const live = snapshots.get(unitPlan.unit);
     roles.push({
@@ -307,6 +331,7 @@ export async function statusDevStand(input: {
       installedSha256,
       desiredSha256: unitPlan.contentSha256,
       pausedByRun: pauseHolds.get(unitPlan.unit) ?? null,
+      timer,
     });
   }
 

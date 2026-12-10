@@ -1,6 +1,5 @@
 import { statfs } from 'node:fs/promises';
 import path from 'node:path';
-import { z } from 'zod';
 import {
   canonicalDigest,
   describeSweptRunScratch,
@@ -10,7 +9,6 @@ import {
   mkdirExactMode,
   withRunScratch,
 } from '../../../src/index.ts';
-import { devkitPackageRoot } from '../../../src/package-root.ts';
 import { runLocalBuildResourceCheck } from '../build/build-resource-context.ts';
 import { createLocalReleaseMemoryReclaimer } from '../build/local-memory-pause.ts';
 import {
@@ -18,23 +16,14 @@ import {
   type SourceGateOperation,
 } from '../build/source-gate-timing.ts';
 import { partitionReleaseGatesByExecution } from '../contract/commands.ts';
-import type { ReleaseProject } from '../contract/project.ts';
-import {
-  type RetiredDeploymentHandoff,
-  withMaterializedRetiredHandoff,
-} from '../deployment/retired-handoff.ts';
+import type { ReleaseProject, RepositoryReleaseProject } from '../contract/project.ts';
+import type { RetiredDeploymentHandoff } from '../deployment/retired-handoff.ts';
 import {
   REPOSITORY_CONTENT_MAX_BYTES,
   runStageCommand,
   STAGE_OUTPUT_MAX_BYTES,
   STAGE_QUERY_TIMEOUT_MS,
 } from '../engine/command.ts';
-import type { ExecutedCommandWitness } from '../engine/command-satisfaction.ts';
-import {
-  describeGateCacheOutcome,
-  restoreGateCaches,
-  saveGateCaches,
-} from '../engine/gate-cache.ts';
 import { gateStateEnvironment } from '../engine/gate-state.ts';
 import {
   type TransportGateEvidence,
@@ -44,14 +33,19 @@ import { describePauseInterruption } from '../node/memory/pause-restore.ts';
 import type { ComponentReleasePlan } from '../plan/component-plan-contract.ts';
 import {
   type ExecutedGateEvidence,
-  executeOwnedReleaseGates,
   releaseGateDeclarationDigest,
   sealed,
 } from '../plan/gate-execution.ts';
 import { activeReleaseProgress } from '../progress/progress-stream.ts';
 import type { ReleaseOrchestrationTiming } from '../release/result-schema.ts';
-import { holdLocalCheckState, localCheckCacheRoot } from '../runner/local-check-cache.ts';
+import { localCheckCacheRoot } from '../runner/local-check-cache.ts';
 import { checkoutExactCommit, installAndGenerate } from './producer-workspace.ts';
+import {
+  recordSourceGateProof,
+  type SourceGateProof,
+  type SourceGateProofOrigin,
+} from './source-gate-proof.ts';
+import { gatedWithToolCaches } from './source-gate-tool-caches.ts';
 
 export interface DirectSourceGateRun {
   gates: string[];
@@ -59,6 +53,27 @@ export interface DirectSourceGateRun {
   sourceDigest: string;
   toolIdentity: GateToolIdentity;
   execution: ExecutedGateEvidence;
+}
+
+/** A green run of the same tree this release counts instead of running its source gates. */
+export interface ReusedSourceGateRun {
+  gates: string[];
+  timing: ReleaseOrchestrationTiming & { id: 'source-gates' };
+  sourceDigest: string;
+  toolIdentity: GateToolIdentity;
+  reused: SourceGateProof;
+}
+
+/**
+ * Where this machine keeps what the source gates of a project carry between runs: the tool caches
+ * and the records of green runs. This user's local-check state of the project, unless the deploy
+ * configuration names another root; `release:check` keeps its own there too.
+ */
+export function operatorStateRoot(input: {
+  project: RepositoryReleaseProject;
+  operatorStateRoot?: string | undefined;
+}): string {
+  return input.operatorStateRoot ?? path.join(localCheckCacheRoot(), input.project.id);
 }
 
 export async function exactSourceDigest(input: {
@@ -79,7 +94,7 @@ export async function exactSourceDigest(input: {
 }
 
 export function directGateDeclarationDigest(input: {
-  project: ReleaseProject;
+  project: RepositoryReleaseProject;
   sourceDigest: string;
   runnerSha256: string;
   toolIdentity: GateToolIdentity;
@@ -93,14 +108,17 @@ export function directGateDeclarationDigest(input: {
 }
 
 export async function executeDirectSourceGateRun(input: {
-  project: ReleaseProject;
+  /** The repository half: source gates run in a clone of the commit and read nothing of a node. */
+  project: RepositoryReleaseProject;
   projectRoot: string;
   sha: string;
   plan: ComponentReleasePlan;
   /** Carries the envelope on failure as well as success. */
   onTiming?: (timing: DirectSourceGateRun['timing']) => void;
-  /** Where declared gate caches live between runs; this user's local-check state by default. */
-  gateCacheStateRoot?: string;
+  /** Where the gate caches and the records of green runs live between runs (`operatorStateRoot`). */
+  stateRoot: string;
+  /** The name a later release counting this run reads it under. */
+  runId: string;
   /** Stops the local source gates when a parallel prewarm has already refused the release. */
   signal?: AbortSignal;
   /** Verified retired-deployment handoff for relocated pre-activation source gates. */
@@ -254,22 +272,26 @@ export async function assertGateWorkspaceFits(input: {
 }
 
 async function directSourceGateRun(input: {
-  project: ReleaseProject;
+  project: RepositoryReleaseProject;
   projectRoot: string;
   sha: string;
   plan: ComponentReleasePlan;
   scratch: string;
   operations: SourceGateOperation[];
-  gateCacheStateRoot?: string;
+  stateRoot: string;
+  runId: string;
   signal?: AbortSignal;
   retiredHandoff?: RetiredDeploymentHandoff | null;
 }): Promise<Omit<DirectSourceGateRun, 'timing'>> {
   input.signal?.throwIfAborted();
   const workspace = path.join(input.scratch, 'workspace');
   /* The scratch goes with the run, and the gates' state with it. */
-  const stateRoot = path.join(input.scratch, 'state');
-  await mkdirExactMode(stateRoot, { mode: 0o750, recursive: true });
-  const stateEnvironment = gateStateEnvironment({ project: input.project, stateRoot });
+  const gateState = path.join(input.scratch, 'state');
+  await mkdirExactMode(gateState, { mode: 0o750, recursive: true });
+  const stateEnvironment = gateStateEnvironment({
+    project: input.project,
+    stateRoot: gateState,
+  });
   const generated = await measureSourceGate(
     input.operations,
     'workspace-prepare',
@@ -299,14 +321,14 @@ async function directSourceGateRun(input: {
     },
   );
   input.signal?.throwIfAborted();
-  const execution = await gatedWithToolCaches({
+  const { execution, warm } = await gatedWithToolCaches({
     ...input,
     workspace,
     generated,
     stateEnvironment,
   });
   input.signal?.throwIfAborted();
-  return {
+  const run = {
     gates: [...execution.gates],
     execution,
     sourceDigest: await measureSourceGate(input.operations, 'source-digest', () =>
@@ -319,118 +341,53 @@ async function directSourceGateRun(input: {
       gateToolIdentity(),
     ),
   };
+  await recordGreenRun({ ...input, workspace, gates: run.gates, warm });
+  return run;
 }
 
 /**
- * Run the source gates between the restore and the save of the gate caches the project declares.
- *
- * The clone is fresh for every release, so without this a tool's incremental state never
- * outlived one run: a type check of 79 s and 6.7 GiB cold ran that way every time, where 5.5 s
- * and 1.1 GiB were enough with its build info. The caches are kept where this user's local
- * checks keep their state, under the same lock and the same retirement by age, and are restored
- * and saved by the functions a node uses: one key, one manifest, one pruning rule. A project
- * that declares none takes the path it always took.
+ * Keep the green run for a later release of the same tree (`findSourceGateProof`). A run that read
+ * a retired deployment's handed-over state read something besides its tree, and is not kept. The
+ * record is an accelerator in the operator's home: a failure to write it is said and costs the
+ * next release its count, never this one its verdict.
  */
-async function gatedWithToolCaches(input: {
-  project: ReleaseProject;
-  plan: ComponentReleasePlan;
+async function recordGreenRun(input: {
+  project: RepositoryReleaseProject;
+  sha: string;
   workspace: string;
+  stateRoot: string;
+  runId: string;
+  gates: readonly string[];
+  warm: boolean;
   operations: SourceGateOperation[];
-  generated: ExecutedCommandWitness | null;
-  gateCacheStateRoot?: string;
-  stateEnvironment: Record<string, string>;
-  signal?: AbortSignal;
   retiredHandoff?: RetiredDeploymentHandoff | null;
-}): Promise<ExecutedGateEvidence> {
-  const gates = (alreadyExecuted: readonly NonNullable<typeof input.generated>[]) =>
-    measureSourceGate(input.operations, 'gate-execution', () =>
-      withMaterializedRetiredHandoff(
-        input.retiredHandoff,
-        (handoffEnv) =>
-          executeOwnedReleaseGates({
-            project: input.project,
-            projectRoot: input.workspace,
-            plan: input.plan,
-            executing: 'source',
-            env: { ...input.stateEnvironment, ...handoffEnv },
-            ...(input.signal ? { signal: input.signal } : {}),
-            ...(alreadyExecuted.length ? { alreadyExecuted } : {}),
-          }),
-        { repositoryRoot: input.workspace },
-      ),
-    );
-  if (input.project.gateCaches.length === 0)
-    return gates(input.generated ? [input.generated] : []);
-  const stateRoot =
-    input.gateCacheStateRoot ?? path.join(localCheckCacheRoot(), input.project.id);
-  await mkdirExactMode(stateRoot, { mode: 0o750, recursive: true });
-  /* The engine's identity in the key: on a node it is the runner's digest, here the installed suite. */
-  const suite = `suite-${
-    z
-      .object({ version: z.string().min(1) })
-      .parse(await Bun.file(path.join(devkitPackageRoot, 'package.json')).json()).version
-  }`;
-  let held = false;
-  const cached = holdLocalCheckState(
-    stateRoot,
+}): Promise<void> {
+  if (input.gates.length === 0) return;
+  await measureSourceGate(
+    input.operations,
+    'proof-record',
     async () => {
-      held = true;
-      const restored = await measureSourceGate(
-        input.operations,
-        'gate-cache-restore',
-        () =>
-          restoreGateCaches({
-            project: input.project,
-            releaseRoot: input.workspace,
-            stateRoot,
-            runnerSha256: suite,
-            planKind: input.plan.kind,
-            plannedGates: partitionReleaseGatesByExecution(input.project, input.plan)
-              .source,
-          }),
-        (outcomes) => outcomes.map(describeGateCacheOutcome).join(', ') || null,
+      if (input.retiredHandoff)
+        return 'not recorded: the gates read a retired deployment';
+      return recordSourceGateProof({
+        stateRoot: input.stateRoot,
+        project: input.project,
+        repositoryRoot: input.workspace,
+        sha: input.sha,
+        gates: input.gates,
+        fromScratch: !input.warm,
+        runId: input.runId,
+      }).then(
+        (outcome) =>
+          outcome === 'recorded'
+            ? `recorded ${input.runId}`
+            : 'not recorded: a gate reads the network',
+        (error: unknown) =>
+          `not recorded: ${error instanceof Error ? error.message : String(error)}`,
       );
-      /* An attempted restore can replace workspace files; the generate witness is then void. */
-      const execution = await gates(
-        input.generated && restored.every((outcome) => outcome.skipped)
-          ? [input.generated]
-          : [],
-      );
-      input.signal?.throwIfAborted();
-      /*
-       * The gates have passed, and the cache is an accelerator kept in the operator's home: a full
-       * disk there, or another release of the project publishing the same entry at this moment,
-       * costs the next run its warm start and never this release its verdict.
-       */
-      await measureSourceGate(
-        input.operations,
-        'gate-cache-save',
-        () =>
-          saveGateCaches({
-            project: input.project,
-            releaseRoot: input.workspace,
-            stateRoot,
-            runnerSha256: suite,
-          }).then(
-            () => null,
-            (error: unknown) => (error instanceof Error ? error.message : String(error)),
-          ),
-        (failure) => (failure === null ? null : `not saved: ${failure}`),
-      );
-      return execution;
     },
-    input.signal,
+    (detail) => detail,
   );
-  try {
-    return await cached;
-  } catch (error) {
-    if (held || input.signal?.aborted) throw error;
-    /* The state could not be held (a removal has its lock): the gates run cold, as before caches. */
-    console.log(
-      `→ gate caches not used: ${error instanceof Error ? error.message : String(error)}`,
-    );
-    return gates(input.generated ? [input.generated] : []);
-  }
 }
 
 export async function runnerDigest(file: string): Promise<string> {
@@ -438,14 +395,25 @@ export async function runnerDigest(file: string): Promise<string> {
 }
 
 export function sealDirectGateEvidence(input: {
-  run: DirectSourceGateRun;
+  run: DirectSourceGateRun | ReusedSourceGateRun;
   project: ReleaseProject;
   plan: ComponentReleasePlan;
   sha: string;
   invocationId: string;
   runnerSha256: string;
 }): TransportGateEvidence {
-  if (
+  const reusedFrom: SourceGateProofOrigin | null =
+    'reused' in input.run
+      ? { runId: input.run.reused.runId, recordedAt: input.run.reused.recordedAt }
+      : null;
+  if ('reused' in input.run) {
+    if (
+      input.run.reused.declarationDigest !==
+        releaseGateDeclarationDigest(input.project) ||
+      canonicalDigest(input.run.gates) !== canonicalDigest(input.run.reused.gates)
+    )
+      throw new Error('Reused gate evidence does not match the recorded run');
+  } else if (
     !sealed(input.run.execution) ||
     input.run.execution.declarationDigest !==
       releaseGateDeclarationDigest(input.project) ||
@@ -471,6 +439,7 @@ export function sealDirectGateEvidence(input: {
       runId: `direct-${input.invocationId}`,
       invocationId: input.invocationId,
       executor: 'operator-node',
+      ...(reusedFrom ? { reusedFrom } : {}),
     },
   };
   return TransportGateEvidenceSchema.parse({

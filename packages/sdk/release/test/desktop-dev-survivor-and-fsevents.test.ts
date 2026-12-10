@@ -41,9 +41,9 @@ function makeStack(
     ownerCommandMatcher: /\/owner\.ts$/u,
     restartGate: { sealDirectory: path.join(root, 'data', 'restart-seals') },
     manager: {
-      kind: 'pm2',
-      name: 'studio-dev',
-      configFile: path.join(root, 'ecosystem.config.cjs'),
+      kind: 'launchd',
+      label: 'com.example.studio.dev',
+      plistPath: path.join(root, 'com.example.studio.dev.plist'),
     },
     ...overrides,
   });
@@ -261,7 +261,7 @@ describe('Fix 3: surviving app settlement and EPIPE-safe runner shutdown logging
         `  productName: 'Studio Dev',`,
         '  ownerCommandMatcher: /owner/,',
         `  restartGate: { sealDirectory: ${JSON.stringify(path.join(root, 'seals'))} },`,
-        `  manager: { kind: 'pm2', name: 'studio-dev', configFile: ${JSON.stringify(path.join(root, 'eco.cjs'))} },`,
+        `  manager: { kind: 'launchd', label: 'com.example.studio.dev', plistPath: ${JSON.stringify(path.join(root, 'com.example.studio.dev.plist'))} },`,
         '});',
         'let appPid: number | null = null;',
         'const result = await runDesktopDevBundle(stack, {',

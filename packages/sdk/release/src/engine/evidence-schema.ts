@@ -96,15 +96,6 @@ export const ReleaseMetadataSchema = z.object({
   logOffsets: ReleaseLogOffsetsSchema.nullable(),
   /** Bounded old shutdown interval: old cursor through successor logOffsets, retained without suppressing new errors. */
   predecessorLogOffsets: ReleaseLogOffsetsSchema.optional(),
-  /** At most one restore of this captured failed candidate; unknown interrupted outcomes require inspection. */
-  pm2PredecessorRestore: z
-    .strictObject({
-      attemptId: z.uuid(),
-      activationId: z.uuid(),
-      status: z.enum(['reserved', 'restored']),
-      at: UtcInstantSchema,
-    })
-    .optional(),
   preflightProbes: z.record(z.string(), z.enum(['passed', 'optional-disabled'])),
   preflightProbeAttempts: z.record(z.string(), z.number().int().min(1)).default({}),
   preflightProbeAttemptEvidence: ProbeAttemptMapSchema.default({}),

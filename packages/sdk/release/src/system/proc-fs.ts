@@ -11,6 +11,7 @@ import { readdir } from 'node:fs/promises';
 const PROCESS_DIRECTORY = /^\d+$/;
 
 /** Field positions after the command name: `state ppid pgrp session ... starttime`. */
+const STAT_PARENT_FIELD = 1;
 const STAT_PROCESS_GROUP_FIELD = 2;
 const STAT_START_TIME_FIELD = 19;
 
@@ -33,13 +34,22 @@ export function procStatStartTime(record: string): string | undefined {
   return statFieldsAfterName(record)[STAT_START_TIME_FIELD];
 }
 
-/** The process has exited and only its record waits to be reaped (`Z` zombie, `X` dead). */
-export function procStatExited(record: string): boolean {
-  const state = statFieldsAfterName(record)[0];
-  return state === 'Z' || state === 'X';
+/** The parent of the process, or `undefined` when the record has none. */
+export function procStatParent(record: string): string | undefined {
+  return statFieldsAfterName(record)[STAT_PARENT_FIELD];
 }
 
 /** The process group of the process, or `undefined` when the record has none. */
 export function procStatProcessGroup(record: string): string | undefined {
   return statFieldsAfterName(record)[STAT_PROCESS_GROUP_FIELD];
+}
+
+/**
+ * The resident memory `/proc/<pid>/status` names on its `VmRSS:` line, in bytes, or `null` when
+ * the record has none (a kernel thread, a process that exited between the reads). The kernel
+ * states it in kB, so no page size enters the answer.
+ */
+export function procStatusResidentBytes(record: string): number | null {
+  const match = /^VmRSS:\s+(\d+) kB$/mu.exec(record);
+  return match?.[1] === undefined ? null : Number(match[1]) * 1024;
 }

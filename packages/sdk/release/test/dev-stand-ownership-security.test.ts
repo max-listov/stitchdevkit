@@ -4,7 +4,8 @@ import path from 'node:path';
 import { readTextOrNull } from '../../src/fs-presence.ts';
 import { defineDevStand } from '../src/dev-stand/contract.ts';
 import { createDefaultDevStandHostDriver } from '../src/dev-stand/host-driver.ts';
-import { applyDevStand, removeDevStand } from '../src/dev-stand/reconcile.ts';
+import { applyDevStand } from '../src/dev-stand/reconcile.ts';
+import { removeDevStand } from '../src/dev-stand/remove.ts';
 import { renderDevStandPlan } from '../src/dev-stand/render.ts';
 import { RELEASE_MEMORY_FILE } from '../src/node/policy/release-memory-contract.ts';
 import {

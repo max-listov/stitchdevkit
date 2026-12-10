@@ -15,6 +15,7 @@ import {
   type RuntimeGeneration,
   RuntimeGenerationSchema,
 } from './generation-contract.ts';
+import { verifyInstalledNodeRuntimeLauncher } from './node-runtime-store.ts';
 
 export function createRuntimeGeneration(
   context: ReleaseProcessContext,
@@ -29,6 +30,24 @@ export function createRuntimeGeneration(
   });
   const systemd = context.project.processSupervisor.runtimeBindings;
   const boot = systemd?.kind === 'systemd' ? systemd.processes[name]?.boot : undefined;
+  const declaredInterpreter = boot?.launcher ?? releaseProcess.interpreter;
+  const resolvedInterpreter = !start.declaredCommand
+    ? (declaredInterpreter ??
+      (boot ? context.project.nodeRuntimeLauncher?.executable : undefined))
+    : undefined;
+  if (!start.declaredCommand && boot && !resolvedInterpreter) {
+    throw new Error(
+      `node-runtime-launcher-unresolved: systemd process ${name} omits launcher and project has no resolved nodeRuntimeLauncher`,
+    );
+  }
+  const launcherSha256 =
+    !start.declaredCommand &&
+    boot !== undefined &&
+    declaredInterpreter === undefined &&
+    context.project.nodeRuntimeLauncher?.sha256 &&
+    resolvedInterpreter === context.project.nodeRuntimeLauncher.executable
+      ? context.project.nodeRuntimeLauncher.sha256
+      : undefined;
   const content = ContentSchema.parse({
     schema: 'runtime-generation/v1',
     sha: context.sha,
@@ -41,16 +60,10 @@ export function createRuntimeGeneration(
     boot: {
       executable: start.executable,
       args: [...(!start.declaredCommand && boot ? (boot.args ?? []) : []), ...start.args],
-      ...(!start.declaredCommand && (boot?.launcher ?? releaseProcess.interpreter)
-        ? { interpreter: boot?.launcher ?? releaseProcess.interpreter }
-        : {}),
-      ...(!start.declaredCommand &&
-      (boot?.launcherArgs?.length ? boot.launcherArgs : releaseProcess.interpreterArgs)
-        ? {
-            interpreterArgs: boot?.launcherArgs?.length
-              ? [...boot.launcherArgs]
-              : releaseProcess.interpreterArgs,
-          }
+      ...(resolvedInterpreter ? { interpreter: resolvedInterpreter } : {}),
+      ...(launcherSha256 ? { launcherSha256 } : {}),
+      ...(!start.declaredCommand && boot?.launcherArgs?.length
+        ? { interpreterArgs: [...boot.launcherArgs] }
         : {}),
       ...(!start.declaredCommand && !boot && releaseProcess.interpreter
         ? { launch: 'command' }
@@ -59,6 +72,28 @@ export function createRuntimeGeneration(
     },
   });
   return RuntimeGenerationSchema.parse({ ...content, digest: canonicalDigest(content) });
+}
+
+/**
+ * Strictly verifies the installed launcher binary referenced by a runtime generation
+ * whenever the generation pins a `launcherSha256`.
+ */
+export async function verifyRuntimeGenerationLauncher(
+  generation: RuntimeGeneration,
+): Promise<void> {
+  const expectedSha256 = generation.boot.launcherSha256;
+  if (expectedSha256 === undefined) return;
+  const executable = generation.boot.interpreter;
+  if (executable === undefined) {
+    throw new Error(
+      `runtime-generation-launcher-missing: ${generation.sha}/${generation.process.name} pins launcherSha256 without an interpreter path`,
+    );
+  }
+  await verifyInstalledNodeRuntimeLauncher({
+    executable,
+    expectedSha256,
+    subject: `${generation.sha}/${generation.process.name}`,
+  });
 }
 
 export function assertRuntimeGeneration(
@@ -193,7 +228,9 @@ function runtimeGenerationDeclarationDigest(project: ReleaseProject): string {
               name,
               entry.boot
                 ? {
-                    launcher: entry.boot.launcher,
+                    ...(entry.boot.launcher !== undefined
+                      ? { launcher: entry.boot.launcher }
+                      : {}),
                     ...(entry.boot.launcherArgs?.length
                       ? { launcherArgs: [...entry.boot.launcherArgs] }
                       : {}),

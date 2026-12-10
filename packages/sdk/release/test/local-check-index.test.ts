@@ -8,8 +8,8 @@ import {
   streamText,
 } from '../../../../test/fixtures/run-process.ts';
 import { until } from '../../../../test/fixtures/until.ts';
-import { defineReleaseProject } from '../src/contract/project.ts';
 import { runLocalReleaseCheck } from '../src/runner/local-check.ts';
+import { boundReleaseProject } from './fixtures/bound-release-project.ts';
 import { createLoopbackDeployFixture } from './fixtures/loopback-host.ts';
 
 test('a clean review index stays byte-identical while the candidate contains dirty and untracked files', async () => {
@@ -23,7 +23,7 @@ test('a clean review index stays byte-identical while the candidate contains dir
   await writeFile(path.join(fixture.projectRoot, 'new.txt'), 'candidate-untracked\n');
   const result = await runLocalReleaseCheck({
     projectRoot: fixture.projectRoot,
-    project: defineReleaseProject({
+    project: boundReleaseProject({
       ...fixture.config.project,
       componentCommands: {
         builds: {},
@@ -61,7 +61,7 @@ for (const exit of [0, 23]) {
     const index = path.join(fixture.projectRoot, '.git/index');
     const before = await readFile(index);
     await writeFile(path.join(fixture.projectRoot, 'new.txt'), 'operator change\n');
-    const project = defineReleaseProject({
+    const project = boundReleaseProject({
       ...fixture.config.project,
       componentCommands: {
         builds: {},
@@ -148,7 +148,7 @@ test('a git status during the check that only refreshes the stat cache is not a 
   const fixture = await createLoopbackDeployFixture();
   const index = path.join(fixture.projectRoot, '.git/index');
   const before = await readFile(index);
-  const project = defineReleaseProject({
+  const project = boundReleaseProject({
     ...fixture.config.project,
     componentCommands: {
       builds: {},

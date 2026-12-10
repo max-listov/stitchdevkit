@@ -7,13 +7,14 @@ import {
   readLauncherRefusal,
 } from '../artifact/launcher-refusal.ts';
 import type { ReleaseDeployConfig } from '../contract/deploy-config.ts';
+import type { ReleaseProject } from '../contract/project.ts';
 import { runStageCommand, STAGE_COMMAND_CEILING_MS } from '../engine/command.ts';
 import type { ReleaseOptions } from '../engine/options-schema.ts';
 import { releaseNodeContextArguments } from '../runner/runner-node-context.ts';
 import { DeploymentInstallPlanChanged } from './install-contract.ts';
 
 export async function buildInstallRunner(
-  config: ReleaseDeployConfig,
+  config: ReleaseDeployConfig<ReleaseProject>,
   sha: string,
   expected: string,
 ): Promise<void> {

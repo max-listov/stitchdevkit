@@ -173,7 +173,7 @@ clean slice and loses nothing.
 3. After the cleanup the processes and log writers are checked; the reference point is written only
    after those checks.
 
-Never touched: journald, SSH/auth, the firewall, monitoring, the database, the PM2 daemon log,
+Never touched: journald, SSH/auth, the firewall, monitoring, the database,
 other vhosts, user uploads. A reset needs the owner's separate permission in the current message;
 neither "audit" nor "new epoch" implies it.
 

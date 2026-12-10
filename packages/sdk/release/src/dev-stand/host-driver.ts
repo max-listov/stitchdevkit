@@ -9,17 +9,15 @@ import {
 import { nodeTargetRoot } from '../../../src/node-target-root.ts';
 import { runTerminalCommand } from '../../../src/terminal-command.ts';
 import { parsePropertyRecords, scalarProperty } from '../foreign-text/systemctl.ts';
-import type {
-  ReleaseMemoryPm2Probe,
-  ReleaseMemorySystemdProbe,
-} from '../node/policy/release-memory-contract.ts';
+import type { ReleaseMemorySystemdProbe } from '../node/policy/release-memory-contract.ts';
 import {
   type NodeMemoryPauseSnapshot,
   readNodeMemoryPauses,
 } from '../run/node-memory-pauses.ts';
 import { lookupPosixGroup, lookupPosixPasswd } from '../system/os-identity.ts';
 import { type DevStandDeclaration, DevStandRunnerRefusal } from './contract.ts';
-import { scanPathForExecutables } from './executable.ts';
+import { hostExecutableLookup } from './executable.ts';
+import { readControlGroupListeningPorts } from './listening-ports.ts';
 import type { PosixAccessIdentity } from './ownership.ts';
 import { assertValidPosixIdentitySyntax } from './render.ts';
 
@@ -41,9 +39,16 @@ export interface DevStandSystemdUnitSnapshot {
   fragmentPath: string;
   mainPid: number | null;
   memoryCurrentBytes: number | null;
+  /** systemd's `Result` of the unit's last run (`success`, `exit-code`, `timeout`, …). */
+  result?: string;
+  /** The unit's control group under the cgroup root, whose processes are the role's. */
+  controlGroup?: string;
+  /** When the unit's start began and when it became active, on the monotonic clock in µs. */
+  inactiveExitMonotonicUs?: number;
+  activeEnterMonotonicUs?: number;
 }
 
-interface DevStandResolvedIdentity extends PosixAccessIdentity {
+export interface DevStandResolvedIdentity extends PosixAccessIdentity {
   user: string;
   group: string;
 }
@@ -81,8 +86,9 @@ export interface DevStandHostDriver {
     timeoutMs: number,
   ) => Promise<{ ok: boolean; status: number | null }>;
   readMemoryPauses: () => Promise<NodeMemoryPauseSnapshot>;
+  /** The TCP ports the processes of a unit's control group listen on. */
+  listeningPorts: (controlGroup: string) => Promise<number[]>;
   releaseMemoryJudges?: {
-    pm2?: ReleaseMemoryPm2Probe;
     systemd?: ReleaseMemorySystemdProbe;
   };
   now?: () => Date;
@@ -117,7 +123,19 @@ function parseUnitSnapshots(
     const unit = units[index];
     const record = records[index];
     if (unit === undefined || record === undefined) continue;
+    const result = scalarProperty(record, 'Result');
+    const controlGroup = scalarProperty(record, 'ControlGroup');
+    const inactiveExit = parseOptionalPositiveInt(
+      scalarProperty(record, 'InactiveExitTimestampMonotonic'),
+    );
+    const activeEnter = parseOptionalPositiveInt(
+      scalarProperty(record, 'ActiveEnterTimestampMonotonic'),
+    );
     snapshots.set(unit, {
+      ...(result ? { result } : {}),
+      ...(controlGroup ? { controlGroup } : {}),
+      ...(inactiveExit !== null ? { inactiveExitMonotonicUs: inactiveExit } : {}),
+      ...(activeEnter !== null ? { activeEnterMonotonicUs: activeEnter } : {}),
       unit,
       loadState: scalarProperty(record, 'LoadState') ?? 'unknown',
       activeState: scalarProperty(record, 'ActiveState') ?? 'unknown',
@@ -161,20 +179,10 @@ export function createDefaultDevStandHostDriver(
   const stateRoot =
     overrides.stateRoot ??
     rootedDefaultPath('var/lib/stitchdevkit/apps', DEFAULT_STATE_ROOT);
-  const which = overrides.which ?? ((name: string) => Bun.which(name));
-  const whichAll: (name: string) => readonly string[] =
-    overrides.whichAll ??
-    (overrides.which !== undefined
-      ? (name) => {
-          const found = which(name);
-          return found !== null ? [found] : [];
-        }
-      : (name) => {
-          const scanned = scanPathForExecutables(name, Bun.env.PATH);
-          if (scanned.length > 0) return scanned;
-          const found = which(name);
-          return found !== null ? [found] : [];
-        });
+  const { which, whichAll } = hostExecutableLookup({
+    ...(overrides.which !== undefined ? { which: overrides.which } : {}),
+    ...(overrides.whichAll !== undefined ? { whichAll: overrides.whichAll } : {}),
+  });
   const runSystemctl: DevStandHostDriver['runSystemctl'] =
     overrides.runSystemctl ??
     (async (args, options) =>
@@ -194,7 +202,7 @@ export function createDefaultDevStandHostDriver(
       const outcome = await runSystemctl([
         'show',
         '--no-pager',
-        '--property=Id,LoadState,ActiveState,SubState,FragmentPath,MainPID,MemoryCurrent',
+        '--property=Id,LoadState,ActiveState,SubState,FragmentPath,MainPID,MemoryCurrent,Result,ControlGroup,InactiveExitTimestampMonotonic,ActiveEnterTimestampMonotonic',
         '--',
         ...unique,
       ]);
@@ -246,6 +254,7 @@ export function createDefaultDevStandHostDriver(
           environment: 'ambient',
         })),
     showUnits,
+    listeningPorts: overrides.listeningPorts ?? readControlGroupListeningPorts,
     probeHttp:
       overrides.probeHttp ??
       (async (url, timeoutMs) => {

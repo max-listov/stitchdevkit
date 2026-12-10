@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { PASSPORT_FILE } from '../../quality/src/passport-schema.ts';
 import { resolveConsumerGateDeclaration } from '../accountability/default-gate.ts';
 import { CONSUMER_GATE_DECLARATION_PATH } from '../accountability/schemas.ts';
 import type { ReleaseOriginEvidence } from '../release-origin-contract.ts';
@@ -11,6 +12,12 @@ import {
 import { inspectGateAttestation } from './gate-attestation-state.ts';
 import type { ConsumerInstallDeclaration } from './install.ts';
 import { applyLockedConsumerUpdate } from './locked-transaction.ts';
+import { runConsumerMechanicalMigrations } from './mechanical-migrations.ts';
+import type { ConsumerMechanicalMigration } from './mechanical-migrations-schema.ts';
+import {
+  diffQualityPluginSnapshot,
+  snapshotQualityPluginDirectory,
+} from './mechanical-plugins-migration.ts';
 import {
   type ConsumerUpdateOwnerContext,
   consumerUpdateOwnerDirectory,
@@ -111,6 +118,39 @@ export async function applyConsumerUpdateWithOwner(
               staleReferences: result.staleReferences.length,
             })
           : [];
+      const followThroughRunsPlugins =
+        result.mode === 'applied' &&
+        plan.qualityPluginsCommand !== null &&
+        commands.includes(plan.qualityPluginsCommand);
+      const appliedMigrations: ConsumerMechanicalMigration[] = [];
+      if (result.mode === 'applied') {
+        if (plan.passport?.applied || plan.vocabulary?.applied) {
+          const reasons: string[] = [];
+          if (plan.passport?.applied) {
+            reasons.push(`removed retired ${plan.passport.removed}`);
+          }
+          if (plan.vocabulary?.applied) {
+            reasons.push(`declared ${plan.vocabulary.declared}`);
+          }
+          appliedMigrations.push({
+            id: 'align-passport',
+            status: 'applied',
+            files: [PASSPORT_FILE],
+            detail: reasons.join('; '),
+          });
+        }
+        appliedMigrations.push(
+          ...(await runConsumerMechanicalMigrations({
+            consumerRoot: plan.consumerRoot,
+            mode: 'apply',
+            includePassport: false,
+            includeQualityPlugins: !followThroughRunsPlugins,
+          })),
+        );
+      }
+      const pluginSnapshotBefore = followThroughRunsPlugins
+        ? await snapshotQualityPluginDirectory(plan.consumerRoot)
+        : null;
       const followThrough =
         commands.length > 0
           ? await followThroughUpdate({
@@ -120,8 +160,17 @@ export async function applyConsumerUpdateWithOwner(
               run: shellCommandRunner({ bunExecutable: lease.launch.workerExecutable }),
             })
           : null;
+      if (pluginSnapshotBefore !== null && followThrough?.status === 'completed') {
+        const pluginMigration = await diffQualityPluginSnapshot(
+          plan.consumerRoot,
+          pluginSnapshotBefore,
+        );
+        if (pluginMigration !== null) appliedMigrations.push(pluginMigration);
+      }
+      const finalResult =
+        result.mode === 'applied' ? { ...result, appliedMigrations } : result;
       return {
-        result,
+        result: finalResult,
         tag: `v${target.suite.version}`,
         staging: target.staging,
         plan,

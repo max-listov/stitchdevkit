@@ -1,5 +1,5 @@
-import { expect, test } from 'bun:test';
-import { randomUUID } from 'node:crypto';
+import { describe, expect, test } from 'bun:test';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { chmod, mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -15,14 +15,22 @@ import {
 } from '../../../../test/fixtures/run-process.ts';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { untilRead } from '../../../../test/fixtures/until.ts';
+import { runShardedBunTestInNodePlace } from '../src/node/bun-test-shards.ts';
+import type { NodeRunPlace } from '../src/node/run-place-acquire.ts';
+import { runInNodePlace } from '../src/node/run-place-command.ts';
 import { admitRun, readRunAdmissions, releaseRun } from '../src/run/admission.ts';
+import { runEnvelopeCommand } from '../src/run/envelope.ts';
 import {
   closeRunWorkloadScope,
   RunWorkloadScopeSchema,
   runWorkloadManagerCommand,
 } from '../src/run/workload/scope.ts';
+import { manualInterrupts } from './fixtures/run-interrupts.ts';
 
 const tempRoot = temporaryRoots();
+const nativeTest = testRequiring(
+  missingFrom(needs.linux(), needs.root(), needs.systemd()),
+);
 
 testRequiring(
   missingFrom(
@@ -182,3 +190,128 @@ testRequiring(missingFrom(needs.linux(), needs.root(), needs.systemd()))(
     }
   },
 );
+
+/** A place granted in a real scope of `memoryMb`, as the node would grant it. */
+function realScopePlace(memoryMb: number): Extract<NodeRunPlace, { status: 'granted' }> {
+  const unit = `devkit-run-${randomBytes(6).toString('hex')}.scope`;
+  return {
+    status: 'granted',
+    held: { unit, manager: 'system', scratchBytes: 1_024 ** 3, cpuPercent: 200 },
+    wrapper: runEnvelopeCommand(
+      { memoryMb, cpuPercent: 200, scratchMb: 1_024 },
+      { unit, manager: 'system', runtimeMaxSeconds: 240 },
+    ),
+    memoryMb,
+    release: async () => {},
+  };
+}
+
+/** A program that takes memory until the kernel stops it. */
+const ALLOCATE = [
+  'const kept = [];',
+  'for (;;) {',
+  '  kept.push(Buffer.alloc(8 * 1024 * 1024, 1));',
+  '  await Bun.sleep(5);',
+  '}',
+].join('\n');
+
+/*
+ * Which code a run killed for memory ends with is a race, not a fact: 143 when systemd stops the
+ * scope (`OOMPolicy=stop`) before the run's own process has ended, 137 when that process reports
+ * the killed child first. Both were measured on this test. The fact is the kill, which systemd
+ * writes to the unit's journal and `run-memory-exceeded:` is read from, so that is what these
+ * tests hold the run to, beside a failure that is not memory and must not be called memory.
+ */
+const KILLED_FOR_MEMORY = [137, 143];
+
+describe('a run the kernel killed for memory', () => {
+  nativeTest(
+    'says run-memory-exceeded with its scope, peak and envelope; a failure for another reason does not',
+    async () => {
+      const root = await tempRoot('oom-run-');
+      const allocate = path.join(root, 'allocate.ts');
+      await writeFile(allocate, ALLOCATE);
+      /* The kernel kills the allocating child; systemd stops the shell that is still waiting. */
+      const survivor = `${process.execPath} ${allocate} & sleep 120; wait`;
+      const run = async (argv: [string, ...string[]]) => {
+        const place = realScopePlace(128);
+        const lines: string[] = [];
+        const outcome = await runInNodePlace({
+          label: 'oom-run',
+          argv,
+          report: (line) => lines.push(line),
+          deps: {
+            held: () => null,
+            disk: null,
+            interrupts: manualInterrupts(),
+            take: async () => place,
+            scopeMemory: {},
+          },
+        });
+        return { outcome, lines, unit: place.held?.unit ?? '' };
+      };
+
+      const killed = await run(['/bin/sh', '-c', survivor]);
+      expect(killed.outcome.status).toBe('ran');
+      expect(KILLED_FOR_MEMORY).toContain(
+        killed.outcome.status === 'ran' ? killed.outcome.exitCode : -1,
+      );
+      const refusal = killed.lines.find((line) =>
+        line.startsWith('run-memory-exceeded:'),
+      );
+      expect(refusal).toContain(killed.unit);
+      expect(refusal).toContain('(oom-kill)');
+      expect(refusal).toContain('envelope 128 MiB');
+      expect(refusal).toMatch(/peak (\d+ MiB|at the envelope)/u);
+
+      const failed = await run(['/bin/sh', '-c', 'exit 3']);
+      expect(failed.outcome).toEqual({ status: 'ran', exitCode: 3 });
+      expect(failed.lines.some((line) => line.includes('run-memory-exceeded'))).toBe(
+        false,
+      );
+    },
+  );
+
+  nativeTest(
+    'says it when one of the shards is the process the kernel killed',
+    async () => {
+      const root = await tempRoot('oom-shards-');
+      await writeFile(
+        path.join(root, 'grows.test.ts'),
+        `import { test } from 'bun:test';\ntest('grows', async () => {\n${ALLOCATE}\n}, 200_000);\n`,
+      );
+      await writeFile(
+        path.join(root, 'small.test.ts'),
+        `import { expect, test } from 'bun:test';\ntest('small', () => expect(1).toBe(1));\n`,
+      );
+      const place = realScopePlace(512);
+      const lines: string[] = [];
+      const outcome = await runShardedBunTestInNodePlace({
+        label: 'oom-shards',
+        kind: 'test',
+        shards: 2,
+        argv: ['bun', 'test', '--timeout', '200000', '.'],
+        cwd: root,
+        runtimeMaxSeconds: 240,
+        report: (line) => lines.push(line),
+        deps: {
+          held: () => null,
+          heldQueue: async () => null,
+          disk: null,
+          interrupts: manualInterrupts(),
+          take: async () => place,
+          scopeMemory: {},
+        },
+      });
+      expect(outcome.status).toBe('ran');
+      expect(KILLED_FOR_MEMORY).toContain(
+        outcome.status === 'ran' ? outcome.exitCode : -1,
+      );
+      const refusal = lines.find((line) => line.startsWith('run-memory-exceeded:'));
+      expect(refusal).toContain(place.held?.unit ?? 'missing');
+      expect(refusal).toContain('(oom-kill)');
+      expect(refusal).toContain('envelope 512 MiB');
+      expect(refusal).toMatch(/peak (\d+ MiB|at the envelope)/u);
+    },
+  );
+});

@@ -1,5 +1,6 @@
 import type { ReleaseDeployConfig } from '../contract/deploy-config.ts';
 import { resolveReleaseObservationIdentity } from '../contract/observation.ts';
+import type { RepositoryReleaseProject } from '../contract/project.ts';
 import {
   runStageCommand,
   STAGE_OUTPUT_MAX_BYTES,
@@ -19,7 +20,9 @@ import {
 import { inspectStaticSiteProducer } from './static-site-producer-readiness.ts';
 
 /** The names the passport places this deployment's site on. */
-export function declaredSiteDomains(config: ReleaseDeployConfig): string[] {
+export function declaredSiteDomains(
+  config: ReleaseDeployConfig<RepositoryReleaseProject>,
+): string[] {
   const environment = resolveReleaseObservationIdentity(config.project)?.environment;
   const targets = new Set(
     (config.project.runtimeManifest?.targets ?? [])

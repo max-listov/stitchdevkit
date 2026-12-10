@@ -15,8 +15,9 @@ import {
   NODE_RUN_ENVELOPE_FILE,
   nodeRunAdmission,
 } from '../src/node/run-policy.ts';
-import { admitRun, readRunAdmissions, runAdmissionsFile } from '../src/run/admission.ts';
+import { admitRun, readRunAdmissions } from '../src/run/admission.ts';
 import { enterRunQueue, runQueueFile } from '../src/run/admission-queue.ts';
+import { runAdmissionsFile } from '../src/run/admission-registry.ts';
 import { RunBudgetSchema, resolveRunEnvelope } from '../src/run/envelope.ts';
 import { readRunPlaceRecord, readRunWaiterMeta } from '../src/run/run-place-record.ts';
 import { RunScopeUnitSchema, RunWorkloadScopeSchema } from '../src/run/workload/scope.ts';

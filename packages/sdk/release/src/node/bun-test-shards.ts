@@ -1,30 +1,41 @@
 import { realpath } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { cgroupMemoryLimitMb } from '../../../src/cgroup-memory-limit.ts';
 import {
   ambientEnvironmentWithoutInspector,
   type CommandEnvironment,
   declaredEnvironment,
   runFiniteCommand,
-  signalExitStatus,
 } from '../../../src/command.ts';
 import { mkdirExactMode } from '../../../src/exact-mode-directory.ts';
 import { acquireRunScratch } from '../../../src/run-scratch.ts';
 import { runScratchRoot, takeRunScratchRoot } from '../../../src/run-scratch-root.ts';
 import { TerminalCommandSignal } from '../../../src/terminal-command.ts';
-import { WAVE_CONCURRENCY_ENV } from '../../../src/wave-runner.ts';
+import { parseBunTestSummary } from '../foreign-text/bun-test.ts';
+import { countBunTestFiles } from './bun-test-files.ts';
 import {
-  formatBunTestFailureTail,
-  type ParsedBunTestSummary,
-  parseBunTestSummary,
-} from '../foreign-text/bun-test.ts';
+  boundRequestedShards,
+  describeAutoShardDecision,
+  resolveAutoShardCount,
+  shardMemoryNeed,
+} from './bun-test-shard-count.ts';
+import {
+  readShardMemoryProfile,
+  sampleShardMemory,
+  shardMemoryProfilePath,
+} from './bun-test-shard-memory.ts';
+import {
+  createStderrTail,
+  type ShardResult,
+  summarizeShards,
+} from './bun-test-shard-results.ts';
 import {
   mergeBunTestTimingsCache,
   readValidBunTestTimings,
   resolveBunTestTimingsCachePath,
 } from './bun-test-timings.ts';
 import type { HeldNodeRun } from './held-run.ts';
+import { withRunCompilerPlaces } from './run-compiler-places.ts';
 import {
   NodeRunInterruptedError,
   runPlaceEnvironment,
@@ -37,11 +48,9 @@ import {
   type ShardCountSpec,
 } from './run-place-args.ts';
 import { runNodeRunCommand } from './run-place-command.ts';
-import { readNodeRunQueuePolicy } from './run-queue-policy.ts';
 import { buildScopeReentryArgv } from './run-scope-reentry.ts';
 
-const [SHARD_MEMORY_MB, AUTO_SHARD_CAP, STOP_GRACE_MS, DRAIN_MS] = [384, 8, 5_000, 5_000];
-const [STDERR_HEAD, STDERR_TAIL] = [4_096, 65_536];
+const [STOP_GRACE_MS, DRAIN_MS] = [5_000, 5_000];
 const SIGNALS: readonly NodeJS.Signals[] = ['SIGINT', 'SIGTERM', 'SIGHUP'];
 const SHARD_SCRATCH_PREFIX = 's';
 const SHORT_SCRATCH_ROOT_PREFIX = 'dk';
@@ -104,160 +113,8 @@ export async function resolveShardScratchBase(
   });
 }
 
-export interface AutoShardBudgetInput {
-  readonly cpuPercent: number | null;
-  readonly memoryLimitMb: number | null;
-  readonly availableParallelism: number;
-  readonly concurrentRuns: number;
-  readonly waveConcurrency: number;
-}
-
-interface ShardResult {
-  readonly index: number;
-  readonly durationMs: number;
-  readonly exitCode: number | null;
-  readonly signal: string | null;
-  readonly timingsFile: string | null;
-  readonly summary: ParsedBunTestSummary;
-  readonly captured: string;
-}
-
-/** Pure shard-count decision for `--shards auto`, bounded by CPU, cgroup memory and concurrency. */
-export function computeAutoShardCount(input: AutoShardBudgetInput): number {
-  const wave = Math.max(1, Math.floor(input.waveConcurrency));
-  const runs = Math.max(1, Math.floor(input.concurrentRuns));
-  const halfCores = Math.max(1, Math.floor(input.availableParallelism * 0.5));
-  const base =
-    input.memoryLimitMb !== null || input.cpuPercent !== null
-      ? Math.max(
-          1,
-          Math.min(
-            input.cpuPercent !== null
-              ? Math.max(1, Math.floor(input.cpuPercent / 100))
-              : halfCores,
-            input.memoryLimitMb !== null
-              ? Math.max(1, Math.floor(input.memoryLimitMb / SHARD_MEMORY_MB))
-              : AUTO_SHARD_CAP,
-          ),
-        )
-      : Math.max(1, Math.floor(Math.min(halfCores, AUTO_SHARD_CAP) / runs));
-  return Math.min(AUTO_SHARD_CAP, Math.max(1, Math.floor(base / wave)));
-}
-
-/** Resolve `--shards auto` from cgroup limits, held scope budget, queue policy and wave concurrency. */
-export async function resolveAutoShardCount(input: {
-  held?: HeldNodeRun | null;
-  requestedMemoryMb?: number;
-  grantedMemoryMb?: number | null;
-  environment?: Readonly<Record<string, string | undefined>>;
-  profileFile?: string;
-  availableParallelism?: number;
-  readCgroupMemoryLimitMb?: () => Promise<number | null>;
-  readQueuePolicy?: typeof readNodeRunQueuePolicy;
-}): Promise<number> {
-  const env = input.environment ?? Bun.env;
-  const cgroupMb = await (input.readCgroupMemoryLimitMb ?? cgroupMemoryLimitMb)();
-  const limits = [input.requestedMemoryMb, input.grantedMemoryMb, cgroupMb].filter(
-    (v): v is number => v !== null && v !== undefined && Number.isFinite(v) && v > 0,
-  );
-  const memoryLimitMb = limits.length > 0 ? Math.min(...limits) : null;
-  const cpuPercent = input.held?.cpuPercent ?? null;
-  // tolerates: absent or unreadable queue policy falls back to single-run shard sizing.
-  const queue =
-    memoryLimitMb === null && cpuPercent === null
-      ? await (input.readQueuePolicy ?? readNodeRunQueuePolicy)({
-          profileFile: input.profileFile,
-          environment: env,
-        }).catch(() => null)
-      : null;
-  const rawWave = env[WAVE_CONCURRENCY_ENV]?.trim() ?? '';
-  return computeAutoShardCount({
-    cpuPercent,
-    memoryLimitMb,
-    availableParallelism: input.availableParallelism ?? os.availableParallelism(),
-    concurrentRuns: queue?.concurrentRuns ?? 1,
-    waveConcurrency: /^[1-9]\d*$/u.test(rawWave) ? Number(rawWave) : 1,
-  });
-}
-
-function createStderrTail() {
-  const decoder = new TextDecoder('utf-8', { fatal: false });
-  let [head, tail, truncated] = ['', '', false];
-  const append = (chunk: string) => {
-    if (head.length < STDERR_HEAD) head += chunk.slice(0, STDERR_HEAD - head.length);
-    tail += chunk;
-    if (tail.length > STDERR_TAIL) {
-      tail = tail.slice(-STDERR_TAIL);
-      truncated = true;
-    }
-  };
-  return {
-    push: (bytes: Uint8Array) => append(decoder.decode(bytes, { stream: true })),
-    finish: () => {
-      const rest = decoder.decode();
-      if (rest.length > 0) append(rest);
-      return truncated ? `${head}\n${tail}` : tail;
-    },
-  };
-}
-
-const isSummaryValid = (s: ParsedBunTestSummary, allowEmpty: boolean): boolean =>
-  s.hasSummary || (allowEmpty && s.noTestsFound && s.totalFiles === null);
-
-function summarizeShards(
-  results: readonly ShardResult[],
-  shardCount: number,
-  wallMs: number,
-  passWithNoTests: boolean,
-  report: (line: string) => void,
-): number {
-  let [pass, fail, skip, todo, errors, files, sumMs] = [0, 0, 0, 0, 0, 0, 0];
-  let [sigCode, firstNonZero]: [number | null, number | null] = [null, null];
-  let badSummary = false;
-  for (const s of results) {
-    sumMs += s.durationMs;
-    pass += s.summary.pass;
-    fail += s.summary.fail;
-    skip += s.summary.skip;
-    todo += s.summary.todo;
-    errors += s.summary.errors;
-    if (s.summary.filesRan !== null) files += s.summary.filesRan;
-    if (s.signal !== null) {
-      sigCode ??= signalExitStatus(s.signal);
-      if (shardCount > 1)
-        report(`→ shard ${s.index}/${shardCount} terminated by ${s.signal}`);
-    } else if (s.exitCode !== 0) {
-      firstNonZero ??= s.exitCode ?? 1;
-      if (shardCount > 1)
-        report(`→ shard ${s.index}/${shardCount} failed (exit ${s.exitCode ?? 1})`);
-    } else if (!isSummaryValid(s.summary, passWithNoTests)) {
-      badSummary = true;
-      report(`→ shard ${s.index}/${shardCount} exited 0 without a bun test summary`);
-      const tail = formatBunTestFailureTail(s.captured);
-      if (tail.length > 0) report(tail);
-    }
-  }
-  const zeroFiles =
-    sigCode === null &&
-    firstNonZero === null &&
-    !badSummary &&
-    files === 0 &&
-    !passWithNoTests;
-  if (zeroFiles)
-    report('→ devkit-run shards: matched 0 test files (pass --pass-with-no-tests)');
-  if (shardCount > 1) {
-    const extra = `${todo > 0 ? `, ${todo} todo` : ''}${errors > 0 ? `, ${errors} errors` : ''}`;
-    report(
-      `devkit-run shards: ${shardCount} shards, ${files} files, ${pass} pass, ${fail} fail, ${skip} skip${extra}, wall ${(wallMs / 1000).toFixed(1)}s (sum ${(sumMs / 1000).toFixed(1)}s)`,
-    );
-  }
-  if (sigCode !== null) return sigCode;
-  if (firstNonZero !== null) return firstNonZero;
-  return badSummary || zeroFiles || fail > 0 || errors > 0 ? 1 : 0;
-}
-
-/** Run `bun test` across `N` concurrent isolated shards inside one scratch root and signal group. */
-export async function runShardedBunTest(input: {
+/** What a sharded `bun test` run is given. */
+export interface ShardedBunTestInput {
   argv: readonly [string, ...string[]];
   shards: ShardCountSpec;
   cwd?: string;
@@ -265,22 +122,72 @@ export async function runShardedBunTest(input: {
   held?: HeldNodeRun | null;
   requestedMemoryMb?: number;
   grantedMemoryMb?: number | null;
+  /** What one shard weighs, declared, for `--shards auto`. */
+  shardMemoryMb?: number;
   profileFile?: string;
   signal?: AbortSignal;
   onStart?: () => void;
   report?: (line: string) => void;
   writeStdout?: (bytes: Uint8Array) => void;
   writeStderr?: (bytes: Uint8Array) => void;
-}): Promise<number> {
+  /** What one compiler place weighs, declared; measured by the last run otherwise. */
+  compilerMemoryMb?: number;
+}
+
+/** Run `bun test` across `N` concurrent isolated shards inside one scratch root and signal group. */
+export async function runShardedBunTest(input: ShardedBunTestInput): Promise<number> {
+  const memory = [input.requestedMemoryMb, input.grantedMemoryMb].filter(
+    (mb): mb is number => mb !== undefined && mb !== null,
+  );
+  return withRunCompilerPlaces(
+    {
+      environment: input.environment === 'ambient' ? Bun.env : input.environment.declared,
+      cwd: input.cwd ?? process.cwd(),
+      argv: input.argv,
+      memoryMb: memory.length > 0 ? Math.min(...memory) : null,
+      declaredMb: input.compilerMemoryMb,
+      report: input.report ?? ((line: string) => console.error(line)),
+    },
+    /* The shards share the run's compiler places, as the gate's workers share the gate's. */
+    (compilerPlaces) => runShards({ ...input, compilerPlaces }),
+  );
+}
+
+async function runShards(
+  input: ShardedBunTestInput & { compilerPlaces: Record<string, string> },
+): Promise<number> {
   const cwd = input.cwd ?? process.cwd();
   const report = input.report ?? ((line: string) => console.error(line));
   const writeOut = input.writeStdout ?? ((b: Uint8Array) => void process.stdout.write(b));
   const writeErr = input.writeStderr ?? ((b: Uint8Array) => void process.stderr.write(b));
   const envRec = input.environment === 'ambient' ? Bun.env : input.environment.declared;
-  const shardCount =
-    typeof input.shards === 'number'
-      ? input.shards
-      : await resolveAutoShardCount({ ...input, environment: envRec });
+  /* An explicit count of one asks for no timings, so a cache that cannot be used is not said. */
+  const timingsCache = await resolveBunTestTimingsCachePath({
+    cwd,
+    environment: envRec,
+    ...(input.shards === 1 ? {} : { report }),
+  });
+  const memoryProfile =
+    timingsCache === null ? null : shardMemoryProfilePath(timingsCache, input.argv);
+  const testFiles =
+    input.shards === 1 ? null : await countBunTestFiles({ argv: input.argv, cwd });
+  let shardCount: number;
+  if (typeof input.shards === 'number') {
+    const bounded = boundRequestedShards(input.shards, testFiles);
+    if (bounded !== null) report(bounded.line);
+    shardCount = bounded?.shards ?? input.shards;
+  } else {
+    const profile =
+      memoryProfile === null ? null : await readShardMemoryProfile(memoryProfile, report);
+    const decision = await resolveAutoShardCount({
+      ...input,
+      environment: envRec,
+      shardMemory: shardMemoryNeed({ declaredMb: input.shardMemoryMb, profile }),
+      testFiles,
+    });
+    report(describeAutoShardDecision(decision));
+    shardCount = decision.shards;
+  }
   const ending = new AbortController();
   let receivedSignal: NodeJS.Signals | null = null;
   const onSignal = (s: NodeJS.Signals) => {
@@ -292,6 +199,7 @@ export async function runShardedBunTest(input: {
     ? AbortSignal.any([input.signal, ending.signal])
     : ending.signal;
   let scratch: Awaited<ReturnType<typeof acquireRunScratch>> | null = null;
+  let sampler: ReturnType<typeof sampleShardMemory> | null = null;
   try {
     const scratchBase = await resolveShardScratchBase({ environment: envRec });
     scratch = await acquireRunScratch({
@@ -302,10 +210,7 @@ export async function runShardedBunTest(input: {
     });
     const root = scratch.root;
     const passWithNoTests = hasPassWithNoTestsFlag(input.argv);
-    const cachePath =
-      shardCount > 1
-        ? await resolveBunTestTimingsCachePath({ cwd, environment: envRec, report })
-        : null;
+    const cachePath = shardCount > 1 ? timingsCache : null;
     const validCache =
       cachePath && (await readValidBunTestTimings(cachePath, { report }))
         ? cachePath
@@ -316,7 +221,10 @@ export async function runShardedBunTest(input: {
       await mkdirExactMode(shardTmp, { mode: 0o700, recursive: true });
       shardTemps.push(shardTmp);
     }
+    const places = input.compilerPlaces;
     input.onStart?.();
+    sampler = sampleShardMemory({ shards: shardCount, file: memoryProfile, report });
+    const memory = sampler;
     const wallStart = performance.now();
     const settled = await Promise.allSettled(
       Array.from({ length: shardCount }, async (_, i): Promise<ShardResult> => {
@@ -338,7 +246,7 @@ export async function runShardedBunTest(input: {
                 ...(timingsFile ? ['--update-timings'] : []),
                 ...input.argv.slice(2),
               ];
-        const tmp = { TMPDIR: shardTmp, TEMP: shardTmp, TMP: shardTmp };
+        const tmp = { TMPDIR: shardTmp, TEMP: shardTmp, TMP: shardTmp, ...places };
         const environment =
           input.environment === 'ambient'
             ? ambientEnvironmentWithoutInspector(tmp)
@@ -354,6 +262,7 @@ export async function runShardedBunTest(input: {
           stop: { target: 'group', graceMs: STOP_GRACE_MS },
           drainTimeoutMs: DRAIN_MS,
           signal: sig,
+          onLeaderStarted: ({ pid }) => memory.track(index, pid),
           output: {
             stream: (bytes, ch) => {
               if (ch === 'stdout') writeOut(bytes);
@@ -364,6 +273,7 @@ export async function runShardedBunTest(input: {
             },
           },
         });
+        memory.untrack(index);
         const captured = tail.finish();
         return {
           index,
@@ -387,6 +297,7 @@ export async function runShardedBunTest(input: {
       if (e.status === 'rejected') throw e.reason;
       return e.value;
     });
+    await sampler.finish(true);
     if (cachePath !== null) {
       const okFiles = results.flatMap((s) =>
         s.exitCode === 0 &&
@@ -410,6 +321,8 @@ export async function runShardedBunTest(input: {
     );
   } finally {
     try {
+      /* A run that did not reach its results leaves its peaks marked unfinished. */
+      await sampler?.finish(false);
       await scratch?.release();
     } finally {
       for (const s of SIGNALS) process.off(s, onSignal);
@@ -452,6 +365,12 @@ export async function runShardedBunTestInNodePlace(
         held,
         requestedMemoryMb: input.memoryMb,
         grantedMemoryMb: mem,
+        ...(input.shardMemoryMb === undefined
+          ? {}
+          : { shardMemoryMb: input.shardMemoryMb }),
+        ...(input.compilerMemoryMb === undefined
+          ? {}
+          : { compilerMemoryMb: input.compilerMemoryMb }),
         profileFile: input.deps?.profileFile,
         signal: sig,
         ...(input.onStart === undefined ? {} : { onStart: input.onStart }),
@@ -468,6 +387,7 @@ export async function runShardedBunTestInNodePlace(
     ...(input.wait ? { wait: input.wait } : {}),
     report: input.report,
     ...(input.deps ? { deps: input.deps } : {}),
+    failed: (exitCode: number) => exitCode !== 0,
     inside: (held) =>
       runShards(
         runPlaceEnvironment(held, {}, input.deps?.ambientEnvironment),

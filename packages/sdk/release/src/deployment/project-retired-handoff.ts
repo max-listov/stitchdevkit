@@ -1,6 +1,8 @@
 import { resolveReleaseObservationIdentity } from '../contract/observation.ts';
-import type { ReleaseProject } from '../contract/project.ts';
-import { releaseRuntimeRoot } from '../contract/project-schema.ts';
+import type {
+  ReachableReleaseProject,
+  RepositoryReleaseProject,
+} from '../contract/project.ts';
 import {
   probeRetiredDeploymentHandoff,
   RETIRED_DEPLOYMENT_HANDOFF_ENV,
@@ -13,18 +15,32 @@ import {
  * Target mode for probing a verified retired-deployment handoff on behalf of a `ReleaseProject`.
  */
 export type ProjectRetiredHandoffTarget =
-  | 'ssh'
   | 'local'
   | {
       readonly mode: 'ssh';
-      readonly sshHost?: string;
+      /** The node's facts this probe reads: the gates themselves read none. */
+      readonly sshHost: string;
       readonly sshAgent?: 'allowed' | 'none';
       readonly remoteCommand?: string;
+      readonly runtimeRoot?: string;
     }
   | {
       readonly mode: 'local';
       readonly localLocation?: RetiredHandoffLocalLocation;
+      readonly runtimeRoot?: string;
     };
+
+/** The probe of the node a bound project is released to, with the facts it reads. */
+export function sshRetiredHandoffTarget(
+  project: ReachableReleaseProject,
+): ProjectRetiredHandoffTarget {
+  return {
+    mode: 'ssh',
+    sshHost: project.sshHost,
+    ...(project.sshAgent ? { sshAgent: project.sshAgent } : {}),
+    ...(project.runtimeRoot ? { runtimeRoot: project.runtimeRoot } : {}),
+  };
+}
 
 /**
  * Probe the target node for a verified retired-deployment handoff matching `project`.
@@ -34,15 +50,16 @@ export type ProjectRetiredHandoffTarget =
  * node corruption.
  */
 export async function probeProjectRetiredDeploymentHandoff(input: {
-  readonly project: ReleaseProject;
+  readonly project: RepositoryReleaseProject;
   readonly target: ProjectRetiredHandoffTarget;
   readonly signal?: AbortSignal;
 }): Promise<RetiredDeploymentHandoff | null> {
   const identity = resolveReleaseObservationIdentity(input.project);
   if (!identity) return null;
-  const runtimeRoot = input.project.runtimeRoot
-    ? releaseRuntimeRoot(input.project)
-    : null;
+  const runtimeRoot =
+    typeof input.target === 'object' && input.target.runtimeRoot
+      ? input.target.runtimeRoot
+      : null;
   if (
     input.target === 'local' ||
     (typeof input.target === 'object' && input.target.mode === 'local')
@@ -59,16 +76,7 @@ export async function probeProjectRetiredDeploymentHandoff(input: {
       ...(input.signal ? { signal: input.signal } : {}),
     });
   }
-  const sshHost =
-    typeof input.target === 'object' && input.target.sshHost
-      ? input.target.sshHost
-      : input.project.sshHost;
-  const sshAgent =
-    typeof input.target === 'object' && input.target.sshAgent
-      ? input.target.sshAgent
-      : input.project.sshAgent;
-  const remoteCommand =
-    typeof input.target === 'object' ? input.target.remoteCommand : undefined;
+  const { sshHost, sshAgent, remoteCommand } = input.target;
   return probeRetiredDeploymentHandoff({
     identity,
     runtimeRoot,
@@ -88,7 +96,7 @@ export async function probeProjectRetiredDeploymentHandoff(input: {
  */
 export async function withProjectRetiredHandoff<T>(
   input: {
-    readonly project: ReleaseProject;
+    readonly project: RepositoryReleaseProject;
     readonly projectRoot: string;
     readonly env?: Record<string, string | undefined>;
     readonly target?: ProjectRetiredHandoffTarget;

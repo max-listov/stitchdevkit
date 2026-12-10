@@ -27,6 +27,7 @@ export async function bindPreparedRelease(
     project: options.project,
     ...readReleasePassportFacts(layout.releaseRoot),
     issuedPorts: options.nodeIssuedPorts,
+    standbyPorts: options.nodeIssuedStandbyPorts,
     previousSha: (await readReleaseMetadata(layout)).previousSha,
   });
 }

@@ -1,7 +1,4 @@
-import { open } from 'node:fs/promises';
 import path from 'node:path';
-import { orNullWhenAbsent } from '../../../src/index.ts';
-import type { ReleaseProcessContext } from '../contract/adapters.ts';
 import type {
   ReleaseProcessBinding,
   ReleaseProcessSnapshot,
@@ -72,34 +69,5 @@ export function assertSnapshotBinding(
     throw new Error(
       `Process binding mismatch: ${name} observed ${differences.join('; ')}`,
     );
-  }
-}
-
-const ERROR_LOG_TAIL_BYTES = 2_048;
-
-/**
- * The last lines a process wrote to its error log. A process PM2 reports `errored` after
- * activation crashed on start, and its reason is the last thing it wrote there; a refusal
- * that says only `errored` sends the operator to the host to find it.
- */
-export async function errorLogTail(
-  context: ReleaseProcessContext,
-  name: string,
-): Promise<string | null> {
-  const declared = context.project.processes.find((entry) => entry.name === name);
-  if (!declared) return null;
-  const file = path.join(context.stateRoot, declared.logs.error);
-  const handle = await orNullWhenAbsent(() => open(file, 'r'));
-  if (!handle) return null;
-  try {
-    const { size } = await handle.stat();
-    const length = Math.min(size, ERROR_LOG_TAIL_BYTES);
-    const buffer = Buffer.alloc(length);
-    await handle.read(buffer, 0, length, size - length);
-    const lines = buffer.toString('utf8').trimEnd().split('\n');
-    const tail = (size > length ? lines.slice(1) : lines).slice(-8).join('\n').trim();
-    return tail === '' ? null : tail;
-  } finally {
-    await handle.close();
   }
 }

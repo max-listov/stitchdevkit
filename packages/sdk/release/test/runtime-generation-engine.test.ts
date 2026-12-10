@@ -8,7 +8,6 @@ import type {
   SystemdSupervisorDriver,
   SystemdUnitObservation,
 } from '../src/adapters/systemd-host-driver.ts';
-import { defineReleaseProject } from '../src/contract/project.ts';
 import { createReleaseLayout, getActiveReleaseSha } from '../src/engine/layout.ts';
 import { readReleaseMetadata } from '../src/engine/metadata.ts';
 import { ReleaseOptionsSchema } from '../src/engine/options-schema.ts';
@@ -23,6 +22,7 @@ import type { RuntimeGeneration } from '../src/runtime/generation-contract.ts';
 import { readRuntimeGeneration } from '../src/runtime/generation-read.ts';
 import { readProductionRuntimeManifest } from '../src/runtime/manifest.ts';
 import { readActiveRuntimeManifestSet } from '../src/runtime/manifest-registry.ts';
+import { boundReleaseProject } from './fixtures/bound-release-project.ts';
 import { createReleaseFixture } from './project-fixture.ts';
 
 /** Real engine and filesystem; only systemd host actions are a disposable deterministic driver. */
@@ -116,7 +116,7 @@ test('full engine preserves prior environment and boot after candidate activatio
   });
   const firstProcess = fixture.project.processes[0];
   if (!firstProcess) throw new Error('Fixture process missing');
-  const common = defineReleaseProject({
+  const common = boundReleaseProject({
     ...fixture.project,
     database: undefined,
     processSupervisor: supervisor,
@@ -148,7 +148,7 @@ test('full engine preserves prior environment and boot after candidate activatio
       routes: [],
     },
   });
-  const oldProject = defineReleaseProject({
+  const oldProject = boundReleaseProject({
     ...common,
     processes: [{ ...firstProcess, args: ['--old'], statePathsEnv: {} }],
   });
@@ -191,7 +191,7 @@ test('full engine preserves prior environment and boot after candidate activatio
   const newSha = await git(fixture.publisherRoot, 'rev-parse', 'HEAD');
   const newCache = path.join(firstLayout.stateRoot, 'build-cache/native');
   let refuse = true;
-  const newProject = defineReleaseProject({
+  const newProject = boundReleaseProject({
     ...common,
     processes: [
       { ...firstProcess, args: ['--new'], statePathsEnv: { NEW_CACHE: newCache } },

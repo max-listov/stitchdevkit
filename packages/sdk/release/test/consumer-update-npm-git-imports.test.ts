@@ -132,7 +132,7 @@ describe('devkit consumer-update npm backup isolation in Git repositories', () =
     });
     const profile: HostAppsProfile = {
       schema: 'host-apps-profile/v1',
-      mode: 'pm2',
+      mode: 'systemd',
       nodeId: 'test-node',
       environment: 'development',
       stateRoot,

@@ -98,6 +98,9 @@ function judgeWorkerResult(
     throw new ConsumerUpdateWorkerRefusal('result-suite-mismatch');
   if (outcome.mode !== (request.check ? 'dry-run' : 'applied'))
     throw new ConsumerUpdateWorkerRefusal('result-mode-mismatch');
+  if (outcome.appliedMigrations.length > 0) {
+    run.appliedMigrations = outcome.appliedMigrations;
+  }
   if (
     exitCode === ACTION_REQUIRED_EXIT &&
     outcome.mode === 'applied' &&

@@ -17,7 +17,7 @@ describe('devkit-dev CLI discovery, help, and explain --json', () => {
     const helpResult = await runProcess(['bun', CLI_ENTRY, '--help'], WORKSPACE_ROOT);
     expect(helpResult.exitCode).toBe(0);
     expect(helpResult.stdout).toContain(
-      'Usage: devkit-dev <explain|apply|up|down|restart|status|logs|remove> [options]',
+      'Usage: devkit-dev <explain|apply|up|down|restart|status|ready|ports|graph|logs|remove> [options]',
     );
 
     const missingResult = await runProcess(['bun', CLI_ENTRY], WORKSPACE_ROOT);

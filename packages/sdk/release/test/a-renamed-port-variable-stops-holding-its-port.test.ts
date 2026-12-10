@@ -1,9 +1,15 @@
 import { expect, test } from 'bun:test';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import type { ReleaseObservationIdentity } from '../src/contract/observation.ts';
-import { readDeploymentReservations } from '../src/deployment/reservation-registry.ts';
+import {
+  DEFAULT_RESERVATION_RANGE,
+  DeploymentReservationRegistrySchema,
+} from '../src/deployment/reservation-contract.ts';
+import {
+  readDeploymentReservations,
+  writeDeploymentReservationRegistryUnderLock,
+} from '../src/deployment/reservation-registry.ts';
 import { releaseUndeclaredReservations } from '../src/deployment/reservation-release.ts';
-import { importDeploymentReservation } from '../src/deployment/reservations.ts';
 
 const tempRoot = temporaryRoots();
 const identity: ReleaseObservationIdentity = {
@@ -15,20 +21,33 @@ const identity: ReleaseObservationIdentity = {
 
 test('a name the deployment stopped declaring releases its record; a port still held stays taken', async () => {
   const stateRoot = await tempRoot('undeclared-reservations-');
-  const file = async (variable: string, port: number) => {
-    const outcome = await importDeploymentReservation({
-      stateRoot,
-      identity,
-      variable,
-      port,
-    });
-    if (outcome.status !== 'imported') throw new Error(`${variable}: ${outcome.status}`);
-  };
-  /* Renamed on the same port: the new name and the old one hold 3220 together. */
-  await file('BACKEND_PORT', 3220);
-  await file('LEGACY_BACKEND_PORT', 3220);
-  /* A name with its own port, no longer read either. */
-  await file('METRICS_PORT', 3230);
+  const assignedAt = '2026-10-07T07:00:00.000Z';
+  const entry = (variable: string, port: number) => ({
+    identity,
+    variable,
+    port,
+    assignedAt,
+    probe: { outcome: 'not-probed', observedAt: assignedAt },
+  });
+  /*
+   * Legacy registry state where a renamed variable and its successor still hold 3220 together
+   * (new imports refuse two variables on one port, but older registries can carry both), plus a
+   * third name with its own port that is no longer declared.
+   */
+  await writeDeploymentReservationRegistryUnderLock(
+    stateRoot,
+    DeploymentReservationRegistrySchema.parse({
+      schema: 'deployment-reservations/v1',
+      revision: 3,
+      range: DEFAULT_RESERVATION_RANGE,
+      reservations: [
+        entry('BACKEND_PORT', 3220),
+        entry('LEGACY_BACKEND_PORT', 3220),
+        entry('METRICS_PORT', 3230),
+      ],
+      quarantined: [],
+    }),
+  );
   const released = await releaseUndeclaredReservations({
     stateRoot,
     identity,

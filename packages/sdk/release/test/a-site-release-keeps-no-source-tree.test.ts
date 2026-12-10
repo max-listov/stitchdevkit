@@ -13,7 +13,7 @@ import {
   releaseTreeRequirements,
   sparseReleaseTree,
 } from '../src/engine/release-tree.ts';
-import { defineStaticSiteRelease } from '../src/static-site/static-site-release.ts';
+import { boundStaticSiteRelease } from './fixtures/bound-release-project.ts';
 import { runRelease } from './fixtures/release-without-pm2.ts';
 import { staticSiteArtifactFor, staticSiteFixture } from './fixtures/static-site.ts';
 import { createReleaseFixture } from './project-fixture.ts';
@@ -144,7 +144,7 @@ test('a release that runs a process, or builds on the node, keeps the whole tree
 });
 
 test('the tree a site needs on the node is its manifest and lockfile, and nothing under scripts/release', () => {
-  const { project } = defineStaticSiteRelease({
+  const { project } = boundStaticSiteRelease({
     site: {
       id: 'landing',
       inputs: ['src/**'],
@@ -153,7 +153,11 @@ test('the tree a site needs on the node is its manifest and lockfile, and nothin
       serving: { root: 'dist' },
       verification: { domain: 'landing.example', pages: ['/'] },
     },
-    project: { branch: 'main', sshHost: 'node', runtimeRoot: '/srv/landing' },
+    project: {
+      branch: 'main',
+      sshHost: 'node',
+      runtimeRoot: '/srv/landing',
+    },
   });
   expect(project.candidate.identityFiles).toEqual(['bun.lock']);
   expect(releaseTreeRequirements(project)).toEqual(['bun.lock', 'package.json']);

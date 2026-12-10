@@ -79,7 +79,7 @@ async function waitWithinBudget<T>(
 /**
  * Bounded TTL and singleflight cache for resident `node-dev-stands-read` polls.
  *
- * Keeps fast anchored presence, live PM2/systemd/pidfile roles and live `state.json`/pin state
+ * Keeps fast anchored presence, live systemd roles and live `state.json`/pin state
  * uncached, while bounding multi-GB `node_modules` byte walks so a 15-second poll never exceeds
  * the local read socket's 2-second budget or starves sibling resident reads.
  */

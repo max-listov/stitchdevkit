@@ -1,5 +1,4 @@
 import path from 'node:path';
-import { AbsolutePathSchema } from '../../../src/absolute-path.ts';
 import { canonicalJson } from '../../../src/index.ts';
 import type { OwnedLogSource } from '../contract/owned-log.ts';
 import type { NodeRouteLoggingOwnership } from '../contract/route-logging.ts';
@@ -27,7 +26,6 @@ import {
   isBelowAnyRoot,
   isCanonicalAbsolute,
   isCommitGeneration,
-  isPm2Rotation,
   isSuffixRotation,
   type LogFileFacts,
   type LogScope,
@@ -36,7 +34,6 @@ import {
   scopeBelow,
   scopeNginxExtra,
 } from './log-file-safety.ts';
-import type { Pm2Read } from './resources.ts';
 import type { EpochSubject } from './subject.ts';
 import type { EpochSourceKind } from './window-contract.ts';
 
@@ -55,9 +52,7 @@ export interface OwnedRouteLog {
 }
 
 export interface LogInventoryInput {
-  subject: Pick<EpochSubject, 'runtimeRoot' | 'pm2Targets' | 'systemdTargets' | 'routes'>;
-  /** Called on every collection, so a reset sees the rows as they are under its locks. */
-  readPm2: () => Promise<Pm2Read>;
+  subject: Pick<EpochSubject, 'runtimeRoot' | 'systemdTargets' | 'routes'>;
   routeLogs: readonly OwnedRouteLog[];
   extraLogs: readonly ExtraLogDeclaration[];
   /** Exact files only the node knows are not the project's, such as the shared security log. */
@@ -99,20 +94,6 @@ export function nodeOwnedRouteLogs(input: {
     }
   }
   return [...sources.values()];
-}
-
-const Pm2PathSchema = AbsolutePathSchema;
-
-/** The three files PM2 writes for a process, from the row PM2 itself reports. */
-function pm2LogPaths(row: {
-  pm2_env: { pm_out_log_path?: string; pm_err_log_path?: string; pm_log_path?: unknown };
-}) {
-  const combined = Pm2PathSchema.safeParse(row.pm2_env.pm_log_path);
-  return {
-    out: row.pm2_env.pm_out_log_path,
-    error: row.pm2_env.pm_err_log_path,
-    combined: combined.success ? combined.data : undefined,
-  };
 }
 
 /** The list under construction, and the one door every file enters through. */
@@ -234,49 +215,6 @@ class InventoryBuilder {
   }
 }
 
-/** PM2 files and their rotations, from the rows PM2 reports; each must lie in the deployment's state tree. */
-async function collectPm2(
-  builder: InventoryBuilder,
-  input: LogInventoryInput,
-  stateScope: LogScope,
-): Promise<void> {
-  const pm2 = await input.readPm2();
-  for (const target of input.subject.pm2Targets) {
-    const origin = target.processName;
-    builder.declare(origin, 'app');
-    if (pm2.status !== 'ok') {
-      builder.unavailable.push({ origin, reason: `pm2-${pm2.reason}` });
-      continue;
-    }
-    const row = pm2.processes.find((candidate) => candidate.name === origin);
-    if (!row) {
-      builder.unavailable.push({ origin, reason: 'pm2-process-missing' });
-      continue;
-    }
-    const paths = pm2LogPaths(row);
-    const planned: [LogFileKind, string | undefined][] = [
-      ['pm2-out', paths.out],
-      ['pm2-error', paths.error],
-      ['pm2-combined', paths.combined],
-    ];
-    for (const [kind, file] of planned) {
-      if (file === undefined) {
-        builder.unavailable.push({ origin, reason: `${kind}-path-not-reported` });
-        continue;
-      }
-      const active = await builder.add(file, kind, 'truncate', origin, stateScope);
-      await builder.addRotations(
-        active,
-        file,
-        'pm2-rotation',
-        origin,
-        [isPm2Rotation],
-        stateScope,
-      );
-    }
-  }
-}
-
 /** Route generations come from the ledger the node's writer keeps, never from a directory. */
 async function collectRouteLog(
   builder: InventoryBuilder,
@@ -361,7 +299,7 @@ async function collectExtras(
         extra.path,
         'extra-rotation',
         extra.id,
-        [isSuffixRotation, isPm2Rotation],
+        [isSuffixRotation],
         scope,
       );
   }
@@ -384,7 +322,6 @@ export async function collectLogInventory(
   const builder = new InventoryBuilder(runtimeRoot, input.protectedPaths ?? []);
   const stateRoot = path.join(runtimeRoot, 'state');
   const stateScope = scopeBelow(stateRoot);
-  await collectPm2(builder, input, stateScope);
   for (const target of input.subject.systemdTargets) {
     builder.declare(target.unit, 'app');
     if (target.logRelativePath === null) {

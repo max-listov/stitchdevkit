@@ -3,9 +3,9 @@ import { mkdir, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import type { ReleaseGateCommand } from '../src/contract/commands.ts';
-import { defineReleaseProject } from '../src/contract/project.ts';
 import { planComponentRelease } from '../src/plan/component-plan.ts';
 import { runReleaseEngineCli } from '../src/runner/runner.ts';
+import { boundReleaseProject } from './fixtures/bound-release-project.ts';
 import { portableProject } from './fixtures/portable-project.ts';
 
 const tempRoot = temporaryRoots();
@@ -13,7 +13,7 @@ const tempRoot = temporaryRoots();
 describe('topological component gates', () => {
   test('rejects an invalid project gate graph before execution', () => {
     expect(() =>
-      defineReleaseProject({
+      boundReleaseProject({
         ...portableProject,
         componentCommands: {
           gates: {
@@ -82,7 +82,7 @@ describe('topological component gates', () => {
         dependsOn: ['db-check'],
       },
     };
-    const project = defineReleaseProject({
+    const project = boundReleaseProject({
       ...portableProject,
       runtime: {
         id: 'clean-checkout-runtime',
@@ -183,7 +183,7 @@ describe('topological component gates', () => {
         dependsOn: ['prepare'],
       },
     };
-    const project = defineReleaseProject({
+    const project = boundReleaseProject({
       ...portableProject,
       runtime: {
         id: 'parallel-gate-runtime',
@@ -216,7 +216,7 @@ describe('topological component gates', () => {
   test('runs bounded commands for a local CLI gate without minting transport evidence', async () => {
     const root = await tempRoot('devkit-local-bounded-gate-');
     await writeFile(path.join(root, 'gate.ts'), "await Bun.write('gate-ran', 'yes');\n");
-    const project = defineReleaseProject({
+    const project = boundReleaseProject({
       ...portableProject,
       runtime: {
         id: 'local-bounded-gate-runtime',
@@ -254,7 +254,7 @@ describe('topological component gates', () => {
         execution: 'source',
       },
     };
-    const sourceProject = defineReleaseProject({
+    const sourceProject = boundReleaseProject({
       ...project,
       componentCommands: { gates, builds: {} },
     });

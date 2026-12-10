@@ -163,6 +163,14 @@ One native file is run in a bounded way as `bun run test:native <file>`: files f
 line replace the lane's list and run in the same admitted run. The fixture itself cannot read the node's
 envelope, because the test reads its own node root, not the machine's; so the runner tells it about the
 lane.
+`needs.root()` and `needs.systemd()` (`test/fixtures/native-required.ts`) read the same mark: on a host
+that has root and systemd, a test outside a native lane still lacks the lane and is skipped, so a wide
+`bun test` from a root shell neither starts native fixtures unbounded nor meets their refusal halfway.
+Such a test is therefore executed only by a lane that lists its file, and
+`test/a-native-test-runs-in-a-native-lane.test.ts` holds every test file that asks for root or systemd
+(itself or through a test module it imports) or starts the native fixture to the native or installed
+lane's list, and every listed name to a file that exists. A file nobody lists runs nowhere: one was red
+under root from 0.293.1 to 0.309.3 while every gate stayed green.
 The absence of Linux, root, systemd or PM2 is a named refusal before packing. CI explicitly
 installs PM2 and passes one PATH to the controller and the unprivileged stages.
 The native stage uses the same run envelope and scratch ceiling with a watchdog and a stop.
@@ -184,10 +192,9 @@ the fault settings are reset: cleanup must not spawn a new child of a still live
 predecessor or of a wrongly admitted candidate. Injecting a refusal before the stop and after capturing
 the epoch checks both cleanup branches; the shared guard does not change in the process.
 
-The extended native suite can be run separately as root through
-`DEVKIT_REQUIRE_NATIVE=1 bun run test`; the coverage runner keeps the operator's uid and
-bounds the run with the same envelope mechanism. The full gate proves the mandatory
-managed recipe; skips of other host-specific tests stay visible in the suite report.
+Every test that needs root or systemd is in a lane, so the native lane is the whole native suite:
+`bun run test:native` runs it, and `bun run test:native <file>` one file of it. Skips of other
+host-specific tests (Linux, a command on PATH) stay visible in the suite report.
 
 ## Cost of the gates
 

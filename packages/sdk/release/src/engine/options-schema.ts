@@ -8,6 +8,7 @@ import { PortVariableKeySchema } from '../contract/port-variable.ts';
 import type { ReleaseProject } from '../contract/project.ts';
 import { ReleaseProjectSchema } from '../contract/project-validation.ts';
 import { DeploymentInstallApprovalSchema } from '../deployment/install-contract.ts';
+import { PortRangeSchema } from '../deployment/reservation-contract.ts';
 import { RevisionPublicationReceiptContextSchema } from '../node/revision/revision-contract.ts';
 import { ComponentReleasePlanSchema } from '../plan/component-plan-contract.ts';
 import { ReleaseIntentDeclarationSchema } from '../release/intent-evidence.ts';
@@ -17,7 +18,6 @@ import {
   ReleaseLifecycleTopicSchema,
 } from '../release/lifecycle-notification.ts';
 import { releaseProbeDependencyClosure } from '../release/probe-selection.ts';
-import { Pm2PredecessorReplacementRequestsSchema } from '../supervisor/pm2-predecessor-replacement-contract.ts';
 import {
   ReleaseCommandSchema,
   ReleaseInvocationIdSchema,
@@ -31,7 +31,6 @@ export const ReleaseOptionsSchema = z
     project: ReleaseProjectSchema,
     sourceBundle: absolutePath('source bundle path must be absolute').optional(),
     expectedCurrent: GitShaSchema.optional(),
-    predecessorReplacements: Pm2PredecessorReplacementRequestsSchema.optional(),
     /* Trusted history equivalent of the exact runtime SHA, after an explicit re-anchor. */
     lineageAnchor: GitShaSchema.optional(),
     candidateDigest: Sha256HexSchema.optional(),
@@ -149,6 +148,14 @@ export const ReleaseOptionsSchema = z
       .record(PortVariableKeySchema, z.string().regex(/^[1-9][0-9]{0,4}$/))
       .default({}),
     /**
+     * The standby ports this node reserved beside them for roles served through its traffic
+     * switch, keyed by the name of the port each stands in for; filled from the node binding
+     * like the ports themselves.
+     */
+    nodeIssuedStandbyPorts: z
+      .record(PortVariableKeySchema, z.string().regex(/^[1-9][0-9]{0,4}$/))
+      .default({}),
+    /**
      * The database this node issued this deployment, by declared name.
      *
      * Filled by `runRelease` from the node binding and by nothing else, exactly
@@ -167,6 +174,25 @@ export const ReleaseOptionsSchema = z
      * conventional place.
      */
     nodeRuntimeBase: absolutePath('node runtime base must be absolute').optional(),
+    /** The range this node issues ports from (`<from>-<to>` on the command line), from its profile. */
+    nodePortRange: z
+      .union([
+        PortRangeSchema,
+        z
+          .string()
+          .regex(/^\d+-\d+$/)
+          .transform((value, context) => {
+            const [from, to] = value.split('-').map(Number);
+            const parsed = PortRangeSchema.safeParse({ from, to });
+            if (parsed.success) return parsed.data;
+            context.addIssue({
+              code: 'custom',
+              message: 'node port range is <from>-<to>',
+            });
+            return z.NEVER;
+          }),
+      ])
+      .optional(),
     /**
      * Where this node keeps the data snapshots a build is allowed to read.
      *
@@ -201,26 +227,6 @@ export const ReleaseOptionsSchema = z
         message:
           'first installation requires exact committed source, a portable artifact and a node',
       });
-    if (options.predecessorReplacements) {
-      const requests = options.predecessorReplacements;
-      if (
-        !['auto', 'deploy'].includes(options.command) ||
-        options.processMode !== 'supervisor' ||
-        options.project.processSupervisor.id !== 'pm2' ||
-        options.project.processActivation.targetBindingStrategy !== 'disruptive' ||
-        requests.some(
-          (request) =>
-            request.candidateSha !== options.sha || request.sha === options.sha,
-        ) ||
-        new Set(requests.map((request) => request.processName)).size !== requests.length
-      )
-        ctx.addIssue({
-          code: 'custom',
-          path: ['predecessorReplacements'],
-          message:
-            'predecessor replacements require unique exact grants for a disruptive PM2 deploy',
-        });
-    }
     if ((options.snapshotBase === null) !== (options.snapshotParent === null)) {
       ctx.addIssue({
         code: 'custom',
@@ -355,6 +361,7 @@ const flagNames = new Map([
   ['--source-bundle', 'sourceBundle'],
   ['--release-artifact', 'releaseArtifact'],
   ['--node-runtime-base', 'nodeRuntimeBase'],
+  ['--node-port-range', 'nodePortRange'],
   ['--node-state-root', 'nodeStateRoot'],
   ['--node-profile-file', 'nodeProfileFile'],
   ['--node-observation-state-root', 'nodeObservationStateRoot'],
@@ -391,7 +398,6 @@ const jsonFlagKeys = new Set([
  * stops the launcher with `Argument list too long` before the engine starts.
  */
 const jsonFileFlags = new Map([
-  ['--predecessor-replacements-file', 'predecessorReplacements'],
   ['--plan-file', 'plan'],
   ['--gate-evidence-file', 'gateEvidence'],
   ['--publication-file', 'publication'],

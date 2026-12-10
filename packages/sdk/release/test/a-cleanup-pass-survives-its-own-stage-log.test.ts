@@ -2,13 +2,13 @@ import { expect, test } from 'bun:test';
 import { readdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { git } from '../../../../test/fixtures/git.ts';
-import { defineReleaseProject } from '../src/contract/project.ts';
 import { createReleaseLayout } from '../src/engine/layout.ts';
 import {
   type ReleaseOptions,
   ReleaseOptionsSchema,
 } from '../src/engine/options-schema.ts';
 import { ReleaseAttemptSchema } from '../src/engine/outcome-schema.ts';
+import { boundReleaseProject } from './fixtures/bound-release-project.ts';
 import { runRelease } from './fixtures/release-without-pm2.ts';
 import { createReleaseFixture } from './project-fixture.ts';
 
@@ -55,7 +55,7 @@ test('a cleanup pass that removes two generations completes beside the log the r
   const tighter = ReleaseOptionsSchema.parse({
     ...fixture.options,
     sha,
-    project: defineReleaseProject({ ...fixture.project, retainedReleases: 1 }),
+    project: boundReleaseProject({ ...fixture.project, retainedReleases: 1 }),
   });
   const layout = createReleaseLayout(tighter);
   const before = await readdir(layout.releasesRoot);

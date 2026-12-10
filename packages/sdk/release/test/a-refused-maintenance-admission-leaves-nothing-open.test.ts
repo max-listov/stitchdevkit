@@ -1,7 +1,6 @@
 import { expect, test } from 'bun:test';
 import { readFile } from 'node:fs/promises';
 import type { DatabaseMaintenanceInspection } from '../src/contract/database-adapters.ts';
-import { defineReleaseProject } from '../src/contract/project.ts';
 import {
   assertNoConflictingMaintenance,
   readDatabaseMaintenanceEvidence,
@@ -11,6 +10,7 @@ import { ReleaseOptionsSchema } from '../src/engine/options-schema.ts';
 import { ReleaseAttemptSchema } from '../src/engine/outcome-schema.ts';
 import { runRelease } from '../src/engine/release.ts';
 import { maintenanceFixture } from './database-maintenance-fixture.ts';
+import { boundReleaseProject } from './fixtures/bound-release-project.ts';
 
 /*
  * The processes a maintenance window stops are admitted before the window opens, so a refusal there
@@ -25,7 +25,7 @@ test('a refused admission of the window processes leaves no window to recover, a
     fixture.markTargetRunning();
     return result;
   };
-  const refusing = defineReleaseProject({
+  const refusing = boundReleaseProject({
     ...fixture.options.project,
     processSupervisor: {
       ...supervisor,
@@ -68,7 +68,7 @@ test('a refused admission of the window processes leaves no window to recover, a
   /* The cause repaired, the same release passes through its window. */
   const admitted = ReleaseOptionsSchema.parse({
     ...options,
-    project: defineReleaseProject({
+    project: boundReleaseProject({
       ...fixture.options.project,
       processSupervisor: { ...supervisor, activate },
     }),
@@ -94,7 +94,7 @@ test('a refused admission after a recovered window keeps the record recovered, a
   expect((await readDatabaseMaintenanceEvidence(base))?.status).toBe('recovered');
   const refusing = ReleaseOptionsSchema.parse({
     ...base,
-    project: defineReleaseProject({
+    project: boundReleaseProject({
       ...fixture.options.project,
       processSupervisor: {
         ...supervisor,
@@ -140,7 +140,7 @@ test('a surface found open refuses before the window, and the release says it ch
   const open: DatabaseMaintenanceInspection['surface'] = 'active';
   const options = ReleaseOptionsSchema.parse({
     ...fixture.options,
-    project: defineReleaseProject({
+    project: boundReleaseProject({
       ...fixture.options.project,
       database: {
         ...database,

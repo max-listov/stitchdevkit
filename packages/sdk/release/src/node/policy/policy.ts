@@ -3,56 +3,27 @@ import path from 'node:path';
 import { writeFileAtomic } from 'stitchkit/files';
 import { z } from 'zod';
 import { orNullWhenAbsent } from '../../../../src/fs-presence.ts';
-import {
-  DEV_STAND_HOST_DEFAULTS_FILE,
-  DevStandHostDefaultsSchema,
-  describeDevStandHostDefaults,
-} from '../../dev-stand/host-defaults-contract.ts';
+import { DEV_STAND_HOST_DEFAULTS_FILE } from '../../dev-stand/host-defaults-contract.ts';
 import { readBoundedRegularFileNoFollow } from '../../dev-stand/ownership.ts';
-import { NODE_RUN_ENVELOPE_FILE, NodeRunEnvelopeFileSchema } from '../run-policy.ts';
 import {
-  NODE_RUN_PRIORITIES_FILE,
-  NodeRunPrioritiesFileSchema,
-} from '../run-priorities.ts';
+  DEPLOYMENT_BINDINGS_DIRECTORY,
+  DeploymentBindingSchema,
+  deploymentBindingRelativePath,
+} from './deployment-binding-contract.ts';
 import {
-  NODE_RUN_QUEUE_POLICY_FILE,
-  NodeRunQueuePolicyFileSchema,
-} from '../run-queue-policy.ts';
-import { judgeEnvelopeAgainstLayout, readHostLayout } from './layout.ts';
-import {
-  judgeReleaseMemoryPolicy,
-  RELEASE_MEMORY_FILE,
-  type ReleaseMemoryPm2Probe,
-  type ReleaseMemorySystemdProbe,
-} from './release-memory-contract.ts';
+  judgeDeploymentBindingText,
+  judgeNodePolicyText,
+  POLICY_FILES,
+  type PolicyFile,
+  SCHEMA_TO_POLICY_FILE,
+} from './judge.ts';
+import { type PolicyVerdict, parsedJson } from './parse-document.ts';
+import type { ReleaseMemorySystemdProbe } from './release-memory-contract.ts';
 
 /** Subdirectory under the node's state root where prior policy revisions are kept locally. */
 export const NODE_POLICY_HISTORY_DIRECTORY = 'node-policy-history';
 
 const MAX_HISTORY_SNAPSHOTS_PER_FILE = 50;
-
-type PolicyFile =
-  | typeof NODE_RUN_ENVELOPE_FILE
-  | typeof NODE_RUN_QUEUE_POLICY_FILE
-  | typeof RELEASE_MEMORY_FILE
-  | typeof NODE_RUN_PRIORITIES_FILE
-  | typeof DEV_STAND_HOST_DEFAULTS_FILE;
-
-const POLICY_FILES: readonly PolicyFile[] = [
-  NODE_RUN_ENVELOPE_FILE,
-  NODE_RUN_QUEUE_POLICY_FILE,
-  RELEASE_MEMORY_FILE,
-  NODE_RUN_PRIORITIES_FILE,
-  DEV_STAND_HOST_DEFAULTS_FILE,
-];
-
-const SCHEMA_TO_POLICY_FILE: Readonly<Record<string, PolicyFile>> = {
-  'node-run-envelope/v2': NODE_RUN_ENVELOPE_FILE,
-  'node-run-queue/v1': NODE_RUN_QUEUE_POLICY_FILE,
-  'release-memory/v1': RELEASE_MEMORY_FILE,
-  'node-run-priorities/v1': NODE_RUN_PRIORITIES_FILE,
-  'dev-stand-host-defaults/v1': DEV_STAND_HOST_DEFAULTS_FILE,
-};
 
 const PolicySchemaTagSchema = z.object({ schema: z.string() });
 
@@ -77,13 +48,15 @@ export interface NodePolicyShowRequest {
 }
 
 export interface NodePolicyDependencies {
-  pm2?: ReleaseMemoryPm2Probe;
   systemd?: ReleaseMemorySystemdProbe;
   now?: () => Date;
 }
 
+/** A policy file, or a deployment binding by its path under the policy directory. */
+type PolicyEntryName = string;
+
 interface JudgedFile {
-  name: PolicyFile;
+  name: PolicyEntryName;
   sourcePath: string;
   verdict: 'sound' | 'refused';
   said: string;
@@ -91,7 +64,7 @@ interface JudgedFile {
 }
 
 export interface NodePolicyShowEntry {
-  name: PolicyFile;
+  name: PolicyEntryName;
   path: string;
   present: boolean;
   verdict: 'absent' | 'sound' | 'refused';
@@ -121,7 +94,7 @@ type PolicyCandidateRead =
   | { status: 'refused'; said: string };
 
 async function readPolicyCandidateText(
-  name: PolicyFile,
+  name: PolicyEntryName,
   filePath: string,
 ): Promise<PolicyCandidateRead> {
   if (name === DEV_STAND_HOST_DEFAULTS_FILE) {
@@ -150,109 +123,6 @@ async function readPolicyCandidateText(
   return text === null ? { status: 'absent' } : { status: 'present', text };
 }
 
-function parsedJson(text: string): { json: unknown } | { notJson: string } {
-  try {
-    return { json: JSON.parse(text) };
-  } catch (error) {
-    return { notJson: error instanceof Error ? error.message : String(error) };
-  }
-}
-
-export function parseNodePolicyDocument<T>(
-  text: string,
-  schema: z.ZodType<T>,
-  code: string,
-  schemaName: string,
-  subject = '',
-): { ok: true; data: T } | { ok: false; refused: Pick<JudgedFile, 'verdict' | 'said'> } {
-  const prefix = subject ? `${code}: ${subject} is ` : `${code}: `;
-  const document = parsedJson(text);
-  if ('notJson' in document) {
-    return {
-      ok: false,
-      refused: { verdict: 'refused', said: `${prefix}not JSON: ${document.notJson}` },
-    };
-  }
-  const parsed = schema.safeParse(document.json);
-  if (!parsed.success) {
-    const detail = parsed.error.issues
-      .map((issue) => `${issue.path.map(String).join('.') || '(root)'} ${issue.message}`)
-      .join('; ');
-    return {
-      ok: false,
-      refused: {
-        verdict: 'refused',
-        said: `${prefix}not a ${schemaName} document: ${detail}`,
-      },
-    };
-  }
-  return { ok: true, data: parsed.data };
-}
-
-export async function judgeNodePolicyText(
-  name: PolicyFile,
-  text: string,
-  layoutFile: string,
-  deps: Pick<NodePolicyDependencies, 'pm2' | 'systemd'>,
-): Promise<Pick<JudgedFile, 'verdict' | 'said'>> {
-  if (name === NODE_RUN_ENVELOPE_FILE) {
-    const parsed = parseNodePolicyDocument(
-      text,
-      NodeRunEnvelopeFileSchema,
-      'run-envelope-unreadable',
-      'node-run-envelope/v2',
-    );
-    if (!parsed.ok) return parsed.refused;
-    const layout = await readHostLayout(layoutFile);
-    if (layout.status === 'refused') {
-      return { verdict: 'refused', said: `${layout.reason}: ${layout.detail}` };
-    }
-    const fit = judgeEnvelopeAgainstLayout(parsed.data.policy, layout);
-    return fit.status === 'fits'
-      ? { verdict: 'sound', said: `fits: ${fit.detail}` }
-      : { verdict: 'refused', said: `${fit.reason}: ${fit.detail}` };
-  }
-  if (name === NODE_RUN_QUEUE_POLICY_FILE) {
-    const parsed = parseNodePolicyDocument(
-      text,
-      NodeRunQueuePolicyFileSchema,
-      'run-queue-policy-unreadable',
-      'node-run-queue/v1',
-    );
-    if (!parsed.ok) return parsed.refused;
-    const { concurrentRuns, stateRoot } = parsed.data;
-    return {
-      verdict: 'sound',
-      said: `serializes runs via file lock: ${concurrentRuns} concurrent run(s)${stateRoot ? ` in ${stateRoot}` : ''}`,
-    };
-  }
-  if (name === NODE_RUN_PRIORITIES_FILE) {
-    const parsed = parseNodePolicyDocument(
-      text,
-      NodeRunPrioritiesFileSchema,
-      'run-priorities-unreadable',
-      'node-run-priorities/v1',
-    );
-    if (!parsed.ok) return parsed.refused;
-    const order =
-      parsed.data.projects
-        .map((entry) => `${entry.project} ${entry.priority}`)
-        .join(', ') || 'no project first';
-    return { verdict: 'sound', said: `orders the line: ${order}` };
-  }
-  if (name === DEV_STAND_HOST_DEFAULTS_FILE) {
-    const parsed = parseNodePolicyDocument(
-      text,
-      DevStandHostDefaultsSchema,
-      'dev-stand-defaults-unreadable',
-      'dev-stand-host-defaults/v1',
-    );
-    if (!parsed.ok) return parsed.refused;
-    return { verdict: 'sound', said: describeDevStandHostDefaults(parsed.data) };
-  }
-  return judgeReleaseMemoryPolicy(text, deps.pm2, deps.systemd);
-}
-
 function writePolicyFile(file: string, text: string): Promise<void> {
   return writeFileAtomic(file, text, { mode: 0o644, durability: 'directory' });
 }
@@ -267,10 +137,11 @@ function historyStamp(now: Date): string {
 /** Archive a replaced policy revision under `historyDir` and prune older snapshots beyond the cap. */
 export async function archivePreviousPolicy(
   historyDir: string,
-  name: PolicyFile,
+  entryName: PolicyEntryName,
   previousText: string,
   now: Date,
 ): Promise<string> {
+  const name = entryName.replaceAll('/', '-');
   await mkdir(historyDir, { recursive: true });
   const baseStamp = historyStamp(now);
   let snapshotFile = path.join(historyDir, `${baseStamp}-${name}`);
@@ -310,17 +181,54 @@ export async function installNodePolicyFile(
     const saved = await archivePreviousPolicy(historyDir, entry.name, installed, now);
     lines.push(`${entry.name}: previous revision saved to ${saved}`);
   }
-  await mkdir(to, { recursive: true });
+  await mkdir(path.dirname(target), { recursive: true });
   await writePolicyFile(target, entry.text);
   lines.push(`${target}: written from ${originLabel}`);
   return lines;
 }
 
+/** Judge one entry: a deployment binding by its path, any other file by its name. */
+export function judgePolicyEntry(
+  name: PolicyEntryName,
+  text: string,
+  layoutFile: string,
+  deps: Pick<NodePolicyDependencies, 'systemd'>,
+): Promise<PolicyVerdict> {
+  if (isPolicyFileName(name)) return judgeNodePolicyText(name, text, layoutFile, deps);
+  return Promise.resolve(judgeDeploymentBindingText(text, name));
+}
+
+/** The deployment bindings a policy directory holds, by their paths under it. */
+async function deploymentBindingEntries(directory: string): Promise<string[]> {
+  const root = path.join(directory, DEPLOYMENT_BINDINGS_DIRECTORY);
+  const entries: string[] = [];
+  for (const project of ((await orNullWhenAbsent(() => readdir(root))) ?? []).sort())
+    for (const file of (
+      (await orNullWhenAbsent(() => readdir(path.join(root, project)))) ?? []
+    ).sort())
+      if (file.endsWith('.json'))
+        entries.push(path.join(DEPLOYMENT_BINDINGS_DIRECTORY, project, file));
+  return entries;
+}
+
+/** Every entry a policy directory may hold: the policy files, then its bindings. */
+async function policyEntries(directory: string): Promise<PolicyEntryName[]> {
+  return [...POLICY_FILES, ...(await deploymentBindingEntries(directory))];
+}
+
 /** Identify which node policy file a single `--file` candidate represents. */
-function identifySinglePolicyFile(file: string, text: string): PolicyFile | null {
+function identifySinglePolicyFile(file: string, text: string): PolicyEntryName | null {
   const document = parsedJson(text);
   const tag =
     'notJson' in document ? null : PolicySchemaTagSchema.safeParse(document.json);
+  if (tag?.success && tag.data.schema === 'deployment-binding/v1') {
+    const binding = DeploymentBindingSchema.safeParse(
+      'json' in document ? document.json : null,
+    );
+    return binding.success
+      ? deploymentBindingRelativePath(binding.data)
+      : path.join(DEPLOYMENT_BINDINGS_DIRECTORY, 'unplaced.json');
+  }
   const mapped = tag?.success ? SCHEMA_TO_POLICY_FILE[tag.data.schema] : undefined;
   if (mapped !== undefined) return mapped;
   const base = path.basename(file);
@@ -334,7 +242,7 @@ export async function showNodePolicy(
 ): Promise<{ exitCode: number; result: NodePolicyShowResult; lines: string[] }> {
   const files: NodePolicyShowEntry[] = [];
   const lines: string[] = [`config directory: ${request.configDir}`];
-  for (const name of POLICY_FILES) {
+  for (const name of await policyEntries(request.configDir)) {
     const filePath = path.join(request.configDir, name);
     const read = await readPolicyCandidateText(name, filePath);
     if (read.status === 'absent') {
@@ -361,7 +269,7 @@ export async function showNodePolicy(
       lines.push(`${name}: ${read.said}`);
       continue;
     }
-    const verdict = await judgeNodePolicyText(name, read.text, request.layout, deps);
+    const verdict = await judgePolicyEntry(name, read.text, request.layout, deps);
     const parsed = parsedJson(read.text);
     files.push({
       name,
@@ -424,12 +332,12 @@ export async function runNodePolicy(
         `node-policy-unknown-file: ${request.source.file} is neither a recognized policy schema nor named ${POLICY_FILES.join(' / ')}; nothing was written`,
       );
     }
-    const verdict = await judgeNodePolicyText(name, text, request.layout, deps);
+    const verdict = await judgePolicyEntry(name, text, request.layout, deps);
     judged.push({ name, sourcePath: request.source.file, text, ...verdict });
   } else {
     const readDir =
       request.source.kind === 'in-place' ? request.to : request.source.directory;
-    for (const name of POLICY_FILES) {
+    for (const name of await policyEntries(readDir)) {
       const sourcePath = path.join(readDir, name);
       const read = await readPolicyCandidateText(name, sourcePath);
       if (read.status === 'absent') continue;
@@ -443,7 +351,7 @@ export async function runNodePolicy(
         });
         continue;
       }
-      const verdict = await judgeNodePolicyText(name, read.text, request.layout, deps);
+      const verdict = await judgePolicyEntry(name, read.text, request.layout, deps);
       judged.push({ name, sourcePath, text: read.text, ...verdict });
     }
     if (judged.length === 0) {

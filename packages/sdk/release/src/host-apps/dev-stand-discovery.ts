@@ -7,8 +7,10 @@ import { sha256Hex } from '../../../src/canonical-json.ts';
 import { isMissing } from '../../../src/fs-presence.ts';
 import { PassportRepositoryIdentitySchema } from '../../../src/passport-repository-identity.ts';
 import { ProjectIdSchema } from '../contract/observation.ts';
+import { isReservedInfrastructureName } from '../contract/reserved-names.ts';
 import { DeploymentRepositoryKeySchema } from '../contract/runtime-manifest.ts';
-import { parseDevStandOwnership } from '../dev-stand/render.ts';
+import { systemdTimerOf } from '../contract/systemd-schedule.ts';
+import { parseDevStandOwnership } from '../dev-stand/ownership-section.ts';
 import { readNodeDevStandsPolicy } from '../node/dev-stands/policy-store.ts';
 import { RELEASE_PASSPORT_FILE } from '../release/passport-read.ts';
 import type { HostAppIdentity, HostAppsSnapshot } from './contract.ts';
@@ -16,13 +18,65 @@ import {
   type ReleasePresentationRead,
   readHostAppDirectoryPresentationFromPassport,
 } from './presentation.ts';
+import { discoverQuickRunUnitFromBytes } from './quick-run-discovery.ts';
 import { selector } from './row-projection.ts';
+import {
+  anchoredRegularFileFingerprint,
+  BoundedStatFingerprintCache,
+  regularFileFingerprint,
+} from './stat-fingerprint-cache.ts';
 
 export const DEV_STAND_ZERO_RELEASE_SHA = '0'.repeat(40);
 const UNIT_FILE_MAX_BYTES = 1_048_576;
 const PASSPORT_MAX_BYTES = 1_048_576;
 const DEV_STAND_SERVICE_UNIT_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_.@:-]{0,247}\.service$/;
 const IDENTITY_SLUG_PATTERN = /^[a-z0-9-]+$/;
+
+interface ParsedServiceUnitFile {
+  timer: string | null;
+  ownership: ReturnType<typeof parseDevStandOwnership>;
+  quickRun: DiscoveredDevStandUnit | null;
+}
+
+const unitFileDiscoveryCache = new BoundedStatFingerprintCache<ParsedServiceUnitFile>();
+const devStandPassportCache = new BoundedStatFingerprintCache<{
+  assetPath: string | null;
+  assetFingerprint: string | null;
+  passport: DevStandProjectPassport;
+}>();
+
+async function parseDevStandUnitFile(
+  candidatePath: string,
+  name: string,
+): Promise<ParsedServiceUnitFile | null> {
+  const fingerprint = await regularFileFingerprint(candidatePath, {
+    maxBytes: UNIT_FILE_MAX_BYTES,
+  });
+  const cached = unitFileDiscoveryCache.get(candidatePath, fingerprint);
+  if (cached.hit) return cached.value;
+  let bytes: Buffer;
+  try {
+    bytes = await readBoundedRegularBytes(candidatePath, UNIT_FILE_MAX_BYTES);
+  } catch {
+    // tolerates: symlinks, FIFOs, sockets, empty, oversized, or unreadable entries in systemdUnitDir are ignored.
+    return null;
+  }
+  const ownership = parseDevStandOwnership(bytes);
+  const parsed: ParsedServiceUnitFile = {
+    timer: scheduledTimerOf(name, bytes),
+    ownership,
+    quickRun: ownership === null ? discoverQuickRunUnitFromBytes(name, bytes) : null,
+  };
+  if (fingerprint !== null) {
+    const after = await regularFileFingerprint(candidatePath, {
+      maxBytes: UNIT_FILE_MAX_BYTES,
+    });
+    if (after === fingerprint) {
+      unitFileDiscoveryCache.set(candidatePath, fingerprint, parsed);
+    }
+  }
+  return parsed;
+}
 
 const PassportIdentitySchema = z.object({ identity: PassportRepositoryIdentitySchema });
 
@@ -35,6 +89,10 @@ export interface DiscoveredDevStandUnit {
   declaredProjectId: string | null;
   projectRoot: string;
   roleId: string;
+  /** The timer of a scheduled role, whose service runs once per instant; `null` for one that stays up. */
+  timer: string | null;
+  /** Observation environment (`'development'` for DEV stands, `'quick-run'` for single-command units). */
+  environment?: 'development' | 'quick-run';
 }
 
 export interface DevStandProjectPassport {
@@ -43,15 +101,9 @@ export interface DevStandProjectPassport {
   presentation: ReleasePresentationRead | null;
 }
 
+/** A template unit, or a name DevKit or StitchWire keeps for itself. */
 function isReservedUnitName(name: string): boolean {
-  return (
-    name.includes('@') ||
-    name === 'stitchdevkit.service' ||
-    name.startsWith('stitchdevkit-') ||
-    name.startsWith('stitchdevkit.') ||
-    name.startsWith('stitchdevkit_') ||
-    name.startsWith('stitchwire')
-  );
+  return name.includes('@') || isReservedInfrastructureName(name);
 }
 
 function isValidDevStandServiceUnit(name: string): boolean {
@@ -68,6 +120,16 @@ function normalizeDeclaredServiceUnit(rawUnit: string): {
 } {
   const normalized = !rawUnit.includes('.') ? `${rawUnit}.service` : rawUnit;
   return { unit: normalized, validUnit: isValidDevStandServiceUnit(normalized) };
+}
+
+/**
+ * A stand's scheduled role is the one whose service is one run (`Type=oneshot`, which the renderer
+ * writes for it and for no role that stays up); its timer is named after the service. Read from the
+ * service, so a timer file that is gone reads as missing rather than as a role that is not scheduled.
+ */
+function scheduledTimerOf(unit: string, bytes: Uint8Array): string | null {
+  const text = new TextDecoder('utf-8', { fatal: false }).decode(bytes);
+  return text.split('\n').includes('Type=oneshot') ? systemdTimerOf(unit) : null;
 }
 
 function slugifyIdentityPart(raw: string, fallbackPrefix: string): string {
@@ -93,7 +155,9 @@ export async function discoverManagedSystemdDevStands(input: {
   const errors: DevStandSnapshotError[] = [];
 
   try {
-    const policy = await readNodeDevStandsPolicy(input.profileFile);
+    const policy = await readNodeDevStandsPolicy(input.profileFile, {
+      systemdUnitDir: input.systemdUnitDir,
+    });
     if (policy !== null) {
       for (const stand of policy.stands) {
         for (const role of stand.roles) {
@@ -107,6 +171,7 @@ export async function discoverManagedSystemdDevStands(input: {
             declaredProjectId: stand.projectId,
             projectRoot: stand.projectRoot,
             roleId: role.id,
+            timer: null,
           });
         }
       }
@@ -126,26 +191,42 @@ export async function discoverManagedSystemdDevStands(input: {
         errors.push({ deployment: 'dev-stands-units', outcome: 'observation-failed' });
       }
     }
-    for (const name of filenames.sort()) {
-      if (!isValidDevStandServiceUnit(name)) continue;
-      const candidatePath = path.join(input.systemdUnitDir, name);
-      let bytes: Buffer;
-      try {
-        bytes = await readBoundedRegularBytes(candidatePath, UNIT_FILE_MAX_BYTES);
-      } catch {
-        // tolerates: symlinks, FIFOs, sockets, empty, oversized, or unreadable entries in systemdUnitDir are ignored.
+    const validNames = filenames.filter(isValidDevStandServiceUnit).sort();
+    const inspected = await Promise.all(
+      validNames.map(async (name) => ({
+        name,
+        parsed: await parseDevStandUnitFile(
+          path.join(input.systemdUnitDir ?? '', name),
+          name,
+        ),
+      })),
+    );
+    for (const { name, parsed } of inspected) {
+      if (parsed === null) continue;
+      /*
+       * A unit `dev-stands.json` already names keeps the policy's stand and role, and takes from
+       * its file the one fact the policy does not state: whether it is a scheduled role's service,
+       * whose timer decides its line (`scheduled`, not `stopped`, between runs).
+       */
+      const declared = byUnit.get(name);
+      if (declared) {
+        if (declared.timer === null)
+          byUnit.set(name, { ...declared, timer: parsed.timer });
         continue;
       }
-      const ownership = parseDevStandOwnership(bytes);
-      if (ownership === null || byUnit.has(name)) continue;
-      byUnit.set(name, {
-        unit: name,
-        validUnit: true,
-        standId: ownership.id,
-        declaredProjectId: null,
-        projectRoot: ownership.root,
-        roleId: ownership.role,
-      });
+      if (parsed.ownership !== null) {
+        byUnit.set(name, {
+          unit: name,
+          validUnit: true,
+          standId: parsed.ownership.id,
+          declaredProjectId: null,
+          projectRoot: parsed.ownership.root,
+          roleId: parsed.ownership.role,
+          timer: parsed.timer,
+        });
+        continue;
+      }
+      if (parsed.quickRun !== null) byUnit.set(name, parsed.quickRun);
     }
   }
 
@@ -161,6 +242,26 @@ async function readDevStandProjectPassport(
   } catch {
     // tolerates: a stand whose projectRoot no longer resolves simply falls back to declared metadata without presentation.
     return { projectId: null, repositoryId: null, presentation: null };
+  }
+  const passportFingerprint = await anchoredRegularFileFingerprint(
+    canonicalRoot,
+    RELEASE_PASSPORT_FILE,
+    { maxBytes: PASSPORT_MAX_BYTES, singleLink: true },
+  );
+  const cachedPassport = devStandPassportCache.get(canonicalRoot, passportFingerprint);
+  if (cachedPassport.hit) {
+    if (cachedPassport.value.assetPath === null) return cachedPassport.value.passport;
+    const currentAssetFp = await anchoredRegularFileFingerprint(
+      canonicalRoot,
+      cachedPassport.value.assetPath,
+      { singleLink: true },
+    );
+    if (
+      currentAssetFp !== null &&
+      currentAssetFp === cachedPassport.value.assetFingerprint
+    ) {
+      return cachedPassport.value.passport;
+    }
   }
   let written: unknown;
   try {
@@ -188,7 +289,31 @@ async function readDevStandProjectPassport(
     DEV_STAND_ZERO_RELEASE_SHA,
     written,
   );
-  return { projectId, repositoryId, presentation };
+  const passport: DevStandProjectPassport = { projectId, repositoryId, presentation };
+  if (passportFingerprint !== null) {
+    const afterPassportFp = await anchoredRegularFileFingerprint(
+      canonicalRoot,
+      RELEASE_PASSPORT_FILE,
+      { maxBytes: PASSPORT_MAX_BYTES, singleLink: true },
+    );
+    if (afterPassportFp === passportFingerprint) {
+      const assetPath = presentation?.assetPath ?? null;
+      const assetFingerprint =
+        assetPath !== null && presentation?.presentation.asset?.status === 'available'
+          ? await anchoredRegularFileFingerprint(canonicalRoot, assetPath, {
+              singleLink: true,
+            })
+          : null;
+      if (assetPath === null || assetFingerprint !== null) {
+        devStandPassportCache.set(canonicalRoot, passportFingerprint, {
+          assetPath,
+          assetFingerprint,
+          passport,
+        });
+      }
+    }
+  }
+  return passport;
 }
 
 /** Read anchored `.passport.json` identity and presentation once per unique `projectRoot`. */
@@ -207,12 +332,15 @@ export async function loadDevStandPassportsByRoot(
   return new Map(pairs);
 }
 
-/** Derive a valid, collision-free `HostAppIdentity` for one discovered `systemd` DEV-stand role. */
-export function resolveDevStandIdentity(
+/**
+ * The deployment a discovered DEV-stand role belongs to: its project, its stand and the
+ * development environment. A deployment is named without its role, so two roles of one stand
+ * share it and no collision between roles can move it.
+ */
+export function devStandDeploymentOf(
   entry: DiscoveredDevStandUnit,
   passport: DevStandProjectPassport | undefined,
-  usedSelectors: Set<string>,
-): HostAppIdentity {
+): { projectId: string; deploymentId: string; environment: 'development' | 'quick-run' } {
   const declaredProject =
     entry.declaredProjectId !== null &&
     ProjectIdSchema.safeParse(entry.declaredProjectId).success
@@ -222,9 +350,25 @@ export function resolveDevStandIdentity(
     passport?.projectId ??
     declaredProject ??
     slugifyIdentityPart(entry.declaredProjectId ?? entry.standId, 'stand');
-  const deploymentId = slugifyIdentityPart(entry.standId, 'stand');
+  return {
+    projectId,
+    deploymentId: slugifyIdentityPart(entry.standId, 'stand'),
+    environment: entry.environment ?? 'development',
+  };
+}
+
+/**
+ * The row identity of one discovered `systemd` DEV-stand role on the node: its deployment and a
+ * target named after the role, suffixed by the unit's digest and then a counter when a row the
+ * node already holds (`usedSelectors`, which this adds to) has the same selector.
+ */
+export function hostAppIdentityOfDevStandUnit(
+  entry: DiscoveredDevStandUnit,
+  passport: DevStandProjectPassport | undefined,
+  usedSelectors: Set<string>,
+): HostAppIdentity {
+  const { projectId, deploymentId, environment } = devStandDeploymentOf(entry, passport);
   const baseTargetId = slugifyIdentityPart(entry.roleId, 'role');
-  const environment = 'development';
   let candidate: HostAppIdentity = {
     schemaVersion: 1,
     projectId,

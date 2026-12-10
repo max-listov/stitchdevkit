@@ -5,6 +5,7 @@ import { DEVKIT_PACKAGE_NAME } from '../../src/package-identity.ts';
 import { resolveReleaseProjectModule } from '../../src/release-project-modules.ts';
 import { readPassport } from './passport.ts';
 import { validatePassportDependencyPins } from './passport-dependencies.ts';
+import { validatePassportDependencyTarballs } from './passport-dependency-tarballs.ts';
 import { PASSPORT_FILE } from './passport-schema.ts';
 import {
   inspectMaterialisedPolicy,
@@ -105,6 +106,17 @@ export async function evaluateQuality(input: { root: string }): Promise<QualityV
   if (dependencyPinViolations.length > 0) {
     throw new Error(
       `${PASSPORT_FILE} rules.dependencies.pin validation failed: ${dependencyPinViolations
+        .map((violation) => violation.message)
+        .join('; ')}`,
+    );
+  }
+  const dependencyTarballViolations = await validatePassportDependencyTarballs(
+    root,
+    declared.rules,
+  );
+  if (dependencyTarballViolations.length > 0) {
+    throw new Error(
+      `${PASSPORT_FILE} rules.dependencies.tarballs validation failed: ${dependencyTarballViolations
         .map((violation) => violation.message)
         .join('; ')}`,
     );

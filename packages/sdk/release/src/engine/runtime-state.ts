@@ -1,10 +1,11 @@
-import { chmod, chown, mkdir, rm, symlink } from 'node:fs/promises';
+import { chmod, chown, rm, stat, symlink } from 'node:fs/promises';
 import path from 'node:path';
 import { mkdirExactMode } from '../../../src/index.ts';
-import type { ReleaseProject } from '../contract/project.ts';
+import type { ReleaseProject, RepositoryReleaseProject } from '../contract/project.ts';
 import { resolvePosixOwner } from '../system/os-identity.ts';
+import { DEPLOYMENT_BARRIER_MODE } from './deployment-access.ts';
 
-export function getRuntimeStatePaths(project: ReleaseProject): string[] {
+export function getRuntimeStatePaths(project: RepositoryReleaseProject): string[] {
   return [
     ...new Set(project.processes.flatMap((entry) => entry.runtimeStatePaths)),
   ].sort();
@@ -46,17 +47,25 @@ interface RuntimeStateOwnership {
   traverseParents: boolean;
 }
 
-function runtimeStateTraverseRoot(runtimeStateRoot: string): string {
+/**
+ * The directories above a release's runtime state that are shared with every other release:
+ * `state`, `state/runtime` and `state/runtime/releases`, when the state root has that shape.
+ *
+ * Preparing a release makes the ones that are missing and changes none that exist: their group is
+ * the deployment's, given by the activation (`adoptDeploymentAccess`). Changed here, a rehearsal
+ * under another group took the serving release's state from it before anything was activated, and
+ * a rollback left it taken.
+ */
+function sharedStateAncestors(runtimeStateRoot: string): string[] {
   const resolved = path.resolve(runtimeStateRoot);
   const releasesDir = path.dirname(resolved);
   const runtimeDir = path.dirname(releasesDir);
   if (
-    path.basename(releasesDir) === 'releases' &&
-    path.basename(runtimeDir) === 'runtime'
-  ) {
-    return runtimeDir;
-  }
-  return resolved;
+    path.basename(releasesDir) !== 'releases' ||
+    path.basename(runtimeDir) !== 'runtime'
+  )
+    return [];
+  return [path.dirname(runtimeDir), runtimeDir, releasesDir];
 }
 
 function intermediateDirectories(rootDir: string, leafParent: string): string[] {
@@ -75,16 +84,61 @@ function intermediateDirectories(rootDir: string, leafParent: string): string[] 
   return directories;
 }
 
+/**
+ * The mode of every directory between a release's runtime state root and a unit's runtime state:
+ * its owner reads and writes, the unit's group may cross it, nobody else enters. Above it the
+ * deployment's barrier (`DEPLOYMENT_BARRIER_MODE`, the same mode) keeps every other account out.
+ */
+export const RUNTIME_STATE_CHAIN_MODE = DEPLOYMENT_BARRIER_MODE;
+
 async function ensureTraverseParents(
-  traverseRoot: string,
+  runtimeStateRoot: string,
   leafParent: string,
+  gid: number,
+  chownTarget: (targetPath: string, uid: number, gid: number) => Promise<void>,
 ): Promise<void> {
-  const parentOfRoot = path.dirname(path.resolve(traverseRoot));
-  await mkdirExactMode(parentOfRoot, { mode: 0o750, recursive: true });
-  for (const directory of intermediateDirectories(traverseRoot, leafParent)) {
-    await mkdirExactMode(directory, { mode: 0o751, recursive: true });
-    await chmod(directory, 0o751);
+  for (const shared of sharedStateAncestors(runtimeStateRoot))
+    await mkdirExactMode(shared, { mode: RUNTIME_STATE_CHAIN_MODE, recursive: true });
+  for (const directory of intermediateDirectories(runtimeStateRoot, leafParent)) {
+    await mkdirExactMode(directory, { mode: RUNTIME_STATE_CHAIN_MODE, recursive: true });
+    await chownTarget(directory, (await stat(directory)).uid, gid);
+    await chmod(directory, RUNTIME_STATE_CHAIN_MODE);
   }
+}
+
+/**
+ * The one group the chain admits. The chain is shared by every process of the release, and a
+ * directory has one group: processes whose runtime state is owned by different groups cannot be
+ * admitted together without admitting a third party, so the release refuses before it changes a
+ * mode. A deployment's processes run as one account in every recipe this package ships.
+ */
+function chainGroup(
+  ownership: ReadonlyMap<string, RuntimeStateOwnership>,
+): number | null {
+  const groups = new Set(
+    [...ownership.values()]
+      .filter((owner) => owner.traverseParents)
+      .map((owner) => owner.gid),
+  );
+  if (groups.size > 1)
+    throw new Error(
+      `runtime-state-groups-diverge: the runtime state of this release is owned by groups ${[...groups].sort((a, b) => a - b).join(', ')}; the directories above it admit one group, so run its processes under one group`,
+    );
+  return groups.values().next().value ?? null;
+}
+
+/**
+ * Makes the missing directories of the release tree above a state link with the mode of the
+ * release tree (`0o755`, what `RELEASE_UMASK` gives every other directory of it), whatever the
+ * umask of the caller.
+ *
+ * The unit resolves the link through them, and an application may list them (`.next/server`
+ * holds the link and the build's own files). Made with the umask instead, a caller whose umask is
+ * `0o077` left them `0o700`, and a unit running as another account was refused at the release
+ * side of its own link. Directories the build already made keep their mode: they are the build's.
+ */
+async function mkdirReleaseLinkParent(directory: string): Promise<void> {
+  await mkdirExactMode(directory, { mode: 0o755, recursive: true });
 }
 
 async function resolveRuntimeStateOwnership(input: {
@@ -162,7 +216,7 @@ export async function materializeRuntimeState(input: {
     resolveOwner: input.resolveOwner ?? resolvePosixOwner,
   });
   const chownTarget = input.chown ?? chown;
-  const traverseRoot = runtimeStateTraverseRoot(input.runtimeStateRoot);
+  const group = chainGroup(ownershipByPath);
 
   await rm(input.runtimeStateRoot, { recursive: true, force: true });
   for (const runtimeStatePath of runtimeStatePaths) {
@@ -170,12 +224,17 @@ export async function materializeRuntimeState(input: {
     const statePath = path.join(input.runtimeStateRoot, runtimeStatePath);
     const owner = ownershipByPath.get(runtimeStatePath);
     await rm(releasePath, { recursive: true, force: true });
-    if (owner?.traverseParents) {
-      await ensureTraverseParents(traverseRoot, path.dirname(statePath));
+    if (owner?.traverseParents && group !== null) {
+      await ensureTraverseParents(
+        input.runtimeStateRoot,
+        path.dirname(statePath),
+        group,
+        chownTarget,
+      );
     }
     await mkdirExactMode(statePath, { mode: 0o750, recursive: true });
     if (owner) await chownTarget(statePath, owner.uid, owner.gid);
-    await mkdir(path.dirname(releasePath), { recursive: true });
+    await mkdirReleaseLinkParent(path.dirname(releasePath));
     const target = path.relative(path.dirname(releasePath), statePath);
     await symlink(target, releasePath, 'dir');
     console.log(`✓ runtime state linked: ${runtimeStatePath}`);

@@ -1,5 +1,5 @@
 import { expect } from 'bun:test';
-import { chmod, mkdir, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, symlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { temporaryRoots } from '../../../../../test/fixtures/temp-root.ts';
 import type { CommandOutcome } from '../../../src/command.ts';
@@ -118,12 +118,22 @@ export async function createMockHost(
   const binDir = path.join(root, 'bin');
   await mkdir(path.join(repoRoot, 'apps/api'), { recursive: true });
   await mkdir(path.join(repoRoot, 'apps/web'), { recursive: true });
+  /* A repository a stand's user can traverse, whatever umask the runner has: what a test refuses is its own file mode. */
+  for (const directory of ['', 'apps', 'apps/api', 'apps/web'])
+    await chmod(path.join(repoRoot, directory), 0o755);
   await mkdir(unitDir, { recursive: true });
   await mkdir(vendorDir, { recursive: true });
   await mkdir(policyDir, { recursive: true });
   await mkdir(stateRoot, { recursive: true });
   await mkdir(binDir, { recursive: true });
-  const bunPath = SHARED_NON_SHELL_EXECUTABLE;
+  /*
+   * A runtime named bun that any account can reach, as a shared bin directory is: a named bun is
+   * refused unless it is one, and a stand's user must traverse every directory above it.
+   */
+  const sharedBin = await tempRoot.shortRoot('dev-stand-bun-');
+  await chmod(sharedBin, 0o755);
+  const bunPath = path.join(sharedBin, 'bun');
+  await symlink(SHARED_NON_SHELL_EXECUTABLE, bunPath);
 
   const systemctlCalls: Array<{ args: string[]; timeoutMs: number | undefined }> = [];
   const journalCaptureCalls: string[][] = [];

@@ -19,9 +19,6 @@ export const RuntimeProductSchema = z.strictObject({
  * from as a file of the named package(s). `dpkg-runtime-unit`: the unit was written
  * under `/run/systemd` at boot — by a generator, not by an installer — and every
  * program it runs is a file of the named package(s); `path` is the unit file.
- * `pm2-startup`: the unit `pm2 startup` wrote to resurrect a PM2 home this node
- * enumerates, recognised by its PID file inside that home. `pm2-module`: a module
- * PM2 itself runs from its home's `modules` directory; `packages` names the module.
  * `macos-system-volume`: the job's plist or program is on the sealed system volume,
  * where nothing but the OS can put one. `macos-application`: the job launchd made
  * for an application a person opened; `packages` is its bundle id, `path` the
@@ -33,8 +30,6 @@ const RuntimePlatformOwnerSchema = z.strictObject({
   evidence: z.enum([
     'dpkg-package',
     'dpkg-runtime-unit',
-    'pm2-startup',
-    'pm2-module',
     'macos-system-volume',
     'macos-application',
   ]),

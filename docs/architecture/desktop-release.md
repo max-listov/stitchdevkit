@@ -4,16 +4,16 @@ description: How DevKit builds, signs, notarizes, verifies and prepares for the 
 type: architecture
 status: active
 created: 2026-11-22 08:24 +08:00
-updated: 2026-12-05 04:05 +04:00
+updated: 2026-12-09 19:54 +04:00
 ---
 
 # Releasing a desktop application for macOS
 
 A desktop application (Tauri and similar shells) often carries separate executables inside the
 `.app`: a compiled Bun process (`bun build --compile`), helpers. Each of them is signed
-separately and with its own entitlements, and before this module every project kept its own
-sequence of `codesign`, `notarytool`, `stapler` and `spctl`. DevKit keeps it once:
-`defineDesktopRelease` in the project's declaration and the `desktop` command of its runner.
+separately and with its own entitlements. DevKit owns the `codesign`, `notarytool`, `stapler`,
+`spctl`, and LaunchServices sequence once: `defineDesktopRelease` in the project's declaration and
+the `desktop` command of its runner (`devkit-release desktop …` or `scripts/release/runner.ts`).
 
 ## Declaration
 
@@ -97,6 +97,14 @@ The order of steps:
    is unpacked the same way the updater will unpack it and verified again, as in step 5:
    what is published is what was verified. The unpacked application then starts through the
    project's `smoke` offline; a start that fails is a refusal, and nothing is written.
+   Before removing the scratch directory or writing output, `prepareDesktopUpdate` unregisters every
+   unpacked `.app` bundle from macOS LaunchServices (`forgetUnpackedBundles` in
+   `desktop/desktop-launch-services.ts`, delegating `lsregister -u` with a 60 s timeout to
+   `forgetRegistration` from `stitchkit/service-host/macos`) so temporary unpacked bundles never leave
+   `DEAD` records in `lsd`. `kLSApplicationNotFoundErr` (`-10814`) counts as already absent; any
+   unexpected `lsregister` error on the happy path fails closed without writing the package or receipt.
+   When an earlier step fails after unpacking, `finally` still attempts `forgetUnpackedBundles`
+   best-effort and logs any cleanup failure without masking the primary error.
 7. A minisign signature bound to the version (`tauri signer sign --app-version`); the key is passed
    only by path, `TAURI_SIGNING_PRIVATE_KEY*` are removed from the environment.
 8. The commit has not moved; the package is written into `--output`, followed by the receipt `prepared-update.json`

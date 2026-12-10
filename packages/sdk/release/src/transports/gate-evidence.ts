@@ -7,7 +7,7 @@ import {
   GitShaSchema,
   gateToolIdentity,
 } from '../../../src/index.ts';
-import type { ReleaseProject } from '../contract/project.ts';
+import type { RepositoryReleaseProject } from '../contract/project.ts';
 import {
   runStageCommand,
   STAGE_OUTPUT_MAX_BYTES,
@@ -52,6 +52,7 @@ export async function hostedRunnerDigest(runner: ReleaseRunnerProgram): Promise<
     entrypoint: runner.entrypoint,
     ...(runner.files ? { files: runner.files, graphEntry: runner.graphRoot } : {}),
     entry: 'release-runner.js',
+    minify: true,
   });
   return sha256Hex(Buffer.from(await executable.arrayBuffer()));
 }
@@ -68,7 +69,7 @@ export async function hostedRunnerDigest(runner: ReleaseRunnerProgram): Promise<
 export async function writeTransportGateEvidence(input: {
   projectRoot: string;
   outputPath: string;
-  project: ReleaseProject;
+  project: RepositoryReleaseProject;
   execution: ExecutedGateEvidence;
   /** The runner the transport publishes: the runner file, or the one generated from the declaration. */
   runner: ReleaseRunnerSource;

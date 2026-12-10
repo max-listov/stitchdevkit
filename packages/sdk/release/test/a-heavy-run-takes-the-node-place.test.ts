@@ -192,6 +192,12 @@ describe('one command as one admitted run', () => {
           ...(place.status === 'unmanaged'
             ? { namedRunDirectory: path.join(await tempRoot('test-run-place-'), 'named') }
             : {}),
+          /* The environment the run inherits, stated: under `devkit-run` or the gate the test's own
+           * one already names compiler places, and a run handed them keeps them and says nothing. */
+          ambientEnvironment: {
+            PATH: Bun.env.PATH,
+            HOME: await tempRoot('test-run-place-home-'),
+          },
           held: () => held,
           take: async () => {
             taken += 1;
@@ -496,6 +502,7 @@ describe('one command as one admitted run', () => {
     expect(await node.run(0)).toEqual({ status: 'ran', exitCode: 0 });
     expect(node.lines).toEqual([
       '→ this node declares no run envelope: resource limits are not applied',
+      expect.stringMatching(/^→ compiler places: \d \(/u),
     ]);
     expect(node.stopped).toEqual([]);
   });

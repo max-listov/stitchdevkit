@@ -7,6 +7,7 @@ import {
   NODE_ROOT_ENVIRONMENT,
   nodeTargetRoot,
   REFUSE_REAL_NODE_ROOT_ENVIRONMENT,
+  underNodeRoot,
 } from '../../../src/node-target-root.ts';
 import { osAccountOf } from '../../../src/os-account.ts';
 import type { RunProgressVisibility } from '../../../src/run-progress-contract.ts';
@@ -45,9 +46,12 @@ export async function accountRunQueueStateRoot(
     environment[NODE_ROOT_ENVIRONMENT] !== undefined
       ? path.resolve(environment[NODE_ROOT_ENVIRONMENT])
       : '/';
-  const rootedHome =
-    targetRoot === '/' ? account.home : path.join(targetRoot, account.home.slice(1));
-  return path.join(rootedHome, '.local', 'state', 'stitchdevkit');
+  return path.join(
+    underNodeRoot(targetRoot, account.home),
+    '.local',
+    'state',
+    'stitchdevkit',
+  );
 }
 
 async function readQueuePolicyAt(file: string): Promise<NodeRunQueuePolicyFile | null> {

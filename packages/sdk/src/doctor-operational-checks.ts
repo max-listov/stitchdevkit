@@ -97,9 +97,14 @@ function importsLibraryReleaseContract(source: string): boolean {
   return LIBRARY_RELEASE_IMPORT_RE.test(stripJsComments(source));
 }
 
-/** Reads the release project (or library release shape) out of whichever form the module exports, in the consumer's own runtime. */
+/**
+ * Reads the release project (or library release shape) out of whichever form the module exports, in
+ * the consumer's own runtime. A short declaration (`export default defineApp(...)`) is expanded the
+ * way the release commands expand it (`releaseDeclarationOf`, from `process.argv[2]`, against the
+ * project root in `process.argv[3]`); one that does not expand is answered as `declarationRefused`.
+ */
 const READ_RELEASE_PROJECT =
-  'const m=await import(process.argv[1]); const hasAppExport="releaseProject" in m||"managedApplicationRelease" in m||"staticSiteRelease" in m||"releaseDeployConfig" in m; const p=m.releaseProject??m.managedApplicationRelease?.project??m.staticSiteRelease?.project??m.releaseDeployConfig?.project; const u=p?.productRelease?.unit??m.productUnit; const sb=p?.processSupervisor?.runtimeBindings?.kind==="systemd"?p.processSupervisor.runtimeBindings.processes:undefined; const isLib=(v)=>Boolean(v&&typeof v==="object"&&typeof v.stageEntry==="string"&&v.stageEntry.length>0&&typeof v.forge?.repository==="string"&&v.forge.repository.length>0&&typeof v.journal?.projectId==="string"&&v.journal.projectId.length>0&&Array.isArray(v.tags)&&v.tags.length>0&&Array.isArray(v.proofs)&&v.proofs.length>0); const hasLibraryObjectExport=!hasAppExport&&Object.values(m).some(isLib); const hasExportedFunction=!hasAppExport&&Object.values(m).some((v)=>typeof v==="function"); console.log(JSON.stringify({hasAppExport,hasLibraryObjectExport,hasExportedFunction,id:p?.id,observation:p?.observation,runtimeManifest:p?.runtimeManifest,hostApps:p?.hostApps,runtimeRoot:p?.runtimeRoot,supervisorId:typeof p?.processSupervisor?.id==="string"?p.processSupervisor.id:undefined,processes:Array.isArray(p?.processes)?p.processes.map((pr)=>{const b=typeof pr?.name==="string"?sb?.[pr.name]?.boot:undefined;const interp=typeof pr?.interpreter==="string"?pr.interpreter:typeof b?.launcher==="string"?b.launcher:undefined;const interpArgs=Array.isArray(pr?.interpreterArgs)?pr.interpreterArgs:Array.isArray(b?.launcherArgs)?b.launcherArgs:undefined;const args=Array.isArray(pr?.args)?pr.args:Array.isArray(b?.args)?b.args:undefined;return {name:pr?.name,executable:pr?.executable,...(interp!==undefined?{interpreter:interp}:{}),...(interpArgs!==undefined?{interpreterArgs:interpArgs}:{}),...(args!==undefined?{args}:{}),outputs:Array.isArray(pr?.outputs)?pr.outputs:[],runtimeStatePaths:Array.isArray(pr?.runtimeStatePaths)?pr.runtimeStatePaths:[],...(pr?.stopExitPolicy&&typeof pr.stopExitPolicy==="object"?{stopExitPolicy:{kind:pr.stopExitPolicy.kind,codes:Array.isArray(pr.stopExitPolicy.codes)?pr.stopExitPolicy.codes:[]}}:{})};}):[],hasAvailabilityMeasurement:p?.availabilityMeasurement!==undefined,availabilityMeasurementNotApplicable:typeof p?.availabilityMeasurementNotApplicable==="string"?p.availabilityMeasurementNotApplicable:undefined,targetBindingStrategy:p?.processActivation?.targetBindingStrategy,hasHttpSurface:(Array.isArray(p?.runtimeManifest?.routes)&&p.runtimeManifest.routes.length>0)||(Array.isArray(p?.runtimeManifest?.targets)&&p.runtimeManifest.targets.some((t)=>t?.kind==="static"))||(Array.isArray(p?.environmentNames?.ports)&&p.environmentNames.ports.length>0)||(Array.isArray(p?.processes)&&p.processes.some((pr)=>Array.isArray(pr?.portEnv)&&pr.portEnv.length>0))||(Array.isArray(p?.probes)&&p.probes.some((pr)=>pr?.phase==="public")),productUnit:u&&typeof u==="object"?{kind:typeof u.kind==="string"?u.kind:undefined,versionStrategyKind:typeof u.versionStrategy?.kind==="string"?u.versionStrategy.kind:null}:undefined}))';
+  'const loaded=await import(process.argv[1]); let m=loaded; if(loaded.default!==undefined){try{m=await (await import(process.argv[2])).releaseDeclarationOf(loaded,process.argv[3]);}catch(error){console.log(JSON.stringify({declarationRefused:String(error?.message??error)}));process.exit(0);}} const hasAppExport="releaseProject" in m||"managedApplicationRelease" in m||"staticSiteRelease" in m||"releaseDeployConfig" in m; const p=m.releaseProject??m.managedApplicationRelease?.project??m.staticSiteRelease?.project??m.releaseDeployConfig?.project; const u=p?.productRelease?.unit??m.productUnit; const sb=p?.processSupervisor?.runtimeBindings?.kind==="systemd"?p.processSupervisor.runtimeBindings.processes:undefined; const isLib=(v)=>Boolean(v&&typeof v==="object"&&typeof v.stageEntry==="string"&&v.stageEntry.length>0&&typeof v.forge?.repository==="string"&&v.forge.repository.length>0&&typeof v.journal?.projectId==="string"&&v.journal.projectId.length>0&&Array.isArray(v.tags)&&v.tags.length>0&&Array.isArray(v.proofs)&&v.proofs.length>0); const hasLibraryObjectExport=!hasAppExport&&Object.values(m).some(isLib); const hasExportedFunction=!hasAppExport&&Object.values(m).some((v)=>typeof v==="function"); const buildCommands=p?.componentCommands?.builds&&typeof p.componentCommands.builds==="object"?Object.entries(p.componentCommands.builds).map(([id,cmd])=>({id,...(typeof cmd?.executable==="string"?{executable:cmd.executable}:{}),args:Array.isArray(cmd?.args)?cmd.args.filter((a)=>typeof a==="string"):[],...(typeof cmd?.cwd==="string"?{cwd:cmd.cwd}:{})})):undefined; console.log(JSON.stringify({hasAppExport,hasLibraryObjectExport,hasExportedFunction,id:p?.id,observation:p?.observation,runtimeManifest:p?.runtimeManifest,hostApps:p?.hostApps,runtimeRoot:p?.runtimeRoot,supervisorId:typeof p?.processSupervisor?.id==="string"?p.processSupervisor.id:undefined,processes:Array.isArray(p?.processes)?p.processes.map((pr)=>{const b=typeof pr?.name==="string"?sb?.[pr.name]?.boot:undefined;const interp=typeof pr?.interpreter==="string"?pr.interpreter:typeof b?.launcher==="string"?b.launcher:undefined;const interpArgs=Array.isArray(b?.launcherArgs)?b.launcherArgs:undefined;const args=Array.isArray(pr?.args)?pr.args:Array.isArray(b?.args)?b.args:undefined;return {name:pr?.name,executable:pr?.executable,...(interp!==undefined?{interpreter:interp}:{}),...(interpArgs!==undefined?{interpreterArgs:interpArgs}:{}),...(args!==undefined?{args}:{}),outputs:Array.isArray(pr?.outputs)?pr.outputs:[],runtimeStatePaths:Array.isArray(pr?.runtimeStatePaths)?pr.runtimeStatePaths:[]};}):[],...(buildCommands!==undefined?{buildCommands}:{}),hasAvailabilityMeasurement:p?.availabilityMeasurement!==undefined,availabilityMeasurementNotApplicable:typeof p?.availabilityMeasurementNotApplicable==="string"?p.availabilityMeasurementNotApplicable:undefined,targetBindingStrategy:p?.processActivation?.targetBindingStrategy,hasHttpSurface:(Array.isArray(p?.runtimeManifest?.routes)&&p.runtimeManifest.routes.length>0)||(Array.isArray(p?.runtimeManifest?.targets)&&p.runtimeManifest.targets.some((t)=>t?.kind==="static"))||(Array.isArray(p?.environmentNames?.ports)&&p.environmentNames.ports.length>0)||(Array.isArray(p?.processes)&&p.processes.some((pr)=>Array.isArray(pr?.portEnv)&&pr.portEnv.length>0))||(Array.isArray(p?.probes)&&p.probes.some((pr)=>pr?.phase==="public")),productUnit:u&&typeof u==="object"?{kind:typeof u.kind==="string"?u.kind:undefined,versionStrategyKind:typeof u.versionStrategy?.kind==="string"?u.versionStrategy.kind:null}:undefined}))';
 
 /** What a failed node-catalog check says, from how the catalog read ended and what it held. */
 export function catalogRowDetail(input: {
@@ -144,13 +149,32 @@ export async function operationalChecks(
     module === null
       ? null
       : await metadataOutput(
-          [process.execPath, '-e', READ_RELEASE_PROJECT, path.join(root, module)],
+          [
+            process.execPath,
+            '-e',
+            READ_RELEASE_PROJECT,
+            path.join(root, module),
+            Bun.resolveSync('../release/src/app/app-module.js', import.meta.dir),
+            root,
+          ],
           root,
         );
   const rawOperationalJson =
     operationalRead === null || operationalRead.exitCode !== 0
       ? null
       : parseJsonOrNull(operationalRead.output);
+  const refusedDeclaration = z
+    .object({ declarationRefused: z.string() })
+    .safeParse(rawOperationalJson);
+  if (module !== null && refusedDeclaration.success) {
+    checks.push({
+      id: 'release-engine',
+      status: 'failed',
+      blocking: true,
+      detail: `${module} does not expand to a release: ${refusedDeclaration.data.declarationRefused}`,
+    });
+    return checks;
+  }
   const libraryProbe =
     rawOperationalJson === null
       ? null
@@ -183,6 +207,16 @@ export async function operationalChecks(
             runtimeRoot: z.string().startsWith('/').optional(),
             supervisorId: z.string().min(1).optional(),
             processes: z.array(z.unknown()).optional(),
+            buildCommands: z
+              .array(
+                z.strictObject({
+                  id: z.string().min(1),
+                  executable: z.string().min(1).optional(),
+                  args: z.array(z.string()),
+                  cwd: z.string().min(1).optional(),
+                }),
+              )
+              .optional(),
             hasAvailabilityMeasurement: z.boolean().optional(),
             availabilityMeasurementNotApplicable: z.string().trim().min(1).optional(),
             targetBindingStrategy: TargetBindingStrategySchema.optional(),
@@ -379,9 +413,11 @@ export async function layoutChecks(input: {
     resolvedModule.status === 'found'
       ? path.dirname(resolvedModule.module)
       : path.dirname(RELEASE_RUNNER_PATH);
-  const releaseCheckKind = (
-    await classifyReleaseEngineLayout({ consumerRoot: root, rootScripts })
-  ).releaseCheck;
+  const releaseLayout = await classifyReleaseEngineLayout({
+    consumerRoot: root,
+    rootScripts,
+  });
+  const releaseCheckKind = releaseLayout.releaseCheck;
   const releaseRoot =
     installRoots.find((installRoot) => installRoot !== root) ??
     ((releaseCheckKind === 'declaration' ||
@@ -421,6 +457,22 @@ export async function layoutChecks(input: {
         status: 'passed',
         blocking: false,
         detail: 'release boundary follows the canonical layout',
+      });
+    }
+  } else if (releaseCheckKind === 'declaration' && declarationDirectory === '.') {
+    if (releaseLayout.state === 'partial') {
+      checks.push({
+        id: 'layout-release-engine-partial',
+        status: 'failed',
+        blocking: true,
+        detail: `partial DevKit release-engine layout; missing or incompatible: ${releaseLayout.missingPrerequisites.join(', ')}. Complete the canonical devkit.config.ts layout or remove leftover legacy files`,
+      });
+    } else {
+      checks.push({
+        id: 'layout',
+        status: 'passed',
+        blocking: false,
+        detail: 'release declaration follows the canonical root devkit.config.ts layout',
       });
     }
   }

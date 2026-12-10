@@ -128,11 +128,12 @@ async function engineOwnedPathsOf(
     'utf8',
   ).catch(() => null);
   const manifestTargets = readManifestTargets(runtimeManifest);
-  const managedUnits = manifestTargets.flatMap((runtimeTarget) =>
-    runtimeTarget.kind === 'systemd' && runtimeTarget.operator?.boot
-      ? [runtimeTarget.unit]
-      : [],
-  );
+  const managedUnits = manifestTargets.flatMap((runtimeTarget) => {
+    if (runtimeTarget.kind !== 'systemd') return [];
+    if (runtimeTarget.operator?.schedule)
+      return [runtimeTarget.unit, runtimeTarget.operator.schedule.timer];
+    return runtimeTarget.operator?.boot ? [runtimeTarget.unit] : [];
+  });
   const managedJournalUnits = manifestTargets.flatMap((runtimeTarget) =>
     runtimeTarget.kind === 'systemd' && runtimeTarget.operator?.boot?.logLifecycle
       ? [runtimeTarget.unit]

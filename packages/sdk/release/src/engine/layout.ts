@@ -9,6 +9,10 @@ import {
 } from '../../../src/index.ts';
 import { releaseRuntimeRoot } from '../contract/project-schema.ts';
 import { RELEASE_CURRENT_LINK } from '../contract/static-site-contract.ts';
+import {
+  recordDeploymentLayout,
+  releaseEnvironmentLink,
+} from '../deployment/running-layout.ts';
 import { assertReleaseEnvironmentFile } from './env.ts';
 import type { ReleaseOptions } from './options-schema.ts';
 
@@ -58,9 +62,24 @@ export const PREWARM_MARKER_NAME = '.devkit-prewarm.json';
  * remote repair and recovery scripts take it with `flock(1)`.
  */
 export const DEPLOY_LOCK_NAME = '.deploy.lock';
+export const BUILD_WORKSPACE_DIR_NAME = 'build-workspace';
+export const BUILD_WORKSPACE_LOCK_NAME = '.build-workspace.lock';
 
 export function deployLockFile(runtimeRoot: string): string {
   return path.join(runtimeRoot, DEPLOY_LOCK_NAME);
+}
+
+/**
+ * The stable project build directory shared across releases so path-keyed caches
+ * (Next.js webpack and Turbopack `.next/cache`) survive `releases/<sha>` rotation.
+ */
+export function buildWorkspaceRoot(runtimeRoot: string): string {
+  return path.join(runtimeRoot, BUILD_WORKSPACE_DIR_NAME);
+}
+
+/** Kernel flock serializing writes to a project's stable build workspace. */
+export function buildWorkspaceLockFile(runtimeRoot: string): string {
+  return path.join(runtimeRoot, BUILD_WORKSPACE_LOCK_NAME);
 }
 
 export function releaseRunnersRoot(runtimeRoot: string): string {
@@ -149,7 +168,21 @@ export function gcIntentsRootOf(runtimeRoot: string): string {
   return path.join(runtimeRoot, 'state/runtime/maintenance/intents');
 }
 
+/**
+ * The mode a runtime root is made with, by whichever step reaches it first (the deploy lock, the
+ * release's disk admission, the release layout): its owner's alone. Who else enters is the
+ * deployment's barrier (`adoptDeploymentAccess`), given when a release is activated; an existing
+ * root is not changed here, so a step that only prepares a release changes nobody's access.
+ */
+export const RUNTIME_ROOT_MODE = 0o750;
+
+/** Makes the runtime root with `RUNTIME_ROOT_MODE` when it is missing; an existing one is kept. */
+export async function ensureRuntimeRoot(runtimeRoot: string): Promise<void> {
+  await mkdirExactMode(runtimeRoot, { mode: RUNTIME_ROOT_MODE, recursive: true });
+}
+
 export async function ensureReleaseDirectories(layout: ReleaseLayout): Promise<void> {
+  await ensureRuntimeRoot(layout.runtimeRoot);
   await mkdirExactMode(layout.releasesRoot, { mode: 0o755, recursive: true });
   await mkdirExactMode(layout.stateRoot, { mode: 0o750, recursive: true });
   for (const directory of layout.projectStateDirectories) {
@@ -168,10 +201,11 @@ export async function ensureReleaseDirectories(layout: ReleaseLayout): Promise<v
     await writeFileExactMode(layout.environmentFile, '', { mode: 0o600 });
   }
   await assertReleaseEnvironmentFile(layout.environmentFile);
+  await recordDeploymentLayout(layout);
 }
 
 export async function linkReleaseEnvironment(layout: ReleaseLayout): Promise<void> {
-  const linkPath = path.join(layout.releaseRoot, layout.environmentLink);
+  const linkPath = releaseEnvironmentLink(layout.releaseRoot, layout.environmentLink);
   if (await exists(linkPath))
     throw new Error(`Candidate .env already exists: ${linkPath}`);
   await symlink(layout.environmentFile, linkPath);

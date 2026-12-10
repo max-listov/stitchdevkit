@@ -1,5 +1,6 @@
 import { z } from 'zod';
-import { normalizePosixPath } from '../../contract/paths.ts';
+import { normalizePosixPath } from '../../../../src/posix-path.ts';
+import { KebabIdentifierSchema } from '../../contract/primitives.ts';
 import { wireServiceRefusals } from '../../contract/wire-service.ts';
 import {
   WireKitServiceSchema,
@@ -17,10 +18,7 @@ import {
  */
 const ROLE = {
   /** The role that serves it; absent when the application has one role. */
-  role: z
-    .string()
-    .regex(/^[a-z0-9-]+$/)
-    .optional(),
+  role: KebabIdentifierSchema.optional(),
 };
 export const ManagedWireServiceSchema = z.union([
   WireServiceSchema.extend(ROLE),

@@ -7,7 +7,6 @@ import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { until } from '../../../../test/fixtures/until.ts';
 import { NODE_ROOT_ENVIRONMENT } from '../../src/node-target-root.ts';
 import { ReleaseObservationIdentitySchema } from '../src/contract/observation.ts';
-import { defineReleaseProject } from '../src/contract/project.ts';
 import { ReleaseOptionsSchema } from '../src/engine/options-schema.ts';
 import { ReleaseAttemptSchema } from '../src/engine/outcome-schema.ts';
 import { runRelease } from '../src/engine/release.ts';
@@ -30,6 +29,7 @@ import {
 } from '../src/release/lifecycle-notification.ts';
 import { runReleaseEngineCli } from '../src/runner/runner.ts';
 import { bindReleaseOptionsToNodeProfile } from '../src/runner/runner-node-context.ts';
+import { boundReleaseProject } from './fixtures/bound-release-project.ts';
 import { createReleaseFixture, fixtureReleasePlan } from './project-fixture.ts';
 
 /**
@@ -209,7 +209,7 @@ async function runFixtureCli(input: {
   Bun.env[NODE_ROOT_ENVIRONMENT] = input.nodeRoot;
   try {
     await runReleaseEngineCli(
-      defineReleaseProject({
+      boundReleaseProject({
         ...input.fixture.project,
         observation: {
           enabled: true,
@@ -534,7 +534,7 @@ describe('a transition arrives without asking', () => {
     await runRelease(
       ReleaseOptionsSchema.parse({
         ...fixture.options,
-        project: defineReleaseProject({
+        project: boundReleaseProject({
           ...fixture.project,
           observation: {
             enabled: true,
@@ -573,7 +573,7 @@ describe('a transition arrives without asking', () => {
     await runRelease(
       ReleaseOptionsSchema.parse({
         ...fixture.options,
-        project: defineReleaseProject({
+        project: boundReleaseProject({
           ...fixture.project,
           observation: {
             enabled: true,

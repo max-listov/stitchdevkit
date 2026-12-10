@@ -477,14 +477,16 @@ describe('a client one wave behind the node it reads', () => {
     bootId: 'b'.repeat(64),
     drivers: [
       {
-        target: 'pm2',
+        target: 'systemd',
         operations: ['observe', 'start', 'stop'],
         readiness: ['adapter'],
         reason: null,
         ...driverExtra,
       },
     ],
-    operations: [{ id: 'restart', status: 'supported', targets: ['pm2'], reason: null }],
+    operations: [
+      { id: 'restart', status: 'supported', targets: ['systemd'], reason: null },
+    ],
     limits: { definitions: 64, actions: 16, parallel: 4 },
     ...extra,
   });
@@ -501,7 +503,7 @@ describe('a client one wave behind the node it reads', () => {
     const answer = await node.owner.capabilities();
     expect(answer.nodeId).toBe('runtime-node');
     expect(answer.externalClose).toBe(false);
-    expect(answer.drivers[0]?.target).toBe('pm2');
+    expect(answer.drivers[0]?.target).toBe('systemd');
     /* The field this client does not know is gone, and nothing else is. */
     expect(answer.drivers[0]).not.toHaveProperty('streamsFromTheFuture');
     expect(answer).not.toHaveProperty('somethingNewerAtTheTop');

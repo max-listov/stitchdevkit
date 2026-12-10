@@ -1,10 +1,12 @@
-import { readdir, readFile, stat } from 'node:fs/promises';
+import { lstat, readdir, readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { commandText, orNullWhenAbsent, runFiniteCommand } from 'stitchdevkit';
 import { FLEET_NODE_IDENTITY_SOURCE } from '../packages/sdk/quality/src/fleet-node-identity.ts';
-import { inspectPublicationBytes } from './publication-privacy-bytes.ts';
+import {
+  inspectPublicationBytes,
+  UNREADABLE_BINARY_RULE,
+} from './publication-privacy-bytes.ts';
 import type { PublishedDependencyBytes } from './publication-upstream.ts';
-import { packedRepositoryPaths, REPOSITORY_READABLE_PATHS } from './shipping-paths.ts';
 
 export type PublicationScope = 'working-tree' | 'tracked' | 'packed';
 
@@ -56,15 +58,6 @@ export const DEFAULT_PUBLICATION_CONVENTIONS: PublicationPrivacyConventions = {
   macHomeNames: ['example-user', 'fixture-user'],
   credentialPairs: ['example-user:example-password'],
 };
-
-const TEXT_FILE =
-  /\.(?:cjs|css|cts|grit|html|js|json|jsonc|map|markdown|md|mjs|mts|service|sh|timer|ts|tsx|txt|ya?ml)$/i;
-const TEXT_NAME =
-  /(?:^|\/)(?:LICEN[CS]E|COPYING|NOTICE|AUTHORS|PATENTS)(?:[._-][a-z0-9.-]+)?$|(?:^|\/)(?:Makefile|\.editorconfig|\.gitattributes|\.gitignore|\.npmignore|\.eslintrc|\.nycrc)$/i;
-
-export function isPublicationTextPath(file: string): boolean {
-  return TEXT_FILE.test(file) || TEXT_NAME.test(file);
-}
 
 function literal(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -276,12 +269,32 @@ export async function readTrackedPublicationTexts(
   return new Map([...blobs].map(([file, bytes]) => [file, decoder.decode(bytes)]));
 }
 
-export async function trackedPublicationFiles(
+/** The scopes Git answers: what is about to be written, and what a commit already holds. */
+export type PublicationTreeScope = Exclude<PublicationScope, 'packed'>;
+
+/**
+ * The files a reader of the repository sees, as Git lists them.
+ *
+ * Git, not a list of roots or extensions: a source file in a language the repository did not
+ * write before, or in a directory nobody added to a list, is read like every other one. The
+ * working tree is every file Git does not ignore that is present on the disk; the tracked scope is
+ * the index, whose bytes `readTrackedPublicationBytes` reads even where the working tree no longer
+ * holds them.
+ */
+export async function publicationTreeFiles(
   root: string,
-  paths: readonly string[],
+  scope: PublicationTreeScope,
 ): Promise<string[]> {
   const listed = await runFiniteCommand({
-    argv: ['git', '-C', root, 'ls-files', '-z', '--', ...paths],
+    argv: [
+      'git',
+      '-C',
+      root,
+      'ls-files',
+      '-z',
+      '--cached',
+      ...(scope === 'working-tree' ? ['--others', '--exclude-standard'] : []),
+    ],
     environment: 'ambient',
     descendants: 'terminate-after-leader',
     output: { capture: { maxBytes: 64 * 1024 * 1024 } },
@@ -289,11 +302,25 @@ export async function trackedPublicationFiles(
   });
   if (listed.exitCode !== 0)
     throw new Error(
-      `Tracked publication surface unreadable: ${commandText(listed, 'stderr', { trim: false })}`,
+      `Publication surface unreadable: ${commandText(listed, 'stderr', { trim: false })}`,
     );
-  return commandText(listed, 'stdout', { trim: false })
-    .split('\0')
-    .filter((entry) => entry.length > 0);
+  const files = [
+    ...new Set(
+      commandText(listed, 'stdout', { trim: false })
+        .split('\0')
+        .filter((entry) => entry.length > 0),
+    ),
+  ].sort();
+  if (scope === 'tracked') return files;
+  const present = await Promise.all(
+    files.map(async (file) => {
+      const metadata = await orNullWhenAbsent(() => lstat(path.join(root, file)));
+      if (metadata && !metadata.isFile())
+        throw new Error(`Publication surface contains an unsupported entry: ${file}`);
+      return metadata ? file : null;
+    }),
+  );
+  return present.filter((file) => file !== null);
 }
 
 /**
@@ -330,6 +357,23 @@ export function applyPublicationExemptions(
   return kept;
 }
 
+function textInspector(
+  file: string,
+  scope: PublicationScope | undefined,
+  conventions: PublicationPrivacyConventions | undefined,
+) {
+  return (text: string, context?: 'binary') =>
+    inspectPublicationText(file, text, {
+      httpUrlPathnames: context !== 'binary',
+      ...(scope ? { scope } : {}),
+      ...(conventions ? { shapes: privateShapes(conventions) } : {}),
+    });
+}
+
+/**
+ * Every file under the named paths, read or refused: a file a path names is part of what ships,
+ * so bytes the scanner cannot read as text or as a known binary format stop the scan.
+ */
 export async function inspectPublicationPaths(input: {
   root: string;
   paths: readonly string[];
@@ -359,13 +403,8 @@ export async function inspectPublicationPaths(input: {
     const observed = inspectPublicationBytes(
       relative,
       contents,
-      (text, context) =>
-        inspectPublicationText(relative, text, {
-          httpUrlPathnames: context !== 'binary',
-          ...(input.scope ? { scope: input.scope } : {}),
-          ...(input.conventions ? { shapes: privateShapes(input.conventions) } : {}),
-        }),
-      isPublicationTextPath(relative),
+      textInspector(relative, input.scope, input.conventions),
+      'refuse',
     );
     if (
       observed.length &&
@@ -379,15 +418,51 @@ export async function inspectPublicationPaths(input: {
 }
 
 /**
- * Everything a reader may see: the files the package packs (read from its manifest), the
- * package tests that stay in the repository, and the repository around them.
+ * The repository as a reader sees it, in one of the two scopes Git answers.
+ *
+ * Every text file Git lists is read whatever its name, UTF-16 by its byte order mark; a file
+ * holding a NUL byte in a format the byte scanner reads has its strings read
+ * (`inspectPublicationBytes`), and any other is a finding by name (`UNREADABLE_BINARY_RULE`) that
+ * only an exemption at the file excuses. The packed archive is not a Git tree and is read through
+ * `inspectPublicationPaths`, which refuses such a file outright.
  */
-export const CURRENT_PUBLICATION_PATHS: readonly string[] = [
-  ...new Set([
-    ...packedRepositoryPaths(path.resolve(import.meta.dir, '..')),
-    'packages/sdk/test',
-    'packages/sdk/quality/test',
-    'packages/sdk/release/test',
-    ...REPOSITORY_READABLE_PATHS,
-  ]),
-];
+export async function inspectPublicationTree(input: {
+  root: string;
+  scope: PublicationTreeScope;
+  exempt?: ReadonlySet<string>;
+  conventions?: PublicationPrivacyConventions;
+  exemptions?: readonly PublicationPrivacyExemption[];
+}): Promise<PublicationPrivacyFinding[]> {
+  const files = (await publicationTreeFiles(input.root, input.scope)).filter(
+    (file) => !input.exempt?.has(file),
+  );
+  const contents =
+    input.scope === 'tracked'
+      ? await readTrackedPublicationBytes(input.root, files)
+      : new Map(
+          await Promise.all(
+            files.map(
+              async (file): Promise<[string, Uint8Array]> => [
+                file,
+                await readFile(path.join(input.root, file)),
+              ],
+            ),
+          ),
+        );
+  const findings: PublicationPrivacyFinding[] = [];
+  for (const [file, bytes] of contents)
+    findings.push(
+      ...inspectPublicationBytes(
+        file,
+        bytes,
+        textInspector(file, input.scope, input.conventions),
+        (unread) => ({
+          file: unread,
+          line: 1,
+          rule: UNREADABLE_BINARY_RULE,
+          scope: input.scope,
+        }),
+      ),
+    );
+  return applyPublicationExemptions(findings, input.exemptions ?? []);
+}

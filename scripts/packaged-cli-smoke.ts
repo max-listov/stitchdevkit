@@ -5,84 +5,106 @@ import { runPackagedCommand } from './packaged-command.ts';
 
 type Probe = { args: string[]; exitCode: number; evidence: string };
 type SubcommandProbe = Probe & { command: string };
-/** The commands a consumer's `node_modules/.bin` holds; the node's own programs are not among them. */
+/** The single unified CLI binary a consumer's `node_modules/.bin` holds. */
 const probes: Record<string, Probe> = {
-  'devkit-doctor': {
-    args: ['.', '--json'],
-    exitCode: 1,
-    evidence: '"state": "not-adopted"',
-  },
-  'devkit-update': {
-    args: ['--dry-run', '--invalid-smoke-option'],
-    exitCode: 1,
-    evidence: 'Usage: devkit-update',
-  },
-  'devkit-verify': {
-    args: ['.', 'unexpected'],
-    exitCode: 1,
-    evidence: 'Usage: devkit-verify',
-  },
-  'devkit-quality': {
-    args: ['backlog', '--help'],
-    exitCode: 0,
-    evidence: 'Usage: devkit-quality backlog',
-  },
-  'devkit-vendored': {
-    args: ['.'],
-    exitCode: 1,
-    evidence: '.devkit/vendored-archives.json is not there',
-  },
-  'devkit-run': {
-    args: ['--invalid-smoke-option'],
-    exitCode: 64,
-    evidence: 'Usage: devkit-run',
-  },
-  'devkit-apps-install': {
-    args: ['--invalid-smoke-option'],
-    exitCode: 1,
-    evidence: 'Usage: devkit-apps-install',
-  },
-  /* The smoke consumer keeps no declaration: the bin loads the release module and refuses before any command. */
-  'devkit-release': {
-    args: ['check'],
-    exitCode: 1,
-    evidence: 'error: release-declaration-missing: ',
-  },
-  'devkit-artifact-gate': {
+  devkit: {
     args: ['--help'],
     exitCode: 0,
-    evidence: 'Usage: devkit-artifact-gate',
-  },
-  'devkit-land': {
-    args: ['--help'],
-    exitCode: 0,
-    evidence: 'Usage: devkit-land',
-  },
-  'devkit-deps': {
-    args: ['--help'],
-    exitCode: 0,
-    evidence: 'Usage: devkit-deps upgrade',
-  },
-  'devkit-dev': {
-    args: ['--help'],
-    exitCode: 0,
-    evidence: 'Usage: devkit-dev',
+    evidence: 'Commands:',
   },
 };
 
-/** Additional side-effect-free subcommand probes exercised after the 1:1 bin map check. */
+/** Side-effect-free subcommand probes exercised through the single `devkit` binary. */
 const subcommandProbes: readonly SubcommandProbe[] = [
   {
-    command: 'devkit-quality',
-    args: ['client-source-names', '--help'],
+    command: 'devkit',
+    args: ['doctor', '.', '--json'],
+    exitCode: 1,
+    evidence: '"state": "not-adopted"',
+  },
+  {
+    command: 'devkit',
+    args: ['verify', '.', 'unexpected'],
+    exitCode: 1,
+    evidence: 'Usage: devkit verify',
+  },
+  {
+    command: 'devkit',
+    args: ['quality', 'backlog', '--help'],
+    exitCode: 0,
+    evidence: 'Usage: devkit-quality backlog',
+  },
+  {
+    command: 'devkit',
+    args: ['quality', 'client-source-names', '--help'],
     exitCode: 0,
     evidence: 'Usage: devkit-quality client-source-names',
   },
   {
-    command: 'devkit-dev',
-    args: ['explain'],
+    command: 'devkit',
+    args: ['vendored', '.'],
+    exitCode: 1,
+    evidence: '.devkit/vendored-archives.json is not there',
+  },
+  {
+    command: 'devkit',
+    args: ['run', '--invalid-smoke-option'],
+    exitCode: 64,
+    evidence: 'Usage: devkit-run',
+  },
+  {
+    command: 'devkit',
+    args: ['apps-install', '--invalid-smoke-option'],
+    exitCode: 1,
+    evidence: 'Usage: devkit-apps-install',
+  },
+  {
+    command: 'devkit',
+    args: ['release', 'check'],
+    exitCode: 1,
+    evidence: 'error: release-declaration-missing: ',
+  },
+  {
+    command: 'devkit',
+    args: ['artifact-gate', '--help'],
+    exitCode: 0,
+    evidence: 'Usage: devkit artifact-gate',
+  },
+  {
+    command: 'devkit',
+    args: ['land', '--help'],
+    exitCode: 0,
+    evidence: 'Usage: devkit-land',
+  },
+  {
+    command: 'devkit',
+    args: ['deps', '--help'],
+    exitCode: 0,
+    evidence: 'Usage: devkit-deps upgrade',
+  },
+  {
+    command: 'devkit',
+    args: ['dev', '--help'],
+    exitCode: 0,
+    evidence: 'Usage: devkit-dev',
+  },
+  {
+    command: 'devkit',
+    args: ['dev', 'explain'],
     exitCode: 1,
     evidence: 'dev-stand-declaration-missing',
+  },
+  {
+    command: 'devkit',
+    args: ['env', '--help'],
+    exitCode: 0,
+    evidence: 'Usage: devkit env',
+  },
+  {
+    command: 'devkit',
+    args: ['node-policy', '--help'],
+    exitCode: 0,
+    evidence: 'usage: devkit node-policy',
   },
 ];
 

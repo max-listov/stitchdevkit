@@ -17,11 +17,11 @@ import {
   STAND_WARMUP_MS,
 } from '../src/node/memory/stand-headroom.ts';
 import {
-  type Pm2Control,
   pauseStandsForRun,
   RELEASE_MEMORY_PAUSES,
   recoverReleaseMemoryPause,
 } from '../src/node/memory/stand-pause.ts';
+import type { SystemdStandControl } from '../src/node/memory/systemd-stand-control.ts';
 import { withNodeRunPlace } from '../src/node/run-place.ts';
 import { takeNodeRunPlace } from '../src/node/run-place-acquire.ts';
 import { readNodeMemoryPauses } from '../src/run/node-memory-pauses.ts';
@@ -37,8 +37,8 @@ const HELD: HeldNodeRun = {
   cpuPercent: 400,
 };
 
-function fakePm2(input: { online: string[]; held?: string[] }): {
-  pm2: Pm2Control;
+function fakeSystemd(input: { online: string[]; held?: string[] }): {
+  systemd: SystemdStandControl;
   calls: string[];
   currentOnline: () => string[];
 } {
@@ -48,18 +48,20 @@ function fakePm2(input: { online: string[]; held?: string[] }): {
   return {
     calls,
     currentOnline: () => [...online].sort(),
-    pm2: {
-      online: async (names) => names.filter((name) => online.has(name)),
+    systemd: {
+      online: async (units) => units.filter((unit) => online.has(unit)),
       fallen: async () => [],
-      held: async () => [...held],
-      stop: async (names) => {
-        calls.push(`stop:${names.join(',')}`);
-        for (const name of names) online.delete(name);
+      held: async (units) =>
+        units === undefined ? [...held] : units.filter((unit) => held.includes(unit)),
+      stop: async (units) => {
+        calls.push(`stop:${units.join(',')}`);
+        for (const unit of units) online.delete(unit);
       },
-      start: async (names) => {
-        calls.push(`start:${names.join(',')}`);
-        for (const name of names) online.add(name);
+      start: async (units) => {
+        calls.push(`start:${units.join(',')}`);
+        for (const unit of units) online.add(unit);
       },
+      sliceServices: async () => [...held],
     },
   };
 }
@@ -69,23 +71,24 @@ async function writePolicy(policyDir: string) {
     path.join(policyDir, 'release-memory.json'),
     JSON.stringify({
       schema: 'release-memory/v1',
-      pausePm2: [
-        { name: 'dev-frontend', reason: 'dev server holds 3 GiB' },
-        { name: 'dev-backend', reason: 'dev API holds 1 GiB' },
+      pauseSystemd: [
+        { unit: 'dev-frontend.service', reason: 'dev server holds 3 GiB' },
+        { unit: 'dev-backend.service', reason: 'dev API holds 1 GiB' },
       ],
-      keepPm2: [{ name: 'dev-worker', reason: 'slow kill_timeout' }],
+      keepSystemd: [{ unit: 'dev-worker.service', reason: 'slow stop timeout' }],
+      systemdSlice: 'dev-stands.slice',
     }),
   );
 }
 
 describe('a heavy run short of memory from stands pauses them like a release', () => {
-  test('pauses online pausePm2 stands, records the pause for observers, re-measures, and restores on success', async () => {
+  test('pauses online pauseSystemd stands, records the pause for observers, re-measures, and restores on success', async () => {
     const root = await tempRoot('run-stand-pause-ok-');
     await writePolicy(root);
     const recordsDirectory = path.join(root, 'release-memory-pauses');
-    const fake = fakePm2({
-      online: ['dev-frontend', 'dev-worker'],
-      held: ['dev-frontend', 'dev-backend', 'dev-worker'],
+    const fake = fakeSystemd({
+      online: ['dev-frontend.service', 'dev-worker.service'],
+      held: ['dev-frontend.service', 'dev-backend.service', 'dev-worker.service'],
     });
     const lines: string[] = [];
     let measures = 0;
@@ -100,7 +103,7 @@ describe('a heavy run short of memory from stands pauses them like a release', (
       measure: async () => {
         measures += 1;
         return {
-          availableMemoryBytes: fake.currentOnline().includes('dev-frontend')
+          availableMemoryBytes: fake.currentOnline().includes('dev-frontend.service')
             ? 5 * GIB
             : 10 * GIB,
           freeDiskBytes: 20 * GIB,
@@ -112,13 +115,13 @@ describe('a heavy run short of memory from stands pauses them like a release', (
         project: 'demo-project',
         kind: 'gate',
       },
-      deps: { pm2: fake.pm2 },
+      deps: { systemd: fake.systemd },
     });
 
     expect(outcome.status).toBe('admitted');
     expect(measures).toBe(2);
-    expect(fake.calls).toEqual(['stop:dev-frontend']);
-    expect(fake.currentOnline()).toEqual(['dev-worker']);
+    expect(fake.calls).toEqual(['stop:dev-frontend.service']);
+    expect(fake.currentOnline()).toEqual(['dev-worker.service']);
 
     /* Calling with only `recordsDirectory` stays isolated from host `/etc/stitchdevkit` and `/var/lib/stitchdevkit`. */
     const isolatedSnapshot = await readNodeMemoryPauses({ recordsDirectory });
@@ -128,14 +131,14 @@ describe('a heavy run short of memory from stands pauses them like a release', (
       expect(isolatedSnapshot.pauses).toHaveLength(1);
       expect(isolatedSnapshot.pauses[0]).toMatchObject({
         pid: process.pid,
-        stands: ['dev-frontend'],
+        stands: ['dev-frontend.service'],
         returnedAt: null,
         state: 'active',
         admissionId,
         label: 'project-gate',
         project: 'demo-project',
         kind: 'gate',
-        reasons: { 'dev-frontend': 'dev server holds 3 GiB' },
+        reasons: { 'dev-frontend.service': 'dev server holds 3 GiB' },
         expectedDurationMs: null,
         expectedReturnAt: null,
       });
@@ -148,26 +151,29 @@ describe('a heavy run short of memory from stands pauses them like a release', (
     expect(activeSnapshot.status).toBe('ok');
     if (activeSnapshot.status === 'ok') {
       expect(activeSnapshot.configuredStands).toEqual([
-        { name: 'dev-frontend', reason: 'dev server holds 3 GiB' },
-        { name: 'dev-backend', reason: 'dev API holds 1 GiB' },
+        { name: 'dev-frontend.service', reason: 'dev server holds 3 GiB' },
+        { name: 'dev-backend.service', reason: 'dev API holds 1 GiB' },
       ]);
       expect(activeSnapshot.pauses).toHaveLength(1);
       expect(activeSnapshot.pauses[0]).toMatchObject({
         pid: process.pid,
-        stands: ['dev-frontend'],
+        stands: ['dev-frontend.service'],
         returnedAt: null,
         state: 'active',
         admissionId,
         label: 'project-gate',
         project: 'demo-project',
         kind: 'gate',
-        reasons: { 'dev-frontend': 'dev server holds 3 GiB' },
+        reasons: { 'dev-frontend.service': 'dev server holds 3 GiB' },
       });
     }
 
     if (outcome.status === 'admitted') await outcome.restore();
-    expect(fake.calls).toEqual(['stop:dev-frontend', 'start:dev-frontend']);
-    expect(fake.currentOnline()).toEqual(['dev-frontend', 'dev-worker']);
+    expect(fake.calls).toEqual([
+      'stop:dev-frontend.service',
+      'start:dev-frontend.service',
+    ]);
+    expect(fake.currentOnline()).toEqual(['dev-frontend.service', 'dev-worker.service']);
 
     const returnedSnapshot = await readNodeMemoryPauses({
       recordsDirectory,
@@ -188,7 +194,7 @@ describe('a heavy run short of memory from stands pauses them like a release', (
           kind: 'gate',
           outcome: 'returned',
           interrupted: false,
-          stands: [{ name: 'dev-frontend', reason: 'dev server holds 3 GiB' }],
+          stands: [{ name: 'dev-frontend.service', reason: 'dev server holds 3 GiB' }],
         },
       ]);
     }
@@ -200,9 +206,9 @@ describe('a heavy run short of memory from stands pauses them like a release', (
       const root = await tempRoot(`run-stand-pause-${mode}-`);
       await writePolicy(root);
       const recordsDirectory = path.join(root, 'release-memory-pauses');
-      const fake = fakePm2({
-        online: ['dev-frontend', 'dev-worker'],
-        held: ['dev-frontend', 'dev-backend', 'dev-worker'],
+      const fake = fakeSystemd({
+        online: ['dev-frontend.service', 'dev-worker.service'],
+        held: ['dev-frontend.service', 'dev-backend.service', 'dev-worker.service'],
       });
       const events: string[] = [];
 
@@ -229,12 +235,14 @@ describe('a heavy run short of memory from stands pauses them like a release', (
               otherRunsActive: false,
               report: () => {},
               measure: async () => ({
-                availableMemoryBytes: fake.currentOnline().includes('dev-frontend')
+                availableMemoryBytes: fake
+                  .currentOnline()
+                  .includes('dev-frontend.service')
                   ? 5 * GIB
                   : 10 * GIB,
                 freeDiskBytes: 20 * GIB,
               }),
-              deps: { pm2: fake.pm2 },
+              deps: { systemd: fake.systemd },
             });
             if (admitted.status !== 'admitted')
               throw new Error(`unexpected: ${admitted.status}`);
@@ -260,14 +268,17 @@ describe('a heavy run short of memory from stands pauses them like a release', (
         `scope-stopped:${HELD.unit}`,
         'stands-restored',
       ]);
-      expect(fake.calls).toEqual(['stop:dev-frontend', 'start:dev-frontend']);
+      expect(fake.calls).toEqual([
+        'stop:dev-frontend.service',
+        'start:dev-frontend.service',
+      ]);
       const history = await readPauseHistory(recordsDirectory);
       expect(history).toMatchObject([
         {
           outcome: 'returned',
           interrupted: mode === 'signal',
           detail: mode === 'signal' ? 'signal:SIGTERM' : null,
-          stands: [{ name: 'dev-frontend' }],
+          stands: [{ name: 'dev-frontend.service' }],
         },
       ]);
     }
@@ -277,9 +288,14 @@ describe('a heavy run short of memory from stands pauses them like a release', (
     const root = await tempRoot('run-stand-pause-refused-');
     await writePolicy(root);
     const recordsDirectory = path.join(root, 'release-memory-pauses');
-    const fake = fakePm2({
-      online: ['dev-frontend', 'dev-worker', 'unlisted-service'],
-      held: ['dev-frontend', 'dev-backend', 'dev-worker', 'unlisted-service'],
+    const fake = fakeSystemd({
+      online: ['dev-frontend.service', 'dev-worker.service', 'unlisted-service.service'],
+      held: [
+        'dev-frontend.service',
+        'dev-backend.service',
+        'dev-worker.service',
+        'unlisted-service.service',
+      ],
     });
 
     const outcome = await admitRunPlaceHeadroom({
@@ -292,18 +308,21 @@ describe('a heavy run short of memory from stands pauses them like a release', (
         availableMemoryBytes: 5 * GIB,
         freeDiskBytes: 20 * GIB,
       }),
-      deps: { pm2: fake.pm2 },
+      deps: { systemd: fake.systemd },
     });
 
     expect(outcome.status).toBe('refused');
     if (outcome.status === 'refused') {
       expect(outcome.message).toContain('run-headroom-insufficient');
-      expect(outcome.message).toContain('dev-worker');
-      expect(outcome.message).toContain('unlisted-service');
+      expect(outcome.message).toContain('dev-worker.service');
+      expect(outcome.message).toContain('unlisted-service.service');
       expect(outcome.message).toContain('Waiting will not free this memory');
     }
     /* Paused stand was immediately restored after re-measure failed. */
-    expect(fake.calls).toEqual(['stop:dev-frontend', 'start:dev-frontend']);
+    expect(fake.calls).toEqual([
+      'stop:dev-frontend.service',
+      'start:dev-frontend.service',
+    ]);
   });
 
   test('still waits when another run holds memory and does not pause stands on disk-only shortage', async () => {
@@ -311,9 +330,9 @@ describe('a heavy run short of memory from stands pauses them like a release', (
     await writePolicy(root);
     const recordsDirectory = path.join(root, 'release-memory-pauses');
 
-    const busyOtherRun = fakePm2({
-      online: ['dev-frontend', 'dev-worker'],
-      held: ['dev-frontend', 'dev-backend', 'dev-worker'],
+    const busyOtherRun = fakeSystemd({
+      online: ['dev-frontend.service', 'dev-worker.service'],
+      held: ['dev-frontend.service', 'dev-backend.service', 'dev-worker.service'],
     });
     const memoryBusy = await admitRunPlaceHeadroom({
       budget: BUDGET,
@@ -325,14 +344,17 @@ describe('a heavy run short of memory from stands pauses them like a release', (
         availableMemoryBytes: 5 * GIB,
         freeDiskBytes: 20 * GIB,
       }),
-      deps: { pm2: busyOtherRun.pm2 },
+      deps: { systemd: busyOtherRun.systemd },
     });
     expect(memoryBusy.status).toBe('busy');
-    expect(busyOtherRun.calls).toEqual(['stop:dev-frontend', 'start:dev-frontend']);
+    expect(busyOtherRun.calls).toEqual([
+      'stop:dev-frontend.service',
+      'start:dev-frontend.service',
+    ]);
 
-    const diskOnly = fakePm2({
-      online: ['dev-frontend'],
-      held: ['dev-frontend', 'dev-backend', 'dev-worker'],
+    const diskOnly = fakeSystemd({
+      online: ['dev-frontend.service'],
+      held: ['dev-frontend.service', 'dev-backend.service', 'dev-worker.service'],
     });
     const diskOutcome = await admitRunPlaceHeadroom({
       budget: BUDGET,
@@ -344,7 +366,7 @@ describe('a heavy run short of memory from stands pauses them like a release', (
         availableMemoryBytes: 12 * GIB,
         freeDiskBytes: 128 * 1_024 * 1_024,
       }),
-      deps: { pm2: diskOnly.pm2 },
+      deps: { systemd: diskOnly.systemd },
     });
     expect(diskOutcome.status).toBe('busy');
     expect(diskOnly.calls).toEqual([]);
@@ -386,9 +408,9 @@ describe('a heavy run short of memory from stands pauses them like a release', (
       );
       await writePolicy(policyDirectory);
 
-      const fake = fakePm2({
-        online: ['dev-frontend', 'dev-worker'],
-        held: ['dev-frontend', 'dev-backend', 'dev-worker'],
+      const fake = fakeSystemd({
+        online: ['dev-frontend.service', 'dev-worker.service'],
+        held: ['dev-frontend.service', 'dev-backend.service', 'dev-worker.service'],
       });
       const place = await takeNodeRunPlace({
         label: 'forwarded-gate',
@@ -397,9 +419,9 @@ describe('a heavy run short of memory from stands pauses them like a release', (
         profileFile,
         report: () => {},
         headroomDeps: {
-          pm2: fake.pm2,
+          systemd: fake.systemd,
           measure: async () => ({
-            availableMemoryBytes: fake.currentOnline().includes('dev-frontend')
+            availableMemoryBytes: fake.currentOnline().includes('dev-frontend.service')
               ? 5 * GIB
               : 10 * GIB,
             freeDiskBytes: 20 * GIB,
@@ -424,7 +446,7 @@ describe('a heavy run short of memory from stands pauses them like a release', (
           label: 'forwarded-gate',
           project: 'forwarded-project',
           kind: 'gate',
-          reasons: { 'dev-frontend': 'dev server holds 3 GiB' },
+          reasons: { 'dev-frontend.service': 'dev server holds 3 GiB' },
         });
 
         const snapshot = await readNodeMemoryPauses({ profileFile });
@@ -433,32 +455,35 @@ describe('a heavy run short of memory from stands pauses them like a release', (
           expect(snapshot.pauses).toMatchObject([
             {
               pid: process.pid,
-              stands: ['dev-frontend'],
+              stands: ['dev-frontend.service'],
               state: 'active',
               admissionId: place.admissionId,
               label: 'forwarded-gate',
               project: 'forwarded-project',
               kind: 'gate',
-              reasons: { 'dev-frontend': 'dev server holds 3 GiB' },
+              reasons: { 'dev-frontend.service': 'dev server holds 3 GiB' },
             },
           ]);
         }
       } finally {
         await place.release();
       }
-      expect(fake.calls).toEqual(['stop:dev-frontend', 'start:dev-frontend']);
+      expect(fake.calls).toEqual([
+        'stop:dev-frontend.service',
+        'start:dev-frontend.service',
+      ]);
     },
   );
 
-  test('pauses stands incrementally in pausePm2 order and stops as soon as headroom fits', async () => {
+  test('pauses stands incrementally in pauseSystemd order and stops as soon as headroom fits', async () => {
     const root = await tempRoot('run-stand-pause-incremental-');
     await writePolicy(root);
     const recordsDirectory = path.join(root, 'release-memory-pauses');
 
-    /* Stopping dev-frontend alone raises memory from 6 GiB to 9 GiB (>= 8 GiB): dev-backend is untouched. */
-    const sufficientAfterFirst = fakePm2({
-      online: ['dev-frontend', 'dev-backend', 'dev-worker'],
-      held: ['dev-frontend', 'dev-backend', 'dev-worker'],
+    /* Stopping dev-frontend.service alone raises memory from 6 GiB to 9 GiB (>= 8 GiB): dev-backend.service is untouched. */
+    const sufficientAfterFirst = fakeSystemd({
+      online: ['dev-frontend.service', 'dev-backend.service', 'dev-worker.service'],
+      held: ['dev-frontend.service', 'dev-backend.service', 'dev-worker.service'],
     });
     const firstOutcome = await admitRunPlaceHeadroom({
       budget: BUDGET,
@@ -469,33 +494,36 @@ describe('a heavy run short of memory from stands pauses them like a release', (
       measure: async () => {
         const online = sufficientAfterFirst.currentOnline();
         const usedByStands =
-          (online.includes('dev-frontend') ? 3 * GIB : 0) +
-          (online.includes('dev-backend') ? 1 * GIB : 0);
+          (online.includes('dev-frontend.service') ? 3 * GIB : 0) +
+          (online.includes('dev-backend.service') ? 1 * GIB : 0);
         return {
           availableMemoryBytes: 10 * GIB - usedByStands,
           freeDiskBytes: 20 * GIB,
         };
       },
-      deps: { pm2: sufficientAfterFirst.pm2 },
+      deps: { systemd: sufficientAfterFirst.systemd },
     });
     expect(firstOutcome.status).toBe('admitted');
-    expect(sufficientAfterFirst.calls).toEqual(['stop:dev-frontend']);
-    expect(sufficientAfterFirst.currentOnline()).toEqual(['dev-backend', 'dev-worker']);
+    expect(sufficientAfterFirst.calls).toEqual(['stop:dev-frontend.service']);
+    expect(sufficientAfterFirst.currentOnline()).toEqual([
+      'dev-backend.service',
+      'dev-worker.service',
+    ]);
     if (firstOutcome.status === 'admitted') await firstOutcome.restore();
     expect(sufficientAfterFirst.calls).toEqual([
-      'stop:dev-frontend',
-      'start:dev-frontend',
+      'stop:dev-frontend.service',
+      'start:dev-frontend.service',
     ]);
     const historyAfterFirst = await readPauseHistory(recordsDirectory);
     expect(historyAfterFirst[0]?.stands.map((entry) => entry.name)).toEqual([
-      'dev-frontend',
+      'dev-frontend.service',
     ]);
 
-    /* Negative control: when dev-frontend alone only frees to 7.5 GiB (< 8 GiB), dev-backend is also paused. */
+    /* Negative control: when dev-frontend.service alone only frees to 7.5 GiB (< 8 GiB), dev-backend.service is also paused. */
     const needsBothDir = path.join(root, 'records-both');
-    const needsBoth = fakePm2({
-      online: ['dev-frontend', 'dev-backend', 'dev-worker'],
-      held: ['dev-frontend', 'dev-backend', 'dev-worker'],
+    const needsBoth = fakeSystemd({
+      online: ['dev-frontend.service', 'dev-backend.service', 'dev-worker.service'],
+      held: ['dev-frontend.service', 'dev-backend.service', 'dev-worker.service'],
     });
     const secondOutcome = await admitRunPlaceHeadroom({
       budget: BUDGET,
@@ -506,23 +534,26 @@ describe('a heavy run short of memory from stands pauses them like a release', (
       measure: async () => {
         const online = needsBoth.currentOnline();
         const usedByStands =
-          (online.includes('dev-frontend') ? 2.5 * GIB : 0) +
-          (online.includes('dev-backend') ? 1 * GIB : 0);
+          (online.includes('dev-frontend.service') ? 2.5 * GIB : 0) +
+          (online.includes('dev-backend.service') ? 1 * GIB : 0);
         return {
           availableMemoryBytes: 8.5 * GIB - usedByStands,
           freeDiskBytes: 20 * GIB,
         };
       },
-      deps: { pm2: needsBoth.pm2 },
+      deps: { systemd: needsBoth.systemd },
     });
     expect(secondOutcome.status).toBe('admitted');
-    expect(needsBoth.calls).toEqual(['stop:dev-frontend', 'stop:dev-backend']);
-    expect(needsBoth.currentOnline()).toEqual(['dev-worker']);
+    expect(needsBoth.calls).toEqual([
+      'stop:dev-frontend.service',
+      'stop:dev-backend.service',
+    ]);
+    expect(needsBoth.currentOnline()).toEqual(['dev-worker.service']);
     if (secondOutcome.status === 'admitted') await secondOutcome.restore();
     expect(needsBoth.currentOnline()).toEqual([
-      'dev-backend',
-      'dev-frontend',
-      'dev-worker',
+      'dev-backend.service',
+      'dev-frontend.service',
+      'dev-worker.service',
     ]);
   });
 
@@ -535,61 +566,64 @@ describe('a heavy run short of memory from stands pauses them like a release', (
 
     /* Case 1: second stand stop throws -> first stand is restored and recorded as interrupted. */
     const stopFailRecords = path.join(root, 'stop-fail-records');
-    const online1 = new Set(['dev-frontend', 'dev-backend']);
+    const online1 = new Set(['dev-frontend.service', 'dev-backend.service']);
     const calls1: string[] = [];
-    const pm2StopFail: Pm2Control = {
-      online: async (names) => names.filter((name) => online1.has(name)),
+    const systemdStopFail: SystemdStandControl = {
+      online: async (units) => units.filter((unit) => online1.has(unit)),
       fallen: async () => [],
-      held: async () => ['dev-frontend', 'dev-backend'],
-      stop: async (names) => {
-        calls1.push(`stop:${names.join(',')}`);
-        if (names.includes('dev-backend')) throw new Error('pm2 stop dev-backend failed');
-        for (const name of names) online1.delete(name);
+      held: async () => ['dev-frontend.service', 'dev-backend.service'],
+      stop: async (units) => {
+        calls1.push(`stop:${units.join(',')}`);
+        if (units.includes('dev-backend.service')) {
+          throw new Error('systemctl stop dev-backend.service failed');
+        }
+        for (const unit of units) online1.delete(unit);
       },
-      start: async (names) => {
-        calls1.push(`start:${names.join(',')}`);
-        for (const name of names) online1.add(name);
+      start: async (units) => {
+        calls1.push(`start:${units.join(',')}`);
+        for (const unit of units) online1.add(unit);
       },
+      sliceServices: async () => ['dev-frontend.service', 'dev-backend.service'],
     };
     await expect(
       pauseStandsForRun({
         memory: policy,
-        pm2: pm2StopFail,
+        systemd: systemdStopFail,
         report: () => {},
         records: stopFailRecords,
         stopWhen: async () => false,
       }),
-    ).rejects.toThrow('pm2 stop dev-backend failed');
-    expect([...online1].sort()).toEqual(['dev-backend', 'dev-frontend']);
+    ).rejects.toThrow('systemctl stop dev-backend.service failed');
+    expect([...online1].sort()).toEqual(['dev-backend.service', 'dev-frontend.service']);
     expect(calls1).toEqual([
-      'stop:dev-frontend',
-      'stop:dev-backend',
-      'start:dev-frontend',
+      'stop:dev-frontend.service',
+      'stop:dev-backend.service',
+      'start:dev-frontend.service',
     ]);
     expect(await readPauseHistory(stopFailRecords)).toMatchObject([
       {
         outcome: 'returned',
         interrupted: true,
-        stands: [{ name: 'dev-frontend' }],
+        stands: [{ name: 'dev-frontend.service' }],
       },
       {
         outcome: 'started-externally',
         interrupted: true,
-        stands: [{ name: 'dev-backend' }],
+        stands: [{ name: 'dev-backend.service' }],
       },
     ]);
 
     /* Case 2: signal aborts after first stand -> first stand is restored with signal detail, second never stopped. */
     const abortRecords = path.join(root, 'abort-records');
-    const fakeAbort = fakePm2({
-      online: ['dev-frontend', 'dev-backend'],
-      held: ['dev-frontend', 'dev-backend'],
+    const fakeAbort = fakeSystemd({
+      online: ['dev-frontend.service', 'dev-backend.service'],
+      held: ['dev-frontend.service', 'dev-backend.service'],
     });
     const controller = new AbortController();
     await expect(
       pauseStandsForRun({
         memory: policy,
-        pm2: fakeAbort.pm2,
+        systemd: fakeAbort.systemd,
         report: () => {},
         records: abortRecords,
         signal: controller.signal,
@@ -599,14 +633,20 @@ describe('a heavy run short of memory from stands pauses them like a release', (
         },
       }),
     ).rejects.toThrow('terminal-command-caller-terminated');
-    expect(fakeAbort.calls).toEqual(['stop:dev-frontend', 'start:dev-frontend']);
-    expect(fakeAbort.currentOnline()).toEqual(['dev-backend', 'dev-frontend']);
+    expect(fakeAbort.calls).toEqual([
+      'stop:dev-frontend.service',
+      'start:dev-frontend.service',
+    ]);
+    expect(fakeAbort.currentOnline()).toEqual([
+      'dev-backend.service',
+      'dev-frontend.service',
+    ]);
     expect(await readPauseHistory(abortRecords)).toMatchObject([
       {
         outcome: 'returned',
         interrupted: true,
         detail: 'signal:SIGTERM',
-        stands: [{ name: 'dev-frontend' }],
+        stands: [{ name: 'dev-frontend.service' }],
       },
     ]);
   });
@@ -619,28 +659,29 @@ describe('a heavy run short of memory from stands pauses them like a release', (
     );
     const recordsDirectory = path.join(root, 'release-memory-pauses');
 
-    const online = new Set(['dev-frontend', 'dev-backend']);
+    const online = new Set(['dev-frontend.service', 'dev-backend.service']);
     let failBackendStart = true;
-    const pm2PartialFail: Pm2Control = {
-      online: async (names) => names.filter((name) => online.has(name)),
+    const systemdPartialFail: SystemdStandControl = {
+      online: async (units) => units.filter((unit) => online.has(unit)),
       fallen: async () => [],
-      held: async () => ['dev-frontend', 'dev-backend'],
-      stop: async (names) => {
-        for (const name of names) online.delete(name);
+      held: async () => ['dev-frontend.service', 'dev-backend.service'],
+      stop: async (units) => {
+        for (const unit of units) online.delete(unit);
       },
-      start: async (names) => {
-        for (const name of names) {
-          if (name === 'dev-backend' && failBackendStart) {
-            throw new Error('pm2 start dev-backend failed');
+      start: async (units) => {
+        for (const unit of units) {
+          if (unit === 'dev-backend.service' && failBackendStart) {
+            throw new Error('systemctl start dev-backend.service failed');
           }
-          online.add(name);
+          online.add(unit);
         }
       },
+      sliceServices: async () => ['dev-frontend.service', 'dev-backend.service'],
     };
     const reports: string[] = [];
     const session = await pauseStandsForRun({
       memory: policy,
-      pm2: pm2PartialFail,
+      systemd: systemdPartialFail,
       report: (line) => reports.push(line),
       records: recordsDirectory,
       runContext: {
@@ -652,61 +693,62 @@ describe('a heavy run short of memory from stands pauses them like a release', (
     });
     await expect(
       session.restore({ interrupted: true, detail: 'signal:SIGTERM' }),
-    ).rejects.toThrow('pm2 start dev-backend failed');
+    ).rejects.toThrow('systemctl start dev-backend.service failed');
 
-    /* dev-frontend started and recorded returned; dev-backend recorded left-down and kept in <pid>.json. */
-    expect(reports.some((line) => line.includes('ALERT — dev-backend left down'))).toBe(
-      true,
-    );
+    /* dev-frontend.service started and recorded returned; dev-backend.service recorded left-down and kept in <pid>.json. */
+    expect(
+      reports.some((line) => line.includes('ALERT — dev-backend.service left down')),
+    ).toBe(true);
     const historyAfterRestoreFail = await readPauseHistory(recordsDirectory);
     expect(
       historyAfterRestoreFail.find((entry) => entry.outcome === 'left-down'),
     ).toMatchObject({
       interrupted: true,
-      stands: [{ name: 'dev-backend' }],
-      detail: 'restore-start-failed: pm2 start dev-backend failed',
+      stands: [{ name: 'dev-backend.service' }],
+      detail: 'restore-start-failed: systemctl start dev-backend.service failed',
     });
     expect(
       historyAfterRestoreFail.find((entry) => entry.outcome === 'returned'),
     ).toMatchObject({
       interrupted: true,
       detail: 'signal:SIGTERM',
-      stands: [{ name: 'dev-frontend' }],
+      stands: [{ name: 'dev-frontend.service' }],
     });
     const recordOnDisk = JSON.parse(
       await readFile(path.join(recordsDirectory, `${process.pid}.json`), 'utf8'),
     );
-    expect(recordOnDisk.stands).toEqual(['dev-backend']);
+    expect(recordOnDisk.stands).toEqual(['dev-backend.service']);
     expect(recordOnDisk.returnedAt).toBeUndefined();
 
-    /* When recovery also fails to start dev-backend, recovery-start-failed is logged and record stays. */
+    /* When recovery also fails to start dev-backend.service, recovery-start-failed is logged and record stays. */
     await expect(
       recoverReleaseMemoryPause({
         records: recordsDirectory,
-        pm2: pm2PartialFail,
+        systemd: systemdPartialFail,
         report: () => {},
         owner: async () => 'gone',
       }),
-    ).rejects.toThrow('release-memory-return-failed: dev-backend');
+    ).rejects.toThrow('release-memory-return-failed: dev-backend.service');
     const historyAfterRecoverFail = await readPauseHistory(recordsDirectory);
     expect(
       historyAfterRecoverFail.some(
         (entry) =>
           entry.outcome === 'left-down' &&
-          entry.detail === 'recovery-start-failed: pm2 start dev-backend failed',
+          entry.detail ===
+            'recovery-start-failed: systemctl start dev-backend.service failed',
       ),
     ).toBe(true);
 
-    /* Once PM2 succeeds, recovery restarts dev-backend and clears the record. */
+    /* Once systemd succeeds, recovery restarts dev-backend.service and clears the record. */
     failBackendStart = false;
     const recovered = await recoverReleaseMemoryPause({
       records: recordsDirectory,
-      pm2: pm2PartialFail,
+      systemd: systemdPartialFail,
       report: () => {},
       owner: async () => 'gone',
     });
-    expect(recovered).toEqual(['dev-backend']);
-    expect([...online].sort()).toEqual(['dev-backend', 'dev-frontend']);
+    expect(recovered).toEqual(['dev-backend.service']);
+    expect([...online].sort()).toEqual(['dev-backend.service', 'dev-frontend.service']);
   });
 
   managedTest(
@@ -746,9 +788,9 @@ describe('a heavy run short of memory from stands pauses them like a release', (
       await writePolicy(policyDirectory);
 
       /* Fits in 5 GiB live memory with memoryMb: 4096 -> zero stands paused, MemoryMax=4096M applied. */
-      const fakeFits = fakePm2({
-        online: ['dev-frontend', 'dev-backend', 'dev-worker'],
-        held: ['dev-frontend', 'dev-backend', 'dev-worker'],
+      const fakeFits = fakeSystemd({
+        online: ['dev-frontend.service', 'dev-backend.service', 'dev-worker.service'],
+        held: ['dev-frontend.service', 'dev-backend.service', 'dev-worker.service'],
       });
       const fitsPlace = await takeNodeRunPlace({
         label: 'short-check',
@@ -758,7 +800,7 @@ describe('a heavy run short of memory from stands pauses them like a release', (
         profileFile,
         report: () => {},
         headroomDeps: {
-          pm2: fakeFits.pm2,
+          systemd: fakeFits.systemd,
           measure: async () => ({
             availableMemoryBytes: 5 * GIB,
             freeDiskBytes: 20 * GIB,
@@ -777,9 +819,9 @@ describe('a heavy run short of memory from stands pauses them like a release', (
       }
 
       /* Negative control 1: same quality kind with only 2 GiB live memory still pauses a stand by measurement. */
-      const fakeShort = fakePm2({
-        online: ['dev-frontend', 'dev-backend', 'dev-worker'],
-        held: ['dev-frontend', 'dev-backend', 'dev-worker'],
+      const fakeShort = fakeSystemd({
+        online: ['dev-frontend.service', 'dev-backend.service', 'dev-worker.service'],
+        held: ['dev-frontend.service', 'dev-backend.service', 'dev-worker.service'],
       });
       const shortPlace = await takeNodeRunPlace({
         label: 'short-check-tight',
@@ -789,9 +831,11 @@ describe('a heavy run short of memory from stands pauses them like a release', (
         profileFile,
         report: () => {},
         headroomDeps: {
-          pm2: fakeShort.pm2,
+          systemd: fakeShort.systemd,
           measure: async () => ({
-            availableMemoryBytes: fakeShort.currentOnline().includes('dev-frontend')
+            availableMemoryBytes: fakeShort
+              .currentOnline()
+              .includes('dev-frontend.service')
               ? 2 * GIB
               : 5 * GIB,
             freeDiskBytes: 20 * GIB,
@@ -801,13 +845,19 @@ describe('a heavy run short of memory from stands pauses them like a release', (
       expect(shortPlace.status).toBe('granted');
       if (shortPlace.status === 'granted') {
         try {
-          expect(fakeShort.calls).toEqual(['stop:dev-frontend']);
-          expect(fakeShort.currentOnline()).toEqual(['dev-backend', 'dev-worker']);
+          expect(fakeShort.calls).toEqual(['stop:dev-frontend.service']);
+          expect(fakeShort.currentOnline()).toEqual([
+            'dev-backend.service',
+            'dev-worker.service',
+          ]);
         } finally {
           await shortPlace.release();
         }
       }
-      expect(fakeShort.calls).toEqual(['stop:dev-frontend', 'start:dev-frontend']);
+      expect(fakeShort.calls).toEqual([
+        'stop:dev-frontend.service',
+        'start:dev-frontend.service',
+      ]);
 
       /* Negative control 2: requesting above node policy ceiling refuses with run-workload-budget-exceeded. */
       const exceeded = await takeNodeRunPlace({
@@ -825,13 +875,13 @@ describe('a heavy run short of memory from stands pauses them like a release', (
     },
   );
 
-  test('adopts orphaned pausePm2 stands without waking them before headroom measurement, and restores on completion or refusal', async () => {
+  test('adopts orphaned pauseSystemd stands without waking them before headroom measurement, and restores on completion or refusal', async () => {
     const root = await tempRoot('run-stand-pause-adopt-');
     await writePolicy(root);
     const recordsDirectory = path.join(root, 'release-memory-pauses');
     await mkdir(recordsDirectory, { recursive: true });
 
-    /* Dead predecessor left dev-frontend and a removed stand paused without returning them. */
+    /* Dead predecessor left dev-frontend.service and a removed stand paused without returning them. */
     const orphanPid = 999_991;
     await writeFile(
       path.join(recordsDirectory, `${orphanPid}.json`),
@@ -844,14 +894,23 @@ describe('a heavy run short of memory from stands pauses them like a release', (
           namespace: 'pid:[1]',
           startId: '1',
         },
-        stands: ['dev-frontend', 'retired-stand'],
+        stands: ['dev-frontend.service', 'retired-stand.service'],
+        standKinds: {
+          'dev-frontend.service': 'systemd',
+          'retired-stand.service': 'systemd',
+        },
         pausedAt: '2026-12-06T04:55:31.863Z',
       }),
     );
 
-    const fake = fakePm2({
-      online: ['dev-backend', 'dev-worker'],
-      held: ['dev-frontend', 'dev-backend', 'dev-worker', 'retired-stand'],
+    const fake = fakeSystemd({
+      online: ['dev-backend.service', 'dev-worker.service'],
+      held: [
+        'dev-frontend.service',
+        'dev-backend.service',
+        'dev-worker.service',
+        'retired-stand.service',
+      ],
     });
     const reports: string[] = [];
     const admissionId = '44444444-4444-4444-8444-444444444444';
@@ -862,7 +921,7 @@ describe('a heavy run short of memory from stands pauses them like a release', (
       otherRunsActive: false,
       report: (line) => reports.push(line),
       measure: async () => ({
-        availableMemoryBytes: fake.currentOnline().includes('dev-frontend')
+        availableMemoryBytes: fake.currentOnline().includes('dev-frontend.service')
           ? 5 * GIB
           : 10 * GIB,
         freeDiskBytes: 20 * GIB,
@@ -874,19 +933,25 @@ describe('a heavy run short of memory from stands pauses them like a release', (
         kind: 'gate',
       },
       deps: {
-        pm2: fake.pm2,
+        systemd: fake.systemd,
         prepareStands: (input) =>
           prepareHeadroomStands({ ...input, owner: async () => 'gone' }),
       },
     });
 
     expect(outcome.status).toBe('admitted');
-    /* dev-frontend was adopted without ever calling pm2 start; retired-stand (not in pausePm2) was recovered. */
-    expect(fake.calls).toEqual(['start:retired-stand']);
-    expect(fake.currentOnline()).toEqual(['dev-backend', 'dev-worker', 'retired-stand']);
+    /* dev-frontend.service was adopted without ever calling systemctl start; retired-stand.service (not in pauseSystemd) was recovered. */
+    expect(fake.calls).toEqual(['start:retired-stand.service']);
+    expect(fake.currentOnline()).toEqual([
+      'dev-backend.service',
+      'dev-worker.service',
+      'retired-stand.service',
+    ]);
     expect(
       reports.some((line) =>
-        line.includes('adopted paused stand(s) dev-frontend from exited process 999991'),
+        line.includes(
+          'adopted paused stand(s) dev-frontend.service from exited process 999991',
+        ),
       ),
     ).toBe(true);
 
@@ -899,7 +964,7 @@ describe('a heavy run short of memory from stands pauses them like a release', (
       expect(snapshot.pauses).toHaveLength(1);
       expect(snapshot.pauses[0]).toMatchObject({
         pid: process.pid,
-        stands: ['dev-frontend'],
+        stands: ['dev-frontend.service'],
         state: 'active',
         admissionId,
         label: 'adopting-gate',
@@ -907,12 +972,15 @@ describe('a heavy run short of memory from stands pauses them like a release', (
     }
 
     if (outcome.status === 'admitted') await outcome.restore();
-    expect(fake.calls).toEqual(['start:retired-stand', 'start:dev-frontend']);
+    expect(fake.calls).toEqual([
+      'start:retired-stand.service',
+      'start:dev-frontend.service',
+    ]);
     expect(fake.currentOnline()).toEqual([
-      'dev-backend',
-      'dev-frontend',
-      'dev-worker',
-      'retired-stand',
+      'dev-backend.service',
+      'dev-frontend.service',
+      'dev-worker.service',
+      'retired-stand.service',
     ]);
 
     /* Negative control: adopting an orphan when disk is short immediately restores the orphaned stand before waiting. */
@@ -929,13 +997,14 @@ describe('a heavy run short of memory from stands pauses them like a release', (
           namespace: 'pid:[1]',
           startId: '2',
         },
-        stands: ['dev-frontend'],
+        stands: ['dev-frontend.service'],
+        standKinds: { 'dev-frontend.service': 'systemd' },
         pausedAt: '2026-12-06T04:55:31.863Z',
       }),
     );
-    const fakeDisk = fakePm2({
-      online: ['dev-worker'],
-      held: ['dev-frontend', 'dev-worker'],
+    const fakeDisk = fakeSystemd({
+      online: ['dev-worker.service'],
+      held: ['dev-frontend.service', 'dev-worker.service'],
     });
     const diskOutcome = await admitRunPlaceHeadroom({
       budget: BUDGET,
@@ -948,14 +1017,17 @@ describe('a heavy run short of memory from stands pauses them like a release', (
         freeDiskBytes: 64 * 1_024 * 1_024,
       }),
       deps: {
-        pm2: fakeDisk.pm2,
+        systemd: fakeDisk.systemd,
         prepareStands: (input) =>
           prepareHeadroomStands({ ...input, owner: async () => 'gone' }),
       },
     });
     expect(diskOutcome.status).toBe('busy');
-    expect(fakeDisk.calls).toEqual(['start:dev-frontend']);
-    expect(fakeDisk.currentOnline()).toEqual(['dev-frontend', 'dev-worker']);
+    expect(fakeDisk.calls).toEqual(['start:dev-frontend.service']);
+    expect(fakeDisk.currentOnline()).toEqual([
+      'dev-frontend.service',
+      'dev-worker.service',
+    ]);
 
     /* Adopting an orphan when still short of memory keeps the orphan paused and pauses additional stands incrementally. */
     const comboRecords = path.join(root, 'combo-orphan-records');
@@ -971,13 +1043,14 @@ describe('a heavy run short of memory from stands pauses them like a release', (
           namespace: 'pid:[1]',
           startId: '3',
         },
-        stands: ['dev-frontend'],
+        stands: ['dev-frontend.service'],
+        standKinds: { 'dev-frontend.service': 'systemd' },
         pausedAt: '2026-12-06T04:55:31.863Z',
       }),
     );
-    const fakeCombo = fakePm2({
-      online: ['dev-backend', 'dev-worker'],
-      held: ['dev-frontend', 'dev-backend', 'dev-worker'],
+    const fakeCombo = fakeSystemd({
+      online: ['dev-backend.service', 'dev-worker.service'],
+      held: ['dev-frontend.service', 'dev-backend.service', 'dev-worker.service'],
     });
     const comboOutcome = await admitRunPlaceHeadroom({
       budget: BUDGET,
@@ -986,25 +1059,25 @@ describe('a heavy run short of memory from stands pauses them like a release', (
       otherRunsActive: false,
       report: () => {},
       measure: async () => ({
-        availableMemoryBytes: fakeCombo.currentOnline().includes('dev-backend')
+        availableMemoryBytes: fakeCombo.currentOnline().includes('dev-backend.service')
           ? 7 * GIB
           : 9 * GIB,
         freeDiskBytes: 20 * GIB,
       }),
       deps: {
-        pm2: fakeCombo.pm2,
+        systemd: fakeCombo.systemd,
         prepareStands: (input) =>
           prepareHeadroomStands({ ...input, owner: async () => 'gone' }),
       },
     });
     expect(comboOutcome.status).toBe('admitted');
-    expect(fakeCombo.calls).toEqual(['stop:dev-backend']);
-    expect(fakeCombo.currentOnline()).toEqual(['dev-worker']);
+    expect(fakeCombo.calls).toEqual(['stop:dev-backend.service']);
+    expect(fakeCombo.currentOnline()).toEqual(['dev-worker.service']);
     if (comboOutcome.status === 'admitted') await comboOutcome.restore();
     expect(fakeCombo.currentOnline()).toEqual([
-      'dev-backend',
-      'dev-frontend',
-      'dev-worker',
+      'dev-backend.service',
+      'dev-frontend.service',
+      'dev-worker.service',
     ]);
   });
 
@@ -1012,12 +1085,12 @@ describe('a heavy run short of memory from stands pauses them like a release', (
     const root = await tempRoot('run-stand-pause-warmup-');
     await writePolicy(root);
     const recordsDirectory = path.join(root, 'release-memory-pauses');
-    const fake = fakePm2({
-      online: ['dev-frontend', 'dev-backend', 'dev-worker'],
-      held: ['dev-frontend', 'dev-backend', 'dev-worker'],
+    const fake = fakeSystemd({
+      online: ['dev-frontend.service', 'dev-backend.service', 'dev-worker.service'],
+      held: ['dev-frontend.service', 'dev-backend.service', 'dev-worker.service'],
     });
 
-    /* Run 1 pauses dev-frontend and restores it cleanly. */
+    /* Run 1 pauses dev-frontend.service and restores it cleanly. */
     const run1 = await admitRunPlaceHeadroom({
       budget: BUDGET,
       policyDirectory: root,
@@ -1025,20 +1098,23 @@ describe('a heavy run short of memory from stands pauses them like a release', (
       otherRunsActive: false,
       report: () => {},
       measure: async () => ({
-        availableMemoryBytes: fake.currentOnline().includes('dev-frontend')
+        availableMemoryBytes: fake.currentOnline().includes('dev-frontend.service')
           ? 6 * GIB
           : 10 * GIB,
         freeDiskBytes: 20 * GIB,
       }),
-      deps: { pm2: fake.pm2 },
+      deps: { systemd: fake.systemd },
     });
     expect(run1.status).toBe('admitted');
     if (run1.status === 'admitted') await run1.restore();
-    expect(fake.calls).toEqual(['stop:dev-frontend', 'start:dev-frontend']);
+    expect(fake.calls).toEqual([
+      'stop:dev-frontend.service',
+      'start:dev-frontend.service',
+    ]);
 
     const returnedAtMs = Date.now();
 
-    /* Run 2 enters 10 s later while dev-frontend is cold (measure reports fake 10 GiB available): must re-pause dev-frontend, not dev-backend. */
+    /* Run 2 enters 10 s later while dev-frontend.service is cold (measure reports fake 10 GiB available): must re-pause dev-frontend.service, not dev-backend.service. */
     fake.calls.length = 0;
     const run2Reports: string[] = [];
     const run2 = await admitRunPlaceHeadroom({
@@ -1052,24 +1128,27 @@ describe('a heavy run short of memory from stands pauses them like a release', (
         freeDiskBytes: 20 * GIB,
       }),
       deps: {
-        pm2: fake.pm2,
+        systemd: fake.systemd,
         now: () => returnedAtMs + 10_000,
       },
     });
     expect(run2.status).toBe('admitted');
-    expect(fake.calls).toEqual(['stop:dev-frontend']);
-    expect(fake.currentOnline()).toEqual(['dev-backend', 'dev-worker']);
+    expect(fake.calls).toEqual(['stop:dev-frontend.service']);
+    expect(fake.currentOnline()).toEqual(['dev-backend.service', 'dev-worker.service']);
     expect(
       run2Reports.some((line) =>
         line.includes(
-          'pausing recently returned stand(s) still warming up (dev-frontend)',
+          'pausing recently returned stand(s) still warming up (dev-frontend.service)',
         ),
       ),
     ).toBe(true);
     if (run2.status === 'admitted') await run2.restore();
-    expect(fake.calls).toEqual(['stop:dev-frontend', 'start:dev-frontend']);
+    expect(fake.calls).toEqual([
+      'stop:dev-frontend.service',
+      'start:dev-frontend.service',
+    ]);
 
-    /* Run 3 enters 45 s after Run 2 returned (past 30 s settle window, still inside 120 s warmup window via history.jsonl): still re-pauses dev-frontend. */
+    /* Run 3 enters 45 s after Run 2 returned (past 30 s settle window, still inside 120 s warmup window via history.jsonl): still re-pauses dev-frontend.service. */
     const run2ReturnedMs = Date.now();
     fake.calls.length = 0;
     const run3 = await admitRunPlaceHeadroom({
@@ -1083,12 +1162,12 @@ describe('a heavy run short of memory from stands pauses them like a release', (
         freeDiskBytes: 20 * GIB,
       }),
       deps: {
-        pm2: fake.pm2,
+        systemd: fake.systemd,
         now: () => run2ReturnedMs + 45_000,
       },
     });
     expect(run3.status).toBe('admitted');
-    expect(fake.calls).toEqual(['stop:dev-frontend']);
+    expect(fake.calls).toEqual(['stop:dev-frontend.service']);
     if (run3.status === 'admitted') await run3.restore();
 
     /* Negative control: once past STAND_WARMUP_MS and true warm memory fits, Run 4 admits without pausing any stand. */
@@ -1105,13 +1184,17 @@ describe('a heavy run short of memory from stands pauses them like a release', (
         freeDiskBytes: 20 * GIB,
       }),
       deps: {
-        pm2: fake.pm2,
+        systemd: fake.systemd,
         now: () => run3ReturnedMs + STAND_WARMUP_MS + 5_000,
       },
     });
     expect(run4.status).toBe('admitted');
     expect(fake.calls).toEqual([]);
-    expect(fake.currentOnline()).toEqual(['dev-backend', 'dev-frontend', 'dev-worker']);
+    expect(fake.currentOnline()).toEqual([
+      'dev-backend.service',
+      'dev-frontend.service',
+      'dev-worker.service',
+    ]);
     if (run4.status === 'admitted') await run4.restore();
     expect(fake.calls).toEqual([]);
   });

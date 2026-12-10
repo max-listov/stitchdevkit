@@ -31,7 +31,7 @@ import {
   formatRunProgressEnvironment,
   RUN_PROGRESS_ENVIRONMENT,
 } from '../src/run-progress-contract.ts';
-import { readRunProgressFiles } from '../src/run-progress-store.ts';
+import { readRunProgressFiles } from '../src/run-progress-files.ts';
 import { WAVE_CONCURRENCY_ENV } from '../src/wave-runner.ts';
 import { accountabilityConsumer } from './fixtures/accountability-consumer.ts';
 import { createTestOrigin, signedTestRecord } from './fixtures/signed-origin.ts';

@@ -16,18 +16,19 @@ the operator sees it in the terminal while the window is open, and the window re
 of every operation. The product names its own substeps: the context of each operation carries
 `context.step(id, action)` (`verify-backup/restore`, `verify-backup/fingerprint`).
 
-What only reads runs before `enter`, while the service still answers: the candidate's bindings, PM2 identity,
-rows and snapshots, authentication of predecessor bindings, policies and stop-timeout
-(the supervisor's `admitMaintenance`). An admission refusal opens no window: there is no new window record (the
-`recovered` record of a previous attempt carries it as `failure`), recovery is not called, there is no downtime, and
-the release leaves no window that would wait for an operator. A `planned` record found by a release may
-have been left between the write and the entry; the window behind it may be open, so its processes are admitted
-inside the window, where a refusal is recovered. `enter` does not restart the processes under the supervisor:
-admission read their pid and instance before the entry, and a restarted row refuses inside the window
-(`pm2-maintenance-predecessor-changed`). The stop proof is checked before any
-data change (after the backup check) and once more before the migration, only if a
-restore point was taken between them. A release with a window is measured by the cold release budget plus the measured data work of
-the window (the backup, its check, migrations); the engine's own time in the window stays in the SLO verdict.
+What only reads runs before `enter`, while the service still answers: the candidate's bindings,
+supervisor identity, rows and snapshots, authentication of predecessor bindings, policies and
+stop-timeout (the supervisor's `admitMaintenance`). An admission refusal opens no window: there is
+no new window record (the `recovered` record of a previous attempt carries it as `failure`),
+recovery is not called, there is no downtime, and the release leaves no window that would wait for
+an operator. A `planned` record found by a release may have been left between the write and the
+entry; the window behind it may be open, so its processes are admitted inside the window, where a
+refusal is recovered. `enter` does not restart the processes under the supervisor: admission read
+their pid and instance before the entry, and a restarted row refuses inside the window. The stop
+proof is checked before any data change (after the backup check) and once more before the migration,
+only if a restore point was taken between them. A release with a window is measured by the cold
+release budget plus the measured data work of the window (the backup, its check, migrations); the
+engine's own time in the window stays in the SLO verdict.
 
 ## Isolated capability check
 
@@ -43,9 +44,9 @@ The test builds `defineReleaseProject` with **separate temporary** repository/ru
 roots, an environment file (a regular file with mode `0600`, otherwise the entry refuses with
 `Production environment must have mode 0600: …`), a database and its own maintenance capability. All callbacks
 must work only with these resources: a temporary runtime root does not isolate a
-callback that has closed over a production URL, PM2 or a path. These are executable operations,
-not a dry-run. Use an ordinary synthetic supervisor without a native PM2 callback;
-a capability check does not prove PM2 resource quiescence or a full deploy.
+callback that has closed over a production URL, supervisor or path. These are executable operations,
+not a dry-run. Use an ordinary synthetic supervisor without a live host supervisor callback;
+a capability check does not prove host resource quiescence or a full deploy.
 
 ```ts
 import {
@@ -87,41 +88,6 @@ processes in `finally`; a successful prepare does not close the window automatic
 `readPrivateRuntimeEnvironment(options.project.environmentFile)`).
 How one snapshot reaches every runtime stage of a release: `docs/architecture/release-engine.md`,
 "The private runtime file is read once per operation".
-
-## PM2 quiescence
-
-On Linux `createPm2Supervisor()` wraps the existing `quiesce` in an observation of
-the exact online → stopped transition. The consumer keeps stopping processes with its own
-callback. Before entering the window (`admitMaintenance`) DevKit checks the whole future activation
-selection: authenticated retained bindings, policy/adoption/retirement, dependency closure,
-live stop windows; inside the window (`quiesceMaintenance`) it checks what it read against a fence
-(manager identity, unchanged stop-timeouts, the same pid and instance) and does not hash the
-predecessors' trees a second time.
-For the maintenance subset it keeps online snapshots, the PM2 row digest, the UID,
-the canonical `PM2_HOME`, the native epoch of the daemon and of the applications, the native group/listeners,
-and the cursor of the actual daemon journal. The application lifecycle coordinator arms
-the live predecessor before the callback with the same invocation/attempt/activation identity.
-
-After the callback only the same registrations with pid 0/status stopped are accepted,
-with an unchanged boot definition/restart epoch and a matching raw journal/readback exit.
-Code 0 is accepted as normal; 130/143 require a contract of the exact generation or its exact
-adoption. SIGKILL, an arbitrary code, an ambiguous journal and a remaining native group
-are refused. An unknown native state forbids an automatic restart through
-`recoverBeforeMutation`; an operator check is required.
-
-`DatabaseMaintenanceEvidence.processQuiescence` holds a completed
-`Pm2MaintenanceQuiescenceSchema` with a checksum, candidate bindings and the original stop
-records. The proof is kept before backup/SQL and checked before SQL and before activation.
-Activation deletes only this exact stopped registration, without a second stop; the raw exit,
-the original online `before` and the stop identity are kept for retirement. A stopped row
-without such a proof keeps the refusal. A capture interrupted before a completed proof gives no
-right to continue on a stopped status alone.
-
-Before `quiesce` every selected process must have a canonical retained identity,
-and those already running a sufficient live `kill_timeout`. This is an observation contract,
-not a change of the timeout or of the PM2 source. The first setup of the window is done by a separate
-[predecessor maintenance operation](./PM2_PREDECESSOR_MAINTENANCE.md).
-The wrapper uses Linux `/proc`; on other platforms this path refuses.
 
 ## Recovery after SQL
 

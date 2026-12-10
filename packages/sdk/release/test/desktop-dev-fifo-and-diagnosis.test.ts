@@ -6,7 +6,6 @@ import { absentPath, temporaryRoots } from '../../../../test/fixtures/temp-root.
 import { until } from '../../../../test/fixtures/until.ts';
 import {
   createDesktopDevControl,
-  createPm2ManagerDriver,
   defineDesktopDevStack,
   diagnoseOwnerFailure,
   formatDesktopDevStatus,
@@ -38,9 +37,9 @@ function makeStack(
     ownerCommandMatcher: /\/owner\.ts$/u,
     restartGate: { sealDirectory: path.join(root, 'data', 'restart-seals') },
     manager: {
-      kind: 'pm2',
-      name: 'studio-dev',
-      configFile: path.join(root, 'ecosystem.config.cjs'),
+      kind: 'launchd',
+      label: 'com.example.studio.dev',
+      plistPath: path.join(root, 'com.example.studio.dev.plist'),
     },
     ...overrides,
   });
@@ -212,13 +211,13 @@ describe('Fix 1: FIFO write-only reader probe and open -g', () => {
 });
 
 describe('Fix 2: owner load-failure diagnosis in status and owner startup', () => {
-  test('diagnoseOwnerFailure handles starting/failed precedence, ANSI escapes, code-frame exclusion, pm_err_log_path, and nothing written', async () => {
+  test('diagnoseOwnerFailure handles starting/failed precedence, ANSI escapes, code-frame exclusion, manager error log, and nothing written', async () => {
     const root = await tempRoot('desktop-dev-fix2-');
     const logsDir = path.join(root, 'logs');
     await mkdir(logsDir, { recursive: true });
     const ownerLog = path.join(logsDir, 'desktop-dev.log');
-    const configErrLog = absentPath(logsDir, 'mac-dev-pm2.log');
-    const actualPm2ErrLog = path.join(logsDir, 'mac-dev-pm2-46.log');
+    const configErrLog = absentPath(logsDir, 'mac-dev-manager.log');
+    const actualManagerErrLog = path.join(logsDir, 'mac-dev-manager-stderr.log');
 
     // 1. Last `owner failed` after last `owner pid N starting` wins.
     await writeFile(
@@ -232,13 +231,13 @@ describe('Fix 2: owner load-failure diagnosis in status and owner startup', () =
     );
     const fromOwner = await diagnoseOwnerFailure({
       ownerLogFile: ownerLog,
-      managerErrLogFile: actualPm2ErrLog,
+      managerErrLogFile: actualManagerErrLog,
     });
     expect(fromOwner.kind).toBe('owner-log');
     expect(fromOwner.summary).toBe('owner failed: lockfile root missing');
 
-    // 2. Newer `starting` without failure ignores stale earlier `owner failed` and reads suffixed
-    // `pm_err_log_path`, stripping ANSI escapes and skipping code-frame lines like `12 | onError:`.
+    // 2. Newer `starting` without failure ignores stale earlier `owner failed` and reads
+    // `managerErrLogFile`, stripping ANSI escapes and skipping code-frame lines like `12 | onError:`.
     await writeFile(
       ownerLog,
       [
@@ -250,15 +249,15 @@ describe('Fix 2: owner load-failure diagnosis in status and owner startup', () =
     );
     const esc = String.fromCharCode(27);
     await writeFile(
-      actualPm2ErrLog,
+      actualManagerErrLog,
       [
         '1 | await Bun.sleep(3000);',
         `${esc}[31mTypeError: require() async module "/app/owner.ts" is unsupported${esc}[0m`,
         '12 | onError: (err) => console.error(err),',
-        '    at Object.<anonymous> (/pm2/ProcessContainerForkBun.js:12:5)',
+        '    at Object.<anonymous> (/runtime/loader.js:12:5)',
       ].join('\n'),
     );
-    // Negative control: un-suffixed config path (absent on disk) yields nothing written naming both files.
+    // Negative control: absent config path yields nothing written naming both files.
     const wrongPath = await diagnoseOwnerFailure({
       ownerLogFile: ownerLog,
       managerErrLogFile: configErrLog,
@@ -267,36 +266,34 @@ describe('Fix 2: owner load-failure diagnosis in status and owner startup', () =
     expect(wrongPath.summary).toContain(ownerLog);
     expect(wrongPath.summary).toContain(configErrLog);
 
-    // Positive control through PM2 driver + control.status() + formatDesktopDevStatus().
-    const stack = makeStack(root);
-    const pm2Driver = createPm2ManagerDriver(
-      {
-        kind: 'pm2',
-        name: 'studio-dev',
-        configFile: path.join(root, 'ecosystem.config.cjs'),
-      },
-      {
-        cwd: root,
-        dumpFile: path.join(root, 'dump.pm2'),
-        commands: {
-          run: async () =>
-            JSON.stringify([
-              {
-                name: 'studio-dev',
-                pid: 0,
-                pm2_env: {
-                  status: 'errored',
-                  restart_time: 12,
-                  pm_err_log_path: actualPm2ErrLog,
-                },
-              },
-            ]),
-        },
-      },
+    const fromManagerErr = await diagnoseOwnerFailure({
+      ownerLogFile: ownerLog,
+      managerErrLogFile: actualManagerErrLog,
+    });
+    expect(fromManagerErr.kind).toBe('manager-err-log');
+    expect(fromManagerErr.summary).toBe(
+      'at load: TypeError: require() async module "/app/owner.ts" is unsupported',
     );
+
+    // Positive control through launchd driver + control.status() + formatDesktopDevStatus().
+    const stack = makeStack(root);
     const control = createDesktopDevControl(stack, {
       ports: {
-        manager: pm2Driver,
+        manager: {
+          kind: 'launchd',
+          name: 'com.example.studio.dev',
+          status: async () => ({
+            kind: 'launchd',
+            online: false,
+            pid: null,
+            summary: 'gui/501/com.example.studio.dev loaded (not running)',
+            errLogPath: actualManagerErrLog,
+            entryPresent: true,
+          }),
+          restart: async () => 'restarted',
+          stop: async () => undefined,
+          persist: async () => undefined,
+        },
         appPids: async () => [],
         probeServer: async () => ({ status: 'refused', elapsedMs: 1 }),
         singleInstance: async () => ({
@@ -308,7 +305,7 @@ describe('Fix 2: owner load-failure diagnosis in status and owner startup', () =
       },
     });
     const status = await control.status();
-    expect(status.manager.errLogPath).toBe(actualPm2ErrLog);
+    expect(status.manager.errLogPath).toBe(actualManagerErrLog);
     expect(status.ownerFailure).toBe(
       'at load: TypeError: require() async module "/app/owner.ts" is unsupported',
     );
@@ -316,20 +313,20 @@ describe('Fix 2: owner load-failure diagnosis in status and owner startup', () =
       'failing:  at load: TypeError: require() async module "/app/owner.ts" is unsupported',
     );
 
-    // 3. Negative controls: `down` (including dump drift) and `online` emit ownerFailure: null and no `failing:`.
+    // 3. Negative controls: unloaded and online emit ownerFailure: null and no `failing:`.
     const nonFailingStates: readonly ManagerStatus[] = [
       {
-        kind: 'pm2',
+        kind: 'launchd',
         online: false,
         pid: null,
-        summary: 'down; dump differs (persist to keep this state)',
+        summary: 'gui/501/com.example.studio.dev unloaded',
       },
       {
-        kind: 'pm2',
+        kind: 'launchd',
         online: true,
         pid: 500,
-        summary: 'studio-dev online (pid 500, restarts 0)',
-        errLogPath: actualPm2ErrLog,
+        summary: 'gui/501/com.example.studio.dev online (pid 500)',
+        errLogPath: actualManagerErrLog,
         entryPresent: true,
       },
     ];
@@ -337,8 +334,8 @@ describe('Fix 2: owner load-failure diagnosis in status and owner startup', () =
       const checkControl = createDesktopDevControl(stack, {
         ports: {
           manager: {
-            kind: 'pm2',
-            name: 'studio-dev',
+            kind: 'launchd',
+            name: 'com.example.studio.dev',
             status: async () => managerState,
             restart: async () => 'restarted',
             stop: async () => undefined,
@@ -382,7 +379,7 @@ describe('Fix 2: owner load-failure diagnosis in status and owner startup', () =
     expect(startErr).toBeInstanceOf(Error);
     const liveDiagnosis = await diagnoseOwnerFailure({
       ownerLogFile: failStack.logFile,
-      managerErrLogFile: absentPath(failRoot, 'pm2-err.log'),
+      managerErrLogFile: absentPath(failRoot, 'manager-err.log'),
     });
     expect(liveDiagnosis.kind).toBe('owner-log');
     expect(liveDiagnosis.summary).toBe('owner failed: simulated fifo creation failure');

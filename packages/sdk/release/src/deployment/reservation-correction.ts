@@ -1,6 +1,5 @@
 import { canonicalDigest, canonicalJson } from '../../../src/index.ts';
 import {
-  activePortQuarantines,
   type DeploymentReservationRegistry,
   DeploymentReservationRegistrySchema,
 } from './reservation-contract.ts';
@@ -10,6 +9,7 @@ import {
   type DeploymentReservationRecoveryRequest,
 } from './reservation-recovery-contract.ts';
 import type { readReservationRecoverySource } from './reservation-recovery-source.ts';
+import { nodeTakenPorts } from './taken-ports.ts';
 
 export function buildReservationCorrection(input: {
   registry: DeploymentReservationRegistry;
@@ -25,6 +25,7 @@ export function buildReservationCorrection(input: {
     throw new Error('reservation-recovery-stale-registry: digest differs');
   const key = canonicalJson(source.identity);
   const changes: DeploymentReservationRecoveryReceipt['changes'] = [];
+  const taken = nodeTakenPorts(registry, Date.now());
   const seenPorts = new Set<number>();
   const seenNames = new Set<string>();
   for (const reservation of registry.reservations) {
@@ -48,15 +49,17 @@ export function buildReservationCorrection(input: {
       owned.port > registry.range.to
     )
       throw new Error(`reservation-recovery-not-an-allocated-placement: ${variable}`);
-    const ports = [owned.port, to];
-    if (
-      registry.reservations.some(
-        (entry) => ports.includes(entry.port) && entry !== owned,
-      ) ||
-      registry.occupants.some((entry) => ports.includes(entry.port)) ||
-      registry.runtimeLeases.some((entry) => ports.includes(entry.port)) ||
-      activePortQuarantines(registry, Date.now()).some((entry) => entry.port === to)
-    )
+    /*
+     * Anybody but the reservation itself on either port, a standby port included, stands in the
+     * way; a quarantine only on the port it moves to.
+     */
+    const inTheWay = (port: number) =>
+      (taken.get(port) ?? []).some((holder) =>
+        holder.kind === 'reservation'
+          ? holder.reservation !== owned
+          : holder.kind !== 'quarantine' || port === to,
+      );
+    if (inTheWay(owned.port) || inTheWay(to))
       throw new Error(`reservation-recovery-port-owned: ${variable}`);
     changes.push({ variable, from: owned.port, to });
   }

@@ -26,13 +26,11 @@ export function withHostAppProductRelease(
   }
   if (row.binding?.status !== 'verified') return row;
   const processName =
-    target?.kind === 'pm2'
-      ? target.processName
-      : target?.kind === 'systemd'
-        ? (target.operator?.process ?? target.id)
-        : target?.kind === 'docker'
-          ? target.containerName
-          : undefined;
+    target?.kind === 'systemd'
+      ? (target.operator?.process ?? target.id)
+      : target?.kind === 'docker'
+        ? target.containerName
+        : undefined;
   const binding = row.binding;
   const outputs = Object.entries(binding.outputs);
   let mismatch =

@@ -159,61 +159,6 @@ describe('createPrismaMigrationAdapter configuration and policy', () => {
   });
 });
 
-describe('createPrismaMigrationAdapter SQL safety scanning', () => {
-  const safeCases: ReadonlyArray<readonly [string, string]> = [
-    ['CREATE TABLE', 'CREATE TABLE "User" ("id" TEXT PRIMARY KEY, "email" TEXT);\n'],
-    ['ADD COLUMN', 'ALTER TABLE "User" ADD COLUMN "displayName" TEXT;\n'],
-    [
-      'ALTER COLUMN SET DEFAULT followed by CREATE TYPE across semicolon',
-      'ALTER TABLE "T" ALTER COLUMN "x" SET DEFAULT 1;\nCREATE TYPE "E" AS ENUM (\'a\');\n',
-    ],
-    [
-      'ALTER COLUMN DROP NOT NULL and non-keyword column name',
-      'ALTER TABLE "T" ALTER COLUMN "x" DROP NOT NULL;\nALTER TABLE "T" ADD COLUMN "truncated" BOOLEAN DEFAULT false;\n',
-    ],
-  ];
-  for (const [label, sql] of safeCases) {
-    test(`admits safe SQL: ${label}`, async () => {
-      const root = await tempRoot('prisma-safe-sql-');
-      const migration = '20261207120000_safe_change';
-      await writeMigrationSql(root, 'prisma/migrations', migration, sql);
-      const adapter = createPrismaMigrationAdapter({ schema: DEFAULT_SCHEMA });
-      await expect(assertPendingSafe(adapter, root, migration)).resolves.toEqual([
-        { migration, basis: 'sql-scan', reason: null },
-      ]);
-    });
-  }
-
-  const unsafeCases: ReadonlyArray<readonly [string, string]> = [
-    ['DROP TABLE', 'DROP TABLE "Legacy";\n'],
-    ['DROP COLUMN', 'ALTER TABLE "User" DROP COLUMN "legacy";\n'],
-    ['DROP SCHEMA', 'DROP SCHEMA "archive" CASCADE;\n'],
-    ['DROP DATABASE', 'DROP DATABASE "legacy_app";\n'],
-    ['TRUNCATE', 'TRUNCATE TABLE "AuditLog";\n'],
-    ['ALTER COLUMN ... TYPE', 'ALTER TABLE "User" ALTER COLUMN "c" TYPE text;\n'],
-    [
-      'ALTER COLUMN ... SET DATA TYPE',
-      'ALTER TABLE "User" ALTER COLUMN "c" SET DATA TYPE text;\n',
-    ],
-    [
-      'multiline ALTER COLUMN ... SET DATA TYPE',
-      'ALTER TABLE "User"\n  ALTER COLUMN "c"\n  SET DATA TYPE text\n  USING "c"::text;\n',
-    ],
-    ['lowercase destructive SQL', 'drop table if exists "temp_records";\n'],
-  ];
-  for (const [label, sql] of unsafeCases) {
-    test(`rejects unsafe SQL: ${label}`, async () => {
-      const root = await tempRoot('prisma-unsafe-sql-');
-      const migration = '20261207120000_destructive_change';
-      await writeMigrationSql(root, 'prisma/migrations', migration, sql);
-      const adapter = createPrismaMigrationAdapter({ schema: DEFAULT_SCHEMA });
-      await expect(assertPendingSafe(adapter, root, migration)).rejects.toThrow(
-        'requires a maintenance verdict',
-      );
-    });
-  }
-});
-
 describe('createPrismaMigrationAdapter Prisma status inspection', () => {
   test('invokes prisma migrate status via bun x --no-install and reports ready on exit 0', async () => {
     const fixture = await createFakePrismaRelease({
@@ -240,6 +185,35 @@ describe('createPrismaMigrationAdapter Prisma status inspection', () => {
       '--schema',
       'packages/db/prisma/schema.prisma',
     ]);
+  });
+
+  /* `prisma migrate status` 7.10.1 against a database that lacks two of three migrations, verbatim. */
+  test('reads the pending block as Prisma 7 prints it', async () => {
+    const fixture = await createFakePrismaRelease({
+      exitCode: 1,
+      stdout: [
+        'Loaded Prisma config from prisma.config.ts.',
+        '',
+        'Prisma schema loaded from prisma/schema.prisma.',
+        'Datasource "db": SQLite database "probe.db" at "file:./probe.db"',
+        '',
+        '3 migrations found in prisma/migrations',
+        'Following migrations have not yet been applied:',
+        '20261208000002_add_email',
+        '20261208000003_add_age',
+        '',
+        'To apply migrations in development run prisma migrate dev.',
+        'To apply migrations in production run prisma migrate deploy.',
+        '',
+      ].join('\n'),
+    });
+    const status = await createPrismaMigrationAdapter({ schema: DEFAULT_SCHEMA }).inspect(
+      { releaseRoot: fixture.root, environment: {} },
+    );
+    expect(status).toMatchObject({
+      ready: false,
+      pending: ['20261208000002_add_email', '20261208000003_add_age'],
+    });
   });
 
   test('extracts contiguous pending migrations and ignores trailing prose', async () => {

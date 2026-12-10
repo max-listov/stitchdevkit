@@ -19,6 +19,10 @@ import {
   missingGateDeclarationMessage,
 } from '../../../src/consumer-update/install.ts';
 import {
+  diffQualityPluginSnapshot,
+  snapshotQualityPluginDirectory,
+} from '../../../src/consumer-update/mechanical-plugins-migration.ts';
+import {
   CONSUMER_UPDATE_LOCK_FILE,
   CONSUMER_UPDATE_LOCK_OPTIONS,
 } from '../../../src/consumer-update/owner-state.ts';
@@ -26,11 +30,12 @@ import { assertConsumerPath } from '../../../src/consumer-update/paths.ts';
 import { qualityPluginsCommandIn } from '../../../src/consumer-update/plan.ts';
 import { scanConsumerReferences } from '../../../src/consumer-update/stale-references.ts';
 import { inspectConsumerUpdateAdoptionRequirement } from '../../../src/consumer-update/transaction.ts';
-import { isMissing } from '../../../src/fs-presence.ts';
+import { isMissing, statOrNull } from '../../../src/fs-presence.ts';
 import {
   ACTION_REQUIRED_EXIT,
   acquireRunScratch,
   DEVKIT_PACKAGE_NAME,
+  runConsumerMechanicalMigrations,
   verifyInstalledRelease,
 } from '../../../src/index.ts';
 import type { GithubReleasesNodeUpdateSource } from '../node/update/source-github-releases.ts';
@@ -240,6 +245,11 @@ export async function runPublicNpmConsumerUpdate(
         : []),
     ];
     run.npmRelease = { version: plan.targetVersion, integrity: null };
+    run.appliedMigrations = await runConsumerMechanicalMigrations({
+      consumerRoot: plan.consumerRoot,
+      mode: 'dry-run',
+      includePassport: true,
+    });
     run.exitCode = 0;
     const action =
       plan.mode === 'migrate-from-origin'
@@ -296,16 +306,34 @@ export async function runPublicNpmConsumerUpdate(
       : { staleReferences: [] };
 
   const pluginsCommand = await qualityPluginsCommandIn(plan.consumerRoot);
-  const followThrough = pluginsCommand
-    ? await followThroughUpdate({
-        commands: [pluginsCommand],
-        cwd: plan.consumerRoot,
-        progress: (line) => input.onDiagnostic?.(line),
-        run: shellCommandRunner({ bunExecutable }),
-      })
+  const hasInstalledQualityBin =
+    pluginsCommand !== null &&
+    (await statOrNull(
+      path.join(plan.consumerRoot, 'node_modules', '.bin', 'devkit-quality'),
+    )) !== null;
+
+  const appliedMigrations = await runConsumerMechanicalMigrations({
+    consumerRoot: plan.consumerRoot,
+    mode: 'apply',
+    includePassport: true,
+    includeQualityPlugins: !hasInstalledQualityBin,
+  });
+
+  const pluginSnapshotBefore = hasInstalledQualityBin
+    ? await snapshotQualityPluginDirectory(plan.consumerRoot)
     : null;
+  const followThrough =
+    hasInstalledQualityBin && pluginsCommand !== null
+      ? await followThroughUpdate({
+          commands: [pluginsCommand],
+          cwd: plan.consumerRoot,
+          progress: (line) => input.onDiagnostic?.(line),
+          run: shellCommandRunner({ bunExecutable }),
+        })
+      : null;
 
   if (followThrough?.status === 'failed') {
+    run.appliedMigrations = appliedMigrations;
     run.exitCode = 1;
     return runResult(
       run,
@@ -313,6 +341,15 @@ export async function runPublicNpmConsumerUpdate(
       incompleteUpdateDetail({ result: {}, followThrough }),
     );
   }
+
+  if (pluginSnapshotBefore !== null) {
+    const pluginMigration = await diffQualityPluginSnapshot(
+      plan.consumerRoot,
+      pluginSnapshotBefore,
+    );
+    if (pluginMigration !== null) appliedMigrations.push(pluginMigration);
+  }
+  run.appliedMigrations = appliedMigrations;
 
   if (staleReferences.length > 0) {
     run.exitCode = ACTION_REQUIRED_EXIT;
@@ -322,7 +359,7 @@ export async function runPublicNpmConsumerUpdate(
       actionRequiredDetail({
         result: {
           staleReferences,
-          verification: { nextCommands: ['devkit-verify .'] },
+          verification: { nextCommands: ['devkit verify .'] },
         },
       }),
     );

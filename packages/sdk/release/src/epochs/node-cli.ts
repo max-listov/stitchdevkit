@@ -1,6 +1,7 @@
 #!/usr/bin/env bun
 import { defineCliCommand } from 'stitchkit/cli';
 import packageMetadata from '../../../package.json' with { type: 'json' };
+import { causeTree } from '../terminal/cause-tree.ts';
 import { runTerminalCli } from '../terminal/terminal-cli.ts';
 import {
   NODE_EPOCH_INPUTS,
@@ -24,11 +25,13 @@ const DESCRIPTIONS: Record<NodeEpochRequest['op'], string> = {
   'reset-execute': 'Empty exactly the previewed files; refused when the list changed.',
 };
 
+/** Every failure with its stack, for the operator's stderr: the whole tree, each object once. */
 function describeFailure(error: unknown): string {
-  if (!(error instanceof Error)) return String(error);
-  return error.cause === undefined
-    ? (error.stack ?? error.message)
-    : `${error.stack ?? error.message}\ncaused by: ${describeFailure(error.cause)}`;
+  return [...causeTree(error)]
+    .map((value) =>
+      value instanceof Error ? (value.stack ?? value.message) : String(value),
+    )
+    .join('\ncaused by: ');
 }
 
 /**

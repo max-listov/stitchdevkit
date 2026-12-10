@@ -9,6 +9,7 @@ import {
   ConsumerGateDeclarationSchema,
   type ConsumerGateStep,
   DEFAULT_GATE_ATTESTATION_PATH,
+  QUALITY_CHECK_COMMAND,
 } from './schemas.ts';
 import { relativeFile } from './support.ts';
 
@@ -73,13 +74,20 @@ export type ResolvedConsumerGateDeclaration =
       readonly missingScripts: readonly string[];
       readonly reason: string;
       readonly cause?: unknown;
+    }
+  | {
+      /** `.passport.json` exists but cannot be read, so whether the gate owes a quality step is unknown. */
+      readonly status: 'unreadable-passport';
+      readonly root: string;
+      readonly gateDeclarationPath: string;
+      readonly reason: string;
+      readonly cause: unknown;
     };
 
 const REQUIRED_DEFAULT_SCRIPTS: readonly string[] = ['check', 'test'];
 const PASSPORT_FILE_PATH = '.passport.json';
-const QUALITY_CHECK_COMMAND = 'bun devkit-quality check';
 const LINT_INVOKES_QUALITY_CHECK =
-  /(?:^|[\s;&|(/'"])devkit-quality['"]?\s+check(?=$|[\s;&|)])/u;
+  /(?:^|[\s;&|(/'"])(?:devkit-quality['"]?\s+check|devkit['"]?\s+quality\s+check)(?=$|[\s;&|)])/u;
 
 function scriptCommand(
   scripts: Readonly<Record<string, string>>,
@@ -92,6 +100,18 @@ function scriptCommand(
 /** Whether a `package.json` `lint` script already invokes `devkit-quality check`. */
 export function lintScriptInvokesQualityCheck(script: string): boolean {
   return LINT_INVOKES_QUALITY_CHECK.test(script);
+}
+
+function passportUnreadableReason(cause: unknown): string {
+  if (cause instanceof BoundedFileReadError)
+    return `${PASSPORT_FILE_PATH} is not a regular file of 1 byte to 1 MiB`;
+  const code =
+    cause instanceof Error && 'code' in cause && typeof cause.code === 'string'
+      ? cause.code
+      : null;
+  if (code === 'ELOOP')
+    return `${PASSPORT_FILE_PATH} is a symbolic link, which is not followed`;
+  return `${PASSPORT_FILE_PATH} cannot be read (${unreadableReason(cause)})`;
 }
 
 function declaredUnreadableReason(cause: unknown): string {
@@ -162,13 +182,37 @@ export async function readDeclaredGateDeclaration(
   return { status: 'ok', root, gateDeclarationPath, gate: parsed.data };
 }
 
+/** The scripts the default gate needs that `scripts` does not have: `check` and `test`. */
+export function missingDefaultGateScripts(
+  scripts: Readonly<Record<string, string>>,
+): string[] {
+  return REQUIRED_DEFAULT_SCRIPTS.filter((name) => scriptCommand(scripts, name) === null);
+}
+
+/** Why there is no default gate, for scripts `missingDefaultGateScripts` found missing. */
+export function missingDefaultGateScriptsReason(
+  missingScripts: readonly string[],
+): string {
+  return `package.json is missing required default gate script(s): ${missingScripts.join(', ')}; add ${missingScripts.map((name) => `"${name}"`).join(' and ')} to package.json scripts or declare ${CONSUMER_GATE_DECLARATION_PATH}`;
+}
+
 /**
- * Builds the deterministic standard wave-based gate from `package.json` scripts and `.passport.json`.
+ * The deterministic standard wave-based gate of `package.json` scripts that have `check` and
+ * `test`, with the quality step when the passport (its text, or `null` without one) declares rules
+ * and `lint` does not already run `devkit-quality check`. The one rule an update, a first
+ * installation, `devkit-verify --gate` and a site release derive a repository's gates by.
  */
-function buildDefaultGateDeclaration(input: {
+export function defaultGateDeclaration(input: {
   readonly scripts: Readonly<Record<string, string>>;
-  readonly includeQualityStep: boolean;
+  readonly passportText: string | null;
 }): ConsumerGateDeclaration {
+  const requiresQualityPassport =
+    input.passportText !== null &&
+    !classifyQualityPassportText(input.passportText).minimalIdentityPassport;
+  const lintScript = scriptCommand(input.scripts, 'lint');
+  const includeQualityStep =
+    requiresQualityPassport &&
+    !(lintScript !== null && lintScriptInvokesQualityCheck(lintScript));
   const steps: ConsumerGateStep[] = [];
   let wave = 1;
 
@@ -181,7 +225,7 @@ function buildDefaultGateDeclaration(input: {
   if (scriptCommand(input.scripts, 'lint') !== null) {
     steps.push({ name: 'lint', command: 'bun run lint', wave });
   }
-  if (input.includeQualityStep) {
+  if (includeQualityStep) {
     steps.push({ name: 'quality', command: QUALITY_CHECK_COMMAND, wave });
   }
   wave += 1;
@@ -259,38 +303,35 @@ export async function resolveConsumerGateDeclaration(
     };
   }
 
-  const missingScripts = REQUIRED_DEFAULT_SCRIPTS.filter(
-    (name) => scriptCommand(packageScripts.scripts, name) === null,
-  );
+  const missingScripts = missingDefaultGateScripts(packageScripts.scripts);
   if (missingScripts.length > 0) {
     return {
       status: 'missing-default-requirements',
       root,
       gateDeclarationPath,
       missingScripts,
-      reason: `${CONSUMER_GATE_DECLARATION_PATH} is absent and package.json is missing required default gate script(s): ${missingScripts.join(', ')}; add ${missingScripts.map((name) => `"${name}"`).join(' and ')} to package.json scripts or declare ${CONSUMER_GATE_DECLARATION_PATH}`,
+      reason: `${CONSUMER_GATE_DECLARATION_PATH} is absent and ${missingDefaultGateScriptsReason(missingScripts)}`,
     };
   }
 
   const passportPath = relativeFile(root, PASSPORT_FILE_PATH, 'passportPath');
-  const passportText = await readBoundedRegularFileOrNull(passportPath);
-  const requiresQualityPassport =
-    passportText !== null &&
-    !classifyQualityPassportText(passportText).minimalIdentityPassport;
-  const lintScript = scriptCommand(packageScripts.scripts, 'lint');
-  const lintInvokesQuality =
-    lintScript !== null && lintScriptInvokesQualityCheck(lintScript);
-
-  const gate = buildDefaultGateDeclaration({
-    scripts: packageScripts.scripts,
-    includeQualityStep: requiresQualityPassport && !lintInvokesQuality,
-  });
-
+  let passportText: string | null;
+  try {
+    passportText = await readBoundedRegularFileOrNull(passportPath);
+  } catch (cause) {
+    return {
+      status: 'unreadable-passport',
+      root,
+      gateDeclarationPath,
+      reason: `${CONSUMER_GATE_DECLARATION_PATH} is absent and ${passportUnreadableReason(cause)}, so whether the default gate owes the quality step is unknown; fix ${PASSPORT_FILE_PATH} or declare ${CONSUMER_GATE_DECLARATION_PATH}`,
+      cause,
+    };
+  }
   return {
     status: 'ok',
     root,
     gateDeclarationPath,
-    gate,
+    gate: defaultGateDeclaration({ scripts: packageScripts.scripts, passportText }),
     declarationSource: 'default',
   };
 }

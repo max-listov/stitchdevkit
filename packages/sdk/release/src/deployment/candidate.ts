@@ -8,7 +8,8 @@ import { inspectSupersededProductVersion } from '../product/product-superseded-s
 import { prepareProductReleaseVersion } from '../product/product-version-preparation.ts';
 import { assertReleaseConfigurationCommitted } from '../release/configuration-commit.ts';
 import { resolveRequestedPlan } from '../runner/auto-deploy.ts';
-import { type DeployRequest, parsePlanRequest } from '../transports/schemas.ts';
+import { parsePlanRequest } from '../transports/plan-request.ts';
+import type { DeployRequest } from '../transports/schemas.ts';
 import { assertTargetReleaseOrigin } from '../transports/target-release-origin.ts';
 import { assertTargetRuntime } from '../transports/target-runtime.ts';
 
@@ -64,12 +65,7 @@ export async function prepareDeploymentCandidate(
   config: ReleaseDeployConfig,
   request: Pick<
     DeployRequest,
-    | 'mode'
-    | 'forceFull'
-    | 'components'
-    | 'contentOverwriteScopes'
-    | 'dirty'
-    | 'predecessorReplacementsFile'
+    'mode' | 'forceFull' | 'components' | 'contentOverwriteScopes' | 'dirty'
   >,
   executables?: { ssh?: string },
 ): Promise<PreparedProductRelease> {
@@ -114,10 +110,7 @@ export async function prepareDeploymentCandidate(
         sha: target.sha,
         ...sshOption,
       }),
-    requirePrepared:
-      request.predecessorReplacementsFile !== undefined ||
-      mode === 'actions' ||
-      mode === 'dispatched',
+    requirePrepared: mode === 'actions' || mode === 'dispatched',
     admitNaming: async (sources) => {
       await assertNamingGateProven(config.projectRoot, sources);
       const [head] = sources;

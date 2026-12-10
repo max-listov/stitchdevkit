@@ -13,8 +13,13 @@ import { releaseRuntimeRoot } from '../contract/project-schema.ts';
 import { FirstHostPrepareResultSchema } from '../node/first-host-prepare.ts';
 import { readProductReleaseRegistry } from '../product/product-release-registry.ts';
 import { gitVersionCheck, readGitVersionOutput } from '../system/git-version.ts';
+import {
+  type NodeTrafficSwitchAnswer,
+  observeNodeTrafficSwitch,
+} from '../traffic-switch/node-answer.ts';
 import { prepareManagedApplicationFirstHost } from './managed-application-first-host-prepare.ts';
-import type { ManagedApplicationRelease } from './managed-application-release.ts';
+import { trafficSwitchCheck } from './managed-application-first-host-switch.ts';
+import type { BoundManagedApplicationRelease } from './managed-application-release.ts';
 
 const CheckStatusSchema = z.enum(['ready', 'missing', 'conflicting']);
 
@@ -28,6 +33,7 @@ const ManagedApplicationFirstHostCheckSchema = z.strictObject({
     'git-version',
     'supervisor-binding',
     'product-release-registry',
+    'traffic-switch',
   ]),
   status: CheckStatusSchema,
   detail: z.string().min(1),
@@ -35,7 +41,7 @@ const ManagedApplicationFirstHostCheckSchema = z.strictObject({
 });
 
 const ManagedApplicationFirstHostReadinessSchema = z.strictObject({
-  schema: z.literal('managed-application-first-host-readiness/v1'),
+  schema: z.literal('managed-application-first-host-readiness/v2'),
   applicationId: z.string().regex(/^[a-z0-9-]+$/),
   status: CheckStatusSchema,
   checkedAt: UtcInstantSchema,
@@ -65,6 +71,8 @@ export interface ManagedApplicationFirstHostDriver {
   ) => Promise<
     { status: 'ok'; publications: number } | { status: 'unknown'; reason: string }
   >;
+  /** The node's traffic switch; a node without one when absent. */
+  trafficSwitch?: () => Promise<NodeTrafficSwitchAnswer>;
 }
 
 async function observePath(target: string): Promise<PathObservation> {
@@ -138,6 +146,7 @@ function defaultDriver(): ManagedApplicationFirstHostDriver {
     bareRepository,
     gitVersion: () => readGitVersionOutput(),
     productReleaseRegistry: productReleaseRegistryObserver,
+    trafficSwitch: () => observeNodeTrafficSwitch(),
   };
 }
 
@@ -173,7 +182,7 @@ function pathCheck(input: {
   };
 }
 
-function declaredExecutables(release: ManagedApplicationRelease): string[] {
+function declaredExecutables(release: BoundManagedApplicationRelease): string[] {
   const commands = release.project.componentCommands;
   const values = [
     'bun',
@@ -189,15 +198,16 @@ function declaredExecutables(release: ManagedApplicationRelease): string[] {
       : []),
     ...Object.values(commands?.gates ?? {}).map((command) => command.executable),
     ...Object.values(commands?.builds ?? {}).map((command) => command.executable),
-    ...(release.declaration.runtime.mode === 'pm2'
-      ? ['pm2']
-      : ['systemctl', release.declaration.runtime.launcher]),
+    'systemctl',
+    ...(release.declaration.runtime.launcher !== undefined
+      ? [release.declaration.runtime.launcher]
+      : []),
   ];
   return [...new Set(values)].sort();
 }
 
 async function executableCheck(
-  release: ManagedApplicationRelease,
+  release: BoundManagedApplicationRelease,
   driver: ManagedApplicationFirstHostDriver,
 ): Promise<ManagedApplicationFirstHostCheck> {
   const required = declaredExecutables(release);
@@ -224,28 +234,19 @@ async function executableCheck(
 }
 
 function supervisorCheck(
-  release: ManagedApplicationRelease,
+  release: BoundManagedApplicationRelease,
 ): ManagedApplicationFirstHostCheck {
   const runtime = release.declaration.runtime;
-  if (runtime.mode === 'pm2') {
-    const valid = release.project.processSupervisor.id === 'pm2';
-    return valid
-      ? {
-          id: 'supervisor-binding',
-          status: 'ready',
-          detail: 'Explicit transitional PM2 compatibility binding is coherent',
-          remediation: null,
-        }
-      : {
-          id: 'supervisor-binding',
-          status: 'conflicting',
-          detail: 'Declared runtime mode and process supervisor binding disagree',
-          remediation: 'Regenerate the release through defineManagedApplicationRelease',
-        };
-  }
   const bindings = release.project.processSupervisor.runtimeBindings;
-  const systemdTargets = (release.project.runtimeManifest?.targets ?? []).filter(
+  const allSystemdTargets = (release.project.runtimeManifest?.targets ?? []).filter(
     (target) => target.kind === 'systemd',
+  );
+  /* A scheduled role is bound by its schedule, not by a process. */
+  const systemdTargets = allSystemdTargets.filter(
+    (target) => target.lifecycle !== 'scheduled',
+  );
+  const scheduledTargets = allSystemdTargets.filter(
+    (target) => target.lifecycle === 'scheduled',
   );
   const targetByProcess = new Map(
     systemdTargets
@@ -258,16 +259,25 @@ function supervisorCheck(
     bindings?.kind === 'systemd' &&
     processes.length > 0 &&
     systemdTargets.length === processes.length &&
+    scheduledTargets.every((target) =>
+      Object.values(bindings.schedules ?? {}).some(
+        (binding) => binding.unit === target.unit,
+      ),
+    ) &&
     processes.every((process) => {
       const target = targetByProcess.get(process.name);
       const binding = bindings.processes[process.name];
       if (!target || !binding || binding.boot === undefined) return false;
       if (binding.unit !== target.unit) return false;
-      if (release.declaration.roles.length === 0 && binding.unit !== runtime.unit)
+      if (
+        release.declaration.roles.length === 0 &&
+        runtime.unit !== undefined &&
+        binding.unit !== runtime.unit
+      )
         return false;
       return true;
     });
-  const units = systemdTargets.map((target) => target.unit);
+  const units = allSystemdTargets.map((target) => target.unit);
   return valid
     ? {
         id: 'supervisor-binding',
@@ -326,7 +336,7 @@ async function productRegistryCheck(
 }
 
 export async function inspectManagedApplicationFirstHost(input: {
-  release: ManagedApplicationRelease;
+  release: BoundManagedApplicationRelease;
   driver?: ManagedApplicationFirstHostDriver;
   now?: () => Date;
 }): Promise<ManagedApplicationFirstHostReadiness> {
@@ -370,6 +380,11 @@ export async function inspectManagedApplicationFirstHost(input: {
   const productRegistry = project.productRelease
     ? await productRegistryCheck(project.productRelease.registryFile, driver)
     : null;
+  /* A driver that says nothing of a switch describes a node without one. */
+  const trafficSwitch = await trafficSwitchCheck(
+    input.release,
+    driver.trafficSwitch ?? (async () => ({ status: 'undeclared' })),
+  );
   const checks = [
     pathCheck({
       id: 'environment-file',
@@ -400,6 +415,7 @@ export async function inspectManagedApplicationFirstHost(input: {
     gitVersion,
     supervisorCheck(input.release),
     ...(productRegistry ? [productRegistry] : []),
+    ...(trafficSwitch ? [trafficSwitch] : []),
   ];
   const status = checks.some((check) => check.status === 'conflicting')
     ? 'conflicting'
@@ -407,7 +423,7 @@ export async function inspectManagedApplicationFirstHost(input: {
       ? 'missing'
       : 'ready';
   return ManagedApplicationFirstHostReadinessSchema.parse({
-    schema: 'managed-application-first-host-readiness/v1',
+    schema: 'managed-application-first-host-readiness/v2',
     applicationId: input.release.declaration.id,
     status,
     checkedAt: (input.now ?? (() => new Date()))().toISOString(),
@@ -416,7 +432,7 @@ export async function inspectManagedApplicationFirstHost(input: {
 }
 
 export async function runManagedApplicationFirstHostCommand(input: {
-  release: ManagedApplicationRelease;
+  release: BoundManagedApplicationRelease;
   args?: string[];
   driver?: ManagedApplicationFirstHostDriver;
   now?: () => Date;

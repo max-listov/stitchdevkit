@@ -2,17 +2,23 @@ import { describe, expect, test } from 'bun:test';
 import path from 'node:path';
 import { temporaryRoots } from '../../../test/fixtures/temp-root.ts';
 import { evaluateOutdatedRows } from '../src/deps/outdated-check.ts';
+import { DEFAULT_NPM_REGISTRY } from '../src/deps/registry-config.ts';
 import {
-  DEFAULT_NPM_REGISTRY,
   fetchNpmRegistryMetadata,
   isDeprecatedVersion,
   REGISTRY_LATEST_MAX_RESPONSE_BYTES,
   REGISTRY_PACKUMENT_MAX_RESPONSE_BYTES,
   type RegistryPackageMetadata,
-  resolveLatestStableVersion,
 } from '../src/deps/stable-registry.ts';
+import { chooseUpgradeTarget } from '../src/deps/upgrade-target.ts';
 
 const tempRoot = temporaryRoots();
+
+/** The version a dependency at the lowest version moves to: the latest stable release. */
+function latestStableIn(metadata: RegistryPackageMetadata): string | null {
+  const decision = chooseUpgradeTarget({ current: '0.0.0', metadata });
+  return decision.kind === 'upgrade' ? decision.version : null;
+}
 
 function startRegistryServer(handler: (request: Request, pathname: string) => Response) {
   const requests: Array<{ readonly pathname: string; readonly accept: string | null }> =
@@ -91,15 +97,16 @@ describe('fetchNpmRegistryMetadata fast-path and bounded fallback', () => {
       const metadata = await fetchNpmRegistryMetadata('@example/big-client', {
         registryUrl: server.url,
       });
-      expect(resolveLatestStableVersion('@example/big-client', metadata)).toBe('7.10.1');
+      expect(latestStableIn(metadata)).toBe('7.10.1');
       expect(metadata).toEqual({
         'dist-tags': { latest: '7.10.1' },
         versions: { '7.10.1': {} },
+        complete: false,
       });
       const nameless = await fetchNpmRegistryMetadata('nameless-pkg', {
         registryUrl: server.url,
       });
-      expect(resolveLatestStableVersion('nameless-pkg', nameless)).toBe('3.0.0');
+      expect(latestStableIn(nameless)).toBe('3.0.0');
       expect(server.requests).toEqual([
         { pathname: '/@example%2Fbig-client/latest', accept: 'application/json' },
         { pathname: '/nameless-pkg/latest', accept: 'application/json' },
@@ -139,7 +146,7 @@ describe('fetchNpmRegistryMetadata fast-path and bounded fallback', () => {
       const metadata = await fetchNpmRegistryMetadata('@example/big-rc', {
         registryUrl: server.url,
       });
-      expect(resolveLatestStableVersion('@example/big-rc', metadata)).toBe('7.10.1');
+      expect(latestStableIn(metadata)).toBe('7.10.1');
       expect(Object.keys(metadata.versions?.['7.10.1'] ?? {})).toEqual([]);
       expect(server.requests).toEqual([
         { pathname: '/@example%2Fbig-rc/latest', accept: 'application/json' },
@@ -235,14 +242,14 @@ describe('fetchNpmRegistryMetadata fast-path and bounded fallback', () => {
       const depMeta = await fetchNpmRegistryMetadata('dep-pkg', {
         registryUrl: server.url,
       });
-      expect(resolveLatestStableVersion('dep-pkg', depMeta)).toBe('0.88.1');
+      expect(latestStableIn(depMeta)).toBe('0.88.1');
       expect(isDeprecatedVersion(depMeta, '1000.0.0')).toBe(true);
 
       for (const status of fallbackStatuses) {
         const meta = await fetchNpmRegistryMetadata(`status-${status}`, {
           registryUrl: server.url,
         });
-        expect(resolveLatestStableVersion(`status-${status}`, meta)).toBe('1.2.3');
+        expect(latestStableIn(meta)).toBe('1.2.3');
       }
 
       for (const pkgName of [
@@ -256,7 +263,7 @@ describe('fetchNpmRegistryMetadata fast-path and bounded fallback', () => {
           registryUrl: server.url,
           maxLatestBytes: 256,
         });
-        expect(resolveLatestStableVersion(pkgName, meta)).toBe('1.5.0');
+        expect(latestStableIn(meta)).toBe('1.5.0');
       }
 
       const clampedMeta = await fetchNpmRegistryMetadata('chunked-latest', {
@@ -264,7 +271,7 @@ describe('fetchNpmRegistryMetadata fast-path and bounded fallback', () => {
         maxLatestBytes: 8192,
         maxPackumentBytes: 512,
       });
-      expect(resolveLatestStableVersion('chunked-latest', clampedMeta)).toBe('1.5.0');
+      expect(latestStableIn(clampedMeta)).toBe('1.5.0');
 
       await expect(
         fetchNpmRegistryMetadata('bad-utf8-packument', { registryUrl: server.url }),
@@ -402,34 +409,42 @@ describe('evaluateOutdatedRows cache refresh for lightweight /latest entries', (
       rows: [
         {
           packageName: 'already-known',
+          registryName: 'already-known',
           section: 'dependencies',
           current: '1.5.0',
           update: '1.5.0',
           latest: '2.0.0',
+          latestHeldByReleaseAge: false,
           workspace: null,
         },
         {
           packageName: 'newly-deprecated',
+          registryName: 'newly-deprecated',
           section: 'dependencies',
           current: '1.0.0',
           update: '1.0.0',
           latest: '1.0.1',
+          latestHeldByReleaseAge: false,
           workspace: null,
         },
         {
           packageName: 'moving-pkg',
+          registryName: 'moving-pkg',
           section: 'dependencies',
           current: '1.0.0',
           update: '1.0.0',
           latest: '1.0.1',
+          latestHeldByReleaseAge: false,
           workspace: '@example/a',
         },
         {
           packageName: 'moving-pkg',
+          registryName: 'moving-pkg',
           section: 'dependencies',
           current: '1.0.0',
           update: '1.0.0',
           latest: '1.0.1',
+          latestHeldByReleaseAge: false,
           workspace: '@example/b',
         },
       ],
@@ -452,7 +467,7 @@ describe('evaluateOutdatedRows cache refresh for lightweight /latest entries', (
           },
         };
       },
-      registryConfig: { defaultRegistry: DEFAULT_NPM_REGISTRY, scopedRegistries: {} },
+      registryFor: () => ({ url: DEFAULT_NPM_REGISTRY, authorization: null }),
     });
 
     expect(fetched).toEqual(['newly-deprecated', 'moving-pkg']);

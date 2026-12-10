@@ -1,7 +1,6 @@
 import { expect, test } from 'bun:test';
 import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { defineReleaseProject } from '../src/contract/project.ts';
 import {
   runStageCommand,
   STAGE_OUTPUT_MAX_BYTES,
@@ -21,6 +20,7 @@ import {
   prewarmMarker,
 } from '../src/engine/stages/prepare-resume.ts';
 import { removeInterruptedCandidates } from '../src/engine/stages/sync.ts';
+import { boundReleaseProject } from './fixtures/bound-release-project.ts';
 import { createReleaseFixture } from './project-fixture.ts';
 
 const runGit = (cwd: string, args: string[]) =>
@@ -48,7 +48,7 @@ async function countedFixture(
   await writeFile(builds, '');
   const gate = fixture.project.componentCommands?.gates['fixture-gate'];
   if (!gate) throw new Error('the fixture declares no gate');
-  const project = defineReleaseProject({
+  const project = boundReleaseProject({
     ...fixture.project,
     componentCommands: {
       gates: {

@@ -1,0 +1,177 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "scheduled-section/v1",
+  "type": "object",
+  "properties": {
+    "items": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "deployment": {
+            "type": "object",
+            "properties": {
+              "schemaVersion": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 1
+              },
+              "projectId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              "deploymentId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              "environment": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64
+              }
+            },
+            "required": ["deploymentId", "environment", "projectId", "schemaVersion"],
+            "additionalProperties": true
+          },
+          "role": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "unit": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "timer": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "schedule": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "timerState": {
+            "type": "string",
+            "minLength": 1,
+            "x-devkit-open-enum": ["armed", "inactive", "failed", "missing", "unknown"]
+          },
+          "condition": {
+            "type": "string",
+            "enum": ["serving", "not-serving", "transitional", "absent", "unknown"]
+          },
+          "nextRunAt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 20
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "lastRun": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "startedAt": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "minLength": 20
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "finishedAt": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "minLength": 20
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "exitCode": {
+                    "anyOf": [
+                      {
+                        "type": "integer"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "result": {
+                    "type": "string",
+                    "minLength": 1,
+                    "x-devkit-open-enum": [
+                      "succeeded",
+                      "failed",
+                      "timed-out",
+                      "aborted",
+                      "unknown"
+                    ]
+                  },
+                  "durationMs": {
+                    "anyOf": [
+                      {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "durationMs",
+                  "exitCode",
+                  "finishedAt",
+                  "result",
+                  "startedAt"
+                ],
+                "additionalProperties": true
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "condition",
+          "deployment",
+          "lastRun",
+          "nextRunAt",
+          "role",
+          "schedule",
+          "timer",
+          "timerState",
+          "unit"
+        ],
+        "additionalProperties": true
+      }
+    }
+  },
+  "required": ["items"],
+  "additionalProperties": true
+}

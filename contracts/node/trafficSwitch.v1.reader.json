@@ -1,0 +1,82 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "traffic-switch-section/v1",
+  "type": "object",
+  "properties": {
+    "declared": {
+      "type": "boolean"
+    },
+    "provider": {
+      "type": "string",
+      "minLength": 1,
+      "x-devkit-open-enum": ["nginx", "caddy", "haproxy", "none", "unknown"]
+    },
+    "status": {
+      "type": "string",
+      "minLength": 1,
+      "x-devkit-open-enum": ["ready", "degraded", "unavailable", "not-applicable"]
+    },
+    "domains": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "domain": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "activeBackend": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "standbyBackend": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "healthy": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": ["activeBackend", "domain", "healthy", "standbyBackend"],
+        "additionalProperties": true
+      }
+    },
+    "detail": {
+      "anyOf": [
+        {
+          "type": "string",
+          "maxLength": 512
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "required": ["declared", "detail", "domains", "provider", "status"],
+  "additionalProperties": true
+}

@@ -20,10 +20,10 @@ import {
 } from '../src/plan/serving-composition.ts';
 import { classifyReleaseMetadataPaths } from '../src/release/metadata-impact.ts';
 import { ReleaseUnitSchema } from '../src/release/unit-contract.ts';
+import { parsePlanRequest } from '../src/transports/plan-request.ts';
 import {
   deployPlanIntentArgument,
   parseDeployRequest,
-  parsePlanRequest,
 } from '../src/transports/schemas.ts';
 
 type ReleaseGateDefinition = z.infer<typeof ReleaseGateDefinitionSchema>;

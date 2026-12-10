@@ -12,15 +12,21 @@ import {
   issueDeploymentDatabase,
 } from '../deployment/database.ts';
 import type { DeploymentDatabaseOutcome } from '../deployment/database-contract.ts';
+import { assertPlacedSitesReadPorts } from '../deployment/placement.ts';
+import { bindDeploymentPlacement } from '../deployment/placement-binding.ts';
 import {
   type DeploymentPortRequests,
   deploymentPortRequests,
-} from '../deployment/placement.ts';
-import { bindDeploymentPlacement } from '../deployment/placement-binding.ts';
-import type { DeploymentReservation } from '../deployment/reservation-contract.ts';
+} from '../deployment/port-adoption.ts';
+import type {
+  DeploymentReservation,
+  PortRange,
+} from '../deployment/reservation-contract.ts';
 import { readDeploymentReservations } from '../deployment/reservation-registry.ts';
 import { releaseUndeclaredReservations } from '../deployment/reservation-release.ts';
 import { readAssignedDeploymentRoot } from '../deployment/roots.ts';
+import { standbyRoleKey } from '../deployment/standby-reservation.ts';
+import { readNodeRouteRegistry } from '../node/route/registry.ts';
 import { computeReleaseIdentity, type ReleaseIdentity } from '../release/identity.ts';
 import type { DeclaredPlacement } from '../release/passport-read.ts';
 
@@ -46,6 +52,12 @@ interface NodeBinding {
    * deployment, and a role with no listener holds none.
    */
   reservations: readonly DeploymentReservation[];
+  /**
+   * The standby reservation beside each of them, when the deployment is released through the
+   * node's traffic switch: each a reservation of its own under the port's standby key
+   * (`deployment/standby-reservation.ts`).
+   */
+  standby: readonly DeploymentReservation[];
   /**
    * Values for the database names this deployment declared, when the node
    * issued it one of its own.
@@ -74,6 +86,8 @@ export async function resolveNodeBinding(input: {
   nodeStateRoot?: string | undefined;
   /** Where this node puts deployments it issues roots for; absent means the default. */
   nodeRuntimeBase?: string | undefined;
+  /** The range this node issues ports from; absent means its registry's. */
+  nodePortRange?: PortRange | undefined;
   approvedPlacement?: { runtimeRoot: string; ports: DeploymentPortRequests };
   buildInputFingerprints?: Readonly<Record<string, string>> | undefined;
   now?: () => Date;
@@ -105,6 +119,7 @@ export async function resolveNodeBinding(input: {
       runtimeRoot: path.resolve(declaredRoot),
       origin: 'declared',
       reservations: [],
+      standby: [],
       database: {},
       releaseIdentity,
     };
@@ -114,28 +129,46 @@ export async function resolveNodeBinding(input: {
       'node-binding-requires-deployment: declare project.deployment as { deploymentId, environment } before a node can own anything on its behalf',
     );
   }
-  const ports = deploymentPortRequests({
+  /* Every placed site reaches a role the node issues a port to, refused before anything is filed. */
+  assertPlacedSitesReadPorts({
     project: input.project,
     placements: input.placements,
     environment: identity.environment,
   });
+  /* A product already served adopts its port on the first release; see `port-adoption`. */
+  const ports = deploymentPortRequests({
+    project: input.project,
+    placements: input.placements,
+    identity,
+    routes: (await readNodeRouteRegistry(input.nodeStateRoot)).routes,
+  });
   const declaredProfile = input.project.deployment?.profile;
-  const { assignment, reservations } = await bindDeploymentPlacement({
+  const placesStandby =
+    (await input.project.processSupervisor.placesStandbyPorts?.(input.project)) === true;
+  const { assignment, reservations, standby } = await bindDeploymentPlacement({
     stateRoot: input.nodeStateRoot,
     identity,
     declaredRoot,
     issuedBase: input.nodeRuntimeBase,
+    ...(input.nodePortRange ? { range: input.nodePortRange } : {}),
     ports,
     approved: input.approvedPlacement,
     profile: declaredProfile,
     ttlMs: input.project.deployment?.ttlMs,
+    standby: placesStandby,
     now: input.now,
   });
-  /* A name the deployment stopped declaring stops holding a port. */
+  /*
+   * A name the deployment stopped declaring stops holding a port, and so does the standby port of
+   * a deployment no longer released through the switch.
+   */
   await releaseUndeclaredReservations({
     stateRoot: input.nodeStateRoot,
     identity,
-    declared: input.project.environmentNames?.ports ?? [],
+    declared: [
+      ...(input.project.environmentNames?.ports ?? []),
+      ...standby.map((entry) => entry.variable),
+    ],
     ...(input.now ? { now: input.now } : {}),
   });
   /*
@@ -167,6 +200,7 @@ export async function resolveNodeBinding(input: {
     runtimeRoot: assignment.runtimeRoot,
     origin: assignment.origin,
     reservations,
+    standby,
     database: database.status === 'issued' ? database.environment : {},
     releaseIdentity,
   };
@@ -184,6 +218,16 @@ export function nodeBindingEnvironment(binding: NodeBinding): Record<string, str
       reservation.variable,
       String(reservation.port),
     ]),
+  );
+}
+
+/** The standby ports the node issued beside them, by the name of the port each stands in for. */
+export function nodeBindingStandbyPorts(binding: NodeBinding): Record<string, string> {
+  return Object.fromEntries(
+    binding.standby.flatMap((reservation) => {
+      const role = standbyRoleKey(reservation.variable);
+      return role === null ? [] : [[role, String(reservation.port)]];
+    }),
   );
 }
 

@@ -22,11 +22,7 @@ import {
   inspectStandRecoverablePresence,
   measureStandReclaimableBytes,
 } from './recoverable-paths.ts';
-import {
-  observeStandRoles,
-  type Pm2SnapshotCache,
-  type RoleControlOptions,
-} from './role-control.ts';
+import { observeStandRoles, type RoleControlOptions } from './role-control.ts';
 
 /**
  * Read-only observation of all dev stands declared on this node.
@@ -42,11 +38,14 @@ export async function readNodeDevStands(
     ownCgroup?: string | null;
     cache?: DevStandsReadCache;
     roleOptions?: RoleControlOptions;
+    systemdUnitDir?: string | null;
   } = {},
 ): Promise<NodeDevStandsReadResult> {
   const nowDate = (input.now ?? (() => new Date()))();
   const observedAt = nowDate.toISOString();
-  const policy = await readNodeDevStandsPolicy(input.profileFile);
+  const policy = await readNodeDevStandsPolicy(input.profileFile, {
+    systemdUnitDir: input.systemdUnitDir,
+  });
   if (!policy) {
     return NodeDevStandsReadResultSchema.parse({
       schema: 'node-dev-stands-read/v1',
@@ -58,8 +57,7 @@ export async function readNodeDevStands(
   }
   const stateRoot = await resolveDevStandsStateRoot(input);
   const storedState = await readDevStandsState(stateRoot);
-  const pm2Snapshots: Pm2SnapshotCache = input.roleOptions?.pm2Snapshots ?? new Map();
-  const sharedRoleOptions: RoleControlOptions = { ...input.roleOptions, pm2Snapshots };
+  const sharedRoleOptions: RoleControlOptions = { ...input.roleOptions };
   const activeRuns = await inspectNodeActiveRuns({
     stateRoot,
     ...(input.profileFile ? { profileFile: input.profileFile } : {}),

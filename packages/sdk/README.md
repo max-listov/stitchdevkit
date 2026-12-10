@@ -55,9 +55,9 @@ Public CLI and API entrypoints:
   command in the node's scope with its own output and exit code, and gives the place back. A taken
   place is a refusal that names the holder (exit 75), or a visible queue with `--wait`.
 - `devkit-land <prepare|apply>` and `stitchdevkit/batch-land` land a prepared multi-file batch into a shared active checkout under an exclusive per-checkout `flock`, ordering JS/TS exporters before importers, running pre-write format checks and post-land checks with third-party-safe rollback, advancing file `mtime` monotonically, and verifying live observers with retouch recovery.
-- `devkit-deps upgrade [--dry-run] [--json] [--cwd <dir>]` upgrades `dependencies`, `devDependencies` and `optionalDependencies` across workspace monorepos and single-package repositories to the latest non-prerelease, non-deprecated stable SemVer while preserving range prefixes (`^`/`~`/exact, keeping `stitchdevkit` exact), leaving `peerDependencies` and `workspace:*` untouched, honoring declarative pins in `.passport.json` `rules.dependencies.pin`, running `bun install`, and verifying `bun outdated` (`-r` in workspaces) fails on any remaining unpinned stable update.
-- `devkit-dev <explain|apply|up|down|restart|status|logs|remove>` manages repository-declared Linux development stands (`defineDevStand` in `devkit.dev.ts` / `scripts/dev/stand-config.ts`) by rendering ownership-fenced systemd units in `dev-stands.slice`, synchronizing `/etc/stitchdevkit/release-memory.json`, orchestrating wave-ordered `dependsOn` start/stop, and streaming `journald` logs by role name without hand-written unit files.
-- `stitchdevkit/release/desktop-dev` provides a consumer-agnostic desktop development supervisor primitive (process-group owner with zombie-safe drain, PM2/launchd drivers, Vite silence/CPU/page-walk/stale-export self-healing supervision, thin macOS `.app` bundle runner with atomic swap and rollback, file-sealed restart gate, and readiness checks).
+- `devkit-deps upgrade [--dry-run] [--json] [--cwd <dir>] [--github-api-base <url>]` upgrades `dependencies`, `devDependencies` and `optionalDependencies` (including `npm:` aliases and signed `file:` tarball dependencies declared in `.passport.json` `rules.dependencies.tarballs`) in every install root of the project — the root with its workspaces and each separately installed root its DevKit declarations name, such as `scripts/release` — to the newest stable, non-deprecated version above the version each dependency is at in `bun.lock` that `bun install` will take (a prerelease moves only to a later prerelease of the same version or to a stable release; nothing above `dist-tags.latest` while the current version is not above it, whether `latest` is deprecated or a prerelease; nothing younger than `install.minimumReleaseAge`, with `install.minimumReleaseAgeExcludes`, from `bunfig.toml`, and under that age the version Bun's stability check takes: a release followed by the next sooner than the age, at most seven days, is passed over as `bun update` passes it over, and a check that comes back to the current version holds the dependency with that reason). For `file:` tarball dependencies declared under `.passport.json` `rules.dependencies.tarballs` (`{ repository, asset, tagPrefix?, publicKeyPem | publicKeyFile }`), it resolves the highest stable (non-draft, non-prerelease) GitHub Release, verifies `SHA256SUMS` against `SHA256SUMS.sig` with the declared Ed25519 SPKI public key, checks the downloaded `.tgz` SHA-256 against the signed sums before any write, refuses downgrades (`deps-tarball-downgrade`), signature/checksum failures and path traversal fail-closed, writes the new archive atomically, updates every referencing manifest across all install roots, runs `bun install`, and removes superseded archives only after all installs succeed. It never writes a version below the current one: a dependency with nothing newer that qualifies is held with its reason, as is one the registry has no package for (HTTP 404), while any other registry refusal ends the run, and the plan refuses with `deps-plan-downgrade` before any write. Each range keeps its form (`^1.2.3`, `~1.2`, `1.x`, `1`, exact; `stitchdevkit` stays exact). Registries, credentials and the quarantine of fresh versions come from the same `.npmrc`, `bunfig.toml` and environment `bun install` reads, read as Bun reads them: through a symbolic link, an empty file as empty, and a file that exists and cannot be read passed over and named in the plan (`configNotRead`); a value it cannot use, such as an unset `${VARIABLE}`, is refused with `deps-registry-config-invalid` instead of falling back to the public registry. What it does not rewrite it names in the plan (`skipped`, with the reason): `peerDependencies` (and the plan moving the package's own copy past that range), `overrides` and `resolutions` (a dependency they name is held, since the install takes their version), catalogs and `catalog:` dependencies, `workspace:*` and undeclared `file:` or other non-registry specs. It honors `.passport.json` `rules.dependencies.pin`, runs `bun install` (and `bun update` for ranges that already admit the newer version), and fails on any unpinned stable update `bun outdated` (`-r` in workspaces) still reports (a version it marks `*` under the age is the newest one Bun takes: not above the current version, it is no update), naming why a compound range was left as written. It applies everything or nothing: when an install fails after writes begin, every manifest, lockfile and tarball archive it changed is put back to its prior state (`deps-upgrade-rolled-back`), a file it did not change is left as it is, and a changed file that cannot be written back is named alone, after every other one was put back (`deps-upgrade-restore-failed`). A failure prints its chain of causes.
+- `devkit-dev <explain|apply|up|down|restart|status|ready|ports|graph|logs|remove>` manages repository-declared Linux development stands (`defineDevStand` from `stitchdevkit/release/dev-stand` in `devkit.dev.ts` / `scripts/dev/stand-config.ts`) by rendering ownership-fenced systemd units in `dev-stands.slice`, synchronizing `/etc/stitchdevkit/release-memory.json`, starting roles by their `dependsOn` conditions (`started`, `healthy`, `completed-successfully` of a `job` role), restarting only the roles a change touched, answering `ready`/`ports`/`graph` as JSON, and streaming `journald` logs by role name without hand-written unit files.
+- `stitchdevkit/release/desktop-dev` provides a consumer-agnostic desktop development supervisor primitive (process-group owner with zombie-safe drain, launchd driver, Vite silence/CPU/page-walk/stale-export self-healing supervision, thin macOS `.app` bundle runner with atomic swap and rollback, file-sealed restart gate, and readiness checks).
 - `devkit-vendored [<project-root>] [--update]` reads `.devkit/vendored-archives.json`
   (`{ "schema": "vendored-archives/v1", "archives": [{ "name", "directory", "asset": "client-{version}.tgz",
   "source": { "kind": "github-release", "repository": "owner/repo", "checksum": { "kind": "sha256sums",
@@ -65,6 +65,20 @@ Public CLI and API entrypoints:
   and says which vendored archive is behind the latest release of its source; `--update` downloads it
   with `gh`, checks it against the release's sums, replaces it and points every `package.json` at it
   (then `bun install`). Anything left behind exits 1.
+- `devkit-quality backlog [root] [--source <dir>]` checks a backlog against its contract. A task file's
+  name is its creation date and its words (`YYYY-MM-DD-<words>.md`); a name without the date is refused in any
+  stage, `done/` included, as `task-name-undated`, with the hint to rename it to the date of its `created:`, since a
+  `related:` reference to it would be refused as `malformed-task-name`. In a private workspace whose `.passport.json`
+  names a `source` repository and whose `rules.taskEvidenceSince` is set, the file and test paths that ticked plan and
+  acceptance items cite are checked in the paired source checkout, against its tree and its Git history: `--source
+  <dir>` names the checkout, otherwise it is the sibling directory named after the source repository, proved by its
+  passport or its `origin`. A path written from the root of one workspace package (`test/x.test.ts` for
+  `packages/sdk/test/x.test.ts`) is that package's when exactly one package holds it; otherwise it is refused as
+  `evidence-paths-exist` with the full paths it most likely meant, for an open task, and named without being counted
+  for a closed one. A source checkout that cannot be found or proved is the warning `paired-source-unchecked`, said
+  once, and no cited source path is judged. Two open tasks whose titles share terms few other titles carry are the
+  warning `possible-duplicate-task`, naming both: if they name one defect, keep one task, record the other requester
+  in it and close the other as its duplicate.
 - `inspectSelf` reads consumer evidence; `inspectConsumerGateProof` says whether the gate
   attestation still holds for the working tree; `verifySelf` executes the declared gate and binds it.
   `candidateGateProof` says whether the attestation proves a commit; naming a product release
@@ -102,7 +116,7 @@ A consumer that installs `stitchdevkit` from public npm needs neither `.devkit/d
   env:
     STITCHDEVKIT_RELEASE_PUBLIC_KEY: ${{ vars.STITCHDEVKIT_RELEASE_PUBLIC_KEY }}
     GH_TOKEN: ${{ github.token }}
-  run: bun --no-install ./node_modules/.bin/devkit-verify --signed-release .
+  run: bun --no-install ./node_modules/.bin/devkit verify --signed-release .
 ```
 
 `devkit-verify --signed-release` verifies:
@@ -142,7 +156,7 @@ echo "$sha256  $archive" | sha256sum --check --strict
 
 ```bash
 printf '%s\n' "$DEVKIT_ORIGIN_PUBLIC_KEY" > "$RUNNER_TEMP/stitchdevkit-origin-public.pem"
-bun --no-install ./node_modules/.bin/devkit-verify --trust-key "$RUNNER_TEMP/stitchdevkit-origin-public.pem" .
+bun --no-install ./node_modules/.bin/devkit verify --trust-key "$RUNNER_TEMP/stitchdevkit-origin-public.pem" .
 ```
 
 Step 3 asks for the asset by the exact name the receipt carries and holds its bytes to the digest

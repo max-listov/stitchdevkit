@@ -4,7 +4,7 @@ description: Manifest-authorized host inventory, observation, logs, reconciliati
 type: architecture
 status: active
 created: 2026-08-23
-updated: 2026-12-07 23:15 +04:00
+updated: 2026-12-09 14:14 +04:00
 ---
 
 # Host applications operator surface
@@ -57,13 +57,10 @@ requests.
 ## The observation failure boundary
 
 The systemd contract, parsing and driver live in separate modules; the operator owns the snapshot,
-revision fencing and the control policy. Independent systemd/PM2 batch reads are performed
-in parallel. A batch error does not turn into an empty successful list.
-The PM2 array is parsed row by row: valid processes are kept, rejected rows
-mark the snapshot as degraded and enter errors with the row index. An unrecognized row
-makes the bounded observation unknown; a known damaged row does not hide its
-neighbours. Control keeps the strict inventory and does not restart a process on an incomplete
-snapshot. A missing PID is allowed for a stopped process; for an online one it is an error.
+revision fencing and the control policy. Systemd batch reads are performed in parallel and a batch
+error never turns into an empty successful list. Control keeps the strict inventory and does not
+restart a process on an incomplete snapshot. A missing PID is allowed for a stopped process; for an
+online one it is an error.
 
 The cross-node identity, route inventory and federated read model built on this host-local truth are
 documented in [node-control-plane.md](./node-control-plane.md). This operator remains node-local;
@@ -74,23 +71,22 @@ federation derives a view and never becomes a second runtime registry.
 `apps --help` and `apps --version` are available without a node profile. Runtime operator
 initialization is lazy and shared within the command invocation; inventory and mutations still
 require valid node configuration and report initialization failures through the CLI error contract.
-`systemd` reads authoritative active manifests plus systemd/cgroups; `pm2`
-reads bounded native PM2 RPC inventory in the installed profile's manager scopes only on nodes
-where PM2 remains explicitly allowed. On Linux nodes whose `apps-profile.json` `adapters` include
-`'systemd'` (both hybrid `mode: 'pm2'` with `adapters: ['pm2', 'systemd']` and `mode: 'systemd'`),
-the read-only operator also merges managed `systemd` development stands discovered strictly from
-`dev-stands.json` (`kind: 'systemd'` roles, never `permanentServices.units`) and `[X-StitchDevKit-DevStand]`
-unit files into `host-apps-snapshot/v2` and `operator.presentations()` (`host-apps-presentation-asset-read`).
+`systemd` reads authoritative active manifests plus systemd/cgroups on Linux; macOS uses `launchd`.
+On Linux `mode: 'systemd'` nodes, the read-only operator also merges managed `systemd` development
+stands discovered strictly from `dev-stands.json` (deriving roles from installed `devkit-dev`
+`[X-StitchDevKit-DevStand]` units when `roles` is omitted, plus explicit `kind: 'systemd'` roles,
+never `permanentServices.units`) and `[X-StitchDevKit-DevStand]` unit files into
+`host-apps-snapshot/v3` and `operator.presentations()` (`host-apps-presentation-asset-read`).
 Foreign systemd units, symlinks, and reserved infrastructure prefixes are ignored; base `revisionSha256`
 and `catalogRevision` remain unchanged so observed restarts stay fenced, while `hostAppsStateRevision`
 observes row transitions. `apps doctor` accepts `stopped` rows in `environment: 'development'` while
 degrading on `failed`, `missing`, `degraded`, or `observer-unknown` dev rows and any `stopped` production row.
 It does not supervise processes, persist a mutable process dump, discover projects from the
-filesystem or introduce a daemon. Production installation defaults to `systemd`; macOS
-accepts only `pm2`.
+filesystem or introduce a daemon. Production installation uses `systemd` on Linux and `launchd` on macOS.
 
-`apps ports` prints the node's port map: the port each deployment holds under the variable it
-reads, the ports held outside the suite (external occupants), runtime leases, quarantine, the
+`apps ports` prints the node's port map (`node-port-map/v2`): the port each deployment holds under
+the variable it reads with the standby port beside it for a role behind the node's traffic switch,
+the ports held outside the suite (external occupants), runtime leases, quarantine, the
 deployments that declare they listen on no port, and what is free in the range. `apps occupy
 --name <n> --port <p> --reason <why> --permanence permanent|until-released` records a listener
 the suite does not run — a database, the router, an application still started by hand — so the
@@ -357,8 +353,32 @@ collisions return `ambiguous-target`, especially for mutations.
 
 ## Read and mutation behavior
 
-`apps --json` emits `host-apps-snapshot/v2`. Unknown counters remain `null`; a missing process keeps
-its row. Non-TTY and explicit `apps list` are a single stable snapshot. Bare `apps` on a TTY opens
+`apps --json` emits `host-apps-snapshot/v3`. Unknown counters remain `null`; a missing process keeps
+its row. `v3` adds a row's `nextRestartDelayMs`, `schedule` and `traffic` (where the node sends the
+routes of the row's target: through its traffic switch, straight to the process, or `unavailable`
+with the reason; `docs/architecture/traffic-switch.md`) and the states `crash-looping` (a role
+restarted `CRASH_LOOP_RESTARTS` times or more, or whose restart delay reached its backoff ceiling)
+and `scheduled` (a scheduled role between runs, its timer armed and its last run not failed); `doctor`
+counts `crash-looping` as degraded and `scheduled` as healthy. A scheduled role's row reads its
+timer and the two records systemd writes as each run starts and ends
+(`state/runtime/systemd/<unit>.run-started.json`, `.run-finished.json`): `failed` with
+`scheduled-run-<result>/<code>/<status>` after a failed run, `stopped` while its timer is not armed,
+`missing` when the timer's file is gone, and `observer-unknown` when systemd's answer names no
+state for the timer. A DEV stand's scheduled role is read the same way, from its timer.
+A failed run is also a `terminal-failure` event of the node: the event drop-in systemd runs after
+the service stops records it like any other unit's. `apps restart` refuses a scheduled row with
+`unsupported-contract` before anything changes: it has no verb for a timer.
+
+Readers before DevKit 0.310.0 parse `host-apps-snapshot/v2` strictly, so the resident node read
+answers `v3` only to a request that names `snapshotSchema: 'host-apps-snapshot/v3'` and `v2` to any
+other: without the new fields, `crash-looping` as `failed`, `scheduled` as `running`. A reader of
+0.310.0 asks for `v3` and lifts the `v2` answer of an older node. The window is one release wide and
+closes in the first release after 2027-03-01 (`HOST_APPS_SNAPSHOT_V2_REMOVAL_DATE`,
+`host-apps/snapshot-v2.ts`), which removes the `v2` answer and the lift. The port map has the same
+window: a node read of the ports that does not name `portMapSchema: 'node-port-map/v2'` is answered
+`node-port-map/v1`, where a standby port is the row the registry holds under its standby key
+(`devkit-standby:<VAR>`) rather than a field, and never among the free ones, until
+2027-03-01 (`NODE_PORT_MAP_V1_REMOVAL_DATE`, `node/port-map-v1.ts`). Non-TTY and explicit `apps list` are a single stable snapshot. Bare `apps` on a TTY opens
 the live console. Inventory and evidence reads run independently of terminal input. Selection is
 bound to the row identity and survives reordered inventory. Running counts describe process state;
 unknown metrics remain unknown and aggregate metrics include measured coverage. Reads have finite
@@ -448,6 +468,14 @@ and the doctor status is `degraded` while one is named. Declared `runtimeStatePa
 as the hash leaves them out. A runtime that writes inside its output (Next.js image cache) declares
 that path in `runtimeStatePaths`; the refusal at `activate` names the same tree
 (`pm2-predecessor-binding-unproven: <process>; output tree changed since activation: <output>`).
+
+`apps doctor` also reports `nodeRuntimes` (`<nodeStateRoot>/runtimes/bun-<version>-<sha12>/bun`):
+every installed runtime binary, its integrity verdict (`verified`, `missing`, `digest-mismatch`, or
+`not-regular-file`), and every retained release across all deployments on the node that holds it.
+Missing, tampered, or unreadable runtime records degrade doctor status. Release cleanup removes
+runtime versions referenced by no retained release on the node and retains any version still held
+by at least one retained release of any deployment, failing closed when a holder or unsettled
+candidate cannot be read.
 
 `apps logs` resolves its selector only against targets in the current active runtime manifests of
 the fixed host catalog. Retired targets, historical owned units and caller-provided unit/path/command
@@ -751,14 +779,14 @@ stand receives. The kit description: `packages/sdk/release/README.md`.
 
 The descriptor, the socket and the endpoint path come from the application; **the application does not
 name its callers.** The node assembles them from the `wireServices` section of the node profile. A sample
-PM2 node profile (a development stand), in full; it is read by `HostAppsProfileSchema`, and
+`systemd` node profile (a development stand), in full; it is read by `HostAppsProfileSchema`, and
 `test/the-host-apps-sample-profile-parses.test.ts` takes this block from the document and parses it
 with that schema:
 
 ```json host-apps-profile-sample
 {
   "schema": "host-apps-profile/v1",
-  "mode": "pm2",
+  "mode": "systemd",
   "nodeId": "example-node",
   "environment": "development",
   "stateRoot": "/var/lib/stitchdevkit/apps",

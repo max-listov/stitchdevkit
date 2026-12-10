@@ -17,9 +17,6 @@ export const managedApplicationRelease = defineManagedApplicationRelease({
     scripts: { check: 'check', test: 'test', lifecycle: 'lifecycle', build: 'build' },
     resourceLimits: { gates: { memoryMb: 2048 }, builds: { memoryMb: 512 } },
     runtime: {
-      mode: 'systemd',
-      runtimeRoot: '/srv/packaged-worker',
-      environmentFile: '/etc/packaged-worker/env',
       unit: 'packaged-worker.service',
       launcher: '/usr/local/bin/bun',
       user: 'worker',
@@ -37,7 +34,6 @@ export const managedApplicationRelease = defineManagedApplicationRelease({
       },
     },
     branch: 'main',
-    sshHost: 'release-host',
     stateDirectories: ['data', 'logs', 'runtime'],
     runtimeErrorSignals: { errorLog: [], combinedLog: ['"level":"error"'] },
   },
@@ -55,16 +51,19 @@ export async function runPackagedDeclarationSmoke(consumerRoot: string): Promise
   await mkdir(release, { recursive: true });
   await writeFile(path.join(release, 'declaration.ts'), DECLARATION);
   try {
-    const explained = await runInstalledCli(consumerRoot, 'devkit-release', ['explain']);
+    const explained = await runInstalledCli(consumerRoot, 'devkit', [
+      'release',
+      'explain',
+    ]);
     if (explained.exitCode !== 0 || !explained.stdout.includes('"executionCapability"'))
       throw new Error(
-        `Packed devkit-release did not explain the declaration (${explained.exitCode}): ${explained.stdout}\n${explained.stderr}`,
+        `Packed devkit release did not explain the declaration (${explained.exitCode}): ${explained.stdout}\n${explained.stderr}`,
       );
     await writeFile(path.join(release, 'runner.ts'), '// a runner file left behind\n');
-    const refused = await runInstalledCli(consumerRoot, 'devkit-release', ['explain']);
+    const refused = await runInstalledCli(consumerRoot, 'devkit', ['release', 'explain']);
     if (refused.exitCode !== 1 || !refused.stderr.includes('release-runner-file-present'))
       throw new Error(
-        `Packed devkit-release ran beside a runner file (${refused.exitCode}): ${refused.stdout}\n${refused.stderr}`,
+        `Packed devkit release ran beside a runner file (${refused.exitCode}): ${refused.stdout}\n${refused.stderr}`,
       );
   } finally {
     await rm(release, { recursive: true, force: true });

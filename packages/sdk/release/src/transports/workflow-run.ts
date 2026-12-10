@@ -7,12 +7,9 @@ import {
   STAGE_QUERY_TIMEOUT_MS,
   type StageCapture,
 } from '../engine/command.ts';
-import {
-  isTransientGhTransportError,
-  parseGhHttpStatus,
-  TRANSIENT_GH_STATUSES,
-} from '../foreign-text/gh.ts';
+import { isRetryableGhFailure, parseGhHttpStatus } from '../foreign-text/gh.ts';
 import { isValidGithubRepositorySlug } from '../npm/contracts.ts';
+import { askIdempotentGh } from './gh-idempotent.ts';
 import {
   type FindWorkflowRunInput,
   queryWorkflowRunsPage,
@@ -137,7 +134,6 @@ export async function watchWorkflowRun(input: {
   const deadline = now() + totalTimeoutMs;
   let sleptTotal = 0;
   let seenRun = false;
-  let consecutiveTransientFailures = 0;
 
   const remainingBudgetMs = (): number =>
     Math.floor(Math.min(deadline - now(), totalTimeoutMs - sleptTotal));
@@ -161,34 +157,45 @@ export async function watchWorkflowRun(input: {
     sleptTotal += step;
   };
 
-  while (true) {
+  /* A pause between attempts is spent from the watch's own budget, and none outlives it. */
+  const budgetedSleep = async (delayMs: number): Promise<void> => {
     const remaining = remainingBudgetMs();
     if (remaining <= 0) throw timeoutError();
-    const pollTimeoutMs = Math.min(STAGE_QUERY_TIMEOUT_MS, remaining);
+    await sleepBounded(delayMs, remaining);
+  };
 
+  while (true) {
     let result: CapturedCommand;
     try {
-      result = await execute({
-        command: input.gh ?? 'gh',
-        args,
-        cwd: input.cwd,
-        descendants: 'terminate-after-leader',
-        timeoutMs: pollTimeoutMs,
-        output: { capture: { maxBytes: STAGE_OUTPUT_MAX_BYTES }, exit: 'judge' },
+      result = await askIdempotentGh({
+        attempts,
+        backoffMs,
+        sleep: budgetedSleep,
+        ask: async () => {
+          const remaining = remainingBudgetMs();
+          if (remaining <= 0) throw timeoutError();
+          return await execute({
+            command: input.gh ?? 'gh',
+            args,
+            cwd: input.cwd,
+            descendants: 'terminate-after-leader',
+            timeoutMs: Math.min(STAGE_QUERY_TIMEOUT_MS, remaining),
+            output: { capture: { maxBytes: STAGE_OUTPUT_MAX_BYTES }, exit: 'judge' },
+          });
+        },
+        /* Right after a dispatch the run may not be readable yet; once it was, a 404 is final. */
+        alsoRetry: (answer) =>
+          !seenRun && parseGhHttpStatus(`${answer.stdout}\n${answer.stderr}`) === 404,
       });
     } catch (cause) {
-      if (overranCommandBound(cause, 'timeout')) {
-        const remainingAfter = remainingBudgetMs();
-        if (remainingAfter <= 0) throw timeoutError(cause);
-        consecutiveTransientFailures += 1;
-        if (consecutiveTransientFailures >= attempts)
-          throw watchError(
-            `GitHub Actions watch exhausted for existing run ${input.runId}${repoSuffix}`,
-            cause,
-          );
-        await sleepBounded(backoffMs * consecutiveTransientFailures, remainingAfter);
-        continue;
-      }
+      if (cause instanceof WorkflowWatchError) throw cause;
+      if (overranCommandBound(cause, 'timeout'))
+        throw remainingBudgetMs() <= 0
+          ? timeoutError(cause)
+          : watchError(
+              `GitHub Actions watch exhausted for existing run ${input.runId}${repoSuffix}`,
+              cause,
+            );
       throw watchError(
         `GitHub Actions watch failed for run ${input.runId}${repoSuffix}: ${cause instanceof Error ? cause.message : String(cause)}`,
         cause,
@@ -197,30 +204,17 @@ export async function watchWorkflowRun(input: {
 
     if (result.exitCode !== 0) {
       const diagnostic = `${result.stdout}\n${result.stderr}`;
-      const status = parseGhHttpStatus(diagnostic);
-      const earlyNotFound = status === 404 && !seenRun;
-      const retryable =
-        earlyNotFound ||
-        (status !== null
-          ? TRANSIENT_GH_STATUSES.has(status)
-          : isTransientGhTransportError(diagnostic));
-      if (!retryable)
+      const earlyNotFound = parseGhHttpStatus(diagnostic) === 404 && !seenRun;
+      const detail = result.stderr || result.stdout;
+      if (!earlyNotFound && !isRetryableGhFailure(diagnostic))
         throw watchError(
-          `GitHub Actions run ${input.runId} failed${repoSuffix}: ${result.stderr || result.stdout}`,
+          `GitHub Actions run ${input.runId} failed${repoSuffix}: ${detail}`,
         );
-      consecutiveTransientFailures += 1;
-      if (consecutiveTransientFailures >= attempts) {
-        const detail = result.stderr || result.stdout;
-        throw watchError(
-          earlyNotFound
-            ? `GitHub Actions run ${input.runId} not found${repoSuffix} after ${attempts} attempt(s): ${detail}`
-            : `GitHub Actions watch exhausted for existing run ${input.runId}${repoSuffix}${detail ? `: ${detail}` : ''}`,
-        );
-      }
-      const remainingAfter = remainingBudgetMs();
-      if (remainingAfter <= 0) throw timeoutError();
-      await sleepBounded(backoffMs * consecutiveTransientFailures, remainingAfter);
-      continue;
+      throw watchError(
+        earlyNotFound
+          ? `GitHub Actions run ${input.runId} not found${repoSuffix} after ${attempts} attempt(s): ${detail}`
+          : `GitHub Actions watch exhausted for existing run ${input.runId}${repoSuffix}${detail ? `: ${detail}` : ''}`,
+      );
     }
 
     let run: WorkflowRun;
@@ -233,7 +227,6 @@ export async function watchWorkflowRun(input: {
       );
     }
     seenRun = true;
-    consecutiveTransientFailures = 0;
 
     if (run.status === 'completed') {
       if (run.conclusion === 'success') return;

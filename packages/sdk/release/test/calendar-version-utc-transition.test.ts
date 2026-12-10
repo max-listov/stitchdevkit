@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { mkdir } from 'node:fs/promises';
+import { mkdir, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { git } from '../../../../test/fixtures/git.ts';
 import { runProcess } from '../../../../test/fixtures/run-process.ts';
@@ -8,13 +8,16 @@ import { buildDataFingerprints, pinBuildDataSnapshot } from '../src/build/build-
 import { importDeploymentPlacement } from '../src/deployment/adoption.ts';
 import { DeploymentInstallResultSchema } from '../src/deployment/install-contract.ts';
 import { selectInstallPublication } from '../src/deployment/install-publication.ts';
-import { assertInstallPortClaims } from '../src/deployment/install-target.ts';
+import { nodePolicyDirectory } from '../src/deployment/node-facts.ts';
+import { assertServedPortsAdoptable } from '../src/deployment/placement-binding.ts';
+import { readDeploymentReservations } from '../src/deployment/reservation-registry.ts';
 import { assignDeploymentRoot } from '../src/deployment/roots.ts';
 import { hashOutputTrees } from '../src/engine/candidate.ts';
 import { packReleaseArtifact } from '../src/engine/release-artifact.ts';
 import { assignNodeIdentity } from '../src/host-apps/node-identity.ts';
 import { hostAppsPlatformPaths } from '../src/host-apps/paths.ts';
 import { HostAppsProfileSchema } from '../src/host-apps/profile.ts';
+import { NODE_PROFILE_FILE } from '../src/node/policy/node-profile-contract.ts';
 import { inspectProductRelease } from '../src/product/product-release-preflight.ts';
 import {
   initializeProductReleaseRegistry,
@@ -103,7 +106,7 @@ describe('calendar version UTC default', () => {
 describe('deployment install across calendar timeZone migration', () => {
   test('installs a historical Asia/Bangkok publication when the declaration switches to UTC, while refusing another unit.id, other unit drift, or a conflicting port', async () => {
     const { fixture, project } = await staticSiteFixture();
-    const { publisherRoot, repositoryRoot, root } = fixture;
+    const { publisherRoot, root } = fixture;
     const nodeId = 'clean-node';
     const target = 'receiver';
     const deployment = {
@@ -136,8 +139,6 @@ describe('deployment install across calendar timeZone migration', () => {
     expect(utcUnit.versionStrategy).toEqual({ kind: 'calendar', timeZone: 'UTC' });
 
     const artifactStore = path.join(root, 'published-artifacts');
-    const registryFile = path.join(root, 'product-releases.json');
-    await initializeProductReleaseRegistry(registryFile);
     const nodeRoot = path.join(root, 'node');
     const { profileFile, stateRoot } = hostAppsPlatformPaths({ targetRoot: nodeRoot });
     const profile = HostAppsProfileSchema.parse({
@@ -156,6 +157,23 @@ describe('deployment install across calendar timeZone migration', () => {
       issuedBase: path.join(root, 'assigned-deployments'),
     });
     if (assigned.status !== 'assigned') throw new Error('fixture root unavailable');
+    /*
+     * The install runs on the node, and the node answers where the deployment's repository and
+     * registry are: under the root it registered, by the profile the node holds.
+     */
+    await writeFile(
+      path.join(nodePolicyDirectory(nodeRoot), NODE_PROFILE_FILE),
+      `${JSON.stringify({ schema: 'node-profile/v1', appsRoot: path.join(root, 'assigned-deployments'), envRoot: path.join(root, 'etc'), webServer: { user: 'www-data' } })}\n`,
+    );
+    const repositoryRoot = path.join(assigned.runtimeRoot, 'repo.git');
+    await mkdir(assigned.runtimeRoot, { recursive: true });
+    await rename(fixture.repositoryRoot, repositoryRoot);
+    const registryFile = path.join(
+      assigned.runtimeRoot,
+      'state/runtime/product-release-registry.json',
+    );
+    await mkdir(path.dirname(registryFile), { recursive: true });
+    await initializeProductReleaseRegistry(registryFile);
 
     const buildDataRoot = path.join(root, 'build-data');
     const buildDataFile = path.join(buildDataRoot, 'catalog', 'catalog.json');
@@ -184,15 +202,18 @@ describe('deployment install across calendar timeZone migration', () => {
       verificationReportFile: 'verification/result.json',
       stateDirectories: [...unboundProject.stateDirectories, 'verification'],
       /* Declaration uses the new UTC default while the registry will hold Asia/Bangkok. */
+      repositoryRoot,
       productRelease: { unit: utcUnit, registryFile, target },
     };
 
     await Bun.write(
       path.join(publisherRoot, 'scripts', 'deploy-config.ts'),
       `
-import { defineReleaseDeployConfig, defineReleaseProject } from ${JSON.stringify(sdk)};
+import { defineReleaseDeployConfig } from ${JSON.stringify(sdk)};
 import { createBunRuntimeAdapter, createStaticSupervisor } from ${JSON.stringify(adapters)};
-const project = defineReleaseProject({
+/* The library is driven with a project already bound to the node's facts, as the runner binds it. */
+import { boundReleaseProject } from ${JSON.stringify(path.join(import.meta.dir, 'fixtures/bound-release-project.ts'))};
+const project = boundReleaseProject({
   ...${JSON.stringify(projectDeclaration)},
   runtime: createBunRuntimeAdapter({ packageFile: 'package.json', lockfile: 'bun.lock' }),
   processSupervisor: createStaticSupervisor(),
@@ -400,31 +421,34 @@ await runReleaseProjectCommand({ declaration: { releaseDeployConfig: config }, p
     if (preview.result.status !== 'planned') throw new Error(preview.stderr);
     expect(preview.result.plan.release.version).toBe(version);
 
-    /* Negative control 3: a conflicting port reservation still refuses installation. */
+    /*
+     * Negative control 3: the plan judges the ports it would adopt against the node's registry,
+     * so a port another deployment holds is refused while the plan is read, not after its digest
+     * is confirmed. The site here is files and adopts no port; the judgment the plan runs is
+     * asked directly, against the same node.
+     */
     const foreignPort = 3987;
     const imported = await importDeploymentPlacement({
       stateRoot,
       placement: {
-        identity: {
-          schemaVersion: 1,
-          projectId: 'other-project',
-          deploymentId: 'primary',
-          environment: 'production',
-        },
+        identity: { ...deployment, projectId: 'other-project' },
         runtimeRoot: path.join(root, 'other-runtime'),
         port: { variable: 'PORT', port: foreignPort },
       },
     });
     expect(imported.status).toBe('imported');
-    await expect(
-      assertInstallPortClaims(stateRoot, {
-        ...preview.result.plan,
-        actions: {
-          ...preview.result.plan.actions,
-          ports: { PORT: foreignPort },
-        },
-      }),
-    ).rejects.toThrow('deployment-install-port-conflict');
+    const filed = await readDeploymentReservations(stateRoot);
+    const served = (port: number): Parameters<typeof assertServedPortsAdoptable>[0] => ({
+      stateRoot,
+      identity: deployment,
+      ports: { PORT: { port, source: 'passport', domain: 'fixture.example' } },
+    });
+    await expect(assertServedPortsAdoptable(served(foreignPort))).rejects.toThrow(
+      'deployment-port-adoption-refused: fixture/primary/production is served on 3987 (passport site fixture.example) for PORT, and port 3987 is held by other-project/primary/production',
+    );
+    /* A free port passes, and judging it writes nothing. */
+    await expect(assertServedPortsAdoptable(served(3988))).resolves.toBeUndefined();
+    expect(await readDeploymentReservations(stateRoot)).toEqual(filed);
 
     const applied = await invoke('apply', ['--confirm', preview.result.plan.digest]);
     expect(applied.exitCode, applied.stderr).toBe(0);

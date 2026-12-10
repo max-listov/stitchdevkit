@@ -1,5 +1,6 @@
 import path from 'node:path';
 import type { ServiceDeclaration } from '@stitchwire/client/contracts';
+import { underNodeRoot } from '../../../src/node-target-root.ts';
 import { registerNodeObservationDeclaration } from '../node/observation/declaration.ts';
 import { publishNodeServiceDeclaration } from '../node/service/declare.ts';
 import { wireDeclarationFile } from '../node/service/wire-declaration.ts';
@@ -62,10 +63,7 @@ export async function publishConsumerUpdateAuthorityDeclaration(input: {
   const targetRoot = path.resolve(input.targetRoot ?? '/');
   const descriptorPath = consumerUpdateAuthorityDescriptorFileIn(input.serviceRoot);
   const declarationPath = consumerUpdateAuthorityDeclarationFileIn(input.serviceRoot);
-  const nodeConfigFile =
-    targetRoot === '/'
-      ? input.profile.wireNodeConfig
-      : path.join(targetRoot, input.profile.wireNodeConfig.slice(1));
+  const nodeConfigFile = underNodeRoot(targetRoot, input.profile.wireNodeConfig);
   const published = await publishNodeServiceDeclaration({
     descriptor: CONSUMER_UPDATE_AUTHORITY_DESCRIPTOR,
     descriptorPath,

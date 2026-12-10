@@ -4,7 +4,6 @@ import path from 'node:path';
 import { canonicalDigest } from 'stitchdevkit';
 import { git } from '../../../../test/fixtures/git.ts';
 import { ReleaseGateCommandSchema } from '../src/contract/commands.ts';
-import { defineReleaseProject } from '../src/contract/project.ts';
 import { RehearsalReceiptSchema } from '../src/engine/evidence-schema.ts';
 import { createReleaseLayout, getActiveReleaseSha } from '../src/engine/layout.ts';
 import { readReleaseMetadata, writeReleaseMetadata } from '../src/engine/metadata.ts';
@@ -18,6 +17,7 @@ import {
   readProductReleaseRegistryState,
 } from '../src/product/product-release-registry.ts';
 import { ReleaseUnitSchema } from '../src/release/unit-contract.ts';
+import { boundReleaseProject } from './fixtures/bound-release-project.ts';
 import { runRelease } from './fixtures/release-without-pm2.ts';
 import { manifestReleaseFixture } from './runtime-manifest-fixture.ts';
 
@@ -92,7 +92,7 @@ async function createRetainedCandidateHarness(databaseGateScript?: string) {
       }
     : baseCommands;
 
-  const project = defineReleaseProject({
+  const project = boundReleaseProject({
     ...fixture.project,
     retainedReleases: 3,
     productRelease,

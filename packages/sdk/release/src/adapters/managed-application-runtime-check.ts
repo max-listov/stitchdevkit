@@ -2,6 +2,7 @@ import { readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
 import { canonicalDigest, Sha256HexSchema } from '../../../src/index.ts';
+import { managedApplicationGates } from '../contract/managed-application-gates.ts';
 import {
   type ManagedApplicationRuntimeDeclaration,
   ManagedApplicationRuntimeDeclarationSchema,
@@ -17,8 +18,8 @@ const ManagedApplicationRuntimeCheckSchema = z.strictObject({
   declarationSha256: Sha256HexSchema,
   applicationId: z.string().regex(/^[a-z0-9-]+$/),
   componentId: z.string().regex(/^[a-z0-9-]+$/),
-  runtimeMode: z.enum(['pm2', 'systemd']),
-  verifiedScripts: z.array(z.string().min(1)).min(3).max(4),
+  runtimeMode: z.literal('systemd'),
+  verifiedScripts: z.array(z.string().min(1)).min(2).max(4),
   rollback: z.literal('previous-immutable-release'),
 });
 export type ManagedApplicationRuntimeCheck = z.infer<
@@ -52,13 +53,11 @@ export async function checkManagedApplicationRuntime(input: {
   const projectRoot = path.resolve(input.projectRoot);
   const declaration = ManagedApplicationRuntimeDeclarationSchema.parse(input.declaration);
   await stat(path.join(projectRoot, 'bun.lock'));
+  /* The application's gates run in every component model (`managedApplicationGates`); its build
+   * is the build of the single component, and of every role that declares none of its own. */
   const scripts = [
-    declaration.scripts.check,
-    declaration.scripts.test,
-    ...(declaration.scripts.lifecycle !== undefined
-      ? [declaration.scripts.lifecycle]
-      : []),
-    declaration.scripts.build,
+    ...managedApplicationGates(declaration).map((gate) => gate.script),
+    ...(declaration.scripts.build !== undefined ? [declaration.scripts.build] : []),
   ];
   await assertPackageScripts({
     packageFile: path.join(projectRoot, declaration.packageRoot, 'package.json'),
@@ -69,7 +68,7 @@ export async function checkManagedApplicationRuntime(input: {
     declarationSha256: canonicalDigest(declaration),
     applicationId: declaration.applicationId,
     componentId: declaration.componentId,
-    runtimeMode: declaration.runtime.mode,
+    runtimeMode: 'systemd',
     verifiedScripts: [...scripts].sort(),
     rollback: 'previous-immutable-release',
   });

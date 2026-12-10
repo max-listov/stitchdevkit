@@ -18,10 +18,8 @@ import {
   readPauseContext,
   readPauseContextFileOrNull,
   removePauseContext,
-  standKindOf,
   writePause,
 } from './pause-records.ts';
-import type { ReleaseMemoryStandKind } from './systemd-stand-control.ts';
 
 /** Assemble a validated pause history journal entry for a subset of stands from a pause record. */
 export function buildPauseHistoryEntry(input: {
@@ -52,23 +50,22 @@ export function buildPauseHistoryEntry(input: {
   });
 }
 
-/** Minimal supervisor control surface needed to judge and restore paused stands. */
-export interface PauseRecordPm2 {
+/** Minimal systemd stand control surface needed to judge and restore paused stands. */
+export interface PauseRecordStandControl {
   held(names?: readonly string[]): Promise<string[] | null>;
   fallen(names: readonly string[]): Promise<string[] | null>;
   start(names: readonly string[]): Promise<void>;
 }
 
 /**
- * The paused stands the supervisor still holds, and the ones it no longer does.
+ * The paused stands systemd still holds, and the ones it no longer does.
  *
- * A stand is paused by name, and while it is paused something else can delete that app from PM2
- * or remove the systemd unit file. A stand no longer held has nothing to start; it is named, and
- * its owner registers or restores it again. A supervisor that cannot be read is asked to start
- * them all, which is what it was asked before.
+ * A stand is paused by unit name, and while it is paused something else can remove the unit file.
+ * A stand no longer held has nothing to start; it is named, and its owner restores it again. A
+ * supervisor that cannot be read is asked to start them all, which is what it was asked before.
  */
-export async function standsPm2Holds(
-  control: Pick<PauseRecordPm2, 'held'>,
+export async function standsSystemdHolds(
+  control: Pick<PauseRecordStandControl, 'held'>,
   names: readonly string[],
 ): Promise<{ present: string[]; gone: string[] }> {
   if (names.length === 0) return { present: [], gone: [] };
@@ -80,40 +77,15 @@ export async function standsPm2Holds(
   };
 }
 
-export function describeGoneStands(
-  gone: readonly string[],
-  supervisor: ReleaseMemoryStandKind = 'pm2',
-): string {
-  if (supervisor === 'systemd') {
-    return `→ release memory: ${gone.join(', ')} left systemd while paused (no loaded unit of that name exists now); nothing to start — their owner restores them`;
-  }
-  return `→ release memory: ${gone.join(', ')} left PM2 while paused (no app of that name is registered now); nothing to start — their owner registers them again`;
-}
-
-function supervisorLabelFor(
-  stands: readonly string[],
-  standKinds: ReleaseMemoryPause['standKinds'],
-): { label: string; logsHint: string } {
-  let hasPm2 = false;
-  let hasSystemd = false;
-  for (const name of stands) {
-    if (standKindOf(standKinds, name) === 'systemd') hasSystemd = true;
-    else hasPm2 = true;
-  }
-  if (hasPm2 && hasSystemd) {
-    return { label: 'PM2/systemd', logsHint: 'their pm2/journalctl logs' };
-  }
-  if (hasSystemd) {
-    return { label: 'systemd', logsHint: 'their journalctl logs' };
-  }
-  return { label: 'PM2', logsHint: 'their pm2 logs' };
+export function describeGoneStands(gone: readonly string[]): string {
+  return `→ release memory: ${gone.join(', ')} left systemd while paused (no loaded unit of that name exists now); nothing to start — their owner restores them`;
 }
 
 /**
  * Judge stands a run returned: remove the record when they stayed up, start once more the ones
- * their supervisor gave up on, and name the ones that fell after that. A return younger than
- * `settleMs` and a supervisor that cannot be read are left for the next reader, and said: a record
- * nobody has judged is not a stand known to be up.
+ * systemd gave up on, and name the ones that fell after that. A return younger than `settleMs`
+ * and a supervisor that cannot be read are left for the next reader, and said: a record nobody
+ * has judged is not a stand known to be up.
  */
 export async function settleReturnedStands(input: {
   record: string;
@@ -121,7 +93,7 @@ export async function settleReturnedStands(input: {
   pause: ReleaseMemoryPause;
   context?: ReleaseMemoryPauseContext | null;
   returnedAt: string;
-  control: Pick<PauseRecordPm2, 'fallen' | 'start'>;
+  control: Pick<PauseRecordStandControl, 'fallen' | 'start'>;
   report: (line: string) => void;
   now: number;
   settleMs: number;
@@ -135,9 +107,8 @@ export async function settleReturnedStands(input: {
   }
   const fallen = await input.control.fallen(input.pause.stands);
   if (fallen === null) {
-    const { label } = supervisorLabelFor(input.pause.stands, input.pause.standKinds);
     input.report(
-      `→ release memory: ${stands} returned at ${input.returnedAt}, and ${label} cannot be read to judge them; the record is kept (${input.record})`,
+      `→ release memory: ${stands} returned at ${input.returnedAt}, and systemd cannot be read to judge them; the record is kept (${input.record})`,
     );
     return [];
   }
@@ -153,7 +124,6 @@ export async function settleReturnedStands(input: {
       : // tolerates: corrupt pause context sidecar must not block settling a returned stand.
         await readPauseContext(records, input.pause).catch(() => null);
   const nowIso = new Date(input.now).toISOString();
-  const { label, logsHint } = supervisorLabelFor(fallen, input.pause.standKinds);
   if (input.pause.startedOnceMore) {
     await tryAppendPauseHistory(
       records,
@@ -174,7 +144,7 @@ export async function settleReturnedStands(input: {
     await rm(input.record, { force: true });
     await removePauseContext(records, input.pause.pid);
     input.report(
-      `→ release memory: ${fallen.join(', ')} left down — a release returned them at ${input.pause.returnedAt}, they fell, and one more start did not keep them up; read ${logsHint}`,
+      `→ release memory: ${fallen.join(', ')} left down — a release returned them at ${input.pause.returnedAt}, they fell, and one more start did not keep them up; read their journalctl logs`,
     );
     return [];
   }
@@ -201,7 +171,7 @@ export async function settleReturnedStands(input: {
     await rm(input.record, { force: true });
     await removePauseContext(records, input.pause.pid);
     input.report(
-      `→ release memory: ${fallen.join(', ')} left down — a release returned them at ${input.returnedAt}, they fell, and ${label} refused to start them once more (${causeMessage}); read ${logsHint}`,
+      `→ release memory: ${fallen.join(', ')} left down — a release returned them at ${input.returnedAt}, they fell, and systemd refused to start them once more (${causeMessage}); read their journalctl logs`,
     );
     return [];
   }
@@ -226,7 +196,7 @@ export async function settleReturnedStands(input: {
     narrowPauseRecord(input.pause, fallen, { returnedAt: nowIso, startedOnceMore: true }),
   );
   input.report(
-    `→ release memory: started ${fallen.join(', ')} once more — returned by a release at ${input.returnedAt}, and ${label} did not keep them up`,
+    `→ release memory: started ${fallen.join(', ')} once more — returned by a release at ${input.returnedAt}, and systemd did not keep them up`,
   );
   return fallen;
 }

@@ -20,53 +20,76 @@ import { runtimeOwnerService } from '../src/runtime/owner/owner-service.ts';
 
 const tempRoot = temporaryRoots();
 
-/** The real PM2 adapter talks only to this test-owned command and state directory. */
+/** The real systemd adapter talks only to this test-owned command and state directory. */
 async function fixture() {
   const root = await tempRoot('devkit-external-close-');
-  const home = path.join(root, 'pm2-home');
-  await mkdir(home);
-  const pm2Command = path.join(root, 'pm2');
+  const stateDir = path.join(root, 'systemd-state');
+  await mkdir(stateDir);
+  const systemctl = path.join(root, 'systemctl');
   await writeFile(
-    pm2Command,
+    systemctl,
     `#!/bin/sh
 set -eu
-case "$1" in
-  jlist) cat "$PM2_HOME/state.json" ;;
-  stop)
-    printf '%s\\n' "$2" >> "$PM2_HOME/stops"
-    printf '[]' > "$PM2_HOME/state.json"
-    ;;
-  *) exit 19 ;;
-esac
+for arg in "$@"; do
+  case "$arg" in
+    list-units)
+      cat '${stateDir}/list.txt'
+      exit 0
+      ;;
+    show)
+      cat '${stateDir}/show.txt'
+      exit 0
+      ;;
+    stop)
+      shift
+      while [ "$#" -gt 0 ]; do
+        case "$1" in
+          --*|stop) shift ;;
+          *) printf '%s\\n' "$1" >> '${stateDir}/stops'; shift ;;
+        esac
+      done
+      : > '${stateDir}/list.txt'
+      printf 'Id=fixture-app.service\\nActiveState=inactive\\nMainPID=0\\nInvocationID=\\n' > '${stateDir}/show.txt'
+      exit 0
+      ;;
+  esac
+done
+exit 19
 `,
   );
-  await chmod(pm2Command, 0o755);
-  const run = async (birth: number) =>
+  await chmod(systemctl, 0o755);
+  const run = async (birth: number) => {
     await writeFile(
-      path.join(home, 'state.json'),
-      JSON.stringify([
-        {
-          pm_id: 0,
-          name: 'fixture-app',
-          pid: 4242,
-          pm2_env: { status: 'online', pm_uptime: birth },
-        },
-      ]),
+      path.join(stateDir, 'list.txt'),
+      'fixture-app.service loaded active running Fixture App\n',
     );
+    await writeFile(
+      path.join(stateDir, 'show.txt'),
+      [
+        'Id=fixture-app.service',
+        'ActiveState=active',
+        'MainPID=4242',
+        `InvocationID=inv-${birth}`,
+        'FragmentPath=/etc/systemd/system/fixture-app.service',
+        'Transient=no',
+        'Slice=system.slice',
+        'ExecStart={ path=/usr/local/bin/bun ; argv[]=/usr/local/bin/bun dist/app.js ; ignore_errors=no }',
+        '',
+      ].join('\n'),
+    );
+  };
   await run(1_700_000_000_000);
   const owner = await createInstalledRuntimeOwner({
     profile: HostAppsProfileSchema.parse({
       schema: 'host-apps-profile/v1',
-      mode: 'pm2',
+      mode: 'systemd',
       nodeId: 'node-fixture',
       environment: 'production',
       stateRoot: root,
-      pm2Command,
-      observedScopes: { pm2: [{ managerScope: home, osUid: process.getuid?.() ?? 501 }] },
     }),
-    // Only the platform-neutral PM2 adapter has an enumerable scope in this fixture.
-    platform: 'darwin',
+    platform: 'linux',
     bootId: async () => 'fixture-boot',
+    systemctl,
   });
   const handler = createHandler({
     services: [
@@ -83,7 +106,7 @@ esac
             target: string | null;
           }) => {
             if (scope === 'runtime-read' && caller !== 'foreign') return;
-            if (target !== 'fixture-app') throw new Error('wrong target');
+            if (target !== 'fixture-app.service') throw new Error('wrong target');
             if (scope === 'runtime-open' && ['operator', 'reader'].includes(caller))
               return;
             if (scope === 'runtime-control' && caller === 'operator') return;
@@ -119,11 +142,12 @@ esac
   };
   const sighting = async () => {
     const page = await owner.observedTargets();
-    const pm2 = page.drivers.find((entry) => entry.kind === 'pm2');
-    if (pm2?.status !== 'listed' || !pm2.targets[0]) throw new Error('no fixture target');
+    const systemd = page.drivers.find((entry) => entry.kind === 'systemd');
+    if (systemd?.status !== 'listed' || !systemd.targets[0])
+      throw new Error('no fixture target');
     return {
-      targetId: pm2.targets[0].identity,
-      observationId: pm2.targets[0].observationId,
+      targetId: systemd.targets[0].identity,
+      observationId: systemd.targets[0].observationId,
     };
   };
   const review = async () => {
@@ -133,7 +157,8 @@ esac
     if (reviewed.status !== 'reviewed') throw new Error(JSON.stringify(reviewed));
     return { intentId: reviewed.intent.intentId };
   };
-  const stops = async () => readFile(path.join(home, 'stops'), 'utf8').catch(() => '');
+  const stops = async () =>
+    readFile(path.join(stateDir, 'stops'), 'utf8').catch(() => '');
   return { owner, run, call, sighting, review, stops };
 }
 
@@ -150,7 +175,7 @@ test('installed composition closes through the published ingress without admitti
   expect(RuntimeExternalCloseSchema.parse(await replay.json()).status).toBe(
     'stale-intent',
   );
-  expect(await node.stops()).toBe('0\n');
+  expect(await node.stops()).toBe('fixture-app.service\n');
   expect((await node.owner.list()).definitions).toEqual([]);
 });
 
@@ -178,7 +203,7 @@ test('close observes the manager again and refuses a new birth behind the same c
   const current = await node.review();
   const closed = await node.call('external-close', current);
   expect(RuntimeExternalCloseSchema.parse(await closed.json()).status).toBe('closed');
-  expect(await node.stops()).toBe('0\n');
+  expect(await node.stops()).toBe('fixture-app.service\n');
 });
 
 test('read/open grants, another target and graceful control never authorize a force close', async () => {
@@ -214,5 +239,5 @@ test('concurrent close requests spend one intent at most once', async () => {
     ),
   );
   expect(statuses.sort()).toEqual(['closed', 'stale-intent']);
-  expect(await node.stops()).toBe('0\n');
+  expect(await node.stops()).toBe('fixture-app.service\n');
 });

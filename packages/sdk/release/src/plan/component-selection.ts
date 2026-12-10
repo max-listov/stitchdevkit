@@ -1,10 +1,10 @@
 import { z } from 'zod';
+import { KebabIdentifierSchema } from '../contract/primitives.ts';
 import type { ComponentGraph } from './component-plan.ts';
 import { matchesReleasePath } from './release-path-pattern.ts';
 
-const IdSchema = z.string().regex(/^[a-z0-9-]+$/);
 export const RequestedComponentsSchema = z
-  .array(IdSchema)
+  .array(KebabIdentifierSchema)
   .min(1)
   .refine(
     (ids) => ids.every((id, index) => index === 0 || id > (ids[index - 1] ?? '')),
@@ -30,23 +30,23 @@ export const ComponentPublicationSchema = z
 export const ComponentSelectionSchema = z
   .strictObject({
     mode: z.enum(['auto', 'explicit', 'all-enabled']),
-    requested: z.array(IdSchema),
-    affected: z.array(IdSchema),
-    checks: z.array(IdSchema),
-    published: z.array(IdSchema),
-    retained: z.array(IdSchema),
-    disabled: z.record(IdSchema, z.string().min(1)),
+    requested: z.array(KebabIdentifierSchema),
+    affected: z.array(KebabIdentifierSchema),
+    checks: z.array(KebabIdentifierSchema),
+    published: z.array(KebabIdentifierSchema),
+    retained: z.array(KebabIdentifierSchema),
+    disabled: z.record(KebabIdentifierSchema, z.string().min(1)),
     liveMutations: z.strictObject({
       processes: z.array(z.string().min(1)),
       database: z.boolean(),
-      content: z.array(IdSchema),
-      channels: z.array(IdSchema),
+      content: z.array(KebabIdentifierSchema),
+      channels: z.array(KebabIdentifierSchema),
     }),
   })
   .superRefine((value, context) => {
     for (const field of ['requested', 'affected', 'checks', 'published', 'retained']) {
       const values = Reflect.get(value, field);
-      const parsed = z.array(IdSchema).safeParse(values);
+      const parsed = z.array(KebabIdentifierSchema).safeParse(values);
       if (
         parsed.success &&
         parsed.data.some((id, index) => index > 0 && id <= (parsed.data[index - 1] ?? ''))

@@ -2,7 +2,6 @@ import { expect, test } from 'bun:test';
 import path from 'node:path';
 import { git } from '../../../../test/fixtures/git.ts';
 import { defineReleaseDeployConfig } from '../src/contract/deploy-config.ts';
-import { defineReleaseProject } from '../src/contract/project.ts';
 import { ReleaseOptionsSchema } from '../src/engine/options-schema.ts';
 import { preflightEngineProductRelease } from '../src/engine/product-release.ts';
 import { syncSource } from '../src/engine/stages/sync.ts';
@@ -15,6 +14,7 @@ import {
 import { ReleaseUnitSchema } from '../src/release/unit-contract.ts';
 import { createExactSourceBundle } from '../src/transports/repository.ts';
 import { executeDeployTransport } from '../src/transports/transports.ts';
+import { boundReleaseProject } from './fixtures/bound-release-project.ts';
 import { fixtureReleasePlan } from './project-fixture.ts';
 import { manifestReleaseFixture } from './runtime-manifest-fixture.ts';
 
@@ -46,7 +46,7 @@ async function fixture(annotated = false, version = '1.0.0') {
   );
   const registryFile = path.join(base.root, 'products.json');
   await initializeProductReleaseRegistry(registryFile);
-  const project = defineReleaseProject({
+  const project = boundReleaseProject({
     ...base.project,
     productRelease: {
       unit: ReleaseUnitSchema.parse({

@@ -78,12 +78,12 @@ test('manager PID readiness permits an immediate SIGTERM with confirmed cleanup'
 test('SIGTERM ends the installed observed-targets reader and the resident process', async () => {
   const root = await tempRoot('resident-shutdown-');
   const quote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
-  const pm2 = path.join(root, 'pm2');
+  const systemctl = path.join(root, 'systemctl');
   await writeFile(
-    pm2,
+    systemctl,
     `#!/bin/sh\nexec ${quote(executable)} ${quote(root)} --manager-child\n`,
   );
-  await chmod(pm2, 0o755);
+  await chmod(systemctl, 0o755);
   /*
    * The manager child holds its read until it is signalled, so a resident that did not cancel
    * it would never exit: this bound is what turns that hang into a kill and a red test, not a

@@ -396,12 +396,24 @@ test('a first deployment that fails before activate appears in owner lineage dep
       targets: [
         {
           id: 'api',
-          kind: 'pm2',
-          processName: 'beta-api',
+          kind: 'systemd',
+          unit: 'beta-api.service',
           lifecycle: 'continuous',
           criticality: 'critical',
           probes: [],
           resourceBudget: { memoryMb: 256, cpuPercent: 50 },
+          operator: {
+            app: 'beta',
+            process: 'beta-api',
+            log: { kind: 'journal' },
+            boot: {
+              unitFragmentSha256: 'f'.repeat(64),
+              executable: 'dist/index.js',
+              cwd: '.',
+              environmentFile: 'runtime/systemd/beta-api.environment',
+              probe: { kind: 'application-state', timeoutMs: 5_000 },
+            },
+          },
         },
       ],
       routes: [],
@@ -420,7 +432,7 @@ test('a first deployment that fails before activate appears in owner lineage dep
     releaseSha: 'b'.repeat(40),
     runtimeRoot: betaRoot,
     registeredAt: '2026-12-07T01:25:00.000Z',
-    targets: [{ id: 'api', kind: 'pm2', processName: 'beta-api' }],
+    targets: [{ id: 'api', kind: 'systemd', unit: 'beta-api.service' }],
   });
 });
 

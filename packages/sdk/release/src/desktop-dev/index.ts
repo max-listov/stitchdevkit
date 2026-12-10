@@ -3,7 +3,7 @@
  * desktop applications (process-group owner with zombie-safe ownership proof, Vite dev-server
  * supervision with stale-module detection, thin macOS `.app` bundle runner with atomic swap and
  * rollback, file-sealed restart gate, readiness with pre-restart PID exclusion and Cargo lock
- * detection, and PM2/launchd lifecycle control).
+ * detection, and launchd lifecycle control).
  */
 
 export { errnoCodeOf, processAlive } from '../../../src/os-errno.ts';
@@ -39,6 +39,8 @@ export {
 export {
   type BundleSwapPorts,
   type BundleSwapResult,
+  describeLaunchServicesFailure,
+  type LaunchServicesFailure,
   swapAppBundle,
 } from './bundle-swap.ts';
 export {
@@ -50,8 +52,6 @@ export {
   DesktopDevManagerSchema,
   type DesktopDevOtherVariant,
   DesktopDevOtherVariantSchema,
-  type DesktopDevPm2Manager,
-  DesktopDevPm2ManagerSchema,
   type DesktopDevRestartGateDeclaration,
   type DesktopDevStack,
   type DesktopDevStackData,
@@ -128,24 +128,6 @@ export {
   launchdServiceTarget,
   type ManagerStatus,
 } from './manager.ts';
-export {
-  createPm2ManagerDriver,
-  describePm2Entry,
-  explainPm2Failure,
-  type PersistPm2DumpOptions,
-  type Pm2CommandRunner,
-  type Pm2DumpRow,
-  type Pm2Entry,
-  Pm2EntrySchema,
-  persistPm2Dump,
-  planPm2OwnerRestart,
-  pm2DumpDrifts,
-  pm2DumpFilePath,
-  type RestartPm2OwnerOptions,
-  readPm2Entries,
-  restartPm2Owner,
-  runPm2Command,
-} from './manager-pm2.ts';
 export {
   type DesktopDevOwnerHandle,
   type DesktopDevOwnerOptions,

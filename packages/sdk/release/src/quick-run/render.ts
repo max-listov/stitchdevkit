@@ -1,0 +1,177 @@
+import path from 'node:path';
+import { DEFAULT_SYSTEMD_START_LIMIT } from '../contract/systemd-policy.ts';
+import { assertValidPosixIdentitySyntax } from '../dev-stand/render.ts';
+import { renderServiceConfinement } from '../supervisor/systemd-service-confinement.ts';
+import {
+  renderRestartDirectives,
+  renderServiceStartDirectives,
+} from '../supervisor/systemd-unit-lifecycle.ts';
+import {
+  assertSingleLine,
+  encodeArgv,
+  encodeEnvironment,
+  encodeScalar,
+  encodeSystemdAbsolutePath,
+} from '../supervisor/systemd-unit-values.ts';
+import {
+  assertQuickRunName,
+  DEFAULT_QUICK_RUN_RESTART_SEC,
+  DEFAULT_QUICK_RUN_STOP_TIMEOUT_MS,
+  QuickRunRefusal,
+  type QuickRunRestartPolicy,
+  quickRunUnitName,
+} from './contract.ts';
+import { ownedByQuickRun } from './ownership.ts';
+
+/** Pure inputs required to render one quick-run systemd `.service` unit. */
+export interface RenderQuickRunUnitInput {
+  name: string;
+  cwd: string;
+  declaredExecutable: string;
+  resolvedExecutable: string;
+  args: readonly string[];
+  user: string;
+  group: string;
+  env: Readonly<Record<string, string>>;
+  envFile: string | null;
+  port: number | null;
+  memoryMb: number;
+  cpuPercent: number;
+  restart: QuickRunRestartPolicy;
+  stopTimeoutMs?: number;
+}
+
+/** Deterministic rendered quick-run systemd `.service` unit and its hashes. */
+export interface RenderedQuickRunUnit {
+  name: string;
+  unit: string;
+  cwd: string;
+  executable: string;
+  args: readonly string[];
+  contents: string;
+  bodyDigest: string;
+  contentSha256: string;
+}
+
+function assertAbsolutePosixPath(value: string, label: string): string {
+  if (
+    value.length === 0 ||
+    !value.startsWith('/') ||
+    /[\0\r\n]/.test(value) ||
+    value.endsWith('\\')
+  ) {
+    throw new QuickRunRefusal(
+      'quick-run-cwd-invalid',
+      `${label} must be a single-line absolute POSIX path: ${value}`,
+    );
+  }
+  const normalized = path.posix.normalize(value);
+  return normalized.length > 1 && normalized.endsWith('/')
+    ? normalized.slice(0, -1)
+    : normalized;
+}
+
+function buildQuickRunPathEnvironment(resolvedExecutable: string, cwd: string): string {
+  const entries = [
+    path.posix.dirname(resolvedExecutable),
+    path.posix.join(cwd, 'node_modules', '.bin'),
+    '/usr/local/bin',
+    '/usr/bin',
+    '/bin',
+  ];
+  return [...new Set(entries)].join(':');
+}
+
+/** Render a standalone quick-run systemd `.service` unit purely without host I/O. */
+export function renderQuickRunUnit(input: RenderQuickRunUnitInput): RenderedQuickRunUnit {
+  const name = assertQuickRunName(input.name);
+  const unit = quickRunUnitName(name);
+  const cwd = assertAbsolutePosixPath(input.cwd, 'cwd');
+  const resolvedExecutable = assertAbsolutePosixPath(
+    input.resolvedExecutable,
+    'resolved executable',
+  );
+  const envFile =
+    input.envFile === null ? null : assertAbsolutePosixPath(input.envFile, 'envFile');
+  const user = assertValidPosixIdentitySyntax(input.user, 'user');
+  const group = assertValidPosixIdentitySyntax(input.group, 'group');
+  const stopTimeoutMs = input.stopTimeoutMs ?? DEFAULT_QUICK_RUN_STOP_TIMEOUT_MS;
+
+  const argv = [resolvedExecutable, ...input.args];
+  for (const token of argv) assertSingleLine(token, 'ExecStart argument');
+
+  const mergedEnv: Record<string, string> = { ...input.env };
+  if (input.port !== null && mergedEnv.PORT === undefined) {
+    mergedEnv.PORT = String(input.port);
+  }
+  const extraEnv = Object.entries(mergedEnv).sort(([left], [right]) =>
+    left.localeCompare(right),
+  );
+  const pathEnv = buildQuickRunPathEnvironment(resolvedExecutable, cwd);
+
+  const linesWithoutOwnership: string[] = [
+    '[Unit]',
+    `Description=${encodeScalar(`StitchDevKit quick-run ${name}`, 'Description')}`,
+    'After=network-online.target',
+    'Wants=network-online.target',
+    `StartLimitIntervalSec=${DEFAULT_SYSTEMD_START_LIMIT.intervalMs}ms`,
+    `StartLimitBurst=${DEFAULT_SYSTEMD_START_LIMIT.burst}`,
+    '',
+    '[Service]',
+    ...renderServiceStartDirectives(undefined, 'main-process'),
+    `User=${user}`,
+    `Group=${group}`,
+    `WorkingDirectory=${encodeSystemdAbsolutePath(cwd, 'WorkingDirectory')}`,
+    ...(envFile !== null
+      ? [`EnvironmentFile=${encodeSystemdAbsolutePath(envFile, 'EnvironmentFile')}`]
+      : []),
+    `Environment=${encodeEnvironment('PATH', pathEnv)}`,
+    ...extraEnv.map(([key, value]) => `Environment=${encodeEnvironment(key, value)}`),
+    `ExecStart=${argv.map(encodeArgv).join(' ')}`,
+    ...renderRestartDirectives({
+      condition: input.restart,
+      delayMs: DEFAULT_QUICK_RUN_RESTART_SEC * 1_000,
+    }),
+    ...renderServiceConfinement({
+      policy: undefined,
+      afterKill: [
+        'KillMode=control-group',
+        'OOMPolicy=stop',
+        `TimeoutStopSec=${stopTimeoutMs}ms`,
+      ],
+      memoryMb: input.memoryMb,
+      cpuPercent: input.cpuPercent,
+      stateRoot: cwd,
+      directories: [],
+      log: 'journal',
+    }),
+    '',
+    '[Install]',
+    'WantedBy=multi-user.target',
+    '',
+  ];
+
+  const { contents, bodyDigest, contentSha256 } = ownedByQuickRun(linesWithoutOwnership, {
+    name,
+    cwd,
+    executable: input.declaredExecutable,
+    args: input.args,
+    env: mergedEnv,
+    envFile,
+    port: input.port,
+    memoryMb: input.memoryMb,
+    cpuPercent: input.cpuPercent,
+    restart: input.restart,
+  });
+
+  return {
+    name,
+    unit,
+    cwd,
+    executable: resolvedExecutable,
+    args: [...input.args],
+    contents,
+    bodyDigest,
+    contentSha256,
+  };
+}

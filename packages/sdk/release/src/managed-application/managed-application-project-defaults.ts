@@ -1,5 +1,5 @@
 import { createBunRuntimeAdapter } from '../adapters/bun-runtime.ts';
-import type { ReleaseProjectInput } from '../contract/project.ts';
+import type { RepositoryReleaseProjectInput } from '../contract/project.ts';
 
 /*
  * What a managed application's release project says when it says nothing.
@@ -13,9 +13,9 @@ import type { ReleaseProjectInput } from '../contract/project.ts';
  * launcher, the user, the calendar's time zone) is guessed.
  */
 
-type ProductReleaseInput = NonNullable<ReleaseProjectInput['productRelease']>;
+type ProductReleaseInput = NonNullable<RepositoryReleaseProjectInput['productRelease']>;
 type ProductUnitInput = ProductReleaseInput['unit'];
-type Commands = ReleaseProjectInput['commands'];
+type Commands = RepositoryReleaseProjectInput['commands'];
 type Command = Commands['install'];
 
 interface ManagedApplicationProjectDefaults {
@@ -25,9 +25,9 @@ interface ManagedApplicationProjectDefaults {
   readonly bootstrapSeedMarkerFile: string;
   readonly retainedReleases: number;
   readonly lockWaitSeconds: number;
-  readonly candidate: ReleaseProjectInput['candidate'];
+  readonly candidate: RepositoryReleaseProjectInput['candidate'];
   readonly impact: { ignoredPaths: string[] };
-  readonly recovery: ReleaseProjectInput['recovery'];
+  readonly recovery: RepositoryReleaseProjectInput['recovery'];
   readonly install: Command;
   readonly observation: { deploymentId: string; environment: string };
 }
@@ -67,7 +67,6 @@ export const MANAGED_APPLICATION_PROJECT_DEFAULTS: ManagedApplicationProjectDefa
 };
 
 type DefaultedField =
-  | 'repositoryRoot'
   | 'environmentLink'
   | 'verificationReportFile'
   | 'attemptReportFile'
@@ -85,7 +84,6 @@ type DefaultedField =
 /** What a managed application's project leaves to its release: see `managed-application-release.ts`. */
 type DerivedProjectField =
   | 'componentCommands'
-  | 'environmentFile'
   | 'hostApps'
   | 'id'
   | 'managedApplicationComponents'
@@ -93,11 +91,10 @@ type DerivedProjectField =
   | 'observation'
   | 'processSupervisor'
   | 'processes'
-  | 'runtimeManifest'
-  | 'runtimeRoot';
+  | 'runtimeManifest';
 
 type ManagedApplicationReleaseProjectInput = Omit<
-  ReleaseProjectInput,
+  RepositoryReleaseProjectInput,
   DerivedProjectField
 >;
 
@@ -116,7 +113,7 @@ export type ManagedApplicationProjectShorthand = Omit<
       Exclude<DefaultedField, 'candidate' | 'commands' | 'productRelease'>
     >
   > & {
-    candidate?: Partial<ReleaseProjectInput['candidate']>;
+    candidate?: Partial<RepositoryReleaseProjectInput['candidate']>;
     commands?: Partial<Commands>;
     productRelease?: Omit<Partial<ProductReleaseInput>, 'unit'> & {
       unit: Partial<ProductUnitInput> &
@@ -126,17 +123,9 @@ export type ManagedApplicationProjectShorthand = Omit<
 
 interface ManagedApplicationDefaultsContext {
   id: string;
-  runtimeRoot: string | undefined;
   /** The preset's own build and test commands, which are what the node runs. */
   build: Command;
   test: Command;
-}
-
-function rootOf(context: ManagedApplicationDefaultsContext, field: string): string {
-  if (context.runtimeRoot) return context.runtimeRoot;
-  throw new Error(
-    `managed application ${context.id} declares no runtime root, so ${field} cannot be derived from it; declare ${field} or the root`,
-  );
 }
 
 /**
@@ -153,9 +142,6 @@ export function withManagedApplicationProjectDefaults(
     ? {
         ...release,
         target: release.target ?? 'production',
-        registryFile:
-          release.registryFile ??
-          `${rootOf(context, 'productRelease.registryFile')}/state/runtime/product-release-registry.json`,
         unit: {
           ...release.unit,
           id: release.unit.id ?? context.id,
@@ -170,8 +156,6 @@ export function withManagedApplicationProjectDefaults(
     : undefined;
   return {
     ...declared,
-    repositoryRoot:
-      project.repositoryRoot ?? `${rootOf(context, 'repositoryRoot')}/repo.git`,
     environmentLink: project.environmentLink ?? defaults.environmentLink,
     verificationReportFile:
       project.verificationReportFile ?? defaults.verificationReportFile,
@@ -205,11 +189,27 @@ export function withManagedApplicationProjectDefaults(
         args: [...defaults.install.args],
         buildResourceLimits: { ...defaults.install.buildResourceLimits },
       },
-      gates: context.test,
-      build: context.build,
+      gates: releaseCommandOf(context.test),
+      build: releaseCommandOf(context.build),
       ...commands,
     },
     probes: project.probes ? [...project.probes] : [],
     ...(productRelease ? { productRelease } : {}),
+  };
+}
+
+/**
+ * The part of a component's command the project's own commands hold. A gate or a build of the
+ * component graph carries its place in that graph (`dependsOn`, `phase`), which the project's
+ * command schema does not know and refuses.
+ */
+function releaseCommandOf(command: Command): Command {
+  const { executable, args, cwd, buildResourceClass, buildResourceLimits } = command;
+  return {
+    executable,
+    args,
+    ...(cwd !== undefined ? { cwd } : {}),
+    ...(buildResourceClass !== undefined ? { buildResourceClass } : {}),
+    ...(buildResourceLimits !== undefined ? { buildResourceLimits } : {}),
   };
 }

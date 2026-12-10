@@ -10,7 +10,7 @@ import {
   computeRunPlanDigest,
   RUN_PROGRESS_HISTORY_SCHEMA,
 } from '../../src/run-progress-contract.ts';
-import { writeRunProgressHistory } from '../../src/run-progress-store.ts';
+import { writeRunProgressHistory } from '../../src/run-progress-files.ts';
 import { runDevkitCli } from '../src/devkit-cli.ts';
 import { runNodeMulticall } from '../src/node/commands/multicall-cli.ts';
 import {
@@ -27,7 +27,7 @@ import { readNodeMemoryPauses } from '../src/run/node-memory-pauses.ts';
 import {
   createIsolatedManagedNode,
   createUnmanagedNodeRoot,
-  memoryPm2,
+  memorySystemd,
   POLICY,
 } from './stand-pauses-cli-harness.ts';
 
@@ -40,15 +40,17 @@ describe('SIGKILL crash lifecycle and CLI surfaces', () => {
     const childScript = `
       import { writeFile } from 'node:fs/promises';
       import { pauseStandsForRun } from ${JSON.stringify(standPauseUrl)};
-      const running = new Set(['dev-frontend']);
+      const running = new Set(['dev-frontend.service']);
+      const held = ['dev-frontend.service', 'dev-backend.service'];
       await pauseStandsForRun({
         memory: ${JSON.stringify(POLICY)},
-        pm2: {
-          online: async (names) => names.filter((n) => running.has(n)),
+        systemd: {
+          online: async (units) => units.filter((u) => running.has(u)),
           fallen: async () => [],
-          held: async () => ['dev-frontend', 'dev-backend'],
-          stop: async (names) => { for (const n of names) running.delete(n); },
-          start: async (names) => { for (const n of names) running.add(n); },
+          held: async (units) => (units === undefined ? held : units.filter((u) => held.includes(u))),
+          stop: async (units) => { for (const u of units) running.delete(u); },
+          start: async (units) => { for (const u of units) running.add(u); },
+          sliceServices: async () => [],
         },
         report: () => {},
         records: ${JSON.stringify(node.recordsDirectory)},
@@ -100,13 +102,13 @@ describe('SIGKILL crash lifecycle and CLI surfaces', () => {
       expect(orphanedSnapshot.pauses).toMatchObject([
         {
           pid: childPid,
-          stands: ['dev-frontend'],
+          stands: ['dev-frontend.service'],
           state: 'orphaned',
           admissionId: '55555555-5555-4555-8555-555555555555',
           label: 'killed-gate',
           project: 'crash-demo',
           kind: 'gate',
-          reasons: { 'dev-frontend': 'dev server holds 3 GiB' },
+          reasons: { 'dev-frontend.service': 'dev server holds 3 GiB' },
           expectedDurationMs: null,
           expectedReturnAt: null,
         },
@@ -115,7 +117,7 @@ describe('SIGKILL crash lifecycle and CLI surfaces', () => {
 
     const cliOut: string[] = [];
     const cliCode = await runDevkitCli({
-      args: ['stand-pauses', 'dev-frontend'],
+      args: ['stand-pauses', 'dev-frontend.service'],
       stdout: (text) => cliOut.push(text),
       stderr: () => {},
       location: { targetRoot: node.targetRoot },
@@ -131,14 +133,14 @@ describe('SIGKILL crash lifecycle and CLI surfaces', () => {
     expect(rendered).not.toContain('bun run status');
 
     /* After recovery: stand is restarted, record + context removed, and history carries interrupted: true. */
-    const recoverPm2 = memoryPm2([]);
+    const recoverSystemd = memorySystemd([]);
     const recovered = await recoverReleaseMemoryPause({
       records: node.recordsDirectory,
-      pm2: recoverPm2.pm2,
+      systemd: recoverSystemd.systemd,
       report: () => {},
     });
-    expect(recovered).toEqual(['dev-frontend']);
-    expect(recoverPm2.calls).toEqual(['start:dev-frontend']);
+    expect(recovered).toEqual(['dev-frontend.service']);
+    expect(recoverSystemd.calls).toEqual(['start:dev-frontend.service']);
     expect(
       (await readdir(node.recordsDirectory)).filter((entry) => entry.endsWith('.json')),
     ).toEqual([]);
@@ -155,7 +157,7 @@ describe('SIGKILL crash lifecycle and CLI surfaces', () => {
         interrupted: true,
         outcome: 'returned',
         detail: 'recovered-after-owner-exit',
-        stands: [{ name: 'dev-frontend', reason: 'dev server holds 3 GiB' }],
+        stands: [{ name: 'dev-frontend.service', reason: 'dev server holds 3 GiB' }],
       },
     ]);
 
@@ -176,10 +178,10 @@ describe('SIGKILL crash lifecycle and CLI surfaces', () => {
 
   test('devkit stand-pauses supports stand filter, --hours, --json, and empty/unmanaged states', async () => {
     const node = await createIsolatedManagedNode();
-    const fake = memoryPm2(['dev-frontend', 'dev-backend']);
+    const fake = memorySystemd(['dev-frontend.service', 'dev-backend.service']);
     const session = await pauseStandsForRun({
       memory: POLICY,
-      pm2: fake.pm2,
+      systemd: fake.systemd,
       report: () => {},
       records: node.recordsDirectory,
       runContext: {
@@ -193,7 +195,7 @@ describe('SIGKILL crash lifecycle and CLI surfaces', () => {
     const jsonOut: string[] = [];
     expect(
       await runDevkitCli({
-        args: ['stand-pauses', 'dev-frontend', '--hours', '6', '--json'],
+        args: ['stand-pauses', 'dev-frontend.service', '--hours', '6', '--json'],
         stdout: (text) => jsonOut.push(text),
         stderr: () => {},
         location: { targetRoot: node.targetRoot },
@@ -203,7 +205,7 @@ describe('SIGKILL crash lifecycle and CLI surfaces', () => {
     expect(parsed.status).toBe('ok');
     expect(parsed.pauses).toHaveLength(1);
     expect(parsed.configuredStands).toEqual([
-      { name: 'dev-frontend', reason: 'dev server holds 3 GiB' },
+      { name: 'dev-frontend.service', reason: 'dev server holds 3 GiB' },
     ]);
 
     const humanOut: string[] = [];
@@ -286,7 +288,7 @@ describe('SIGKILL crash lifecycle and CLI surfaces', () => {
     const badPolicyNode = await createIsolatedManagedNode();
     await writeFile(
       path.join(badPolicyNode.policyDirectory, 'release-memory.json'),
-      JSON.stringify({ schema: 'release-memory/v1', pausePm2: [] }),
+      JSON.stringify({ schema: 'release-memory/v1', pauseSystemd: [] }),
     );
     const badPolicyOut: string[] = [];
     expect(
@@ -363,7 +365,7 @@ describe('SIGKILL crash lifecycle and CLI surfaces', () => {
           label: 'old-run',
           project: 'demo-app',
           kind: 'gate',
-          stands: [{ name: 'dev-frontend', reason: 'dev server holds 3 GiB' }],
+          stands: [{ name: 'dev-frontend.service', reason: 'dev server holds 3 GiB' }],
           pausedAt: new Date(nowMs - 10 * hourMs - 10_000).toISOString(),
           endedAt: new Date(nowMs - 10 * hourMs).toISOString(),
           interrupted: false,
@@ -377,7 +379,7 @@ describe('SIGKILL crash lifecycle and CLI surfaces', () => {
           label: 'recent-run',
           project: 'demo-app',
           kind: 'gate',
-          stands: [{ name: 'dev-frontend', reason: 'dev server holds 3 GiB' }],
+          stands: [{ name: 'dev-frontend.service', reason: 'dev server holds 3 GiB' }],
           pausedAt: new Date(nowMs - 2 * hourMs - 10_000).toISOString(),
           endedAt: new Date(nowMs - 2 * hourMs).toISOString(),
           interrupted: false,

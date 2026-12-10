@@ -65,9 +65,8 @@ function suppliedEnvironmentNamesForProcess(
 }
 
 /**
- * What a process declaration says that cannot hold: interpreter arguments without an
- * interpreter, a PM2 policy on a process a systemd unit runs, a fixed value under a name the
- * engine or the node supplies.
+ * What a process declaration says that cannot hold: a fixed value under a name the
+ * engine or the node supplies, or conflicting exclusive resource ownership.
  */
 function processDeclarationIssues(project: ReleaseProjectBase): ProcessIssue[] {
   const systemd = project.processSupervisor.runtimeBindings?.kind === 'systemd';
@@ -78,35 +77,13 @@ function processDeclarationIssues(project: ReleaseProjectBase): ProcessIssue[] {
       issues.push({
         code: 'custom',
         path: ['processes', index, 'osIdentity'],
-        message:
-          'osIdentity is a PM2 child credential contract; managed units use boot.user and boot.group',
-      });
-    if (process.interpreterArgs && !process.interpreter)
-      issues.push({
-        code: 'custom',
-        path: ['processes', index, 'interpreterArgs'],
-        message: `process ${process.name} declares interpreter arguments and no interpreter to pass them to`,
-      });
-    if (systemd && process.stopExitPolicy)
-      issues.push({
-        code: 'custom',
-        path: ['processes', index, 'stopExitPolicy'],
-        message:
-          'stopExitPolicy is a PM2 stop contract; systemd owns its unit exit policy',
+        message: 'managed units use boot.user and boot.group instead of osIdentity',
       });
     if (process.exclusiveResource !== undefined) {
-      /*
-       * Under PM2 the barrier that proves a predecessor gone is the stop contract: without a declared
-       * exit the fast path deletes the name and records an unverified retirement, which says nothing
-       * about whether the old holder still holds the resource. A systemd unit stops before it starts.
-       */
-      if (!systemd && !process.stopExitPolicy)
-        issues.push({
-          code: 'custom',
-          path: ['processes', index, 'exclusiveResource'],
-          message: `process ${process.name} holds the exclusive resource ${process.exclusiveResource} and declares no stopExitPolicy: its predecessor must be proven gone by a stop that exits by a declared code, and a deleted name proves nothing`,
-        });
-      if (project.processActivation.targetBindingStrategy === 'zero-downtime')
+      if (
+        project.processActivation.targetBindingStrategy === 'zero-downtime' &&
+        process.singleInstance === undefined
+      )
         issues.push({
           code: 'custom',
           path: ['processActivation', 'targetBindingStrategy'],
@@ -122,12 +99,6 @@ function processDeclarationIssues(project: ReleaseProjectBase): ProcessIssue[] {
           message: `processes ${project.processes[holder]?.name} and ${process.name} both hold the exclusive resource ${process.exclusiveResource}: one resource has one holder`,
         });
     }
-    if (systemd && (process.interpreterArgs || process.restart))
-      issues.push({
-        code: 'custom',
-        path: ['processes', index],
-        message: `process ${process.name} runs under a systemd unit, which states its own launcher arguments and restart policy; interpreterArgs and restart are PM2 declarations`,
-      });
     for (const name of Object.keys(process.environment ?? {}))
       if (supplied.has(name))
         issues.push({
@@ -135,38 +106,6 @@ function processDeclarationIssues(project: ReleaseProjectBase): ProcessIssue[] {
           path: ['processes', index, 'environment', name],
           message: `process ${process.name} declares a fixed ${name}, a name whose value the engine or the node supplies`,
         });
-  }
-  for (const [index, adoption] of (
-    project.processActivation.predecessorStopPolicyAdoptions ?? []
-  ).entries()) {
-    const targetProcess = project.processes.find(
-      (entry) => entry.name === adoption.processName,
-    );
-    if (systemd || !targetProcess) {
-      issues.push({
-        code: 'custom',
-        path: ['processActivation', 'predecessorStopPolicyAdoptions', index],
-        message: 'predecessor stop policy must name a declared PM2 process',
-      });
-      continue;
-    }
-    for (const [pathIndex, statePath] of (
-      adoption.adoptedRuntimeStatePaths ?? []
-    ).entries()) {
-      if (!targetProcess.runtimeStatePaths.includes(statePath)) {
-        issues.push({
-          code: 'custom',
-          path: [
-            'processActivation',
-            'predecessorStopPolicyAdoptions',
-            index,
-            'adoptedRuntimeStatePaths',
-            pathIndex,
-          ],
-          message: `adopted runtime state path ${statePath} must also be declared in process ${targetProcess.name} runtimeStatePaths`,
-        });
-      }
-    }
   }
   return issues;
 }

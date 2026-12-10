@@ -68,6 +68,6 @@ export function describeUndeclaredEnvironment(
   const kept =
     action === 'reconcile'
       ? 'it was started by this release with them'
-      : `this release ${action === 'reload' ? 'reloaded' : 'did not restart'} it, and it keeps what an earlier start merged until it is started afresh (under PM2: pm2 delete ${name}, then release again)`;
+      : `this release ${action === 'reload' ? 'reloaded' : 'did not restart'} it, and it keeps what an earlier start merged until it is started afresh`;
   return `⚠ ${name} carries environment its generation does not declare: ${keys.join(', ')}; ${kept}`;
 }

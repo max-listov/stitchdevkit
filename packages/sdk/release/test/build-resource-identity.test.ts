@@ -9,19 +9,19 @@ import {
   commandResourceIdentity,
 } from '../src/build/build-resource-identity.ts';
 import { withBuildResources } from '../src/build/build-resource-stage.ts';
-import { defineReleaseProject } from '../src/contract/project.ts';
 import { createReleaseLayout } from '../src/engine/layout.ts';
 import { ReleaseOptionsSchema } from '../src/engine/options-schema.ts';
 import { prepareRelease } from '../src/engine/stages/prepare.ts';
 import { prewarmMarker } from '../src/engine/stages/prepare-resume.ts';
 import { prepareReleaseSources } from '../src/engine/stages/prepare-sources.ts';
+import { boundReleaseProject } from './fixtures/bound-release-project.ts';
 import { buildLimitsFixture } from './fixtures/build-resource-limits.ts';
 import { createReleaseFixture } from './project-fixture.ts';
 
 test('resource identity is absent for old declarations and detects changes in both directions', async () => {
   const f = await createReleaseFixture();
   expect(commandResourceIdentity(f.project)).toEqual({});
-  const declared = defineReleaseProject({
+  const declared = boundReleaseProject({
     ...f.project,
     commands: {
       ...f.project.commands,
@@ -45,7 +45,7 @@ nativeTest(
   async () => {
     const f = await createReleaseFixture();
     const resources = await buildLimitsFixture();
-    const declared = defineReleaseProject({
+    const declared = boundReleaseProject({
       ...f.project,
       commands: {
         ...f.project.commands,
@@ -74,7 +74,7 @@ nativeTest(
   async () => {
     const f = await createReleaseFixture();
     const resources = await buildLimitsFixture();
-    const project = defineReleaseProject({
+    const project = boundReleaseProject({
       ...f.project,
       commands: {
         ...f.project.commands,

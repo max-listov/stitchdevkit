@@ -1,16 +1,8 @@
-import { z } from 'zod';
 import {
   isScopedPortVariableKey,
   scopedPortVariableKey,
 } from '../contract/port-variable.ts';
 import type { DeclaredPlacement } from '../release/passport-read.ts';
-import { DeploymentReservationSchema } from './reservation-contract.ts';
-
-export const DeploymentPortRequestsSchema = z.record(
-  DeploymentReservationSchema.shape.variable,
-  DeploymentReservationSchema.shape.port.nullable(),
-);
-export type DeploymentPortRequests = z.infer<typeof DeploymentPortRequestsSchema>;
 
 /**
  * The three things this answer is made of, and nothing else.
@@ -19,7 +11,7 @@ export type DeploymentPortRequests = z.infer<typeof DeploymentPortRequestsSchema
  * its port arrives in is the roles, the processes and the targets, so those are
  * what is asked for. A release project satisfies it as it stands.
  */
-type PlacementReadableProject = {
+export type PlacementReadableProject = {
   processes: readonly { name: string; portEnv: readonly string[] }[];
   runtimeManifest?:
     | { targets: readonly ({ id: string } & Record<string, unknown>)[] }
@@ -45,9 +37,6 @@ function targetProcessName(
   target: ({ id: string } & Record<string, unknown>) | undefined,
 ): string | undefined {
   if (!target) return undefined;
-  if (target.kind === 'pm2' && typeof target.processName === 'string') {
-    return target.processName;
-  }
   if (
     target.kind === 'systemd' &&
     typeof target.unit === 'string' &&
@@ -93,81 +82,85 @@ function sharedPortVariables(project: PlacementReadableProject): Set<string> {
   return shared;
 }
 
-export function declaredPortsByVariable(input: {
+/**
+ * The port variable a placed target reads, as the node files it: the role's
+ * `portEnvironmentName` (or the process's first `portEnv`), scoped by the target when
+ * two roles read the same name. Undefined for a target that reads none.
+ */
+export function placedTargetVariable(
+  project: PlacementReadableProject,
+  targetId: string,
+): string | undefined {
+  const role = project.managedApplicationRuntime?.roles.find(
+    (entry) => entry.id === targetId,
+  );
+  const target = project.runtimeManifest?.targets.find((entry) => entry.id === targetId);
+  const processName = targetProcessName(project, target);
+  const bare =
+    role?.portEnvironmentName ??
+    project.processes.find((entry) => entry.name === processName)?.portEnv[0];
+  if (bare === undefined) return undefined;
+  return sharedPortVariables(project).has(bare)
+    ? scopedPortVariableKey(targetId, bare)
+    : bare;
+}
+
+/**
+ * The issued port a route to a placed target points at.
+ *
+ * The passport says which role answers on a name; the node says on which port, from the
+ * reservation it filed for that role's variable. A route to a role that reads no port, or a
+ * release that holds no issued port for it, is refused by name: a route pointed at a guessed
+ * port proxies to whoever else listens there.
+ */
+export function issuedPortOfPlacedTarget(input: {
+  project: PlacementReadableProject;
+  placement: DeclaredPlacement;
+  issuedPorts: Readonly<Record<string, string>> | undefined;
+}): number {
+  const { placement } = input;
+  const variable = requirePlacedVariable(input.project, placement);
+  const port = input.issuedPorts?.[variable];
+  if (port === undefined)
+    throw new Error(
+      `runtime-placement-port-unissued: ${placement.domain} is placed on ${placement.target}, which reads its port from ${variable}, and this release holds no port the node issued for ${variable}. The node issues ports from its state (host-apps-profile.json or --node-state-root)`,
+    );
+  return Number(port);
+}
+
+function requirePlacedVariable(
+  project: PlacementReadableProject,
+  placement: DeclaredPlacement,
+): string {
+  const variable = placedTargetVariable(project, placement.target);
+  if (variable === undefined)
+    throw new Error(
+      `runtime-placement-unreadable-role: the passport places ${placement.domain} on ${placement.target} in ${placement.environment}, and nothing in this release reads a port for ${placement.target}. Declare the role's port variable — portEnvironmentName for a managed role, portEnv on the process that runs the target — or remove target from the site.`,
+    );
+  return variable;
+}
+
+/** A site placed on files of the release names no port: the node serves files without one. */
+export function refuseServedPortOnFiles(placement: DeclaredPlacement): void {
+  if (placement.servedPort === null) return;
+  throw new Error(
+    `runtime-placement-static-port: the passport gives ${placement.domain} port ${placement.servedPort}, and ${placement.target} is files of this release, served by the node without a port. Delete port from the site`,
+  );
+}
+
+/** Every placed site that is not files reaches a role this release delivers a port to. */
+export function assertPlacedSitesReadPorts(input: {
   project: PlacementReadableProject;
   placements: readonly DeclaredPlacement[];
   environment: string;
-}): Map<string, number> {
-  const roles = input.project.managedApplicationRuntime?.roles ?? [];
-  const processes = input.project.processes;
+}): void {
   const targets = input.project.runtimeManifest?.targets ?? [];
-  const shared = sharedPortVariables(input.project);
-  const byVariable = new Map<string, number>();
   for (const placement of input.placements) {
     if (placement.environment !== input.environment) continue;
-    if (placement.port === null) {
-      /* A role of files listens on no port. Any other role with none is half a placement. */
-      if (targets.find((entry) => entry.id === placement.target)?.kind === 'static')
-        continue;
-      throw new Error(
-        `runtime-placement-incomplete: the passport places ${placement.domain} on ${placement.target} in ${placement.environment} and names no port, and ${placement.target} is not a target of files in this release. A role that runs is placed on the port it listens on; a site of files names a \`static\` target.`,
-      );
+    if (targets.find((entry) => entry.id === placement.target)?.kind === 'static') {
+      refuseServedPortOnFiles(placement);
+      continue;
     }
-    const role = roles.find((entry) => entry.id === placement.target);
-    const target = targets.find((entry) => entry.id === placement.target);
-    const processName = targetProcessName(input.project, target);
-    const bareVariable =
-      role?.portEnvironmentName ??
-      processes.find((entry) => entry.name === processName)?.portEnv[0];
-    if (bareVariable === undefined) {
-      throw new Error(
-        `runtime-placement-unreadable-role: the passport places ${placement.domain} on ${placement.target}:${placement.port} in ${placement.environment}, and nothing in this release reads a port for ${placement.target}. Declare the role's port variable — portEnvironmentName for a managed role, portEnv on the process that runs the target — or remove target and port from the site.`,
-      );
-    }
-    const reservationKey = shared.has(bareVariable)
-      ? scopedPortVariableKey(placement.target, bareVariable)
-      : bareVariable;
-    const existing = byVariable.get(reservationKey);
-    if (existing !== undefined && existing !== placement.port) {
-      throw new Error(
-        `runtime-placement-conflicting-port: ${reservationKey} is placed on ${existing} and ${placement.port} in ${placement.environment}; one name carries one port`,
-      );
-    }
-    byVariable.set(reservationKey, placement.port);
+    requirePlacedVariable(input.project, placement);
   }
-  return byVariable;
-}
-
-/** Validate the complete mapping before the node acquires any ownership. */
-export function declaredNodePortsByVariable(input: {
-  project: PlacementReadableProject & { environmentNames?: { ports: readonly string[] } };
-  placements: readonly DeclaredPlacement[];
-  environment: string;
-}): Map<string, number> {
-  const ports = declaredPortsByVariable(input);
-  const names = new Set(input.project.environmentNames?.ports ?? []);
-  for (const variable of ports.keys()) {
-    if (!names.has(variable))
-      throw new Error(`runtime-placement-port-variable-undeclared: ${variable}`);
-  }
-  if (new Set(ports.values()).size !== ports.size)
-    throw new Error(
-      'runtime-placement-conflicting-variables: one port cannot have two owners',
-    );
-  return ports;
-}
-
-/** Null asks the node to allocate a port for the declaration. */
-export function deploymentPortRequests(
-  input: Parameters<typeof declaredNodePortsByVariable>[0],
-): DeploymentPortRequests {
-  const placed = declaredNodePortsByVariable(input);
-  return DeploymentPortRequestsSchema.parse(
-    Object.fromEntries(
-      (input.project.environmentNames?.ports ?? []).map((name) => [
-        name,
-        placed.get(name) ?? null,
-      ]),
-    ),
-  );
 }

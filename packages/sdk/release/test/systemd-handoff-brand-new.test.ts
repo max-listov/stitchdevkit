@@ -2,9 +2,9 @@ import { describe, expect, test } from 'bun:test';
 import path from 'node:path';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import {
-  createSystemdTargetBindingHandoff,
   observeSystemdStandbyUnits,
   type SystemdTrafficGeneration,
+  systemdHandoffLifecycle,
 } from '../src/adapters/systemd-handoff.ts';
 import type { ReleaseProcessContext } from '../src/contract/adapters.ts';
 import {
@@ -30,7 +30,7 @@ describe('systemd zero-downtime target-binding handoff for brand-new units', () 
     const driver = new HandoffSystemdDriver();
     let route: SystemdTrafficGeneration = 'previous';
 
-    const handoff = createSystemdTargetBindingHandoff({
+    const handoff = systemdHandoffLifecycle({
       async startCandidate(ctx) {
         seedStandbyUnits({
           driver,
@@ -130,7 +130,7 @@ describe('systemd zero-downtime target-binding handoff for brand-new units', () 
     });
 
     expect(result.servingGeneration).toBe('target');
-    expect(result.interruptionMs).toBe(0);
+    expect(result.interruptionMs).toBeNull();
     expect(result.after.api?.releaseSha).toBe(TARGET_SHA);
     expect(result.after.web?.releaseSha).toBe(TARGET_SHA);
     expect(result.after.worker?.releaseSha).toBe(PREVIOUS_SHA);
@@ -152,7 +152,7 @@ describe('systemd zero-downtime target-binding handoff for brand-new units', () 
     for (const mode of modes) {
       const driver = new HandoffSystemdDriver();
       let route: SystemdTrafficGeneration = 'previous';
-      const handoff = createSystemdTargetBindingHandoff({
+      const handoff = systemdHandoffLifecycle({
         async startCandidate(ctx) {
           seedStandbyUnits({
             driver,

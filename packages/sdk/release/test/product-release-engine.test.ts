@@ -1,7 +1,6 @@
 import { expect, test } from 'bun:test';
 import path from 'node:path';
 import { git } from '../../../../test/fixtures/git.ts';
-import { defineReleaseProject } from '../src/contract/project.ts';
 import { createReleaseLayout, getActiveReleaseSha } from '../src/engine/layout.ts';
 import { readReleaseMetadata } from '../src/engine/metadata.ts';
 import { ReleaseOptionsSchema } from '../src/engine/options-schema.ts';
@@ -30,6 +29,7 @@ import { ReleaseUnitSchema } from '../src/release/unit-contract.ts';
 import { projectVerifiedReleaseEvent } from '../src/release/verified-release-event.ts';
 import { readProductionRuntimeManifest } from '../src/runtime/manifest.ts';
 import { readActiveRuntimeManifestSet } from '../src/runtime/manifest-registry.ts';
+import { boundReleaseProject } from './fixtures/bound-release-project.ts';
 import { runRelease } from './fixtures/release-without-pm2.ts';
 import { manifestReleaseFixture } from './runtime-manifest-fixture.ts';
 
@@ -60,7 +60,7 @@ test('engine preserves published version through failed activation, retry and ro
   await initializeProductReleaseRegistry(registryFile);
   let failedSha: string | null = null;
   const supervisor = fixture.project.processSupervisor;
-  const project = defineReleaseProject({
+  const project = boundReleaseProject({
     ...fixture.project,
     retainedReleases: 3,
     productRelease: {
@@ -226,7 +226,7 @@ test('selective version carries the prior component SHA and digest, not the new 
   await initializeProductReleaseRegistry(registryFile);
   const commands = fixture.project.componentCommands;
   if (!commands) throw new Error('missing fixture commands');
-  const project = defineReleaseProject({
+  const project = boundReleaseProject({
     ...fixture.project,
     productRelease: {
       unit: ReleaseUnitSchema.parse({
@@ -365,7 +365,7 @@ test('changed published version refuses before candidate preparation or build', 
   const fixture = await manifestReleaseFixture();
   const registryFile = path.join(fixture.root, 'products.json');
   await initializeProductReleaseRegistry(registryFile);
-  const project = defineReleaseProject({
+  const project = boundReleaseProject({
     ...fixture.project,
     productRelease: {
       unit: ReleaseUnitSchema.parse({

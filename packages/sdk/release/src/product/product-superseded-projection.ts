@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { GitShaSchema, UtcInstantSchema } from '../../../src/index.ts';
+import { ReleaseObservationIdentitySchema } from '../contract/observation.ts';
 import { ActiveReleaseControlSchema } from '../engine/control.ts';
 import { ReleaseCommandSchema, ReleaseStageSchema } from '../engine/schema-core.ts';
 import { RuntimePublicationEvidenceSchema } from '../runtime/publication-evidence.ts';
@@ -19,6 +20,16 @@ export const SupersededVersionStateSchema = z.discriminatedUnion('status', [
   z.strictObject({ status: z.literal('unknown'), detail: z.string().min(1) }),
 ]);
 export type SupersededVersionState = z.infer<typeof SupersededVersionStateSchema>;
+
+/**
+ * `deployment-superseded-read/v1`: whether a superseded version of a deployment was attempted and
+ * never served, judged by its node from its own registry and evidence (`apps deployment-superseded`).
+ */
+export const DeploymentSupersededReadSchema = z.strictObject({
+  schema: z.literal('deployment-superseded-read/v1'),
+  identity: ReleaseObservationIdentitySchema,
+  state: SupersededVersionStateSchema,
+});
 
 const SupersededRegistryByVersionSchema = z.strictObject({
   sha: GitShaSchema,
@@ -97,175 +108,6 @@ const SAFE_RUNTIME_PUBLICATION_STATUSES = new Set([
   'not-configured',
   'refused',
 ]);
-
-/**
- * Compact node-side fact projection (`<= ~1 KiB` regardless of registry size). It reads only
- * the four target deployment records for `(unitId, version, sha)` and leaves classification to
- * `classifySupersededFacts` so local and remote paths share one decision rule.
- */
-export const SUPERSEDED_FACTS_PROJECTION = `
-import { readdir, readFile } from 'node:fs/promises';
-import path from 'node:path';
-
-const [runtimeRoot, registryFile, unitId, version, sha] = Bun.argv.slice(1);
-const isObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
-const isNonEmptyString = (value) => typeof value === 'string' && value.length > 0;
-const detailOf = (error) => (error instanceof Error ? error.message : String(error));
-const isAbsent = (error) => Boolean(error && typeof error === 'object' && 'code' in error && error.code === 'ENOENT');
-
-async function readRegistry() {
-  try {
-    const parsed = JSON.parse(await readFile(registryFile, 'utf8'));
-    if (!isObject(parsed) || parsed.schema !== 'product-release-registry/v1' || !Array.isArray(parsed.publications)) {
-      return { status: 'error', detail: 'invalid product-release-registry schema' };
-    }
-    if (parsed.unverifiedTargets !== undefined && !Array.isArray(parsed.unverifiedTargets)) {
-      return { status: 'error', detail: 'invalid unverifiedTargets list' };
-    }
-    const unverified = [];
-    for (const item of parsed.unverifiedTargets ?? []) {
-      if (!isObject(item) || !isNonEmptyString(item.unitId) || !isNonEmptyString(item.version) || !isNonEmptyString(item.target)) {
-        return { status: 'error', detail: 'invalid unverifiedTargets entry' };
-      }
-      if (item.unitId === unitId && item.version === version) unverified.push(item.target);
-    }
-    const unverifiedSet = new Set(unverified);
-    const seen = new Set();
-    let byVersion = null;
-    let bySha = null;
-    for (const entry of parsed.publications) {
-      const release = isObject(entry) ? entry.release : null;
-      const unit = isObject(release) ? release.unit : null;
-      const identity = isObject(release) ? release.identity : null;
-      if (
-        !isObject(entry) ||
-        !isObject(release) ||
-        !isObject(unit) ||
-        !isObject(identity) ||
-        !isNonEmptyString(unit.id) ||
-        !isNonEmptyString(release.version) ||
-        !isNonEmptyString(identity.sha) ||
-        !Array.isArray(entry.artifacts) ||
-        entry.artifacts.length === 0
-      ) {
-        return { status: 'error', detail: 'invalid publication entry in registry' };
-      }
-      const key = unit.id + '@' + release.version;
-      if (seen.has(key)) return { status: 'error', detail: 'duplicate product version in registry' };
-      seen.add(key);
-      const targets = [];
-      for (const artifact of entry.artifacts) {
-        if (!isObject(artifact) || !isNonEmptyString(artifact.target)) {
-          return { status: 'error', detail: 'invalid artifact entry in registry' };
-        }
-        targets.push(artifact.target);
-      }
-      if (unit.id === unitId && release.version === version) {
-        byVersion = {
-          sha: identity.sha,
-          verifiedTargets: targets.filter((target) => !unverifiedSet.has(target)),
-          unverifiedTargets: targets.filter((target) => unverifiedSet.has(target)),
-        };
-      } else if (identity.sha === sha && bySha === null) {
-        bySha = { unitId: unit.id, version: release.version };
-      }
-    }
-    return { status: 'ok', byVersion, bySha };
-  } catch (error) {
-    return { status: 'error', detail: 'product-registry-unavailable: ' + detailOf(error) };
-  }
-}
-
-async function readReceipt() {
-  const file = path.join(runtimeRoot, 'state', 'runtime', 'receipts', sha + '.json');
-  try {
-    const parsed = JSON.parse(await readFile(file, 'utf8'));
-    if (
-      !isObject(parsed) ||
-      parsed.schemaVersion !== 3 ||
-      parsed.status !== 'verified' ||
-      !isNonEmptyString(parsed.sha) ||
-      !isNonEmptyString(parsed.verifiedAt) ||
-      !isObject(parsed.freshVerification) ||
-      parsed.freshVerification.sha !== parsed.sha
-    ) {
-      return { status: 'error', detail: 'lifecycle receipt is invalid' };
-    }
-    return { status: 'present', schemaVersion: 3, receiptStatus: 'verified', sha: parsed.sha };
-  } catch (error) {
-    if (isAbsent(error)) return { status: 'missing' };
-    return { status: 'error', detail: 'lifecycle receipt unreadable: ' + detailOf(error) };
-  }
-}
-
-async function readActive() {
-  const file = path.join(runtimeRoot, 'state', 'runtime', 'control', 'active.json');
-  try {
-    return { status: 'present', raw: JSON.parse(await readFile(file, 'utf8')) };
-  } catch (error) {
-    if (isAbsent(error)) return { status: 'missing' };
-    return { status: 'error', detail: 'active control unreadable: ' + detailOf(error) };
-  }
-}
-
-async function readAttempts() {
-  const dir = path.join(runtimeRoot, 'state', 'runtime', 'attempts');
-  let names;
-  try {
-    names = (await readdir(dir))
-      .filter((name) => name.startsWith(sha + '-') && name.endsWith('.json'))
-      .sort();
-  } catch (error) {
-    if (isAbsent(error)) return { status: 'missing' };
-    return { status: 'error', detail: 'attempts directory unreadable: ' + detailOf(error) };
-  }
-  const entries = [];
-  for (const name of names) {
-    try {
-      const parsed = JSON.parse(await readFile(path.join(dir, name), 'utf8'));
-      if (
-        !isObject(parsed) ||
-        typeof parsed.candidateReused !== 'boolean' ||
-        (parsed.failureKind !== null && !isNonEmptyString(parsed.failureKind)) ||
-        !isObject(parsed.database) ||
-        !isNonEmptyString(parsed.database.mode) ||
-        !isObject(parsed.releaseContent) ||
-        !isNonEmptyString(parsed.releaseContent.status) ||
-        !Array.isArray(parsed.stages)
-      ) {
-        entries.push({ status: 'error', detail: name + ' is missing required attempt structure' });
-        continue;
-      }
-      entries.push({
-        status: 'ok',
-        raw: {
-          schemaVersion: parsed.schemaVersion,
-          attemptId: parsed.attemptId,
-          sha: parsed.sha,
-          command: parsed.command,
-          status: parsed.status,
-          stage: parsed.stage,
-          startedAt: parsed.startedAt,
-          finishedAt: parsed.finishedAt,
-          failureCount: parsed.failureCount,
-          recovery: parsed.recovery,
-          runtimePublication: parsed.runtimePublication ?? null,
-        },
-      });
-    } catch (error) {
-      entries.push({ status: 'error', detail: name + ' unreadable: ' + detailOf(error) });
-    }
-  }
-  return { status: 'ok', entries };
-}
-
-console.log(JSON.stringify({
-  registry: await readRegistry(),
-  receipt: await readReceipt(),
-  active: await readActive(),
-  attempts: await readAttempts(),
-}));
-`;
 
 /** Single decision rule shared by local and remote superseded-version inspection. */
 export function classifySupersededFacts(

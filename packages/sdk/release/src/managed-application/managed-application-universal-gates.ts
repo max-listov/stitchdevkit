@@ -2,9 +2,8 @@ import { z } from 'zod';
 import { BuildResourceLimitsSchema } from '../build/build-resource-limits.ts';
 import type { ReleaseGateCommand } from '../contract/commands.ts';
 import { RelativePathSchema } from '../contract/paths.ts';
-
-const IdentifierSchema = z.string().regex(/^[a-z0-9-]+$/);
-const PackageScriptSchema = z.string().regex(/^[a-zA-Z0-9:_-]+$/);
+import { KebabIdentifierSchema, PackageScriptSchema } from '../contract/primitives.ts';
+import { GateReadsSchema } from '../plan/component-plan.ts';
 
 export const ManagedApplicationResourceLimitsSchema = z.strictObject({
   gates: BuildResourceLimitsSchema.optional(),
@@ -16,14 +15,14 @@ export type ManagedApplicationResourceLimits = z.infer<
 
 export const ManagedApplicationUniversalGateSchema = z
   .strictObject({
-    id: IdentifierSchema,
+    id: KebabIdentifierSchema,
     script: PackageScriptSchema,
     packageRoot: RelativePathSchema.optional(),
     phase: z.enum(['prepare', 'validate']).default('validate'),
-    dependsOn: z.array(IdentifierSchema).default([]),
+    dependsOn: z.array(KebabIdentifierSchema).default([]),
     deferrable: z.boolean().optional(),
     execution: z.enum(['source', 'target']).optional(),
-    reads: z.array(z.enum(['database'])).optional(),
+    reads: z.array(GateReadsSchema).optional(),
     retiredHandoff: z.enum(['inherit', 'omit']).optional(),
     resourceLimits: BuildResourceLimitsSchema.optional(),
   })

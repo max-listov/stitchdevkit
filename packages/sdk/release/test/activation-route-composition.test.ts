@@ -1,7 +1,6 @@
 import { expect, test } from 'bun:test';
 import { unlink } from 'node:fs/promises';
 import path from 'node:path';
-import { defineReleaseProject } from '../src/contract/project.ts';
 import {
   ProductionRuntimeManifestDeclarationSchema,
   ProductionRuntimeManifestSchema,
@@ -10,6 +9,7 @@ import { createReleaseLayout } from '../src/engine/layout.ts';
 import { RUNTIME_MANIFEST_RELATIVE_PATH } from '../src/engine/owned-release-paths.ts';
 import { resolveActivationRouteComposition } from '../src/engine/stages/activation-route-composition.ts';
 import type { ReleaseProcessBinding } from '../src/process/process-binding.ts';
+import { boundReleaseProject } from './fixtures/bound-release-project.ts';
 import { createReleaseFixture } from './project-fixture.ts';
 
 async function fixture() {
@@ -25,9 +25,9 @@ async function fixture() {
     typecheck: false,
   };
   const targets = ['api', 'web'].map((name) => ({
-    kind: 'pm2',
+    kind: 'systemd',
     id: name,
-    processName: name,
+    unit: `${name}.service`,
     lifecycle: 'continuous',
     criticality: 'critical',
     probes: [],
@@ -38,8 +38,18 @@ async function fixture() {
     targets,
     routes: ['api', 'web'].map((id) => ({ id, targetId: id })),
   });
-  const project = defineReleaseProject({
+  const project = boundReleaseProject({
     ...base.project,
+    processSupervisor: {
+      ...base.project.processSupervisor,
+      runtimeBindings: {
+        kind: 'systemd',
+        processes: {
+          api: { unit: 'api.service' },
+          web: { unit: 'web.service' },
+        },
+      },
+    },
     deployment: { deploymentId: 'primary', environment: 'production' },
     observation: { enabled: true, deploymentId: 'primary', environment: 'production' },
     processes: ['api', 'web'].map((name) => ({ ...releaseProcess, name })),

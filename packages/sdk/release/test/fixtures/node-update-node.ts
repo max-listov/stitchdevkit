@@ -1,23 +1,10 @@
 import { mkdir, realpath, symlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { writeConsumerOriginProfile, writeFileExactMode } from 'stitchdevkit';
-import { needs, testRequiring } from '../../../../../test/fixtures/native-required.ts';
 import { hostAppsPlatformPaths } from '../../src/host-apps/paths.ts';
 import { HostAppsProfileSchema } from '../../src/host-apps/profile.ts';
 import { nodeCommandPaths } from '../../src/node/commands/commands.ts';
 import { createUpdateNode, offerUpdateRelease } from './node-update-origin.ts';
-
-/**
- * What the Linux updater and installer entry points lack on this run: they require the real
- * host root identity, which a macOS host does not. `null` when nothing is missing.
- */
-export const nodeUpdateMissing = process.platform === 'darwin' ? null : needs.root();
-
-/**
- * A test that drives those entry points. On a run without root it is skipped, and under
- * `DEVKIT_REQUIRE_NATIVE=1` it fails naming what is missing, like every privileged test.
- */
-export const nodeUpdateTest = testRequiring(nodeUpdateMissing);
 
 /** A complete installed generation for tests that exercise the actual verification child. */
 export async function projectNodeUpdateExecutable(
@@ -52,7 +39,7 @@ export async function configured(version = '1.0.0') {
     JSON.stringify(
       HostAppsProfileSchema.parse({
         schema: 'host-apps-profile/v1',
-        mode: 'pm2',
+        mode: 'systemd',
         nodeId: 'fixture',
         environment: 'development',
         stateRoot: node.stateRoot,

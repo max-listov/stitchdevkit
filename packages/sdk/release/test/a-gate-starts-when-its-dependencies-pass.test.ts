@@ -1,8 +1,8 @@
 import { expect, test } from 'bun:test';
 import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { defineReleaseProject } from '../src/contract/project.ts';
 import { runEveryReleaseGate } from '../src/plan/gate-execution.ts';
+import { boundReleaseProject } from './fixtures/bound-release-project.ts';
 import { createReleaseFixture } from './project-fixture.ts';
 
 const bun = process.execPath;
@@ -19,7 +19,7 @@ test('a gate of a later wave starts when its own dependency has passed, while th
   const log = path.join(fixture.root, 'gates.trace');
   const released = path.join(fixture.root, 'released');
   await writeFile(log, '');
-  const project = defineReleaseProject({
+  const project = boundReleaseProject({
     ...fixture.project,
     componentCommands: {
       gates: {
@@ -65,7 +65,7 @@ test('no validate gate starts before every prepare gate has passed', async () =>
   const fixture = await createReleaseFixture();
   const log = path.join(fixture.root, 'gates.trace');
   await writeFile(log, '');
-  const project = defineReleaseProject({
+  const project = boundReleaseProject({
     ...fixture.project,
     componentCommands: {
       gates: {
@@ -96,7 +96,7 @@ test('a failed gate stops what depends on it and every later wave, and the run n
   const fixture = await createReleaseFixture();
   const log = path.join(fixture.root, 'gates.trace');
   await writeFile(log, '');
-  const project = defineReleaseProject({
+  const project = boundReleaseProject({
     ...fixture.project,
     componentCommands: {
       gates: {

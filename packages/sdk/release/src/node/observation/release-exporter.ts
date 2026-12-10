@@ -40,6 +40,7 @@ import {
   writeState,
 } from './release-state.ts';
 import { createObservationIndexStateCache } from './release-state-cache.ts';
+import type { IndexState } from './release-state-schema.ts';
 
 /**
  * Where a node keeps its release-observation lane.
@@ -84,6 +85,8 @@ export type NodeReleaseObservationExporter = {
   compact: (
     retainRecords: number,
   ) => Promise<{ discarded: number; firstAvailableCursor: string | null }>;
+  /** The index as this exporter's cache holds it: parsed again only when its stat fingerprint moved. */
+  readIndexState: () => Promise<{ state: IndexState; unknownKeys: string[] }>;
 };
 
 export const NodeReleaseControlSnapshotSchema = z.strictObject({
@@ -292,5 +295,6 @@ export function createNodeReleaseObservationExporter(
     readLog,
     readLiveLog,
     compact,
+    readIndexState: () => stateCache.loadForRead(stateRoot),
   };
 }

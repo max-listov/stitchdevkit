@@ -6,7 +6,7 @@ import {
 } from 'stitchdevkit';
 import { observeProcessInstance } from 'stitchkit/process';
 import { ConsumerUpdateIssuerProfileSchema } from '../src/consumer-update/issuer-contract.ts';
-import type { ResidentNodeReadHandlers } from '../src/node/resident/node-read-processor.ts';
+import type { ResidentNodeReadHandlers } from '../src/node/resident/node-read-dispatch.ts';
 import { createRuntimeOperationOwner } from '../src/runtime/operation/operation.ts';
 import { createRuntimeOwner } from '../src/runtime/owner/owner.ts';
 import { createRuntimeCatalog } from '../src/runtime/target/catalog.ts';

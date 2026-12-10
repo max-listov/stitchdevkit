@@ -1,7 +1,8 @@
-import { readRunAdmissions, writeRunAdmissions } from '../admission.ts';
+import { readRunAdmissions } from '../admission.ts';
 import { measureRunDisk, type RunDiskMeasurement } from '../admission-disk.ts';
 import { withAdmissionLock } from '../admission-lock.ts';
 import { admissionProcessIsHeld } from '../admission-process.ts';
+import { writeRunAdmissions } from '../admission-registry.ts';
 import type { RunWorkloadManifest } from './contract.ts';
 import { RunWorkloadError } from './errors.ts';
 import type { AcquiredFence } from './guard-fence.ts';

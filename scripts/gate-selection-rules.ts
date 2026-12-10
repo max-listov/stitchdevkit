@@ -35,4 +35,6 @@ export const REPOSITORY_GATE_SELECTION_RULES: GateSelectionRules = {
   versioned: ['package.json', 'packages/sdk/package.json', 'bun.lock'],
   nativeLane: NATIVE_LANE_FILES,
   installedLane: installedLaneSources(),
+  /* The switch's Go module is built by one script; its own stage reads the same change. */
+  sourceTrees: [{ prefix: 'traffic-switch/', readBy: 'scripts/traffic-switch.ts' }],
 };

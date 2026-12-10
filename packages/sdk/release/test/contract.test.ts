@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
-import { defineReleaseProject } from '../src/contract/project.ts';
 import { ReleaseOptionsSchema } from '../src/engine/options-schema.ts';
+import { boundReleaseProject } from './fixtures/bound-release-project.ts';
 import { createReleaseFixture } from './project-fixture.ts';
 
 describe('release project contract', () => {
@@ -24,7 +24,7 @@ describe('release project contract', () => {
   test('rejects an environment-backed probe without a complete availability contract', async () => {
     const fixture = await createReleaseFixture();
     expect(() =>
-      defineReleaseProject({
+      boundReleaseProject({
         ...fixture.project,
         probes: [
           {

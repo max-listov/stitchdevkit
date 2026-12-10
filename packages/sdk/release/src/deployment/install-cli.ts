@@ -2,6 +2,7 @@ import type { z } from 'zod';
 import { AbsolutePathSchema } from '../../../src/absolute-path.ts';
 import { Sha256HexSchema } from '../../../src/index.ts';
 import type { ReleaseDeployConfig } from '../contract/deploy-config.ts';
+import type { ReleaseProject } from '../contract/project.ts';
 import {
   withDiagnosticCommandOutput,
   writeOperatorDescriptor,
@@ -69,7 +70,7 @@ function parseInstallArguments(args: string[]) {
 }
 
 export async function runDeploymentInstallCli(
-  config: ReleaseDeployConfig,
+  config: ReleaseDeployConfig<ReleaseProject>,
   args: string[],
 ): Promise<number> {
   if (args.length <= 2 && args.some((flag) => flag === '--help' || flag === '-h')) {
@@ -83,7 +84,7 @@ export async function runDeploymentInstallCli(
 }
 
 async function executeInstall(
-  config: ReleaseDeployConfig,
+  config: ReleaseDeployConfig<ReleaseProject>,
   args: string[],
 ): Promise<{
   result: z.input<typeof DeploymentInstallResultSchema>;

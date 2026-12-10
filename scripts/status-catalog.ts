@@ -1,4 +1,4 @@
-import { HostAppsSnapshotSchema } from '../packages/sdk/release/src/host-apps/contract.ts';
+import { HostAppsSnapshotOfAnyNodeSchema } from '../packages/sdk/release/src/host-apps/snapshot-v2.ts';
 import { shellQuote } from '../packages/sdk/src/shell-quote.ts';
 import {
   type FleetNode,
@@ -44,7 +44,8 @@ export async function readCatalogs(
           detail: `${node.label}: malformed catalog reply`,
         };
       }
-      const parsed = HostAppsSnapshotSchema.safeParse(raw);
+      /* A node of an earlier release prints `v2`; the window reads both. */
+      const parsed = HostAppsSnapshotOfAnyNodeSchema.safeParse(raw);
       if (!parsed.success || parsed.data.outcome !== 'ok')
         return {
           subject: node.label,

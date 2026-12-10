@@ -1,4 +1,4 @@
-import type { ReleaseProject } from '../src/contract/project.ts';
+import type { ReachableReleaseProject } from '../src/contract/project.ts';
 import { runNodeEpoch } from '../src/epochs/node-cli.ts';
 import {
   type NodeEpochRequest,
@@ -17,7 +17,7 @@ const UNPRIVILEGED_UID = 1000;
 
 /** A project whose identity is the staged node's deployment and whose host is never dialled. */
 export const stagedProject: Pick<
-  ReleaseProject,
+  ReachableReleaseProject,
   'id' | 'deployment' | 'observation' | 'sshHost'
 > = {
   id: 'sample-app',
@@ -52,7 +52,6 @@ export function stagedNodeEnvironment(
     timeZone: options.timeZone ?? 'UTC',
     resolveSubject: async () => node.subject,
     routeOwnership: async () => node.ownership,
-    readPm2: host.readPm2,
     readSystemd: (targets) => readSystemdResources(targets),
     readRuns: async () => {
       if (options.runsFail !== undefined) throw new Error(options.runsFail);

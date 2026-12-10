@@ -98,11 +98,11 @@ test('a launchctl that cannot run leaves no plist', async () => {
 
 /*
  * launchd starts a job with nothing of its caller's environment. The job finds bun where the
- * account keeps it and Homebrew's node that pm2 runs on, and keeps the launcher's node scope:
- * measured on a Mac, without these the engine could not find bun, pm2 could not find node, and a
- * staged node's release wrote the account's own node state.
+ * account keeps it and Homebrew binaries on PATH, and keeps the launcher's node scope:
+ * measured on a Mac, without these the engine could not find bun and a staged node's release
+ * wrote the account's own node state.
  */
-test('the job finds bun and node, and keeps the node scope of the launcher', () => {
+test('the job finds bun and keeps the node scope of the launcher', () => {
   const environment = new Map(
     launchdReleaseEnvironment({
       home: '/Users/example-user',
@@ -110,7 +110,6 @@ test('the job finds bun and node, and keeps the node scope of the launcher', () 
       caller: {
         PATH: '/Users/example-user/.local/bin:relative/bin:/usr/bin',
         DEVKIT_NODE_ROOT: '/private/tmp/node',
-        PM2_HOME: '/private/tmp/pm2',
         UNRELATED: 'kept out',
       },
     }),
@@ -122,14 +121,12 @@ test('the job finds bun and node, and keeps the node scope of the launcher', () 
   expect(searchPath).not.toContain('relative/bin');
   expect(new Set(searchPath).size).toBe(searchPath.length);
   expect(environment.get('DEVKIT_NODE_ROOT')).toBe('/private/tmp/node');
-  expect(environment.get('PM2_HOME')).toBe('/private/tmp/pm2');
   expect(environment.has('UNRELATED')).toBeFalse();
   /* A scope the launcher does not have is not invented. */
   const plain = new Map(
     launchdReleaseEnvironment({ home: '/h', bun: '/b/bun', caller: {} }),
   );
   expect(plain.has('DEVKIT_NODE_ROOT')).toBeFalse();
-  expect(plain.has('PM2_HOME')).toBeFalse();
 });
 
 test('root releases in the system domain, a console user in gui, a background user in user', async () => {

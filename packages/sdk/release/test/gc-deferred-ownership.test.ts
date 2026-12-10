@@ -1,11 +1,11 @@
 import { describe, expect, test } from 'bun:test';
 import { mkdir, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { defineReleaseProject } from '../src/contract/project.ts';
 import { runStageCommand, STAGE_COMMAND_CEILING_MS } from '../src/engine/command.ts';
 import { runPendingReleaseGc, scheduleReleaseGc } from '../src/engine/gc.ts';
 import { createReleaseLayout, pathExists } from '../src/engine/layout.ts';
 import { PREPARE_CACHE_VERDICT_FILE } from '../src/engine/prepare-cache-verdict.ts';
+import { boundReleaseProject } from './fixtures/bound-release-project.ts';
 import { readReleaseGcStatus } from './fixtures/release-gc-status.ts';
 import { createReleaseFixture } from './project-fixture.ts';
 
@@ -42,7 +42,7 @@ describe('maintenance that could not judge what is ours', () => {
    */
   test('does not mistake its own bookkeeping for a stranger', async () => {
     const fixture = await createReleaseFixture();
-    const project = defineReleaseProject({
+    const project = boundReleaseProject({
       ...fixture.project,
       stateDirectories: [...fixture.project.stateDirectories, 'prepare-cache'],
       prepareCache: {

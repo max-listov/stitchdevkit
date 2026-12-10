@@ -4,13 +4,13 @@ import path from 'node:path';
 import { git } from '../../../../test/fixtures/git.ts';
 import type { ReleaseHostRequirement } from '../src/contract/adapters.ts';
 import type { ReleaseDatabaseCapability } from '../src/contract/database-adapters.ts';
-import { defineReleaseProject } from '../src/contract/project.ts';
 import { prepareHostRequirements } from '../src/engine/candidate.ts';
 import { verifyCurrentRelease } from '../src/engine/current-verification.ts';
 import { createReleaseLayout, getActiveReleaseSha } from '../src/engine/layout.ts';
 import { ReleaseOptionsSchema } from '../src/engine/options-schema.ts';
 import { ReleaseAttemptSchema } from '../src/engine/outcome-schema.ts';
 import { runRelease } from '../src/engine/release.ts';
+import { boundReleaseProject } from './fixtures/bound-release-project.ts';
 import { createReleaseFixture, fixtureReleasePlan } from './project-fixture.ts';
 
 type Fixture = Awaited<ReturnType<typeof createReleaseFixture>>;
@@ -124,7 +124,7 @@ describe('a host capability a release can prepare', () => {
     const options = ReleaseOptionsSchema.parse({
       ...fixture.options,
       command: 'auto',
-      project: defineReleaseProject({
+      project: boundReleaseProject({
         ...fixture.project,
         hostRequirements: [requirement],
         commands: {
@@ -158,7 +158,7 @@ describe('a host capability a release can prepare', () => {
     const options = ReleaseOptionsSchema.parse({
       ...fixture.options,
       command: 'bootstrap',
-      project: defineReleaseProject({
+      project: boundReleaseProject({
         ...fixture.project,
         hostRequirements: [requirement],
       }),
@@ -179,7 +179,7 @@ describe('a host capability a release can prepare', () => {
     const options = ReleaseOptionsSchema.parse({
       ...fixture.options,
       command: 'auto',
-      project: defineReleaseProject({
+      project: boundReleaseProject({
         ...fixture.project,
         hostRequirements: [requirement],
       }),
@@ -212,7 +212,7 @@ describe('a host capability a release can prepare', () => {
       const options = ReleaseOptionsSchema.parse({
         ...fixture.options,
         command,
-        project: defineReleaseProject({
+        project: boundReleaseProject({
           ...fixture.project,
           hostRequirements: [requirement],
           database: migratingBeforeBuild(databaseState),
@@ -238,7 +238,7 @@ describe('a host capability a release can prepare', () => {
       const options = ReleaseOptionsSchema.parse({
         ...fixture.options,
         command,
-        project: defineReleaseProject({
+        project: boundReleaseProject({
           ...fixture.project,
           hostRequirements: [requirement],
           database: migratingBeforeBuild(databaseState),
@@ -265,7 +265,7 @@ describe('a host capability a release can prepare', () => {
     const rehearse = ReleaseOptionsSchema.parse({
       ...fixture.options,
       command: 'rehearse',
-      project: defineReleaseProject({
+      project: boundReleaseProject({
         ...fixture.project,
         hostRequirements: [requirement],
       }),
@@ -297,7 +297,7 @@ describe('a host capability a release can prepare', () => {
     const fixture = await createReleaseFixture();
     const runtime = path.join(fixture.root, 'external-runtime');
     const { events, host, requirement } = externalRuntime(runtime);
-    const project = defineReleaseProject({
+    const project = boundReleaseProject({
       ...fixture.project,
       hostRequirements: [requirement],
     });
@@ -343,7 +343,7 @@ describe('a host capability a release can prepare', () => {
     const fixture = await createReleaseFixture({ retainedReleases: 3 });
     const runtime = path.join(fixture.root, 'external-runtime');
     const { events, host, requirement } = externalRuntime(runtime);
-    const project = defineReleaseProject({
+    const project = boundReleaseProject({
       ...fixture.project,
       hostRequirements: [requirement],
     });
@@ -387,7 +387,7 @@ describe('a host capability a release can prepare', () => {
     const fixture = await createReleaseFixture();
     const runtime = path.join(fixture.root, 'external-runtime');
     const { events, requirement } = externalRuntime(runtime);
-    const project = defineReleaseProject({
+    const project = boundReleaseProject({
       ...fixture.project,
       probes: [
         {
@@ -420,7 +420,7 @@ describe('a host capability a release can prepare', () => {
     const fixture = await createReleaseFixture();
     const runtime = path.join(fixture.root, 'external-runtime');
     const { events, requirement } = externalRuntime(runtime);
-    const project = defineReleaseProject({
+    const project = boundReleaseProject({
       ...fixture.project,
       hostRequirements: [requirement],
     });
@@ -449,7 +449,7 @@ describe('a host capability a release can prepare', () => {
     host.reachable = false;
     const options = ReleaseOptionsSchema.parse({
       ...fixture.options,
-      project: defineReleaseProject({
+      project: boundReleaseProject({
         ...fixture.project,
         hostRequirements: [requirement],
       }),

@@ -43,13 +43,13 @@ describe('stand pause records, permissions and compatibility', () => {
         path.join(policyDirectory, 'release-memory.json'),
         ${JSON.stringify(`${JSON.stringify(POLICY)}\n`)},
       );
-      const online = new Set(['dev-frontend']);
+      const online = new Set(['dev-frontend.service']);
       const session = await pauseStandsForRun({
         memory: ${JSON.stringify(POLICY)},
-        pm2: {
+        systemd: {
           online: async (names) => names.filter((n) => online.has(n)),
           fallen: async () => [],
-          held: async () => ['dev-frontend', 'dev-backend'],
+          held: async () => ['dev-frontend.service', 'dev-backend.service'],
           stop: async (names) => { for (const n of names) online.delete(n); },
           start: async (names) => { for (const n of names) online.add(n); },
         },
@@ -135,14 +135,16 @@ describe('stand pause records, permissions and compatibility', () => {
       schema: 'release-memory-pause/v1',
       pid: 10_001,
       process: own.instance,
-      stands: ['dev-frontend'],
+      stands: ['dev-frontend.service'],
+      standKinds: { 'dev-frontend.service': 'systemd' },
       pausedAt,
     });
     await writePause(path.join(node.recordsDirectory, '10002.json'), {
       schema: 'release-memory-pause/v1',
       pid: 10_002,
       process: own.instance,
-      stands: ['dev-backend'],
+      stands: ['dev-backend.service'],
+      standKinds: { 'dev-backend.service': 'systemd' },
       pausedAt,
     });
 
@@ -160,7 +162,7 @@ describe('stand pause records, permissions and compatibility', () => {
     if (snapshot.status === 'ok') {
       expect(snapshot.pauses).toHaveLength(1);
       expect(snapshot.pauses[0]?.pid).toBe(10_001);
-      expect(snapshot.pauses[0]?.stands).toEqual(['dev-frontend']);
+      expect(snapshot.pauses[0]?.stands).toEqual(['dev-frontend.service']);
     }
   });
 
@@ -186,7 +188,8 @@ describe('stand pause records, permissions and compatibility', () => {
         schema: 'release-memory-pause/v1',
         pid: process.pid,
         process: own.instance,
-        stands: ['dev-frontend'],
+        stands: ['dev-frontend.service'],
+        standKinds: { 'dev-frontend.service': 'systemd' },
         pausedAt: '2026-12-03T05:00:00.000Z',
       });
 
@@ -203,7 +206,7 @@ describe('stand pause records, permissions and compatibility', () => {
           label: 'legacy-gate',
           project: 'legacy-app',
           kind: 'gate',
-          reasons: { 'dev-frontend': 'dev server holds 3 GiB' },
+          reasons: { 'dev-frontend.service': 'dev server holds 3 GiB' },
         });
       }
     } finally {
@@ -222,7 +225,8 @@ describe('stand pause records, permissions and compatibility', () => {
       schema: 'release-memory-pause/v1',
       pid: process.pid,
       process: own.instance,
-      stands: ['dev-frontend'],
+      stands: ['dev-frontend.service'],
+      standKinds: { 'dev-frontend.service': 'systemd' },
       pausedAt: '2026-12-03T05:10:00.000Z',
     };
     await writePause(path.join(node.recordsDirectory, `${process.pid}.json`), pauseA);
@@ -237,7 +241,7 @@ describe('stand pause records, permissions and compatibility', () => {
       label: 'stale-paused-at-run',
       project: 'stale-project',
       kind: 'release',
-      reasons: { 'dev-frontend': 'stale reason' },
+      reasons: { 'dev-frontend.service': 'stale reason' },
     });
     expect(await readPauseContext(node.recordsDirectory, pauseA)).toBeNull();
     const mismatchPausedAt = await readNodeMemoryPauses({
@@ -249,7 +253,7 @@ describe('stand pause records, permissions and compatibility', () => {
     if (mismatchPausedAt.status === 'ok') {
       expect(mismatchPausedAt.pauses[0]?.label).toBeNull();
       expect(mismatchPausedAt.pauses[0]?.reasons).toEqual({
-        'dev-frontend': 'dev server holds 3 GiB',
+        'dev-frontend.service': 'dev server holds 3 GiB',
       });
     }
 
@@ -266,7 +270,7 @@ describe('stand pause records, permissions and compatibility', () => {
       label: 'stale-recycled-pid-run',
       project: 'stale-project',
       kind: 'release',
-      reasons: { 'dev-frontend': 'stale recycled reason' },
+      reasons: { 'dev-frontend.service': 'stale recycled reason' },
     });
     expect(await readPauseContext(node.recordsDirectory, pauseA)).toBeNull();
     const mismatchStartId = await readNodeMemoryPauses({
@@ -278,7 +282,7 @@ describe('stand pause records, permissions and compatibility', () => {
     if (mismatchStartId.status === 'ok') {
       expect(mismatchStartId.pauses[0]?.label).toBeNull();
       expect(mismatchStartId.pauses[0]?.reasons).toEqual({
-        'dev-frontend': 'dev server holds 3 GiB',
+        'dev-frontend.service': 'dev server holds 3 GiB',
       });
     }
 

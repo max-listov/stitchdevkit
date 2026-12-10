@@ -13,6 +13,9 @@ export const RELEASE_RUNNER_PATH = 'scripts/release/runner.ts';
 /** The module a consumer's release project is declared in, when it is the first form. */
 export const PROJECT_CONFIG_MODULE = 'scripts/release/project-config.ts';
 
+/** The short declaration at the repository root: `export default defineApp({ ... })`. */
+export const APP_DECLARATION_MODULE = 'devkit.config.ts';
+
 /**
  * Where a consumer the engine releases keeps its release project, in the order they are looked
  * for: the module that exports `releaseProject`, and the declaration of a managed application,
@@ -22,6 +25,7 @@ export const PROJECT_CONFIG_MODULE = 'scripts/release/project-config.ts';
  * project with another entrypoint may declare `stitchdevkit.releaseModule` in its root `package.json`.
  */
 export const RELEASE_PROJECT_MODULES: readonly string[] = [
+  APP_DECLARATION_MODULE,
   PROJECT_CONFIG_MODULE,
   'scripts/release/declaration.ts',
   'scripts/releases/project-config.ts',

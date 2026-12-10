@@ -11,7 +11,8 @@ import {
 } from '../src/node/update/install-terminal.ts';
 import { NodeUpdateRefusal } from '../src/node/update/refusal.ts';
 import { runNodeUpdate } from '../src/node/update/update.ts';
-import { configured, nodeUpdateTest, verified } from './fixtures/node-update-node.ts';
+import { nodeUpdateTest } from './fixtures/node-update-native-gate.ts';
+import { configured, verified } from './fixtures/node-update-node.ts';
 import { createUpdateNode } from './fixtures/node-update-origin.ts';
 
 nodeUpdateTest(

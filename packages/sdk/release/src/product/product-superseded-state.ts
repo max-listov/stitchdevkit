@@ -1,25 +1,20 @@
 import { readdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
-import { GitShaSchema, isMissing, parseJsonOrNull } from '../../../src/index.ts';
+import { GitShaSchema, isMissing } from '../../../src/index.ts';
 import type { ReleaseDeployConfig } from '../contract/deploy-config.ts';
-import {
-  runStageCommand,
-  STAGE_OUTPUT_MAX_BYTES,
-  STAGE_QUERY_TIMEOUT_MS,
-} from '../engine/command.ts';
+import { STAGE_OUTPUT_MAX_BYTES } from '../engine/command.ts';
 import {
   ReleaseAttemptSchema,
   ReleaseLifecycleReceiptSchema,
 } from '../engine/outcome-schema.ts';
 import { projectWithNodeRuntimeRoot } from '../runner/runner-node-context.ts';
-import { buildRemoteShellCommand } from '../transports/remote-shell.ts';
-import { bindRemoteDeploymentRuntime } from '../transports/repository.ts';
+import { askDeploymentNode, deploymentNodeCommand } from '../transports/node-ask.ts';
+import { deploymentNodeOf } from '../transports/outcome-read.ts';
 import type { DeployMode } from '../transports/schemas.ts';
-import { targetSsh } from '../transports/target-ssh.ts';
 import { readProductReleaseRegistryState } from './product-release-registry.ts';
 import {
   classifySupersededFacts,
-  SUPERSEDED_FACTS_PROJECTION,
+  DeploymentSupersededReadSchema,
   type SupersededDeploymentFacts,
   SupersededDeploymentFactsSchema,
   type SupersededVersionState,
@@ -184,11 +179,13 @@ export async function inspectLocalSupersededVersion(input: {
   }
 }
 
-/** Inspect remote deployment state in one bounded SSH round trip with compact JSON projection. */
+/**
+ * Ask the deployment's node (`apps deployment-superseded`): it judges from the registry and the
+ * evidence under the root it holds, with the same reader a local release uses. A node that does
+ * not answer leaves the version `unknown`, which carries nothing forward.
+ */
 export async function inspectRemoteSupersededVersion(input: {
   config: ReleaseDeployConfig;
-  runtimeRoot: string;
-  registryFile: string;
   unitId: string;
   version: string;
   sha: string;
@@ -196,50 +193,20 @@ export async function inspectRemoteSupersededVersion(input: {
 }): Promise<SupersededVersionState> {
   try {
     const sha = GitShaSchema.parse(input.sha);
-    const remote = await targetSsh({
-      ssh: input.ssh ?? 'ssh',
-      target: input.config.project,
-      remote: buildRemoteShellCommand([
-        'bun',
-        '-e',
-        SUPERSEDED_FACTS_PROJECTION,
-        input.runtimeRoot,
-        input.registryFile,
-        input.unitId,
-        input.version,
-        sha,
-      ]),
-    });
-    const outcome = await runStageCommand({
-      command: remote.command,
-      args: remote.args,
-      cwd: input.config.projectRoot,
-      descendants: remote.descendants,
-      timeoutMs: STAGE_QUERY_TIMEOUT_MS,
-      output: { capture: { maxBytes: STAGE_OUTPUT_MAX_BYTES }, exit: 'judge' },
-    });
-    if (outcome.exitCode !== 0) {
-      return {
-        status: 'unknown',
-        detail: `remote inspection exited ${outcome.exitCode ?? 'null'}: ${outcome.stderr.trim() || 'no stderr'}`,
-      };
-    }
-    const parsed = SupersededDeploymentFactsSchema.safeParse(
-      parseJsonOrNull(outcome.stdout),
-    );
-    if (!parsed.success) {
-      return {
-        status: 'unknown',
-        detail: 'remote inspection returned invalid projection',
-      };
-    }
-    return SupersededVersionStateSchema.parse(
-      classifySupersededFacts(parsed.data, {
-        unitId: input.unitId,
-        version: input.version,
-        sha,
+    const { identity, node } = deploymentNodeOf(input.config, 'a superseded version');
+    const answer = await askDeploymentNode({
+      argv: deploymentNodeCommand({
+        subject: 'superseded',
+        identity,
+        options: ['--unitId', input.unitId, '--version', input.version, '--sha', sha],
       }),
-    );
+      node,
+      cwd: input.config.projectRoot,
+      ...(input.ssh ? { ssh: input.ssh } : {}),
+      schema: DeploymentSupersededReadSchema,
+      maxBytes: STAGE_OUTPUT_MAX_BYTES,
+    });
+    return answer.state;
   } catch (error) {
     return { status: 'unknown', detail: `remote inspection failed: ${detailOf(error)}` };
   }
@@ -290,29 +257,11 @@ export async function inspectSupersededProductVersion(input: {
       };
     }
   }
-  const ssh = input.ssh ?? 'ssh';
-  try {
-    const bound = await bindRemoteDeploymentRuntime(input.config, ssh);
-    const runtimeRoot = bound.project.runtimeRoot;
-    if (!runtimeRoot) {
-      return {
-        status: 'unknown',
-        detail: 'remote deployment runtime root is not assigned',
-      };
-    }
-    return await inspectRemoteSupersededVersion({
-      config: bound,
-      runtimeRoot,
-      registryFile: product.registryFile,
-      unitId: input.unitId,
-      version: input.version,
-      sha: input.sha,
-      ssh,
-    });
-  } catch (error) {
-    return {
-      status: 'unknown',
-      detail: `remote deployment runtime root unavailable: ${detailOf(error)}`,
-    };
-  }
+  return inspectRemoteSupersededVersion({
+    config: input.config,
+    unitId: input.unitId,
+    version: input.version,
+    sha: input.sha,
+    ...(input.ssh ? { ssh: input.ssh } : {}),
+  });
 }

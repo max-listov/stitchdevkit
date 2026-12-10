@@ -1,11 +1,16 @@
-import { createPublicKey, type KeyObject, verify } from 'node:crypto';
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { writeFileAtomic } from 'stitchkit/files';
 import { z } from 'zod';
 import { readBoundedRegularFile } from '../../../../src/bounded-file.ts';
 import { sha256Hex } from '../../../../src/canonical-json.ts';
 import { DEVKIT_PACKAGE_NAME, packageArchiveName } from '../../../../src/index.ts';
 import { ReleaseVersionSchema } from '../../../../src/release-version.ts';
+import {
+  hostTrafficSwitchArchitecture,
+  type TrafficSwitchAsset,
+  trafficSwitchAssetName,
+} from '../../traffic-switch/node-install.ts';
 import { NODE_UPDATE_TRANSFER_TIMEOUT_MS, type NodeUpdateSource } from './contract.ts';
 import { NodeUpdateRefusal } from './refusal.ts';
 import {
@@ -20,6 +25,11 @@ import {
   assertAllowedFetchUrl,
   fetchBoundedWithRedirects,
 } from './source-github-releases-http.ts';
+import {
+  assertEd25519PublicKeyPem,
+  parseSignedSha256Sums,
+  verifyGithubReleaseChecksums,
+} from './source-github-releases-signature.ts';
 import { nodeUpdateHttpBase } from './source-http.ts';
 import { NODE_UPDATE_METADATA_MAX_BYTES } from './source-metadata.ts';
 
@@ -38,7 +48,6 @@ export const DEFAULT_GITHUB_RELEASES_API_BASE = 'https://api.github.com';
 const PUBLIC_KEY_MAX_BYTES = 64 * 1024;
 const SIGNATURE_MAX_BYTES = 4 * 1024;
 const GITHUB_REPOSITORY_PATTERN = /^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/;
-const SHA256_LINE_PATTERN = /^([a-f0-9]{64})[ \t]+\*?([^\r\n]+)$/;
 
 export type GithubReleasesNodeUpdateSource = Extract<
   NodeUpdateSource,
@@ -65,6 +74,13 @@ export interface VerifiedGithubReleaseHead {
   readonly archiveUrl: URL;
   readonly archiveBytes: number | null;
   readonly metadataBytes: number;
+  /** The node's traffic switch for this machine, when the signed release lists one for it. */
+  readonly trafficSwitch?: {
+    readonly name: string;
+    readonly sha256: string;
+    readonly url: URL;
+    readonly bytes: number | null;
+  };
   readonly keyRing?: {
     readonly version: number;
     readonly ringSha256: string;
@@ -87,52 +103,6 @@ async function resolveGithubReleaseRootPublicKeyPem(
   }
 }
 
-/** Parse a verified `SHA256SUMS` file and reject unsafe filenames or conflicting duplicates. */
-export function parseSignedSha256Sums(sumsText: string): Map<string, string> {
-  const entries = new Map<string, string>();
-  for (const rawLine of sumsText.split(/\r?\n/)) {
-    const line = rawLine.trim();
-    if (!line) continue;
-    const match = SHA256_LINE_PATTERN.exec(line);
-    if (!match?.[1] || !match[2]) {
-      throw new NodeUpdateRefusal('source-verification', {
-        qualifier: 'invalid-checksums',
-      });
-    }
-    const digest = match[1];
-    const name = match[2];
-    if (name.includes('/') || name.includes('\\') || name.includes('..')) {
-      throw new NodeUpdateRefusal('source-verification', {
-        qualifier: 'invalid-checksums',
-      });
-    }
-    const previous = entries.get(name);
-    if (previous !== undefined && previous !== digest) {
-      throw new NodeUpdateRefusal('source-verification', {
-        qualifier: 'invalid-checksums',
-      });
-    }
-    entries.set(name, digest);
-  }
-  return entries;
-}
-
-/** Parse and validate an Ed25519 SPKI public key PEM before trusting any signature against it. */
-export function assertEd25519PublicKeyPem(pem: string): KeyObject {
-  try {
-    const key = createPublicKey(pem);
-    if (key.asymmetricKeyType !== 'ed25519') {
-      throw new Error(`expected ed25519 key, got ${key.asymmetricKeyType ?? 'unknown'}`);
-    }
-    return key;
-  } catch (error) {
-    throw new NodeUpdateRefusal('source-verification', {
-      qualifier: 'invalid-public-key',
-      cause: error,
-    });
-  }
-}
-
 /** Resolve the trusted Ed25519 public key for public GitHub Releases verification. */
 export async function resolveGithubReleasePublicKeyPem(
   publicKeyFile?: string,
@@ -142,35 +112,6 @@ export async function resolveGithubReleasePublicKeyPem(
     : DEFAULT_GITHUB_RELEASE_PUBLIC_KEY_PEM;
   assertEd25519PublicKeyPem(pem);
   return pem;
-}
-
-/** Verify the Ed25519 signature of `SHA256SUMS` before trusting any listed checksum. */
-export function verifyGithubReleaseChecksums(input: {
-  sumsBytes: Uint8Array;
-  signatureBytes: Uint8Array;
-  publicKeyPem: string;
-}): Map<string, string> {
-  let valid = false;
-  try {
-    valid = verify(
-      null,
-      input.sumsBytes,
-      createPublicKey(input.publicKeyPem),
-      input.signatureBytes,
-    );
-  } catch (error) {
-    throw new NodeUpdateRefusal('source-verification', {
-      qualifier: 'invalid-signature',
-      cause: error,
-    });
-  }
-  if (!valid) {
-    throw new NodeUpdateRefusal('source-verification', {
-      qualifier: 'invalid-signature',
-    });
-  }
-  const text = new TextDecoder('utf-8', { fatal: true }).decode(input.sumsBytes);
-  return parseSignedSha256Sums(text);
 }
 
 export function normalizeGithubRepository(repository: string): string {
@@ -402,6 +343,12 @@ export async function readGithubReleaseHead(input: {
       new URL(archiveAsset.browser_download_url),
       allowLoopbackHttp,
     );
+    const switchArch =
+      process.platform === 'linux' ? hostTrafficSwitchArchitecture() : null;
+    const switchName =
+      switchArch === null ? null : trafficSwitchAssetName(version, switchArch);
+    const switchAsset = switchName === null ? undefined : assetByName.get(switchName);
+    const switchSha256 = switchName === null ? undefined : checksums.get(switchName);
     return {
       repository,
       tagName: release.tag_name,
@@ -416,6 +363,19 @@ export async function readGithubReleaseHead(input: {
         signatureBytes.byteLength +
         extraMetadataBytes,
       ...(keyRingResult ? { keyRing: keyRingResult } : {}),
+      ...(switchName !== null && switchAsset !== undefined && switchSha256 !== undefined
+        ? {
+            trafficSwitch: {
+              name: switchName,
+              sha256: switchSha256,
+              url: assertAllowedFetchUrl(
+                new URL(switchAsset.browser_download_url),
+                allowLoopbackHttp,
+              ),
+              bytes: switchAsset.size ?? null,
+            },
+          }
+        : {}),
     };
   } catch (error) {
     if (deadline.aborted && !input.signal?.aborted) {
@@ -423,6 +383,61 @@ export async function readGithubReleaseHead(input: {
     }
     throw error;
   }
+}
+
+/** An asset of the signed release, downloaded and refused unless its SHA-256 is the signed one. */
+async function downloadSignedAsset(input: {
+  name: string;
+  url: URL;
+  sha256: string;
+  maxBytes: number;
+  allowLoopbackHttp: boolean;
+  signal: AbortSignal;
+}): Promise<Uint8Array> {
+  const bytes = await fetchBoundedWithRedirects({
+    url: input.url,
+    maxBytes: input.maxBytes,
+    allowLoopbackHttp: input.allowLoopbackHttp,
+    signal: input.signal,
+  });
+  const actual = sha256Hex(bytes);
+  if (actual !== input.sha256)
+    throw new NodeUpdateRefusal('source-verification', {
+      qualifier: 'checksum-mismatch',
+      cause: new Error(
+        `${input.name} sha256 mismatch: expected ${input.sha256}, got ${actual}`,
+      ),
+    });
+  return bytes;
+}
+
+/**
+ * The switch binary the signed release lists for this machine, downloaded beside the archive and
+ * checked against its signed digest; the installer checks it again before it installs it.
+ */
+async function materializeTrafficSwitch(input: {
+  head: VerifiedGithubReleaseHead;
+  destination: string;
+  maxBytes: number;
+  allowLoopbackHttp: boolean;
+  signal: AbortSignal;
+}): Promise<{ asset: TrafficSwitchAsset; bytes: number } | null> {
+  const listed = input.head.trafficSwitch;
+  if (listed === undefined) return null;
+  const bytes = await downloadSignedAsset({
+    name: listed.name,
+    url: listed.url,
+    sha256: listed.sha256,
+    maxBytes: input.maxBytes,
+    allowLoopbackHttp: input.allowLoopbackHttp,
+    signal: input.signal,
+  });
+  const file = path.join(input.destination, listed.name);
+  await writeFileAtomic(file, bytes, { mode: 0o755 });
+  return {
+    asset: { path: file, sha256: listed.sha256, version: input.head.version },
+    bytes: bytes.byteLength,
+  };
 }
 
 /**
@@ -434,7 +449,11 @@ export async function materializeGithubReleaseSuite(input: {
   head: VerifiedGithubReleaseHead;
   destination: string;
   signal?: AbortSignal;
-}): Promise<{ bytes: number; archivePath: string }> {
+}): Promise<{
+  bytes: number;
+  archivePath: string;
+  trafficSwitch: TrafficSwitchAsset | null;
+}> {
   input.signal?.throwIfAborted();
   const maxBytes = input.source.maxBytes ?? 512 * 1024 ** 2;
   if (input.head.archiveBytes !== null && input.head.archiveBytes > maxBytes) {
@@ -448,25 +467,29 @@ export async function materializeGithubReleaseSuite(input: {
   );
   const signal = input.signal ? AbortSignal.any([input.signal, deadline]) : deadline;
   try {
-    const archiveBytes = await fetchBoundedWithRedirects({
+    const archiveBytes = await downloadSignedAsset({
+      name: input.head.archiveName,
       url: input.head.archiveUrl,
+      sha256: input.head.archiveSha256,
       maxBytes,
       allowLoopbackHttp,
       signal,
     });
-    const actualSha256 = sha256Hex(archiveBytes);
-    if (actualSha256 !== input.head.archiveSha256) {
-      throw new NodeUpdateRefusal('source-verification', {
-        qualifier: 'checksum-mismatch',
-        cause: new Error(
-          `${input.head.archiveName} sha256 mismatch: expected ${input.head.archiveSha256}, got ${actualSha256}`,
-        ),
-      });
-    }
     await mkdir(input.destination, { recursive: true });
     const archivePath = path.join(input.destination, input.head.archiveName);
     await writeFile(archivePath, archiveBytes);
-    return { bytes: archiveBytes.byteLength, archivePath };
+    const trafficSwitch = await materializeTrafficSwitch({
+      head: input.head,
+      destination: input.destination,
+      maxBytes,
+      allowLoopbackHttp,
+      signal,
+    });
+    return {
+      bytes: archiveBytes.byteLength + (trafficSwitch?.bytes ?? 0),
+      archivePath,
+      trafficSwitch: trafficSwitch?.asset ?? null,
+    };
   } catch (error) {
     if (deadline.aborted && !input.signal?.aborted) {
       throw new NodeUpdateRefusal('transfer-timeout', { cause: error });

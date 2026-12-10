@@ -69,6 +69,7 @@ export async function executeDeployRelease(
   request: DeployRequest & { invocationId: string },
   observer: ReleaseCliObserver | undefined,
   progress: ReleaseProgress,
+  options?: { suppressOutput?: boolean },
 ): Promise<ReleaseCommandResult | null> {
   const { invocationId } = request;
   const actor = await resolveReleaseActorAsync(
@@ -96,12 +97,14 @@ export async function executeDeployRelease(
     cause?: unknown,
   ): Promise<ReleaseCommandResult> => {
     const finished = finishReleaseProgress(progress, result);
-    if (!request.json) print(formatReleaseResult(result));
+    if (!request.json && !options?.suppressOutput) print(formatReleaseResult(result));
     const recorded = await journal.record(result, finished);
-    if (request.json) print(JSON.stringify(recorded));
-    else for (const line of describeJournalRecord(recorded)) print(line);
-    if (cause !== undefined)
-      console.error(cause instanceof Error ? cause.message : String(cause));
+    if (!options?.suppressOutput) {
+      if (request.json) print(JSON.stringify(recorded));
+      else for (const line of describeJournalRecord(recorded)) print(line);
+      if (cause !== undefined)
+        console.error(cause instanceof Error ? cause.message : String(cause));
+    }
     if (request.resultFile) {
       const body = `${JSON.stringify(recorded)}\n`;
       if (request.rollbackSha) {

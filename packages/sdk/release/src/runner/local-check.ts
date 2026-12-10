@@ -14,7 +14,7 @@ import { sourceBenchProject } from '../build/source-install.ts';
 import { declaredStageConcurrency, inWaves } from '../build/stage-concurrency.ts';
 import type { ReleaseCommand } from '../contract/command-schema.ts';
 import { getReleaseEnvironment, resolveReleaseCommand } from '../contract/environment.ts';
-import type { ReleaseProject } from '../contract/project.ts';
+import type { RepositoryReleaseProject } from '../contract/project.ts';
 import {
   runStageCommand,
   STAGE_COMMAND_CEILING_MS,
@@ -26,10 +26,10 @@ import { restorePrepareCache } from '../engine/prepare-cache.ts';
 import { prunePrepareCache, savePrepareCache } from '../engine/prepare-cache-save.ts';
 import { measureReleaseTreeFootprint } from '../engine/release-tree-footprint.ts';
 import { batchReleaseBuilds } from '../plan/component-plan.ts';
-import { runEveryReleaseGate } from '../plan/gate-execution.ts';
 import { humanBytes } from '../terminal/gibibytes.ts';
 import { captureTree } from '../transports/snapshot-tree.ts';
 import { holdLocalCheckState, localCheckCacheRoot } from './local-check-cache.ts';
+import { runLocalCheckGates } from './local-check-gates.ts';
 import { observeLocalIndex } from './local-check-index.ts';
 
 type LocalCheckResult = {
@@ -87,7 +87,7 @@ export function formatReleaseSpaceLine(releaseSpace: {
  * mutation capabilities are outside its type boundary.
  */
 export async function runLocalReleaseCheck(input: {
-  project: ReleaseProject;
+  project: RepositoryReleaseProject;
   projectRoot: string;
   /** Tests may isolate cache state; consumer CLI never supplies this. */
   localStateRoot?: string;
@@ -344,11 +344,15 @@ async function checkLocalCandidate(
     await runProgress.finishStep('prepare', 'passed');
     activePhase = 'gates';
     await runProgress.startStep('gates');
-    await runEveryReleaseGate({
+    await runLocalCheckGates({
       project: input.project,
-      projectRoot: candidate,
+      ownerRoot,
+      candidate,
+      head,
+      dirty: dirty ? { trackedChanges, untrackedFiles } : null,
+      localStateRoot,
       env: commandEnvironment,
-      disableBunAutoInstall: true,
+      ...(input.signal ? { signal: input.signal } : {}),
     });
     await runProgress.finishStep('gates', 'passed');
     activePhase = 'builds';
@@ -417,7 +421,7 @@ async function checkLocalCandidate(
 }
 
 async function linkOwnerLocalEnvironment(
-  project: ReleaseProject,
+  project: RepositoryReleaseProject,
   ownerRoot: string,
   candidate: string,
 ): Promise<void> {
@@ -467,7 +471,7 @@ async function runCommandWave(
 }
 
 async function runAllReleaseBuilds(
-  project: ReleaseProject,
+  project: RepositoryReleaseProject,
   root: string,
   env: Record<string, string>,
 ): Promise<void> {

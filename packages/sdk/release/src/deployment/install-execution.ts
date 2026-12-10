@@ -15,7 +15,6 @@ import {
 import { installationProjectDigest } from './install-identity.ts';
 import { selectInstallPublication } from './install-publication.ts';
 import {
-  assertInstallPortClaims,
   readInstalledDeployment,
   readInstallTarget,
   sameDeployment,
@@ -60,7 +59,6 @@ export async function runConfirmedInstallation(
         target.profileFile !== options.nodeProfileFile
       )
         throw new Error('node binding differs');
-      await assertInstallPortClaims(stateRoot, plan);
       const installed = await readInstalledDeployment({
         layout,
         options: bound,

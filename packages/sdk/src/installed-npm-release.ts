@@ -1,13 +1,14 @@
 import { lstat, realpath } from 'node:fs/promises';
 import path from 'node:path';
-import { type ParseError, parse as parseJsonc } from 'jsonc-parser';
 import { z } from 'zod';
 import { readBoundedRegularFile } from './bounded-file.ts';
-import { resolveConsumerInstallRoots } from './consumer-install-roots.ts';
 import {
-  type DependencySection,
-  PackageSectionsSchema,
-} from './consumer-update/schemas.ts';
+  BUN_LOCKFILE_MAX_BYTES,
+  type BunLock,
+  parseBunLockText,
+} from './bun-lockfile.ts';
+import { resolveConsumerInstallRoots } from './consumer-install-roots.ts';
+import type { DependencySection } from './consumer-update/schemas.ts';
 import { isMissing } from './fs-presence.ts';
 import {
   discoverNpmDevkitDeclarations,
@@ -21,18 +22,7 @@ import {
 import { InstalledReleaseRefusal } from './installed-release-refusal.ts';
 import { DEVKIT_PACKAGE_NAME } from './package-identity.ts';
 
-const LOCKFILE_MAX_BYTES = 32 * 1024 * 1024;
 const SRI_INTEGRITY_PATTERN = /^sha(256|384|512)-[A-Za-z0-9+/]+=*$/;
-
-const BunLockWorkspaceEntrySchema = PackageSectionsSchema.extend({
-  name: z.string().optional(),
-});
-
-const BunLockSchema = z.object({
-  lockfileVersion: z.number().int().nonnegative(),
-  workspaces: z.record(z.string(), BunLockWorkspaceEntrySchema),
-  packages: z.record(z.string(), z.array(z.unknown())),
-});
 
 const InstalledPackageIdentitySchema = z.object({
   name: z.string(),
@@ -65,29 +55,15 @@ function isInsideDirectory(parentReal: string, candidateReal: string): boolean {
   return relative !== '' && !relative.startsWith('..') && !path.isAbsolute(relative);
 }
 
-function parseBunLockfile(
-  lockText: string,
-  lockRelative: string,
-): z.infer<typeof BunLockSchema> {
-  const parseErrors: ParseError[] = [];
-  const raw: unknown = parseJsonc(lockText, parseErrors, {
-    allowTrailingComma: true,
-    disallowComments: false,
-  });
-  if (parseErrors.length > 0) {
-    throw new InstalledReleaseRefusal(
-      'npm-lockfile-invalid',
-      `${lockRelative} is not valid JSONC (${parseErrors.length} syntax error(s))`,
-    );
-  }
-  const parsed = BunLockSchema.safeParse(raw);
-  if (!parsed.success) {
-    throw new InstalledReleaseRefusal(
-      'npm-lockfile-invalid',
-      `${lockRelative} is not a recognized Bun text lockfile`,
-    );
-  }
-  return parsed.data;
+function parseBunLockfile(lockText: string, lockRelative: string): BunLock {
+  const parsed = parseBunLockText(lockText);
+  if (parsed.ok) return parsed.lock;
+  throw new InstalledReleaseRefusal(
+    'npm-lockfile-invalid',
+    parsed.reason === 'syntax'
+      ? `${lockRelative} is not valid JSONC (${parsed.errors} syntax error(s))`
+      : `${lockRelative} is not a recognized Bun text lockfile`,
+  );
 }
 
 async function verifyLockfileBinding(input: {
@@ -125,7 +101,7 @@ async function verifyLockfileBinding(input: {
     const lockRelative = relativePosix(input.root, lockPath);
     let lockText: string;
     try {
-      lockText = await readBoundedRegularFile(lockPath, LOCKFILE_MAX_BYTES);
+      lockText = await readBoundedRegularFile(lockPath, BUN_LOCKFILE_MAX_BYTES);
     } catch (cause) {
       if (isMissing(cause)) {
         throw new InstalledReleaseRefusal(

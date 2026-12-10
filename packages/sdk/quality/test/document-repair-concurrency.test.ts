@@ -5,7 +5,7 @@ import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { untilRead } from '../../../../test/fixtures/until.ts';
 import { loadOnDemand } from '../../src/load-on-demand.ts';
 import { replaceInspectedBacklogFile } from '../src/backlog-repair-file.ts';
-import { appendParticipant } from '../src/document-stamp.ts';
+import { appendParticipant } from '../src/document-participants.ts';
 import { documentLockPath } from '../src/document-transaction.ts';
 import { ownerEnvironment } from './fixtures/owner-zone.ts';
 

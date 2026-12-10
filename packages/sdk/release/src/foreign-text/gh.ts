@@ -29,6 +29,12 @@ const PERMANENT_GH_FAILURE_PATTERNS: readonly RegExp[] = [
   /\b(?:unknown command|unknown flag|invalid argument)\b/i,
   /\bx509:/i,
   /\btls:\s+failed to verify certificate\b/i,
+  /*
+   * A name that does not resolve. `gh` prints any DNS failure as `error connecting to <host>` alone,
+   * and adds the resolver's answer (`lookup <host> on <resolver>: no such host`) only under
+   * `GH_DEBUG`; when it is there, a name that does not exist is not asked again.
+   */
+  /\bno such host\b/i,
 ];
 
 const TRANSIENT_GH_TRANSPORT_PATTERNS: readonly RegExp[] = [

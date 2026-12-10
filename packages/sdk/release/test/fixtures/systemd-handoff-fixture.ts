@@ -1,7 +1,10 @@
 import { expect } from 'bun:test';
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { createSystemdSupervisor } from '../../src/adapters/systemd.ts';
+import {
+  createSystemdSupervisor,
+  createSystemdSupervisorWithHandoff,
+} from '../../src/adapters/systemd.ts';
 import type {
   SystemdProcessBinding,
   SystemdSupervisorDriver,
@@ -9,12 +12,14 @@ import type {
   SystemdUnitObservation,
   SystemdUnitState,
 } from '../../src/adapters/systemd-host-driver.ts';
+import type { SystemdTargetBindingHandoff } from '../../src/adapters/systemd-runtime.ts';
 import type { ReleaseProcessContext } from '../../src/contract/adapters.ts';
-import { defineReleaseProject } from '../../src/contract/project.ts';
+import type { SingleInstanceDeclaration } from '../../src/contract/single-instance.ts';
 import { ProcessActivationFailure } from '../../src/process/process-activation.ts';
 import type { ReleaseProcessBinding } from '../../src/process/process-binding.ts';
 import { createRuntimeGeneration } from '../../src/runtime/generation.ts';
 import { createRevisionBoundSystemdUnit } from '../../src/supervisor/systemd-boot-binding.ts';
+import { boundReleaseProject } from './bound-release-project.ts';
 import { portableProject } from './portable-project.ts';
 
 export const PREVIOUS_SHA = 'a'.repeat(40);
@@ -221,7 +226,12 @@ export class HandoffSystemdDriver implements SystemdSupervisorDriver {
   }
 }
 
-function handoffProcessSpec(name: string, portEnv: string[], dependsOn?: string[]) {
+function handoffProcessSpec(
+  name: string,
+  portEnv: string[],
+  dependsOn?: string[],
+  singleInstance?: SingleInstanceDeclaration,
+) {
   return {
     name,
     cwd: '.',
@@ -231,6 +241,7 @@ function handoffProcessSpec(name: string, portEnv: string[], dependsOn?: string[
     stateRootEnv: [],
     portEnv,
     ...(dependsOn ? { dependsOn } : {}),
+    ...(singleInstance !== undefined ? { singleInstance } : {}),
     logs: {
       out: `logs/${name}.out`,
       error: `logs/${name}.err`,
@@ -242,19 +253,29 @@ function handoffProcessSpec(name: string, portEnv: string[], dependsOn?: string[
 export function makeHandoffProject(
   runtimeRoot: string,
   driver: SystemdSupervisorDriver,
-  handoff?: Parameters<typeof createSystemdSupervisor>[0]['targetBindingHandoff'],
+  handoff?: SystemdTargetBindingHandoff | null,
+  /** A readiness of the roles and the routes that serve them, for a release through the switch. */
+  served?: {
+    probe: NonNullable<SystemdProcessBinding['boot']>['probe'];
+    routes: ReadonlyArray<{ id: string; targetId: string }>;
+    singleInstance?: Partial<Record<'api' | 'worker' | 'web', SingleInstanceDeclaration>>;
+  },
 ) {
   const boot: SystemdProcessBinding['boot'] = {
     launcher: ENV_BIN,
     args: [],
     user: 'app',
     group: 'app',
-    probe: { kind: 'application-state', timeoutMs: 2_000 },
+    probe: served?.probe ?? { kind: 'application-state', timeoutMs: 2_000 },
   };
   const processes: Record<string, SystemdProcessBinding> = Object.fromEntries(
     PROCESS_NAMES.map((name) => [name, { unit: `${name}.service`, boot }]),
   );
-  return defineReleaseProject({
+  const supervisor =
+    handoff === undefined
+      ? createSystemdSupervisor({ driver, processes })
+      : createSystemdSupervisorWithHandoff({ driver, processes }, handoff);
+  return boundReleaseProject({
     ...portableProject,
     id: 'zero-downtime-systemd',
     runtimeRoot,
@@ -262,11 +283,7 @@ export function makeHandoffProject(
     runtimeErrorSignals: { errorLog: [], combinedLog: ['FATAL'] },
     environmentNames: { required: [], ports: ['API_PORT', 'WEB_PORT'], database: [] },
     observation: { enabled: true, deploymentId: 'primary', environment: 'production' },
-    processSupervisor: createSystemdSupervisor({
-      driver,
-      processes,
-      ...(handoff ? { targetBindingHandoff: handoff } : {}),
-    }),
+    processSupervisor: supervisor,
     runtimeManifest: {
       policy: {
         mode: 'production',
@@ -285,11 +302,12 @@ export function makeHandoffProject(
         resourceBudget: { memoryMb: 256, cpuPercent: 100 },
         operator: { app: 'zero-downtime-systemd', process: id },
       })),
+      ...(served ? { routes: served.routes.map((route) => ({ ...route })) } : {}),
     },
     processes: [
-      handoffProcessSpec('api', ['API_PORT']),
-      handoffProcessSpec('worker', []),
-      handoffProcessSpec('web', ['WEB_PORT'], ['api']),
+      handoffProcessSpec('api', ['API_PORT'], undefined, served?.singleInstance?.api),
+      handoffProcessSpec('worker', [], undefined, served?.singleInstance?.worker),
+      handoffProcessSpec('web', ['WEB_PORT'], ['api'], served?.singleInstance?.web),
     ],
     probes: [],
   });

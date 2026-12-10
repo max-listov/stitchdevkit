@@ -956,11 +956,6 @@ describe('host apps operator', () => {
     const operator = createHostAppsOperator({
       catalogFile,
       eventsFile,
-      pm2Controller: {
-        async restart() {
-          throw new Error('a systemd target must never be delegated to PM2');
-        },
-      },
       driver: driver(
         new Map([
           ['alpha-web.service', 'active'],
@@ -1645,6 +1640,7 @@ describe('host apps operator', () => {
     expect(
       await runHostAppsCli({
         noColor: null,
+        env: {},
         args: [],
         isTTY: true,
         term: 'xterm-256color',
@@ -1721,6 +1717,7 @@ describe('host apps operator', () => {
     const widths = [120, 20];
     await runHostAppsCli({
       noColor: null,
+      env: {},
       args: [],
       isTTY: true,
       term: 'xterm-256color',

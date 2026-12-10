@@ -12,7 +12,8 @@ import {
 } from '../src/node/update/verification.ts';
 import { proveCatalogReader } from '../src/read-only/catalog-reader-compatibility.ts';
 import { describeRunWorkloadFailure } from '../src/run/workload/errors.ts';
-import { configured, nodeUpdateTest, verified } from './fixtures/node-update-node.ts';
+import { nodeUpdateTest } from './fixtures/node-update-native-gate.ts';
+import { configured, verified } from './fixtures/node-update-node.ts';
 
 const tempRoot = temporaryRoots();
 

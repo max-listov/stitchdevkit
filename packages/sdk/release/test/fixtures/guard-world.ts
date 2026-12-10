@@ -2,11 +2,11 @@ import { mkdir } from 'node:fs/promises';
 import path from 'node:path';
 import { observeProcessInstance, type ProcessInstance } from 'stitchkit/process';
 import { temporaryRoots } from '../../../../../test/fixtures/temp-root.ts';
+import { readRunAdmissions } from '../../src/run/admission.ts';
 import {
   type RunAdmission,
-  readRunAdmissions,
   writeRunAdmissions,
-} from '../../src/run/admission.ts';
+} from '../../src/run/admission-registry.ts';
 import type { RunWorkloadManifest } from '../../src/run/workload/contract.ts';
 
 const roots = temporaryRoots();

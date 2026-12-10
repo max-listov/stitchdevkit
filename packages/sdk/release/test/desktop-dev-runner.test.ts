@@ -39,9 +39,9 @@ function makeStack(
     ownerCommandMatcher: /\/owner\.ts$/u,
     restartGate: { sealDirectory: path.join(root, 'data', 'restart-seals') },
     manager: {
-      kind: 'pm2',
-      name: 'studio-dev',
-      configFile: path.join(root, 'ecosystem.config.cjs'),
+      kind: 'launchd',
+      label: 'com.example.studio.dev',
+      plistPath: path.join(root, 'com.example.studio.dev.plist'),
     },
     ...overrides,
   });
@@ -337,7 +337,7 @@ describe('bundle-runner lifecycle, rollback, signal guard, and SIGKILL survival'
         `  productName: 'Studio Dev',`,
         '  ownerCommandMatcher: /owner/,',
         `  restartGate: { sealDirectory: ${JSON.stringify(path.join(root, 'seals'))} },`,
-        `  manager: { kind: 'pm2', name: 'sigkill-dev', configFile: ${JSON.stringify(path.join(root, 'eco.cjs'))} },`,
+        `  manager: { kind: 'launchd', label: 'com.example.sigkill.dev', plistPath: ${JSON.stringify(path.join(root, 'com.example.sigkill.dev.plist'))} },`,
         '});',
         `const appPid = ${fakeApp.pid};`,
         `const executable = ${JSON.stringify(path.join(macosDir, 'Studio Dev'))};`,

@@ -2,7 +2,7 @@
 export const DEFAULT_SIGNED_RELEASE_REPOSITORY = 'max-listov/stitchdevkit';
 
 export const DEVKIT_VERIFY_USAGE =
-  'Usage: devkit-verify [--help] [--gate | --trust-key <public-key.pem> | --signed-release [--release-key <public-key.pem>] [--repo <owner/name>] [--github-api-base <url>]] [consumer-root]';
+  'Usage: devkit verify [--help] [--json] [--gate | --trust-key <public-key.pem> | --signed-release [--release-key <public-key.pem>] [--repo <owner/name>] [--github-api-base <url>]] [consumer-root]';
 
 export type ParsedDevkitVerifyArgs =
   | { mode: 'help' }
@@ -38,6 +38,9 @@ export function parseDevkitVerifyArgs(args: readonly string[]): ParsedDevkitVeri
   for (let index = 0; index < args.length; index += 1) {
     const arg = args[index];
     if (arg === undefined) continue;
+    if (arg === '--json') {
+      continue;
+    }
     if (arg === '--gate') {
       if (gate) throw new Error(`Duplicate flag: --gate\n${DEVKIT_VERIFY_USAGE}`);
       gate = true;

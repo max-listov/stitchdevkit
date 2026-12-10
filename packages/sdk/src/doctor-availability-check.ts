@@ -12,10 +12,19 @@ import {
 import type { TargetBindingStrategy } from './release-availability.ts';
 import { inspectAvailabilityMeasurementPolicy } from './release-availability-policy.ts';
 
+/** A declared component build command extracted from the release project. */
+export interface OperationalBuildCommandSubject {
+  readonly id: string;
+  readonly executable?: string | undefined;
+  readonly args: readonly string[];
+  readonly cwd?: string | undefined;
+}
+
 /** Parsed operational policy fields read from a consumer release project module. */
 export interface OperationalPolicySubject {
   readonly supervisorId?: string | undefined;
   readonly processes?: readonly unknown[] | undefined;
+  readonly buildCommands?: readonly OperationalBuildCommandSubject[] | undefined;
   readonly hasAvailabilityMeasurement?: boolean | undefined;
   readonly availabilityMeasurementNotApplicable?: string | undefined;
   readonly targetBindingStrategy?: TargetBindingStrategy | undefined;
@@ -26,6 +35,77 @@ export interface OperationalPolicySubject {
         readonly versionStrategyKind?: string | null | undefined;
       }
     | undefined;
+}
+
+const PackageScriptsSchema = z
+  .object({
+    scripts: z.record(z.string(), z.string()).optional(),
+  })
+  .loose();
+
+/**
+ * Verifies every `bun run <script>` component build command in the exact `package.json` where it
+ * executes (`cwd`), so per-role builds are checked inside each role's package rather than the root.
+ */
+async function releaseBuildScriptsCheck(
+  root: string,
+  buildCommands: readonly OperationalBuildCommandSubject[],
+): Promise<DoctorCheck | null> {
+  const packageBuilds = buildCommands.flatMap((command) => {
+    const script = command.args[1];
+    if (
+      command.executable !== 'bun' ||
+      command.args[0] !== 'run' ||
+      script === undefined ||
+      script.length === 0
+    ) {
+      return [];
+    }
+    const packageDir =
+      command.cwd !== undefined && command.cwd !== '.' ? command.cwd : '.';
+    return [{ id: command.id, packageDir, script }];
+  });
+  if (packageBuilds.length === 0) return null;
+  const manifestCache = new Map<string, Record<string, string> | null>();
+  const failures: string[] = [];
+  const verified: string[] = [];
+  for (const build of packageBuilds) {
+    const manifestRelative =
+      build.packageDir === '.' ? 'package.json' : `${build.packageDir}/package.json`;
+    let scripts = manifestCache.get(manifestRelative);
+    if (scripts === undefined) {
+      const raw = await readBoundedRegularFileOrNull(path.join(root, manifestRelative));
+      const parsed =
+        raw === null ? null : PackageScriptsSchema.safeParse(parseJsonOrNull(raw));
+      scripts = parsed?.success ? (parsed.data.scripts ?? {}) : null;
+      manifestCache.set(manifestRelative, scripts);
+    }
+    if (scripts === null) {
+      failures.push(
+        `${build.id}: ${manifestRelative} is missing or unreadable (required for "${build.script}")`,
+      );
+      continue;
+    }
+    if (!scripts[build.script]) {
+      failures.push(`${build.id}: ${manifestRelative} has no "${build.script}" script`);
+      continue;
+    }
+    verified.push(`${build.id} -> ${manifestRelative}#${build.script}`);
+  }
+  if (failures.length > 0) {
+    return {
+      id: 'release-build-scripts',
+      status: 'failed',
+      blocking: true,
+      detail: failures.join('; '),
+    };
+  }
+  return {
+    id: 'release-build-scripts',
+    status: 'passed',
+    blocking: false,
+    detail: `declared build scripts exist in the package where they run (${verified.join(', ')})`,
+  };
 }
 
 /**
@@ -126,6 +206,10 @@ export async function operationalPolicyChecks(
       })
     : null;
   if (nextjsCheck) checks.push(nextjsCheck);
+  if (subject.buildCommands !== undefined && subject.buildCommands.length > 0) {
+    const buildCheck = await releaseBuildScriptsCheck(root, subject.buildCommands);
+    if (buildCheck) checks.push(buildCheck);
+  }
   if (subject.productUnit?.kind === 'application') {
     checks.push(
       await applicationVersioningCheck({

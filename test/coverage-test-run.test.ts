@@ -241,10 +241,10 @@ test('the run has the default workers outside a budget, and an operator names a 
     );
 });
 
-test('inside a node budget the run has workers for most of the cores it may use, and the rest stay for their children', () => {
-  expect(testWorkers({}, held(1200))).toBe(10);
-  expect(testWorkers({}, held(1000))).toBe(8);
-  expect(testWorkers({}, held(400))).toBe(3);
+test('inside a node budget the run has one worker per core it may use', () => {
+  expect(testWorkers({}, held(1200))).toBe(12);
+  expect(testWorkers({}, held(1000))).toBe(10);
+  expect(testWorkers({}, held(400))).toBe(4);
   expect(testWorkers({}, held(50))).toBe(1);
   expect(testWorkers({}, held(10_000))).toBe(32);
   // The operator's count for one command still wins over the node's number.
@@ -256,14 +256,14 @@ test('the native and installed lanes split one run budget and an override only l
     laneWorkers('native', {}, held(cpuPercent)),
     laneWorkers('installed', {}, held(cpuPercent)),
   ];
-  /* Four workers for three cores, three eighths of them native. */
-  expect(split(1200)).toEqual([6, 10]);
-  expect(split(600)).toEqual([3, 5]);
-  expect(split(400)).toEqual([2, 3]);
+  /* Seven workers for six cores, half of them native (7 native, 7 installed on 12 cores — below the 8-worker systemd threshold). */
+  expect(split(1200)).toEqual([7, 7]);
+  expect(split(600)).toEqual([4, 3]);
+  expect(split(400)).toEqual([3, 2]);
   expect(split(100)).toEqual([1, 1]);
   /* Outside a node budget the lanes split the default worker count, as the suite takes it. */
   expect([laneWorkers('native', {}, null), laneWorkers('installed', {}, null)]).toEqual([
-    3, 5,
+    4, 4,
   ]);
   const named = { [TEST_WORKERS_ENVIRONMENT]: '6' };
   expect(laneWorkers('native', named, held(1200))).toBe(6);

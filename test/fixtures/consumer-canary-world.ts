@@ -35,14 +35,13 @@ export async function createCanaryWorld(input: {
   upgrade: boolean;
 }): Promise<CanaryWorld> {
   const temporaryRoot = await input.tempRoot('stitchdevkit-canary-');
-  const [suiteManifestPath, historicalSuiteManifestPath, upgradeSuiteManifestPath] =
-    await Promise.all([
-      packSuite(path.join(temporaryRoot, 'wave-0.235.0'), '0.235.0'),
-      packSuite(path.join(temporaryRoot, 'wave-0.234.0'), '0.234.0'),
-      input.upgrade
-        ? packSuite(path.join(temporaryRoot, 'wave-0.235.1'), '0.235.1')
-        : Promise.resolve(''),
-    ]);
+  const [suiteManifestPath, historicalSuiteManifestPath] = await Promise.all([
+    packSuite(path.join(temporaryRoot, 'wave-0.235.0'), '0.235.0'),
+    packSuite(path.join(temporaryRoot, 'wave-0.234.0'), '0.234.0'),
+  ]);
+  const upgradeSuiteManifestPath = input.upgrade
+    ? await packSuite(path.join(temporaryRoot, 'wave-0.235.1'), '0.235.1')
+    : '';
   const origin = await createTestOrigin({
     root: await input.tempRoot('devkit-canary-origin-'),
   });

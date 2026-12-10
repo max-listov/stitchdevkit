@@ -2,34 +2,24 @@ import { describe, expect, test } from 'bun:test';
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
-import { pm2Launch } from '../src/adapters/pm2-launch.ts';
 import { defineReleaseDeployConfig } from '../src/contract/deploy-config.ts';
+import { adoptManagedApplicationRelease } from '../src/managed-application/managed-application-adopt.ts';
 import { inspectManagedApplicationFirstHost } from '../src/managed-application/managed-application-first-host.ts';
-import {
-  adoptManagedApplicationRelease,
-  type DefineManagedApplicationReleaseInput,
-  defineManagedApplicationRelease,
-} from '../src/managed-application/managed-application-release.ts';
 import {
   bunApiRole,
   nextAppRole,
   telegramBotRole,
 } from '../src/managed-application/role-presets.ts';
 import { planComponentRelease } from '../src/plan/component-plan.ts';
-import { createRuntimeGeneration } from '../src/runtime/generation.ts';
 import { createRevisionBoundSystemdUnits } from '../src/supervisor/systemd-boot-binding.ts';
+import {
+  type BoundManagedApplicationReleaseInput,
+  boundManagedApplicationRelease,
+} from './fixtures/bound-release-project.ts';
 
 const tempRoot = temporaryRoots();
-const SCRIPTS = { check: 'check', test: 'test', lifecycle: 'lifecycle', build: 'build' };
-const PM2: Extract<
-  DefineManagedApplicationReleaseInput['application']['runtime'],
-  { mode: 'pm2' }
-> = { mode: 'pm2', runtimeRoot: '/srv/shop', environmentFile: '/etc/shop/prod.env' };
-const SYSTEMD: Extract<
-  DefineManagedApplicationReleaseInput['application']['runtime'],
-  { mode: 'systemd' }
-> = {
-  mode: 'systemd',
+const SCRIPTS = { check: 'check', test: 'test', lifecycle: 'lifecycle' };
+const SYSTEMD: BoundManagedApplicationReleaseInput['application']['runtime'] = {
   runtimeRoot: '/srv/shop',
   environmentFile: '/etc/shop/prod.env',
   launcher: '/usr/local/bin/bun',
@@ -38,10 +28,10 @@ const SYSTEMD: Extract<
 };
 
 function defineApp(
-  app: Partial<DefineManagedApplicationReleaseInput['application']> &
-    Pick<DefineManagedApplicationReleaseInput['application'], 'id' | 'runtime'>,
+  app: Partial<BoundManagedApplicationReleaseInput['application']> &
+    Pick<BoundManagedApplicationReleaseInput['application'], 'id' | 'runtime'>,
 ) {
-  return defineManagedApplicationRelease({
+  return boundManagedApplicationRelease({
     application: {
       scripts: SCRIPTS,
       resourceBudget: { memoryMb: 512, cpuPercent: 100 },
@@ -68,16 +58,16 @@ async function writeJson(file: string, data: Record<string, unknown>) {
 }
 
 describe('compositional role presets and multi-component managed releases', () => {
-  test('two-process Bun API + Next.js app works in PM2 without ecosystem.config.cjs and in systemd with After=', async () => {
-    const pm2 = defineApp({
+  test('two-process Bun API + Next.js app works in systemd with After=', async () => {
+    const sysd = defineApp({
       id: 'shop',
-      runtime: PM2,
+      runtime: SYSTEMD,
       roles: [
         bunApiRole({
           id: 'backend',
           dir: 'apps/backend',
-          port: 4_001,
           portEnvironmentName: 'API_PORT',
+          unit: 'shop-backend.service',
           interpreter: '/usr/local/bin/bun',
           args: ['--smol'],
           environment: { NODE_ENV: 'production' },
@@ -85,81 +75,67 @@ describe('compositional role presets and multi-component managed releases', () =
         nextAppRole({
           id: 'frontend',
           dir: 'apps/frontend',
-          port: 3_001,
           portEnvironmentName: 'PORT',
-          mode: 'pm2',
+          unit: 'shop-frontend.service',
           interpreter: '/usr/bin/node',
           dependsOn: ['backend'],
         }),
       ],
     });
-    const byName = new Map(pm2.project.processes.map((p) => [p.name, p]));
+    const byName = new Map(sysd.project.processes.map((p) => [p.name, p]));
     expect(byName.get('shop-backend')).toMatchObject({
       cwd: 'apps/backend',
       executable: 'apps/backend/dist/index.js',
       outputs: ['apps/backend/dist'],
       portEnv: ['API_PORT'],
-      interpreter: '/usr/local/bin/bun',
-      args: ['--smol'],
       environment: { NODE_ENV: 'production' },
     });
     expect(byName.get('shop-frontend')).toMatchObject({
       cwd: 'apps/frontend',
       executable: 'apps/frontend/node_modules/.bin/next',
-      args: ['start'],
       outputs: ['apps/frontend/.next'],
       portEnv: ['PORT'],
-      interpreter: '/usr/bin/node',
       dependsOn: ['shop-backend'],
       runtimeStatePaths: [
         'apps/frontend/.next/cache',
         'apps/frontend/.next/server/route-cache',
       ],
-      stopExitPolicy: { kind: 'signal-exit-code', codes: [130, 143] },
-      stopTimeoutMs: 40_000,
     });
-    expect(pm2.project.availabilityMeasurementNotApplicable).toBeUndefined();
-    expect(pm2.componentGraph.universalProbes).toEqual([
+    const sysdBindings = sysd.project.processSupervisor.runtimeBindings;
+    expect(sysdBindings?.kind).toBe('systemd');
+    if (sysdBindings?.kind !== 'systemd') throw new Error('expected systemd bindings');
+    expect(sysdBindings.processes['shop-backend']?.boot).toMatchObject({
+      launcher: '/usr/local/bin/bun',
+      args: ['--smol'],
+    });
+    expect(sysdBindings.processes['shop-frontend']?.boot).toMatchObject({
+      launcher: '/usr/bin/node',
+      args: ['start'],
+    });
+    expect(sysd.project.availabilityMeasurementNotApplicable).toBeUndefined();
+    expect(sysd.componentGraph.universalProbes).toEqual([
       'backend-readiness',
       'frontend-readiness',
     ]);
-    const gen = createRuntimeGeneration(
-      {
-        project: pm2.project,
-        sha: 'a'.repeat(40),
-        releaseRoot: '/srv/shop/releases/a',
-        currentLink: '/srv/shop/current',
-        stateRoot: '/srv/shop/state',
-      },
-      'shop-frontend',
-    );
-    expect(pm2Launch(gen.boot)).toEqual({
-      script: '/usr/bin/node',
-      args: ['/srv/shop/releases/a/apps/frontend/node_modules/.bin/next', 'start'],
-      interpreter: 'none',
-      interpreterArgs: [],
-    });
     const standaloneNext = nextAppRole({
       id: 'frontend',
       dir: 'apps/frontend',
-      port: 3_001,
       portEnvironmentName: 'PORT',
-      mode: 'pm2',
       standalone: true,
     });
     expect(standaloneNext.entrypoint).toBe('apps/frontend/.next/standalone/server.js');
     expect(standaloneNext.args).toBeUndefined();
     expect(() =>
       defineReleaseDeployConfig({
-        project: pm2.project,
+        project: sysd.project,
         projectRoot: '/srv/checkout',
         artifactRoot: '/srv/checkout/.release-artifacts',
         runnerEntrypoint: '/srv/checkout/scripts/release/runner.ts',
-        componentGraph: pm2.componentGraph,
+        componentGraph: sysd.componentGraph,
       }),
     ).not.toThrow();
     const hostCheck = await inspectManagedApplicationFirstHost({
-      release: pm2,
+      release: sysd,
       driver: {
         observePath: async (t) => ({
           kind: t.endsWith('.env') || t.endsWith('.json') ? 'file' : 'directory',
@@ -173,32 +149,6 @@ describe('compositional role presets and multi-component managed releases', () =
     });
     expect(hostCheck.status).toBe('ready');
 
-    const sysd = defineApp({
-      id: 'shop',
-      runtime: SYSTEMD,
-      roles: [
-        bunApiRole({
-          id: 'backend',
-          dir: 'apps/backend',
-          port: 4_001,
-          portEnvironmentName: 'API_PORT',
-          unit: 'shop-backend.service',
-        }),
-        nextAppRole({
-          id: 'frontend',
-          dir: 'apps/frontend',
-          port: 3_001,
-          portEnvironmentName: 'PORT',
-          mode: 'systemd',
-          unit: 'shop-frontend.service',
-          interpreter: '/usr/bin/node',
-          dependsOn: ['backend'],
-        }),
-      ],
-    });
-    expect(
-      sysd.project.processes.find((p) => p.name === 'shop-frontend')?.stopExitPolicy,
-    ).toBeUndefined();
     const sha = 'b'.repeat(40);
     const unit = createRevisionBoundSystemdUnits({
       project: sysd.project,
@@ -224,13 +174,13 @@ describe('compositional role presets and multi-component managed releases', () =
       scripts: { build: 'true', check: 'true' },
     });
     await expect(
-      adoptManagedApplicationRelease({ release: pm2, projectRoot: repoRoot }),
+      adoptManagedApplicationRelease({ release: sysd, projectRoot: repoRoot }),
     ).rejects.toThrow('Managed application runtime package script is missing: test');
     await writeJson(path.join(repoRoot, 'apps/frontend/package.json'), {
       scripts: okScripts,
     });
     expect(
-      (await adoptManagedApplicationRelease({ release: pm2, projectRoot: repoRoot }))
+      (await adoptManagedApplicationRelease({ release: sysd, projectRoot: repoRoot }))
         .applicationId,
     ).toBe('shop');
   });
@@ -238,7 +188,7 @@ describe('compositional role presets and multi-component managed releases', () =
   test('selective componentGraph isolates frontend, backend and shared parts with positive and negative controls', () => {
     const rel = defineApp({
       id: 'shop',
-      runtime: PM2,
+      runtime: SYSTEMD,
       parts: [
         {
           id: 'shared',
@@ -251,16 +201,15 @@ describe('compositional role presets and multi-component managed releases', () =
         bunApiRole({
           id: 'backend',
           dir: 'apps/backend',
-          port: 4_001,
+          unit: 'shop-backend.service',
           portEnvironmentName: 'API_PORT',
           componentDependencies: ['shared'],
         }),
         nextAppRole({
           id: 'frontend',
           dir: 'apps/frontend',
-          port: 3_001,
+          unit: 'shop-frontend.service',
           portEnvironmentName: 'PORT',
-          mode: 'pm2',
         }),
       ],
     });
@@ -302,49 +251,33 @@ describe('compositional role presets and multi-component managed releases', () =
     });
   });
 
-  test('refuses port args, systemd stopExitPolicy, mixed boundaries and invalid telegramBotRole', () => {
+  test('refuses port args, mixed boundaries and invalid telegramBotRole', () => {
     expect(() =>
       nextAppRole({
         id: 'frontend',
         dir: 'apps/frontend',
-        port: 3_000,
         args: ['-p', '3000'],
       }),
     ).toThrow('cannot pass port arguments');
-    expect(() =>
-      nextAppRole({
-        id: 'frontend',
-        dir: 'apps/frontend',
-        port: 3_000,
-        mode: 'systemd',
-        stopExitPolicy: { kind: 'signal-exit-code', codes: [143] },
-      }),
-    ).toThrow('cannot declare stopExitPolicy under systemd');
-    expect(() =>
-      defineApp({
-        id: 'bad',
-        runtime: SYSTEMD,
-        roles: [
-          nextAppRole({
-            id: 'frontend',
-            dir: 'apps/frontend',
-            port: 3_000,
-            mode: 'pm2',
-            unit: 'bad-frontend.service',
-          }),
-        ],
-      }),
-    ).toThrow('declares stopExitPolicy');
     expect(() =>
       defineApp({
         id: 'mixed',
         entrypoint: 'apps/backend/dist/index.js',
         inputs: ['apps/**'],
         outputs: ['apps/backend/dist', 'apps/frontend/.next'],
-        runtime: PM2,
+        runtime: SYSTEMD,
         roles: [
-          bunApiRole({ id: 'backend', dir: 'apps/backend', port: 4_000 }),
-          { id: 'worker', entrypoint: 'apps/frontend/.next/worker.js' },
+          bunApiRole({
+            id: 'backend',
+            dir: 'apps/backend',
+            unit: 'mixed-backend.service',
+          }),
+          {
+            id: 'worker',
+            entrypoint: 'apps/frontend/.next/worker.js',
+            unit: 'mixed-worker.service',
+            readiness: { kind: 'application-state', timeoutMs: 10_000 },
+          },
         ],
       }),
     ).toThrow(
@@ -363,23 +296,7 @@ describe('compositional role presets and multi-component managed releases', () =
     ).toThrow('accepts apiRoot or apiRootEnv, not both');
   });
 
-  test('standalone telegramBotRole wires createTelegramProbe in PM2 and systemd with availabilityMeasurementNotApplicable', () => {
-    const pm2Bot = telegramBotRole({
-      id: 'bot',
-      tokenEnv: 'BOT_TOKEN',
-      apiRootEnv: 'TELEGRAM_API_ROOT',
-      mode: 'pm2',
-    });
-    expect(pm2Bot.readiness).toBeUndefined();
-    const pm2 = defineApp({ id: 'echo-bot', runtime: PM2, roles: [pm2Bot] });
-    expect(pm2.project.probes.map((p) => p.id)).toEqual(['bot-readiness']);
-    expect(pm2.project.managedApplicationRuntime?.readinessProbeId).toBe('bot-readiness');
-    expect(pm2.project.availabilityMeasurementNotApplicable).toBeDefined();
-    expect(pm2.project.processes[0]?.stopExitPolicy).toEqual({
-      kind: 'signal-exit-code',
-      codes: [130, 143],
-    });
-
+  test('standalone telegramBotRole wires createTelegramProbe under systemd with availabilityMeasurementNotApplicable', () => {
     const sysd = defineApp({
       id: 'echo-bot',
       runtime: {
@@ -392,24 +309,26 @@ describe('compositional role presets and multi-component managed releases', () =
           id: 'bot',
           tokenEnv: 'BOT_TOKEN',
           apiRoot: 'https://bot-api.example.invalid',
-          mode: 'systemd',
           unit: 'echo-bot.service',
         }),
       ],
     });
-    expect(sysd.project.processes[0]?.stopExitPolicy).toBeUndefined();
     expect(sysd.project.probes.map((p) => p.id)).toEqual(['bot-readiness']);
+    expect(sysd.project.managedApplicationRuntime?.readinessProbeId).toBe(
+      'bot-readiness',
+    );
     expect(sysd.project.availabilityMeasurementNotApplicable).toBeDefined();
 
     const withState = defineApp({
       id: 'echo-bot',
       stateExporter: 'stitchkit-application-snapshot/v1',
-      runtime: PM2,
+      runtime: SYSTEMD,
       roles: [
         telegramBotRole({
           id: 'bot',
           tokenEnv: 'BOT_TOKEN',
           apiRootEnv: 'TELEGRAM_API_ROOT',
+          unit: 'echo-bot.service',
           readiness: { kind: 'application-state', timeoutMs: 10_000 },
         }),
       ],
@@ -419,9 +338,15 @@ describe('compositional role presets and multi-component managed releases', () =
       'bot-telegram',
     ]);
 
+    const botRole = telegramBotRole({
+      id: 'bot',
+      tokenEnv: 'BOT_TOKEN',
+      apiRootEnv: 'TELEGRAM_API_ROOT',
+      unit: 'echo-bot.service',
+    });
     const botWithServedStaticPart = defineApp({
       id: 'echo-bot',
-      runtime: PM2,
+      runtime: SYSTEMD,
       parts: [
         {
           id: 'landing',
@@ -431,7 +356,7 @@ describe('compositional role presets and multi-component managed releases', () =
           serving: { root: 'apps/landing/dist' },
         },
       ],
-      roles: [pm2Bot],
+      roles: [botRole],
     });
     expect(
       botWithServedStaticPart.project.availabilityMeasurementNotApplicable,
@@ -439,7 +364,7 @@ describe('compositional role presets and multi-component managed releases', () =
 
     const botWithUnservedLibraryPart = defineApp({
       id: 'echo-bot',
-      runtime: PM2,
+      runtime: SYSTEMD,
       parts: [
         {
           id: 'shared',
@@ -448,7 +373,7 @@ describe('compositional role presets and multi-component managed releases', () =
           scripts: { build: 'build:shared' },
         },
       ],
-      roles: [pm2Bot],
+      roles: [botRole],
     });
     expect(
       botWithUnservedLibraryPart.project.availabilityMeasurementNotApplicable,

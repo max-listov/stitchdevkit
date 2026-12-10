@@ -2,7 +2,6 @@ import { expect, test } from 'bun:test';
 import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
-import { defineReleaseProject } from '../src/contract/project.ts';
 import {
   runStageCommand,
   STAGE_OUTPUT_MAX_BYTES,
@@ -10,6 +9,7 @@ import {
 } from '../src/engine/command.ts';
 import { ComponentReleasePlanSchema } from '../src/plan/component-plan-contract.ts';
 import { executeDirectSourceGateRun } from '../src/transports/direct-gate-evidence.ts';
+import { boundReleaseProject } from './fixtures/bound-release-project.ts';
 import { createLoopbackDeployFixture } from './fixtures/loopback-host.ts';
 
 const tempRoot = temporaryRoots();
@@ -44,7 +44,7 @@ test('the second release finds the tool cache the first one left; a changed key 
   const stateRoot = path.join(await tempRoot('devkit-source-gate-cache-'), 'state');
   const verdicts = path.join(await tempRoot('devkit-source-gate-verdicts-'), 'verdicts');
   await writeFile(verdicts, '');
-  const project = defineReleaseProject({
+  const project = boundReleaseProject({
     ...fixture.config.project,
     stateDirectories: [...fixture.config.project.stateDirectories, 'gate-cache'],
     commands: {
@@ -107,7 +107,8 @@ test('the second release finds the tool cache the first one left; a changed key 
       projectRoot: fixture.projectRoot,
       sha,
       plan: planOf(kind),
-      gateCacheStateRoot: stateRoot,
+      stateRoot,
+      runId: 'fixture-run',
     });
     return run?.timing.operations?.find(
       (operation) => operation.id === 'gate-cache-restore',

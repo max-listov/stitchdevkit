@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import type { ReleaseProbe } from '../contract/adapters.ts';
+import { KebabIdentifierSchema } from '../contract/primitives.ts';
 import { releaseProbeDependencyClosure } from '../release/probe-selection.ts';
 import { componentDatabaseImpact } from './component-database-impact.ts';
 import {
@@ -13,7 +14,6 @@ import {
 } from './component-selection.ts';
 import { matchesReleasePath } from './release-path-pattern.ts';
 
-const IdentifierSchema = z.string().regex(/^[a-z0-9-]+$/);
 const ReleaseGatePhaseSchema = z.enum(['prepare', 'validate']);
 /**
  * What a gate needs to exist before its verdict means anything.
@@ -32,12 +32,18 @@ const ReleaseGatePhaseSchema = z.enum(['prepare', 'validate']);
  * skipped gate is the same defect as evidence claiming a run that did not
  * happen.
  */
-const GateReadsSchema = z.enum(['database']);
+/**
+ * What a gate reads beyond its tree and toolchain. `database`: the target's database, so it runs
+ * once that database is prepared. `network`: a service, an external database or a registry it
+ * reaches at run time, so a green run of it stands for that run only and is never counted for
+ * another release of the same tree.
+ */
+export const GateReadsSchema = z.enum(['database', 'network']);
 
 export const ReleaseGateDefinitionSchema = z
   .object({
     phase: ReleaseGatePhaseSchema,
-    dependsOn: z.array(IdentifierSchema),
+    dependsOn: z.array(KebabIdentifierSchema),
     deferrable: z.boolean().optional(),
     /**
      * Where the gate's inputs exist.
@@ -72,7 +78,7 @@ export const ReleaseGateDefinitionSchema = z
     }
   });
 export const ReleaseBuildDefinitionSchema = z.object({
-  dependsOn: z.array(IdentifierSchema).default([]),
+  dependsOn: z.array(KebabIdentifierSchema).default([]),
 });
 
 const OutputPathSchema = z
@@ -84,11 +90,11 @@ const OutputPathSchema = z
   );
 
 const ReleaseComponentSchema = z.object({
-  id: IdentifierSchema,
+  id: KebabIdentifierSchema,
   publication: ComponentPublicationSchema.optional(),
   runtimeInputs: z.array(z.string().min(1)).optional(),
   inputs: z.array(z.string().min(1)).min(1),
-  dependencies: z.array(IdentifierSchema).default([]),
+  dependencies: z.array(KebabIdentifierSchema).default([]),
   gates: z.array(z.string().min(1)).default([]),
   builds: z.array(z.string().min(1)).default([]),
   outputs: z.array(OutputPathSchema).default([]),
@@ -189,7 +195,7 @@ export function batchReleaseGates(
 ): string[][] {
   const definitions = Object.fromEntries(
     Object.entries(definitionsInput).map(([id, definition]) => [
-      IdentifierSchema.parse(id),
+      KebabIdentifierSchema.parse(id),
       ReleaseGateDefinitionSchema.parse(definition),
     ]),
   );
@@ -254,7 +260,7 @@ export function batchReleaseBuilds(
 ): string[][] {
   const definitions = Object.fromEntries(
     Object.entries(definitionsInput).map(([id, definition]) => [
-      IdentifierSchema.parse(id),
+      KebabIdentifierSchema.parse(id),
       ReleaseBuildDefinitionSchema.parse(definition),
     ]),
   );

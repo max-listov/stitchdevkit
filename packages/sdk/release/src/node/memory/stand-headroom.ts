@@ -7,7 +7,6 @@ import { orNullWhenAbsent } from '../../../../src/fs-presence.ts';
 import {
   declaredPausableStands,
   type ReleaseMemory,
-  releaseMemoryStandKinds,
 } from '../policy/release-memory-contract.ts';
 import { readPauseHistory } from './pause-history.ts';
 import {
@@ -20,7 +19,6 @@ import {
   readPauseContext,
   readReleaseMemoryPauseOrNull,
   removePauseContext,
-  standKindOf,
   writePause,
   writePauseContext,
 } from './pause-records.ts';
@@ -30,21 +28,11 @@ import {
 } from './pause-restore.ts';
 import {
   settleReturnedStands,
-  standsPm2Holds,
+  standsSystemdHolds,
   sweepOrphanedPauseContexts,
 } from './pause-settle.ts';
-import {
-  type PausingProcess,
-  type Pm2Control,
-  RETURN_SETTLE_MS,
-  systemPm2,
-} from './stand-pause.ts';
-import {
-  bindStandControl,
-  type ReleaseMemoryStandKind,
-  type SystemdStandControl,
-  systemSystemd,
-} from './systemd-stand-control.ts';
+import { type PausingProcess, RETURN_SETTLE_MS } from './stand-pause.ts';
+import { type SystemdStandControl, systemSystemd } from './systemd-stand-control.ts';
 
 /**
  * How long after starting a returned development stand it is still considered warming up.
@@ -69,50 +57,49 @@ export interface PreparedHeadroomStands {
 }
 
 async function stoppedHeldSet(
-  control: Pick<Pm2Control, 'online' | 'held'>,
+  control: Pick<SystemdStandControl, 'online' | 'held'>,
   names: readonly string[],
 ): Promise<Set<string>> {
   if (names.length === 0) return new Set();
   const alreadyOnline = new Set(await control.online(names));
   const notOnline = names.filter((name) => !alreadyOnline.has(name));
-  const { present } = await standsPm2Holds(control, notOnline);
+  const { present } = await standsSystemdHolds(control, notOnline);
   return new Set(present);
 }
 
-async function adoptOrphanPauses(input: {
-  orphans: ReadonlyArray<{ record: string; pause: ReleaseMemoryPause }>;
+type OrphanPause = { record: string; pause: ReleaseMemoryPause };
+
+interface OrphanAdoptionInput {
+  orphans: readonly OrphanPause[];
   pausableOrder: readonly string[];
-  pausableKindByName: ReadonlyMap<string, ReleaseMemoryStandKind>;
+  pausableSet: ReadonlySet<string>;
   reasonByName: ReadonlyMap<string, string>;
-  memoryKinds: Readonly<Record<string, ReleaseMemoryStandKind>>;
   records: string;
-  pm2: Pm2Control;
   systemd: SystemdStandControl;
   report: (line: string) => void;
   runContext?: ReleaseMemoryPauseRunContext;
   nowMs: number;
   isDisarmed: () => boolean;
-}): Promise<{
+}
+
+interface ClassifiedOrphanPauses {
   adopted: string[];
-  restoreAdopted: (options?: ReleaseMemoryPauseRestoreOptions) => Promise<void>;
-  recentlyReturned: string[];
-}> {
-  const orphanPm2Names = new Set<string>();
-  const orphanSystemdNames = new Set<string>();
+  adoptedFromPids: ReadonlySet<number>;
+  perOrphanNonAdoptable: Array<{ orphan: OrphanPause; nonAdoptable: string[] }>;
+}
+
+/** Which orphaned stands this run can take over as they stand, and which must be recovered. Writes nothing. */
+async function classifyOrphanPauses(
+  input: OrphanAdoptionInput,
+): Promise<ClassifiedOrphanPauses> {
+  const orphanUnits = new Set<string>();
   for (const orphan of input.orphans) {
     for (const stand of orphan.pause.stands) {
-      if (standKindOf(orphan.pause.standKinds, stand) === 'systemd') {
-        orphanSystemdNames.add(stand);
-      } else {
-        orphanPm2Names.add(stand);
-      }
+      orphanUnits.add(stand);
     }
   }
 
-  const pm2StoppedAndHeld = await stoppedHeldSet(input.pm2, [...orphanPm2Names]);
-  const systemdStoppedAndHeld = await stoppedHeldSet(input.systemd, [
-    ...orphanSystemdNames,
-  ]);
+  const stoppedAndHeld = await stoppedHeldSet(input.systemd, [...orphanUnits]);
 
   const adoptedSet = new Set<string>();
   const adoptedFromPids = new Set<number>();
@@ -124,13 +111,7 @@ async function adoptOrphanPauses(input: {
   for (const orphan of input.orphans) {
     const nonAdoptable: string[] = [];
     for (const stand of orphan.pause.stands) {
-      const orphanKind = standKindOf(orphan.pause.standKinds, stand);
-      const declaredKind = input.pausableKindByName.get(stand);
-      const isStoppedAndHeld =
-        orphanKind === 'systemd'
-          ? systemdStoppedAndHeld.has(stand)
-          : pm2StoppedAndHeld.has(stand);
-      if (declaredKind !== undefined && declaredKind === orphanKind && isStoppedAndHeld) {
+      if (input.pausableSet.has(stand) && stoppedAndHeld.has(stand)) {
         adoptedSet.add(stand);
         adoptedFromPids.add(orphan.pause.pid);
       } else {
@@ -141,80 +122,92 @@ async function adoptOrphanPauses(input: {
   }
 
   const adopted = input.pausableOrder.filter((name) => adoptedSet.has(name));
-  let restoreAdopted: (options?: ReleaseMemoryPauseRestoreOptions) => Promise<void> =
-    async () => {};
-  let ownContext: ReleaseMemoryPauseContext | null = null;
+  return { adopted, adoptedFromPids, perOrphanNonAdoptable };
+}
+
+/**
+ * Writes this process's record holding the adopted stands, and returns the restore that gives them
+ * back. From the moment the record is written the caller owns the return: every later step of the
+ * preparation runs inside the one `try` that returns the adopted stands when it fails.
+ */
+async function writeAdoptedPause(
+  input: OrphanAdoptionInput,
+  adopted: readonly string[],
+  adoptedFromPids: ReadonlySet<number>,
+): Promise<{
+  restoreAdopted: (options?: ReleaseMemoryPauseRestoreOptions) => Promise<void>;
+  ownContext: ReleaseMemoryPauseContext;
+}> {
   const ownRecord = path.join(input.records, `${process.pid}.json`);
-
-  if (adopted.length > 0) {
-    const own = await observeProcessInstance(process.pid);
-    if (own.state !== 'observed') {
-      throw new Error('release-memory-owner-unobservable', { cause: own.cause });
-    }
-    const mode = process.platform === 'linux' ? 0o2770 : 0o750;
-    await mkdirExactMode(input.records, { mode, recursive: true });
-    const pausedAt = new Date(input.nowMs).toISOString();
-    const reasons: Record<string, string> = {};
-    for (const stand of adopted) {
-      const reason = input.reasonByName.get(stand);
-      if (reason !== undefined) reasons[stand] = reason;
-    }
-    const standKinds = buildStandKindsForStands(adopted, input.memoryKinds);
-    const ownPause: ReleaseMemoryPause = {
-      schema: 'release-memory-pause/v1',
-      pid: process.pid,
-      process: own.instance,
-      stands: [...adopted],
-      ...(standKinds === undefined ? {} : { standKinds }),
-      pausedAt,
-    };
-    ownContext = {
-      schema: 'release-memory-pause-context/v1',
-      pid: process.pid,
-      process: own.instance,
-      pausedAt,
-      admissionId: input.runContext?.admissionId ?? null,
-      label: input.runContext?.label ?? null,
-      project: input.runContext?.project ?? null,
-      kind: input.runContext?.kind ?? null,
-      reasons,
-    };
-    /* Write the successor hold before clearing any dead owner's file so a crash never strands stands. */
-    await writePauseContext(input.records, ownContext);
-    await writePause(ownRecord, ownPause);
-
-    let settled: Promise<void> | undefined;
-    const contextSnapshot = ownContext;
-    restoreAdopted = (options?: ReleaseMemoryPauseRestoreOptions) => {
-      if (input.isDisarmed()) return Promise.resolve();
-      if (settled) return settled;
-      settled = restoreOrRecoverPausedStands({
-        mode: 'restore',
-        records: input.records,
-        record: ownRecord,
-        pause: ownPause,
-        context: contextSnapshot,
-        control: bindStandControl({
-          pm2: input.pm2,
-          systemd: input.systemd,
-          standKinds: ownPause.standKinds,
-        }),
-        report: input.report,
-        interrupted: Boolean(options?.interrupted),
-        detail: options?.detail ?? null,
-      }).then(() => {});
-      return settled;
-    };
-
-    const deadOwners = [...adoptedFromPids].sort((a, b) => a - b).join(', ');
-    input.report(
-      `→ release memory: adopted paused stand(s) ${adopted.join(', ')} from exited process ${deadOwners} without restarting them`,
-    );
+  const own = await observeProcessInstance(process.pid);
+  if (own.state !== 'observed') {
+    throw new Error('release-memory-owner-unobservable', { cause: own.cause });
   }
+  const mode = process.platform === 'linux' ? 0o2770 : 0o750;
+  await mkdirExactMode(input.records, { mode, recursive: true });
+  const pausedAt = new Date(input.nowMs).toISOString();
+  const reasons: Record<string, string> = {};
+  for (const stand of adopted) {
+    const reason = input.reasonByName.get(stand);
+    if (reason !== undefined) reasons[stand] = reason;
+  }
+  const ownPause: ReleaseMemoryPause = {
+    schema: 'release-memory-pause/v1',
+    pid: process.pid,
+    process: own.instance,
+    stands: [...adopted],
+    standKinds: buildStandKindsForStands(adopted),
+    pausedAt,
+  };
+  const ownContext: ReleaseMemoryPauseContext = {
+    schema: 'release-memory-pause-context/v1',
+    pid: process.pid,
+    process: own.instance,
+    pausedAt,
+    admissionId: input.runContext?.admissionId ?? null,
+    label: input.runContext?.label ?? null,
+    project: input.runContext?.project ?? null,
+    kind: input.runContext?.kind ?? null,
+    reasons,
+  };
+  /* Write the successor hold before clearing any dead owner's file so a crash never strands stands. */
+  await writePauseContext(input.records, ownContext);
+  await writePause(ownRecord, ownPause);
 
+  let settled: Promise<void> | undefined;
+  const restoreAdopted = (options?: ReleaseMemoryPauseRestoreOptions): Promise<void> => {
+    if (input.isDisarmed()) return Promise.resolve();
+    if (settled) return settled;
+    settled = restoreOrRecoverPausedStands({
+      mode: 'restore',
+      records: input.records,
+      record: ownRecord,
+      pause: ownPause,
+      context: ownContext,
+      control: input.systemd,
+      report: input.report,
+      interrupted: Boolean(options?.interrupted),
+      detail: options?.detail ?? null,
+    }).then(() => {});
+    return settled;
+  };
+
+  const deadOwners = [...adoptedFromPids].sort((a, b) => a - b).join(', ');
+  input.report(
+    `→ release memory: adopted paused stand(s) ${adopted.join(', ')} from exited process ${deadOwners} without restarting them`,
+  );
+  return { restoreAdopted, ownContext };
+}
+
+/** Starts again, or clears, what the exited owners held and this run did not adopt; returns the declared stands started. */
+async function recoverNonAdoptablePauses(
+  input: OrphanAdoptionInput,
+  perOrphanNonAdoptable: ClassifiedOrphanPauses['perOrphanNonAdoptable'],
+  ownContext: ReleaseMemoryPauseContext | null,
+): Promise<string[]> {
   const recentlyReturned: string[] = [];
   for (const { orphan, nonAdoptable } of perOrphanNonAdoptable) {
-    const samePidReused = orphan.pause.pid === process.pid && adopted.length > 0;
+    const samePidReused = orphan.pause.pid === process.pid && ownContext !== null;
     if (nonAdoptable.length > 0) {
       // tolerates: corrupt pause context sidecar must not block settling non-adoptable orphaned stands.
       const context = await readPauseContext(input.records, orphan.pause).catch(
@@ -229,20 +222,14 @@ async function adoptOrphanPauses(input: {
           : orphan.record,
         pause: narrowed,
         context,
-        control: bindStandControl({
-          pm2: input.pm2,
-          systemd: input.systemd,
-          standKinds: narrowed.standKinds,
-        }),
+        control: input.systemd,
         report: input.report,
         interrupted: true,
         detail: 'recovered-after-owner-exit',
         nowMs: input.nowMs,
       });
       for (const stand of started) {
-        if (
-          input.pausableKindByName.get(stand) === standKindOf(narrowed.standKinds, stand)
-        ) {
+        if (input.pausableSet.has(stand)) {
           recentlyReturned.push(stand);
         }
       }
@@ -256,26 +243,28 @@ async function adoptOrphanPauses(input: {
     }
   }
 
-  return { adopted, restoreAdopted, recentlyReturned };
+  return recentlyReturned;
 }
 
 /**
  * Prepare existing stand pause records before a heavy run measures headroom:
  *
- * 1. Orphaned pauses from exited processes whose stands still match `memory` (by both name and
- *    supervisor kind) and are still stopped are adopted directly into this process's `<pid>.json`
- *    instead of being restarted right before a heavy run. Stands already online, gone, or no
- *    longer declared under the same supervisor are recovered/logged normally.
+ * 1. Orphaned pauses from exited processes whose stands still match `memory` and are still
+ *    stopped are adopted directly into this process's `<pid>.json` instead of being restarted
+ *    right before a heavy run. Stands already online, gone, or no longer declared are
+ *    recovered/logged normally.
  * 2. Stands recently started by DevKit (`returnedAt` on active settling records or `endedAt` in
  *    `history.jsonl` within `warmupMs`) that are currently online are reported in `warming` so
  *    headroom admission does not trust their cold startup RSS.
  * 3. Settled `returnedAt` records are judged via `settleReturnedStands` only while no pause is
  *    actively held (neither another running process nor stands just adopted by this run).
+ * 4. A failure of any step after the adoption record is written, the recovery of the stands
+ *    that could not be adopted included, returns the adopted stands before it is thrown: the
+ *    caller has no restore to call for a preparation that did not answer.
  */
 export async function prepareHeadroomStands(input: {
   memory: ReleaseMemory;
   records: string;
-  pm2?: Pm2Control;
   systemd?: SystemdStandControl;
   report: (line: string) => void;
   runContext?: ReleaseMemoryPauseRunContext;
@@ -286,16 +275,14 @@ export async function prepareHeadroomStands(input: {
   now?: () => number;
   warmupMs?: number;
 }): Promise<PreparedHeadroomStands> {
-  const pm2 = input.pm2 ?? systemPm2;
   const systemd = input.systemd ?? systemSystemd;
   const ownerCheck = input.owner ?? pausingProcess;
   const nowMs = (input.now ?? Date.now)();
   const warmupMs = input.warmupMs ?? STAND_WARMUP_MS;
   const declared = declaredPausableStands(input.memory);
   const pausableOrder = declared.map((entry) => entry.name);
-  const pausableKindByName = new Map(declared.map((entry) => [entry.name, entry.kind]));
+  const pausableSet = new Set(pausableOrder);
   const reasonByName = new Map(declared.map((entry) => [entry.name, entry.reason]));
-  const memoryKinds = releaseMemoryStandKinds(input.memory);
 
   const names = await orNullWhenAbsent(() => readdir(input.records));
   const orphans: Array<{ record: string; pause: ReleaseMemoryPause }> = [];
@@ -337,84 +324,99 @@ export async function prepareHeadroomStands(input: {
     async () => {};
   const recentlyReturnedSet = new Set<string>();
 
-  if (orphans.length > 0) {
-    const adoptedResult = await adoptOrphanPauses({
-      orphans,
-      pausableOrder,
-      pausableKindByName,
-      reasonByName,
-      memoryKinds,
-      records: input.records,
-      pm2,
-      systemd,
-      report: input.report,
-      ...(input.runContext ? { runContext: input.runContext } : {}),
-      nowMs,
-      isDisarmed: () => adoptedDisarmed,
-    });
-    adopted = adoptedResult.adopted;
-    restoreAdopted = adoptedResult.restoreAdopted;
-    for (const stand of adoptedResult.recentlyReturned) recentlyReturnedSet.add(stand);
-  }
+  const adoption: OrphanAdoptionInput = {
+    orphans,
+    pausableOrder,
+    pausableSet,
+    reasonByName,
+    records: input.records,
+    systemd,
+    report: input.report,
+    ...(input.runContext ? { runContext: input.runContext } : {}),
+    nowMs,
+    isDisarmed: () => adoptedDisarmed,
+  };
+  const classified = orphans.length > 0 ? await classifyOrphanPauses(adoption) : null;
 
-  for (const one of returned) {
-    const ageMs = nowMs - Date.parse(one.returnedAt);
-    if (ageMs < warmupMs) {
-      for (const stand of one.pause.stands) {
-        if (pausableKindByName.get(stand) === standKindOf(one.pause.standKinds, stand)) {
+  let warming: string[] = [];
+  try {
+    if (classified !== null) {
+      let ownContext: ReleaseMemoryPauseContext | null = null;
+      if (classified.adopted.length > 0) {
+        const written = await writeAdoptedPause(
+          adoption,
+          classified.adopted,
+          classified.adoptedFromPids,
+        );
+        adopted = classified.adopted;
+        restoreAdopted = written.restoreAdopted;
+        ownContext = written.ownContext;
+      }
+      const recovered = await recoverNonAdoptablePauses(
+        adoption,
+        classified.perOrphanNonAdoptable,
+        ownContext,
+      );
+      for (const stand of recovered) recentlyReturnedSet.add(stand);
+    }
+
+    for (const one of returned) {
+      const ageMs = nowMs - Date.parse(one.returnedAt);
+      if (ageMs < warmupMs) {
+        for (const stand of one.pause.stands) {
+          if (pausableSet.has(stand)) {
+            recentlyReturnedSet.add(stand);
+          }
+        }
+      }
+      if (pauseRunning || adopted.length > 0) {
+        input.report(
+          `→ release memory: ${one.pause.stands.join(', ')} returned at ${one.returnedAt} are not judged while another release holds stands paused`,
+        );
+        continue;
+      }
+      const restarted = await settleReturnedStands({
+        ...one,
+        records: input.records,
+        control: systemd,
+        report: input.report,
+        now: nowMs,
+        settleMs: RETURN_SETTLE_MS,
+      });
+      for (const stand of restarted) {
+        if (pausableSet.has(stand)) {
           recentlyReturnedSet.add(stand);
         }
       }
     }
-    if (pauseRunning || adopted.length > 0) {
-      input.report(
-        `→ release memory: ${one.pause.stands.join(', ')} returned at ${one.returnedAt} are not judged while another release holds stands paused`,
-      );
-      continue;
-    }
-    const restarted = await settleReturnedStands({
-      ...one,
-      records: input.records,
-      control: bindStandControl({
-        pm2,
-        systemd,
-        standKinds: one.pause.standKinds,
-      }),
-      report: input.report,
-      now: nowMs,
-      settleMs: RETURN_SETTLE_MS,
-    });
-    for (const stand of restarted) {
-      if (pausableKindByName.get(stand) === standKindOf(one.pause.standKinds, stand)) {
-        recentlyReturnedSet.add(stand);
+
+    // tolerates: unreadable pause history falls back to active returnedAt records for warmup detection.
+    const recentHistory = await readPauseHistory(input.records, {
+      nowMs,
+      windowMs: warmupMs,
+    }).catch(() => []);
+    for (const entry of recentHistory) {
+      if (entry.outcome !== 'returned' && entry.outcome !== 'started-again') continue;
+      if (nowMs - Date.parse(entry.endedAt) >= warmupMs) continue;
+      for (const stand of entry.stands) {
+        if (pausableSet.has(stand.name)) recentlyReturnedSet.add(stand.name);
       }
     }
+
+    const adoptedLookup = new Set(adopted);
+    const warmingCandidates = pausableOrder.filter(
+      (name) => recentlyReturnedSet.has(name) && !adoptedLookup.has(name),
+    );
+    warming = warmingCandidates.length > 0 ? await systemd.online(warmingCandidates) : [];
+
+    await sweepOrphanedPauseContexts(input.records, ownerCheck);
+  } catch (error) {
+    /* Admission goes on without this preparation, so the stands it adopted come back now. */
+    input.report(
+      `→ release memory: preparing the stands failed after ${adopted.length > 0 ? `adopting ${adopted.join(', ')}, which are returned now` : 'adopting nothing'}: ${error instanceof Error ? error.message : String(error)}`,
+    );
+    if (adopted.length > 0 && !adoptedDisarmed) await restoreAdopted();
+    throw error;
   }
-
-  // tolerates: unreadable pause history falls back to active returnedAt records for warmup detection.
-  const recentHistory = await readPauseHistory(input.records, {
-    nowMs,
-    windowMs: warmupMs,
-  }).catch(() => []);
-  for (const entry of recentHistory) {
-    if (entry.outcome !== 'returned' && entry.outcome !== 'started-again') continue;
-    if (nowMs - Date.parse(entry.endedAt) >= warmupMs) continue;
-    for (const stand of entry.stands) {
-      if (pausableKindByName.has(stand.name)) recentlyReturnedSet.add(stand.name);
-    }
-  }
-
-  const adoptedLookup = new Set(adopted);
-  const warmingCandidates = pausableOrder.filter(
-    (name) => recentlyReturnedSet.has(name) && !adoptedLookup.has(name),
-  );
-  const warming =
-    warmingCandidates.length > 0
-      ? await bindStandControl({ pm2, systemd, standKinds: memoryKinds }).online(
-          warmingCandidates,
-        )
-      : [];
-
-  await sweepOrphanedPauseContexts(input.records, ownerCheck);
   return { adopted, warming, disarmAdoptedRestore, restoreAdopted };
 }

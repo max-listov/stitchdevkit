@@ -1,12 +1,12 @@
 import { describe, expect, test } from 'bun:test';
 import { createSystemdSupervisor } from '../src/adapters/systemd.ts';
-import { defineReleaseProject } from '../src/contract/project.ts';
 import { createRevisionBoundSystemdUnits } from '../src/supervisor/systemd-boot-binding.ts';
+import { boundReleaseProject } from './fixtures/bound-release-project.ts';
 import { createReleaseFixture } from './project-fixture.ts';
 
 async function unitWith(stopTimeoutMs: number | undefined): Promise<string> {
   const fixture = await createReleaseFixture();
-  const project = defineReleaseProject({
+  const project = boundReleaseProject({
     ...fixture.project,
     runtimeErrorSignals: { errorLog: [], combinedLog: ['\\bReferenceError\\b'] },
     processSupervisor: createSystemdSupervisor({

@@ -1,8 +1,8 @@
-import type { z } from 'zod';
-import type { ReleaseProjectBaseSchema } from './project-schema.ts';
-import type { ProjectIssueSink } from './project-validation-types.ts';
-
-type ReleaseProjectBase = z.infer<typeof ReleaseProjectBaseSchema>;
+import {
+  managedApplicationGates,
+  roleAllowedGateIds,
+} from './managed-application-gates.ts';
+import type { ProjectIssueSink, ReleaseProjectBase } from './project-validation-types.ts';
 
 type ManagedApplicationRuntime = NonNullable<
   ReleaseProjectBase['managedApplicationRuntime']
@@ -13,6 +13,17 @@ function validateManagedApplicationCommands(
   declaration: ManagedApplicationRuntime,
   context: ProjectIssueSink,
 ): void {
+  /* The application's own gates run in every component model, so a project that lost one would
+   * release green without it. */
+  for (const gate of managedApplicationGates(declaration)) {
+    if (!project.componentCommands?.gates[gate.id]) {
+      context.addIssue({
+        code: 'custom',
+        path: ['componentCommands', 'gates'],
+        message: `managed-application-runtime gate is required: ${gate.id}`,
+      });
+    }
+  }
   const perRole = project.managedApplicationComponents;
   if (perRole) {
     if (declaration.roles.length === 0) {
@@ -44,7 +55,7 @@ function validateManagedApplicationCommands(
         continue;
       }
       if (duplicatedRole) continue;
-      const allowedGates = new Set([`${role.id}-check`, `${role.id}-test`]);
+      const allowedGates = new Set(roleAllowedGateIds(role.id));
       const seenGates = new Set<string>();
       for (const gate of role.gates) {
         if (!allowedGates.has(gate)) {
@@ -92,20 +103,6 @@ function validateManagedApplicationCommands(
     return;
   }
   const prefix = declaration.componentId;
-  const requiredGates = [
-    `${prefix}-check`,
-    ...(declaration.scripts.lifecycle !== undefined ? [`${prefix}-lifecycle`] : []),
-    `${prefix}-test`,
-  ];
-  for (const gate of requiredGates) {
-    if (!project.componentCommands?.gates[gate]) {
-      context.addIssue({
-        code: 'custom',
-        path: ['componentCommands', 'gates'],
-        message: `managed-application-runtime gate is required: ${gate}`,
-      });
-    }
-  }
   if (!project.componentCommands?.builds[`${prefix}-build`]) {
     context.addIssue({
       code: 'custom',
@@ -120,7 +117,17 @@ export function validateManagedApplicationRuntimeProject(
   context: ProjectIssueSink,
 ): void {
   const declaration = project.managedApplicationRuntime;
-  if (!declaration) return;
+  if (!declaration) {
+    /* Components of roles nobody declares would describe nothing; refused, never dropped. */
+    if (project.managedApplicationComponents)
+      context.addIssue({
+        code: 'custom',
+        path: ['managedApplicationComponents'],
+        message:
+          'managed-application-components-without-runtime: managedApplicationComponents describe the roles of a managed application, and this project declares none (managedApplicationRuntime); remove managedApplicationComponents or declare the application',
+      });
+    return;
+  }
   const runtimeTarget = project.runtimeManifest?.targets.find(
     (target) => target.id === declaration.runtime.targetId,
   );
@@ -143,20 +150,9 @@ export function validateManagedApplicationRuntimeProject(
       message: 'managed-application-runtime runtime target is not declared',
     });
   } else if (
-    declaration.runtime.mode === 'pm2' &&
-    (runtimeTarget.kind !== 'pm2' ||
-      runtimeTarget.processName !== declaration.runtime.processName)
-  ) {
-    context.addIssue({
-      code: 'custom',
-      path: ['managedApplicationRuntime', 'runtime'],
-      message: 'pm2 must bind the exact declared PM2 target',
-    });
-  } else if (
-    declaration.runtime.mode === 'systemd' &&
-    (runtimeTarget.kind !== 'systemd' ||
-      !declaredSystemdBinding ||
-      declaredSystemdBinding.unit !== runtimeTarget.unit)
+    runtimeTarget.kind !== 'systemd' ||
+    !declaredSystemdBinding ||
+    declaredSystemdBinding.unit !== runtimeTarget.unit
   ) {
     context.addIssue({
       code: 'custom',

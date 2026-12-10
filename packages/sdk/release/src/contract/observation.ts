@@ -16,8 +16,8 @@ export type ProjectId = z.infer<typeof ProjectIdSchema>;
 
 /** Explicit opt-in prevents historical projects from acquiring a fictional identity. */
 export const ReleaseObservationDeclarationSchema = z.discriminatedUnion('enabled', [
-  z.object({ enabled: z.literal(false) }),
-  z.object({
+  z.strictObject({ enabled: z.literal(false) }),
+  z.strictObject({
     enabled: z.literal(true),
     deploymentId: z.string().regex(/^[a-z0-9-]+$/),
     environment: z.string().regex(/^[a-z0-9-]+$/),

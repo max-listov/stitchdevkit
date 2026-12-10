@@ -11,7 +11,6 @@ import type {
   SystemdUnitObservation,
 } from '../src/adapters/systemd-host-driver.ts';
 import type { NodeSocketCapability } from '../src/contract/node-sockets.ts';
-import { defineReleaseProject } from '../src/contract/project.ts';
 import type { SystemdManagedPolicy } from '../src/contract/systemd-policy.ts';
 import { runStageCommand, STAGE_COMMAND_CEILING_MS } from '../src/engine/command.ts';
 import { RehearsalReceiptSchema } from '../src/engine/evidence-schema.ts';
@@ -22,6 +21,7 @@ import { runRelease } from '../src/engine/release.ts';
 import { cleanupReleases } from '../src/engine/stages/cleanup.ts';
 import { prepareRelease } from '../src/engine/stages/prepare.ts';
 import { syncSource } from '../src/engine/stages/sync.ts';
+import { boundReleaseProject } from './fixtures/bound-release-project.ts';
 import { createReleaseFixture } from './project-fixture.ts';
 
 const servers: net.Server[] = [];
@@ -213,7 +213,7 @@ async function managedCandidate(
     driver,
     stabilityWindowMs: 0,
   });
-  const project = defineReleaseProject({
+  const project = boundReleaseProject({
     ...fixture.project,
     /* Merged streams: the signal lives in the field that names the file. */
     runtimeErrorSignals: { errorLog: [], combinedLog: ['\\bReferenceError\\b'] },

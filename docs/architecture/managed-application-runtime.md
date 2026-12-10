@@ -4,7 +4,7 @@ description: Canonical release passport, component gates and bounded application
 type: architecture
 status: active
 created: 2026-08-23
-updated: 2026-12-08 09:40 +04:00
+updated: 2026-12-09 14:14 +04:00
 ---
 
 # Managed application runtime
@@ -53,24 +53,83 @@ external entrypoints and `systemd` `launcherArgs`, and target-scoped `<roleId>:P
 when sibling roles share `PORT`), target, readiness probe, observation identity and immutable passport from
 it. Compositional role presets (`bunApiRole` with optional `mode`, `exclusive`, and `exclusiveResource`;
 `nextAppRole` defaulting to `next start` with `standalone?: boolean`, explicit `entrypoint`/`args`, and full
-`runtimeStatePaths` replacement; `telegramBotRole`) and the built-in
-deployment profile loader (`loadReleaseProfile`, `resolveReleaseProfilePath`, `ReleaseDeployProfileSchema` —
-wired to `devkit-release --profile/--env` with canonical `releaseDeployConfig` loading and verified npm
-dual-install delegation, recognized by `devkit-doctor` when `scripts/release/package.json` and
-`release:prepare` accompany `release:check: "bun run release:prepare && devkit-release check"` without a
-`scripts/release/runner.ts`) are exported from `stitchdevkit/release`. Database migration semantics remain
+`runtimeStatePaths` replacement; `telegramBotRole`) are exported from `stitchdevkit/release`. A preset names
+no port: the node issues each listening role its port in `portEnvironmentName` (`PORT` by default), keeps
+it across releases and refuses a conflict by name, and the role's readiness is its `healthPath` on that
+issued port (a declared `port` is refused with `role-port-issued-by-node`, which says what to delete: the
+port a running role is served on is kept, adopted on the first release from its passport site's `port`
+or the node's route); `devkit-release` loads a canonical
+`releaseDeployConfig` and delegates to a verified npm dual install, and `devkit-doctor` recognizes the
+layout where `scripts/release/package.json` and `release:prepare` accompany
+`release:check: "bun run release:prepare && devkit-release check"` without a `scripts/release/runner.ts`. Database migration semantics remain
 consumer-owned, so a database-enabled project must explicitly declare its migration inputs (for Prisma,
 `createPrismaMigrationAdapter` from `stitchdevkit/release/adapters`). Advanced projects may continue to use
 the lower-level project, graph and adapter contracts directly; the golden builder is not a compatibility
 alias.
 
-When roles declare per-role component boundaries (`inputs` and `outputs`, including `bunApiRole`,
-`nextAppRole`, and `telegramBotRole`), `defineManagedApplicationRelease` builds
-`project.componentCommands` strictly from those per-role components, `universalGates`, and `parts`
-— omitting single-component `<appId>-check`, `<appId>-test`, `<appId>-lifecycle`, and
-`<appId>-build` preset commands — and records build-time role command ownership in
-`project.managedApplicationComponents` without changing the sealed runtime passport schema.
-Per-role applications declare repository-wide lifecycle checks via `universalGates`.
+A declaration holds only what the repository knows. `defineManagedApplicationRelease`,
+`defineStaticSiteRelease` and `defineReleaseProject` accept no `sshHost`, `repositoryRoot`,
+`runtimeRoot` or `environmentFile`, and `productRelease` has no `registryFile`: these are facts of a
+machine (`RepositoryReleaseProject` is the declared half, `ReleaseProject` the half bound to a node, and
+`ReachableReleaseProject` the one the release machine reaches by an SSH alias). `devkit-release explain`,
+`check`, `gate --local` and `adopt` run from the repository half and read no fact of a machine; the
+compiler holds them to it, because their parameters are the repository type. `explain` names the fields
+the node answers under `nodeFacts`, and `explain --node` prints what the bound node answered.
+
+Every other command is bound from its own side. On the release machine (`deploy`, `bundle`, `epoch`,
+`gate`, a site's `first-host`) the binding `deployments/<id>/<env>.json` (`deployment-binding/v1`, written
+by `devkit-release bind <env> --node <ssh alias>`, where `<env>` is the environment the declaration
+releases) names the node; the node is asked through its installed `apps deployment-facts <id>
+<deployment> <env> --environmentLink <link> --json` over the release's own SSH policy, or here under
+`--local`, and answers `deployment-facts-read/v1`; `explain --node` also asks it `apps
+deployment-traffic <id> <deployment> <env> --json` (`deployment-traffic-read/v1`: its traffic switch
+and the deployment's routes through it). A machine that is its own node is still bound by
+an alias named explicitly; nothing defaults to SSH to itself. On the node (an application's
+`first-host`, `release-run` and every engine command) the runner reads the node's
+`node-profile.json` (`appsRoot`, `envRoot`) through the same reader that answers `apps
+deployment-facts`, and hands a release command `--node-runtime-base <appsRoot>`. The root is the one
+the node's registry holds, else the one it issues under `appsRoot`; the bare repository is
+`<root>/repo.git`, the product registry `<root>/state/runtime/product-release-registry.json`, and the
+environment file is the one the deployment's environment link already names, else
+`<envRoot>/<id>/<env>.env`. A command without a binding refuses with `deployment-binding-missing` and
+prints the `bind` command. The node installer (`devkit update`, `devkit-apps-install`) writes the
+profile once on a node that has none, from the layout it already uses (`appsRoot: /srv`, `envRoot:
+/etc`), and never over one the operator wrote; a node without a profile refuses with
+`node-profile-missing` and names the `node-policy write --file node-profile.json` that writes the same
+profile, because a node that is already current installs nothing.
+
+The application's own gates — `<appId>-check`, `<appId>-test` and, when `scripts.lifecycle` is
+declared, `<appId>-lifecycle` — run in every component model (`managedApplicationGates`). When roles
+declare per-role component boundaries (`inputs` and `outputs`, including `bunApiRole`,
+`nextAppRole`, and `telegramBotRole`), each role becomes a component with its own `<roleId>-build`
+(the role's `scripts.build`, else the application's, in the role's package) and its own
+`<roleId>-check` / `<roleId>-test`, and the single-component `<appId>-build` is not derived. A role
+that runs no gates of its own declares only its build, `scripts: { build: 'build' }`, and `explain`
+shows it under `managedApplicationComponents.roles` with `gates: []`.
+
+In per-role mode the application's gates are universal gates: every release whose plan is not
+`no-op` runs each of them once, whether a role changed or only a part did. A change confined to
+`ignoredPaths` or adoption paths plans `no-op` and runs no gates, as in single-component mode. A
+project that hands `defineReleaseDeployConfig` a component graph of its own gets the application
+gates added to that graph's `universalGates` when the graph names them nowhere; a graph that names
+one on a component keeps it there.
+
+A role gate that runs the same script in the same package as an application gate is that gate and
+runs once under the application's id, so a role preset's default `check` and `test` in a
+single-package application do not run twice. Its id therefore becomes the application's
+(`<roleId>-check` becomes `<appId>-check`), which is what `explain`, a plan, `--exclude-gates` and
+gate evidence name. The merged gate runs under the application's `resourceLimits.gates`; when the
+application declares none it takes the role's, and two declared limits that differ are refused with
+both values. A role gate under an application gate's id that runs anything else (a role named like
+the application) is refused, as is a universal gate taking an application gate's id.
+
+Build-time role command ownership is recorded in `project.managedApplicationComponents` without
+changing the sealed runtime passport schema; the project validation requires every application gate
+in `componentCommands` in either model. `defineReleaseDeployConfig` refuses a component gate or
+build that the graph never reaches, naming where to add it, because `devkit-release check` runs every
+declared gate while a release runs only what its plan selects. It also refuses two gate ids that run
+the same command (executable, arguments and directory) on the same side of the release, naming both,
+because the release would do that work twice.
 
 An application with something no process runs — a static bundle its routes serve, a library its
 server imports — declares it under `parts`: each part has its own `id`, `inputs`, `outputs`, its
@@ -89,6 +148,10 @@ build waits for theirs. A part named like the application or another part, a dep
 declared, an output that equals or contains another component's, a `targetId` without `serving`, a
 `serving.root` outside the part's declared outputs, and a static target id colliding with a role or
 another static target are refused. Adoption checks every part's scripts with the application's.
+The node's web server reads a served part as its own account, which the deployment's barrier does
+not admit: an application with a `serving` part names that account in `project.deploymentReaders`
+(for example `[{ user: 'www-data' }]`), which lets it across the runtime root and no further, and
+is refused before the release without one (`deployment-readers-missing`).
 
 The optional top-level `releaseTransition: { stateDirectory, publicSummary? }` declares terminal
 transition delivery beneath the deployment's persistent state root. The managed release carries
@@ -119,8 +182,12 @@ identity, impact, recovery, the install command, the Bun runtime adapter, the pr
 except its shipping paths and version strategy — is a default, and the repository and registry
 paths follow from the declared runtime root (without one they must be declared, and the refusal
 names the field). The declaration defaults its systemd policy, shutdown budget, schema and package
-root. Nothing that depends on the machine is defaulted: host, launcher, user and group, and the
-calendar's time zone stay declared. A declared field wins; objects merge one level deep. The
+root. Machine-specific identity stays declared (host, user and group, and the calendar's time zone).
+Under `runtime.mode: 'systemd'`, `runtime.launcher` is optional: when omitted, roles default to the
+Bun binary installed atomically into `<nodeStateRoot>/runtimes/bun-<version>-<sha12>/bun` from the
+release's gate, so upgrading the host `bun` never changes a running release's `ExecStart` and a
+rollback restores the earlier release's Bun; an explicit `runtime.launcher` or per-role `interpreter`
+still takes priority. A declared field wins; objects merge one level deep. The
 top-level `commands.gates` and `commands.build` are never run by a component plan, so they default
 to the preset's own test and build commands instead of a second script. `runner explain` prints the
 resolved project — every field with the defaults filled in — so a short declaration does not hide
@@ -142,18 +209,141 @@ projectRoot })` runs once a deploy has succeeded and been verified (publishing a
 engine), and its failure is the command's exit status 1 with its message while the release stands. A
 step that must not fail the run catches its own error.
 
+## The short declaration: `devkit.config.ts`
+
+A project that fits the presets declares itself in one file at the repository root, found before
+every other declaration path:
+
+```ts
+import { defineApp, prisma, telegramBot } from 'stitchdevkit/release';
+
+export default defineApp({
+  id: 'anon-bot',
+  branch: 'master',
+  runtime: { mode: 'systemd', launcher: '/usr/local/bin/bun', user: 'svc', group: 'svc' },
+  budget: { memoryMb: 512, cpuPercent: 50 },
+  roles: { bot: telegramBot({ apiRoot: 'https://api.telegram.org' }) },
+  env: { secret: ['BOT_TOKEN', 'DATABASE_URL'] },
+  migrate: prisma(),
+  gates: { lifecycle: 'lint' },
+  errors: ['unhandled'],
+});
+```
+
+`defineApp` validates and reads nothing; roles live under `roles`, so a mistyped field is refused
+rather than read as a role. Where it is loaded, `devkit-release` expands it into
+`defineManagedApplicationRelease`; there is no second model behind it. It derives the rest from the
+repository:
+
+- `check` and `test` (and `gates.lifecycle`) are scripts of the root `package.json`.
+- `build` is the script of each role's package.
+- A role's inputs are its directory, the workspace packages its package depends on (`workspace:`
+  versions), `package.json` and `bun.lock`.
+- `prisma()` adds the migrations under `<dir>/prisma`, `db:generate` before the builds and
+  `db:deploy` before activation.
+- A script the release needs and the package lacks is refused by name (`app-script-missing`).
+- Roles of one package are one component: the package has one build, so when a package holds two
+  roles none of them keeps inputs, outputs or scripts of its own, and the application is selected
+  and built whole. Two roles that would run the same file are refused (`app-roles-share-entry`);
+  each names its `entry`.
+
+The presets are `bunApi` (readiness `/health`), `nextApp` (readiness `/`), `bunWorker` (no
+listener) and `telegramBot` (the polling session held by this role alone; the Bot API is named, never
+assumed). None of them names a port, a unit, a user or a path; a preset given `port` is refused by
+name (`role-port-issued-by-node`), with the port a running role is served on kept by adoption. `runtime` and `budget` are the two
+facts the node does not answer yet: they are written once, in the lower level's shape, until the node
+profile carries them. A module whose default export is a `defineApp` declaration and that also
+exports a lower-level release is refused (`app-declaration-twice`). `devkit-doctor` reads the file
+the same way; one that does not expand is a single blocking `release-engine` row with the reason.
+
 ## Runtime modes
 
 - `pm2` binds one exact declared PM2 target and process name. It permits adoption without a
   process-manager migration, but remains transitional and never promotes PM2 discovery into desired
   production state.
 - `systemd` binds one or more declared systemd targets (`roles[]`). Normal host-app catalog, exact
-  boot binding, `runtimeStatePaths` (with Linux root-to-non-root `0o751` traverse + `0o750` chowned
-  state directories under `ProtectSystem=strict`), inter-role `dependsOn` (`After=<depUnit>` and
+  boot binding, `runtimeStatePaths` (the deployment is entered by root and the units' group alone: the runtime
+  root, `state`, `state/runtime` and `state/runtime/releases` are `0o710` with that group, given at
+  activation; the state path is `0o750` owned by the unit's account, under `ProtectSystem=strict`; see
+  [`systemd-migration.md`](./systemd-migration.md)), inter-role `dependsOn` (`After=<depUnit>` and
   dependency-ordered activation/recovery waves), managed `logLifecycle`
-  (`DEFAULT_MANAGED_LOG_LIFECYCLE`), optional zero-downtime `systemdTargetBindingHandoff`, cgroup
+  (`DEFAULT_MANAGED_LOG_LIFECYCLE`), cgroup
   inspection and restart fencing remain authoritative. See
   [`systemd-migration.md`](./systemd-migration.md) for the migration playbook.
+
+A role with `schedule` (`{ schedule: { calendar, catchUp } | { everyMs }, timeoutMs, verify }`) is
+not a process: the release installs it as a `oneshot` service and the timer of the same name, and
+systemd runs it on the schedule, at most `timeoutMs` a run, never two runs at once
+(`managed-application/managed-application-scheduled-roles.ts`). It enters the supervisor's
+`schedules`, not its `processes`, and its runtime target is `lifecycle: 'scheduled'` with no probes.
+The declaration refuses by name what only a running process has (`portEnvironmentName`,
+`readiness`, `handshake`, `exclusive`, `dependsOn`, `environment`, `statePathsEnv`, `logs`,
+`runtimeStatePaths`, `stopTimeoutMs`, `probes`), a scheduled first role (the process the passport
+binds), a route to it, a role that depends on it, and `runtime.mode: 'pm2'`, which has no timer and
+would run the role as a process restarted whenever it exits. A run is held to the application's
+`runtime.policy` as its continuous roles are (`KillMode`, `OOMPolicy`, `MemoryHigh`,
+`MemorySwapMax=0`, `TasksMax`, rendered by the same function), may write the node directories the
+application declares and reaches its node sockets, each resolved against the node's grants as a
+role's are, so a missing grant refuses the run's unit by the same name it refuses a role's. It writes
+into the journal namespace of the application's first role, so its output is kept by the
+application's log lifecycle; the release records that namespace in the target's log source
+(`operator.log`), and `apps logs` asks that journal, not the host's, where only systemd's lines about
+the run's start and end are. A stand role `dev-stands.json` names and the stand renders with a timer
+reads as its timer does on the DEV line (`scheduled` while it is armed), as an undeclared one does.
+
+## The default sandbox, and a word to give up part of it
+
+Every unit a release writes for a revision — a role and a scheduled run alike — runs in one profile
+(`supervisor/systemd-service-confinement.ts`). Three settings hold without exception, as they always
+did (`NoNewPrivileges`, `PrivateTmp`, `ProtectSystem=strict`), together with `RestrictSUIDSGID`,
+`RestrictRealtime`, `LockPersonality` and `ProtectHostname`. The rest is named, and an application
+gives up a part only by that name and with its reason, in its policy:
+
+```ts
+runtime: {
+  mode: 'systemd',
+  …
+  policy: {
+    …
+    isolation: {
+      relax: [{ setting: 'system-calls', reason: 'the image role loads a native module that calls io_uring' }],
+    },
+  },
+}
+```
+
+| Setting | What it holds |
+|---|---|
+| `home` | `ProtectHome=read-only` |
+| `devices` | `PrivateDevices=true`: only `null`, `zero`, `random` and the other pseudo devices |
+| `kernel` | `ProtectKernelTunables`, `ProtectKernelModules`, `ProtectKernelLogs`, `ProtectControlGroups`, `ProtectClock` |
+| `namespaces` | `RestrictNamespaces=true` |
+| `system-calls` | `SystemCallArchitectures=native`, `SystemCallFilter=@system-service`; a refused call answers `EPERM` rather than killing the process, so a runtime that tries a newer interface falls back |
+| `address-families` | `RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK` |
+| `capabilities` | an empty `CapabilityBoundingSet=` and `AmbientCapabilities=` |
+| `processes` | `ProtectProc=invisible` |
+
+`MemoryDenyWriteExecute` is not in the profile: the JavaScript engines a unit runs compile to
+executable memory, and the setting kills them at their first function. A reason is one line; a
+setting is relaxed once; a name outside the table is refused. An API on Bun, a worker that spawns a
+child, starts a thread and resolves a name, and a Next.js server run in the whole profile as an
+account without root (`unit-isolation-profile-native.test.ts`).
+
+`apps doctor --json` reports `unitIsolation`: systemd's own score of each systemd unit on the node
+(`systemd-analyze security`, 0 confined to 10 not confined), the word systemd puts on it and the
+settings that lower it, the heaviest first. A unit written before the profile scores what it scores;
+the field does not change the doctor's status. On this repository's test node the profile moved the
+score of a minimal unit from 8.8 (`EXPOSED`) to 2.0 (`OK`).
+
+A path the sandbox hides from the unit is refused before the unit is written. `PrivateTmp=true` gives
+the unit an empty `/tmp` and `/var/tmp` of its own, so a release root, a working directory, an
+executable, an environment file, a writable directory or an absolute path in the environment under
+either is not the file the release wrote, and the unit would fail at `CHDIR` or `EXEC` about a file
+that is on the disk. Rendering stays pure; every writer of a unit into the host's unit directory
+(`/etc/systemd/system`, `/run/systemd/system`) — a release role's install, a scheduled role's
+units, `devkit-dev` and the node's own units — reads the unit it is about to write and refuses it
+with `unit-path-hidden-by-isolation`, naming the unit, the directive, the path and what hides it
+(`supervisor/unit-hidden-paths.ts`). A unit whose directives hide nothing (a DEV stand's) passes.
 
 ## Node sockets: a capability, not a path
 

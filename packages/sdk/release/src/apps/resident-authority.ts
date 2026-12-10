@@ -63,7 +63,7 @@ export function withResidentReadAuthority(
         if (
           response.status !== 'ok' ||
           response.operation !== 'host-apps-snapshot' ||
-          response.result.schema !== 'host-apps-snapshot/v2'
+          response.result.schema !== 'host-apps-snapshot/v3'
         )
           throw new Error('resident-node-read-snapshot-unavailable');
         return response.result;

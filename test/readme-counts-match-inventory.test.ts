@@ -20,7 +20,7 @@ describe('README inventory counts match the live SDK surface', () => {
     ]);
 
     expect(inventory.counts.entrypoints).toBeGreaterThan(20);
-    expect(inventory.counts.clis).toBeGreaterThan(5);
+    expect(inventory.counts.clis).toBe(1);
     expect(inventory.counts.architectureDocs).toBeGreaterThan(20);
 
     expect(inspectReadmeCounts(readme, inventory.counts)).toEqual([]);
@@ -61,7 +61,7 @@ describe('README inventory counts match the live SDK surface', () => {
         './quality': './quality/src/verdict.ts',
       },
       bin: {
-        'devkit-doctor': './src/doctor-cli.ts',
+        devkit: './release/src/devkit-cli.ts',
       },
     };
     await writeFile(

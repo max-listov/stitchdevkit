@@ -3,14 +3,13 @@ import { mkdir, realpath, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { runProcess, runProcessBytes } from '../../../../test/fixtures/run-process.ts';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
+import { runReleaseProjectCommand } from '../src/release/project-command.ts';
+import { releaseDeployConfigOf } from '../src/release/project-declaration.ts';
 import {
-  type DefineManagedApplicationReleaseInput,
-  defineManagedApplicationRelease,
-} from '../src/managed-application/managed-application-release.ts';
-import {
-  releaseDeployConfigOf,
-  runReleaseProjectCommand,
-} from '../src/release/project-command.ts';
+  type BoundManagedApplicationReleaseInput,
+  boundManagedApplicationRelease,
+} from './fixtures/bound-release-project.ts';
+import { releaseNodeContext } from './fixtures/release-node-context.ts';
 
 /*
  * Every managed application carried five files beside its declaration — a
@@ -22,7 +21,7 @@ import {
 const projectRoot = '/work/small-worker';
 const tempRoot = temporaryRoots();
 
-const managedInput: DefineManagedApplicationReleaseInput = {
+const managedInput: BoundManagedApplicationReleaseInput = {
   application: {
     id: 'small-worker',
     entrypoint: 'dist/index.js',
@@ -31,7 +30,6 @@ const managedInput: DefineManagedApplicationReleaseInput = {
     scripts: { check: 'check', test: 'test', lifecycle: 'lifecycle', build: 'build' },
     resourceLimits: { gates: { memoryMb: 2048 }, builds: { memoryMb: 512 } },
     runtime: {
-      mode: 'systemd',
       runtimeRoot: '/srv/small-worker',
       environmentFile: '/etc/small-worker/env',
       unit: 'small-worker.service',
@@ -56,14 +54,14 @@ const managedInput: DefineManagedApplicationReleaseInput = {
     runtimeErrorSignals: { errorLog: [], combinedLog: ['"level":"error"'] },
   },
 };
-const managedApplicationRelease = defineManagedApplicationRelease(managedInput);
+const managedApplicationRelease = boundManagedApplicationRelease(managedInput);
 
 describe('a project runs its release from its runner', () => {
   test('managed transition delivery is opt-in and the thin runner derives its exact public declaration', () => {
     expect(
       releaseDeployConfigOf({ managedApplicationRelease }, projectRoot).releaseTransition,
     ).toBeUndefined();
-    const release = defineManagedApplicationRelease({
+    const release = boundManagedApplicationRelease({
       ...managedInput,
       releaseTransition: {
         stateDirectory: 'runtime/transitions',
@@ -74,7 +72,7 @@ describe('a project runs its release from its runner', () => {
       releaseDeployConfigOf({ managedApplicationRelease: release }, projectRoot)
         .releaseTransition,
     ).toEqual({ stateDirectory: 'runtime/transitions', publicSummary: 'commit-subject' });
-    const noSummary = defineManagedApplicationRelease({
+    const noSummary = boundManagedApplicationRelease({
       ...managedInput,
       releaseTransition: { stateDirectory: 'runtime/transitions' },
     });
@@ -93,18 +91,18 @@ describe('a project runs its release from its runner', () => {
       '',
     ])
       expect(() =>
-        defineManagedApplicationRelease({
+        boundManagedApplicationRelease({
           ...managedInput,
           releaseTransition: { stateDirectory },
         }),
       ).toThrow('releaseTransition.stateDirectory');
     expect(() =>
-      Reflect.apply(defineManagedApplicationRelease, undefined, [
+      Reflect.apply(boundManagedApplicationRelease, undefined, [
         { ...managedInput, releaseTransition: { publicSummary: 'commit-subject' } },
       ]),
     ).toThrow('stateDirectory is required');
     expect(() =>
-      Reflect.apply(defineManagedApplicationRelease, undefined, [
+      Reflect.apply(boundManagedApplicationRelease, undefined, [
         {
           ...managedInput,
           releaseTransition: {
@@ -150,13 +148,20 @@ describe('a project runs its release from its runner', () => {
       await runReleaseProjectCommand({
         declaration: { managedApplicationRelease },
         projectRoot,
+        node: await releaseNodeContext({
+          projectId: 'small-worker',
+          deploymentId: 'primary',
+          environment: 'production',
+        }),
         args: ['explain'],
       });
     } finally {
       log.mockRestore();
     }
     expect(lines.join('\n')).toContain('small-worker');
-    expect(lines.join('\n')).toContain('/srv/small-worker/repo.git');
+    /* The repository half answers without the node: a path the node holds is not in it. */
+    expect(lines.join('\n')).not.toContain('/srv/small-worker');
+    expect(lines.join('\n')).toContain('"ask": "explain --node"');
   });
 
   test('a declaration with neither form, or a command it cannot serve, is refused by name', async () => {
@@ -174,6 +179,11 @@ describe('a project runs its release from its runner', () => {
         runReleaseProjectCommand({
           declaration: { releaseDeployConfig },
           projectRoot,
+          node: await releaseNodeContext({
+            projectId: 'small-worker',
+            deploymentId: 'primary',
+            environment: 'production',
+          }),
           args: [command],
         }),
       ).rejects.toThrow(`${command} needs a managed application`);
@@ -195,6 +205,11 @@ describe('a project runs its release from its runner', () => {
         await runReleaseProjectCommand({
           declaration: { managedApplicationRelease },
           projectRoot,
+          node: await releaseNodeContext({
+            projectId: 'small-worker',
+            deploymentId: 'primary',
+            environment: 'production',
+          }),
           args,
           write: (line) => out.push(line),
           writeError: (text) => errors.push(text),
@@ -313,27 +328,43 @@ describe('a project runs its release from its runner', () => {
     expect(colored.stdout.includes(0x1b)).toBe(true);
 
     const root = await realpath(await tempRoot('runner-scalar-project-'));
-    const runtimeRoot = await realpath(await tempRoot('runner-scalar-runtime-'));
+    /* The scalars are the node's: its profile places the deployment under its apps root. */
+    const node = await releaseNodeContext({
+      projectId: 'small-worker',
+      deploymentId: 'primary',
+      environment: 'production',
+    });
+    const runtimeRoot = path.join(
+      await realpath(node.targetRoot),
+      'srv/apps/small-worker-primary-production',
+    );
+    const {
+      runtimeRoot: _root,
+      environmentFile: _file,
+      ...runtime
+    } = managedInput.application.runtime;
     const runnerDir = path.join(root, 'scripts', 'release');
     await mkdir(runnerDir, { recursive: true });
     const runner = path.join(runnerDir, 'runner.ts');
     const source = (file: string) => JSON.stringify(path.resolve(import.meta.dir, file));
+    const { sshHost: _host, ...project } = managedInput.project;
     const declarationInput = {
       ...managedInput,
+      project,
       application: {
         ...managedInput.application,
-        runtime: { ...managedInput.application.runtime, runtimeRoot },
+        runtime,
       },
     };
     const expectedLockWait =
-      defineManagedApplicationRelease(declarationInput).project.lockWaitSeconds;
+      boundManagedApplicationRelease(declarationInput).project.lockWaitSeconds;
     await writeFile(
       runner,
       [
         `import { defineManagedApplicationRelease } from ${source('../src/managed-application/managed-application-release.ts')};`,
         `import { runReleaseProjectCommand } from ${source('../src/release/project-command.ts')};`,
         `const managedApplicationRelease = defineManagedApplicationRelease(${JSON.stringify(declarationInput)});`,
-        `await runReleaseProjectCommand({ declaration: { managedApplicationRelease }, projectRoot: ${JSON.stringify(root)}, args: Bun.argv.slice(2) });`,
+        `await runReleaseProjectCommand({ declaration: { managedApplicationRelease }, projectRoot: ${JSON.stringify(root)}, node: { targetRoot: ${JSON.stringify(await realpath(node.targetRoot))} }, args: Bun.argv.slice(2) });`,
       ].join('\n'),
     );
 
@@ -342,6 +373,7 @@ describe('a project runs its release from its runner', () => {
       root,
       { environmentWith: { FORCE_COLOR: '1' } },
     );
+    expect(new TextDecoder().decode(lockWait.stderr)).toBe('');
     expect(lockWait.exitCode).toBe(0);
     expect(lockWait.stdout.includes(0x1b)).toBe(false);
     const lockWaitText = new TextDecoder().decode(lockWait.stdout);

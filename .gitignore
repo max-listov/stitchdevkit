@@ -14,6 +14,7 @@ packages/*/.quality-fixture-*/
 packages/sdk/quality/.quality-fixture-*/
 packages/sdk/quality/.semantic-fixture-*/
 packages/*/.portability-fixture-*/
+packages/sdk/release/test/.chromium-probe-*/
 # `bun build --compile` writes its output atomically through a temporary file
 # named `.<nanotime>-<n>.bun-build`, and it puts that file in the *working
 # directory* rather than beside `--outfile`. The installer compiles its binaries
@@ -23,5 +24,12 @@ packages/*/.portability-fixture-*/
 # whole tree when releasing an uncommitted snapshot — a half-written binary
 # would enter the tree the release identity is computed from.
 *.bun-build
+# `go build ./cmd/devkit-switch` in `traffic-switch/`, or a bare `go build` in
+# `traffic-switch/cmd/devkit-switch/`, writes the switch binary beside its source;
+# the release builds it into `dist/` and the tests into their own scratch, so a
+# binary here is only ever a local leftover, and one with this machine's build
+# paths in it.
+/traffic-switch/devkit-switch
+/traffic-switch/cmd/devkit-switch/devkit-switch
 *.tgz
 !vendor/*.tgz

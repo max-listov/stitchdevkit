@@ -4,7 +4,6 @@ import path from 'node:path';
 import { git } from '../../../../test/fixtures/git.ts';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { defineReleaseDeployConfig } from '../src/contract/deploy-config.ts';
-import { defineReleaseProject } from '../src/contract/project.ts';
 import { prepareDeploymentCandidate } from '../src/deployment/candidate.ts';
 import {
   ComponentGraphSchema,
@@ -12,6 +11,7 @@ import {
 } from '../src/plan/component-plan.ts';
 import { prepareProductReleaseVersion } from '../src/product/product-version-preparation.ts';
 import { attestGate, declareGate } from './fixtures/attested-gate.ts';
+import { boundReleaseProject } from './fixtures/bound-release-project.ts';
 import { portableProject } from './fixtures/portable-project.ts';
 import {
   admitEverySource,
@@ -262,7 +262,7 @@ describe('check-only selective release with empty components', () => {
     expect(plan.components).toEqual([]);
     expect(plan.processes).toEqual([]);
 
-    const project = defineReleaseProject({
+    const project = boundReleaseProject({
       ...portableProject,
       id: 'sample-app',
       branch: 'main',

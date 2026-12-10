@@ -1,8 +1,10 @@
+import path from 'node:path';
 import type {
   ReleaseProcessActivationInput,
   ReleaseProcessContext,
 } from '../contract/adapters.ts';
 import { getReleaseProcesses, type ReleaseProject } from '../contract/project.ts';
+import type { DeploymentAccessRecord } from '../engine/deployment-access.ts';
 import {
   ProcessActivationFailure,
   type ProcessActivationResult,
@@ -15,6 +17,10 @@ import {
 } from '../process/process-stop-order.ts';
 import { exactEnvironment } from '../runtime/generation-read.ts';
 import { createRevisionBoundSystemdUnit } from '../supervisor/systemd-boot-binding.ts';
+import {
+  activateByTargetBindingHandoff,
+  activationGroup,
+} from './systemd-activation-handoff.ts';
 import type {
   SystemdUnitInstallCheckpoint,
   SystemdUnitObservation,
@@ -27,6 +33,12 @@ import {
 } from './systemd-observation.ts';
 import { recoverSystemdActivation } from './systemd-recovery.ts';
 import { assertBoundSnapshot, type SystemdRuntime } from './systemd-runtime.ts';
+import {
+  activateSupervisorSchedules,
+  restoreSystemdSchedules,
+  type SystemdScheduleCheckpoint,
+} from './systemd-schedules.ts';
+import type { DisruptiveSwitchPause } from './systemd-switch-pause-session.ts';
 
 /** What a failed activation has to undo, and how far it got. */
 interface Activation {
@@ -35,8 +47,15 @@ interface Activation {
   readonly lifecycleMutated: Set<string>;
   readonly installedUnits: Map<string, SystemdUnitInstallCheckpoint>;
   readonly stopProcesses: readonly ProcessDependency[];
+  readonly oldProcessStops: Record<string, string>;
   interruptionStartedAt: number | null;
   currentSwitchAttempted: boolean;
+  /** The deployment's barrier as it was before this activation gave it to the release's group. */
+  access: DeploymentAccessRecord[] | null;
+  /** The scheduled roles as they were before this activation installed the release's. */
+  schedules: SystemdScheduleCheckpoint | null;
+  /** Traffic switch pause held around single-instance roles already behind the switch. */
+  disruptivePause: DisruptiveSwitchPause | null;
 }
 
 type Observed = Awaited<ReturnType<typeof observeAll>>;
@@ -233,6 +252,14 @@ async function failedActivation(
   let result: ProcessActivationResult;
   try {
     if (activation.currentSwitchAttempted) await input.restoreCurrent?.();
+    if (activation.access)
+      await runtime.driver.restoreDeploymentAccess?.(activation.access);
+    if (activation.schedules && runtime.driver.schedules)
+      await restoreSystemdSchedules({
+        stateRoot: context.stateRoot,
+        checkpoint: activation.schedules,
+        host: runtime.driver.schedules,
+      });
     await recoverSystemdActivation(
       runtime,
       context,
@@ -242,21 +269,44 @@ async function failedActivation(
       activation.installedUnits,
       activation.stopProcesses,
     );
+    await activation.disruptivePause?.resumeAfterRecovery();
+    const trafficPauses = activation.disruptivePause?.records ?? [];
+    const pausedGeneration: Pick<ProcessActivationResult, 'servingGeneration'> =
+      activation.disruptivePause ? { servingGeneration: 'previous' } : {};
     result = {
       actions: input.actions,
       after: (await observeAll(context, processes, driver)).snapshots,
       observation: 'complete',
       supervisorStates: failureStates,
       operations: activation.operations,
+      ...pausedGeneration,
+      ...(trafficPauses.length > 0
+        ? {
+            timeline: {
+              targetReadyAt: null,
+              trafficSwitches: [],
+              trafficPauses: [...trafficPauses],
+              oldProcessStops: activation.oldProcessStops,
+            },
+          }
+        : {}),
       interruptionMs: interruptionMsOf(activation),
     };
   } catch {
+    try {
+      await activation.disruptivePause?.resumeAfterRecovery();
+    } catch {
+      // tolerates: best-effort unpause so recovery failure never leaves a traffic switch paused.
+    }
+    const failedPausedGeneration: Pick<ProcessActivationResult, 'servingGeneration'> =
+      activation.disruptivePause ? { servingGeneration: 'unknown' } : {};
     result = {
       actions: input.actions,
       after: {},
       observation: 'unknown',
       supervisorStates: failureStates,
       operations: activation.operations,
+      ...failedPausedGeneration,
       interruptionMs: interruptionMsOf(activation),
     };
   }
@@ -313,16 +363,7 @@ export async function activateSystemd(
       );
     });
     if (anyLiveMutating) {
-      if (!runtime.targetBindingHandoff) {
-        throw new Error(
-          'systemd restart activation is disruptive; use an explicit generation handoff supervisor for zero-downtime activation',
-        );
-      }
-      const handoffResult = await runtime.targetBindingHandoff(context, input, runtime);
-      if (handoffResult.handoff?.mode !== 'target-binding') {
-        throw new Error('systemd target-binding handoff returned no lifecycle evidence');
-      }
-      return handoffResult;
+      return await activateByTargetBindingHandoff(runtime, context, input, mutatingNames);
     }
   }
 
@@ -332,8 +373,12 @@ export async function activateSystemd(
     lifecycleMutated: new Set(),
     installedUnits: new Map(),
     stopProcesses,
+    oldProcessStops: {},
     interruptionStartedAt: null,
     currentSwitchAttempted: false,
+    access: null,
+    schedules: null,
+    disruptivePause: null,
   };
   try {
     assertSkippedUnchanged(initial, input);
@@ -348,6 +393,15 @@ export async function activateSystemd(
         (obs !== undefined && obs.state !== 'inactive')
       );
     });
+    if (hadAnyLiveMutating && runtime.targetBindingHandoff?.prepareDisruptivePause) {
+      activation.disruptivePause =
+        await runtime.targetBindingHandoff.prepareDisruptivePause(
+          context,
+          input,
+          runtime,
+        );
+      await activation.disruptivePause?.pause();
+    }
     for (const wave of stopWaves) {
       for (const name of wave) {
         const unit = processes[name]?.unit;
@@ -361,9 +415,23 @@ export async function activateSystemd(
           if (activation.interruptionStartedAt === null)
             activation.interruptionStartedAt = Date.now();
           await driver.stop(unit);
+          activation.oldProcessStops[name] = new Date().toISOString();
         }
       }
     }
+    /*
+     * The previous units are stopped and the next have not started: the deployment's barrier
+     * changes hands here, and only here, so a rehearsal never takes it from a serving release and
+     * a rollback gives it back to the release it returns to.
+     */
+    const group = await activationGroup(runtime, context, input);
+    if (group !== null)
+      activation.access =
+        (await runtime.driver.adoptDeploymentAccess?.(
+          path.dirname(context.currentLink),
+          group,
+          context.project.deploymentReaders,
+        )) ?? null;
     if (activation.mutated.length > 0) {
       await input.beforeCandidateStart?.(activation.mutated);
     }
@@ -388,17 +456,38 @@ export async function activateSystemd(
       input,
       activation,
     );
+    /*
+     * The processes run the release; its scheduled roles are installed and armed now, and a run of
+     * one in progress ends on the code it started with.
+     */
+    activation.schedules = await activateSupervisorSchedules(
+      runtime.schedules,
+      driver.schedules,
+      context,
+    );
     if (!input.sameRelease) {
       activation.currentSwitchAttempted = true;
       await input.switchCurrent();
     }
+    await activation.disruptivePause?.resume();
     operations.push({ id: 'save', durationMs: 0 });
+    const trafficPauses = activation.disruptivePause?.records ?? [];
     return {
       actions: input.actions,
       after,
       observation: 'complete',
       supervisorStates: observedStates(readback.observations),
       operations,
+      ...(trafficPauses.length > 0
+        ? {
+            timeline: {
+              targetReadyAt: new Date().toISOString(),
+              trafficSwitches: [],
+              trafficPauses: [...trafficPauses],
+              oldProcessStops: activation.oldProcessStops,
+            },
+          }
+        : {}),
       interruptionMs: hadAnyLiveMutating ? interruptionMsOf(activation) : 0,
     } satisfies ProcessActivationResult;
   } catch (error) {

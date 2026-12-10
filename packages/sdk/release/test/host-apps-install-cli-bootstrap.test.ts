@@ -5,15 +5,15 @@ import path from 'node:path';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { installHostApps } from '../src/host-apps/install.ts';
 import {
-  formatHostAppsInstallUsage,
   runHostAppsInstallCli,
   runHostAppsInstallProtocol,
 } from '../src/host-apps/install-cli.ts';
+import { formatHostAppsInstallUsage } from '../src/host-apps/install-cli-options.ts';
 import { readHostAppsProfile } from '../src/host-apps/profile.ts';
 
 const tempRoot = temporaryRoots();
 
-describe('devkit-apps-install help, observed PM2 scopes and inline GitHub Releases source', () => {
+describe('devkit-apps-install help, systemd profile bootstrap and inline GitHub Releases source', () => {
   test('--help and -h print usage and exit 0 without requiring root or emitting terminal failure JSON', async () => {
     for (const flag of ['--help', '-h']) {
       let stdout = '';
@@ -31,14 +31,13 @@ describe('devkit-apps-install help, observed PM2 scopes and inline GitHub Releas
       expect(exitCode).toBe(0);
       expect(stdout).toBe(formatHostAppsInstallUsage());
       expect(stdout).toContain('Usage: devkit-apps-install');
-      expect(stdout).toContain('--observed-pm2-scope');
       expect(stdout).toContain('--github-releases');
       expect(stdout).toContain('--update-public-key');
       expect(stdout).not.toContain('node-surface-install-terminal/v1');
     }
   });
 
-  test('writes repeatable --observed-pm2-scope and inline --github-releases into apps-profile.json while preserving launchd scopes', async () => {
+  test('writes inline --github-releases into apps-profile.json while preserving launchd scopes', async () => {
     const targetRoot = await tempRoot.shortRoot('bs-');
     const keyRoot = await tempRoot.shortRoot('bk-');
     const edKey = generateKeyPairSync('ed25519');
@@ -74,12 +73,6 @@ describe('devkit-apps-install help, observed PM2 scopes and inline GitHub Releas
         'production',
         '--profile',
         'systemd',
-        '--adapters',
-        'systemd,pm2',
-        '--observed-pm2-scope',
-        '/root/.pm2',
-        '--observed-pm2-scope',
-        '/srv/app:v1/.pm2:1001',
         '--github-releases',
         'Example-Org/StitchDevKit',
         '--update-public-key',
@@ -102,10 +95,6 @@ describe('devkit-apps-install help, observed PM2 scopes and inline GitHub Releas
     const receipt = JSON.parse(output);
     expect(receipt.profile.observedScopes).toEqual({
       launchd: [{ domain: 'gui', osUid: 501 }],
-      pm2: [
-        { managerScope: '/root/.pm2', osUid: 0 },
-        { managerScope: '/srv/app:v1/.pm2', osUid: 1001 },
-      ],
     });
     expect(receipt.profile.surfaceUpdateSource).toEqual({
       kind: 'github-releases',
@@ -117,7 +106,7 @@ describe('devkit-apps-install help, observed PM2 scopes and inline GitHub Releas
     expect(onDisk.surfaceUpdateSource).toEqual(receipt.profile.surfaceUpdateSource);
   });
 
-  test('supports --update-root-public-key and infers invoking uid on macOS when --observed-pm2-scope omits :uid', async () => {
+  test('supports --update-root-public-key on macOS', async () => {
     const keyRoot = await tempRoot.shortRoot('mr-');
     const rootKey = generateKeyPairSync('ed25519');
     const rootPubKeyPath = path.join(keyRoot, 'root-pub.pem');
@@ -128,8 +117,6 @@ describe('devkit-apps-install help, observed PM2 scopes and inline GitHub Releas
     let captured: Parameters<typeof installHostApps>[0] | null = null;
     await runHostAppsInstallCli({
       args: [
-        '--observed-pm2-scope',
-        '/Users/example-user/.pm2',
         '--github-releases',
         'example/repo',
         '--update-root-public-key',
@@ -143,7 +130,6 @@ describe('devkit-apps-install help, observed PM2 scopes and inline GitHub Releas
       },
     }).catch(() => undefined);
     expect(captured).toMatchObject({
-      observedPm2Scopes: [{ managerScope: '/Users/example-user/.pm2', osUid: 501 }],
       surfaceUpdateSource: {
         kind: 'github-releases',
         repository: 'example/repo',
@@ -152,7 +138,7 @@ describe('devkit-apps-install help, observed PM2 scopes and inline GitHub Releas
     });
   });
 
-  test('refuses malformed scopes, conflicting update flags, and invalid key files before writing anything', async () => {
+  test('refuses removed PM2 flags, conflicting update flags, and invalid key files before writing anything', async () => {
     const root = await tempRoot.shortRoot('iv-');
     const rsaKey = generateKeyPairSync('rsa', { modulusLength: 2048 });
     const rsaPubPath = path.join(root, 'rsa-pub.pem');
@@ -180,28 +166,11 @@ describe('devkit-apps-install help, observed PM2 scopes and inline GitHub Releas
     };
 
     const invalidCases: Array<{ args: string[]; pattern: string }> = [
-      { args: ['--observed-pm2-scope', 'relative/.pm2'], pattern: 'must be absolute' },
-      { args: ['--observed-pm2-scope', '/root/.pm2:'], pattern: 'invalid uid' },
-      { args: ['--observed-pm2-scope', '/root/.pm2:-1'], pattern: 'invalid uid' },
-      { args: ['--observed-pm2-scope', '/root/.pm2:01'], pattern: 'invalid uid' },
-      { args: ['--observed-pm2-scope', '/root/.pm2:abc'], pattern: 'invalid uid' },
       {
-        args: ['--observed-pm2-scope', '/root/.pm2:4294967295'],
-        pattern: 'uid out of range',
+        args: ['--observed-pm2-scope', '/root/.pm2'],
+        pattern: 'Usage: devkit-apps-install',
       },
-      {
-        args: ['--observed-pm2-scope', '/root/.pm2\n'],
-        pattern: 'invalid --observed-pm2-scope',
-      },
-      {
-        args: [
-          '--observed-pm2-scope',
-          '/root/.pm2',
-          '--observed-pm2-scope',
-          '/root/.pm2/',
-        ],
-        pattern: 'duplicate --observed-pm2-scope',
-      },
+      { args: ['--adapters', 'systemd,pm2'], pattern: 'unknown option: --adapters' },
       { args: ['--github-releases', '../..'], pattern: 'github repository segments' },
       {
         args: ['--update-public-key', edPubPath],

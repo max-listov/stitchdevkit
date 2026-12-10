@@ -22,7 +22,7 @@ const root = temporaryRoots();
 
 const PROFILE = {
   schema: 'host-apps-profile/v1',
-  mode: 'pm2',
+  mode: 'systemd',
   nodeId: 'fixture-node',
   environment: 'development',
   stateRoot: '/var/lib/fixture',

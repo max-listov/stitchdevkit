@@ -2,7 +2,6 @@ import { expect, test } from 'bun:test';
 import { appendFile } from 'node:fs/promises';
 import path from 'node:path';
 import { git } from '../../../../test/fixtures/git.ts';
-import { defineReleaseProject } from '../src/contract/project.ts';
 import { createReleaseLayout } from '../src/engine/layout.ts';
 import { readReleaseMetadata, writeReleaseMetadata } from '../src/engine/metadata.ts';
 import { ReleaseOptionsSchema } from '../src/engine/options-schema.ts';
@@ -10,6 +9,7 @@ import { ReleaseAttemptSchema } from '../src/engine/outcome-schema.ts';
 import { runRelease } from '../src/engine/release.ts';
 import { verifyRelease } from '../src/engine/stages/verify.ts';
 import { readServingComposition } from '../src/plan/serving-composition.ts';
+import { boundReleaseProject } from './fixtures/bound-release-project.ts';
 import { createProcessScopedFixture } from './fixtures/process-scoped-reuse.ts';
 import { createReleaseFixture } from './project-fixture.ts';
 
@@ -28,7 +28,7 @@ for (const selected of [['web'], ['tma'], ['web', 'tma']])
       contentCalls++;
       throw new Error('deferred content must not be selected');
     };
-    const project = defineReleaseProject({
+    const project = boundReleaseProject({
       ...fixture.project,
       content: {
         id: 'backend-content',
@@ -143,7 +143,7 @@ test('database-selected and historical standalone verification remain strict; ro
   if (!database) throw new Error('missing database fixture');
   let state: 'ready' | 'pending' | 'unavailable' = 'ready';
   let inspected = 0;
-  const project = defineReleaseProject({
+  const project = boundReleaseProject({
     ...fixture.project,
     database: {
       ...database,
@@ -215,7 +215,7 @@ for (const failure of ['inspection', 'safety'])
     const database = fixture.project.database;
     if (!database) throw new Error('missing database fixture');
     const marker = path.join(fixture.root, 'unexpected-mutation');
-    const project = defineReleaseProject({
+    const project = boundReleaseProject({
       ...fixture.project,
       database: {
         ...database,

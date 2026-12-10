@@ -20,7 +20,7 @@ import { CURRENT_PACKAGE_SUPPLY } from '../src/package-supply-contract.ts';
 const tempRoot = temporaryRoots();
 const SDK_DIR = path.resolve(import.meta.dir, '..');
 const VERIFY_CLI = path.join(SDK_DIR, 'src/consumer-verify-cli.ts');
-const QUALITY_CLI = path.join(SDK_DIR, 'quality/src/semantic-cli.ts');
+const DEVKIT_CLI = path.join(SDK_DIR, 'release/src/devkit-cli.ts');
 const BIOME_BIN = path.resolve(SDK_DIR, '../../node_modules/.bin/biome');
 const VALID_INTEGRITY =
   'sha512-IYmmqSV13A2xotmJHbOkwh8/sIzK/ZzVsDxoSJL7lSr8I4JMCMLopR4rCJJzVKo8IyK8OU1lXUiQjBT35DiijQ==';
@@ -164,7 +164,7 @@ async function createConsumer(
   if (options.includeQualityBins === true) {
     await mkdir(path.join(root, 'node_modules/.bin'), { recursive: true });
     await symlink(BIOME_BIN, path.join(root, 'node_modules/.bin/biome'));
-    await symlink(QUALITY_CLI, path.join(root, 'node_modules/.bin/devkit-quality'));
+    await symlink(DEVKIT_CLI, path.join(root, 'node_modules/.bin/devkit'));
     await writeJson(path.join(root, 'biome.json'), {
       root: true,
       formatter: { enabled: false },
@@ -194,7 +194,7 @@ describe('default verify gate without .devkit/gate.json', () => {
         lint: appendStep(logFile, 'lint'),
         test: appendStep(logFile, 'test'),
         build: appendStep(logFile, 'build'),
-        'devkit:verify': 'devkit-verify --gate .',
+        'devkit:verify': 'devkit verify --gate .',
       },
       passport: FULL_PASSPORT,
       includeQualityBins: true,
@@ -209,7 +209,7 @@ describe('default verify gate without .devkit/gate.json', () => {
       { name: 'db-generate', command: 'bun run db:generate', wave: 1 },
       { name: 'check', command: 'bun run check', wave: 2 },
       { name: 'lint', command: 'bun run lint', wave: 2 },
-      { name: 'quality', command: 'bun devkit-quality check', wave: 2 },
+      { name: 'quality', command: 'bun devkit quality check', wave: 2 },
       { name: 'test', command: 'bun run test', wave: 3 },
       { name: 'build', command: 'bun run build', wave: 4 },
     ]);
@@ -280,13 +280,16 @@ describe('default verify gate without .devkit/gate.json', () => {
 
   test('deduplicates quality step when scripts.lint already invokes devkit-quality check', async () => {
     for (const yes of [
+      'devkit quality check',
+      'bun devkit quality check',
+      'biome check . && ./node_modules/.bin/devkit quality check',
       'devkit-quality check',
       'bun devkit-quality check',
-      'biome check . && ./node_modules/.bin/devkit-quality check',
     ])
       expect(lintScriptInvokesQualityCheck(yes), yes).toBe(true);
     for (const no of [
       'biome check .',
+      'devkit quality plugins',
       'devkit-quality plugins',
       'devkit-quality check-extra',
       'my-devkit-quality check',
@@ -296,9 +299,9 @@ describe('default verify gate without .devkit/gate.json', () => {
     const root = await createConsumer({
       scripts: {
         check: 'true',
-        lint: 'bun devkit-quality check',
+        lint: 'bun devkit quality check',
         test: 'true',
-        'devkit:verify': 'devkit-verify --gate .',
+        'devkit:verify': 'devkit verify --gate .',
       },
       passport: FULL_PASSPORT,
       includeQualityBins: true,

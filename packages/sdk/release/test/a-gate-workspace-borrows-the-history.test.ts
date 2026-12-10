@@ -1,6 +1,5 @@
 import { describe, expect, test } from 'bun:test';
 import { stat } from 'node:fs/promises';
-import { defineReleaseProject } from '../src/contract/project.ts';
 import {
   runStageCommand,
   STAGE_OUTPUT_MAX_BYTES,
@@ -12,6 +11,7 @@ import {
   type DirectSourceGateRun,
   executeDirectSourceGateRun,
 } from '../src/transports/direct-gate-evidence.ts';
+import { boundReleaseProject } from './fixtures/bound-release-project.ts';
 import { createLoopbackDeployFixture } from './fixtures/loopback-host.ts';
 
 const plan = ComponentReleasePlanSchema.parse({
@@ -52,7 +52,7 @@ describe('a gate workspace', () => {
      * The gate fails unless the checkout holds no objects of its own — they are
      * read through `alternates` — and the history is still readable from it.
      */
-    const project = defineReleaseProject({
+    const project = boundReleaseProject({
       ...fixture.config.project,
       commands: {
         ...fixture.config.project.commands,
@@ -78,6 +78,8 @@ describe('a gate workspace', () => {
     const run = await executeDirectSourceGateRun({
       project,
       projectRoot: fixture.projectRoot,
+      stateRoot: fixture.operatorStateRoot,
+      runId: 'fixture-run',
       sha: await headOf(fixture.projectRoot),
       plan,
     });
@@ -88,6 +90,7 @@ describe('a gate workspace', () => {
       'gate-execution',
       'source-digest',
       'tool-identity',
+      'proof-record',
       'process-lookup',
       'process-termination',
       'filesystem-removal',
@@ -132,7 +135,7 @@ describe('a gate workspace', () => {
 
   test('a red source gate reports the full envelope after cleanup and keeps the gate failure', async () => {
     const fixture = await createLoopbackDeployFixture();
-    const project = defineReleaseProject({
+    const project = boundReleaseProject({
       ...fixture.config.project,
       commands: {
         ...fixture.config.project.commands,
@@ -156,6 +159,8 @@ describe('a gate workspace', () => {
     const failure = await executeDirectSourceGateRun({
       project,
       projectRoot: fixture.projectRoot,
+      stateRoot: fixture.operatorStateRoot,
+      runId: 'fixture-run',
       sha: await headOf(fixture.projectRoot),
       plan,
       onTiming: (timing) => timings.push(timing),

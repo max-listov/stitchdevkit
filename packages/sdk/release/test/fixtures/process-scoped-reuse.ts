@@ -2,7 +2,6 @@ import { appendFile } from 'node:fs/promises';
 import path from 'node:path';
 import { git } from '../../../../../test/fixtures/git.ts';
 import type { ReleaseProcessSupervisor } from '../../src/contract/adapters.ts';
-import { defineReleaseProject } from '../../src/contract/project.ts';
 import { ReleaseOptionsSchema } from '../../src/engine/options-schema.ts';
 import {
   ComponentGraphSchema,
@@ -14,6 +13,7 @@ import type {
   ReleaseProcessSnapshot,
 } from '../../src/process/process-binding.ts';
 import { createReleaseFixture } from '../project-fixture.ts';
+import { boundReleaseProject } from './bound-release-project.ts';
 
 export async function createProcessScopedFixture(input: { names?: string[] } = {}) {
   const base = await createReleaseFixture({ retainedReleases: 2 });
@@ -103,7 +103,7 @@ export async function createProcessScopedFixture(input: { names?: string[] } = {
   };
   const firstProcess = base.project.processes[0];
   if (!firstProcess) throw new Error('missing base process');
-  const project = defineReleaseProject({
+  const project = boundReleaseProject({
     ...base.project,
     database: undefined,
     buildCaches: [],

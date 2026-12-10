@@ -1,10 +1,7 @@
 import path from 'node:path';
 import { sha256Hex } from '../../../src/canonical-json.ts';
 import type { SystemdRuntimeProcessBinding } from '../contract/adapters.ts';
-import {
-  type ManagedBootProbe,
-  normalizeManagedBootProbe,
-} from '../contract/boot-probe.ts';
+import { addressBootProbe, type ManagedBootProbe } from '../contract/boot-probe.ts';
 import { getReleaseProcessBindingEnvironment } from '../contract/environment.ts';
 import type {
   ManagedApplicationRuntimeDeclaration,
@@ -18,14 +15,17 @@ import {
   type RuntimeOperatorLog,
   RuntimeOperatorLogSchema,
 } from '../contract/runtime-manifest.ts';
-import {
-  type SystemdManagedPolicy,
-  systemdMemoryHighBytes,
-} from '../contract/systemd-policy.ts';
+import type { SystemdManagedPolicy } from '../contract/systemd-policy.ts';
 import { resolveProcessWireServices } from '../contract/wire-kit.ts';
 import { resolveProjectDeploymentStart } from '../deployment/profile.ts';
 import { renderUnitWireServices } from '../node/service/systemd-wire-services.ts';
 import { systemdNodeAccess } from './systemd-node-access.ts';
+import { renderServiceConfinement } from './systemd-service-confinement.ts';
+import { standbyBindingName, standbySystemdUnit } from './systemd-standby-names.ts';
+import {
+  renderRestartDirectives,
+  renderServiceStartDirectives,
+} from './systemd-unit-lifecycle.ts';
 import {
   assertSingleLine,
   encodeArgv,
@@ -36,21 +36,11 @@ import {
 export const SYSTEMD_UNIT_ARTIFACT_DIRECTORY = '.release/systemd';
 export const DEFAULT_SYSTEMD_STOP_TIMEOUT_MS = 30_000;
 const MANAGED_APPLICATION_SHUTDOWN_SAFETY_MARGIN_MS = 5_000;
-
-/**
- * The throttle, in the unit the declaration chose.
- *
- * `memory-max` keeps the megabyte form it was always rendered in, so a unit
- * that declares no headroom produces the same bytes it did before the field
- * could say anything else. A declared percentage renders exact bytes: rounding
- * a fraction of a megabyte back into megabytes would move the throttle away
- * from what was declared, and the effective-state check compares the number
- * systemd reports against the number the declaration computed.
- */
-function renderMemoryHigh(policy: SystemdManagedPolicy, memoryMb: number): string {
-  if (policy.memoryHigh === 'memory-max') return `${memoryMb}M`;
-  return String(systemdMemoryHighBytes(policy.memoryHigh, memoryMb * 1_048_576));
-}
+/** How a unit declared without a policy comes back: always, after 2s, with the default backoff. */
+const UNPOLICED_RESTART = { condition: 'always', delayMs: 2_000 } satisfies Pick<
+  SystemdManagedPolicy['restart'],
+  'condition' | 'delayMs'
+>;
 
 export function managedApplicationSystemdStopTimeoutMs(
   shutdown: ManagedApplicationShutdownBudget,
@@ -141,6 +131,7 @@ interface RevisionBoundSystemdUnit {
   executable: string;
   cwd: string;
   launcher: string;
+  launcherSha256: string | null;
   args: readonly string[];
   environmentFile: string;
   projectEnvironmentFile: string;
@@ -242,8 +233,19 @@ export function createRevisionBoundSystemdUnit(input: {
    * different port than the registry owns, the first time nobody is watching.
    */
   issuedPorts?: Readonly<Record<string, string>> | undefined;
+  /**
+   * The standby instance of the role instead of its canonical unit: the same role on the
+   * standby ports the node issued, under its own unit name and binding file, with the canonical
+   * unit's journal, and never enabled at boot, because it lives only through a release.
+   */
+  standbyPorts?: Readonly<Record<string, string>> | undefined;
 }): RevisionBoundSystemdUnit | null {
   const boot = input.binding.boot;
+  const standby = input.standbyPorts !== undefined;
+  const unitName = standby ? standbySystemdUnit(input.binding.unit) : input.binding.unit;
+  const issuedPorts = standby
+    ? { ...(input.issuedPorts ?? {}), ...input.standbyPorts }
+    : input.issuedPorts;
   if (!boot) return null;
   const releaseProcess = getReleaseProcesses(input.project).find(
     (candidate) => candidate.name === input.processName,
@@ -275,10 +277,22 @@ export function createRevisionBoundSystemdUnit(input: {
     entrypoint: path.join(releaseRoot, releaseProcess.executable),
     ...(releaseProcess.args ? { args: releaseProcess.args } : {}),
   });
+  const resolvedLauncher = boot.launcher ?? input.project.nodeRuntimeLauncher?.executable;
+  if (!start.declaredCommand && !resolvedLauncher) {
+    throw new Error(
+      `node-runtime-launcher-unresolved: systemd unit ${unitName} omits launcher and project has no resolved nodeRuntimeLauncher`,
+    );
+  }
+  const launcherSha256 =
+    !start.declaredCommand &&
+    boot.launcher === undefined &&
+    input.project.nodeRuntimeLauncher?.sha256
+      ? input.project.nodeRuntimeLauncher.sha256
+      : null;
   const argv = start.declaredCommand
     ? [assertAbsoluteExecutable(start.executable), ...start.args]
     : [
-        assertAbsoluteExecutable(boot.launcher),
+        assertAbsoluteExecutable(resolvedLauncher ?? ''),
         ...(boot.launcherArgs ?? []),
         start.executable,
         ...(boot.args ?? []),
@@ -287,7 +301,7 @@ export function createRevisionBoundSystemdUnit(input: {
   for (const argument of argv) assertSingleLine(argument, 'ExecStart argument');
   const environmentFile = bindingEnvironmentFile(
     path.join(releaseRuntimeRoot(input.project), 'state'),
-    input.processName,
+    standby ? standbyBindingName(input.processName) : input.processName,
   );
   const releaseEnvironment = getReleaseProcessBindingEnvironment(
     input.project,
@@ -296,7 +310,7 @@ export function createRevisionBoundSystemdUnit(input: {
       sha: input.releaseSha,
       releaseRoot,
       stateRoot: path.join(releaseRuntimeRoot(input.project), 'state'),
-      ...(input.issuedPorts ? { issuedPorts: input.issuedPorts } : {}),
+      ...(issuedPorts ? { issuedPorts } : {}),
     },
   );
   const environment = Object.entries(releaseEnvironment)
@@ -304,6 +318,7 @@ export function createRevisionBoundSystemdUnit(input: {
       ([name]) =>
         releaseProcess.stateRootEnv.includes(name) ||
         Object.hasOwn(releaseProcess.statePathsEnv, name) ||
+        Object.hasOwn(releaseProcess.environment ?? {}, name) ||
         releaseProcess.portEnv.includes(name) ||
         name.startsWith('DEVKIT_RELEASE_'),
     )
@@ -317,7 +332,7 @@ export function createRevisionBoundSystemdUnit(input: {
    */
   const access = systemdNodeAccess(input.project, boot);
   const wire = renderUnitWireServices({
-    unit: input.binding.unit,
+    unit: unitName,
     releaseRoot,
     services: resolveProcessWireServices(
       { releaseRoot },
@@ -335,8 +350,6 @@ export function createRevisionBoundSystemdUnit(input: {
     managedUnitLogRelativePath(releaseProcess),
   );
   const policy = boot.policy;
-  const restartCondition = policy?.restart.condition ?? 'always';
-  const restartDelayMs = policy?.restart.delayMs ?? 2_000;
   const stopTimeoutMs = systemdStopTimeoutMs(
     input.project.managedApplicationRuntime,
     input.processName,
@@ -349,7 +362,7 @@ export function createRevisionBoundSystemdUnit(input: {
   );
   const contents = `${[
     '[Unit]',
-    `Description=${encodeScalar(`${input.project.id} ${input.processName} (${input.releaseSha})`, 'Description')}`,
+    `Description=${encodeScalar(`${input.project.id} ${input.processName}${standby ? ' standby' : ''} (${input.releaseSha})`, 'Description')}`,
     'After=network-online.target',
     'Wants=network-online.target',
     ...afterUnits.map((unit) => `After=${unit}`),
@@ -367,7 +380,8 @@ export function createRevisionBoundSystemdUnit(input: {
       : []),
     '',
     '[Service]',
-    'Type=simple',
+    /* `ExecStart` is the launcher running the entrypoint itself: the application is the main process. */
+    ...renderServiceStartDirectives(boot.handshake, 'main-process'),
     `User=${assertIdentity(boot.user, 'user')}`,
     `Group=${assertIdentity(boot.group, 'group')}`,
     `WorkingDirectory=${encodeSystemdAbsolutePath(cwd, 'WorkingDirectory')}`,
@@ -378,50 +392,30 @@ export function createRevisionBoundSystemdUnit(input: {
     ),
     `ExecStart=${argv.map(encodeArgv).join(' ')}`,
     ...wire.directives,
-    `Restart=${restartCondition}`,
-    `RestartSec=${restartDelayMs}ms`,
-    'KillSignal=SIGTERM',
-    ...(policy ? [`KillMode=${policy.killMode}`, `OOMPolicy=${policy.oomPolicy}`] : []),
-    `TimeoutStopSec=${stopTimeoutMs}ms`,
-    ...(policy
-      ? [`MemoryHigh=${renderMemoryHigh(policy, target.resourceBudget.memoryMb)}`]
-      : []),
-    `MemoryMax=${target.resourceBudget.memoryMb}M`,
-    ...(policy?.memorySwap === 'disabled' ? ['MemorySwapMax=0'] : []),
-    `CPUQuota=${target.resourceBudget.cpuPercent}%`,
-    ...(policy ? [`TasksMax=${policy.tasksMax}`] : []),
-    'NoNewPrivileges=true',
-    'PrivateTmp=true',
-    'ProtectSystem=strict',
-    `ReadWritePaths=${encodeSystemdAbsolutePath(path.join(releaseRuntimeRoot(input.project), 'state'), 'ReadWritePaths')}`,
-    ...access.directories.map(
-      (target) => `ReadWritePaths=${encodeSystemdAbsolutePath(target, 'ReadWritePaths')}`,
-    ),
-    ...(logNamespace
-      ? [
-          `LogNamespace=${logNamespace}`,
-          'StandardOutput=journal',
-          'StandardError=journal',
-        ]
-      : [
-          `StandardOutput=append:${encodeSystemdAbsolutePath(logFile, 'StandardOutput')}`,
-          `StandardError=append:${encodeSystemdAbsolutePath(logFile, 'StandardError')}`,
-        ]),
+    ...renderRestartDirectives(policy?.restart ?? UNPOLICED_RESTART),
+    ...renderServiceConfinement({
+      policy,
+      afterKill: [`TimeoutStopSec=${stopTimeoutMs}ms`],
+      memoryMb: target.resourceBudget.memoryMb,
+      cpuPercent: target.resourceBudget.cpuPercent,
+      stateRoot: path.join(releaseRuntimeRoot(input.project), 'state'),
+      directories: access.directories,
+      log: logNamespace ? { namespace: logNamespace } : { file: logFile },
+    }),
     '',
-    '[Install]',
-    'WantedBy=multi-user.target',
-    '',
+    ...(standby ? [] : ['[Install]', 'WantedBy=multi-user.target', '']),
   ].join('\n')}`;
   return {
     processName: input.processName,
-    unit: input.binding.unit,
-    artifactRelativePath: path.join(SYSTEMD_UNIT_ARTIFACT_DIRECTORY, input.binding.unit),
+    unit: unitName,
+    artifactRelativePath: path.join(SYSTEMD_UNIT_ARTIFACT_DIRECTORY, unitName),
     contents,
     sha256: sha256Hex(contents),
     executable: releaseProcess.executable,
     cwd: releaseProcess.cwd,
     /* What the unit will actually exec, so a reader compares one thing. */
-    launcher: argv[0] ?? boot.launcher,
+    launcher: argv[0] ?? resolvedLauncher ?? start.executable,
+    launcherSha256,
     args: argv.slice(1),
     environmentFile: path.relative(
       path.join(releaseRuntimeRoot(input.project), 'state'),
@@ -432,7 +426,14 @@ export function createRevisionBoundSystemdUnit(input: {
     nodeSockets: access.sockets,
     nodeDirectories: access.directories,
     stopTimeoutMs,
-    probe: normalizeManagedBootProbe(boot.probe),
+    probe: addressBootProbe(boot.probe, {
+      process: input.processName,
+      variable: releaseProcess.portEnv[0] ?? null,
+      port:
+        releaseProcess.portEnv[0] === undefined
+          ? undefined
+          : releaseEnvironment[releaseProcess.portEnv[0]],
+    }),
     log,
     logLifecycle,
     logNamespace,
@@ -441,7 +442,7 @@ export function createRevisionBoundSystemdUnit(input: {
       ? sha256Hex(managedJournalPolicyContents(logLifecycle))
       : null,
     logPolicyArtifactRelativePath: logLifecycle
-      ? path.join(SYSTEMD_UNIT_ARTIFACT_DIRECTORY, `${input.binding.unit}.journal.conf`)
+      ? path.join(SYSTEMD_UNIT_ARTIFACT_DIRECTORY, `${unitName}.journal.conf`)
       : null,
   };
 }

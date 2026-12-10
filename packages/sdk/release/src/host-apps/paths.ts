@@ -1,6 +1,6 @@
 import { homedir } from 'node:os';
 import path from 'node:path';
-import { nodeTargetRoot } from '../../../src/node-target-root.ts';
+import { nodeTargetRoot, underNodeRoot } from '../../../src/node-target-root.ts';
 import { CONSUMER_UPDATE_AUTHORITY_SOCKET } from '../consumer-update/authority-policy.ts';
 import { nodeCommandPaths } from '../node/commands/commands.ts';
 import { NODE_UPDATE_LAUNCHD_LABEL } from '../node/update/scheduler-policy.ts';
@@ -17,9 +17,7 @@ import { devkitBundlePaths } from './macos-bundle/paths.ts';
 export const RESIDENT_NODE_READ_SOCKET = '/run/stitchdevkit/node-read.sock';
 export function residentNodeReadSocket(targetRoot?: string): string {
   const root = nodeTargetRoot({ targetRoot });
-  return root === '/'
-    ? RESIDENT_NODE_READ_SOCKET
-    : path.join(root, RESIDENT_NODE_READ_SOCKET.slice(1));
+  return underNodeRoot(root, RESIDENT_NODE_READ_SOCKET);
 }
 
 /**
@@ -59,8 +57,7 @@ export function hostAppsPlatformPaths(input: {
   const targetRoot = nodeTargetRoot(input);
   if (platform === 'darwin') {
     const homeDirectory = path.resolve(input.homeDirectory ?? homedir());
-    const rootedHome =
-      targetRoot === '/' ? homeDirectory : path.join(targetRoot, homeDirectory.slice(1));
+    const rootedHome = underNodeRoot(targetRoot, homeDirectory);
     const applicationRoot = path.join(
       rootedHome,
       'Library/Application Support/StitchDevKit/apps',

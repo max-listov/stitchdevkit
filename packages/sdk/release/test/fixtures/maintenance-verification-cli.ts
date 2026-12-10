@@ -6,12 +6,12 @@ import { z } from 'zod';
 import {
   createJsonProbe,
   DatabaseMaintenanceOperatorValidationSchema,
-  defineReleaseProject,
   type ReleaseDatabaseCapability,
   type ReleaseProcessSupervisor,
 } from '../../src/index.ts';
 import { ProcessActivationFailure } from '../../src/process/process-activation.ts';
 import { runReleaseEngineCli } from '../../src/runner/runner.ts';
+import { boundReleaseProject } from './bound-release-project.ts';
 import {
   MaintenanceFixtureConfigurationSchema,
   MaintenanceFixtureStateSchema,
@@ -380,7 +380,7 @@ const publicProbe = createJsonProbe({
   equals: { status: 'ready' },
   phase: 'public',
 });
-const project = defineReleaseProject({
+const project = boundReleaseProject({
   id: 'maintenance-fixture',
   branch: 'main',
   sshHost: 'fixture',

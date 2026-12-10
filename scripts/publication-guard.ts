@@ -8,6 +8,11 @@ import {
 } from 'stitchdevkit';
 import { z } from 'zod';
 import { DEFAULT_GITHUB_RELEASE_PUBLIC_KEY_PEM } from '../packages/sdk/release/src/node/update/source-github-releases.ts';
+import {
+  TRAFFIC_SWITCH_ARCHITECTURES,
+  type TrafficSwitchArchitecture,
+  trafficSwitchAssetName,
+} from '../packages/sdk/release/src/traffic-switch/node-install.ts';
 import { ambientEnvironmentWithoutInspector } from '../packages/sdk/src/command.ts';
 import {
   renderWorkspaceThirdPartyNotices,
@@ -20,12 +25,13 @@ import {
   PUBLIC_PACKAGE_METADATA,
   stagePublicNpmPackage,
 } from './public-npm-package.ts';
+import { prepareReleaseSigningAuthority } from './publication-release-key-authority.ts';
 import {
   finalizeVerifiedPublicRelease,
   githubRepositoryFromUrl,
-  prepareReleaseSigningAuthority,
   verifyReleaseDirectoryAssets,
 } from './publication-release-verification.ts';
+import { buildTrafficSwitchBinary } from './traffic-switch.ts';
 
 /** Stable identifier of the pinned Ed25519 public release signing key. */
 export const PUBLIC_RELEASE_KEY_ID = 'stitchdevkit-release-2026-ed25519';
@@ -36,6 +42,30 @@ export const PUBLIC_RELEASE_PUBLIC_KEY_PEM = DEFAULT_GITHUB_RELEASE_PUBLIC_KEY_P
 /** Public key rotation policy published in every signed `manifest.json`. */
 export const PUBLIC_RELEASE_KEY_ROTATION_POLICY =
   'Dual-signed overlap across at least one minor release before retiring a keyId; public key pins are published in README.md and signed manifest.json.';
+
+/** The release platform each switch binary runs on. */
+const TRAFFIC_SWITCH_PLATFORM: Record<
+  TrafficSwitchArchitecture,
+  'linux-x64' | 'linux-arm64'
+> = {
+  amd64: 'linux-x64',
+  arm64: 'linux-arm64',
+};
+
+/** The node's traffic switch binaries a release of `version` ships, by asset name. */
+export function trafficSwitchReleaseArtifacts(version: string): Array<{
+  name: string;
+  kind: 'node-binary';
+  arch: TrafficSwitchArchitecture;
+  platforms: ['linux-x64' | 'linux-arm64'];
+}> {
+  return TRAFFIC_SWITCH_ARCHITECTURES.map((arch) => ({
+    name: trafficSwitchAssetName(version, arch),
+    kind: 'node-binary',
+    arch,
+    platforms: [TRAFFIC_SWITCH_PLATFORM[arch]],
+  }));
+}
 
 /** Public release platform matrix supported by `install.sh` and `manifest.json`. */
 export const PUBLIC_RELEASE_PLATFORMS: readonly [
@@ -52,7 +82,7 @@ export const PublicReleasePlatformSchema = z.enum(PUBLIC_RELEASE_PLATFORMS);
 
 export const PublicReleaseManifestArtifactSchema = z.strictObject({
   name: z.string().min(1),
-  kind: z.enum(['package-archive', 'installer', 'notices']),
+  kind: z.enum(['package-archive', 'installer', 'notices', 'node-binary']),
   sha256: Sha256HexSchema,
   bytes: z.number().int().nonnegative(),
   platforms: z.array(PublicReleasePlatformSchema).min(1),
@@ -101,6 +131,8 @@ export async function assemblePublicRelease(input: {
   rootPublicKeyPem?: string;
   repository?: string;
   now?: Date;
+  /** Where the switch's Go build cache lives; the run's shared Go cache when absent. */
+  goWork?: string;
 }): Promise<{
   releaseDir: string;
   rollbackDir: string;
@@ -175,6 +207,18 @@ export async function assemblePublicRelease(input: {
   await copyFile(path.join(repositoryRoot, 'contrib/install.sh'), installerPath);
   await chmod(installerPath, 0o755);
 
+  const trafficSwitch = trafficSwitchReleaseArtifacts(staged.version);
+  for (const artifact of trafficSwitch) {
+    const output = path.join(releaseDir, artifact.name);
+    await buildTrafficSwitchBinary({
+      version: staged.version,
+      arch: artifact.arch,
+      output,
+      ...(input.goWork === undefined ? {} : { work: input.goWork }),
+    });
+    await chmod(output, 0o755);
+  }
+
   const finalized = await finalizeVerifiedPublicRelease({
     releaseDir,
     rollbackDir,
@@ -189,6 +233,11 @@ export async function assemblePublicRelease(input: {
     pinnedPublicKeyPem: input.publicKeyPem,
     keyRotationPolicy: PUBLIC_RELEASE_KEY_ROTATION_POLICY,
     platforms: PUBLIC_RELEASE_PLATFORMS,
+    extraArtifacts: trafficSwitch.map(({ name, kind, platforms }) => ({
+      name,
+      kind,
+      platforms,
+    })),
     repository: input.repository ?? staged.repository,
     privateKeyPem: input.privateKeyPem,
     loadedRing,
@@ -214,7 +263,7 @@ export async function verifyPublicReleaseDirectory(input: {
   repository?: string;
   now?: Date;
 }): Promise<{ assets: string[] }> {
-  return await verifyReleaseDirectoryAssets({
+  const verified = await verifyReleaseDirectoryAssets({
     releaseDir: input.releaseDir,
     expectSignature: input.expectSignature,
     repository: input.repository ?? PUBLIC_RELEASE_REPOSITORY,
@@ -226,6 +275,22 @@ export async function verifyPublicReleaseDirectory(input: {
     noticesFile: THIRD_PARTY_NOTICES_FILE,
     parseManifest: (raw) => PublicReleaseManifestSchema.parse(raw),
   });
+  /* Every listed asset was checked above; this asks that the switch binaries are among them. */
+  const manifest = PublicReleaseManifestSchema.parse(
+    JSON.parse(
+      await readFile(path.join(input.releaseDir, PUBLIC_RELEASE_MANIFEST_FILE), 'utf8'),
+    ),
+  );
+  for (const expected of trafficSwitchReleaseArtifacts(manifest.version)) {
+    const listed = manifest.artifacts.find((artifact) => artifact.name === expected.name);
+    if (
+      listed === undefined ||
+      listed.kind !== expected.kind ||
+      listed.platforms.join(',') !== expected.platforms.join(',')
+    )
+      throw new Error(`publication-guard-missing-traffic-switch: ${expected.name}`);
+  }
+  return verified;
 }
 
 function parseCliFlags(

@@ -971,7 +971,7 @@ describe('offline release key rotation and node status reporting', () => {
       paths.profileFile,
       JSON.stringify({
         schema: 'host-apps-profile/v1',
-        mode: 'pm2',
+        mode: 'systemd',
         nodeId: 'test-node',
         environment: 'production',
         stateRoot: paths.stateRoot,

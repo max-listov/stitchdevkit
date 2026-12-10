@@ -14,7 +14,7 @@ import type {
   NodeReleaseReceiptReadResult,
 } from '../src/node/observation/release-contract.ts';
 import { createNodeObservationWireDelivery } from '../src/node/observation/wire-client.ts';
-import type { NodePortMap } from '../src/node/port-map.ts';
+import type { NodePortMapV1 } from '../src/node/port-map-v1.ts';
 import type { NodeDatabasesReadResult } from '../src/node/read/databases-read.ts';
 import type { NodePlaneReadResult } from '../src/node/read/plane-read.ts';
 import { nodeReadRequest } from '../src/node/read/read-only-client.ts';
@@ -25,7 +25,8 @@ import { startResidentNodeReadService } from '../src/node/resident/node-read-ser
 import type { NodeRoutesReadResult } from '../src/node/route/routes-read.ts';
 
 /* The four inventory reads revision 3 added, as their empty-but-real answers. */
-const portMap: NodePortMap = {
+/* What a reader that does not ask for `node-port-map/v2` is answered. */
+const portMap: NodePortMapV1 = {
   schema: 'node-port-map/v1',
   range: { from: 41000, to: 41999 },
   deployments: [],
@@ -185,6 +186,7 @@ describe('contract-derived node observation service', () => {
           'node-publications-read',
           'node-execution-capability-read',
           'node-dev-stands-read',
+          'node-traffic-switch-read',
         ].map((id) => ({
           id,
           path: `/v1/node-observation/${id}`,
@@ -235,6 +237,19 @@ describe('contract-derived node observation service', () => {
           },
           response: unary,
         },
+        ...['node-snapshot-read', 'node-events-read', 'node-target-log-read'].map(
+          (id) => ({
+            id,
+            path: `/v1/node-observation/${id}`,
+            ...read,
+            limits: {
+              requestBytes: 65_536,
+              responseBytes: 1_048_576,
+              timeoutMs: 30_000,
+            },
+            response: unary,
+          }),
+        ),
       ],
     });
   });
@@ -824,8 +839,8 @@ test('the ingress envelope accepts exactly the operations the contract declares'
       )
     ).status === 200;
 
-  /* The denominator: fifteen, not the four this list used to be frozen at. */
-  expect(declared).toHaveLength(15);
+  /* The denominator: nineteen, not the four this list used to be frozen at. */
+  expect(declared).toHaveLength(19);
   const refused: string[] = [];
   for (const operation of declared)
     if (!(await envelope(operation))) refused.push(operation);

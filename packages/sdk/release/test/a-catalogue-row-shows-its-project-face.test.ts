@@ -45,8 +45,8 @@ const row = HostAppRowSchema.parse({
   state: 'running',
   incident: null,
   releaseSha: 'd'.repeat(40),
-  unit: null,
-  instance: { kind: 'pm2', managerId: 1, pid: 1001, startedAt: 100000, restarts: 0 },
+  unit: 'shop-api.service',
+  instance: { kind: 'systemd', invocationId: 'a'.repeat(32), pid: 1001 },
   pid: 1001,
   uptimeMs: 1000,
   restarts: 0,
@@ -57,7 +57,7 @@ const row = HostAppRowSchema.parse({
   memoryHighBytes: null,
   memoryLimitBytes: null,
   tasksCurrent: null,
-  contract: 'pm2',
+  contract: 'operator-v1',
 });
 
 describe('the face of a deployment', () => {
@@ -310,7 +310,7 @@ describe('the picture by its sum', () => {
         snapshot.status !== 'supported' ||
         snapshot.response.status !== 'ok' ||
         snapshot.response.operation !== 'host-apps-snapshot' ||
-        snapshot.response.result.schema !== 'host-apps-snapshot/v2'
+        snapshot.response.result.schema !== 'host-apps-snapshot/v3'
       )
         throw new Error(`unexpected resident snapshot outcome: ${snapshot.status}`);
       const [snapshotRow] = HostAppsSnapshotSchema.parse(snapshot.response.result).rows;

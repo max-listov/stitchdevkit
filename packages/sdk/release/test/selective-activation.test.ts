@@ -7,7 +7,6 @@ import {
   ReleaseAvailabilityEvidenceSchema,
 } from '../../src/release-availability.ts';
 import type { ReleaseProbe, ReleaseProcessSupervisor } from '../src/contract/adapters.ts';
-import { defineReleaseProject } from '../src/contract/project.ts';
 import type { ProductionRuntimeManifestDeclaration } from '../src/contract/runtime-manifest.ts';
 import { resolveBuildCacheKey } from '../src/engine/build-cache.ts';
 import { runStageCommand, STAGE_COMMAND_CEILING_MS } from '../src/engine/command.ts';
@@ -33,6 +32,7 @@ import type {
   ReleaseProcessSnapshot,
 } from '../src/process/process-binding.ts';
 import { readActiveRuntimeManifestSet } from '../src/runtime/manifest-registry.ts';
+import { boundReleaseProject } from './fixtures/bound-release-project.ts';
 import { createMixedGenerationLifecycleEvidence } from './fixtures/mixed-generation-lifecycle.ts';
 import { runRelease } from './fixtures/release-without-pm2.ts';
 import { createReleaseFixture, type ReleaseFixture } from './project-fixture.ts';
@@ -143,6 +143,13 @@ async function createSelectiveFixture(options?: {
   let failAfterMutation = false;
   const supervisor: ReleaseProcessSupervisor = {
     id: 'selective-fixture',
+    runtimeBindings: {
+      kind: 'systemd',
+      processes: {
+        backend: { unit: 'backend.service' },
+        frontend: { unit: 'frontend.service' },
+      },
+    },
     capabilities: { targetBindingHandoff: true },
     async inspect() {
       return snapshots;
@@ -211,9 +218,9 @@ async function createSelectiveFixture(options?: {
       typecheck: false,
     },
     targets: ['backend', 'frontend'].map((processName) => ({
-      kind: 'pm2',
+      kind: 'systemd',
       id: processName,
-      processName,
+      unit: `${processName}.service`,
       lifecycle: 'continuous',
       criticality: 'critical',
       probes: [],
@@ -221,7 +228,7 @@ async function createSelectiveFixture(options?: {
     })),
     routes: [],
   };
-  const project = defineReleaseProject({
+  const project = boundReleaseProject({
     ...fixture.project,
     processSupervisor: supervisor,
     database: options?.fullLifecycle ? undefined : fixture.project.database,

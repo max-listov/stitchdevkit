@@ -5,6 +5,7 @@ import path from 'node:path';
 import { BUN_INSPECTOR_STRIPPED_ENVIRONMENT } from '../packages/sdk/src/command.ts';
 import { acquireRunScratch } from '../packages/sdk/src/run-scratch.ts';
 import { createInstallCacheOwner } from './fixtures/install-cache-owner.ts';
+import { refuseTestDeploymentsInTheRealNode } from './fixtures/real-node-registry.ts';
 import { refuseTheWholeSuiteOutsideAPlace } from './run-place-required.ts';
 
 await refuseTheWholeSuiteOutsideAPlace();
@@ -100,4 +101,14 @@ beforeEach(async () => {
 });
 afterAll(async () => {
   await fileCache.release();
+});
+
+/*
+ * Every file ends by reading the machine's own registry of deployment roots: a deployment rooted in
+ * a temporary directory there is a test that reached the node instead of its own root, and the next
+ * release of that fixture would take the root a finished run left behind. The proof of this guard
+ * names another registry (`DEVKIT_TEST_REAL_NODE_REGISTRY`); nothing else does.
+ */
+afterAll(async () => {
+  await refuseTestDeploymentsInTheRealNode(Bun.env.DEVKIT_TEST_REAL_NODE_REGISTRY);
 });

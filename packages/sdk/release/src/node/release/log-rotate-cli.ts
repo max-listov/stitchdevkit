@@ -8,6 +8,7 @@ import { createInstalledHostAppsOperator } from '../../host-apps/runtime.ts';
 import { runNodeCommandMain } from '../commands/answer.ts';
 import { createDefaultNginxFragmentDriver } from '../route/driver.ts';
 import { createCatalogHostRoutingInventoryReader } from '../route/routing.ts';
+import { readSwitchedRouteEvidence } from '../route/switched-route-evidence.ts';
 import { nodeOption, parseFixedNodeReleaseArguments } from './cli-arguments.ts';
 import { reconcileNodeRouteLog, rotateNodeRouteLogs } from './log-rotation.ts';
 
@@ -55,6 +56,7 @@ export async function runNodeLogRotate(input: {
     ...(profile.routes?.domainPolicies
       ? { domainPolicies: profile.routes.domainPolicies }
       : {}),
+    throughSwitch: await readSwitchedRouteEvidence(profile.stateRoot),
   }).read();
   const inventories = snapshot.rows.map((row) => row.logging);
   const reconcile = options['--reconcile'];

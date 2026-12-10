@@ -49,6 +49,12 @@ test('the archive carries the declared files, one changelog and nothing the pack
       members.some((member) => member === entry || member.startsWith(`${entry}/`)),
     ]).toEqual([entry, true]);
   expect(unaccounted(members)).toEqual([]);
+  /* The traffic switch ships as its own release asset: neither its Go source nor a binary is packed. */
+  expect(
+    members.filter(
+      (member) => member.endsWith('.go') || /(?:^|\/)devkit-switch(?:-|$)/.test(member),
+    ),
+  ).toEqual([]);
 
   // The check can fail: a listing with a stray module changelog names it.
   expect(unaccounted([...members, 'quality/CHANGELOG.md', 'notes.txt'])).toEqual([

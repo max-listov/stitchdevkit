@@ -4,9 +4,9 @@ import path from 'node:path';
 import { commit, git } from '../../../../test/fixtures/git.ts';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { defineReleaseDeployConfig } from '../src/contract/deploy-config.ts';
-import { defineReleaseProject } from '../src/contract/project.ts';
 import { releaseTreeFilesMissing } from '../src/engine/release-tree.ts';
 import { runPreDeployChecks } from '../src/runner/pre-deploy-check.ts';
+import { boundReleaseProject } from './fixtures/bound-release-project.ts';
 import { portableProject } from './fixtures/portable-project.ts';
 
 const tempRoot = temporaryRoots();
@@ -30,7 +30,7 @@ async function repository(files: readonly string[], uncommitted: readonly string
  * it, before anything is built; a file that is only in the working tree is named for the commit.
  */
 test('a file the candidate names and the repository lacks refuses the release before anything is built', async () => {
-  const project = defineReleaseProject({
+  const project = boundReleaseProject({
     ...portableProject,
     candidate: {
       ...portableProject.candidate,
@@ -72,7 +72,7 @@ test('a file the candidate names and the repository lacks refuses the release be
   await git(root, 'add', 'scripts/release/bun.lock');
   await commit(root, 'lock');
   expect(await releaseTreeFilesMissing(root, project)).toEqual([]);
-  const withDirectory = defineReleaseProject({
+  const withDirectory = boundReleaseProject({
     ...project,
     candidate: { ...project.candidate, identityFiles: ['scripts/release'] },
   });

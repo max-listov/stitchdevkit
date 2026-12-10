@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
+import { isMissing } from 'stitchdevkit/fs';
 import { runProcessSync } from './fixtures/run-process.ts';
 
 /*
@@ -90,7 +91,11 @@ function listedFiles(): string[] {
 async function filesInAnotherLanguage(): Promise<Map<string, string[]>> {
   const found = new Map<string, string[]>();
   for (const file of listedFiles()) {
-    const bytes = await readFile(path.join(ROOT, file)).catch(() => null);
+    // tolerates: a tracked file deleted from the working tree (ENOENT only) holds no text.
+    const bytes = await readFile(path.join(ROOT, file)).catch((error: unknown) => {
+      if (isMissing(error)) return null;
+      throw error;
+    });
     if (bytes === null || bytes.subarray(0, 8_192).includes(0)) continue;
     const lines = foreignLetters(bytes.toString('utf8'));
     if (lines.length > 0) found.set(file, lines);

@@ -1,7 +1,7 @@
 import { rm } from 'node:fs/promises';
-import path from 'node:path';
 import type { ServiceDeclaration } from '@stitchwire/client/contracts';
 import { sha256Hex } from '../../../../src/canonical-json.ts';
+import { underNodeRoot } from '../../../../src/node-target-root.ts';
 import { publishConsumerUpdateAuthorityDeclaration } from '../../consumer-update/authority-declaration.ts';
 import {
   consumerUpdateAuthorityDeclarationFileIn,
@@ -109,10 +109,7 @@ async function publishDeclaredService<Declared extends { nodeConfigFile: string 
     onRollback: (action: () => Promise<void>) => void;
   },
 ): Promise<PublishedServiceDeclaration> {
-  const nodeConfigFile =
-    input.targetRoot === '/'
-      ? input.declared.nodeConfigFile
-      : path.join(input.targetRoot, input.declared.nodeConfigFile.slice(1));
+  const nodeConfigFile = underNodeRoot(input.targetRoot, input.declared.nodeConfigFile);
   const published = await publishNodeServiceDeclaration({
     descriptor: kind.descriptor,
     descriptorPath: input.descriptorPath,

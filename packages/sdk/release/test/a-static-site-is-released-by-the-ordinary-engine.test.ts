@@ -4,7 +4,6 @@ import path from 'node:path';
 import { z } from 'zod';
 import { git } from '../../../../test/fixtures/git.ts';
 import { createStaticSupervisor } from '../src/adapters/static.ts';
-import { defineReleaseProject } from '../src/contract/project.ts';
 import { ProductionRuntimeManifestDeclarationSchema } from '../src/contract/runtime-manifest.ts';
 import { createReleaseLayout, getActiveReleaseSha } from '../src/engine/layout.ts';
 import { readReleaseMetadata } from '../src/engine/metadata.ts';
@@ -18,17 +17,24 @@ import type { HostAppsDriver } from '../src/host-apps/driver-contract.ts';
 import { createHostAppsOperator } from '../src/host-apps/operator.ts';
 import { initializeProductReleaseRegistry } from '../src/product/product-release-registry.ts';
 import { readProductionRuntimeManifest } from '../src/runtime/manifest.ts';
+import { boundReleaseProject } from './fixtures/bound-release-project.ts';
 import { runRelease } from './fixtures/release-without-pm2.ts';
 import { staticSiteFixture } from './fixtures/static-site.ts';
 import { createReleaseFixture } from './project-fixture.ts';
 
 test('a project that serves files declares no process, and the supervisor that runs none', async () => {
   const fixture = await createReleaseFixture();
-  expect(() => defineReleaseProject({ ...fixture.project, processes: [] })).toThrow(
+  expect(() => boundReleaseProject({ ...fixture.project, processes: [] })).toThrow(
     'release project declares no process',
   );
   expect(() =>
-    defineReleaseProject({
+    boundReleaseProject({
+      ...fixture.project,
+      processes: [],
+    }),
+  ).toThrow('release project declares no process');
+  expect(() =>
+    boundReleaseProject({
       ...fixture.project,
       processSupervisor: createStaticSupervisor(),
     }),
@@ -185,9 +191,9 @@ test('a static-only supervisor refuses processes and a process supervisor refuse
       routes: [],
     });
   const running = {
-    kind: 'pm2',
+    kind: 'systemd',
     id: 'api',
-    processName: 'fixture-api',
+    unit: 'fixture-api.service',
     lifecycle: 'continuous',
     criticality: 'critical',
     probes: [],
@@ -195,35 +201,37 @@ test('a static-only supervisor refuses processes and a process supervisor refuse
   };
   /* A target that runs under the supervisor that runs nothing. */
   expect(() =>
-    defineReleaseProject({ ...project, runtimeManifest: manifest([target, running]) }),
-  ).toThrow('static-supervisor-serves-static-targets: api (pm2)');
+    boundReleaseProject({
+      ...project,
+      runtimeManifest: manifest([target, running]),
+    }),
+  ).toThrow('static-supervisor-serves-static-targets: api (systemd)');
   /* Only static targets under a supervisor that runs processes. */
   expect(() =>
-    defineReleaseProject({
+    boundReleaseProject({
       ...fixture.project,
       observation: project.observation,
       runtimeManifest: manifest([target]),
     }),
   ).toThrow('static-target-needs-static-supervisor: site');
   /* A static target alongside a supervised process target is allowed for hybrid releases. */
-  const hybridTarget = {
-    ...running,
-    processName: fixture.project.processes[0]?.name ?? 'fixture-api',
-  };
   expect(() =>
-    defineReleaseProject({
+    boundReleaseProject({
       ...fixture.project,
       observation: project.observation,
-      runtimeManifest: manifest([hybridTarget, target]),
+      runtimeManifest: manifest([running, target]),
     }),
   ).not.toThrow();
   /* A database beside files. */
   expect(() =>
-    defineReleaseProject({ ...project, database: fixture.project.database }),
+    boundReleaseProject({
+      ...project,
+      database: fixture.project.database,
+    }),
   ).toThrow('static-supervisor-has-no-database');
 });
 
-test('a static site release with CalVer productRelease seals the version and exposes it in host-apps-snapshot/v2', async () => {
+test('a static site release with CalVer productRelease seals the version and exposes it in host-apps-snapshot/v3', async () => {
   const { fixture, project, options } = await staticSiteFixture({
     sites: [{ domain: 'site.invalid', environment: 'production', target: 'site' }],
     routes: [{ id: 'web', targetId: 'site' }],
@@ -255,7 +263,7 @@ test('a static site release with CalVer productRelease seals the version and exp
   await git(fixture.publisherRoot, 'push', 'origin', 'main', 'v2026.11.25.1');
   const sha = await git(fixture.publisherRoot, 'rev-parse', 'HEAD');
 
-  const versionedProject = defineReleaseProject({
+  const versionedProject = boundReleaseProject({
     ...project,
     productRelease: {
       unit: {
@@ -314,7 +322,7 @@ test('a static site release with CalVer productRelease seals the version and exp
     readUptimeSeconds: async () => 1,
   });
   const snapshot = await operator.snapshot();
-  expect(snapshot.schema).toBe('host-apps-snapshot/v2');
+  expect(snapshot.schema).toBe('host-apps-snapshot/v3');
   expect(snapshot.rows[0]).toMatchObject({
     contract: 'static',
     state: 'running',

@@ -1,9 +1,6 @@
 import { type CliCommand, describeFailure, refuse, resolvePath } from './cli-context.ts';
-import {
-  appendParticipant,
-  type StampableField,
-  stampDocument,
-} from './document-stamp.ts';
+import { appendParticipant } from './document-participants.ts';
+import { type StampableField, stampDocument } from './document-stamp.ts';
 import { describeStampZone } from './document-stamp-zone.ts';
 import { parseParticipantArgument } from './participant-identity.ts';
 import { RepositoryPolicySchema } from './repository-content-contract.ts';

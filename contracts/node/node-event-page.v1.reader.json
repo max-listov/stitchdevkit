@@ -1,0 +1,239 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "node-event-page/v1",
+  "type": "object",
+  "properties": {
+    "schema": {
+      "const": "node-event-page/v1"
+    },
+    "status": {
+      "type": "string",
+      "enum": ["events", "idle", "gap"]
+    },
+    "events": {
+      "type": "array",
+      "items": {
+        "title": "node-event/v1",
+        "type": "object",
+        "properties": {
+          "schema": {
+            "const": "node-event/v1"
+          },
+          "cursor": {
+            "type": "string",
+            "pattern": "^ne1_([0-9a-f]{16})_(0|[1-9][0-9]{0,14})$"
+          },
+          "occurredAt": {
+            "type": "string",
+            "minLength": 20
+          },
+          "section": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "kind": {
+            "type": "string",
+            "minLength": 1,
+            "x-devkit-open-enum": [
+              "app.started",
+              "app.stopped",
+              "app.failed",
+              "app.restarted",
+              "app.healthy",
+              "app.unhealthy",
+              "release.transition",
+              "release.failed",
+              "run.queued",
+              "run.started",
+              "run.finished",
+              "memory.paused",
+              "memory.resumed",
+              "memory.drift",
+              "stand.changed",
+              "traffic-switch.changed",
+              "gate.finished",
+              "scheduled.finished",
+              "node.capabilities",
+              "section.revision"
+            ]
+          },
+          "subject": {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "minLength": 1,
+                "x-devkit-open-enum": [
+                  "app",
+                  "deployment",
+                  "release",
+                  "run",
+                  "stand",
+                  "unit",
+                  "traffic-switch",
+                  "gate",
+                  "scheduled",
+                  "node"
+                ]
+              },
+              "id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256
+              }
+            },
+            "required": ["id", "kind"],
+            "additionalProperties": true
+          },
+          "sectionRevision": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 64,
+                "maxLength": 64
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "data": {
+            "type": "object",
+            "additionalProperties": true
+          },
+          "ref": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "operation": {
+                    "type": "string",
+                    "minLength": 1,
+                    "x-devkit-open-enum": [
+                      "host-app-failure-read",
+                      "node-release-observation-read",
+                      "node-release-receipt-read",
+                      "node-release-log-read",
+                      "node-release-live-log-read",
+                      "node-target-log-read",
+                      "node-snapshot-read"
+                    ]
+                  },
+                  "input": {
+                    "type": "object",
+                    "additionalProperties": true
+                  }
+                },
+                "required": ["input", "operation"],
+                "additionalProperties": true
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "cursor",
+          "data",
+          "kind",
+          "occurredAt",
+          "schema",
+          "section",
+          "sectionRevision",
+          "subject"
+        ],
+        "additionalProperties": true
+      }
+    },
+    "nextCursor": {
+      "anyOf": [
+        {
+          "type": "string",
+          "pattern": "^ne1_([0-9a-f]{16})_(0|[1-9][0-9]{0,14})$"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "head": {
+      "anyOf": [
+        {
+          "type": "string",
+          "pattern": "^ne1_([0-9a-f]{16})_(0|[1-9][0-9]{0,14})$"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "oldest": {
+      "anyOf": [
+        {
+          "type": "string",
+          "pattern": "^ne1_([0-9a-f]{16})_(0|[1-9][0-9]{0,14})$"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "gap": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "reason": {
+              "type": "string",
+              "minLength": 1,
+              "x-devkit-open-enum": ["retention", "epoch-changed", "journal-corrupt"]
+            },
+            "oldestAvailable": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^ne1_([0-9a-f]{16})_(0|[1-9][0-9]{0,14})$"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "head": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^ne1_([0-9a-f]{16})_(0|[1-9][0-9]{0,14})$"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "detail": {
+              "type": "string",
+              "maxLength": 512
+            }
+          },
+          "required": ["head", "oldestAvailable", "reason"],
+          "additionalProperties": true
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "ignoredFields": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 128
+      }
+    }
+  },
+  "required": ["events", "head", "nextCursor", "oldest", "schema", "status"],
+  "additionalProperties": true
+}

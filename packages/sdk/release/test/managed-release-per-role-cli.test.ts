@@ -6,17 +6,17 @@ import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { devkitVersion } from '../../src/devkit-version.ts';
 import { devkitPackageRoot } from '../../src/package-root.ts';
 import type { ProjectRetiredHandoffTarget } from '../src/deployment/project-retired-handoff.ts';
-import { defineManagedApplicationRelease } from '../src/managed-application/managed-application-release.ts';
 import { nextAppRole } from '../src/managed-application/role-presets.ts';
 import { runEveryReleaseGate } from '../src/plan/gate-execution.ts';
 import { runDevkitRelease } from '../src/runner/release-runner-bin.ts';
+import { boundManagedApplicationRelease } from './fixtures/bound-release-project.ts';
 
 const tempRoot = temporaryRoots();
 const RELEASE_INDEX = path.resolve(import.meta.dir, '../src/index.ts');
 const RELEASE_CLI = path.resolve(import.meta.dir, '../src/runner/release-runner-cli.ts');
 
 describe('per-role managed application devkit-release CLI', () => {
-  test('devkit-release check and gate run each gate and build exactly once on a Next.js nextAppRole fixture', async () => {
+  test('devkit-release check and gate run each application gate and build exactly once on a Next.js nextAppRole fixture', async () => {
     const root = await tempRoot('devkit-release-per-role-next-');
     const logDir = await tempRoot('devkit-release-per-role-log-');
     const invocationLog = path.join(logDir, 'invocations.log');
@@ -59,6 +59,7 @@ describe('per-role managed application devkit-release CLI', () => {
           scripts: {
             check: 'bun scripts/record-step.ts check',
             test: 'bun scripts/record-step.ts test',
+            lifecycle: 'bun scripts/record-step.ts lifecycle',
             build: 'bun scripts/record-step.ts build',
           },
         },
@@ -81,7 +82,6 @@ describe('per-role managed application devkit-release CLI', () => {
                 domain: 'app.example.invalid',
                 environment: 'production',
                 target: 'frontend',
-                port: 3_000,
               },
             ],
           },
@@ -97,20 +97,18 @@ describe('per-role managed application devkit-release CLI', () => {
         'export const managedApplicationRelease = defineManagedApplicationRelease({',
         '  application: {',
         "    id: 'app',",
-        "    scripts: { check: 'check', test: 'test', build: 'build' },",
+        "    scripts: { check: 'check', test: 'test', lifecycle: 'lifecycle' },",
         "    gateExecution: 'source',",
         '    resourceBudget: { memoryMb: 512, cpuPercent: 100 },',
         '    runtime: {',
-        "      mode: 'pm2',",
-        "      runtimeRoot: '/srv/app',",
-        "      environmentFile: '/etc/app/prod.env',",
+        "      launcher: '/usr/local/bin/bun',",
+        "      user: 'app',",
+        "      group: 'app',",
         '    },',
         '    roles: [',
         '      nextAppRole({',
         "        id: 'frontend',",
-        '        port: 3_000,',
         "        portEnvironmentName: 'PORT',",
-        "        mode: 'pm2',",
         '      }),',
         '    ],',
         '    routes: [',
@@ -123,8 +121,6 @@ describe('per-role managed application devkit-release CLI', () => {
         '  },',
         '  project: {',
         "    branch: 'main',",
-        "    sshHost: 'prod.example.invalid',",
-        "    repositoryRoot: '/srv/app/repo.git',",
         "    stateDirectories: ['logs', 'runtime'],",
         "    productReleaseNotApplicable: 'fixture without product version',",
         "    availabilityMeasurementNotApplicable: 'fixture without public probe',",
@@ -167,7 +163,7 @@ describe('per-role managed application devkit-release CLI', () => {
     };
 
     await runDevkitRelease({ cwd: root, program: RELEASE_CLI, args: ['check'], devkit });
-    expect(await readCounts()).toEqual({ check: 1, test: 1, build: 1 });
+    expect(await readCounts()).toEqual({ check: 1, test: 1, lifecycle: 1, build: 1 });
 
     await runDevkitRelease({
       cwd: root,
@@ -175,50 +171,34 @@ describe('per-role managed application devkit-release CLI', () => {
       args: ['gate', '--local'],
       devkit,
     });
-    expect(await readCounts()).toEqual({ check: 2, test: 2, build: 1 });
+    expect(await readCounts()).toEqual({ check: 2, test: 2, lifecycle: 2, build: 1 });
   }, 120_000);
 
-  test('runEveryReleaseGate returns early for zero-gate per-role projects without probing retired handoff, while honoring AbortSignal', async () => {
-    const baseProject = {
-      branch: 'main',
-      sshHost: 'prod.example.invalid',
-      repositoryRoot: '/srv/app/repo.git',
-      stateDirectories: ['logs', 'runtime'],
-      runtimeErrorSignals: { errorLog: [], combinedLog: ['\\bReferenceError\\b'] },
-    };
-    const runtime: { mode: 'pm2'; runtimeRoot: string; environmentFile: string } = {
-      mode: 'pm2',
-      runtimeRoot: '/srv/app',
-      environmentFile: '/etc/app/prod.env',
-    };
-    const zeroGate = defineManagedApplicationRelease({
+  test('runEveryReleaseGate returns early when no gate is selected, without probing retired handoff, while honoring AbortSignal', async () => {
+    const gated = boundManagedApplicationRelease({
       application: {
         id: 'app',
-        scripts: { check: 'check', test: 'test', build: 'build' },
+        scripts: { check: 'check', test: 'test' },
         resourceBudget: { memoryMb: 512, cpuPercent: 100 },
-        runtime,
-        roles: [
-          {
-            id: 'worker',
-            entrypoint: 'dist/worker.js',
-            inputs: ['src/**'],
-            outputs: ['dist'],
-          },
-        ],
+        runtime: {
+          runtimeRoot: '/srv/app',
+          environmentFile: '/etc/app/prod.env',
+          launcher: '/usr/local/bin/bun',
+          user: 'app',
+          group: 'app',
+        },
+        roles: [nextAppRole({ id: 'frontend' })],
       },
-      project: baseProject,
-      readiness: { verify: async () => undefined },
-    });
-    const gated = defineManagedApplicationRelease({
-      application: {
-        id: 'app',
-        scripts: { check: 'check', test: 'test', build: 'build' },
-        resourceBudget: { memoryMb: 512, cpuPercent: 100 },
-        runtime,
-        roles: [nextAppRole({ id: 'frontend', port: 3_000 })],
+      project: {
+        branch: 'main',
+        sshHost: 'prod.example.invalid',
+        repositoryRoot: '/srv/app/repo.git',
+        stateDirectories: ['logs', 'runtime'],
+        runtimeErrorSignals: { errorLog: [], combinedLog: ['\\bReferenceError\\b'] },
       },
-      project: baseProject,
     });
+    const everyGate = Object.keys(gated.project.componentCommands?.gates ?? {});
+    expect(everyGate.sort()).toEqual(['app-check', 'app-test']);
     const root = await tempRoot('zero-gate-early-return-');
     const corruptCatalog = path.join(root, 'corrupt-catalog.json');
     await writeFile(corruptCatalog, '{not-json\n');
@@ -236,11 +216,12 @@ describe('per-role managed application devkit-release CLI', () => {
       }),
     ).rejects.toThrow(/JSON Parse error|retired-deployment-handoff-node-corrupt/);
 
-    // Zero-gate per-role project skips withProjectRetiredHandoff and returns [].
+    // No selected gate skips withProjectRetiredHandoff and returns [].
     expect(
       await runEveryReleaseGate({
-        project: zeroGate.project,
+        project: gated.project,
         projectRoot: root,
+        excludedGates: everyGate,
         retiredDeploymentHandoff: corruptLocalHandoff,
       }),
     ).toEqual([]);
@@ -250,8 +231,9 @@ describe('per-role managed application devkit-release CLI', () => {
     aborted.abort(new Error('zero-gate-aborted'));
     await expect(
       runEveryReleaseGate({
-        project: zeroGate.project,
+        project: gated.project,
         projectRoot: root,
+        excludedGates: everyGate,
         signal: aborted.signal,
       }),
     ).rejects.toThrow('zero-gate-aborted');

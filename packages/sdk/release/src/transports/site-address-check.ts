@@ -1,5 +1,6 @@
 import path from 'node:path';
 import type { ReleaseDeployConfig } from '../contract/deploy-config.ts';
+import type { RepositoryReleaseProject } from '../contract/project.ts';
 import { staticServingOf } from '../contract/static-site.ts';
 import { RELEASE_PASSPORT_FILE } from '../release/passport-read.ts';
 import { declaredSiteDomains } from '../static-site/static-site-first-host.ts';
@@ -12,7 +13,7 @@ import type { SiteAddressCheck } from './artifact-delivery.ts';
  * refused by that cause: the node could not be asked which pages it serves under the site's names.
  */
 export function siteAddressCheckOf(
-  config: ReleaseDeployConfig,
+  config: ReleaseDeployConfig<RepositoryReleaseProject>,
   oneShotRetiredAddresses: readonly string[] = [],
 ): SiteAddressCheck | undefined {
   const serving = staticServingOf(config.project);

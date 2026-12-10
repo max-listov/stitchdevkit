@@ -132,14 +132,34 @@ const ABSOLUTE_ROOTS: readonly NamedPlace[] = [
       'the whole gate runs its stages as an account without root, which must enter the project, its records and the run scratch under TMPDIR; the run scratch is root-owned 0700',
   },
   {
-    place: '/tmp/pm2-private-state-',
+    place: '/tmp/go-toolchain-ownership-',
     because:
-      'the negative permission control runs as another account and must traverse the fixture before PM2 closes its own home; the run scratch is root-owned 0700',
+      'another account plants a compiler in a directory open to it, and must traverse the fixture to reach that directory; the run scratch is root-owned 0700',
   },
   {
     place: '/run/devkit-socket-',
     because:
       'systemd PrivateTmp must reach the isolated socket producer and state outside the run-private temporary mount',
+  },
+  {
+    place: '/run/devkit-probe-runtime-',
+    because:
+      'a managed unit runs with PrivateTmp=true and sees its own /tmp and /var/tmp, so the runtime root it runs from must lie outside both',
+  },
+  {
+    place: '/run/devkit-probe-release-',
+    because:
+      'a released unit runs as an account without root from the runtime root the engine makes, which the root-owned 0700 run scratch refuses it',
+  },
+  {
+    place: '/var/cache/devkit-probe-runtimes-',
+    because:
+      'a confined systemd unit runs with PrivateTmp=true (hiding /tmp and /var/tmp) while /run is mounted noexec, so node-installed Bun binaries require an executable directory outside PrivateTmp',
+  },
+  {
+    place: '/run/devkit-probe-nginx-',
+    because:
+      "a separate nginx instance's workers run as the web server's account and write their temporary files under the instance's prefix, which the root-owned 0700 run scratch refuses them",
   },
   {
     place: '/run/devkit-warm-socket-',

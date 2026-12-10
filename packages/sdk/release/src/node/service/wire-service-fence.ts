@@ -7,9 +7,9 @@ import { WireServiceDescriptorSchema } from './wire-service-policy.ts';
 
 /**
  * Which published binding a caller owns: the socket its application listens on, and, when it names them,
- * the endpoint and the descriptor digest. A field a fence does not name is not compared. A PM2 generation
- * has a socket of its own per revision and names all three; a systemd unit keeps one socket for its whole
- * life while each revision brings its own descriptor, so the unit names the socket alone.
+ * the endpoint and the descriptor digest. A field a fence does not name is not compared. A systemd unit
+ * keeps one socket for its whole life while each revision brings its own descriptor, so the unit names
+ * the socket alone.
  */
 export const WireServiceFenceSchema = z.strictObject({
   socketPath: z.string().min(1),

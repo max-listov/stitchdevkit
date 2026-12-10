@@ -3,12 +3,11 @@ import { z } from 'zod';
 import {
   CONSUMER_GATE_DECLARATION_PATH,
   ConsumerGateDeclarationSchema,
+  DEFAULT_GATE_ATTESTATION_PATH,
 } from '../accountability/schemas.ts';
 import { readTextOrNull } from '../fs-presence.ts';
 import { readGateAttestation } from '../gate-attestation.ts';
 import { parseJsonOrNull } from '../json-text.ts';
-
-const DEFAULT_ATTESTATION_PATH = '.devkit/gates.json';
 
 /**
  * Whether the consumer holds a gate attestation of the schema this DevKit reads, found when the
@@ -37,7 +36,7 @@ export async function inspectGateAttestation(
   );
   const relative = declaration.success
     ? declaration.data.attestationPath
-    : DEFAULT_ATTESTATION_PATH;
+    : DEFAULT_GATE_ATTESTATION_PATH;
   const file = path.resolve(consumerRoot, relative);
   if (!file.startsWith(`${path.resolve(consumerRoot)}${path.sep}`))
     return { path: relative, current: false };

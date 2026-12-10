@@ -19,6 +19,7 @@ import {
   readReleaseNodeContext,
   releaseNodeContextArguments,
 } from './runner-node-context.ts';
+import { assertBoundToThisNode } from './runner-node-facts-check.ts';
 
 /** Any other command is a release run: the options are read from the arguments and the engine runs them. */
 export const runReleaseCommand: RunnerCommand = async ({
@@ -28,6 +29,11 @@ export const runReleaseCommand: RunnerCommand = async ({
 }) => {
   const parsed = parseReleaseOptions(args, project);
   const nodeContext = await readReleaseNodeContext(parsed, project);
+  await assertBoundToThisNode({
+    project: parsed.project,
+    nodeRuntimeBase: parsed.nodeRuntimeBase,
+    nodeStateRoot: nodeContext.nodeStateRoot,
+  });
   /*
    * The one place ambient node discovery belongs: a runner runs on the node it
    * acts on. The engine is handed the lane and never looks for one, so a run

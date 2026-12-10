@@ -1,9 +1,10 @@
 import {
   createBunRuntimeAdapter,
   createCommandMigrationAdapter,
-  createPm2Supervisor,
+  createSystemdSupervisor,
 } from '../../src/adapters/index.ts';
 import {
+  bindReleaseProject,
   createChromiumPageProbe,
   createCorsProbe,
   createHttpProbe,
@@ -12,16 +13,32 @@ import {
   createSocketIoProbe,
   createTelegramProbe,
   defineReleaseProject,
+  type ReachableReleaseProject,
+  type ReleaseNodeFacts,
+  type RepositoryReleaseProjectInput,
+  reachableReleaseProject,
 } from '../../src/index.ts';
 
-export const portableProject = defineReleaseProject({
-  id: 'example-service',
-  branch: 'main',
-  sshHost: 'production-host',
-  githubWorkflow: 'deploy.yml',
+/*
+ * This fixture is also copied into a consumer of the packed archive, so it reaches only the public
+ * surface: the repository half is defined, then bound to what its node answers and reached by the
+ * alias its binding names, the way a library caller of `deployProject` does it.
+ */
+
+/** The node the portable project is released to, and what that node answers for it. */
+export const PORTABLE_NODE = 'production-host';
+export const portableNodeFacts = {
   repositoryRoot: '/srv/example-service/repository.git',
   runtimeRoot: '/srv/example-service',
   environmentFile: '/etc/example-service/environment',
+  productReleaseRegistryFile:
+    '/srv/example-service/state/runtime/product-release-registry.json',
+} satisfies ReleaseNodeFacts;
+
+export const portableRepository = defineReleaseProject({
+  id: 'example-service',
+  branch: 'main',
+  githubWorkflow: 'deploy.yml',
   environmentLink: '.env',
   verificationReportFile: 'runtime/last-release-verification.json',
   attemptReportFile: 'runtime/last-release-attempt.json',
@@ -33,7 +50,12 @@ export const portableProject = defineReleaseProject({
     packageFile: 'package.json',
     lockfile: 'bun.lock',
   }),
-  processSupervisor: createPm2Supervisor({}),
+  processSupervisor: createSystemdSupervisor({
+    processes: {
+      'example-api': { unit: 'example-api.service' },
+      'example-web': { unit: 'example-web.service' },
+    },
+  }),
   commands: {
     gates: { executable: 'bun', args: ['run', 'gates'] },
     install: { executable: 'bun', args: ['install', '--frozen-lockfile'] },
@@ -152,3 +174,22 @@ export const portableProject = defineReleaseProject({
     },
   },
 });
+
+export const portableProject = reachableReleaseProject(
+  bindReleaseProject(portableRepository, portableNodeFacts),
+  PORTABLE_NODE,
+);
+
+/** The portable project with fields of its own and facts of its own node, through the public surface. */
+export function portableVariant(
+  repository: Partial<RepositoryReleaseProjectInput>,
+  facts: Partial<ReleaseNodeFacts> = {},
+): ReachableReleaseProject {
+  return reachableReleaseProject(
+    bindReleaseProject(defineReleaseProject({ ...portableRepository, ...repository }), {
+      ...portableNodeFacts,
+      ...facts,
+    }),
+    PORTABLE_NODE,
+  );
+}

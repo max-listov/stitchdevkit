@@ -2,7 +2,11 @@ import path from 'node:path';
 import { GitShaSchema, Sha256HexSchema } from '../../../src/index.ts';
 import type { ReleaseDeployConfig } from '../contract/deploy-config.ts';
 import { getReleaseEnvironment } from '../contract/environment.ts';
-import { releaseDecisionProject } from '../contract/project.ts';
+import {
+  type ReleaseProject,
+  reachableReleaseProject,
+  releaseDecisionProject,
+} from '../contract/project.ts';
 import { releaseRuntimeRoot } from '../contract/project-schema.ts';
 import {
   REPOSITORY_CONTENT_MAX_BYTES,
@@ -40,8 +44,21 @@ async function listTrackedPathsAtSha(
   return output.stdout ? output.stdout.split('\n').filter(Boolean) : [];
 }
 
+/**
+ * The configuration a lookup on the node is made with. A plan on the node itself (an install) is
+ * handed both SHAs and serves nothing yet, so only a plan that has to ask the node needs one.
+ */
+function reached(config: ReleaseDeployConfig<ReleaseProject>): ReleaseDeployConfig {
+  const { sshHost } = config.project;
+  if (sshHost === undefined)
+    throw new Error(
+      'deployment-plan-node-unreached: this plan asks the node for its releases, and the project is bound to no node it reaches; give it targetSha and activeSha',
+    );
+  return { ...config, project: reachableReleaseProject(config.project, sshHost) };
+}
+
 export async function resolveDeploymentPlan(input: {
-  config: ReleaseDeployConfig;
+  config: ReleaseDeployConfig<ReleaseProject>;
   forceFull?: boolean;
   requestedComponents?: string[];
   servingComposition?: ServingComposition;
@@ -63,10 +80,11 @@ export async function resolveDeploymentPlan(input: {
     }
     return null;
   }
-  const targetSha = input.targetSha ?? (await assertReleaseRepository(input.config));
+  const targetSha =
+    input.targetSha ?? (await assertReleaseRepository(reached(input.config)));
   const activeSha =
     input.activeSha === undefined
-      ? await resolveActiveProductionSha(input.config)
+      ? await resolveActiveProductionSha(reached(input.config))
       : input.activeSha;
   let changedPaths = activeSha
     ? (
@@ -85,7 +103,7 @@ export async function resolveDeploymentPlan(input: {
     | undefined;
   if (activeSha && input.servingComposition) {
     const qualified = await resolveServingComponentImpact({
-      config: input.config,
+      config: reached(input.config),
       composition: input.servingComposition,
       targetSha,
       logicalSha: activeSha,

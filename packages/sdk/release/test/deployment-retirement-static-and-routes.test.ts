@@ -332,19 +332,19 @@ describe('static target retirement and route registry cleanup', () => {
     expect(staticResult.receipt?.stoppedAt).toBeNull();
     expect(staticResult.catalog.deployments).toHaveLength(0);
 
-    const pm2Result = await runPreviewSweep([
+    const systemdResult = await runPreviewSweep([
       {
-        kind: 'pm2',
+        kind: 'systemd',
         id: 'api',
         lifecycle: 'continuous',
         criticality: 'critical',
         probes: [],
         resourceBudget: { memoryMb: 256, cpuPercent: 100 },
-        processName: 'example-api',
+        unit: 'example-api.service',
       },
     ]);
-    expect(pm2Result.receipt?.stoppedAt).toBe('processes');
-    expect(pm2Result.receipt?.detail).toContain('deployment-retire-profile-missing');
+    expect(systemdResult.receipt?.stoppedAt).toBe('processes');
+    expect(systemdResult.receipt?.detail).toContain('deployment-retire-profile-missing');
   });
 
   test('forgets routes.json inside step route so a failure at processes never blocks the domain with domain-ownership-undeclared', async () => {

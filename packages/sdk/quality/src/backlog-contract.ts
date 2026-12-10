@@ -13,12 +13,16 @@ import { checkerOrigin } from './backlog-contract-report.ts';
 import type {
   BacklogContractInput,
   BacklogContractReport,
+  BacklogContractSettings,
+  BacklogFinding,
 } from './backlog-contract-schema.ts';
 import { resolveBacklogContractSettings } from './backlog-contract-settings.ts';
+import { inspectDuplicateTasks } from './backlog-duplicate-tasks.ts';
 import { inspectOutboxPrivateReferences } from './backlog-outbox.ts';
 import { unknownBacklogFolders } from './backlog-root-folders.ts';
 import { inspectUndeclaredVocabulary } from './backlog-vocabulary-lane.ts';
 import { inspectInProgressWip } from './backlog-wip-limit.ts';
+import { findPairedSourceCheckout } from './client-source-names.ts';
 import { declaredVocabulary } from './document-vocabulary.ts';
 import { splitExecutorProse } from './executor-prose.ts';
 import { acceptHistoricalFindings } from './owner-accepted-history.ts';
@@ -64,6 +68,42 @@ import {
  * Measured before deciding: outside this repository the entry point is imported
  * for `inspectBacklogContract` and nothing else.
  */
+
+/**
+ * The checkout of the paired source repository, for the source files a task cites; `null`, said
+ * once as a warning, when the workspace has a source and its checkout cannot be found: a path
+ * that cannot be checked is unchecked, not present and not absent.
+ */
+async function pairedSourceCheckout(
+  root: string,
+  parsed: BacklogContractSettings,
+  warnings: BacklogFinding[],
+): Promise<{ root: string; repositoryId: string } | null> {
+  const source = parsed.sourceRepository;
+  if (source === undefined) return null;
+  try {
+    return {
+      root: await findPairedSourceCheckout({
+        privateRoot: root,
+        sourceRepositoryId: source.repositoryId,
+        ...(parsed.sourceCheckout === undefined
+          ? {}
+          : { sourceRoot: parsed.sourceCheckout }),
+      }),
+      repositoryId: source.repositoryId,
+    };
+  } catch (error) {
+    warnings.push({
+      file: '.passport.json',
+      line: 1,
+      token: source.repositoryId,
+      reason: 'paired-source-unchecked',
+      hint: `The source files tasks cite were not checked: ${error instanceof Error ? error.message : String(error)}`,
+      repairable: false,
+    });
+    return null;
+  }
+}
 
 export async function inspectBacklogContract(
   input: BacklogContractInput,
@@ -122,11 +162,13 @@ export async function inspectBacklogContract(
     scan.repairOriginals.set(undeclared.repair.file, undeclared.repair.original);
   }
   const vocabulary = declaredVocabulary(parsed.vocabulary);
+  const sourceWarnings: BacklogFinding[] = [];
   if (parsed.taskEvidenceSince !== undefined && vocabulary !== null) {
     const pairedSource =
       parsed.sourceRepository === undefined
         ? undefined
         : { documentationRoot: parsed.sourceRepository.documentationRoot };
+    const sourceCheckout = await pairedSourceCheckout(root, parsed, sourceWarnings);
     for (const [taskFile, taskText] of scan.taskTexts) {
       const participants = participantsOf(frontmatterOf(taskText));
       if (!owesTaskRule(taskText, { since: parsed.taskEvidenceSince, participants }))
@@ -145,6 +187,7 @@ export async function inspectBacklogContract(
         documentationRoots,
         taskNames: new Set(tasks.keys()),
         ...(pairedSource === undefined ? {} : { pairedSource }),
+        ...(sourceCheckout === null ? {} : { sourceCheckout }),
         vocabulary,
       });
       (isArchivedBacklogFile(taskFile, backlogRoots) ? unsettleable : findings).push(
@@ -161,8 +204,10 @@ export async function inspectBacklogContract(
       );
     }
   }
-  const warnings =
-    parsed.taskEvidenceSince === undefined || vocabulary === null
+  const warnings = [
+    ...sourceWarnings,
+    ...inspectDuplicateTasks({ taskTexts: scan.taskTexts, backlogRoots }),
+    ...(parsed.taskEvidenceSince === undefined || vocabulary === null
       ? []
       : await inspectEditedAfterCompleted({
           root,
@@ -171,7 +216,8 @@ export async function inspectBacklogContract(
           since: parsed.taskEvidenceSince,
           dirtyFiles: await dirtyWorkingTreeFiles(root),
           vocabulary,
-        });
+        })),
+  ];
   findings.push(
     ...inspectInProgressWip({
       taskTexts: scan.taskTexts,

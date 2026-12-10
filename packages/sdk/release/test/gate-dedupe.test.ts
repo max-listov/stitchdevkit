@@ -4,11 +4,11 @@ import path from 'node:path';
 import { runLocalBuildResourceCheck } from '../src/build/build-resource-context.ts';
 import type { ReleaseCommand } from '../src/contract/command-schema.ts';
 import { resolveReleaseCommand } from '../src/contract/environment.ts';
-import { defineReleaseProject } from '../src/contract/project.ts';
 import { STAGE_COMMAND_CEILING_MS } from '../src/engine/command.ts';
 import { runCommandWithWitness } from '../src/engine/command-satisfaction.ts';
 import { ComponentReleasePlanSchema } from '../src/plan/component-plan-contract.ts';
 import { runReleaseGateBatches } from '../src/plan/gate-execution.ts';
+import { boundReleaseProject } from './fixtures/bound-release-project.ts';
 import { createReleaseFixture } from './project-fixture.ts';
 
 async function fixture() {
@@ -26,7 +26,7 @@ async function fixture() {
     ...fixture,
     counter,
     command,
-    project: defineReleaseProject({
+    project: boundReleaseProject({
       ...fixture.project,
       commands: { ...fixture.project.commands, gates: command },
     }),
@@ -70,7 +70,7 @@ describe('gate command satisfaction', () => {
     const witness = await witnessOf(f.root, f.command);
     await runLocalBuildResourceCheck(async () => {
       for (const gates of variants) {
-        const project = defineReleaseProject({
+        const project = boundReleaseProject({
           ...f.project,
           commands: { ...f.project.commands, gates },
         });
@@ -84,7 +84,7 @@ describe('gate command satisfaction', () => {
     expect((await readFile(f.counter, 'utf8')).split('\n').filter(Boolean)).toHaveLength(
       4,
     );
-    const classProject = defineReleaseProject({
+    const classProject = boundReleaseProject({
       ...f.project,
       commands: {
         ...f.project.commands,
@@ -158,7 +158,7 @@ describe('gate command satisfaction', () => {
       ...f.command,
       args: ['-e', `await Bun.sleep(60); ${f.command.args[1]}`],
     };
-    const project = defineReleaseProject({
+    const project = boundReleaseProject({
       ...f.project,
       commands: { ...f.project.commands, gates: command },
     });
@@ -204,7 +204,7 @@ test('an intervening prerequisite wave revokes generate satisfaction', async () 
     ],
   };
   const witness = await witnessOf(f.root, generate);
-  const project = defineReleaseProject({
+  const project = boundReleaseProject({
     ...f.project,
     componentCommands: {
       gates: {

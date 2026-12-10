@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { link, lstat, unlink } from 'node:fs/promises';
+import { lchown, link, lstat, unlink } from 'node:fs/promises';
 import type { Server } from 'node:net';
 import path from 'node:path';
 import { isMissing } from '../../../../src/fs-presence.ts';
@@ -46,7 +46,7 @@ export function createResidentSocketOwnership() {
   const owned = new Map<string, SocketIdentity>();
   let timer: ReturnType<typeof setInterval> | undefined;
   return {
-    async bind(server: Server, file: string) {
+    async bind(server: Server, file: string, options?: { gid?: number }) {
       // Server.close unlinks its bind path unconditionally. Bind a private name so
       // closing an old generation can never unlink a successor's public endpoint.
       const privatePath = path.join(path.dirname(file), `.r${randomUUID().slice(0, 8)}`);
@@ -81,6 +81,9 @@ export function createResidentSocketOwnership() {
         throw error;
       }
       try {
+        if (options?.gid !== undefined && process.getuid?.() === 0) {
+          await lchown(privatePath, -1, options.gid);
+        }
         await link(privatePath, file);
         const stat = await lstat(privatePath);
         owned.set(file, { dev: stat.dev, ino: stat.ino });

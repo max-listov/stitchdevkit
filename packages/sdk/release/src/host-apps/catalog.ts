@@ -3,8 +3,9 @@ import { readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { writeFileAtomic } from 'stitchkit/files';
+import { canonicalJson } from '../../../src/canonical-serialization.ts';
 import { isMissing } from '../../../src/fs-presence.ts';
-import { canonicalJson, isGitSha } from '../../../src/index.ts';
+import { isGitSha } from '../../../src/wire-primitives.ts';
 import type { ReleaseObservationIdentity } from '../contract/observation.ts';
 import type {
   NotApplicableDeployment,
@@ -45,8 +46,8 @@ export function defaultHostAppsCatalogFile(targetRoot?: string): string {
  * A node's catalog lives under its state root, which the release learns from the node's profile; that
  * is where the cleanup converges it and where the operator surface reads it, so it is where the release
  * registers. A deployment that runs under systemd with no node context is on a machine installed before
- * node profiles, and joins that machine's catalog. One that runs under PM2 alone with no node context
- * is on a machine that holds no node, and registering it would create a node's state where none exists.
+ * node profiles, and joins that machine's catalog. One with no systemd target and no node context
+ * leaves no node state behind.
  */
 export function hostAppsCatalogFileFor(input: {
   nodeStateRoot?: string | undefined;
@@ -167,14 +168,13 @@ type CatalogRelease = HostAppsCatalog['deployments'][number]['releases'][number]
 type CatalogTarget = CatalogRelease['targets'][number];
 
 /**
- * What a target takes from its host: the unit, the PM2 process or the container whose name nothing
+ * What a target takes from its host: the unit or the container whose name nothing
  * else on that host can carry. Two deployments that name one of these are two claims on one service.
  * A static target takes no such name: its files lie under its own deployment's runtime root, and
  * the names it answers on are its routes, which the node's route registry holds apart.
  */
 function describeTargetClaim(target: CatalogTarget): string | null {
   if (target.kind === 'systemd') return `systemd unit ${target.unit}`;
-  if (target.kind === 'pm2') return `PM2 process ${target.processName}`;
   if (target.kind === 'docker') return `container ${target.containerName}`;
   return null;
 }

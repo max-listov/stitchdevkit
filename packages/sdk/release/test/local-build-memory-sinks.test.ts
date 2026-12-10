@@ -10,11 +10,13 @@ import {
 } from '../src/build/build-resource-said.ts';
 import {
   createLocalBuildMemoryAdmission,
-  describeLocalBuildMemoryAdmission,
-  type LocalBuildMemoryAdmissionRecord,
   LocalBuildMemoryRefusedError,
   type LocalMemoryMeasurement,
 } from '../src/build/local-build-memory.ts';
+import {
+  describeLocalBuildMemoryAdmission,
+  type LocalBuildMemoryAdmissionRecord,
+} from '../src/build/local-build-memory-record.ts';
 import {
   STAGE_COMMAND_CEILING_MS,
   type StageOperatorInput,

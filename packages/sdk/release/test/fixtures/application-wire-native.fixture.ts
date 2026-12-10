@@ -1,4 +1,4 @@
-import { expect, test } from 'bun:test';
+import { expect } from 'bun:test';
 import { mkdir, symlink, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { parseServiceDeclaration } from '@stitchwire/client/contracts';
@@ -14,7 +14,7 @@ import {
   type createApplicationWireRig,
   withApplicationWireRig,
 } from './application-wire-rig.ts';
-import { WIRE } from './pm2-wire-stand.ts';
+import { WIRE } from './wire-stand.ts';
 
 async function command(argv: [string, ...string[]]) {
   const answer = await runProcess(argv, '/', { timeoutMs: 30_000 });
@@ -85,67 +85,6 @@ async function agentLoadsThenRefuses(
   await rig.agentDeclaration(file, 'loaded');
 }
 
-test(
-  'native Wire reaches a PM2 generation and follows replacement, stop and rollback',
-  () =>
-    withApplicationWireRig(async (rig) => {
-      const { f } = rig;
-      const a = await rig.candidate('a'.repeat(40), '1');
-      const b = await rig.candidate('b'.repeat(40), '2');
-      const activate = async (target: typeof a) => {
-        await f.supervisor.activate(target.context, {
-          privateEnvironment: {},
-          sameRelease: false,
-          previouslyVerified: false,
-          targetBindingStrategy: 'disruptive',
-          selectedProcesses: ['fixture-api'],
-          actions: { 'fixture-api': 'reconcile' },
-          before: await f.supervisor.inspect(target.context),
-          bindings: { 'fixture-api': target.binding },
-          async switchCurrent() {},
-        });
-        await f.save(target.binding);
-      };
-      try {
-        await command(['pm2', 'ping']);
-        await activate(a);
-        const declarationA = await f.readDeclaration();
-        expect(await rig.ready('1')).toEqual({
-          revision: '1',
-          caller: 'fixture-reader',
-          writes: 0,
-        });
-        await denied(rig, '1');
-        await agentLoadsThenRefuses(rig, declarationA);
-        await command(['pm2', 'stop', 'fixture-api']);
-        expect((await rig.invoke('1')).outcome).toMatchObject({
-          status: 'failure',
-          code: 'unavailable',
-          delivery: 'not-dispatched',
-        });
-        await command(['pm2', 'restart', 'fixture-api']);
-        expect((await rig.ready('1')).revision).toBe('1');
-        await activate(b);
-        expect((await rig.ready('2')).revision).toBe('2');
-        await activate(a);
-        expect((await rig.ready('1')).revision).toBe('1');
-        expect(await f.readDeclaration()).toBe(declarationA);
-        await denied(rig, '1');
-        console.log(
-          JSON.stringify({
-            applicationWireNative: 'pm2',
-            status: 'verified',
-            writes: 0,
-            rollback: 'exact-declaration',
-          }),
-        );
-      } finally {
-        await command(['pm2', 'delete', 'fixture-api']);
-      }
-    }),
-  90_000,
-);
-
 testRequiring(missingFrom(needs.linux(), needs.root(), needs.systemd()))(
   'native systemd executes managed Wire hooks inside a strict sandbox and restores a prior revision',
   () =>
@@ -206,10 +145,7 @@ testRequiring(missingFrom(needs.linux(), needs.root(), needs.systemd()))(
         });
         await denied(rig, '1');
         const declarationA = await f.readDeclaration();
-        await rig.agentDeclaration(
-          path.join(f.owned.paths.serviceRoot, `${WIRE.id}.json`),
-          'loaded',
-        );
+        await agentLoadsThenRefuses(rig, declarationA);
         const effective = await command([
           'systemctl',
           'show',

@@ -36,13 +36,11 @@ const rows = Array.from({ length: 110 }, (_, index) =>
     state: 'running',
     incident: null,
     releaseSha: 'a'.repeat(40),
-    unit: null,
+    unit: `fixture-p${index}.service`,
     instance: {
-      kind: 'pm2',
-      managerId: index,
+      kind: 'systemd',
+      invocationId: index.toString(16).padStart(32, '0'),
       pid: index + 1000,
-      startedAt: 100000,
-      restarts: 0,
     },
     pid: index + 1000,
     uptimeMs: 1000,
@@ -54,7 +52,7 @@ const rows = Array.from({ length: 110 }, (_, index) =>
     memoryHighBytes: null,
     memoryLimitBytes: null,
     tasksCurrent: null,
-    contract: 'pm2',
+    contract: 'operator-v1',
   }),
 );
 const operator = {
@@ -64,7 +62,7 @@ const operator = {
     if ((mode === 'slow-first' && reads === 1) || (mode === 'slow-refresh' && reads > 1))
       await waitForHostAppsRead(2_000, options.signal);
     return HostAppsSnapshotSchema.parse({
-      schema: 'host-apps-snapshot/v2',
+      schema: 'host-apps-snapshot/v3',
       catalogRevision: 1,
       revisionSha256: 'b'.repeat(64),
       capturedAt: new Date().toISOString(),

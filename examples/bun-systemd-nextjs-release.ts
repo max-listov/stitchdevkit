@@ -1,12 +1,13 @@
 /**
- * Example: migrating a multi-process Next.js + API release from PM2 to systemd.
+ * Example: a multi-process Next.js + API release supervised by systemd.
  *
  * Demonstrates both supported composition paths:
- * 1. `defineManagedApplicationRelease` with multi-role `runtimeStatePaths`, `dependsOn`,
- *    managed `systemd-journal-namespace` logs, and `systemdTargetBindingHandoff`.
+ * 1. `defineManagedApplicationRelease` with multi-role `runtimeStatePaths`, `dependsOn` and
+ *    managed `systemd-journal-namespace` logs.
  * 2. Lower-level `defineReleaseProject` + `createSystemdSupervisor` with explicit
- *    `DEFAULT_MANAGED_LOG_LIFECYCLE`, `dependsOn`, `runtimeStatePaths`, and
- *    `createSystemdTargetBindingHandoff`.
+ *    `DEFAULT_MANAGED_LOG_LIFECYCLE`, `dependsOn`, and `runtimeStatePaths`: `createSystemdSupervisor`
+ *    automatically routes every declared systemd route through the node's traffic switch without any
+ *    switching callback in the declaration.
  *
  * Run: `bun examples/bun-systemd-nextjs-release.ts`
  */
@@ -19,69 +20,8 @@ import {
 import {
   createBunRuntimeAdapter,
   createSystemdSupervisor,
-  createSystemdTargetBindingHandoff,
   DEFAULT_MANAGED_LOG_LIFECYCLE,
-  observeSystemdStandbyUnits,
-  type SystemdTargetBindingHandoff,
-  type SystemdTrafficGeneration,
 } from 'stitchdevkit/release/adapters';
-
-function buildStandbyHandoff(
-  standbyUnits: Readonly<Record<string, string>>,
-  standbyPorts: Readonly<Record<string, string>>,
-): SystemdTargetBindingHandoff {
-  let traffic: SystemdTrafficGeneration = 'previous';
-  return createSystemdTargetBindingHandoff({
-    async startCandidate() {
-      // Consumer starts standby systemd units bound to `context.process.releaseRoot` on `standbyPorts`.
-    },
-    async inspectCandidate(context) {
-      return observeSystemdStandbyUnits({
-        context,
-        standbyUnits,
-        standbyPorts,
-      });
-    },
-    async assertCandidateReady() {
-      // Consumer probes standby loopback health endpoints before traffic cutover.
-    },
-    async warmCandidate() {
-      // Optional cache/JIT warmup on standby endpoints before switching traffic.
-    },
-    async switchTrafficToCandidate() {
-      traffic = 'candidate';
-    },
-    async observeTraffic() {
-      return traffic;
-    },
-    async assertServing() {
-      // Consumer verifies the public edge serves the requested generation.
-    },
-    async assertFinalReady() {
-      // Consumer probes canonical loopback endpoints after DevKit starts canonical units.
-    },
-    async switchTrafficToFinal() {
-      traffic = 'final';
-    },
-    async restoreTraffic() {
-      traffic = 'previous';
-    },
-    async cleanupCandidate() {
-      // Consumer stops and cleans up standby candidate units.
-    },
-  });
-}
-
-const managedHandoff = buildStandbyHandoff(
-  {
-    'example-shop-api': 'example-shop-api-standby.service',
-    'example-shop-web': 'example-shop-web-standby.service',
-  },
-  {
-    API_PORT: '4901',
-    WEB_PORT: '3901',
-  },
-);
 
 /** Path 1: golden `defineManagedApplicationRelease` declaration with multi-role systemd. */
 export const managedRelease = defineManagedApplicationRelease({
@@ -126,9 +66,6 @@ export const managedRelease = defineManagedApplicationRelease({
       },
     ],
     runtime: {
-      mode: 'systemd',
-      runtimeRoot: '/srv/example-shop',
-      environmentFile: '/etc/example-shop.env',
       unit: 'example-shop-api.service',
       launcher: '/usr/local/bin/bun',
       user: 'shopapp',
@@ -143,9 +80,7 @@ export const managedRelease = defineManagedApplicationRelease({
   },
   project: {
     branch: 'main',
-    sshHost: 'prod.example.invalid',
     githubWorkflow: 'deploy.yml',
-    repositoryRoot: '/srv/example-shop/repo.git',
     stateDirectories: ['logs', 'runtime'],
     runtimeErrorSignals: { errorLog: [], combinedLog: ['\\bReferenceError\\b'] },
     processActivation: {
@@ -161,29 +96,13 @@ export const managedRelease = defineManagedApplicationRelease({
       requestTimeoutMs: 700,
     }),
   },
-  systemdTargetBindingHandoff: managedHandoff,
 });
-
-const rawHandoff = buildStandbyHandoff(
-  {
-    api: 'raw-shop-api-standby.service',
-    web: 'raw-shop-web-standby.service',
-  },
-  {
-    API_PORT: '4902',
-    WEB_PORT: '3902',
-  },
-);
 
 /** Path 2: lower-level `defineReleaseProject` + `createSystemdSupervisor`. */
 export const rawProject = defineReleaseProject({
   id: 'raw-shop',
   branch: 'main',
-  sshHost: 'prod.example.invalid',
   githubWorkflow: 'deploy.yml',
-  repositoryRoot: '/srv/raw-shop/repo.git',
-  runtimeRoot: '/srv/raw-shop',
-  environmentFile: '/etc/raw-shop.env',
   environmentLink: '.env',
   verificationReportFile: 'runtime/verification.json',
   attemptReportFile: 'runtime/attempt.json',
@@ -233,7 +152,6 @@ export const rawProject = defineReleaseProject({
         },
       },
     },
-    targetBindingHandoff: rawHandoff,
   }),
   processActivation: {
     targetBindingStrategy: 'zero-downtime',
@@ -280,6 +198,10 @@ export const rawProject = defineReleaseProject({
         resourceBudget: { memoryMb: 512, cpuPercent: 100 },
         operator: { app: 'raw-shop', process: 'web' },
       },
+    ],
+    routes: [
+      { id: 'api', targetId: 'api' },
+      { id: 'web', targetId: 'web' },
     ],
   },
   commands: {

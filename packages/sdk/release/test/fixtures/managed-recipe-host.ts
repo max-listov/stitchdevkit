@@ -1,6 +1,5 @@
 import { chmod, mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { z } from 'zod';
 import { git } from '../../../../../test/fixtures/git.ts';
 import { requireProcess } from '../../../../../test/fixtures/run-process.ts';
 import type { TemporaryRoot } from '../../../../../test/fixtures/temp-root.ts';
@@ -18,7 +17,7 @@ import { openSshStandIn, STAND_IN_SCP } from './openssh-stand-in.ts';
  * repository. `ssh` and `scp` run on this host, the way the loopback host does it, and
  * `systemd-run` starts the detached release in its own session with the environment the test
  * gave it — the real one would hand it to the machine's manager, which knows nothing of the staged
- * root or the private PM2. PM2 is real, in its own `PM2_HOME`.
+ * root.
  */
 
 export const RECIPE_APPLICATION_ID = 'recipe-worker';
@@ -68,42 +67,18 @@ export function recipeApplicationSource(greeting: string): string {
   return `#!/usr/bin/env bun\nsetInterval(() => {}, 1000);\nconsole.log(${JSON.stringify(greeting)});\n`;
 }
 
-/** The part of a PM2 row the recipe tests read. */
-export const RecipePm2RowsSchema = z.array(
-  z.object({
-    name: z.string(),
-    pid: z.number().optional(),
-    pm2_env: z.object({ status: z.string(), pm_cwd: z.string() }),
-  }),
-);
-
 /**
- * The application the recipe host lays out: the polling worker under PM2 the recipe deploys, or
- * an application with two HTTP roles under systemd — an API and a web front, each with its own
- * unit, port name and readiness — which is the shape a consumer declares when it splits one.
+ * The application the recipe host lays out: an application with two HTTP roles under systemd —
+ * an API and a web front, each with its own unit, port name and readiness — which is the shape a
+ * consumer declares when it splits one.
  */
-export type ManagedRecipeApplication = 'pm2-worker' | 'systemd-two-http-roles';
-
-const PM2_WORKER_APPLICATION = (runtimeRoot: string, environmentFile: string) => `{
-    id: ${JSON.stringify(RECIPE_APPLICATION_ID)},
-    entrypoint: 'dist/index.js',
-    inputs: ['src/**', 'tools/**', 'package.json', 'bun.lock'],
-    outputs: ['dist'],
-    scripts: { check: 'check', test: 'test', lifecycle: 'test:lifecycle', build: 'build' },
-    runtime: {
-      mode: 'pm2',
-      runtimeRoot: ${JSON.stringify(runtimeRoot)},
-      environmentFile: ${JSON.stringify(environmentFile)},
-    },
-    resourceBudget: { memoryMb: 128, cpuPercent: 50 },
-    stateExporter: 'stitchkit-application-snapshot/v1',
-  }`;
+export type ManagedRecipeApplication = 'systemd-two-http-roles';
 
 /* Assembled, not written: the boundary gate reads a literal URL as a host. */
 const loopbackUrl = (port: number, route: string) =>
   ['http:', '', `127.0.0.1:${port}`, route].join('/');
 
-const SYSTEMD_TWO_ROLE_APPLICATION = (runtimeRoot: string, environmentFile: string) => `{
+const SYSTEMD_TWO_ROLE_APPLICATION = `{
     id: ${JSON.stringify(RECIPE_APPLICATION_ID)},
     entrypoint: 'dist/index.js',
     inputs: ['src/**', 'tools/**', 'package.json', 'bun.lock'],
@@ -129,9 +104,6 @@ const SYSTEMD_TWO_ROLE_APPLICATION = (runtimeRoot: string, environmentFile: stri
       },
     ],
     runtime: {
-      mode: 'systemd',
-      runtimeRoot: ${JSON.stringify(runtimeRoot)},
-      environmentFile: ${JSON.stringify(environmentFile)},
       unit: 'recipe-api.service',
       launcher: ${JSON.stringify(Bun.which('bun') ?? 'bun')},
       user: 'nobody',
@@ -157,17 +129,22 @@ async function executable(file: string, content: string): Promise<void> {
 
 export async function createManagedRecipeHost(input: {
   tempRoot: TemporaryRoot;
-  pm2Home: string;
-  /** Absent means the PM2 worker the recipe deploys. */
   application?: ManagedRecipeApplication;
+  /** Whether the fixture binds the deployment to its node; the recipe's own `bind` step does not. */
+  bound?: boolean;
 }): Promise<ManagedRecipeHost> {
-  const twoRoles = input.application === 'systemd-two-http-roles';
   const root = await input.tempRoot('managed-recipe-');
   const projectRoot = path.join(root, 'project');
   const nodeRoot = path.join(root, 'node');
-  const runtimeRoot = path.join(root, 'runtime');
+  /*
+   * The node places the deployment by its profile: the root under its apps root, the environment
+   * file under its environment root. The declaration names neither.
+   */
+  const appsRoot = path.join(root, 'apps');
+  const envRoot = path.join(root, 'etc-apps');
+  const runtimeRoot = path.join(appsRoot, `${RECIPE_APPLICATION_ID}-primary-production`);
   const binRoot = path.join(root, 'bin');
-  const environmentFile = path.join(root, 'environment');
+  const environmentFile = path.join(envRoot, RECIPE_APPLICATION_ID, 'production.env');
   const release = path.join(projectRoot, 'scripts/release');
   for (const directory of [
     release,
@@ -177,6 +154,7 @@ export async function createManagedRecipeHost(input: {
     path.join(nodeRoot, 'etc/stitchdevkit'),
     path.join(nodeRoot, 'state'),
     path.join(runtimeRoot, 'state'),
+    path.dirname(environmentFile),
     binRoot,
   ])
     await mkdir(directory, { recursive: true });
@@ -228,13 +206,8 @@ export async function createManagedRecipeHost(input: {
       schemaVersion: 1,
       identity: { repositoryId: `owner/${RECIPE_APPLICATION_ID}` },
       domain: {
-        placement: twoRoles
-          ? /* The ports are the roles' own names; only the route is absent. */
-            { routes: { notApplicable: 'the recipe serves no public route' } }
-          : {
-              ports: { notApplicable: 'a polling worker opens no listener' },
-              routes: { notApplicable: 'a polling worker serves no route' },
-            },
+        /* The ports are the roles' own names; only the route is absent. */
+        placement: { routes: { notApplicable: 'the recipe serves no public route' } },
       },
     })}\n`,
   );
@@ -252,15 +225,14 @@ export async function createManagedRecipeHost(input: {
     `import { defineManagedApplicationRelease } from 'stitchdevkit/release';
 
 export const managedApplicationRelease = defineManagedApplicationRelease({
-  application: ${(twoRoles ? SYSTEMD_TWO_ROLE_APPLICATION : PM2_WORKER_APPLICATION)(runtimeRoot, environmentFile)},
+  application: ${SYSTEMD_TWO_ROLE_APPLICATION},
   project: {
     branch: 'main',
-    sshHost: 'recipe-host',
     candidate: { identityFiles: ['bun.lock', 'scripts/release/bun.lock'] },
     stateDirectories: ['data', 'logs', 'runtime'],
     runtimeErrorSignals: { errorLog: [], combinedLog: ['"level":"error"'] },
   },
-  observation: { deploymentId: 'primary', environment: 'production' },${twoRoles ? '' : '\n  readiness: { async verify() {} },'}
+  observation: { deploymentId: 'primary', environment: 'production' },
 });
 `,
   );
@@ -301,18 +273,19 @@ await runReleaseProjectCommand({
   /* The node's trusted repository, which first-host names and a release fetches into. */
   await git(root, 'clone', '--bare', upstream, path.join(runtimeRoot, 'repo.git'));
 
-  const pm2 = Bun.which('pm2');
-  if (!pm2) throw new Error('the recipe host needs pm2 on PATH');
   await writeFile(
     path.join(nodeRoot, 'etc/stitchdevkit/apps-profile.json'),
     `${JSON.stringify({
       schema: 'host-apps-profile/v1',
-      mode: 'pm2',
+      mode: 'systemd',
       nodeId: 'recipe-node',
       environment: 'production',
       stateRoot: path.join(nodeRoot, 'state'),
-      pm2Command: pm2,
     })}\n`,
+  );
+  await writeFile(
+    path.join(nodeRoot, 'etc/stitchdevkit/node-profile.json'),
+    `${JSON.stringify({ schema: 'node-profile/v1', appsRoot, envRoot })}\n`,
   );
   /* A managed application's install declares resource limits, and a node without a policy refuses it. */
   await writeFile(
@@ -341,6 +314,22 @@ await runReleaseProjectCommand({
     path.join(binRoot, 'apps'),
     `#!/usr/bin/env bash\nset -euo pipefail\nexec bun ${JSON.stringify(path.join(release, 'node_modules/stitchdevkit/release/src/apps/cli.js'))} "$@"\n`,
   );
+  const environment = {
+    PATH: `${binRoot}${path.delimiter}${Bun.env.PATH ?? ''}`,
+    DEVKIT_NODE_ROOT: nodeRoot,
+    // This is a staged node, not the operator's incoming SSH login. Shell startup
+    // must not re-enter the host's login placement through the fixture's transport.
+    SSH_CONNECTION: '',
+    SSH_CLIENT: '',
+    SSH_TTY: '',
+  };
+  /* The release machine is the node, reached by the alias its SSH answers to. */
+  if (input.bound !== false)
+    await requireProcess(
+      ['bun', 'scripts/release/runner.ts', 'bind', 'production', '--node', 'recipe-host'],
+      projectRoot,
+      { environmentWith: environment },
+    );
 
   return {
     root,
@@ -348,16 +337,7 @@ await runReleaseProjectCommand({
     runtimeRoot,
     nodeRoot,
     archive,
-    environment: {
-      PATH: `${binRoot}${path.delimiter}${Bun.env.PATH ?? ''}`,
-      PM2_HOME: input.pm2Home,
-      DEVKIT_NODE_ROOT: nodeRoot,
-      // This is a staged node, not the operator's incoming SSH login. Shell startup
-      // must not re-enter the host's login placement through the fixture's transport.
-      SSH_CONNECTION: '',
-      SSH_CLIENT: '',
-      SSH_TTY: '',
-    },
+    environment,
     apps: path.join(binRoot, 'apps'),
     async commit(source, message) {
       await writeFile(path.join(projectRoot, 'src/index.js'), source);

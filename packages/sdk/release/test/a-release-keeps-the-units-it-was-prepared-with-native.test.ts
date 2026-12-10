@@ -1,0 +1,223 @@
+import { expect } from 'bun:test';
+import { readFile } from 'node:fs/promises';
+import path from 'node:path';
+import { git } from '../../../../test/fixtures/git.ts';
+import {
+  missingFrom,
+  needs,
+  testRequiring,
+} from '../../../../test/fixtures/native-required.ts';
+import {
+  adoptProbeUnits,
+  removeProbeUnits,
+} from '../../../../test/fixtures/probe-units.ts';
+import { runProcess } from '../../../../test/fixtures/run-process.ts';
+import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
+import { HostAppsSnapshotSchema } from '../src/host-apps/contract.ts';
+import { snapshotResponseForReader } from '../src/node/resident/node-read-snapshot-version.ts';
+import {
+  OLDER_DEVKIT_VERSION,
+  olderDevkitRunner,
+} from './fixtures/older-devkit-release-run.ts';
+import { unitProperty } from './fixtures/real-systemd-release.ts';
+import { unitOf } from './fixtures/real-systemd-release-run.ts';
+import {
+  expectServing,
+  health,
+  publish,
+  type ReleasePathHost,
+  release,
+  releasePathHost,
+} from './fixtures/release-path-host.ts';
+
+/*
+ * A release's unit files are its own. A DevKit renders lines of a unit around what the release
+ * declares (since 0.310.0 a restart backoff, `RestartSteps=`), so a release prepared by an older
+ * DevKit carries units that this one would not write. A rollback to such a release, run by this
+ * DevKit, installs the units the release recorded and runs them; the other order — a release this
+ * DevKit prepared, rolled back by an older one — is refused by the older engine before anything
+ * moves, and the deployment keeps serving.
+ */
+
+/** A node's v3 snapshot with one role in a crash loop, as it would answer a reader. */
+function crashLoopingSnapshot() {
+  return HostAppsSnapshotSchema.parse({
+    schema: 'host-apps-snapshot/v3',
+    catalogRevision: 1,
+    revisionSha256: 'b'.repeat(64),
+    capturedAt: '2026-12-08T10:00:00.000Z',
+    outcome: 'ok',
+    rows: [
+      {
+        identity: {
+          schemaVersion: 1,
+          projectId: 'fixture',
+          deploymentId: 'primary',
+          environment: 'production',
+          targetId: 'api',
+        },
+        selector: 'fixture/primary/production/api',
+        alias: 'api',
+        process: 'api',
+        state: 'crash-looping',
+        incident: 'exit-code/restarting',
+        releaseSha: 'a'.repeat(40),
+        unit: 'fixture-api.service',
+        pid: null,
+        uptimeMs: null,
+        restarts: 4,
+        nextRestartDelayMs: 60_000,
+        cpuUsageNSec: null,
+        memoryCurrentBytes: null,
+        memoryPeakBytes: null,
+        memoryHighBytes: null,
+        memoryLimitBytes: null,
+        tasksCurrent: null,
+        contract: 'operator-v1',
+      },
+    ],
+    errors: [],
+  });
+}
+
+const nativeTest = testRequiring(
+  missingFrom(
+    needs.linux(),
+    needs.root(),
+    needs.systemd(),
+    needs.command('systemctl'),
+    needs.command('bun'),
+  ),
+);
+
+const roots = temporaryRoots();
+
+/*
+ * The older DevKit's releases run here as root: a unit without root could not reach its code in a
+ * release tree that version made (the barrier and the modes came after it), and what is proved here
+ * is the units, not the access, which `managed-release-access-native.test.ts` proves.
+ */
+const AS_ROOT = { user: 'root', group: 'root' };
+
+async function recordedUnit(host: ReleasePathHost, sha: string): Promise<string> {
+  const unit = unitOf(host.config.probe);
+  return await readFile(
+    path.join(host.config.runtimeRoot, 'releases', sha, '.release/systemd', unit),
+    'utf8',
+  );
+}
+
+async function installedUnit(host: ReleasePathHost): Promise<string> {
+  return await readFile(
+    await unitProperty(unitOf(host.config.probe), 'FragmentPath'),
+    'utf8',
+  );
+}
+
+nativeTest(
+  `a release prepared by DevKit ${OLDER_DEVKIT_VERSION} is rolled back to and run with the units it recorded`,
+  async () => {
+    const older = await olderDevkitRunner(await roots('older-devkit-'));
+    const host = await releasePathHost();
+    const unit = unitOf(host.config.probe);
+    await adoptProbeUnits([unit]);
+    try {
+      const first = await git(host.publisherRoot, 'rev-parse', 'HEAD');
+      await release(host, '022', 'bootstrap', first, { ...AS_ROOT, runner: older });
+      expect((await health(host)).greeting).toBe('first');
+      const second = await publish(host, 'second');
+      await release(host, '022', 'update', second, { ...AS_ROOT, runner: older });
+      expect((await health(host)).greeting).toBe('second');
+      /* The older renderer wrote no backoff: these are units this DevKit would not write. */
+      const prepared = await recordedUnit(host, first);
+      expect(prepared).not.toContain('RestartSteps=');
+
+      await release(host, '022', 'rollback', first, {
+        ...AS_ROOT,
+        expectedCurrent: second,
+      });
+      expect(await health(host)).toMatchObject({ greeting: 'first', release: first });
+      expect(await installedUnit(host)).toBe(prepared);
+      expect(await unitProperty(unit, 'RestartSteps')).toBe('0');
+
+      /* The next release this DevKit prepares runs with what it renders. */
+      const third = await publish(host, 'third');
+      await release(host, '022', 'update', third, AS_ROOT);
+      expect(await health(host)).toMatchObject({ greeting: 'third', release: third });
+      expect(await installedUnit(host)).toContain('RestartSteps=5');
+    } finally {
+      await removeProbeUnits([unit]);
+    }
+  },
+  900_000,
+);
+
+nativeTest(
+  `a release this DevKit prepared is refused by DevKit ${OLDER_DEVKIT_VERSION} before anything moves`,
+  async () => {
+    const older = await olderDevkitRunner(await roots('older-devkit-'));
+    const host = await releasePathHost();
+    const unit = unitOf(host.config.probe);
+    await adoptProbeUnits([unit]);
+    try {
+      const first = await git(host.publisherRoot, 'rev-parse', 'HEAD');
+      await release(host, '022', 'bootstrap', first);
+      const second = await publish(host, 'second');
+      await release(host, '022', 'update', second);
+      await expectServing(host, second, 'second');
+      const serving = await unitProperty(unit, 'InvocationID');
+
+      const refusal = await release(host, '022', 'rollback', first, {
+        expectedCurrent: second,
+        runner: older,
+      }).then(
+        () => null,
+        (error: unknown) => (error instanceof Error ? error.message : String(error)),
+      );
+      expect(refusal).toContain(
+        'Production runtime manifest differs from the exact release declaration',
+      );
+      await expectServing(host, second, 'second');
+      expect(await unitProperty(unit, 'InvocationID')).toBe(serving);
+    } finally {
+      await removeProbeUnits([unit]);
+    }
+  },
+  900_000,
+);
+
+nativeTest(
+  `DevKit ${OLDER_DEVKIT_VERSION} reads the v2 snapshot this node answers it, and not the v3 one`,
+  async () => {
+    const root = await roots('older-devkit-');
+    await olderDevkitRunner(root);
+    const answered = snapshotResponseForReader(
+      {
+        schema: 'resident-node-read-response/v1',
+        requestId: crypto.randomUUID(),
+        status: 'ok',
+        operation: 'host-apps-snapshot',
+        result: crashLoopingSnapshot(),
+      },
+      {},
+    );
+    /* The older package's own strict schema, run by itself: what its `apps` parses. */
+    const read = async (value: unknown) =>
+      (
+        await runProcess(
+          [
+            'bun',
+            '-e',
+            `import { HostAppsSnapshotSchema } from ${JSON.stringify(path.join(root, 'node_modules/stitchdevkit/release/src/host-apps/contract.js'))};
+const parsed = HostAppsSnapshotSchema.safeParse(JSON.parse(await Bun.stdin.text()));
+console.log(parsed.success ? 'parsed ' + parsed.data.rows[0].state : 'refused');`,
+          ],
+          root,
+          { stdin: new TextEncoder().encode(JSON.stringify(value)) },
+        )
+      ).stdout;
+    expect(await read(answered.result)).toBe('parsed failed');
+    expect(await read(crashLoopingSnapshot())).toBe('refused');
+  },
+  900_000,
+);

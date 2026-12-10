@@ -91,14 +91,13 @@ async function createRepoWithNodeModulesImports(
 }
 
 describe('compiled host surface devkit.dev.ts subprocess loader', () => {
-  test('subprocessLoader resolves repository node_modules packages, extensionless TS imports, and ignores config stdout', async () => {
+  test('the declaration loader resolves repository node_modules packages, extensionless TS imports, and ignores config stdout', async () => {
     const root = await tempRoot('dev-stand-subproc-ok-');
     const repoDir = await createRepoWithNodeModulesImports(root);
 
     const loaded = await loadDevStandDeclaration({
       cwd: repoDir,
       hostSurface: true,
-      subprocessLoader: true,
       policyDir: path.join(root, 'empty-policy'),
     });
 
@@ -107,7 +106,31 @@ describe('compiled host surface devkit.dev.ts subprocess loader', () => {
     expect(loaded.declaration.roles[0]?.environment?.PORT).toBe('4310');
   });
 
-  test('subprocessLoader preserves cross-realm DevStandRunnerRefusal codes, version hints, and load failures', async () => {
+  test('the declaration loader returns a declaration that leaves a live handle open', async () => {
+    const root = await tempRoot('dev-stand-subproc-handle-');
+    await writeFile(
+      path.join(root, 'devkit.dev.ts'),
+      [
+        "import { createServer } from 'node:net';",
+        '/* A handle a declaration opens while it is evaluated, such as a client of a local service. */',
+        "createServer().listen(0, '127.0.0.1');",
+        'export default {',
+        "  id: 'handle-demo',",
+        "  slice: 'dev-stands.slice',",
+        "  roles: [{ id: 'api', cwd: '.', command: { executable: 'bun', args: ['src/index.ts'] }, memoryMb: 128, memoryPause: { mode: 'keep', reason: 'dev api' } }],",
+        '};',
+        '',
+      ].join('\n'),
+    );
+    const loaded = await loadDevStandDeclaration({
+      cwd: root,
+      hostSurface: true,
+      policyDir: path.join(root, 'empty-policy'),
+    });
+    expect(loaded.declaration.id).toBe('handle-demo');
+  });
+
+  test('the declaration loader preserves cross-realm DevStandRunnerRefusal codes, version hints, and load failures', async () => {
     const root = await tempRoot('dev-stand-subproc-errors-');
     const policyDir = path.join(root, 'empty-policy');
 
@@ -129,7 +152,6 @@ describe('compiled host surface devkit.dev.ts subprocess loader', () => {
         loadDevStandDeclaration({
           cwd: refusalRepo,
           hostSurface: true,
-          subprocessLoader: true,
           policyDir,
         }),
       'dev-stand-declaration-invalid',
@@ -153,7 +175,6 @@ describe('compiled host surface devkit.dev.ts subprocess loader', () => {
         loadDevStandDeclaration({
           cwd: newerRepo,
           hostSurface: true,
-          subprocessLoader: true,
           policyDir,
           version: '0.309.1',
         }),
@@ -173,7 +194,6 @@ describe('compiled host surface devkit.dev.ts subprocess loader', () => {
         loadDevStandDeclaration({
           cwd: missingPkgRepo,
           hostSurface: true,
-          subprocessLoader: true,
           policyDir,
         }),
       'dev-stand-declaration-invalid',
@@ -181,13 +201,23 @@ describe('compiled host surface devkit.dev.ts subprocess loader', () => {
     expect(missingErr.message).toContain('definitely-absent-package-xyz');
   });
 
-  test('resolveBunForDeclarationLoader ignores non-bun --bun-path overrides and still finds a real bun runtime', async () => {
+  test('a --bun-path that does not name bun is refused by name, and one that does is the bun the declaration loads with', async () => {
     const root = await tempRoot('dev-stand-subproc-bun-');
-    const resolved = await resolveBunForDeclarationLoader({
-      bunPath: SHARED_NON_SHELL_EXECUTABLE,
-      policyDir: path.join(root, 'empty-policy'),
-    });
-    expect(path.basename(resolved)).toMatch(/^bun/i);
+    const policyDir = path.join(root, 'empty-policy');
+    const refused = await expectRefusalCode(
+      () =>
+        resolveBunForDeclarationLoader({
+          bunPath: SHARED_NON_SHELL_EXECUTABLE,
+          policyDir,
+        }),
+      'dev-stand-executable-unsafe',
+    );
+    expect(refused.message).toContain(
+      `--bun-path ${SHARED_NON_SHELL_EXECUTABLE} does not name a bun`,
+    );
+    expect(
+      await resolveBunForDeclarationLoader({ bunPath: process.execPath, policyDir }),
+    ).toBe(process.execPath);
   });
 
   test('compiled standalone devkit-dev and devkit dev load devkit.dev.ts with node_modules imports and host defaults', async () => {
@@ -207,7 +237,7 @@ describe('compiled host surface devkit.dev.ts subprocess loader', () => {
       `${JSON.stringify({
         schema: 'dev-stand-host-defaults/v1',
         user: 'root',
-        bunPath: SHARED_NON_SHELL_EXECUTABLE,
+        bunPath: process.execPath,
       })}\n`,
     );
 
@@ -218,22 +248,10 @@ describe('compiled host surface devkit.dev.ts subprocess loader', () => {
     );
     await chmod(binaryPath, 0o755);
 
-    const devkitDevLink = path.join(binDir, 'devkit-dev');
     const devkitLink = path.join(binDir, 'devkit');
-    await symlink(binaryPath, devkitDevLink);
     await symlink(binaryPath, devkitLink);
 
     const env = { [NODE_ROOT_ENVIRONMENT]: nodeRoot };
-    const direct = await runProcess([devkitDevLink, 'explain', '--json'], repoDir, {
-      environmentWith: env,
-      timeoutMs: 30_000,
-    });
-    expect(direct.stderr).toBe('');
-    expect(direct.exitCode).toBe(0);
-    const directJson = JSON.parse(direct.stdout);
-    expect(directJson.plan.id).toBe('compiled-workspace-demo');
-    expect(directJson.plan.units[0]?.contents).toContain('Environment="PORT=4310"');
-
     const viaDevkit = await runProcess(
       [devkitLink, 'dev', 'explain', '--json'],
       repoDir,
@@ -244,6 +262,8 @@ describe('compiled host surface devkit.dev.ts subprocess loader', () => {
     );
     expect(viaDevkit.stderr).toBe('');
     expect(viaDevkit.exitCode).toBe(0);
-    expect(JSON.parse(viaDevkit.stdout).plan.id).toBe('compiled-workspace-demo');
+    const viaJson = JSON.parse(viaDevkit.stdout);
+    expect(viaJson.plan.id).toBe('compiled-workspace-demo');
+    expect(viaJson.plan.units[0]?.contents).toContain('Environment="PORT=4310"');
   }, 150_000);
 });

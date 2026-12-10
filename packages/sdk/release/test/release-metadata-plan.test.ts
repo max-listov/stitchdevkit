@@ -3,13 +3,13 @@ import path from 'node:path';
 import { git } from '../../../../test/fixtures/git.ts';
 import { canonicalDigest } from '../../src/index.ts';
 import { defineReleaseDeployConfig } from '../src/contract/deploy-config.ts';
-import { defineReleaseProject } from '../src/contract/project.ts';
 import { releaseRuntimeRoot } from '../src/contract/project-schema.ts';
 import { resolveDeploymentPlan } from '../src/deployment/plan.ts';
 import { planRevisionPublication } from '../src/node/revision/revision-publication.ts';
 import type { ComponentGraph } from '../src/plan/component-plan.ts';
 import { ComponentReleasePlanSchema } from '../src/plan/component-plan-contract.ts';
 import { ServingCompositionSchema } from '../src/plan/serving-composition.ts';
+import { boundReleaseProject } from './fixtures/bound-release-project.ts';
 import { createSuiteAdoptionFixture } from './suite-adoption-fixture.ts';
 
 /**
@@ -88,7 +88,7 @@ test('what the release writes about itself does not publish components nobody ch
   const configWith = (components: ComponentGraph['components']) =>
     defineReleaseDeployConfig({
       ...fixture.config,
-      project: defineReleaseProject({
+      project: boundReleaseProject({
         ...fixture.config.project,
         productRelease: {
           registryFile: path.join(fixture.root, 'product-releases.json'),
@@ -149,7 +149,7 @@ test('what the release writes about itself does not publish components nobody ch
    */
   const deferrable = defineReleaseDeployConfig({
     ...declared,
-    project: defineReleaseProject({
+    project: boundReleaseProject({
       ...declared.project,
       componentCommands: {
         builds: declared.project.componentCommands?.builds ?? {},

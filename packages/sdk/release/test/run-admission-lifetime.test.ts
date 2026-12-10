@@ -5,13 +5,9 @@ import path from 'node:path';
 import { observeProcessInstance, type ProcessOwnerEvidence } from 'stitchkit/process';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { nodeStateLockFile, withNodeStateLock } from '../src/node/state-lock.ts';
-import {
-  admitRun,
-  readRunAdmissions,
-  releaseRun,
-  runAdmissionsFile,
-} from '../src/run/admission.ts';
+import { admitRun, readRunAdmissions, releaseRun } from '../src/run/admission.ts';
 import { admissionProcessIsHeld } from '../src/run/admission-process.ts';
+import { runAdmissionsFile } from '../src/run/admission-registry.ts';
 
 const tempRoot = temporaryRoots();
 async function stateRoot() {

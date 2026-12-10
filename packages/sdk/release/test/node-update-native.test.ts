@@ -28,7 +28,7 @@ import {
   verifyInstalledNodeSurface,
 } from '../src/node/update/verification.ts';
 import { cachedBuildBinary } from './fixtures/compiled-binary.ts';
-import { nodeUpdateMissing } from './fixtures/node-update-node.ts';
+import { nodeUpdateMissing } from './fixtures/node-update-native-gate.ts';
 import { createUpdateNode } from './fixtures/node-update-origin.ts';
 import { offerPackedNodeUpdate } from './fixtures/node-update-packed.ts';
 

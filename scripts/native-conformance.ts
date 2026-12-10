@@ -14,9 +14,14 @@ import {
   laneWorkers,
   stopEntireRun,
   suiteTimingsFile,
+  TEST_TIMEOUT_MS,
 } from './coverage-test-run.ts';
 import { enterGateRun } from './gate-run-admission.ts';
 import { readGateSelection } from './gate-selection.ts';
+import {
+  GO_TOOLCHAIN_CACHE_ENVIRONMENT,
+  persistentGoToolchainCache,
+} from './go-toolchain.ts';
 import { describeSuiteTiming, junitFileTimes } from './junit-summary.ts';
 
 /**
@@ -57,42 +62,83 @@ async function reportNativeTimings(input: {
   console.log(`→ native file timings written to ${input.timingsOut}`);
 }
 
-/** The native lane: every file whose fixtures need root, systemd, PM2 or a real cgroup. */
+/** The native lane: every file whose fixtures need root, systemd or a real cgroup. */
 export const NATIVE_LANE_FILES: readonly string[] = [
   'test/a-gate-under-sudo-leaves-its-receipt-to-the-owner.test.ts',
+  'test/go-toolchain-cache-ownership.test.ts',
+  'test/the-native-lane-runs-where-pm2-does-not-exist.test.ts',
   'packages/sdk/release/test/the-managed-deployment-recipe-runs-as-written.test.ts',
-  'packages/sdk/release/test/the-managed-deployment-releases-two-environments-apart.test.ts',
-  'test/a-root-gate-snapshots-the-gate-users-checkout.test.ts',
   'test/gate-stages-share-one-run.test.ts',
   'test/native-cgroup-fixtures.test.ts',
-  'test/a-stopped-release-stops-its-gates.test.ts',
   'packages/sdk/release/test/systemd-before-clock.test.ts',
-  'packages/sdk/release/test/pm2-os-identity-native.test.ts',
-  'packages/sdk/release/test/pm2-private-state-native.test.ts',
-  'packages/sdk/release/test/pm2-predecessor-resources.test.ts',
-  'packages/sdk/release/test/pm2-resource-cgroup-native.test.ts',
-  'packages/sdk/release/test/pm2-predecessor-socket-release.test.ts',
-  'packages/sdk/release/test/pm2-predecessor-maintenance.test.ts',
-  'packages/sdk/release/test/pm2-predecessor-maintenance-recovery.test.ts',
-  'packages/sdk/release/test/maintenance-pm2-native.test.ts',
-  'packages/sdk/release/test/maintenance-pm2-native-second.test.ts',
-  'packages/sdk/release/test/maintenance-pm2-native-third.test.ts',
-  'packages/sdk/release/test/maintenance-pm2-native-fourth.test.ts',
-  'packages/sdk/release/test/maintenance-pm2-native-fifth.test.ts',
-  'packages/sdk/release/test/maintenance-pm2-native-sixth.test.ts',
-  'packages/sdk/release/test/pm2-predecessor-replacement.test.ts',
-  'packages/sdk/release/test/pm2-predecessor-replacement-strict.test.ts',
-  'packages/sdk/release/test/pm2-predecessor-replacement-recovery.test.ts',
-  'packages/sdk/release/test/pm2-predecessor-replacement-child.test.ts',
-  'packages/sdk/release/test/pm2-predecessor-replacement-listener.test.ts',
-  'packages/sdk/release/test/pm2-predecessor-replacement-successor.test.ts',
-  'packages/sdk/release/test/pm2-wire-recovery.test.ts',
+  'packages/sdk/release/test/traffic-switch-node-install-native.test.ts',
+  'packages/sdk/release/test/traffic-switch-handover.test.ts',
+  'packages/sdk/release/test/traffic-switch-unreadable-state.test.ts',
+  'packages/sdk/release/test/traffic-switch-update-rollback.test.ts',
+  'packages/sdk/release/test/a-release-under-load-moves-through-the-real-switch-native.test.ts',
+  'packages/sdk/release/test/a-single-instance-and-cleanup-release-under-load-native.test.ts',
+  'packages/sdk/release/test/a-journal-line-longer-than-the-page-is-cut-native.test.ts',
+  'packages/sdk/release/test/systemd-units-native.test.ts',
+  'packages/sdk/release/test/systemd-handshake-and-backoff-native.test.ts',
+  'packages/sdk/release/test/managed-release-path-native.test.ts',
+  'packages/sdk/release/test/managed-release-unit-change-restarts-only-selected-native.test.ts',
+  'packages/sdk/release/test/managed-release-readers-native.test.ts',
+  'packages/sdk/release/test/a-release-keeps-the-units-it-was-prepared-with-native.test.ts',
+  'packages/sdk/release/test/a-release-runs-the-bun-it-was-gated-with-native.test.ts',
+  'packages/sdk/release/test/systemd-scheduled-role-native.test.ts',
+  'packages/sdk/release/test/systemd-scheduled-role-events-native.test.ts',
+  'packages/sdk/release/test/a-scheduled-run-is-read-from-its-journal-native.test.ts',
+  'packages/sdk/release/test/dev-stand-conditions-native.test.ts',
+  'packages/sdk/release/test/unit-isolation-profile-native.test.ts',
+  'packages/sdk/release/test/a-process-is-read-after-its-exec-native.test.ts',
+  'packages/sdk/release/test/managed-release-access-native.test.ts',
+  'packages/sdk/release/test/managed-release-preset-native.test.ts',
+  'packages/sdk/release/test/dev-stand-systemd-native.test.ts',
+  'packages/sdk/release/test/dev-stand-from-define-app-native.test.ts',
+  'packages/sdk/release/test/dev-stand-scheduled-role-native.test.ts',
+  'packages/sdk/release/test/quick-run-systemd-native.test.ts',
+  'packages/sdk/release/test/dev-stands-native-systemd.test.ts',
   'packages/sdk/release/test/node-socket-cold-start-native.test.ts',
   'packages/sdk/release/test/node-socket-warm-restart-native.test.ts',
+  'packages/sdk/release/test/node-contract-systemd-native.test.ts',
   'packages/sdk/release/test/run-workload-launch.test.ts',
   'packages/sdk/release/test/run-workload-budget-native.test.ts',
   'packages/sdk/release/test/run-workload-native.test.ts',
-  'packages/sdk/test/run-scratch-tmpfiles.test.ts',
+  'packages/sdk/release/test/a-release-target-gets-no-forwarded-agent.test.ts',
+  'packages/sdk/release/test/a-replaced-runtime-is-recorded-again.test.ts',
+  'packages/sdk/release/test/a-self-verification-names-a-reader-that-does-not-answer.test.ts',
+  'packages/sdk/release/test/a-wave-admits-its-builds-in-a-declared-order.test.ts',
+  'packages/sdk/release/test/build-resource-identity.test.ts',
+  'packages/sdk/release/test/build-resource-limits-native.test.ts',
+  'packages/sdk/release/test/build-resources.test.ts',
+  'packages/sdk/release/test/kernel-file-lock.test.ts',
+  'packages/sdk/release/test/launcher-observation-native.test.ts',
+  'packages/sdk/release/test/local-check-cache-retention.test.ts',
+  'packages/sdk/release/test/native-storage-boundaries.test.ts',
+  'packages/sdk/release/test/node-update-authority-cancellation-native.test.ts',
+  'packages/sdk/release/test/node-update-boundaries-native.test.ts',
+  'packages/sdk/release/test/node-update-install-protocol.test.ts',
+  'packages/sdk/release/test/node-update-install.test.ts',
+  'packages/sdk/release/test/node-update-native.test.ts',
+  'packages/sdk/release/test/node-update-owner-native.test.ts',
+  'packages/sdk/release/test/node-update-previous-writers.test.ts',
+  'packages/sdk/release/test/node-update-under-load-and-rollout-report.test.ts',
+  'packages/sdk/release/test/run-envelope-stop-state.test.ts',
+  'packages/sdk/release/test/run-envelope.test.ts',
+  'packages/sdk/release/test/run-workload-install.test.ts',
+  'packages/sdk/release/test/run-workload-scope-native.test.ts',
+  'packages/sdk/test/directory-bytes.test.ts',
+  'packages/sdk/test/one-scratch-root-per-account.test.ts',
+  'test/gate-scope-memory.test.ts',
+  'test/run-process-policy.test.ts',
+  'test/gate-scope.test.ts',
+  'packages/sdk/release/test/a-run-short-of-memory-pauses-stands.test.ts',
+  'packages/sdk/release/test/run-scope-stop.test.ts',
+  'packages/sdk/release/test/an-installed-node-binary-guards-a-workload-as-root.test.ts',
+  'packages/sdk/release/test/application-wire-native.test.ts',
+  'packages/sdk/release/test/launch-diff-systemd-native.test.ts',
+  'packages/sdk/release/test/devkit-dev-packed-systemd-native.test.ts',
+  'packages/sdk/release/test/devkit-apps-install-packed-authority-native.test.ts',
 ];
 
 /**
@@ -130,7 +176,6 @@ export function nativeConformanceMissing(): string[] {
     process.platform === 'linux' ? null : 'linux',
     process.geteuid?.() === 0 ? null : 'root',
     existsSync('/run/systemd/system') ? null : 'systemd',
-    Bun.which('pm2') ? null : 'pm2',
     Bun.which('python3') ? null : 'python3',
   ].filter((item) => item !== null);
 }
@@ -167,7 +212,10 @@ export async function runNativeRecipe(
             'bun',
             'test',
             '--isolate',
-            // Native files own distinct PM2 homes, unit names and scratch roots.
+            // The gate's per-test bound; Bun reads it only from the command line (5 s otherwise).
+            '--timeout',
+            String(TEST_TIMEOUT_MS),
+            // Native files own distinct unit names and scratch roots.
             `--parallel=${workers}`,
             // The long native files start first, from what this lane itself measured.
             `--timings=${NATIVE_TIMINGS_FILE}`,
@@ -178,6 +226,18 @@ export async function runNativeRecipe(
           environment: declaredEnvironment({
             ...isolatedTestEnvironment(environment, scratch.root),
             ...nativeLaneEnvironment(scratch.root),
+            /*
+             * The lane runs as root and builds the switch. Its compiler comes from root's own
+             * persistent cache, the one an operator's build as root uses, not from the gate's
+             * scratch, which belongs to the gate account and is refused for root, nor from the
+             * lane's scratch, which would download the archive again on every run, nor from the
+             * system temporary directory, which ages files out.
+             */
+            [GO_TOOLCHAIN_CACHE_ENVIRONMENT]: persistentGoToolchainCache(0),
+            /* Root runs the native lane inside a snapshot owned by the gate user; allow git reads only on that snapshot. */
+            GIT_CONFIG_COUNT: '1',
+            GIT_CONFIG_KEY_0: 'safe.directory',
+            GIT_CONFIG_VALUE_0: process.cwd(),
             /* Where the lane writes its schedule is an instruction to the lane, not to its tests. */
             [NATIVE_TIMINGS_OUT_ENVIRONMENT]: undefined,
           }),

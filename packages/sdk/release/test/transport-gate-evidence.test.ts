@@ -3,7 +3,6 @@ import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { gateToolIdentity } from 'stitchdevkit';
-import { defineReleaseProject } from '../src/contract/project.ts';
 import { createReleaseLayout } from '../src/engine/layout.ts';
 import { ReleaseOptionsSchema } from '../src/engine/options-schema.ts';
 import { ReleaseAttemptSchema } from '../src/engine/outcome-schema.ts';
@@ -24,6 +23,7 @@ import {
   readTransportGateEvidence,
   writeTransportGateEvidence,
 } from '../src/transports/gate-evidence.ts';
+import { boundReleaseProject } from './fixtures/bound-release-project.ts';
 import {
   createReleaseFixture,
   fixtureReleasePlan,
@@ -64,7 +64,7 @@ function evidenceFor(
 
 /** A gate command that proves execution by writing a marker into the fixture root. */
 function markerGateProject(fixture: ReleaseFixture, markerPath: string) {
-  return defineReleaseProject({
+  return boundReleaseProject({
     ...fixture.project,
     componentCommands: {
       ...fixture.project.componentCommands,
@@ -84,7 +84,7 @@ function markerGateProject(fixture: ReleaseFixture, markerPath: string) {
 describe('transport gate evidence', () => {
   test('direct evidence binds source bytes, runner and declared gate plan', async () => {
     const fixture = await createReleaseFixture();
-    const project = defineReleaseProject({
+    const project = boundReleaseProject({
       ...fixture.project,
       componentCommands: {
         ...fixture.project.componentCommands,
@@ -152,7 +152,7 @@ describe('transport gate evidence', () => {
       ),
     ).rejects.toThrow('runner identity mismatch');
 
-    const changedProject = defineReleaseProject({
+    const changedProject = boundReleaseProject({
       ...project,
       componentCommands: {
         ...project.componentCommands,
@@ -330,7 +330,7 @@ describe('transport gate evidence', () => {
     const componentMarker = path.join(fixture.root, 'component-gate-ran');
     const hostMarker = path.join(fixture.root, 'host-gate-ran');
     const monolithMarker = path.join(fixture.root, 'monolith-gate-ran');
-    const project = defineReleaseProject({
+    const project = boundReleaseProject({
       ...fixture.project,
       commands: {
         ...fixture.project.commands,
@@ -374,7 +374,7 @@ describe('transport gate evidence', () => {
   test('evidence can only be produced on a hosted runner and names its checkout', async () => {
     const fixture = await createReleaseFixture();
     const outputPath = path.join(fixture.root, 'gate-evidence.json');
-    const project = defineReleaseProject({
+    const project = boundReleaseProject({
       ...fixture.project,
       componentCommands: {
         ...fixture.project.componentCommands,
@@ -436,7 +436,7 @@ describe('transport gate evidence', () => {
     };
     const sourceGate = project.componentCommands?.gates['fixture-gate'];
     if (!sourceGate) throw new Error('Expected source gate fixture');
-    const changedLimits = defineReleaseProject({
+    const changedLimits = boundReleaseProject({
       ...project,
       componentCommands: {
         ...project.componentCommands,

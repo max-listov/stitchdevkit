@@ -12,14 +12,13 @@ import {
 import { parseLaunchdServiceState } from '../supervisor/launchd-service-state.ts';
 import type { DesktopDevLaunchdManager, DesktopDevManager } from './contract.ts';
 import { DesktopDevError } from './errors.ts';
-import { createPm2ManagerDriver } from './manager-pm2.ts';
 
 const MANAGER_TIMEOUT_MS = 120_000;
 const MANAGER_MAX_OUTPUT_BYTES = 4 * 1024 * 1024;
 const LAUNCHCTL_NO_SUCH_SERVICE = 113;
 
 export interface ManagerStatus {
-  readonly kind: 'pm2' | 'launchd';
+  readonly kind: 'launchd';
   readonly online: boolean;
   readonly pid: number | null;
   readonly summary: string;
@@ -28,7 +27,7 @@ export interface ManagerStatus {
 }
 
 export interface DesktopDevManagerDriver {
-  readonly kind: 'pm2' | 'launchd';
+  readonly kind: 'launchd';
   readonly name: string;
   status(): Promise<ManagerStatus>;
   restart(): Promise<'restarted' | 'recreated'>;
@@ -195,7 +194,7 @@ export function createLaunchdManagerDriver(
   };
 }
 
-/** Construct the matching manager driver (`pm2` or `launchd`) for a `DesktopDevManager`. */
+/** Construct the launchd manager driver for a `DesktopDevManager`. */
 export function createDesktopDevManagerDriver(
   manager: DesktopDevManager,
   options: {
@@ -203,6 +202,5 @@ export function createDesktopDevManagerDriver(
     readonly env?: Readonly<Record<string, string | undefined>>;
   },
 ): DesktopDevManagerDriver {
-  if (manager.kind === 'pm2') return createPm2ManagerDriver(manager, options);
   return createLaunchdManagerDriver(manager, { env: options.env });
 }

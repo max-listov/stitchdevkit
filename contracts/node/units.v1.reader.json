@@ -1,0 +1,92 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "units-section/v1",
+  "type": "object",
+  "properties": {
+    "items": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "unit": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "kind": {
+            "type": "string",
+            "minLength": 1,
+            "x-devkit-open-enum": ["service", "timer", "scope", "socket", "other"]
+          },
+          "loadState": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "activeState": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "subState": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "condition": {
+            "type": "string",
+            "enum": ["serving", "not-serving", "transitional", "absent", "unknown"]
+          },
+          "attribution": {
+            "type": "string",
+            "minLength": 1,
+            "x-devkit-open-enum": [
+              "devkit-release",
+              "devkit-dev",
+              "devkit-run",
+              "third-party-declared",
+              "undeclared"
+            ]
+          },
+          "owner": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 512
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "activeState",
+          "attribution",
+          "condition",
+          "description",
+          "kind",
+          "loadState",
+          "owner",
+          "subState",
+          "unit"
+        ],
+        "additionalProperties": true
+      }
+    }
+  },
+  "required": ["items"],
+  "additionalProperties": true
+}

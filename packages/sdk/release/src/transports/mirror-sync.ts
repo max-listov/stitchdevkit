@@ -1,23 +1,19 @@
-import path from 'node:path';
 import { z } from 'zod';
 import { GitShaSchema, UtcInstantSchema } from '../../../src/index.ts';
 import type { ReleaseDeployConfig } from '../contract/deploy-config.ts';
-import { releaseRuntimeRoot } from '../contract/project-schema.ts';
 import {
-  runStageCommand,
-  STAGE_OUTPUT_MAX_BYTES,
-  STAGE_QUERY_TIMEOUT_MS,
-} from '../engine/command.ts';
-import { ReleaseAttemptSchema } from '../engine/outcome-schema.ts';
+  DeploymentAttemptsReadSchema,
+  type SkippedAttempt,
+} from '../deployment/deployment-attempts.ts';
+import { STAGE_OUTPUT_MAX_BYTES } from '../engine/command.ts';
 import { boundedGh } from './github-client.ts';
 import {
   type MirrorRecord,
-  MirrorRecordSchema,
   readMirrorIntents,
   removeMirrorIntent,
 } from './mirror-intent.ts';
-import { buildRemoteShellCommand } from './remote-shell.ts';
-import { targetSsh } from './target-ssh.ts';
+import { askDeploymentNode, deploymentNodeCommand } from './node-ask.ts';
+import { deploymentNodeOf } from './outcome-read.ts';
 
 const DeploymentSchema = z.object({
   id: z.number().int().positive(),
@@ -29,12 +25,6 @@ const DeploymentsSchema = z.array(DeploymentSchema);
 const StatusesSchema = z.array(z.object({ state: z.string() }));
 const DeploymentCreatedSchema = z.object({ id: z.number().int().positive() });
 
-/** An attempt file the reconciliation read past, and why: it is reported, never mirrored. */
-interface SkippedAttempt {
-  file: string;
-  reason: 'too-large' | 'unreadable';
-}
-
 interface MirrorSyncOutcome {
   inspected: number;
   created: number;
@@ -42,18 +32,6 @@ interface MirrorSyncOutcome {
   removedIntents: number;
   skipped?: SkippedAttempt[];
 }
-
-/**
- * How many bytes of attempt files one remote read returns. A read's whole output is bounded by
- * `STAGE_OUTPUT_MAX_BYTES`, and one deployment's history passed it at 39 attempts (1.59 MB): the
- * reconciliation was deferred on every release. Half the bound leaves room for a file that grows
- * between the listing and the read.
- */
-const ATTEMPT_BATCH_BYTES = STAGE_OUTPUT_MAX_BYTES / 2;
-/** Names per read, so that one command line stays far below any argument limit. */
-const ATTEMPT_BATCH_FILES = 64;
-/** What a release writes under `state/runtime/attempts`: `<attempt>.json` or `<sha>-<attempt>.json`. */
-const ATTEMPT_FILE = /^[A-Za-z0-9._-]+\.json$/;
 
 function payloadAttemptId(payload: unknown): string | null {
   const parsed = z.object({ devkitAttemptId: z.string() }).safeParse(payload);
@@ -65,154 +43,24 @@ function payloadInvocationId(payload: unknown): string | null {
   return parsed.success ? parsed.data.invocationId : null;
 }
 
-function attemptRecord(value: unknown): MirrorRecord | null {
-  const parsed = ReleaseAttemptSchema.safeParse(value);
-  if (!parsed.success || !parsed.data.finishedAt) return null;
-  if (parsed.data.command !== 'auto' && parsed.data.command !== 'rollback') return null;
-  if (parsed.data.status !== 'verified' && parsed.data.status !== 'failed') return null;
-  return MirrorRecordSchema.parse({
-    schemaVersion: 1,
-    id: parsed.data.attemptId,
-    invocationId: parsed.data.invocationId ?? null,
-    sha: parsed.data.sha,
-    command: parsed.data.command === 'rollback' ? 'rollback' : 'deploy',
-    status: parsed.data.status === 'verified' ? 'succeeded' : 'failed',
-    stage: parsed.data.stage,
-    startedAt: parsed.data.startedAt,
-    finishedAt: parsed.data.finishedAt,
-    detail:
-      parsed.data.status === 'verified'
-        ? `${parsed.data.command} verified`
-        : `${parsed.data.stage}: ${parsed.data.failureKind ?? 'release failed'}`,
-  });
-}
-
-/** One bounded command on the release host, its standard output as text. */
-async function remoteRead(
-  config: ReleaseDeployConfig,
-  ssh: string,
-  script: string,
-  args: string[],
-): Promise<string> {
-  const remote = await targetSsh({
-    ssh,
-    target: config.project,
-    remote: buildRemoteShellCommand(['bash', '-c', script, 'mirror-attempts', ...args]),
-  });
-  return (
-    await runStageCommand({
-      command: remote.command,
-      args: remote.args,
-      cwd: config.projectRoot,
-      descendants: remote.descendants,
-      timeoutMs: STAGE_QUERY_TIMEOUT_MS,
-      output: { capture: { maxBytes: STAGE_OUTPUT_MAX_BYTES }, exit: 'require-zero' },
-    })
-  ).stdout;
-}
-
-/** The attempt files on the host with their sizes, read with nothing of their content. */
-async function listRemoteAttempts(
-  config: ReleaseDeployConfig,
-  ssh: string,
-  attemptsRoot: string,
-): Promise<{ file: string; bytes: number }[]> {
-  const listing = await remoteRead(
-    config,
-    ssh,
-    'root="$1"; [ -d "$root" ] || exit 0; for file in "$root"/*.json; do [ -f "$file" ] || continue; printf "%s\\t%s\\n" "$(wc -c < "$file")" "$(basename "$file")"; done',
-    [attemptsRoot],
-  );
-  return listing
-    .split('\n')
-    .map((line) => line.trim())
-    .filter(Boolean)
-    .map((line) => {
-      const [bytes = '', ...name] = line.split('\t');
-      return { file: name.join('\t'), bytes: Number(bytes.trim()) };
-    })
-    .filter(
-      (entry) => ATTEMPT_FILE.test(entry.file) && Number.isSafeInteger(entry.bytes),
-    );
-}
-
-/** Groups of files whose bytes together fit one read; a file alone past it is returned apart. */
-function attemptBatches(files: { file: string; bytes: number }[]): {
-  batches: string[][];
-  tooLarge: string[];
-} {
-  const batches: string[][] = [];
-  const tooLarge: string[] = [];
-  let batch: string[] = [];
-  let bytes = 0;
-  for (const entry of files) {
-    if (entry.bytes > ATTEMPT_BATCH_BYTES) {
-      tooLarge.push(entry.file);
-      continue;
-    }
-    if (
-      batch.length > 0 &&
-      (bytes + entry.bytes > ATTEMPT_BATCH_BYTES || batch.length >= ATTEMPT_BATCH_FILES)
-    ) {
-      batches.push(batch);
-      batch = [];
-      bytes = 0;
-    }
-    batch.push(entry.file);
-    bytes += entry.bytes;
-  }
-  if (batch.length > 0) batches.push(batch);
-  return { batches, tooLarge };
-}
-
 /**
- * The terminal attempts of the host's history, as mirror records.
- *
- * The history is read in bounded parts: a listing of names and sizes, then the files in groups
- * that fit one read, each file whole. Only the record a release mirrors is kept from each. An
- * attempt that is not finished, or not one the mirror shows, yields no record; a file that is
- * not an attempt, or alone larger than a read, is named in `skipped` and the rest is mirrored.
+ * The terminal attempts of the deployment's history, as mirror records, answered by its node
+ * (`apps deployment-attempts`) from the root it holds: an attempt that is not finished, or not one
+ * the mirror shows, yields no record, and a file the node could not read is named in `skipped`.
  */
 export async function remoteAttemptRecords(
   config: ReleaseDeployConfig,
   ssh: string,
 ): Promise<{ records: MirrorRecord[]; skipped: SkippedAttempt[] }> {
-  const attemptsRoot = path.join(
-    releaseRuntimeRoot(config.project),
-    'state',
-    'runtime',
-    'attempts',
-  );
-  const { batches, tooLarge } = attemptBatches(
-    await listRemoteAttempts(config, ssh, attemptsRoot),
-  );
-  const skipped: SkippedAttempt[] = tooLarge.map((file) => ({
-    file,
-    reason: 'too-large',
-  }));
-  const records: MirrorRecord[] = [];
-  for (const batch of batches) {
-    const output = await remoteRead(
-      config,
-      ssh,
-      'root="$1"; shift; for name in "$@"; do printf "%s\\037" "$name"; cat "$root/$name" 2>/dev/null; printf "\\036"; done',
-      [attemptsRoot, ...batch],
-    );
-    for (const document of output.split('\u001e')) {
-      const separator = document.indexOf('\u001f');
-      if (separator < 0) continue;
-      const file = document.slice(0, separator).trim();
-      let value: unknown;
-      try {
-        value = JSON.parse(document.slice(separator + 1));
-      } catch {
-        skipped.push({ file, reason: 'unreadable' });
-        continue;
-      }
-      const record = attemptRecord(value);
-      if (record) records.push(record);
-    }
-  }
+  const { identity, node } = deploymentNodeOf(config, 'its attempt history');
+  const { records, skipped } = await askDeploymentNode({
+    argv: deploymentNodeCommand({ subject: 'attempts', identity, options: [] }),
+    node,
+    cwd: config.projectRoot,
+    ssh,
+    schema: DeploymentAttemptsReadSchema,
+    maxBytes: STAGE_OUTPUT_MAX_BYTES,
+  });
   return { records, skipped };
 }
 

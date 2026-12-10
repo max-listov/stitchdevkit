@@ -71,7 +71,6 @@ describe('every installed command answers when it is run', () => {
   const bounded: Record<string, readonly string[]> = {
     apps: ['list'],
     devkit: ['--help'],
-    'devkit-dev': ['--help'],
     /*
      * No owner-issued reference means a typed refusal before any receipt is
      * selected. This proves the installed entry point without granting a path.

@@ -1,8 +1,5 @@
 import { z } from 'zod';
 import { Sha256HexSchema, UtcInstantSchema } from '../../../src/wire-primitives.ts';
-import { RecordedStopExitPolicySchema } from '../contract/stop-exit-policy.ts';
-import { Pm2PredecessorReplacementEvidenceSchema } from '../supervisor/pm2-predecessor-replacement-contract.ts';
-import { ProcessPredecessorStopTimeoutSchema } from './process-activation-stop-timeout.ts';
 
 const ProcessNameSchema = z.string().min(1);
 
@@ -28,23 +25,20 @@ export const ProcessStopEvidenceSchema = z.object({
   observedStopped: z.boolean().nullable().optional(),
   journalExitCode: z.number().int().nullable().optional(),
   refusal: z.string().min(1).nullable().optional(),
-  policy: z
-    .object({
-      source: z.enum(['generation', 'predecessor-adoption']),
-      generationDigest: Sha256HexSchema,
-      contract: RecordedStopExitPolicySchema,
-    })
-    .nullable()
-    .optional(),
+  policy: z.json().optional(),
   instanceDigest: Sha256HexSchema.optional(),
   removed: z.boolean().optional(),
-  /** A separately admitted disruptive replacement never changes the raw stop verdict to clean. */
-  replacement: Pm2PredecessorReplacementEvidenceSchema.optional(),
+  /**
+   * A predecessor replacement's record, which nothing writes any more. It is kept whole, unread,
+   * for the reason the release metadata keeps the predecessor's restore reservation: a record this DevKit rewrites
+   * still holds it for an older DevKit on the same node that reads it at restore.
+   */
+  replacement: z.json().optional(),
 });
 export type ProcessStopEvidence = z.infer<typeof ProcessStopEvidenceSchema>;
 
 export const ProcessPredecessorRetirementSchema = z.object({
-  supervisor: z.literal('pm2'),
+  supervisor: z.string().min(1),
   commandCompleted: z.boolean(),
   stops: z.array(ProcessStopEvidenceSchema).min(1).max(256),
 });
@@ -65,10 +59,7 @@ export const ProcessActivationOperationTimingSchema = z.object({
   durationMs: z.number().int().nonnegative(),
   stops: z.array(ProcessStopEvidenceSchema).max(256).optional(),
   /** Read-only admission before lifecycle preparation or any predecessor signal. */
-  predecessorStopTimeouts: z
-    .array(ProcessPredecessorStopTimeoutSchema)
-    .max(256)
-    .optional(),
+  predecessorStopTimeouts: z.array(z.json()).max(256).optional(),
 });
 export type ProcessActivationOperationTiming = z.infer<
   typeof ProcessActivationOperationTimingSchema

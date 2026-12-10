@@ -70,7 +70,8 @@ test('verified packed updater carries its native output graph without an install
     const packed = JSON.parse(
       await readFile(path.join(packageRoot, 'package.json'), 'utf8'),
     );
-    expect(packed.bin['devkit-update']).toBe('./lib/entrypoints/update.js');
+    expect(packed.bin.devkit).toBe('./release/src/devkit-cli.js');
+    expect(packed.entrypoints.update).toBe('./lib/entrypoints/update.js');
     expect(packed.peerDependencies).toEqual(metadata.peerDependencies);
     expect(packed.dependencies).toEqual(metadata.dependencies);
     // A fixed mode, independent of the source checkout's recorded mode.

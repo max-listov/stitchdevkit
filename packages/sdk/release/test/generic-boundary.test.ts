@@ -70,6 +70,7 @@ describe('generic package boundary', () => {
       'example.invalid',
       'github.com',
       'in-toto.io',
+      'json-schema.org',
       'registry.npmjs.org',
       'slsa.dev',
     ]);

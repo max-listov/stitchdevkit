@@ -29,9 +29,12 @@ export const NODE_OBSERVATION_SERVICE = 'stitchdevkit.node-observation';
  *
  * Revision 4 adds the first streaming operation: a subscription to a worktree,
  * which replaces a consumer polling this node over `ssh` every five seconds per
- * open tree. The caller sends the revision it was built against and the node's
- * wire agent refuses a mismatch, so this bump is the one consumer-visible cost of
- * the operation — a caller on revision 3 is refused until it takes this suite.
+ * open tree. Since revision 4, additive operations (`node-snapshot-read`,
+ * `node-events-read`, `node-target-log-read`) follow the same revision rule as
+ * `runtime-owner`: adding an endpoint does not bump `NODE_OBSERVATION_REVISION`,
+ * so callers built against revision 4 keep working and discover new operations
+ * through `node.capabilities` or `unsupported-operation`. Only a breaking change
+ * to an existing operation bumps the revision.
  */
 export const NODE_OBSERVATION_REVISION = '4';
 export const NODE_OBSERVATION_MAX_REQUEST_BYTES = 65_536;

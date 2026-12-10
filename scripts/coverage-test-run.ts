@@ -26,6 +26,7 @@ import {
   readCoveragePhase,
 } from './coverage-test-report.ts';
 import { fixtureCoverage } from './fixture-coverage.ts';
+import { GATE_SCRATCH_ENVIRONMENT } from './gate-scratch-environment.ts';
 import { GATE_SELECTION_FILE_ENVIRONMENT } from './gate-selection.ts';
 import { describeSuiteTiming } from './junit-summary.ts';
 
@@ -33,8 +34,6 @@ import { describeSuiteTiming } from './junit-summary.ts';
 export const DEFAULT_TEST_WORKERS = 8;
 /** What an operator exports to give one command another worker count. */
 export const TEST_WORKERS_ENVIRONMENT = 'DEVKIT_TEST_WORKERS';
-/** The scratch root of the `bun run gates` run a stage belongs to, which outlives every stage of it. */
-export const GATE_SCRATCH_ENVIRONMENT = 'DEVKIT_GATE_SCRATCH';
 /**
  * Where a run writes the time each file took, as `test/test-timings.json` holds it: Bun schedules
  * the longest files first from that file, and it goes stale as files are added. The path is outside
@@ -61,12 +60,11 @@ export const TEST_TIMEOUT_MS = 300_000;
 const MAXIMUM_TEST_WORKERS = 32;
 
 /**
- * The part of the CPU budget the workers take. Each worker runs its tests' child processes (the
- * compiler, the installs, the release runners) on the same cores, so workers for every core only
- * queue those children behind each other and carry their memory: measured on this node, ten
- * workers on twelve cores finished the suite in the time twelve did and peaked 1.5 GiB lower.
+ * The part of the CPU budget the workers take. With compiler places bounded separately by the
+ * memory envelope, one worker per allowed core (12 workers on 12 cores) keeps the suite busy
+ * across I/O and subprocess waits while staying well inside the 9 GiB anonymous memory envelope.
  */
-const WORKER_SHARE_OF_CPU_BUDGET = 0.85;
+const WORKER_SHARE_OF_CPU_BUDGET = 1;
 
 /**
  * The workers a run has: the share of the cores its node lets it use that `WORKER_SHARE_OF_CPU_BUDGET`
@@ -96,7 +94,7 @@ export function testWorkers(
 
 /**
  * The lanes' workers for each core the node lets the run use. The lanes wait on what they start —
- * PM2 daemons, systemd units, a Next server per case and Chromium — and leave the cores idle: a
+ * systemd units, a Next server per case and Chromium — and leave the cores idle: a
  * whole gate run of 631 s consumed 4718 CPU-s (`systemd`'s account of its scope), so if the suite
  * before them kept 9 to 10 of the 12 cores busy, which was not measured per stage, the 177 s of the
  * lanes had 1 to 4 at work. With a worker per core they ran 754 s of native and 1146 s of
@@ -105,16 +103,17 @@ export function testWorkers(
  * anonymous memory at twelve workers of the run's 7 GiB. The gate's wave line
  * (`gate-wave-usage.ts`) reports both numbers for every whole run; it is what this is lowered by.
  * Five for three (20) was measured and is not used: the lanes took the same 155-160 s as at
- * sixteen, and with eight native workers the native negative controls that race real PM2, cgroup
+ * sixteen, and with eight native workers the native negative controls that race real cgroup
  * and Chromium timing admitted what they refuse in two whole runs of six (an occupied predecessor
  * port, an unknown cgroup member during maintenance).
  */
-const LANE_WORKERS_PER_CORE = 4 / 3;
+const LANE_WORKERS_PER_CORE = 7 / 6;
 /**
- * The native lane's part of the lanes' workers: its files' share of the lanes' file time (754 s of
- * 1900 s in a whole gate run), so the two lanes end together.
+ * The native lane's part of the lanes' workers: half of fourteen (7 native and 7 installed on 12
+ * cores), staying strictly below the eight-worker systemd/cgroup contention threshold while
+ * keeping two cores free from over-provisioned installed workers while native tests run beside it.
  */
-const NATIVE_SHARE_OF_LANE_WORKERS = 3 / 8;
+const NATIVE_SHARE_OF_LANE_WORKERS = 1 / 2;
 
 /**
  * The workers of the native and the installed lane, which run side by side in one admitted run and

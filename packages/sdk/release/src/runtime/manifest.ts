@@ -1,5 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
+import { sha256Hex } from '../../../src/canonical-json.ts';
+import { orNullWhenAbsent } from '../../../src/fs-presence.ts';
 import { lstatOrNull, readTextOrNull } from '../../../src/index.ts';
 import type { PlacementNotApplicable } from '../contract/placement-applicability.ts';
 import type { ReleaseProject } from '../contract/project.ts';
@@ -12,7 +14,6 @@ import { pathExists } from '../engine/layout.ts';
 import { readReleaseMetadata } from '../engine/metadata.ts';
 import type { DeclaredPlacement } from '../release/passport-read.ts';
 import {
-  createRevisionBoundSystemdUnits,
   managedJournalPolicyArtifactPath,
   revisionBoundSystemdUnitArtifactPath,
 } from '../supervisor/systemd-boot-binding.ts';
@@ -26,14 +27,37 @@ import {
   managedApplicationRuntimeIdentityPath,
   manifestPath,
 } from './manifest-paths.ts';
+import { recordedReleaseUnits, withRecordedRendering } from './release-units.ts';
+
+const SUPPORTED_MANIFEST_TARGET_KINDS = new Set(['systemd', 'docker', 'static']);
+
+/**
+ * Refuse any manifest whose target kind this version does not support, naming the exact `kind`
+ * read from disk before schema validation or any supervisor stop runs.
+ */
+export function assertSupportedManifestTargetKinds(raw: unknown): void {
+  if (typeof raw !== 'object' || raw === null) return;
+  const targets = Reflect.get(raw, 'targets');
+  if (!Array.isArray(targets)) return;
+  for (const target of targets) {
+    if (typeof target !== 'object' || target === null) continue;
+    const kind = Reflect.get(target, 'kind');
+    if (typeof kind === 'string' && !SUPPORTED_MANIFEST_TARGET_KINDS.has(kind)) {
+      throw new Error(
+        `runtime-target-kind-unsupported: runtime manifest declares unsupported target kind '${kind}' (supported kinds: systemd, docker, static)`,
+      );
+    }
+  }
+}
 
 export async function readProductionRuntimeManifest(
   layout: ReleaseLayout,
 ): Promise<ProductionRuntimeManifest | null> {
   const source = await readProductionRuntimeManifestSource(layout);
-  return source === null
-    ? null
-    : ProductionRuntimeManifestSchema.parse(JSON.parse(source));
+  if (source === null) return null;
+  const parsed: unknown = JSON.parse(source);
+  assertSupportedManifestTargetKinds(parsed);
+  return ProductionRuntimeManifestSchema.parse(parsed);
 }
 
 /** The artifact exactly as it was written, for anything that must digest it. */
@@ -131,16 +155,13 @@ export async function assertProductionRuntimeManifestForActivation(
   if (!actual)
     throw new Error('Prepared release is missing its production runtime manifest');
   const expected = await expectedProductionRuntimeManifest(input);
-  if (!expected || !manifestsEqual(actual, expected)) {
+  /* The declaration is compared; what the DevKit that prepared the release rendered is the release's. */
+  if (!expected || !manifestsEqual(actual, withRecordedRendering(expected, actual))) {
     throw new Error(
       'Production runtime manifest differs from the exact release declaration',
     );
   }
-  for (const unit of createRevisionBoundSystemdUnits({
-    project: input.project,
-    releaseSha: actual.releaseSha,
-    issuedPorts: input.issuedPorts,
-  })) {
+  for (const unit of recordedReleaseUnits(actual)) {
     const artifact = revisionBoundSystemdUnitArtifactPath(
       input.layout.releaseRoot,
       unit.unit,
@@ -151,15 +172,15 @@ export async function assertProductionRuntimeManifestForActivation(
         `Revision-bound systemd unit artifact is not a regular file: ${unit.unit}`,
       );
     }
-    const contents = await readTextOrNull(artifact);
-    if (contents !== unit.contents) {
+    if (sha256Hex(await readFile(artifact)) !== unit.sha256) {
       throw new Error(`Revision-bound systemd unit artifact differs: ${unit.unit}`);
     }
-    if (unit.logPolicyContents) {
-      const policyContents = await readTextOrNull(
-        managedJournalPolicyArtifactPath(input.layout.releaseRoot, unit.unit),
+    if (unit.logPolicySha256 !== null) {
+      /* A policy that is not there differs; one that cannot be read is said as it is. */
+      const policy = await orNullWhenAbsent(() =>
+        readFile(managedJournalPolicyArtifactPath(input.layout.releaseRoot, unit.unit)),
       );
-      if (policyContents !== unit.logPolicyContents) {
+      if (policy === null || sha256Hex(policy) !== unit.logPolicySha256) {
         throw new Error(`Managed journal policy artifact differs: ${unit.unit}`);
       }
     }

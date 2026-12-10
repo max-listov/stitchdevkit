@@ -22,12 +22,7 @@ export function matchHostAppsRows(
 }
 
 export function appsApplicationLabel(row: HostAppRow): string {
-  const instance = row.instance;
-  const manager =
-    instance?.kind === 'pm2'
-      ? ` #${instance.managerId}${instance.scope ? ` @${instance.scope.osUid}:${instance.scope.managerScope}` : ''}`
-      : '';
-  return `${row.alias}/${row.process}${manager}`;
+  return `${row.alias}/${row.process}`;
 }
 
 export function appsRowTerminalFields(row: HostAppRow) {
@@ -60,15 +55,30 @@ export function appsRowDetails(row: HostAppRow | undefined): string[] {
     `Release    ${describeHostAppRelease(row)}`,
     `PID        ${row.pid ?? 'unknown'}`,
     `Uptime     ${formatTerminalDuration(row.uptimeMs)}`,
-    `Restarts   ${row.restarts ?? 'unknown'}`,
+    `Restarts   ${row.restarts ?? 'unknown'}${row.nextRestartDelayMs != null ? ` · next after ${formatTerminalDuration(row.nextRestartDelayMs)}` : ''}`,
     `CPU        ${row.cpuPercent === null ? 'unknown' : `${row.cpuPercent.toFixed(1)}%`} · ${row.metricEvidence.cpuPercent.status}`,
     `CPU total  ${row.cpuUsageNSecExact ?? 'unknown'} · ${row.metricEvidence.cpuUsageNSec.status}`,
     `Memory     ${formatTerminalBytes(row.memoryCurrentBytes)} · ${row.metricEvidence.memoryCurrentBytes.status}`,
     `Peak       ${formatTerminalBytes(row.memoryPeakBytes)} · ${row.metricEvidence.memoryPeakBytes.status}`,
     `Limit      ${formatTerminalBytes(row.memoryLimitBytes)} · ${row.metricEvidence.memoryLimitBytes.status}`,
     `Incident   ${row.incident ?? 'none'}`,
+    ...scheduleDetails(row.schedule),
     `App state  ${applicationState}`,
   ].map(sanitizeTerminalText);
+}
+
+/** A scheduled role's timer, its next run and how its last run ended. */
+function scheduleDetails(schedule: HostAppRow['schedule']): string[] {
+  if (!schedule) return [];
+  const last = schedule.lastRun;
+  return [
+    `Schedule   ${schedule.timer} · ${schedule.armed ? 'armed' : 'not armed'}${schedule.running ? ' · running now' : ''} · next ${schedule.nextRunAt ?? 'unknown'}`,
+    `Last run   ${
+      last
+        ? `${last.result} (${last.exitCode} ${last.exitStatus}) · ended ${last.finishedAt}${last.durationMs === null ? '' : ` after ${formatTerminalDuration(last.durationMs)}`}`
+        : 'none yet'
+    }`,
+  ];
 }
 
 function total(rows: HostAppRow[], metric: 'cpuPercent' | 'memoryCurrentBytes'): string {

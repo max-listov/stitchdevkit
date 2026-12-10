@@ -13,6 +13,7 @@ import { z } from 'zod';
 import {
   PUBLIC_RELEASE_KEY_ID,
   PUBLIC_RELEASE_REPOSITORY,
+  trafficSwitchReleaseArtifacts,
   verifyPublicReleaseDirectory,
 } from '../publication-guard.ts';
 import { DEV_RESTORE_COMMAND, nodeUpdatePlan, readNodeHold } from './node-hold.ts';
@@ -141,6 +142,13 @@ export async function releaseNotes(input: {
           name: 'install.sh',
           sha256: await digest('install.sh'),
         },
+        ...(await Promise.all(
+          trafficSwitchReleaseArtifacts(input.version).map(async (artifact) => ({
+            name: artifact.name,
+            sha256: await digest(artifact.name),
+            detail: `the node's traffic switch for ${artifact.platforms[0]}`,
+          })),
+        )),
         {
           name: 'manifest.json',
           detail: '`stitch-release-manifest/v1`',
@@ -156,7 +164,7 @@ export async function releaseNotes(input: {
           detail: 'detached Ed25519 signature over `SHA256SUMS`',
         },
       ],
-      verifyCommand: 'devkit-verify --signed-release --release-key <public-key.pem>',
+      verifyCommand: 'devkit verify --signed-release --release-key <public-key.pem>',
     }),
   });
 }

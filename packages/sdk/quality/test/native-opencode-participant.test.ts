@@ -7,7 +7,7 @@ import {
   sessionNameOf,
 } from 'stitchdevkit/quality/backlog';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
-import { appendParticipant } from '../src/document-stamp.ts';
+import { appendParticipant } from '../src/document-participants.ts';
 import { inspectParticipantIdentity } from '../src/participant-identity-audit.ts';
 import { ownerEnvironment } from './fixtures/owner-zone.ts';
 

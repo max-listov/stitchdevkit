@@ -3,7 +3,10 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { readPauseHistory } from '../src/node/memory/pause-history.ts';
-import { ReleaseMemoryPauseSchema } from '../src/node/memory/pause-records.ts';
+import {
+  ReleaseMemoryPauseSchema,
+  readReleaseMemoryPauseOrNull,
+} from '../src/node/memory/pause-records.ts';
 import { recoverReleaseMemoryPause } from '../src/node/memory/stand-pause.ts';
 import {
   createSystemdStandControl,
@@ -13,21 +16,12 @@ import {
   type SystemdUnitState,
 } from '../src/node/memory/systemd-stand-control.ts';
 import { ReleaseMemoryFileSchema } from '../src/node/policy/release-memory-contract.ts';
-import {
-  cmdOutcome,
-  throwingPm2Control,
-} from './fixtures/release-memory-systemd-fixture.ts';
+import { cmdOutcome } from './fixtures/release-memory-systemd-fixture.ts';
 
 const tempRoot = temporaryRoots();
 
 describe('release-memory/v1 systemd stand schemas and control', () => {
-  test('validates PM2-only, systemd-only, and hybrid documents and rejects invalid shapes', () => {
-    expect(
-      ReleaseMemoryFileSchema.safeParse({
-        schema: 'release-memory/v1',
-        pausePm2: [{ name: 'stand-a', reason: 'dev frontend' }],
-      }).success,
-    ).toBe(true);
+  test('validates systemd-only documents and rejects invalid or removed shapes by name', async () => {
     expect(
       ReleaseMemoryFileSchema.safeParse({
         schema: 'release-memory/v1',
@@ -39,17 +33,21 @@ describe('release-memory/v1 systemd stand schemas and control', () => {
         systemdSlice: 'dev-stands.slice',
       }).success,
     ).toBe(true);
-    expect(
-      ReleaseMemoryFileSchema.safeParse({
-        schema: 'release-memory/v1',
-        pausePm2: [{ name: 'legacy-stand', reason: 'pm2' }],
-        pauseSystemd: [{ unit: 'new-stand.service', reason: 'systemd' }],
-      }).success,
-    ).toBe(true);
+
+    // Removed legacy keys are refused naming the key.
+    const legacyPolicy = ReleaseMemoryFileSchema.safeParse({
+      schema: 'release-memory/v1',
+      pausePm2: [{ name: 'stand-a', reason: 'dev frontend' }],
+    });
+    expect(legacyPolicy.success).toBe(false);
+    if (!legacyPolicy.success) {
+      expect(legacyPolicy.error.issues.map((issue) => issue.message).join(' ')).toContain(
+        'pausePm2',
+      );
+    }
 
     const invalidCases: unknown[] = [
       { schema: 'release-memory/v1' },
-      { schema: 'release-memory/v1', pausePm2: [] },
       { schema: 'release-memory/v1', pauseSystemd: [] },
       {
         schema: 'release-memory/v1',
@@ -57,11 +55,7 @@ describe('release-memory/v1 systemd stand schemas and control', () => {
       },
       {
         schema: 'release-memory/v1',
-        pausePm2: Array.from({ length: 20 }, (_, index) => ({
-          name: `pm2-${index}`,
-          reason: 'r',
-        })),
-        pauseSystemd: Array.from({ length: 13 }, (_, index) => ({
+        pauseSystemd: Array.from({ length: 33 }, (_, index) => ({
           unit: `sys-${index}.service`,
           reason: 'r',
         })),
@@ -97,13 +91,8 @@ describe('release-memory/v1 systemd stand schemas and control', () => {
       },
       {
         schema: 'release-memory/v1',
-        pausePm2: [{ name: 'dev-web.service', reason: 'pm2' }],
         pauseSystemd: [{ unit: 'dev-web.service', reason: 'systemd' }],
-      },
-      {
-        schema: 'release-memory/v1',
-        keepPm2: [{ name: 'dev-web.service', reason: 'pm2' }],
-        pauseSystemd: [{ unit: 'dev-web.service', reason: 'systemd' }],
+        keepPm2: [{ name: 'legacy', reason: 'removed' }],
       },
     ];
     for (const candidate of invalidCases) {
@@ -122,13 +111,32 @@ describe('release-memory/v1 systemd stand schemas and control', () => {
       stands: ['dev-web.service'],
       pausedAt: '2026-12-07T06:00:00.000Z',
     };
-    expect(ReleaseMemoryPauseSchema.safeParse(basePause).success).toBe(true);
+    // Valid pause record with explicit standKinds: systemd
     expect(
       ReleaseMemoryPauseSchema.safeParse({
         ...basePause,
         standKinds: { 'dev-web.service': 'systemd' },
       }).success,
     ).toBe(true);
+
+    // Previous-version pause records without standKinds or with non-systemd kinds are honestly refused.
+    const withoutKinds = ReleaseMemoryPauseSchema.safeParse(basePause);
+    expect(withoutKinds.success).toBe(false);
+    if (!withoutKinds.success) {
+      expect(withoutKinds.error.issues.map((i) => i.message).join(' ')).toContain(
+        'pause record from a previous version holds stands this version does not control: dev-web.service',
+      );
+    }
+    const legacyKind = ReleaseMemoryPauseSchema.safeParse({
+      ...basePause,
+      standKinds: { 'dev-web.service': 'legacy-supervisor' },
+    });
+    expect(legacyKind.success).toBe(false);
+    if (!legacyKind.success) {
+      expect(legacyKind.error.issues.map((i) => i.message).join(' ')).toContain(
+        'pause record from a previous version holds stands this version does not control: dev-web.service',
+      );
+    }
     expect(
       ReleaseMemoryPauseSchema.safeParse({ ...basePause, standKinds: {} }).success,
     ).toBe(false);
@@ -138,6 +146,14 @@ describe('release-memory/v1 systemd stand schemas and control', () => {
         standKinds: { 'other.service': 'systemd' },
       }).success,
     ).toBe(false);
+
+    // File read path surfaces the honest refusal naming the uncontrolled stand.
+    const legacyDir = await tempRoot('legacy-pause-record-');
+    const legacyFile = path.join(legacyDir, '1234.json');
+    await writeFile(legacyFile, JSON.stringify(basePause));
+    await expect(readReleaseMemoryPauseOrNull(legacyFile)).rejects.toThrow(
+      'pause record from a previous version holds stands this version does not control: dev-web.service',
+    );
   });
 
   test('systemd-stand-control places flags before --, filters SliceOf, detects auto-restart, and calls reset-failed before start', async () => {
@@ -327,7 +343,6 @@ describe('release-memory/v1 systemd stand schemas and control', () => {
     argvLog.length = 0;
     const recovered = await recoverReleaseMemoryPause({
       records: crashRecords,
-      pm2: throwingPm2Control(),
       systemd: control,
       report: () => {},
       owner: async () => 'gone',

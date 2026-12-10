@@ -4,7 +4,6 @@ import { readFile, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { canonicalJson } from 'stitchdevkit';
 import type { ReleaseObservationIdentity } from '../src/contract/observation.ts';
-import { defineReleaseProject } from '../src/contract/project.ts';
 import { ReleaseOptionsSchema } from '../src/engine/options-schema.ts';
 import { ReleaseLifecycleReceiptSchema } from '../src/engine/outcome-schema.ts';
 import { writeReleaseLifecycleReceipt } from '../src/engine/receipt.ts';
@@ -14,11 +13,12 @@ import { HostAppsCatalogSchema } from '../src/host-apps/contract.ts';
 import { createNodeReleaseObservationExporter } from '../src/node/observation/release-exporter.ts';
 import { opaque } from '../src/node/observation/release-identity.ts';
 import { appendVerifiedReleaseEventFromReceipt } from '../src/release/verified-release-event.ts';
+import { boundReleaseProject } from './fixtures/bound-release-project.ts';
 import { createReleaseFixture } from './project-fixture.ts';
 
 async function fixture() {
   const f = await createReleaseFixture();
-  const project = defineReleaseProject({
+  const project = boundReleaseProject({
     ...f.project,
     observation: { enabled: true, deploymentId: 'primary', environment: 'production' },
   });

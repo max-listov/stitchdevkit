@@ -3,13 +3,18 @@ import { request as httpRequest } from 'node:http';
 import path from 'node:path';
 import { LOCAL_API_VERSION } from '@stitchwire/client/contracts';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
+import type { ReleaseObservationIdentity } from '../src/contract/observation.ts';
+import { registerHostAppsDeployment } from '../src/host-apps/catalog.ts';
 import { hostAppsStateRevision } from '../src/host-apps/conditional-read.ts';
 import {
   type HostAppsSnapshot,
   HostAppsSnapshotSchema,
 } from '../src/host-apps/contract.ts';
-import { createPm2HostAppsOperator } from '../src/host-apps/pm2/adapter.ts';
-import { HostAppsProfileSchema } from '../src/host-apps/profile.ts';
+import type {
+  HostAppsDriver,
+  HostAppsSystemdObservation,
+} from '../src/host-apps/driver-contract.ts';
+import { createHostAppsOperator } from '../src/host-apps/operator.ts';
 import {
   NODE_OBSERVATION_INGRESS_PATH,
   NODE_OBSERVATION_REVISION,
@@ -20,75 +25,208 @@ import { nodeReadRequest } from '../src/node/read/read-only-client.ts';
 import { readCompatibleResidentNodeResponse } from '../src/node/read/read-only-contract.ts';
 import { ResidentNodeReadResponseSchema } from '../src/node/resident/node-read-contract.ts';
 import { startResidentNodeReadService } from '../src/node/resident/node-read-service.ts';
+import { writeSystemdScopeFixtureManifest } from './fixtures/host-apps-presentation.ts';
 
 const tempRoot = temporaryRoots();
 
 const RELEASE_SHA = 'a'.repeat(40);
-const STARTED_AT = Date.parse('2026-09-28T10:00:00.000Z');
 
-type Process = {
-  name: string;
-  pid: number | undefined;
-  pm_id: number;
-  monit: { memory: number; cpu: number };
-  pm2_env: Record<string, unknown>;
+type UnitFixture = {
+  index: number;
+  unit: string;
+  runtimeRoot: string;
+  activeState: string;
+  subState: string;
+  result: string;
+  pid: number;
+  restarts: number;
+  activeEnterUs: number;
+  cpuUsageNSec: bigint;
+  memoryBytes: number;
+  releaseSha: string;
 };
 
-/*
- * A node of twelve processes, each carrying the live noise `pm2 jlist` really
- * returns: a monit block and an environment with a clock in it. The noise is
- * what the old inventory digest swallowed, and what the state revision must not.
- */
-function fleet(): Process[] {
-  return Array.from({ length: 12 }, (_, index) => ({
-    name: `example-app-${index}`,
-    pid: 4_000 + index,
-    pm_id: index,
-    monit: { memory: 64 * 1_048_576 + index, cpu: 1.5 },
-    pm2_env: {
-      status: 'online',
-      restart_time: 0,
-      pm_uptime: STARTED_AT,
-      DEVKIT_RELEASE_SHA: RELEASE_SHA,
-      DEVKIT_RELEASE_ROOT: `/srv/example-app-${index}/releases/${RELEASE_SHA}`,
-      axm_monitor: { 'Heap Usage': { value: 40 + index } },
-      unstable_restarts: 0,
-      created_at: STARTED_AT,
-    },
-  }));
-}
-
-async function pm2Node() {
+async function systemdNode() {
   const root = await tempRoot('devkit-host-apps-conditional-');
-  const processes = fleet();
+  const catalogFile = path.join(root, 'state', 'catalog.json');
+  const units: UnitFixture[] = [];
+  for (let index = 0; index < 12; index += 1) {
+    const unit = `example-app-${index}.service`;
+    const runtimeRoot = path.join(root, 'srv', `example-app-${index}`);
+    const identity: ReleaseObservationIdentity = {
+      schemaVersion: 1,
+      projectId: `example-app-${index}`,
+      deploymentId: 'primary',
+      environment: 'production',
+    };
+    const declared = await writeSystemdScopeFixtureManifest({
+      runtimeRoot,
+      identity,
+      releaseSha: RELEASE_SHA,
+      targets: [
+        {
+          kind: 'systemd',
+          id: 'main',
+          unit,
+          lifecycle: 'continuous',
+          criticality: 'critical',
+          probes: [],
+          resourceBudget: { memoryMb: 256, cpuPercent: 100 },
+          operator: {
+            app: `example-app-${index}`,
+            process: 'main',
+            log: { kind: 'journal' },
+            boot: {
+              unitFragmentSha256: 'a'.repeat(64),
+              executable: 'dist/server.js',
+              cwd: '.',
+              environmentFile: '.env',
+              probe: {
+                kind: 'http',
+                url: 'http://127.0.0.1:4000/health',
+                timeoutMs: 5_000,
+              },
+            },
+          },
+        },
+      ],
+    });
+    await registerHostAppsDeployment({
+      catalogFile,
+      runtimeRoot,
+      manifest: declared.manifest,
+    });
+    units.push({
+      index,
+      unit,
+      runtimeRoot,
+      activeState: 'active',
+      subState: 'running',
+      result: 'success',
+      pid: 4_000 + index,
+      restarts: 0,
+      activeEnterUs: 100_000_000,
+      cpuUsageNSec: BigInt(1_000_000_000 + index * 1_000_000),
+      memoryBytes: 64 * 1_048_576 + index,
+      releaseSha: RELEASE_SHA,
+    });
+  }
+
   let clock = Date.parse('2026-09-28T12:00:00.000Z');
-  const operator = createPm2HostAppsOperator({
-    profile: HostAppsProfileSchema.parse({
-      schema: 'host-apps-profile/v1',
-      mode: 'pm2',
-      nodeId: 'NODE-ALPHA',
-      environment: 'development',
-      stateRoot: path.join(root, 'state'),
-    }),
-    capture: async () => ({
-      exitCode: 0,
-      stdout: JSON.stringify(processes),
-      stderr: '',
-    }),
-    now: () => new Date(clock),
+  let uptimeSeconds = 500;
+  const toObservation = (entry: UnitFixture): HostAppsSystemdObservation => ({
+    unit: entry.unit,
+    loadState: 'loaded',
+    activeState: entry.activeState,
+    subState: entry.subState,
+    result: entry.result,
+    pid: entry.pid,
+    invocationId: `000000000000000000000000000000${String(entry.index).padStart(2, '0')}`,
+    restarts: entry.restarts,
+    activeEnterTimestampMonotonic: entry.activeEnterUs,
+    cpuUsageNSec: entry.cpuUsageNSec,
+    memoryCurrentBytes: entry.memoryBytes,
+    memoryPeakBytes: entry.memoryBytes,
+    memoryHighBytes: null,
+    memoryLimitBytes: 256 * 1_048_576,
+    memorySwapLimitBytes: 0,
+    cpuQuotaPercent: 100,
+    tasksCurrent: 4,
+    tasksMax: 64,
+    oomPolicy: 'stop',
+    killMode: 'control-group',
+    restart: 'on-failure',
+    workingDirectory: path.join(entry.runtimeRoot, 'releases', entry.releaseSha),
+    restartDelayMs: 2_000,
+    startLimitIntervalMs: 10_000,
+    startLimitBurst: 5,
   });
+
+  const driver: HostAppsDriver = {
+    async observe(unit) {
+      const entry = units.find((candidate) => candidate.unit === unit);
+      if (!entry) throw new Error(`unexpected unit ${unit}`);
+      return toObservation(entry);
+    },
+    async restart() {},
+    async journal() {
+      return { status: 'ok', lines: [], cursor: '' };
+    },
+    async proveBoot() {
+      return true;
+    },
+    async start() {},
+    async probe() {
+      return true;
+    },
+  };
+
+  const operator = createHostAppsOperator({
+    catalogFile,
+    driver,
+    now: () => new Date(clock),
+    nowMs: () => clock,
+    readUptimeSeconds: async () => uptimeSeconds,
+  });
+
   return {
     root,
-    processes,
+    catalogFile,
+    units,
     operator,
     /* Thirty seconds of an idle node: every measurement moves, no state does. */
     tick() {
       clock += 30_000;
-      for (const process of processes) {
-        process.monit.cpu += 0.7;
-        process.monit.memory += 4_096;
-        process.pm2_env.axm_monitor = { 'Heap Usage': { value: clock % 97 } };
+      uptimeSeconds += 30;
+      for (const entry of units) {
+        entry.cpuUsageNSec += 450_000_000n;
+        entry.memoryBytes += 4_096;
       }
+    },
+    async releaseUnit(entry: UnitFixture, nextSha: string) {
+      entry.releaseSha = nextSha;
+      const declared = await writeSystemdScopeFixtureManifest({
+        runtimeRoot: entry.runtimeRoot,
+        identity: {
+          schemaVersion: 1,
+          projectId: `example-app-${entry.index}`,
+          deploymentId: 'primary',
+          environment: 'production',
+        },
+        releaseSha: nextSha,
+        targets: [
+          {
+            kind: 'systemd',
+            id: 'main',
+            unit: entry.unit,
+            lifecycle: 'continuous',
+            criticality: 'critical',
+            probes: [],
+            resourceBudget: { memoryMb: 256, cpuPercent: 100 },
+            operator: {
+              app: `example-app-${entry.index}`,
+              process: 'main',
+              log: { kind: 'journal' },
+              boot: {
+                unitFragmentSha256: 'a'.repeat(64),
+                executable: 'dist/server.js',
+                cwd: '.',
+                environmentFile: '.env',
+                probe: {
+                  kind: 'http',
+                  url: 'http://127.0.0.1:4000/health',
+                  timeoutMs: 5_000,
+                },
+              },
+            },
+          },
+        ],
+      });
+      await registerHostAppsDeployment({
+        catalogFile,
+        runtimeRoot: entry.runtimeRoot,
+        manifest: declared.manifest,
+      });
     },
   };
 }
@@ -99,7 +237,7 @@ function revisionOf(snapshot: HostAppsSnapshot, caller = 'reader', generation = 
 
 describe('the host-apps state revision', () => {
   test('stays put while only measurements and the clock move', async () => {
-    const node = await pm2Node();
+    const node = await systemdNode();
     const before = await node.operator.snapshot();
     node.tick();
     const after = await node.operator.snapshot();
@@ -109,34 +247,37 @@ describe('the host-apps state revision', () => {
     expect(after.rows[0]?.memoryCurrentBytes).not.toBe(
       before.rows[0]?.memoryCurrentBytes,
     );
-    /* The inventory digest is state too: it used to change on every read. */
     expect(after.revisionSha256).toBe(before.revisionSha256);
     expect(revisionOf(after)).toBe(revisionOf(before));
   });
 
   test('moves on a crash, a restart and a release, and per caller and owner', async () => {
-    const node = await pm2Node();
+    const node = await systemdNode();
     const baseline = revisionOf(await node.operator.snapshot());
-    const target = node.processes[3];
-    if (!target) throw new Error('fixture has no fourth process');
+    const target = node.units[3];
+    if (!target) throw new Error('fixture has no fourth unit');
 
-    target.pm2_env.status = 'errored';
-    target.pid = undefined;
+    target.activeState = 'failed';
+    target.subState = 'failed';
+    target.result = 'exit-code';
+    target.pid = 0;
     const crashed = await node.operator.snapshot();
     expect(crashed.rows.find((row) => row.alias === 'example-app-3')?.state).toBe(
       'failed',
     );
     expect(revisionOf(crashed)).not.toBe(baseline);
 
-    target.pm2_env.status = 'online';
+    target.activeState = 'active';
+    target.subState = 'running';
+    target.result = 'success';
     target.pid = 5_003;
-    target.pm2_env.restart_time = 1;
-    target.pm2_env.pm_uptime = STARTED_AT + 60_000;
+    target.restarts = 1;
+    target.activeEnterUs = 160_000_000;
     const restarted = await node.operator.snapshot();
     expect(revisionOf(restarted)).not.toBe(baseline);
     expect(revisionOf(restarted)).not.toBe(revisionOf(crashed));
 
-    target.pm2_env.DEVKIT_RELEASE_SHA = 'b'.repeat(40);
+    await node.releaseUnit(target, 'b'.repeat(40));
     const released = await node.operator.snapshot();
     expect(revisionOf(released)).not.toBe(revisionOf(restarted));
 
@@ -145,7 +286,7 @@ describe('the host-apps state revision', () => {
   });
 
   test("ignores an application's heartbeat and keeps what it says about its health", async () => {
-    const node = await pm2Node();
+    const node = await systemdNode();
     const plain = await node.operator.snapshot();
     const reported = (input: {
       at: string;
@@ -163,7 +304,7 @@ describe('the host-apps state revision', () => {
                 application: {
                   schema: 'managed-application-runtime-projection/v1',
                   applicationId: 'example-app-0',
-                  runtimeMode: 'pm2',
+                  runtimeMode: 'systemd',
                   passportSha256: 'e'.repeat(64),
                   state: {
                     status: 'observed',
@@ -259,9 +400,11 @@ function snapshotRead(knownRevision?: string | null, caller = 'reader') {
     service: NODE_OBSERVATION_SERVICE,
     revision: NODE_OBSERVATION_REVISION,
     operation: 'host-apps-snapshot',
-    payload: JSON.stringify(
-      knownRevision === undefined ? { requestId } : { requestId, knownRevision },
-    ),
+    payload: JSON.stringify({
+      requestId,
+      snapshotSchema: 'host-apps-snapshot/v3',
+      ...(knownRevision === undefined ? {} : { knownRevision }),
+    }),
   };
 }
 
@@ -278,7 +421,7 @@ function conditionalResult(body: unknown) {
 
 describe('conditional host-apps reads through the owner service', () => {
   test('answers an idle node in a few hundred bytes and a crash in the next read', async () => {
-    const node = await pm2Node();
+    const node = await systemdNode();
     const unused = async () => {
       throw new Error('not read in this test');
     };
@@ -302,18 +445,25 @@ describe('conditional host-apps reads through the owner service', () => {
     });
     let baseline = '';
     try {
-      const legacy = await post(service.httpSocketPath, snapshotRead());
+      /* A reader that names no version is a reader before 0.310.0: it is answered in v2. */
+      const legacy = await post(service.httpSocketPath, {
+        ...snapshotRead(),
+        payload: JSON.stringify({ requestId: crypto.randomUUID() }),
+      });
       expect(legacy.body).toMatchObject({
         status: 'ok',
         result: { schema: 'host-apps-snapshot/v2', outcome: 'ok' },
+      });
+      const declared = await post(service.httpSocketPath, snapshotRead());
+      expect(declared.body).toMatchObject({
+        status: 'ok',
+        result: { schema: 'host-apps-snapshot/v3', outcome: 'ok' },
       });
 
       const first = await post(service.httpSocketPath, snapshotRead(null));
       const full = conditionalResult(first.body);
       if (full.status !== 'full') throw new Error('the baseline read was not full');
-      /* A full answer is the whole snapshot, measurements included. */
       expect(full.snapshot.rows).toHaveLength(12);
-      expect(full.snapshot.rows[0]?.cpuPercent).toBe(1.5);
       baseline = full.revision;
 
       node.tick();
@@ -331,12 +481,16 @@ describe('conditional host-apps reads through the owner service', () => {
       );
       if (watched.status !== 'full') throw new Error('a null baseline was not full');
       expect(watched.revision).toBe(baseline);
-      expect(watched.snapshot.rows[0]?.cpuPercent).toBe(2.2);
+      expect(watched.snapshot.rows[0]?.memoryCurrentBytes).toBeGreaterThan(
+        full.snapshot.rows[0]?.memoryCurrentBytes ?? 0,
+      );
 
-      const crashed = node.processes[5];
-      if (!crashed) throw new Error('fixture has no sixth process');
-      crashed.pm2_env.status = 'errored';
-      crashed.pid = undefined;
+      const crashed = node.units[5];
+      if (!crashed) throw new Error('fixture has no sixth unit');
+      crashed.activeState = 'failed';
+      crashed.subState = 'failed';
+      crashed.result = 'exit-code';
+      crashed.pid = 0;
       const afterCrash = conditionalResult(
         (await post(service.httpSocketPath, snapshotRead(baseline))).body,
       );
@@ -345,7 +499,9 @@ describe('conditional host-apps reads through the owner service', () => {
       expect(
         afterCrash.snapshot.rows.find((row) => row.alias === 'example-app-5')?.state,
       ).toBe('failed');
-      crashed.pm2_env.status = 'online';
+      crashed.activeState = 'active';
+      crashed.subState = 'running';
+      crashed.result = 'success';
       crashed.pid = 4_005;
 
       const otherCaller = conditionalResult(
@@ -384,7 +540,7 @@ describe('a consumer reads the conditional answer', () => {
     result,
   });
   const snapshot = {
-    schema: 'host-apps-snapshot/v2',
+    schema: 'host-apps-snapshot/v3',
     catalogRevision: 0,
     revisionSha256: 'd'.repeat(64),
     capturedAt: observedAt,
@@ -487,6 +643,7 @@ describe('a consumer reads the conditional answer', () => {
       requestId: request.requestId,
       knownRevision: revision,
       acceptGzip: true,
+      snapshotSchema: 'host-apps-snapshot/v3',
     });
   });
 });

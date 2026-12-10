@@ -6,6 +6,18 @@ import { ambientEnvironmentWithoutInspector } from '../packages/sdk/src/command.
 import { withCompilerSlot } from '../packages/sdk/src/compiler-admission.ts';
 import { compilerThreadArguments } from '../packages/sdk/src/compiler-threads.ts';
 
+/**
+ * The compiler and declarations a packaged consumer typechecks with. Pinned: `bun-types` asks for
+ * `@types/node: *`, and DefinitelyTyped's `latest` tag points at an older line than bun's own
+ * declarations are written against, so an unpinned consumer install typechecks bun's types red.
+ * Bump it deliberately.
+ */
+export const PACKAGED_CONSUMER_TYPESCRIPT: Readonly<Record<string, string>> = {
+  typescript: '7.0.2',
+  '@types/bun': '1.4.5',
+  '@types/node': '26.5.1',
+};
+
 /** One `tsc` run over the packaged consumer: it prints diagnostics only. */
 const TYPECHECK_TIMEOUT_MS = 5 * 60_000;
 const TYPECHECK_OUTPUT_MAX_BYTES = 4 * 1024 * 1024;

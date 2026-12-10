@@ -3,7 +3,6 @@ import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { until, untilRead } from '../../../../test/fixtures/until.ts';
-import { defineReleaseProject } from '../src/contract/project.ts';
 import { releaseRuntimeRoot } from '../src/contract/project-schema.ts';
 import {
   ActiveReleaseControlSchema,
@@ -23,6 +22,7 @@ import {
 import { ReleaseOptionsSchema } from '../src/engine/options-schema.ts';
 import { ReleaseAttemptSchema } from '../src/engine/outcome-schema.ts';
 import { runRelease } from '../src/engine/release.ts';
+import { boundReleaseProject } from './fixtures/bound-release-project.ts';
 import { probeWhere } from './fixtures/process-owner-probe.ts';
 import { createReleaseFixture } from './project-fixture.ts';
 
@@ -103,7 +103,7 @@ describe('cooperative release control', () => {
   test('names the in-flight attempt and cancels only at a stage boundary', async () => {
     const fixture = await createReleaseFixture();
     const installStarted = path.join(fixture.root, 'install-started');
-    const project = defineReleaseProject({
+    const project = boundReleaseProject({
       ...fixture.project,
       commands: {
         ...fixture.project.commands,
@@ -164,7 +164,7 @@ describe('cooperative release control', () => {
 
   test('refuses to cancel a different SHA', async () => {
     const fixture = await createReleaseFixture();
-    const project = defineReleaseProject({
+    const project = boundReleaseProject({
       ...fixture.project,
       commands: {
         ...fixture.project.commands,

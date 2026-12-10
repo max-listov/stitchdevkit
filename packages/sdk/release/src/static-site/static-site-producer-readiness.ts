@@ -1,9 +1,10 @@
 import path from 'node:path';
 import { z } from 'zod';
+import { resolveConsumerGateDeclaration } from '../../../src/accountability/default-gate.ts';
 import {
   CONSUMER_GATE_DECLARATION_PATH,
-  ConsumerGateDeclarationSchema,
-  gateCommandScript,
+  gateCommandStep,
+  QUALITY_CHECK_COMMAND,
   RELEASE_ARTIFACT_DIRECTORY,
 } from '../../../src/accountability/schemas.ts';
 import { readBoundedRegularFileOrNull } from '../../../src/bounded-file.ts';
@@ -17,6 +18,7 @@ import { readPackageScripts } from '../../../src/package-scripts.ts';
 import { BunPackageManifestSchema } from '../adapters/bun-runtime.ts';
 import type { ReleaseCommand } from '../contract/command-schema.ts';
 import type { ReleaseDeployConfig } from '../contract/deploy-config.ts';
+import type { RepositoryReleaseProject } from '../contract/project.ts';
 import {
   runStageCommand,
   STAGE_OUTPUT_MAX_BYTES,
@@ -70,7 +72,7 @@ function scriptsRun(
 }
 
 export async function inspectStaticSiteProducer(
-  config: ReleaseDeployConfig,
+  config: ReleaseDeployConfig<RepositoryReleaseProject>,
 ): Promise<StaticSiteHostCheck[]> {
   const { project, projectRoot } = config;
   const manifestFile = path.join(projectRoot, 'package.json');
@@ -260,50 +262,80 @@ export async function inspectStaticSiteProducer(
 }
 
 /**
- * The gates the release runs are the repository's gate declaration, in its order. The
- * declaration imports the file, so they agree by construction while it does; a declaration that
- * names its gates any other way, or a file changed under a stale runner, is named here.
+ * The gates the release runs are the repository's gates, in their order: its gate declaration, or,
+ * without one, the default gate of its `package.json` scripts — read by the one rule an update and
+ * `devkit-verify --gate` read them by (`resolveConsumerGateDeclaration`). The declaration imports
+ * the file or the scripts, so they agree by construction while it does; a declaration that names
+ * its gates any other way, or a file changed under a stale runner, is named here.
  */
 async function gateDeclarationCheck(
   projectRoot: string,
-  project: ReleaseDeployConfig['project'],
+  project: RepositoryReleaseProject,
 ): Promise<StaticSiteHostCheck> {
-  const file = path.join(projectRoot, CONSUMER_GATE_DECLARATION_PATH);
-  const released = Object.values(project.componentCommands?.gates ?? {}).map(
-    (gate) => gate.args[1] ?? '',
-  );
-  const text = await readBoundedRegularFileOrNull(file, 1_048_576);
-  if (text === null)
-    return {
-      id: 'gate-declaration',
-      status: 'missing',
-      detail: `${CONSUMER_GATE_DECLARATION_PATH} is absent: the repository declares no gates for DevKit to verify and the site to release with`,
-      remediation: await gateDeclarationCommand(projectRoot, released),
-    };
-  let declared: string[];
+  const gates = Object.values(project.componentCommands?.gates ?? {});
+  const released = gates.map((gate) => [gate.executable, ...gate.args].join(' '));
+  const check = (
+    status: StaticSiteHostCheck['status'],
+    detail: string,
+    remediation: string | null,
+  ): StaticSiteHostCheck => ({
+    id: 'gate-declaration',
+    status,
+    detail,
+    remediation,
+  });
+  const resolved = await resolveConsumerGateDeclaration(projectRoot);
+  if (resolved.status === 'missing-default-requirements')
+    return check(
+      'missing',
+      `${resolved.reason}: the repository has no gates for DevKit to verify and the site to release with`,
+      await gateDeclarationCommand(
+        projectRoot,
+        gates.flatMap((gate) =>
+          gate.args[0] === 'run' && gate.args[1] ? [gate.args[1]] : [],
+        ),
+      ),
+    );
+  if (resolved.status !== 'ok')
+    return check(
+      'conflicting',
+      `the repository's gates cannot be read: ${resolved.reason}`,
+      `Repair ${CONSUMER_GATE_DECLARATION_PATH}, or remove it and write it with \`devkit gate-declaration\``,
+    );
+  let repository: string[];
   try {
-    declared = ConsumerGateDeclarationSchema.parse(JSON.parse(text)).commands.map(
-      gateCommandScript,
+    repository = resolved.gate.commands.map((command) =>
+      ['bun', ...gateCommandStep(command).args].join(' '),
     );
   } catch (error) {
-    return {
-      id: 'gate-declaration',
-      status: 'conflicting',
-      detail: `${CONSUMER_GATE_DECLARATION_PATH} is not a gate declaration a release can run: ${error instanceof Error ? error.message : String(error)}`,
-      remediation: 'Declare each gate as `bun run <script>` of package.json',
-    };
+    return check(
+      'conflicting',
+      `${CONSUMER_GATE_DECLARATION_PATH} is not a gate declaration a release can run: ${error instanceof Error ? error.message : String(error)}`,
+      `Declare each gate as \`bun run <script>\` of package.json or as \`${QUALITY_CHECK_COMMAND}\``,
+    );
   }
-  return declared.join('\0') === released.join('\0')
-    ? {
-        id: 'gate-declaration',
-        status: 'ready',
-        detail: `the release runs the gates of ${CONSUMER_GATE_DECLARATION_PATH}: ${declared.join(', ')}`,
-        remediation: null,
-      }
-    : {
-        id: 'gate-declaration',
-        status: 'conflicting',
-        detail: `${CONSUMER_GATE_DECLARATION_PATH} runs ${declared.join(', ')}, and the release runs ${released.join(', ') || 'none'}`,
-        remediation: `Pass the file to the declaration as \`gate\`: import gate from '<the path from the declaration to ${CONSUMER_GATE_DECLARATION_PATH}>' with { type: 'json' }`,
-      };
+  const same = repository.join('\0') === released.join('\0');
+  if (resolved.declarationSource === 'declared')
+    return same
+      ? check(
+          'ready',
+          `the release runs the gates of ${CONSUMER_GATE_DECLARATION_PATH}: ${repository.join(', ')}`,
+          null,
+        )
+      : check(
+          'conflicting',
+          `${CONSUMER_GATE_DECLARATION_PATH} runs ${repository.join(', ')}, and the release runs ${released.join(', ') || 'none'}`,
+          `Pass the file to the declaration as \`gate\`: import gate from '<the path from the declaration to ${CONSUMER_GATE_DECLARATION_PATH}>' with { type: 'json' }`,
+        );
+  return same
+    ? check(
+        'ready',
+        `the release runs the gates of the package.json scripts, as an update does without ${CONSUMER_GATE_DECLARATION_PATH}: ${repository.join(', ')}`,
+        null,
+      )
+    : check(
+        'conflicting',
+        `an update without ${CONSUMER_GATE_DECLARATION_PATH} runs the gates of the package.json scripts, ${repository.join(', ')}, and the release runs ${released.join(', ') || 'none'}`,
+        "Pass the scripts to the declaration as `gate: { packageScripts: manifest.scripts, passport }`, importing package.json (and .passport.json) with { type: 'json' }, or write the gates the release runs with `devkit gate-declaration`",
+      );
 }

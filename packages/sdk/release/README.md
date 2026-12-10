@@ -24,9 +24,11 @@ bun run deploy --json
 
 Run `deploy deployment-install` through the application's release runner (`runReleaseProjectCommand`,
 or `devkit-release deploy deployment-install`) on the target node. A machine controller can invoke it over SSH. Use the owner's trusted release checkout and
-normal `ReleaseDeployConfig`. It supplies the deployment, component graph, product registry and local
-Git repository with the published commit and tag. The node needs an installed DevKit profile and node
-identity. Provide runtime secrets through the project's configured environment file.
+normal `ReleaseDeployConfig`. It supplies the deployment and the component graph; the command runs on the
+node, reads no deployment binding, and takes the repository (`<root>/repo.git`, holding the published commit
+and tag), the product registry and the environment file from what the node's profile answers for the
+deployment. The node needs an installed DevKit profile, a node profile and a node identity. Provide
+runtime secrets through that environment file.
 
 The artifact store supplies complete portable artifacts for this deployment. Each directory is
 `<artifact-store>/<release.identity.digest>/<productRelease.target>` and contains the artifact files,
@@ -58,7 +60,7 @@ bun run deploy deployment-install apply \
 ```
 
 When `--environment-path` and `--environment-stdin` are passed together on `apply`, the path must
-match the project's declared `environmentFile` with canonical non-symlink ancestors, and piped stdin
+match the environment file the node answers for the deployment, with canonical non-symlink ancestors, and piped stdin
 (bounded to 256 KiB, valid UTF-8 dotenv syntax without reserved engine keys) is verified against
 `plan.digest` before writing. Under the deploy lock, any existing file is backed up at mode `0600`
 under `<runtimeRoot>/state/runtime/environment-backups/` and the target file is written atomically
@@ -109,43 +111,20 @@ curl -fsSL https://github.com/max-listov/stitchdevkit/releases/latest/download/i
   --bootstrap-host-apps \
   --node-id example-node \
   --environment production \
-  --profile systemd \
-  --adapters systemd,pm2 \
-  --observed-pm2-scope /root/.pm2:0
+  --profile systemd
 ```
 
-`devkit-apps-install --help` prints all supported options and exits `0`. Repeatable
-`--observed-pm2-scope <abs-pm2-home>[:<uid>]` writes `observedScopes.pm2` directly into the node
-profile (preserving other `observedScopes` entries such as `launchd`), and `--github-releases <owner/repo>`
+`devkit-apps-install --help` prints all supported options and exits `0`. `--github-releases <owner/repo>`
 (with optional `--update-public-key` or `--update-root-public-key`) writes `surfaceUpdateSource`
 inline without `--update-source-declaration`.
 
-## Environment of custom PM2 commands
-
-Custom handoffs use `pm2CliEnvironment` from `stitchdevkit/release/adapters` for the
-environment passed to the PM2 CLI. It retains only the caller's `PATH`, `HOME` and
-`PM2_HOME`, resolving the native account home when needed. Add captured activation
-values explicitly: `{ ...pm2CliEnvironment(), ...activationEnvironment }`.
-Do not merge `Bun.env` back into that object: PM2 merges the CLI environment into apps.
-The application's declared environment belongs in its generation's ecosystem `env`;
-the helper does not remove keys already retained by PM2 during a reload.
-
-## Temporary PM2 registrations
-
-Custom target-binding handoffs can declare `temporaryProcesses` with exact physical
-names and a raw PM2 inventory capability. The release controller checkpoints native
-registration identity and confirms absence after cleanup. Resident `node-targets-read`
-returns the typed `temporaryProcesses` history, including evidence-bound historical
-`reconciled-absent` records. Missing history stays unavailable; a name suffix never
-proves retirement. See [the lifecycle contract](./PM2_TEMPORARY_PROCESSES.md).
-
-## Wire services of a PM2 process
+## Wire services of a process
 
 The application declares what it serves through the ordinary project contract:
 
 ```ts
 import { defineReleaseProject, WireServiceSchema, type WireService } from 'stitchdevkit/release';
-import { createPm2Supervisor } from 'stitchdevkit/release/adapters';
+import { createSystemdSupervisor } from 'stitchdevkit/release/adapters';
 
 const wire: WireService = WireServiceSchema.parse({
   id: 'example.api',
@@ -156,7 +135,9 @@ const wire: WireService = WireServiceSchema.parse({
 
 const project = defineReleaseProject({
   ...declaration,
-  processSupervisor: createPm2Supervisor(),
+  processSupervisor: createSystemdSupervisor({
+    processes: { [backend.name]: { unit: 'example-api.service' } },
+  }),
   processActivation: { targetBindingStrategy: 'disruptive' },
   processes: [{ ...backend, outputs: ['dist'], wireServices: [wire] }],
 });
@@ -214,8 +195,7 @@ every declaration it needs the service already listening on its private socket.
 The node supplies callers, namespace policy, ceilings and the Wire configuration through its
 installed profile. Project source supplies none of those. The default adapter uses one rooted
 node context for profile, service files and configuration; a profile outside that selected context
-is refused. An embedding node may provide an explicitly owned `wireServiceDriver` to
-`createPm2Supervisor`; an application needs no callbacks or second release engine.
+is refused. An application needs no callbacks or second release engine.
 
 The socket path is stable for the immutable SHA, issued deployment state root, process and full
 service declaration. It stays under `stateRoot/runtime/wire`, in owned private directories;
@@ -228,19 +208,19 @@ about each declaration: a service is healthy only when the agent reports it `loa
 up to 7.5 seconds for the agent's next re-read, then fails with the agent's own reason; an agent that
 cannot be asked is `unknown`, not healthy.
 
-Publication follows canonical PM2 readback and precedes the current-link switch. Stop and
+Publication follows canonical supervisor readback and precedes the current-link switch. Stop and
 replacement withdraw the authenticated predecessor; partial publication removes only the
 candidate's own bindings. Automatic rollback restores the retained descriptor and socket through
 the same activation path. Selected same-SHA activation can repair a missing declaration without
 restarting the process; unselected services receive no publication writes. Retirement authenticates
-retained metadata and outputs even after the PM2 row disappeared, so a failed withdrawal can retry.
+retained metadata and outputs even after the process disappeared, so a failed withdrawal can retry.
 Every mutation compares the expected socket, endpoint and canonical descriptor digest under the
 same per-service node lock. A successor owned by another generation is preserved and refused.
 
 These guarantees cover DevKit-controlled replacement, maintenance, recovery and retirement.
-An external PM2 stop or crash does not run library callbacks; Wire status reports the observed
-socket. An exact already-stopped row can be reconciled without claiming a clean exit. An errored
-row, stale socket or unproven instance requires explicit repair; the adapter does not unlink an
+An external stop or crash does not run library callbacks; Wire status reports the observed
+socket. An exact already-stopped unit can be reconciled without claiming a clean exit. An errored
+unit, stale socket or unproven instance requires explicit repair; the adapter does not unlink an
 unknown socket or weaken the existing partial-start and stop-exit guards.
 
 ## Gate attestation of a candidate
@@ -436,7 +416,7 @@ Derived files are judged by `devkit-quality check` in the gate rather than rebui
 
 The consumer owns `package.json`, a thin `deploy.ts`, and declarative project topology. DevKit
 owns exact-SHA planning, immutable preparation, gate/build/probe dependency waves, output reuse,
-candidate sealing, database-impact boundaries, selective PM2/systemd activation, rollback, independent
+candidate sealing, database-impact boundaries, selective systemd activation, rollback, independent
 fresh verification, durable locked cleanup and typed receipts.
 
 ## Host application logs
@@ -453,24 +433,13 @@ apps restart <app>
 apps doctor
 ```
 
-Linux production defaults to authoritative `systemd`. Development Linux may be installed
-with `devkit-apps-install --profile pm2`; macOS defaults to the same transitional
-PM2 adapter and installs user-owned bytes under `~/Library/Application Support/StitchDevKit/apps`
-plus `~/.local/bin/apps`. PM2 selectors resolve only from the current fixed `jlist`; logs and restart
-cannot select a command, path or process absent from that snapshot, and restart rechecks exact PM2
-instance identity before mutation.
+Linux nodes use authoritative `systemd` with canonical selector and revision authority in the host
+catalog. macOS installs user-owned bytes under `~/Library/Application Support/StitchDevKit/apps`
+plus `~/.local/bin/apps` with the `launchd` adapter.
 
-A mixed Linux node keeps canonical selector and revision authority in the host catalog while
-delegating a declared PM2 target to the bounded PM2 control adapter. The adapter receives only the
-manifest-owned process name and verified immutable release binding, fences the exact PM2 instance,
-and never accepts a caller-selected PM2 id, command or path. Systemd targets remain exclusively on
-the systemd driver.
-
-On Linux, a node-surface upgrade adopts `systemd` with the bounded
-`systemd,pm2` adapter set when its durable catalog already contains registered
-deployments. This transition preserves node-owned profile and origin bindings, restarts only the
-resident reader, and never restarts PM2 applications. A populated catalog left behind a global
-transitional profile is a typed `catalog-bypassed` degradation rather than a healthy snapshot.
+On Linux, a node-surface upgrade keeps node-owned profile and origin bindings and restarts only the
+resident reader without restarting managed applications. A populated catalog left behind an
+incompatible profile is reported as a typed degradation rather than a healthy snapshot.
 
 Every `hostApps` continuous systemd target must declare `operator.boot`: exact unit fragment
 SHA-256, release-relative executable/cwd, state-relative environment file and a bounded loopback
@@ -497,8 +466,8 @@ writer schema. Current and historical supported shapes return one current invent
 additive fields/future versions, malformed values and manifest/revision tampering remain distinct
 typed outcomes.
 
-Process activation snapshots likewise carry explicit clock evidence. PM2 start values are
-`unix-epoch/milliseconds`; systemd values are `monotonic/microseconds` plus the Linux boot id.
+Process activation snapshots likewise carry explicit clock evidence. Systemd start values are
+`monotonic/microseconds` plus the Linux boot id.
 `readCompatibleProcessStartTime(snapshot)` returns old receipts without metadata as typed unknown,
 never as a fabricated wall-clock date.
 
@@ -533,7 +502,7 @@ retention loss, corrupt evidence and catalog/release changes are typed. Only an 
 selector and opaque resume token are public; unit names, paths, journal cursors and commands are not
 accepted.
 
-`createSystemdSupervisor({ processes, targetBindingHandoff? })` from `stitchdevkit/release/adapters` binds every release process to one explicit `.service`
+`createSystemdSupervisor({ processes })` from `stitchdevkit/release/adapters` binds every release process to one explicit `.service`
 unit. The adapter reads machine fields with `systemctl show`, writes the exact SHA/root environment
 to `systemdBindingEnvironmentFile(stateRoot, processName)`, orders multi-process stop and start
 waves by `dependsOn` (rendering sorted `After=<depUnit>` directives without `PartOf=`/`Requires=`),
@@ -550,41 +519,18 @@ bounded delay. No raw directive name or value is accepted. Activation verifies, 
 reloads, enables and restarts only that declared unit, restoring its previous bytes and process
 binding on failure. Linux account creation remains host provisioning. Wildcard, caller-selected unit
 paths and manager-wide process operations are outside the adapter contract.
-The built-in systemd lifecycle is disruptive; for real zero-downtime overlap under systemd, pass
-`createSystemdTargetBindingHandoff(...)` (using `observeSystemdStandbyUnits(...)` for standby
-readback) as `targetBindingHandoff` (or `systemdTargetBindingHandoff` on
-`defineManagedApplicationRelease`). See [`docs/architecture/systemd-migration.md`](../../../docs/architecture/systemd-migration.md)
+`createSystemdSupervisor` wires the node's traffic switch automatically for every declared systemd
+route — no switching callback is declared on the supervisor. Dual-slot routed roles overlap through
+a standby unit on the standby port the node issued; roles declaring `singleInstance: true` or
+`singleInstance: { maxPauseMs }` hold incoming requests under a bounded switch pause while the
+canonical unit restarts in place, verify HTTP readiness on `resume`, and roll back cleanly without
+leaving the pause stuck on failure ([`traffic-switch.md`](../../../docs/architecture/traffic-switch.md)).
+The handoff leaves `processActivation.interruptionMs` as `null` rather than reporting a synthetic
+constant; real user-visible continuity is measured externally by `availabilityMeasurement`. If
+retiring a standby unit fails after the final generation is already serving, the serving release
+stays live and the cleanup error is recorded in `processActivation.cleanupFailure`. See
+[`docs/architecture/systemd-migration.md`](../../../docs/architecture/systemd-migration.md)
 for the complete single-process, multi-role, zero-downtime and DEV stand migration guide.
-
-An existing PM2 process from before engine adoption is accepted only when both release SHA and
-root metadata are absent. Its first canonical cutover uses the explicit disruptive reconcile;
-partial/corrupt metadata and zero-downtime adoption of an unknown binding fail before mutation.
-
-For an authenticated retained PM2 generation with an unknown or too short
-live stop budget there is a separate
-[predecessor maintenance contract](./PM2_PREDECESSOR_MAINTENANCE.md), included in the SDK.
-It explicitly interrupts the work of the previous program and restarts it with a sufficient window;
-the next deploy passes the ordinary admission. Maintenance accepts no unbound
-processes and does not run the candidate's code.
-
-For a real PM2 overlap, pass `createPm2TargetBindingHandoff(...)` as the supervisor's
-`targetBindingHandoff`. The project declares generation-scoped candidate start/inspection,
-readiness, optional warmup, routing, and final canonical start/inspection. DevKit enforces:
-
-```text
-old canonical serving
-→ candidate ready/warmed
-→ traffic verified on candidate
-→ old canonical stopped
-→ final canonical target ready/warmed
-→ traffic verified on final
-→ candidate removed
-```
-
-The final inspection is mandatory: temporary generation snapshots are never accepted as
-`evidence.after`. Warmup URLs are project policy; placing them in `warmCandidate`/`warmFinal`
-gives them a guaranteed pre-switch position without teaching the generic engine application
-routes.
 
 ```ts
 import path from 'node:path';
@@ -848,9 +794,7 @@ attempt, lifecycle receipt and `ReleaseCommandResult.database` expose transition
 operations, interruption and recovery. Consumers omitting both declarations retain the legacy
 lifecycle and historical evidence remains readable.
 
-Linux PM2 maintenance carries an authenticated live-to-stopped proof into activation,
-including the exact predecessor policy and raw exit code. Completed SQL can be
-recovered before candidate activation with separate failed/serving identities.
+Completed SQL can be recovered before candidate activation with separate failed/serving identities.
 See [database maintenance and recovery](./DATABASE_MAINTENANCE.md) for the consumer
 contract, operator commands and refusal boundaries.
 
@@ -935,9 +879,6 @@ export const release = defineManagedApplicationRelease({
     outputs: ['dist'],
     scripts: { check: 'check', test: 'test', lifecycle: 'test:lifecycle', build: 'build' },
     runtime: {
-      mode: 'systemd',
-      runtimeRoot: '/srv/example-worker',
-      environmentFile: '/etc/example-worker/env',
       unit: 'example-worker.service',
       launcher: '/usr/bin/bun',
       args: [],
@@ -966,10 +907,9 @@ export const release = defineManagedApplicationRelease({
 The builder derives the release project, component graph, process, target, readiness binding,
 observation identity and passport. A database-enabled project must additionally declare its
 consumer-owned migration inputs. The lower-level project and adapter APIs remain available for
-advanced projects. `pm2` is transitional; `systemd` is canonical production
-authority. A prepared runtime manifest carries the resulting
-`managed-application-runtime-passport/v1` with its exact release SHA and declaration digest. PM2 compatibility is
-transitional only: discovery remains read-only and never becomes production desired state.
+advanced projects. `systemd` is the sole production process supervisor. A prepared runtime manifest
+carries the resulting `managed-application-runtime-passport/v2` with its exact release SHA and
+declaration digest.
 
 `releaseTransition` is opt-in and is forwarded by the standard runner. An application reads the
 transition files with its own inbox. `stitchdevkit/release-transition` turns a transition

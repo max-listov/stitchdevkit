@@ -66,10 +66,19 @@ export async function resolveProbeTlsInit(
         );
       })
     : undefined;
+  /*
+   * A declared bundle without a certificate in it would be dropped by `fetch`, and the probe would
+   * trust the system roots instead of the one authority it named: refused as configuration.
+   */
+  if (ca !== undefined && !ca.includes('-----BEGIN CERTIFICATE-----'))
+    throw new ReleaseProbeFailure(
+      'configuration',
+      `TLS certificate authority file holds no PEM certificate: ${tls.certificateAuthorityFile}`,
+    );
   return {
     tls: {
       ...(tls.serverName ? { serverName: tls.serverName } : {}),
-      ...(ca ? { ca } : {}),
+      ...(ca === undefined ? {} : { ca }),
     },
   };
 }

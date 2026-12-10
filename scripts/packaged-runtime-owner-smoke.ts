@@ -67,8 +67,7 @@ async function preparePackagedRuntimeOwnerSmoke(input: {
     `${JSON.stringify(
       {
         schema: 'host-apps-profile/v1',
-        /* macOS installs refuse anything but the transitional profile. */
-        mode: process.platform === 'darwin' ? 'pm2' : 'systemd',
+        mode: process.platform === 'darwin' ? 'launchd' : 'systemd',
         nodeId: 'smoke-node',
         environment: 'test',
         stateRoot: paths.stateRoot,

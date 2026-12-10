@@ -5,6 +5,7 @@ import {
   vocabularyDeclarationNotice,
 } from '../../../src/consumer-update/passport-migration-record.ts';
 import {
+  ConsumerMechanicalMigrationSchema,
   ConsumerUpdateApplyOutcomeSchema,
   ConsumerUpdateSuiteIdentitySchema,
 } from '../../../src/index.ts';
@@ -39,6 +40,8 @@ export const ConsumerUpdateRunResultSchema = z.strictObject({
     })
     .optional(),
   changes: ConsumerChangesSchema.optional(),
+  /** Mechanical consumer migrations planned (`--check`), applied, or warned during the update. */
+  appliedMigrations: z.array(ConsumerMechanicalMigrationSchema).optional(),
   outcome: ConsumerUpdateApplyOutcomeSchema.nullable(),
   exitCode: z.number().int(),
   detail: z.string().min(1).max(4096),

@@ -1,7 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { ambientEnvironmentWith, type CommandEnvironment } from '../../src/index.ts';
-import { defineManagedApplicationRelease } from '../src/managed-application/managed-application-release.ts';
 import { runReleaseProjectCommand } from '../src/release/project-command.ts';
 import {
   type ReleaseCommandResult,
@@ -13,6 +12,8 @@ import {
   RUNNER_ADMITTED_ENVIRONMENT,
   withRunnerNodeRunPlace,
 } from '../src/runner/runner-run-place.ts';
+import { boundManagedApplicationRelease } from './fixtures/bound-release-project.ts';
+import { releaseNodeContext } from './fixtures/release-node-context.ts';
 
 const tempRoot = temporaryRoots();
 
@@ -470,7 +471,12 @@ describe('release runner check and gate commands take the shared node run place'
 
   test('runReleaseProjectCommand routes forward deploy through node run admission and keeps hooks and lightweight commands intact', async () => {
     const projectRoot = await tempRoot('runner-deploy-place-');
-    const managedApplicationRelease = defineManagedApplicationRelease({
+    const node = await releaseNodeContext({
+      projectId: 'small-worker',
+      deploymentId: 'primary',
+      environment: 'production',
+    });
+    const managedApplicationRelease = boundManagedApplicationRelease({
       application: {
         id: 'small-worker',
         entrypoint: 'dist/index.js',
@@ -479,7 +485,6 @@ describe('release runner check and gate commands take the shared node run place'
         scripts: { check: 'check', test: 'test', lifecycle: 'lifecycle', build: 'build' },
         resourceLimits: { gates: { memoryMb: 2048 }, builds: { memoryMb: 512 } },
         runtime: {
-          mode: 'systemd',
           runtimeRoot: '/srv/small-worker',
           environmentFile: '/etc/small-worker/env',
           unit: 'small-worker.service',
@@ -555,6 +560,7 @@ describe('release runner check and gate commands take the shared node run place'
         },
       },
       projectRoot,
+      node: node,
       args: ['deploy', '--component', 'small-worker'],
       deps: {
         runPlace: async (input) => {
@@ -594,6 +600,7 @@ describe('release runner check and gate commands take the shared node run place'
     await runReleaseProjectCommand({
       declaration: { managedApplicationRelease },
       projectRoot,
+      node: node,
       args: ['deploy', 'verify'],
       deps: {
         runPlace: async () => {
@@ -618,6 +625,7 @@ describe('release runner check and gate commands take the shared node run place'
           },
         },
         projectRoot,
+        node: node,
         args: ['deploy'],
         deps: {
           runPlace: async () => {

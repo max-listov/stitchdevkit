@@ -21,24 +21,24 @@ async function consumer(input: { scripts: Record<string, string> }) {
 test("a script that calls a node program is named when the project's own .bin still holds a copy of it", async () => {
   const root = await consumer({
     scripts: {
-      'devkit:status': 'devkit update --check',
-      lint: 'devkit-quality check',
+      'node:apps': 'apps status',
+      lint: 'devkit quality check',
     },
   });
   expect(await shadowedNodeCommandsCheck(root)).toMatchObject({ status: 'passed' });
   await mkdir(path.join(root, 'node_modules/.bin'), { recursive: true });
-  await writeFile(path.join(root, 'node_modules/.bin/devkit'), '#!/bin/sh\n');
+  await writeFile(path.join(root, 'node_modules/.bin/apps'), '#!/bin/sh\n');
   const check = await shadowedNodeCommandsCheck(root);
   expect(check).toMatchObject({
     id: 'shadowed-node-commands',
     status: 'failed',
     blocking: false,
   });
-  expect(check.detail).toContain('devkit (scripts: devkit:status)');
+  expect(check.detail).toContain('apps (scripts: node:apps)');
   expect(check.detail).toContain('bun install');
   /* The control: a copy that no script calls is not a finding. */
-  await writeFile(path.join(root, 'node_modules/.bin/apps'), '#!/bin/sh\n');
-  expect((await shadowedNodeCommandsCheck(root)).detail).not.toContain('apps (');
+  await writeFile(path.join(root, 'node_modules/.bin/node-epoch'), '#!/bin/sh\n');
+  expect((await shadowedNodeCommandsCheck(root)).detail).not.toContain('node-epoch (');
 });
 
 test('a passport that declares no directories to scan is named, and one that does passes', async () => {

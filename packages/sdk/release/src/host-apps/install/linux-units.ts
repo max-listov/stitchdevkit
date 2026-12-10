@@ -16,6 +16,7 @@ import {
 } from '../../engine/command.ts';
 import { NODE_OBSERVATION_SOCKET_ENV } from '../../node/observation/policy.ts';
 import type { residentInstallTransaction } from '../../node/resident/install-transaction.ts';
+import { NODE_READ_SOCKET_GROUP } from '../../node/resident/peer-credentials.ts';
 import { RESIDENT_STOP_TIMEOUT_MS } from '../../node/resident/stop-bound.ts';
 import {
   type NodeUpdateScheduler,
@@ -28,6 +29,7 @@ import {
   RESIDENT_READ_SOCKET_ENV,
   RUNTIME_OWNER_SOCKET_ENV,
 } from '../../runtime/owner/owner-policy.ts';
+import { refuseHostUnitHidingItsPaths } from '../../supervisor/unit-hidden-paths.ts';
 import type { HostAppsProfile } from '../profile.ts';
 import type {
   HostAppsInstallInput,
@@ -165,9 +167,15 @@ async function installBootUnit(input: {
   const bootUnit = paths.bootUnit;
   if (!bootUnit) throw new Error('Linux apps installation requires a systemd unit path');
   await mkdirExactMode(path.dirname(bootUnit), { mode: 0o755, recursive: true });
-  await writeFileExactMode(bootUnit, renderBootUnit(), { mode: 0o644 });
+  await writeHostUnit(bootUnit, renderBootUnit());
   await enableUnit(targetRoot, 'multi-user.target.wants', RECONCILE_SERVICE);
   return bootUnit;
+}
+
+/** A node unit, refused before it is written when it names a path its own sandbox hides. */
+async function writeHostUnit(file: string, contents: string): Promise<void> {
+  refuseHostUnitHidingItsPaths(file, contents);
+  await writeFileExactMode(file, contents, { mode: 0o644 });
 }
 
 /** The update service and its timer; returns the timer's path. */
@@ -181,8 +189,8 @@ async function installUpdateUnits(input: {
     throw new Error('Linux apps installation requires systemd update unit paths');
   }
   await mkdirExactMode(path.dirname(paths.updateUnit), { mode: 0o755, recursive: true });
-  await writeFileExactMode(paths.updateUnit, units.service, { mode: 0o644 });
-  await writeFileExactMode(paths.updateTimer, units.timer, { mode: 0o644 });
+  await writeHostUnit(paths.updateUnit, units.service);
+  await writeHostUnit(paths.updateTimer, units.timer);
   await enableUnit(targetRoot, 'timers.target.wants', UPDATE_TIMER);
   return paths.updateTimer;
 }
@@ -210,6 +218,36 @@ const withoutDeletedSuffix = (executable: string | null): string | undefined =>
  * final process, never the transient executor PID. A mismatch names what was expected and what
  * was observed after the last poll.
  */
+/**
+ * Ensures the Linux system group `stitchdevkit-read` exists so `node-read.sock` can be owned by
+ * `root:stitchdevkit-read` (`0660`) without widening permissions on mutating sockets.
+ */
+export async function ensureNodeReadSocketGroup(
+  systemd?: NonNullable<HostAppsInstallInput['systemd']>,
+): Promise<void> {
+  const capture = systemd?.capture ?? runStageCommand;
+  const run = systemd?.run ?? runStageCommand;
+  const check = await capture({
+    command: 'getent',
+    args: ['group', NODE_READ_SOCKET_GROUP],
+    cwd: '/',
+    pathPolicy: 'bounded-system',
+    descendants: 'terminate-after-leader',
+    timeoutMs: STAGE_QUERY_TIMEOUT_MS,
+    output: { capture: { maxBytes: STAGE_OUTPUT_MAX_BYTES }, exit: 'judge' },
+  });
+  if (check.exitCode === 0) return;
+  await run({
+    command: 'groupadd',
+    args: ['--system', NODE_READ_SOCKET_GROUP],
+    cwd: '/',
+    pathPolicy: 'bounded-system',
+    descendants: 'terminate-after-leader',
+    output: 'operator',
+    timeoutMs: STAGE_COMMAND_CEILING_MS,
+  });
+}
+
 export async function reconcileResidentSystemd(input: {
   systemd: NonNullable<HostAppsInstallInput['systemd']> | undefined;
   expectedExecutable: string;
@@ -384,10 +422,9 @@ export async function prepareLinuxServices(input: {
     throw new Error('Linux apps installation requires resident read service unit path');
   }
   const executable = path.join(versionRoot, 'node-read-service');
-  await writeFileExactMode(
+  await writeHostUnit(
     paths.readServiceUnit,
     renderReadServiceUnit({ executable, paths, targetRoot }),
-    { mode: 0o644 },
   );
   await enableUnit(targetRoot, 'multi-user.target.wants', READ_SERVICE);
   const projected: ResidentReadActivation = {
@@ -421,6 +458,7 @@ export async function prepareLinuxServices(input: {
           residentReadActivation: projected,
         };
       }
+      await ensureNodeReadSocketGroup(installer.systemd);
       const residentReadActivation = await reconcileResidentSystemd({
         systemd: installer.systemd,
         expectedExecutable: path.join(versionRoot, input.multicallBinary),

@@ -12,7 +12,7 @@ export interface AppObservation {
   signature: string;
 }
 
-/** A dated PM2 envelope without an application message is a measured empty record. */
+/** A dated log envelope without an application message is a measured empty record. */
 export interface EmptyAppRecord {
   at: number;
   empty: true;
@@ -26,8 +26,9 @@ export interface AppRecordText {
   frame: string | undefined;
 }
 
-/** `log_date_format YYYY-MM-DDTHH:mm:ss.SSSZ`: PM2 puts the stamp, then `: `, before the text. */
-const PM2_STAMP = /^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:?\d\d)):?\s?/;
+/** Leading ISO-8601 timestamp prefix placed before the log text (`YYYY-MM-DDTHH:mm:ss.SSSZ: `). */
+const ISO_PREFIX_STAMP =
+  /^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:?\d\d)):?\s?/;
 
 /** Room for the head of a record and its first frame inside one signature (3 for ` @ `). */
 const HEAD_CHARS = 110;
@@ -161,7 +162,7 @@ export function describeAppRecord(
   record: AppRecordText,
   stream: EpochStream,
 ): AppObservation | EmptyAppRecord | undefined {
-  const stamp = PM2_STAMP.exec(record.text);
+  const stamp = ISO_PREFIX_STAMP.exec(record.text);
   const body = stamp ? record.text.slice(stamp[0].length) : record.text;
   const structured = parseStructured(body);
   const at =

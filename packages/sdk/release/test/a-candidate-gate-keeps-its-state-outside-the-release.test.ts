@@ -1,7 +1,6 @@
 import { expect, test } from 'bun:test';
 import { mkdir, readdir, readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
-import { defineReleaseProject } from '../src/contract/project.ts';
 import { createReleaseLayout } from '../src/engine/layout.ts';
 import { ReleaseOptionsSchema } from '../src/engine/options-schema.ts';
 import {
@@ -10,6 +9,7 @@ import {
   releaseEnvironmentFor,
 } from '../src/engine/release-binding.ts';
 import { runReleaseGateBatches } from '../src/plan/gate-execution.ts';
+import { boundReleaseProject } from './fixtures/bound-release-project.ts';
 import { createReleaseFixture } from './project-fixture.ts';
 
 /*
@@ -26,7 +26,7 @@ test("a candidate's gate writes its state under the candidate's root, not the tr
       'mkdir -p "$DEVKIT_RELEASE_STATE_ROOT/logs" && echo spool > "$DEVKIT_RELEASE_STATE_ROOT/logs/audit" && printf %s "$APP_STATE" > "$DEVKIT_RELEASE_STATE_ROOT/declared"',
     ],
   };
-  const project = defineReleaseProject({
+  const project = boundReleaseProject({
     ...fixture.project,
     processes: fixture.project.processes.map((process, index) =>
       index === 0

@@ -210,7 +210,7 @@ describe('devkit-release', () => {
       write: (line) => lines.push(line),
       devkit: { verify: async () => ({ version: devkitVersion() }) },
     });
-    expect(lines.join('\n')).toContain('Usage: devkit-release <command> [options]');
+    expect(lines.join('\n')).toContain('Usage: devkit release <command> [options]');
   });
 
   test('resolves scripts/releases/declaration.ts and stops on an invalid stitchdevkit.releaseModule', async () => {
@@ -234,7 +234,7 @@ describe('devkit-release', () => {
       write: (line) => lines.push(line),
       devkit: { verify: async () => ({ version: devkitVersion() }) },
     });
-    expect(lines.join('\n')).toContain('Usage: devkit-release <command> [options]');
+    expect(lines.join('\n')).toContain('Usage: devkit release <command> [options]');
 
     // A parent directory with a valid declaration must NOT mask an invalid stitchdevkit.releaseModule in a child package.
     const child = path.join(plural, 'child-app');

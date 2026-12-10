@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import type { runFiniteCommand } from '../../../../src/index.ts';
-import { parseJsonOrNull } from '../../../../src/index.ts';
+import { overranCommandBound, parseJsonOrNull } from '../../../../src/index.ts';
 import {
   type RuntimeTargetLogSlice,
   RuntimeTargetLogSliceSchema,
@@ -27,6 +27,11 @@ function encodeCursor(journal: string): string {
   ).toString('base64url')}`;
 }
 
+/** Whether `token` names an entry of a journal, rather than the start of an empty one. */
+export function journalCursorNamesAnEntry(token: string): boolean {
+  return decodeCursor(token) !== null;
+}
+
 function decodeCursor(token: string): string | null {
   if (!token.startsWith(CURSOR_PREFIX)) return null;
   const parsed = CursorSchema.safeParse(
@@ -46,7 +51,11 @@ function decodeCursor(token: string): string | null {
  */
 const EntrySchema = z.looseObject({
   __CURSOR: z.string().min(1),
-  MESSAGE: z.union([z.string(), z.array(z.number().int())]).optional(),
+  /* null is journalctl's word for a field it did not print in full. */
+  MESSAGE: z
+    .union([z.string(), z.array(z.number().int())])
+    .nullable()
+    .optional(),
   __REALTIME_TIMESTAMP: z.string().regex(/^\d+$/).optional(),
 });
 
@@ -71,6 +80,7 @@ type SystemdJournalQuery = {
 async function journalEntries(
   query: SystemdJournalQuery,
   tail: readonly string[],
+  fields: 'whole' | 'shortened' = 'whole',
 ): Promise<{
   exitCode: number | null;
   entries: z.infer<typeof EntrySchema>[];
@@ -86,6 +96,8 @@ async function journalEntries(
       query.unit,
       '--output',
       'json',
+      /* Without it journalctl writes a field above 4096 bytes as null, and the line is lost. */
+      ...(fields === 'whole' ? ['--all'] : []),
       '--no-pager',
       ...tail,
     ],
@@ -114,15 +126,67 @@ async function journalEntries(
   };
 }
 
+/** What the reader writes in place of the bytes of an entry it cannot hand back whole. */
+const OVERSIZED_PAGE_ENTRY = `[devkit: a journal entry larger than the ${RUNTIME_HOST_OUTPUT_MAX_BYTES}-byte page journalctl may write is not shown]`;
+
+/**
+ * One page after the cursor, as many entries as fit in the bytes one journalctl run may write.
+ *
+ * Every field is printed whole (`--all`), so a page of long lines can outgrow the output budget of
+ * the run; the page is then asked again with half as many entries, down to one. One entry that
+ * alone outgrows the budget is read as journalctl shortens it, and its message is said to be
+ * missing rather than taken for an entry that had none, so the reader always moves past it.
+ */
+async function journalPage(
+  query: SystemdJournalQuery,
+  maxLines: number,
+  after: readonly string[],
+): Promise<Awaited<ReturnType<typeof journalEntries>> & { oversized: boolean }> {
+  for (let lines = maxLines; ; lines = Math.max(1, Math.floor(lines / 2))) {
+    try {
+      const page = await journalEntries(query, ['--lines', String(lines), ...after]);
+      return { ...page, oversized: false };
+    } catch (error) {
+      if (!overranCommandBound(error, 'output-budget')) throw error;
+      if (lines === 1) break;
+    }
+  }
+  const one = await journalEntries(query, ['--lines', '1', ...after], 'shortened');
+  return { ...one, oversized: true };
+}
+
+/**
+ * The line of one entry within the page's byte ceiling: an entry that alone is longer than the
+ * page is cut at the ceiling and says how many of its bytes it shows, so the reader moves past it
+ * instead of stopping on it for ever.
+ */
+function pageLine(message: string, maxBytes: number): string {
+  const bytes = Buffer.from(message);
+  const marker = (shown: number) => ` [devkit: ${shown} of ${bytes.length} bytes shown]`;
+  let shown = Math.max(0, maxBytes - 1 - Buffer.byteLength(marker(bytes.length)));
+  /* A cut inside a UTF-8 sequence would end the line with a replacement character. */
+  while (shown > 0 && ((bytes[shown] ?? 0) & 0xc0) === 0x80) shown -= 1;
+  return `${bytes.subarray(0, shown).toString('utf8')}${marker(shown)}`;
+}
+
+/**
+ * The cursor of the oldest entry the journal still holds for the unit: `--lines +1` (systemd 255
+ * and later) is the oldest entry, where `--lines 1` is the newest. Only the cursor is read, so the
+ * entry's fields are shortened and an entry of any size is one short line. A journalctl that does
+ * not take `+1` answers null, and the reader starts again from the journal's tail.
+ */
+async function oldestJournalCursor(query: SystemdJournalQuery): Promise<string | null> {
+  const first = await journalEntries(query, ['--lines', '+1'], 'shortened');
+  return first.exitCode === 0 ? (first.entries[0]?.__CURSOR ?? null) : null;
+}
+
 /**
  * Read one page of a unit's journal, with the journal's own cursor inside the token.
  *
  * The journal is one merged stream with a shared clock, so a unit has one channel
  * and not two. That is not a limitation worked around: `stdout` and `stderr` arrive
  * interleaved and journald records them by priority rather than by stream, so
- * offering `out` and `err` here would mean inventing a split systemd does not make —
- * the same invention the combined channel was refused for on pm2, in the other
- * direction.
+ * offering `out` and `err` here would mean inventing a split systemd does not make.
  */
 export async function readSystemdJournalLog(input: {
   query: SystemdJournalQuery;
@@ -138,10 +202,7 @@ export async function readSystemdJournalLog(input: {
     appliedValues: (input.secrets ?? []).length,
   };
   const requested = input.after === undefined ? null : decodeCursor(input.after);
-  const oldest = async (): Promise<string | null> => {
-    const first = await journalEntries(input.query, ['--lines', '1']);
-    return first.entries[0]?.__CURSOR ?? null;
-  };
+  const oldest = () => oldestJournalCursor(input.query);
   if (input.after !== undefined && requested === null) {
     const available = await oldest();
     return RuntimeTargetLogSliceSchema.parse({
@@ -152,11 +213,11 @@ export async function readSystemdJournalLog(input: {
       reason: 'the cursor does not belong to this reader',
     });
   }
-  const page = await journalEntries(input.query, [
-    '--lines',
-    String(input.maxLines),
-    ...(requested === null ? [] : ['--after-cursor', requested]),
-  ]);
+  const page = await journalPage(
+    input.query,
+    input.maxLines,
+    requested === null ? [] : ['--after-cursor', requested],
+  );
   if (page.exitCode !== 0) {
     /*
      * A cursor the journal will not seek to is the rotation case of this kind:
@@ -191,13 +252,23 @@ export async function readSystemdJournalLog(input: {
   let bytes = 0;
   let cursor = requested;
   for (const entry of page.entries) {
-    const message = messageOf(entry);
-    if (message === null) continue;
+    const read = messageOf(entry);
+    /* An entry with no message has no line, and the page is past it all the same. */
+    if (read === null && !page.oversized) {
+      cursor = entry.__CURSOR;
+      continue;
+    }
+    const whole =
+      read === null ? OVERSIZED_PAGE_ENTRY : redactRuntimeText(read, input.secrets ?? []);
+    /* The byte ceiling stops the page, and the cursor stops with it, unless the page is empty. */
+    const message =
+      lines.length === 0 && Buffer.byteLength(whole) + 1 > input.maxBytes
+        ? pageLine(whole, input.maxBytes)
+        : whole;
     const size = Buffer.byteLength(message) + 1;
-    /* The byte ceiling stops the page, and the cursor stops with it. */
-    if (bytes + size > input.maxBytes) break;
+    if (lines.length > 0 && bytes + size > input.maxBytes) break;
     bytes += size;
-    lines.push(redactRuntimeText(message, input.secrets ?? []));
+    lines.push(message);
     cursor = entry.__CURSOR;
   }
   if (cursor === null) {
@@ -213,7 +284,11 @@ export async function readSystemdJournalLog(input: {
       redaction,
     });
   }
-  const tail = await journalEntries(input.query, ['--lines', '1', '--reverse']);
+  const tail = await journalEntries(
+    input.query,
+    ['--lines', '1', '--reverse'],
+    'shortened',
+  );
   const tailCursor = tail.entries[0]?.__CURSOR ?? cursor;
   return RuntimeTargetLogSliceSchema.parse({
     schema: 'runtime-target-log-slice/v1',

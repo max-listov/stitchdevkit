@@ -1,7 +1,6 @@
 import { expect, test } from 'bun:test';
 import { chmod, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { defineReleaseProject } from '../src/contract/project.ts';
 import { prepareDatabaseMaintenance } from '../src/engine/database-maintenance.ts';
 import { maintenancePath } from '../src/engine/database-maintenance-state.ts';
 import { createDatabaseTransitionPlan } from '../src/engine/database-transition.ts';
@@ -19,6 +18,7 @@ import { preflightRelease } from '../src/engine/stages/preflight.ts';
 import { prepareRelease } from '../src/engine/stages/prepare.ts';
 import { seedInitialRelease } from '../src/engine/stages/seed.ts';
 import { maintenanceFixture } from './database-maintenance-fixture.ts';
+import { boundReleaseProject } from './fixtures/bound-release-project.ts';
 import { createReleaseFixture } from './project-fixture.ts';
 
 for (const invalid of ['missing', 'mode0644', 'directory']) {
@@ -53,7 +53,7 @@ for (const invalid of ['mode0644', 'directory']) {
     let inspections = 0;
     const options = ReleaseOptionsSchema.parse({
       ...fixture.options,
-      project: defineReleaseProject({
+      project: boundReleaseProject({
         ...fixture.project,
         buildMode: 'portable-artifact',
         database: {
@@ -98,7 +98,7 @@ test('a run reads the private file once: a preflight that rotates it does not mo
   const observed = path.join(fixture.root, 'run-migration-snapshot');
   const options = ReleaseOptionsSchema.parse({
     ...fixture.options,
-    project: defineReleaseProject({
+    project: boundReleaseProject({
       ...fixture.project,
       buildMode: 'portable-artifact',
       commands: {
@@ -140,7 +140,7 @@ test('seed inspection and command use one runtime environment snapshot', async (
   const observed = path.join(fixture.root, 'seed-snapshot');
   const options = ReleaseOptionsSchema.parse({
     ...fixture.options,
-    project: defineReleaseProject({
+    project: boundReleaseProject({
       ...fixture.project,
       buildMode: 'portable-artifact',
       database: {
@@ -178,7 +178,7 @@ test('migration inspection and command use one runtime environment snapshot', as
   const observed = path.join(fixture.root, 'migration-snapshot');
   const options = ReleaseOptionsSchema.parse({
     ...fixture.options,
-    project: defineReleaseProject({
+    project: boundReleaseProject({
       ...fixture.project,
       buildMode: 'portable-artifact',
       database: {
@@ -227,7 +227,7 @@ test('runtime content inspection, backup and apply receive private values and is
     ...fixture.options,
     nodeIssuedDatabase: { DATABASE_URL: 'postgres:///issued_fixture' },
     plan: { ...fixture.options.plan, contentActions: ['runtime-content'] },
-    project: defineReleaseProject({
+    project: boundReleaseProject({
       ...fixture.project,
       buildMode: 'portable-artifact',
       environmentNames: { database: ['DATABASE_URL'] },
@@ -289,7 +289,7 @@ test('maintenance backup and migration keep the inspected database when the priv
   const seen: (string | undefined)[] = [];
   const options = ReleaseOptionsSchema.parse({
     ...fixture.options,
-    project: defineReleaseProject({
+    project: boundReleaseProject({
       ...fixture.options.project,
       database: {
         ...database,
@@ -344,7 +344,7 @@ test('an adapter cannot replace the database environment before migration', asyn
   const ran = path.join(fixture.root, 'migration-ran');
   const options = ReleaseOptionsSchema.parse({
     ...fixture.options,
-    project: defineReleaseProject({
+    project: boundReleaseProject({
       ...fixture.project,
       database: {
         ...database,
@@ -384,7 +384,7 @@ test('standalone maintenance pins a copy of a supplied private snapshot before c
   const writes: boolean[] = [];
   const options = ReleaseOptionsSchema.parse({
     ...fixture.options,
-    project: defineReleaseProject({
+    project: boundReleaseProject({
       ...fixture.options.project,
       database: {
         ...database,
@@ -449,7 +449,7 @@ test('preflight command, database planning and probes use one runtime environmen
   const options = ReleaseOptionsSchema.parse({
     ...fixture.options,
     plan: { ...fixture.options.plan, probes: ['preflight-snapshot'] },
-    project: defineReleaseProject({
+    project: boundReleaseProject({
       ...fixture.project,
       buildMode: 'portable-artifact',
       commands: {

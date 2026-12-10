@@ -15,7 +15,10 @@ import {
   type ReleaseDeployConfig,
 } from '../contract/deploy-config.ts';
 import { resolveReleaseObservationIdentity } from '../contract/observation.ts';
-import { assertReleasePlacementComplete } from '../contract/project.ts';
+import {
+  assertReleasePlacementComplete,
+  type ReleaseProject,
+} from '../contract/project.ts';
 import {
   pinDeclaredBuildData,
   resolveBuildInputFingerprints,
@@ -26,6 +29,7 @@ import { createReleaseLayout } from '../engine/layout.ts';
 import { ReleaseOptionsSchema } from '../engine/options-schema.ts';
 import { preflightEngineProductRelease } from '../engine/product-release.ts';
 import { assertRequestedCommit } from '../engine/stages/fetch-source.ts';
+import { readNodeRouteRegistry } from '../node/route/registry.ts';
 import { ComponentReleasePlanSchema } from '../plan/component-plan-contract.ts';
 import { productPublicationTargetDigest } from '../product/product-release-contract.ts';
 import { assertReleaseConfigurationCommitted } from '../release/configuration-commit.ts';
@@ -47,16 +51,17 @@ import {
 } from './install-publication.ts';
 import { buildInstallRunner, runInstallRunner } from './install-runner.ts';
 import {
-  assertInstallPortClaims,
   readInstalledDeployment,
   readInstallTarget,
   withInstallLock,
 } from './install-target.ts';
-import { deploymentPortRequests } from './placement.ts';
+import { assertPlacedSitesReadPorts } from './placement.ts';
+import { assertServedPortsAdoptable } from './placement-binding.ts';
 import { resolveDeploymentPlan } from './plan.ts';
+import { deploymentPortRequests } from './port-adoption.ts';
 
 async function resolveInstall(
-  config: ReleaseDeployConfig,
+  config: ReleaseDeployConfig<ReleaseProject>,
   selection: DeploymentInstallSelection,
 ) {
   assertSingleCommandDeployConfig(config);
@@ -107,10 +112,21 @@ async function resolveInstall(
     sha,
   });
   assertReleasePlacementComplete({ project, ...passport });
-  const ports = deploymentPortRequests({
+  assertPlacedSitesReadPorts({
     project,
     placements: passport.placements,
     environment: selection.deployment.environment,
+  });
+  const ports = deploymentPortRequests({
+    project,
+    placements: passport.placements,
+    identity: selection.deployment,
+    routes: (await readNodeRouteRegistry(target.profile.stateRoot)).routes,
+  });
+  await assertServedPortsAdoptable({
+    stateRoot: target.profile.stateRoot,
+    identity: selection.deployment,
+    ports,
   });
   const componentPlan = await resolveDeploymentPlan({
     config: { ...config, project: boundProject },
@@ -189,7 +205,6 @@ async function resolveInstall(
     nodeProfileFile: target.profileFile,
   });
   await preflightEngineProductRelease(options);
-  await assertInstallPortClaims(target.profile.stateRoot, plan);
   const layout = createReleaseLayout(options);
   const installed = await readInstalledDeployment({ layout, plan, options });
   return { plan, options, source, layout, installed, target, runnerSha256 };
@@ -198,7 +213,7 @@ async function resolveInstall(
 type ResolvedDeploymentInstall = Awaited<ReturnType<typeof resolveInstall>>;
 
 async function confirmInstall(
-  config: ReleaseDeployConfig,
+  config: ReleaseDeployConfig<ReleaseProject>,
   selection: DeploymentInstallSelection,
   digest: string,
 ) {
@@ -214,7 +229,7 @@ async function confirmInstall(
 }
 
 export async function planDeploymentInstall(
-  config: ReleaseDeployConfig,
+  config: ReleaseDeployConfig<ReleaseProject>,
   selection: DeploymentInstallSelection,
 ): Promise<DeploymentInstallResult> {
   const { plan, installed } = await resolveInstall(config, selection);
@@ -222,7 +237,7 @@ export async function planDeploymentInstall(
 }
 
 export async function applyDeploymentInstall(
-  config: ReleaseDeployConfig,
+  config: ReleaseDeployConfig<ReleaseProject>,
   selection: DeploymentInstallSelection,
   digest: string,
   environment?: DeploymentInstallEnvironmentInput,
@@ -267,7 +282,7 @@ function installResult(
 
 /** Recheck after staging, and once more with the same lock as the ordinary release launcher. */
 async function assertInstallInputsUnchanged(
-  config: ReleaseDeployConfig,
+  config: ReleaseDeployConfig<ReleaseProject>,
   selection: DeploymentInstallSelection,
   approved: ResolvedDeploymentInstall,
 ): Promise<InstalledRelease | null> {
@@ -275,7 +290,6 @@ async function assertInstallInputsUnchanged(
     const target = await readInstallTarget({ project: config.project, ...selection });
     if (canonicalDigest(target) !== canonicalDigest(approved.target))
       throw new Error('deployment-install-target-changed');
-    await assertInstallPortClaims(target.profile.stateRoot, approved.plan);
     const installed = await readInstalledDeployment(approved);
     await preflightEngineProductRelease(approved.options);
     const declaration = config.project.productRelease;
@@ -293,7 +307,7 @@ async function assertInstallInputsUnchanged(
 }
 
 async function stageConfirmedRelease(
-  config: ReleaseDeployConfig,
+  config: ReleaseDeployConfig<ReleaseProject>,
   selection: DeploymentInstallSelection,
   approved: ResolvedDeploymentInstall,
   environment?: DeploymentInstallEnvironmentInput,

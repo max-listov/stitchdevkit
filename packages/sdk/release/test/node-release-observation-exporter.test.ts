@@ -14,7 +14,6 @@ import path from 'node:path';
 import { canonicalJson } from 'stitchdevkit';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import type { ReleaseObservationIdentity } from '../src/contract/observation.ts';
-import { defineReleaseProject } from '../src/contract/project.ts';
 import { ReleaseOptionsSchema } from '../src/engine/options-schema.ts';
 import { runRelease } from '../src/engine/release.ts';
 import {
@@ -36,6 +35,7 @@ import {
 import { ResidentNodeReadRequestSchema } from '../src/node/resident/node-read-request.ts';
 import { startResidentNodeReadService } from '../src/node/resident/node-read-service.ts';
 import { ReleaseLifecycleEventSchema } from '../src/release/lifecycle-events-contract.ts';
+import { boundReleaseProject } from './fixtures/bound-release-project.ts';
 import { createReleaseFixture } from './project-fixture.ts';
 import { manifestReleaseFixture } from './runtime-manifest-fixture.ts';
 
@@ -674,7 +674,7 @@ describe('node release observation exporter boundaries', () => {
 
   test('resolves receipt and paged log evidence only through emitted opaque references', async () => {
     const release = await createReleaseFixture();
-    const project = defineReleaseProject({
+    const project = boundReleaseProject({
       ...release.project,
       observation: {
         enabled: true,

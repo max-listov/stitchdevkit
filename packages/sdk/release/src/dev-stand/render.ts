@@ -1,5 +1,10 @@
 import path from 'node:path';
 import { sha256Hex } from '../../../src/canonical-json.ts';
+import { systemdTimerOf } from '../contract/systemd-schedule.ts';
+import {
+  renderRestartDirectives,
+  renderServiceStartDirectives,
+} from '../supervisor/systemd-unit-lifecycle.ts';
 import {
   assertSingleLine,
   encodeArgv,
@@ -8,24 +13,17 @@ import {
   encodeSystemdAbsolutePath,
 } from '../supervisor/systemd-unit-values.ts';
 import {
+  DEFAULT_DEV_STAND_RESTART_SEC,
   type DevStandDeclaration,
   type DevStandRole,
   DevStandRunnerRefusal,
   resolveDevStandRoleUnit,
 } from './contract.ts';
-
-const DEV_STAND_OWNERSHIP_SECTION = '[X-StitchDevKit-DevStand]';
+import { ownedByStand } from './ownership-section.ts';
+import { dependencyRoleIds } from './role-dependencies.ts';
+import { scheduledServiceDirectives, scheduledTimerLines } from './scheduled-role.ts';
 
 const POSIX_IDENTITY_PATTERN = /^[A-Za-z_][A-Za-z0-9_.-]{0,63}$/;
-const DIGEST_HEX_PATTERN = /^[0-9a-f]{64}$/;
-
-/** Parsed ownership metadata read back from a unit's `[X-StitchDevKit-DevStand]` section. */
-export interface DevStandOwnershipRecord {
-  id: string;
-  role: string;
-  root: string;
-  digest: string;
-}
 
 /** Deterministic rendered systemd `.slice` unit. */
 export interface RenderedDevStandSlice {
@@ -45,6 +43,15 @@ export interface RenderedDevStandUnit {
   afterUnits: readonly string[];
   contents: string;
   bodyDigest: string;
+  contentSha256: string;
+  /** The timer that starts a scheduled role's service; `null` for a continuous role. */
+  timer: RenderedDevStandTimer | null;
+}
+
+/** A scheduled role's `.timer`, owned by the stand the way its service is. */
+export interface RenderedDevStandTimer {
+  unit: string;
+  contents: string;
   contentSha256: string;
 }
 
@@ -132,6 +139,15 @@ function resolveRoleEnvFiles(
   return relativeFiles.map((relative) => path.posix.join(repoRoot, relative));
 }
 
+/**
+ * The `[Service]` lines of a job role: a oneshot whose success stays the unit's state
+ * (`RemainAfterExit=yes`), so a role waiting for it reads `active (exited)` until the stand goes
+ * down, and a start that ends otherwise is the job's failure.
+ */
+function jobServiceDirectives(job: NonNullable<DevStandRole['job']>): string[] {
+  return ['Type=oneshot', 'RemainAfterExit=yes', `TimeoutStartSec=${job.timeoutMs}ms`];
+}
+
 function renderRoleUnit(input: {
   declaration: DevStandDeclaration;
   role: DevStandRole;
@@ -144,11 +160,12 @@ function renderRoleUnit(input: {
   const { declaration, role, repoRoot, user, group, resolvedExecutable, roleUnitMap } =
     input;
   const unit = resolveDevStandRoleUnit(declaration.id, role);
+  const run = role.schedule;
   const roleCwd = role.cwd === '.' ? repoRoot : path.posix.join(repoRoot, role.cwd);
   const envFiles = resolveRoleEnvFiles(declaration, role, repoRoot);
   const afterUnits = [
     ...new Set(
-      (role.dependsOn ?? []).map((dependencyId) => {
+      dependencyRoleIds(role).map((dependencyId) => {
         const dependencyUnit = roleUnitMap.get(dependencyId);
         if (dependencyUnit === undefined) {
           throw new DevStandRunnerRefusal(
@@ -176,7 +193,12 @@ function renderRoleUnit(input: {
     ...afterUnits.map((depUnit) => `After=${depUnit}`),
     '',
     '[Service]',
-    'Type=simple',
+    /* A stand's command is typically a package script (`bun run dev`): the application is its child. */
+    ...(run !== undefined
+      ? scheduledServiceDirectives(run)
+      : role.job !== undefined
+        ? jobServiceDirectives(role.job)
+        : renderServiceStartDirectives(role.handshake, 'launched-child')),
     `Slice=${declaration.slice}`,
     `User=${user}`,
     `Group=${group}`,
@@ -187,25 +209,45 @@ function renderRoleUnit(input: {
     `Environment=${encodeEnvironment('PATH', pathEnv)}`,
     ...extraEnv.map(([name, value]) => `Environment=${encodeEnvironment(name, value)}`),
     `ExecStart=${argv.map(encodeArgv).join(' ')}`,
-    `Restart=${role.restart}`,
-    ...(role.restart !== 'no' ? [`RestartSec=${role.restartSec}`] : []),
+    ...(run === undefined && role.job === undefined
+      ? renderRestartDirectives({
+          condition: role.restart ?? 'on-failure',
+          delayMs: (role.restartSec ?? DEFAULT_DEV_STAND_RESTART_SEC) * 1_000,
+          backoff: role.restartBackoff,
+        })
+      : []),
     'KillMode=control-group',
     `TimeoutStopSec=${role.stopTimeoutMs}ms`,
     ...(role.memoryMb !== undefined ? [`MemoryMax=${role.memoryMb}M`] : []),
     'StandardOutput=journal',
     'StandardError=journal',
     '',
-    '[Install]',
-    'WantedBy=multi-user.target',
-    '',
-    DEV_STAND_OWNERSHIP_SECTION,
-    `Id=${encodeScalar(declaration.id, 'X-StitchDevKit-DevStand Id')}`,
-    `Role=${encodeScalar(role.id, 'X-StitchDevKit-DevStand Role')}`,
-    `Root=${encodeScalar(repoRoot, 'X-StitchDevKit-DevStand Root')}`,
+    /* A scheduled role's service is started by its timer, which is the unit installed. */
+    ...(run === undefined ? ['[Install]', 'WantedBy=multi-user.target', ''] : []),
   ];
-
-  const bodyDigest = sha256Hex(`${linesWithoutDigest.join('\n')}\n`);
-  const contents = `${[...linesWithoutDigest, `Digest=${bodyDigest}`].join('\n')}\n`;
+  const { contents, bodyDigest, contentSha256 } = ownedByStand(
+    linesWithoutDigest,
+    declaration.id,
+    role.id,
+    repoRoot,
+  );
+  const timer =
+    run === undefined
+      ? null
+      : {
+          unit: systemdTimerOf(unit),
+          ...ownedByStand(
+            scheduledTimerLines({
+              standId: declaration.id,
+              role,
+              run,
+              serviceUnit: unit,
+            }),
+            declaration.id,
+            role.id,
+            repoRoot,
+          ),
+        };
 
   return {
     roleId: role.id,
@@ -217,8 +259,19 @@ function renderRoleUnit(input: {
     afterUnits,
     contents,
     bodyDigest,
-    contentSha256: sha256Hex(contents),
+    contentSha256,
+    timer,
   };
+}
+
+/** Every unit file a plan writes, each with the role that owns it: services and timers. */
+export function devStandUnitFiles(
+  plan: Pick<RenderedDevStandPlan, 'units'>,
+): Array<{ roleId: string; unit: string; contents: string; contentSha256: string }> {
+  return plan.units.flatMap((entry) => [
+    entry,
+    ...(entry.timer === null ? [] : [{ ...entry.timer, roleId: entry.roleId }]),
+  ]);
 }
 
 /** Render the base systemd `.slice` unit created when absent on a host. */
@@ -282,162 +335,4 @@ export function renderDevStandPlan(input: RenderDevStandPlanInput): RenderedDevS
     slice: renderDevStandSlice(input.declaration.slice),
     units,
   };
-}
-
-function decodeSystemdScalar(raw: string): string | null {
-  const trimmed = raw.trim();
-  if (trimmed.length < 2 || !trimmed.startsWith('"') || !trimmed.endsWith('"')) {
-    return null;
-  }
-  const inner = trimmed.slice(1, -1);
-  let decoded = '';
-  for (let index = 0; index < inner.length; index += 1) {
-    const character = inner[index];
-    if (character === '\\') {
-      const next = inner[index + 1];
-      if (next === '\\' || next === '"') {
-        decoded += next;
-        index += 1;
-        continue;
-      }
-      return null;
-    }
-    if (character === '%') {
-      if (inner[index + 1] === '%') {
-        decoded += '%';
-        index += 1;
-        continue;
-      }
-      return null;
-    }
-    decoded += character;
-  }
-  return decoded;
-}
-
-/**
- * Parse ownership markers from the `[X-StitchDevKit-DevStand]` section of a systemd unit file.
- * Returns `null` when the section is absent, incomplete, malformed, or contains duplicate keys.
- */
-export function parseDevStandOwnership(
-  contents: string | Uint8Array,
-): DevStandOwnershipRecord | null {
-  const text =
-    typeof contents === 'string'
-      ? contents
-      : new TextDecoder('utf-8', { fatal: false }).decode(contents);
-  const lines = text.split('\n');
-  let insideOwnership = false;
-  let sawSection = false;
-  const values = new Map<string, string>();
-
-  for (const rawLine of lines) {
-    const line = rawLine.trim();
-    if (line.length === 0 || line.startsWith('#') || line.startsWith(';')) continue;
-    if (line.startsWith('[') && line.endsWith(']')) {
-      if (line === DEV_STAND_OWNERSHIP_SECTION) {
-        if (sawSection) return null;
-        sawSection = true;
-        insideOwnership = true;
-      } else {
-        insideOwnership = false;
-      }
-      continue;
-    }
-    if (!insideOwnership) continue;
-    const eqIndex = line.indexOf('=');
-    if (eqIndex < 1) return null;
-    const key = line.slice(0, eqIndex).trim();
-    const rawValue = line.slice(eqIndex + 1).trim();
-    if (values.has(key)) return null;
-    values.set(key, rawValue);
-  }
-
-  if (!sawSection) return null;
-  const rawId = values.get('Id');
-  const rawRole = values.get('Role');
-  const rawRoot = values.get('Root');
-  const rawDigest = values.get('Digest');
-  if (
-    rawId === undefined ||
-    rawRole === undefined ||
-    rawRoot === undefined ||
-    rawDigest === undefined
-  ) {
-    return null;
-  }
-  const id = decodeSystemdScalar(rawId);
-  const role = decodeSystemdScalar(rawRole);
-  const root = decodeSystemdScalar(rawRoot);
-  if (
-    id === null ||
-    id.length === 0 ||
-    role === null ||
-    role.length === 0 ||
-    root === null ||
-    !root.startsWith('/') ||
-    !DIGEST_HEX_PATTERN.test(rawDigest)
-  ) {
-    return null;
-  }
-  return { id, role, root, digest: rawDigest };
-}
-
-/**
- * Parse `User=` and `Group=` from the `[Service]` section of an owned DEV stand unit file.
- * Rejects duplicate `[Service]` sections, trailing `\` line continuations, lines without `=`,
- * duplicate `User`/`Group` keys, or invalid POSIX identity syntax while permitting repeated
- * keys such as `Environment=` and `EnvironmentFile=`.
- */
-export function parseInstalledDevStandServiceIdentity(
-  contents: string | Uint8Array,
-): { user: string; group: string } | null {
-  const text =
-    typeof contents === 'string'
-      ? contents
-      : new TextDecoder('utf-8', { fatal: false }).decode(contents);
-  let insideService = false;
-  let sawService = false;
-  let user: string | undefined;
-  let group: string | undefined;
-
-  for (const rawLine of text.split('\n')) {
-    const trimmed = rawLine.trim();
-    if (trimmed.length === 0 || trimmed.startsWith('#') || trimmed.startsWith(';')) {
-      continue;
-    }
-    if (trimmed.startsWith('[') && trimmed.endsWith(']')) {
-      if (trimmed === '[Service]') {
-        if (sawService) return null;
-        sawService = true;
-        insideService = true;
-      } else {
-        insideService = false;
-      }
-      continue;
-    }
-    if (!insideService) continue;
-    if (rawLine.replace(/\r$/, '').endsWith('\\')) return null;
-    const eqIndex = trimmed.indexOf('=');
-    if (eqIndex < 1) return null;
-    const key = trimmed.slice(0, eqIndex).trim();
-    const value = trimmed.slice(eqIndex + 1).trim();
-    if (key === 'User') {
-      if (user !== undefined) return null;
-      user = value;
-    } else if (key === 'Group') {
-      if (group !== undefined) return null;
-      group = value;
-    }
-  }
-  if (!sawService || user === undefined || group === undefined) return null;
-  if (
-    !POSIX_IDENTITY_PATTERN.test(user) ||
-    user.includes('..') ||
-    !POSIX_IDENTITY_PATTERN.test(group) ||
-    group.includes('..')
-  ) {
-    return null;
-  }
-  return { user, group };
 }

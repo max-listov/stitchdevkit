@@ -11,7 +11,7 @@ import {
   BuildResourcePolicySchema,
 } from '../src/build/build-resource-policy.ts';
 import type { ReleaseCommand } from '../src/contract/command-schema.ts';
-import { defineReleaseProject, type ReleaseProject } from '../src/contract/project.ts';
+import type { ReleaseProject } from '../src/contract/project.ts';
 import { assertAnchoredCopySupported } from '../src/engine/stages/prepare-tree.ts';
 import { computeReleaseIdentity } from '../src/release/identity.ts';
 import { explainReleaseProject } from '../src/release/project-explain.ts';
@@ -27,6 +27,7 @@ import {
   readExecutionCapability,
   readNodeExecutionCapability,
 } from '../src/system/execution-capability.ts';
+import { boundReleaseProject } from './fixtures/bound-release-project.ts';
 import { createReleaseFixture } from './project-fixture.ts';
 
 const tempRoot = temporaryRoots();
@@ -50,7 +51,7 @@ const DARWIN: ExecutionHost = {
 const BOUND = { memoryMb: 512 };
 
 interface Shape {
-  supervisor?: 'pm2' | 'systemd';
+  supervisor?: 'systemd' | 'launchd';
   buildMode?: 'portable-artifact' | 'build-in-place';
   /** Limits on the install command, the way a managed application's defaults declare them. */
   installLimits?: boolean;
@@ -64,7 +65,7 @@ async function projectOf(shape: Shape = {}): Promise<ReleaseProject> {
     ...fixture.project.commands.install,
     ...(shape.installLimits ? { buildResourceLimits: BOUND } : {}),
   };
-  const defined = defineReleaseProject({
+  const defined = boundReleaseProject({
     ...fixture.project,
     buildMode: shape.buildMode ?? 'portable-artifact',
     commands: { ...fixture.project.commands, install },
@@ -91,11 +92,13 @@ async function projectOf(shape: Shape = {}): Promise<ReleaseProject> {
       : {}),
   });
   /* Only the supervisor's name matters to the capability; its mechanics are not asked. */
-  return shape.supervisor === 'systemd'
-    ? { ...defined, processSupervisor: { ...defined.processSupervisor, id: 'systemd' } }
-    : defined.processSupervisor.id === 'pm2'
-      ? defined
-      : { ...defined, processSupervisor: { ...defined.processSupervisor, id: 'pm2' } };
+  const supervisorId = shape.supervisor ?? 'systemd';
+  return defined.processSupervisor.id === supervisorId
+    ? defined
+    : {
+        ...defined,
+        processSupervisor: { ...defined.processSupervisor, id: supervisorId },
+      };
 }
 
 function ask(
@@ -132,19 +135,18 @@ describe('a Linux node with a build policy', () => {
   });
 
   test('says which supervisor holds the deployed process, and how firmly', async () => {
-    const pm2 = ask(await projectOf(), LINUX, true);
-    expect(pm2.supervisor).toBe('pm2');
-    /* PM2 restarts above a resident-memory line after it looks; it holds no CPU or tree bound. */
-    expect(pm2.runtime).toEqual({
-      memory: 'watched',
-      cpu: 'unavailable',
-      processTree: 'unavailable',
-    });
     const systemd = ask(await projectOf({ supervisor: 'systemd' }), LINUX, true);
+    expect(systemd.supervisor).toBe('systemd');
     expect(systemd.runtime).toEqual({
       memory: 'enforced',
       cpu: 'enforced',
       processTree: 'enforced',
+    });
+    const darwin = ask(await projectOf({ supervisor: 'systemd' }), DARWIN, false);
+    expect(darwin.runtime).toEqual({
+      memory: 'unavailable',
+      cpu: 'unavailable',
+      processTree: 'unavailable',
     });
   });
 });
@@ -187,7 +189,9 @@ describe('a Darwin host', () => {
   });
 
   test('takes an artifact: the launcher asks for tools every macOS holds, not for a Linux', async () => {
-    expect(ask(await projectOf(), DARWIN, false).artifactDelivery).toEqual({
+    expect(
+      ask(await projectOf({ supervisor: 'launchd' }), DARWIN, false).artifactDelivery,
+    ).toEqual({
       status: 'supported',
     });
   });
@@ -248,7 +252,7 @@ describe('the tools the launcher that takes an artifact needs', () => {
 
   test('a host that lacks one cannot take an artifact, and the refusal says which', async () => {
     const capability = describeExecutionCapability({
-      project: await projectOf(),
+      project: await projectOf({ supervisor: 'launchd' }),
       host: DARWIN,
       nodeBuildPolicy: false,
       missingLauncherTools: launcherToolGaps(has('bash', 'shasum', 'nohup', 'nice')),
@@ -328,7 +332,11 @@ describe('what an artifact must match', () => {
 
 describe('refusing before a write', () => {
   test('names the code the engine refuses with, then the reason', async () => {
-    const capability = ask(await projectOf({ installLimits: true }), DARWIN, false);
+    const capability = ask(
+      await projectOf({ installLimits: true, supervisor: 'launchd' }),
+      DARWIN,
+      false,
+    );
     expect(() => assertExecutionModelSupported(capability, 'sourceBuild')).toThrow(
       /^build-resource-enforcement-unsupported-platform: darwin has no cgroup resource manager/,
     );
@@ -469,7 +477,6 @@ describe('what a node states about itself when no project asks', () => {
       nodeBuildPolicy: 'declared',
       runtimeBySupervisor: {
         systemd: { memory: 'enforced' },
-        pm2: { memory: 'watched' },
       },
       sourceBuildBounds: { memory: 'enforced' },
       detachedDelivery: { status: 'supported' },

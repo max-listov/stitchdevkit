@@ -27,16 +27,15 @@ const LAUNCHD_ORDINARY_PATH = [
 
 /**
  * The node scope a release runs in, carried from the launcher into the job. launchd starts a job
- * with nothing of its caller's environment, so a release launched for a node rooted elsewhere, or
- * for another PM2 home, would read and write the account's own node state instead: measured on a
- * Mac, a staged node's release wrote the account's `deployment-roots.json`.
+ * with nothing of its caller's environment, so a release launched for a node rooted elsewhere
+ * would read and write the account's own node state instead: measured on a Mac, a staged node's
+ * release wrote the account's `deployment-roots.json`.
  */
-const LAUNCHD_CARRIED_ENVIRONMENT: readonly string[] = ['DEVKIT_NODE_ROOT', 'PM2_HOME'];
+const LAUNCHD_CARRIED_ENVIRONMENT: readonly string[] = ['DEVKIT_NODE_ROOT'];
 
 /**
  * What the job runs with: the home and bun the launcher resolved, a PATH that finds bun itself
- * (a Mac's bun lives in the account's `~/.bun/bin`) and Homebrew's `node` that `pm2` runs on,
- * and the node scope of the launcher.
+ * (a Mac's bun lives in the account's `~/.bun/bin`), and the node scope of the launcher.
  */
 export function launchdReleaseEnvironment(input: {
   home: string;

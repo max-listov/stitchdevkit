@@ -10,6 +10,7 @@ import {
 import { ReleaseVersionSchema } from '../../../../src/release-version.ts';
 import { syncDirectory } from '../../../../src/sync-directory.ts';
 import { NODE_DEV_STANDS_READ } from '../../node/dev-stands/contract.ts';
+import { NODE_TRAFFIC_SWITCH_READ } from '../../traffic-switch/node-report.ts';
 import {
   assignNodeIdentity,
   type NodeIdentity,
@@ -20,9 +21,7 @@ import {
   explainUnreadableHostAppsProfile,
   type HostAppsProfile,
   HostAppsProfileSchema,
-  hostAppsAdapters,
 } from '../profile.ts';
-import { catalogRequiresProfileAdoption } from '../profile-adoption.ts';
 import type { HostAppsInstallInput, HostAppsPaths } from './contract.ts';
 
 const PackageSchema = z.object({ version: ReleaseVersionSchema });
@@ -146,24 +145,6 @@ async function applyDeclaredRename(input: {
 }
 
 /**
- * A profile that hosts PM2 names where PM2 is.
- *
- * The installed `apps` is a compiled program, and it runs commands on a bounded path built from
- * its own directory and the system's: a PM2 that Bun or a version manager put in the operator's
- * home is not on it. On a Mac that made `apps logs` answer `inventory-unavailable` for a PM2 the
- * operator runs every day. The installing command still has the operator's PATH, so it records
- * the absolute path it finds there; a path the operator or an earlier install wrote is kept.
- */
-function withResolvedPm2(
-  profile: HostAppsProfile,
-  resolvePm2: () => string | null,
-): HostAppsProfile {
-  if (profile.pm2Command || !hostAppsAdapters(profile).includes('pm2')) return profile;
-  const found = resolvePm2();
-  return found && path.isAbsolute(found) ? { ...profile, pm2Command: found } : profile;
-}
-
-/**
  * The profile document of this install: what the operator wrote stays written.
  *
  * The profile has two authors. The installer owns identity and layout; the operator owns node
@@ -179,7 +160,6 @@ function withResolvedPm2(
 function assembleProfile(input: {
   installer: HostAppsInstallInput;
   preserved: HostAppsProfile | undefined;
-  adoptCatalogProfile: boolean;
   identity: NodeIdentity;
   platform: NodeJS.Platform;
   stateRoot: string;
@@ -201,23 +181,8 @@ function assembleProfile(input: {
     schema: 'host-apps-profile/v1',
     mode:
       installer.profileMode ??
-      (input.adoptCatalogProfile ? 'systemd' : undefined) ??
       preserved?.mode ??
-      (platform === 'darwin' ? 'pm2' : 'systemd'),
-    ...(input.adoptCatalogProfile
-      ? { adapters: ['systemd', 'pm2'] }
-      : installer.adapters
-        ? { adapters: [...installer.adapters] }
-        : {}),
-    ...(installer.pm2Command ? { pm2Command: installer.pm2Command } : {}),
-    ...(installer.observedPm2Scopes
-      ? {
-          observedScopes: {
-            ...preserved?.observedScopes,
-            pm2: [...installer.observedPm2Scopes],
-          },
-        }
-      : {}),
+      (platform === 'darwin' ? 'launchd' : 'systemd'),
     ...(installer.portQuarantineMs === undefined
       ? {}
       : { portQuarantineMs: installer.portQuarantineMs }),
@@ -226,9 +191,7 @@ function assembleProfile(input: {
     environment:
       installer.environment ??
       preserved?.environment ??
-      (platform === 'darwin' || installer.profileMode === 'pm2'
-        ? 'development'
-        : 'production'),
+      (platform === 'darwin' ? 'development' : 'production'),
     ...(installer.runtimeOwnerService
       ? { runtimeOwnerService: installer.runtimeOwnerService }
       : {}),
@@ -256,7 +219,6 @@ function assembleProfile(input: {
  */
 function nodeCapabilityIds(
   profile: HostAppsProfile,
-  adapters: readonly HostAppsProfile['mode'][],
   residentReadInstalled: boolean,
 ): string[] {
   return [
@@ -267,6 +229,7 @@ function nodeCapabilityIds(
           'resident-node-read',
           HOST_APPS_PRESENTATION_ASSET_READ,
           NODE_DEV_STANDS_READ,
+          NODE_TRAFFIC_SWITCH_READ,
           'node-release-live-log-read',
         ]
       : []),
@@ -274,8 +237,7 @@ function nodeCapabilityIds(
     ...(profile.consumerUpdateIssuer ? ['declared-consumer-update-authority'] : []),
     'host-apps-catalog',
     'node-release-observation',
-    ...(adapters.includes('systemd') ? ['systemd'] : []),
-    ...(adapters.includes('pm2') ? ['pm2'] : []),
+    profile.mode,
     ...((profile.observableWorktreeRoots ?? []).length > 0
       ? ['worktree-observation']
       : []),
@@ -312,12 +274,6 @@ export async function resolveInstalledProfile(input: {
 }): Promise<InstalledProfile> {
   const { installer, platform, paths, version } = input;
   const preserved = await readInstalledProfile(paths.profileFile);
-  const adoptCatalogProfile = await catalogRequiresProfileAdoption({
-    platform,
-    preserved,
-    requestedMode: installer.profileMode,
-    stateRoot: paths.stateRoot,
-  });
   const declaredNodeId = installer.nodeId ?? preserved?.nodeId;
   await applyDeclaredRename({
     stateRoot: paths.stateRoot,
@@ -332,19 +288,18 @@ export async function resolveInstalledProfile(input: {
     version,
     ...(installer.now ? { now: installer.now } : {}),
   });
-  const profile = withResolvedPm2(
-    assembleProfile({
-      installer,
-      preserved,
-      adoptCatalogProfile,
-      identity,
-      platform,
-      stateRoot: paths.stateRoot,
-    }),
-    installer.resolvePm2 ?? (() => Bun.which('pm2')),
-  );
-  if (platform === 'darwin' && profile.mode !== 'pm2') {
-    throw new Error('macOS apps installation supports only pm2 profile');
+  const profile = assembleProfile({
+    installer,
+    preserved,
+    identity,
+    platform,
+    stateRoot: paths.stateRoot,
+  });
+  if (platform === 'darwin' && profile.mode !== 'launchd') {
+    throw new Error('macOS apps installation supports only launchd profile');
+  }
+  if (platform !== 'darwin' && profile.mode !== 'systemd') {
+    throw new Error('Linux apps installation supports only systemd profile');
   }
   const residentReadInstalled =
     platform !== 'darwin' ||
@@ -353,10 +308,6 @@ export async function resolveInstalledProfile(input: {
     profile,
     identity,
     residentReadInstalled,
-    capabilityIds: nodeCapabilityIds(
-      profile,
-      hostAppsAdapters(profile),
-      residentReadInstalled,
-    ),
+    capabilityIds: nodeCapabilityIds(profile, residentReadInstalled),
   };
 }

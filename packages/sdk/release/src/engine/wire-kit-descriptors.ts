@@ -3,13 +3,15 @@ import path from 'node:path';
 import { execPath } from 'node:process';
 import type { ReleaseProject } from '../contract/project.ts';
 import type { ProjectIssueSink } from '../contract/project-validation-types.ts';
-import { validateProcessWireServices } from '../contract/project-validation-wire.ts';
+import {
+  validateProcessWireServices,
+  validateResolvedWireServices,
+} from '../contract/project-validation-wire.ts';
 import {
   type ResolvedWireKitService,
   resolveProcessWireKits,
   type WireServiceProcess,
 } from '../contract/wire-kit.ts';
-import { wireServiceRefusals } from '../contract/wire-service.ts';
 import {
   WIRE_KIT_OUT,
   WIRE_KIT_PROJECT_ID,
@@ -17,7 +19,7 @@ import {
 } from '../contract/wire-service-contract.ts';
 import { readWireDescriptor } from '../node/service/wire-service-fence.ts';
 
-/** Every process that serves a Wire service, under PM2 or in a managed systemd unit. */
+/** Every process that serves a Wire service in a managed systemd unit. */
 export function wireServiceProcesses(project: ReleaseProject): WireServiceProcess[] {
   const bindings = project.processSupervisor.runtimeBindings?.processes ?? {};
   return project.processes.flatMap((owner) => {
@@ -202,25 +204,9 @@ function assertResolvedWireServices(
     addIssue: (issue) => issues.push(`${issue.path.join('.')}: ${issue.message}`),
   };
   if (project.processSupervisor.runtimeBindings?.kind === 'systemd') {
-    const ids = new Set<string>();
-    for (const [index, owner] of project.processes.entries()) {
-      const services = resolved.get(owner.name) ?? [];
-      for (const refusal of wireServiceRefusals({ services, outputs: owner.outputs }))
-        sink.addIssue({
-          code: 'custom',
-          path: ['processes', index, ...refusal.path],
-          message: refusal.message,
-        });
-      for (const service of services) {
-        if (ids.has(service.id))
-          sink.addIssue({
-            code: 'custom',
-            path: ['processes', index, 'wireServices'],
-            message: `wire service ${service.id} has more than one process owner`,
-          });
-        ids.add(service.id);
-      }
-    }
-  } else validateProcessWireServices(project, sink, (owner) => resolved.get(owner.name));
+    validateResolvedWireServices(project, sink, (owner) => resolved.get(owner.name));
+  } else {
+    validateProcessWireServices(project, sink, (owner) => resolved.get(owner.name));
+  }
   if (issues.length > 0) throw new Error(`wire-service-refused: ${issues.join('; ')}`);
 }

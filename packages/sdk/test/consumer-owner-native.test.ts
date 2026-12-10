@@ -85,7 +85,7 @@ test('native controller ignores a forged Bun in consumer PATH and launches the i
   expect(completed.code, JSON.stringify(completed)).toBe(0);
   expect(JSON.parse(completed.stdout).followThrough.status).toBe('completed');
   expect(JSON.parse(completed.stdout).result.verification.nextCommands).toEqual([
-    "bun --no-install './node_modules/.bin/devkit-verify' .",
+    "bun --no-install './node_modules/.bin/devkit' verify .",
   ]);
   expect(
     await Bun.file(

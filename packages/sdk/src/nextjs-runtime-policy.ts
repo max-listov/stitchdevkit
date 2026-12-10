@@ -1,10 +1,6 @@
 import { z } from 'zod';
 import type { DoctorCheck } from './doctor-schema.ts';
-
-const NextjsStopExitPolicySchema = z.strictObject({
-  kind: z.string(),
-  codes: z.array(z.number().int()),
-});
+import { normalizePosixPath } from './posix-path.ts';
 
 export const NextjsRuntimeProcessSubjectSchema = z.strictObject({
   name: z.string().min(1),
@@ -14,7 +10,6 @@ export const NextjsRuntimeProcessSubjectSchema = z.strictObject({
   args: z.array(z.string()).optional(),
   outputs: z.array(z.string()),
   runtimeStatePaths: z.array(z.string()),
-  stopExitPolicy: NextjsStopExitPolicySchema.optional(),
 });
 
 const NextjsRuntimePolicySubjectSchema = z.strictObject({
@@ -24,7 +19,7 @@ const NextjsRuntimePolicySubjectSchema = z.strictObject({
 export type NextjsRuntimePolicySubject = z.infer<typeof NextjsRuntimePolicySubjectSchema>;
 
 const NextjsRuntimeFindingSchema = z.strictObject({
-  code: z.enum(['missing-route-cache-runtime-state', 'missing-bun-stop-exit-policy']),
+  code: z.enum(['missing-route-cache-runtime-state']),
   processName: z.string().min(1),
   detail: z.string().min(1),
 });
@@ -38,22 +33,11 @@ const NextjsRuntimePolicyVerdictSchema = z.strictObject({
 });
 export type NextjsRuntimePolicyVerdict = z.infer<typeof NextjsRuntimePolicyVerdictSchema>;
 
-function normalizePath(value: string): string {
-  const posix = value.replaceAll('\\', '/');
-  const absolute = posix.startsWith('/');
-  const segments: string[] = [];
-  for (const part of posix.split('/')) {
-    if (part === '' || part === '.') continue;
-    if (part === '..') {
-      if (segments.length > 0 && segments[segments.length - 1] !== '..') segments.pop();
-      else if (!absolute) segments.push('..');
-    } else {
-      segments.push(part);
-    }
-  }
-  const joined = segments.join('/');
-  if (!joined) return absolute ? '/' : '.';
-  return absolute ? `/${joined}` : joined;
+function normalizeComparablePath(value: string): string {
+  const normalized = normalizePosixPath(value.replaceAll('\\', '/'));
+  return normalized.length > 1 && normalized.endsWith('/')
+    ? normalized.slice(0, -1)
+    : normalized;
 }
 
 export function isNextjsBinaryPath(normalizedPath: string): boolean {
@@ -67,13 +51,9 @@ function isBunBinaryPath(normalizedPath: string): boolean {
 }
 
 /**
- * Inspects declared processes for Next.js runtime contract gaps that can deadlock future PM2
- * releases:
+ * Inspects declared processes for Next.js runtime contract gaps:
  * - missing `<.next>/server/route-cache` in `runtimeStatePaths` (Next.js writes route cache
- *   entries there at runtime, mutating the sealed `.next` output digest);
- * - missing `stopExitPolicy: { kind: 'signal-exit-code', codes: [130, 143] }` when running
- *   Next.js under PM2 with `bun --bun` (`bun --bun next start` exits 130 on SIGINT / 143 on
- *   SIGTERM).
+ *   entries there at runtime, mutating the sealed `.next` output digest).
  */
 export function inspectNextjsRuntimePolicy(
   input: NextjsRuntimePolicySubject,
@@ -82,16 +62,16 @@ export function inspectNextjsRuntimePolicy(
   const matchedProcesses: string[] = [];
   const findings: NextjsRuntimeFinding[] = [];
   for (const process of subject.processes) {
-    const normalizedOutputs = process.outputs.map(normalizePath);
+    const normalizedOutputs = process.outputs.map(normalizeComparablePath);
     const nextOutputs = normalizedOutputs.filter(
       (output) => output === '.next' || output.endsWith('/.next'),
     );
-    const normalizedExecutable = normalizePath(process.executable);
+    const normalizedExecutable = normalizeComparablePath(process.executable);
     const args = process.args ?? [];
     const interpreterArgs = process.interpreterArgs ?? [];
     const interpreterIsBun =
       typeof process.interpreter === 'string' &&
-      isBunBinaryPath(normalizePath(process.interpreter));
+      isBunBinaryPath(normalizeComparablePath(process.interpreter));
     const runsUnderBunFlag =
       (interpreterIsBun && interpreterArgs.includes('--bun')) ||
       (isBunBinaryPath(normalizedExecutable) && args.includes('--bun'));
@@ -103,7 +83,7 @@ export function inspectNextjsRuntimePolicy(
     if (nextOutputs.length === 0 && !isNextByCommand) continue;
     matchedProcesses.push(process.name);
 
-    const normalizedStatePaths = process.runtimeStatePaths.map(normalizePath);
+    const normalizedStatePaths = process.runtimeStatePaths.map(normalizeComparablePath);
     for (const nextOutput of nextOutputs) {
       const expectedRouteCache = `${nextOutput}/server/route-cache`;
       const covered = normalizedStatePaths.some(
@@ -116,20 +96,6 @@ export function inspectNextjsRuntimePolicy(
           code: 'missing-route-cache-runtime-state',
           processName: process.name,
           detail: `process ${process.name} serves Next.js output ${nextOutput} without ${expectedRouteCache} in runtimeStatePaths (Next.js writes route cache entries there at runtime, mutating the sealed output digest)`,
-        });
-      }
-    }
-
-    if (subject.supervisorId === 'pm2' && runsUnderBunFlag) {
-      const codes =
-        process.stopExitPolicy?.kind === 'signal-exit-code'
-          ? process.stopExitPolicy.codes
-          : [];
-      if (!codes.includes(130) || !codes.includes(143)) {
-        findings.push({
-          code: 'missing-bun-stop-exit-policy',
-          processName: process.name,
-          detail: `process ${process.name} runs Next.js under PM2 with bun --bun without stopExitPolicy: { kind: 'signal-exit-code', codes: [130, 143] } (bun --bun next start exits 130 on SIGINT / 143 on SIGTERM)`,
         });
       }
     }

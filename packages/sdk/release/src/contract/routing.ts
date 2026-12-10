@@ -1,10 +1,14 @@
 import { z } from 'zod';
 import { ReleaseObservationIdentitySchema } from './observation.ts';
+import {
+  EnvironmentNameSchema,
+  KebabIdentifierSchema,
+  PortSchema,
+} from './primitives.ts';
 import { DeploymentRouteLoggingPolicySchema } from './route-logging.ts';
 import { RoutePathPrefixSchema } from './route-path-prefix.ts';
 import { StaticServingSchema } from './static-site-contract.ts';
 
-const IdentifierSchema = z.string().regex(/^[a-z0-9-]+$/);
 const DomainSchema = z.string().regex(/^(?:\*\.)?[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$/);
 const LoopbackUrlSchema = z.url().refine((value) => {
   const url = new URL(value);
@@ -32,7 +36,7 @@ const CanonicalDomainsSchema = z
   });
 
 const ListenersSchema = z
-  .array(z.strictObject({ port: z.number().int().min(1).max(65_535), tls: z.boolean() }))
+  .array(z.strictObject({ port: PortSchema, tls: z.boolean() }))
   .min(1);
 
 /** Where a route is reachable from, which is a property of the node's tree. */
@@ -79,8 +83,8 @@ export type RouteTlsDeclaration = z.infer<typeof RouteTlsDeclarationSchema>;
  * reader holding a working configuration that stopped being accepted.
  */
 export const DeploymentRouteRoleSchema = z.strictObject({
-  id: IdentifierSchema,
-  targetId: IdentifierSchema,
+  id: KebabIdentifierSchema,
+  targetId: KebabIdentifierSchema,
   logging: DeploymentRouteLoggingPolicySchema.optional(),
   /** The prefix this role owns. One origin per application is the default. */
   pathPrefix: RoutePathPrefixSchema.default('/'),
@@ -130,8 +134,8 @@ export type DeploymentRouteRole = z.infer<typeof DeploymentRouteRoleSchema>;
  */
 export const RuntimeRouteSchema = z
   .strictObject({
-    id: IdentifierSchema,
-    targetId: IdentifierSchema,
+    id: KebabIdentifierSchema,
+    targetId: KebabIdentifierSchema,
     logging: DeploymentRouteLoggingPolicySchema.optional(),
     pathPrefix: RoutePathPrefixSchema.default('/'),
     exposure: RouteExposureSchema.nullable().default(null),
@@ -154,10 +158,7 @@ export const RuntimeRouteSchema = z
      * role is listening on, and rendering the declared one instead is how a
      * fragment came to point somewhere nothing answers.
      */
-    upstreamPortEnvironmentName: z
-      .string()
-      .regex(/^[A-Z][A-Z0-9_]*$/)
-      .optional(),
+    upstreamPortEnvironmentName: EnvironmentNameSchema.optional(),
   })
   .superRefine((route, context) => {
     if ((route.upstream === undefined) === (route.serving === undefined))

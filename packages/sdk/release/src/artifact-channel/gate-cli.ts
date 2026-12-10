@@ -2,29 +2,50 @@
 
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { z } from 'zod';
 import { loadOnDemand } from '../../../src/load-on-demand.ts';
 import { parseReleaseArtifactChannel, type ReleaseArtifactChannel } from './contract.ts';
 import { runArtifactPublicationGate } from './gate.ts';
 
-const USAGE = 'Usage: devkit-artifact-gate <module> [--channel <id>] [--cwd <dir>]';
+const USAGE =
+  'Usage: devkit artifact-gate <module> [--channel <id>] [--cwd <dir>] [--json]';
+
+export const DevkitArtifactGateOutputSchema = z.strictObject({
+  schema: z.literal('devkit-artifact-gate/v1'),
+  ok: z.boolean(),
+  channels: z.array(
+    z.strictObject({
+      channel: z.string().min(1),
+      ok: z.boolean(),
+      reason: z.string().min(1).optional(),
+    }),
+  ),
+});
+export type DevkitArtifactGateOutput = z.infer<typeof DevkitArtifactGateOutputSchema>;
 
 interface ParsedCliArguments {
   readonly help: boolean;
   readonly modulePath: string;
   readonly channelIds: readonly string[];
   readonly cwd: string;
+  readonly json: boolean;
 }
 
 function parseArguments(args: readonly string[]): ParsedCliArguments {
   let modulePath: string | undefined;
   const channelIds: string[] = [];
   let cwd = process.cwd();
+  let json = false;
 
   for (let index = 0; index < args.length; index += 1) {
     const arg = args[index];
     if (arg === undefined) continue;
     if (arg === '--help' || arg === '-h') {
-      return { help: true, modulePath: '', channelIds: [], cwd };
+      return { help: true, modulePath: '', channelIds: [], cwd, json: false };
+    }
+    if (arg === '--json') {
+      json = true;
+      continue;
     }
     if (arg === '--channel') {
       const value = args[index + 1];
@@ -57,7 +78,7 @@ function parseArguments(args: readonly string[]): ParsedCliArguments {
     throw new Error(`Missing channel module path\n${USAGE}`);
   }
 
-  return { help: false, modulePath, channelIds, cwd };
+  return { help: false, modulePath, channelIds, cwd, json };
 }
 
 function normalizeExportedChannels(
@@ -143,9 +164,26 @@ export async function runArtifactGateCli(
 
     const result = await runArtifactPublicationGate(selected, {
       repositoryRoot: parsed.cwd,
-      stdout: output.stdout,
+      stdout: parsed.json ? output.stderr : output.stdout,
       stderr: output.stderr,
     });
+    if (parsed.json) {
+      output.stdout(
+        JSON.stringify(
+          DevkitArtifactGateOutputSchema.parse({
+            schema: 'devkit-artifact-gate/v1',
+            ok: result.ok,
+            channels: result.channels.map((entry) => ({
+              channel: entry.id,
+              ok: entry.ok,
+              ...(entry.message ? { reason: entry.message } : {}),
+            })),
+          }),
+          null,
+          2,
+        ),
+      );
+    }
     return result.ok ? 0 : 1;
   } catch (error) {
     output.stderr(error instanceof Error ? error.message : String(error));

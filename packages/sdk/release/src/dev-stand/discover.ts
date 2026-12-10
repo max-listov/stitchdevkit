@@ -1,23 +1,22 @@
 import { readFile, realpath } from 'node:fs/promises';
 import path from 'node:path';
-import { pathToFileURL } from 'node:url';
 import { z } from 'zod';
 import { devkitVersion } from '../../../src/devkit-version.ts';
 import { statOrNull } from '../../../src/fs-presence.ts';
-import { loadOnDemand } from '../../../src/load-on-demand.ts';
+import { nodeTargetRoot } from '../../../src/node-target-root.ts';
 import { devkitPackageRoot } from '../../../src/package-root.ts';
 import {
   compareSemanticVersions,
   SemanticVersionSchema,
 } from '../../../src/semantic-version.ts';
+import type { ReleaseObservationIdentity } from '../contract/observation.ts';
 import {
   type DevStandDeclaration,
   DevStandDeclarationSchema,
-  type DevStandRefusalCode,
-  DevStandRefusalCodeSchema,
   DevStandRunnerRefusal,
   formatDevStandZodIssues,
 } from './contract.ts';
+import { devStandFromApp, isAppDeclarationCandidate } from './from-app.ts';
 import {
   loadDevStandModuleViaBunSubprocess,
   resolveBunForDeclarationLoader,
@@ -25,6 +24,7 @@ import {
 
 const DEV_STAND_CONFIG_CANDIDATES: readonly string[] = [
   'devkit.dev.ts',
+  'devkit.config.ts',
   'scripts/dev/stand-config.ts',
   'scripts/dev/dev-stand.ts',
 ];
@@ -38,6 +38,9 @@ interface DiscoveredDevStandConfig {
 
 interface LoadedDevStandDeclaration extends DiscoveredDevStandConfig {
   declaration: DevStandDeclaration;
+  fromApp?: boolean;
+  developmentIdentity?: ReleaseObservationIdentity;
+  issuedPorts?: Record<string, number>;
 }
 
 async function resolveProjectRootForExplicitConfig(configFile: string): Promise<string> {
@@ -47,7 +50,10 @@ async function resolveProjectRootForExplicitConfig(configFile: string): Promise<
       return path.dirname(path.dirname(path.dirname(configFile)));
     }
   }
-  if (path.basename(configFile) === 'devkit.dev.ts') {
+  if (
+    path.basename(configFile) === 'devkit.dev.ts' ||
+    path.basename(configFile) === 'devkit.config.ts'
+  ) {
     return path.dirname(configFile);
   }
   for (let directory = path.dirname(configFile); ; directory = path.dirname(directory)) {
@@ -137,26 +143,9 @@ async function verifyDevStandDevkitMatch(input: {
   );
 }
 
-function extractDeclarationExport(loaded: unknown): unknown {
-  if (typeof loaded !== 'object' || loaded === null) return undefined;
-  if ('default' in loaded && loaded.default !== undefined) return loaded.default;
-  if ('devStand' in loaded && loaded.devStand !== undefined) return loaded.devStand;
-  return undefined;
-}
-
 function isCompiledHostSurface(packageRoot?: string): boolean {
   const root = packageRoot ?? devkitPackageRoot;
   return import.meta.url.includes('$bunfs') || root.includes('$bunfs');
-}
-
-function readForeignDevStandRefusal(
-  error: unknown,
-): { code: DevStandRefusalCode; error: Error } | null {
-  if (!(error instanceof Error) || error.name !== 'DevStandRunnerRefusal') return null;
-  if (!('code' in error) || typeof error.code !== 'string') return null;
-  const parsed = DevStandRefusalCodeSchema.safeParse(error.code);
-  if (!parsed.success) return null;
-  return { code: parsed.data, error };
 }
 
 async function readInstalledDevkitVersion(configFile: string): Promise<string | null> {
@@ -175,15 +164,23 @@ async function readInstalledDevkitVersion(configFile: string): Promise<string | 
   }
 }
 
-/** Discover, verify DevKit installation alignment, dynamically load, and validate `devkit.dev.ts`. */
+/**
+ * Discover, verify DevKit installation alignment, evaluate and validate `devkit.dev.ts`.
+ *
+ * The declaration is evaluated in a bounded `bun` subprocess on every surface, the compiled host
+ * binary and a project's own `node_modules/.bin/devkit-dev` alike: its imports resolve from the
+ * repository's `node_modules`, and whatever it prints while it is evaluated stays out of this
+ * process's standard output, which `--json` hands to a machine reader.
+ */
 export async function loadDevStandDeclaration(input: {
   cwd: string;
   configPath?: string;
   bunPath?: string;
   policyDir?: string;
+  stateRoot?: string;
+  persistReservations?: boolean;
   skipDevkitCheck?: boolean;
   hostSurface?: boolean;
-  subprocessLoader?: boolean;
   packageRoot?: string;
   version?: string;
 }): Promise<LoadedDevStandDeclaration> {
@@ -191,8 +188,7 @@ export async function loadDevStandDeclaration(input: {
     cwd: input.cwd,
     ...(input.configPath !== undefined ? { configPath: input.configPath } : {}),
   });
-  const compiledHost = isCompiledHostSurface(input.packageRoot);
-  const hostSurface = input.hostSurface ?? compiledHost;
+  const hostSurface = input.hostSurface ?? isCompiledHostSurface(input.packageRoot);
   if (!input.skipDevkitCheck && !hostSurface) {
     await verifyDevStandDevkitMatch({
       configFile: discovered.configFile,
@@ -201,46 +197,44 @@ export async function loadDevStandDeclaration(input: {
     });
   }
 
-  let candidate: unknown;
-  if (input.subprocessLoader ?? compiledHost) {
-    const bunExecutable = await resolveBunForDeclarationLoader({
-      ...(input.bunPath !== undefined ? { bunPath: input.bunPath } : {}),
-      ...(input.policyDir !== undefined ? { policyDir: input.policyDir } : {}),
-    });
-    const evaluated = await loadDevStandModuleViaBunSubprocess({
-      projectRoot: discovered.projectRoot,
-      configFile: discovered.configFile,
-      bunExecutable,
-    });
-    candidate = evaluated.found ? evaluated.candidate : undefined;
-  } else {
-    let loaded: unknown;
-    try {
-      loaded = await loadOnDemand(
-        () => import(pathToFileURL(discovered.configFile).href),
-      );
-    } catch (error) {
-      if (error instanceof DevStandRunnerRefusal) throw error;
-      const foreign = readForeignDevStandRefusal(error);
-      if (foreign !== null) {
-        throw new DevStandRunnerRefusal(foreign.code, foreign.error.message, {
-          cause: foreign.error,
-          preserveMessage: true,
-        });
-      }
-      throw new DevStandRunnerRefusal(
-        'dev-stand-declaration-invalid',
-        `failed to load ${discovered.configFile}: ${error instanceof Error ? error.message : String(error)}`,
-        { cause: error },
-      );
-    }
-    candidate = extractDeclarationExport(loaded);
-  }
+  const bunExecutable = await resolveBunForDeclarationLoader({
+    ...(input.bunPath !== undefined ? { bunPath: input.bunPath } : {}),
+    ...(input.policyDir !== undefined ? { policyDir: input.policyDir } : {}),
+  });
+  const evaluated = await loadDevStandModuleViaBunSubprocess({
+    projectRoot: discovered.projectRoot,
+    configFile: discovered.configFile,
+    bunExecutable,
+  });
+  const candidate = evaluated.found ? evaluated.candidate : undefined;
   if (candidate === undefined) {
     throw new DevStandRunnerRefusal(
       'dev-stand-declaration-invalid',
-      `${discovered.configFile} must export default (or named devStand) created with defineDevStand(...)`,
+      `${discovered.configFile} must export default created with defineApp(...) or defineDevStand(...) (or named devStand)`,
     );
+  }
+  if (isAppDeclarationCandidate(candidate)) {
+    const root = nodeTargetRoot({});
+    const defaultPolicyDir =
+      root === '/' ? '/etc/stitchdevkit' : path.join(root, 'etc/stitchdevkit');
+    const defaultStateRoot =
+      root === '/'
+        ? '/var/lib/stitchdevkit/apps'
+        : path.join(root, 'var/lib/stitchdevkit/apps');
+    const derived = await devStandFromApp({
+      candidate,
+      projectRoot: discovered.projectRoot,
+      policyDir: input.policyDir ?? defaultPolicyDir,
+      stateRoot: input.stateRoot ?? defaultStateRoot,
+      persistReservations: input.persistReservations ?? false,
+    });
+    return {
+      ...discovered,
+      declaration: derived.declaration,
+      fromApp: true,
+      developmentIdentity: derived.identity,
+      issuedPorts: derived.issuedPorts,
+    };
   }
   const parsed = DevStandDeclarationSchema.safeParse(candidate);
   if (!parsed.success) {

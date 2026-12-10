@@ -2,9 +2,15 @@ import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { commandText, runFiniteCommand } from 'stitchdevkit';
 import { z } from 'zod';
+import { sha256Hex } from '../packages/sdk/src/canonical-json.ts';
+import {
+  type LastWholeGate,
+  readLastWholeGate,
+} from '../packages/sdk/src/gate-freshness-base.ts';
 
 /**
- * Which tests a gate run owes, decided from what changed since the last release.
+ * Which tests a gate run owes, decided from what changed since the last whole green run of the
+ * checkout, or since the last release where none is recorded.
  *
  * A release ran every test of the repository, whatever it changed: twelve minutes of gates for a
  * patch of two files, and twelve more after a red run. Measured over eight consecutive releases,
@@ -13,9 +19,15 @@ import { z } from 'zod';
  * version runs them all: every test of the repository is proven whole at each minor version, and
  * between two of them a test is run when a file it reads has changed since the release before.
  *
- * The selection is refused, and the run is whole, wherever it could not be trusted: no release to
- * compare with, a new minor or major version, a changed file no rule here can place, a change to
- * the gate machinery itself, a manifest or lockfile that changed more than its version. A test
+ * A working run counts from the last whole green run of this checkout (its receipt,
+ * `gate-freshness-base.ts`): that run proved every test on the files it names, so a tree edited for
+ * many runs without a release owes only what its edits since that run reach. A release counts from
+ * its tag (`DEVKIT_GATE_SELECTION=release`), and there a new minor version runs every test.
+ *
+ * The selection is refused, and the run is whole, wherever it could not be trusted: a recorded base
+ * that cannot be trusted (another checkout's, a format this version does not read, unreadable), no
+ * base at all, a release of a new minor or major version, a changed file no rule here can place, a
+ * change to the gate machinery itself, a manifest or lockfile that changed more than its version. A test
  * reads a file either by importing it or by naming it, so a changed file nothing imports selects
  * the tests that name it; a document nothing names is judged by the documentation stages, which
  * always run; anything else nothing names makes the run whole.
@@ -25,7 +37,17 @@ export const GateSelectionSchema = z.discriminatedUnion('mode', [
   z.object({
     mode: z.literal('selective'),
     reason: z.string().min(1),
+    /** What the change is counted from, as the lines of a run name it. */
     base: z.string().min(1),
+    source: z.discriminatedUnion('kind', [
+      z.object({ kind: z.literal('release-tag'), tag: z.string().min(1) }),
+      z.object({
+        kind: z.literal('last-whole-run'),
+        receiptPath: z.string().min(1),
+        recordedAt: z.string().min(1),
+        worktreeFingerprint: z.string().min(1),
+      }),
+    ]),
     changed: z.array(z.string()),
     /** Test files of the suite, repository-relative. */
     suite: z.array(z.string()),
@@ -41,7 +63,10 @@ export type GateSelection = z.infer<typeof GateSelectionSchema>;
 
 /** Where a gate run tells its stages what they owe; absent means everything. */
 export const GATE_SELECTION_FILE_ENVIRONMENT = 'DEVKIT_GATE_SELECTION_FILE';
-/** `full` makes the run whole whatever changed. */
+/**
+ * `full` makes the run whole whatever changed; `release` counts from the newest release tag, as the
+ * gate a release runs does, so a new minor version is whole there.
+ */
 export const GATE_SELECTION_ENVIRONMENT = 'DEVKIT_GATE_SELECTION';
 
 export interface GateSelectionRules {
@@ -58,6 +83,11 @@ export interface GateSelectionRules {
   versioned: readonly string[];
   nativeLane: readonly string[];
   installedLane: readonly string[];
+  /**
+   * Trees in another language that one TypeScript file builds or reads as a whole: a change under
+   * `prefix` is a change to `readBy`, so the tests that reach that file are the ones it owes.
+   */
+  sourceTrees?: ReadonlyArray<{ prefix: string; readBy: string }>;
 }
 
 async function git(cwd: string, args: string[]): Promise<string | null> {
@@ -74,7 +104,7 @@ async function git(cwd: string, args: string[]): Promise<string | null> {
 
 const VERSION_LINE = /^[+-]\s*"version": "\d+\.\d+\.\d+",?$/;
 
-/** Whether the file differs from the base in its version lines alone. */
+/** Whether the file differs from the commit `base` in its version lines alone. */
 async function versionOnly(root: string, base: string, file: string): Promise<boolean> {
   const diff = await git(root, ['diff', '-U0', base, '--', file]);
   if (diff === null) return false;
@@ -176,40 +206,137 @@ function referencesFileByPath(reader: string, source: string, target: string): b
   return false;
 }
 
-/**
- * Decide what a gate run of the tree owes of the tree at `root`: its working files against the newest
- * release tag HEAD descends from.
- */
-export async function resolveGateSelection(input: {
-  root: string;
-  rules: GateSelectionRules;
-  environment?: Readonly<Record<string, string | undefined>>;
-}): Promise<GateSelection> {
-  const { root, rules } = input;
-  const full = (reason: string): GateSelection => ({ mode: 'full', reason });
-  if ((input.environment ?? Bun.env)[GATE_SELECTION_ENVIRONMENT] === 'full')
-    return full(`${GATE_SELECTION_ENVIRONMENT}=full asks for the whole run`);
-  const base = (
+/** The newest release tag HEAD descends from, with the versions it and the tree declare. */
+export async function releaseComparison(
+  root: string,
+): Promise<{ tag: string; newMinor: boolean } | { refusal: string }> {
+  const tag = (
     await git(root, ['describe', '--tags', '--abbrev=0', '--match', 'v[0-9]*', 'HEAD'])
   )?.trim();
-  if (!base) return full('no release tag to compare with');
-  const released = parseVersion(base);
+  if (!tag) return { refusal: 'no release tag to compare with' };
+  const released = parseVersion(tag);
   const declared = parseVersion(
     z
       .object({ version: z.string() })
       .parse(JSON.parse(await readFile(path.join(root, 'package.json'), 'utf8'))).version,
   );
   if (!released || !declared)
-    return full(`the version of ${base} or of the tree is unreadable`);
-  if (released[0] !== declared[0] || released[1] !== declared[1])
-    return full(`a new minor version is proven whole (${base} was the last release)`);
-  const tracked = await git(root, ['diff', '--name-only', '-z', base]);
+    return { refusal: `the version of ${tag} or of the tree is unreadable` };
+  return {
+    tag,
+    newMinor: released[0] !== declared[0] || released[1] !== declared[1],
+  };
+}
+
+/** What a selection counts from: the files changed since it, and how to read a manifest as it was. */
+interface SelectionBase {
+  label: string;
+  source: Extract<GateSelection, { mode: 'selective' }>['source'];
+  changed: readonly string[];
+  versionOnly: (file: string) => Promise<boolean>;
+}
+
+/** The base of a working run, or the refusal that makes the run whole, or `null` for none recorded. */
+async function lastWholeRunBase(
+  root: string,
+  lastWhole: LastWholeGate,
+): Promise<SelectionBase | { refusal: string } | null> {
+  if (lastWhole.status === 'none') return null;
+  if (lastWhole.status === 'refused')
+    return {
+      refusal: `the last whole green run is not a base: ${lastWhole.reason} (${lastWhole.receiptPath})`,
+    };
+  const { headCommit, files } = lastWhole;
+  return {
+    label: `the last whole green run (${lastWhole.recordedAt})`,
+    source: {
+      kind: 'last-whole-run',
+      receiptPath: lastWhole.receiptPath,
+      recordedAt: lastWhole.recordedAt,
+      worktreeFingerprint: lastWhole.worktreeFingerprint,
+    },
+    changed: lastWhole.changed,
+    /* The base names content, not a commit: its commit counts only where it held that content. */
+    versionOnly: async (file) => {
+      const proved = files[file];
+      if (headCommit === null || proved === undefined) return false;
+      const then = await git(root, ['show', `${headCommit}:${file}`]);
+      return (
+        then !== null &&
+        sha256Hex(then) === proved.sha256 &&
+        (await versionOnly(root, headCommit, file))
+      );
+    },
+  };
+}
+
+/** The release tag as the base, or the refusal that makes the run whole. */
+async function releaseTagBase(
+  root: string,
+  asRelease: boolean,
+  unrecorded: string | null,
+): Promise<SelectionBase | { refusal: string }> {
+  const since = unrecorded === null ? '' : `; ${unrecorded}`;
+  const release = await releaseComparison(root);
+  if ('refusal' in release) return { refusal: `${release.refusal}${since}` };
+  const { tag } = release;
+  if (release.newMinor)
+    return {
+      refusal: `a new minor version is proven whole (${tag} was the last release)${asRelease ? '' : since}`,
+    };
+  const tracked = await git(root, ['diff', '--name-only', '-z', tag]);
   const untracked = await git(root, ['ls-files', '--others', '--exclude-standard', '-z']);
   if (tracked === null || untracked === null)
-    return full(`the changes since ${base} could not be read`);
-  const changed = [
-    ...new Set(`${tracked}${untracked}`.split('\0').filter(Boolean)),
-  ].sort();
+    return { refusal: `the changes since ${tag} could not be read` };
+  return {
+    label: tag,
+    source: { kind: 'release-tag', tag },
+    changed: [...new Set(`${tracked}${untracked}`.split('\0').filter(Boolean))].sort(),
+    versionOnly: (file) => versionOnly(root, tag, file),
+  };
+}
+
+/**
+ * Decide what a gate run of the tree owes of the tree at `root`: its working files against the last
+ * whole green run of the checkout, or against the newest release tag HEAD descends from when none
+ * is recorded or the run is a release's.
+ */
+export async function resolveGateSelection(input: {
+  root: string;
+  rules: GateSelectionRules;
+  environment?: Readonly<Record<string, string | undefined>>;
+  /** The last whole green run; a test names its own store through `environment` instead. */
+  lastWholeGate?: (root: string) => Promise<LastWholeGate>;
+}): Promise<GateSelection> {
+  const { root, rules } = input;
+  const environment = input.environment ?? Bun.env;
+  const full = (reason: string): GateSelection => ({ mode: 'full', reason });
+  const asked = environment[GATE_SELECTION_ENVIRONMENT];
+  if (asked === 'full')
+    return full(`${GATE_SELECTION_ENVIRONMENT}=full asks for the whole run`);
+  const asRelease = asked === 'release';
+  let unrecorded: string | null = null;
+  let base: SelectionBase | { refusal: string } | null = null;
+  if (!asRelease) {
+    const lastWhole = await (
+      input.lastWholeGate ?? ((at) => readLastWholeGate({ root: at, environment }))
+    )(root);
+    if (lastWhole.status === 'none') unrecorded = lastWhole.reason;
+    base = await lastWholeRunBase(root, lastWhole);
+  }
+  base ??= await releaseTagBase(root, asRelease, unrecorded);
+  if ('refusal' in base) return full(base.refusal);
+  return selectFrom(root, rules, base);
+}
+
+/** The tests owed by what changed since `base`, or the reason the run is whole. */
+async function selectFrom(
+  root: string,
+  rules: GateSelectionRules,
+  base: SelectionBase,
+): Promise<GateSelection> {
+  const full = (reason: string): GateSelection => ({ mode: 'full', reason });
+  const { changed } = base;
   let graph: ImportGraph;
   try {
     graph = await readImportGraph(root, rules);
@@ -224,7 +351,7 @@ export async function resolveGateSelection(input: {
   const trackedChanges: Array<{ file: string; targets: Set<string> }> = [];
   for (const file of changed) {
     if (rules.versioned.includes(file)) {
-      if (await versionOnly(root, base, file)) continue;
+      if (await base.versionOnly(file)) continue;
       return full(`${file} changed in more than its version`);
     }
     const targets = new Set<string>();
@@ -236,6 +363,8 @@ export async function resolveGateSelection(input: {
       }
     } else {
       if (graph.files.has(file) || imported.has(file)) targets.add(file);
+      for (const tree of rules.sourceTrees ?? [])
+        if (file.startsWith(tree.prefix)) targets.add(tree.readBy);
       for (const [reader, source] of graph.text) {
         if (referencesFileByPath(reader, source, file)) targets.add(reader);
       }
@@ -278,9 +407,10 @@ export async function resolveGateSelection(input: {
   const selected = new Set(suite);
   return {
     mode: 'selective',
-    reason: `${changed.length} file(s) changed since ${base}`,
-    base,
-    changed,
+    reason: `${changed.length} file(s) changed since ${base.label}`,
+    base: base.label,
+    source: base.source,
+    changed: [...changed],
     suite,
     total: tests.length,
     native: rules.nativeLane.filter((file) => selected.has(file)),
@@ -302,5 +432,5 @@ export async function readGateSelection(
 export function describeGateSelection(scope: GateSelection): string {
   return scope.mode === 'full'
     ? `→ gate selection: every test — ${scope.reason}`
-    : `→ gate selection: ${scope.suite.length} test file(s), ${scope.native.length} of the native lane, ${scope.lane.length} of the installed lane — ${scope.reason}; a minor version runs them all`;
+    : `→ gate selection: ${scope.suite.length} test file(s), ${scope.native.length} of the native lane, ${scope.lane.length} of the installed lane — ${scope.reason}; ${scope.source.kind === 'release-tag' ? 'a minor version runs them all' : 'a release of a new minor version runs them all'}`;
 }

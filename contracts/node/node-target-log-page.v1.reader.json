@@ -1,0 +1,170 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "node-target-log-page/v1",
+  "type": "object",
+  "properties": {
+    "schema": {
+      "const": "node-target-log-page/v1"
+    },
+    "status": {
+      "type": "string",
+      "enum": ["lines", "idle", "gap", "not-found"]
+    },
+    "unit": {
+      "anyOf": [
+        {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "namespace": {
+      "anyOf": [
+        {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "lines": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "cursor": {
+            "type": "string",
+            "pattern": "^tl1_[A-Za-z0-9_-]{8,1024}$"
+          },
+          "at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 20
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "stream": {
+            "type": "string",
+            "minLength": 1,
+            "x-devkit-open-enum": ["stdout", "stderr", "journal", "unknown"]
+          },
+          "priority": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 7
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "pid": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "message": {
+            "type": "string"
+          },
+          "truncated": {
+            "type": "boolean"
+          }
+        },
+        "required": ["at", "cursor", "message", "pid", "priority", "stream", "truncated"],
+        "additionalProperties": true
+      }
+    },
+    "olderCursor": {
+      "anyOf": [
+        {
+          "type": "string",
+          "pattern": "^tl1_[A-Za-z0-9_-]{8,1024}$"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "newerCursor": {
+      "anyOf": [
+        {
+          "type": "string",
+          "pattern": "^tl1_[A-Za-z0-9_-]{8,1024}$"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "returnedBytes": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "omittedBytes": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "gap": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "reason": {
+              "type": "string",
+              "minLength": 1,
+              "x-devkit-open-enum": ["journal-rotated", "cursor-lost", "unit-rebound"]
+            },
+            "detail": {
+              "type": "string",
+              "maxLength": 512
+            }
+          },
+          "required": ["reason"],
+          "additionalProperties": true
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "ignoredFields": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 128
+      }
+    }
+  },
+  "required": [
+    "lines",
+    "namespace",
+    "newerCursor",
+    "olderCursor",
+    "omittedBytes",
+    "returnedBytes",
+    "schema",
+    "status",
+    "unit"
+  ],
+  "additionalProperties": true
+}

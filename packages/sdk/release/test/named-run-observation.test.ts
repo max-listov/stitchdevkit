@@ -6,6 +6,8 @@ import { observeProcessInstance } from 'stitchkit/process';
 import { collectProcess, spawnUnderTest } from '../../../../test/fixtures/run-process.ts';
 import { absentPath, temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { until } from '../../../../test/fixtures/until.ts';
+import { NODE_ROOT_ENVIRONMENT } from '../../src/node-target-root.ts';
+import { osAccountOf } from '../../src/os-account.ts';
 import { withNodeRunPlace } from '../src/node/run-place.ts';
 import type { NodeRunPlace } from '../src/node/run-place-acquire.ts';
 import { runNodePlaceCli } from '../src/node/run-place-cli.ts';
@@ -14,11 +16,7 @@ import {
   observeNamedRunDirectory,
   readNamedRunSnapshot,
 } from '../src/run/named-run-observation.ts';
-import {
-  type NamedRunRecord,
-  namedRunDirectory,
-  registerNamedRun,
-} from '../src/run/named-run-store.ts';
+import { type NamedRunRecord, registerNamedRun } from '../src/run/named-run-store.ts';
 import { NodeNamedRunSnapshotSchema } from '../src/run-observation.ts';
 
 const roots = temporaryRoots();
@@ -324,19 +322,23 @@ test('a child process joins the parent named in its environment and says why it 
   expect(await readRuns(directory)).toEqual([]);
 });
 
-test('the default directory is the account database home, not HOME', async () => {
+test('the default directory is the account database home under the node root, not HOME', async () => {
   const elsewhere = absentPath(await roots('named-run-home-'), 'home');
+  const nodeRoot = await roots('named-run-node-root-');
   const fixture = `
     import { namedRunDirectory } from ${JSON.stringify(import.meta.resolve('../src/run/named-run-store.ts'))};
     console.log(await namedRunDirectory());`;
   const answer = await collectProcess(
     spawnUnderTest([process.execPath, '-e', fixture], {
-      env: { ...Bun.env, HOME: elsewhere },
+      env: { ...Bun.env, HOME: elsewhere, [NODE_ROOT_ENVIRONMENT]: nodeRoot },
       stdin: 'ignore',
       stdout: 'pipe',
       stderr: 'pipe',
     }),
   );
-  expect(answer.stdout.trim()).toBe(await namedRunDirectory());
+  const { home } = await osAccountOf(process.geteuid?.() ?? -1);
+  expect(answer.stdout.trim()).toBe(
+    path.join(nodeRoot, home, '.local/state/stitchdevkit/named-runs'),
+  );
   expect(answer.stdout).not.toContain(elsewhere);
 });

@@ -1,0 +1,122 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "gate-section/v1",
+  "type": "object",
+  "properties": {
+    "indexPath": {
+      "anyOf": [
+        {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1024
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "entries": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "projectId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "repositoryId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "gitSha": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 40,
+                "maxLength": 40
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "gate": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "verdict": {
+            "type": "string",
+            "minLength": 1,
+            "x-devkit-open-enum": ["pass", "fail", "stale", "unknown"]
+          },
+          "recordedAt": {
+            "type": "string",
+            "minLength": 20
+          },
+          "fresh": {
+            "type": "boolean"
+          },
+          "expiresAt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 20
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "durationMs": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "durationMs",
+          "expiresAt",
+          "fresh",
+          "gate",
+          "gitSha",
+          "key",
+          "projectId",
+          "recordedAt",
+          "repositoryId",
+          "verdict"
+        ],
+        "additionalProperties": true
+      }
+    }
+  },
+  "required": ["entries", "indexPath"],
+  "additionalProperties": true
+}

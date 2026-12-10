@@ -78,6 +78,7 @@ test('a transient fixture directory is not copied, and the sources beside it are
     '.quality-fixture-x1',
     '.semantic-fixture-x2',
     '.portability-fixture-x3',
+    '.chromium-probe-x4',
   ]) {
     await mkdir(path.join(author, 'quality', fixture), { recursive: true });
     await writeFile(path.join(author, 'quality', fixture, 'a.ts'), 'export {};');
@@ -97,6 +98,7 @@ test('the copier skips the directories the ignore file names for fixtures, and n
     ['.quality-fixture-x', 'packages/sdk/quality'],
     ['.semantic-fixture-x', 'packages/sdk/quality'],
     ['.portability-fixture-x', 'packages/sdk'],
+    ['.chromium-probe-x', 'packages/sdk/release/test'],
   ]) {
     expect(TRANSIENT_FIXTURE_DIRECTORY.test(String(name)), name).toBe(true);
     expect(await ignored(`${parent}/${name}/a.ts`), name).toBe(true);

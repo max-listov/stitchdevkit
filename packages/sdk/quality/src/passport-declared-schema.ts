@@ -141,39 +141,31 @@ export const DeclaredSiteSchema = z
      */
     environment: DeclaredSiteEnvironmentSchema,
     /**
-     * The runtime role that answers on this name, and the port it listens on.
+     * The runtime role that answers on this name.
      *
-     * A domain with a port and no role is not a placement — nothing on the node could be
-     * told to listen. A role with no port is one that listens on none: files the node
-     * serves itself. Which of the two a role is, the release configuration states, and the
-     * release that seals the route refuses a role that runs and is given no port, and a
-     * role of files that is given one.
-     *
-     * This is the product's wish and the node's input, not the node's answer: the
-     * node reserves the declared port or refuses by naming whoever holds it, the
-     * way it refuses everything else it cannot honour. Written here because a
-     * domain and its port are one fact — «api.example.app in production answers on
-     * 3061» — and one fact in two files is a fact that drifts. It was measured in
-     * nine: two `.env` files, two PM2 ecosystems, two probes, two hand-written nginx
-     * trees and a `-p` argument older than all of them.
-     *
-     * Both stay optional because a product may answer on a name this fleet does not
-     * place: a client's own server, a redirect, a `www.` alias. Such a site names
-     * itself and nothing more, and that is a complete declaration.
+     * The port that role listens on is the node's: it issues it from its range, keeps it across
+     * releases and refuses a conflict by name. A site with a target and no runtime role of
+     * that id is refused by the release that seals the route. Optional because a product may answer
+     * on a name this fleet does not place: a client's own server, a redirect, a `www.` alias.
      */
     target: DeclaredSiteTargetSchema.optional(),
+    /**
+     * The port the role already serves this name on, for a product that runs today.
+     *
+     * Ports do not change under a running product. The first release of a deployment the node holds
+     * no reservation for adopts this port when it is free or already this deployment's, and is refused
+     * by the holder's name when somebody else holds it. Once the node holds the reservation, the
+     * reservation is the port; a different number here is a discrepancy `apps deployment-ports`
+     * names, never a move. A product nobody serves yet names no port and is issued one.
+     */
     port: DeclaredSitePortSchema.optional(),
   })
   .superRefine((site, context) => {
-    /*
-     * Named apart from the fields, because "one of two declared" has to say which
-     * half is missing: a reader who wrote the port is looking for the word `target`.
-     */
     if (site.port !== undefined && site.target === undefined)
       context.addIssue({
         code: 'custom',
         path: ['target'],
-        message: `is missing: ${site.domain} names port ${site.port}, and a port with no role tells the node nothing to point at it`,
+        message: `is missing: ${site.domain} names port ${site.port}, and a port with no role tells the node nothing to adopt it for`,
       });
   });
 
@@ -232,7 +224,6 @@ export const DeclaredDomainSchema = z
   })
   .superRefine((domain, context) => {
     const seen = new Set<string>();
-    const ports = new Map<string, { port: number; domain: string }>();
     for (const [index, site] of (domain.sites ?? []).entries()) {
       /*
        * A repeat is refused rather than collapsed: two entries for one host is
@@ -252,48 +243,26 @@ export const DeclaredDomainSchema = z
           message: `repeats ${site.domain}, which this declaration already names`,
         });
       seen.add(site.domain);
-      /*
-       * One role in one environment listens on one port.
-       *
-       * Two names for one role is ordinary — a site and its `www.` alias, an app
-       * and a vanity domain — and both are served by the same listener, so both
-       * carry the same number. Two different numbers under one role is not a
-       * placement with two listeners: the role has one, and whichever number the
-       * node reserved, the other name would point at nothing. Refused here rather
-       * than at the node, because the node sees one release and this sees the
-       * whole declaration.
-       */
-      if (site.target === undefined || site.port === undefined) continue;
-      const placement = `${site.environment ?? ''} ${site.target}`;
-      const first = ports.get(placement);
-      if (first === undefined)
-        ports.set(placement, { port: site.port, domain: site.domain });
-      else if (first.port !== site.port)
-        context.addIssue({
-          code: 'custom',
-          path: ['sites', index, 'port'],
-          message: `is ${site.port}, but ${first.domain} already places ${site.target}${site.environment === undefined ? '' : ` in ${site.environment}`} on ${first.port}; one role listens on one port`,
-        });
     }
     /*
-     * A placed site is a port and a route at once: a name that answers on a listener. A
-     * declaration that places one and says the product has neither states two facts that
-     * cannot both hold.
+     * A placed site is a route: a name that answers through the node. A declaration that places
+     * one and says the product has no routes states two facts that cannot both hold, and so does
+     * one that says the product listens on no port and names the port a site is served on.
      */
-    const placed = {
-      ports: (domain.sites ?? []).find((site) => site.port !== undefined),
-      /* A role of files answers on a name through a route and holds no port. */
-      routes: (domain.sites ?? []).find((site) => site.target !== undefined),
-    };
-    for (const half of ['ports', 'routes'] satisfies ('ports' | 'routes')[]) {
-      const site = placed[half];
-      if (site && domain.placement?.[half])
-        context.addIssue({
-          code: 'custom',
-          path: ['placement', half],
-          message: `says the product has no ${half}, but ${site.domain} is placed on ${site.target}${site.port === undefined ? '' : `:${site.port}`}`,
-        });
-    }
+    const routed = (domain.sites ?? []).find((site) => site.target !== undefined);
+    if (routed && domain.placement?.routes)
+      context.addIssue({
+        code: 'custom',
+        path: ['placement', 'routes'],
+        message: `says the product has no routes, but ${routed.domain} is placed on ${routed.target}`,
+      });
+    const served = (domain.sites ?? []).find((site) => site.port !== undefined);
+    if (served && domain.placement?.ports)
+      context.addIssue({
+        code: 'custom',
+        path: ['placement', 'ports'],
+        message: `says the product listens on no port, but ${served.domain} is served on port ${served.port}`,
+      });
   });
 
 /** The source half described by the private half that is allowed to know it. */

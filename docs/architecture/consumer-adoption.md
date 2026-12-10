@@ -4,7 +4,7 @@ description: One self-contained DevKit artifact and an atomic update of its inst
 type: architecture
 status: active
 created: 2026-08-09
-updated: 2026-12-06 21:18 +04:00
+updated: 2026-12-09 19:54 +04:00
 ---
 
 # Consumer adoption and updates
@@ -14,11 +14,34 @@ updated: 2026-12-06 21:18 +04:00
 A consumer that installs the public `stitchdevkit` package from npm pins an exact semantic version in
 its root, workspace and standalone boundary `package.json` manifests (for example `scripts/release/package.json`
 — no range specifiers such as `^` or `~`, and no version skew across manifests), commits `bun.lock` for
-every boundary with npm SRI integrity hashes, and declares its local gate in `.devkit/gate.json` without
-`.devkit/dependencies.json`, vendored `.tgz` archives or a machine origin profile
-(`/etc/stitchdevkit/origin-profile.json`). When migrating an existing `origin-suite` consumer to public npm,
-remove `.devkit/dependencies.json` (and any retired `.devkit/archives/`): while `.devkit/dependencies.json`
-remains present, `verifyInstalledRelease` keeps the repository in `origin-suite` mode.
+every boundary with npm SRI integrity hashes, and declares its local gate in `.devkit/gate.json` (or
+relies on the default gate derived from root `package.json` `check` and `test` scripts via
+`resolveConsumerGateDeclaration`) without `.devkit/dependencies.json`, vendored `.tgz` archives or a
+machine origin profile (`/etc/stitchdevkit/origin-profile.json`). When migrating an existing
+`origin-suite` consumer to public npm, remove `.devkit/dependencies.json` (and any retired
+`.devkit/archives/`): while `.devkit/dependencies.json` remains present, `verifyInstalledRelease`
+keeps the repository in `origin-suite` mode.
+
+A project declares its release in one canonical root file, `devkit.config.ts` (`export default
+defineApp({ ... })` from `stitchdevkit/app`), and runs `devkit-release` without a handwritten
+`scripts/release/runner.ts`. `resolveReleaseProjectModule` checks an explicit `package.json`
+`stitchdevkit.releaseModule` first, then the conventional paths `devkit.config.ts`,
+`scripts/release/project-config.ts`, `scripts/release/declaration.ts`,
+`scripts/releases/project-config.ts`, and `scripts/releases/declaration.ts`.
+
+Monorepos that keep a separate release tooling boundary beside their declaration (for example
+`scripts/release/package.json` and `scripts/release/bun.lock`) use the **dual-install** layout
+(`prepared-declaration` in `consumer-layout.ts`): both the root `package.json` and the release
+boundary pin the exact same `stitchdevkit` npm version, `release:check` runs
+`bun run release:prepare && devkit-release check`, and no `runner.ts` competes with the generated
+runner. `verifyInstalledNpmRelease` verifies every boundary's exact pin, lockfile SRI integrity, and
+installed `node_modules/stitchdevkit` path (`installedPaths`). When `devkit-release` runs from the
+root installation and the declaration resolves `stitchdevkit` from its own verified sibling
+installation inside the repository root (`installedPaths.includes(declared)` with identical version
+and a verified bin strictly inside that package), `tryDelegateDualInstalledDevkitRelease` re-execs
+that installation's `devkit-release` transparently (guarded against loops by
+`DEVKIT_RELEASE_DELEGATED=1`), failing closed into `release-runner-devkit-mismatch` on any version
+skew, orphan `node_modules`, or symlink escape.
 
 In this mode:
 
@@ -36,12 +59,17 @@ In this mode:
   local schema-3 attestation;
 - `devkit-doctor [consumer-root] [--json]` checks `installed-release`, `sdk-dependencies` (package-manager
   supply contract, dependency overrides, peer sharing, and pinned tool dependencies), lockfiles, gate
-  declaration and operational declarations without requiring `.devkit/dependencies.json`. When the
-  discovered release module (`scripts/release(s)/declaration.ts` or `stitchdevkit.releaseModule`)
-  loads cleanly and declares a `stitchdevkit/release/library` `LibraryReleaseDeclaration` (object or
-  factory) with no app project export, `devkit-doctor` records a passing `release-engine` check
-  instead of failing app-only observation/manifest/host-apps checks, while broken or invalid modules
-  still fail closed. Both
+  declaration, release layout (`declaration`, `prepared-declaration` dual-install, or legacy
+  `canonical`), and operational declarations without requiring `.devkit/dependencies.json`. When
+  legacy release files (`scripts/release(s)/project-config.ts`, `declaration.ts`, `prepare-config.ts`,
+  `runner.ts`, `deploy.ts`, `bundle.ts`, `package.json`) remain on disk, `devkit-doctor` emits a
+  non-blocking advisory warning (`declaration-layout-migration`, `status: 'warning'`,
+  `blocking: false`) with a tailored starter `devkit.config.ts` (`defineApp` from `stitchdevkit/app`)
+  and exact migration commands. When the discovered release module (`devkit.config.ts`,
+  `scripts/release(s)/declaration.ts`, or `stitchdevkit.releaseModule`) loads cleanly and declares a
+  `stitchdevkit/release/library` `LibraryReleaseDeclaration` (object or factory) with no app project
+  export, `devkit-doctor` records a passing `release-engine` check instead of failing app-only
+  observation/manifest/host-apps checks, while broken or invalid modules still fail closed. Both
   `devkit-doctor --help` and `devkit-verify --help` print usage and exit `0`;
 - `devkit consumer-update [consumer-root] [--version X.Y.Z] [--check]` on a host configured with
   `surfaceUpdateSource.kind === 'github-releases'` and no local `origin-profile.json` reads the
@@ -759,11 +787,13 @@ controller: `devkit consumer-update <root>` without a receipt declares the owner
 `--install <declaration.json>` names several boundaries — the controller reads the file, validates it and
 calls `createConsumerUpdateLaunch({ ..., install: declaration })`; that writes it into the launch's
 target record, the worker builds the plan from it under the same admission, and an update of an accepted
-receipt topology takes ownership from the installed receipt. A first installation needs the
-repository's `.devkit/gate.json`: without it the controller answers `adoption-required`
-(`missing-gate-declaration`, like an update without it) before the launch and before the issuer and
-names the command `devkit gate-declaration <root> --scripts …`, which writes the file from the
-`package.json` scripts; the command's refusals are typed (`gate-declaration-exists`,
+receipt topology takes ownership from the installed receipt. A first installation is verified by
+the gates `devkit-verify --gate` runs (`resolveConsumerGateDeclaration`): the repository's
+`.devkit/gate.json` when it has one, else the default gate of its `package.json` scripts `check` and
+`test`, and the install records the file as absent rather than writing one. With neither, the
+controller answers `adoption-required` (`missing-gate-declaration`, like an update without them)
+before the launch and before the issuer, says which script is missing, and names the command
+`devkit gate-declaration <root> --scripts …`, which writes the file from the `package.json` scripts; the command's refusals are typed (`gate-declaration-exists`,
 `gate-declaration-script-undeclared`, `gate-declaration-package-unreadable`).
 An ordinary raw CLI apply does not issue itself an admission.
 
@@ -807,50 +837,15 @@ the restoration itself keep the staging and return a failure. Arbitrary side eff
 package lifecycle scripts outside these boundaries cannot be undone by the transaction. Gates and
 `devkit-verify` are needed separately: an install is not proof that the application was checked.
 
-### First connection of an already running PM2 application
+### First connection to systemd
 
-A suite install does not change the runtime. For the first managed release the PM2 supervisor accepts
-`initialAdoption.processes[name] = { root, artifacts, stateEnvironment }`:
-
-- `root` is an existing, preserved operator-owned predecessor root; `artifacts` are the relative
-  paths of the executable code and all its runtime dependencies. They must not be changed or deleted
-  until adoption/recovery completes. External symlink referents must be part of the inventory,
-  otherwise a refusal.
-- `stateEnvironment` lists all env paths of mutable state. Their absolute previous targets are
-  declared in `processes[].statePathsEnv`. For example, the previous `TEMP_DIR=./temp` with the cwd
-  `/srv/example/app` corresponds to `statePathsEnv: { TEMP_DIR: '/srv/example/app/temp' }`.
-  Mutable state is not part of the immutable artifacts. On a realpath mismatch the cutover is forbidden.
-- If the application loads a dotenv file itself, an additional
-  `stateEnvironmentFile: { path: '/srv/example/app/.env', sha256: '<64 hex>' }` is given.
-  This is a declaration of a static file that is really used, not a search for or a guess at the
-  configuration. Before activation the SHA-256, a regular-file size of no more than 64 KiB, the
-  stability of the read and the absence of a change to the file after the predecessor started are
-  checked. `mtime`/`ctime` are only a stale guard, not identity; identity is given by the digest.
-  Dotenv without expansion and override is supported: contradicting caller/config values are rejected.
-  Arbitrary computations of the application, several configuration layers and its change in memory
-  require a separate proof and are not certified by this contract. All state keys stay in
-  `stateEnvironment`, and the target paths are absolute in `statePathsEnv`. The file's values are not
-  added to the original PM2 env. Before delete/start, recovery re-checks the digest, the named
-  path/realpath and the real state targets. The file must be kept outside mutable state and managed
-  release retention, like the predecessor artifacts; its content is not written into the checkpoint
-  and is not printed in diagnostics.
-- An explicit `disruptive` first adoption is supported; zero-downtime requires already managed
-  generations. Before delete/start the exact PM2 configuration/env, PID/start time and the hashes of the
-  artifacts are saved in the single mode-0600 checkpoint `<stateRoot>/initial-adoption/checkpoint.json`.
-  This is sensitive operator data, not a consumer source file and not a fictitious managed release.
-- On an activation/verification failure without a database mutation, the standard release engine
-  restores the captured configuration and checks the process, cwd, executable and caller env. PM2
-  creates the service `unique_id` anew. Independent PM2 names are not restarted. Changed artifacts,
-  a foreign generation, a changed unbound process and database/manual recovery forbid the automatic
-  rollback.
-- `recoverInitial(context)` on the created supervisor is the same recovery primitive for an interrupted
-  attempt; it is called under the release lock after the database/manual policy is checked. A repeated
-  recovery is idempotent. While a checkpoint is captured, the next first activation is forbidden.
-  The predecessor root must be outside `runtimeRoot/releases`, so that release retention cannot
-  delete the recovery artifact. A mixed managed/unmanaged predecessor is not accepted.
-
-This is not a move to systemd and not eternal support of the old API: the capture is needed exactly for
-the transition from an existing unmanaged process to the first verified DevKit generation.
+A suite install does not change the runtime. A first managed release activates the declared systemd
+units (`createSystemdSupervisor`) or static site (`createStaticSupervisor`). When upgrading an
+existing host from a retained legacy PM2 manifest to `systemd`, the one-way migration bridge in
+`engine/stages/supervisor-handoff.ts` deletes the predecessor manifest's PM2 process names once during
+a `disruptive` activation (see [`systemd-migration.md`](./systemd-migration.md)); rolling back into a
+retained legacy PM2 manifest fails closed with `runtime-target-kind-unsupported`. On a static site,
+`recoverInitial` restores an interrupted first activation under the release lock.
 
 ## Update
 
@@ -907,15 +902,30 @@ keeps one hop for dry-run; an apply of the new target without a native launch to
 with the command `devkit consumer-update`. Extraction stays outside staging: a seven-file suite
 keeps verifiable bytes.
 
-### Scripts that belong to DevKit
+### Scripts and automatic mechanical migrations
 
-For a consumer with an accepted release layout (the canonical `release:check`, `release:prepare`,
-`scripts/release/runner.ts`), the update brings the scripts that run DevKit itself into one
-form:
+`devkit consumer-update` plans (in `--dry-run`) and applies safe, idempotent mechanical migrations
+(`runConsumerMechanicalMigrations`, `consumer-update/mechanical-migrations.ts`, detailed in
+[`release-explain-and-migrations.md`](./release-explain-and-migrations.md)):
 
-| Script | Command |
-|---|---|
-| `release:check` | the runner's canonical command, as before |
+- `align-passport`: removes retired `.passport.json` keys and declares unambiguous `rules.vocabulary`.
+- `migrate-lint-to-universal-gates`: rewrites legacy `scripts.lint` in `scripts/release/` declarations
+  to `universalGates`.
+- `retire-boilerplate-release-runner`: classifies `scripts/release/runner.ts` (or a sibling
+  `runner.ts` beside the declaration) via TypeScript syntax and token inspection. When the file is
+  strictly the standard `runReleaseProjectCommand({ declaration, projectRoot, args })` boilerplate
+  wrapper and the declaration does not export `releaseDeployConfig`, `consumer-update` deletes the
+  boilerplate `runner.ts` and rewrites matching root `package.json` scripts to `devkit-release`.
+  Custom runner files are preserved with a warning.
+- `.devkit/plugins/*.grit` re-rendering via `devkit-quality plugins`.
+
+`classifyReleaseEngineLayout` recognizes three adopted release layouts:
+
+| Layout | `release:check` command | Boundary files |
+|---|---|---|
+| `declaration` (canonical) | `devkit-release check` | `devkit.config.ts` (or conventional release module), no `runner.ts`, no separate release `package.json` |
+| `prepared-declaration` (dual-install) | `bun run release:prepare && devkit-release check` | declaration + `release:prepare` + separate release `package.json` pinned to the exact same npm version, no `runner.ts` |
+| `canonical` (legacy runner) | `bun run release:prepare && bun scripts/release/runner.ts check` | declaration + `release:prepare` + `scripts/release/runner.ts` |
 
 `gate`, `deploy` and `release:prepare` stay consumer-owned. There is no update script in the project:
 `devkit consumer-update .` takes the machine's issuer. The updater reads consumers from 0.234.0. A
@@ -978,7 +988,7 @@ and the old import would keep working. The copy is moved into staging before the
 returned to its place on any refusal of the transaction.
 `--dry-run` returns the same versioned result without mutations. The human and `--json` summaries
 contain the old/new suite identity, package files, lockfiles, artifacts, the reason for invalidation and
-the next verification command. The command runs the local `node_modules/.bin/devkit-verify`
+the next verification command. The command runs the local `node_modules/.bin/devkit verify`
 from the exact installed package boundary through `bun --no-install`; an internal source path
 and an ambient verifier from PATH are not used. The bin is installed by the
 managed `stitchdevkit` dependency itself: it reads the fixed `.devkit/dependencies.json`, resolves the

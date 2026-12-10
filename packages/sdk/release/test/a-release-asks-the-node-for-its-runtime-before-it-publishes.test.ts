@@ -209,7 +209,7 @@ test('a version is not named for a commit whose runtime the node does not run', 
   );
   const config = defineReleaseDeployConfig({
     ...host.config,
-    project: { ...project, runtime: { ...project.runtime, node: bun.node } },
+    project: host.bind({ ...project, runtime: { ...project.runtime, node: bun.node } }),
   });
   const request = DeployRequestSchema.parse({
     mode: 'local',

@@ -5,13 +5,19 @@ import {
   runFiniteCommand,
 } from '../../../../src/command.ts';
 import {
+  isSystemdUnitFallen,
+  startSystemdUnit,
+} from '../../adapters/systemd-unit-start.ts';
+import {
   parseProperties,
   parsePropertyRecords,
   scalarProperty,
 } from '../../foreign-text/systemctl.ts';
+import { systemdUnitAwaitsRestart } from '../../supervisor/systemd-unit-lifecycle.ts';
+import { StandStateUnreadableError } from './stand-state-unreadable.ts';
 
 /** Supervisor that owns a development stand named in `release-memory.json`. */
-export type ReleaseMemoryStandKind = 'pm2' | 'systemd';
+export type ReleaseMemoryStandKind = 'systemd';
 
 /** Subset of `systemctl show` properties needed to manage pausable systemd service stands. */
 export interface SystemdUnitState {
@@ -27,7 +33,8 @@ export type SystemdCommandRunner = (args: readonly string[]) => Promise<CommandO
 export interface SystemdStandControl {
   /**
    * The units among `units` that systemd currently runs (`active`, `activating`, or `reloading`),
-   * excluding crash-looping `auto-restart` units.
+   * excluding crash-looping `auto-restart` units. Throws `StandStateUnreadableError` when systemd
+   * cannot be read: an unread unit is not a stopped one.
    */
   online(units: readonly string[]): Promise<string[]>;
   stop(units: readonly string[]): Promise<void>;
@@ -43,27 +50,10 @@ export interface SystemdStandControl {
   sliceServices(slice: string): Promise<string[] | null>;
 }
 
-/** Supervisor-agnostic control surface produced by `bindStandControl`. */
-export interface BoundStandControl {
-  online(names: readonly string[]): Promise<string[]>;
-  stop(names: readonly string[]): Promise<void>;
-  start(names: readonly string[]): Promise<void>;
-  fallen(names: readonly string[]): Promise<string[] | null>;
-  held(names?: readonly string[]): Promise<string[] | null>;
-}
-
 const ONLINE_ACTIVE_STATES = new Set(['active', 'activating', 'reloading']);
 
 function isSystemdUnitOnline(state: SystemdUnitState): boolean {
-  return ONLINE_ACTIVE_STATES.has(state.activeState) && state.subState !== 'auto-restart';
-}
-
-function isSystemdUnitFallen(state: SystemdUnitState): boolean {
-  return (
-    state.loadState === 'loaded' &&
-    (state.activeState === 'failed' ||
-      (state.activeState === 'activating' && state.subState === 'auto-restart'))
-  );
+  return ONLINE_ACTIVE_STATES.has(state.activeState) && !systemdUnitAwaitsRestart(state);
 }
 
 async function runSystemctl(args: readonly string[]): Promise<CommandOutcome> {
@@ -76,7 +66,11 @@ async function runSystemctl(args: readonly string[]): Promise<CommandOutcome> {
   });
 }
 
-async function eachUnitAtOnce(
+/**
+ * One supervisor call per stand, all at once, every one awaited; a failure is reported after
+ * the others have ended, so none is left half asked.
+ */
+export async function eachStandAtOnce(
   units: readonly string[],
   one: (unit: string) => Promise<void>,
 ): Promise<void> {
@@ -168,7 +162,12 @@ export function createSystemdStandControl(
     async online(units) {
       if (units.length === 0) return [];
       const states = await readSystemdUnitStates(units, run);
-      if (states === null) return [];
+      if (states === null)
+        throw new StandStateUnreadableError({
+          supervisor: 'systemd',
+          stands: units,
+          reason: 'systemctl show gave no readable unit state',
+        });
       return units.filter((unit) => {
         const state = states.get(unit);
         return state !== undefined && isSystemdUnitOnline(state);
@@ -191,20 +190,25 @@ export function createSystemdStandControl(
     },
     async stop(units) {
       if (units.length === 0) return;
-      await eachUnitAtOnce(units, async (unit) => {
+      await eachStandAtOnce(units, async (unit) => {
         requireExitZero(await run(['stop', '--', unit]), `systemctl stop ${unit}`);
       });
     },
     async start(units) {
       if (units.length === 0) return;
-      const states = await readSystemdUnitStates(units, run);
-      await eachUnitAtOnce(units, async (unit) => {
-        const state = states?.get(unit);
-        if (state !== undefined && isSystemdUnitFallen(state)) {
-          await run(['reset-failed', '--', unit]);
-        }
-        requireExitZero(await run(['start', '--', unit]), `systemctl start ${unit}`);
-      });
+      await eachStandAtOnce(units, (unit) =>
+        startSystemdUnit(unit, {
+          async query(args) {
+            const outcome = await run(args);
+            if (outcome.exitCode !== 0)
+              throw new Error(`systemctl ${args.join(' ')} exited ${outcome.exitCode}`);
+            return commandText(outcome, 'stdout', { trim: false });
+          },
+          async run(args) {
+            requireExitZero(await run(args), `systemctl ${args.join(' ')}`);
+          },
+        }),
+      );
     },
     async sliceServices(slice) {
       return await readSystemdSliceServices(slice, run);
@@ -241,122 +245,5 @@ export function systemdDriftProbe(
       return states;
     },
     sliceServices: (slice) => control.sliceServices(slice),
-  };
-}
-
-function kindFor(
-  name: string,
-  standKinds: Readonly<Record<string, ReleaseMemoryStandKind>> | undefined,
-): ReleaseMemoryStandKind {
-  return standKinds?.[name] ?? 'pm2';
-}
-
-function partitionStandsByKind(
-  names: readonly string[],
-  standKinds: Readonly<Record<string, ReleaseMemoryStandKind>> | undefined,
-): { pm2Names: string[]; systemdNames: string[] } {
-  const pm2Names: string[] = [];
-  const systemdNames: string[] = [];
-  for (const name of names) {
-    if (kindFor(name, standKinds) === 'systemd') systemdNames.push(name);
-    else pm2Names.push(name);
-  }
-  return { pm2Names, systemdNames };
-}
-
-/**
- * Combine a PM2 controller and a systemd controller into one supervisor-routed control surface.
- * Partitions every operation by `standKinds?.[name] ?? 'pm2'` and strictly skips calling `pm2`
- * when the PM2 subset is empty and `systemd` when the systemd subset is empty.
- */
-export function bindStandControl(input: {
-  pm2: BoundStandControl;
-  systemd: Pick<SystemdStandControl, 'online' | 'stop' | 'start' | 'fallen' | 'held'>;
-  standKinds?: Readonly<Record<string, ReleaseMemoryStandKind>> | undefined;
-}): BoundStandControl {
-  const { pm2, systemd, standKinds } = input;
-  return {
-    async online(names) {
-      if (names.length === 0) return [];
-      const { pm2Names, systemdNames } = partitionStandsByKind(names, standKinds);
-      const pm2Online = pm2Names.length > 0 ? await pm2.online(pm2Names) : [];
-      const systemdOnline =
-        systemdNames.length > 0 ? await systemd.online(systemdNames) : [];
-      const onlineSet = new Set([...pm2Online, ...systemdOnline]);
-      return names.filter((name) => onlineSet.has(name));
-    },
-    async stop(names) {
-      if (names.length === 0) return;
-      const { pm2Names, systemdNames } = partitionStandsByKind(names, standKinds);
-      const tasks: Promise<void>[] = [];
-      if (pm2Names.length > 0) tasks.push(pm2.stop(pm2Names));
-      if (systemdNames.length > 0) tasks.push(systemd.stop(systemdNames));
-      const outcomes = await Promise.allSettled(tasks);
-      for (const outcome of outcomes)
-        if (outcome.status === 'rejected') throw outcome.reason;
-    },
-    async start(names) {
-      if (names.length === 0) return;
-      const { pm2Names, systemdNames } = partitionStandsByKind(names, standKinds);
-      const tasks: Promise<void>[] = [];
-      if (pm2Names.length > 0) tasks.push(pm2.start(pm2Names));
-      if (systemdNames.length > 0) tasks.push(systemd.start(systemdNames));
-      const outcomes = await Promise.allSettled(tasks);
-      for (const outcome of outcomes)
-        if (outcome.status === 'rejected') throw outcome.reason;
-    },
-    async fallen(names) {
-      if (names.length === 0) return [];
-      const { pm2Names, systemdNames } = partitionStandsByKind(names, standKinds);
-      const pm2Fallen = pm2Names.length > 0 ? await pm2.fallen(pm2Names) : [];
-      const systemdFallen =
-        systemdNames.length > 0 ? await systemd.fallen(systemdNames) : [];
-      if (pm2Fallen === null || systemdFallen === null) return null;
-      const fallenSet = new Set([...pm2Fallen, ...systemdFallen]);
-      return names.filter((name) => fallenSet.has(name));
-    },
-    async held(names) {
-      if (names === undefined) {
-        if (standKinds === undefined) return await pm2.held();
-        const declaredNames = Object.keys(standKinds);
-        if (declaredNames.length === 0) return await pm2.held();
-        const { pm2Names, systemdNames } = partitionStandsByKind(
-          declaredNames,
-          standKinds,
-        );
-        const pm2Held = pm2Names.length > 0 ? await pm2.held(pm2Names) : [];
-        const systemdHeld =
-          systemdNames.length > 0 ? await systemd.held(systemdNames) : [];
-        if (
-          (pm2Names.length > 0 && pm2Held === null && systemdNames.length === 0) ||
-          (systemdNames.length > 0 && systemdHeld === null && pm2Names.length === 0) ||
-          (pm2Held === null && systemdHeld === null)
-        ) {
-          return null;
-        }
-        return [
-          ...(pm2Held === null ? pm2Names : pm2Held),
-          ...(systemdHeld === null ? systemdNames : systemdHeld),
-        ];
-      }
-      if (names.length === 0) return [];
-      const { pm2Names, systemdNames } = partitionStandsByKind(names, standKinds);
-      const pm2Held = pm2Names.length > 0 ? await pm2.held(pm2Names) : [];
-      const systemdHeld = systemdNames.length > 0 ? await systemd.held(systemdNames) : [];
-      if (
-        (pm2Names.length > 0 && pm2Held === null && systemdNames.length === 0) ||
-        (systemdNames.length > 0 && systemdHeld === null && pm2Names.length === 0) ||
-        (pm2Held === null && systemdHeld === null)
-      ) {
-        return null;
-      }
-      const pm2HeldSet = new Set(pm2Held ?? pm2Names);
-      const systemdHeldSet = new Set(systemdHeld ?? systemdNames);
-      return names.filter((name) =>
-        kindFor(name, standKinds) === 'systemd'
-          ? systemdHeldSet.has(name)
-          : pm2HeldSet.has(name),
-      );
-    },
   };
 }

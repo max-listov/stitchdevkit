@@ -2,13 +2,13 @@ import { expect, test } from 'bun:test';
 import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
-import { defineReleaseProject } from '../src/contract/project.ts';
 import { ReleaseOptionsSchema } from '../src/engine/options-schema.ts';
 import { ReleaseAttemptSchema } from '../src/engine/outcome-schema.ts';
 import { runRelease } from '../src/engine/release.ts';
 import { readObservationJournal } from '../src/node/observation/observation-journal.ts';
 import { projectLifecycleEventFromAttempt } from '../src/release/lifecycle-events.ts';
 import type { ReleaseLifecycleNotification } from '../src/release/lifecycle-notification.ts';
+import { boundReleaseProject } from './fixtures/bound-release-project.ts';
 import { createReleaseFixture } from './project-fixture.ts';
 
 const commands: Array<'auto' | 'rehearse' | 'failed'> = ['auto', 'rehearse', 'failed'];
@@ -28,7 +28,7 @@ for (const command of commands) {
       const options = ReleaseOptionsSchema.parse({
         ...fixture.options,
         command: command === 'failed' ? 'auto' : command,
-        project: defineReleaseProject({
+        project: boundReleaseProject({
           ...fixture.project,
           ...(command === 'failed'
             ? {

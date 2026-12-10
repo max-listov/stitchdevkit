@@ -4,7 +4,6 @@ import path from 'node:path';
 import { canonicalDigest, fileSha256, GitShaSchema } from 'stitchdevkit';
 import { git } from '../../../../test/fixtures/git.ts';
 import { resolveReleaseObservationIdentity } from '../src/contract/observation.ts';
-import { defineReleaseProject } from '../src/contract/project.ts';
 import {
   DatabaseMaintenanceRecoveryReceiptSchema,
   DatabaseMaintenanceRecoveryValidationSchema,
@@ -16,6 +15,7 @@ import { pathExists } from '../src/engine/layout.ts';
 import { ReleaseOptionsSchema } from '../src/engine/options-schema.ts';
 import { runRelease } from '../src/engine/release.ts';
 import { parseDatabaseMaintenanceRecoveryArguments } from '../src/runner/runner-database-maintenance-recovery.ts';
+import { boundReleaseProject } from './fixtures/bound-release-project.ts';
 import { maintenanceNativeFixture } from './maintenance-native-fixture.ts';
 
 async function failedFixture() {
@@ -221,7 +221,7 @@ describe('native post-mutation recovery', () => {
     expect(next.code).toBe(1);
     expect(next.stderr).toContain('already active for another release');
     const nodeStateRoot = path.join(f.root, 'assigned-node');
-    const project = defineReleaseProject({
+    const project = boundReleaseProject({
       ...f.project,
       runtimeRoot: undefined,
       deployment: { deploymentId: 'primary', environment: 'production' },

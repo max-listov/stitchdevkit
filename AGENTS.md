@@ -8,7 +8,7 @@ documents, read [`llms.txt`](./llms.txt).
 
 - `packages/sdk/` — single publishable `stitchdevkit` package:
   - `src/` — core accountability, finite command execution, filesystem/wire primitives, suite manifests and package emitter;
-  - `release/src/` — exact-SHA release engine, supervisors (PM2, systemd, static, macOS desktop), probes, read-only node observation and shared run admission;
+  - `release/src/` — exact-SHA release engine, supervisors (systemd, static, macOS desktop), probes, read-only node observation and shared run admission;
   - `quality/src/` — Biome presets, GritQL plugins, semantic scanner, passport/backlog/requirements contracts;
 - `scripts/` — gate runner, release transaction, publication pipeline (`public-source.ts`, `dependency-inventory.ts`, `publication-guard.ts`, `gen-llms.ts`);
 - `test/` — repository-wide contract tests enforcing imports, exports, English-only text, public privacy and workflow pins;

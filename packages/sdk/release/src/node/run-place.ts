@@ -26,6 +26,7 @@ import { nodeRunDiskGuard } from './run-disk-guard.ts';
 import type { NodeRunWait } from './run-line.ts';
 import { type NodeRunPlace, takeNodeRunPlace } from './run-place-acquire.ts';
 import { type RunScope, stopRunScopeAfter } from './run-place-scope.ts';
+import { type EndedScopeMemoryDeps, reportEndedScopeMemory } from './run-scope-memory.ts';
 
 /**
  * One heavy run on a node is one place among its runs, one scope and one headroom check.
@@ -134,6 +135,11 @@ export async function withNodeRunPlace<T>(input: {
   inside: (held: HeldNodeRun | null) => Promise<T>;
   unmanaged: (run: UnmanagedNodeRun) => Promise<T>;
   granted: (run: GrantedNodeRun) => Promise<T>;
+  /**
+   * Whether a granted run's answer is a failure. A failed run in a scope this process opened is
+   * asked of the scope's journal, and memory that ended it is said (`run-memory-exceeded:`).
+   */
+  failed?: (value: T) => boolean;
   /** What a test replaces; the defaults are the real node and the real stop. */
   deps?: {
     held?: () => HeldNodeRun | null;
@@ -159,6 +165,8 @@ export async function withNodeRunPlace<T>(input: {
     disk?: RunDiskGuard | null;
     /** Ambient environment to derive the child command environment from; `Bun.env` by default. */
     ambientEnvironment?: Readonly<Record<string, string | undefined>>;
+    /** How the journal of an ended scope is read; the real journal unless `take` is scripted. */
+    scopeMemory?: EndedScopeMemoryDeps;
   };
 }): Promise<{ status: 'refused'; message: string } | { status: 'done'; value: T }> {
   const held = (input.deps?.held ?? heldNodeRun)();
@@ -308,6 +316,11 @@ export async function withNodeRunPlace<T>(input: {
         },
         input.deps?.stop,
       );
+      /* A place a test scripted has no scope systemd started: its journal is read only when asked. */
+      const scopeMemory =
+        input.deps?.scopeMemory ?? (input.deps?.take === undefined ? {} : null);
+      if (scope !== null && scopeMemory !== null && input.failed?.(value))
+        await reportEndedScopeMemory(scope, taken.memoryMb, report, scopeMemory);
       return { status: 'done', value };
     } catch (error) {
       if (

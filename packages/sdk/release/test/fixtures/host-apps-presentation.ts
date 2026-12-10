@@ -1,10 +1,20 @@
 import { createHash } from 'node:crypto';
-import { symlink, writeFile } from 'node:fs/promises';
+import { mkdir, symlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { temporaryRoots } from '../../../../../test/fixtures/temp-root.ts';
 import type { ReleaseObservationIdentity } from '../../src/contract/observation.ts';
+import type { RuntimeRoute } from '../../src/contract/routing.ts';
+import {
+  type ProductionRuntimeManifest,
+  ProductionRuntimeManifestSchema,
+  type ProductionRuntimeTarget,
+} from '../../src/contract/runtime-manifest.ts';
+import { RUNTIME_MANIFEST_RELATIVE_PATH } from '../../src/engine/owned-release-paths.ts';
 import { registerHostAppsDeployment } from '../../src/host-apps/catalog.ts';
-import { writePm2ScopeFixtureManifest } from './pm2-scope-catalog.ts';
+import {
+  digestRuntimeManifestSource,
+  writeActiveRuntimeManifestSetUnderLock,
+} from '../../src/runtime/manifest-registry.ts';
 
 const roots = temporaryRoots();
 
@@ -22,28 +32,99 @@ export const identity: ReleaseObservationIdentity = {
   environment: 'production',
 };
 
+export async function writeSystemdScopeFixtureManifest(input: {
+  runtimeRoot: string;
+  identity: ReleaseObservationIdentity;
+  targets: ProductionRuntimeTarget[];
+  routes?: RuntimeRoute[];
+  releaseSha?: string;
+}): Promise<{ manifest: ProductionRuntimeManifest; releaseRoot: string }> {
+  const releaseSha = input.releaseSha ?? 'd'.repeat(40);
+  const releaseRoot = path.join(input.runtimeRoot, 'releases', releaseSha);
+  const manifest = ProductionRuntimeManifestSchema.parse({
+    schema: 'runtime-manifest/v1',
+    identity: input.identity,
+    repositoryId: `example/${input.identity.projectId}`,
+    releaseSha,
+    rollbackIdentity: null,
+    policy: {
+      mode: 'production',
+      dev: false,
+      watch: false,
+      hmr: false,
+      build: false,
+      typecheck: false,
+    },
+    targets: input.targets,
+    routes: input.routes ?? [],
+  });
+  const source = `${JSON.stringify(manifest, null, 2)}\n`;
+  const manifestFile = path.join(releaseRoot, RUNTIME_MANIFEST_RELATIVE_PATH);
+  await mkdir(path.dirname(manifestFile), { recursive: true });
+  await writeFile(manifestFile, source);
+  await writeActiveRuntimeManifestSetUnderLock(input.runtimeRoot, {
+    schema: 'active-runtime-manifest-set/v1',
+    manifests: [
+      {
+        identity: input.identity,
+        releaseSha,
+        manifestSha256: digestRuntimeManifestSource(source),
+        activatedAt: '2026-10-01T00:00:00.000Z',
+        activationSet: null,
+        rollbackReleaseSha: null,
+      },
+    ],
+    transitions: [],
+  });
+  return { manifest, releaseRoot };
+}
+
 /** A node whose catalog holds one deployment with an active release, and that release's passport. */
 export async function createPresentationNodeFixture(
   presentation?: Record<string, unknown>,
-  options: { linkedRuntimeRoot?: boolean; targetCount?: number } = {},
+  options: {
+    linkedRuntimeRoot?: boolean;
+    targetCount?: number;
+    routes?: RuntimeRoute[];
+  } = {},
 ) {
   const root = await roots('host-apps-face-');
   const runtimeRoot = path.join(root, 'runtime');
-  const declared = await writePm2ScopeFixtureManifest({
+  const declared = await writeSystemdScopeFixtureManifest({
     runtimeRoot,
     identity,
-    targets: Array.from({ length: options.targetCount ?? 1 }, (_, index) => {
-      const id = index === 0 ? 'api' : `worker-${String(index).padStart(5, '0')}`;
-      return {
-        kind: 'pm2',
-        id,
-        processName: `face-${id}`,
-        lifecycle: 'continuous',
-        criticality: 'critical',
-        probes: [],
-        resourceBudget: { memoryMb: 16, cpuPercent: 25 },
-      };
-    }),
+    targets: Array.from(
+      { length: options.targetCount ?? 1 },
+      (_, index): ProductionRuntimeTarget => {
+        const id = index === 0 ? 'api' : `worker-${String(index).padStart(5, '0')}`;
+        return {
+          kind: 'systemd',
+          id,
+          unit: `face-${id}.service`,
+          lifecycle: 'continuous',
+          criticality: 'critical',
+          probes: [],
+          resourceBudget: { memoryMb: 16, cpuPercent: 25 },
+          operator: {
+            app: 'face-fixture',
+            process: id,
+            log: { kind: 'journal' },
+            boot: {
+              unitFragmentSha256: 'a'.repeat(64),
+              executable: 'dist/server.js',
+              cwd: '.',
+              environmentFile: '.env',
+              probe: {
+                kind: 'http',
+                url: 'http://127.0.0.1:4000/health',
+                timeoutMs: 5_000,
+              },
+            },
+          },
+        };
+      },
+    ),
+    ...(options.routes ? { routes: options.routes } : {}),
   });
   const catalogFile = path.join(root, 'node', 'catalog.json');
   const declaredRoot = options.linkedRuntimeRoot

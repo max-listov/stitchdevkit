@@ -1,14 +1,11 @@
-import path from 'node:path';
 import { z } from 'zod';
-import { readBoundedRegularFileOrNull } from '../bounded-file.ts';
 import { parseJsonOrNull } from '../json-text.ts';
-import { compareSemanticVersions, SemanticVersionSchema } from '../semantic-version.ts';
+import { SemanticVersionSchema } from '../semantic-version.ts';
+import { DEFAULT_NPM_REGISTRY } from './registry-config.ts';
 
-export const DEFAULT_NPM_REGISTRY = 'https://registry.npmjs.org';
 export const REGISTRY_LATEST_MAX_RESPONSE_BYTES = 2 * 1024 * 1024;
 export const REGISTRY_PACKUMENT_MAX_RESPONSE_BYTES = 128 * 1024 * 1024;
 const REGISTRY_HTTP_TIMEOUT_MS = 30_000;
-const MAX_NPMRC_BYTES = 65_536;
 const LATEST_FALLBACK_HTTP_STATUSES = new Set([400, 404, 405, 406, 501]);
 
 export interface RegistryVersionMetadata {
@@ -18,15 +15,23 @@ export interface RegistryVersionMetadata {
 export interface RegistryPackageMetadata {
   readonly 'dist-tags'?: Readonly<Record<string, string | undefined>>;
   readonly versions?: Readonly<Record<string, RegistryVersionMetadata | undefined>>;
-}
-
-export interface RegistryConfig {
-  readonly defaultRegistry: string;
-  readonly scopedRegistries: Readonly<Record<string, string>>;
+  /** `false` when only the `latest` version was read (`/<pkg>/latest`), not every version. */
+  readonly complete?: boolean;
+  /** When each version was published, from the whole document (`publishTimes`). */
+  readonly time?: Readonly<Record<string, string | undefined>>;
 }
 
 export interface RegistryFetchOptions {
   readonly registryUrl?: string;
+  /** The `Authorization` header the registry's configuration gives its requests. */
+  readonly authorization?: string | null;
+  /** Read the whole package document even when `/<pkg>/latest` would answer. */
+  readonly full?: boolean;
+  /**
+   * Read the document with its publish times (`time`), which the abbreviated document npm serves
+   * to installers leaves out: the document `bun install` reads under `minimumReleaseAge`.
+   */
+  readonly publishTimes?: boolean;
   readonly signal?: AbortSignal;
   readonly maxLatestBytes?: number;
   readonly maxPackumentBytes?: number;
@@ -44,6 +49,7 @@ const RegistryVersionMetadataSchema = z.object({
 const RegistryPackageMetadataSchema = z.object({
   'dist-tags': z.record(z.string(), z.string()).optional(),
   versions: z.record(z.string(), RegistryVersionMetadataSchema).optional(),
+  time: z.record(z.string(), z.string()).optional(),
 });
 
 const RegistrySingleVersionSchema = z.object({
@@ -72,118 +78,36 @@ export function isDeprecatedVersion(
   return isNonEmptyDeprecation(versions[version]?.deprecated);
 }
 
+function withAuthorization(
+  headers: Record<string, string>,
+  authorization: string | null,
+): Record<string, string> {
+  return authorization === null ? headers : { ...headers, authorization };
+}
+
 /**
- * Choose the latest stable non-deprecated version from npm package metadata.
- *
- * Prefers `dist-tags.latest` when it names a valid non-prerelease version present in `versions`
- * without a deprecation notice. Falls back to scanning `versions` for the highest non-prerelease,
- * non-deprecated SemVer only when `dist-tags.latest` is absent, prerelease, missing or deprecated.
+ * The registry answered that it has no such package (HTTP 404): one dependency's fact, which the
+ * plan names for that dependency, unlike a refusal that says something about the whole lookup.
  */
-export function resolveLatestStableVersion(
-  packageName: string,
-  metadata: RegistryPackageMetadata,
-): string {
-  const latestTag = metadata['dist-tags']?.latest;
-  const versions = metadata.versions;
-  if (
-    typeof latestTag === 'string' &&
-    isStableSemanticVersion(latestTag) &&
-    versions !== undefined &&
-    Object.hasOwn(versions, latestTag) &&
-    versions[latestTag] !== undefined &&
-    !isDeprecatedVersion(metadata, latestTag)
+export class RegistryPackageMissing extends Error {
+  constructor(
+    readonly packageName: string,
+    readonly url: string,
   ) {
-    return latestTag;
+    super(`Registry lookup for ${packageName} returned HTTP 404 (${url})`);
+    this.name = 'RegistryPackageMissing';
   }
-
-  let best: string | null = null;
-  if (versions !== undefined) {
-    for (const [version, entry] of Object.entries(versions)) {
-      if (entry === undefined) continue;
-      if (!isStableSemanticVersion(version)) continue;
-      if (isDeprecatedVersion(metadata, version)) continue;
-      if (best === null || compareSemanticVersions(version, best) > 0) {
-        best = version;
-      }
-    }
-  }
-  if (best === null) {
-    throw new Error(
-      `No non-deprecated stable version found in registry metadata for ${packageName}`,
-    );
-  }
-  return best;
 }
 
-function normalizeRegistryUrl(raw: string): string | null {
-  const trimmed = raw.trim().replace(/^["']|["']$/gu, '');
-  if (trimmed.length === 0) return null;
-  let parsed: URL;
-  try {
-    parsed = new URL(trimmed);
-  } catch {
-    // tolerates: malformed .npmrc registry entry; ignored here in favor of fallback registry.
-    return null;
-  }
-  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return null;
-  return parsed.toString().replace(/\/+$/u, '');
-}
-
-/** Read default and scoped registry URLs from `<root>/.npmrc` without reading credentials. */
-export async function readNpmrcRegistryConfig(
-  root: string,
-  overrideRegistryUrl?: string,
-): Promise<RegistryConfig> {
-  let defaultRegistry = DEFAULT_NPM_REGISTRY;
-  const scopedRegistries: Record<string, string> = {};
-  const raw = await readBoundedRegularFileOrNull(
-    path.join(root, '.npmrc'),
-    MAX_NPMRC_BYTES,
+function registryStatusError(packageName: string, status: number, url: string): Error {
+  if (status === 404) return new RegistryPackageMissing(packageName, url);
+  const credentials =
+    status === 401 || status === 403
+      ? '; the registry refused the credentials bun install would send it (.npmrc, bunfig.toml, BUN_CONFIG_TOKEN)'
+      : '';
+  return new Error(
+    `Registry lookup for ${packageName} returned HTTP ${status} (${url})${credentials}`,
   );
-  if (raw !== null) {
-    for (const line of raw.split(/\r?\n/u)) {
-      const trimmed = line.trim();
-      if (trimmed.length === 0 || trimmed.startsWith('#') || trimmed.startsWith(';')) {
-        continue;
-      }
-      const eqIndex = trimmed.indexOf('=');
-      if (eqIndex <= 0) continue;
-      const key = trimmed.slice(0, eqIndex).trim();
-      const value = trimmed.slice(eqIndex + 1).trim();
-      if (key === 'registry') {
-        const normalized = normalizeRegistryUrl(value);
-        if (normalized !== null) defaultRegistry = normalized;
-      } else if (key.startsWith('@') && key.endsWith(':registry')) {
-        const scope = key.slice(0, -':registry'.length);
-        const normalized = normalizeRegistryUrl(value);
-        if (normalized !== null) scopedRegistries[scope] = normalized;
-      }
-    }
-  }
-  if (overrideRegistryUrl !== undefined) {
-    const normalized = normalizeRegistryUrl(overrideRegistryUrl);
-    if (normalized === null) {
-      throw new Error(`Invalid registry URL override: ${overrideRegistryUrl}`);
-    }
-    defaultRegistry = normalized;
-  }
-  return { defaultRegistry, scopedRegistries };
-}
-
-/** Resolve the registry base URL for one npm package name. */
-export function registryUrlForPackage(
-  packageName: string,
-  config: RegistryConfig,
-): string {
-  if (packageName.startsWith('@')) {
-    const slashIndex = packageName.indexOf('/');
-    if (slashIndex > 1) {
-      const scope = packageName.slice(0, slashIndex);
-      const scoped = config.scopedRegistries[scope];
-      if (scoped !== undefined) return scoped;
-    }
-  }
-  return config.defaultRegistry;
 }
 
 function encodePackagePath(packageName: string): string {
@@ -325,12 +249,13 @@ async function fetchLatestVersionFastPath(input: {
   readonly url: string;
   readonly signal: AbortSignal;
   readonly maxBytes: number;
+  readonly authorization: string | null;
 }): Promise<RegistryPackageMetadata | null> {
   let response: Response;
   try {
     response = await fetch(input.url, {
       method: 'GET',
-      headers: { accept: 'application/json' },
+      headers: withAuthorization({ accept: 'application/json' }, input.authorization),
       signal: input.signal,
     });
   } catch (cause) {
@@ -343,9 +268,7 @@ async function fetchLatestVersionFastPath(input: {
     // tolerates: draining non-OK HTTP body before fallback or refusing the registry lookup.
     await response.body?.cancel().catch(() => undefined);
     if (LATEST_FALLBACK_HTTP_STATUSES.has(response.status)) return null;
-    throw new Error(
-      `Registry lookup for ${input.packageName} returned HTTP ${response.status} (${input.url})`,
-    );
+    throw registryStatusError(input.packageName, response.status, input.url);
   }
   const body = await readBoundedResponseText(response, input.maxBytes, {
     packageName: input.packageName,
@@ -366,6 +289,7 @@ async function fetchLatestVersionFastPath(input: {
   return {
     'dist-tags': { latest: parsed.data.version },
     versions: { [parsed.data.version]: {} },
+    complete: false,
   };
 }
 
@@ -375,14 +299,21 @@ async function fetchFullPackument(input: {
   readonly url: string;
   readonly signal: AbortSignal;
   readonly maxBytes: number;
+  readonly authorization: string | null;
+  readonly publishTimes: boolean;
 }): Promise<RegistryPackageMetadata> {
   let response: Response;
   try {
     response = await fetch(input.url, {
       method: 'GET',
-      headers: {
-        accept: 'application/vnd.npm.install-v1+json, application/json;q=0.9',
-      },
+      headers: withAuthorization(
+        {
+          accept: input.publishTimes
+            ? 'application/json'
+            : 'application/vnd.npm.install-v1+json, application/json;q=0.9',
+        },
+        input.authorization,
+      ),
       signal: input.signal,
     });
   } catch (cause) {
@@ -394,9 +325,7 @@ async function fetchFullPackument(input: {
   if (!response.ok) {
     // tolerates: draining non-OK HTTP body before refusing the registry lookup.
     await response.body?.cancel().catch(() => undefined);
-    throw new Error(
-      `Registry lookup for ${input.packageName} returned HTTP ${response.status} (${input.url})`,
-    );
+    throw registryStatusError(input.packageName, response.status, input.url);
   }
   const body = await readBoundedResponseText(response, input.maxBytes, {
     packageName: input.packageName,
@@ -443,18 +372,25 @@ export const fetchNpmRegistryMetadata: RegistryMetadataFetcher = async (
     ? AbortSignal.any([options.signal, timeoutSignal])
     : timeoutSignal;
 
-  const fastPath = await fetchLatestVersionFastPath({
-    packageName,
-    url: `${baseUrl}/${encodedPackage}/latest`,
-    signal,
-    maxBytes: maxLatestBytes,
-  });
-  if (fastPath !== null) return fastPath;
+  const authorization = options?.authorization ?? null;
+  const publishTimes = options?.publishTimes === true;
+  if (options?.full !== true && !publishTimes) {
+    const fastPath = await fetchLatestVersionFastPath({
+      packageName,
+      url: `${baseUrl}/${encodedPackage}/latest`,
+      signal,
+      maxBytes: maxLatestBytes,
+      authorization,
+    });
+    if (fastPath !== null) return fastPath;
+  }
 
   return await fetchFullPackument({
     packageName,
     url: `${baseUrl}/${encodedPackage}`,
     signal,
     maxBytes: maxPackumentBytes,
+    authorization,
+    publishTimes,
   });
 };

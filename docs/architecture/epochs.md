@@ -3,7 +3,7 @@ title: Observation epochs — the journal and the DevKit commands
 description: An epoch is a Markdown journal in the project repository plus one machine baseline on the host; DevKit supplies the epoch commands, the window gathered from logs, a safe reset of project logs and templates.
 status: active
 created: 2026-10-05 19:42 +07:00
-updated: 2026-12-03 21:58 +08:00
+updated: 2026-12-08 16:33 +04:00
 type: architecture
 ---
 
@@ -393,7 +393,7 @@ is possible in principle (Node has no `unlinkat`); truncation has no such window
 `node-epoch` is a node command that runs only as root (otherwise `epoch-requires-root`): it
 changes root-owned state (the baseline, the project logs). The repository side calls it over ssh
 in `BatchMode`, through DevKit's ssh builder (no forwarding, DevKit's own connection master, the
-declaration's `sshAgent`), and the connection to the host is `project.sshHost` from the release declaration;
+declaration's `sshAgent`), and the connection to the host is the node alias of the deployment binding (`devkit-release bind`);
 nothing resident is started, and there is no separate writer service. The command is part of the
 node multicall and of `NODE_COMMANDS`; it is **not** part of the remote readers' read-allowlist.
 It appeared with `NodeSurface` minor 4: an older node does not have the command, and the

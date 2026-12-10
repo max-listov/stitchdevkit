@@ -5,7 +5,6 @@ import path from 'node:path';
 import { git } from '../../../../test/fixtures/git.ts';
 import type { ReleaseProcessSupervisor } from '../src/contract/adapters.ts';
 import { defineReleaseDeployConfig } from '../src/contract/deploy-config.ts';
-import { defineReleaseProject } from '../src/contract/project.ts';
 import { createReleaseLayout, getActiveReleaseSha } from '../src/engine/layout.ts';
 import { readReleaseMetadata } from '../src/engine/metadata.ts';
 import { ReleaseOptionsSchema } from '../src/engine/options-schema.ts';
@@ -21,6 +20,7 @@ import { failedReleaseResult, formatReleaseResult } from '../src/release/result.
 import { readReleaseTerminalResult } from '../src/release/terminal-result.ts';
 import { readPublishedRuntimeManifestSha } from '../src/runtime/manifest-registry.ts';
 import { ReleaseInvocationFailure } from '../src/transports/invocation-failure.ts';
+import { boundReleaseProject } from './fixtures/bound-release-project.ts';
 import { handoffCommands, runRelease } from './fixtures/release-without-pm2.ts';
 import { createReleaseFixture } from './project-fixture.ts';
 
@@ -99,7 +99,7 @@ for (const phase of ['before-stop', 'partial-stop', 'after-start', 'post-readbac
         });
       },
     };
-    const project = defineReleaseProject({
+    const project = boundReleaseProject({
       ...f.project,
       processSupervisor: supervisor,
       processActivation: { targetBindingStrategy: 'disruptive' },
@@ -264,7 +264,7 @@ for (const phase of ['before-stop', 'partial-stop', 'after-start', 'post-readbac
 
 test('a receipt failure after publication retains the published target and a terminal failed attempt', async () => {
   const f = await createReleaseFixture();
-  const project = defineReleaseProject({
+  const project = boundReleaseProject({
     ...f.project,
     processActivation: { targetBindingStrategy: 'disruptive' },
     observation: { enabled: true, deploymentId: 'primary', environment: 'production' },
@@ -279,9 +279,9 @@ test('a receipt failure after publication retains the published target and a ter
       },
       targets: [
         {
-          kind: 'pm2',
+          kind: 'systemd',
           id: 'api',
-          processName: 'fixture-api',
+          unit: 'fixture-api.service',
           lifecycle: 'continuous',
           criticality: 'critical',
           probes: [],
@@ -322,11 +322,8 @@ test('a receipt failure after publication retains the published target and a ter
     activationCompleted: attempt.processActivation?.progress?.activationCompleted,
     failure: attempt.failureDetail,
   }).toMatchObject({ status: 'failed', activationCompleted: true });
-  /* The predecessor's PM2 target was handed off, answered by the fixture rather than a daemon. */
-  expect(handoffCommands).toEqual([
-    ['pm2', 'delete', 'fixture-api'],
-    ['pm2', 'save', '--force'],
-  ]);
+  /* Systemd-to-systemd activation never invokes the legacy PM2 handoff. */
+  expect(handoffCommands).toEqual([]);
   expect(attempt.finishedAt).not.toBeNull();
   expect(attempt.runtimePublication).toMatchObject({
     status: 'published',

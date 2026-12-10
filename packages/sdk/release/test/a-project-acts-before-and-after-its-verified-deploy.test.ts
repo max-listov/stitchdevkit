@@ -1,14 +1,15 @@
 import { afterEach, expect, test } from 'bun:test';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
-import {
-  type DefineManagedApplicationReleaseInput,
-  defineManagedApplicationRelease,
-} from '../src/managed-application/managed-application-release.ts';
 import { runReleaseProjectCommand } from '../src/release/project-command.ts';
 import {
   type ReleaseCommandResult,
   ReleaseCommandResultSchema,
 } from '../src/release/result-schema.ts';
+import {
+  type BoundManagedApplicationReleaseInput,
+  boundManagedApplicationRelease,
+} from './fixtures/bound-release-project.ts';
+import { releaseNodeContext } from './fixtures/release-node-context.ts';
 
 const tempRoot = temporaryRoots();
 /** Bun does not reset an exit status assigned `undefined`, so a test that sets one puts back `0`. */
@@ -17,7 +18,7 @@ afterEach(() => {
   process.exitCode = CLEAN_EXIT_CODE;
 });
 
-const releaseInput: DefineManagedApplicationReleaseInput = {
+const releaseInput: BoundManagedApplicationReleaseInput = {
   application: {
     id: 'small-worker',
     entrypoint: 'dist/index.js',
@@ -26,7 +27,6 @@ const releaseInput: DefineManagedApplicationReleaseInput = {
     scripts: { check: 'check', test: 'test', lifecycle: 'lifecycle', build: 'build' },
     resourceLimits: { gates: { memoryMb: 2048 }, builds: { memoryMb: 512 } },
     runtime: {
-      mode: 'systemd',
       runtimeRoot: '/srv/small-worker',
       environmentFile: '/etc/small-worker/env',
       unit: 'small-worker.service',
@@ -51,7 +51,12 @@ const releaseInput: DefineManagedApplicationReleaseInput = {
     runtimeErrorSignals: { errorLog: [], combinedLog: ['"level":"error"'] },
   },
 };
-const managedApplicationRelease = defineManagedApplicationRelease(releaseInput);
+const managedApplicationRelease = boundManagedApplicationRelease(releaseInput);
+const SMALL_WORKER = {
+  projectId: 'small-worker',
+  deploymentId: 'primary',
+  environment: 'production',
+};
 
 function deployed(status: 'succeeded' | 'failed'): ReleaseCommandResult {
   const at = '2026-12-02T08:00:00.000Z';
@@ -96,6 +101,7 @@ function deployed(status: 'succeeded' | 'failed'): ReleaseCommandResult {
  */
 test('a check before deploy runs with its arguments, and refusing it stops the deploy', async () => {
   const projectRoot = await tempRoot('deploy-hooks-before-');
+  const node = await releaseNodeContext(SMALL_WORKER);
   const seen: string[][] = [];
   let deploys = 0;
   await expect(
@@ -108,6 +114,7 @@ test('a check before deploy runs with its arguments, and refusing it stops the d
         },
       },
       projectRoot,
+      node,
       args: ['deploy', '--dry-run'],
       deps: {
         deploy: async () => {
@@ -123,6 +130,7 @@ test('a check before deploy runs with its arguments, and refusing it stops the d
 
 test('the step after deploy runs only after a verified one, and its failure is the exit status', async () => {
   const projectRoot = await tempRoot('deploy-hooks-after-');
+  const node = await releaseNodeContext(SMALL_WORKER);
   const after: string[] = [];
   const declaration = {
     managedApplicationRelease,
@@ -134,6 +142,7 @@ test('the step after deploy runs only after a verified one, and its failure is t
   await runReleaseProjectCommand({
     declaration,
     projectRoot,
+    node,
     args: ['deploy'],
     deps: { deploy: async () => deployed('failed') },
   });
@@ -143,6 +152,7 @@ test('the step after deploy runs only after a verified one, and its failure is t
   await runReleaseProjectCommand({
     declaration,
     projectRoot,
+    node,
     args: ['deploy'],
     deps: { deploy: async () => deployed('succeeded') },
   });
@@ -152,6 +162,7 @@ test('the step after deploy runs only after a verified one, and its failure is t
 
 test('deployObserver declared beside afterVerifiedDeploy is forwarded to deploy and receives terminal results', async () => {
   const projectRoot = await tempRoot('deploy-hooks-observer-');
+  const node = await releaseNodeContext(SMALL_WORKER);
   const observed: Array<{ status: string; transition: unknown }> = [];
   const deployObserver = {
     terminal: async (result: ReleaseCommandResult, transition: unknown) => {
@@ -164,6 +175,7 @@ test('deployObserver declared beside afterVerifiedDeploy is forwarded to deploy 
       deployObserver,
     },
     projectRoot,
+    node,
     args: ['deploy', '--direct'],
     deps: {
       deploy: async (_config, _args, observer) => {
@@ -186,6 +198,7 @@ test('deployObserver declared beside afterVerifiedDeploy is forwarded to deploy 
         deployObserver,
       },
       projectRoot,
+      node,
       args: ['deploy'],
       deps: {
         deploy: async (_config, _args, observer) => {
@@ -206,6 +219,7 @@ test('deployObserver declared beside afterVerifiedDeploy is forwarded to deploy 
  */
 test('release-run reaches the engine command a release run executes, and never the operator deploy', async () => {
   const projectRoot = await tempRoot('release-run-');
+  const node = await releaseNodeContext(SMALL_WORKER);
   const hooks: string[] = [];
   const engine: string[][] = [];
   const errors: string[] = [];
@@ -218,6 +232,7 @@ test('release-run reaches the engine command a release run executes, and never t
         },
       },
       projectRoot,
+      node,
       args,
       writeError: (text) => errors.push(text),
       deps: {
@@ -238,7 +253,11 @@ test('release-run reaches the engine command a release run executes, and never t
   ];
   await run(['release-run', ...deploy]);
   await run(['release-run', 'verify', '--sha', 'a'.repeat(40)]);
-  expect(engine).toEqual([deploy, ['verify', '--sha', 'a'.repeat(40)]]);
+  /* A release command is handed the node's apps root to issue a root under; nothing else is. */
+  expect(engine).toEqual([
+    [...deploy, '--node-runtime-base', node.appsRoot],
+    ['verify', '--sha', 'a'.repeat(40), '--node-runtime-base', node.appsRoot],
+  ]);
   expect(hooks).toEqual([]);
   expect(process.exitCode).toBe(CLEAN_EXIT_CODE);
 

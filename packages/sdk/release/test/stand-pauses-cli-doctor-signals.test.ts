@@ -4,6 +4,8 @@ import { runDevkitCli } from '../src/devkit-cli.ts';
 import { HostAppsSnapshotSchema } from '../src/host-apps/contract.ts';
 import { appendPauseHistory } from '../src/node/memory/pause-history.ts';
 import { readNodeMemoryPauses } from '../src/run/node-memory-pauses.ts';
+import { emptyNodeRuntimes } from './fixtures/empty-node-runtimes.ts';
+import { undeclaredTrafficSwitch } from './fixtures/undeclared-traffic-switch.ts';
 import { createIsolatedManagedNode } from './stand-pauses-cli-harness.ts';
 
 describe('stand pause doctor signals', () => {
@@ -27,12 +29,12 @@ describe('stand pause doctor signals', () => {
           label: 'broken-restore',
           project: 'demo-app',
           kind: 'gate',
-          stands: [{ name: 'dev-frontend', reason: 'dev server holds 3 GiB' }],
+          stands: [{ name: 'dev-frontend.service', reason: 'dev server holds 3 GiB' }],
           pausedAt,
           endedAt: leftDownEndedAt,
           interrupted: true,
           outcome: 'left-down',
-          detail: 'restore-start-failed: pm2 unavailable',
+          detail: 'restore-start-failed: systemctl unavailable',
         },
         {
           schema: 'release-memory-pause-history/v1',
@@ -41,12 +43,12 @@ describe('stand pause doctor signals', () => {
           label: 'removed-app',
           project: 'demo-app',
           kind: 'gate',
-          stands: [{ name: 'dev-backend', reason: 'dev API holds 1 GiB' }],
+          stands: [{ name: 'dev-backend.service', reason: 'dev API holds 1 GiB' }],
           pausedAt,
           endedAt: removedAppEndedAt,
           interrupted: false,
           outcome: 'left-down',
-          detail: 'left-pm2',
+          detail: 'left-systemd',
         },
       ],
       { nowMs },
@@ -63,13 +65,13 @@ describe('stand pause doctor signals', () => {
     ).toBe(0);
     const renderedUnrecovered = outUnrecovered.join('');
     expect(renderedUnrecovered).toContain('Unrecovered stands');
-    expect(renderedUnrecovered).toContain('dev-frontend');
-    expect(renderedUnrecovered).toContain('restore-start-failed: pm2 unavailable');
+    expect(renderedUnrecovered).toContain('dev-frontend.service');
+    expect(renderedUnrecovered).toContain('restore-start-failed: systemctl unavailable');
 
     const fakeOperator: Parameters<typeof hostAppsDoctor>[0] = {
       snapshot: async () =>
         HostAppsSnapshotSchema.parse({
-          schema: 'host-apps-snapshot/v2',
+          schema: 'host-apps-snapshot/v3',
           outcome: 'ok',
           capturedAt: nowIso,
           catalogRevision: 1,
@@ -84,6 +86,8 @@ describe('stand pause doctor signals', () => {
     const doctorOptions = {
       gitVersion: async () => 'git version 2.43.0',
       measureOutsideQueue: async () => [],
+      inspectTrafficSwitch: undeclaredTrafficSwitch,
+      inspectNodeRuntimes: emptyNodeRuntimes,
     };
 
     const degradedByLeftDown = await hostAppsDoctor(fakeOperator, {
@@ -101,14 +105,14 @@ describe('stand pause doctor signals', () => {
       orphanedStands: [],
       unrecoveredStands: [
         {
-          name: 'dev-frontend',
+          name: 'dev-frontend.service',
           endedAt: leftDownEndedAt,
-          detail: 'restore-start-failed: pm2 unavailable',
+          detail: 'restore-start-failed: systemctl unavailable',
         },
       ],
     });
 
-    /* Negative control: once a later returned event arrives for dev-frontend, doctor returns to ok. */
+    /* Negative control: once a later returned event arrives for dev-frontend.service, doctor returns to ok. */
     await appendPauseHistory(
       node.recordsDirectory,
       [
@@ -119,7 +123,7 @@ describe('stand pause doctor signals', () => {
           label: 'broken-restore',
           project: 'demo-app',
           kind: 'gate',
-          stands: [{ name: 'dev-frontend', reason: 'dev server holds 3 GiB' }],
+          stands: [{ name: 'dev-frontend.service', reason: 'dev server holds 3 GiB' }],
           pausedAt,
           endedAt: returnedEndedAt,
           interrupted: true,
@@ -156,7 +160,7 @@ describe('stand pause doctor signals', () => {
         pauses: [
           {
             pid: 99_999,
-            stands: ['dev-frontend'],
+            stands: ['dev-frontend.service'],
             pausedAt,
             returnedAt: null,
             state: 'orphaned',
@@ -174,7 +178,7 @@ describe('stand pause doctor signals', () => {
     expect(degradedByOrphan.status).toBe('degraded');
     expect(degradedByOrphan.standPauses).toMatchObject({
       status: 'ok',
-      orphanedStands: ['dev-frontend'],
+      orphanedStands: ['dev-frontend.service'],
     });
 
     const healthyWithActive = await hostAppsDoctor(fakeOperator, {
@@ -187,7 +191,7 @@ describe('stand pause doctor signals', () => {
         pauses: [
           {
             pid: process.pid,
-            stands: ['dev-frontend'],
+            stands: ['dev-frontend.service'],
             pausedAt: activePausedAt,
             returnedAt: null,
             state: 'active',
@@ -205,7 +209,7 @@ describe('stand pause doctor signals', () => {
     expect(healthyWithActive.status).toBe('ok');
     expect(healthyWithActive.standPauses).toMatchObject({
       status: 'ok',
-      activeStands: ['dev-frontend'],
+      activeStands: ['dev-frontend.service'],
       orphanedStands: [],
     });
   });

@@ -2,9 +2,9 @@ import { describe, expect, test } from 'bun:test';
 import path from 'node:path';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import {
-  createSystemdTargetBindingHandoff,
   observeSystemdStandbyUnits,
   type SystemdTrafficGeneration,
+  systemdHandoffLifecycle,
 } from '../src/adapters/systemd-handoff.ts';
 import type { ReleaseProcessContext } from '../src/contract/adapters.ts';
 import {
@@ -28,14 +28,18 @@ describe('systemd zero-downtime target-binding handoff lifecycle', () => {
     const standbyPorts = { API_PORT: '4901', WEB_PORT: '3901' };
     const driver = new HandoffSystemdDriver();
 
-    const plainProject = makeHandoffProject(runtimeRoot, driver);
+    const defaultProject = makeHandoffProject(runtimeRoot, driver);
+    expect(defaultProject.processSupervisor.capabilities?.targetBindingHandoff).toBe(
+      true,
+    );
+    const plainProject = makeHandoffProject(runtimeRoot, driver, null);
     expect(plainProject.processSupervisor.capabilities?.targetBindingHandoff).toBe(false);
 
     const trace: string[] = [];
     let route: SystemdTrafficGeneration = 'previous';
     let standbyCleaned = false;
 
-    const handoff = createSystemdTargetBindingHandoff({
+    const handoff = systemdHandoffLifecycle({
       async startCandidate(context) {
         trace.push('startCandidate');
         expect(context.previousShas).toEqual([PREVIOUS_SHA]);
@@ -175,7 +179,7 @@ describe('systemd zero-downtime target-binding handoff lifecycle', () => {
     });
 
     expect(result.servingGeneration).toBe('target');
-    expect(result.interruptionMs).toBe(0);
+    expect(result.interruptionMs).toBeNull();
     expect(result.handoff).toEqual({
       mode: 'target-binding',
       previousShas: [PREVIOUS_SHA],

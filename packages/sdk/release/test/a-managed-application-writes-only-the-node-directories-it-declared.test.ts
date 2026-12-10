@@ -4,12 +4,12 @@ import path from 'node:path';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { createSystemdSupervisor } from '../src/adapters/systemd.ts';
 import type { NodeDirectoryCapability } from '../src/contract/node-directories.ts';
-import { defineReleaseProject } from '../src/contract/project.ts';
 import {
   resolveNodeDirectoryGrants,
   withResolvedNodeDirectoryGrants,
 } from '../src/engine/node-directories.ts';
 import { createRevisionBoundSystemdUnits } from '../src/supervisor/systemd-boot-binding.ts';
+import { boundReleaseProject } from './fixtures/bound-release-project.ts';
 import { createReleaseFixture } from './project-fixture.ts';
 
 const tempRoot = temporaryRoots();
@@ -38,7 +38,7 @@ async function nodeProfile(directories: Record<string, string> | null): Promise<
 
 async function projectWith(nodeDirectories: NodeDirectoryCapability[]) {
   const fixture = await createReleaseFixture();
-  const project = defineReleaseProject({
+  const project = boundReleaseProject({
     ...fixture.project,
     runtimeErrorSignals: { errorLog: [], combinedLog: ['\\bReferenceError\\b'] },
     processSupervisor: createSystemdSupervisor({

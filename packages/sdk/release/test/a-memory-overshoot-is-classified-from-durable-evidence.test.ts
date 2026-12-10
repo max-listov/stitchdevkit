@@ -27,12 +27,31 @@ test('a guard that never wrote its outcome is an overshoot only with OOM evidenc
       '',
     ),
   ).toBe(true);
+  /* systemd 259 reworded the unit journal line for cgroup OOM kills. */
+  expect(
+    workloadOomKillEvidence(
+      'devkit-workload-x.scope: The kernel OOM killer killed some processes in this unit.',
+      '',
+    ),
+  ).toBe(true);
   /* Inside its window the transient property is still a witness. */
   expect(workloadOomKillEvidence('', 'oom-kill')).toBe(true);
-  /* Negative controls: a signal death with no OOM evidence is not an overshoot. */
+  /* Negative controls: a signal death or unrelated OOM wording with no kill evidence is not an overshoot. */
   expect(
     workloadOomKillEvidence(
       "devkit-workload-x.scope: Failed with result 'signal'.",
+      'success',
+    ),
+  ).toBe(false);
+  expect(
+    workloadOomKillEvidence(
+      'devkit-workload-x.scope: Killed some processes in this unit.',
+      'success',
+    ),
+  ).toBe(false);
+  expect(
+    workloadOomKillEvidence(
+      'devkit-workload-x.scope: OOM killer policy set to continue.',
       'success',
     ),
   ).toBe(false);

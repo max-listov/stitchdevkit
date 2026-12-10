@@ -134,9 +134,9 @@ async function inspectContainer(
  * The `json-file` driver keeps both streams in ONE file, tagged per record and
  * stamped from one clock; read directly, 40 records of two interleaved streams are
  * unique and strictly increasing in file order. `combined` is therefore a channel
- * this source already has, not a merge invented on top of two sources — which is
- * what separates it from pm2 and launchd, whose two files rotate apart with no
- * shared clock. One rule, coming out the other way on a different source.
+ * this source already has, not a merge invented on top of two sources — unlike
+ * launchd jobs whose two files rotate apart with no shared clock. One rule,
+ * coming out the other way on a different source.
  *
  * The command splits them back apart for us: `docker logs` writes the container's
  * stdout to its own stdout and stderr to its own stderr, so `out` and `err` are the

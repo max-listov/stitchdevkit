@@ -2,6 +2,7 @@ import { canonicalJson } from '../../../../src/index.ts';
 import { getReleaseProcessBindingEnvironment } from '../../contract/environment.ts';
 import type { ReleaseProcessBinding } from '../../process/process-binding.ts';
 import { assertBindingRoot } from '../../process/process-binding-runtime.ts';
+import { readRecordedReleaseUnits } from '../../runtime/release-units.ts';
 import { createRevisionBoundSystemdUnit } from '../../supervisor/systemd-boot-binding.ts';
 import { hashOutputTrees } from '../candidate.ts';
 import type { ReleaseOptions } from '../options-schema.ts';
@@ -22,6 +23,8 @@ interface BindingInputs {
   admission: ActivationAdmission;
   state: ActivationProcessState;
   targetOutputTrees: Record<string, string>;
+  /** The digest of each unit file the release carries, as it recorded them when it was prepared. */
+  recordedUnits: ReadonlyMap<string, string>;
 }
 
 /** The output trees of the release being activated, held to the ones the sealed candidate recorded. */
@@ -136,7 +139,10 @@ function newReleaseBinding(inputs: BindingInputs, name: string): ReleaseProcessB
     recoverySnapshot.supervisorDefinitionSha256
       ? { supervisorDefinitionSha256: recoverySnapshot.supervisorDefinitionSha256 }
       : managedUnit
-        ? { supervisorDefinitionSha256: managedUnit.sha256 }
+        ? {
+            supervisorDefinitionSha256:
+              inputs.recordedUnits.get(managedUnit.unit) ?? managedUnit.sha256,
+          }
         : {}),
   };
 }
@@ -214,6 +220,14 @@ export async function bindActivationProcesses(
     admission,
     state,
     targetOutputTrees: await targetOutputTreesOf(options, internal, admission),
+    /* Only systemd bindings carry unit digests; a release under another supervisor reads none. */
+    recordedUnits: new Map(
+      options.project.processSupervisor.runtimeBindings?.kind === 'systemd'
+        ? ((await readRecordedReleaseUnits(admission.layout.releaseRoot)) ?? []).map(
+            (unit) => [unit.unit, unit.sha256],
+          )
+        : [],
+    ),
   };
   const bindings: Record<string, ReleaseProcessBinding> = {};
   for (const name of admission.allNames) {

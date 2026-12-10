@@ -86,9 +86,9 @@ test('a route to files is sealed with the directory and its serving, and no upst
   );
 });
 
-test('files placed on a port are refused by name: nothing will listen there', async () => {
+test('a site of files that names a port is refused by name: files hold none', async () => {
   await expect(sealed([{ ...site, port: 3000 }])).rejects.toThrow(
-    'runtime-route-static-port: route web binds target site, which is files the node serves, and the passport places it on port 3000 (site.invalid) in production',
+    'runtime-placement-static-port: the passport gives site.invalid port 3000, and site is files of this release, served by the node without a port. Delete port from the site',
   );
 });
 

@@ -3,136 +3,14 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { selectActivationDecision } from '../src/adapters/activation-decision.ts';
-import {
-  hasProvenPm2BootDefinition,
-  isCanonicalPm2App,
-  isStructurallyCanonical,
-  type Pm2App,
-  parseManagedPm2Apps,
-} from '../src/adapters/pm2-definition.ts';
-import { planPm2Mutation } from '../src/adapters/pm2-mutation.ts';
 import { assertBindingPaths } from '../src/adapters/process-binding-assertions.ts';
 import { assertReleaseProcessBindingEnvironment } from '../src/contract/environment.ts';
-import { defineReleaseProject } from '../src/contract/project.ts';
+import { boundReleaseProject } from './fixtures/bound-release-project.ts';
 import { portableProject } from './fixtures/portable-project.ts';
 
 const tempRoot = temporaryRoots();
 
 describe('process supervisor adapter', () => {
-  test('filters unrelated processes and rejects stale runtime paths', () => {
-    const currentLink = '/srv/example-service/current';
-    const stateRoot = '/srv/example-service/state';
-    const releaseRoot = '/srv/example-service/releases/fixture';
-    const sha = 'a'.repeat(40);
-    const canonical: Pm2App = {
-      name: 'example-api',
-      pid: 42,
-      pm2_env: {
-        status: 'online',
-        restart_time: 0,
-        pm_uptime: 1,
-        pm_cwd: `${releaseRoot}/services/api`,
-        pm_exec_path: `${releaseRoot}/services/api/dist/index.js`,
-        exec_interpreter: 'none',
-        exec_mode: 'fork_mode',
-        log_date_format: 'YYYY-MM-DDTHH:mm:ss.SSSZ',
-        args: [],
-        pm_out_log_path: `${stateRoot}/logs/api-out.log`,
-        pm_err_log_path: `${stateRoot}/logs/api-error.log`,
-        pm_log_path: `${stateRoot}/logs/api-combined.log`,
-        RUNTIME_DATA_ROOT: stateRoot,
-        DEVKIT_RELEASE_SHA: sha,
-        DEVKIT_RELEASE_ROOT: releaseRoot,
-        DEVKIT_RELEASE_STATE_ROOT: stateRoot,
-      },
-    };
-    const managed = parseManagedPm2Apps(portableProject, [
-      { name: 'unrelated', pm2_env: { status: 'online' } },
-      canonical,
-    ]);
-    expect(managed.map((app) => app.name)).toEqual(['example-api']);
-    expect(() => parseManagedPm2Apps(portableProject, [canonical, canonical])).toThrow(
-      'Duplicate managed PM2 process',
-    );
-
-    const context = {
-      project: portableProject,
-      sha,
-      releaseRoot,
-      currentLink,
-      stateRoot,
-    };
-    expect(isCanonicalPm2App(context, canonical)).toBeTrue();
-    for (const writer of [
-      { log_date_format: undefined },
-      { log_date_format: 'YYYY-MM-DDTHH:mm:ss' },
-      { time: true },
-      { exec_mode: 'cluster_mode' },
-      { log_type: 'json' },
-    ]) {
-      const drifted = parseManagedPm2Apps(portableProject, [
-        {
-          ...canonical,
-          pm2_env: { ...canonical.pm2_env, ...writer },
-        },
-      ])[0];
-      if (!drifted) throw new Error('Writer drift fixture missing');
-      expect(
-        hasProvenPm2BootDefinition(context, drifted, { sha, releaseRoot, outputs: {} }),
-      ).toBe(true);
-      expect(isCanonicalPm2App(context, drifted)).toBe(false);
-      expect(isStructurallyCanonical(context, drifted)).toBe(false);
-    }
-    expect(
-      isCanonicalPm2App(context, {
-        ...canonical,
-        pm2_env: {
-          ...canonical.pm2_env,
-          RUNTIME_DATA_ROOT: `${stateRoot}-stale`,
-        },
-      }),
-    ).toBeFalse();
-  });
-
-  test('accepts only completely unbound PM2 metadata', () => {
-    const legacy = {
-      name: 'example-api',
-      pid: 7,
-      pm2_env: {
-        status: 'online',
-        restart_time: 0,
-        pm_uptime: 1,
-        pm_cwd: '/srv/project-owned',
-        pm_exec_path: '/srv/project-owned/api.js',
-        pm_out_log_path: '/srv/project-owned/out.log',
-        pm_err_log_path: '/srv/project-owned/error.log',
-        pm_log_path: '/srv/project-owned/combined.log',
-      },
-    };
-    const [parsed] = parseManagedPm2Apps(portableProject, [legacy]);
-    expect(parsed?.name).toBe('example-api');
-    expect(() =>
-      parseManagedPm2Apps(portableProject, [
-        {
-          ...legacy,
-          pm2_env: { ...legacy.pm2_env, DEVKIT_RELEASE_SHA: 'a'.repeat(40) },
-        },
-      ]),
-    ).toThrow('Partial DevKit release binding metadata');
-    expect(() =>
-      parseManagedPm2Apps(portableProject, [
-        {
-          ...legacy,
-          pm2_env: {
-            ...legacy.pm2_env,
-            DEVKIT_RELEASE_SHA: 'corrupt',
-            DEVKIT_RELEASE_ROOT: 'relative/root',
-          },
-        },
-      ]),
-    ).toThrow();
-  });
-
   test('rejects undeclared rollback environment and identity paths outside the release', () => {
     const sha = 'a'.repeat(40);
     const releaseRoot = `/srv/example-service/releases/${sha}`;
@@ -207,28 +85,9 @@ describe('process supervisor adapter', () => {
     ).toEqual({ action: 'reconcile', reason: 'definition-drift' });
   });
 
-  test('builds PM2 mutation batches without skipped processes', () => {
-    expect(
-      planPm2Mutation(
-        {
-          backend: 'reload',
-          frontend: 'skip',
-          worker: 'reconcile',
-        },
-        new Set(['backend', 'frontend', 'worker']),
-      ),
-    ).toEqual({
-      reconcile: ['worker'],
-      reload: ['backend'],
-      stale: ['worker'],
-      stopWaves: [['worker']],
-      save: true,
-    });
-  });
-
   test('rejects process identity probes before activation', () => {
     expect(() =>
-      defineReleaseProject({
+      boundReleaseProject({
         ...portableProject,
         probes: [
           {

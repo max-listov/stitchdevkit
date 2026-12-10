@@ -17,7 +17,7 @@ import { until } from '../../../../test/fixtures/until.ts';
 import { sha256Hex } from '../../src/canonical-json.ts';
 import type { runFiniteCommand } from '../../src/index.ts';
 import { waitForResidentReader } from '../src/host-apps/install/resident-reader.ts';
-import { parseHostAppsInstallOptions } from '../src/host-apps/install-cli.ts';
+import { parseHostAppsInstallOptions } from '../src/host-apps/install-cli-options.ts';
 import { ensureSignedBundle } from '../src/host-apps/macos-bundle/bundle.ts';
 import {
   assertValidSigningIdentity,

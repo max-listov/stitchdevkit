@@ -15,7 +15,6 @@ import {
   RELEASE_MEMORY_FILE,
   type ReleaseMemory,
   ReleaseMemoryFileSchema,
-  type ReleaseMemoryPm2Probe,
   type ReleaseMemorySystemdProbe,
 } from '../node/policy/release-memory-contract.ts';
 import { NodeStateLockTimeoutError, withNodeStateLock } from '../node/state-lock.ts';
@@ -72,24 +71,18 @@ function parseExistingReleaseMemory(target: string, raw: string): ReleaseMemory 
 }
 
 function buildReleaseMemoryDocument(input: {
-  pausePm2: ReleaseMemory['pausePm2'];
-  keepPm2: ReleaseMemory['keepPm2'];
   pauseSystemd: Array<{ unit: string; reason: string }>;
   keepSystemd: Array<{ unit: string; reason: string }>;
   systemdSlice: string | undefined;
 }): {
   schema: 'release-memory/v1';
-  pausePm2?: Array<{ name: string; reason: string }>;
-  keepPm2?: Array<{ name: string; reason: string }>;
-  pauseSystemd?: Array<{ unit: string; reason: string }>;
+  pauseSystemd: Array<{ unit: string; reason: string }>;
   keepSystemd?: Array<{ unit: string; reason: string }>;
   systemdSlice?: string;
 } {
   return {
     schema: 'release-memory/v1',
-    ...(input.pausePm2 && input.pausePm2.length > 0 ? { pausePm2: input.pausePm2 } : {}),
-    ...(input.keepPm2 && input.keepPm2.length > 0 ? { keepPm2: input.keepPm2 } : {}),
-    ...(input.pauseSystemd.length > 0 ? { pauseSystemd: input.pauseSystemd } : {}),
+    pauseSystemd: input.pauseSystemd,
     ...(input.keepSystemd.length > 0 ? { keepSystemd: input.keepSystemd } : {}),
     ...(input.systemdSlice !== undefined ? { systemdSlice: input.systemdSlice } : {}),
   };
@@ -98,7 +91,7 @@ function buildReleaseMemoryDocument(input: {
 /**
  * Synchronize a DEV stand's role units into `<policyDir>/release-memory.json` under the node
  * state lock, archiving previous revisions under `<stateRoot>/node-policy-history/`.
- * Preserves all `pausePm2`, `keepPm2`, and unrelated systemd entries untouched.
+ * Preserves all unrelated systemd entries untouched.
  */
 export async function syncReleaseMemoryForDevStand(input: {
   action: 'apply' | 'remove';
@@ -107,7 +100,6 @@ export async function syncReleaseMemoryForDevStand(input: {
   stateRoot: string;
   explicitSync: boolean;
   liveJudge?: {
-    pm2?: ReleaseMemoryPm2Probe;
     systemd?: ReleaseMemorySystemdProbe;
   };
   now?: () => Date;
@@ -150,13 +142,6 @@ export async function syncReleaseMemoryForDevStand(input: {
         }));
         const standUnitSet = new Set(standEntries.map((entry) => entry.unit));
 
-        const pausePm2 = existing?.pausePm2 ? [...existing.pausePm2] : undefined;
-        const keepPm2 = existing?.keepPm2 ? [...existing.keepPm2] : undefined;
-        const existingPm2Names = new Set([
-          ...(pausePm2 ?? []).map((entry) => entry.name),
-          ...(keepPm2 ?? []).map((entry) => entry.name),
-        ]);
-
         const retainedPauseSystemd = (existing?.pauseSystemd ?? []).filter(
           (entry) => !standUnitSet.has(entry.unit),
         );
@@ -174,8 +159,8 @@ export async function syncReleaseMemoryForDevStand(input: {
               warnings: [],
             };
           }
-          const totalPausable = (pausePm2?.length ?? 0) + retainedPauseSystemd.length;
-          const totalKept = (keepPm2?.length ?? 0) + retainedKeepSystemd.length;
+          const totalPausable = retainedPauseSystemd.length;
+          const totalKept = retainedKeepSystemd.length;
           if (totalPausable === 0 && totalKept === 0) {
             const archivedPath =
               existingText !== null
@@ -201,14 +186,10 @@ export async function syncReleaseMemoryForDevStand(input: {
               `removing stand "${input.declaration.id}" from ${target} would leave zero pausable stands while ${totalKept} kept stand(s) remain; remove the remaining kept entries or add another pausable stand first`,
             );
           }
-          const hasAnySystemd =
-            retainedPauseSystemd.length > 0 || retainedKeepSystemd.length > 0;
           const nextDoc = buildReleaseMemoryDocument({
-            pausePm2,
-            keepPm2,
             pauseSystemd: retainedPauseSystemd,
             keepSystemd: retainedKeepSystemd,
-            systemdSlice: hasAnySystemd ? existing.systemdSlice : undefined,
+            systemdSlice: existing.systemdSlice,
           });
           return await validateAndWriteReleaseMemory({
             target,
@@ -229,14 +210,6 @@ export async function syncReleaseMemoryForDevStand(input: {
             `existing ${target} pins systemdSlice="${existing.systemdSlice}", which conflicts with stand slice "${input.declaration.slice}"`,
           );
         }
-        for (const entry of standEntries) {
-          if (existingPm2Names.has(entry.unit)) {
-            throw new DevStandRunnerRefusal(
-              'dev-stand-policy-refused',
-              `systemd unit "${entry.unit}" collides with an existing PM2 entry in ${target}`,
-            );
-          }
-        }
 
         const nextPauseSystemd = [...retainedPauseSystemd];
         const nextKeepSystemd = [...retainedKeepSystemd];
@@ -248,7 +221,7 @@ export async function syncReleaseMemoryForDevStand(input: {
           }
         }
 
-        const totalPausable = (pausePm2?.length ?? 0) + nextPauseSystemd.length;
+        const totalPausable = nextPauseSystemd.length;
         if (totalPausable > MAX_PAUSABLE_STANDS) {
           throw new DevStandRunnerRefusal(
             'dev-stand-policy-refused',
@@ -280,8 +253,6 @@ export async function syncReleaseMemoryForDevStand(input: {
         }
 
         const nextDoc = buildReleaseMemoryDocument({
-          pausePm2,
-          keepPm2,
           pauseSystemd: nextPauseSystemd,
           keepSystemd: nextKeepSystemd,
           systemdSlice: existing?.systemdSlice ?? input.declaration.slice,
@@ -314,7 +285,6 @@ async function validateAndWriteReleaseMemory(input: {
   existingText: string | null;
   nextDoc: unknown;
   liveJudge?: {
-    pm2?: ReleaseMemoryPm2Probe;
     systemd?: ReleaseMemorySystemdProbe;
   };
   now: Date;
@@ -337,11 +307,7 @@ async function validateAndWriteReleaseMemory(input: {
     };
   }
   if (input.liveJudge !== undefined) {
-    const verdict = await judgeReleaseMemoryPolicy(
-      nextText,
-      input.liveJudge.pm2,
-      input.liveJudge.systemd,
-    );
+    const verdict = await judgeReleaseMemoryPolicy(nextText, input.liveJudge.systemd);
     if (verdict.verdict === 'refused') {
       throw new DevStandRunnerRefusal('dev-stand-policy-refused', verdict.said);
     }

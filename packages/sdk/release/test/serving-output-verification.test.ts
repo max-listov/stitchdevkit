@@ -2,25 +2,25 @@ import { expect, test } from 'bun:test';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { canonicalDigest, fileSha256 } from 'stitchdevkit';
-import { defineReleaseProject } from '../src/contract/project.ts';
 import { createReleaseLayout } from '../src/engine/layout.ts';
 import { readReleaseMetadata, writeReleaseMetadata } from '../src/engine/metadata.ts';
 import { verifyRelease } from '../src/engine/stages/verify.ts';
 import { createActivationSetIdentity } from '../src/process/process-binding.ts';
+import { boundReleaseProject } from './fixtures/bound-release-project.ts';
 import {
-  pm2StopPolicyRetirementFixture,
-  RETIREMENT_PROCESS,
-  retirementActivation,
-  retirementIdentity,
-  retirementMetadata,
-} from './fixtures/pm2-stop-policy-retirement-state.ts';
+  VERIFY_FIXTURE_PROCESS,
+  verifyFixtureActivation,
+  verifyFixtureIdentity,
+  verifyFixtureMetadata,
+  verifyReleaseStateFixture,
+} from './fixtures/verify-release-state.ts';
 
 async function servingFixture() {
-  const f = await pm2StopPolicyRetirementFixture();
+  const f = await verifyReleaseStateFixture();
   await mkdir(path.join(f.fixedContext.releaseRoot, 'runtime'));
   const output = path.join(f.fixedContext.releaseRoot, 'runtime/worker.js');
   await rename(path.join(f.fixedContext.releaseRoot, 'worker.js'), output);
-  const retainedProject = defineReleaseProject({
+  const retainedProject = boundReleaseProject({
     ...f.options.project,
     processes: f.options.project.processes.map((process) => ({
       ...process,
@@ -29,9 +29,12 @@ async function servingFixture() {
     })),
   });
   const context = { ...f.fixedContext, project: retainedProject };
-  const fixed = await retirementIdentity(context, f.fixed.snapshot.pid);
-  await retirementMetadata(context, retirementActivation({ sha: context.sha, ...fixed }));
-  const project = defineReleaseProject({
+  const fixed = await verifyFixtureIdentity(context, f.fixed.snapshot.pid);
+  await verifyFixtureMetadata(
+    context,
+    verifyFixtureActivation({ sha: context.sha, ...fixed }),
+  );
+  const project = boundReleaseProject({
     ...f.options.project,
     processes: f.options.project.processes.map((process) => ({
       ...process,
@@ -51,9 +54,9 @@ test('standalone verification uses retained inventory without a stored activatio
   const f = await servingFixture();
   const before = await fileSha256(f.layout.metadataPath);
   const report = await verifyRelease(f.options, {}, { persistVerification: false });
-  expect(Object.keys(report.processBindings[RETIREMENT_PROCESS]?.outputs ?? {})).toEqual([
-    'runtime',
-  ]);
+  expect(
+    Object.keys(report.processBindings[VERIFY_FIXTURE_PROCESS]?.outputs ?? {}),
+  ).toEqual(['runtime']);
   expect(await fileSha256(f.layout.metadataPath)).toBe(before);
 });
 
@@ -62,7 +65,7 @@ test('a future runtime-state exclusion cannot hide changed serving bytes', async
   const original = await readFile(f.output);
   await writeFile(f.output, Buffer.concat([original, Buffer.from('\n// changed\n')]));
   await expect(verifyRelease(f.options, {})).rejects.toThrow(
-    `Process runtime output digest changed: ${RETIREMENT_PROCESS}`,
+    `Process runtime output digest changed: ${VERIFY_FIXTURE_PROCESS}`,
   );
 });
 
@@ -77,7 +80,7 @@ for (const fault of ['missing', 'extra', 'renamed', 'digest', 'foreign-generatio
   test(`standalone verification refuses ${fault} binding evidence`, async () => {
     const f = await servingFixture();
     const evidence = f.metadata.processActivation;
-    const binding = evidence?.bindings[RETIREMENT_PROCESS];
+    const binding = evidence?.bindings[VERIFY_FIXTURE_PROCESS];
     if (!evidence || !binding?.runtimeGeneration)
       throw new Error('Fixture binding generation missing');
     const original = binding.outputs.runtime;
@@ -96,7 +99,7 @@ for (const fault of ['missing', 'extra', 'renamed', 'digest', 'foreign-generatio
     const foreign = { ...content, sha: 'd'.repeat(40) };
     const bindings = {
       ...evidence.bindings,
-      [RETIREMENT_PROCESS]: {
+      [VERIFY_FIXTURE_PROCESS]: {
         ...binding,
         outputs,
         ...(fault === 'foreign-generation'

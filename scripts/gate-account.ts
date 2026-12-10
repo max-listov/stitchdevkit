@@ -50,6 +50,21 @@ export async function gateAccountIds(
   return { uid: await ask('-u'), gid: await ask('-g') };
 }
 
+/** The real home directory of `account` from the host passwd database, or null when unreadable. */
+export async function gateAccountHome(account: string): Promise<string | null> {
+  const answer = await runFiniteCommand({
+    argv: ['getent', 'passwd', account],
+    cwd: '/',
+    environment: 'ambient',
+    descendants: 'terminate-after-leader',
+    output: { capture: { maxBytes: 4096 } },
+    timeoutMs: 30_000,
+  });
+  if (answer.exitCode !== 0) return null;
+  const home = answer.stdout.toString().trim().split(':')[5];
+  return home?.startsWith('/') ? home : null;
+}
+
 /**
  * The unprivileged account the root gate controller demotes ordinary stages to: the node's
  * declared `gateUser`, or the invoking `SUDO_USER` when the machine declares no publisher profile.

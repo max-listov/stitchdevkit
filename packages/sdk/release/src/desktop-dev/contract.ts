@@ -37,16 +37,6 @@ export function httpUrlSchema(label: string) {
   );
 }
 
-/** PM2 manager configuration for supervising the desktop-dev owner process. */
-export const DesktopDevPm2ManagerSchema = z.strictObject({
-  kind: z.literal('pm2'),
-  name: z.string().min(1),
-  configFile: absolutePath('manager.configFile must be absolute'),
-  preservedEnvKeys: z.array(z.string().min(1)).optional(),
-  dumpBackupSuffix: singleSegmentName('manager.dumpBackupSuffix').optional(),
-});
-export type DesktopDevPm2Manager = z.infer<typeof DesktopDevPm2ManagerSchema>;
-
 /** launchd manager configuration for supervising the desktop-dev owner process. */
 export const DesktopDevLaunchdManagerSchema = z.strictObject({
   kind: z.literal('launchd'),
@@ -56,11 +46,8 @@ export const DesktopDevLaunchdManagerSchema = z.strictObject({
 });
 export type DesktopDevLaunchdManager = z.infer<typeof DesktopDevLaunchdManagerSchema>;
 
-/** Supported process managers for a desktop-dev stack owner. */
-export const DesktopDevManagerSchema = z.discriminatedUnion('kind', [
-  DesktopDevPm2ManagerSchema,
-  DesktopDevLaunchdManagerSchema,
-]);
+/** Supported process manager for a desktop-dev stack owner. */
+export const DesktopDevManagerSchema = DesktopDevLaunchdManagerSchema;
 export type DesktopDevManager = z.infer<typeof DesktopDevManagerSchema>;
 
 /** Companion binary bundled beside the main desktop executable during thin `.app` staging. */

@@ -5,7 +5,10 @@ import {
 } from '../src/node/update/install-terminal.ts';
 import { describeRunWorkloadFailure } from '../src/run/workload/errors.ts';
 import { causeTree } from '../src/terminal/cause-tree.ts';
-import { describeFailure } from '../src/terminal/failure-text.ts';
+import {
+  describeFailure,
+  FAILURE_TEXT_MAX_LENGTH,
+} from '../src/terminal/failure-text.ts';
 
 const messages = (error: unknown, maxDepth?: number) =>
   [...causeTree(error, maxDepth)].map((value) =>
@@ -51,6 +54,18 @@ describe('one walk over a failure', () => {
     expect(messages(new Error('x', { cause: null }))).toEqual(['x', 'null']);
     expect(messages('plain')).toEqual(['plain']);
   });
+
+  test('a chain far deeper than the call stack is walked whole, root to tail', () => {
+    /* A walk that recursed per level (`yield*` into itself) overflows the stack here. */
+    const depth = 100_000;
+    let chain = new Error('0');
+    for (let level = 1; level < depth; level += 1)
+      chain = new Error(String(level), { cause: chain });
+    const walked = messages(chain);
+    expect(walked).toHaveLength(depth);
+    expect(walked[0]).toBe(String(depth - 1));
+    expect(walked[depth - 1]).toBe('0');
+  });
 });
 
 describe('the readers of a failure agree on the tree', () => {
@@ -61,14 +76,35 @@ describe('the readers of a failure agree on the tree', () => {
     ),
   });
 
-  test('the operator line follows the tree to its depth bound', () => {
+  test('the operator line follows the tree to its depth bound, keeps the root and says what it left out', () => {
     expect(describeFailure(failure)).toBe('outer <- parallel <- first <- second');
-    const long = new Error('1', {
-      cause: new Error('2', {
-        cause: new Error('3', { cause: new Error('4', { cause: new Error('5') }) }),
-      }),
-    });
-    expect(describeFailure(long)).toBe('1 <- 2 <- 3 <- 4');
+    const chain = (depth: number, root = String(depth)) => {
+      let error = new Error(root);
+      for (let level = depth - 1; level >= 1; level -= 1)
+        error = new Error(String(level), { cause: error });
+      return error;
+    };
+    /* One level past the bound is shown whole: naming "one more" would be longer than it. */
+    expect(describeFailure(chain(5))).toBe('1 <- 2 <- 3 <- 4 <- 5');
+    expect(describeFailure(chain(8, 'connect ECONNREFUSED 127.0.0.1:4873'))).toBe(
+      '1 <- 2 <- 3 <- 4 <- (3 deeper causes not shown) <- connect ECONNREFUSED 127.0.0.1:4873',
+    );
+    /* Past any wrapper depth the root is still the real one, and the count is every level passed. */
+    expect(describeFailure(chain(100, 'the root'))).toBe(
+      '1 <- 2 <- 3 <- 4 <- (95 deeper causes not shown) <- the root',
+    );
+    /* A chain past the walk bound says the walk stopped, instead of naming a level as the root. */
+    expect(describeFailure(chain(20_000, 'the root'))).toBe(
+      '1 <- 2 <- 3 <- 4 <- (more than 9995 deeper causes not shown: the walk stopped after 10000) <- 10000',
+    );
+    const cyclic = new Error('a');
+    cyclic.cause = new Error('b', { cause: cyclic });
+    expect(describeFailure(cyclic)).toBe('a <- b');
+    /* A line past its length bound is cut in the middle, and the root keeps its place at the end. */
+    const wordy = new Error('w'.repeat(3_000), { cause: new Error('the root') });
+    const line = describeFailure(wordy);
+    expect(line.length).toBeLessThanOrEqual(FAILURE_TEXT_MAX_LENGTH);
+    expect(line).toEndWith(' <- … <- the root');
   });
 
   test('the process receipt names native codes and nested members', () => {

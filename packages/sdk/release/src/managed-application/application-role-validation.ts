@@ -1,10 +1,11 @@
 import { scopedPortVariableKey } from '../contract/port-variable.ts';
 import type { ApplicationRole, ResolvedApplicationRole } from './application-role.ts';
+import { roleLaunchAndBoundaryRefusals } from './managed-application-role-components.ts';
 import {
   roleDependencyRefusals,
-  roleLaunchAndBoundaryRefusals,
   runtimeStatePathRefusals,
-} from './managed-application-role-components.ts';
+} from './managed-application-role-validation.ts';
+import { scheduledRoleRefusals } from './managed-application-scheduled-roles.ts';
 
 export type ApplicationRoleRefusal = { path: (string | number)[]; message: string };
 
@@ -23,7 +24,6 @@ export type ApplicationRoleRefusal = { path: (string | number)[]; message: strin
 export function applicationRoleRefusals(input: {
   roles: readonly ApplicationRole[];
   outputs: readonly string[];
-  supervision: 'pm2' | 'systemd';
   routeTargetIds: readonly string[];
   staticTargetIds?: readonly string[];
 }): ApplicationRoleRefusal[] {
@@ -41,7 +41,6 @@ export function applicationRoleRefusals(input: {
     ...roleLaunchAndBoundaryRefusals({
       roles: input.roles,
       outputs: input.outputs,
-      supervision: input.supervision,
     }),
   );
   for (const duplicate of duplicates(declared(input.roles.map((role) => role.unit)))) {
@@ -62,22 +61,6 @@ export function applicationRoleRefusals(input: {
         });
       } else {
         logOwners.set(logPath, role.id);
-      }
-    }
-  }
-  if (input.supervision === 'systemd' && input.roles.length > 1) {
-    for (const role of input.roles) {
-      if (!role.unit) {
-        refusals.push({
-          path: ['roles'],
-          message: `role ${role.id} declares no unit: with more than one role the node cannot supervise them all as one service`,
-        });
-      }
-      if (!role.readiness) {
-        refusals.push({
-          path: ['roles'],
-          message: `role ${role.id} declares no readiness: a supervised unit that proves nothing came up is a unit nobody can call failed`,
-        });
       }
     }
   }
@@ -102,17 +85,19 @@ export function applicationRoleRefusals(input: {
       issuePath: ['roles'],
     }),
     ...roleDependencyRefusals(input.roles),
+    ...scheduledRoleRefusals({
+      roles: input.roles,
+      routeTargetIds: input.routeTargetIds,
+    }),
   );
   return refusals;
 }
 
 /**
- * What the exclusive resources of the resolved roles cannot be: held by two roles, or declared the
- * wrong way for the supervision that stops them.
+ * What the exclusive resources of the resolved roles cannot be: held by two roles.
  */
 export function exclusiveResourceRefusals(input: {
   roles: readonly ResolvedApplicationRole[];
-  supervision: 'pm2' | 'systemd';
 }): ApplicationRoleRefusal[] {
   const refusals: ApplicationRoleRefusal[] = [];
   const seen = new Map<string, string>();
@@ -125,16 +110,6 @@ export function exclusiveResourceRefusals(input: {
         message: `roles ${holder} and ${role.id} both hold the exclusive resource ${role.exclusive.resource}: one resource has one holder`,
       });
     seen.set(role.exclusive.resource, role.id);
-    if (input.supervision === 'pm2' && !role.exclusive.stopExit)
-      refusals.push({
-        path: ['roles'],
-        message: `role ${role.id} holds the exclusive resource ${role.exclusive.resource} and declares no stopExit: its predecessor must be proven gone by a stop that exits by a declared code, and a deleted name proves nothing`,
-      });
-    if (input.supervision === 'systemd' && role.exclusive.stopExit)
-      refusals.push({
-        path: ['roles'],
-        message: `role ${role.id} declares stopExit and runs under a systemd unit, which states its own exit policy`,
-      });
   }
   return refusals;
 }

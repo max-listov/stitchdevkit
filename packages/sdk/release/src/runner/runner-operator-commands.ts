@@ -3,18 +3,13 @@ import { discardReleaseCandidate } from '../artifact/candidate-discard.ts';
 import { createReleaseLayout, getActiveReleaseSha } from '../engine/layout.ts';
 import { ReleaseOptionsSchema } from '../engine/options-schema.ts';
 import { recoverUnsettledActivation } from '../engine/settle-unsettled.ts';
-import { RELEASE_CHECK_USAGE, runReleaseCheck } from '../release/check.ts';
-import { explainReleaseProject } from '../release/project-explain.ts';
-import { readExecutionCapability } from '../system/execution-capability.ts';
-import { releaseRunnerProgram } from './release-runner-program.ts';
-import { ReleaseUsageError } from './release-usage-error.ts';
-import { type RunnerCommand, runnerOfContext } from './runner-command.ts';
+import type { RunnerCommand } from './runner-command.ts';
 import { runDatabaseMaintenanceRecoveryCli } from './runner-database-maintenance-recovery.ts';
 import {
   readDeploymentReservationRecoveryCli,
   runDeploymentReservationRecoveryCli,
 } from './runner-deployment-reservation-recovery.ts';
-import { withRunnerNodeRunPlace } from './runner-run-place.ts';
+import { REPOSITORY_COMMANDS } from './runner-repository-commands.ts';
 
 /** The commands an operator runs by hand against a project, rather than a node reading a runtime root. */
 export const OPERATOR_COMMANDS: Readonly<Record<string, RunnerCommand>> = {
@@ -24,11 +19,6 @@ export const OPERATOR_COMMANDS: Readonly<Record<string, RunnerCommand>> = {
     runDeploymentReservationRecoveryCli(project, args.slice(1)),
   'recover-database-maintenance': ({ project, args }) =>
     runDatabaseMaintenanceRecoveryCli(project, args.slice(1)),
-  explain: async ({ project }) => {
-    console.log(
-      explainReleaseProject(project, await readExecutionCapability({ project })),
-    );
-  },
   /*
    * Removing a prepared candidate nothing stands on, as a command rather than
    * as `rm -rf` on a production release root. A release that failed during
@@ -93,25 +83,6 @@ export const OPERATOR_COMMANDS: Readonly<Record<string, RunnerCommand>> = {
       process.exitCode = 1;
     }
   },
-  check: async (context) => {
-    const { project, projectRoot, args } = context;
-    const options = args.slice(1);
-    if (options.includes('--help') || options.includes('-h')) {
-      console.log(RELEASE_CHECK_USAGE);
-      return;
-    }
-    if (options.length > 0)
-      throw new ReleaseUsageError(
-        `check accepts no options: ${options.join(' ')}`,
-        RELEASE_CHECK_USAGE,
-      );
-    const runner = runnerOfContext(context);
-    await withRunnerNodeRunPlace({
-      projectId: project.id,
-      command: 'release-check',
-      args,
-      invocation: releaseRunnerProgram({ project, projectRoot, ...runner }).invocation,
-      action: () => runReleaseCheck({ project, projectRoot, ...runner }),
-    });
-  },
+  explain: REPOSITORY_COMMANDS.explain,
+  check: REPOSITORY_COMMANDS.check,
 };

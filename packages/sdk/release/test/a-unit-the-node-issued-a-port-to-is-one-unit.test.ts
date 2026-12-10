@@ -2,7 +2,6 @@ import { expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { createSystemdSupervisor } from '../src/adapters/systemd.ts';
-import { defineReleaseProject } from '../src/contract/project.ts';
 import { createReleaseLayout } from '../src/engine/layout.ts';
 import { ReleaseOptionsSchema } from '../src/engine/options-schema.ts';
 import { assertProductionRuntimeManifestForActivation } from '../src/runtime/manifest.ts';
@@ -11,6 +10,7 @@ import {
   createRevisionBoundSystemdUnits,
   revisionBoundSystemdUnitArtifactPath,
 } from '../src/supervisor/systemd-boot-binding.ts';
+import { boundReleaseProject } from './fixtures/bound-release-project.ts';
 import {
   createReleaseFixture,
   FIXTURE_REPOSITORY_ID,
@@ -21,7 +21,7 @@ const issuedPorts = { FIXTURE_PORT: '3061' };
 
 async function managedFixture() {
   const fixture = await createReleaseFixture();
-  const project = defineReleaseProject({
+  const project = boundReleaseProject({
     ...fixture.project,
     runtimeErrorSignals: { errorLog: [], combinedLog: ['\\bReferenceError\\b'] },
     environmentNames: { required: [], ports: ['FIXTURE_PORT'], database: [] },

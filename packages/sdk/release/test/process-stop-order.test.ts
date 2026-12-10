@@ -1,5 +1,4 @@
 import { expect, test } from 'bun:test';
-import { planPm2Mutation } from '../src/adapters/pm2-mutation.ts';
 import {
   ProcessStopOrderError,
   processStopWaves,
@@ -13,13 +12,12 @@ const processes = [
 ];
 
 test('dependent drains before API; independent stops share a wave and skipped TMA is retained', () => {
-  const result = planPm2Mutation(
-    { backend: 'reconcile', worker: 'reconcile', web: 'reconcile', tma: 'skip' },
-    new Set(['backend', 'worker', 'web', 'tma']),
+  const waves = processStopWaves(
     processes,
+    new Set(['backend', 'worker', 'web']),
+    new Set(['backend', 'worker', 'web', 'tma']),
   );
-  expect(result.stopWaves).toEqual([['web', 'worker'], ['backend']]);
-  expect(result.stale).not.toContain('tma');
+  expect(waves).toEqual([['web', 'worker'], ['backend']]);
 });
 
 test('missing, self-cycle and transitive cycles refuse before mutation', () => {
@@ -43,10 +41,10 @@ test('missing, self-cycle and transitive cycles refuse before mutation', () => {
 
 test('alphabetic backend-first plan cannot stop an API needed by retained worker', () => {
   try {
-    planPm2Mutation(
-      { backend: 'reconcile', worker: 'skip', web: 'skip', tma: 'skip' },
-      new Set(processes.map((p) => p.name)),
+    processStopWaves(
       processes,
+      new Set(['backend']),
+      new Set(processes.map((p) => p.name)),
     );
     throw new Error('unexpected acceptance');
   } catch (error) {
@@ -58,18 +56,10 @@ test('alphabetic backend-first plan cannot stop an API needed by retained worker
 });
 
 test('a new unregistered worker does not block API reconcile; retained backend is allowed', () => {
+  expect(processStopWaves(processes, new Set(['backend']), new Set(['backend']))).toEqual(
+    [['backend']],
+  );
   expect(
-    planPm2Mutation(
-      { backend: 'reconcile', worker: 'reconcile' },
-      new Set(['backend']),
-      processes,
-    ).stopWaves,
-  ).toEqual([['backend']]);
-  expect(
-    planPm2Mutation(
-      { backend: 'skip', worker: 'reconcile' },
-      new Set(['backend', 'worker']),
-      processes,
-    ).stopWaves,
+    processStopWaves(processes, new Set(['worker']), new Set(['backend', 'worker'])),
   ).toEqual([['worker']]);
 });

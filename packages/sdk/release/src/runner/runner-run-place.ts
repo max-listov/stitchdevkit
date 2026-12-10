@@ -2,16 +2,12 @@ import { ambientEnvironmentWithoutInspector } from '../../../src/command.ts';
 import { type CommandEnvironment, signalExitStatus } from '../../../src/index.ts';
 import type { RunProgressKind } from '../../../src/run-progress-contract.ts';
 import { TerminalCommandSignal } from '../../../src/terminal-command.ts';
+import { extractEnvironmentFlag } from '../app/release-env-flag.ts';
 import { heldNodeRun } from '../node/held-run.ts';
 import { NodeRunInterruptedError, withNodeRunPlace } from '../node/run-place.ts';
 import { runNodeRunCommand } from '../node/run-place-command.ts';
 import { verifyHeldQueueRun } from '../run/held-queue-run.ts';
 import type { OperatorDeployMode } from '../transports/schemas.ts';
-import {
-  extractReleaseProfileArgs,
-  getActiveReleaseProfileContext,
-  ReleaseProfileError,
-} from './release-profile.ts';
 import { rerunArgv } from './release-runner-program.ts';
 
 /** Marks a re-executed runner invocation that already passed through node run admission. */
@@ -103,22 +99,27 @@ function addAdmittedMarker(
   };
 }
 
-function isDirectCliInvocation(
+function directCliInvocationArgs(
   args: readonly string[],
   cliArgv: readonly string[],
-): boolean {
+): string[] | null {
   const command = args[0];
-  if (command === undefined) return false;
-  const rawCliArgs = cliArgv.slice(2);
-  let remainingArgs: readonly string[];
-  try {
-    remainingArgs = extractReleaseProfileArgs(rawCliArgs).remainingArgs;
-  } catch (error) {
-    if (!(error instanceof ReleaseProfileError)) throw error;
-    // tolerates: malformed --profile/--env flags in unrelated CLI invocations fall back to raw argv matching.
-    remainingArgs = rawCliArgs;
+  if (command === undefined) return null;
+  const rawCli = cliArgv.slice(2);
+  if (rawCli[0] === command) {
+    const extracted = extractEnvironmentFlag(rawCli);
+    if (extracted.environment !== undefined && !args.includes('-e')) {
+      return [...args, '-e', extracted.environment];
+    }
+    return [...args];
   }
-  return remainingArgs[0] === command;
+  const extracted = extractEnvironmentFlag(rawCli);
+  if (extracted.error === undefined && extracted.args[0] === command) {
+    return extracted.environment !== undefined && !args.includes('-e')
+      ? [...args, '-e', extracted.environment]
+      : [...args];
+  }
+  return null;
 }
 
 /**
@@ -157,18 +158,13 @@ export async function withRunnerNodeRunPlace(input: {
     return;
   }
   const cliArgv = input.deps?.cliArgv ?? Bun.argv;
-  if (!isDirectCliInvocation(input.args, cliArgv)) {
+  const rerunArgs = directCliInvocationArgs(input.args, cliArgv);
+  if (rerunArgs === null) {
     await input.action();
     return;
   }
   const report = input.deps?.report ?? ((line: string) => console.error(line));
   const execPath = input.deps?.execPath ?? process.execPath;
-  const activeProfile = getActiveReleaseProfileContext();
-  const rerunArgs = [
-    ...(activeProfile?.profilePath ? ['--profile', activeProfile.profilePath] : []),
-    ...(activeProfile?.envName ? ['--env', activeProfile.envName] : []),
-    ...input.args,
-  ];
   const runnerArgv = rerunArgv(
     execPath,
     input.invocation ?? [input.deps?.mainScript ?? Bun.main],

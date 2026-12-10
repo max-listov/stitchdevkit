@@ -46,13 +46,11 @@ function row(index: number) {
     state: 'running',
     incident: null,
     releaseSha: 'a'.repeat(40),
-    unit: null,
+    unit: `app-${index}.service`,
     instance: {
-      kind: 'pm2',
-      managerId: index,
+      kind: 'systemd',
+      invocationId: String(index).padStart(32, '0'),
       pid: index + 1000,
-      startedAt: 100000,
-      restarts: 0,
     },
     pid: index + 1000,
     uptimeMs: 1000,
@@ -64,12 +62,12 @@ function row(index: number) {
     memoryHighBytes: null,
     memoryLimitBytes: null,
     tasksCurrent: null,
-    contract: 'pm2',
+    contract: 'operator-v1',
   });
 }
 function snapshot(rows = [row(0), row(1)]) {
   return HostAppsSnapshotSchema.parse({
-    schema: 'host-apps-snapshot/v2',
+    schema: 'host-apps-snapshot/v3',
     catalogRevision: 1,
     revisionSha256: 'b'.repeat(64),
     capturedAt: '2026-10-02T13:00:00.000Z',
@@ -127,8 +125,8 @@ describe('apps console state and input boundaries', () => {
     reconcileAppsCollection(model);
     navigateAppsConsole(model, { type: 'text', text: 'r' });
     expect(model.frozen?.selector).toBe('fixture/terminal/development/p0');
-    expect(model.frozenLabel).toBe('app-0/main #0');
-    expect(Bun.stripANSI(renderAppsTui(model))).toContain('Restart: app-0/main #0');
+    expect(model.frozenLabel).toBe('app-0/main');
+    expect(Bun.stripANSI(renderAppsTui(model))).toContain('Restart: app-0/main');
     model.snapshot = snapshot([row(1), row(0)]);
     reconcileAppsCollection(model);
     expect(model.collection.selectedKey).toBe('fixture/terminal/development/p0');
@@ -137,7 +135,7 @@ describe('apps console state and input boundaries', () => {
     expect(model.collection.selectedKey).toBe('fixture/terminal/development/p1');
     expect(navigateAppsConsole(model, { type: 'text', text: 'y' })).toBe('confirm');
     expect(model.frozen?.selector).toBe('fixture/terminal/development/p0');
-    expect(model.frozenLabel).toBe('app-0/main #0');
+    expect(model.frozenLabel).toBe('app-0/main');
     navigateAppsConsole(model, { type: 'text', text: 'n' });
     expect(model.frozen).toBeUndefined();
     expect(model.operation.status).toBe('idle');
@@ -356,7 +354,7 @@ describe('apps console state and input boundaries', () => {
     zero.cpuPercent = 0;
     zero.metricEvidence.cpuPercent = {
       status: 'measured',
-      source: 'pm2-process',
+      source: 'systemd-cgroup',
       capturedAt: unknown.capturedAt,
       sampleWindowMs: null,
     };

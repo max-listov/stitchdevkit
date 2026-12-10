@@ -19,13 +19,15 @@ import {
   type RunProgressVisibility,
 } from './run-progress-contract.ts';
 import {
-  isHostRunProgressRoot,
   readRunProgressHistory,
-  refusesRealNodeRoot,
-  resolveStandaloneProgressContext,
   sweepExpiredRunProgress,
   writeRunProgressFile,
   writeRunProgressHistory,
+} from './run-progress-files.ts';
+import {
+  isHostRunProgressRoot,
+  refusesRealNodeRoot,
+  resolveStandaloneProgressContext,
 } from './run-progress-store.ts';
 
 export interface RunProgressSession {

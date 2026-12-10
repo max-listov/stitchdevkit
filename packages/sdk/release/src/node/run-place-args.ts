@@ -18,6 +18,10 @@ export interface RunArguments {
   memoryMb?: number;
   attempts?: number;
   shards?: ShardCountSpec;
+  /** What one shard weighs, declared, for `--shards auto`; measured by the last run otherwise. */
+  shardMemoryMb?: number;
+  /** What one compiler place weighs, declared; measured by the last run otherwise. */
+  compilerMemoryMb?: number;
   observeOnly?: true;
   wait?: NodeRunWait;
   planPath?: string;
@@ -27,7 +31,7 @@ export interface RunArguments {
 /** Format usage text for `devkit-run` or `devkit run` from one shared source of truth. */
 export function formatRunUsage(command: 'devkit-run' | 'devkit run'): string {
   return (
-    `Usage: ${command} --label <name> --kind <quality|gate|verify|release|build|test|acceptance> [--project <id>] [--task <reference>] [--memory-mb <mib>] [--attempts <2-5>] [--shards <N|auto>] [--wait <seconds> | --no-wait | --observe-only] (--plan <file.json|-> | -- <command> [arguments…])\n` +
+    `Usage: ${command} --label <name> --kind <quality|gate|verify|release|build|test|acceptance> [--project <id>] [--task <reference>] [--memory-mb <mib>] [--attempts <2-5>] [--shards <N|auto>] [--shard-memory-mb <mib>] [--compiler-memory-mb <mib>] [--wait <seconds> | --no-wait | --observe-only] (--plan <file.json|-> | -- <command> [arguments…])\n` +
     'Note: omit --project inside a repository with .passport.json — DevKit reads identity.project automatically.'
   );
 }
@@ -103,6 +107,8 @@ export function formatShardReentryArgs(input: {
   task?: string;
   memoryMb?: number;
   shards: ShardCountSpec;
+  shardMemoryMb?: number;
+  compilerMemoryMb?: number;
   argv: readonly [string, ...string[]];
 }): string[] {
   return [
@@ -115,6 +121,12 @@ export function formatShardReentryArgs(input: {
     ...(input.memoryMb === undefined ? [] : ['--memory-mb', String(input.memoryMb)]),
     '--shards',
     String(input.shards),
+    ...(input.shardMemoryMb === undefined
+      ? []
+      : ['--shard-memory-mb', String(input.shardMemoryMb)]),
+    ...(input.compilerMemoryMb === undefined
+      ? []
+      : ['--compiler-memory-mb', String(input.compilerMemoryMb)]),
     '--',
     ...input.argv,
   ];
@@ -134,6 +146,8 @@ export function parseRunArguments(args: readonly string[]): RunArguments {
   let memoryMb: number | undefined;
   let attempts: number | undefined;
   let shards: ShardCountSpec | undefined;
+  let shardMemoryMb: number | undefined;
+  let compilerMemoryMb: number | undefined;
   let planPath: string | undefined;
   let observeOnly = false;
   let wait: NodeRunWait | undefined;
@@ -168,6 +182,20 @@ export function parseRunArguments(args: readonly string[]): RunArguments {
       Number(value) <= RUN_MEMORY_MB_MAX
     )
       memoryMb = Number(value);
+    else if (
+      name === '--shard-memory-mb' &&
+      value &&
+      /^[1-9]\d{0,6}$/u.test(value) &&
+      Number(value) <= RUN_MEMORY_MB_MAX
+    )
+      shardMemoryMb = Number(value);
+    else if (
+      name === '--compiler-memory-mb' &&
+      value &&
+      /^[1-9]\d{0,6}$/u.test(value) &&
+      Number(value) <= RUN_MEMORY_MB_MAX
+    )
+      compilerMemoryMb = Number(value);
     else if (name === '--plan' && value && value.length > 0) planPath = value;
     else if (
       name === '--wait' &&
@@ -179,7 +207,7 @@ export function parseRunArguments(args: readonly string[]): RunArguments {
       wait = { seconds: Number(value) };
     } else {
       throw new Error(
-        `${USAGE}\nrefused: ${[name, value].filter((part) => part !== undefined).join(' ')}; --label and --project use lower-case letters, digits and hyphens, --kind is one of ${RunProgressKindSchema.options.join('|')}, --task is a reference without spaces, --memory-mb is a whole number of MiB, --attempts is 2 to 5, --shards is auto or 1 to 32, --wait is a whole number of seconds`,
+        `${USAGE}\nrefused: ${[name, value].filter((part) => part !== undefined).join(' ')}; --label and --project use lower-case letters, digits and hyphens, --kind is one of ${RunProgressKindSchema.options.join('|')}, --task is a reference without spaces, --memory-mb, --shard-memory-mb and --compiler-memory-mb are whole numbers of MiB, --attempts is 2 to 5, --shards is auto or 1 to 32, --wait is a whole number of seconds`,
       );
     }
   }
@@ -192,6 +220,8 @@ export function parseRunArguments(args: readonly string[]): RunArguments {
     throw new Error(`${USAGE}\n--attempts repeats a command that holds a place`);
   if (shards !== undefined && planPath !== undefined)
     throw new Error(`${USAGE}\n--shards and --plan are mutually exclusive`);
+  if (shardMemoryMb !== undefined && shards !== 'auto')
+    throw new Error(`${USAGE}\n--shard-memory-mb sizes --shards auto`);
   if (shards !== undefined && attempts !== undefined)
     throw new Error(`${USAGE}\n--shards and --attempts are mutually exclusive`);
   if (observeOnly && wait)
@@ -201,6 +231,10 @@ export function parseRunArguments(args: readonly string[]): RunArguments {
   if (observeOnly && memoryMb !== undefined)
     throw new Error(
       `${USAGE}\n--observe-only takes no place, so --memory-mb does not apply`,
+    );
+  if (compilerMemoryMb !== undefined && (planPath !== undefined || observeOnly))
+    throw new Error(
+      `${USAGE}\n--compiler-memory-mb sizes the compiler places of one command that holds a place`,
     );
   if (planPath !== undefined && separator !== -1)
     throw new Error(`${USAGE}\n--plan and "-- <command>" are mutually exclusive`);
@@ -223,6 +257,8 @@ export function parseRunArguments(args: readonly string[]): RunArguments {
     ...base,
     ...(attempts ? { attempts } : {}),
     ...(shards !== undefined ? { shards } : {}),
+    ...(shardMemoryMb !== undefined ? { shardMemoryMb } : {}),
+    ...(compilerMemoryMb !== undefined ? { compilerMemoryMb } : {}),
     argv,
   };
 }

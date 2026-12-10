@@ -2,8 +2,8 @@ import { expect, test } from 'bun:test';
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
-import { defineReleaseProject } from '../src/contract/project.ts';
 import { readRuntimeGeneration } from '../src/runtime/generation-read.ts';
+import { boundReleaseProject } from './fixtures/bound-release-project.ts';
 import { portableProject } from './fixtures/portable-project.ts';
 
 const tempRoot = temporaryRoots();
@@ -24,7 +24,7 @@ test('a serving release without a descriptor refuses before serving mutation', a
   );
   const name = portableProject.processes[0]?.name ?? 'example-api';
   const context = {
-    project: defineReleaseProject(portableProject),
+    project: boundReleaseProject(portableProject),
     sha: 'e'.repeat(40),
     releaseRoot: path.join(root, 'releases', 'e'.repeat(40)),
     stateRoot: path.join(root, 'state'),

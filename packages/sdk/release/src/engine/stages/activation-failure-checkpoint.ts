@@ -1,4 +1,3 @@
-import { Pm2TemporaryProcessEvidenceSchema } from '../../process/pm2-temporary-process-contract.ts';
 import {
   ProcessActivationEvidenceSchema,
   type ProcessActivationIntent,
@@ -36,9 +35,6 @@ export function minimalFailedActivationCheckpoint(input: {
   const retirement = ProcessPredecessorRetirementSchema.safeParse(
     input.result?.predecessorRetirement,
   );
-  const temporary = Pm2TemporaryProcessEvidenceSchema.safeParse(
-    input.result?.temporaryProcesses,
-  );
   return ProcessActivationEvidenceSchema.parse({
     schemaVersion: 1,
     planDigest: input.intent.planDigest,
@@ -51,7 +47,6 @@ export function minimalFailedActivationCheckpoint(input: {
     after: {},
     predecessorBindings: input.intent.previousBindings,
     ...(retirement.success ? { predecessorRetirement: retirement.data } : {}),
-    ...(temporary.success ? { temporaryProcesses: temporary.data } : {}),
     operations,
     observation: 'unknown',
     observationFailure: `Activation checkpoint refused: ${String(input.cause)}`.slice(

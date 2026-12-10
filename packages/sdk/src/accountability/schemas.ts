@@ -173,25 +173,38 @@ export const ConsumerGateDeclarationSchema = z
   }));
 export type ConsumerGateDeclaration = z.infer<typeof ConsumerGateDeclarationSchema>;
 
-/** The one form of a gate command a release can run as a step of its own: a `package.json` script. */
+/** The quality step of the default gate, owed when the passport declares rules. */
+export const QUALITY_CHECK_COMMAND = 'bun devkit quality check';
+
+/** The form of a gate command a release runs as a step of its own: a `package.json` script. */
 const PACKAGE_SCRIPT_GATE = /^bun run (\S+)$/u;
 
+/** A gate command as a release runs it: `bun` with `args`, under the step name `name`. */
+export interface GateCommandStep {
+  /** The `package.json` script, or `quality` for the quality step. */
+  readonly name: string;
+  readonly args: readonly string[];
+}
+
 /**
- * The `package.json` script a gate command runs, or a refusal naming the command.
+ * How a release runs a gate command, or a refusal naming the command.
  *
  * The declaration's commands are shell text, run by `bash -c` when DevKit updates; a release runs
  * each of them as its own step on the producer and plans the same steps on the node, so it reads
- * them as scripts. One reading for every place that does: the gates of a site, the check that the
- * site's gates are the declaration's, and the command that writes the declaration
- * (`devkit gate-declaration`).
+ * them as the two commands a gate is made of: a `package.json` script (`bun run <script>`) and the
+ * default gate's quality step (`bun devkit-quality check`). One reading for every place that does:
+ * the gates of a site and the check that the site's gates are the repository's.
  */
-export function gateCommandScript(command: string): string {
-  const script = PACKAGE_SCRIPT_GATE.exec(command.trim())?.[1];
+export function gateCommandStep(command: string): GateCommandStep {
+  const text = command.trim();
+  if (text === QUALITY_CHECK_COMMAND)
+    return { name: 'quality', args: ['devkit', 'quality', 'check'] };
+  const script = PACKAGE_SCRIPT_GATE.exec(text)?.[1];
   if (script === undefined || !PackageScriptNameSchema.safeParse(script).success)
     throw new Error(
-      `gate-command-unsupported: ${JSON.stringify(command)} is not of the form \`bun run <script>\`; a release runs each gate of ${CONSUMER_GATE_DECLARATION_PATH} as a package.json script`,
+      `gate-command-unsupported: ${JSON.stringify(command)} is neither \`bun run <script>\` nor \`${QUALITY_CHECK_COMMAND}\`; a release runs each gate of ${CONSUMER_GATE_DECLARATION_PATH} as a package.json script or as the quality step`,
     );
-  return script;
+  return { name: script, args: ['run', script] };
 }
 
 /** Where the installed archive of the current layout lives, relative to the consumer root. */

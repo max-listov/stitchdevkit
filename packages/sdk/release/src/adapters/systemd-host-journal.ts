@@ -1,15 +1,15 @@
 import path from 'node:path';
+import { ServiceUnitSchema } from '../contract/primitives.ts';
+import { journalCursorOf } from '../foreign-text/journalctl.ts';
 import { managedLogNamespace } from '../supervisor/systemd-boot-binding.ts';
 import { hostCapture, hostRun, type SystemdHostRuntime } from './systemd-host-runtime.ts';
-import { SystemdUnitSchema } from './systemd-unit-name.ts';
 
 const JOURNAL_BOOTSTRAP_IDENTIFIER = 'stitchdevkit-journal-bootstrap';
 const JOURNAL_BOOTSTRAP_MESSAGE = 'managed journal cursor boundary';
-const CURSOR_PREFIX = '-- cursor: ';
 const JOURNAL_WINDOW_MAX_BYTES = 1_048_576;
 
 function exactManagedJournalBinding(unit: string, namespace: string) {
-  const exactUnit = SystemdUnitSchema.parse(unit);
+  const exactUnit = ServiceUnitSchema.parse(unit);
   const exactNamespace = managedLogNamespace(exactUnit);
   if (namespace !== exactNamespace) {
     throw new Error(`Managed journal namespace does not match its unit: ${exactUnit}`);
@@ -18,12 +18,11 @@ function exactManagedJournalBinding(unit: string, namespace: string) {
 }
 
 function journalCursor(stdout: string): string | null {
-  return (
-    stdout
-      .split('\n')
-      .find((line) => line.startsWith(CURSOR_PREFIX))
-      ?.slice(CURSOR_PREFIX.length) ?? null
-  );
+  for (const line of stdout.split('\n')) {
+    const cursor = journalCursorOf(line);
+    if (cursor !== null) return cursor;
+  }
+  return null;
 }
 
 /** Where journald reads the policy of one log namespace from. */

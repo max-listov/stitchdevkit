@@ -133,6 +133,12 @@ export async function runNodePlaceCli(
             return runShardedBunTest({
               argv,
               shards: parsed.shards,
+              ...(parsed.shardMemoryMb === undefined
+                ? {}
+                : { shardMemoryMb: parsed.shardMemoryMb }),
+              ...(parsed.compilerMemoryMb === undefined
+                ? {}
+                : { compilerMemoryMb: parsed.compilerMemoryMb }),
               environment,
               held: heldNodeRun(),
               onStart: () => {
@@ -151,6 +157,12 @@ export async function runNodePlaceCli(
         const outcome = await runShardedBunTestInNodePlace({
           ...identity,
           shards: parsed.shards,
+          ...(parsed.shardMemoryMb === undefined
+            ? {}
+            : { shardMemoryMb: parsed.shardMemoryMb }),
+          ...(parsed.compilerMemoryMb === undefined
+            ? {}
+            : { compilerMemoryMb: parsed.compilerMemoryMb }),
           argv,
           runtimeMaxSeconds: RUNTIME_MAX_SECONDS,
           ...(parsed.wait ? { wait: parsed.wait } : {}),
@@ -198,6 +210,9 @@ export async function runNodePlaceCli(
       try {
         outcome = await run({
           ...identity,
+          ...(parsed.compilerMemoryMb === undefined
+            ? {}
+            : { compilerMemoryMb: parsed.compilerMemoryMb }),
           argv,
           runtimeMaxSeconds: RUNTIME_MAX_SECONDS,
           ...(parsed.wait ? { wait: parsed.wait } : {}),

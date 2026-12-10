@@ -229,7 +229,7 @@ async function conformance(): Promise<number> {
       JSON.stringify({
         schema: 'runtime-generation-conformance/v1',
         source: 'installed-archives',
-        lanes: ['pm2', 'systemd'],
+        lanes: ['systemd'],
         workers,
         status: 'passed',
       }),

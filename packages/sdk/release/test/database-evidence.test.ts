@@ -2,7 +2,6 @@ import { describe, expect, test } from 'bun:test';
 import { readdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { ReleaseCommandSchema } from '../src/contract/command-schema.ts';
-import { defineReleaseProject } from '../src/contract/project.ts';
 import { DatabaseMutationEvidenceSchema } from '../src/engine/database-evidence-schema.ts';
 import { createReleaseLayout } from '../src/engine/layout.ts';
 import { ReleaseOptionsSchema } from '../src/engine/options-schema.ts';
@@ -11,6 +10,7 @@ import { runRelease } from '../src/engine/release.ts';
 import { migrateRelease } from '../src/engine/stages/migrate.ts';
 import { prepareRelease } from '../src/engine/stages/prepare.ts';
 import { projectLifecycleEventFromAttempt } from '../src/release/lifecycle-events.ts';
+import { boundReleaseProject } from './fixtures/bound-release-project.ts';
 import { createReleaseFixture } from './project-fixture.ts';
 
 describe('database mutation evidence', () => {
@@ -43,7 +43,7 @@ describe('database mutation evidence', () => {
   test('proves an applied pending fingerprint by inspect-apply-inspect', async () => {
     const fixture = await createReleaseFixture();
     let inspections = 0;
-    const project = defineReleaseProject({
+    const project = boundReleaseProject({
       ...fixture.project,
       database: {
         adapter: {
@@ -91,7 +91,7 @@ describe('database mutation evidence', () => {
   test('fails closed when post-apply inspection is unavailable', async () => {
     const fixture = await createReleaseFixture();
     let inspections = 0;
-    const project = defineReleaseProject({
+    const project = boundReleaseProject({
       ...fixture.project,
       database: {
         adapter: {
@@ -184,7 +184,7 @@ describe('the restore point before an irreversible migration', () => {
     let inspections = 0;
     const options = ReleaseOptionsSchema.parse({
       ...input.fixture.options,
-      project: defineReleaseProject({
+      project: boundReleaseProject({
         ...input.fixture.project,
         ...(input.restorePoint ? { restorePoint: input.restorePoint } : {}),
         database: {
@@ -327,7 +327,7 @@ describe('the restore point before an irreversible migration', () => {
 
   test('records migration-outcome-unknown instead of stage-not-entered when migrateRelease throws an ordinary Error', async () => {
     const fixture = await createReleaseFixture();
-    const project = defineReleaseProject({
+    const project = boundReleaseProject({
       ...fixture.project,
       observation: {
         enabled: true,

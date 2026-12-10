@@ -1,26 +1,37 @@
+import { releaseDeploymentReservations } from '../deployment/reservation-release.ts';
+import {
+  QUICK_RUN_DEV_HELP_COMMANDS,
+  QUICK_RUN_DEV_HELP_USAGE,
+  tryDirectQuickRunDispatch,
+  tryQuickRunFallbackDispatch,
+} from '../quick-run/dev-dispatch.ts';
+import {
+  formatApplyText,
+  formatDownText,
+  formatExplainText,
+  formatGraphText,
+  formatPortsText,
+  formatReadyText,
+  formatRemoveText,
+  formatRestartText,
+  formatStatusText,
+  formatUpText,
+} from './bin-format.ts';
 import { DevStandRunnerRefusal } from './contract.ts';
 import { loadDevStandDeclaration } from './discover.ts';
-import type { DevStandHostDriver } from './host-driver.ts';
 import {
-  type DownDevStandResult,
-  downDevStand,
-  type RestartDevStandResult,
-  restartDevStand,
-  type UpDevStandResult,
-  upDevStand,
-} from './lifecycle.ts';
-import { type DevStandStatusResult, logsDevStand, statusDevStand } from './observe.ts';
-import {
-  type ApplyDevStandResult,
-  applyDevStand,
-  type ExplainDevStandResult,
-  explainDevStand,
-  type RemoveDevStandResult,
-  removeDevStand,
-} from './reconcile.ts';
+  createDefaultDevStandHostDriver,
+  type DevStandHostDriver,
+} from './host-driver.ts';
+import { restartDevStand, upDevStand } from './lifecycle.ts';
+import { downDevStand } from './lifecycle-down.ts';
+import { logsDevStand, statusDevStand } from './observe.ts';
+import { graphDevStand, portsDevStand, readyDevStand } from './overview.ts';
+import { applyDevStand, explainDevStand } from './reconcile.ts';
+import { removeDevStand } from './remove.ts';
 
 const DEVKIT_DEV_USAGE =
-  'Usage: devkit-dev <explain|apply|up|down|restart|status|logs|remove> [options]';
+  'Usage: devkit-dev <explain|apply|up|down|restart|status|ready|ports|graph|logs|remove> [options]';
 
 type DevStandCommandName =
   | 'explain'
@@ -29,6 +40,9 @@ type DevStandCommandName =
   | 'down'
   | 'restart'
   | 'status'
+  | 'ready'
+  | 'ports'
+  | 'graph'
   | 'logs'
   | 'remove';
 
@@ -39,6 +53,9 @@ const COMMANDS: ReadonlySet<string> = new Set<DevStandCommandName>([
   'down',
   'restart',
   'status',
+  'ready',
+  'ports',
+  'graph',
   'logs',
   'remove',
 ]);
@@ -48,6 +65,8 @@ const ROLE_FILTER_COMMANDS: ReadonlySet<DevStandCommandName> = new Set([
   'down',
   'restart',
   'status',
+  'ready',
+  'ports',
   'logs',
 ]);
 
@@ -67,11 +86,13 @@ interface ParsedDevkitDevArgs {
   force: boolean;
   follow: boolean;
   lines?: number;
+  waitSeconds?: number;
 }
 
 function renderHelpText(): string {
   return [
     DEVKIT_DEV_USAGE,
+    QUICK_RUN_DEV_HELP_USAGE,
     '',
     'Commands:',
     '  explain              Preview rendered systemd units, slice, and start/stop waves',
@@ -80,11 +101,15 @@ function renderHelpText(): string {
     '  down [role...]       Stop roles in reverse dependency order',
     '  restart [role...]    Stop and start roles in dependency order',
     '  status [role...]     Show live systemd state, SHA-256 unit drift, and pause holds',
+    '  ready [role...]      Say whether the roles are ready and what holds each one (--wait <s>)',
+    "  ports [role...]      List the TCP ports each role's processes listen on",
+    '  graph                Show dependency conditions, start order and the critical chain',
     '  logs [role...]       Read or follow journalctl logs for stand roles',
     '  remove               Stop, disable, unlink managed units, and prune release-memory.json',
+    ...QUICK_RUN_DEV_HELP_COMMANDS,
     '',
     'Options:',
-    '  --config <path>      Explicit path to devkit.dev.ts',
+    '  --config <path>      Explicit path to devkit.config.ts or devkit.dev.ts',
     '  --user <name>        Target systemd User= account',
     '  --group <name>       Target systemd Group= name',
     '  --allow-root         Explicitly allow User=root when repository is owned by uid 0',
@@ -96,6 +121,7 @@ function renderHelpText(): string {
     '  --force              Bypass active heavy-run memory pause guard on up/restart',
     '  -f, --follow         Stream live journalctl output (logs only)',
     '  -n, --lines <count>  Number of log lines to read (logs only, default 100)',
+    '  --wait <seconds>     Ask again until ready or the time is spent (ready only)',
     '  -h, --help           Show this help text',
   ].join('\n');
 }
@@ -167,6 +193,15 @@ function parseDevkitDevArgs(args: readonly string[]): ParsedDevkitDevArgs {
       parsed.noApply = true;
     } else if (token === '--force') {
       parsed.force = true;
+    } else if (token === '--wait') {
+      const raw = takeFlagValue(args, index, token);
+      index += 1;
+      if (!/^\d+$/.test(raw))
+        throw new DevStandRunnerRefusal(
+          'dev-stand-args-invalid',
+          `--wait must be a whole number of seconds: ${raw}`,
+        );
+      parsed.waitSeconds = Number(raw);
     } else if (token === '-f' || token === '--follow') {
       parsed.follow = true;
     } else if (token === '-n' || token === '--lines') {
@@ -221,102 +256,15 @@ function parseDevkitDevArgs(args: readonly string[]): ParsedDevkitDevArgs {
       '--follow and --lines are only valid with the logs command',
     );
   }
+  if (parsed.waitSeconds !== undefined && parsed.command !== 'ready') {
+    throw new DevStandRunnerRefusal(
+      'dev-stand-args-invalid',
+      '--wait is only valid with the ready command',
+    );
+  }
   return parsed;
 }
 
-function formatExplainText(result: ExplainDevStandResult): string[] {
-  const lines: string[] = [
-    `DEV stand: ${result.plan.id} (${result.plan.repoRoot})`,
-    `Identity: User=${result.plan.user} Group=${result.plan.group}`,
-    `Slice: ${result.plan.slice.unit}`,
-    `Start waves: ${result.startWaves.map((wave) => `[${wave.join(', ')}]`).join(' -> ')}`,
-    `Stop waves: ${result.stopWaves.map((wave) => `[${wave.join(', ')}]`).join(' -> ')}`,
-  ];
-  for (const unit of result.plan.units) {
-    lines.push(
-      '',
-      `--- ${unit.unit} (${unit.roleId}, sha256=${unit.contentSha256.slice(0, 12)}) ---`,
-    );
-    lines.push(unit.contents.trimEnd());
-  }
-  return lines;
-}
-
-function formatApplyText(result: ApplyDevStandResult): string[] {
-  const lines: string[] = [
-    `Applied DEV stand "${result.id}" (${result.repoRoot})`,
-    `  slice ${result.slice.unit}: ${result.slice.action}`,
-  ];
-  for (const unit of result.units) {
-    lines.push(`  unit ${unit.unit} (${unit.roleId}): ${unit.action}`);
-  }
-  lines.push(`  release-memory.json: ${result.memoryPolicy.status}`);
-  for (const warning of result.warnings) lines.push(`  warning: ${warning}`);
-  return lines;
-}
-
-function formatUpText(result: UpDevStandResult): string[] {
-  const lines: string[] = [`Started DEV stand "${result.id}"`];
-  for (const [index, wave] of result.startedWaves.entries()) {
-    lines.push(`  wave ${index + 1}: ${wave.join(', ')}`);
-  }
-  for (const warning of result.warnings) lines.push(`  warning: ${warning}`);
-  return lines;
-}
-
-function formatDownText(result: DownDevStandResult): string[] {
-  const lines: string[] = [`Stopped DEV stand "${result.id}"`];
-  for (const [index, wave] of result.stoppedWaves.entries()) {
-    lines.push(`  wave ${index + 1}: ${wave.join(', ')}`);
-  }
-  if (result.alreadyStoppedUnits.length > 0) {
-    lines.push(`  already stopped: ${result.alreadyStoppedUnits.join(', ')}`);
-  }
-  return lines;
-}
-
-function formatRestartText(result: RestartDevStandResult): string[] {
-  return [...formatDownText(result.down), ...formatUpText(result.up)];
-}
-
-function formatStatusText(result: DevStandStatusResult): string[] {
-  const lines: string[] = [
-    `DEV stand: ${result.id} (${result.repoRoot}, slice=${result.slice})`,
-  ];
-  for (const role of result.roles) {
-    const pid = role.mainPid !== null ? ` pid=${role.mainPid}` : '';
-    const mem =
-      role.memoryCurrentBytes !== null
-        ? ` mem=${Math.round(role.memoryCurrentBytes / (1024 * 1024))}MiB`
-        : '';
-    const pause =
-      role.pausedByRun !== null
-        ? ` PAUSED(pid=${role.pausedByRun.pid}${role.pausedByRun.label ? ` ${role.pausedByRun.label}` : ''})`
-        : '';
-    lines.push(
-      `  ${role.roleId} (${role.unit}): ${role.activeState}/${role.subState} file=${role.unitFileState}${pid}${mem}${pause}`,
-    );
-  }
-  for (const stale of result.staleUnits) {
-    lines.push(`  stale: ${stale.unit} (role=${stale.roleId})`);
-  }
-  return lines;
-}
-
-function formatRemoveText(result: RemoveDevStandResult): string[] {
-  const lines: string[] = [`Removed DEV stand "${result.id}" (${result.repoRoot})`];
-  if (result.removedUnits.length > 0) {
-    lines.push(`  removed: ${result.removedUnits.join(', ')}`);
-  }
-  if (result.alreadyAbsentUnits.length > 0) {
-    lines.push(`  already absent: ${result.alreadyAbsentUnits.join(', ')}`);
-  }
-  lines.push(`  release-memory.json: ${result.memoryPolicy.status}`);
-  for (const warning of result.warnings) lines.push(`  warning: ${warning}`);
-  return lines;
-}
-
-/** Execute one `devkit-dev` CLI invocation against a discovered repository declaration. */
 export async function runDevkitDev(input: {
   cwd: string;
   args: readonly string[];
@@ -326,24 +274,58 @@ export async function runDevkitDev(input: {
   hostSurface?: boolean;
 }): Promise<number> {
   const write = input.write ?? ((line: string) => console.log(line));
+  const directCode = await tryDirectQuickRunDispatch({
+    cwd: input.cwd,
+    args: input.args,
+    ...(input.driver !== undefined ? { driver: input.driver } : {}),
+    write,
+  });
+  if (directCode !== null) return directCode;
+
   const parsed = parseDevkitDevArgs(input.args);
   if (parsed.help || parsed.command === null) {
     write(renderHelpText());
     return 0;
   }
 
-  const loaded = await loadDevStandDeclaration({
-    cwd: input.cwd,
-    ...(parsed.configPath !== undefined ? { configPath: parsed.configPath } : {}),
-    ...(parsed.bunPath !== undefined ? { bunPath: parsed.bunPath } : {}),
-    ...(input.driver?.policyDir !== undefined
-      ? { policyDir: input.driver.policyDir }
-      : {}),
-    ...(input.skipDevkitCheck !== undefined
-      ? { skipDevkitCheck: input.skipDevkitCheck }
-      : {}),
-    ...(input.hostSurface !== undefined ? { hostSurface: input.hostSurface } : {}),
-  });
+  const persistReservations =
+    parsed.command === 'apply' || parsed.command === 'up' || parsed.command === 'restart';
+  let loaded: Awaited<ReturnType<typeof loadDevStandDeclaration>>;
+  try {
+    loaded = await loadDevStandDeclaration({
+      cwd: input.cwd,
+      ...(parsed.configPath !== undefined ? { configPath: parsed.configPath } : {}),
+      ...(parsed.bunPath !== undefined ? { bunPath: parsed.bunPath } : {}),
+      ...(input.driver?.policyDir !== undefined
+        ? { policyDir: input.driver.policyDir }
+        : {}),
+      ...(input.driver?.stateRoot !== undefined
+        ? { stateRoot: input.driver.stateRoot }
+        : {}),
+      persistReservations,
+      ...(input.skipDevkitCheck !== undefined
+        ? { skipDevkitCheck: input.skipDevkitCheck }
+        : {}),
+      ...(input.hostSurface !== undefined ? { hostSurface: input.hostSurface } : {}),
+    });
+  } catch (error) {
+    if (
+      error instanceof DevStandRunnerRefusal &&
+      error.code === 'dev-stand-declaration-missing'
+    ) {
+      const fallbackCode = await tryQuickRunFallbackDispatch({
+        cwd: input.cwd,
+        args: input.args,
+        command: parsed.command,
+        ...(parsed.configPath !== undefined ? { configPath: parsed.configPath } : {}),
+        roles: parsed.roles,
+        ...(input.driver !== undefined ? { driver: input.driver } : {}),
+        write,
+      });
+      if (fallbackCode !== null) return fallbackCode;
+    }
+    throw error;
+  }
 
   const commonIdentity = {
     ...(parsed.user !== undefined ? { user: parsed.user } : {}),
@@ -432,6 +414,40 @@ export async function runDevkitDev(input: {
     return 0;
   }
 
+  if (
+    parsed.command === 'ready' ||
+    parsed.command === 'ports' ||
+    parsed.command === 'graph'
+  ) {
+    const driver = input.driver ?? createDefaultDevStandHostDriver();
+    const roles = parsed.roles.length > 0 ? { roles: parsed.roles } : {};
+    const declaration = loaded.declaration;
+    if (parsed.command === 'ready') {
+      const result = await readyDevStand({
+        declaration,
+        driver,
+        ...roles,
+        ...(parsed.waitSeconds !== undefined
+          ? { waitMs: parsed.waitSeconds * 1_000 }
+          : {}),
+      });
+      if (parsed.json) write(JSON.stringify(result, null, 2));
+      else for (const line of formatReadyText(result)) write(line);
+      return result.ready ? 0 : 1;
+    }
+    const result =
+      parsed.command === 'ports'
+        ? await portsDevStand({ declaration, driver, ...roles })
+        : await graphDevStand({ declaration, driver });
+    if (parsed.json) write(JSON.stringify(result, null, 2));
+    else
+      for (const line of 'criticalChain' in result
+        ? formatGraphText(result)
+        : formatPortsText(result))
+        write(line);
+    return 0;
+  }
+
   if (parsed.command === 'logs') {
     const result = await logsDevStand({
       declaration: loaded.declaration,
@@ -452,6 +468,14 @@ export async function runDevkitDev(input: {
     ...(input.driver !== undefined ? { driver: input.driver } : {}),
     syncMemoryPolicy: parsed.syncMemoryPolicy,
   });
+  if (loaded.fromApp && loaded.developmentIdentity !== undefined) {
+    const stateRoot =
+      input.driver?.stateRoot ?? createDefaultDevStandHostDriver().stateRoot;
+    await releaseDeploymentReservations({
+      stateRoot,
+      identity: loaded.developmentIdentity,
+    });
+  }
   if (parsed.json) write(JSON.stringify(result, null, 2));
   else for (const line of formatRemoveText(result)) write(line);
   return 0;

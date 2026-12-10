@@ -7,18 +7,25 @@ import {
   retirePredecessorPm2Processes,
   supervisorHandoffCapture,
 } from '../src/engine/stages/supervisor-handoff.ts';
-import { writeApplicationManifest } from './fixtures/application-manifest.fixture.ts';
+import {
+  writeLegacyPm2ApplicationManifest,
+  writeSystemdApplicationManifest,
+} from './fixtures/application-manifest.fixture.ts';
 import { createReleaseFixture } from './project-fixture.ts';
 
 const tempRoot = temporaryRoots();
 
-/** A serving release whose runtime manifest declares one PM2 process. */
-async function servingUnderPm2() {
+/** A serving release whose retained runtime manifest declares one legacy PM2 target. */
+async function servingUnderLegacyPm2() {
   const fixture = await createReleaseFixture();
   const layout = createReleaseLayout(
     ReleaseOptionsSchema.parse({ ...fixture.options, sha: 'a'.repeat(40) }),
   );
-  await writeApplicationManifest(layout.releaseRoot, 'a'.repeat(40), 'example-bot');
+  await writeLegacyPm2ApplicationManifest(
+    layout.releaseRoot,
+    'a'.repeat(40),
+    'example-bot',
+  );
   const cwd = await tempRoot('devkit-handoff-');
   const calls: string[][] = [];
   const capture = async (input: StageCaptureInput) => {
@@ -37,8 +44,8 @@ function handoff(
 }
 
 describe('a release that leaves PM2 takes its process down first', () => {
-  test('the serving release’s PM2 process is deleted and forgotten before systemd starts', async () => {
-    const { layout, cwd, calls, capture } = await servingUnderPm2();
+  test('the serving release’s legacy PM2 process is deleted and forgotten before systemd starts', async () => {
+    const { layout, cwd, calls, capture } = await servingUnderLegacyPm2();
 
     const removed = await handoff(
       {
@@ -57,15 +64,24 @@ describe('a release that leaves PM2 takes its process down first', () => {
     ]);
   });
 
-  /* Negative controls: nothing to hand off, nothing touched. */
-  test('a release staying under PM2, or with nothing serving, touches no process', async () => {
-    const { layout, cwd, calls, capture } = await servingUnderPm2();
+  /* Negative controls: nothing to hand off or pm2 absent on node -> nothing touched. */
+  test('a systemd predecessor, no serving release, or absent pm2 binary touches no process', async () => {
+    const fixture = await createReleaseFixture();
+    const systemdLayout = createReleaseLayout(
+      ReleaseOptionsSchema.parse({ ...fixture.options, sha: 'b'.repeat(40) }),
+    );
+    await writeSystemdApplicationManifest(
+      systemdLayout.releaseRoot,
+      'b'.repeat(40),
+      'example-bot.service',
+    );
+    const { layout, cwd, calls, capture } = await servingUnderLegacyPm2();
 
     expect(
       await handoff(
         {
-          supervisorId: 'pm2',
-          activeLayout: layout,
+          supervisorId: 'systemd',
+          activeLayout: systemdLayout,
           targetBindingStrategy: 'disruptive',
           cwd,
         },
@@ -83,11 +99,23 @@ describe('a release that leaves PM2 takes its process down first', () => {
         capture,
       ),
     ).toEqual([]);
+    expect(
+      await handoff(
+        {
+          supervisorId: 'systemd',
+          activeLayout: layout,
+          targetBindingStrategy: 'disruptive',
+          cwd,
+          hasPm2: () => false,
+        },
+        capture,
+      ),
+    ).toEqual([]);
     expect(calls).toEqual([]);
   });
 
   test('a zero-downtime activation is refused before anything is stopped', async () => {
-    const { layout, cwd, calls, capture } = await servingUnderPm2();
+    const { layout, cwd, calls, capture } = await servingUnderLegacyPm2();
 
     await expect(
       handoff(
@@ -104,7 +132,7 @@ describe('a release that leaves PM2 takes its process down first', () => {
   });
 
   test('a process PM2 already forgot is not a failure; a live refusal is', async () => {
-    const { layout, cwd } = await servingUnderPm2();
+    const { layout, cwd } = await servingUnderLegacyPm2();
     const deleteAnswering = (stderr: string) =>
       handoff(
         {
@@ -133,7 +161,7 @@ describe('a release that leaves PM2 takes its process down first', () => {
    * what keeps a test with a supervisor double off the real daemon.
    */
   test('a handoff nothing answers is refused before it reaches the host PM2', async () => {
-    const { layout, cwd } = await servingUnderPm2();
+    const { layout, cwd } = await servingUnderLegacyPm2();
     const issued: string[][] = [];
 
     await expect(

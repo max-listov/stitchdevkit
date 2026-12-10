@@ -7,7 +7,7 @@ import {
   isScopedPortVariableKey,
   scopedPortVariableKey,
 } from './port-variable.ts';
-import type { ReleaseProject } from './project.ts';
+import type { ReleaseProject, RepositoryReleaseProject } from './project.ts';
 import { CANONICAL_RELEASE_ENV_NAMES } from './release-environment-prefix.ts';
 import { resolveProcessWireServices } from './wire-kit.ts';
 
@@ -73,10 +73,6 @@ export function resolveProcessTargetId(
   );
   if (role) return role.id;
   const targets = project.runtimeManifest?.targets ?? [];
-  const pm2Target = targets.find(
-    (target) => target.kind === 'pm2' && target.processName === processName,
-  );
-  if (pm2Target) return pm2Target.id;
   const systemdUnit =
     project.processSupervisor.runtimeBindings?.kind === 'systemd'
       ? project.processSupervisor.runtimeBindings.processes[processName]?.unit
@@ -131,7 +127,7 @@ export function resolveIssuedPortForProcess(
 }
 
 export function getReleaseEnvironment(
-  project: ReleaseProject,
+  project: RepositoryReleaseProject,
   input: ReleaseBinding,
 ): Record<string, string> {
   const environment: Record<string, string> = {

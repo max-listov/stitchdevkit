@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { isReservedInfrastructureName } from './reserved-names.ts';
 
 /**
  * A port reservation key owned by a deployment:
@@ -24,6 +25,19 @@ export function scopedPortVariableKey(targetId: string, variable: string): strin
 export function barePortEnvironmentName(key: string): string {
   const separator = key.indexOf(':');
   return separator === -1 ? key : key.slice(separator + 1);
+}
+
+/**
+ * Declared port names whose target scope is a name DevKit keeps for itself
+ * (`isReservedInfrastructureName`): the node files its own reservations under it, the standby
+ * ports of the traffic switch among them, so a project's port there would read as the node's.
+ */
+export function reservedPortVariableKeys(keys: readonly string[]): string[] {
+  return keys.filter(
+    (key) =>
+      isScopedPortVariableKey(key) &&
+      isReservedInfrastructureName(key.slice(0, key.indexOf(':'))),
+  );
 }
 
 /** Bare variable names that appear both unscoped (`PORT`) and scoped (`role:PORT`) in one list. */

@@ -2,12 +2,12 @@ import { describe, expect, test } from 'bun:test';
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { git } from '../../../../test/fixtures/git.ts';
-import { defineReleaseProject } from '../src/contract/project.ts';
 import { runStageCommand, STAGE_COMMAND_CEILING_MS } from '../src/engine/command.ts';
 import { ReleaseOptionsSchema } from '../src/engine/options-schema.ts';
 import { prepareRelease } from '../src/engine/stages/prepare.ts';
 import { syncSource } from '../src/engine/stages/sync.ts';
 import { planComponentRelease } from '../src/plan/component-plan.ts';
+import { boundReleaseProject } from './fixtures/bound-release-project.ts';
 import { createReleaseFixture } from './project-fixture.ts';
 
 describe('topological component builds', () => {
@@ -65,7 +65,7 @@ describe('topological component builds', () => {
     const sha = await git(fixture.publisherRoot, 'rev-parse', 'HEAD');
     const fixtureGate = fixture.project.componentCommands?.gates['fixture-gate'];
     if (!fixtureGate) throw new Error('Fixture gate is required');
-    const project = defineReleaseProject({
+    const project = boundReleaseProject({
       ...fixture.project,
       probes: [
         {
@@ -180,7 +180,7 @@ describe('topological component builds', () => {
       timeoutMs: STAGE_COMMAND_CEILING_MS,
     });
     const sha = await git(fixture.publisherRoot, 'rev-parse', 'HEAD');
-    const project = defineReleaseProject({
+    const project = boundReleaseProject({
       ...fixture.project,
       probes: [
         {

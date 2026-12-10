@@ -1,11 +1,11 @@
 import { expect, test } from 'bun:test';
 import { readFile } from 'node:fs/promises';
-import { defineReleaseProject } from '../src/contract/project.ts';
 import { createReleaseLayout, getActiveReleaseSha } from '../src/engine/layout.ts';
 import { readReleaseMetadata } from '../src/engine/metadata.ts';
 import { ReleaseOptionsSchema } from '../src/engine/options-schema.ts';
 import { ReleaseAttemptSchema } from '../src/engine/outcome-schema.ts';
 import { runRelease } from '../src/engine/release.ts';
+import { boundReleaseProject } from './fixtures/bound-release-project.ts';
 import { createReleaseFixture, fixtureReleasePlan } from './project-fixture.ts';
 
 for (const manual of [false, true]) {
@@ -13,7 +13,7 @@ for (const manual of [false, true]) {
     test(`first failure honors predecessor recovery (manual=${manual}, activation=${activationFails})`, async () => {
       const fixture = await createReleaseFixture();
       let restored = 0;
-      const project = defineReleaseProject({
+      const project = boundReleaseProject({
         ...fixture.project,
         database: undefined,
         processSupervisor: {

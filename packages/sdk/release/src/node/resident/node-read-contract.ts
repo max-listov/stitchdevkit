@@ -11,15 +11,22 @@ import { CatalogReaderCapabilitySchema } from '../../read-only/catalog-reader-co
 import { NodeReleaseLiveLogReadResultSchema } from '../../release/live-log-contract.ts';
 import { NodeExecutionCapabilitySchema } from '../../system/execution-capability.ts';
 import {
+  NODE_TRAFFIC_SWITCH_READ,
+  TrafficSwitchNodeReportSchema,
+} from '../../traffic-switch/node-report.ts';
+import {
   NODE_DEV_STANDS_READ,
   NodeDevStandsReadResultSchema,
 } from '../dev-stands/contract.ts';
+import { NODE_EVENTS_READ, NodeEventPageWriterSchema } from '../events/contract.ts';
+import { NODE_TARGET_LOG_READ, NodeTargetLogPageWriterSchema } from '../logs/contract.ts';
 import {
   NodeReleaseLogReadResultSchema,
   NodeReleaseObservationPageSchema,
   NodeReleaseReceiptReadResultSchema,
 } from '../observation/release-contract.ts';
 import { NodePortMapSchema } from '../port-map.ts';
+import { NodePortMapV1Schema } from '../port-map-v1.ts';
 import { NodeDatabasesReadResultSchema } from '../read/databases-read.ts';
 import {
   NodePlaneConditionalReadResultSchema,
@@ -28,11 +35,14 @@ import {
 import { NodeTargetsReadResultSchema } from '../read/targets-contract.ts';
 import { NodePublicationRegistrySchema } from '../release/publication-registry.ts';
 import { NodeRoutesReadResultSchema } from '../route/routes-read.ts';
+import { NODE_SNAPSHOT_READ, NodeSnapshotWriterSchema } from '../snapshot/contract.ts';
 import {
   HostAppsGzipSnapshotResponseSchema,
   HostAppsSnapshotResponseBaseSchema,
+  NodeSnapshotGzipResponseSchema,
   ResponseBaseSchema,
 } from './node-read-response-envelope.ts';
+import { HostAppsSnapshotV2ResponseSchema } from './node-read-snapshot-version.ts';
 import { ResidentReadDiagnosticSchema } from './read-diagnostic.ts';
 
 export const MAX_RESIDENT_NODE_READ_REPLAY_BYTES = 8 * 1_048_576;
@@ -94,7 +104,7 @@ export const ResidentNodeReadResponseSchema = z.union([
   ResponseBaseSchema.extend({
     status: z.literal('ok'),
     operation: z.literal('node-ports-read'),
-    result: NodePortMapSchema,
+    result: z.union([NodePortMapSchema, NodePortMapV1Schema]),
   }).strict(),
   ResponseBaseSchema.extend({
     status: z.literal('ok'),
@@ -122,8 +132,33 @@ export const ResidentNodeReadResponseSchema = z.union([
     result: NodeDevStandsReadResultSchema,
   }).strict(),
   ResponseBaseSchema.extend({
+    status: z.literal('ok'),
+    operation: z.literal(NODE_TRAFFIC_SWITCH_READ),
+    result: TrafficSwitchNodeReportSchema,
+  }).strict(),
+  ResponseBaseSchema.extend({
+    status: z.literal('ok'),
+    operation: z.literal(NODE_SNAPSHOT_READ),
+    result: NodeSnapshotWriterSchema,
+  }).strict(),
+  ResponseBaseSchema.extend({
+    status: z.literal('ok'),
+    operation: z.literal(NODE_EVENTS_READ),
+    result: NodeEventPageWriterSchema,
+  }).strict(),
+  ResponseBaseSchema.extend({
+    status: z.literal('ok'),
+    operation: z.literal(NODE_TARGET_LOG_READ),
+    result: NodeTargetLogPageWriterSchema,
+  }).strict(),
+  ResponseBaseSchema.extend({
     status: z.literal('refused'),
-    reason: z.enum(['invalid-request', 'request-id-conflict', 'request-oversized']),
+    reason: z.enum([
+      'invalid-request',
+      'unsupported-operation',
+      'request-id-conflict',
+      'request-oversized',
+    ]),
   }).strict(),
   ResponseBaseSchema.extend({
     status: z.literal('unavailable'),
@@ -132,9 +167,12 @@ export const ResidentNodeReadResponseSchema = z.union([
 ]);
 export type ResidentNodeReadResponse = z.infer<typeof ResidentNodeReadResponseSchema>;
 
+/** What travels: the answers above, a compressed snapshot, and a snapshot for a `v2` reader. */
 export const ResidentNodeReadWireResponseSchema = z.union([
   ...ResidentNodeReadResponseSchema.options,
   HostAppsGzipSnapshotResponseSchema,
+  HostAppsSnapshotV2ResponseSchema,
+  NodeSnapshotGzipResponseSchema,
 ]);
 export type ResidentNodeReadWireResponse = z.infer<
   typeof ResidentNodeReadWireResponseSchema
@@ -173,8 +211,13 @@ export const ResidentNodeReadAuditRecordSchema = z.strictObject({
     'node-publications-read',
     'node-execution-capability-read',
     NODE_DEV_STANDS_READ,
+    NODE_TRAFFIC_SWITCH_READ,
     'node-release-log-read',
     'node-release-live-log-read',
+    NODE_SNAPSHOT_READ,
+    NODE_EVENTS_READ,
+    NODE_TARGET_LOG_READ,
+    'unsupported',
     'invalid',
   ]),
   status: z.enum(['ok', 'refused', 'unavailable', 'replayed']),
@@ -191,6 +234,8 @@ export const ResidentNodeReadAuditRecordSchema = z.strictObject({
    * records covering the same window shared not one identifier.
    */
   caller: z.string().min(1).max(256).nullable().default(null),
+  /** Kernel-verified Unix peer UID (`SO_PEERCRED`) on local socket calls when available. */
+  callerUid: z.number().int().nonnegative().nullable().optional(),
   diagnostic: ResidentReadDiagnosticSchema.optional(),
   durationMs: z.number().int().nonnegative(),
   recordedAt: UtcInstantSchema,

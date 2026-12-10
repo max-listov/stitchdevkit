@@ -15,10 +15,10 @@ import {
   getWorkflowRunDisplayName,
   requireDeclaredWorkflow,
 } from '../src/transports/actions.ts';
+import { parsePlanRequest } from '../src/transports/plan-request.ts';
 import {
   deployPlanIntentArgument,
   parseDeployRequest,
-  parsePlanRequest,
 } from '../src/transports/schemas.ts';
 import { parseWorkflowRunId, watchWorkflowRun } from '../src/transports/workflow-run.ts';
 import { addLauncherGuardian } from './fixtures/launcher-artifact.ts';
@@ -127,55 +127,6 @@ describe('single-command deploy transports', () => {
       repairHistory: false,
       json: false,
     });
-  });
-
-  test('exact predecessor grants accompany only a direct or local forward deploy', () => {
-    for (const mode of ['--direct', '--local']) {
-      expect(
-        parseDeployRequest([
-          mode,
-          '--predecessor-replacements-file',
-          '/operator/exact grants.json',
-        ]),
-      ).toMatchObject({ predecessorReplacementsFile: '/operator/exact grants.json' });
-    }
-    for (const mode of ['--actions', '--dispatched']) {
-      expect(() =>
-        parseDeployRequest([mode, '--predecessor-replacements-file', 'grants.json']),
-      ).toThrow('direct or local forward deploy');
-    }
-    expect(() =>
-      parseDeployRequest(['--predecessor-replacements-file', 'grants.json'], 'actions'),
-    ).toThrow('direct or local forward deploy');
-    expect(() =>
-      parseDeployRequest([
-        '--rollback',
-        'a'.repeat(40),
-        '--predecessor-replacements-file',
-        'grants.json',
-      ]),
-    ).toThrow('direct or local forward deploy');
-    for (const maintenance of [
-      ['--repair-history'],
-      ['--reanchor-equivalent-history', `${'a'.repeat(40)}:${'b'.repeat(40)}`],
-    ]) {
-      expect(() =>
-        parseDeployRequest([
-          ...maintenance,
-          '--predecessor-replacements-file',
-          'grants.json',
-        ]),
-      ).toThrow('combines with nothing else');
-    }
-    expect(() =>
-      parsePlanRequest(['--predecessor-replacements-file', 'grants.json']),
-    ).toThrow('Unknown plan option');
-    expect(() => parseDeployRequest(['--predecessor-replacements-file'])).toThrow(
-      'requires a file path',
-    );
-    expect(() =>
-      parseDeployRequest(['--predecessor-replacements-file', '--local']),
-    ).toThrow('requires a file path');
   });
 
   test('the plan subcommand accepts deploy intent flags and an output file', () => {
@@ -562,8 +513,8 @@ setsid nohup env -i "\${unitEnv[@]}" "OUTPUT=$OUTPUT" "RUNTIME_ROOT=$RUNTIME_ROO
     expect(await readFile(`${output}.home`, 'utf8')).toBe(
       account.stdout.split(':')[5] ?? '',
     );
-    /* The unit gets nothing of the caller's environment but what is set: the node scope is. */
-    expect(await readFile(`${output}.scope`, 'utf8')).toBe(`${root}.node|${root}.pm2`);
+    /* The unit gets nothing of the caller's environment but DEVKIT_NODE_ROOT (PM2_HOME is no longer forwarded). */
+    expect(await readFile(`${output}.scope`, 'utf8')).toBe(`${root}.node|`);
     /*
      * The guardian files the attempt after the launcher has gone; this test's teardown must
      * not run first, or the late write recreates the runtime root in the real /tmp.

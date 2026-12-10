@@ -9,6 +9,7 @@ import {
   readDeploymentReservations,
   writeDeploymentReservationRegistryUnderLock,
 } from './reservation-registry.ts';
+import { nodeTakenPorts } from './taken-ports.ts';
 
 type ExternalOccupantOutcome =
   | { status: 'declared'; occupant: ExternalOccupant; changed: boolean }
@@ -46,9 +47,13 @@ export async function declareExternalOccupant(input: {
         ...input.occupant,
         declaredAt: input.occupant.declaredAt ?? now().toISOString(),
       });
-      const deployment = registry.reservations.find(
-        (entry) => entry.port === occupant.port,
-      );
+      const holders = nodeTakenPorts(registry, now().getTime()).get(occupant.port) ?? [];
+      /* A standby port is a deployment's reservation like its own port, and is refused the same way. */
+      const deployment = holders.flatMap((holder) =>
+        holder.kind === 'reservation' || holder.kind === 'standby'
+          ? [holder.reservation]
+          : [],
+      )[0];
       if (deployment) {
         return {
           status: 'refused',
@@ -56,7 +61,9 @@ export async function declareExternalOccupant(input: {
           detail: `port ${occupant.port} is held by ${deployment.identity.projectId}/${deployment.identity.deploymentId}/${deployment.identity.environment}`,
         };
       }
-      const existing = registry.occupants.find((entry) => entry.port === occupant.port);
+      const existing = holders.flatMap((holder) =>
+        holder.kind === 'occupant' ? [holder.occupant] : [],
+      )[0];
       if (existing) {
         if (existing.name !== occupant.name) {
           return {

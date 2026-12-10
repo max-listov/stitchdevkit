@@ -1,3 +1,5 @@
+import type { z } from 'zod';
+import { RepositoryProductReleaseDeclarationSchema } from '../product/product-release-contract.ts';
 import { ReleaseProjectBaseSchema } from './project-schema.ts';
 import {
   validateBuildDeclarations,
@@ -19,56 +21,88 @@ import {
   validateHostApps,
   validateRuntimeManifest,
 } from './project-validation-runtime.ts';
+import type { ReleaseProjectBase } from './project-validation-types.ts';
 import { validateProcessWireServices } from './project-validation-wire.ts';
 
 /**
- * A release project the engine can run. Each check is a function of its own; the order below is the
- * order the refusals are reported in.
+ * The fields a repository never states: the release machine's alias of the node, and the node's
+ * facts — its roots, its environment file, and the web server that reads the files it serves.
  */
-export const ReleaseProjectSchema = ReleaseProjectBaseSchema.superRefine(
-  (project, ctx) => {
-    validateProcessDeclarations(project, ctx);
-    validateProcessWireServices(project, ctx);
-    validateBuildDeclarations(project, ctx);
-    validateRuntimeErrorSignals(project, ctx);
-    validateProcessRuntime(project, ctx);
-    validateRuntimeManifest(project, ctx);
-    validateHostApps(project, ctx);
-    validateRuntimeStatePathOverlap(project, ctx);
-    validateDatabaseMaintenance(project, ctx);
-    validateProbes(project, ctx);
-    validateHostRequirementIds(project, ctx);
-    validateBuildOwnership(project, ctx);
-    validateStateDirectories(project, ctx);
-    if (project.productRelease && project.productReleaseNotApplicable !== undefined) {
-      ctx.addIssue({
-        code: 'custom',
-        path: ['productReleaseNotApplicable'],
-        message:
-          'productReleaseNotApplicable cannot be declared alongside productRelease',
-      });
-    }
-    if (
-      project.availabilityMeasurement &&
-      project.availabilityMeasurementNotApplicable !== undefined
-    ) {
-      ctx.addIssue({
-        code: 'custom',
-        path: ['availabilityMeasurementNotApplicable'],
-        message:
-          'availabilityMeasurementNotApplicable cannot be declared alongside availabilityMeasurement',
-      });
-    }
-    if (
-      project.processActivation.targetBindingStrategy === 'zero-downtime' &&
-      project.availabilityMeasurementNotApplicable !== undefined
-    ) {
-      ctx.addIssue({
-        code: 'custom',
-        path: ['availabilityMeasurementNotApplicable'],
-        message:
-          'availabilityMeasurementNotApplicable cannot be declared with zero-downtime targetBindingStrategy',
-      });
-    }
-  },
-);
+const BOUND_PROJECT_KEYS: {
+  sshHost: true;
+  repositoryRoot: true;
+  runtimeRoot: true;
+  environmentFile: true;
+  deploymentReaders: true;
+} = {
+  sshHost: true,
+  repositoryRoot: true,
+  runtimeRoot: true,
+  environmentFile: true,
+  deploymentReaders: true,
+};
+
+/**
+ * The project a repository states: every field but the node's facts, and a product release without
+ * the registry file the node keeps. A fact written here is refused as a key the schema does not know.
+ */
+export const RepositoryReleaseProjectBaseSchema = ReleaseProjectBaseSchema.omit(
+  BOUND_PROJECT_KEYS,
+).extend({ productRelease: RepositoryProductReleaseDeclarationSchema.optional() });
+
+/**
+ * Each check is a function of its own; the order below is the order the refusals are reported in.
+ * None reads a node fact, so the repository half and the bound project are judged alike.
+ */
+function validateReleaseProject(project: ReleaseProjectBase, ctx: z.RefinementCtx): void {
+  validateProcessDeclarations(project, ctx);
+  validateProcessWireServices(project, ctx);
+  validateBuildDeclarations(project, ctx);
+  validateRuntimeErrorSignals(project, ctx);
+  validateProcessRuntime(project, ctx);
+  validateRuntimeManifest(project, ctx);
+  validateHostApps(project, ctx);
+  validateRuntimeStatePathOverlap(project, ctx);
+  validateDatabaseMaintenance(project, ctx);
+  validateProbes(project, ctx);
+  validateHostRequirementIds(project, ctx);
+  validateBuildOwnership(project, ctx);
+  validateStateDirectories(project, ctx);
+  if (project.productRelease && project.productReleaseNotApplicable !== undefined) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['productReleaseNotApplicable'],
+      message: 'productReleaseNotApplicable cannot be declared alongside productRelease',
+    });
+  }
+  if (
+    project.availabilityMeasurement &&
+    project.availabilityMeasurementNotApplicable !== undefined
+  ) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['availabilityMeasurementNotApplicable'],
+      message:
+        'availabilityMeasurementNotApplicable cannot be declared alongside availabilityMeasurement',
+    });
+  }
+  if (
+    project.processActivation.targetBindingStrategy === 'zero-downtime' &&
+    project.availabilityMeasurementNotApplicable !== undefined
+  ) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['availabilityMeasurementNotApplicable'],
+      message:
+        'availabilityMeasurementNotApplicable cannot be declared with zero-downtime targetBindingStrategy',
+    });
+  }
+}
+
+/** A release project the engine can run: the repository half and the node's facts. */
+export const ReleaseProjectSchema =
+  ReleaseProjectBaseSchema.superRefine(validateReleaseProject);
+
+/** The repository half of a release project, before it is bound to a node. */
+export const RepositoryReleaseProjectSchema =
+  RepositoryReleaseProjectBaseSchema.superRefine(validateReleaseProject);

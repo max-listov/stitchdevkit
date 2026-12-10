@@ -1,9 +1,5 @@
-import { z } from 'zod';
+import { detectCliEnvironment } from '../cli/environment.ts';
 
-const TerminalEnvironmentSchema = z.object({
-  TERM: z.string().optional(),
-  NO_COLOR: z.string().optional(),
-});
 const terminalEscape = String.fromCharCode(27);
 const sgr = new RegExp(`${terminalEscape}\\[[0-9;]*m`, 'g');
 const segmenter = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
@@ -16,6 +12,7 @@ export interface TerminalCapabilities {
 /** Human console policy; machine output never enters this presentation layer. */
 export function terminalCapabilities(
   input: {
+    env?: Readonly<Record<string, string | undefined>>;
     stdinTty?: boolean;
     stdoutTty?: boolean;
     term?: string;
@@ -23,15 +20,8 @@ export function terminalCapabilities(
     noColor?: string | null;
   } = {},
 ): TerminalCapabilities {
-  const environment = TerminalEnvironmentSchema.parse(Bun.env);
-  const interactive =
-    (input.stdinTty ?? Boolean(process.stdin.isTTY)) &&
-    (input.stdoutTty ?? Boolean(process.stdout.isTTY)) &&
-    (input.term ?? environment.TERM) !== 'dumb' &&
-    (input.noColor === undefined
-      ? environment.NO_COLOR
-      : (input.noColor ?? undefined)) === undefined;
-  return { interactive, color: interactive };
+  const { interactive, color } = detectCliEnvironment(input);
+  return { interactive, color };
 }
 
 export function terminalColors(capabilities: TerminalCapabilities) {

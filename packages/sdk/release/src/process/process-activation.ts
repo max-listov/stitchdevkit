@@ -8,10 +8,6 @@ import {
 } from '../../../src/wire-primitives.ts';
 import { describeFailure } from '../terminal/failure-text.ts';
 import {
-  type Pm2TemporaryProcessEvidence,
-  Pm2TemporaryProcessEvidenceSchema,
-} from './pm2-temporary-process-contract.ts';
-import {
   ProcessActivationOperationOrder,
   type ProcessActivationOperationTiming,
   ProcessActivationOperationTimingSchema,
@@ -31,6 +27,75 @@ import {
   ReleaseProcessSnapshotMapSchema,
   sameProcessStartTime,
 } from './process-binding.ts';
+
+/**
+ * When a handoff's target became ready, each time traffic moved and when the previous processes
+ * stopped. A switch that moves traffic through a traffic switch also names each service it moved,
+ * the target it moved to, the one it left and what the left target's drain completed and forced;
+ * a router that moves traffic another way names none.
+ */
+export const ProcessActivationTimelineSchema = z.object({
+  targetReadyAt: UtcInstantSchema.nullable(),
+  trafficSwitches: z
+    .array(
+      z.object({
+        generation: z.enum(['candidate', 'final']),
+        observedAt: UtcInstantSchema,
+        services: z
+          .array(
+            z.object({
+              service: z.string().min(1),
+              target: z.string().min(1),
+              previous: z.string().min(1).nullable(),
+              drain: z
+                .object({
+                  completed: z.number().int().nonnegative(),
+                  forced: z.number().int().nonnegative(),
+                })
+                .nullable(),
+            }),
+          )
+          .optional(),
+      }),
+    )
+    .max(2),
+  trafficPauses: z
+    .array(
+      z.object({
+        service: z.string().min(1),
+        pausedAt: UtcInstantSchema,
+        resumedAt: UtcInstantSchema,
+        pausedMs: z.number().int().nonnegative(),
+        released: z.number().int().nonnegative(),
+        drain: z
+          .object({
+            completed: z.number().int().nonnegative(),
+            forced: z.number().int().nonnegative(),
+          })
+          .nullable(),
+      }),
+    )
+    .optional(),
+  oldProcessStops: z.record(ProcessNameSchema, UtcInstantSchema),
+});
+
+export type ProcessActivationTimeline = z.infer<typeof ProcessActivationTimelineSchema>;
+
+const PreviousShasSchema = z
+  .array(GitShaSchema)
+  .min(1)
+  .superRefine((values, context) => {
+    const canonical = [...new Set(values)].sort();
+    if (
+      canonical.length !== values.length ||
+      canonical.some((value, index) => value !== values[index])
+    ) {
+      context.addIssue({
+        code: 'custom',
+        message: 'previous SHAs must be unique and canonically sorted',
+      });
+    }
+  });
 
 export const ProcessActivationEvidenceSchema = z
   .object({
@@ -74,86 +139,46 @@ export const ProcessActivationEvidenceSchema = z
     progress: ProcessActivationProgressSchema.optional(),
     predecessorBindings: ReleaseProcessBindingMapSchema.optional(),
     predecessorRetirement: ProcessPredecessorRetirementSchema.optional(),
-    temporaryProcesses: Pm2TemporaryProcessEvidenceSchema.optional(),
     observation: z.enum(['complete', 'unknown']).optional(),
     observationFailure: z.string().min(1).max(512).optional(),
+    /** Failure retiring a standby candidate after the final generation is already serving. */
+    cleanupFailure: z.string().min(1).max(512).optional(),
     handoff: z
-      .object({
-        mode: z.literal('target-binding'),
-        previousShas: z
-          .array(GitShaSchema)
-          .min(1)
-          .superRefine((values, context) => {
-            const canonical = [...new Set(values)].sort();
-            if (
-              canonical.length !== values.length ||
-              canonical.some((value, index) => value !== values[index])
-            ) {
-              context.addIssue({
-                code: 'custom',
-                message: 'previous SHAs must be unique and canonically sorted',
-              });
-            }
-          }),
-        targetSha: GitShaSchema,
-        states: z.tuple([
-          z.literal('old-serving'),
-          z.literal('target-starting'),
-          z.literal('target-ready'),
-          z.literal('traffic-switched'),
-          z.literal('old-stopped'),
-        ]),
-      })
+      .discriminatedUnion('mode', [
+        z.object({
+          mode: z.literal('target-binding'),
+          previousShas: PreviousShasSchema,
+          targetSha: GitShaSchema,
+          states: z.tuple([
+            z.literal('old-serving'),
+            z.literal('target-starting'),
+            z.literal('target-ready'),
+            z.literal('traffic-switched'),
+            z.literal('old-stopped'),
+          ]),
+        }),
+        z.object({
+          mode: z.literal('switch-pause'),
+          previousShas: PreviousShasSchema,
+          targetSha: GitShaSchema,
+          states: z.tuple([
+            z.literal('old-serving'),
+            z.literal('traffic-paused'),
+            z.literal('old-stopped'),
+            z.literal('target-starting'),
+            z.literal('target-ready'),
+            z.literal('traffic-resumed'),
+          ]),
+        }),
+      ])
       .nullable()
       .default(null),
-    timeline: z
-      .object({
-        targetReadyAt: UtcInstantSchema.nullable(),
-        trafficSwitches: z
-          .array(
-            z.object({
-              generation: z.enum(['candidate', 'final']),
-              observedAt: UtcInstantSchema,
-            }),
-          )
-          .max(2),
-        oldProcessStops: z.record(ProcessNameSchema, UtcInstantSchema),
-      })
-      .nullable()
-      .default(null),
+    timeline: ProcessActivationTimelineSchema.nullable().default(null),
     servingGeneration: z.enum(['previous', 'target', 'unknown']).nullable().default(null),
     interruptionMs: z.number().int().nonnegative().nullable().default(null),
     activatedAt: UtcInstantSchema,
   })
   .superRefine((evidence, context) => {
-    if (
-      evidence.temporaryProcesses &&
-      canonicalDigestPure(
-        evidence.selectedProcesses
-          .filter((name) => evidence.actions[name] !== 'skip')
-          .sort(),
-      ) !==
-        canonicalDigestPure(
-          evidence.temporaryProcesses.entries.map((entry) => entry.logicalProcess).sort(),
-        )
-    )
-      context.addIssue({
-        code: 'custom',
-        path: ['temporaryProcesses'],
-        message: 'temporary PM2 declarations do not cover the selected processes',
-      });
-    for (const entry of evidence.temporaryProcesses?.entries ?? []) {
-      if (
-        !evidence.selectedProcesses.includes(entry.logicalProcess) ||
-        evidence.actions[entry.logicalProcess] === 'skip' ||
-        Object.hasOwn(evidence.actions, entry.processName)
-      )
-        context.addIssue({
-          code: 'custom',
-          path: ['temporaryProcesses'],
-          message: 'temporary PM2 identity differs from the activation selection',
-        });
-    }
     if (evidence.schemaVersion === 2 && evidence.activationSet === null) {
       context.addIssue({
         code: 'custom',
@@ -259,10 +284,6 @@ export function validateSuccessfulProcessActivation(input: {
   planDigest?: string;
   evidence: ProcessActivationEvidence;
 }): void {
-  if (
-    input.evidence.temporaryProcesses?.entries.some((entry) => entry.state !== 'retired')
-  )
-    throw new Error('Temporary PM2 registration cleanup is unproven');
   if (input.evidence.progress && !input.evidence.progress.activationCompleted) {
     throw new Error('Process activation is unfinished');
   }
@@ -336,11 +357,12 @@ export function validateSuccessfulProcessActivation(input: {
 }
 
 export interface ProcessActivationResult {
-  temporaryProcesses?: Pm2TemporaryProcessEvidence;
   actions: Record<string, ReleaseProcessAction>;
   after: Record<string, ReleaseProcessSnapshot>;
   observation: 'complete' | 'unknown';
   observationFailure?: string;
+  /** Non-fatal failure cleaning up standby units after final is already serving. */
+  cleanupFailure?: string;
   progress?: ProcessActivationProgress;
   predecessorRetirement?: ProcessPredecessorRetirement;
   supervisorStates?: Record<string, string>;

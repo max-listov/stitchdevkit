@@ -35,7 +35,6 @@ export function processBindingForTarget(input: {
   target: ProductionRuntimeTarget;
 }): NonNullable<HostAppRow['binding']> | null {
   const names = [
-    input.target.kind === 'pm2' ? input.target.processName : undefined,
     input.target.kind === 'systemd' ? input.target.operator?.process : undefined,
     input.target.id,
   ].filter((value): value is string => Boolean(value));

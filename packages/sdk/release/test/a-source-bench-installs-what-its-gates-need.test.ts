@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { sourceBenchProject } from '../src/build/source-install.ts';
-import { defineReleaseProject } from '../src/contract/project.ts';
+import { boundReleaseProject } from './fixtures/bound-release-project.ts';
 import { portableProject } from './fixtures/portable-project.ts';
 
 /*
@@ -13,13 +13,13 @@ test('a declared source install is what the bench runs, and the node keeps the p
     args: ['install', '--frozen-lockfile', '--filter', 'backend'],
   };
   const full = { executable: 'bun', args: ['install', '--frozen-lockfile'] };
-  const project = defineReleaseProject({
+  const project = boundReleaseProject({
     ...portableProject,
     commands: { ...portableProject.commands, install: filtered, sourceInstall: full },
   });
   expect(sourceBenchProject(project).commands.install).toMatchObject(full);
   expect(project.commands.install).toMatchObject(filtered);
-  const undeclared = defineReleaseProject({
+  const undeclared = boundReleaseProject({
     ...portableProject,
     commands: { ...portableProject.commands, install: filtered },
   });

@@ -2,6 +2,7 @@ import type { Stats } from 'node:fs';
 import { z } from 'zod';
 import { fileSha256OrNull } from '../file-sha256.ts';
 import { lstatOrNull } from '../fs-presence.ts';
+import { zodIssueLine } from '../zod-issue-line.ts';
 import { type BatchLandCheckSpec, BatchLandCheckSpecSchema } from './checks.ts';
 import {
   type BatchLandManifest,
@@ -11,7 +12,6 @@ import {
   type BatchLandRefusal,
   type BatchLandRefusalCode,
   batchRelativePathProblem,
-  formatBatchLandZodIssues,
 } from './contract.ts';
 import type { BatchLandLockOptions } from './lock.ts';
 import {
@@ -96,7 +96,7 @@ export function validateLandOptions(options: ValidatableLandOptions):
     refusals.push({
       code: 'invalid-manifest',
       path: '<manifest>',
-      detail: formatBatchLandZodIssues(parsedManifest.error),
+      detail: zodIssueLine(parsedManifest.error),
     });
   }
   let extraObservers: BatchLandObserver[] = [];
@@ -106,7 +106,7 @@ export function validateLandOptions(options: ValidatableLandOptions):
       refusals.push({
         code: 'invalid-manifest',
         path: '<observers>',
-        detail: formatBatchLandZodIssues(parsedObservers.error),
+        detail: zodIssueLine(parsedObservers.error),
       });
     } else {
       extraObservers = parsedObservers.data;
@@ -119,7 +119,7 @@ export function validateLandOptions(options: ValidatableLandOptions):
       refusals.push({
         code: 'invalid-manifest',
         path: '<formatCheck>',
-        detail: formatBatchLandZodIssues(parsedFormat.error),
+        detail: zodIssueLine(parsedFormat.error),
       });
     } else {
       extraBeforeChecks.push(parsedFormat.data);
@@ -133,7 +133,7 @@ export function validateLandOptions(options: ValidatableLandOptions):
       refusals.push({
         code: 'invalid-manifest',
         path: '<beforeWriteChecks>',
-        detail: formatBatchLandZodIssues(parsedBefore.error),
+        detail: zodIssueLine(parsedBefore.error),
       });
     } else {
       extraBeforeChecks.push(...parsedBefore.data);
@@ -148,7 +148,7 @@ export function validateLandOptions(options: ValidatableLandOptions):
       refusals.push({
         code: 'invalid-manifest',
         path: '<postLandChecks>',
-        detail: formatBatchLandZodIssues(parsedPost.error),
+        detail: zodIssueLine(parsedPost.error),
       });
     } else {
       extraPostChecks = parsedPost.data;

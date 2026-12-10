@@ -211,11 +211,10 @@ export const RuntimeTargetLogSliceSchema = z.discriminatedUnion('status', [
     /**
      * Which channels this target does have, when the node could ask.
      *
-     * The set belongs to the target rather than to its kind: pm2 writes both
-     * streams into one file when it is told to, and such a target has one
-     * combined channel where its neighbour of the same kind has two. A caller
-     * that guessed from the kind learns the truth here instead of reading the
-     * same file twice under two names.
+     * The set belongs to the target rather than to its kind: a launchd job that
+     * writes both streams into one file has one combined channel where its
+     * neighbour of the same kind has two. A caller that guessed from the kind
+     * learns the truth here instead of reading the same file twice under two names.
      */
     availableStreams: z.array(RuntimeTargetLogStreamSchema).max(3).optional(),
   }),

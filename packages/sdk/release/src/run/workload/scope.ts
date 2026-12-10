@@ -42,7 +42,7 @@ export async function runWorkloadManagerCommand(scope: RunWorkloadScope, args: s
     environment: 'ambient',
     descendants: 'terminate-after-leader',
     output: { capture: { maxBytes: 65_536 } },
-    timeoutMs: 2000,
+    timeoutMs: 10_000,
   });
 }
 
@@ -122,7 +122,7 @@ export async function closeRunWorkloadScope(scope: RunWorkloadScope): Promise<vo
       'run-workload-unsupported',
       'Linux cgroup lifetime is required',
     );
-  const deadline = performance.now() + 2000;
+  const deadline = performance.now() + 10_000;
   let stopRequested = false;
   while (performance.now() < deadline) {
     try {

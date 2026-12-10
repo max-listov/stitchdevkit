@@ -12,7 +12,7 @@ import {
   STAGE_OUTPUT_MAX_BYTES,
   STAGE_QUERY_TIMEOUT_MS,
 } from '../engine/command.ts';
-import { installedRouteSurface } from '../engine/stages/activate-routes.ts';
+import { installedRouteSurface } from '../engine/stages/activation-route-surface.ts';
 import { resolveHostAppsProfileFile } from '../host-apps/profile-location.ts';
 import { effectiveNginxServers } from '../node/nginx/nginx-effective-logging.ts';
 import { acceptedRouteDomainPolicy } from '../node/route/domain-policy.ts';
@@ -140,12 +140,14 @@ async function runtimeRootCheck(runtimeRoot: string): Promise<StaticSiteHostChec
 
 /**
  * The server reads the site as its own account, not as the one that releases: every directory
- * above the site must let others pass, or each page answers 403 after a release that succeeded.
+ * above the runtime root must let others pass, or each page answers 403 after a release that
+ * succeeded. The runtime root itself is the deployment's barrier, which lets the server across
+ * because the deployment names it among its readers (`deploymentReaders`).
  */
 async function servedDirectoryCheck(runtimeRoot: string): Promise<StaticSiteHostCheck> {
   const closed: string[] = [];
   for (
-    let directory = path.resolve(runtimeRoot);
+    let directory = path.dirname(path.resolve(runtimeRoot));
     directory !== path.dirname(directory);
     directory = path.dirname(directory)
   ) {

@@ -94,6 +94,15 @@ export async function activateRelease(
   assertTargetBindingPolicy(options, admission, targetBindingChange);
 
   const { processContext, before, maintenanceQuiescence } = state;
+  /*
+   * Asked of every strategy: a disruptive release restarts its processes before it puts its routes
+   * behind the node's switch, so a switch that cannot take them is refused here, not after.
+   */
+  if (Object.values(actions).some((action) => action !== 'skip'))
+    await options.project.processSupervisor.preflightTargetBindingHandoff?.(
+      processContext,
+      { actions, targetBindingStrategy },
+    );
   const logOffsets = await measureStageOperation('log-offsets', () =>
     captureLogOffsets(options.project, layout.stateRoot, processContext),
   );
@@ -150,7 +159,6 @@ export async function activateRelease(
           bindings,
           before,
           actions,
-          predecessorReplacements: options.predecessorReplacements,
           checkpoint,
           beforeCandidateStart: async (names) => {
             const successorOffsets = await captureLogOffsets(
@@ -177,6 +185,8 @@ export async function activateRelease(
     automaticRecovery: internal.automaticRecovery,
     candidateRouteCheckpoints: state.candidateRouteCheckpoints,
     routeComposition,
+    routeUpstreams: async () =>
+      (await options.project.processSupervisor.routeUpstreams?.(processContext)) ?? null,
     onEvidence: internal.onEvidence,
   });
 }

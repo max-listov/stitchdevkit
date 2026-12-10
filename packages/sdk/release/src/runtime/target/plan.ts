@@ -13,7 +13,6 @@ export const RuntimeCapabilitySchema = z.strictObject({
   target: z.enum([
     'process',
     'shell',
-    'pm2',
     'systemd',
     'container',
     'launchd',
@@ -27,34 +26,20 @@ export const RuntimeCapabilitySchema = z.strictObject({
   /**
    * The output channels this kind can follow, declared rather than assumed.
    *
-   * PM2 and launchd write two independent files with no shared clock, so they
-   * offer `out` and `err` and no combined channel: merging them by time would
-   * be an invention. A kind whose source is already one stream offers
-   * `combined`. A consumer draws the buttons it is told about, the way it reads
-   * `operations` instead of guessing from the platform.
+   * launchd can write two independent files with no shared clock, so it offers
+   * `out` and `err` (and `combined` only when both streams point at one file).
+   * A kind whose source is already one stream offers `combined`. A consumer draws
+   * the buttons it is told about, the way it reads `operations` instead of
+   * guessing from the platform.
    */
   streams: z.array(z.enum(['out', 'err', 'combined'])).optional(),
   /**
    * The only uid this kind acts as on this node, when it acts as exactly one.
    *
-   * A target declares `osUid` and some kinds honour it: systemd reaches a user
-   * manager with `--machine=<uid>@.host --user`, launchd puts the uid in the
-   * domain it addresses. PM2 does not and cannot — there is one manager, reached
-   * as one command, running as the node's own user — so the declared owner went
-   * into the identity string and into nothing else. Measured on a live pm2 target
-   * on 2026-09-22: `osUid: 0` was declared with an unchanged manager scope, the
-   * plan passed it, and execution answered `succeeded`.
-   *
-   * The danger was never escalation; the driver runs as the node's user whatever
-   * is written. The danger is that a declared value LOOKS like a check. Whoever
-   * writes a definition reasonably believes `osUid` means something, and got a
-   * silent yes for every value. So the kind states which uid it can honour, and
-   * the plan refuses any other one before anything is touched — a refusal in the
-   * preview is this node's established contract, and these values simply lived
-   * outside it.
-   *
-   * Absent means the kind honours the uid it is given, which is the truth for
-   * systemd and launchd and must not be confused with «no opinion».
+   * A target declares `osUid` and managers such as systemd (`--machine=<uid>@.host --user`)
+   * and launchd honour the uid given. When a kind acts as only one uid, it states that uid
+   * here so the plan refuses any other declared owner before anything is touched.
+   * Absent means the kind honours the uid it is given.
    */
   actsAsOsUid: z.number().int().nonnegative().optional(),
   reason: z.string().min(1).max(512).nullable(),
@@ -114,8 +99,6 @@ export function runtimeTargetIdentity(target: RuntimeTarget): string {
       return `${target.kind}:${target.checkoutRoot}:${target.executable}`;
     case 'shell':
       return `${target.kind}:${target.checkoutRoot}:${target.shell}:${target.recipePath}`;
-    case 'pm2':
-      return `${target.kind}:${target.managerScope}:${target.osUid}:${target.pmId}`;
     case 'systemd':
       return `${target.kind}:${target.domain}:${target.osUid ?? '-'}:${target.unit}`;
     case 'container':
@@ -175,10 +158,8 @@ export function createRuntimePlan(input: {
    *
    * A declared fixed port participated in exactly one condition — the one about
    * reusing an endpoint — and in nothing that asked whether the port is available.
-   * Measured on a live pm2 target: `port: { kind: 'fixed', port: 45713 }` with that
-   * port held by an unrelated process passed the plan, executed, answered
-   * `succeeded`, and the conflict was named nowhere. The process then fails to bind
-   * at a moment when nothing is watching, or worse, does not and serves nothing.
+   * Checking port occupancy before start refuses a fixed-port conflict upfront
+   * rather than discovering it after start fails to bind.
    *
    * Supplied rather than probed here, because this function touches no machine —
    * that is what lets a preview be computed for a node from somewhere else, and

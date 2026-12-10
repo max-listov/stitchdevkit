@@ -16,11 +16,6 @@ import {
 
 /** Release tests that run against the installed Release archive. */
 export const RELEASE_LANE_TESTS: readonly string[] = [
-  'pm2-wire-contract.test.ts',
-  'pm2-wire-lifecycle.test.ts',
-  'pm2-wire-recovery.test.ts',
-  'pm2-wire-retirement.test.ts',
-  'pm2-wire-node-context.test.ts',
   'release-wakeup-diagnostics.test.ts',
   'node-release-wakeup.test.ts',
   'wire-service-socket-state.test.ts',
@@ -28,37 +23,7 @@ export const RELEASE_LANE_TESTS: readonly string[] = [
   'observation-journal-compaction.test.ts',
   'runtime-generation.test.ts',
   'runtime-generation-engine.test.ts',
-  'pm2-stop-policy-retirement.test.ts',
-  'pm2-stop-policy-retirement-durability.test.ts',
-  'pm2-stop-policy-retirement-native.test.ts',
-  'pm2-forward-refusal.test.ts',
-  'pm2-predecessor-stop-timeout.test.ts',
-  'pm2-predecessor-stop-timeout-contract.test.ts',
-  'host-apps-pm2-binding-observation.test.ts',
-  'host-apps-pm2-observation-failure.test.ts',
-  'host-apps-pm2-installed-observation.test.ts',
-  'pm2-scope-fences.test.ts',
-  'pm2-scope-native.test.ts',
-  'pm2-predecessor-resources.test.ts',
-  'pm2-resource-contract.test.ts',
-  'pm2-resource-cgroup-native.test.ts',
-  'pm2-predecessor-socket-release.test.ts',
-  'pm2-predecessor-maintenance.test.ts',
-  'pm2-predecessor-maintenance-recovery.test.ts',
-  'maintenance-pm2-native.test.ts',
-  'maintenance-pm2-native-second.test.ts',
-  'maintenance-pm2-native-third.test.ts',
-  'maintenance-pm2-native-fourth.test.ts',
-  'maintenance-pm2-native-fifth.test.ts',
-  'maintenance-pm2-native-sixth.test.ts',
-  'pm2-predecessor-replacement.test.ts',
-  'pm2-predecessor-replacement-strict.test.ts',
-  'pm2-predecessor-replacement-recovery.test.ts',
-  'pm2-predecessor-replacement-child.test.ts',
-  'pm2-predecessor-replacement-listener.test.ts',
-  'pm2-predecessor-replacement-successor.test.ts',
   'activation-checkpoint-order.test.ts',
-  'predecessor-replacement-transport.test.ts',
   'database-maintenance-recovery.test.ts',
   'database-maintenance-history.test.ts',
   'database-maintenance-recovery-transport.test.ts',
@@ -73,7 +38,6 @@ export const RELEASE_LANE_TESTS: readonly string[] = [
   'systemd-supervisor.test.ts',
   'systemd-before-clock.test.ts',
   'epochs-systemd-resources.test.ts',
-  'target-binding-strategy.test.ts',
   'gate-dedupe.test.ts',
   'gate-proof-boundary.test.ts',
   'read-only-client.test.ts',
@@ -216,11 +180,25 @@ export const CORE_SUBSTITUTIONS: Record<string, Substitution[]> = {
 
 /** The copied Next fixture retains the source workspace's declared test versions. */
 export const RELEASE_SUBSTITUTIONS: Record<string, Substitution[]> = {
-  'fixtures/next-pm2-app.ts': [
+  'fixtures/next-app.ts': [
     {
       literal: "'../../../../../package.json'",
       replacement: ({ consumer }) =>
         JSON.stringify(path.join(consumer, 'fixture-workspace.json')),
+    },
+  ],
+  'fixtures/loopback-node.ts': [
+    {
+      literal: "path.resolve(import.meta.dir, '../../src/apps/cli.ts')",
+      replacement: ({ installedRelease }) =>
+        JSON.stringify(path.join(installedRelease, 'src/apps/cli.js')),
+    },
+  ],
+  'fixtures/node-holding-deployment.ts': [
+    {
+      literal: "path.resolve(import.meta.dir, '../../src/apps/cli.ts')",
+      replacement: ({ installedRelease }) =>
+        JSON.stringify(path.join(installedRelease, 'src/apps/cli.js')),
     },
   ],
 };
@@ -381,4 +359,21 @@ export async function installLaneTests(input: {
       path.join(layout.consumer, 'fixtures', `${path.basename(fixture.source)}.ts`),
     );
   }
+  const boundProjectSource = path.join(
+    source,
+    'packages/sdk/release/test/fixtures/bound-release-project.ts',
+  );
+  const boundProjectInstalled = path.join(
+    layout.installedRelease,
+    'test/fixtures/bound-release-project.ts',
+  );
+  await mkdir(path.dirname(boundProjectInstalled), { recursive: true });
+  await writeFile(
+    boundProjectInstalled,
+    bindInstalledTestImports(
+      await readFile(boundProjectSource, 'utf8'),
+      path.dirname(boundProjectSource),
+      sourceRoots,
+    ),
+  );
 }

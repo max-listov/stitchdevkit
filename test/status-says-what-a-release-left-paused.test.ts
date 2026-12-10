@@ -58,8 +58,7 @@ test('the owner starts what a release left paused, and a pause it cannot judge i
   ).toMatchObject({ state: 'bad' });
   /* A returned stand nobody has judged is not green: the line says what is not known. */
   for (const pending of [
-    '→ release memory: stand-e returned at T, not judged yet (30 s after a return)',
-    '→ release memory: stand-e returned at T, and PM2 cannot be read to judge them; the record is kept (/x)',
+    '→ release memory: stand-e.service returned at T, not judged yet (30 s after a return)',
     '→ release memory: stand-e.service returned at T, and systemd cannot be read to judge them; the record is kept (/x)',
   ])
     expect(await said([pending], [])).toMatchObject({ state: 'unknown' });
@@ -75,22 +74,22 @@ test('the owner starts what a release left paused, and a pause it cannot judge i
   ).toMatchObject({ state: 'bad', detail: 'release-memory-return-failed: stand-c' });
 });
 
-test('a list that names a stand PM2 does not hold is not green, and an app the list does not name is only said', async () => {
+test('a list that names a stand systemd does not hold is not green, and a unit the list does not name is only said', async () => {
   const line = (absent: string[], unlisted: string[]) =>
     releaseMemoryLine({
       uid: 0,
       records: '/srv/release-state/release-memory-pauses',
       recover: async () => [],
-      drift: async () => ({ absent, unlisted, said: 'the list and PM2 parted' }),
+      drift: async () => ({ absent, unlisted, said: 'the list and systemd parted' }),
     });
-  expect(await line(['stand-gone'], [])).toEqual({
+  expect(await line(['stand-gone.service'], [])).toEqual({
     subject: 'release memory',
     state: 'unknown',
-    detail: 'no stand left paused by a release; the list and PM2 parted',
+    detail: 'no stand left paused by a release; the list and systemd parted',
   });
-  expect(await line([], ['stand-new'])).toMatchObject({
+  expect(await line([], ['stand-new.service'])).toMatchObject({
     state: 'ok',
-    detail: 'no stand left paused by a release; the list and PM2 parted',
+    detail: 'no stand left paused by a release; the list and systemd parted',
   });
 });
 

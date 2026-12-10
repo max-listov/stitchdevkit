@@ -5,18 +5,13 @@ import {
   resolveDevStandRoleUnit,
 } from '../src/dev-stand/contract.ts';
 import { createDefaultDevStandHostDriver } from '../src/dev-stand/host-driver.ts';
-import { downDevStand, upDevStand } from '../src/dev-stand/lifecycle.ts';
+import { upDevStand } from '../src/dev-stand/lifecycle.ts';
+import { downDevStand } from '../src/dev-stand/lifecycle-down.ts';
 import { logsDevStand, statusDevStand } from '../src/dev-stand/observe.ts';
-import {
-  applyDevStand,
-  explainDevStand,
-  removeDevStand,
-} from '../src/dev-stand/reconcile.ts';
-import {
-  parseDevStandOwnership,
-  renderDevStandPlan,
-  renderDevStandSlice,
-} from '../src/dev-stand/render.ts';
+import { parseDevStandOwnership } from '../src/dev-stand/ownership-section.ts';
+import { applyDevStand, explainDevStand } from '../src/dev-stand/reconcile.ts';
+import { removeDevStand } from '../src/dev-stand/remove.ts';
+import { renderDevStandPlan, renderDevStandSlice } from '../src/dev-stand/render.ts';
 import {
   createMockHost,
   expectRefusalCode,
@@ -67,8 +62,9 @@ describe('defineDevStand contract validation', () => {
     expect(declaration.roles[0]?.cwd).toBe('.');
     expect(declaration.roles[0]?.command.args).toEqual([]);
     expect(declaration.roles[0]?.stopTimeoutMs).toBe(15_000);
-    expect(declaration.roles[0]?.restart).toBe('on-failure');
-    expect(declaration.roles[0]?.restartSec).toBe(2);
+    /* Absent in the declaration, so a scheduled role can be told from one that names it; the unit renders `on-failure` after 2 s. */
+    expect(declaration.roles[0]?.restart).toBeUndefined();
+    expect(declaration.roles[0]?.restartSec).toBeUndefined();
     expect(declaration.roles[0]?.readiness?.timeoutMs).toBe(30_000);
     const [firstRole, secondRole] = declaration.roles;
     expect(firstRole).toBeDefined();

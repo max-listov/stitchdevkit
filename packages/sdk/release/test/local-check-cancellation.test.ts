@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { readdir } from 'node:fs/promises';
+import { readdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import {
   spawnUnderTest,
@@ -9,29 +9,58 @@ import {
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { until } from '../../../../test/fixtures/until.ts';
 import { runScratchRoot } from '../../src/run-scratch-root.ts';
+import {
+  RUN_SCRATCH_OWNER_FILE,
+  RunScratchOwnerSchema,
+} from '../../src/run-scratch-sweep.ts';
 import { LocalBuildMemoryRefusedError } from '../src/build/local-build-memory.ts';
-import { defineReleaseProject } from '../src/contract/project.ts';
 import { runLocalReleaseCheck } from '../src/runner/local-check.ts';
+import { boundReleaseProject } from './fixtures/bound-release-project.ts';
 import { indexBytes } from './fixtures/local-check-index.ts';
 import { createLoopbackDeployFixture } from './fixtures/loopback-host.ts';
 
 const tempRoot = temporaryRoots();
 
-/** The run directories a check takes, in the account's one scratch root. */
-const scratchNames = () => readdir(runScratchRoot()).catch(() => []);
+/** The local-check scratch directories owned by this worker in the account's shared scratch root. */
+async function ownLocalCheckScratches(): Promise<string[]> {
+  const root = runScratchRoot();
+  const names = await readdir(root).catch(
+    // tolerates: scratch root absent before any local check has run.
+    () => [],
+  );
+  const owned: string[] = [];
+  for (const name of names) {
+    if (!name.startsWith('devkit-local-check-')) continue;
+    const raw = await readFile(
+      path.join(root, name, RUN_SCRATCH_OWNER_FILE),
+      'utf8',
+    ).catch(
+      // tolerates: sibling worker scratch removed or not yet stamped during concurrent tests.
+      () => null,
+    );
+    if (!raw) continue;
+    try {
+      const owner = RunScratchOwnerSchema.parse(JSON.parse(raw));
+      if (owner.pid === process.pid) owned.push(name);
+    } catch {
+      // tolerates: partial owner marker written by another worker mid-flight.
+    }
+  }
+  return owned;
+}
 
 describe('cancelled or inadmissible local checks preserve the index and release scratch', () => {
   test('already-aborted and early-cancelled native checks release their acquired scratch before any gate', async () => {
     const fixture = await createLoopbackDeployFixture();
     const beforeIndex = await indexBytes(fixture.projectRoot);
-    const beforeScratch = new Set(await scratchNames());
+    const beforeScratch = new Set(await ownLocalCheckScratches());
     for (const alreadyAborted of [true, false]) {
       const controller = new AbortController();
       const reason = new Error(
         alreadyAborted ? 'fixture-already-cancelled' : 'fixture-early-cancelled',
       );
       if (alreadyAborted) controller.abort(reason);
-      const project = defineReleaseProject({
+      const project = boundReleaseProject({
         ...fixture.config.project,
         runtime: {
           ...fixture.config.project.runtime,
@@ -52,9 +81,7 @@ describe('cancelled or inadmissible local checks preserve the index and release 
       ).rejects.toBe(reason);
       expect(await indexBytes(fixture.projectRoot)).toEqual(beforeIndex);
       expect(
-        (await scratchNames()).filter(
-          (name) => name.startsWith('devkit-local-check-') && !beforeScratch.has(name),
-        ),
+        (await ownLocalCheckScratches()).filter((name) => !beforeScratch.has(name)),
       ).toEqual([]);
     }
   });
@@ -62,9 +89,9 @@ describe('cancelled or inadmissible local checks preserve the index and release 
   test('impossible declared install budget has a publicly narrowable error and cleans candidate/index', async () => {
     const fixture = await createLoopbackDeployFixture();
     const beforeIndex = await indexBytes(fixture.projectRoot);
-    const beforeScratch = new Set(await scratchNames());
+    const beforeScratch = new Set(await ownLocalCheckScratches());
     const marker = path.join(fixture.root, 'inadmissible-install-started');
-    const project = defineReleaseProject({
+    const project = boundReleaseProject({
       ...fixture.config.project,
       commands: {
         ...fixture.config.project.commands,
@@ -88,9 +115,7 @@ describe('cancelled or inadmissible local checks preserve the index and release 
     expect(await Bun.file(marker).exists()).toBe(false);
     expect(await indexBytes(fixture.projectRoot)).toEqual(beforeIndex);
     expect(
-      (await scratchNames()).filter(
-        (name) => name.startsWith('devkit-local-check-') && !beforeScratch.has(name),
-      ),
+      (await ownLocalCheckScratches()).filter((name) => !beforeScratch.has(name)),
     ).toEqual([]);
   });
 });

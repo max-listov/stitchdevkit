@@ -87,9 +87,9 @@ export async function createConsumer(
      * layout, so a shape that drifts here makes the convention unverified.
      */
     scripts: {
-      'quality:check': 'devkit-quality check',
-      verify: 'devkit-verify --gate .',
-      'quality:plugins': 'devkit-quality plugins .devkit/plugins',
+      'quality:check': 'devkit quality check',
+      verify: 'devkit verify --gate .',
+      'quality:plugins': 'devkit quality plugins .devkit/plugins',
       gate: `bun run quality:check && ${typecheck} && cd scripts/release && ${typecheck}`,
       'release:check': 'bun run release:prepare && bun scripts/release/runner.ts check',
       'release:prepare': 'cd scripts/release && bun install --frozen-lockfile',
@@ -253,19 +253,18 @@ export async function createConsumer(
     [
       "import path from 'node:path';",
       "import { defineReleaseProject } from 'stitchdevkit/release';",
-      "import { createBunRuntimeAdapter, createPm2Supervisor } from 'stitchdevkit/release/adapters';",
+      "import { createBunRuntimeAdapter, createSystemdSupervisor } from 'stitchdevkit/release/adapters';",
       'const root = path.resolve(import.meta.dir, "../..");',
       'export const project = defineReleaseProject({',
-      "id:'canary',branch:'main',sshHost:'fixture',githubWorkflow:'deploy.yml',",
-      "repositoryRoot:path.join(root,'.release-repository'),runtimeRoot:path.join(root,'.release-runtime'),environmentFile:path.join(root,'.env'),",
+      "id:'canary',branch:'main',githubWorkflow:'deploy.yml',",
       "environmentLink:'.env',verificationReportFile:'runtime/verification.json',attemptReportFile:'runtime/attempt.json',bootstrapSeedMarkerFile:'runtime/bootstrap.json',",
       "stateDirectories:['logs','runtime'],retainedReleases:2,lockWaitSeconds:60,",
       "runtime:createBunRuntimeAdapter({packageFile:'package.json',lockfile:'bun.lock'}),",
-      'processSupervisor:createPm2Supervisor(),',
+      "processSupervisor:createSystemdSupervisor({processes:{fixture:{unit:'canary-fixture.service'}}}),",
       "commands:{gates:{executable:'bun',args:['run','gate']},install:{executable:'bun',args:['run','install:boundaries']},build:{executable:'bun',args:['-e','console.log(\"canary build\")']}},",
       /* The runner takes stitchdevkit from scripts/release, whose lock the identity names (release-runner-lock-unbound). */
       "candidate:{ttlSeconds:86400,identityFiles:['bun.lock','scripts/release/bun.lock']},",
-      "runtimeErrorSignals:{errorLog:['\\\\bReferenceError\\\\b'],combinedLog:[]},",
+      "runtimeErrorSignals:{errorLog:[],combinedLog:['\\\\bReferenceError\\\\b']},",
       "processes:[{name:'fixture',cwd:'.',executable:'fixture.ts',outputs:['fixture.ts'],stateRootEnv:[],logs:{out:'logs/out.log',error:'logs/error.log',combined:'logs/combined.log'}}],",
       "probes:[],recovery:{verificationFailure:{withoutDatabaseChanges:'rollback',withDatabaseChanges:'manual'}}",
       '});',

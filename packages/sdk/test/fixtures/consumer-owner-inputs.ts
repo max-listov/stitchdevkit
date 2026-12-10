@@ -125,7 +125,7 @@ async function ownerSuite(input: {
       exports: { '.': './src/index.js' },
       dependencies: input.dependencies,
       bin: {
-        'devkit-verify': './src/consumer-verify-cli.js',
+        devkit: './src/consumer-verify-cli.js',
       },
       entrypoints: { update: PACKED_UPDATER_BIN },
       ...(input.declaration ? { consumerUpdate: input.declaration } : {}),

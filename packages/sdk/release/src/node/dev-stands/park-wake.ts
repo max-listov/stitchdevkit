@@ -35,6 +35,7 @@ import {
 } from './recoverable-paths.ts';
 import {
   observeStandRoles,
+  type RoleControlOptions,
   startStandRoles,
   stopStandRoles,
   verifyStandReadinessAndRoutes,
@@ -106,8 +107,12 @@ export async function parkDevStand(input: {
   now?: () => Date;
   cgroupRoot?: string;
   ownCgroup?: string | null;
+  systemdUnitDir?: string | null;
+  roleOptions?: RoleControlOptions;
 }): Promise<DevStandParkOutcome> {
-  const rawPolicy = await readNodeDevStandsPolicy(input.profileFile);
+  const rawPolicy = await readNodeDevStandsPolicy(input.profileFile, {
+    systemdUnitDir: input.systemdUnitDir,
+  });
   const { policy, stand } = requireDeclaredStand(rawPolicy, input.standId);
   const stateRoot = await resolveDevStandsStateRoot(input);
   const now = () => (input.now ?? (() => new Date()))();
@@ -147,7 +152,7 @@ export async function parkDevStand(input: {
       );
     }
     await assertRecoverablePathsSafeOnDisk(stand.projectRoot, stand.recoverablePaths);
-    await stopStandRoles(stand);
+    await stopStandRoles(stand, input.roleOptions);
     const runsAfterStop = await inspectNodeActiveRuns({
       stateRoot,
       ...(input.profileFile ? { profileFile: input.profileFile } : {}),
@@ -214,8 +219,12 @@ export async function wakeDevStand(input: {
   stateRoot?: string;
   now?: () => Date;
   measureHeadroom?: typeof measureReleaseHeadroom;
+  systemdUnitDir?: string | null;
+  roleOptions?: RoleControlOptions;
 }): Promise<DevStandWakeOutcome> {
-  const rawPolicy = await readNodeDevStandsPolicy(input.profileFile);
+  const rawPolicy = await readNodeDevStandsPolicy(input.profileFile, {
+    systemdUnitDir: input.systemdUnitDir,
+  });
   const { stand } = requireDeclaredStand(rawPolicy, input.standId);
   const stateRoot = await resolveDevStandsStateRoot(input);
   const now = () => (input.now ?? (() => new Date()))();
@@ -250,7 +259,7 @@ export async function wakeDevStand(input: {
         timeoutMs: wake.commandTimeoutMs,
       });
     }
-    await startStandRoles(stand);
+    await startStandRoles(stand, input.roleOptions);
     const verifiedUrls = await verifyStandReadinessAndRoutes({
       readinessUrls: wake.readinessUrls,
       externalUrls: wake.externalUrls,
@@ -329,13 +338,17 @@ export async function sweepIdleDevStands(
     now?: () => Date;
     cgroupRoot?: string;
     ownCgroup?: string | null;
+    systemdUnitDir?: string | null;
+    roleOptions?: RoleControlOptions;
   } = {},
 ): Promise<{
   policyConfigured: boolean;
   autoParkEnabled: boolean;
   actions: SweepStandAction[];
 }> {
-  const policy = await readNodeDevStandsPolicy(input.profileFile);
+  const policy = await readNodeDevStandsPolicy(input.profileFile, {
+    systemdUnitDir: input.systemdUnitDir,
+  });
   if (!policy) {
     return { policyConfigured: false, autoParkEnabled: false, actions: [] };
   }
@@ -349,7 +362,7 @@ export async function sweepIdleDevStands(
       actions.push({ standId: stand.id, action: 'skipped-permanent' });
       continue;
     }
-    const roles = await observeStandRoles(stand);
+    const roles = await observeStandRoles(stand, input.roleOptions);
     let existingCount: number | null = null;
     let recoverableMeasureError: string | null = null;
     try {
@@ -414,6 +427,10 @@ export async function sweepIdleDevStands(
           ...(input.now ? { now: input.now } : {}),
           ...(input.cgroupRoot ? { cgroupRoot: input.cgroupRoot } : {}),
           ...(input.ownCgroup !== undefined ? { ownCgroup: input.ownCgroup } : {}),
+          ...(input.systemdUnitDir !== undefined
+            ? { systemdUnitDir: input.systemdUnitDir }
+            : {}),
+          ...(input.roleOptions ? { roleOptions: input.roleOptions } : {}),
         });
         actions.push({ standId: stand.id, action: 'parked', park: outcome.park });
       } catch (error) {

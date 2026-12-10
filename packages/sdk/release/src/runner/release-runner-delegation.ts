@@ -12,7 +12,7 @@ import {
 } from '../../../src/terminal-command.ts';
 import { isStrictlyInside } from '../artifact/project-containment.ts';
 import type { ReleaseDeployConfig } from '../contract/deploy-config.ts';
-import { getActiveReleaseProfileContext } from './release-profile.ts';
+import type { RepositoryReleaseProject } from '../contract/project.ts';
 
 /** Guard preventing unbounded re-exec delegation loops across dual installations. */
 export const DEVKIT_RELEASE_DELEGATED_ENVIRONMENT = 'DEVKIT_RELEASE_DELEGATED';
@@ -39,7 +39,7 @@ export function isCanonicalGeneratedReleaseDeployConfigSync(
   config: unknown,
   declarationPath: string,
   projectRoot: string,
-): config is ReleaseDeployConfig {
+): config is ReleaseDeployConfig<RepositoryReleaseProject> {
   if (typeof config !== 'object' || config === null) return false;
   if (
     !('runnerEntrypoint' in config) ||
@@ -143,7 +143,7 @@ export async function tryDelegateDualInstalledDevkitRelease(input: {
   if (declaredManifest.name !== 'stitchdevkit' || declaredManifest.version !== version) {
     return { delegated: false };
   }
-  const binRelative = declaredManifest.bin?.['devkit-release'];
+  const binRelative = declaredManifest.bin?.devkit;
   if (!binRelative) return { delegated: false };
 
   let pinned: DevkitReleasePinVerification;
@@ -178,21 +178,7 @@ export async function tryDelegateDualInstalledDevkitRelease(input: {
     return { delegated: false };
   }
 
-  const outer = getActiveReleaseProfileContext();
-  const separatorIndex = input.args.indexOf('--');
-  const optionArgs =
-    separatorIndex === -1 ? input.args : input.args.slice(0, separatorIndex);
-  const hasProfileArg = optionArgs.some(
-    (token) => token === '--profile' || token.startsWith('--profile='),
-  );
-  const hasEnvArg = optionArgs.some(
-    (token) => token === '--env' || token.startsWith('--env='),
-  );
-  const delegatedArgs = [
-    ...(outer?.profilePath && !hasProfileArg ? ['--profile', outer.profilePath] : []),
-    ...(outer?.envName && !hasEnvArg ? ['--env', outer.envName] : []),
-    ...input.args,
-  ];
+  const delegatedArgs = ['release', ...input.args];
   const execute = input.execute ?? runTerminalCommand;
   try {
     const exitCode = await execute({

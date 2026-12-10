@@ -8,7 +8,7 @@ import type {
   ReleaseHostRequirementContext,
 } from '../contract/adapters.ts';
 import type { PrivateRuntimeEnvironment } from '../contract/environment.ts';
-import type { ReleaseProject } from '../contract/project.ts';
+import type { ReleaseProject, RepositoryReleaseProject } from '../contract/project.ts';
 import { releaseRuntimeRoot } from '../contract/project-schema.ts';
 import { assertBindingRoot } from '../process/process-binding-runtime.ts';
 import { describeAttemptFailure } from './attempt.ts';
@@ -124,7 +124,10 @@ async function hashOutputEntry(
 export async function hashOutputTrees(
   root: string,
   outputs: string[],
-  options: ({ project: ReleaseProject } | { runtimeStatePaths: readonly string[] }) & {
+  options: (
+    | { project: RepositoryReleaseProject }
+    | { runtimeStatePaths: readonly string[] }
+  ) & {
     assertContinue?: () => void;
   },
 ): Promise<Record<string, string>> {

@@ -3,7 +3,6 @@ import { rm } from 'node:fs/promises';
 import path from 'node:path';
 import { git } from '../../../../test/fixtures/git.ts';
 import { discardReleaseCandidate } from '../src/artifact/candidate-discard.ts';
-import { defineReleaseProject } from '../src/contract/project.ts';
 import { selectInstallPublication } from '../src/deployment/install-publication.ts';
 import {
   createReleaseLayout,
@@ -24,6 +23,7 @@ import {
   readProductReleaseRegistryState,
 } from '../src/product/product-release-registry.ts';
 import { ReleaseUnitSchema } from '../src/release/unit-contract.ts';
+import { boundReleaseProject } from './fixtures/bound-release-project.ts';
 import { runRelease } from './fixtures/release-without-pm2.ts';
 import { manifestReleaseFixture } from './runtime-manifest-fixture.ts';
 
@@ -88,7 +88,7 @@ async function createProvisionalReleaseHarness(input?: {
     target: 'linux-x64',
   };
 
-  const project = defineReleaseProject({
+  const project = boundReleaseProject({
     ...fixture.project,
     retainedReleases: 3,
     ...(input?.verifyFailureRecovery

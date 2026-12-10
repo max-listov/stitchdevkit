@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { underNodeRoot } from '../../../src/node-target-root.ts';
 import type { hostAppsPlatformPaths } from '../host-apps/paths.ts';
 import type { HostAppsProfile } from '../host-apps/profile.ts';
 import { publishConsumerUpdateAuthorityDeclaration } from './authority-declaration.ts';
@@ -25,10 +26,10 @@ export async function declareConsumerUpdateAuthority(input: {
       status: 'would-publish',
       service: CONSUMER_UPDATE_AUTHORITY_SERVICE,
       path: consumerUpdateAuthorityDeclarationFileIn(input.paths.serviceRoot),
-      nodeConfigFile:
-        input.targetRoot === '/'
-          ? issuer.wireNodeConfig
-          : path.join(path.resolve(input.targetRoot), issuer.wireNodeConfig.slice(1)),
+      nodeConfigFile: underNodeRoot(
+        path.resolve(input.targetRoot),
+        issuer.wireNodeConfig,
+      ),
       callers: issuer.callers.length,
     };
   return {

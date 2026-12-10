@@ -1,4 +1,5 @@
 import { gateAttestationNotice } from './gate-attestation-state.ts';
+import { formatMechanicalMigrations } from './mechanical-migrations.ts';
 import { vocabularyDeclarationNotice } from './passport-migration-record.ts';
 import type {
   ConsumerUpdateApplyOutcome,
@@ -89,6 +90,7 @@ export function formatConsumerUpdateSummary(result: ConsumerUpdateResult): strin
   }
   const attestation = gateAttestationNotice(result.gateAttestation);
   if (attestation !== null) lines.push(attestation);
+  lines.push(...formatMechanicalMigrations(result.appliedMigrations));
   lines.push(`Next: ${result.verification.nextCommands.join(' && ')}`);
   return lines.join('\n');
 }

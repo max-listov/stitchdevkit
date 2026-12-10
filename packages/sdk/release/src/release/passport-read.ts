@@ -89,14 +89,12 @@ function repositoryIdFromPassport(written: unknown, file: string): string {
 
 /**
  * A domain the product placed on a node: the name, the role that answers on it
- * and the port that role listens on.
+ * and, for a product that already runs, the port it is served on today.
  *
  * The passport is the only place this is written. It used to be written wherever
- * anybody needed it — measured at one product as nine copies of one port number
- * (two env files, two PM2 ecosystems, two release probes, two hand-written nginx
- * trees and a `-p` argument older than all of them) and four copies of the domain
- * — and a fact in nine files is a fact that disagrees with itself the first time
- * one of them is edited.
+ * anybody needed it — duplicated across env files, process configs, release probes,
+ * hand-written nginx trees and CLI flags — and a fact in nine files is a fact that
+ * disagrees with itself the first time one of them is edited.
  *
  * Read here for the same reason the repository key is, and with the same
  * narrowing: the node's multicall binary compiles from this engine, so this
@@ -107,8 +105,14 @@ export type DeclaredPlacement = {
   domain: string;
   environment: string;
   target: string;
-  /** Null for a role that listens on no port: files the node serves. */
-  port: number | null;
+  /**
+   * The port the passport says the role already serves this name on, or null.
+   *
+   * Never where a route points: a route takes the port the node issued. Read only so the first
+   * release of a deployment the node holds no reservation for adopts the port it is served on,
+   * instead of moving a running product to a new one.
+   */
+  servedPort: number | null;
 };
 
 /*
@@ -152,11 +156,8 @@ function issueLocation(written: unknown, path: readonly PropertyKey[]): string {
  * is the silence this whole field exists to remove. One passport serves production
  * and development alike: the halves that differ are two rows in one list.
  *
- * A port with no role is refused rather than skipped. Dropping it would be this
- * reader disagreeing with the document's owner in silence — the passport refuses
- * the same shape by name — and the failure it produces is the worst kind: a domain
- * pointing at a port nothing reserved. A role with no port is a role of files, and
- * the release that seals its route is where a role that runs is refused without one.
+ * A site's port is read as the port the product is served on today, for the node to adopt on
+ * the first release; the route never points at it, it takes the port the node issued.
  */
 export function readReleasePlacements(releaseRoot: string): DeclaredPlacement[] {
   const file = path.join(releaseRoot, RELEASE_PASSPORT_FILE);
@@ -184,16 +185,18 @@ export function placementsFromPassport(
     );
   const placements: DeclaredPlacement[] = [];
   for (const site of parsed.data.domain?.sites ?? []) {
-    if (site.target === undefined && site.port === undefined) continue;
-    if (site.target === undefined)
-      throw new Error(
-        `runtime-route-placement-incomplete: ${file} gives ${site.domain} port ${site.port} and no target; a port with no role tells the node nothing to point at it`,
-      );
+    if (site.target === undefined) {
+      if (site.port !== undefined)
+        throw new Error(
+          `runtime-route-placement-unreadable: ${file} gives ${site.domain} port ${site.port} and no target, and a port with no role tells the node nothing to adopt it for. Name the role as target, or delete port`,
+        );
+      continue;
+    }
     placements.push({
       domain: site.domain,
       environment: site.environment,
       target: site.target,
-      port: site.port ?? null,
+      servedPort: site.port ?? null,
     });
   }
   return placements;

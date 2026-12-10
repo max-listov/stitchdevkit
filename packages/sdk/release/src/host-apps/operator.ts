@@ -1,7 +1,12 @@
 import path from 'node:path';
 import { canonicalJson } from '../../../src/index.ts';
 import { releasesOfAnotherIdentity } from '../release/sealed-identity.ts';
+import { inspectNodeRuntimes } from '../runtime/node-runtime-inventory.ts';
 import { readHostUptimeSeconds } from '../system/boot-clock.ts';
+import {
+  type NodeSwitchRoutes,
+  readNodeSwitchRoutes,
+} from '../traffic-switch/node-routes.ts';
 import {
   DEFAULT_HOST_APPS_CATALOG_FILE,
   readHostAppsCatalog,
@@ -25,7 +30,6 @@ import type {
 import { createHostAppsLogCursorStore } from './log-cursors.ts';
 import { createHostAppsLogReader } from './logs.ts';
 import type { HostAppsOwnership } from './ownership.ts';
-import type { HostAppsPm2Controller, HostAppsPm2Observer } from './pm2/contract.ts';
 import { readHostAppsPresentations } from './presentation.ts';
 import {
   type HostAppsReadOptions,
@@ -49,10 +53,6 @@ export function createHostAppsOperator(input: {
   readUptimeSeconds?: () => Promise<number>;
   cpuNowMs?: () => number;
   cpuMaxSampleIntervalMs?: number;
-  /** Present when this node also hosts deployments it does not supervise. */
-  pm2Observer?: HostAppsPm2Observer;
-  /** Present only when the declared PM2 adapter is allowed to mutate its targets. */
-  pm2Controller?: HostAppsPm2Controller;
   /**
    * Certificate states the caller already read, projected into the snapshot.
    *
@@ -63,9 +63,13 @@ export function createHostAppsOperator(input: {
   certificates?: HostAppsOwnership['certificates'];
   failureEvents?: ReturnType<typeof createHostAppFailureEvents>;
   syncFailureEventBindings?: () => Promise<void>;
+  /**
+   * What the node's traffic switch does with the routes, read once per snapshot. The node's own
+   * catalog reads the node's switch; another catalog is not the node's, and its rows say nothing
+   * of their traffic unless one is given.
+   */
+  trafficRoutes?: () => Promise<NodeSwitchRoutes>;
 }) {
-  const pm2Observer = input.pm2Observer;
-  const pm2Controller = input.pm2Controller;
   const catalogFile = path.resolve(input.catalogFile ?? DEFAULT_HOST_APPS_CATALOG_FILE);
   const eventsFile = path.resolve(
     input.eventsFile ?? path.join(path.dirname(catalogFile), 'events.jsonl'),
@@ -117,13 +121,20 @@ export function createHostAppsOperator(input: {
     catalogFile,
     now,
     driver,
-    pm2Observer,
     readUptimeSeconds,
     cpu: createHostAppsCpuSampler({
       nowMs: input.cpuNowMs ?? (() => performance.now()),
       maxSampleIntervalMs: input.cpuMaxSampleIntervalMs ?? 10_000,
     }),
     certificates: input.certificates,
+    ...(input.trafficRoutes
+      ? { trafficRoutes: input.trafficRoutes }
+      : catalogFile === path.resolve(DEFAULT_HOST_APPS_CATALOG_FILE)
+        ? {
+            trafficRoutes: () =>
+              readNodeSwitchRoutes({ stateRoot: path.dirname(catalogFile) }),
+          }
+        : {}),
   });
 
   const {
@@ -158,7 +169,6 @@ export function createHostAppsOperator(input: {
     catalogFile,
     now,
     driver,
-    pm2Controller,
     snapshot,
     waitForReadiness,
     events: { appendEvent, appendCancelledEvent, updatePendingRestart },
@@ -229,6 +239,7 @@ export function createHostAppsOperator(input: {
     identityCutoverExecute,
     releasesOfAnotherIdentity: async () =>
       releasesOfAnotherIdentity(await readHostAppsCatalog(catalogFile)),
+    nodeRuntimes: () => inspectNodeRuntimes(path.dirname(catalogFile)),
     presentations: () => readHostAppsPresentations(catalogFile),
   };
 }

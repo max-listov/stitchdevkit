@@ -8,6 +8,7 @@ import {
   packageArchiveName,
   runFiniteCommand,
 } from '../../../../src/index.ts';
+import type { TrafficSwitchAsset } from '../../traffic-switch/node-install.ts';
 import {
   NodeUpdateCancellationSchema,
   NodeUpdateCancelled,
@@ -21,6 +22,8 @@ import { nodeUpdateChildEnvironment } from './verification.ts';
 export type NodeSurfaceApply = (input: {
   version: string;
   suiteRoot: string;
+  /** The node's traffic switch for this machine, downloaded and checked beside the archive. */
+  trafficSwitch?: TrafficSwitchAsset;
   scratchRoot: string;
   targetRoot: string;
   authority?: NodeUpdateAuthority;
@@ -132,6 +135,14 @@ export function nodeSurfaceApply(runtime: string): NodeSurfaceApply {
           '--cancellation-file',
           cancellationFile,
           ...(input.homeDirectory ? ['--home-directory', input.homeDirectory] : []),
+          ...(input.trafficSwitch
+            ? [
+                '--traffic-switch-asset',
+                input.trafficSwitch.path,
+                '--traffic-switch-sha256',
+                input.trafficSwitch.sha256,
+              ]
+            : []),
         ],
         cwd: packageRoot,
         environment: { declared: env },

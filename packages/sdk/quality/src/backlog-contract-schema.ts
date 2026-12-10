@@ -158,6 +158,11 @@ export const BacklogContractInputSchema = z.strictObject({
   /** Paired repositories declared in `.passport.json#pairedRepos`, when present. */
   pairedRepos: z.array(PairedRepoSchema).optional(),
   /**
+   * Where the paired source repository (`sourceRepository`) is checked out, when it is not the
+   * sibling directory named after it. The source files a task cites are checked there.
+   */
+  sourceCheckout: z.string().min(1).optional(),
+  /**
    * The repository keys that exist, when the caller holds a registry.
    *
    * Absent and empty are different answers and both are meant. Absent says no

@@ -22,12 +22,12 @@ import {
   RUN_PROGRESS_SCHEMA,
 } from '../../src/run-progress-contract.ts';
 import { accountRunProgressRoot } from '../../src/run-progress-store.ts';
-import { defineReleaseProject } from '../src/contract/project.ts';
 import { NODE_RUN_ENVELOPE_FILE } from '../src/node/run-policy.ts';
 import { runEveryReleaseGate } from '../src/plan/gate-execution.ts';
 import { admitRun } from '../src/run/admission.ts';
 import { withNamedRun } from '../src/run/named-run.ts';
 import { readNamedRunSnapshot } from '../src/run/named-run-observation.ts';
+import { boundReleaseProject } from './fixtures/bound-release-project.ts';
 import { baseProfile, stagedProfile } from './fixtures/node-profile-file.ts';
 import { probeWhere } from './fixtures/process-owner-probe.ts';
 import { createReleaseFixture, fixtureReleasePlan } from './project-fixture.ts';
@@ -110,7 +110,7 @@ async function createGateProjectFixture(
   >,
 ) {
   const fixture = await createReleaseFixture();
-  const project = defineReleaseProject({
+  const project = boundReleaseProject({
     ...fixture.project,
     id: projectId,
     componentCommands: {
@@ -143,6 +143,7 @@ describe('node run progress observation (run-progress/v1)', () => {
     ];
 
     const first = await openRunProgress({
+      environment: {},
       kind: 'quality',
       label: 'quality-check',
       project: 'sample-app',
@@ -216,6 +217,7 @@ describe('node run progress observation (run-progress/v1)', () => {
     /* Second run of the same project and plan carries the first run's step durations. */
     tick += 10_000;
     const second = await openRunProgress({
+      environment: {},
       kind: 'quality',
       label: 'quality-check',
       project: 'sample-app',
@@ -251,6 +253,7 @@ describe('node run progress observation (run-progress/v1)', () => {
 
     /* A different project or a different plan does not inherit sample-app's durations. */
     const otherProject = await openRunProgress({
+      environment: {},
       kind: 'quality',
       label: 'quality-check',
       project: 'other-app',
@@ -261,6 +264,7 @@ describe('node run progress observation (run-progress/v1)', () => {
     });
     await otherProject.finish('passed');
     const differentPlan = await openRunProgress({
+      environment: {},
       kind: 'quality',
       label: 'quality-check',
       project: 'sample-app',
@@ -680,6 +684,7 @@ describe('node run progress observation (run-progress/v1)', () => {
   test('reports dead running owners as aborted and unreadable or corrupt files as unavailable, never empty', async () => {
     const { profileFile, progressRoot } = await managedNode();
     const live = await openRunProgress({
+      environment: {},
       kind: 'gate',
       label: 'crashed-gate',
       project: 'sample-app',
@@ -831,7 +836,7 @@ describe('node run progress observation (run-progress/v1)', () => {
       ...serializableProject
     } = fixture.project;
     const probeScript = `
-      import { defineReleaseProject } from ${JSON.stringify(path.resolve(import.meta.dir, '../src/contract/project.ts'))};
+      import { boundReleaseProject } from ${JSON.stringify(path.resolve(import.meta.dir, './fixtures/bound-release-project.ts'))};
       import { overrideReleaseCapacity } from ${JSON.stringify(path.resolve(import.meta.dir, '../src/release/capacity.ts'))};
       import { runReleaseEngineCli } from ${JSON.stringify(path.resolve(import.meta.dir, '../src/runner/runner.ts'))};
       overrideReleaseCapacity({ totalBytes: 1_000_000_000_000, freeBytes: 900_000_000_000 });
@@ -848,7 +853,7 @@ describe('node run progress observation (run-progress/v1)', () => {
         activate: async () => ({ actions: { 'fixture-api': 'skip' }, after: {}, observation: 'complete', handoff: null }),
         assertHealthy: async () => {},
       };
-      const project = defineReleaseProject({
+      const project = boundReleaseProject({
         ...${JSON.stringify(serializableProject)},
         id: 'isolated-component-fixture',
         runtime,
@@ -1048,6 +1053,7 @@ describe('node run progress observation (run-progress/v1)', () => {
 
     /* 1. openRunProgress writes explicit cwd and accepts null cwd. */
     const withCwd = await openRunProgress({
+      environment: {},
       kind: 'gate',
       label: 'with-cwd',
       project: 'cwd-project',
@@ -1061,6 +1067,7 @@ describe('node run progress observation (run-progress/v1)', () => {
     await withCwd.finish('passed');
 
     const withNullCwd = await openRunProgress({
+      environment: {},
       kind: 'gate',
       label: 'null-cwd',
       project: 'cwd-project',

@@ -1,254 +1,12 @@
 import { describe, expect, test } from 'bun:test';
-import { chmod, mkdir, readFile, stat, writeFile } from 'node:fs/promises';
-import path from 'node:path';
-import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import {
   createDesktopDevManagerDriver,
   createLaunchdManagerDriver,
-  createPm2ManagerDriver,
   type DesktopDevLaunchdManager,
-  describePm2Entry,
-  explainPm2Failure,
+  DesktopDevManagerSchema,
   isDesktopDevError,
   launchdServiceTarget,
-  type Pm2CommandRunner,
-  type Pm2Entry,
-  persistPm2Dump,
-  planPm2OwnerRestart,
-  pm2DumpDrifts,
-  pm2DumpFilePath,
-  readPm2Entries,
-  restartPm2Owner,
-  runPm2Command,
 } from '../src/desktop-dev/index.ts';
-
-const tempRoot = temporaryRoots();
-const SERVICE_NAME = 'example-desktop-dev';
-
-function pm2Row(
-  status: string,
-  pid?: number,
-  extra: Record<string, unknown> = {},
-): Pm2Entry {
-  return {
-    name: SERVICE_NAME,
-    ...(pid === undefined ? {} : { pid }),
-    pm2_env: { status, restart_time: 2, ...extra },
-  };
-}
-
-describe('PM2 manager driver and dump persistence', () => {
-  test('persistPm2Dump preserves foreign entries, uses parameterized preservedEnvKeys and backupSuffix, and enforces 0o600', async () => {
-    const root = await tempRoot('desktop-dev-pm2-dump-');
-    const dumpPath = path.join(root, 'dump.pm2');
-    const foreign = [
-      { name: 'other-service', status: 'online', env: { API_TOKEN: 'keep-me' } },
-      { name: 'companion-dev', status: 'stopped', watch: false },
-    ];
-    const stale = {
-      name: SERVICE_NAME,
-      status: 'online',
-      SECRET_SESSION: 'must-not-leak',
-      env: { SECRET_SESSION: 'must-not-leak' },
-    };
-    const before = JSON.stringify([foreign[0], stale, foreign[1]]);
-    await writeFile(dumpPath, before);
-
-    await persistPm2Dump(
-      [
-        pm2Row('online', 88, {
-          name: SERVICE_NAME,
-          autorestart: true,
-          watch: false,
-          kill_timeout: 25_000,
-          treekill: false,
-          PATH: '/usr/bin',
-          CUSTOM_API_ORIGIN: 'http://127.0.0.1:4100',
-          UNRELATED_SECRET: 'never-copied',
-        }),
-      ],
-      {
-        dumpFile: dumpPath,
-        names: [SERVICE_NAME],
-        preservedEnvKeys: ['PATH', 'CUSTOM_API_ORIGIN'],
-        backupSuffix: '.example-backup',
-      },
-    );
-
-    const parsed: unknown = JSON.parse(await readFile(dumpPath, 'utf8'));
-    expect(Array.isArray(parsed)).toBe(true);
-    if (!Array.isArray(parsed)) return;
-    expect(parsed.slice(0, 2)).toEqual(foreign);
-    expect(parsed).toHaveLength(3);
-    expect(parsed[2]).toMatchObject({
-      name: SERVICE_NAME,
-      status: 'online',
-      kill_timeout: 25_000,
-      env: { PATH: '/usr/bin', CUSTOM_API_ORIGIN: 'http://127.0.0.1:4100' },
-    });
-    expect(JSON.stringify(parsed[2])).not.toContain('UNRELATED_SECRET');
-    expect(await readFile(`${dumpPath}.example-backup`, 'utf8')).toBe(before);
-    expect((await stat(dumpPath)).mode & 0o777).toBe(0o600);
-
-    expect(await pm2DumpDrifts([pm2Row('online', 88)], dumpPath, SERVICE_NAME)).toBe(
-      false,
-    );
-    expect(await pm2DumpDrifts([pm2Row('stopped')], dumpPath, SERVICE_NAME)).toBe(true);
-
-    // Persisting a stopped entry removes it so resurrect leaves it stopped.
-    await persistPm2Dump([pm2Row('stopped')], {
-      dumpFile: dumpPath,
-      names: [SERVICE_NAME],
-    });
-    expect(JSON.parse(await readFile(dumpPath, 'utf8'))).toEqual(foreign);
-    expect(await pm2DumpDrifts([pm2Row('stopped')], dumpPath, SERVICE_NAME)).toBe(false);
-  });
-
-  test('planPm2OwnerRestart, restartPm2Owner race recovery, and real refusal preservation', async () => {
-    expect(planPm2OwnerRestart(pm2Row('online', 5))).toBe('restart');
-    expect(planPm2OwnerRestart(pm2Row('errored', 0))).toBe('recreate');
-    expect(planPm2OwnerRestart(pm2Row('stopped'))).toBe('recreate');
-    expect(planPm2OwnerRestart(undefined)).toBe('recreate');
-
-    const makeRunner = (
-      fail: (args: readonly string[]) => boolean = () => false,
-    ): Pm2CommandRunner & { readonly calls: string[] } => {
-      const calls: string[] = [];
-      return {
-        calls,
-        async run(args) {
-          calls.push(args.join(' '));
-          if (fail(args)) {
-            throw new Error(
-              explainPm2Failure(args, '[PM2][ERROR] Process 23 not found', '/tmp/pm2'),
-            );
-          }
-          return '';
-        },
-      };
-    };
-
-    // Race: read as online, exits right before restart -> re-reads errored -> deletes and starts.
-    const reads: Array<Pm2Entry | undefined> = [
-      pm2Row('online', 41),
-      pm2Row('errored', 0),
-    ];
-    const raceRunner = makeRunner((args) => args[0] === 'restart');
-    let clock = 0;
-    const outcome = await restartPm2Owner({
-      name: SERVICE_NAME,
-      configFile: '/repo/ecosystem.config.cjs',
-      read: async () => reads.shift() ?? pm2Row('errored', 0),
-      commands: raceRunner,
-      exitWaitMs: 2_000,
-      now: () => clock,
-      sleep: async (ms) => {
-        clock += ms;
-      },
-    });
-    expect(outcome).toBe('recreated');
-    expect(raceRunner.calls).toEqual([
-      `restart ${SERVICE_NAME}`,
-      `delete ${SERVICE_NAME}`,
-      `start /repo/ecosystem.config.cjs --only ${SERVICE_NAME}`,
-    ]);
-
-    // Stays online under the same PID -> real refusal propagated with pm2.log hint.
-    const stuckRunner = makeRunner((args) => args[0] === 'restart');
-    let stuckClock = 0;
-    await expect(
-      restartPm2Owner({
-        name: SERVICE_NAME,
-        configFile: '/repo/ecosystem.config.cjs',
-        read: async () => pm2Row('online', 41),
-        commands: stuckRunner,
-        exitWaitMs: 400,
-        now: () => stuckClock,
-        sleep: async (ms) => {
-          stuckClock += ms;
-        },
-      }),
-    ).rejects.toThrow('/tmp/pm2/pm2.log');
-  });
-
-  test('readPm2Entries parses past cold PM2 daemon spawn banners and driver handles lifecycle', async () => {
-    const root = await tempRoot('desktop-dev-pm2-driver-');
-    const dumpPath = path.join(root, 'dump.pm2');
-    const calls: string[] = [];
-    let currentRows: Pm2Entry[] = [pm2Row('online', 91, { PATH: '/usr/bin' })];
-
-    const runner: Pm2CommandRunner = {
-      async run(args) {
-        calls.push(args.join(' '));
-        if (args[0] === 'jlist') {
-          return `[PM2] Spawning PM2 daemon with pm2_home=${root}\n${JSON.stringify(currentRows)}\n`;
-        }
-        if (args[0] === 'delete') currentRows = [];
-        return '';
-      },
-    };
-
-    const entries = await readPm2Entries([SERVICE_NAME], { cwd: root, run: runner });
-    expect(entries).toHaveLength(1);
-
-    const driver = createPm2ManagerDriver(
-      {
-        kind: 'pm2',
-        name: SERVICE_NAME,
-        configFile: path.join(root, 'ecosystem.config.cjs'),
-      },
-      { cwd: root, commands: runner, dumpFile: dumpPath },
-    );
-    const status = await driver.status();
-    expect(status.online).toBe(true);
-    expect(status.pid).toBe(91);
-    expect(status.summary).toContain('dump differs');
-
-    await driver.persist();
-    expect((await driver.status()).summary).not.toContain('dump differs');
-
-    await driver.stop();
-    expect(calls).toContain(`delete ${SERVICE_NAME}`);
-    expect(pm2DumpFilePath({ PM2_HOME: '/tmp/custom-pm2' })).toBe(
-      '/tmp/custom-pm2/dump.pm2',
-    );
-    expect(describePm2Entry(undefined, true)).toContain('down; dump differs');
-    expect(explainPm2Failure(['delete', 'x'], '', '/tmp/h')).toBe(
-      'PM2 printed nothing on stderr',
-    );
-
-    // Exercise runPm2Command via a fake `pm2` executable on PATH (both success and failure paths).
-    const binDir = path.join(root, 'pm2-bin');
-    await mkdir(binDir, { recursive: true });
-    const fakePm2 = path.join(binDir, 'pm2');
-    await writeFile(
-      fakePm2,
-      [
-        '#!/bin/bash',
-        'if [[ "$1" == "jlist" ]]; then echo "[]"; exit 0; fi',
-        'echo "[PM2][ERROR] Process 9 not found" >&2',
-        'exit 1',
-      ].join('\n'),
-    );
-    await chmod(fakePm2, 0o755);
-    const shimEnv = {
-      ...Bun.env,
-      PATH: `${binDir}:${Bun.env.PATH ?? ''}`,
-      PM2_HOME: root,
-    };
-    expect((await runPm2Command(['jlist'], { cwd: root, env: shimEnv })).trim()).toBe(
-      '[]',
-    );
-    let pm2Err: unknown = null;
-    try {
-      await runPm2Command(['restart', 'missing'], { cwd: root, env: shimEnv });
-    } catch (caught) {
-      pm2Err = caught;
-    }
-    expect(isDesktopDevError(pm2Err, 'DEV_MANAGER_COMMAND_FAILED')).toBe(true);
-    expect(pm2Err instanceof Error ? pm2Err.message : '').toContain('pm2.log');
-  });
-});
 
 describe('launchd manager driver', () => {
   test('drives status, restart, stop, and error refusals through launchctl', async () => {
@@ -355,16 +113,17 @@ describe('launchd manager driver', () => {
       expect(isDesktopDevError(err, 'DEV_MANAGER_COMMAND_FAILED')).toBe(true);
     }
 
-    // Factory dispatches cleanly to both kinds.
+    // Factory dispatches cleanly to launchd; legacy manager kinds are refused by schema.
     expect(createDesktopDevManagerDriver(launchdManager, { cwd: '/tmp' }).kind).toBe(
       'launchd',
     );
     expect(
-      createDesktopDevManagerDriver(
-        { kind: 'pm2', name: SERVICE_NAME, configFile: '/tmp/ecosystem.config.cjs' },
-        { cwd: '/tmp' },
-      ).kind,
-    ).toBe('pm2');
+      DesktopDevManagerSchema.safeParse({
+        kind: 'pm2',
+        name: 'example-desktop-dev',
+        configFile: '/tmp/ecosystem.config.cjs',
+      }).success,
+    ).toBe(false);
   });
 
   test('ignores nested coalition/endpoint pid fields and retries launchd bootstrap exit 5 after delayed bootout release', async () => {

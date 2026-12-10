@@ -1,7 +1,9 @@
 import { readFile } from 'node:fs/promises';
+import path from 'node:path';
 import { z } from 'zod';
 import { canonicalDigest } from './canonical-json.ts';
 import { isMissing } from './fs-presence.ts';
+import { writeNodeGateIndexEntry } from './gate-freshness-index.ts';
 import {
   assertOutsideGitBoundaries,
   captureGateWorktreeSnapshot,
@@ -17,6 +19,7 @@ import {
   type GateFreshnessStore,
   gateFreshnessReceiptWaived,
   resolveGateFreshnessStore,
+  wholeGateReceiptPathOf,
   writeGateFreshnessReceipt,
 } from './gate-freshness-store.ts';
 import type { OsAccountLookup } from './os-account.ts';
@@ -68,7 +71,7 @@ export type GateFreshnessStatus =
       reason: string;
     };
 
-async function receiptStore(input: {
+export async function receiptStore(input: {
   root: string;
   environment?: GateFreshnessEnvironment;
   receiptPath?: string;
@@ -84,7 +87,8 @@ async function receiptStore(input: {
   });
 }
 
-function verifyStoredReceipt(raw: string): GateFreshnessReceipt {
+/** A stored receipt whose digest matches its body and whose shape is this version's. */
+export function verifyStoredReceipt(raw: string): GateFreshnessReceipt {
   const parsed: unknown = JSON.parse(raw);
   const record = z.record(z.string(), z.unknown()).parse(parsed);
   const storedDigest = Sha256HexSchema.parse(record.receiptDigest);
@@ -113,6 +117,8 @@ export async function recordGateFreshnessReceipt(input: {
   environment?: GateFreshnessEnvironment;
   receiptPath?: string;
   accountOf?: OsAccountLookup;
+  /** Optional node-level gate freshness index directory for resident snapshot readers. */
+  nodeGateIndexDir?: string;
 }): Promise<{ receiptPath: string; receipt: GateFreshnessReceipt }> {
   const boundaries = await resolveGitBoundaries(input.root);
   const store = await receiptStore({ ...input, root: boundaries.realRoot });
@@ -151,7 +157,35 @@ export async function recordGateFreshnessReceipt(input: {
     ...body,
     receiptDigest: canonicalDigest(body),
   });
-  await writeGateFreshnessReceipt(store, `${JSON.stringify(receipt, null, 2)}\n`);
+  const text = `${JSON.stringify(receipt, null, 2)}\n`;
+  await writeGateFreshnessReceipt(store, text);
+  if (receipt.mode === 'full')
+    await writeGateFreshnessReceipt(
+      { ...store, receiptPath: wholeGateReceiptPathOf(receiptPath) },
+      text,
+    );
+  const indexDir =
+    input.nodeGateIndexDir ??
+    (input.environment && 'STITCHDEVKIT_GATE_INDEX_DIR' in input.environment
+      ? input.environment.STITCHDEVKIT_GATE_INDEX_DIR
+      : undefined);
+  if (indexDir && path.isAbsolute(indexDir)) {
+    try {
+      await writeNodeGateIndexEntry(indexDir, {
+        root: boundaries.realRoot,
+        projectId: path.basename(boundaries.realRoot),
+        repositoryId: null,
+        gitSha: receipt.headCommit,
+        gate: receipt.mode,
+        verdict: 'pass',
+        recordedAt: receipt.recordedAt,
+        worktreeFingerprint: receipt.worktreeFingerprint,
+        durationMs: null,
+      });
+    } catch {
+      // tolerates: best-effort node gate index update never blocks or fails a passing gate receipt.
+    }
+  }
   return { receiptPath, receipt };
 }
 
@@ -166,13 +200,52 @@ function sameFileEntry(
   );
 }
 
-async function readReceiptTextOrMissing(file: string): Promise<string | null> {
+export async function readReceiptTextOrMissing(file: string): Promise<string | null> {
   try {
     return await readFile(file, 'utf8');
   } catch (error) {
     if (isMissing(error)) return null;
     throw error;
   }
+}
+
+/** The files of `root` as they stand against the tree `receipt` proved, each list sorted. */
+export async function compareWithReceipt(
+  receipt: GateFreshnessReceipt,
+  root: string,
+): Promise<{
+  current: GateWorktreeSnapshot;
+  modified: string[];
+  added: string[];
+  deleted: string[];
+}> {
+  const current = await captureGateWorktreeSnapshot({
+    root,
+    excludedPaths: receipt.excludedPaths,
+    excludedPatterns: receipt.excludedPatterns,
+  });
+  const modified: string[] = [];
+  const added: string[] = [];
+  const deleted: string[] = [];
+  for (const file of Object.keys(receipt.files)) {
+    const recorded = receipt.files[file];
+    if (recorded === undefined) continue;
+    if (!Object.hasOwn(current.files, file)) {
+      deleted.push(file);
+    } else {
+      const now = current.files[file];
+      if (now === undefined || !sameFileEntry(recorded, now)) modified.push(file);
+    }
+  }
+  for (const file of Object.keys(current.files)) {
+    if (!Object.hasOwn(receipt.files, file)) added.push(file);
+  }
+  return {
+    current,
+    modified: modified.sort(),
+    added: added.sort(),
+    deleted: deleted.sort(),
+  };
 }
 
 /** Compares the current Git working tree of `root` against its local out-of-Git gate receipt. */
@@ -237,30 +310,10 @@ export async function inspectGateFreshness(input: {
       reason: `receipt belongs to ${receipt.root}, not ${targetRoot}`,
     };
   }
-  const current = await captureGateWorktreeSnapshot({
-    root: targetRoot,
-    excludedPaths: receipt.excludedPaths,
-    excludedPatterns: receipt.excludedPatterns,
-  });
-  const modified: string[] = [];
-  const added: string[] = [];
-  const deleted: string[] = [];
-  for (const file of Object.keys(receipt.files)) {
-    const recorded = receipt.files[file];
-    if (recorded === undefined) continue;
-    if (!Object.hasOwn(current.files, file)) {
-      deleted.push(file);
-    } else {
-      const now = current.files[file];
-      if (now === undefined || !sameFileEntry(recorded, now)) modified.push(file);
-    }
-  }
-  for (const file of Object.keys(current.files)) {
-    if (!Object.hasOwn(receipt.files, file)) added.push(file);
-  }
-  modified.sort();
-  added.sort();
-  deleted.sort();
+  const { current, modified, added, deleted } = await compareWithReceipt(
+    receipt,
+    targetRoot,
+  );
   const modifiedCount = modified.length + added.length + deleted.length;
   const requireFull = input.requireFull !== false;
   if (requireFull && receipt.mode !== 'full') {

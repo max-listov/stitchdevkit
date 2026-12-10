@@ -5,26 +5,34 @@ import {
   errorResponse,
 } from './node-read-processor.ts';
 import { MAX_RESIDENT_NODE_READ_REQUEST_BYTES } from './node-read-request.ts';
+import {
+  NODE_READ_SOCKET_GROUP,
+  readUnixPeerCredentials,
+  resolveSystemGroupId,
+} from './peer-credentials.ts';
 import { listenResidentSocket } from './socket-listen.ts';
 import type { createResidentSocketOwnership } from './socket-ownership.ts';
 
 /**
  * The resident's local socket: one request line in, one response line out.
  *
- * Shutdown waits for the answers still being computed the way the HTTP ingress waits
- * for its handlers: `stopped` is written only after the last audit append of this
- * life, not while one is still open.
+ * When running as root on Linux and the `stitchdevkit-read` group exists, the read socket is
+ * atomically chowned to `root:stitchdevkit-read` (`0660`) and its parent directory to `0750`
+ * `root:stitchdevkit-read`, while mutating sockets in the same directory remain `root:root`.
+ * Peer UID/GID/PID are captured via `SO_PEERCRED` when available for read audit attribution.
  */
 export async function listenLocalReadSocket(input: {
   socketPath: string;
   ownership: ReturnType<typeof createResidentSocketOwnership>;
   processRequest: ReturnType<typeof createResidentNodeReadProcessor>;
+  socketGid?: number | null;
 }): Promise<{ server: Server; inFlight: () => number; close: () => Promise<void> }> {
   const sockets = new Set<Socket>();
   const answering = new Set<Promise<void>>();
   const server = createServer((socket: Socket) => {
     sockets.add(socket);
     socket.once('close', () => sockets.delete(socket));
+    const peerCredentialsPromise = readUnixPeerCredentials(socket);
     socket.setEncoding('utf8');
     let received = '';
     let handled = false;
@@ -43,19 +51,32 @@ export async function listenLocalReadSocket(input: {
       if (newline < 0) return;
       handled = true;
       const raw = parseJsonOrNull(received.slice(0, newline));
-      /* The local socket carries no ingress envelope, so nobody is named. */
-      const answer = input.processRequest(null, raw).then((response) => {
-        socket.end(`${JSON.stringify(response)}\n`);
-      });
+      /* The local socket carries no ingress envelope, so `caller` stays null; peer UID is audited via SO_PEERCRED. */
+      const answer = peerCredentialsPromise
+        .then((peerCredentials) =>
+          input.processRequest(null, raw, 'unix', { peerCredentials }),
+        )
+        .then((response) => {
+          socket.end(`${JSON.stringify(response)}\n`);
+        });
       answering.add(answer);
       void answer.finally(() => answering.delete(answer));
     });
   });
+
+  const resolvedGid =
+    input.socketGid !== undefined
+      ? input.socketGid
+      : process.getuid?.() === 0
+        ? await resolveSystemGroupId(NODE_READ_SOCKET_GROUP)
+        : null;
+
   await listenResidentSocket({
     server,
     file: input.socketPath,
     label: 'resident-node-read',
     ownership: input.ownership,
+    ...(resolvedGid !== null ? { socketGid: resolvedGid, parentGid: resolvedGid } : {}),
   });
   return {
     server,

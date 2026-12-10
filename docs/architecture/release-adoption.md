@@ -4,17 +4,18 @@ description: Consumer cutover to the one-command DevKit release contract and imm
 type: architecture
 status: active
 created: 2026-08-09
-updated: 2026-12-03 21:58 +08:00
+updated: 2026-12-09 19:54 +04:00
 ---
 
 # Release adoption
 
 ## Consumer boundary
 
-The project owns one root `deploy` script, thin deploy/runner/bundle entrypoints, declarative
-`project-config.ts`, an isolated tooling lockfile and the official one-job workflow template.
-DevKit owns every generic release operation. Consumer wrappers, copied engine modules, alternate
-deploy paths and compatibility aliases are forbidden.
+The project keeps one root `devkit.config.ts` (`defineApp` from `stitchdevkit/app`) and runs
+`devkit-release` (or, for lower-level custom declarations, keeps `scripts/release/project-config.ts`
+with `devkit-release` or a thin runner calling `runReleaseProjectCommand`), plus its lockfile
+boundary and official workflow template. DevKit owns every generic release operation. Consumer
+wrappers, copied engine modules, alternate deploy paths and compatibility aliases are forbidden.
 
 The project's release runner calls `runReleaseProjectCommand({ declaration, projectRoot, args: Bun.argv.slice(2) })`
 from `stitchdevkit/release` (or the project keeps no runner file and invokes `devkit-release`), and a
@@ -182,11 +183,12 @@ backup, apply and post-apply verification plus protected overwrite scopes. DevKi
 build and refuses the split rehearse/deploy path; it never embeds consumer catalog or database
 semantics.
 
-Target-binding activation is an explicit project policy. Omitting the declaration preserves the
-compatible `disruptive` default: PM2 may stop the old binding before starting the new one, DevKit
-warns before mutation, measures the interruption window and records the policy throughout release
-evidence. Projects with generation-scoped processes and an atomic listener or proxy switch opt
-into the stricter contract:
+Target-binding activation is an explicit project policy (`availability-and-switching-policy.md`).
+Omitting the declaration preserves the compatible `disruptive` default: `createSystemdSupervisor`
+stops the previous generation's units and starts the candidate units in dependency wave order, emits
+a warning before mutation, and records the policy throughout release evidence. Projects whose routed
+HTTP roles serve behind the node's built-in Go traffic switch (`devkit-switch`,
+[`traffic-switch.md`](./traffic-switch.md)) opt into the stricter contract:
 
 ```ts
 export const releaseProject = defineReleaseProject({
@@ -197,15 +199,17 @@ export const releaseProject = defineReleaseProject({
 });
 ```
 
-`zero-downtime` fails closed before mutation unless the PM2 supervisor receives the official
-`createPm2TargetBindingHandoff(...)` callback (or a fully compatible custom implementation).
-The factory takes typed project capabilities for candidate/final process generations and the
-traffic router; DevKit fixes their ordering and recovery. Candidate and final warmup hooks run
-before their traffic switches. The temporary candidate may use different PM2 names and ports, but
-`inspectFinal` must return the declared canonical logical registrations because built-in runtime
-verification reads those names after activation. Never declare this strategy to silence a
-capability check: use `disruptive` until both overlapping generations and the two verified traffic
-switches exist.
+`createSystemdSupervisor` wires every routed role through `devkit-switch` automatically with no
+consumer-written handoff callback or router hook: dual-slot roles boot a standby unit on their
+node-issued standby port, pass readiness probes, receive traffic with in-flight drain of the
+predecessor, switch the canonical unit, and retire the standby unit; single-instance HTTP roles
+(`singleInstance: true` or `{ maxPauseMs }`) pause incoming requests at `devkit-switch` while the
+unit restarts in place and lift the pause on rollback. For target-binding handoffs,
+`processActivation.interruptionMs` is `null` and real user-visible continuity is measured externally
+by `availabilityMeasurement` (`httpAvailabilityMeasurement`). `zero-downtime` fails closed before
+mutation when the node lacks `devkit-switch`, a route is not routed behind the switch, or
+`availabilityMeasurement` is undeclared. Never declare this strategy without `devkit-switch` and
+`availabilityMeasurement`; use `disruptive` until routes sit behind the switch.
 
 **One gate list, not two.** The consumer's local `gates` script must be a superset of the
 release gates, and the way to guarantee that is to execute the release's own list instead of

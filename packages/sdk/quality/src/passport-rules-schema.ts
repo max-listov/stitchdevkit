@@ -301,8 +301,111 @@ export const DependencyPinSchema = z.strictObject({
 });
 export type DependencyPin = z.infer<typeof DependencyPinSchema>;
 
+const GITHUB_RELEASE_REPOSITORY_PATTERN =
+  /^[A-Za-z0-9][A-Za-z0-9._-]*\/[A-Za-z0-9][A-Za-z0-9._-]*$/u;
+const TARBALL_ASSET_TEMPLATE_PATTERN = /^[A-Za-z0-9._@{}-]+\.tgz$/u;
+const TARBALL_TAG_PREFIX_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._/-]*$/u;
+const PUBLIC_KEY_PEM_HEADER = '-----BEGIN PUBLIC KEY-----';
+const PUBLIC_KEY_PEM_FOOTER = '-----END PUBLIC KEY-----';
+
+function isValidTarballAssetTemplate(value: string): boolean {
+  if (!TARBALL_ASSET_TEMPLATE_PATTERN.test(value)) return false;
+  if (value.includes('..') || value.startsWith('.')) return false;
+  const parts = value.split('{version}');
+  if (parts.length !== 2) return false;
+  return (
+    !parts[0]?.includes('{') &&
+    !parts[0]?.includes('}') &&
+    !parts[1]?.includes('{') &&
+    !parts[1]?.includes('}')
+  );
+}
+
+function hasPublicKeyPemEnvelope(value: string): boolean {
+  const trimmed = value.trim();
+  return (
+    trimmed.startsWith(PUBLIC_KEY_PEM_HEADER) && trimmed.endsWith(PUBLIC_KEY_PEM_FOOTER)
+  );
+}
+
+/** An npm package name declared as a signed `file:` tarball dependency. */
+export const DependencyTarballKeySchema = z
+  .string()
+  .min(1)
+  .refine(isValidNpmPackageName, 'must be a valid npm package name');
+export type DependencyTarballKey = z.infer<typeof DependencyTarballKeySchema>;
+
+/**
+ * Signed GitHub Release source for a `file:` tarball dependency in `rules.dependencies.tarballs`.
+ *
+ * Each release must publish the `.tgz` asset matching `asset` alongside `SHA256SUMS` and its
+ * Ed25519 signature `SHA256SUMS.sig`, verified against `publicKeyPem` or `publicKeyFile`.
+ */
+export const SignedTarballDependencySchema = z
+  .strictObject({
+    repository: z
+      .string()
+      .regex(
+        GITHUB_RELEASE_REPOSITORY_PATTERN,
+        'must be a GitHub owner/repo identifier, never a URL or filesystem path',
+      ),
+    asset: z
+      .string()
+      .min(1)
+      .refine(
+        isValidTarballAssetTemplate,
+        'must be a single .tgz filename containing {version} once, without path separators or ".."',
+      ),
+    tagPrefix: z
+      .string()
+      .min(1)
+      .regex(
+        TARBALL_TAG_PREFIX_PATTERN,
+        'must start with an ASCII letter or digit and contain only ASCII letters, digits, ".", "_", "-" or "/"',
+      )
+      .refine((value) => !value.includes('..'), 'must not contain ".."')
+      .optional(),
+    publicKeyPem: z
+      .string()
+      .min(1)
+      .refine(
+        hasPublicKeyPemEnvelope,
+        'must be a PEM-encoded SPKI public key (BEGIN PUBLIC KEY ... END PUBLIC KEY)',
+      )
+      .optional(),
+    publicKeyFile: RepositoryRelativePathSchema.optional(),
+  })
+  .superRefine((entry, context) => {
+    const hasPem = entry.publicKeyPem !== undefined;
+    const hasFile = entry.publicKeyFile !== undefined;
+    if (hasPem === hasFile) {
+      context.addIssue({
+        code: 'custom',
+        path: [hasPem ? 'publicKeyFile' : 'publicKeyPem'],
+        message: 'declare exactly one of publicKeyPem or publicKeyFile',
+      });
+    }
+  });
+export type SignedTarballDependency = z.infer<typeof SignedTarballDependencySchema>;
+
 /** Declarative dependency policy under `rules.dependencies`, enforced by quality checks and `devkit-deps upgrade`. */
-export const DependenciesPolicySchema = z.strictObject({
-  pin: z.record(DependencyPinKeySchema, DependencyPinSchema).optional(),
-});
+export const DependenciesPolicySchema = z
+  .strictObject({
+    pin: z.record(DependencyPinKeySchema, DependencyPinSchema).optional(),
+    tarballs: z
+      .record(DependencyTarballKeySchema, SignedTarballDependencySchema)
+      .optional(),
+  })
+  .superRefine((policy, context) => {
+    if (policy.pin === undefined || policy.tarballs === undefined) return;
+    for (const packageName of Object.keys(policy.tarballs)) {
+      if (Object.hasOwn(policy.pin, packageName)) {
+        context.addIssue({
+          code: 'custom',
+          path: ['tarballs', packageName],
+          message: `cannot declare "${packageName}" in both rules.dependencies.pin and rules.dependencies.tarballs`,
+        });
+      }
+    }
+  });
 export type DependenciesPolicy = z.infer<typeof DependenciesPolicySchema>;

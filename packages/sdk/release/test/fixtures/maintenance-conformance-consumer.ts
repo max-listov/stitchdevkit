@@ -3,7 +3,6 @@ import { createHash } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { commandText, requireExitZero, runFiniteCommand } from 'stitchdevkit';
-import { defineReleaseProject } from 'stitchdevkit/release';
 import {
   type DatabaseMaintenanceEvidence,
   migrateRelease,
@@ -12,7 +11,7 @@ import {
   ReleaseOptionsSchema,
   readDatabaseMaintenanceEvidence,
 } from 'stitchdevkit/release/artifacts';
-import { portableProject } from './portable-project.ts';
+import { portableVariant } from './portable-project.ts';
 
 const [root, psql, socket] = process.argv.slice(2);
 if (!root || !psql || !socket) throw new Error('Isolated PostgreSQL inputs required');
@@ -106,95 +105,97 @@ async function input(mode: 'guard' | 'allow' | 'prepare') {
       sha256: digest,
     } satisfies NonNullable<DatabaseMaintenanceEvidence['compatibility']>[number],
   ];
-  const project = defineReleaseProject({
-    ...portableProject,
-    repositoryRoot: path.join(caseRoot, 'repository'),
-    runtimeRoot,
-    environmentFile,
-    processSupervisor: {
-      id: 'isolated-consumer-supervisor',
-      inspect: async () => ({}),
-      plan: async () => ({}),
-      activate: async () => {
-        throw new Error('Candidate activation must not run');
+  const project = portableVariant(
+    {
+      processSupervisor: {
+        id: 'isolated-consumer-supervisor',
+        inspect: async () => ({}),
+        plan: async () => ({}),
+        activate: async () => {
+          throw new Error('Candidate activation must not run');
+        },
+        assertHealthy: async () => {},
       },
-      assertHealthy: async () => {},
+      database: {
+        adapter: {
+          id: 'isolated-consumer-postgres',
+          safetyPolicy: () => ({
+            migrationsRoot: 'migrations',
+            migrationFile: 'migration.sql',
+            unsafeSqlPattern: 'DROP',
+            reviewedMigrations: [migration],
+          }),
+          async inspect() {
+            const applied = await query(
+              database,
+              'SELECT count(*) FROM migration_history',
+            );
+            return {
+              ready: applied === '1',
+              pending: applied === '1' ? [] : [migration],
+              details: applied,
+            };
+          },
+          async assertSafe() {
+            events.push('assert-safe');
+            assert.equal(digest, sha256(sql));
+            return compatibility;
+          },
+        },
+        migrate: {
+          executable: psql,
+          args: [
+            '-X',
+            '-v',
+            'ON_ERROR_STOP=1',
+            '-h',
+            socket,
+            '-U',
+            'fixture',
+            '-d',
+            database,
+            '-c',
+            sql,
+          ],
+        },
+        maintenance: {
+          id: 'isolated-consumer-maintenance',
+          processes: ['example-api', 'example-web'],
+          inspect: async () => inspect(),
+          async enter() {
+            events.push('enter');
+            surface = 'active';
+          },
+          async quiesce() {
+            events.push('quiesce');
+            running = false;
+          },
+          async backup() {
+            events.push('backup');
+            assert.equal(running, false);
+            const bytes = await snapshot(database);
+            await writeFile(backupFile, bytes);
+            return { id: 'isolated-backup', digest: sha256(bytes) };
+          },
+          async verifyBackup(_context, backup) {
+            events.push('verify-backup');
+            assert.equal(running, false);
+            assert.equal(backup.digest, sha256(await readFile(backupFile, 'utf8')));
+            if (mode === 'guard') throw refusal;
+          },
+          async recoverBeforeMutation(_context, previous) {
+            events.push('recover');
+            surface = previous.surface;
+            running = previous.processes['example-api'] === 'running';
+          },
+          async exit() {
+            surface = 'inactive';
+          },
+        },
+      },
     },
-    database: {
-      adapter: {
-        id: 'isolated-consumer-postgres',
-        safetyPolicy: () => ({
-          migrationsRoot: 'migrations',
-          migrationFile: 'migration.sql',
-          unsafeSqlPattern: 'DROP',
-          reviewedMigrations: [migration],
-        }),
-        async inspect() {
-          const applied = await query(database, 'SELECT count(*) FROM migration_history');
-          return {
-            ready: applied === '1',
-            pending: applied === '1' ? [] : [migration],
-            details: applied,
-          };
-        },
-        async assertSafe() {
-          events.push('assert-safe');
-          assert.equal(digest, sha256(sql));
-          return compatibility;
-        },
-      },
-      migrate: {
-        executable: psql,
-        args: [
-          '-X',
-          '-v',
-          'ON_ERROR_STOP=1',
-          '-h',
-          socket,
-          '-U',
-          'fixture',
-          '-d',
-          database,
-          '-c',
-          sql,
-        ],
-      },
-      maintenance: {
-        id: 'isolated-consumer-maintenance',
-        processes: ['example-api', 'example-web'],
-        inspect: async () => inspect(),
-        async enter() {
-          events.push('enter');
-          surface = 'active';
-        },
-        async quiesce() {
-          events.push('quiesce');
-          running = false;
-        },
-        async backup() {
-          events.push('backup');
-          assert.equal(running, false);
-          const bytes = await snapshot(database);
-          await writeFile(backupFile, bytes);
-          return { id: 'isolated-backup', digest: sha256(bytes) };
-        },
-        async verifyBackup(_context, backup) {
-          events.push('verify-backup');
-          assert.equal(running, false);
-          assert.equal(backup.digest, sha256(await readFile(backupFile, 'utf8')));
-          if (mode === 'guard') throw refusal;
-        },
-        async recoverBeforeMutation(_context, previous) {
-          events.push('recover');
-          surface = previous.surface;
-          running = previous.processes['example-api'] === 'running';
-        },
-        async exit() {
-          surface = 'inactive';
-        },
-      },
-    },
-  });
+    { repositoryRoot: path.join(caseRoot, 'repository'), runtimeRoot, environmentFile },
+  );
   const options: ReleaseOptions = ReleaseOptionsSchema.parse({
     command: 'verify',
     project,

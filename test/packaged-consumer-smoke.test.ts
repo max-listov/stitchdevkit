@@ -14,7 +14,7 @@ const tempRoot = temporaryRoots();
 
 async function doctorFixture(stdout: string, stderr: string, exitCode: number) {
   const root = await tempRoot('packed-doctor-refusal-');
-  const bin = path.join(root, 'node_modules/.bin/devkit-doctor');
+  const bin = path.join(root, 'node_modules/.bin/devkit');
   await mkdir(path.dirname(bin), { recursive: true });
   await writeFile(
     bin,

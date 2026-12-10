@@ -1,6 +1,10 @@
 import path from 'node:path';
 import { canonicalDigest, canonicalJson, durableFiles } from '../../../../src/index.ts';
-import { retireVerifiedPm2StopPolicyAdoptions } from '../../adapters/pm2-stop-policy-retirement.ts';
+import {
+  attachFailedRoleLogs,
+  collectFailedRoleLogTails,
+  formatFailedRoleLogTails,
+} from '../../cli/failed-role-logs.ts';
 import type { PrivateRuntimeEnvironment } from '../../contract/environment.ts';
 import type { ReleaseActivationAttempt } from '../../managed-application/application-activation-attempt.ts';
 import {
@@ -19,7 +23,11 @@ import {
   type ReleaseVerification,
   ReleaseVerificationSchema,
 } from '../evidence-schema.ts';
-import { createReleaseLayout, getActiveReleaseSha } from '../layout.ts';
+import {
+  createReleaseLayout,
+  getActiveReleaseSha,
+  type ReleaseLayout,
+} from '../layout.ts';
 import { readReleaseMetadata } from '../metadata.ts';
 import type { ReleaseOptions } from '../options-schema.ts';
 import { sealEngineProductRelease } from '../product-release.ts';
@@ -74,6 +82,37 @@ async function verifyServingOutputIntegrity(input: {
       );
     }
   }
+}
+
+async function reportVerificationFailureLogs(
+  error: unknown,
+  options: ReleaseOptions,
+  layout: ReleaseLayout,
+  logOffsets: NonNullable<Awaited<ReturnType<typeof readReleaseMetadata>>['logOffsets']>,
+  privateEnvironment: PrivateRuntimeEnvironment,
+): Promise<never> {
+  if (options.processMode !== 'filesystem' && error instanceof Error) {
+    const tails = await collectFailedRoleLogTails({
+      project: options.project,
+      stateRoot: layout.stateRoot,
+      offsets: logOffsets,
+      context: {
+        project: options.project,
+        sha: options.sha,
+        releaseRoot: layout.releaseRoot,
+        currentLink: layout.currentLink,
+        stateRoot: layout.stateRoot,
+        nodeProfileFile: options.nodeProfileFile,
+      },
+      privateEnvironment,
+      // tolerates: failed log tail collection is diagnostic only and must never hide the verification error.
+    }).catch(() => []);
+    if (tails.length > 0) {
+      attachFailedRoleLogs(error, tails);
+      for (const line of formatFailedRoleLogTails(tails)) console.error(line);
+    }
+  }
+  throw error;
 }
 
 /**
@@ -216,44 +255,54 @@ export async function verifyRelease(
         verifiedReusedOutputBindings: input.verifiedReusedOutputBindings,
       }),
     );
-    await measure('process-stability', () =>
-      options.project.processSupervisor.assertHealthy(
-        {
+    try {
+      await measure('process-stability', () =>
+        options.project.processSupervisor.assertHealthy(
+          {
+            project: options.project,
+            sha: options.sha,
+            releaseRoot: layout.releaseRoot,
+            currentLink: layout.currentLink,
+            stateRoot: layout.stateRoot,
+            nodeProfileFile: options.nodeProfileFile,
+          },
+          {
+            evidence: processActivation,
+            expectedSnapshots: input.recoveryProcessSnapshots,
+          },
+        ),
+      );
+      undeclaredEnvironment = await assertDeclaredProcessEnvironment(
+        options,
+        privateEnvironment,
+        processActivation,
+        logWindow,
+      );
+      const probeResult = await measure('probes', () =>
+        runProbePhase(options, privateEnvironment, 'post-activation', input.activation),
+      );
+      postActivationProbes = probeResult.statuses;
+      postActivationProbeAttempts = probeResult.attempts;
+      postActivationProbeAttemptEvidence = probeResult.attemptEvidence;
+      await measure('logs', () =>
+        assertNoNewRuntimeErrors(options.project, layout.stateRoot, logOffsets, {
           project: options.project,
           sha: options.sha,
           releaseRoot: layout.releaseRoot,
           currentLink: layout.currentLink,
           stateRoot: layout.stateRoot,
           nodeProfileFile: options.nodeProfileFile,
-        },
-        {
-          evidence: processActivation,
-          expectedSnapshots: input.recoveryProcessSnapshots,
-        },
-      ),
-    );
-    undeclaredEnvironment = await assertDeclaredProcessEnvironment(
-      options,
-      privateEnvironment,
-      processActivation,
-      logWindow,
-    );
-    const probeResult = await measure('probes', () =>
-      runProbePhase(options, privateEnvironment, 'post-activation', input.activation),
-    );
-    postActivationProbes = probeResult.statuses;
-    postActivationProbeAttempts = probeResult.attempts;
-    postActivationProbeAttemptEvidence = probeResult.attemptEvidence;
-    await measure('logs', () =>
-      assertNoNewRuntimeErrors(options.project, layout.stateRoot, logOffsets, {
-        project: options.project,
-        sha: options.sha,
-        releaseRoot: layout.releaseRoot,
-        currentLink: layout.currentLink,
-        stateRoot: layout.stateRoot,
-        nodeProfileFile: options.nodeProfileFile,
-      }),
-    );
+        }),
+      );
+    } catch (error) {
+      await reportVerificationFailureLogs(
+        error,
+        options,
+        layout,
+        logOffsets,
+        privateEnvironment,
+      );
+    }
     for (const name of Object.keys(processActivation.bindings))
       processes[name] = 'online';
   }
@@ -345,7 +394,13 @@ export async function verifyRelease(
           'Public verification failed and maintenance evidence could not be recorded',
         );
       }
-      throw error;
+      await reportVerificationFailureLogs(
+        error,
+        options,
+        layout,
+        logOffsets,
+        privateEnvironment,
+      );
     }
   }
   const verifiedReport = ReleaseVerificationSchema.parse({
@@ -358,7 +413,6 @@ export async function verifyRelease(
       `${JSON.stringify(verifiedReport, null, 2)}\n`,
       path.join(layout.stateRoot, options.project.verificationReportFile),
     );
-    await retireVerifiedPm2StopPolicyAdoptions({ options, report: verifiedReport });
     await sealEngineProductRelease(options);
   }
   console.log(JSON.stringify({ releaseVerification: verifiedReport }));

@@ -3,7 +3,7 @@ import { generateKeyPairSync, sign } from 'node:crypto';
 import { mkdir, readFile, rename, symlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { NODE_MULTICALL_BINARY } from '../packages/sdk/release/src/host-apps/install.ts';
-import { parseHostAppsInstallOptions } from '../packages/sdk/release/src/host-apps/install-cli.ts';
+import { parseHostAppsInstallOptions } from '../packages/sdk/release/src/host-apps/install-cli-options.ts';
 import { hostAppsPlatformPaths } from '../packages/sdk/release/src/host-apps/paths.ts';
 import { readInstalledAppsVersion } from '../packages/sdk/release/src/node/commands/export-inventory.ts';
 import { configureNodeUpdateSource } from '../packages/sdk/release/src/node/update/configuration.ts';

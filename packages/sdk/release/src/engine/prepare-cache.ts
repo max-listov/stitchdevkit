@@ -5,7 +5,7 @@ import { writeFileAtomic } from 'stitchkit/files';
 import { z } from 'zod';
 import { canonicalJson, Sha256HexSchema } from '../../../src/index.ts';
 import type { ReleasePrepareCache } from '../contract/adapters.ts';
-import type { ReleaseProject } from '../contract/project.ts';
+import type { RepositoryReleaseProject } from '../contract/project.ts';
 import { keyedCacheEntries } from './cache-entries.ts';
 import { hashOutputTrees } from './candidate.ts';
 import {
@@ -31,7 +31,7 @@ export const PrepareCacheManifestSchema = z.object({
 });
 
 export async function cacheKey(input: {
-  project: ReleaseProject;
+  project: RepositoryReleaseProject;
   releaseRoot: string;
   runnerSha256?: string;
   cache: ReleasePrepareCache;
@@ -176,7 +176,7 @@ export function evidence(input: {
 }
 
 export async function restorePrepareCache(input: {
-  project: ReleaseProject;
+  project: RepositoryReleaseProject;
   releaseRoot: string;
   stateRoot: string;
   runnerSha256?: string;

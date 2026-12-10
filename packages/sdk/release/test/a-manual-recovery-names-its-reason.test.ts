@@ -2,7 +2,6 @@ import { describe, expect, test } from 'bun:test';
 import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
-import { defineReleaseProject } from '../src/contract/project.ts';
 import { recoverFailedActivation } from '../src/engine/activation-recovery.ts';
 import { ReleaseOptionsSchema } from '../src/engine/options-schema.ts';
 import {
@@ -14,6 +13,7 @@ import {
   type ProcessActivationEvidence,
   ProcessActivationEvidenceSchema,
 } from '../src/process/process-activation.ts';
+import { boundReleaseProject } from './fixtures/bound-release-project.ts';
 import { createReleaseFixture } from './project-fixture.ts';
 
 /*
@@ -30,7 +30,7 @@ async function options(withoutDatabaseChanges: Policy, withDatabaseChanges: Poli
   const fixture = await createReleaseFixture();
   return ReleaseOptionsSchema.parse({
     ...fixture.options,
-    project: defineReleaseProject({
+    project: boundReleaseProject({
       ...fixture.project,
       recovery: { verificationFailure: { withoutDatabaseChanges, withDatabaseChanges } },
     }),

@@ -41,12 +41,6 @@ function literalTable<const T extends Readonly<Record<string, NodeCommand>>>(
 
 export const NODE_COMMANDS = literalTable({
   devkit: { command: 'devkit', source: 'release/src/devkit-cli.js', effect: 'mutate' },
-  /* Typed repository DEV stand launcher over systemd, installed globally on the host PATH. */
-  devkitDev: {
-    command: 'devkit-dev',
-    source: 'release/src/dev-stand/cli.js',
-    effect: 'mutate',
-  },
   workloadRun: {
     command: 'node-workload-run',
     source: 'release/src/run/workload/launch-cli.js',

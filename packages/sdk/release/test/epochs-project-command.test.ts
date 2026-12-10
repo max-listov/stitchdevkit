@@ -2,16 +2,17 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import type { z } from 'zod';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import type { EpochsDeclarationSchema } from '../src/epochs/baseline-contract.ts';
-import {
-  type DefineManagedApplicationReleaseInput,
-  defineManagedApplicationRelease,
-} from '../src/managed-application/managed-application-release.ts';
 import { runReleaseProjectCommand } from '../src/release/project-command.ts';
 import { createEpochProject } from './epochs-project-fixture.ts';
+import {
+  type BoundManagedApplicationReleaseInput,
+  boundManagedApplicationRelease,
+} from './fixtures/bound-release-project.ts';
+import { releaseNodeContext } from './fixtures/release-node-context.ts';
 
 type EpochsDeclaration = z.infer<typeof EpochsDeclarationSchema>;
 
-const releaseInput: DefineManagedApplicationReleaseInput = {
+const releaseInput: BoundManagedApplicationReleaseInput = {
   application: {
     id: 'small-worker',
     entrypoint: 'dist/index.js',
@@ -20,7 +21,6 @@ const releaseInput: DefineManagedApplicationReleaseInput = {
     scripts: { check: 'check', test: 'test', lifecycle: 'lifecycle', build: 'build' },
     resourceLimits: { gates: { memoryMb: 2048 }, builds: { memoryMb: 512 } },
     runtime: {
-      mode: 'systemd',
       runtimeRoot: '/srv/small-worker',
       environmentFile: '/etc/small-worker/env',
       unit: 'small-worker.service',
@@ -45,7 +45,7 @@ const releaseInput: DefineManagedApplicationReleaseInput = {
     runtimeErrorSignals: { errorLog: [], combinedLog: ['"level":"error"'] },
   },
 };
-const managedApplicationRelease = defineManagedApplicationRelease(releaseInput);
+const managedApplicationRelease = boundManagedApplicationRelease(releaseInput);
 
 const epochs: EpochsDeclaration = {
   extraLogs: [
@@ -72,6 +72,11 @@ describe('the epoch command of a managed application runner', () => {
     await runReleaseProjectCommand({
       declaration: { managedApplicationRelease },
       projectRoot: project.root,
+      node: await releaseNodeContext({
+        projectId: 'small-worker',
+        deploymentId: 'primary',
+        environment: 'production',
+      }),
       args: ['epoch', 'due'],
       write: (line) => lines.push(line),
     });
@@ -84,20 +89,25 @@ describe('the epoch command of a managed application runner', () => {
     await runReleaseProjectCommand({
       declaration: { managedApplicationRelease },
       projectRoot: root,
+      node: await releaseNodeContext({
+        projectId: 'small-worker',
+        deploymentId: 'primary',
+        environment: 'production',
+      }),
       args: ['epoch', 'due'],
     });
     expect(process.exitCode).toBe(2);
   });
 
   test('the epochs a project declares ride on its one release project, for the runner and for any other entry', () => {
-    const declared = defineManagedApplicationRelease({
+    const declared = boundManagedApplicationRelease({
       ...releaseInput,
       project: { ...releaseInput.project, epochs },
     });
     expect(declared.project.epochs).toEqual(epochs);
     expect(managedApplicationRelease.project.epochs).toBeUndefined();
     expect(() =>
-      defineManagedApplicationRelease({
+      boundManagedApplicationRelease({
         ...releaseInput,
         project: { ...releaseInput.project, epochs: { probe: '../outside.ts' } },
       }),

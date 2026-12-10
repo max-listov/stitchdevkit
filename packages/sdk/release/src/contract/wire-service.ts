@@ -1,3 +1,4 @@
+import path from 'node:path';
 import type { WireService } from './wire-service-contract.ts';
 
 /**
@@ -46,4 +47,16 @@ export function wireServiceRefusals(input: {
       });
   });
   return issues;
+}
+
+/** Whether a wire descriptor is one of the runtime state paths or lies under one. */
+export function descriptorInRuntimeState(
+  descriptor: string,
+  runtimeStatePaths: readonly string[],
+): boolean {
+  return runtimeStatePaths.some(
+    (state) =>
+      descriptor === path.posix.normalize(state) ||
+      descriptor.startsWith(`${path.posix.normalize(state).replace(/\/$/, '')}/`),
+  );
 }

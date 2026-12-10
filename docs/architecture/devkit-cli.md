@@ -1,0 +1,68 @@
+---
+title: Unified devkit CLI, releases, rollback, env and setup
+description: Single devkit binary replacing the 12 legacy devkit-* commands, with devkit releases, argumentless devkit rollback, zero-echo devkit env, one-command devkit setup, immediate failed-role log tails, agent-safe output and published Zod output schemas in stitchdevkit/cli.
+type: architecture
+status: active
+created: 2026-12-09 20:17 +04:00
+updated: 2026-12-09 20:17 +04:00
+---
+
+# Unified `devkit` CLI
+
+StitchDevKit ships a single CLI binary — `devkit` — in `packages/sdk/package.json` (`bin.devkit`). All former `devkit-*` commands live under `devkit <subcommand>` alongside project lifecycle commands (`setup`, `deploy`, `releases`, `rollback`, `env`, `bind`, `explain`, `check`, `launch-diff`) and node operations (`status`, `update`, `node-policy`, `apps`, `apps-install`).
+
+## Subcommands
+
+- **Project lifecycle:** `setup`, `deploy`, `releases`, `rollback`, `env`, `bind`, `explain`, `check`, `launch-diff`, `release`
+- **Local development & standalone processes:** `dev`, `process`, `run`
+- **Repository quality & dependencies:** `doctor`, `verify`, `quality`, `vendored`, `artifact-gate`, `land`, `deps`
+- **Node & consumer management:** `status`, `update`, `source`, `hold`, `resume`, `stand-pauses`, `node-policy`, `apps`, `apps-install`, `local-check-cache-plan`, `local-check-cache-apply`, `consumer-update`, `gate-declaration`, `dependency-store`, `restore`, `hosted-archive`, `consumer-update-issuer`
+
+When a standalone compiled `devkit` binary runs a project command (`setup`, `deploy`, `releases`, `rollback`, `bind`, `explain`, `check`, `launch-diff`, `release`, `env`) inside a checkout that pins its own `stitchdevkit` installation, it delegates to that project's `bin.devkit` so release bundling and checks execute against the project's pinned version.
+
+## `devkit releases` and argumentless `devkit rollback`
+
+- `devkit releases [--local] [--runtime-root <dir>] [-e <env>] [--json]` inspects active and retained releases (SHA, version, timestamps, status `active | retained | unsettled | interrupted`, `rollbackCapable`, and `previousRollbackSha`).
+- `devkit rollback [sha] [--local] [--runtime-root <dir>] [-e <env>] [--json]` (and `devkit release rollback`) automatically selects `previousRollbackSha` when no SHA argument is passed. When no previous rollback-capable release exists, it refuses cleanly with a coded error (`rollback-no-previous-release` or `rollback-no-active-release`) and `Next: devkit releases` or `Next: devkit setup`.
+
+## Secret-safe `devkit env`
+
+- `devkit env list [--file <path>] [--local] [--json]` lists key names only (`devkit-env-list/v1`).
+- `devkit env set [KEY=VALUE ... | KEY --stdin | --stdin | --from-file <path>] [--file <path>] [--json]` writes atomically with exact mode `0600` (`devkit-env-set/v1`) and refuses symlinks or engine-reserved keys.
+- `devkit env unset <KEY...> [--file <path>] [--json]` removes keys atomically while preserving mode `0600` (`devkit-env-unset/v1`).
+- `devkit env diff [--file <path>] [--node-file <path>] [--local] [--json]` compares declared/local keys with the target node's keys (locally or read-only over SSH via `apps deployment-env-keys`) and reports only key names (`present`, `missingOnNode`, `extraOnNode`, `inSync`).
+
+No `devkit env` subcommand ever prints secret values to stdout, stderr, or `--json`.
+
+## Single-command `devkit setup`
+
+`devkit setup [--node <ssh-alias>] [--local] [--env-file <file>] [--dirty] [-e <env>] [--json]` executes the complete first release of a clean project checkout in four deterministic stages:
+
+1. `bind` — binds the deployment environment to the target node when no binding exists yet.
+2. `first-host` — provisions runtime/state directories, bare repository, and registries idempotently.
+3. `env` — installs `--env-file` atomically (`0600`) when given, initializes an empty `0600` file if no required secrets are declared, and fails fast naming missing secret keys (never values).
+4. `deploy` — builds, activates, and verifies the first release.
+
+## Error guidance, failed-role log tails and agent-safe output
+
+- Every CLI refusal prints an actionable `Next: devkit ...` command (`formatCliError`, `suggestNextCommand`).
+- When release verification or a probe fails, the engine immediately captures bounded, secret-redacted tails (`failedRoleLogs`, up to 40 lines / 8 KiB per role) from the failing role's logs and surfaces them in stderr, the attempt receipt, and `ReleaseCommandResult.failure.failedRoleLogs`.
+- `detectCliEnvironment` automatically detects coding agents and non-interactive shells (`CI`, `CLAUDECODE`, `CLAUDE_CODE_ENTRYPOINT`, `CODEX_*`, `ANTIGRAVITY_*`, `AI_AGENT`, `DEVKIT_NON_INTERACTIVE`, `NO_COLOR`, `TERM=dumb`, `!stdoutTty`). Under any of these signals, CLI output contains zero ANSI escape sequences and skips all interactive prompts.
+
+## Published Zod output schemas (`stitchdevkit/cli`)
+
+Consumers and automation import published schemas directly from `stitchdevkit/cli`:
+
+```ts
+import {
+  DEVKIT_SUBCOMMANDS,
+  DevkitCliOutputSchemas,
+  DevkitReleasesOutputSchema,
+  DevkitRollbackOutputSchema,
+  DevkitEnvOutputSchema,
+  DevkitSetupOutputSchema,
+  detectCliEnvironment,
+} from 'stitchdevkit/cli';
+```
+
+`DevkitCliOutputSchemas` registers a Zod output schema for every subcommand in `DEVKIT_SUBCOMMANDS`.

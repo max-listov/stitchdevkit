@@ -60,7 +60,7 @@ export async function node() {
       `${JSON.stringify(
         HostAppsProfileSchema.parse({
           schema: 'host-apps-profile/v1',
-          mode: 'pm2',
+          mode: 'systemd',
           nodeId: 'fixture-node',
           environment: 'development',
           stateRoot: paths.stateRoot,

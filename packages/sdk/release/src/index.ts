@@ -27,7 +27,17 @@ export {
   type ReleaseTimingBreakdown,
   ReleaseTimingBreakdownSchema,
 } from '../../src/release-observability.ts';
-export { capturePm2PredecessorReplacement } from './adapters/pm2-predecessor-replacement.ts';
+export {
+  type AppDeclaration,
+  type AppRole,
+  bunApi,
+  bunWorker,
+  defineApp,
+  nextApp,
+  type PrismaMigration,
+  prisma,
+  telegramBot,
+} from './app/define-app.ts';
 export type { ArtifactIdentity } from './artifact/artifact-identity-contract.ts';
 export { assertArtifactRootSafe, buildReleaseArtifact } from './artifact/bundle.ts';
 export {
@@ -123,17 +133,27 @@ export {
   getReleaseProcessEnvironment,
   type PrivateRuntimeEnvironment,
 } from './contract/environment.ts';
-export type { ReleaseObservationIdentity } from './contract/observation.ts';
+export type { ReleaseNodeFacts } from './contract/node-facts-schema.ts';
 export {
+  type ReleaseObservationIdentity,
   ReleaseObservationIdentitySchema,
   resolveReleaseObservationIdentity,
 } from './contract/observation.ts';
-export { defineReleaseProject, type ReleaseProject } from './contract/project.ts';
+export {
+  bindReleaseProject,
+  defineReleaseProject,
+  type ReachableReleaseProject,
+  type ReleaseProject,
+  type RepositoryReleaseProject,
+  type RepositoryReleaseProjectInput,
+  reachableReleaseProject,
+} from './contract/project.ts';
+export { isReleaseRefusal, ReleaseRefusal } from './contract/release-refusal.ts';
 export type { DeploymentRouteLoggingPolicy } from './contract/route-logging.ts';
-export type { RuntimeRepository } from './contract/runtime-attribution.ts';
 export {
   type RuntimeAttribution,
   RuntimeAttributionSchema,
+  type RuntimeRepository,
   RuntimeRepositorySchema,
 } from './contract/runtime-attribution.ts';
 export type { ProductionRuntimeTarget } from './contract/runtime-manifest.ts';
@@ -141,21 +161,20 @@ export {
   type RuntimeOsIdentity,
   RuntimeOsIdentitySchema,
 } from './contract/runtime-os-identity.ts';
-export type { RuntimeAction, RuntimeEdge } from './contract/runtime-owner.ts';
 export {
+  type RuntimeAction,
   RuntimeActionSchema,
   type RuntimeDefinition,
   RuntimeDefinitionSchema,
+  type RuntimeEdge,
   RuntimeEdgeSchema,
   type RuntimeResource,
   RuntimeResourceSchema,
 } from './contract/runtime-owner.ts';
 export {
-  type PredecessorStopPolicyAdoption,
-  PredecessorStopPolicyAdoptionSchema,
-  type StopExitPolicy,
-  StopExitPolicySchema,
-} from './contract/stop-exit-policy.ts';
+  type TrafficSwitchingExplanation,
+  TrafficSwitchingExplanationSchema,
+} from './contract/traffic-switching.ts';
 export {
   type WireKitManifest,
   WireKitManifestSchema,
@@ -168,15 +187,13 @@ export {
   prepareDeploymentCandidate,
 } from './deployment/candidate.ts';
 export { recoverDatabaseMaintenance } from './deployment/database-maintenance-recovery.ts';
-export type {
-  DatabaseMaintenanceOperatorInput,
-  DatabaseMaintenanceOperatorValidation,
-  DatabaseMaintenanceRecoveryValidation,
-  DatabaseMaintenanceUnchangedValidation,
-} from './deployment/database-maintenance-recovery-contract.ts';
 export {
+  type DatabaseMaintenanceOperatorInput,
+  type DatabaseMaintenanceOperatorValidation,
   DatabaseMaintenanceOperatorValidationSchema,
+  type DatabaseMaintenanceRecoveryValidation,
   DatabaseMaintenanceRecoveryValidationSchema,
+  type DatabaseMaintenanceUnchangedValidation,
   DatabaseMaintenanceUnchangedValidationSchema,
 } from './deployment/database-maintenance-recovery-contract.ts';
 export type { ProjectRetiredHandoffTarget } from './deployment/project-retired-handoff.ts';
@@ -232,33 +249,6 @@ export type {
   DesktopStepResult,
   DesktopStepRunner,
 } from './desktop/desktop-release-steps.ts';
-export {
-  type DevStandCommand,
-  DevStandCommandSchema,
-  type DevStandDeclaration,
-  type DevStandDeclarationInput,
-  DevStandDeclarationSchema,
-  type DevStandMemoryPause,
-  DevStandMemoryPauseSchema,
-  type DevStandReadiness,
-  DevStandReadinessSchema,
-  type DevStandRefusalCode,
-  type DevStandRole,
-  DevStandRoleSchema,
-  DevStandRunnerRefusal,
-  defineDevStand,
-  resolveDevStandRoleUnit,
-} from './dev-stand/contract.ts';
-export {
-  type DevStandOwnershipRecord,
-  parseDevStandOwnership,
-  type RenderDevStandPlanInput,
-  type RenderedDevStandPlan,
-  type RenderedDevStandSlice,
-  type RenderedDevStandUnit,
-  renderDevStandPlan,
-  renderDevStandSlice,
-} from './dev-stand/render.ts';
 export type { MigrationSafetyEvidence } from './engine/database-evidence-schema.ts';
 export { MigrationSafetyEvidenceSchema } from './engine/database-evidence-schema.ts';
 export { readPrivateRuntimeEnvironment } from './engine/env.ts';
@@ -273,22 +263,67 @@ export { installHostApps } from './host-apps/install.ts';
 export type { NodeIdentity } from './host-apps/node-identity.ts';
 export { NodeIdentitySchema } from './host-apps/node-identity.ts';
 export { hostAppsPlatformPaths } from './host-apps/paths.ts';
-export {
-  type HostAppsPm2Observation,
-  HostAppsPm2ObservationSchema,
-} from './host-apps/pm2/observation.ts';
-export {
-  type Pm2ObservationFailure,
-  Pm2ObservationFailureSchema,
-} from './host-apps/pm2/observation-failure.ts';
-export { type Pm2ManagerScope, Pm2ManagerScopeSchema } from './host-apps/pm2/scope.ts';
 export type { HostAppsProfile } from './host-apps/profile.ts';
 export { HostAppsProfileSchema } from './host-apps/profile.ts';
+export {
+  type EvaluateLaunchDiffInput,
+  evaluateLaunchDiff,
+  LAUNCH_DIFF_USAGE,
+  type LaunchDiffOptions,
+  parseLaunchDiffArgs,
+  runLaunchDiffCommand,
+} from './launch-diff/command.ts';
+export {
+  LAUNCH_DIFF_EXIT_CODES,
+  LAUNCH_DIFF_REPORT_SCHEMA,
+  type LaunchDefinition,
+  LaunchDefinitionSchema,
+  type LaunchDiffOutcome,
+  LaunchDiffOutcomeSchema,
+  type LaunchDiffReport,
+  LaunchDiffReportSchema,
+  type LaunchDiffValue,
+  LaunchDiffValueSchema,
+  type LaunchFieldDiff,
+  LaunchFieldDiffSchema,
+  type LaunchLogs,
+  LaunchLogsSchema,
+  type LaunchProcessDiff,
+  LaunchProcessDiffSchema,
+  type LaunchProcessOutcome,
+  LaunchProcessOutcomeSchema,
+  type LaunchRestartPolicy,
+  LaunchRestartPolicySchema,
+  type LaunchSemanticMapping,
+  LaunchSemanticMappingSchema,
+  type LaunchSourceKind,
+  LaunchSourceKindSchema,
+} from './launch-diff/contract.ts';
+export {
+  type DesiredLaunchExtraction,
+  type ExtractDesiredLaunchOptions,
+  extractDesiredLaunchDefinitions,
+} from './launch-diff/desired.ts';
+export {
+  type DiffLaunchOptions,
+  diffLaunchDefinitions,
+  type LaunchDiffEvaluation,
+} from './launch-diff/diff.ts';
+export { formatLaunchDiffReport } from './launch-diff/format.ts';
+export {
+  normalizeLegacyProcessLaunch,
+  parseLegacyProcessDump,
+} from './launch-diff/legacy-dump.ts';
+export {
+  type ParsedSystemdLaunch,
+  parseSystemdLaunchDefinition,
+} from './launch-diff/systemd-parse.ts';
 export { publishApplicationStopReadyEvidence } from './managed-application/application-stop-ready.ts';
+export { adoptManagedApplicationRelease } from './managed-application/managed-application-adopt.ts';
 export { runManagedApplicationFirstHostCommand } from './managed-application/managed-application-first-host.ts';
 export {
-  adoptManagedApplicationRelease,
   defineManagedApplicationRelease,
+  type ManagedApplicationRelease,
 } from './managed-application/managed-application-release.ts';
 export {
   type BunApiRoleInput,
@@ -302,27 +337,23 @@ export {
   telegramBotRole,
 } from './managed-application/role-presets.ts';
 export { type HeldNodeRun, heldNodeRun } from './node/held-run.ts';
-export type {
-  NodeReleaseSourceEvidence,
-  ObservationSourceEvidence,
-} from './node/observation/observation-source-evidence.ts';
 export {
+  type NodeReleaseSourceEvidence,
   NodeReleaseSourceEvidenceSchema,
+  type ObservationSourceEvidence,
   ObservationSourceEvidenceSchema,
   observationSourceDigest,
 } from './node/observation/observation-source-evidence.ts';
-export type {
-  NodeReleaseLogReadResult,
-  NodeReleaseObservationEvent,
-  NodeReleaseObservationPage,
-  NodeReleaseReceiptReadResult,
-  NodeReleaseSourceEvent,
-} from './node/observation/release-contract.ts';
 export {
+  type NodeReleaseLogReadResult,
   NodeReleaseLogReadResultSchema,
+  type NodeReleaseObservationEvent,
   NodeReleaseObservationEventSchema,
+  type NodeReleaseObservationPage,
   NodeReleaseObservationPageSchema,
+  type NodeReleaseReceiptReadResult,
   NodeReleaseReceiptReadResultSchema,
+  type NodeReleaseSourceEvent,
   NodeReleaseSourceEventSchema,
 } from './node/observation/release-contract.ts';
 export {
@@ -356,15 +387,13 @@ export type { ComponentGraph } from './plan/component-plan.ts';
 export { ComponentGraphSchema, planComponentRelease } from './plan/component-plan.ts';
 export type { ComponentReleasePlan } from './plan/component-plan-contract.ts';
 export { ComponentReleasePlanSchema } from './plan/component-plan-contract.ts';
-export type {
-  ComponentPublication,
-  ComponentSelection,
-  RequestedComponents,
-} from './plan/component-selection.ts';
 export {
+  type ComponentPublication,
   ComponentPublicationSchema,
+  type ComponentSelection,
   ComponentSelectionRefusal,
   ComponentSelectionSchema,
+  type RequestedComponents,
   RequestedComponentsSchema,
 } from './plan/component-selection.ts';
 export { databaseDeploymentStrategy } from './plan/database-deployment-strategy.ts';
@@ -389,10 +418,10 @@ export {
   type ProcessStopEvidence,
   ProcessStopEvidenceSchema,
 } from './process/process-activation-stop.ts';
-export type { ReleaseProcessSnapshot } from './process/process-binding.ts';
 export {
   createActivationSetIdentity,
   processSnapshotEpochStartMs,
+  type ReleaseProcessSnapshot,
   ReleaseProcessSnapshotSchema,
   readCompatibleProcessStartTime,
   sameProcessStartTime,
@@ -408,8 +437,8 @@ export {
   initializeProductReleaseRegistry,
   publishProductRelease,
 } from './product/product-release-registry.ts';
-export type { CalendarVersion } from './product/product-version.ts';
 export {
+  type CalendarVersion,
   CalendarVersionSchema,
   compareProductVersions,
   planCalendarVersion,
@@ -427,12 +456,10 @@ export {
   appendPublicationEvent,
   type PublicationRunDeclaration,
 } from './publication/observation.ts';
-export type {
-  PublicationCursor,
-  PublicationRunsPage,
-} from './publication/observation-contract.ts';
 export {
+  type PublicationCursor,
   PublicationCursorSchema,
+  type PublicationRunsPage,
   PublicationRunsPageSchema,
 } from './publication/observation-contract.ts';
 export { defaultPublicationRoot } from './publication/observe-cli.ts';
@@ -470,13 +497,11 @@ export {
   ReleaseUnitContentSchema,
 } from './release/content-contract.ts';
 export { computeReleaseIdentity } from './release/identity.ts';
-export type {
-  ReleaseIntentEvidence,
-  ReleaseWorkItemReference,
-} from './release/intent-evidence.ts';
 export {
   bindReleaseIntentEvidence,
+  type ReleaseIntentEvidence,
   ReleaseIntentEvidenceSchema,
+  type ReleaseWorkItemReference,
   ReleaseWorkItemReferenceSchema,
   sealReleaseIntentDeclaration,
   sealReleaseWorkItemTransition,
@@ -487,12 +512,10 @@ export type { ReleaseLifecycleTopic } from './release/lifecycle-notification.ts'
 export { ReleaseLifecycleTopicSchema } from './release/lifecycle-notification.ts';
 export type { NodeReleaseLiveLogReadResult } from './release/live-log-contract.ts';
 export { NodeReleaseLiveLogReadResultSchema } from './release/live-log-contract.ts';
-export type {
-  ReleaseLogArtifactReadResult,
-  ReleaseLogArtifactSlice,
-} from './release/log-artifact-contract.ts';
 export {
+  type ReleaseLogArtifactReadResult,
   ReleaseLogArtifactReadResultSchema,
+  type ReleaseLogArtifactSlice,
   ReleaseLogArtifactSliceSchema,
 } from './release/log-artifact-contract.ts';
 export { readReleasePlacements } from './release/passport-read.ts';
@@ -503,43 +526,97 @@ export {
   transientReadinessFailure,
   transientTransportFailure,
 } from './release/probe-failure.ts';
+export { runReleaseProjectCommand } from './release/project-command.ts';
+export { releaseDeployConfigOf } from './release/project-declaration.ts';
 export {
-  releaseDeployConfigOf,
-  runReleaseProjectCommand,
-} from './release/project-command.ts';
+  type BuildReleaseExplainInput,
+  buildReleaseExplain,
+  explainReleaseProject,
+} from './release/project-explain.ts';
+export {
+  assertReleasePlan,
+  inspectReleasePlan,
+} from './release/project-explain-assert.ts';
+export type {
+  ReleasePlanCheckResult,
+  ReleasePlanCommandExpectation,
+  ReleasePlanComponentExpectation,
+  ReleasePlanExpectation,
+  ReleasePlanProbeExpectation,
+  ReleasePlanRoleExpectation,
+  ReleasePlanRouteExpectation,
+  ReleasePlanTrafficSwitchingExpectation,
+  ReleasePlanViolation,
+} from './release/project-explain-assert-contract.ts';
+export {
+  diffReleaseExplain,
+  formatReleaseExplainDiff,
+} from './release/project-explain-diff.ts';
+export {
+  RELEASE_EXPLAIN_DIFF_SCHEMA,
+  type ReleaseExplainDiff,
+  type ReleaseExplainDiffChange,
+  ReleaseExplainDiffChangeSchema,
+  ReleaseExplainDiffSchema,
+  type ReleaseExplainDiffSection,
+  ReleaseExplainDiffSectionSchema,
+  type ReleaseExplainDiffSummary,
+  ReleaseExplainDiffSummarySchema,
+} from './release/project-explain-diff-schema.ts';
+export {
+  type ExplainedNodeFacts,
+  ExplainedNodeFactsSchema,
+  NODE_ANSWERED_FIELDS,
+  parseReleaseExplain,
+  RELEASE_EXPLAIN_SCHEMA,
+  type ReleaseExplain,
+  type ReleaseExplainComponent,
+  ReleaseExplainComponentSchema,
+  type ReleaseExplainProbe,
+  ReleaseExplainProbeSchema,
+  type ReleaseExplainReader,
+  ReleaseExplainReaderSchema,
+  type ReleaseExplainRole,
+  ReleaseExplainRoleSchema,
+  type ReleaseExplainRoute,
+  ReleaseExplainRouteSchema,
+  ReleaseExplainSchema,
+} from './release/project-explain-schema.ts';
 export {
   type AsyncPublicChangelogRule,
-  DEFAULT_BULLET_LENGTH_SOFT_LIMIT,
   extractChangelogRelativeLinks,
   PUBLIC_CHANGELOG_SECTION_HEADINGS,
-  type PublicChangelogBreakingMarker,
-  PublicChangelogBreakingMarkerSchema,
-  type PublicChangelogBulletItem,
-  PublicChangelogBulletItemSchema,
   type PublicChangelogFinding,
   PublicChangelogFindingSchema,
-  type PublicChangelogPolicy,
-  PublicChangelogPolicySchema,
-  type PublicChangelogRelativeLink,
-  PublicChangelogRelativeLinkSchema,
   type PublicChangelogRule,
-  type PublicChangelogRuleContext,
-  PublicChangelogRuleContextSchema,
   type PublicChangelogSectionHeading,
   PublicChangelogSectionHeadingSchema,
   type PublicChangelogSeverity,
   PublicChangelogSeveritySchema,
-  type PublicChangelogSubsection,
-  PublicChangelogSubsectionSchema,
   type PublicChangelogValidation,
   PublicChangelogValidationSchema,
-  type RelativePathResolution,
-  type RewriteChangelogRelativeLinksOptions,
   resolveChangelogRelativePath,
   rewriteChangelogRelativeLinks,
   type ValidatePublicChangelogSectionInput,
   validatePublicChangelogSection,
 } from './release/public-changelog.ts';
+export {
+  DEFAULT_BULLET_LENGTH_SOFT_LIMIT,
+  type PublicChangelogBreakingMarker,
+  PublicChangelogBreakingMarkerSchema,
+  type PublicChangelogBulletItem,
+  PublicChangelogBulletItemSchema,
+  type PublicChangelogPolicy,
+  PublicChangelogPolicySchema,
+  type PublicChangelogRelativeLink,
+  PublicChangelogRelativeLinkSchema,
+  type PublicChangelogRuleContext,
+  PublicChangelogRuleContextSchema,
+  type PublicChangelogSubsection,
+  PublicChangelogSubsectionSchema,
+  type RelativePathResolution,
+  type RewriteChangelogRelativeLinksOptions,
+} from './release/public-changelog-contract.ts';
 export {
   type ReleaseReceiptEvidenceRefusalCode,
   ReleaseReceiptEvidenceRefusalCodeSchema,
@@ -561,11 +638,9 @@ export {
 } from './release/result-schema.ts';
 export { releaseSloVerdict } from './release/slo.ts';
 export { readReleaseTerminalResult } from './release/terminal-result.ts';
-export type {
-  ReleaseVerifiedEventV4,
-  ReleaseVerifiedEventV4Payload,
-} from './release/verified-release-event-contract.ts';
 export {
+  type ReleaseVerifiedEventV4,
+  type ReleaseVerifiedEventV4Payload,
   ReleaseVerifiedEventV4PayloadSchema,
   ReleaseVerifiedEventV4Schema,
 } from './release/verified-release-event-contract.ts';
@@ -602,29 +677,13 @@ export {
   stopRunEnvelopeScope,
 } from './run/envelope-stop.ts';
 export { deployProject, resolveRequestedPlan } from './runner/auto-deploy.ts';
-export {
-  getActiveReleaseProfileContext,
-  type LoadReleaseProfileOptions,
-  loadReleaseProfile,
-  type ReleaseDeployProfile,
-  ReleaseDeployProfileSchema,
-  type ReleaseProfileContext,
-  ReleaseProfileError,
-  type ReleaseProfileErrorCode,
-  type ResolveReleaseProfileOptions,
-  releaseProfileEnvVarName,
-  resolveReleaseProfilePath,
-  setActiveReleaseProfileContext,
-  withReleaseProfileContext,
-} from './runner/release-profile.ts';
-export { createPm2RuntimeAdapter } from './runtime/driver/pm2-driver.ts';
 export { createRuntimeGeneration } from './runtime/generation.ts';
 export type { RuntimeGeneration } from './runtime/generation-contract.ts';
 export { RuntimeGenerationSchema } from './runtime/generation-contract.ts';
 export { createProductionRuntimeManifest } from './runtime/manifest-build.ts';
-export type { MixedGenerationLifecycleEvidence } from './runtime/mixed-generation-conformance.ts';
 export {
   createMixedGenerationConformanceReceipt,
+  type MixedGenerationLifecycleEvidence,
   MixedGenerationLifecycleEvidenceSchema,
   type MixedGenerationRestartProof,
 } from './runtime/mixed-generation-conformance.ts';
@@ -646,20 +705,6 @@ export {
   defineStaticSiteRelease,
   type StaticSiteRelease,
 } from './static-site/static-site-release.ts';
-export {
-  type Pm2MaintenanceQuiescence,
-  Pm2MaintenanceQuiescenceSchema,
-} from './supervisor/pm2-maintenance-quiescence-contract.ts';
-export type { Pm2PredecessorReplacementRequests } from './supervisor/pm2-predecessor-replacement-contract.ts';
-export {
-  type Pm2PredecessorReplacementEvidence,
-  Pm2PredecessorReplacementEvidenceSchema,
-  type Pm2PredecessorReplacementProbe,
-  Pm2PredecessorReplacementProbeSchema,
-  type Pm2PredecessorReplacementRequest,
-  Pm2PredecessorReplacementRequestSchema,
-  Pm2PredecessorReplacementRequestsSchema,
-} from './supervisor/pm2-predecessor-replacement-contract.ts';
 export { ownCgroup } from './system/cgroup-memory.ts';
 export {
   describeExecutionCapability,

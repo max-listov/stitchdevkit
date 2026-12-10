@@ -1,4 +1,3 @@
-import path from 'node:path';
 import { canonicalDigest } from '../../../../src/index.ts';
 import {
   type RuntimeAttribution,
@@ -81,17 +80,6 @@ function catalogClaim(
   };
 }
 
-/** True only for a directory strictly inside `root`; `/srv/app-other` is not inside `/srv/app`. */
-function inside(root: string, directory: string): boolean {
-  const relative = path.relative(root, directory);
-  return (
-    relative !== '' &&
-    !relative.startsWith(`..${path.sep}`) &&
-    relative !== '..' &&
-    !path.isAbsolute(relative)
-  );
-}
-
 /** Exact target coordinates only. Product attribution does not grant control. */
 export function attributeRuntimeTarget(input: {
   target: RuntimeTarget;
@@ -146,18 +134,6 @@ export function attributeRuntimeTarget(input: {
     for (const deployment of input.catalog.deployments) {
       for (const target of deployment.targets) {
         if (target.kind !== 'systemd' || target.unit !== unit) continue;
-        claims.push(catalogClaim(input.catalog, deployment, target));
-      }
-    }
-  }
-  // A catalog PM2 process: its declared name, running inside that deployment's root.
-  const workingDirectory = input.sighting?.workingDirectory;
-  if (input.target.kind === 'pm2' && input.sighting && workingDirectory) {
-    for (const deployment of input.catalog.deployments) {
-      if (!inside(deployment.runtimeRoot, workingDirectory)) continue;
-      for (const target of deployment.targets) {
-        if (target.kind !== 'pm2' || target.processName !== input.sighting.identity)
-          continue;
         claims.push(catalogClaim(input.catalog, deployment, target));
       }
     }

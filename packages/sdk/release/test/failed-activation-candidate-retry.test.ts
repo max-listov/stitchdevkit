@@ -2,7 +2,6 @@ import { describe, expect, test } from 'bun:test';
 import path from 'node:path';
 import type { z } from 'zod';
 import { git } from '../../../../test/fixtures/git.ts';
-import { defineReleaseProject } from '../src/contract/project.ts';
 import { runStageCommand, STAGE_COMMAND_CEILING_MS } from '../src/engine/command.ts';
 import { createReleaseLayout, getActiveReleaseSha } from '../src/engine/layout.ts';
 import { readReleaseMetadata } from '../src/engine/metadata.ts';
@@ -14,6 +13,7 @@ import {
   type ReleaseGateDefinitionSchema,
 } from '../src/plan/component-plan.ts';
 import { ProcessActivationFailure } from '../src/process/process-activation.ts';
+import { boundReleaseProject } from './fixtures/bound-release-project.ts';
 import { createReleaseFixture } from './project-fixture.ts';
 
 type ReleaseGateDefinition = z.infer<typeof ReleaseGateDefinitionSchema>;
@@ -102,7 +102,7 @@ async function failedActivationFixture() {
   const supervisor = fixture.project.processSupervisor;
   const componentCommands = fixture.project.componentCommands;
   if (!componentCommands) throw new Error('Fixture component commands are missing');
-  const project = defineReleaseProject({
+  const project = boundReleaseProject({
     ...fixture.project,
     retainedReleases: 2,
     probes: [{ id: 'fixture-probe', phase: 'post-activation', async verify() {} }],

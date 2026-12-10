@@ -4,7 +4,7 @@ description: Stable identity, durable journal, lifecycle events, verified verdic
 type: architecture
 status: active
 created: 2026-08-22
-updated: 2026-12-07 05:41 +04:00
+updated: 2026-12-09 19:54 +04:00
 ---
 
 # Release observation
@@ -57,6 +57,25 @@ omit `releaseSha`, and carry `repositoryId` when a declared `release-content/v1`
 the node observation index. This guarantees that the owner never emits lifecycle events for an
 identity absent from its own `deployments` surface, including first deployments that fail during
 `prepare`, `preflight`, `candidate`, or `migrate`.
+
+An observation index that cannot be read does not take the catalog and the declared roots down with
+it. The answer then carries `observation`, the `unavailable` shape of the node contract:
+
+```json
+{ "status": "unavailable", "reason": "observation-index-invalid", "detail": "the index is not JSON: …" }
+```
+
+It says that what only the index knows (pre-activation checkpoints, and the `repositoryId` it names for
+a declared root) is missing from `deployments`, not absent from the node; a `lineage` asked for beside it
+reads as `evidence-unavailable`. `reason` is `observation-index-forbidden` when the node may not open the
+index (`EACCES`, `EPERM`), `observation-index-unreadable` for any other failure to read it (an I/O error,
+a path that is not a regular file, an index over its byte bound), and `observation-index-invalid` when it
+is read but is not JSON or does not match its schema. `detail` is for a person and is not parsed. The cause
+goes to the service journal as `node-targets-observation-unavailable:`. Any other failure, which is a defect
+in the reading code, fails the answer instead of being reported as an unavailable index. An answer without
+`observation` read the index, or found none yet. `status` is a closed set; `reason` is open: the tolerant
+reader (`readCompatibleResidentNodeResponse`) accepts a reason it does not know and keeps fields it does
+not know, so a new reason or field does not change the schema version.
 
 The additional answer field `lineage` has the schema `node-identity-lineage-page/v1`:
 
@@ -270,6 +289,16 @@ result and the observation health (`fresh | stale | unavailable | settled`). `qu
 evidence is not publication success; the tag is recursively resolved to the exact candidate commit.
 Nullable URLs are legitimate: the absence of a link is not replaced by invented evidence.
 
+When a multi-registry publication candidate is discovered (`candidate-discovery.ts`) or reconciled
+(`candidate-observer.ts`) without its own `releaseContent`, `releaseIntent`, `actor`, or
+`attemptNumber`, `findSiblingReleaseMetadata` (`publication/sibling-metadata.ts`) scans up to 5,000
+newest `release.publication/v1` records in batches of 24 across every run state (`running`,
+`verified`, `failed`, `superseded`) for a sibling registry matching `(projectId, packageName, sha,
+version)` with a different `registry` and fills only missing, strictly validated fields fail-open.
+`enrichCoordinationMetadata` folds only the enriched fragment into the effective `transitionKey` via
+`canonicalDigest` (leaving `intentDigest` unchanged) so crash-replayed coordination writes never
+collide on `eventId`.
+
 The provider snapshot sets the only current place of a run identity: primary, sibling or
 superseded. Held `laterRuns` keeps only runs not represented in these places; a terminal sibling
 replaces the previous running later run, keeping its job evidence. A new attempt archives the previous
@@ -348,9 +377,8 @@ installed reader upgrades. DevKit therefore separates write validation from read
      `state-newer-than-reader` notice;
   2. Cryptographically digest-sealed structures (`ReleaseIdentitySchema`,
      `ReleaseIntentDeclarationSchema`, `ReleaseWorkItemTransitionSchema`,
-     `ActivationSetIdentitySchema` with `RuntimeGenerationSchema` and `ArtifactIdentitySchema`,
-     `Pm2PredecessorResourcesSchema`, `Pm2ResourceClosureSchema`), whose canonical digest covers
-     exact fields;
+     `ActivationSetIdentitySchema` with `RuntimeGenerationSchema` and `ArtifactIdentitySchema`),
+     whose canonical digest covers exact fields;
   3. Upstream `ProcessInstanceSchema` imported directly from browser-safe `stitchkit/primitives`.
 - **`verifyNodeSourceEvidence` across versions:** `statableProjectionDigests` accepts the exact
   projection digest stated by a current, earlier (pre-default), or newer (additive-field) exporter
@@ -375,7 +403,7 @@ and an operation were added, and raising the revision would refuse live readers.
 
 The operation `node-execution-capability-read` (`node-execution-capability/v1`) answers what the node can do
 as a host, before any project asks: the platform, whether a build resource policy is declared, the launch
-tools, the boundaries of each supervisor (`systemd`, `pm2`), the capability of a detached release and of
+tools, the boundaries of the `systemd` supervisor, the capability of a detached release and of
 copying reusable outputs, the platform's weak guarantees. The project's own `ExecutionCapability`
 (`explain`, `check`) depends on the project — supervisor, build mode and commands — so the node returns its
 host half, and the reader joins it with the project's `explain`. The node plane names the operation in
@@ -681,9 +709,10 @@ requires ready + unready counts to equal the total sample count, intervals to be
 inside coverage, and `interruptionMs` to equal their exact duration sum.
 
 A project whose public path is a set of HTTP addresses does not write the sampler:
-`httpAvailabilityMeasurement({ probeId, targets: [{ id, url, status?, body? }], sampleIntervalMs, preWindowMs, postWindowMs, timeoutMs, requestTimeoutMs? })`
+`httpAvailabilityMeasurement({ probeId, targets: [{ id, url, status?, body?, headers? }], sampleIntervalMs, preWindowMs, postWindowMs, timeoutMs, requestTimeoutMs? })`
 from `stitchdevkit/release` samples every target in parallel, uncached and without following redirects,
-each request under its own deadline (700 ms when not named), and is `ready` when each answers the
+each request under its own deadline (700 ms when not named) and with the target's `headers` (what a
+target needs of a request, such as a `host` or an authorization, is said there), and is `ready` when each answers the
 expected status (200) and, when `body` is a schema, a JSON body it accepts; otherwise the reason names
 each failing target with its status or the class of the transport failure. `sampleHttpTargets` is the
 same sample for a project that reads that health between releases.
@@ -1109,7 +1138,7 @@ and the byte range of the last 16 KiB of that output.
 second verdict: `outcome` (`released`, `no-op`, `refused-before-production`, `refused-before-mutation`,
 `restored`, `manual-required`, `unknown`), `productionTouched` (`null` when the evidence does not decide),
 `stoppedAt` (phase, stage, gate), `release`, `failure` (`code` — `gate-failed` or the leading
-kebab code of an engine refusal, for example `pm2-predecessor-resources-group-unstable`), `downtimeMs`,
+kebab code of an engine refusal, for example `supervisor-handoff-refused`), `downtimeMs`,
 `nextAction` and `closedBy`. An attempt counts as before mutation when neither a process, nor a switch,
 nor migrations or seed have started, and the engine decided that recovery is not needed. An operator that
 died before the outcome leaves the stream open; `deploy result --sha … --attempt … --invocation-id …` closes

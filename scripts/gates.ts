@@ -15,12 +15,12 @@ import {
   BUN_INSPECTOR_STRIPPED_ENVIRONMENT,
 } from '../packages/sdk/src/command.ts';
 import { openRunProgress } from '../packages/sdk/src/run-progress.ts';
-import { GATE_SCRATCH_ENVIRONMENT } from './coverage-test-run.ts';
-import { asGateAccount, resolveGateAccount } from './gate-account.ts';
+import { asGateAccount, gateAccountHome, resolveGateAccount } from './gate-account.ts';
 import { type GateBudgetMode, gateBudgetLine } from './gate-budget-line.ts';
 import { recordRunProof } from './gate-freshness-receipt.ts';
 import { enterGateRun } from './gate-run-admission.ts';
 import { gateRuntimeRefusal, readGateRuntime } from './gate-runtime.ts';
+import { GATE_SCRATCH_ENVIRONMENT } from './gate-scratch-environment.ts';
 import { GATE_SELECTION_FILE_ENVIRONMENT, type GateSelection } from './gate-selection.ts';
 import { describeSnapshotAgreement } from './gate-snapshot.ts';
 import { prepareGateWorkspace, runOverlappingStage } from './gate-stage-execution.ts';
@@ -32,6 +32,10 @@ import {
   type ScopeUsageReader,
   type WaveUsage,
 } from './gate-wave-usage.ts';
+import {
+  GO_TOOLCHAIN_CACHE_ENVIRONMENT,
+  persistentGoToolchainCache,
+} from './go-toolchain.ts';
 
 /**
  * One stage of `bun run gates`: a package script, so one command is still defined once.
@@ -69,6 +73,8 @@ export const GATE_STAGES: ReadonlyArray<GateStage> = [
   stage('prepare:sdk', 1),
   stage('check', 1),
   stage('lint', 1),
+  // The traffic switch's Go module on the pinned toolchain: gofmt, vet and the race detector.
+  stage('traffic-switch:check', 1),
   // The suite needs the prepared archive, which is why it is not in the wave that makes it. It
   // has the run's cores and memory to itself: a lane beside it took the same cores and no less
   // time, and its workers' memory came on top of the suite's, on a host whose memory is the limit.
@@ -366,6 +372,14 @@ async function runAllStages(
           account,
           environment: Bun.env,
         });
+      const accountHome = await gateAccountHome(account);
+      const gateAccountGoCache =
+        Bun.env[GO_TOOLCHAIN_CACHE_ENVIRONMENT] ||
+        (accountHome
+          ? persistentGoToolchainCache(owner.uid, {
+              XDG_CACHE_HOME: `${accountHome}/.cache`,
+            })
+          : null);
       const runProgress = await openRunProgress({
         kind: 'gate',
         label: 'stitchdevkit-gates',
@@ -385,6 +399,9 @@ async function runAllStages(
               ...runProgress.childEnvironment(),
               [GATE_SCRATCH_ENVIRONMENT]: scratch.root,
               [GATE_SELECTION_FILE_ENVIRONMENT]: scopeFile,
+              ...(!entry.requiresRoot && gateAccountGoCache
+                ? { [GO_TOOLCHAIN_CACHE_ENVIRONMENT]: gateAccountGoCache }
+                : {}),
               ...(entry.usesPreparedSdk ? { DEVKIT_TEST_PREPARED_SDK: descriptor } : {}),
             });
             const stage = !entry.requiresRoot

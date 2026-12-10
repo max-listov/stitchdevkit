@@ -15,6 +15,11 @@ import { gitQuery } from './git-query.ts';
 import { stripPathLocator } from './rule-links.ts';
 import { parseTaskBody, type TaskBodyField, type TaskBodyItem } from './task-body.ts';
 import { owesTaskRule } from './task-body-evidence.ts';
+import {
+  describeUnresolvedPath,
+  type WorkspacePathResolver,
+  workspacePathResolver,
+} from './task-body-evidence-packages.ts';
 
 /**
  * Filesystem and Git working-tree evidence checks for ticked task items:
@@ -227,9 +232,21 @@ async function inHistory(realRoot: string, candidate: string): Promise<boolean> 
   return output !== null && new TextDecoder().decode(output).trim() !== '';
 }
 
+/** Real under `root`: in its tree, or in the history of its repository. */
+async function presentIn(root: string, candidate: string): Promise<boolean> {
+  return (
+    (await existsInsideRealRoot(root, candidate)) || (await inHistory(root, candidate))
+  );
+}
+
+/** One resolver per source checkout of an inspection, so its packages and files are read once. */
+const sourceResolvers = new WeakMap<object, WorkspacePathResolver>();
+
 /**
  * Verifies every repository-relative file or test path cited in plan and acceptance evidence:
  * present in the tree, a task of the backlog by name, or a path the repository's history holds.
+ * A path written from the root of a workspace package is the package's path when exactly one
+ * package holds it; otherwise the refusal names the full paths it may have meant.
  */
 export async function inspectEvidencePaths(input: {
   root: string;
@@ -240,9 +257,15 @@ export async function inspectEvidencePaths(input: {
   pairedSource?: { documentationRoot?: string };
   /** Basenames of every task in the backlog, any stage; a task path resolves by its name. */
   taskNames?: ReadonlySet<string>;
+  /**
+   * The checkout of the paired source repository, when it was found: a path the workspace does
+   * not own is checked there, against its tree and its history, instead of passed over.
+   */
+  sourceCheckout?: { readonly root: string; readonly repositoryId: string };
   vocabulary: DocumentVocabulary;
 }): Promise<BacklogFinding[]> {
   const realRoot = await realpath(path.resolve(input.root));
+  const localResolver = workspacePathResolver(realRoot, presentIn);
   const findings: BacklogFinding[] = [];
   const entries = collectEvidenceFields(input.items, new Set(['plan', 'acceptance']));
   const privateSubdirs =
@@ -261,6 +284,24 @@ export async function inspectEvidencePaths(input: {
           privateSubdirs,
         })
       ) {
+        const source = input.sourceCheckout;
+        if (source === undefined) continue;
+        if (await presentIn(source.root, candidate)) continue;
+        let resolver = sourceResolvers.get(source);
+        if (resolver === undefined) {
+          resolver = workspacePathResolver(source.root, presentIn);
+          sourceResolvers.set(source, resolver);
+        }
+        const resolution = await resolver.resolve(candidate);
+        if (resolution.status === 'package') continue;
+        findings.push({
+          file: input.file,
+          line: field.line,
+          token: candidate,
+          reason: 'evidence-paths-exist',
+          hint: `\`${labelWithColon(input.vocabulary, expected)}\` cites \`${candidate}\`, which the paired source repository ${source.repositoryId} neither holds in its checkout (${source.root}) nor in its Git history${describeUnresolvedPath(resolution)}. Cite the file or test the work made, under the name it has there`,
+          repairable: false,
+        });
         continue;
       }
       if (
@@ -271,14 +312,15 @@ export async function inspectEvidencePaths(input: {
         })
       )
         continue;
-      if (await existsInsideRealRoot(realRoot, candidate)) continue;
-      if (await inHistory(realRoot, candidate)) continue;
+      if (await presentIn(realRoot, candidate)) continue;
+      const resolution = await localResolver.resolve(candidate);
+      if (resolution.status === 'package') continue;
       findings.push({
         file: input.file,
         line: field.line,
         token: candidate,
         reason: 'evidence-paths-exist',
-        hint: `\`${labelWithColon(input.vocabulary, expected)}\` cites \`${candidate}\`, which neither exists in this repository nor appears in its Git history. Fix the path or cite the actual file or test`,
+        hint: `\`${labelWithColon(input.vocabulary, expected)}\` cites \`${candidate}\`, which neither exists in this repository nor appears in its Git history${describeUnresolvedPath(resolution)}. Fix the path or cite the actual file or test`,
         repairable: false,
       });
     }

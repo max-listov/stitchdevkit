@@ -2,7 +2,7 @@ import { createServiceFetch, type WireClient } from '@stitchwire/client';
 import { z } from 'zod';
 import type { NodeReadDelivery } from '../read/read-only-client.ts';
 import { ResidentNodeReadWireResponseSchema } from '../resident/node-read-contract.ts';
-import { requestHostAppsSnapshotGzip } from '../resident/node-read-snapshot-encoding.ts';
+import { requestHostAppsSnapshot } from '../resident/node-read-snapshot-encoding.ts';
 import {
   createServiceOperationStream,
   type ServiceOperationStream,
@@ -29,7 +29,7 @@ export function createNodeObservationWireDelivery(input: {
       (entry) => entry.id === request.operation,
     );
     if (!operation) throw new Error('node-observation-operation-undeclared');
-    const response = await requestHostAppsSnapshotGzip(
+    const response = await requestHostAppsSnapshot(
       request,
       async ({ schema: _schema, operation: _operation, ...payload }) => {
         const reply = await fetchOwner(

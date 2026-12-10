@@ -7,7 +7,10 @@ import {
   runSmokeOutcome,
   smokeHostInstall,
 } from './packaged-consumer-smoke-host.ts';
-import { typecheckPackagedConsumer } from './packaged-consumer-typecheck.ts';
+import {
+  PACKAGED_CONSUMER_TYPESCRIPT,
+  typecheckPackagedConsumer,
+} from './packaged-consumer-typecheck.ts';
 import { runPackagedSingleArtifactSmoke } from './packaged-release-without-quality.ts';
 import { withPackagedRuntimeOwnerSmoke } from './packaged-runtime-owner-smoke.ts';
 
@@ -64,15 +67,8 @@ async function writeReleaseFixture(
       {
         private: true,
         type: 'module',
-        scripts: { 'devkit:doctor': 'devkit-doctor . --json' },
-        /* Pinned: `bun-types` asks for `@types/node: *`, and DefinitelyTyped's `latest`
-         * tag points at an older line than bun's own declarations are written against, so
-         * an unpinned consumer install typechecks bun's types red. Bump it deliberately. */
-        devDependencies: {
-          typescript: '7.0.2',
-          '@types/bun': '1.4.5',
-          '@types/node': '26.5.1',
-        },
+        scripts: { 'devkit:doctor': 'devkit doctor . --json' },
+        devDependencies: { ...PACKAGED_CONSUMER_TYPESCRIPT },
         dependencies: {
           ...(input.stitchkit === undefined ? {} : { stitchkit: input.stitchkit }),
           stitchdevkit: `file:${archivePath}`,
@@ -121,28 +117,39 @@ async function probePackedPackage(releaseRoot: string) {
       path.join(releaseRoot, 'node_modules/stitchdevkit/package.json'),
     ).text(),
   );
-  if (typeof releaseMetadata.bin?.['devkit-apps-install'] !== 'string')
-    throw new Error('Packed release package is missing bin devkit-apps-install');
+  if (typeof releaseMetadata.bin?.devkit !== 'string')
+    throw new Error('Packed release package is missing bin devkit');
   return releaseMetadata;
 }
 
 /**
- * The binaries a consumer still receives. The three release reads that used
- * to be listed here — observation, receipt and log — are service operations
- * now, so a packed package that still shipped them would be shipping the path
- * this release removed. What a consumer needs from the package is the
- * installer and the multicall entry; the reads it reaches over the contract.
+ * The single CLI binary a consumer receives (`devkit`), plus internal entrypoints.
+ * All 12 legacy `devkit-*` bin names and node-only programs must stay absent from `bin`.
  */
-function assertPackedBinaries(releaseMetadata: { bin?: Record<string, unknown> }): void {
-  for (const command of ['devkit-apps-install']) {
-    if (typeof releaseMetadata.bin?.[command] !== 'string') {
-      throw new Error(`Packed release package is missing bin ${command}`);
-    }
+function assertPackedBinaries(releaseMetadata: {
+  bin?: Record<string, unknown>;
+  entrypoints?: Record<string, unknown>;
+}): void {
+  if (typeof releaseMetadata.bin?.devkit !== 'string') {
+    throw new Error('Packed release package is missing bin devkit');
   }
-  /* The node's own programs are installed on the node by the installer, never linked into a project's `.bin`. */
+  if (typeof releaseMetadata.entrypoints?.['apps-install'] !== 'string') {
+    throw new Error('Packed release package is missing entrypoint apps-install');
+  }
   for (const withdrawn of [
     'apps',
-    'devkit',
+    'devkit-doctor',
+    'devkit-verify',
+    'devkit-quality',
+    'devkit-update',
+    'devkit-vendored',
+    'devkit-run',
+    'devkit-apps-install',
+    'devkit-release',
+    'devkit-artifact-gate',
+    'devkit-land',
+    'devkit-deps',
+    'devkit-dev',
     'node-epoch',
     'node-maintenance-receipt-read',
     'node-release-log-follow',

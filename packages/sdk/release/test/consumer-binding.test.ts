@@ -325,8 +325,9 @@ describe('what a role declares once', () => {
     resourceBudget: { memoryMb: 256, cpuPercent: 50 },
     shutdown: { gracePeriodMs: 10_000, forceTimeoutMs: 5_000 },
     runtime: {
-      mode: 'pm2',
-      environmentFile: '/tmp/environment',
+      launcher: '/usr/local/bin/bun',
+      user: 'example',
+      group: 'example',
     },
   };
 
@@ -338,7 +339,7 @@ describe('what a role declares once', () => {
      * a bot or a scheduler is complete, and a probe would be an invented
      * verdict rather than a missing one.
      */
-    expect(declaration.runtime.mode).toBe('pm2');
+    expect(declaration.runtime.probe).toBeUndefined();
   });
 
   test('the release step is accepted as bytes and refused as a command', () => {

@@ -245,12 +245,12 @@ describe('runArtifactPublicationGate and devkit-artifact-gate CLI', () => {
       );
       const help = await cli(['--help']);
       expect(help.exitCode).toBe(0);
-      expect(help.stdout).toContain('devkit-artifact-gate');
+      expect(help.stdout).toContain('devkit artifact-gate');
 
       // The bin itself runs the same entry
       const helpRun = await runProcess(['bun', gateCliPath, '--help'], repositoryRoot);
       expect(helpRun.exitCode).toBe(0);
-      expect(helpRun.stdout).toContain('devkit-artifact-gate');
+      expect(helpRun.stdout).toContain('devkit artifact-gate');
       const binRun = await runProcess(
         ['bun', gateCliPath, 'channels.ts', '--channel', 'cli', '--cwd', repo],
         repositoryRoot,

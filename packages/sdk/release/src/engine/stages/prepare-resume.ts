@@ -25,6 +25,7 @@ import {
   readReleaseMetadata,
   readReleaseRetentionMetadata,
 } from '../metadata.ts';
+import { assertCandidateRuntimeLauncherMatches } from '../node-runtime-launcher.ts';
 import type { ReleaseOptions } from '../options-schema.ts';
 import { PrepareCacheEvidenceSchema } from '../prepare-cache-evidence.ts';
 import { assertPreparedPlanDigest } from '../previous-verification.ts';
@@ -88,6 +89,7 @@ export async function resumePreparedSources({
       });
       try {
         assertCommandResourceIdentity(options.project, metadata);
+        await assertCandidateRuntimeLauncherMatches(options, metadata);
         assertBuildInputFingerprints(
           metadata.buildInputFingerprints,
           fingerprints,

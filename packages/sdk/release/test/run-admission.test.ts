@@ -7,8 +7,8 @@ import {
   describeRunAdmission,
   readRunAdmissions,
   releaseRun,
-  runAdmissionsFile,
 } from '../src/run/admission.ts';
+import { runAdmissionsFile } from '../src/run/admission-registry.ts';
 import { probeWhere } from './fixtures/process-owner-probe.ts';
 
 const tempRoot = temporaryRoots();

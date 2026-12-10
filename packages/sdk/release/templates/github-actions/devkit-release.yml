@@ -60,14 +60,14 @@ jobs:
           RELEASE_PLAN: ${{ inputs.plan }}
           RELEASE_SHA: ${{ inputs.sha }}
         run: |
-          started_at=$(date +%s%3N)
+          started_at=$(($(date +%s%N)/1000000))
           bun scripts/release/bundle.ts
           git update-ref "refs/heads/$RELEASE_BRANCH" "$RELEASE_SHA"
           git bundle create .release-artifacts/source.bundle "refs/heads/$RELEASE_BRANCH"
           printf '%s\n' "$RELEASE_PLAN" > .release-artifacts/release-plan.json
           cd .release-artifacts
           sha256sum release-runner.js release-launcher.sh release-sha source.bundle release-plan.json > checksums.sha256
-          finished_at=$(date +%s%3N)
+          finished_at=$(($(date +%s%N)/1000000))
           printf '| Package runner/source | %sms | exact SHA `%s` |\n' \
             "$((finished_at - started_at))" "$RELEASE_SHA" >> "$GITHUB_STEP_SUMMARY"
 
@@ -92,7 +92,7 @@ jobs:
           SSH_USER: ${{ secrets.SSH_USER }}
           VPS_HOST: ${{ secrets.VPS_HOST }}
         run: |
-          started_at=$(date +%s%3N)
+          started_at=$(($(date +%s%N)/1000000))
           remote_root="/tmp/stitchdevkit-release-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
           ssh "$SSH_USER@$VPS_HOST" "install -d -m 700 '$remote_root'"
           scp \
@@ -107,6 +107,6 @@ jobs:
             "bash '$remote_root/release-launcher.sh' --sha '$RELEASE_SHA' --transport-run-id '$GITHUB_RUN_ID' --plan-file '$remote_root/release-plan.json' --source-bundle '$remote_root/source.bundle'"
           receipt="$RUNTIME_ROOT/state/runtime/receipts/$RELEASE_SHA.json"
           ssh "$SSH_USER@$VPS_HOST" "jq -r '.stages[] | \"| \(.id) | \(.durationMs)ms | |\"' '$receipt'" >> "$GITHUB_STEP_SUMMARY"
-          finished_at=$(date +%s%3N)
+          finished_at=$(($(date +%s%N)/1000000))
           printf '| Deploy + fresh verify | %sms | verified production |\n' \
             "$((finished_at - started_at))" >> "$GITHUB_STEP_SUMMARY"

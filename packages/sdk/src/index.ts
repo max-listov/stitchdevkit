@@ -44,6 +44,19 @@ export {
   createConsumerInstallPlan,
 } from './consumer-update/install.ts';
 export {
+  formatMechanicalMigrations,
+  type RunConsumerMechanicalMigrationsInput,
+  runConsumerMechanicalMigrations,
+} from './consumer-update/mechanical-migrations.ts';
+export {
+  type ConsumerMechanicalMigration,
+  type ConsumerMechanicalMigrationId,
+  ConsumerMechanicalMigrationIdSchema,
+  ConsumerMechanicalMigrationSchema,
+  type ConsumerMechanicalMigrationStatus,
+  ConsumerMechanicalMigrationStatusSchema,
+} from './consumer-update/mechanical-migrations-schema.ts';
+export {
   readOriginHostLabel,
   readOriginIssuerNode,
 } from './consumer-update/origin-host.ts';

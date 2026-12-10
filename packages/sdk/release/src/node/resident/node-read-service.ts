@@ -16,6 +16,7 @@ import {
   type RuntimeOwnerAccess,
   runtimeOwnerService,
 } from '../../runtime/owner/owner-service.ts';
+import type { RoleControlOptions } from '../dev-stands/role-control.ts';
 import { NodeObservationAuditRecordSchema } from '../observation/audit.ts';
 import { NODE_OBSERVATION_DESCRIPTOR } from '../observation/descriptor.ts';
 import {
@@ -33,6 +34,7 @@ import { createWorktreeGit } from '../worktree/read.ts';
 import { residentDeclaredHttp } from './declared-http.ts';
 import { residentNodeObservationService } from './node-observation-service.ts';
 import { runtimeOwnerAccessFor } from './node-read-access.ts';
+import type { ResidentNodeReadHandlers } from './node-read-dispatch.ts';
 import { installedNodeReadHandlers } from './node-read-handlers.ts';
 import {
   appendResidentReadAudit,
@@ -40,10 +42,7 @@ import {
   type DeclaredIngressOutcome,
 } from './node-read-ingress.ts';
 import { listenLocalReadSocket } from './node-read-local-socket.ts';
-import {
-  createResidentNodeReadProcessor,
-  type ResidentNodeReadHandlers,
-} from './node-read-processor.ts';
+import { createResidentNodeReadProcessor } from './node-read-processor.ts';
 import { residentSocketPaths } from './node-read-sockets.ts';
 import { createResidentSocketOwnership } from './socket-ownership.ts';
 
@@ -69,6 +68,8 @@ export async function startResidentNodeReadService(
     consumerUpdateAuthority?: Parameters<
       typeof consumerUpdateResidentIntegration
     >[0]['authority'];
+    devStandSystemdUnitDir?: string | null;
+    devStandRoleOptions?: RoleControlOptions;
   } = {},
 ): Promise<{
   server: Server;
@@ -111,6 +112,12 @@ export async function startResidentNodeReadService(
     const installed = await installedNodeReadHandlers({
       profileFile: input.profileFile,
       lifetime: lifetime.signal,
+      ...(input.devStandSystemdUnitDir !== undefined
+        ? { devStandSystemdUnitDir: input.devStandSystemdUnitDir }
+        : {}),
+      ...(input.devStandRoleOptions
+        ? { devStandRoleOptions: input.devStandRoleOptions }
+        : {}),
     });
     handlers = installed.handlers;
     profile = installed.profile;

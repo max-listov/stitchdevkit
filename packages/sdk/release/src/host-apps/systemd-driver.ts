@@ -2,18 +2,22 @@ import { constants } from 'node:fs';
 import { open } from 'node:fs/promises';
 import path from 'node:path';
 import { sha256Hex } from '../../../src/canonical-json.ts';
+import { startSystemdUnit } from '../adapters/systemd-unit-start.ts';
 import {
   runStageCommand,
   STAGE_OUTPUT_MAX_BYTES,
   STAGE_QUERY_TIMEOUT_MS,
   type StageCapture,
 } from '../engine/command.ts';
+import { journalCursorOf } from '../foreign-text/journalctl.ts';
 import {
   parseProperties,
   parsePropertyRecords,
   scalarProperty,
 } from '../foreign-text/systemctl.ts';
+import { verifyInstalledNodeRuntimeLauncher } from '../runtime/node-runtime-store.ts';
 import type { HostAppsDriver, HostAppsSystemdObservation } from './driver-contract.ts';
+import { TIMER_OBSERVATION_PROPERTIES, timerObservation } from './scheduled-row.ts';
 import {
   nullableInteger,
   SYSTEMD_OBSERVATION_PROPERTIES,
@@ -23,11 +27,49 @@ import {
   systemdObservation,
 } from './systemd-observation.ts';
 
+async function verifyBootLauncher(input: {
+  unit: string;
+  executable: string;
+  launcherSha256?: string;
+}): Promise<boolean> {
+  if (input.launcherSha256 === undefined) return true;
+  // tolerates: a missing, symlinked, or tampered node runtime launcher; the boot proof is then false, the refusing answer.
+  return verifyInstalledNodeRuntimeLauncher({
+    executable: input.executable,
+    expectedSha256: input.launcherSha256,
+    subject: input.unit,
+  })
+    .then(() => true)
+    .catch(() => false);
+}
+
 export function createDefaultHostAppsDriver(
   input: { capture?: StageCapture } = {},
 ): HostAppsDriver {
   const capture = input.capture ?? runStageCommand;
   return {
+    async observeTimer(timer, options = {}) {
+      const result = await capture({
+        command: 'systemctl',
+        /* `unix`: a realtime instant as `@<seconds>`, not in the node's locale and zone. */
+        args: [
+          'show',
+          timer,
+          '--no-pager',
+          '--timestamp=unix',
+          ...TIMER_OBSERVATION_PROPERTIES.map((name) => `--property=${name}`),
+        ],
+        cwd: '/',
+        pathPolicy: 'bounded-system',
+        ...options,
+        descendants: 'terminate-after-leader',
+        timeoutMs: STAGE_QUERY_TIMEOUT_MS,
+        output: { capture: { maxBytes: STAGE_OUTPUT_MAX_BYTES }, exit: 'judge' },
+      });
+      if (result.exitCode !== 0)
+        throw new Error('systemd timer observation failed', { cause: result });
+      return timerObservation(timer, parseProperties(result.stdout));
+    },
     async observe(unit, options = {}) {
       const result = await capture({
         command: 'systemctl',
@@ -35,6 +77,7 @@ export function createDefaultHostAppsDriver(
           'show',
           unit,
           '--no-pager',
+          '--timestamp=unix',
           ...SYSTEMD_OBSERVATION_PROPERTIES.map((name) => `--property=${name}`),
         ],
         cwd: '/',
@@ -57,6 +100,7 @@ export function createDefaultHostAppsDriver(
           'show',
           ...requested,
           '--no-pager',
+          '--timestamp=unix',
           ...SYSTEMD_OBSERVATION_PROPERTIES.map((name) => `--property=${name}`),
         ],
         cwd: '/',
@@ -120,12 +164,13 @@ export function createDefaultHostAppsDriver(
         return cursor ? { status: 'gap' } : { status: 'unavailable' };
       }
       const values = result.stdout.split('\n').filter(Boolean);
-      const cursorLine = values.findLast((line) => line.startsWith('-- cursor: '));
-      const nextCursor = cursorLine?.slice('-- cursor: '.length) ?? cursor;
+      const cursorLine = values.findLast((line) => journalCursorOf(line) !== null);
+      const nextCursor =
+        (cursorLine === undefined ? null : journalCursorOf(cursorLine)) ?? cursor;
       if (!nextCursor) return { status: 'unavailable' };
       return {
         status: 'ok',
-        lines: values.filter((line) => !line.startsWith('-- cursor: ')),
+        lines: values.filter((line) => journalCursorOf(line) === null),
         cursor: nextCursor,
       };
     },
@@ -149,6 +194,8 @@ export function createDefaultHostAppsDriver(
           '--property=KillMode',
           '--property=Restart',
           '--property=RestartUSec',
+          '--property=RestartSteps',
+          '--property=RestartMaxDelayUSec',
           '--property=StartLimitIntervalUSec',
           '--property=StartLimitBurst',
           '--property=TimeoutStopUSec',
@@ -180,6 +227,9 @@ export function createDefaultHostAppsDriver(
       }
       const cpuQuota = systemdDurationUsec(scalarProperty(fields, 'CPUQuotaPerSecUSec'));
       const restartUsec = systemdDurationUsec(scalarProperty(fields, 'RestartUSec'));
+      const restartMaxDelayUsec = systemdDurationUsec(
+        scalarProperty(fields, 'RestartMaxDelayUSec'),
+      );
       const startLimitUsec = systemdDurationUsec(
         scalarProperty(fields, 'StartLimitIntervalUSec'),
       );
@@ -212,8 +262,10 @@ export function createDefaultHostAppsDriver(
           }
         }
       }
+      const launcherMatches = await verifyBootLauncher(input);
       return (
         digest === input.unitFragmentSha256 &&
+        launcherMatches &&
         systemdEffectiveBindingMatches({
           execStart: scalarProperty(fields, 'ExecStart') ?? '',
           environmentFiles: fields.get('EnvironmentFiles') ?? [],
@@ -242,22 +294,35 @@ export function createDefaultHostAppsDriver(
             startLimitIntervalMs:
               startLimitUsec === null ? null : Math.round(startLimitUsec / 1_000),
             startLimitBurst: nullableInteger(scalarProperty(fields, 'StartLimitBurst')),
+            restartSteps: nullableInteger(scalarProperty(fields, 'RestartSteps')),
+            restartMaxDelayMs:
+              restartMaxDelayUsec === null ? null : restartMaxDelayUsec / 1_000,
             policy: input.policy,
           }))
       );
     },
     async start(unit) {
-      const result = await capture({
-        command: 'systemctl',
-        args: ['start', unit],
-        cwd: '/',
-        pathPolicy: 'bounded-system',
-        timeoutMs: 300_000,
-        descendants: 'terminate-after-leader',
-        output: { capture: { maxBytes: STAGE_OUTPUT_MAX_BYTES }, exit: 'judge' },
+      /* A unit that fell into its start limit is forgotten first, as every start here does. */
+      const systemctl = async (args: readonly string[]) => {
+        const result = await capture({
+          command: 'systemctl',
+          args: [...args],
+          cwd: '/',
+          pathPolicy: 'bounded-system',
+          timeoutMs: 300_000,
+          descendants: 'terminate-after-leader',
+          output: { capture: { maxBytes: STAGE_OUTPUT_MAX_BYTES }, exit: 'judge' },
+        });
+        if (result.exitCode !== 0)
+          throw new Error('systemd start failed', { cause: result });
+        return result.stdout;
+      };
+      await startSystemdUnit(unit, {
+        query: systemctl,
+        run: async (args) => {
+          await systemctl(args);
+        },
       });
-      if (result.exitCode !== 0)
-        throw new Error('systemd start failed', { cause: result });
     },
     async probe(url, timeoutMs, options = {}) {
       try {

@@ -35,15 +35,18 @@ const range = { from: 41_000, to: 41_002 };
 
 test('competing first installs admit a whole set of claims for only one deployment', async () => {
   const root = await stateRoot();
-  const requested = ['production', 'preview'].map((environment, index) => {
+  /* Two ports in the node's range and two deployments that read two each: one set fits. */
+  const narrow = { from: range.from, to: range.from + 1 };
+  const ports = { APP_PORT: null, EDGE_PORT: null };
+  const requested = ['production', 'preview'].map((environment) => {
     const identity = deployment(environment);
     const runtimeRoot = path.join(root, environment);
-    const ports = { APP_PORT: range.from + index, EDGE_PORT: range.to };
     return bindDeploymentPlacement({
       stateRoot: root,
       identity,
       declaredRoot: runtimeRoot,
       ports,
+      range: narrow,
       approved: { runtimeRoot, ports },
     });
   });
@@ -51,7 +54,9 @@ test('competing first installs admit a whole set of claims for only one deployme
   expect(outcomes.filter((entry) => entry.status === 'fulfilled')).toHaveLength(1);
   const refusal = outcomes.find((entry) => entry.status === 'rejected');
   expect(refusal?.reason).toBeInstanceOf(Error);
-  expect(String(refusal?.reason)).toContain('deployment-install-plan-changed');
+  expect(String(refusal?.reason)).toContain(
+    `node-binding-port-unavailable: APP_PORT: range-exhausted (${narrow.from}–${narrow.to})`,
+  );
   const { deployments } = await readDeploymentRootRegistry(root);
   expect(deployments).toHaveLength(1);
   const [winner] = deployments;
@@ -64,7 +69,7 @@ test('competing first installs admit a whole set of claims for only one deployme
   ]);
 });
 
-test('first install refuses a leased or quarantined fixed port without filing partial claims', async () => {
+test('the node never issues a leased or quarantined port, and a set it cannot fill files no partial claim', async () => {
   const root = await stateRoot();
   const operationId = crypto.randomUUID();
   const lease = await acquireRuntimePortLease({
@@ -79,17 +84,20 @@ test('first install refuses a leased or quarantined fixed port without filing pa
   if (lease.status !== 'leased') throw new Error('expected runtime lease');
   const identity = deployment('production');
   const runtimeRoot = path.join(root, 'app');
-  const ports = { APP_PORT: range.to, EDGE_PORT: lease.lease.port };
+  /* The lease holds one of the two ports the range has; the deployment reads two. */
+  const narrow = { from: lease.lease.port, to: lease.lease.port + 1 };
+  const ports = { APP_PORT: null, EDGE_PORT: null };
   const bind = () =>
     bindDeploymentPlacement({
       stateRoot: root,
       identity,
       declaredRoot: runtimeRoot,
       ports,
+      range: narrow,
       approved: { runtimeRoot, ports },
     });
   const before = await readDeploymentReservations(root);
-  await expect(bind()).rejects.toThrow('held by a runtime lease');
+  await expect(bind()).rejects.toThrow('EDGE_PORT: range-exhausted');
   expect(await readDeploymentReservations(root)).toEqual(before);
   expect(
     await releaseRuntimePortLease({
@@ -99,7 +107,7 @@ test('first install refuses a leased or quarantined fixed port without filing pa
     }),
   ).toBe('released');
   const quarantined = await readDeploymentReservations(root);
-  await expect(bind()).rejects.toThrow('is quarantined');
+  await expect(bind()).rejects.toThrow('EDGE_PORT: range-exhausted');
   expect(await readDeploymentReservations(root)).toEqual(quarantined);
   expect((await readDeploymentRootRegistry(root)).deployments).toEqual([]);
 });

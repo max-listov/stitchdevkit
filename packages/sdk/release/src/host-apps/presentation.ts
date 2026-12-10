@@ -24,8 +24,21 @@ import type {
   HostAppPresentationAssetRead,
 } from './presentation-contract.ts';
 import { deploymentKey } from './row-projection.ts';
+import {
+  anchoredRegularFileFingerprint,
+  BoundedStatFingerprintCache,
+} from './stat-fingerprint-cache.ts';
 
 const PASSPORT_MAX_BYTES = 1_048_576;
+
+const presentationAssetDigestCache = new BoundedStatFingerprintCache<
+  Extract<HostAppPresentationAsset, { status: 'available' }>
+>();
+const releasePresentationCache = new BoundedStatFingerprintCache<{
+  assetPath: string | null;
+  assetFingerprint: string | null;
+  result: ReleasePresentationRead | null;
+}>();
 
 /** The presentation an active release declares, with where its picture is read from. */
 export type ReleasePresentationRead = {
@@ -61,19 +74,37 @@ export async function readHostAppDirectoryPresentationFromPassport(
   const read = { releaseSha, releaseRoot: directory, assetPath: declared.asset };
   if (declared.asset === null)
     return { ...read, presentation: { icon: declared.icon, asset: null } };
+  const assetRelPath = declared.asset;
+  const assetKey = `${directory}\0${assetRelPath}`;
+  const assetFingerprint = await anchoredRegularFileFingerprint(directory, assetRelPath, {
+    singleLink: true,
+  });
+  const cachedAsset = presentationAssetDigestCache.get(assetKey, assetFingerprint);
+  if (cachedAsset.hit) {
+    return { ...read, presentation: { icon: declared.icon, asset: cachedAsset.value } };
+  }
   const asset = await readProjectPresentationAsset({
     root: directory,
-    asset: declared.asset,
+    asset: assetRelPath,
     singleLink: true,
   })
-    .then(
-      ({ bytes, mediaType }): HostAppPresentationAsset => ({
+    .then(async ({ bytes, mediaType }): Promise<HostAppPresentationAsset> => {
+      const available: Extract<HostAppPresentationAsset, { status: 'available' }> = {
         status: 'available',
         sha256: sha256Hex(bytes),
         bytes: bytes.length,
         mediaType,
-      }),
-    )
+      };
+      if (assetFingerprint !== null) {
+        const after = await anchoredRegularFileFingerprint(directory, assetRelPath, {
+          singleLink: true,
+        });
+        if (after === assetFingerprint) {
+          presentationAssetDigestCache.set(assetKey, assetFingerprint, available);
+        }
+      }
+      return available;
+    })
     .catch(
       (error: unknown): HostAppPresentationAsset => ({
         status: 'unavailable',
@@ -89,6 +120,24 @@ export async function readHostAppReleasePresentation(
   releaseSha: string,
 ): Promise<ReleasePresentationRead | null> {
   const releaseRoot = path.join(runtimeRoot, 'releases', releaseSha);
+  const cacheKey = `${releaseRoot}\0${releaseSha}`;
+  const passportFingerprint = await anchoredRegularFileFingerprint(
+    releaseRoot,
+    RELEASE_PASSPORT_FILE,
+    { maxBytes: PASSPORT_MAX_BYTES, singleLink: true },
+  );
+  const cached = releasePresentationCache.get(cacheKey, passportFingerprint);
+  if (cached.hit) {
+    if (cached.value.assetPath === null) return cached.value.result;
+    const currentAssetFp = await anchoredRegularFileFingerprint(
+      releaseRoot,
+      cached.value.assetPath,
+      { singleLink: true },
+    );
+    if (currentAssetFp !== null && currentAssetFp === cached.value.assetFingerprint) {
+      return cached.value.result;
+    }
+  }
   let written: unknown;
   try {
     written = JSON.parse(
@@ -102,7 +151,35 @@ export async function readHostAppReleasePresentation(
     // tolerates: a release tree whose passport cannot be read shows no presentation; its identity is judged elsewhere.
     return null;
   }
-  return readHostAppDirectoryPresentationFromPassport(releaseRoot, releaseSha, written);
+  const result = await readHostAppDirectoryPresentationFromPassport(
+    releaseRoot,
+    releaseSha,
+    written,
+  );
+  if (passportFingerprint !== null) {
+    const afterPassportFp = await anchoredRegularFileFingerprint(
+      releaseRoot,
+      RELEASE_PASSPORT_FILE,
+      { maxBytes: PASSPORT_MAX_BYTES, singleLink: true },
+    );
+    if (afterPassportFp === passportFingerprint) {
+      const assetPath = result?.assetPath ?? null;
+      const assetFingerprint =
+        assetPath !== null && result?.presentation.asset?.status === 'available'
+          ? await anchoredRegularFileFingerprint(releaseRoot, assetPath, {
+              singleLink: true,
+            })
+          : null;
+      if (assetPath === null || assetFingerprint !== null) {
+        releasePresentationCache.set(cacheKey, passportFingerprint, {
+          assetPath,
+          assetFingerprint,
+          result,
+        });
+      }
+    }
+  }
+  return result;
 }
 
 const ZERO_RELEASE_SHA = '0'.repeat(40);
@@ -148,26 +225,35 @@ export async function readHostAppsPresentations(
   catalogFile: string,
 ): Promise<HostAppsPresentations> {
   const catalog = await readHostAppsCatalog(catalogFile);
+  const resolved = await Promise.all(
+    catalog.deployments.map(
+      async (deployment): Promise<[string, ReleasePresentationRead] | null> => {
+        // The configured root can be a symlink. The release directories underneath it cannot.
+        // tolerates: a deployment whose configured root cannot be opened has no readable presentation.
+        const runtimeRoot = await realpath(deployment.runtimeRoot).catch(() => null);
+        if (runtimeRoot === null) return null;
+        const inventory = await createActiveRuntimeManifestInventoryReader({
+          runtimeRoot,
+        })();
+        const key = deploymentKey(deployment.identity);
+        const active =
+          inventory.status === 'ok'
+            ? inventory.deployments.find(
+                (entry) => deploymentKey(entry.manifest.identity) === key,
+              )
+            : undefined;
+        const releaseSha =
+          active?.manifest.releaseSha ??
+          (await resolveFallbackPresentationReleaseSha(runtimeRoot, deployment.releases));
+        if (!releaseSha) return null;
+        const read = await readHostAppReleasePresentation(runtimeRoot, releaseSha);
+        return read ? [key, read] : null;
+      },
+    ),
+  );
   const presentations = new Map<string, ReleasePresentationRead>();
-  for (const deployment of catalog.deployments) {
-    // The configured root can be a symlink. The release directories underneath it cannot.
-    // tolerates: a deployment whose configured root cannot be opened has no readable presentation.
-    const runtimeRoot = await realpath(deployment.runtimeRoot).catch(() => null);
-    if (runtimeRoot === null) continue;
-    const inventory = await createActiveRuntimeManifestInventoryReader({ runtimeRoot })();
-    const key = deploymentKey(deployment.identity);
-    const active =
-      inventory.status === 'ok'
-        ? inventory.deployments.find(
-            (entry) => deploymentKey(entry.manifest.identity) === key,
-          )
-        : undefined;
-    const releaseSha =
-      active?.manifest.releaseSha ??
-      (await resolveFallbackPresentationReleaseSha(runtimeRoot, deployment.releases));
-    if (!releaseSha) continue;
-    const read = await readHostAppReleasePresentation(runtimeRoot, releaseSha);
-    if (read) presentations.set(key, read);
+  for (const entry of resolved) {
+    if (entry !== null) presentations.set(entry[0], entry[1]);
   }
   return presentations;
 }

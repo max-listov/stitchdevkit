@@ -14,6 +14,15 @@ const SHARED_SYSTEM_BIN_DIRS: ReadonlySet<string> = new Set([
   '/bin',
 ]);
 
+const BUN_BINARY_NAME_PATTERN = /^bun(?:\.exe|-[0-9A-Za-z._-]+)?$/i;
+
+/** Whether `filePath`, or the file a link at it resolves to, is named like a bun runtime. */
+export function namesBun(filePath: string): boolean {
+  if (BUN_BINARY_NAME_PATTERN.test(path.basename(filePath))) return true;
+  const target = inspectCandidateTargetSync(filePath);
+  return target !== null && BUN_BINARY_NAME_PATTERN.test(path.basename(target));
+}
+
 function isExecutableRegularFileSync(candidate: string): boolean {
   try {
     const fileStat = statSync(candidate);
@@ -137,6 +146,69 @@ function collectBareExecutableCandidates(input: {
     .map((entry) => entry.candidate);
 }
 
+/**
+ * How the host finds an executable by its bare name: every match on `PATH`, then what `which`
+ * answers, or only what an injected `which` answers. The driver that renders a role and the
+ * loader that evaluates `devkit.dev.ts` both look up through this, so they see the same files.
+ */
+export function hostExecutableLookup(input: {
+  which?: (name: string) => string | null;
+  whichAll?: (name: string) => readonly string[];
+  pathEnv?: string;
+}): {
+  which: (name: string) => string | null;
+  whichAll: (name: string) => readonly string[];
+} {
+  const which = input.which ?? ((name: string) => Bun.which(name));
+  if (input.whichAll !== undefined) return { which, whichAll: input.whichAll };
+  if (input.which !== undefined)
+    return {
+      which,
+      whichAll: (name) => {
+        const found = which(name);
+        return found !== null ? [found] : [];
+      },
+    };
+  return {
+    which,
+    whichAll: (name) => {
+      const scanned = scanPathForExecutables(name, input.pathEnv ?? Bun.env.PATH);
+      if (scanned.length > 0) return scanned;
+      const found = which(name);
+      return found !== null ? [found] : [];
+    },
+  };
+}
+
+/**
+ * Where bun is looked for, most preferred first: the one list the `devkit.dev.ts` loader and a
+ * role whose executable is `bun` both choose from, so the declaration and its unit run the same
+ * runtime. A named bun (`--bun-path`, or `bunPath` of the host defaults) is the only candidate,
+ * and one that is not an absolute path to a bun is refused rather than skipped or run as it is.
+ */
+export function rankedBunCandidates(input: {
+  bunPath?: string;
+  which: (name: string) => string | null;
+  whichAll?: (name: string) => readonly string[];
+  preferredBinDirs?: readonly string[];
+}): string[] {
+  const { bunPath } = input;
+  if (bunPath !== undefined) {
+    if (!path.isAbsolute(bunPath))
+      throw new DevStandRunnerRefusal(
+        'dev-stand-executable-unsafe',
+        `--bun-path must be an absolute path: ${bunPath}`,
+      );
+    if (!namesBun(bunPath))
+      throw new DevStandRunnerRefusal(
+        'dev-stand-executable-unsafe',
+        `--bun-path ${bunPath} does not name a bun executable; pass the path of bun itself`,
+      );
+    return [bunPath];
+  }
+  return collectBareExecutableCandidates({ ...input, declared: 'bun' });
+}
+
 function resolveExecutableCandidatesSync(input: {
   declared: string;
   canonicalRepoRoot: string;
@@ -153,14 +225,11 @@ function resolveExecutableCandidatesSync(input: {
     );
   }
   let candidates: string[];
-  if (declared === 'bun' && bunPath !== undefined) {
-    if (!path.isAbsolute(bunPath)) {
-      throw new DevStandRunnerRefusal(
-        'dev-stand-executable-unsafe',
-        `--bun-path must be an absolute path: ${bunPath}`,
-      );
-    }
-    candidates = [bunPath];
+  if (declared === 'bun') {
+    candidates = rankedBunCandidates({
+      ...input,
+      ...(bunPath !== undefined ? { bunPath } : {}),
+    });
   } else if (!declared.includes('/')) {
     candidates = collectBareExecutableCandidates(input);
   } else if (declared.startsWith('./')) {

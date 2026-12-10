@@ -1,0 +1,73 @@
+const ENVIRONMENT_NAME_RE = /^[a-z0-9][a-z0-9-]*$/;
+
+export interface ExtractedEnvironmentFlag {
+  readonly environment: string | undefined;
+  readonly args: string[];
+  readonly error?: string;
+}
+
+/**
+ * Extracts `-e <env>` or `-e=<env>` from CLI arguments for environment selection without touching
+ * `--env` or `--profile` (which stay refused by `refuseReleaseProfileOptions`).
+ */
+export function extractEnvironmentFlag(
+  args: readonly string[],
+): ExtractedEnvironmentFlag {
+  let environment: string | undefined;
+  const remaining: string[] = [];
+  for (let index = 0; index < args.length; index += 1) {
+    const arg = args[index] ?? '';
+    if (arg === '--') {
+      remaining.push(...args.slice(index));
+      break;
+    }
+    if (arg === '-e') {
+      const value = args[index + 1];
+      if (value === undefined || value.startsWith('-')) {
+        return {
+          environment: undefined,
+          args: remaining,
+          error: '-e requires an environment name (for example: -e production)',
+        };
+      }
+      if (!ENVIRONMENT_NAME_RE.test(value)) {
+        return {
+          environment: undefined,
+          args: remaining,
+          error: `invalid environment name for -e: ${JSON.stringify(value)}`,
+        };
+      }
+      if (environment !== undefined && environment !== value) {
+        return {
+          environment: undefined,
+          args: remaining,
+          error: `conflicting -e values: ${environment} and ${value}`,
+        };
+      }
+      environment = value;
+      index += 1;
+      continue;
+    }
+    if (arg.startsWith('-e=')) {
+      const value = arg.slice(3);
+      if (!ENVIRONMENT_NAME_RE.test(value)) {
+        return {
+          environment: undefined,
+          args: remaining,
+          error: `invalid environment name for -e: ${JSON.stringify(value)}`,
+        };
+      }
+      if (environment !== undefined && environment !== value) {
+        return {
+          environment: undefined,
+          args: remaining,
+          error: `conflicting -e values: ${environment} and ${value}`,
+        };
+      }
+      environment = value;
+      continue;
+    }
+    remaining.push(arg);
+  }
+  return { environment, args: remaining };
+}

@@ -5,7 +5,6 @@ import {
   partitionReleaseGates,
   resolveReleaseGateBatches,
 } from '../src/contract/commands.ts';
-import { defineReleaseProject } from '../src/contract/project.ts';
 import { createReleaseLayout, getActiveReleaseSha } from '../src/engine/layout.ts';
 import { readReleaseMetadata } from '../src/engine/metadata.ts';
 import { ReleaseOptionsSchema } from '../src/engine/options-schema.ts';
@@ -14,6 +13,7 @@ import { runRelease } from '../src/engine/release.ts';
 import { candidateGateStateRoot } from '../src/engine/release-binding.ts';
 import { ComponentReleasePlanSchema } from '../src/plan/component-plan-contract.ts';
 import { runReleaseGateBatches } from '../src/plan/gate-execution.ts';
+import { boundReleaseProject } from './fixtures/bound-release-project.ts';
 import { createReleaseFixture, type ReleaseFixture } from './project-fixture.ts';
 
 /**
@@ -47,7 +47,7 @@ describe('a gate that reads the database runs once there is one', () => {
         `await Bun.write(${JSON.stringify(journal)}, (await Bun.file(${JSON.stringify(journal)}).text().catch(() => '')) + ${JSON.stringify(`${name}\n`)})`,
       ],
     });
-    return defineReleaseProject({
+    return boundReleaseProject({
       ...fixture.project,
       componentCommands: {
         gates: {
@@ -137,7 +137,7 @@ describe('a gate that reads the database runs once there is one', () => {
         `require('node:fs').appendFileSync(${JSON.stringify(seen)}, ${JSON.stringify(`${name} `)} + process.env.DEVKIT_RELEASE_STATE_ROOT + '\\n');${extra}`,
       ],
     });
-    const project = defineReleaseProject({
+    const project = boundReleaseProject({
       ...fixture.project,
       componentCommands: {
         gates: {
@@ -217,7 +217,7 @@ describe('a gate that reads the database runs once there is one', () => {
       const options = ReleaseOptionsSchema.parse({
         ...fixture.options,
         plan: { ...plan, databaseImpact: true },
-        project: defineReleaseProject({
+        project: boundReleaseProject({
           ...base,
           database: {
             ...base.database,
@@ -283,7 +283,7 @@ describe('a gate that reads the database runs once there is one', () => {
     const options = ReleaseOptionsSchema.parse({
       ...fixture.options,
       plan,
-      project: defineReleaseProject({
+      project: boundReleaseProject({
         ...base,
         componentCommands: {
           ...base.componentCommands,
@@ -338,7 +338,7 @@ describe('a gate that reads the database runs once there is one', () => {
         ReleaseOptionsSchema.parse({
           ...fixture.options,
           command: 'bootstrap',
-          project: defineReleaseProject({
+          project: boundReleaseProject({
             ...base,
             componentCommands: {
               gates: {

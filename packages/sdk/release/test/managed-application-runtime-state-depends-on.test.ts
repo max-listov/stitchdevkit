@@ -1,7 +1,6 @@
 import { beforeAll, describe, expect, test } from 'bun:test';
 import type { z } from 'zod';
 import {
-  createSystemdTargetBindingHandoff,
   DEFAULT_MANAGED_LOG_LIFECYCLE,
   type ManagedLogLifecycle,
   ManagedLogLifecycleSchema,
@@ -13,10 +12,12 @@ import {
   resolveApplicationRoles,
 } from '../src/managed-application/application-role.ts';
 import { applicationRoleRefusals } from '../src/managed-application/application-role-validation.ts';
-import { defineManagedApplicationRelease } from '../src/managed-application/managed-application-release.ts';
+import { trafficSwitchCheck } from '../src/managed-application/managed-application-first-host-switch.ts';
 import { ManagedApplicationReleaseDeclarationSchema } from '../src/managed-application/managed-application-release-schema.ts';
 import { createRuntimeGeneration } from '../src/runtime/generation.ts';
 import { createRevisionBoundSystemdUnit } from '../src/supervisor/systemd-boot-binding.ts';
+import type { NodeTrafficSwitchAnswer } from '../src/traffic-switch/node-answer.ts';
+import { boundManagedApplicationRelease } from './fixtures/bound-release-project.ts';
 import { createReleaseFixture } from './project-fixture.ts';
 
 type DeclarationInput = z.input<typeof ManagedApplicationReleaseDeclarationSchema>;
@@ -41,32 +42,11 @@ function systemdDeclaration(overrides: Partial<DeclarationInput> = {}): Declarat
     scripts: { check: 'check', test: 'test', lifecycle: 'lifecycle', build: 'build' },
     resourceBudget: { memoryMb: 256, cpuPercent: 50 },
     runtime: {
-      mode: 'systemd',
-      runtimeRoot: '/srv/shop',
-      environmentFile: '/etc/shop.env',
       unit: 'shop.service',
       launcher: '/usr/bin/bun',
       user: 'shop',
       group: 'shop',
       probe: httpProbe(3_000),
-    },
-    ...overrides,
-  };
-}
-
-function pm2Declaration(overrides: Partial<DeclarationInput> = {}): DeclarationInput {
-  return {
-    id: 'shop',
-    entrypoint: '.next/server.js',
-    inputs: ['src/**'],
-    databaseInputs: ['migrations/**'],
-    outputs: ['.next'],
-    scripts: { check: 'check', test: 'test', lifecycle: 'lifecycle', build: 'build' },
-    resourceBudget: { memoryMb: 256, cpuPercent: 50 },
-    runtime: {
-      mode: 'pm2',
-      runtimeRoot: '/srv/shop',
-      environmentFile: '/etc/shop.env',
     },
     ...overrides,
   };
@@ -87,8 +67,8 @@ function baseProject() {
 }
 
 describe('managed application runtimeStatePaths and role dependsOn', () => {
-  test('accepts single-role runtimeStatePaths on systemd and pm2 and preserves passport shape', () => {
-    const systemdRelease = defineManagedApplicationRelease({
+  test('accepts single-role runtimeStatePaths on systemd and preserves passport shape', () => {
+    const systemdRelease = boundManagedApplicationRelease({
       application: systemdDeclaration({
         runtimeStatePaths: ['.next/cache', '.next/server/route-cache'],
       }),
@@ -104,18 +84,6 @@ describe('managed application runtimeStatePaths and role dependsOn', () => {
         systemdRelease.project.managedApplicationRuntime,
       ).success,
     ).toBe(true);
-
-    const pm2Release = defineManagedApplicationRelease({
-      application: pm2Declaration({
-        runtimeStatePaths: ['.next/cache', '.next/cache-v2'],
-      }),
-      project: baseProject(),
-      readiness: { verify: async () => undefined },
-    });
-    expect(pm2Release.project.processes[0]?.runtimeStatePaths).toEqual([
-      '.next/cache',
-      '.next/cache-v2',
-    ]);
   });
 
   test('resolves multi-role runtimeStatePaths and dependsOn through actual process names and prefix', () => {
@@ -123,13 +91,14 @@ describe('managed application runtimeStatePaths and role dependsOn', () => {
       {
         id: 'api',
         entrypoint: '.next/api.js',
-        processName: 'custom-api',
+        unit: 'shop-api.service',
         portEnvironmentName: 'API_PORT',
         readiness: httpProbe(3_001),
       },
       {
         id: 'web',
         entrypoint: '.next/web.js',
+        unit: 'shop-web.service',
         portEnvironmentName: 'WEB_PORT',
         readiness: httpProbe(3_000),
         runtimeStatePaths: ['.next/cache'],
@@ -138,21 +107,23 @@ describe('managed application runtimeStatePaths and role dependsOn', () => {
       {
         id: 'worker',
         entrypoint: '.next/worker.js',
+        unit: 'shop-worker.service',
+        readiness: { kind: 'application-state', timeoutMs: 5_000 },
         runtimeStatePaths: ['.next/worker-cache'],
         dependsOn: ['api'],
       },
     ];
-    const release = defineManagedApplicationRelease({
-      application: pm2Declaration({ roles }),
+    const release = boundManagedApplicationRelease({
+      application: systemdDeclaration({ roles }),
       project: baseProject(),
     });
     const byName = new Map(release.project.processes.map((entry) => [entry.name, entry]));
-    expect(byName.get('custom-api')?.runtimeStatePaths).toEqual([]);
-    expect('dependsOn' in (byName.get('custom-api') ?? {})).toBe(false);
+    expect(byName.get('shop-api')?.runtimeStatePaths).toEqual([]);
+    expect('dependsOn' in (byName.get('shop-api') ?? {})).toBe(false);
     expect(byName.get('shop-web')?.runtimeStatePaths).toEqual(['.next/cache']);
-    expect(byName.get('shop-web')?.dependsOn).toEqual(['custom-api']);
+    expect(byName.get('shop-web')?.dependsOn).toEqual(['shop-api']);
     expect(byName.get('shop-worker')?.runtimeStatePaths).toEqual(['.next/worker-cache']);
-    expect(byName.get('shop-worker')?.dependsOn).toEqual(['custom-api']);
+    expect(byName.get('shop-worker')?.dependsOn).toEqual(['shop-api']);
 
     const stagedRoles = resolveApplicationRoles({
       applicationId: 'shop',
@@ -161,11 +132,7 @@ describe('managed application runtimeStatePaths and role dependsOn', () => {
       observation: { deploymentId: 'primary', environment: 'staging' },
       roles: [
         { id: 'api', entrypoint: '.next/api.js' },
-        {
-          id: 'proxy',
-          entrypoint: '.next/proxy.js',
-          processName: 'shop-staging-custom-proxy',
-        },
+        { id: 'proxy', entrypoint: '.next/proxy.js' },
         {
           id: 'web',
           entrypoint: '.next/web.js',
@@ -177,7 +144,7 @@ describe('managed application runtimeStatePaths and role dependsOn', () => {
     const stagedWeb = stagedRoles.find((role) => role.id === 'web');
     expect(stagedWeb?.dependsOnProcessNames).toEqual([
       'shop-staging-api',
-      'shop-staging-custom-proxy',
+      'shop-staging-proxy',
     ]);
     expect(stagedWeb?.runtimeStatePaths).toEqual(['.next/cache']);
   });
@@ -188,22 +155,24 @@ describe('managed application runtimeStatePaths and role dependsOn', () => {
       {
         id: 'api',
         entrypoint: '.next/api.js',
+        unit: 'shop-api.service',
         portEnvironmentName: 'API_PORT',
         readiness: httpProbe(3_001),
       },
       {
         id: 'web',
         entrypoint: '.next/web.js',
+        unit: 'shop-web.service',
         portEnvironmentName: 'WEB_PORT',
         readiness: httpProbe(3_000),
       },
     ];
-    const withoutDependsOn = defineManagedApplicationRelease({
-      application: pm2Declaration({ roles: baseRoles }),
+    const withoutDependsOn = boundManagedApplicationRelease({
+      application: systemdDeclaration({ roles: baseRoles }),
       project: baseProject(),
     });
-    const withEmptyDependsOn = defineManagedApplicationRelease({
-      application: pm2Declaration({
+    const withEmptyDependsOn = boundManagedApplicationRelease({
+      application: systemdDeclaration({
         roles: baseRoles.map((role) => ({
           ...role,
           dependsOn: [],
@@ -212,7 +181,7 @@ describe('managed application runtimeStatePaths and role dependsOn', () => {
       }),
       project: baseProject(),
     });
-    const contextOf = (release: ReturnType<typeof defineManagedApplicationRelease>) => ({
+    const contextOf = (release: ReturnType<typeof boundManagedApplicationRelease>) => ({
       project: release.project,
       sha: shared?.sha ?? 'a'.repeat(40),
       releaseRoot: '/srv/shop/releases/a',
@@ -297,7 +266,6 @@ describe('managed application runtimeStatePaths and role dependsOn', () => {
     /* Cross-role duplicate, overlap and entrypoint collision are also refused. */
     const crossRoleRefusals = applicationRoleRefusals({
       outputs: ['.next'],
-      supervision: 'pm2',
       routeTargetIds: [],
       roles: [
         {
@@ -332,9 +300,6 @@ describe('managed application runtimeStatePaths and role dependsOn', () => {
       systemdDeclaration({
         runtimeStatePaths: ['.next/cache'],
         runtime: {
-          mode: 'systemd',
-          runtimeRoot: '/srv/shop',
-          environmentFile: '/etc/shop.env',
           unit: 'shop.service',
           launcher: '/usr/bin/bun',
           user: 'shop',
@@ -371,9 +336,6 @@ describe('managed application runtimeStatePaths and role dependsOn', () => {
           },
         ],
         runtime: {
-          mode: 'systemd',
-          runtimeRoot: '/srv/shop',
-          environmentFile: '/etc/shop.env',
           unit: 'shop.service',
           launcher: '/usr/bin/bun',
           user: 'shop',
@@ -483,24 +445,8 @@ describe('managed application runtimeStatePaths and role dependsOn', () => {
     ).toBe(false);
   });
 
-  test('wires multi-role systemd defineManagedApplicationRelease with runtimeStatePaths, dependsOn (After=), and optional systemdTargetBindingHandoff (refusing pm2)', () => {
-    const handoff = createSystemdTargetBindingHandoff({
-      async startCandidate() {},
-      async inspectCandidate() {
-        return {};
-      },
-      async assertCandidateReady() {},
-      async switchTrafficToCandidate() {},
-      async observeTraffic() {
-        return 'previous';
-      },
-      async assertServing() {},
-      async assertFinalReady() {},
-      async switchTrafficToFinal() {},
-      async restoreTraffic() {},
-      async cleanupCandidate() {},
-    });
-    const managed = defineManagedApplicationRelease({
+  test('wires multi-role systemd defineManagedApplicationRelease with runtimeStatePaths and dependsOn (After=)', () => {
+    const managed = boundManagedApplicationRelease({
       application: systemdDeclaration({
         roles: [
           {
@@ -522,11 +468,7 @@ describe('managed application runtimeStatePaths and role dependsOn', () => {
         ],
       }),
       project: baseProject(),
-      systemdTargetBindingHandoff: handoff,
     });
-    expect(managed.project.processSupervisor.capabilities?.targetBindingHandoff).toBe(
-      true,
-    );
     expect(
       managed.project.processes.find((p) => p.name === 'shop-web')?.dependsOn,
     ).toEqual(['shop-api']);
@@ -545,14 +487,87 @@ describe('managed application runtimeStatePaths and role dependsOn', () => {
       });
       expect(unit?.contents).toContain('After=shop-api.service');
     }
+  });
+});
 
-    /* Negative control: systemdTargetBindingHandoff is refused under pm2 runtime mode. */
-    expect(() =>
-      defineManagedApplicationRelease({
-        application: pm2Declaration(),
+describe('a managed systemd application with routes', () => {
+  test('wires traffic switching automatically on every systemd supervisor, and an unrouted project places no standby ports or switch upstreams', async () => {
+    const release = (routes: boolean) =>
+      boundManagedApplicationRelease({
+        application: systemdDeclaration(
+          routes ? { routes: [{ id: 'site', targetId: 'shop' }] } : {},
+        ),
         project: baseProject(),
-        systemdTargetBindingHandoff: handoff,
+      });
+    const routed = release(true);
+    expect(routed.project.processSupervisor.capabilities).toEqual({
+      targetBindingHandoff: true,
+    });
+    expect(routed.project.processSupervisor.preflightTargetBindingHandoff).toBeFunction();
+    expect(routed.project.processSupervisor.placesStandbyPorts).toBeFunction();
+    expect(routed.project.processSupervisor.routeUpstreams).toBeFunction();
+
+    const unrouted = release(false);
+    expect(unrouted.project.processSupervisor.capabilities).toEqual({
+      targetBindingHandoff: true,
+    });
+    expect(
+      await unrouted.project.processSupervisor.placesStandbyPorts?.(unrouted.project),
+    ).toBe(false);
+    expect(
+      await unrouted.project.processSupervisor.routeUpstreams?.({
+        project: unrouted.project,
+        sha: 'a'.repeat(40),
+        releaseRoot: '/tmp/unrouted',
+        currentLink: '/tmp/unrouted/current',
+        stateRoot: '/tmp/unrouted/state',
       }),
-    ).toThrow('systemdTargetBindingHandoff cannot be used with pm2 runtime mode');
+    ).toBeNull();
+  });
+});
+
+describe('the first host of a routed systemd application', () => {
+  const release = (zeroDowntime: boolean, routes = true) =>
+    boundManagedApplicationRelease({
+      application: systemdDeclaration(
+        routes ? { routes: [{ id: 'site', targetId: 'shop' }] } : {},
+      ),
+      project: {
+        ...baseProject(),
+        processActivation: {
+          targetBindingStrategy: zeroDowntime ? 'zero-downtime' : 'disruptive',
+        },
+      },
+    });
+  const answering = async (): Promise<NodeTrafficSwitchAnswer> => ({
+    status: 'answering',
+    listen: '127.0.0.1:39283',
+    version: '1.0.0',
+    services: [],
+  });
+
+  test('is told what the node switch means for its release', async () => {
+    const undeclared = async (): Promise<NodeTrafficSwitchAnswer> => ({
+      status: 'undeclared',
+    });
+    const silent = async (): Promise<NodeTrafficSwitchAnswer> => ({
+      status: 'silent',
+      detail: 'no socket',
+    });
+    expect(await trafficSwitchCheck(release(true), answering)).toMatchObject({
+      id: 'traffic-switch',
+      status: 'ready',
+    });
+    expect(await trafficSwitchCheck(release(true), undeclared)).toMatchObject({
+      status: 'missing',
+      remediation: expect.stringContaining('devkit update'),
+    });
+    expect(await trafficSwitchCheck(release(false), undeclared)).toMatchObject({
+      status: 'ready',
+    });
+    expect(await trafficSwitchCheck(release(false), silent)).toMatchObject({
+      status: 'conflicting',
+    });
+    expect(await trafficSwitchCheck(release(true, false), answering)).toBeNull();
   });
 });

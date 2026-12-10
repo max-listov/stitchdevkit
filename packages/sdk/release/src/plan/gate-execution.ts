@@ -7,8 +7,8 @@ import {
   partitionReleaseGatesByExecution,
   resolveReleaseGateBatches,
 } from '../contract/commands.ts';
-import type { ReleaseProject } from '../contract/project.ts';
-import { ReleaseProjectSchema } from '../contract/project-validation.ts';
+import { type RepositoryReleaseProject, repositoryHalf } from '../contract/project.ts';
+import { RepositoryReleaseProjectSchema } from '../contract/project-validation.ts';
 import {
   type ProjectRetiredHandoffTarget,
   withProjectRetiredHandoff,
@@ -56,7 +56,7 @@ const ENGINE_ISSUED = new WeakSet<ExecutedGateEvidence>();
 /** Capture the declaration that will execute; caller mutation never changes issued proof. */
 function captureGateInputs<
   T extends {
-    project: ReleaseProject;
+    project: RepositoryReleaseProject;
     plan?: ComponentReleasePlan | null;
     env?: Record<string, string | undefined>;
     alreadyExecuted?: readonly ExecutedCommandWitness[];
@@ -77,7 +77,7 @@ function captureGateInputs<
       : input.retiredDeploymentHandoff;
   return {
     ...input,
-    project: ReleaseProjectSchema.parse(input.project),
+    project: RepositoryReleaseProjectSchema.parse(repositoryHalf(input.project)),
     ...(input.plan ? { plan: ComponentReleasePlanSchema.parse(input.plan) } : {}),
     ...(input.env ? { env: { ...input.env } } : {}),
     ...(input.alreadyExecuted ? { alreadyExecuted: [...input.alreadyExecuted] } : {}),
@@ -87,14 +87,14 @@ function captureGateInputs<
   };
 }
 
-export function releaseGateDeclarationDigest(project: ReleaseProject): string {
+export function releaseGateDeclarationDigest(project: RepositoryReleaseProject): string {
   return canonicalDigest(project.componentCommands?.gates ?? project.commands.gates);
 }
 
 async function seal(
   gates: readonly string[],
   projectRoot: string,
-  project: ReleaseProject,
+  project: RepositoryReleaseProject,
   plan: ComponentReleasePlan | null | undefined,
 ): Promise<ExecutedGateEvidence> {
   const names = plan ? Object.freeze([...new Set(plan.outputs)].sort()) : null;
@@ -169,7 +169,7 @@ export async function executeEveryReleaseGate(
 }
 
 export async function runReleaseGateBatches(input: {
-  project: ReleaseProject;
+  project: RepositoryReleaseProject;
   projectRoot: string;
   plan?: ComponentReleasePlan | null;
   env?: Record<string, string | undefined>;
@@ -262,11 +262,13 @@ export async function runReleaseGateBatches(input: {
  * the `project-gate` sentinel.
  */
 export async function runEveryReleaseGate(input: {
-  project: ReleaseProject;
+  project: RepositoryReleaseProject;
   projectRoot: string;
   env?: Record<string, string | undefined>;
   excludedGates?: readonly string[];
   executing?: 'source' | 'target';
+  /** Gates of the other half that already passed on this tree, which the selected ones may need. */
+  completedGates?: readonly string[];
   disableBunAutoInstall?: boolean;
   signal?: AbortSignal;
   retiredDeploymentHandoff?: ProjectRetiredHandoffTarget;
@@ -290,17 +292,29 @@ export async function runEveryReleaseGate(input: {
     )
       selectedDefinitions[id] = definition;
   }
+  const completed = new Set(input.completedGates ?? []);
   for (const [id, definition] of Object.entries(selectedDefinitions)) {
     for (const dependency of definition.dependsOn) {
-      if (!selectedDefinitions[dependency])
+      if (!selectedDefinitions[dependency] && !completed.has(dependency))
         throw new Error(
           `Gate ${id} requires completed prerequisite ${dependency} from another phase`,
         );
     }
   }
+  /* A completed prerequisite of the other half orders nothing here: it already passed. */
   const idBatches = batchReleaseGates(
     Object.keys(selectedDefinitions),
-    selectedDefinitions,
+    Object.fromEntries(
+      Object.entries(selectedDefinitions).map(([id, definition]) => [
+        id,
+        {
+          ...definition,
+          dependsOn: definition.dependsOn.filter(
+            (dependency) => !completed.has(dependency),
+          ),
+        },
+      ]),
+    ),
   );
   input.signal?.throwIfAborted();
   if (idBatches.length === 0) return [];

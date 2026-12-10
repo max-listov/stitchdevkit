@@ -4,8 +4,8 @@ import path from 'node:path';
 import { z } from 'zod';
 import { ReleaseProbePhaseSchema } from '../src/contract/probe-phase.ts';
 import { ReleaseVerificationSchema } from '../src/engine/evidence-schema.ts';
-import { defineReleaseProject } from '../src/index.ts';
 import { planComponentRelease } from '../src/plan/component-plan.ts';
+import { boundReleaseProject } from './fixtures/bound-release-project.ts';
 import {
   MaintenanceFixtureConfigurationSchema,
   MaintenanceFixtureStateSchema,
@@ -206,16 +206,16 @@ describe('native maintenance public verification', () => {
       verify,
     };
     expect(() =>
-      defineReleaseProject({ ...f.project, probes: [local, publicProbe] }),
+      boundReleaseProject({ ...f.project, probes: [local, publicProbe] }),
     ).not.toThrow();
     expect(() =>
-      defineReleaseProject({
+      boundReleaseProject({
         ...f.project,
         probes: [{ ...local, dependsOn: ['public'] }, publicProbe],
       }),
     ).toThrow('crosses phases');
     expect(() =>
-      defineReleaseProject({
+      boundReleaseProject({
         ...f.project,
         probes: [local, { ...publicProbe, dependsOn: ['public'] }],
       }),

@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
-import { defineReleaseProject } from '../src/contract/project.ts';
 import { readIssuedNodePorts } from '../src/engine/node-binding.ts';
+import { boundReleaseProject } from './fixtures/bound-release-project.ts';
 import { reserveFixtureDeploymentPort } from './fixtures/deployment-reservation.ts';
 import { createReleaseFixture } from './project-fixture.ts';
 
@@ -10,7 +10,7 @@ const tempRoot = temporaryRoots();
 test('a verification reads the ports this node issued the deployment, and only its own', async () => {
   const fixture = await createReleaseFixture();
   const nodeStateRoot = await tempRoot('issued-ports-');
-  const project = defineReleaseProject({
+  const project = boundReleaseProject({
     ...fixture.project,
     observation: { enabled: true, deploymentId: 'primary', environment: 'production' },
     environmentNames: { required: [], ports: ['FIXTURE_PORT'], database: [] },

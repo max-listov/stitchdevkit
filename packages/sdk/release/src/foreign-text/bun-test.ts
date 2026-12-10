@@ -5,6 +5,12 @@
  * escape sequences, reads the final summary block (default or `--dots` output), and detects
  * `--shard=i/N: running M/K test file(s)` plus empty-suite notices so callers decide shard
  * verdicts structurally instead of matching foreign CLI prose elsewhere.
+ *
+ * Bun words the empty-suite notice two ways, chosen by whether it believes an AI agent runs it
+ * (`AGENT=1`, or `CLAUDECODE` set without `AGENT`): `No tests found!` and `The following filters did
+ * not match any test files:` for a person; `error: 0 test files matching … in --cwd="…"` and
+ * `The following filters did not match any test files in --cwd="…":` for an agent. Both are the
+ * same fact, so a run started by an agent and one started by a person reach the same verdict.
  */
 
 import { stripVTControlCharacters } from 'node:util';
@@ -26,7 +32,7 @@ const SHARD_HEADER_PATTERN =
 const SUMMARY_RAN_PATTERN =
   /^Ran\s+\d+\s+tests?\s+across\s+(\d+)\s+files?\.(?:\s+\[[^\]]+\])?$/u;
 const NO_TESTS_FOUND_PATTERN =
-  /^(?:No tests found!|The following filters did not match any test files:)$/u;
+  /^(?:No tests found!|The following filters did not match any test files(?: in --cwd=".*")?:|error: 0 test files matching \S+ in --cwd=".*")$/u;
 
 const PASS_PATTERN = /^(\d+)\s+pass$/u;
 const FAIL_PATTERN = /^(\d+)\s+fail$/u;

@@ -9,6 +9,7 @@ import {
   ResidentNodeReadRequestSchema,
 } from './node-read-request.ts';
 import { expandHostAppsSnapshot } from './node-read-snapshot-encoding.ts';
+import { liftHostAppsSnapshotResponse } from './node-read-snapshot-version.ts';
 import { readResidentNodeFrame } from './node-read-transport.ts';
 
 export async function callResidentNodeRead(
@@ -28,7 +29,9 @@ export async function callResidentNodeRead(
     signal: input.signal,
   });
   const response = ResidentNodeReadResponseSchema.parse(
-    await expandHostAppsSnapshot(raw, request, input.signal),
+    liftHostAppsSnapshotResponse(
+      await expandHostAppsSnapshot(raw, request, input.signal),
+    ),
   );
   if (response.requestId !== request.requestId) {
     throw new Error('resident-node-read-response-id-mismatch');
@@ -51,6 +54,7 @@ export function residentNodeReadRequest(
     | { operation: 'node-targets-read' }
     | { operation: 'node-execution-capability-read' }
     | { operation: 'node-dev-stands-read' }
+    | { operation: 'node-traffic-switch-read' }
     | {
         operation: 'node-release-observation-read';
         after: string | null;

@@ -4,7 +4,13 @@ import {
   type ScopedContractDef,
 } from 'stitchkit/contract';
 import { z } from 'zod';
+import { NODE_TRAFFIC_SWITCH_READ } from '../../traffic-switch/node-report.ts';
 import { NODE_DEV_STANDS_READ } from '../dev-stands/contract.ts';
+import { NODE_EVENTS_READ, NodeEventsReadInputSchema } from '../events/contract.ts';
+import {
+  NODE_TARGET_LOG_READ,
+  NodeTargetLogReadInputBaseSchema,
+} from '../logs/contract.ts';
 import { NodeTargetsReadInputSchema } from '../read/identity-lineage-contract.ts';
 import {
   HostAppFailureEventCursorSchema,
@@ -23,6 +29,7 @@ import {
   HostAppsSnapshotReadFields,
   KnownRevisionSchema,
 } from '../resident/node-read-request.ts';
+import { NODE_SNAPSHOT_READ, NodeSnapshotReadInputSchema } from '../snapshot/contract.ts';
 import { WorktreeFrameSchema } from '../worktree/observer.ts';
 import {
   NODE_OBSERVATION_MAX_REQUEST_BYTES,
@@ -37,6 +44,9 @@ const ResponseSchema: z.ZodType<ResidentNodeReadWireResponse> =
   ResidentNodeReadWireResponseSchema;
 
 const RequestIdentitySchema = z.strictObject({ requestId: z.uuid() });
+const NodePortsReadInputSchema = RequestIdentitySchema.extend({
+  portMapSchema: z.literal('node-port-map/v2').optional(),
+}).strict();
 const NodeTargetsReadRequestSchema = RequestIdentitySchema.extend(
   NodeTargetsReadInputSchema.shape,
 ).strict();
@@ -73,6 +83,22 @@ const NodeReleaseLogReadRequestSchema = RequestIdentitySchema.extend(
 const NodeReleaseLiveLogReadRequestSchema = RequestIdentitySchema.extend(
   NodeReleaseLiveLogReadInputSchema.shape,
 ).strict();
+/*
+ * The three node-contract reads tolerate unknown future fields at the transport edge so the
+ * processor can strip and echo them back in `ignoredFields` without breaking forward evolution.
+ */
+const NodeSnapshotReadWireInputSchema = z.looseObject({
+  requestId: z.uuid(),
+  ...NodeSnapshotReadInputSchema.shape,
+});
+const NodeEventsReadWireInputSchema = z.looseObject({
+  requestId: z.uuid(),
+  ...NodeEventsReadInputSchema.shape,
+});
+const NodeTargetLogReadWireInputSchema = z.looseObject({
+  requestId: z.uuid(),
+  ...NodeTargetLogReadInputBaseSchema.shape,
+});
 
 /**
  * What a subscriber names, and what it deliberately cannot.
@@ -115,14 +141,18 @@ type ObservationEndpoints = {
   >;
   'node-plane-read': ReadEndpoint<typeof ConditionalReadInputSchema>;
   'node-release-receipt-read': ReadEndpoint<typeof NodeReleaseReceiptReadRequestSchema>;
-  'node-ports-read': ReadEndpoint<typeof RequestIdentitySchema>;
+  'node-ports-read': ReadEndpoint<typeof NodePortsReadInputSchema>;
   'node-routes-read': ReadEndpoint<typeof RequestIdentitySchema>;
   'node-databases-read': ReadEndpoint<typeof RequestIdentitySchema>;
   'node-publications-read': ReadEndpoint<typeof RequestIdentitySchema>;
   'node-execution-capability-read': ReadEndpoint<typeof RequestIdentitySchema>;
   [NODE_DEV_STANDS_READ]: ReadEndpoint<typeof RequestIdentitySchema>;
+  [NODE_TRAFFIC_SWITCH_READ]: ReadEndpoint<typeof RequestIdentitySchema>;
   'node-release-log-read': ReadEndpoint<typeof NodeReleaseLogReadRequestSchema>;
   'node-release-live-log-read': ReadEndpoint<typeof NodeReleaseLiveLogReadRequestSchema>;
+  [NODE_SNAPSHOT_READ]: ReadEndpoint<typeof NodeSnapshotReadWireInputSchema>;
+  [NODE_EVENTS_READ]: ReadEndpoint<typeof NodeEventsReadWireInputSchema>;
+  [NODE_TARGET_LOG_READ]: ReadEndpoint<typeof NodeTargetLogReadWireInputSchema>;
   'worktree-observe': EndpointDef & {
     method: 'POST';
     effect: 'read';
@@ -208,7 +238,7 @@ export const nodeObservationContract: ScopedContractDef<
       effect: 'read',
       path: '/node-ports-read',
       desc: 'Read the owner node port reservations and what is free',
-      input: RequestIdentitySchema,
+      input: NodePortsReadInputSchema,
       output: ResponseSchema,
       maxJsonBodyBytes: NODE_OBSERVATION_MAX_REQUEST_BYTES,
       timeout: NODE_OBSERVATION_TIMEOUT_MS,
@@ -263,6 +293,16 @@ export const nodeObservationContract: ScopedContractDef<
       maxJsonBodyBytes: NODE_OBSERVATION_MAX_REQUEST_BYTES,
       timeout: NODE_OBSERVATION_TIMEOUT_MS,
     },
+    [NODE_TRAFFIC_SWITCH_READ]: {
+      method: 'POST',
+      effect: 'read',
+      path: '/node-traffic-switch-read',
+      desc: 'Read the owner node traffic switch: its installation, service, answer and every route through it',
+      input: RequestIdentitySchema,
+      output: ResponseSchema,
+      maxJsonBodyBytes: NODE_OBSERVATION_MAX_REQUEST_BYTES,
+      timeout: NODE_OBSERVATION_TIMEOUT_MS,
+    },
     'worktree-observe': {
       method: 'POST',
       effect: 'read',
@@ -295,6 +335,36 @@ export const nodeObservationContract: ScopedContractDef<
       path: '/node-release-live-log-read',
       desc: 'Read a bounded slice of a live owner release attempt log by reference',
       input: NodeReleaseLiveLogReadRequestSchema,
+      output: ResponseSchema,
+      maxJsonBodyBytes: NODE_OBSERVATION_MAX_REQUEST_BYTES,
+      timeout: NODE_OBSERVATION_TIMEOUT_MS,
+    },
+    [NODE_SNAPSHOT_READ]: {
+      method: 'POST',
+      effect: 'read',
+      path: '/node-snapshot-read',
+      desc: 'Read the unified multi-section node observation snapshot with section-level revisions and fault isolation',
+      input: NodeSnapshotReadWireInputSchema,
+      output: ResponseSchema,
+      maxJsonBodyBytes: NODE_OBSERVATION_MAX_REQUEST_BYTES,
+      timeout: NODE_OBSERVATION_TIMEOUT_MS,
+    },
+    [NODE_EVENTS_READ]: {
+      method: 'POST',
+      effect: 'read',
+      path: '/node-events-read',
+      desc: 'Read or long-poll the node-wide event stream by stateless cursor',
+      input: NodeEventsReadWireInputSchema,
+      output: ResponseSchema,
+      maxJsonBodyBytes: NODE_OBSERVATION_MAX_REQUEST_BYTES,
+      timeout: NODE_OBSERVATION_TIMEOUT_MS,
+    },
+    [NODE_TARGET_LOG_READ]: {
+      method: 'POST',
+      effect: 'read',
+      path: '/node-target-log-read',
+      desc: 'Read declared target journald logs by stateless cursor',
+      input: NodeTargetLogReadWireInputSchema,
       output: ResponseSchema,
       maxJsonBodyBytes: NODE_OBSERVATION_MAX_REQUEST_BYTES,
       timeout: NODE_OBSERVATION_TIMEOUT_MS,

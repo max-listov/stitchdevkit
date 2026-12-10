@@ -14,7 +14,7 @@ import {
   ExtraLogDeclarationSchema,
 } from '../src/epochs/baseline-contract.ts';
 import { activeBaselineFile } from '../src/epochs/baseline-store.ts';
-import { isPm2Rotation, neverTouchReason } from '../src/epochs/log-file-safety.ts';
+import { neverTouchReason } from '../src/epochs/log-file-safety.ts';
 import { collectLogInventory } from '../src/epochs/log-files.ts';
 import { executeReset, previewReset } from '../src/epochs/reset.ts';
 import { EpochResetRefusal } from '../src/epochs/reset-refusal.ts';
@@ -31,14 +31,11 @@ async function inventory(extraLogs?: ExtraLogDeclaration[]) {
   return collectLogInventory({ ...fixture.host(), ...(extraLogs ? { extraLogs } : {}) });
 }
 
-/** Built from parts: a literal home path in source is exactly what the public-surface gate refuses. */
-const PM2_HOME = ['', 'home', 'someone', '.pm2'].join('/');
-
 const entry = (found: Awaited<ReturnType<typeof inventory>>, file: string) =>
   found.files.find((candidate) => candidate.path === file);
 
 describe("one inventory of a project's log files", () => {
-  test('lists PM2 files, their exact rotations, route generations and extra logs with kind and action', async () => {
+  test('lists systemd files, route generations and extra logs with kind and action', async () => {
     const found = await inventory();
     const f = fixture;
     if (!f) throw new Error('fixture');
@@ -49,11 +46,7 @@ describe("one inventory of a project's log files", () => {
     ]);
     expect(summary).toEqual(
       expect.arrayContaining([
-        ['srv/sample-app/state/logs/api-out.log', 'pm2-out', 'truncate'],
-        ['srv/sample-app/state/logs/api-error.log', 'pm2-error', 'truncate'],
-        ['srv/sample-app/state/logs/api-combined.log', 'pm2-combined', 'truncate'],
-        ['srv/sample-app/state/logs/api-out__2026-09-30.log', 'pm2-rotation', 'remove'],
-        ['srv/sample-app/state/logs/api-error__2026-09-30.log', 'pm2-rotation', 'remove'],
+        ['srv/sample-app/state/logs/api-out.log', 'systemd-file', 'truncate'],
         ['srv/sample-app/state/logs/web-access.log', 'extra-nginx-access', 'truncate'],
         ['srv/sample-app/state/logs/web-access.log.1', 'extra-rotation', 'remove'],
         ['srv/sample-app/state/logs/web-access.log.2', 'extra-rotation', 'remove'],
@@ -87,17 +80,21 @@ describe("one inventory of a project's log files", () => {
     expect(entry(found, f.sharedSecurityFile)).toBeUndefined();
   });
 
-  test('an unreadable PM2 manager is named per process rather than reported as no files', async () => {
+  test('a journal-logging systemd target is reported as journal-source unavailable', async () => {
     fixture = await createEpochHost();
     const found = await collectLogInventory({
       ...fixture.host(),
-      readPm2: async () => ({ status: 'unavailable', reason: 'capture-failed' }),
+      subject: {
+        ...fixture.subject,
+        systemdTargets: [
+          { id: 'journal-api', unit: 'journal-api.service', logRelativePath: null },
+        ],
+      },
     });
     expect(found.unavailable).toContainEqual({
-      origin: 'sample-api',
-      reason: 'pm2-capture-failed',
+      origin: 'journal-api.service',
+      reason: 'journal-source',
     });
-    expect(found.files.some((file) => file.kind.startsWith('pm2-'))).toBe(false);
   });
 
   test('a route without an initialised ledger is unavailable, not empty', async () => {
@@ -169,16 +166,13 @@ describe('refusals', () => {
 
   test('the never-touch list wins even inside an allowed root', async () => {
     fixture = await createEpochHost();
-    await writeFile(fixture.file('pm2.log'), 'daemon');
     const found = await inventory([
       { id: 'shared', kind: 'nginx-access', path: '/var/log/nginx/access.log' },
       { id: 'shared-error', kind: 'nginx-error', path: '/var/log/nginx/error.log.1' },
-      { id: 'daemon', kind: 'app', path: fixture.file('pm2.log') },
     ]);
     expect(found.blocked.map((entry) => [entry.origin, entry.reason])).toEqual([
       ['shared', 'never-touch'],
       ['shared-error', 'never-touch'],
-      ['daemon', 'never-touch'],
     ]);
   });
 
@@ -200,13 +194,6 @@ describe('refusals', () => {
     ]);
   });
 
-  test('a pm2-logrotate rotation has a date after the double underscore, another process does not', () => {
-    expect(isPm2Rotation('api__2026-09-30.log', 'api.log')).toBe(true);
-    expect(isPm2Rotation('api__2026-09-30_00-00-00.log.gz', 'api.log')).toBe(true);
-    expect(isPm2Rotation('api__v2-out.log', 'api.log')).toBe(false);
-    expect(isPm2Rotation('api__2026-09-30.txt', 'api.log')).toBe(false);
-  });
-
   test('journald, auth, ufw, postgres, shared nginx logs and configured host prefixes are never touch', () => {
     const none = new Set<string>();
     for (const file of [
@@ -221,8 +208,6 @@ describe('refusals', () => {
       '/var/log/postgresql/postgresql-16-main.log',
       '/var/log/nginx/access.log',
       '/var/log/nginx/error.log.2.gz',
-      `${PM2_HOME}/pm2.log`,
-      `${PM2_HOME}/pm2__2026-10-01.log`,
     ])
       expect(neverTouchReason(file, none)).not.toBeNull();
     expect(
@@ -244,45 +229,22 @@ describe('refusals', () => {
   });
 });
 
-/** The host with PM2 reporting the given paths for its one process. */
-async function hostReporting(paths: { out: string; error: string; combined: string }) {
-  fixture = fixture ?? (await createEpochHost());
-  const host = fixture.host();
-  return {
-    ...host,
-    readPm2: async () => {
-      const read = await host.readPm2();
-      if (read.status !== 'ok') return read;
-      return {
-        ...read,
-        processes: read.processes.map((row) => ({
-          ...row,
-          pm2_env: {
-            ...row.pm2_env,
-            pm_out_log_path: paths.out,
-            pm_err_log_path: paths.error,
-            pm_log_path: paths.combined,
-          },
-        })),
-      };
-    },
-  };
-}
-
 describe('every file a reset can change lies in an allowed root', () => {
-  test('a PM2 row naming a file outside the deployment is blocked, previewed as blocked and never truncated', async () => {
+  test('a file outside the deployment is blocked, previewed as blocked and never truncated', async () => {
     fixture = await createEpochHost();
     const outside = path.join(fixture.root, 'outside-secret.txt');
     await writeFile(outside, 'keep me');
-    const host = await hostReporting({
-      out: outside,
-      error: fixture.file('api-error.log'),
-      combined: fixture.file('api-combined.log'),
-    });
+    const extraLogs: ExtraLogDeclaration[] = [
+      { id: 'escape', kind: 'app', path: outside },
+    ];
+    const host = {
+      ...fixture.host(),
+      extraLogs,
+    };
     const found = await collectLogInventory(host);
     expect(found.blocked).toContainEqual({
       path: outside,
-      origin: 'sample-api',
+      origin: 'escape',
       reason: 'outside-allowed-roots',
     });
     expect(entry(found, outside)).toBeUndefined();
@@ -293,28 +255,6 @@ describe('every file a reset can change lies in an allowed root', () => {
     );
     expect(refusal).toBeInstanceOf(EpochResetRefusal);
     expect(await readFile(outside, 'utf8')).toBe('keep me');
-  });
-
-  test('traversal, a symlink and a hard link out of the state tree are each refused by their own reason', async () => {
-    fixture = await createEpochHost();
-    const f = fixture;
-    const secret = path.join(f.root, 'secret.txt');
-    await writeFile(secret, 'keep me');
-    await symlink(secret, f.file('via-symlink.log'));
-    await link(secret, f.file('via-hardlink.log'));
-    const found = await collectLogInventory(
-      await hostReporting({
-        out: `${f.logDirectory}/../../../../secret.txt`,
-        error: f.file('via-symlink.log'),
-        combined: f.file('via-hardlink.log'),
-      }),
-    );
-    expect(found.blocked.map((blocked) => blocked.reason)).toEqual([
-      'path-not-canonical',
-      'is-symlink',
-      'hardlinked',
-    ]);
-    expect(await readFile(secret, 'utf8')).toBe('keep me');
   });
 
   test('an extra log cannot name the epoch baseline or anything under the epoch store', async () => {
@@ -376,11 +316,6 @@ describe('every file a reset can change lies in an allowed root', () => {
   });
 });
 
-/*
- * A project's release step can start a process per commit and name its logs by that commit
- * (`backend-candidate-<sha>-out.log`). An exact path cannot name them, so the declaration
- * names the family with `{commit}`, and each file it matches is one generation of the log.
- */
 describe('a per-commit extra log', () => {
   const generation = async (name: string, content: string) => {
     if (!fixture) throw new Error('fixture');

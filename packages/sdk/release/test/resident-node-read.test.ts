@@ -16,7 +16,7 @@ import type {
   NodeReleaseReceiptReadResult,
 } from '../src/node/observation/release-contract.ts';
 import { NodeReleaseObservationPageSchema } from '../src/node/observation/release-contract.ts';
-import type { NodePortMap } from '../src/node/port-map.ts';
+import type { NodePortMapV1 } from '../src/node/port-map-v1.ts';
 import type { NodeDatabasesReadResult } from '../src/node/read/databases-read.ts';
 import type { NodePlaneReadResult } from '../src/node/read/plane-read.ts';
 import {
@@ -37,7 +37,8 @@ import type { NodeRouteRegistry } from '../src/node/route/registry.ts';
 import { describeNodeExecutionCapability } from '../src/system/execution-capability.ts';
 
 /* The four inventory reads revision 3 added, as their empty-but-real answers. */
-const portMap: NodePortMap = {
+/* What a reader that does not ask for `node-port-map/v2` is answered. */
+const portMap: NodePortMapV1 = {
   schema: 'node-port-map/v1',
   range: { from: 41000, to: 41999 },
   deployments: [],
@@ -117,7 +118,7 @@ const READ_ONLY_LOCAL = path.resolve(
 );
 
 const snapshot = HostAppsSnapshotSchema.parse({
-  schema: 'host-apps-snapshot/v2',
+  schema: 'host-apps-snapshot/v3',
   catalogRevision: 0,
   revisionSha256: 'a'.repeat(64),
   capturedAt: '2026-08-26T00:00:00.000Z',
@@ -622,7 +623,7 @@ describe('resident node read service', () => {
       expect(first).toMatchObject({
         status: 'ok',
         operation: 'host-apps-snapshot',
-        result: { schema: 'host-apps-snapshot/v2' },
+        result: { schema: 'host-apps-snapshot/v3' },
       });
       expect(snapshots).toBe(1);
 

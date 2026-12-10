@@ -4,7 +4,7 @@ description: History-free source snapshots, runtime license notices, dist-only n
 type: architecture
 status: active
 created: 2026-11-28 08:50 +08:00
-updated: 2026-12-02 13:10 +08:00
+updated: 2026-12-09 19:54 +04:00
 ---
 
 # Public publication pipeline and safeguards
@@ -60,14 +60,16 @@ so an accidental `npm publish` from the source checkout fails immediately with `
   dependency specifiers.
 - `bun run publication:assemble` packs the staged npm directory into two strictly separated sibling
   directories under `dist/public-release/`:
-  - `release/` — public GitHub Release assets only (`stitchdevkit-<version>.tgz`, `install.sh`,
+  - `release/` — public GitHub Release assets only (`stitchdevkit-<version>.tgz`,
+    `devkit-switch-<version>-linux-amd64`, `devkit-switch-<version>-linux-arm64`, `install.sh`,
     `manifest.json`, `THIRD_PARTY_NOTICES.txt`, `SHA256SUMS`, and optional Ed25519 `SHA256SUMS.sig`).
   - `rollback/` — operator-only rollback metadata (`rollback-note.json`), never uploaded to a
     public release.
 - `manifest.json` (`stitch-release-manifest/v1`) declares `tool`, `version`, `tag`, `keyId`,
   `publicKeyPem`, `keyRotationPolicy`, supported `platforms` (`darwin-arm64`, `darwin-x64`,
-  `linux-arm64`, `linux-x64`), and every release artifact's `name`, `kind`, `sha256`, `bytes`, and
-  `platforms`. Both `manifest.json` and `install.sh` are listed in `SHA256SUMS` and covered by
+  `linux-arm64`, `linux-x64`), and every release artifact's `name`, `kind` (`package-archive`,
+  `installer`, `notices`, `node-binary`), `sha256`, `bytes`, and `platforms`. `manifest.json`,
+  `install.sh`, and the `devkit-switch` Linux binaries are listed in `SHA256SUMS` and covered by
   `SHA256SUMS.sig`.
 - `verifyPublicReleaseDirectory` refuses any rollback file, private key (`*.pem`, `*.key`),
   internal origin file, `.manifest.json` sidecar or unlisted file inside `release/`, validates
@@ -173,6 +175,26 @@ so an accidental `npm publish` from the source checkout fails immediately with `
   starting any daemon, and `devkit status --json` distinguishes `installed-unconfigured` (binary
   installed without a host profile or update source) from `installed-configured` and
   `installed-degraded`.
+- **Idempotent `gh` retries in forge publication stages (`transports/gh-idempotent.ts`,
+  `library/commands.ts`, `library/forge-stages.ts`):** all idempotent `gh` reads, downloads, and
+  state-setting calls (`gh api` release listing, `gh release download --clobber`, `gh run download`
+  into per-attempt `.gh-run-download-<attempt>` directories, `gh release edit --draft=false`, and
+  workflow-run queries/watches) share `askIdempotentGh` (default 3 attempts, 1 s linear backoff).
+  Retries fire only on transient HTTP statuses (`429`, `500`, `502`, `503`, `504`), status-less
+  Go/`gh` transport errors (`isTransientGhTransportError` in `foreign-text/gh.ts`), and single-call
+  timeouts; permanent auth/CLI/TLS-certificate/`no such host` failures and non-idempotent creation
+  calls (`gh release create`, `gh workflow run`) fail closed on the first attempt.
+- **Sibling registry metadata propagation (`publication/sibling-metadata.ts`):** when a
+  `publication-coordination/v1` observer discovers (`candidate-discovery.ts`) or reconciles
+  (`candidate-observer.ts`) a publication candidate across multiple registries,
+  `findSiblingReleaseMetadata` scans up to 5,000 newest `release.publication/v1` journal records in
+  batches of 24 across all run states (`running`, `verified`, `failed`, `superseded`) for a sibling
+  registry matching `(projectId, packageName, sha, version)` with a different `registry`,
+  propagating validated `releaseContent`, `releaseIntent`, `actor`, and `attemptNumber` fail-open
+  (skipping invalid fields or unreadable journals without blocking publication).
+  `enrichCoordinationMetadata` folds only the enriched fragment into the effective `transitionKey`
+  via `canonicalDigest` (leaving `intentDigest` unchanged and leaving `transitionKey` byte-identical
+  when nothing is enriched) so crash-replayed coordination writes never collide on `eventId`.
 
 ## 5. Honest boundaries of content auditing
 

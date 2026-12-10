@@ -77,16 +77,36 @@ function parseProcessArguments(bytes: Uint8Array): string[] {
   return new TextDecoder().decode(bytes).split('\0').filter(Boolean);
 }
 
-/** The main process's environment, cwd, argv and executable, or `null` when `/proc` no longer answers. */
-async function observeRuntime(pid: number): Promise<SystemdUnitObservation['runtime']> {
+/**
+ * The main process's environment, cwd, argv and executable, or `null` while they cannot be read as
+ * one program's: `/proc` no longer answers, or the process is between systemd's fork and the
+ * unit's program.
+ *
+ * systemd reports a `Type=simple` unit started, with its `MainPID`, as soon as it forked, and the
+ * child runs systemd's executor first, whose `argv[0]` is the program's name in parentheses
+ * (`(bun)`), before it executes the program. Measured on systemd 259, reading `MainPID` right after
+ * `systemd-run` 40 times: 22 reads found the executor (`exe` the executor, `argv[0]` `(bun)`), 8 an
+ * `exec` under way (`exe` already the program, `cmdline` still empty), 10 the program. The reads
+ * are separate files, so an image that changes between them pairs one program's executable with
+ * another's arguments; a release once read `bun` with no script and refused its own process as
+ * outside its binding. So the executable is read before and after the rest, and a read that saw the
+ * image change, an empty `cmdline` or the executor's placeholder is no reading yet: the caller
+ * reads again until its budget runs out.
+ */
+export async function observeMainProcessRuntime(
+  pid: number,
+): Promise<SystemdUnitObservation['runtime']> {
   try {
-    const [environment, cwd, argv, executable] = await Promise.all([
+    const before = await realpath(`/proc/${pid}/exe`);
+    const [environment, cwd, argv] = await Promise.all([
       readFile(`/proc/${pid}/environ`).then(parseProcessEnvironment),
       realpath(`/proc/${pid}/cwd`),
       readFile(`/proc/${pid}/cmdline`).then(parseProcessArguments),
-      realpath(`/proc/${pid}/exe`).then(executableOnDisk),
     ]);
-    return { environment, cwd, argv, executable };
+    const after = await realpath(`/proc/${pid}/exe`);
+    const first = argv[0];
+    if (before !== after || first === undefined || /^\(.*\)$/.test(first)) return null;
+    return { environment, cwd, argv, executable: executableOnDisk(after) };
   } catch {
     // tolerates: a main process whose /proc entries cannot be read (gone, or not ours); it is reported with no runtime observation (null).
     return null;
@@ -112,7 +132,7 @@ export async function observeSystemdUnit(
   const properties = parseProperties(result.stdout);
   const field = (name: string) => scalarProperty(properties, name);
   const pid = parseNonnegativeInteger(field('MainPID'));
-  const observedRuntime = pid > 0 ? await observeRuntime(pid) : null;
+  const observedRuntime = pid > 0 ? await observeMainProcessRuntime(pid) : null;
   const activeState = field('ActiveState') ?? 'unknown';
   const subState = field('SubState') ?? 'unknown';
   const unitContents = await readUnitFile(path.join(runtime.systemdRoot, 'system', unit));

@@ -20,6 +20,23 @@ import type { IndexState } from './release-state-schema.ts';
 
 export const MAX_INDEX_BYTES = 64 * 1024 * 1024;
 
+/**
+ * An index that exists and was refused as this reader found it. `reason` is what a reader that
+ * reports the refusal names; the message is prose for the operator.
+ */
+export class ObservationIndexRefusedError extends Error {
+  readonly reason: 'observation-index-unreadable' | 'observation-index-invalid';
+
+  constructor(
+    reason: 'observation-index-unreadable' | 'observation-index-invalid',
+    message: string,
+  ) {
+    super(message);
+    this.name = 'ObservationIndexRefusedError';
+    this.reason = reason;
+  }
+}
+
 function emptyState(): IndexState {
   return {
     schema: 'node-release-observation-index/v1',
@@ -101,7 +118,10 @@ export async function parseObservationIndexDocument(
       }
     }
   }
-  throw new Error('Node release observation index carries unresolvable unknown keys');
+  throw new ObservationIndexRefusedError(
+    'observation-index-invalid',
+    'Node release observation index carries unresolvable unknown keys',
+  );
 }
 
 /** Exact bytes from one owned, bounded file handle, or null when the index is absent. */
@@ -117,12 +137,21 @@ export async function readIndexBytes(stateRoot: string): Promise<Buffer | null> 
   try {
     const metadata = await handle.stat();
     if (!metadata.isFile())
-      throw new Error('Node release observation index is not a regular file');
+      throw new ObservationIndexRefusedError(
+        'observation-index-unreadable',
+        'Node release observation index is not a regular file',
+      );
     if (metadata.size > MAX_INDEX_BYTES)
-      throw new Error('Node release observation index is oversized');
+      throw new ObservationIndexRefusedError(
+        'observation-index-unreadable',
+        'Node release observation index is oversized',
+      );
     const bytes = await handle.readFile();
     if (bytes.byteLength > MAX_INDEX_BYTES)
-      throw new Error('Node release observation index is oversized');
+      throw new ObservationIndexRefusedError(
+        'observation-index-unreadable',
+        'Node release observation index is oversized',
+      );
     return bytes;
   } finally {
     await handle.close();

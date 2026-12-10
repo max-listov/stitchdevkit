@@ -4,6 +4,7 @@ import { mkdirExactMode } from '../exact-mode-directory.ts';
 import { writeFileExactMode } from '../exact-mode-file.ts';
 import { readTextOrNull } from '../fs-presence.ts';
 import { parseJsonOrNull } from '../json-text.ts';
+import { zodIssueLine } from '../zod-issue-line.ts';
 import {
   BATCH_LAND_USAGE,
   formatHumanBatchLandReport,
@@ -14,7 +15,6 @@ import {
   BatchLandError,
   BatchLandManifestSchema,
   type BatchLandReport,
-  formatBatchLandZodIssues,
 } from './contract.ts';
 import { landPreparedBatch } from './land.ts';
 import { prepareBatchLandManifest } from './prepare.ts';
@@ -114,7 +114,7 @@ async function runApply(args: readonly string[]): Promise<number> {
         {
           code: 'invalid-manifest',
           path: manifestPath,
-          detail: formatBatchLandZodIssues(parsedManifest.error),
+          detail: zodIssueLine(parsedManifest.error),
         },
       ],
       touched: [],
@@ -158,8 +158,16 @@ async function runApply(args: readonly string[]): Promise<number> {
   return emitReport(report);
 }
 
-async function main(): Promise<void> {
-  const args = Bun.argv.slice(2);
+/** Run `devkit land` and return the process exit code. */
+export async function runBatchLandCli(
+  args: readonly string[],
+  output: {
+    stdout?: (line: string) => void;
+    stderr?: (line: string) => void;
+  } = {},
+): Promise<number> {
+  const stdout = output.stdout ?? ((line: string) => console.log(line));
+  const stderr = output.stderr ?? ((line: string) => console.error(line));
   const [command, ...rest] = args;
   if (
     command === undefined ||
@@ -167,26 +175,28 @@ async function main(): Promise<void> {
     command === '-h' ||
     command === 'help'
   ) {
-    console.log(BATCH_LAND_USAGE);
-    process.exit(0);
+    stdout(BATCH_LAND_USAGE);
+    return 0;
   }
   try {
     if (command === 'prepare') {
-      process.exit(await runPrepare(rest));
+      return await runPrepare(rest);
     }
     if (command === 'apply') {
-      process.exit(await runApply(rest));
+      return await runApply(rest);
     }
     throw new BatchLandError('usage', `Unknown subcommand: ${command}`);
   } catch (error) {
     if (error instanceof BatchLandError && error.code === 'usage') {
-      console.error(`${error.message}\n\n${BATCH_LAND_USAGE}`);
-      process.exit(2);
+      stderr(`${error.message}\n\n${BATCH_LAND_USAGE}`);
+      return 2;
     }
     const detail = error instanceof Error ? error.message : String(error);
-    console.error(detail);
-    process.exit(1);
+    stderr(detail);
+    return 1;
   }
 }
 
-await main();
+if (import.meta.main) {
+  process.exit(await runBatchLandCli(Bun.argv.slice(2)));
+}

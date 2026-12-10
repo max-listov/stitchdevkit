@@ -36,5 +36,11 @@ test('missing capabilities are named together, and a satisfied host reports none
   expect(missingFrom('root (uid 0)', null, 'a linux host')).toBe(
     'root (uid 0) and a linux host',
   );
-  expect(needs.root()).toBe(process.getuid?.() === 0 ? null : 'root (uid 0)');
+  expect(needs.root()).toBe(
+    process.getuid?.() !== 0
+      ? 'root (uid 0)'
+      : Bun.env.DEVKIT_NATIVE_LANE === '1'
+        ? null
+        : 'the admitted native lane (run the file as `bun run test:native <file>`)',
+  );
 });

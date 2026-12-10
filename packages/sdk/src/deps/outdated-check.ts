@@ -1,22 +1,31 @@
 import type { DependencyPin } from '../../quality/src/passport-rules-schema.ts';
+import type { RegistryEndpoint } from './registry-config.ts';
 import {
   isDeprecatedVersion,
   isStableSemanticVersion,
-  type RegistryConfig,
   type RegistryMetadataFetcher,
   type RegistryPackageMetadata,
-  registryUrlForPackage,
 } from './stable-registry.ts';
 import { lookupDependencyPin, type ManifestDocument } from './upgrade-plan.ts';
 
 export type OutdatedDependencySection = 'dependencies' | 'dev' | 'optional' | 'peer';
 
 export interface OutdatedPackageRow {
+  /** The dependency's name in the manifest: the alias of an `npm:` alias. */
   readonly packageName: string;
+  /** The package the registry knows: the aliased one for `alias@npm:name`, else `packageName`. */
+  readonly registryName: string;
+  /** Why `devkit-deps` did not rewrite this dependency, when it left it as written. */
+  readonly note?: string;
   readonly section: OutdatedDependencySection;
   readonly current: string;
   readonly update: string;
   readonly latest: string;
+  /**
+   * `bun outdated` marked `latest` with `*`: under `install.minimumReleaseAge` it is the newest
+   * version Bun takes, not the newest the registry has. The mark is not part of the version.
+   */
+  readonly latestHeldByReleaseAge: boolean;
   readonly workspace: string | null;
 }
 
@@ -50,20 +59,34 @@ function stripAnsi(text: string): string {
   return result;
 }
 
+/** `alias@npm:name` is how `bun outdated` names an aliased dependency. */
+function splitAlias(cell: string): { packageName: string; registryName: string } {
+  const alias = /^(@?[^@]+)@npm:(.+)$/u.exec(cell);
+  return alias?.[1] !== undefined && alias[2] !== undefined
+    ? { packageName: alias[1], registryName: alias[2] }
+    : { packageName: cell, registryName: cell };
+}
+
 function parsePackageCell(raw: string): {
   readonly packageName: string;
+  readonly registryName: string;
   readonly section: OutdatedDependencySection;
 } {
   const match = /^(.+?)\s+\((dev|optional|peer)\)$/u.exec(raw);
-  if (match === null) {
-    return { packageName: raw, section: 'dependencies' };
-  }
-  const packageName = (match[1] ?? raw).trim();
-  const suffix = match[2];
-  if (suffix === 'dev' || suffix === 'optional' || suffix === 'peer') {
-    return { packageName, section: suffix };
-  }
-  return { packageName, section: 'dependencies' };
+  const suffix = match?.[2];
+  const section: OutdatedDependencySection =
+    suffix === 'dev' || suffix === 'optional' || suffix === 'peer'
+      ? suffix
+      : 'dependencies';
+  return { ...splitAlias((match?.[1] ?? raw).trim()), section };
+}
+
+/** A version cell and whether `bun outdated` marked it `*`: held back by the minimum release age. */
+function versionCell(cell: string): { readonly version: string; readonly held: boolean } {
+  const marked = /^(.*?)\s*\*$/u.exec(cell);
+  return marked?.[1] === undefined
+    ? { version: cell, held: false }
+    : { version: marked[1], held: true };
 }
 
 function splitTableCells(line: string): string[] | null {
@@ -87,26 +110,29 @@ export function parseBunOutdatedStdout(stdout: string): OutdatedPackageRow[] {
     const cells = splitTableCells(line);
     if (cells === null) continue;
     if (cells.length !== 4 && cells.length !== 5) continue;
-    const [rawPackage, current, update, latest, workspaceCell] = cells;
+    const [rawPackage, current, updateCell, latestCell, workspaceCell] = cells;
     if (
       rawPackage === undefined ||
       current === undefined ||
-      update === undefined ||
-      latest === undefined
+      updateCell === undefined ||
+      latestCell === undefined
     ) {
       continue;
     }
     if (rawPackage === 'Package' && current === 'Current') continue;
     if (/^[-─]+$/u.test(rawPackage) || rawPackage.length === 0) continue;
-    const { packageName, section } = parsePackageCell(rawPackage);
+    const { packageName, registryName, section } = parsePackageCell(rawPackage);
     const workspace =
       workspaceCell !== undefined && workspaceCell.length > 0 ? workspaceCell : null;
+    const latest = versionCell(latestCell);
     rows.push({
       packageName,
+      registryName,
       section,
       current,
-      update,
-      latest,
+      update: versionCell(updateCell).version,
+      latest: latest.version,
+      latestHeldByReleaseAge: latest.held,
       workspace,
     });
   }
@@ -158,9 +184,11 @@ function resolveRowPin(
 }
 
 /**
- * Classify `bun outdated` stdout rows into exempted rows (peer dependencies, declared pins,
- * prerelease latest, or deprecated latest verified via registry metadata) versus remaining
- * unpinned stable updates that fail the check.
+ * Classify `bun outdated` stdout rows into exempted rows (peer dependencies, declared pins, a
+ * latest held by the minimum release age that is not above the current version, prerelease latest,
+ * or deprecated latest verified via registry metadata) versus remaining unpinned stable updates
+ * that fail the check. Under `install.minimumReleaseAge` Bun lists every quarantined dependency,
+ * with `*` on the newest version it takes; one above the current version is still an update.
  */
 export async function evaluateOutdatedRows(input: {
   readonly rows: readonly OutdatedPackageRow[];
@@ -168,7 +196,14 @@ export async function evaluateOutdatedRows(input: {
   readonly manifests: readonly ManifestDocument[];
   readonly metadataCache: Map<string, RegistryPackageMetadata>;
   readonly fetchRegistryMetadata: RegistryMetadataFetcher;
-  readonly registryConfig: RegistryConfig;
+  readonly registryFor: (registryName: string) => RegistryEndpoint;
+  /** Why the plan left a dependency as written, by its manifest name. */
+  readonly skippedReasons?: ReadonlyMap<string, string>;
+  /**
+   * Why the plan held a dependency where it is, by its manifest name: a version `bun install`
+   * would not take (too fresh, overridden) is not one this run failed to apply.
+   */
+  readonly heldReasons?: ReadonlyMap<string, string>;
 }): Promise<OutdatedEvaluation> {
   const workspaceLookup = buildWorkspaceLookup(input.manifests);
   const remainingUnpinnedStable: OutdatedPackageRow[] = [];
@@ -183,11 +218,28 @@ export async function evaluateOutdatedRows(input: {
       });
       continue;
     }
+    const heldReason = input.heldReasons?.get(row.packageName);
+    if (heldReason !== undefined) {
+      exempted.push({ row, reason: `held by the plan: ${heldReason}` });
+      continue;
+    }
     const pinMatch = resolveRowPin(row, input.pins, workspaceLookup);
     if (pinMatch !== null) {
       exempted.push({
         row,
         reason: `pinned by ${pinMatch.key} (${pinMatch.pin.range}): ${pinMatch.pin.reason}`,
+      });
+      continue;
+    }
+    if (
+      row.latestHeldByReleaseAge &&
+      isStableSemanticVersion(row.current) &&
+      isStableSemanticVersion(row.latest) &&
+      Bun.semver.order(row.latest, row.current) <= 0
+    ) {
+      exempted.push({
+        row,
+        reason: `bun install takes nothing above ${row.current} under install.minimumReleaseAge: ${row.latest} is the newest version it takes, and newer ones are too fresh`,
       });
       continue;
     }
@@ -198,18 +250,20 @@ export async function evaluateOutdatedRows(input: {
       });
       continue;
     }
-    let metadata = input.metadataCache.get(row.packageName);
+    let metadata = input.metadataCache.get(row.registryName);
     if (
       metadata === undefined ||
-      (!refreshedPackages.has(row.packageName) &&
+      (!refreshedPackages.has(row.registryName) &&
         (metadata.versions === undefined ||
           !Object.hasOwn(metadata.versions, row.latest)))
     ) {
-      metadata = await input.fetchRegistryMetadata(row.packageName, {
-        registryUrl: registryUrlForPackage(row.packageName, input.registryConfig),
+      const endpoint = input.registryFor(row.registryName);
+      metadata = await input.fetchRegistryMetadata(row.registryName, {
+        registryUrl: endpoint.url,
+        authorization: endpoint.authorization,
       });
-      input.metadataCache.set(row.packageName, metadata);
-      refreshedPackages.add(row.packageName);
+      input.metadataCache.set(row.registryName, metadata);
+      refreshedPackages.add(row.registryName);
     }
     if (isDeprecatedVersion(metadata, row.latest)) {
       exempted.push({
@@ -218,7 +272,8 @@ export async function evaluateOutdatedRows(input: {
       });
       continue;
     }
-    remainingUnpinnedStable.push(row);
+    const note = input.skippedReasons?.get(row.packageName);
+    remainingUnpinnedStable.push(note === undefined ? row : { ...row, note });
   }
 
   return { remainingUnpinnedStable, exempted };

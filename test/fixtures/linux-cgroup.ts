@@ -2,14 +2,8 @@ import { afterEach } from 'bun:test';
 import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, rmdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { NATIVE_LANE_ENVIRONMENT } from './native-required.ts';
 import { until } from './until.ts';
-
-/**
- * Set by the runners of the native lanes — `bun run test:native` and the installed lane — for the
- * tests they start, and by nothing else. Both run inside `enterGateRun`, so a test that sees it is
- * inside the run the node admitted and sized.
- */
-export const NATIVE_LANE_ENVIRONMENT = 'DEVKIT_NATIVE_LANE';
 
 /** A fresh, lane-owned path for the Next application built by its PM2 fixtures. */
 export const NATIVE_NEXT_TEMPLATE = 'DEVKIT_TEST_NATIVE_NEXT_TEMPLATE';

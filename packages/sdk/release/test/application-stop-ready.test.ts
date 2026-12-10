@@ -47,7 +47,7 @@ async function fixture() {
     entrypoint: 'dist/api.js',
     artifactPaths: ['dist'],
     inputs: ['src/**'],
-    runtime: { mode: 'pm2', targetId: 'api', processName: 'api' },
+    runtime: { targetId: 'api' },
     scripts: {
       check: 'check',
       test: 'test',
@@ -81,9 +81,9 @@ async function fixture() {
     },
     targets: [
       {
-        kind: 'pm2',
+        kind: 'systemd',
         id: 'api',
-        processName: 'api',
+        unit: 'api.service',
         lifecycle: 'continuous',
         criticality: 'critical',
         probes: ['ready'],

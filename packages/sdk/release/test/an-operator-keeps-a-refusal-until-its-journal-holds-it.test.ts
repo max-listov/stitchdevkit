@@ -6,6 +6,7 @@ import {
   type ReleaseObservationIdentity,
   resolveReleaseObservationIdentity,
 } from '../src/contract/observation.ts';
+import { recordDeploymentLayout } from '../src/deployment/running-layout.ts';
 import { readObservationJournal } from '../src/node/observation/observation-journal.ts';
 import type { ReleaseAttemptFinishedEvent } from '../src/progress/progress-contract.ts';
 import { projectLifecycleEventFromOperatorOutcome } from '../src/release/lifecycle-events.ts';
@@ -36,6 +37,12 @@ function observationOf(fixture: LoopbackDeployFixture): ReleaseObservationIdenti
 async function serving(fixture: LoopbackDeployFixture): Promise<void> {
   const release = path.join(fixture.runtimeRoot, 'releases', fixture.sha);
   await mkdir(release, { recursive: true });
+  /* What the engine records of every release it makes: the node reads its facts from it. */
+  await recordDeploymentLayout({
+    runtimeRoot: fixture.runtimeRoot,
+    repositoryRoot: fixture.config.project.repositoryRoot,
+    environmentFile: fixture.config.project.environmentFile,
+  });
   await symlink(release, path.join(fixture.runtimeRoot, 'current'));
 }
 
@@ -188,6 +195,8 @@ describe('an operator recording a refused release', () => {
 
   test('records nothing for a deployment nobody observes or a transport that never reaches the node', async () => {
     const unobserved = await createLoopbackDeployFixture();
+    /* Every runner-driven fixture names its deployment; this case is the project that names none. */
+    const { deployment: _named, ...undeclared } = unobserved.config.project;
     const refusal = await refusedOperatorOutcome({
       root: unobserved.root,
       observation: null,
@@ -195,7 +204,7 @@ describe('an operator recording a refused release', () => {
     expect(
       (
         await operatorOutcomeJournal({
-          config: unobserved.config,
+          config: { ...unobserved.config, project: undeclared },
           mode: 'direct',
         }).record(refusal.result, refusal.finished)
       ).journalRecord,

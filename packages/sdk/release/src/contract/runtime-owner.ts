@@ -47,12 +47,6 @@ export const RuntimeTargetSchema = z.discriminatedUnion('kind', [
     recipePath: AbsolutePathSchema,
     args: z.array(z.string().max(4_096)).max(128).default([]),
   }),
-  z.strictObject({
-    kind: z.literal('pm2'),
-    managerScope: ManagerScopeSchema,
-    osUid: z.number().int().nonnegative(),
-    pmId: z.number().int().nonnegative(),
-  }),
   z
     .strictObject({
       kind: z.literal('systemd'),

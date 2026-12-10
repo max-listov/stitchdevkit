@@ -19,13 +19,7 @@ import type {
 } from './baseline-contract.ts';
 import { isBelowAnyRoot } from './log-file-safety.ts';
 import { collectLogInventory, type OwnedRouteLog } from './log-files.ts';
-import {
-  checkProcesses,
-  checkRouteWriters,
-  recordProcessesBefore,
-  restartLedgers,
-  verifyFile,
-} from './reset-checks.ts';
+import { checkRouteWriters, restartLedgers, verifyFile } from './reset-checks.ts';
 import type { AppliedReset, ResetHost } from './reset-host.ts';
 import { EpochResetRefusal } from './reset-refusal.ts';
 
@@ -153,11 +147,6 @@ async function applyReset(host: ResetHost, digest: string): Promise<AppliedReset
   if (current !== digest)
     throw new EpochResetRefusal('inventory-drift', `previewed ${digest}, now ${current}`);
 
-  const processesBefore = recordProcessesBefore(
-    host.subject,
-    await host.readPm2(),
-    inventory.unavailable,
-  );
   const results: ResetFileResult[] = [];
   let failed = false;
   for (const file of inventory.files) {
@@ -179,7 +168,7 @@ async function applyReset(host: ResetHost, digest: string): Promise<AppliedReset
       }
     }
   }
-  return { files: inventory.files, results, processesBefore };
+  return { files: inventory.files, results };
 }
 
 /** What the reset left behind, checked: each file's inode or absence, the ledgers, the writers and the processes. */
@@ -198,7 +187,6 @@ async function verifyApplied(
   const checks = [
     ...(await restartLedgers(host, applied)),
     ...(await checkRouteWriters(host, applied, digest)),
-    ...(await checkProcesses(host, applied)),
   ];
   return { files, checks };
 }

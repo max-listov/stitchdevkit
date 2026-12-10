@@ -1,7 +1,7 @@
 import { canonicalJson } from '../../../src/index.ts';
 import type { ReleaseDeployConfig } from '../contract/deploy-config.ts';
 import { ReleasePrewarmEvidenceSchema } from '../release/result-schema.ts';
-import { parsePlanRequest } from '../transports/schemas.ts';
+import { parsePlanRequest } from '../transports/plan-request.ts';
 import { prewarmProject, resolveRequestedPlan } from './auto-deploy.ts';
 
 /**

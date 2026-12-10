@@ -7,7 +7,7 @@ import { inspectBacklogContract } from '../src/backlog-contract.ts';
 import { unbackedImplementedRows } from '../src/backlog-contract-journal.ts';
 import { repairBacklogContract } from '../src/backlog-contract-repair.ts';
 import { describeBacklogContract } from '../src/backlog-contract-report.ts';
-import { appendParticipant } from '../src/document-stamp.ts';
+import { appendParticipant } from '../src/document-participants.ts';
 import { documentVocabulary } from '../src/document-vocabulary.ts';
 import { inspectParticipantIdentity } from '../src/participant-identity-audit.ts';
 import { PassportSchema } from '../src/passport-schema.ts';

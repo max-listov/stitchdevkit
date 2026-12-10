@@ -135,12 +135,11 @@ describe('window', () => {
     });
     if (response.schema !== 'node-epoch-window/v1') throw new Error(response.schema);
     const ids = response.window.sources.map((source) => source.id);
-    expect(ids).toContain('sample-api');
+    expect(ids).toContain('sample-api.service');
     expect(ids).toContain('web-access');
     expect(ids).toContain('web:access');
     /* No release journal on the staged node: the window says so instead of listing no releases. */
     expect(response.runs).toMatchObject({ status: 'ok', gap: true });
-    expect(response.resources.rows.map((row) => row.processName)).toEqual(['sample-api']);
     expect(response.window.windowFrom).toBe(response.baseline.startedAt);
   });
 

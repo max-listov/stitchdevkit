@@ -11,6 +11,7 @@ import {
   revisionBoundSystemdUnitArtifactPath,
 } from '../supervisor/systemd-boot-binding.ts';
 import { encodeSystemdAbsolutePath } from '../supervisor/systemd-unit-values.ts';
+import { refuseHostUnitHidingItsPaths } from '../supervisor/unit-hidden-paths.ts';
 import type { SystemdUnitInstallCheckpoint } from './systemd-host-driver.ts';
 import {
   journalNamespaceActive,
@@ -231,6 +232,7 @@ export async function installUnit(
 ): Promise<SystemdUnitInstallCheckpoint> {
   const { contents, digest } = await readVerifiedUnit(context, unit, expectedSha256);
   const destination = path.join(runtime.systemdRoot, 'system', unit);
+  refuseHostUnitHidingItsPaths(destination, contents);
   const desired = declaredUnit(context, unit);
   /*
    * The journal follows the unit being installed, not the project doing the

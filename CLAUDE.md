@@ -50,8 +50,10 @@ The boundary is held by `test/public-surface.test.ts`, which reads three scopes 
 answer three different questions. The working tree says whether a leak is about to be written and
 is the cheapest place to catch one. The tracked set says whether one is already in history, which
 is the answer that cannot be taken back and the one nobody was reading. The packed artifacts say
-whether one actually ships. Source, tests, scripts and all retained documentation are inspected in
-each.
+whether one actually ships. The two Git scopes read every file Git lists (the working tree: every
+file not ignored; the tracked set: the index), whatever its name or language; a file with a NUL byte
+is binary and is passed over unless its format is one the byte scanner reads. The packed archive is
+read whole, and a binary it cannot read there is refused (`scripts/publication-privacy.ts`).
 
 The shapes it looks for are structural — a home path, a fleet-style node identity, routing
 metadata, a credential in a URL — never a list of private names, because in an open repository
@@ -81,18 +83,27 @@ When adding a branch to a long dispatcher, run
 `bun test --isolate test/a-function-is-not-longer-than-three-hundred-lines.test.ts`
 before the full gate. Separate dispatch from the request lifecycle when they reach the limit.
 
-A gate run owes the tests its change can reach, and a minor version owes them all
-(`scripts/gate-selection.ts`). The run compares the tree with the newest release tag HEAD
-descends from, follows the imports of every test, and runs the tests that reach a changed file
+A gate run owes the tests its change can reach, and a release of a minor version owes them all
+(`scripts/gate-selection.ts`). A working run compares the tree with the last whole green run of
+the checkout — the whole run's freshness receipt, kept beside the receipt as `<key>.whole.json`
+because a selective run replaces the receipt (`packages/sdk/src/gate-freshness-base.ts`) — so a
+tree edited for many runs without a release owes what its edits since that run reach, whatever
+version it declares. A checkout with no whole run recorded, and the gate a release runs
+(`DEVKIT_GATE_SELECTION=release`), compare with the newest release tag HEAD descends from. A
+selective run is never a base: counting from it would leave out what it left out. The run
+follows the imports of every test, and runs the tests that reach a changed file
 beside the ones that always run: the tests under the root `test/`, which read the tree, and the
 tests that reach the packed archive. The native and the installed lane run their own files among
 those, and say so when they owe none. It prints the decision before the stages
-(`→ gate selection: …`). The run is whole wherever a selection could not be trusted: a new minor
-or major version, no release to compare with, a changed file no test imports or names (a
+(`→ gate selection: …`); `bun scripts/gate-selection-explain.ts [--json]` gives the same decision
+ahead, with its base, its counts and what would make it whole. The run is whole wherever a
+selection could not be trusted: a recorded whole run that is another checkout's, of a format this
+version does not read, or unreadable (named in the line), a release of a new minor or major
+version, no base to compare with, a changed file no test imports or names (a
 document nothing names is left to the documentation stages), a manifest or lockfile that changed
 in more than its version, a source whose imports cannot be read, and any change to the gate
 machinery itself (the scripts that run the stages and the fixtures they import), which stays
-whole until the next release moves the tag past it. `DEVKIT_GATE_SELECTION=full bun run gates`
+whole until a whole run moves the base past it. `DEVKIT_GATE_SELECTION=full bun run gates`
 asks for the whole run. A selective run does not judge the coverage floors: a floor describes
 the whole suite.
 
@@ -209,11 +220,13 @@ the candidate is HEAD and no message is needed; a dirty tree without one refuses
 A candidate is proved twice at the same time, and the tag needs both:
 
 - **The node's gate**, `bun run gates`, proves the exact tree with the checks that cannot leave
-  the node, and leaves a freshness receipt. The gate decides what the tree owes: every test for a
-  minor version, the tests the change can reach for a patch, and a green run records its receipt
-  under that mode (`scripts/gate-freshness-receipt.ts`); a selective run never replaces a whole
-  receipt of the same tree. The receipt is bound to file content, so a gate the operator already
-  ran on this tree counts.
+  the node, and leaves a freshness receipt. The release runs it as
+  `env DEVKIT_GATE_SELECTION=release bun run gates`, so it decides from the tag what the tree owes:
+  every test for a minor version, the tests the change can reach for a patch, and a green run
+  records its receipt under that mode (`scripts/gate-freshness-receipt.ts`); a selective run never
+  replaces a whole receipt of the same tree. The receipt is bound to file content, so a gate the
+  operator already ran on this tree counts — a selective one for a patch, only a whole one for a
+  new minor version (`receiptOwedByRelease`, `scripts/release/devkit.ts`).
 - **The clean runner**, `.github/workflows/ci.yml` dispatched on the candidate branch, runs
   `bun run check`, `bun run lint` and `bun run release:smoke`. It proves what the node cannot: a
   checkout with nothing else on the disk, and the packed archive as a consumer installs it.
@@ -258,29 +271,30 @@ release.
 
 Memory for a heavy run belongs to the node run admission, not to the release: the gates take it like
 any heavy run (`packages/sdk/release/src/node/memory/run-headroom.ts`). A run that has the node's place
-and is short of memory pauses the stands the machine names — `release-memory.json` beside the node
-profile, `{ "schema": "release-memory/v1", "pausePm2": [{ "name", "reason" }] }` — and reads the node
+and is short of memory pauses the systemd stands the machine names — `release-memory.json` beside the node
+profile, `{ "schema": "release-memory/v1", "pauseSystemd": [{ "unit", "reason" }] }` — and reads the node
 once more. Still short, it gives the stands back at once; it waits when another run holds the memory,
 and refuses at once when nothing waiting could free it. No file, nothing is paused.
 
 Paused stands start again when the run ends, whatever the outcome; each pause and return is a line
 of the run's output. Each pause is recorded under the node's run admission root before the first
-stop, and the record outlives the return, because PM2 answering a start says nothing about the
-stand a second later. Thirty seconds on, whoever reads the records next (`bun run status`, the next
-heavy run) starts once more a stand PM2 gave up on, and names one that fell again. A returned stand
-nobody has judged yet is said and is not green, and none is judged while another run holds stands
-paused.
+stop with `standKinds` naming `systemd` for every unit, and the record outlives the return, because
+`systemctl start` answering says nothing about the stand a second later. Thirty seconds on, whoever
+reads the records next (`bun run status`, the next heavy run) starts once more a stand systemd gave
+up on, and names one that fell again. A returned stand nobody has judged yet is said and is not green,
+and none is judged while another run holds stands paused.
 
-A machine lists every stand it may stop, and under `keepPm2` (same shape) every stand it keeps
-running. A run that pauses and `bun run status` both say where those lists and PM2 have parted, and
-an entry PM2 does not hold is not green. A stand in both lists is refused when the file is read.
+A machine lists every stand it may stop under `pauseSystemd`, and under `keepSystemd` (same shape)
+every stand it keeps running, with optional `systemdSlice` for slice drift checks. A run that pauses
+and `bun run status` both say where those lists and systemd have parted, and an entry systemd does
+not have loaded is not green. A stand in both lists is refused when the file is read.
 
 `run-envelope.json`, `release-memory.json` and `run-priorities.json` are machine-local configuration
 under `/etc/stitchdevkit/` and are never stored in a DevKit repository. On the machine itself, the
 installed `node-policy` command judges and writes them (`node-policy show`, `node-policy check`,
 `node-policy write --file <file>` / `--from <dir>`, `node-policy set --memory-mb <n>`): the envelope
 against the machine's published memory layout (`/var/lib/fleet/host-resources.json`, refused by name
-when the machine has none), the list of stands against what PM2 holds, and priorities against their
+when the machine has none), the list of stands against systemd, and priorities against their
 schema. One refusal writes nothing, writes are atomic (mode 644), and replaced revisions are archived
 locally under `<stateRoot>/node-policy-history/` (`docs/architecture/shared-run-admission.md`).
 

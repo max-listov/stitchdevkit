@@ -39,7 +39,7 @@ describe('host apps macOS installation', () => {
       profileFile,
       `${JSON.stringify({
         schema: 'host-apps-profile/v1',
-        mode: 'pm2',
+        mode: 'launchd',
         nodeId: 'mac-runtime',
         environment: 'development',
         stateRoot: path.join(applicationRoot, 'state'),
@@ -270,7 +270,7 @@ describe('host apps macOS installation', () => {
     });
   });
 
-  test('installs a user-owned transitional PM2 command on macOS without systemd', async () => {
+  test('installs a user-owned launchd command on macOS without systemd', async () => {
     const targetRoot = await tempRoot.shortRoot('n');
     /*
      * The node declares the observation service, because that is what makes the
@@ -301,7 +301,7 @@ describe('host apps macOS installation', () => {
     expect(receipt).toMatchObject({
       schema: 'host-apps-install-receipt/v2',
       profile: {
-        mode: 'pm2',
+        mode: 'launchd',
         nodeId: 'node-alpha',
         environment: 'development',
       },

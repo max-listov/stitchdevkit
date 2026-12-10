@@ -14,7 +14,6 @@ function targetProcess(
   project: ReleaseProject,
   target: ProductionRuntimeTarget,
 ): string | undefined {
-  if (target.kind === 'pm2') return target.processName;
   const supervisor = project.processSupervisor.runtimeBindings;
   if (target.kind !== 'systemd' || supervisor?.kind !== 'systemd') return undefined;
   return Object.entries(supervisor.processes).find(

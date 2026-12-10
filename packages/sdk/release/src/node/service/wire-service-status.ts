@@ -2,6 +2,7 @@ import path from 'node:path';
 import { z } from 'zod';
 import { readdirOrNull } from '../../../../src/fs-presence.ts';
 import { lstatOrNull, readTextOrNull } from '../../../../src/index.ts';
+import { underNodeRoot } from '../../../../src/node-target-root.ts';
 import type { hostAppsPlatformPaths } from '../../host-apps/paths.ts';
 import type { HostAppsProfile } from '../../host-apps/profile.ts';
 import { type WireSocketState, wireSocketState } from './socket-state.ts';
@@ -74,10 +75,7 @@ export async function readWireServiceStatus(input: {
       detail:
         'this node profile declares no wireServices, so it admits no application service',
     };
-  const configFile =
-    input.targetRoot === '/'
-      ? policy.nodeConfigFile
-      : path.join(path.resolve(input.targetRoot), policy.nodeConfigFile.slice(1));
+  const configFile = underNodeRoot(path.resolve(input.targetRoot), policy.nodeConfigFile);
   const configText = await readTextOrNull(configFile);
   let listedFiles: string[] | null = null;
   if (configText !== null) {

@@ -1,7 +1,8 @@
 import type { z } from 'zod';
-import type { ReleaseProjectBaseSchema } from './project-schema.ts';
+import type { RepositoryReleaseProjectBaseSchema } from './project-validation.ts';
 
-export type ReleaseProjectBase = z.output<typeof ReleaseProjectBaseSchema>;
+/** What the project checks judge: the repository half, so none of them can read a node fact. */
+export type ReleaseProjectBase = z.output<typeof RepositoryReleaseProjectBaseSchema>;
 
 /** Where a check reports what it refuses; the context Zod hands a refinement is one. */
 export interface ProjectIssueSink {

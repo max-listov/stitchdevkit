@@ -209,7 +209,7 @@ describe('terminal display boundary', () => {
 const tty = { stdinTty: true, stdoutTty: true, term: 'xterm-256color' };
 console.log(JSON.stringify([terminalCapabilities({ ...tty, noColor: null }).interactive, terminalCapabilities(tty).interactive]));`;
     const result = await runProcess([process.execPath, '-e', probe], import.meta.dir, {
-      environmentWith: { NO_COLOR: '1' },
+      environment: { PATH: Bun.env.PATH ?? '', NO_COLOR: '1' },
     });
     expect(result.exitCode).toBe(0);
     expect(JSON.parse(result.stdout)).toEqual([true, false]);

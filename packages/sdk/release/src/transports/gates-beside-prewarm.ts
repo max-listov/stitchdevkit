@@ -1,3 +1,5 @@
+import { causeTree } from '../terminal/cause-tree.ts';
+
 /** The reason a prewarm is stopped with: its release was refused, so nothing it prepares will run. */
 export class PrewarmOfARefusedRelease extends Error {
   constructor() {
@@ -20,17 +22,7 @@ export class GatesOfAFailedPrewarm extends Error {
 type Settled<T> = { ok: true; value: T } | { ok: false; error: unknown };
 
 function causedBy(error: unknown, expected: unknown): boolean {
-  const seen = new Set<unknown>();
-  let current: unknown = error;
-  while (current !== undefined && current !== null && !seen.has(current)) {
-    if (current === expected) return true;
-    seen.add(current);
-    if (current instanceof AggregateError) {
-      if (current.errors.some((entry) => causedBy(entry, expected))) return true;
-    }
-    current = current instanceof Error ? current.cause : undefined;
-  }
-  return false;
+  return expected != null && [...causeTree(error)].includes(expected);
 }
 
 /**

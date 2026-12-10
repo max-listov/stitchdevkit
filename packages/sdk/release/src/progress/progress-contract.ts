@@ -60,7 +60,7 @@ export const ReleaseProgressOutputReferenceSchema = z.object({
 });
 
 export const ReleaseProgressFailureSchema = z.object({
-  /** The engine's own refusal code when it has one (`gate-failed`, `pm2-predecessor-resources-…`). */
+  /** The engine's own refusal code when it has one (`gate-failed`, `systemd-unit-not-active`). */
   code: z.string().min(1).max(200),
   message: TextSchema,
   output: ReleaseProgressOutputReferenceSchema.optional(),

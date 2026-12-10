@@ -57,7 +57,8 @@ export const CompatibleHostAppFailureEventSliceSchema = z.discriminatedUnion('st
 ]);
 
 export const CompatibleHostAppsSnapshotSchema = z.looseObject({
-  schema: z.literal('host-apps-snapshot/v2'),
+  /* A resident before 0.310.0 answers `v2`; one after it, `v3` to a reader that asks for it. */
+  schema: z.enum(['host-apps-snapshot/v2', 'host-apps-snapshot/v3']),
   catalogRevision: z.number().int().nonnegative(),
   revisionSha256: Sha256HexSchema,
   capturedAt: UtcInstantSchema,
@@ -143,9 +144,17 @@ export function readCompatibleHostAppsDomain(
         : {}),
     };
   }
-  const version = readCompatibleDomainVersion(snapshot.data.schema, {
+  /*
+   * A resident before 0.310.0 answers `v2`, which `v3` only adds to: read as current until
+   * `HOST_APPS_SNAPSHOT_V2_REMOVAL_DATE`.
+   */
+  const schema =
+    snapshot.data.schema === 'host-apps-snapshot/v2'
+      ? 'host-apps-snapshot/v3'
+      : snapshot.data.schema;
+  const version = readCompatibleDomainVersion(schema, {
     domain: 'host-apps-snapshot',
-    current: 2,
+    current: 3,
     path,
   });
   if (version.status === 'invalid') return version;

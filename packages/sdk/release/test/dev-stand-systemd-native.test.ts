@@ -1,0 +1,436 @@
+import { expect } from 'bun:test';
+import { chmod, readFile, realpath, rm } from 'node:fs/promises';
+import path from 'node:path';
+import {
+  missingFrom,
+  needs,
+  testRequiring,
+} from '../../../../test/fixtures/native-required.ts';
+import {
+  adoptProbeUnits,
+  removeProbeUnits,
+} from '../../../../test/fixtures/probe-units.ts';
+import { requireProcess, runProcess } from '../../../../test/fixtures/run-process.ts';
+import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
+import { until } from '../../../../test/fixtures/until.ts';
+import { runFiniteCommand, writeFileExactMode } from '../../src/index.ts';
+import { RuntimeDefinitionSchema } from '../src/contract/runtime-owner.ts';
+import { type DevStandDeclaration, defineDevStand } from '../src/dev-stand/contract.ts';
+import { createDefaultDevStandHostDriver } from '../src/dev-stand/host-driver.ts';
+import { upDevStand } from '../src/dev-stand/lifecycle.ts';
+import { removeDevStand } from '../src/dev-stand/remove.ts';
+import { createDefaultHostAppsDriver } from '../src/host-apps/systemd-driver.ts';
+import { systemdDurationUsec } from '../src/host-apps/systemd-observation.ts';
+import { startStandRoles } from '../src/node/dev-stands/role-control.ts';
+import { createSystemdStandControl } from '../src/node/memory/systemd-stand-control.ts';
+import { sliceCgroupPath } from '../src/run/envelope.ts';
+import { createSystemdRuntimeAdapter } from '../src/runtime/driver/systemd-driver.ts';
+import {
+  monotonicOf,
+  PROBE_ACCOUNT,
+  unitProperty,
+} from './fixtures/real-systemd-release.ts';
+
+/*
+ * A DEV stand on the host's real systemd: the units `devkit-dev` renders and starts, in the slice
+ * they declare, running as an account without root, and brought back by the memory-pause control
+ * after systemd gave up on them. The units, the slice and the repository carry `devkit-probe-`.
+ */
+
+const roots = temporaryRoots();
+const nativeTest = testRequiring(
+  missingFrom(needs.linux(), needs.root(), needs.systemd(), needs.command('systemctl')),
+);
+
+const STAYS_UP = 'setInterval(() => {}, 1 << 30);\n';
+/* Fails at once until the test leaves `ready` beside it, then stays up. */
+const FAILS_UNTIL_READY = `import { existsSync } from 'node:fs';
+if (!existsSync('ready')) process.exit(1);
+${STAYS_UP}`;
+
+const READY_AFTER_MS = 1_500;
+
+/**
+ * The program of the role that says it is ready: an application bound through the package's
+ * `bindReleasedApplication`, outside any release (a stand sets no release identity), calling
+ * `ready()` this long after it started. Bundled by Bun into one file of the stand, so the stand's
+ * account reads nothing of the checkout.
+ */
+async function buildReadyProgram(repo: string, ms: number): Promise<void> {
+  const source = path.join(await roots('dev-stand-ready-'), 'ready.ts');
+  await writeFileExactMode(
+    source,
+    `import { bindReleasedApplication } from ${JSON.stringify(path.join(import.meta.dir, '../src/runtime.ts'))};
+const application = bindReleasedApplication(
+  { id: 'probe', getSnapshot() { throw new Error('a stand publishes no state'); }, subscribe: () => () => {} },
+  { onError() {} },
+);
+await new Promise((resolve) => setTimeout(resolve, ${ms}));
+await application.ready();
+console.log('ready in mode ' + application.mode);
+${STAYS_UP}`,
+    { mode: 0o644 },
+  );
+  await requireProcess(
+    ['bun', 'build', source, '--target=bun', '--outfile', path.join(repo, 'ready.js')],
+    repo,
+    { timeoutMs: 120_000 },
+  );
+  await chmod(path.join(repo, 'ready.js'), 0o644);
+}
+
+interface ProbeStand {
+  repo: string;
+  declaration: DevStandDeclaration;
+  driver: ReturnType<typeof createDefaultDevStandHostDriver>;
+  bunPath: string;
+  unitOf(role: string): string;
+}
+
+async function probeStand(): Promise<ProbeStand> {
+  /*
+   * `nobody` runs in the repository, which the run-private 0700 scratch would refuse it. A stand's
+   * units have no `PrivateTmp`, so a recorded root under `/tmp` is the one they see.
+   */
+  const repo = await roots.shortRoot('devkit-probe-stand-');
+  await chmod(repo, 0o755);
+  const programs: Record<string, string> = {
+    'api.js': STAYS_UP,
+    'web.js': STAYS_UP,
+    'flaky.js': FAILS_UNTIL_READY,
+  };
+  await buildReadyProgram(repo, READY_AFTER_MS);
+  /* The role runs as a package script, the way a stand usually runs: the application is a child. */
+  programs['package.json'] = JSON.stringify({
+    name: 'probe-stand',
+    private: true,
+    scripts: { ready: 'bun ready.js' },
+  });
+  for (const [file, source] of Object.entries(programs))
+    await writeFileExactMode(path.join(repo, file), source, { mode: 0o644 });
+  const id = `devkit-probe-${crypto.randomUUID().slice(0, 8)}`;
+  const declaration = defineDevStand({
+    id,
+    slice: `${id}.slice`,
+    roles: [
+      {
+        id: 'api',
+        command: { executable: 'bun', args: ['api.js'] },
+        memoryPause: { mode: 'pausable', reason: 'probe api' },
+      },
+      {
+        id: 'web',
+        command: { executable: 'bun', args: ['web.js'] },
+        dependsOn: ['api'],
+        memoryPause: { mode: 'pausable', reason: 'probe web' },
+      },
+      {
+        id: 'ready',
+        command: { executable: 'bun', args: ['run', 'ready'] },
+        handshake: { timeoutMs: 20_000 },
+        memoryPause: { mode: 'pausable', reason: 'probe ready' },
+      },
+      {
+        id: 'flaky',
+        command: { executable: 'bun', args: ['flaky.js'] },
+        restart: 'always',
+        restartSec: 1,
+        /* A constant delay: under the default backoff a unit that keeps failing never reaches the limit. */
+        restartBackoff: { maxDelayMs: 1_000, steps: 0 },
+        memoryPause: { mode: 'pausable', reason: 'probe flaky' },
+      },
+    ],
+  });
+  /*
+   * The units go where systemd reads them; the node's policy and state are this run's alone,
+   * because the host's are not the test's to change.
+   */
+  const driver = createDefaultDevStandHostDriver({
+    systemdUnitDir: '/etc/systemd/system',
+    policyDir: await roots('dev-stand-policy-'),
+    stateRoot: await roots('dev-stand-state-'),
+  });
+  return {
+    repo,
+    declaration,
+    driver,
+    bunPath: await realpath(process.execPath),
+    unitOf: (name) => `${id}-${name}-dev.service`,
+  };
+}
+
+/**
+ * Removes the stand through the product, then its slice, which `devkit-dev remove` keeps by
+ * design, and the parent slices systemd made for its name when nothing else lives in them.
+ */
+async function removeProbeStand(stand: ProbeStand, parentsBefore: string[]) {
+  await removeDevStand({
+    declaration: stand.declaration,
+    repoRoot: stand.repo,
+    driver: stand.driver,
+  });
+  const slice = stand.declaration.slice;
+  /* The units are gone already; their records go with the slice, which the product keeps. */
+  await removeProbeUnits(standUnits(stand));
+  for (const parent of sliceCgroupPath(slice).split('/').slice(0, -1).reverse()) {
+    if (parentsBefore.includes(parent)) continue;
+    if ((await unitProperty(parent, 'SliceOf')) === '')
+      await runProcess(['systemctl', 'stop', '--', parent], '/');
+  }
+}
+
+/** Every unit the stand installs: its roles and its slice. */
+function standUnits(stand: ProbeStand): string[] {
+  return [
+    ...stand.declaration.roles.map((role) => stand.unitOf(role.id)),
+    stand.declaration.slice,
+  ];
+}
+
+/** The parent slices of `slice` that are already active, which the cleanup must leave alone. */
+/**
+ * Spends a failing unit's start limit, and returns once a plain `systemctl start` is refused:
+ * the state every start of this package has to undo. systemd refuses only while the burst is
+ * inside the unit's start-limit window, and a loaded node can let the window pass while the burst
+ * is still restarting; a burst that outlasted it is stopped and spent again, never let through.
+ */
+async function spendStartLimit(
+  unit: string,
+  site: string,
+  start: () => Promise<unknown>,
+): Promise<void> {
+  const windowUsec = systemdDurationUsec(
+    (await unitProperty(unit, 'StartLimitIntervalUSec')).trim(),
+  );
+  if (windowUsec === null) throw new Error(`${unit} names no start-limit window`);
+  for (let attempt = 1; ; attempt += 1) {
+    await runProcess(['systemctl', 'stop', '--', unit], '/');
+    const burstStartedAt = Date.now();
+    await start();
+    await until(
+      async () => (await unitProperty(unit, 'ActiveState')) === 'failed',
+      30_000,
+      `${unit} reached its start limit before the ${site} start`,
+    );
+    const plain = await runProcess(['systemctl', 'start', '--', unit], '/');
+    if (plain.exitCode !== 0) return;
+    const elapsedMs = Date.now() - burstStartedAt;
+    if (elapsedMs < windowUsec / 1_000 || attempt === 3)
+      throw new Error(
+        `a plain start of ${unit} was accepted ${elapsedMs} ms after its burst began (attempt ${attempt}, window ${windowUsec / 1_000} ms)`,
+      );
+  }
+}
+
+async function activeParents(slice: string): Promise<string[]> {
+  const active: string[] = [];
+  for (const parent of sliceCgroupPath(slice).split('/').slice(0, -1))
+    if ((await unitProperty(parent, 'ActiveState')) === 'active') active.push(parent);
+  return active;
+}
+
+nativeTest(
+  'the units of a DEV stand run in the slice they declare, as the declared account',
+  async () => {
+    const stand = await probeStand();
+    const parentsBefore = await activeParents(stand.declaration.slice);
+    await adoptProbeUnits(standUnits(stand));
+    try {
+      await upDevStand({
+        declaration: stand.declaration,
+        repoRoot: stand.repo,
+        driver: stand.driver,
+        roles: ['api', 'web'],
+        user: PROBE_ACCOUNT.user,
+        group: PROBE_ACCOUNT.group,
+        bunPath: stand.bunPath,
+      });
+      const slice = stand.declaration.slice;
+      for (const role of ['api', 'web']) {
+        const unit = stand.unitOf(role);
+        expect(await unitProperty(unit, 'ActiveState')).toBe('active');
+        expect(await unitProperty(unit, 'Slice')).toBe(slice);
+        expect(await unitProperty(unit, 'User')).toBe(PROBE_ACCOUNT.user);
+        /* The kernel's own placement, under the nested path the name implies. */
+        expect(await unitProperty(unit, 'ControlGroup')).toBe(
+          `/${sliceCgroupPath(slice)}/${unit}`,
+        );
+      }
+      /* What the memory-pause control reads as the slice's members is what systemd placed there. */
+      /* Every loaded unit of the stand counts, the one not started (`flaky`) included. */
+      expect(
+        ((await createSystemdStandControl().sliceServices(slice)) ?? []).sort(),
+      ).toEqual(['api', 'flaky', 'ready', 'web'].map((role) => stand.unitOf(role)));
+    } finally {
+      await removeProbeStand(stand, parentsBefore);
+    }
+  },
+  90_000,
+);
+
+nativeTest(
+  'a unit that systemd gave up on is started again by every start this package makes',
+  async () => {
+    const stand = await probeStand();
+    const parentsBefore = await activeParents(stand.declaration.slice);
+    await adoptProbeUnits(standUnits(stand));
+    const flaky = stand.unitOf('flaky');
+    const control = createSystemdStandControl();
+    const up = (roles: string[]) =>
+      upDevStand({
+        declaration: stand.declaration,
+        repoRoot: stand.repo,
+        driver: stand.driver,
+        roles,
+        user: PROBE_ACCOUNT.user,
+        group: PROBE_ACCOUNT.group,
+        bunPath: stand.bunPath,
+      });
+    const runtimeOwner = createSystemdRuntimeAdapter({
+      nodeId: 'probe-node',
+      bootId: async () => 'probe-boot',
+      command: runFiniteCommand,
+    });
+    /*
+     * Each start this package makes of a unit it manages goes through `startSystemdUnit`: the
+     * memory pause giving a stand back, the node's host apps, the runtime owner, a DEV stand's
+     * `up`, and a node's DEV stand roles.
+     */
+    const starts: [string, () => Promise<unknown>][] = [
+      ['memory pause', () => control.start([flaky])],
+      ['host apps', () => createDefaultHostAppsDriver().start(flaky)],
+      [
+        'runtime owner',
+        async () => {
+          const definition = RuntimeDefinitionSchema.parse({
+            schema: 'runtime-definition/v1',
+            id: 'probe-stack',
+            revision: 1,
+            label: 'Probe stack',
+            actions: [
+              {
+                id: 'flaky',
+                target: { kind: 'systemd', domain: 'system', osUid: null, unit: flaky },
+                role: 'primary',
+                ownership: 'owned',
+                desired: 'running',
+                readiness: { kind: 'none' },
+              },
+            ],
+          });
+          const action = definition.actions[0];
+          if (action?.target.kind !== 'systemd')
+            throw new Error('expected a systemd action');
+          const started = await runtimeOwner.start({
+            action,
+            target: action.target,
+            definition,
+            definitionId: definition.id,
+            operationId: crypto.randomUUID(),
+            actionId: action.id,
+            signal: AbortSignal.timeout(60_000),
+          });
+          if (started.status !== 'ready' && started.status !== 'reused')
+            throw new Error(
+              `the runtime owner did not start ${flaky}: ${JSON.stringify(started)}`,
+            );
+        },
+      ],
+      ['dev stand up', () => up(['flaky'])],
+      [
+        'node dev stand roles',
+        () =>
+          startStandRoles({
+            id: 'probe-stand',
+            projectId: 'probe-project',
+            projectRoot: stand.repo,
+            permanent: false,
+            recoverablePaths: ['node_modules'],
+            roles: [
+              {
+                kind: 'systemd',
+                id: 'flaky',
+                unit: flaky,
+                stopTimeoutMs: 5_000,
+                startTimeoutMs: 15_000,
+              },
+            ],
+          }),
+      ],
+    ];
+    try {
+      await up(['api']);
+      for (const [site, start] of starts) {
+        /*
+         * Started without `ready`, it fails at once and is restarted until systemd's start limit
+         * stops it. Between two restarts a `Restart=always` unit is activating, so `failed` is
+         * the limit; systemd keeps the result of the last exit (`exit-code`) rather than naming
+         * the limit there.
+         */
+        await rm(path.join(stand.repo, 'ready'), { force: true });
+        await spendStartLimit(flaky, site, () => control.start([flaky]));
+        expect(await control.fallen([flaky])).toEqual([flaky]);
+
+        await writeFileExactMode(path.join(stand.repo, 'ready'), '', { mode: 0o644 });
+        await start();
+        await until(
+          async () =>
+            (await unitProperty(flaky, 'ActiveState')) === 'active' &&
+            (await unitProperty(flaky, 'SubState')) === 'running',
+          15_000,
+          `${flaky} runs again after the ${site} start`,
+        );
+      }
+      expect(await control.online([flaky])).toEqual([flaky]);
+    } finally {
+      await removeProbeStand(stand, parentsBefore);
+    }
+  },
+  300_000,
+);
+
+nativeTest(
+  'a stand role run through a package script is counted started when its application says so',
+  async () => {
+    const stand = await probeStand();
+    const parentsBefore = await activeParents(stand.declaration.slice);
+    await adoptProbeUnits(standUnits(stand));
+    const unit = stand.unitOf('ready');
+    try {
+      await upDevStand({
+        declaration: stand.declaration,
+        repoRoot: stand.repo,
+        driver: stand.driver,
+        roles: ['ready'],
+        user: PROBE_ACCOUNT.user,
+        group: PROBE_ACCOUNT.group,
+        bunPath: stand.bunPath,
+      });
+      expect(await unitProperty(unit, 'Type')).toBe('notify');
+      expect(await unitProperty(unit, 'ActiveState')).toBe('active');
+      /*
+       * The unit's main process is the package manager, and the message came from its child: only
+       * `NotifyAccess=all` lets systemd take it (`main` and `exec` time out, measured on systemd 259).
+       */
+      expect(await unitProperty(unit, 'NotifyAccess')).toBe('all');
+      const mainPid = await unitProperty(unit, 'MainPID');
+      const launcher = (await readFile(`/proc/${mainPid}/cmdline`, 'utf8')).split('\0');
+      expect(launcher.slice(1, 3)).toEqual(['run', 'ready']);
+      const forkedUs = await monotonicOf(unit, 'ExecMainStartTimestampMonotonic');
+      const activeUs = await monotonicOf(unit, 'ActiveEnterTimestampMonotonic');
+      expect(activeUs - forkedUs).toBeGreaterThanOrEqual(READY_AFTER_MS * 1_000);
+      /* The message came from `ready()` of an application outside a release. */
+      await until(
+        async () =>
+          (
+            await runProcess(['journalctl', '--unit', unit, '--output', 'cat'], '/')
+          ).stdout.includes('ready in mode local'),
+        15_000,
+        'the stand role logged its ready() outside a release',
+      );
+    } finally {
+      await removeProbeStand(stand, parentsBefore);
+    }
+  },
+  90_000,
+);

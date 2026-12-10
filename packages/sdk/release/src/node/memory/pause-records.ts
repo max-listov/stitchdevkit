@@ -30,12 +30,13 @@ const MAX_PAUSE_CONTEXT_BYTES = 256 * 1_024;
  *
  * The return does not remove the record either: it marks it `returnedAt`, because a supervisor
  * answering a start says nothing about the stand a second later. Whoever reads the records next
- * removes it once the stands stayed up, and starts once more a stand the supervisor gave up on
+ * removes it once the stands stayed up, and starts once more a stand systemd gave up on
  * (`startedOnceMore`); one that falls again is named and left.
  *
- * `standKinds` is omitted when every stand in `stands` is supervised by PM2 so older DevKit
- * binaries can read PM2-only records unchanged, and is recorded whenever at least one stand is
- * supervised by systemd.
+ * `standKinds` is always written mapping every stand to `'systemd'` so older DevKit binaries on
+ * the same node recognize every entry as a systemd unit. Records written by an older version
+ * without `standKinds` (or naming another supervisor kind) are refused honestly rather than
+ * misrouted.
  */
 export const ReleaseMemoryPauseSchema = z
   .strictObject({
@@ -44,79 +45,71 @@ export const ReleaseMemoryPauseSchema = z
     /** The pausing process as the kernel knows it, so a reused pid is not taken for it. */
     process: ProcessInstanceSchema,
     stands: z.array(z.string().min(1)).min(1),
-    standKinds: z.record(z.string().min(1), z.enum(['pm2', 'systemd'])).optional(),
+    standKinds: z.record(z.string().min(1), z.string().min(1)).optional(),
     pausedAt: UtcInstantSchema,
     returnedAt: UtcInstantSchema.optional(),
     startedOnceMore: z.boolean().optional(),
   })
   .superRefine((pause, context) => {
-    if (pause.standKinds === undefined) return;
-    const keys = Object.keys(pause.standKinds);
-    if (keys.length === 0) {
+    const uncontrolled = pause.stands.filter(
+      (stand) => pause.standKinds?.[stand] !== 'systemd',
+    );
+    if (uncontrolled.length > 0) {
       context.addIssue({
         code: 'custom',
         path: ['standKinds'],
-        message: 'standKinds must not be empty when present',
+        message: `pause record from a previous version holds stands this version does not control: ${uncontrolled.join(', ')}`,
       });
       return;
     }
     const standSet = new Set(pause.stands);
-    for (const key of keys) {
+    for (const [key, kind] of Object.entries(pause.standKinds ?? {})) {
       if (!standSet.has(key)) {
         context.addIssue({
           code: 'custom',
           path: ['standKinds', key],
           message: `${key} in standKinds is not listed in stands`,
         });
+      } else if (kind !== 'systemd') {
+        context.addIssue({
+          code: 'custom',
+          path: ['standKinds', key],
+          message: `pause record from a previous version holds stands this version does not control: ${key}`,
+        });
       }
     }
-  });
+  })
+  .transform((pause) => ({
+    ...pause,
+    standKinds: buildStandKindsForStands(pause.stands),
+  }));
 export type ReleaseMemoryPause = z.infer<typeof ReleaseMemoryPauseSchema>;
 
-/** Resolve a stand's supervisor from `standKinds`, defaulting historical records to `'pm2'`. */
-export function standKindOf(
-  standKinds: Readonly<Record<string, ReleaseMemoryStandKind>> | undefined,
-  name: string,
-): ReleaseMemoryStandKind {
-  return standKinds?.[name] ?? 'pm2';
-}
-
-/**
- * Build `standKinds` for `stands`, omitting the field completely (`undefined`) when all stands
- * are PM2 so PM2-only pause records stay wire-compatible with older DevKit releases.
- */
+/** Build `standKinds` mapping every paused stand to `'systemd'` (always emitted for cross-version clarity). */
 export function buildStandKindsForStands(
   stands: readonly string[],
-  kindsByName: Readonly<Record<string, ReleaseMemoryStandKind>> | undefined,
-): Record<string, ReleaseMemoryStandKind> | undefined {
-  if (kindsByName === undefined || stands.length === 0) return undefined;
-  const hasSystemd = stands.some((name) => standKindOf(kindsByName, name) === 'systemd');
-  if (!hasSystemd) return undefined;
+): Record<string, ReleaseMemoryStandKind> {
   const narrowed: Record<string, ReleaseMemoryStandKind> = {};
   for (const name of stands) {
-    narrowed[name] = standKindOf(kindsByName, name);
+    narrowed[name] = 'systemd';
   }
   return narrowed;
 }
 
-/**
- * Narrow an existing pause record to a subset of `stands`, filtering `standKinds` to match and
- * dropping `standKinds` completely whenever all remaining stands are PM2.
- */
+/** Narrow an existing pause record to a subset of `stands`, keeping `standKinds` synchronized. */
 export function narrowPauseRecord(
   pause: ReleaseMemoryPause,
   stands: readonly string[],
   extra: { returnedAt?: string; startedOnceMore?: boolean } = {},
 ): ReleaseMemoryPause {
-  const standKinds = buildStandKindsForStands(stands, pause.standKinds);
   const next: ReleaseMemoryPause = {
     schema: pause.schema,
     pid: pause.pid,
     process: pause.process,
     stands: [...stands],
+    standKinds: buildStandKindsForStands(stands),
     pausedAt: pause.pausedAt,
   };
-  if (standKinds !== undefined) next.standKinds = standKinds;
   const returnedAt = extra.returnedAt ?? pause.returnedAt;
   if (returnedAt !== undefined) next.returnedAt = returnedAt;
   const startedOnceMore = extra.startedOnceMore ?? pause.startedOnceMore;
@@ -326,7 +319,7 @@ export async function readReleaseMemoryPauseOrNull(
     makeError: (reason, detail, cause) =>
       new PauseRecordReadError(
         reason,
-        `release-memory-pause-unreadable: ${record} (${detail}); start the stands it names with pm2/systemctl and remove it`,
+        `release-memory-pause-unreadable: ${record} (${detail}); start the stands it names with systemctl and remove it`,
         cause === undefined ? undefined : { cause },
       ),
   });

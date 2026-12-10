@@ -10,7 +10,7 @@ const GENERIC_ERROR_PREFIX_PATTERN = /^(?:error:|fatal:)/iu;
 const STACK_OR_FRAME_PATTERN = /^(?:at\s+|\^|\||\d+\s*\||-{3,}|={3,})/u;
 
 export interface OwnerFailureDiagnosis {
-  readonly kind: 'owner-log' | 'pm2-err-log' | 'nothing-written';
+  readonly kind: 'owner-log' | 'manager-err-log' | 'nothing-written';
   readonly source: string | null;
   readonly summary: string;
   readonly checkedFiles: readonly string[];
@@ -118,8 +118,7 @@ function extractErrorFromManagerLog(text: string): string | null {
 /**
  * Diagnose why a non-online desktop-dev owner failed:
  * 1. Check the last `owner failed` line after the last `owner pid <N> starting` line in the owner log.
- * 2. Otherwise read the manager's actual error log path (such as PM2's `pm_err_log_path`, which
- *    carries PM2's suffixed index and captures module load errors like top-level `await` under `require()`).
+ * 2. Otherwise read the manager's actual error log path (when the service manager captures module load errors).
  * 3. Otherwise report `nothing written` naming the checked files.
  */
 export async function diagnoseOwnerFailure(
@@ -158,7 +157,7 @@ export async function diagnoseOwnerFailure(
       const loadFailure = extractErrorFromManagerLog(errText);
       if (loadFailure !== null) {
         return {
-          kind: 'pm2-err-log',
+          kind: 'manager-err-log',
           source: managerErrLogFile,
           summary: `at load: ${loadFailure}`,
           checkedFiles,

@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import type { ArtifactIdentity } from '../artifact/artifact-identity-contract.ts';
 import { readBuildResourcePolicy } from '../build/build-resource-policy.ts';
-import type { ReleaseProject } from '../contract/project.ts';
+import type { RepositoryReleaseProject } from '../contract/project.ts';
 import { resolveHostAppsProfileFile } from '../host-apps/profile-location.ts';
 import {
   BuildBoundsSchema,
@@ -92,7 +92,6 @@ export const NodeExecutionCapabilitySchema = z.strictObject({
   launcherToolGaps: z.array(z.string().min(1)),
   runtimeBySupervisor: z.strictObject({
     systemd: RuntimeBoundsSchema,
-    pm2: RuntimeBoundsSchema,
   }),
   sourceBuildBounds: BuildBoundsSchema,
   detachedDelivery: ExecutionCapabilitySchema.shape.detachedDelivery,
@@ -149,7 +148,7 @@ export function launcherToolGaps(has: (tool: string) => boolean): string[] {
  * facts of this one.
  */
 export function describeExecutionCapability(input: {
-  project: ReleaseProject;
+  project: RepositoryReleaseProject;
   host: ExecutionHost;
   nodeBuildPolicy: boolean;
   /** Raw `git --version` output from the host, `null` if unreadable; omitted reports `git.status: 'unknown'`. */
@@ -206,7 +205,6 @@ export function describeNodeExecutionCapability(input: {
     launcherToolGaps: [...(input.missingLauncherTools ?? [])],
     runtimeBySupervisor: {
       systemd: runtimeBounds('systemd', host.platform),
-      pm2: runtimeBounds('pm2', host.platform),
     },
     sourceBuildBounds: sourceBuildBounds(host.platform, input.nodeBuildPolicy),
     detachedDelivery: evaluateDetachedDelivery(
@@ -241,7 +239,7 @@ async function readHostCapabilityFacts(input: {
 
 /** The capability of this host for a project: its platform and whether the node declares a build policy. */
 export async function readExecutionCapability(input: {
-  project: ReleaseProject;
+  project: RepositoryReleaseProject;
   artifact?: ArtifactIdentity | undefined;
   /** The node profile whose neighbour holds the build policy; absent means this host's own. */
   profileFile?: string | undefined;

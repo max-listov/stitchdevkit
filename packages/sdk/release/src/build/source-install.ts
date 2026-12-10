@@ -1,4 +1,4 @@
-import type { ReleaseProject } from '../contract/project.ts';
+import type { RepositoryReleaseProject } from '../contract/project.ts';
 
 /**
  * The install a source bench runs: the project's `commands.sourceInstall` when it declares one,
@@ -8,7 +8,7 @@ import type { ReleaseProject } from '../contract/project.ts';
  * tooling and the other workspaces a source gate checks; a project whose source gates need the
  * whole tree declares the full install for the bench, and the node stays filtered.
  */
-export function sourceBenchProject(project: ReleaseProject): ReleaseProject {
+export function sourceBenchProject<T extends RepositoryReleaseProject>(project: T): T {
   const sourceInstall = project.commands.sourceInstall;
   return sourceInstall
     ? { ...project, commands: { ...project.commands, install: sourceInstall } }

@@ -28,13 +28,10 @@ import {
   readDeploymentRetirement,
 } from './retirement.ts';
 import { formatDeploymentIdentity } from './root-safety.ts';
-import { readDeploymentRootRegistry } from './roots.ts';
-
-const PRODUCT_REGISTRY_RELATIVE_SEGMENTS: readonly string[] = [
-  'state',
-  'runtime',
-  'product-release-registry.json',
-];
+import {
+  PRODUCT_REGISTRY_RELATIVE_SEGMENTS,
+  readDeploymentRootRegistry,
+} from './roots.ts';
 
 /** Thrown by `readBoundedRegularTextNoFollow` when a regular file exceeds `maxBytes`. */
 export class BoundedFileSizeExceededError extends Error {

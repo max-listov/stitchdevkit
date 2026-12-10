@@ -179,7 +179,6 @@ PUBLICATION_FILE=""
 RELEASE_INTENT_FILE=""
 ACTOR_FILE=""
 OPERATOR_TIMING_FILE=""
-PREDECESSOR_REPLACEMENTS_FILE=""
 SNAPSHOT_BASE=""
 SNAPSHOT_PARENT=""
 LINEAGE_ANCHOR=""
@@ -202,14 +201,13 @@ while [ $# -gt 0 ]; do
     --release-intent-file) RELEASE_INTENT_FILE="$2"; shift 2 ;;
     --actor-file) ACTOR_FILE="$2"; shift 2 ;;
     --operator-timing-file) OPERATOR_TIMING_FILE="$2"; shift 2 ;;
-    --predecessor-replacements-file) PREDECESSOR_REPLACEMENTS_FILE="$2"; shift 2 ;;
     --snapshot-base) SNAPSHOT_BASE="$2"; shift 2 ;;
     --snapshot-parent) SNAPSHOT_PARENT="$2"; shift 2 ;;
     --lineage-anchor) LINEAGE_ANCHOR="$2"; shift 2 ;;
     --mode) MODE="$2"; shift 2 ;;
     *)
       echo "Unknown launcher argument: $1"
-      echo "The launcher accepts --detach, --sha, --source-bundle, --release-artifact, --plan-file, --gate-evidence-file, --publication-file, --release-intent-file, --actor-file, --operator-timing-file, --predecessor-replacements-file, --snapshot-base, --snapshot-parent, --lineage-anchor, --transport-run-id, --invocation-id and --mode auto|prewarm."
+      echo "The launcher accepts --detach, --sha, --source-bundle, --release-artifact, --plan-file, --gate-evidence-file, --publication-file, --release-intent-file, --actor-file, --operator-timing-file, --snapshot-base, --snapshot-parent, --lineage-anchor, --transport-run-id, --invocation-id and --mode auto|prewarm."
       exit 1
       ;;
   esac
@@ -265,20 +263,6 @@ if [ -n "$OPERATOR_TIMING_FILE" ]; then
     echo "Operator timing must belong to the verified artifact"
     exit 1
   }
-fi
-
-if [ -n "$PREDECESSOR_REPLACEMENTS_FILE" ]; then
-  [ "$MODE" = "auto" ] || {
-    echo "Predecessor replacement is available only for an auto release"
-    exit 1
-  }
-  if [ "$PREDECESSOR_REPLACEMENTS_FILE" != "$SCRIPT_DIR/predecessor-replacements.json" ] ||
-    [ ! -f "$PREDECESSOR_REPLACEMENTS_FILE" ] ||
-    [ -L "$PREDECESSOR_REPLACEMENTS_FILE" ] ||
-    ! grep -Eq '^[0-9a-f]{64}  predecessor-replacements\.json$' checksums.sha256; then
-    echo "Predecessor replacements must belong to the checksummed verified artifact"
-    exit 1
-  fi
 fi
 
 printf '%s' "$SHA" | grep -Eq '^[0-9a-f]{40}$' || {
@@ -341,9 +325,6 @@ if [ -n "$ACTOR_FILE" ]; then
 fi
 if [ -n "$OPERATOR_TIMING_FILE" ]; then
   ARGS+=(--operator-timing-file "$OPERATOR_TIMING_FILE")
-fi
-if [ -n "$PREDECESSOR_REPLACEMENTS_FILE" ]; then
-  ARGS+=(--predecessor-replacements-file "$PREDECESSOR_REPLACEMENTS_FILE")
 fi
 if [ -n "$SOURCE_BUNDLE" ]; then
   [ "$SOURCE_BUNDLE" = "$SCRIPT_DIR/source.bundle" ] || {
@@ -414,9 +395,6 @@ if [ "$DETACH" = "true" ]; then
   if [ -n "$OPERATOR_TIMING_FILE" ]; then
     DETACHED_ARGS+=(--operator-timing-file "$OPERATOR_TIMING_FILE")
   fi
-  if [ -n "$PREDECESSOR_REPLACEMENTS_FILE" ]; then
-    DETACHED_ARGS+=(--predecessor-replacements-file "$PREDECESSOR_REPLACEMENTS_FILE")
-  fi
   if [ -n "$SNAPSHOT_BASE" ]; then
     DETACHED_ARGS+=(--snapshot-base "$SNAPSHOT_BASE" --snapshot-parent "$SNAPSHOT_PARENT")
   fi
@@ -450,11 +428,11 @@ if [ "$DETACH" = "true" ]; then
     exit 1
   fi
   # The release runs in the node scope of this launcher; a service manager starts it with nothing of
-  # the caller's environment, so the scope that names another node root or PM2 home is carried.
+  # the caller's environment, so the scope that names another node root is carried.
   SCOPE_ENV=()
-  for name in DEVKIT_NODE_ROOT PM2_HOME; do
-    if [ -n "${!name:-}" ]; then SCOPE_ENV+=("--setenv=${name}=${!name}"); fi
-  done
+  if [ -n "${DEVKIT_NODE_ROOT:-}" ]; then
+    SCOPE_ENV+=("--setenv=DEVKIT_NODE_ROOT=${DEVKIT_NODE_ROOT}")
+  fi
   if systemd-run \
     --quiet \
     --collect \

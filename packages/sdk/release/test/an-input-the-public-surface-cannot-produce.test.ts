@@ -38,7 +38,6 @@ describe('a required input the public surface can produce', () => {
             domain: 'api.fixture.test',
             environment: 'production',
             target: 'api',
-            port: 3100,
           },
           { domain: 'alias.fixture.test', environment: 'production' },
         ],
@@ -51,7 +50,7 @@ describe('a required input the public surface can produce', () => {
         domain: 'api.fixture.test',
         environment: 'production',
         target: 'api',
-        port: 3100,
+        servedPort: null,
       },
     ]);
   });
@@ -83,7 +82,6 @@ describe('a required input the public surface can produce', () => {
             domain: 'web.fixture.test',
             environment: 'production',
             target: 'web',
-            port: 3200,
           },
         ],
       },

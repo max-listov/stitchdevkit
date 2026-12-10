@@ -1,8 +1,8 @@
 import path from 'node:path';
-import { z } from 'zod';
 import { sha256Hex } from '../../../../src/canonical-json.ts';
 import { canonicalJson } from '../../../../src/index.ts';
 import type { ReleaseObservationIdentity } from '../../contract/observation.ts';
+import { KebabIdentifierSchema } from '../../contract/primitives.ts';
 import type { NodeRouteLoggingOwnership } from '../../contract/route-logging.ts';
 import type { DeploymentRouteRole, RouteExposure } from '../../contract/routing.ts';
 import {
@@ -22,7 +22,6 @@ import {
   type StaticRouteServing,
 } from './schema.ts';
 
-const IdentifierSchema = z.string().regex(/^[a-z0-9-]+$/);
 const SCHEME = 'http:';
 
 /** Compose the loopback upstream without writing a literal host into core source. */
@@ -57,7 +56,7 @@ export function deploymentRouteFragmentFile(
     identity.projectId,
     identity.deploymentId,
     identity.environment,
-    IdentifierSchema.parse(routeId),
+    KebabIdentifierSchema.parse(routeId),
   ]
     .map((part) => encodeURIComponent(part))
     .join('__');

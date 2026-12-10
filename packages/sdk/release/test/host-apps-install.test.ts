@@ -305,6 +305,14 @@ describe('host apps installation', () => {
           },
           capture: async (command) => {
             calls.push(`${command.command} ${command.args.join(' ')}`);
+            if (command.command === 'getent') {
+              return {
+                exitCode: 0,
+                stdout: 'stitchdevkit-read:x:998:\n',
+                stderr: '',
+                durationMs: 0,
+              };
+            }
             observations += 1;
             return {
               exitCode: 0,
@@ -326,6 +334,7 @@ describe('host apps installation', () => {
         },
       });
       expect(calls).toEqual([
+        'getent group stitchdevkit-read',
         'systemctl daemon-reload',
         'systemctl restart stitchdevkit-node-read.service',
         'systemctl show stitchdevkit-node-read.service --no-pager --property=ActiveState --property=MainPID',

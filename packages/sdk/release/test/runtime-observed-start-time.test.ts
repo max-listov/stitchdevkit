@@ -8,7 +8,6 @@ import { createContainerRuntimeAdapter } from '../src/runtime/driver/container-d
 import { createDarwinApplicationAdapter } from '../src/runtime/driver/darwin-app.ts';
 import type { RuntimeTargetAdapter } from '../src/runtime/driver/drivers.ts';
 import { createLaunchdRuntimeAdapter } from '../src/runtime/driver/launchd-driver.ts';
-import { createPm2RuntimeAdapter } from '../src/runtime/driver/pm2-driver.ts';
 import {
   startedAtFromEpochMs,
   startedAtFromEpochSeconds,
@@ -132,61 +131,6 @@ test('systemd reports its main process start, not activation completion or manag
   expect((await read(adapter, { ...target, unit: 'fixture.socket' })).startedAt).toBe(
     '2026-09-30T01:59:00.000Z',
   );
-});
-
-test('PM2 stop then start advances target uptime; repeated reads are stable', async () => {
-  const target: Extract<RuntimeTarget, { kind: 'pm2' }> = {
-    kind: 'pm2',
-    managerScope: '/opt/fixture-pm2',
-    osUid: 501,
-    pmId: 0,
-  };
-  let running = true;
-  let uptime = Date.parse(FIRST);
-  const adapter = createPm2RuntimeAdapter({
-    ...fixtureNode,
-    pm2Command: '/opt/fixture-pm2/bin/pm2',
-    command: hostCommandStub(async (request) => {
-      if (request.args[0] === 'stop') running = false;
-      if (request.args[0] === 'start') {
-        running = true;
-        uptime = Date.parse(NEXT);
-      }
-      return {
-        exitCode: 0,
-        stderr: '',
-        stdout: JSON.stringify([
-          {
-            pm_id: 0,
-            pid: 42,
-            pm2_env: { status: running ? 'online' : 'stopped', pm_uptime: uptime },
-          },
-        ]),
-      };
-    }),
-  });
-  const first = await read(adapter, target);
-  expect(first.startedAt).toBe(FIRST);
-  expect((await read(adapter, target)).startedAt).toBe(FIRST);
-  const { action, definition } = declaration(target);
-  expect(
-    (await adapter.stop({ action, target, identity: first, force: false, signal }))
-      .status,
-  ).toBe('stopped');
-  expect(
-    (
-      await adapter.start({
-        action,
-        target,
-        definition,
-        definitionId: definition.id,
-        actionId: action.id,
-        operationId: crypto.randomUUID(),
-        signal,
-      })
-    ).identity?.startedAt,
-  ).toBe(NEXT);
-  expect((await read(adapter, target)).startedAt).toBe(NEXT);
 });
 
 test('container State.StartedAt is normalized without altering its opaque birth token', async () => {

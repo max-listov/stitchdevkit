@@ -1,62 +1,46 @@
-import { realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { sha256Hex } from '../../../src/canonical-json.ts';
-import {
-  ProcessStopOrderError,
-  processStopWaves,
-} from '../process/process-stop-order.ts';
 import {
   type DevStandDeclaration,
   type DevStandRole,
   DevStandRunnerRefusal,
   resolveDevStandRoleUnit,
 } from './contract.ts';
-import { verifyDevStandExecutable } from './executable.ts';
-import {
-  type EffectiveDevStandOptions,
-  readDevStandHostDefaults,
-  resolveEffectiveDevStandOptions,
-} from './host-defaults.ts';
 import type { DevStandHostDefaults } from './host-defaults-contract.ts';
 import {
   assertLinuxHost,
   assertRootForSystemUnitDir,
   createDefaultDevStandHostDriver,
   type DevStandHostDriver,
-  type DevStandSystemdUnitSnapshot,
-  isSystemdUnitActive,
-  requireSystemctlZero,
-  resolveDevStandIdentity,
   selectDevStandRoleIds,
-  waveStopCommandTimeoutMs,
 } from './host-driver.ts';
+import {
+  assertSelectedUnitsOwned,
+  type DownDevStandResult,
+  downDevStand,
+} from './lifecycle-down.ts';
 import {
   activePauseHoldByUnit,
   computeDesiredDevStandPlan,
   type DevStandPauseHold,
 } from './observe.ts';
-import {
-  readBoundedRegularFileNoFollow,
-  verifyDevStandEnvFile,
-  verifyDevStandOwnership,
-} from './ownership.ts';
-import { waitForDevStandRoleReadiness } from './readiness.ts';
+import { readBoundedRegularFileNoFollow } from './ownership.ts';
 import { type ApplyDevStandResult, applyDevStand } from './reconcile.ts';
+import { devStandUnitFiles } from './render.ts';
+import {
+  type DevStandHostOptions,
+  readDevStandHostOptions,
+  resolveDevStandHostIdentity,
+  resolveDevStandRoleExecutables,
+  verifyDevStandEnvFiles,
+} from './stand-options.ts';
+import { type DevStandRolesStarted, startDevStandRoles } from './start-roles.ts';
 
 /** Result of `upDevStand`. */
-export interface UpDevStandResult {
+export interface UpDevStandResult extends DevStandRolesStarted {
   id: string;
   applied: ApplyDevStandResult | null;
-  startedWaves: string[][];
-  readyRoles: string[];
   warnings: string[];
-}
-
-/** Result of `downDevStand`. */
-export interface DownDevStandResult {
-  id: string;
-  stoppedWaves: string[][];
-  alreadyStoppedUnits: string[];
 }
 
 /** Result of `restartDevStand`. */
@@ -93,119 +77,37 @@ function identityOptionsOf(input: DevStandIdentityOptions): DevStandIdentityOpti
   };
 }
 
-function roleGraphNodes(declaration: DevStandDeclaration) {
-  return declaration.roles.map((role) => ({
-    name: role.id,
-    ...(role.dependsOn ? { dependsOn: role.dependsOn } : {}),
-  }));
-}
-
-function isLoadedOrActiveHostUnit(
-  snapshot: DevStandSystemdUnitSnapshot | undefined,
-): boolean {
-  if (snapshot === undefined) return false;
-  return (
-    isSystemdUnitActive(snapshot) ||
-    snapshot.loadState !== 'not-found' ||
-    snapshot.fragmentPath.length > 0
-  );
-}
-
-async function assertSelectedUnitsOwned(
-  declaration: DevStandDeclaration,
-  selectedIds: readonly string[],
-  roleById: ReadonlyMap<string, DevStandRole>,
-  canonicalRepoRoot: string,
-  driver: DevStandHostDriver,
-  liveSnapshots?: ReadonlyMap<string, DevStandSystemdUnitSnapshot>,
-): Promise<string[]> {
-  const absentUnits: string[] = [];
-  for (const roleId of selectedIds) {
-    const role = roleById.get(roleId);
-    if (role === undefined) continue;
-    const unit = resolveDevStandRoleUnit(declaration.id, role);
-    const unitPath = path.join(driver.systemdUnitDir, unit);
-    const read = await readBoundedRegularFileNoFollow(unitPath);
-    if (read.status === 'refused') {
-      throw new DevStandRunnerRefusal('dev-stand-ownership-refused', read.detail);
-    }
-    if (read.status === 'present') {
-      verifyDevStandOwnership({
-        unitPath,
-        declarationId: declaration.id,
-        roleId,
-        canonicalRepoRoot,
-        bytes: read.bytes,
-      });
-    } else {
-      absentUnits.push(unit);
-    }
-  }
-  if (absentUnits.length > 0) {
-    const snapshots = liveSnapshots ?? (await driver.showUnits(absentUnits));
-    for (const unit of absentUnits) {
-      const live = snapshots.get(unit);
-      if (isLoadedOrActiveHostUnit(live)) {
-        throw new DevStandRunnerRefusal(
-          'dev-stand-ownership-refused',
-          `${unit} is absent from ${driver.systemdUnitDir} but systemd reports it loaded/active (LoadState=${live?.loadState ?? 'unknown'}, ActiveState=${live?.activeState ?? 'unknown'}, FragmentPath=${live?.fragmentPath || 'none'}); refusing to control an unowned or vendor unit`,
-        );
-      }
-    }
-  }
-  return absentUnits;
-}
-
 async function verifySelectedRolesBeforeStart(
   input: DevStandUpInput,
-  effective: EffectiveDevStandOptions,
-  canonicalRepoRoot: string,
+  options: DevStandHostOptions,
   selectedRoles: readonly DevStandRole[],
   driver: DevStandHostDriver,
 ): Promise<void> {
-  const identity = await resolveDevStandIdentity({
-    canonicalRepoRoot,
+  const identity = await resolveDevStandHostIdentity(options, driver);
+  await resolveDevStandRoleExecutables({
+    roles: selectedRoles,
+    canonicalRepoRoot: options.canonicalRepoRoot,
+    lookup: options.effective,
     driver,
-    ...(effective.user !== undefined ? { user: effective.user } : {}),
-    ...(effective.group !== undefined ? { group: effective.group } : {}),
-    allowRoot: effective.allowRoot,
+    identity,
+    mode: 'verify',
   });
-  for (const role of selectedRoles) {
-    await verifyDevStandExecutable({
-      declared: role.command.executable,
-      canonicalRepoRoot,
-      ...(effective.bunPath !== undefined ? { bunPath: effective.bunPath } : {}),
-      which: driver.which,
-      ...(driver.whichAll !== undefined ? { whichAll: driver.whichAll } : {}),
-      ...(effective.preferredBinDirs !== undefined
-        ? { preferredBinDirs: effective.preferredBinDirs }
-        : {}),
-      identity,
-    });
-  }
-  const checkedEnvFiles = new Set<string>();
-  const envCandidates = [
-    ...(input.declaration.envFile !== undefined ? [input.declaration.envFile] : []),
-    ...selectedRoles.flatMap((role) =>
-      role.envFile !== undefined ? [role.envFile] : [],
-    ),
-  ];
-  for (const relativeEnvFile of envCandidates) {
-    if (checkedEnvFiles.has(relativeEnvFile)) continue;
-    checkedEnvFiles.add(relativeEnvFile);
-    await verifyDevStandEnvFile({ canonicalRepoRoot, relativeEnvFile, identity });
-  }
+  await verifyDevStandEnvFiles({
+    declaration: input.declaration,
+    roles: selectedRoles,
+    canonicalRepoRoot: options.canonicalRepoRoot,
+    identity,
+  });
 }
 
 async function reconcileBeforeUpIfNeeded(
   input: DevStandUpInput,
-  effective: EffectiveDevStandOptions,
-  hostDefaults: DevStandHostDefaults | null,
-  canonicalRepoRoot: string,
+  options: DevStandHostOptions,
   selectedIds: readonly string[],
   roleById: ReadonlyMap<string, DevStandRole>,
   driver: DevStandHostDriver,
 ): Promise<ApplyDevStandResult | null> {
+  const { canonicalRepoRoot, effective, hostDefaults } = options;
   if (input.noApply) {
     const missingUnits = await assertSelectedUnitsOwned(
       input.declaration,
@@ -253,7 +155,7 @@ async function reconcileBeforeUpIfNeeded(
   );
   let needsApply = sliceRead.status !== 'present';
   if (!needsApply) {
-    for (const unitPlan of desiredPlan.units) {
+    for (const unitPlan of devStandUnitFiles(desiredPlan)) {
       const read = await readBoundedRegularFileNoFollow(
         path.join(driver.systemdUnitDir, unitPlan.unit),
       );
@@ -309,36 +211,17 @@ export async function upDevStand(input: DevStandUpInput): Promise<UpDevStandResu
   const selectedRoles = selectedIds
     .map((roleId) => roleById.get(roleId))
     .filter((role): role is DevStandRole => role !== undefined);
-  const canonicalRepoRoot = await realpath(input.repoRoot);
-  const hostDefaults =
-    input.hostDefaults !== undefined
-      ? input.hostDefaults
-      : await readDevStandHostDefaults(driver.policyDir);
-  const effective = resolveEffectiveDevStandOptions({
-    cli: {
-      ...identityOptionsOf(input),
-      ...(input.bunPath !== undefined ? { bunPath: input.bunPath } : {}),
-    },
-    hostDefaults,
-  });
+  const options = await readDevStandHostOptions(input, driver);
 
   const applied = await reconcileBeforeUpIfNeeded(
     input,
-    effective,
-    hostDefaults,
-    canonicalRepoRoot,
+    options,
     selectedIds,
     roleById,
     driver,
   );
   if (applied === null) {
-    await verifySelectedRolesBeforeStart(
-      input,
-      effective,
-      canonicalRepoRoot,
-      selectedRoles,
-      driver,
-    );
+    await verifySelectedRolesBeforeStart(input, options, selectedRoles, driver);
   }
   const warnings: string[] = applied ? [...applied.warnings] : [];
   const targetUnits = selectedRoles.map((role) =>
@@ -346,125 +229,19 @@ export async function upDevStand(input: DevStandUpInput): Promise<UpDevStandResu
   );
   warnings.push(...(await checkActivePauseHolds(targetUnits, driver, input.force)));
 
-  const allStopWaves = processStopWaves(
-    roleGraphNodes(input.declaration),
-    new Set(input.declaration.roles.map((role) => role.id)),
+  /* A unit `apply` just rewrote runs its old definition until it is restarted: only those are. */
+  const restartUnits = new Set(
+    (applied?.units ?? []).flatMap((entry) =>
+      entry.action === 'updated' && selectedSet.has(entry.roleId) ? [entry.unit] : [],
+    ),
   );
-  const startWaves = [...allStopWaves]
-    .reverse()
-    .map((wave) => wave.filter((roleId) => selectedSet.has(roleId)))
-    .filter((wave) => wave.length > 0);
-
-  const startedWaves: string[][] = [];
-  const readyRoles: string[] = [];
-
-  for (const wave of startWaves) {
-    const waveRoles = wave
-      .map((roleId) => roleById.get(roleId))
-      .filter((role): role is DevStandRole => role !== undefined);
-    const waveUnits = waveRoles.map((role) =>
-      resolveDevStandRoleUnit(input.declaration.id, role),
-    );
-    requireSystemctlZero(
-      await driver.runSystemctl(['start', '--', ...waveUnits]),
-      `systemctl start ${waveUnits.join(' ')}`,
-    );
-    startedWaves.push(waveUnits);
-
-    await Promise.all(
-      waveRoles.map(async (role) => {
-        const unit = resolveDevStandRoleUnit(input.declaration.id, role);
-        await waitForDevStandRoleReadiness(role, unit, driver);
-        readyRoles.push(role.id);
-      }),
-    );
-  }
-
-  return { id: input.declaration.id, applied, startedWaves, readyRoles, warnings };
-}
-
-/**
- * Stop selected roles (or the full DEV stand) in stop-wave order (dependents before providers),
- * querying live running units first so stopped dependents do not trigger false
- * `retained-dependent` refusals, and computing a dynamic wave timeout (`max(60s, maxStop + 30s)`).
- */
-export async function downDevStand(input: {
-  declaration: DevStandDeclaration;
-  repoRoot: string;
-  roles?: readonly string[];
-  driver?: DevStandHostDriver;
-}): Promise<DownDevStandResult> {
-  const driver = input.driver ?? createDefaultDevStandHostDriver();
-  assertLinuxHost(driver, 'down');
-  assertRootForSystemUnitDir(driver, 'down');
-
-  const selectedIds = selectDevStandRoleIds(input.declaration, input.roles);
-  const roleById = new Map(input.declaration.roles.map((role) => [role.id, role]));
-  const canonicalRepoRoot = await realpath(input.repoRoot);
-  const allUnits = input.declaration.roles.map((role) =>
-    resolveDevStandRoleUnit(input.declaration.id, role),
-  );
-  const liveSnapshots = await driver.showUnits(allUnits);
-  await assertSelectedUnitsOwned(
-    input.declaration,
+  const started = await startDevStandRoles({
+    declaration: input.declaration,
     selectedIds,
-    roleById,
-    canonicalRepoRoot,
     driver,
-    liveSnapshots,
-  );
-
-  const liveRunningRoleIds = new Set<string>();
-  for (const role of input.declaration.roles) {
-    const unit = resolveDevStandRoleUnit(input.declaration.id, role);
-    if (isSystemdUnitActive(liveSnapshots.get(unit))) liveRunningRoleIds.add(role.id);
-  }
-
-  let stopWaves: string[][];
-  try {
-    stopWaves = processStopWaves(
-      roleGraphNodes(input.declaration),
-      new Set(selectedIds),
-      liveRunningRoleIds,
-    );
-  } catch (error) {
-    if (error instanceof ProcessStopOrderError) {
-      throw new DevStandRunnerRefusal(
-        'dev-stand-dependency-refused',
-        `cannot stop role(s) while active dependent remains running (${error.code}: ${error.processes.join(' -> ')})`,
-        { cause: error },
-      );
-    }
-    throw error;
-  }
-
-  const stoppedWaves: string[][] = [];
-  const alreadyStoppedUnits: string[] = [];
-
-  for (const wave of stopWaves) {
-    const activeWaveRoles: DevStandRole[] = [];
-    for (const roleId of wave) {
-      const role = roleById.get(roleId);
-      if (role === undefined) continue;
-      const unit = resolveDevStandRoleUnit(input.declaration.id, role);
-      if (liveRunningRoleIds.has(role.id)) activeWaveRoles.push(role);
-      else alreadyStoppedUnits.push(unit);
-    }
-    if (activeWaveRoles.length === 0) continue;
-    const waveUnits = activeWaveRoles.map((role) =>
-      resolveDevStandRoleUnit(input.declaration.id, role),
-    );
-    const timeoutMs = waveStopCommandTimeoutMs(
-      activeWaveRoles.map((role) => role.stopTimeoutMs),
-    );
-    requireSystemctlZero(
-      await driver.runSystemctl(['stop', '--', ...waveUnits], { timeoutMs }),
-      `systemctl stop ${waveUnits.join(' ')}`,
-    );
-    stoppedWaves.push(waveUnits);
-  }
-
-  return { id: input.declaration.id, stoppedWaves, alreadyStoppedUnits };
+    restartUnits,
+  });
+  return { id: input.declaration.id, applied, ...started, warnings };
 }
 
 /** Stop selected roles in stop-wave order, then start them again in start-wave order. */
@@ -474,30 +251,13 @@ export async function restartDevStand(
   const driver = input.driver ?? createDefaultDevStandHostDriver();
   assertLinuxHost(driver, 'restart');
   assertRootForSystemUnitDir(driver, 'restart');
-  const canonicalRepoRoot = await realpath(input.repoRoot);
-  const hostDefaults =
-    input.hostDefaults !== undefined
-      ? input.hostDefaults
-      : await readDevStandHostDefaults(driver.policyDir);
-  const effective = resolveEffectiveDevStandOptions({
-    cli: {
-      ...identityOptionsOf(input),
-      ...(input.bunPath !== undefined ? { bunPath: input.bunPath } : {}),
-    },
-    hostDefaults,
-  });
+  const options = await readDevStandHostOptions(input, driver);
   const selectedIds = selectDevStandRoleIds(input.declaration, input.roles);
   const roleById = new Map(input.declaration.roles.map((role) => [role.id, role]));
   const selectedRoles = selectedIds
     .map((roleId) => roleById.get(roleId))
     .filter((role): role is DevStandRole => role !== undefined);
-  await verifySelectedRolesBeforeStart(
-    input,
-    effective,
-    canonicalRepoRoot,
-    selectedRoles,
-    driver,
-  );
+  await verifySelectedRolesBeforeStart(input, options, selectedRoles, driver);
   const targetUnits = selectedRoles.map((role) =>
     resolveDevStandRoleUnit(input.declaration.id, role),
   );
@@ -509,6 +269,6 @@ export async function restartDevStand(
     ...(input.roles !== undefined ? { roles: input.roles } : {}),
     driver,
   });
-  const up = await upDevStand({ ...input, driver, hostDefaults });
+  const up = await upDevStand({ ...input, driver, hostDefaults: options.hostDefaults });
   return { id: input.declaration.id, down, up };
 }

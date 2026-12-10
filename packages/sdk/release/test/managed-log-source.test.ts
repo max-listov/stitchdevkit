@@ -7,7 +7,6 @@ import {
   type SystemdSupervisorDriver,
 } from '../src/adapters/systemd-host-driver.ts';
 import { DEFAULT_MANAGED_LOG_LIFECYCLE } from '../src/contract/managed-log-lifecycle.ts';
-import { defineReleaseProject } from '../src/contract/project.ts';
 import { releaseRuntimeRoot } from '../src/contract/project-schema.ts';
 import type {
   ProductionRuntimeManifestDeclaration,
@@ -28,6 +27,7 @@ import {
   createRevisionBoundSystemdUnits,
   managedLogNamespace,
 } from '../src/supervisor/systemd-boot-binding.ts';
+import { boundReleaseProject } from './fixtures/bound-release-project.ts';
 import {
   createReleaseFixture,
   FIXTURE_REPOSITORY_ID,
@@ -84,7 +84,7 @@ function managedProject(
   operator: RuntimeOperatorDeclaration,
   input?: Parameters<typeof managedSupervisor>[0],
 ) {
-  return defineReleaseProject({
+  return boundReleaseProject({
     ...fixture.project,
     /*
      * The patterns move with the stream. A managed unit merges stdout and
@@ -295,7 +295,7 @@ describe('a managed unit and its manifest name one log source', () => {
   test('a unit this release does not generate must declare its source', async () => {
     const fixture = await createReleaseFixture();
     /* Bound to a unit, but with no boot binding: the engine writes no unit. */
-    const project = defineReleaseProject({
+    const project = boundReleaseProject({
       ...fixture.project,
       processSupervisor: createSystemdSupervisor({
         processes: { 'fixture-api': { unit: 'fixture-api.service' } },

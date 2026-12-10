@@ -1,6 +1,8 @@
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { INSTALLED_COMMANDS } from '../node/commands/commands.ts';
+import { writeNodeProfileOnce } from '../node/policy/node-profile-migration.ts';
+import { NODE_POLICY_HISTORY_DIRECTORY } from '../node/policy/policy.ts';
 import { residentInstallTransaction } from '../node/resident/install-transaction.ts';
 import { formatDevGenerationName } from '../node/update/dev-build.ts';
 import { NodeUpdateRefusal } from '../node/update/refusal.ts';
@@ -133,6 +135,12 @@ async function installHostAppsUnderLock(
     throw new NodeUpdateRefusal('installer-version-mismatch');
   const { profile, identity, residentReadInstalled, capabilityIds } =
     await resolveInstalledProfile({ installer: input, platform, paths, version });
+  /* A node that predates node-profile/v1 gets the one it already lives by, before anything switches. */
+  await writeNodeProfileOnce({
+    configDir: path.dirname(paths.profileFile),
+    historyDir: path.join(paths.stateRoot, NODE_POLICY_HISTORY_DIRECTORY),
+    now: new Date(),
+  });
   const libraryRoot = paths.libraryRoot;
   await assertDevkitEntryOwned(paths);
   const retiredLinks = await retiredManagedCommandLinks({

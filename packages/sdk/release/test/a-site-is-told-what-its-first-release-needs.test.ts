@@ -6,13 +6,13 @@ import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { fileSha256 } from '../../src/index.ts';
 import { NodeRouteDomainPolicySchema } from '../src/node/route/domain-policy.ts';
 import { initializeProductReleaseRegistry } from '../src/product/product-release-registry.ts';
-import { releaseDeployConfigOf } from '../src/release/project-command.ts';
+import { releaseDeployConfigOf } from '../src/release/project-declaration.ts';
 import {
   inspectStaticSiteHost,
   type SiteRouteSurface,
 } from '../src/static-site/static-site-host-readiness.ts';
 import { inspectStaticSiteProducer } from '../src/static-site/static-site-producer-readiness.ts';
-import { defineStaticSiteRelease } from '../src/static-site/static-site-release.ts';
+import { boundStaticSiteRelease } from './fixtures/bound-release-project.ts';
 
 const tempRoot = temporaryRoots();
 const identity = {
@@ -23,7 +23,7 @@ const identity = {
 };
 
 function site(runtimeRoot: string) {
-  return defineStaticSiteRelease({
+  return boundStaticSiteRelease({
     site: {
       id: 'landing',
       inputs: ['src/**', 'package.json', 'bun.lock'],
@@ -32,7 +32,11 @@ function site(runtimeRoot: string) {
       serving: { root: 'dist', cleanUrls: true, immutablePrefixes: [] },
       verification: { domain: 'landing.invalid', pages: ['/'] },
     },
-    project: { branch: 'main', sshHost: 'node.invalid', runtimeRoot },
+    project: {
+      branch: 'main',
+      sshHost: 'node.invalid',
+      runtimeRoot,
+    },
   });
 }
 
@@ -239,7 +243,7 @@ test('one command names every requirement a repository misses before its first r
 test('first-host checks product-release-registry readiness when a static site declares productRelease', async () => {
   const root = await tempRoot('devkit-site-first-host-product-');
   const runtimeRoot = path.join(root, 'srv/landing');
-  const versioned = defineStaticSiteRelease({
+  const versioned = boundStaticSiteRelease({
     site: {
       id: 'landing',
       inputs: ['src/**', 'package.json', 'bun.lock'],

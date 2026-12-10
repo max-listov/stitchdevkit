@@ -1,0 +1,130 @@
+import { defineCliCommand } from 'stitchkit/cli';
+import { z } from 'zod';
+
+const DELEGATED_HELP_ENTRIES: ReadonlyArray<{
+  readonly name: string;
+  readonly description: string;
+}> = [
+  {
+    name: 'setup',
+    description:
+      'Complete the first release of a project in one command (bind -> first-host -> env -> deploy).',
+  },
+  {
+    name: 'deploy',
+    description: 'Release the committed HEAD of the current project (--local, --json).',
+  },
+  {
+    name: 'releases',
+    description:
+      'List active and retained releases for the current project deployment [--json].',
+  },
+  {
+    name: 'rollback',
+    description:
+      'Roll back to a retained release; automatically chooses the previous retained release when SHA is omitted [--json].',
+  },
+  {
+    name: 'env',
+    description:
+      'Manage deployment environment files without ever printing secret values (<list|set|unset|diff> [--json]).',
+  },
+  {
+    name: 'bind',
+    description:
+      'Bind a project environment to a target node (<env> --node <ssh-alias> [--json]).',
+  },
+  {
+    name: 'explain',
+    description:
+      'Show the resolved project declaration and execution capabilities [--node].',
+  },
+  {
+    name: 'check',
+    description: 'Run project gates, builds, and pre-deploy checks [--json].',
+  },
+  {
+    name: 'launch-diff',
+    description:
+      'Compare declared process launch fields against live systemd units [--json].',
+  },
+  {
+    name: 'release',
+    description: 'Full release engine CLI for the current project (<command> [options]).',
+  },
+  {
+    name: 'dev',
+    description:
+      'Manage the current repository DEV stand over systemd (<explain|apply|up|down|restart|status|logs|remove> [options]).',
+  },
+  {
+    name: 'process',
+    description:
+      'Run and manage standalone systemd processes without a declaration file (<run|list|status|logs|restart|stop|delete|export> [options]).',
+  },
+  {
+    name: 'run',
+    description:
+      'Run a heavy command in the shared node queue and bounded scope (--label <name> [--project <id>] -- <command> ...).',
+  },
+  {
+    name: 'doctor',
+    description: 'Inspect consumer readiness, backlogs, and run-queue scripts [--json].',
+  },
+  {
+    name: 'verify',
+    description:
+      'Verify installed DevKit release, signed release, or run declared gates [--gate].',
+  },
+  {
+    name: 'quality',
+    description:
+      'Run semantic quality checks, passport validation, backlog checks, and gate status.',
+  },
+  {
+    name: 'vendored',
+    description: 'Inspect or update vendored archive dependencies [--update] [--json].',
+  },
+  {
+    name: 'artifact-gate',
+    description:
+      'Verify release artifact publication lag across declared channels [--json].',
+  },
+  {
+    name: 'land',
+    description: 'Prepare or atomically apply a verified batch land manifest [--json].',
+  },
+  {
+    name: 'deps',
+    description:
+      'Upgrade project dependencies while honoring passport pins and quarantines [--json].',
+  },
+  {
+    name: 'apps',
+    description: 'Read-only observation and deployment inspection CLI on a node.',
+  },
+  {
+    name: 'apps-install',
+    description:
+      'Install or reconcile host apps binaries and node services on a Linux/macOS host.',
+  },
+  {
+    name: 'node-policy',
+    description:
+      'Show, validate, write, or adjust machine-local /etc/stitchdevkit policy files [--json].',
+  },
+];
+
+/** Help command descriptors registered on `runTerminalCli` so `devkit --help` lists every command. */
+export function delegatedHelpCommands() {
+  return DELEGATED_HELP_ENTRIES.map((entry) =>
+    defineCliCommand({
+      name: entry.name,
+      description: entry.description,
+      input: z.strictObject({}),
+      output: z.strictObject({}),
+      handler: () => ({}),
+      present: () => '',
+    }),
+  );
+}

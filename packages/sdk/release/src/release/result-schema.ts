@@ -8,6 +8,7 @@ import { ReleaseAvailabilityEvidenceSchema } from '../../../src/release-availabi
 import { ReleaseTimingBreakdownSchema } from '../../../src/release-observability.ts';
 import { ReleaseTransitionSchema } from '../../../src/release-transition.ts';
 import { SourceGateOperationSchema } from '../build/source-gate-timing.ts';
+import { FailedRoleLogTailSchema } from '../cli/failed-role-logs.ts';
 import { ReleaseObservationIdentitySchema } from '../contract/observation.ts';
 import { CleanupReportSchema } from '../engine/cleanup-schema.ts';
 import { DatabaseMutationEvidenceSchema } from '../engine/database-evidence-schema.ts';
@@ -167,6 +168,8 @@ const ReleaseCommandResultBaseSchema = z.object({
       detail: z.string().min(1),
       /** The engine's own words for the refusal, when the node reported one. */
       engineDetail: z.string().min(1).optional(),
+      /** Bounded tails of failed role logs captured immediately at failure time. */
+      failedRoleLogs: z.array(FailedRoleLogTailSchema).optional(),
     })
     .nullable(),
   /** Operator evidence is usable only for this exact invocation and source. */

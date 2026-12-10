@@ -231,6 +231,9 @@ test('publication byte scanner refuses unknown opaque and binary bytes disguised
     'no declared scanner',
   );
   await expect(inspect('renamed.js', Buffer.from([0, 1, 2]))).rejects.toThrow(
+    'no declared scanner',
+  );
+  await expect(inspect('renamed.js', Buffer.from([1, 2]))).rejects.toThrow(
     'binary control bytes',
   );
   await expect(inspect('renamed.js', Buffer.from([0xff]))).rejects.toThrow(
@@ -247,12 +250,20 @@ test('DEL in valid UTF-8 text stays scannable without hiding private text or per
     ).toMatchObject([
       { line: 2, rule: 'non-synthetic Linux home path', scope: 'packed' },
     ]);
-    for (const byte of [0, 1, 27, 31])
+    /* NUL makes the file binary, which a packed surface refuses; other C0 bytes refuse as text. */
+    await expect(inspect(file, 'const chars = "ab\0cd";\n')).rejects.toThrow(
+      'no declared scanner',
+    );
+    for (const byte of [1, 27, 31])
       await expect(
         inspect(file, `const chars = "ab${String.fromCharCode(byte)}cd";\n`),
       ).rejects.toThrow('binary control bytes');
   }
-  await expect(inspect('opaque.bin', del)).rejects.toThrow('no declared scanner');
+  /* Text by its bytes, not its name: a DEL-only file is read like any other text. */
+  expect(await inspect('opaque.bin', del)).toEqual([]);
+  expect(await inspect('opaque.bin', `${del}${privateHome}`)).toMatchObject([
+    { rule: 'non-synthetic Linux home path', scope: 'packed' },
+  ]);
 });
 
 test('publication byte scanner reads magic-validated native executables and raw private strings', async () => {

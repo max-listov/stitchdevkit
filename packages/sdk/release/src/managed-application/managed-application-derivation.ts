@@ -1,9 +1,11 @@
-import { createPm2Supervisor } from '../adapters/pm2.ts';
 import { createSystemdSupervisor } from '../adapters/systemd.ts';
 import type { SystemdSupervisorDriver } from '../adapters/systemd-host-driver.ts';
-import type { SystemdTargetBindingHandoff } from '../adapters/systemd-runtime.ts';
-import type { ReleaseProbe, ReleaseProcessSupervisor } from '../contract/adapters.ts';
-import type { ManagedBootProbe } from '../contract/boot-probe.ts';
+import type { ReleaseProbe } from '../contract/adapters.ts';
+import {
+  addressBootProbe,
+  type DeclaredBootProbe,
+  isRoleHttpBootProbe,
+} from '../contract/boot-probe.ts';
 import type { ReleaseCommand } from '../contract/command-schema.ts';
 import { DEFAULT_MANAGED_LOG_LIFECYCLE } from '../contract/managed-log-lifecycle.ts';
 import type { ReleaseProjectInput } from '../contract/project.ts';
@@ -15,10 +17,12 @@ import {
   resolveApplicationRoles,
 } from './application-role.ts';
 import { managedApplicationStateReleaseProbe } from './managed-application-readiness.ts';
-import type {
-  ManagedApplicationReadinessProbe,
-  ManagedApplicationReleaseDeclaration,
+import {
+  DEFAULT_SYSTEMD_FALLBACK_BOOT_PROBE,
+  type ManagedApplicationReadinessProbe,
+  type ManagedApplicationReleaseDeclaration,
 } from './managed-application-release-schema.ts';
+import { scheduledRoleBinding } from './managed-application-scheduled-roles.ts';
 
 /**
  * Readiness is a property of the role, declared once.
@@ -49,7 +53,7 @@ export function derivedProbes(
      */
     const declared =
       (role.primary ? readiness : undefined) ??
-      (role.readiness ? readinessFromDeclaration(role.readiness) : null);
+      (role.readiness ? readinessFromDeclaration(role.readiness, role) : null);
     if (declared) {
       probes.push({
         ...declared,
@@ -86,17 +90,41 @@ export function derivedProbes(
  * omission: activation's own process evidence covers it, and inventing a probe
  * would be inventing a verdict.
  */
+function readDottedField(payload: unknown, fieldPath: string): unknown {
+  let current: unknown = payload;
+  for (const segment of fieldPath.split('.')) {
+    if (typeof current !== 'object' || current === null || !(segment in current)) {
+      return undefined;
+    }
+    current = Reflect.get(current, segment);
+  }
+  return current;
+}
+
 function readinessFromDeclaration(
-  probe: ManagedBootProbe,
+  probe: DeclaredBootProbe,
+  role: Pick<ResolvedApplicationRole, 'processName' | 'portEnvironmentName'>,
 ): ManagedApplicationReadinessProbe | null {
   if (probe.kind === 'application-state') {
     return managedApplicationStateReleaseProbe({ timeoutMs: probe.timeoutMs });
   }
   if (probe.kind !== 'http') return null;
-  const url = probe.url;
   const timeoutMs = probe.timeoutMs;
+  const expectedJson = isRoleHttpBootProbe(probe) ? probe.json : undefined;
   return {
-    async verify(): Promise<undefined> {
+    async verify(context): Promise<undefined> {
+      /* A role's path is addressed on the port the node issued the process this release bound. */
+      const variable = role.portEnvironmentName;
+      const addressed = addressBootProbe(probe, {
+        process: role.processName,
+        variable,
+        port:
+          variable === null
+            ? undefined
+            : context.processBindings[role.processName]?.releaseEnvironment?.[variable],
+      });
+      if (addressed.kind !== 'http') return undefined;
+      const url = addressed.url;
       const response = await fetch(url, {
         signal: AbortSignal.timeout(timeoutMs),
       }).catch((error: unknown) => {
@@ -108,6 +136,24 @@ function readinessFromDeclaration(
         throw new Error(
           `managed application readiness: ${url} answered ${response.status}`,
         );
+      }
+      if (expectedJson !== undefined) {
+        let payload: unknown;
+        try {
+          payload = await response.json();
+        } catch (error: unknown) {
+          throw new Error(
+            `managed application readiness: ${url} returned non-JSON body: ${error instanceof Error ? error.message : String(error)}`,
+          );
+        }
+        for (const [fieldPath, expected] of Object.entries(expectedJson)) {
+          const actual = readDottedField(payload, fieldPath);
+          if (actual !== expected) {
+            throw new Error(
+              `managed application readiness: ${url} expected ${fieldPath}=${JSON.stringify(expected)}, got ${JSON.stringify(actual)}`,
+            );
+          }
+        }
       }
       return undefined;
     },
@@ -160,10 +206,11 @@ export function applicationRoles(
     roles: application.roles,
     resourceBudget: application.resourceBudget,
     exclusive: application.exclusive,
+    singleInstance: application.singleInstance,
     ...(observation ? { observation } : {}),
-    ...(application.runtime.mode === 'systemd'
-      ? { unit: application.runtime.unit, readiness: application.runtime.probe }
-      : {}),
+    unit: application.runtime.unit,
+    readiness: application.runtime.probe,
+    handshake: application.runtime.handshake,
   });
 }
 
@@ -192,18 +239,13 @@ export function managedRuntimeDeclaration(
     entrypoint: primary.entrypoint,
     artifactPaths: primaryOutputs,
     inputs: primaryInputs,
-    runtime:
-      application.runtime.mode === 'pm2'
-        ? {
-            mode: 'pm2',
-            targetId: primary.id,
-            processName: primary.processName,
-          }
-        : { mode: 'systemd', targetId: primary.id },
+    runtime: { targetId: primary.id },
     scripts: {
       check: application.scripts.check,
       test: application.scripts.test,
-      build: application.scripts.build,
+      ...(application.scripts.build !== undefined
+        ? { build: application.scripts.build }
+        : {}),
       ...(application.scripts.lifecycle !== undefined
         ? { lifecycle: application.scripts.lifecycle }
         : {}),
@@ -230,71 +272,78 @@ export function managedRuntimeDeclaration(
     })),
     ...(application.stateExporter ? { stateExporter: application.stateExporter } : {}),
     shutdown: application.shutdown,
-    ...(application.runtime.mode === 'systemd'
-      ? {
-          logLifecycle: application.runtime.logLifecycle ?? DEFAULT_MANAGED_LOG_LIFECYCLE,
-        }
-      : {}),
+    logLifecycle: application.runtime.logLifecycle ?? DEFAULT_MANAGED_LOG_LIFECYCLE,
   } satisfies ReleaseProjectInput['managedApplicationRuntime'];
 }
 
 export function processSupervisor(
   application: ManagedApplicationReleaseDeclaration,
   roles: readonly ResolvedApplicationRole[],
-  pm2Supervisor?: ReleaseProcessSupervisor,
   systemdDriver?: SystemdSupervisorDriver,
   observation?: { deploymentId: string; environment: string },
-  systemdTargetBindingHandoff?: SystemdTargetBindingHandoff,
 ) {
-  if (application.runtime.mode === 'pm2') {
-    if (systemdTargetBindingHandoff) {
-      throw new Error('systemdTargetBindingHandoff cannot be used with pm2 runtime mode');
-    }
-    return pm2Supervisor ?? createPm2Supervisor({});
-  }
   const runtime = application.runtime;
   const wireProjectId = deploymentProcessPrefix(application.id, observation);
+  const scheduled = roles.filter((role) => role.schedule !== undefined);
   return createSystemdSupervisor({
-    processes: Object.fromEntries(
-      roles.map((role) => {
-        const effectiveLauncherArgs = role.interpreterArgs ?? runtime.launcherArgs ?? [];
-        return [
-          role.processName,
-          {
-            unit: role.unit ?? runtime.unit,
-            boot: {
-              launcher: role.interpreter ?? runtime.launcher,
-              ...(effectiveLauncherArgs.length > 0
-                ? { launcherArgs: [...effectiveLauncherArgs] }
-                : {}),
-              args: role.args ?? runtime.args,
-              user: runtime.user,
-              group: runtime.group,
-              policy: runtime.policy,
-              ...(role.stopTimeoutMs !== undefined
-                ? { stopTimeoutMs: role.stopTimeoutMs }
-                : {}),
-              logLifecycle: runtime.logLifecycle ?? DEFAULT_MANAGED_LOG_LIFECYCLE,
-              nodeSockets: runtime.nodeSockets,
-              nodeDirectories: runtime.nodeDirectories,
-              wireServices: withWireKitProject(
-                runtime.wireServices
-                  .filter(
-                    (service) => service.role === undefined || service.role === role.id,
-                  )
-                  .map(({ role: _role, ...service }) => service),
-                wireProjectId,
+    ...(scheduled.length > 0
+      ? {
+          schedules: Object.fromEntries(
+            scheduled.map((role) => [
+              role.processName,
+              scheduledRoleBinding(
+                application,
+                role,
+                roles[0]?.unit ?? runtime.unit ?? `${application.id}.service`,
               ),
-              probe: role.readiness ?? runtime.probe,
+            ]),
+          ),
+        }
+      : {}),
+    processes: Object.fromEntries(
+      roles
+        .filter((role) => role.schedule === undefined)
+        .map((role) => {
+          const effectiveLauncher = role.interpreter ?? runtime.launcher;
+          const effectiveLauncherArgs = role.launcherArgs ?? runtime.launcherArgs ?? [];
+          return [
+            role.processName,
+            {
+              unit: role.unit,
+              boot: {
+                ...(effectiveLauncher !== undefined
+                  ? { launcher: effectiveLauncher }
+                  : {}),
+                ...(effectiveLauncherArgs.length > 0
+                  ? { launcherArgs: [...effectiveLauncherArgs] }
+                  : {}),
+                args: role.args ?? runtime.args,
+                user: runtime.user,
+                group: runtime.group,
+                policy: runtime.policy,
+                ...(role.handshake ? { handshake: role.handshake } : {}),
+                ...(role.stopTimeoutMs !== undefined
+                  ? { stopTimeoutMs: role.stopTimeoutMs }
+                  : {}),
+                logLifecycle: runtime.logLifecycle ?? DEFAULT_MANAGED_LOG_LIFECYCLE,
+                nodeSockets: runtime.nodeSockets,
+                nodeDirectories: runtime.nodeDirectories,
+                wireServices: withWireKitProject(
+                  runtime.wireServices
+                    .filter(
+                      (service) => service.role === undefined || service.role === role.id,
+                    )
+                    .map(({ role: _role, ...service }) => service),
+                  wireProjectId,
+                ),
+                probe:
+                  role.readiness ?? runtime.probe ?? DEFAULT_SYSTEMD_FALLBACK_BOOT_PROBE,
+              },
             },
-          },
-        ];
-      }),
+          ];
+        }),
     ),
     ...(systemdDriver ? { driver: systemdDriver } : {}),
-    ...(systemdTargetBindingHandoff
-      ? { targetBindingHandoff: systemdTargetBindingHandoff }
-      : {}),
   });
 }
 
@@ -313,21 +362,19 @@ export function runtimeTarget(
 ): ProductionRuntimeTarget {
   const common = {
     id: role.id,
-    lifecycle: 'continuous',
+    lifecycle: role.schedule === undefined ? 'continuous' : 'scheduled',
     criticality: 'critical',
-    probes: [...probeIds],
+    /* A scheduled role is judged by the record of each run, not by a probe of a process. */
+    probes: role.schedule === undefined ? [...probeIds] : [],
     resourceBudget: role.resourceBudget,
   } satisfies Pick<
     Exclude<ProductionRuntimeTarget, { kind: 'static' }>,
     'id' | 'lifecycle' | 'criticality' | 'probes' | 'resourceBudget'
   >;
-  if (application.runtime.mode === 'pm2') {
-    return { ...common, kind: 'pm2', processName: role.processName };
-  }
   return {
     ...common,
     kind: 'systemd',
-    unit: role.unit ?? application.runtime.unit,
+    unit: role.unit,
     /*
      * No log source here. Chosen here it was `journal` while the unit appended
      * to a file, and the log slice of every managed application returned

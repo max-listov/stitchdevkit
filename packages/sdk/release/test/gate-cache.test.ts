@@ -1,15 +1,15 @@
 import { describe, expect, test } from 'bun:test';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { defineReleaseProject } from '../src/contract/project.ts';
 import { restoreGateCaches, saveGateCaches } from '../src/engine/gate-cache.ts';
 import { pathExists } from '../src/engine/layout.ts';
+import { boundReleaseProject } from './fixtures/bound-release-project.ts';
 import { createReleaseFixture } from './project-fixture.ts';
 
 async function cacheFixture() {
   const fixture = await createReleaseFixture();
   const stateRoot = path.join(fixture.root, 'state');
-  const project = defineReleaseProject({
+  const project = boundReleaseProject({
     ...fixture.project,
     stateDirectories: [...fixture.project.stateDirectories, 'gate-cache'],
     gateCaches: [

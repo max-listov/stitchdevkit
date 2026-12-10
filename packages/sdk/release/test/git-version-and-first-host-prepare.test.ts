@@ -23,8 +23,6 @@ import {
   inspectManagedApplicationFirstHost,
   runManagedApplicationFirstHostCommand,
 } from '../src/managed-application/managed-application-first-host.ts';
-import { defineManagedApplicationRelease } from '../src/managed-application/managed-application-release.ts';
-import type { ManagedApplicationReleaseDeclaration } from '../src/managed-application/managed-application-release-schema.ts';
 import { prepareFirstHostNode } from '../src/node/first-host-prepare.ts';
 import { explainReleaseProject } from '../src/release/project-explain.ts';
 import { ReleaseUnitSchema } from '../src/release/unit-contract.ts';
@@ -33,7 +31,6 @@ import {
   inspectStaticSiteHost,
   StaticSiteHostReadinessSchema,
 } from '../src/static-site/static-site-host-readiness.ts';
-import { defineStaticSiteRelease } from '../src/static-site/static-site-release.ts';
 import {
   describeExecutionCapability,
   describeNodeExecutionCapability,
@@ -48,8 +45,15 @@ import {
   resolveGitCapability,
 } from '../src/system/git-version.ts';
 import { withKernelFileLock } from '../src/system/kernel-file-lock.ts';
+import {
+  type BoundManagedApplicationReleaseInput,
+  boundManagedApplicationRelease,
+  boundStaticSiteRelease,
+} from './fixtures/bound-release-project.ts';
+import { emptyNodeRuntimes } from './fixtures/empty-node-runtimes.ts';
 import { openSshStandIn } from './fixtures/openssh-stand-in.ts';
 import { staticSiteFixture } from './fixtures/static-site.ts';
+import { undeclaredTrafficSwitch } from './fixtures/undeclared-traffic-switch.ts';
 import { createReleaseFixture } from './project-fixture.ts';
 import { manifestReleaseFixture } from './runtime-manifest-fixture.ts';
 
@@ -62,7 +66,7 @@ function fakeAppsOperator(): Pick<
   return {
     snapshot: async () =>
       HostAppsSnapshotSchema.parse({
-        schema: 'host-apps-snapshot/v2',
+        schema: 'host-apps-snapshot/v3',
         outcome: 'ok',
         capturedAt: '2026-12-01T10:00:00.000Z',
         catalogRevision: 1,
@@ -79,7 +83,7 @@ function fakeAppsOperator(): Pick<
 function managedAppDeclaration(
   runtimeRoot: string,
   environmentFile: string,
-): ManagedApplicationReleaseDeclaration {
+): BoundManagedApplicationReleaseInput['application'] {
   return {
     schema: 'managed-application-release/v1',
     id: 'sample-app',
@@ -101,9 +105,11 @@ function managedAppDeclaration(
     routes: [],
     roles: [],
     runtime: {
-      mode: 'pm2',
       runtimeRoot,
       environmentFile,
+      launcher: process.execPath,
+      user: 'app',
+      group: 'app',
     },
   };
 }
@@ -220,11 +226,13 @@ describe('minimum git version across explain, first-host and apps doctor', () =>
 
   test('first-host (managed application and static site) and apps doctor refuse git below minimum', async () => {
     const fixture = await createReleaseFixture();
-    const release = defineManagedApplicationRelease({
+    const release = boundManagedApplicationRelease({
       application: managedAppDeclaration(fixture.runtimeRoot, fixture.environmentFile),
-      project: fixture.project,
+      project: {
+        ...fixture.project,
+        runtimeErrorSignals: { errorLog: [], combinedLog: ['\\bReferenceError\\b'] },
+      },
       readiness: { async verify() {} },
-      pm2Supervisor: fixture.project.processSupervisor,
     });
 
     const managedReadiness = await inspectManagedApplicationFirstHost({
@@ -282,10 +290,11 @@ describe('minimum git version across explain, first-host and apps doctor', () =>
           `    serving: { root: 'dist', cleanUrls: true, immutablePrefixes: [] },`,
           `    verification: { domain: 'sample.invalid', pages: ['/'] },`,
           '  },',
-          `  project: { branch: 'main', sshHost: 'node.invalid', runtimeRoot },`,
+          `  project: { branch: 'main' },`,
           '});',
+          /* The host's readiness reads the node's paths, so the project is the one bound to them. */
           'const readiness = await inspectStaticSiteHost({',
-          '  project: siteRelease.project,',
+          `  project: { ...siteRelease.project, sshHost: 'node.invalid', runtimeRoot, repositoryRoot: path.join(runtimeRoot, 'repo.git'), environmentFile: path.join(runtimeRoot, 'environment') },`,
           `  domains: ['sample.invalid'],`,
           `  profileFile: path.join(runtimeRoot, 'profile.json'),`,
           '  surface: {',
@@ -328,7 +337,7 @@ describe('minimum git version across explain, first-host and apps doctor', () =>
     expect(siteHealthyGitCheck).toMatchObject({ status: 'ready', remediation: null });
     expect(siteHealthyGitCheck?.detail).toContain('2.43.0');
 
-    const hostSiteRelease = defineStaticSiteRelease({
+    const hostSiteRelease = boundStaticSiteRelease({
       site: {
         id: 'sample-site',
         inputs: ['src/**', 'package.json', 'bun.lock'],
@@ -358,6 +367,8 @@ describe('minimum git version across explain, first-host and apps doctor', () =>
 
     const degradedDoctor = await hostAppsDoctor(fakeAppsOperator(), {
       gitVersion: async () => 'git version 2.34.1',
+      inspectTrafficSwitch: undeclaredTrafficSwitch,
+      inspectNodeRuntimes: emptyNodeRuntimes,
     });
     expect(degradedDoctor.status).toBe('degraded');
     expect(degradedDoctor.git).toMatchObject({
@@ -369,6 +380,8 @@ describe('minimum git version across explain, first-host and apps doctor', () =>
 
     const healthyDoctor = await hostAppsDoctor(fakeAppsOperator(), {
       gitVersion: async () => 'git version 2.43.0',
+      inspectTrafficSwitch: undeclaredTrafficSwitch,
+      inspectNodeRuntimes: emptyNodeRuntimes,
     });
     expect(healthyDoctor.status).toBe('ok');
     expect(healthyDoctor.git).toEqual({
@@ -540,15 +553,15 @@ describe('idempotent first-host node preparation', () => {
     await writeFile(environmentFile, 'NODE_ENV=production\n', { mode: 0o600 });
 
     const productRelease = sampleProductRelease(registryFile);
-    const release = defineManagedApplicationRelease({
+    const release = boundManagedApplicationRelease({
       application: managedAppDeclaration(runtimeRoot, environmentFile),
       project: {
         ...pm2Fixture.project,
         repositoryRoot,
         productRelease,
+        runtimeErrorSignals: { errorLog: [], combinedLog: ['\\bReferenceError\\b'] },
       },
       readiness: { async verify() {} },
-      pm2Supervisor: pm2Fixture.project.processSupervisor,
     });
 
     /* Before preparation, both repository and product registry are missing. */
@@ -812,15 +825,15 @@ describe('idempotent first-host node preparation', () => {
     await mkdir(path.dirname(environmentFile), { recursive: true });
     await writeFile(environmentFile, 'NODE_ENV=production\n', { mode: 0o600 });
 
-    const release = defineManagedApplicationRelease({
+    const release = boundManagedApplicationRelease({
       application: managedAppDeclaration(runtimeRoot, environmentFile),
       project: {
         ...pm2Fixture.project,
         repositoryRoot,
         lockWaitSeconds: 1,
+        runtimeErrorSignals: { errorLog: [], combinedLog: ['\\bReferenceError\\b'] },
       },
       readiness: { async verify() {} },
-      pm2Supervisor: pm2Fixture.project.processSupervisor,
     });
 
     /* Negative control: while a release holds .deploy.lock, --prepare blocks until timeout without creating repositoryRoot. */

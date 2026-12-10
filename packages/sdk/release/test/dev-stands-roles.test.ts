@@ -1,26 +1,14 @@
 import { describe, expect, test } from 'bun:test';
-import { chmod, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, symlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import type { ProcessInstance } from 'stitchkit/process';
-import {
-  spawnUnderTest,
-  stopProcessGroup,
-} from '../../../../test/fixtures/run-process.ts';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
-import type {
-  DevStandRoleDeclaration,
-  NodeDevStandDeclaration,
+import { defineDevStand } from '../src/dev-stand/contract.ts';
+import { renderDevStandPlan } from '../src/dev-stand/render.ts';
+import {
+  type NodeDevStandDeclaration,
+  NodeDevStandsPolicySchema,
 } from '../src/node/dev-stands/contract.ts';
-import {
-  observePidfileRole,
-  startPidfileRole,
-  stopPidfileRole,
-} from '../src/node/dev-stands/pidfile-role.ts';
-import {
-  type LinuxProcessEntry,
-  type PidfileControlDeps,
-  readIsolatedProcessGroup,
-} from '../src/node/dev-stands/process-isolation.ts';
+import { readNodeDevStandsPolicy } from '../src/node/dev-stands/policy-store.ts';
 import {
   observeStandRoles,
   startStandRoles,
@@ -28,13 +16,6 @@ import {
 } from '../src/node/dev-stands/role-control.ts';
 
 const tempRoot = temporaryRoots();
-
-const SAMPLE_INSTANCE: ProcessInstance = {
-  platform: 'linux',
-  bootId: 'boot-test-1',
-  namespace: 'ns-test-1',
-  startId: '1000',
-};
 
 function makeStand(
   projectRoot: string,
@@ -50,418 +31,233 @@ function makeStand(
   };
 }
 
-describe('dev stands pidfile isolation and PID reuse protection', () => {
-  test('signals -pgid only when rawPgid === pid and zero foreign members share the group', async () => {
-    const root = await tempRoot('dev-stands-pgid-');
-    const pidFile = path.join(root, 'web.pid');
-    const role: Extract<DevStandRoleDeclaration, { kind: 'pidfile' }> = {
-      kind: 'pidfile',
-      id: 'web',
-      pidFile,
-      startArgv: ['true'],
-      stopTimeoutMs: 300,
-      startTimeoutMs: 1_000,
-      forceKillOnTimeout: true,
-    };
-
-    // 1) Shared PGID (rawPgid !== pid): must NEVER signal -pgid.
-    await writeFile(pidFile, '5000\n');
-    let aliveShared = true;
-    const sharedSignals: Array<{ target: number; signal: NodeJS.Signals }> = [];
-    const sharedTable = (): LinuxProcessEntry[] =>
-      aliveShared
-        ? [
-            {
-              pid: 100,
-              parentPid: 1,
-              processGroupId: 100,
-              startTime: '10',
-              exited: false,
-            },
-            {
-              pid: 4000,
-              parentPid: 1,
-              processGroupId: 4000,
-              startTime: '50',
-              exited: false,
-            },
-            {
-              pid: 5000,
-              parentPid: 4000,
-              processGroupId: 4000,
-              startTime: '1000',
-              exited: false,
-            },
-          ]
-        : [
-            {
-              pid: 100,
-              parentPid: 1,
-              processGroupId: 100,
-              startTime: '10',
-              exited: false,
-            },
-            {
-              pid: 4000,
-              parentPid: 1,
-              processGroupId: 4000,
-              startTime: '50',
-              exited: false,
-            },
-          ];
-    expect(
-      await readIsolatedProcessGroup(5000, {
-        platform: 'linux',
-        ownPid: 100,
-        readProcessTable: async () => sharedTable(),
-      }),
-    ).toBeNull();
-    await stopPidfileRole(role, {
-      platform: 'linux',
-      ownPid: 100,
-      readProcessTable: async () => sharedTable(),
-      expectedInstance: SAMPLE_INSTANCE,
-      probeOwner: async () =>
-        aliveShared
-          ? { liveness: 'alive', identity: 'matched' }
-          : { liveness: 'gone', identity: 'pid-gone' },
-      signal: (target, signal) => {
-        sharedSignals.push({ target, signal });
-        if (target === 5000) aliveShared = false;
-        return true;
-      },
-      sleep: async () => undefined,
-    });
-    expect(sharedSignals).toEqual([{ target: 5000, signal: 'SIGTERM' }]);
-
-    // 2) Foreign member sharing pgid === pid: must NEVER signal -pgid.
-    await writeFile(pidFile, '6000\n');
-    let aliveForeign = true;
-    const foreignSignals: Array<{ target: number; signal: NodeJS.Signals }> = [];
-    const foreignTable = (): LinuxProcessEntry[] =>
-      aliveForeign
-        ? [
-            {
-              pid: 100,
-              parentPid: 1,
-              processGroupId: 100,
-              startTime: '10',
-              exited: false,
-            },
-            {
-              pid: 6000,
-              parentPid: 1,
-              processGroupId: 6000,
-              startTime: '1000',
-              exited: false,
-            },
-            {
-              pid: 7777,
-              parentPid: 1,
-              processGroupId: 6000,
-              startTime: '999',
-              exited: false,
-            },
-          ]
-        : [
-            {
-              pid: 100,
-              parentPid: 1,
-              processGroupId: 100,
-              startTime: '10',
-              exited: false,
-            },
-            {
-              pid: 7777,
-              parentPid: 1,
-              processGroupId: 6000,
-              startTime: '999',
-              exited: false,
-            },
-          ];
-    expect(
-      await readIsolatedProcessGroup(6000, {
-        platform: 'linux',
-        ownPid: 100,
-        readProcessTable: async () => foreignTable(),
-      }),
-    ).toBeNull();
-    await stopPidfileRole(role, {
-      platform: 'linux',
-      ownPid: 100,
-      readProcessTable: async () => foreignTable(),
-      expectedInstance: SAMPLE_INSTANCE,
-      probeOwner: async () =>
-        aliveForeign
-          ? { liveness: 'alive', identity: 'matched' }
-          : { liveness: 'gone', identity: 'pid-gone' },
-      signal: (target, signal) => {
-        foreignSignals.push({ target, signal });
-        if (target === 6000) aliveForeign = false;
-        return true;
-      },
-      sleep: async () => undefined,
-    });
-    expect(foreignSignals).toEqual([{ target: 6000, signal: 'SIGTERM' }]);
-
-    // 3) Positive control: isolated group (rawPgid === pid, only descendants) DOES signal -pgid.
-    await writeFile(pidFile, '8000\n');
-    let aliveIsolated = true;
-    const isolatedSignals: Array<{ target: number; signal: NodeJS.Signals }> = [];
-    const isolatedTable = (): LinuxProcessEntry[] =>
-      aliveIsolated
-        ? [
-            {
-              pid: 100,
-              parentPid: 1,
-              processGroupId: 100,
-              startTime: '10',
-              exited: false,
-            },
-            {
-              pid: 8000,
-              parentPid: 1,
-              processGroupId: 8000,
-              startTime: '1000',
-              exited: false,
-            },
-            {
-              pid: 8001,
-              parentPid: 8000,
-              processGroupId: 8000,
-              startTime: '1005',
-              exited: false,
-            },
-          ]
-        : [
-            {
-              pid: 100,
-              parentPid: 1,
-              processGroupId: 100,
-              startTime: '10',
-              exited: false,
-            },
-          ];
-    await stopPidfileRole(role, {
-      platform: 'linux',
-      ownPid: 100,
-      readProcessTable: async () => isolatedTable(),
-      expectedInstance: SAMPLE_INSTANCE,
-      probeOwner: async () =>
-        aliveIsolated
-          ? { liveness: 'alive', identity: 'matched' }
-          : { liveness: 'gone', identity: 'pid-gone' },
-      signal: (target, signal) => {
-        isolatedSignals.push({ target, signal });
-        if (target === -8000) aliveIsolated = false;
-        return true;
-      },
-      sleep: async () => undefined,
-    });
-    expect(isolatedSignals).toEqual([
-      { target: -8000, signal: 'SIGTERM' },
-      { target: 8000, signal: 'SIGTERM' },
-    ]);
-  });
-
-  test('refuses to signal or escalate to SIGKILL when ProcessInstance detects PID reuse', async () => {
-    const root = await tempRoot('dev-stands-pid-reuse-');
-    const pidFile = path.join(root, 'api.pid');
-    const role: Extract<DevStandRoleDeclaration, { kind: 'pidfile' }> = {
-      kind: 'pidfile',
-      id: 'api',
-      pidFile,
-      startArgv: ['true'],
-      stopTimeoutMs: 120,
-      startTimeoutMs: 1_000,
-      forceKillOnTimeout: true,
-    };
-
-    // 1) PID reused before stop even starts (persisted instance sidecar mismatches live PID).
-    await writeFile(pidFile, '9001\n');
+describe('dev stands role schema refusals and devkit-dev unit derivation', () => {
+  test('refuses removed role kinds by name and points to devkit.dev.ts', async () => {
+    const root = await tempRoot('dev-stands-refused-kinds-');
+    const etcDir = path.join(root, 'etc');
+    await mkdir(etcDir, { recursive: true });
+    const profileFile = path.join(etcDir, 'apps-profile.json');
     await writeFile(
-      `${pidFile}.instance.json`,
-      `${JSON.stringify({ pid: 9001, instance: SAMPLE_INSTANCE })}\n`,
+      profileFile,
+      `${JSON.stringify({
+        schema: 'host-apps-profile/v1',
+        mode: 'systemd',
+        nodeId: 'test-dev-node',
+        environment: 'development',
+        stateRoot: path.join(root, 'state'),
+      })}\n`,
     );
-    const signalsBefore: Array<{ target: number; signal: NodeJS.Signals }> = [];
-    const obs = await observePidfileRole(role, {
-      platform: 'linux',
-      probeOwner: async () => ({ liveness: 'alive', identity: 'reused-pid' }),
-    });
-    expect(obs.status).toBe('unknown');
 
-    await expect(
-      stopPidfileRole(role, {
-        platform: 'linux',
-        ownPid: 100,
-        probeOwner: async () => ({ liveness: 'alive', identity: 'reused-pid' }),
-        signal: (target, signal) => {
-          signalsBefore.push({ target, signal });
-          return true;
+    const legacyCases = [
+      {
+        kind: 'pidfile',
+        role: {
+          kind: 'pidfile',
+          id: 'web',
+          pidFile: '/tmp/web.pid',
+          startArgv: ['bun', 'run.ts'],
         },
-        sleep: async () => undefined,
-      }),
-    ).rejects.toMatchObject({ code: 'role-stop-failed' });
-    expect(signalsBefore).toEqual([]);
+      },
+      {
+        kind: 'pm2',
+        role: {
+          kind: 'pm2',
+          id: 'web',
+          processName: 'demo-web',
+        },
+      },
+    ];
 
-    // 2) PID reused mid-stop between SIGTERM and SIGKILL: refuses and NEVER sends SIGKILL.
-    await writeFile(pidFile, '9002\n');
-    let probeCalls = 0;
-    const signalsMid: Array<{ target: number; signal: NodeJS.Signals }> = [];
-    await expect(
-      stopPidfileRole(role, {
-        platform: 'linux',
-        ownPid: 100,
-        readProcessTable: async () => [
-          { pid: 100, parentPid: 1, processGroupId: 100, startTime: '10', exited: false },
+    for (const testCase of legacyCases) {
+      const policy = {
+        schema: 'node-dev-stands-policy/v1',
+        autoPark: { enabled: false, defaultIdleAfterSeconds: 3_600 },
+        stands: [
           {
-            pid: 9002,
-            parentPid: 1,
-            processGroupId: 9002,
-            startTime: '1000',
-            exited: false,
+            id: 'demo-stand',
+            projectId: 'example-service',
+            projectRoot: root,
+            roles: [testCase.role],
           },
         ],
-        expectedInstance: SAMPLE_INSTANCE,
-        probeOwner: async () => {
-          probeCalls += 1;
-          /* The record is read and the process is checked once more before SIGTERM; the number changes hands after it. */
-          if (probeCalls <= 2) return { liveness: 'alive', identity: 'matched' };
-          return { liveness: 'alive', identity: 'reused-pid' };
-        },
-        signal: (target, signal) => {
-          signalsMid.push({ target, signal });
-          return true;
-        },
-        sleep: async () => undefined,
-      }),
-    ).rejects.toMatchObject({ code: 'role-stop-failed' });
-    expect(signalsMid.some((entry) => entry.signal === 'SIGTERM')).toBe(true);
-    expect(signalsMid.some((entry) => entry.signal === 'SIGKILL')).toBe(false);
+      };
 
-    // 3) startPidfileRole cleans a stale dead pidfile before spawning and records fresh ProcessInstance.
-    const starterScript = path.join(root, 'starter.ts');
-    const daemonPidFile = path.join(root, 'daemon.pid');
-    await writeFile(daemonPidFile, '999999\n');
-    await writeFile(
-      starterScript,
-      [
-        "import { writeFileSync } from 'node:fs';",
-        "import { spawn } from 'node:child_process';",
-        "const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000);'], { detached: true, stdio: 'ignore' });",
-        'child.unref();',
-        `writeFileSync(${JSON.stringify(daemonPidFile)}, String(child.pid) + '\\n');`,
-      ].join('\n'),
-    );
-    const liveRole: Extract<DevStandRoleDeclaration, { kind: 'pidfile' }> = {
-      kind: 'pidfile',
-      id: 'live',
-      pidFile: daemonPidFile,
-      startArgv: [process.execPath, starterScript],
-      cwd: root,
-      stopTimeoutMs: 5_000,
-      startTimeoutMs: 5_000,
-      forceKillOnTimeout: true,
-    };
-    try {
-      await startPidfileRole(liveRole, root);
-      const recorded = JSON.parse(
-        await readFile(`${daemonPidFile}.instance.json`, 'utf8'),
+      const parsed = NodeDevStandsPolicySchema.safeParse(policy);
+      expect(parsed.success).toBe(false);
+      if (parsed.success) throw new Error('expected parse refusal');
+      const joined = parsed.error.issues.map((issue) => issue.message).join(' | ');
+      expect(joined).toContain(`"${testCase.kind}"`);
+      expect(joined).toContain('devkit.dev.ts');
+      expect(joined).toContain('defineDevStand');
+
+      await writeFile(
+        path.join(etcDir, 'dev-stands.json'),
+        `${JSON.stringify(policy)}\n`,
       );
-      expect(recorded.pid).toBeGreaterThan(0);
-      expect(recorded.instance.startId).toBeTruthy();
-      expect((await observePidfileRole(liveRole)).status).toBe('running');
-      /* A role that is running is not started a second time. */
-      await startPidfileRole(liveRole, root);
-      expect(
-        JSON.parse(await readFile(`${daemonPidFile}.instance.json`, 'utf8')),
-      ).toEqual(recorded);
-      expect((await readFile(daemonPidFile, 'utf8')).trim()).toBe(String(recorded.pid));
-    } finally {
-      await stopPidfileRole(liveRole);
+      await expect(
+        readNodeDevStandsPolicy(profileFile, { systemdUnitDir: null }),
+      ).rejects.toThrow(`"${testCase.kind}"`);
+      await expect(
+        readNodeDevStandsPolicy(profileFile, { systemdUnitDir: null }),
+      ).rejects.toThrow('devkit.dev.ts');
     }
   });
-});
 
-describe('a pidfile role nobody recorded', () => {
-  const role = (
-    pidFile: string,
-  ): Extract<DevStandRoleDeclaration, { kind: 'pidfile' }> => ({
-    kind: 'pidfile',
-    id: 'unrecorded',
-    pidFile,
-    startArgv: ['true'],
-    stopTimeoutMs: 120,
-    startTimeoutMs: 1_000,
-    forceKillOnTimeout: true,
-  });
-  /* The process holding the number today, as every probe here sees it: alive, and a stranger to the record. */
-  const livingStranger = (
-    signals: Array<{ target: number; signal: NodeJS.Signals }>,
-  ): PidfileControlDeps => ({
-    platform: 'linux',
-    ownPid: 100,
-    readProcessTable: async () => [
-      { pid: 100, parentPid: 1, processGroupId: 100, startTime: '10', exited: false },
-      { pid: 7000, parentPid: 1, processGroupId: 7000, startTime: '900', exited: false },
-    ],
-    observeInstance: async () => ({ state: 'observed', instance: SAMPLE_INSTANCE }),
-    signal: (target, signal) => {
-      signals.push({ target, signal });
-      return true;
-    },
-    sleep: async () => undefined,
-  });
+  test('derives stand roles from devkit-dev units matching Id and Root when roles is omitted, keeping explicit systemd roles', async () => {
+    const root = await tempRoot('dev-stands-derive-units-');
+    const etcDir = path.join(root, 'etc');
+    const unitDir = path.join(root, 'systemd-units');
+    const projectRoot = path.join(root, 'demo-repo');
+    const otherRepo = path.join(root, 'other-repo');
+    const externalRepo = path.join(root, 'external-repo');
+    await Promise.all(
+      [etcDir, unitDir, projectRoot, otherRepo, externalRepo].map((dir) =>
+        mkdir(dir, { recursive: true }),
+      ),
+    );
 
-  const records: Array<[string, { pid: number; instance: ProcessInstance } | null]> = [
-    ['with no record of its start', null],
-    ['with a record for another number', { pid: 6999, instance: SAMPLE_INSTANCE }],
-  ];
-  for (const [name, sidecar] of records) {
-    test(`${name} is unknown, is never signalled and is never started beside`, async () => {
-      const root = await tempRoot('dev-stands-unrecorded-');
-      const pidFile = path.join(root, 'web.pid');
-      const marker = path.join(root, 'started');
-      await writeFile(pidFile, '7000\n');
-      if (sidecar !== null)
-        await writeFile(`${pidFile}.instance.json`, `${JSON.stringify(sidecar)}\n`);
-      const signals: Array<{ target: number; signal: NodeJS.Signals }> = [];
-      const deps = livingStranger(signals);
-
-      expect(await observePidfileRole(role(pidFile), deps)).toMatchObject({
-        status: 'unknown',
-        pid: null,
-      });
-      await expect(stopPidfileRole(role(pidFile), deps)).rejects.toMatchObject({
-        code: 'role-stop-failed',
-      });
-      expect(signals).toEqual([]);
-      await expect(
-        startPidfileRole({ ...role(pidFile), startArgv: ['touch', marker] }, root, deps),
-      ).rejects.toMatchObject({ code: 'role-start-failed' });
-      expect(await Bun.file(marker).exists()).toBe(false);
-      expect((await readFile(pidFile, 'utf8')).trim()).toBe('7000');
-    });
-  }
-
-  test('whose process is gone is stopped, and its stale number is cleared', async () => {
-    const root = await tempRoot('dev-stands-unrecorded-gone-');
-    const pidFile = path.join(root, 'web.pid');
-    await writeFile(pidFile, '7000\n');
-    const deps: PidfileControlDeps = {
-      platform: 'linux',
-      ownPid: 100,
-      readProcessTable: async () => [
-        { pid: 100, parentPid: 1, processGroupId: 100, startTime: '10', exited: false },
+    const demoDecl = defineDevStand({
+      id: 'demo-stand',
+      roles: [
+        {
+          id: 'api',
+          command: { executable: 'bun', args: ['api.ts'] },
+          memoryPause: { mode: 'keep', reason: 'api' },
+        },
+        {
+          id: 'web',
+          command: { executable: 'bun', args: ['web.ts'] },
+          memoryPause: { mode: 'pausable', reason: 'web' },
+        },
+        {
+          id: 'nightly',
+          command: { executable: 'bun', args: ['nightly.ts'] },
+          schedule: { schedule: { everyMs: 3_600_000 }, timeoutMs: 30_000 },
+          memoryPause: { mode: 'keep', reason: 'scheduled' },
+        },
       ],
-    };
-    expect((await observePidfileRole(role(pidFile), deps)).status).toBe('stopped');
-    await stopPidfileRole(role(pidFile), deps);
-    expect(await Bun.file(pidFile).exists()).toBe(false);
+    });
+    const demoPlan = renderDevStandPlan({
+      declaration: demoDecl,
+      repoRoot: projectRoot,
+      user: 'devuser',
+      group: 'devgroup',
+      resolvedExecutables: {
+        api: '/usr/bin/bun',
+        web: '/usr/bin/bun',
+        nightly: '/usr/bin/bun',
+      },
+    });
+    for (const unit of demoPlan.units) {
+      await writeFile(path.join(unitDir, unit.unit), unit.contents);
+      if (unit.timer) {
+        await writeFile(path.join(unitDir, unit.timer.unit), unit.timer.contents);
+      }
+    }
+
+    // Negative controls: same Id with wrong Root, same Root with wrong Id, and symlinked unit file.
+    const wrongRootPlan = renderDevStandPlan({
+      declaration: defineDevStand({
+        id: 'demo-stand',
+        roles: [
+          {
+            id: 'stranger-root',
+            command: { executable: 'bun', args: ['x.ts'] },
+            memoryPause: { mode: 'pausable', reason: 'x' },
+          },
+        ],
+      }),
+      repoRoot: otherRepo,
+      user: 'devuser',
+      group: 'devgroup',
+      resolvedExecutables: { 'stranger-root': '/usr/bin/bun' },
+    });
+    for (const unit of wrongRootPlan.units) {
+      await writeFile(path.join(unitDir, unit.unit), unit.contents);
+    }
+
+    const wrongIdPlan = renderDevStandPlan({
+      declaration: defineDevStand({
+        id: 'other-stand',
+        roles: [
+          {
+            id: 'stranger-id',
+            command: { executable: 'bun', args: ['y.ts'] },
+            memoryPause: { mode: 'pausable', reason: 'y' },
+          },
+        ],
+      }),
+      repoRoot: projectRoot,
+      user: 'devuser',
+      group: 'devgroup',
+      resolvedExecutables: { 'stranger-id': '/usr/bin/bun' },
+    });
+    for (const unit of wrongIdPlan.units) {
+      await writeFile(path.join(unitDir, unit.unit), unit.contents);
+    }
+
+    const firstDemoUnit = demoPlan.units[0];
+    if (!firstDemoUnit) throw new Error('expected demo unit');
+    const symlinkTarget = path.join(root, 'outside-unit.service');
+    await writeFile(symlinkTarget, firstDemoUnit.contents);
+    await symlink(symlinkTarget, path.join(unitDir, 'demo-stand-symlinked.service'));
+
+    const profileFile = path.join(etcDir, 'apps-profile.json');
+    await writeFile(
+      profileFile,
+      `${JSON.stringify({
+        schema: 'host-apps-profile/v1',
+        mode: 'systemd',
+        nodeId: 'test-dev-node',
+        environment: 'development',
+        stateRoot: path.join(root, 'state'),
+      })}\n`,
+    );
+    await writeFile(
+      path.join(etcDir, 'dev-stands.json'),
+      `${JSON.stringify({
+        schema: 'node-dev-stands-policy/v1',
+        autoPark: { enabled: false, defaultIdleAfterSeconds: 3_600 },
+        stands: [
+          {
+            id: 'demo-stand',
+            projectId: 'demo',
+            projectRoot,
+          },
+          {
+            id: 'external-stand',
+            projectId: 'external',
+            projectRoot: externalRepo,
+            roles: [
+              {
+                kind: 'systemd',
+                id: 'custom',
+                unit: 'external-daemon.service',
+              },
+            ],
+          },
+        ],
+      })}\n`,
+    );
+
+    const policy = await readNodeDevStandsPolicy(profileFile, {
+      systemdUnitDir: unitDir,
+    });
+    expect(policy).not.toBeNull();
+    const demoStand = policy?.stands.find((stand) => stand.id === 'demo-stand');
+    expect(demoStand?.roles.map((role) => `${role.id}:${role.unit}`)).toEqual([
+      'api:demo-stand-api-dev.service',
+      'nightly:demo-stand-nightly-dev.timer',
+      'web:demo-stand-web-dev.service',
+    ]);
+    const externalStand = policy?.stands.find((stand) => stand.id === 'external-stand');
+    expect(externalStand?.roles.map((role) => `${role.id}:${role.unit}`)).toEqual([
+      'custom:external-daemon.service',
+    ]);
   });
 });
 
-describe('dev stands systemd and pm2 role drivers', () => {
+describe('dev stands systemd role driver', () => {
   test('systemd driver observes, confirms active running on start, stops cleanly and fails closed', async () => {
     const root = await tempRoot('dev-stands-systemd-');
     const stateFile = path.join(root, 'unit-state.json');
@@ -622,219 +418,5 @@ describe('dev stands systemd and pm2 role drivers', () => {
     await expect(
       stopStandRoles(stand, { systemctlCommand: fakeSystemctl }),
     ).rejects.toMatchObject({ code: 'role-stop-failed' });
-  });
-
-  test('pm2 driver handles shared PGID, stops all cluster instances, and confirms online on start', async () => {
-    const root = await tempRoot('dev-stands-pm2-');
-    const pm2StateFile = path.join(root, 'pm2-state.json');
-    const fakePm2 = path.join(root, 'fake-pm2');
-    await mkdir(path.join(root, 'src'), { recursive: true });
-    await writeFile(
-      fakePm2,
-      [
-        '#!/usr/bin/env bun',
-        "import { readFileSync, writeFileSync } from 'node:fs';",
-        `const stateFile = ${JSON.stringify(pm2StateFile)};`,
-        'const state = JSON.parse(readFileSync(stateFile, "utf8"));',
-        'const [cmd] = Bun.argv.slice(2);',
-        'if (cmd === "jlist") {',
-        '  if (state.onlineAfter > 0) {',
-        '    state.onlineAfter -= 1;',
-        '    if (state.onlineAfter === 0) {',
-        '      for (const item of state.entries) item.pm2_env.status = "online";',
-        '    }',
-        '    writeFileSync(stateFile, JSON.stringify(state));',
-        '  }',
-        '  console.log(JSON.stringify(state.entries));',
-        '  process.exit(0);',
-        '}',
-        'if (cmd === "stop") {',
-        '  for (const item of state.entries) {',
-        '    if (state.killOnStop && item.pid > 0) {',
-        '      try { process.kill(item.pid, "SIGTERM"); } catch {}',
-        '    }',
-        '    item.pm2_env.status = "stopped";',
-        '    item.pid = 0;',
-        '  }',
-        '  writeFileSync(stateFile, JSON.stringify(state));',
-        '  process.exit(0);',
-        '}',
-        'if (cmd === "start") {',
-        '  if (!state.keepErroredOnStart) {',
-        '    for (const item of state.entries) {',
-        '      item.pm2_env.status = state.onlineAfter > 0 ? "launching" : "online";',
-        '      item.pid = item.startPid ?? 5555;',
-        '    }',
-        '    writeFileSync(stateFile, JSON.stringify(state));',
-        '  }',
-        '  process.exit(0);',
-        '}',
-        'process.exit(1);',
-      ].join('\n'),
-    );
-    await chmod(fakePm2, 0o755);
-
-    const stand = makeStand(root, [
-      {
-        kind: 'pm2',
-        id: 'cluster-web',
-        processName: 'demo-web',
-        pm2Command: fakePm2,
-        stopTimeoutMs: 1_500,
-        startTimeoutMs: 800,
-      },
-    ]);
-
-    // 1) Cluster mode: 2 real worker processes; one shares PGID with a bystander.
-    const worker1 = spawnUnderTest(
-      [process.execPath, '-e', 'setInterval(() => {}, 1000);'],
-      { cwd: root },
-    );
-    const worker2 = spawnUnderTest(
-      [process.execPath, '-e', 'setInterval(() => {}, 1000);'],
-      { cwd: root },
-    );
-    try {
-      await writeFile(
-        pm2StateFile,
-        JSON.stringify({
-          killOnStop: true,
-          keepErroredOnStart: false,
-          onlineAfter: 0,
-          entries: [
-            { name: 'demo-web', pid: worker1.pid, pm2_env: { status: 'online' } },
-            { name: 'demo-web', pid: worker2.pid, pm2_env: { status: 'online' } },
-          ],
-        }),
-      );
-      const observed = await observeStandRoles(stand);
-      expect(observed[0]).toEqual({
-        id: 'cluster-web',
-        kind: 'pm2',
-        status: 'running',
-        pid: worker1.pid,
-        unit: null,
-        processName: 'demo-web',
-      });
-
-      // Even if worker1 shares its PGID with a foreign process, stopPm2Role does not time out.
-      await stopStandRoles(stand, {
-        pidfile: {
-          readProcessTable: async () => [
-            {
-              pid: worker1.pid,
-              parentPid: 1,
-              processGroupId: 99999,
-              startTime: '1',
-              exited: false,
-            },
-            {
-              pid: 99999,
-              parentPid: 1,
-              processGroupId: 99999,
-              startTime: '1',
-              exited: false,
-            },
-            {
-              pid: worker2.pid,
-              parentPid: 1,
-              processGroupId: 99999,
-              startTime: '1',
-              exited: false,
-            },
-          ],
-        },
-      });
-      expect((await observeStandRoles(stand))[0]?.status).toBe('stopped');
-    } finally {
-      await stopProcessGroup(worker1);
-      await stopProcessGroup(worker2);
-    }
-
-    // 2) Cluster mode negative control: worker2 lingers alive after pm2 stop -> role-quiescence-timeout.
-    const lingeringWorker = spawnUnderTest(
-      [process.execPath, '-e', 'setInterval(() => {}, 1000);'],
-      { cwd: root },
-    );
-    try {
-      await writeFile(
-        pm2StateFile,
-        JSON.stringify({
-          killOnStop: false,
-          keepErroredOnStart: false,
-          onlineAfter: 0,
-          entries: [
-            { name: 'demo-web', pid: 0, pm2_env: { status: 'stopped' } },
-            {
-              name: 'demo-web',
-              pid: lingeringWorker.pid,
-              pm2_env: { status: 'online' },
-            },
-          ],
-        }),
-      );
-      const shortStopStand = makeStand(root, [
-        {
-          kind: 'pm2',
-          id: 'cluster-web',
-          processName: 'demo-web',
-          pm2Command: fakePm2,
-          stopTimeoutMs: 300,
-          startTimeoutMs: 500,
-        },
-      ]);
-      await expect(stopStandRoles(shortStopStand)).rejects.toMatchObject({
-        code: 'role-quiescence-timeout',
-      });
-    } finally {
-      await stopProcessGroup(lingeringWorker);
-    }
-
-    // 3) Start confirms all cluster instances reach online (and refuses when one stays errored).
-    await writeFile(
-      pm2StateFile,
-      JSON.stringify({
-        killOnStop: false,
-        keepErroredOnStart: false,
-        onlineAfter: 2,
-        entries: [
-          { name: 'demo-web', pid: 0, startPid: 7001, pm2_env: { status: 'stopped' } },
-          { name: 'demo-web', pid: 0, startPid: 7002, pm2_env: { status: 'stopped' } },
-        ],
-      }),
-    );
-    await startStandRoles(stand);
-    expect((await observeStandRoles(stand))[0]?.status).toBe('running');
-
-    await writeFile(
-      pm2StateFile,
-      JSON.stringify({
-        killOnStop: false,
-        keepErroredOnStart: true,
-        onlineAfter: 0,
-        entries: [
-          { name: 'demo-web', pid: 7001, pm2_env: { status: 'online' } },
-          { name: 'demo-web', pid: 0, pm2_env: { status: 'errored' } },
-        ],
-      }),
-    );
-    await expect(startStandRoles(stand)).rejects.toMatchObject({
-      code: 'role-start-failed',
-    });
-
-    // 4) A process this daemon does not list was never given to it (another account's PM2, or none): not a stopped role.
-    await writeFile(
-      pm2StateFile,
-      JSON.stringify({
-        killOnStop: false,
-        keepErroredOnStart: false,
-        onlineAfter: 0,
-        entries: [{ name: 'another-stand', pid: 7003, pm2_env: { status: 'online' } }],
-      }),
-    );
-    expect((await observeStandRoles(stand))[0]?.status).toBe('unknown');
-    await expect(stopStandRoles(stand)).rejects.toMatchObject({
-      code: 'role-stop-failed',
-    });
   });
 });

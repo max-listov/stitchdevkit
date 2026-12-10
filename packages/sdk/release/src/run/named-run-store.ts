@@ -12,6 +12,7 @@ import {
   readdirOrEmpty,
 } from '../../../src/fs-presence.ts';
 import { kernelFlock } from '../../../src/kernel-flock.ts';
+import { nodeTargetRoot, underNodeRoot } from '../../../src/node-target-root.ts';
 import { osAccountOf } from '../../../src/os-account.ts';
 import { holderStatus } from '../process/process-owner-probe.ts';
 import {
@@ -46,14 +47,24 @@ export class NamedRunFailure extends Error {
 export const namedRunSupported = () =>
   process.platform === 'darwin' || process.platform === 'linux';
 
-/** A shell, a release gate and a monitoring service of one account name one directory, whatever their HOME. */
+/**
+ * A shell, a release gate and a monitoring service of one account name one directory, whatever
+ * their HOME: under the account's home as the node root holds it, beside `run-progress`, so a
+ * staged node (`DEVKIT_NODE_ROOT`) keeps its named runs inside its own root.
+ */
 export async function namedRunDirectory(): Promise<string> {
   const uid = process.geteuid?.();
   if (uid === undefined) throw new NamedRunFailure('unsupported-platform');
   const { home } = await osAccountOf(uid).catch((cause: unknown) => {
     throw new NamedRunFailure('store-unreadable', cause);
   });
-  return path.join(home, '.local', 'state', 'stitchdevkit', 'named-runs');
+  return path.join(
+    underNodeRoot(nodeTargetRoot(), home),
+    '.local',
+    'state',
+    'stitchdevkit',
+    'named-runs',
+  );
 }
 
 const leasePath = (directory: string, id: string) =>

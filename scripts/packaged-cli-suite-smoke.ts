@@ -64,6 +64,7 @@ async function lane(
     const entrypoints: Record<string, string> = {
       'stitchdevkit-suite': 'suite',
       'stitchdevkit-origin': 'origin',
+      'devkit-update': 'update',
     };
     async function command(name: string, args: string[]): Promise<unknown> {
       const entrypoint = entrypoints[name];
@@ -103,8 +104,8 @@ async function lane(
         typescript: workspaceMetadata.devDependencies.typescript,
       },
       scripts: {
-        verify: 'devkit-verify --gate .',
-        'quality:check': 'devkit-quality check',
+        verify: 'devkit verify --gate .',
+        'quality:check': 'devkit quality check',
       },
     });
     await writeFile(packageFile, initialPackage);
@@ -255,7 +256,7 @@ async function lane(
     });
     const installed = z
       .object({ version: z.string() })
-      .parse(await command('devkit-verify', [consumer]));
+      .parse(await command('devkit', ['verify', consumer]));
     if (installed.version !== suite.version)
       throw new Error('CLI receipt release identity differs');
     await runPackagedDeclarationSmoke(consumer);
@@ -270,7 +271,8 @@ async function lane(
     );
     if (nextRefusal.exitCode === 0 || !nextRefusal.stderr.includes('archive-mismatch'))
       throw new Error('Packed Next accepted altered archive bytes');
-    const refused = await runInstalledCli(input.installedRoot, 'devkit-verify', [
+    const refused = await runInstalledCli(input.installedRoot, 'devkit', [
+      'verify',
       consumer,
     ]);
     if (refused.exitCode === 0 || !refused.stderr.includes('archive-mismatch'))

@@ -24,7 +24,6 @@ import {
   ManagedApplicationRuntimeDeclarationSchema,
 } from '../src/contract/managed-application-runtime.ts';
 import type { ReleaseObservationIdentity } from '../src/contract/observation.ts';
-import { defineReleaseProject } from '../src/contract/project.ts';
 import { ReleaseProjectSchema } from '../src/contract/project-validation.ts';
 import { createReleaseLayout } from '../src/engine/layout.ts';
 import { ReleaseOptionsSchema } from '../src/engine/options-schema.ts';
@@ -40,6 +39,7 @@ import {
   createProductionRuntimeManifest,
   materializeProductionRuntimeManifest,
 } from '../src/runtime/manifest-build.ts';
+import { boundReleaseProject } from './fixtures/bound-release-project.ts';
 import { createManagedApplicationRuntimeServerState } from './fixtures/managed-application-runtime-state.ts';
 import {
   createReleaseFixture,
@@ -59,7 +59,7 @@ const declaration: ManagedApplicationRuntimeDeclaration = {
   entrypoint: 'build-output',
   artifactPaths: ['build-output'],
   inputs: ['src/**'],
-  runtime: { mode: 'pm2', targetId: 'api', processName: 'fixture-api' },
+  runtime: { mode: 'systemd', targetId: 'api' },
   scripts: {
     check: 'check',
     test: 'test',
@@ -384,7 +384,7 @@ describe('managed-application-runtime operational preset', () => {
     expect(check).toMatchObject({
       schema: 'managed-application-runtime-check/v1',
       applicationId: 'fixture-service',
-      runtimeMode: 'pm2',
+      runtimeMode: 'systemd',
       rollback: 'previous-immutable-release',
     });
     expect(check.declarationSha256).toMatch(/^[0-9a-f]{64}$/);
@@ -403,7 +403,7 @@ describe('managed-application-runtime operational preset', () => {
   test('binds the passport to one exact runtime target, process and release SHA', async () => {
     const fixture = await createReleaseFixture();
     const preset = createManagedApplicationRuntimeComponentPreset(declaration);
-    const project = defineReleaseProject({
+    const project = boundReleaseProject({
       ...fixture.project,
       observation: {
         enabled: true,
@@ -425,8 +425,8 @@ describe('managed-application-runtime operational preset', () => {
         targets: [
           {
             id: 'api',
-            kind: 'pm2',
-            processName: 'fixture-api',
+            kind: 'systemd',
+            unit: 'fixture-api.service',
             lifecycle: 'continuous',
             criticality: 'critical',
             probes: ['health'],
@@ -444,7 +444,7 @@ describe('managed-application-runtime operational preset', () => {
       previousSha: null,
     });
     expect(manifest?.managedApplicationRuntime?.releaseSha).toBe(fixture.sha);
-    expect(manifest?.managedApplicationRuntime?.declaration.runtime.mode).toBe('pm2');
+    expect(manifest?.managedApplicationRuntime?.declaration.runtime.mode).toBe('systemd');
     const options = ReleaseOptionsSchema.parse({ ...fixture.options, project });
     const layout = createReleaseLayout(options);
     await prepareDeclaredReleaseRoot(layout.releaseRoot);
@@ -496,22 +496,20 @@ describe('managed-application-runtime operational preset', () => {
     ).rejects.toThrow('runtime identity differs from the exact passport');
 
     expect(() =>
-      defineReleaseProject({
+      boundReleaseProject({
         ...project,
         managedApplicationRuntime: {
           ...declaration,
           runtime: {
-            mode: 'pm2',
-            targetId: 'api',
-            processName: 'another-process',
+            targetId: 'other-api',
           },
         },
       }),
-    ).toThrow('exact declared PM2 target');
+    ).toThrow('managed-application-runtime runtime target is not declared');
 
     const managedSystemdDeclaration: ManagedApplicationRuntimeDeclaration = {
       ...declaration,
-      runtime: { mode: 'systemd', targetId: 'worker' },
+      runtime: { targetId: 'worker' },
     };
     const managedSystemdPreset = createManagedApplicationRuntimeComponentPreset(
       managedSystemdDeclaration,
@@ -519,7 +517,7 @@ describe('managed-application-runtime operational preset', () => {
     const fixtureProcess = fixture.project.processes[0];
     if (!fixtureProcess) throw new Error('Fixture process is missing');
     expect(() =>
-      defineReleaseProject({
+      boundReleaseProject({
         ...fixture.project,
         observation: {
           enabled: true,

@@ -1,6 +1,10 @@
 import { canonicalDigest } from '../../../src/index.ts';
 import type { ProductionRuntimeTarget } from '../contract/runtime-manifest.ts';
 import type { SystemdManagedPolicy } from '../contract/systemd-policy.ts';
+import {
+  systemdUnitAwaitsRestart,
+  systemdUnitCrashLoops,
+} from '../supervisor/systemd-unit-lifecycle.ts';
 import type { readHostAppsCatalog } from './catalog.ts';
 import type { HostAppIdentity, HostAppRow, HostMetricEvidence } from './contract.ts';
 import type { HostAppsSystemdObservation } from './driver-contract.ts';
@@ -42,6 +46,8 @@ export function selector(identity: HostAppIdentity): string {
 
 export function stateOf(observation: HostAppsSystemdObservation): HostAppRow['state'] {
   if (observation.loadState === 'not-found') return 'missing';
+  if (systemdUnitCrashLoops(observation)) return 'crash-looping';
+  if (systemdUnitAwaitsRestart(observation)) return 'failed';
   if (observation.activeState === 'activating') return 'starting';
   if (observation.activeState === 'failed') return 'failed';
   if (observation.activeState === 'active' && observation.subState === 'running') {
@@ -78,6 +84,7 @@ export function incidentOf(
     observation.result !== 'success' && observation.result !== ''
       ? observation.result
       : null;
+  if (systemdUnitAwaitsRestart(observation)) return `${cause ?? 'exited'}/restarting`;
   const abandoned = observation.activeState === 'failed' && policy !== undefined;
   if (!abandoned) return cause;
   return cause === null ? 'not-restarting' : `${cause}/not-restarting`;

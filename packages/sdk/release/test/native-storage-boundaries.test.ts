@@ -17,8 +17,6 @@ import {
 } from '../../../../test/fixtures/native-required.ts';
 import { requireProcessSync, runProcess } from '../../../../test/fixtures/run-process.ts';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
-import { checkpoint, persist } from '../src/adapters/pm2-initial-checkpoint.ts';
-import type { InitialPm2Checkpoint } from '../src/adapters/pm2-initial-contract.ts';
 import {
   readLauncherJson,
   readLauncherPhase,
@@ -165,47 +163,6 @@ test('native registry and observation publication preserve pre/post visibility a
       visibilityQualified: true,
     });
   }
-});
-
-test('initial checkpoint no-replace has one acknowledged winner and replacement uses exact owner mode', async () => {
-  const root = await fixture();
-  const context = { stateRoot: root };
-  const value: InitialPm2Checkpoint = {
-    schemaVersion: 1,
-    sha: '1'.repeat(40),
-    status: 'captured',
-    processes: [
-      {
-        name: 'worker',
-        pid: 1,
-        startedAt: 1,
-        root,
-        artifacts: {},
-        statePaths: {},
-        configuration: {
-          name: 'worker',
-          script: path.join(root, 'worker.js'),
-          cwd: root,
-          env: {},
-          interpreter: '/usr/bin/node',
-        },
-      },
-    ],
-  };
-  const contenders = [value, { ...value, sha: '2'.repeat(40) }];
-  const results = await Promise.allSettled(
-    contenders.map((item) => persist(context, item, true)),
-  );
-  expect(results.filter((item) => item.status === 'fulfilled')).toHaveLength(1);
-  const winner = results.findIndex((item) => item.status === 'fulfilled');
-  const acknowledged = contenders[winner];
-  if (!acknowledged) throw new Error('checkpoint-winner-missing');
-  expect(await checkpoint(context)).toEqual(acknowledged);
-  await persist(context, { ...value, status: 'restored' }, false);
-  expect((await checkpoint(context))?.status).toBe('restored');
-  expect(
-    (await stat(path.join(root, 'initial-adoption/checkpoint.json'))).mode & 0o777,
-  ).toBe(0o600);
 });
 
 test('launcher reads retry atomic publication but bound continuous mutation and refuse corruption', async () => {

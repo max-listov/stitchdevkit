@@ -218,7 +218,7 @@ test('a first installation without declared gates requires adoption before any l
     requirement: 'missing-gate-declaration',
   });
   expect(refused.result.detail).toBe(
-    `consumer-install-gate-declaration-missing: ${refused.root}/.devkit/gate.json is absent; a first installation is verified by the gates the repository declares there. Write it, then install again: devkit gate-declaration '${refused.root}' --scripts <script>[,<script>…]`,
+    `consumer-install-gate-declaration-missing: .devkit/gate.json is absent and package.json is missing; declare .devkit/gate.json or provide package.json with scripts "check" and "test". A first installation is verified by the repository's gates: add the scripts, or write ${refused.root}/.devkit/gate.json, then install again: devkit gate-declaration '${refused.root}' --scripts <script>[,<script>…]`,
   );
 });
 

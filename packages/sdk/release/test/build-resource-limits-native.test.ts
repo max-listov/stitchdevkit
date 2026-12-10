@@ -9,12 +9,12 @@ import {
 import { until, untilRead } from '../../../../test/fixtures/until.ts';
 import { readLauncherProgress } from '../src/artifact/launcher-progress.ts';
 import { buildSliceName } from '../src/build/build-resource-host.ts';
-import { defineReleaseProject } from '../src/contract/project.ts';
 import { ReleaseCancellationError } from '../src/engine/control.ts';
 import { ReleaseOptionsSchema } from '../src/engine/options-schema.ts';
 import { runRelease } from '../src/engine/release.ts';
 import { renderReleaseProgress } from '../src/progress/progress-render.ts';
 import { stageLogProgress } from '../src/progress/stage-progress.ts';
+import { boundReleaseProject } from './fixtures/bound-release-project.ts';
 import {
   buildLimitsFixture,
   kernelReadProgram,
@@ -247,7 +247,9 @@ for (const slots of [1, 2]) {
           f.run(`await Bun.write(${JSON.stringify(payload)}, 'bad');`, {
             buildResourceLimits: { memoryMb: 96 },
           }),
-        ).rejects.toThrow('every slot');
+        ).rejects.toThrow(
+          'the queue deadline expired before a slot of its class was granted',
+        );
         expect(await Bun.file(payload).exists()).toBeFalse();
         const waiting = await waitingBuild(f.root);
         if (waiting === null) throw new Error('waiter log missing');
@@ -316,7 +318,7 @@ nativeTest(
     const f = await buildLimitsFixture();
     const project = await createReleaseFixture();
     const narrow = { memoryMb: 128, cpuPercent: 50, tasksMax: 64 };
-    const declaration = defineReleaseProject({
+    const declaration = boundReleaseProject({
       ...project.project,
       commands: {
         ...project.project.commands,

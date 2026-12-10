@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
-import { defineReleaseProject, type ReleaseProject } from '../src/contract/project.ts';
+import type { ReleaseProject } from '../src/contract/project.ts';
 import { RehearsalReceiptSchema } from '../src/engine/evidence-schema.ts';
 import { createReleaseLayout } from '../src/engine/layout.ts';
 import { activationIsSettled, candidateIsBound } from '../src/engine/metadata.ts';
@@ -26,6 +26,7 @@ import {
   deployUsage,
   parseDeployRequest,
 } from '../src/transports/schemas.ts';
+import { boundReleaseProject } from './fixtures/bound-release-project.ts';
 import { createReleaseFixture } from './project-fixture.ts';
 
 function plan(overrides: Record<string, unknown> = {}) {
@@ -443,7 +444,7 @@ describe('a runtime boundary that moved under a retained candidate', () => {
 
   /** The same release project with one more host requirement, which is what moves the boundary. */
   const withExtraRequirement = (project: ReleaseProject) =>
-    defineReleaseProject({
+    boundReleaseProject({
       ...project,
       hostRequirements: [
         {

@@ -1,5 +1,5 @@
 /**
- * The leading code of an engine refusal (`pm2-predecessor-resources-group-unstable: …`), read from
+ * The leading code of an engine refusal (`systemd-unit-not-active: …`), read from
  * the refusal as it was recorded.
  *
  * The engine words its refusals as a kebab-case code, then a colon and the

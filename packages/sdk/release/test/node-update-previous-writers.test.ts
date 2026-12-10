@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { copyFile, link, mkdir, readlink, rm, symlink } from 'node:fs/promises';
+import { copyFile, mkdir, readlink, rm, symlink } from 'node:fs/promises';
 import path from 'node:path';
 import { spawnUnderTest } from '../../../../test/fixtures/run-process.ts';
 import {
@@ -13,26 +13,26 @@ import {
   ProcessTableUnreadable,
 } from '../src/node/update/process-table.ts';
 import { runNodeUpdate } from '../src/node/update/update.ts';
-import { configured, nodeUpdateTest, verified } from './fixtures/node-update-node.ts';
+import { nodeUpdateTest } from './fixtures/node-update-native-gate.ts';
+import { configured, verified } from './fixtures/node-update-node.ts';
 
 type Node = Awaited<ReturnType<typeof configured>>;
 
-/** A real process whose executable lies in the given generation: `cat` copied there, held open by its stdin. */
 /**
  * A real process whose executable lies in a generation directory, alive until its stdin closes.
  *
  * It was a copy of `/bin/cat`, which stopped being a program on a system whose coreutils are one
  * multi-call binary that picks its utility by the file's name: copied as `engine` it answered
  * `coreutils: unknown program 'engine'` and exited, so no writer was ever there to be found. Bun
- * runs under any name; it is linked where the filesystem allows and copied where it does not.
+ * runs under any name, so it is copied. A hard link was cheaper and changed the node's Bun: a link
+ * made and removed moves the inode's ctime, and a test running beside this one that digested that
+ * Bun refused with `File changed while hashing`. A test writes only what the run owns, and the
+ * inode of the node's runtime is not the run's.
  */
 async function startGenerationProcess(libraryRoot: string, version: string) {
   const executable = path.join(libraryRoot, version, 'engine');
   await mkdir(path.dirname(executable), { recursive: true });
-  // tolerates: a library root on another filesystem than Bun; the copy is the same program.
-  await link(process.execPath, executable).catch(() =>
-    copyFile(process.execPath, executable),
-  );
+  await copyFile(process.execPath, executable);
   const child = spawnUnderTest(
     [executable, '-e', 'for await (const _ of Bun.stdin.stream()) {}'],
     { stdin: 'pipe', stdout: 'ignore' },

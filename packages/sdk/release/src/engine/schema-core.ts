@@ -85,6 +85,13 @@ const DirectGateProvenanceSchema = z.object({
   runId: z.string().min(1),
   invocationId: ReleaseInvocationIdSchema,
   executor: z.literal('operator-node'),
+  /**
+   * The green run of the same tree this release counted instead of running its source gates
+   * again (`findSourceGateProof`). Absent when this invocation ran them.
+   */
+  reusedFrom: z
+    .object({ runId: z.string().min(1), recordedAt: UtcInstantSchema })
+    .optional(),
 });
 
 const TransportGateProvenanceSchema = z.discriminatedUnion('kind', [

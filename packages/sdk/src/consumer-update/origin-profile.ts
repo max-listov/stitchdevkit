@@ -4,7 +4,7 @@ import path from 'node:path';
 import { z } from 'zod';
 import { isMissing, presenceOf } from '../fs-presence.ts';
 import { parseJsonOrNull } from '../json-text.ts';
-import { nodeTargetRoot } from '../node-target-root.ts';
+import { nodeTargetRoot, underNodeRoot } from '../node-target-root.ts';
 
 /**
  * Where a machine says which signed origin its consumers update from.
@@ -41,8 +41,7 @@ export function consumerOriginProfilePath(
 ): string {
   const platform = input.platform ?? process.platform;
   const targetRoot = nodeTargetRoot({ targetRoot: input.targetRoot });
-  const rooted = (absolute: string): string =>
-    targetRoot === '/' ? absolute : path.join(targetRoot, absolute.slice(1));
+  const rooted = (absolute: string): string => underNodeRoot(targetRoot, absolute);
   if (platform === 'darwin') {
     const home = path.resolve(input.homeDirectory ?? homedir());
     return rooted(

@@ -10,7 +10,7 @@ import {
 const tempRoot = temporaryRoots();
 
 const CANONICAL_SCRIPTS = {
-  'quality:check': 'devkit-quality check',
+  'quality:check': 'devkit quality check',
   gate: 'bun run check && bun run test',
   'release:prepare': 'cd scripts/release && bun install --frozen-lockfile',
   'release:check': 'bun run release:prepare && bun scripts/release/runner.ts check',
@@ -64,16 +64,16 @@ describe('consumer layout conventions', () => {
 
   /*
    * A project that keeps only its declaration has no runner file and no release package: with the
-   * check the runner file asks for, those are missing prerequisites; with `devkit-release check`
+   * check the runner file asks for, those are missing prerequisites; with `devkit release check`
    * they are the layout. A runner file or a release package left behind is named, because the
    * generated runner would compete with the one and the bin would run beside the other.
    */
-  test('reads the declaration alone with devkit-release check as adopted, and names what competes with it', async () => {
+  test('reads the declaration alone with devkit release check as adopted, and names what competes with it', async () => {
     const consumerRoot = await tempRoot('devkit-layout-declaration-');
     const releaseRoot = path.join(consumerRoot, 'scripts/release');
     await mkdir(releaseRoot, { recursive: true });
     await writeFile(path.join(releaseRoot, 'declaration.ts'), 'export {};\n');
-    const scripts = { 'release:check': 'devkit-release check' };
+    const scripts = { 'release:check': 'devkit release check' };
     expect(
       await classifyReleaseEngineLayout({
         consumerRoot,
@@ -124,7 +124,7 @@ describe('consumer layout conventions', () => {
     ).toMatchObject({
       state: 'partial',
       missingPrerequisites: [
-        'scripts/release(s)/project-config.ts, scripts/release(s)/declaration.ts, or package.json stitchdevkit.releaseModule',
+        'devkit.config.ts, scripts/release(s)/project-config.ts, scripts/release(s)/declaration.ts, or package.json stitchdevkit.releaseModule',
       ],
     });
   });
@@ -137,11 +137,11 @@ describe('consumer layout conventions', () => {
     await writeFile(path.join(releaseRoot, 'package.json'), '{"name":"release"}\n');
     await writeFile(path.join(releaseRoot, 'bun.lock'), '{}\n');
     const dualScripts = {
-      'quality:check': 'devkit-quality check',
+      'quality:check': 'devkit quality check',
       gate: 'bun run check && bun run test',
       'release:prepare': 'cd scripts/release && bun install --frozen-lockfile',
-      'release:check': 'bun run release:prepare && devkit-release check',
-      deploy: 'bun run release:prepare && devkit-release deploy',
+      'release:check': 'bun run release:prepare && devkit release check',
+      deploy: 'bun run release:prepare && devkit release deploy',
     };
 
     expect(
@@ -215,11 +215,11 @@ describe('consumer layout conventions', () => {
       }),
     );
 
-    // Negative control: bare `devkit-release check` with scripts/release/package.json still fails.
+    // Negative control: bare `devkit release check` with scripts/release/package.json still fails.
     expect(
       await classifyReleaseEngineLayout({
         consumerRoot,
-        rootScripts: { ...withoutPrepare, 'release:check': 'devkit-release check' },
+        rootScripts: { ...withoutPrepare, 'release:check': 'devkit release check' },
       }),
     ).toMatchObject({
       state: 'partial',

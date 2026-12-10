@@ -25,7 +25,11 @@ import {
   defaultBundleStageToolPorts,
   stageBundleBuild,
 } from './bundle-stage.ts';
-import { type BundleSwapPorts, swapAppBundle } from './bundle-swap.ts';
+import {
+  type BundleSwapPorts,
+  describeLaunchServicesFailure,
+  swapAppBundle,
+} from './bundle-swap.ts';
 import type { DesktopDevStack } from './contract.ts';
 import { DesktopDevError } from './errors.ts';
 import { processGone } from './leader.ts';
@@ -266,6 +270,9 @@ export async function runDesktopDevBundle(
 
       if (staged) {
         const swapResult = await swapAppBundle(appPath, ports.swap);
+        if (swapResult.status !== 'no-staged')
+          for (const failure of swapResult.launchServicesFailures)
+            ports.log(describeLaunchServicesFailure(failure));
         if (swapResult.status === 'swapped') swapped = true;
         else if (swapResult.status === 'rolled-back')
           ports.log(

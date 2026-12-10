@@ -305,17 +305,53 @@ async function reuseCompiled(root: string, cached: string): Promise<boolean> {
   return true;
 }
 
+/**
+ * Writes one binary to `staged`. `scratch` is the build's private directory, removed after the
+ * build, for whatever the compile needs beside its output (an installation it compiles from).
+ */
+export type CompileInto = (staged: string, scratch: string) => Promise<void>;
+
 /** Compile privately and publish the binary under its name by one rename. */
-async function compileAndPublish(root: string, entrypoint: string, cached: string) {
+async function compileAndPublish(root: string, compileInto: CompileInto, cached: string) {
   await evict({ root, incoming: true });
   const scratch = await mkdtemp(path.join(root, 'build-'));
   try {
     const staged = path.join(scratch, 'binary');
-    await compile(entrypoint, staged);
+    await compileInto(staged, scratch);
     await publishByRename(staged, cached);
   } finally {
     await rm(scratch, { recursive: true, force: true });
   }
+}
+
+/**
+ * Copy the binary cached under `name` to `destination`, compiling it first when no process of the
+ * run has. The name says what the binary was built from (a digest of its inputs), never a path or
+ * a time, so a binary of other inputs is never looked at. Several test files reach one name
+ * together: the first holds it and compiles, the others wait for the published binary
+ * (`buildOnceUnderHold`, the protocol of `publishOnce`, here for one file the eviction counts).
+ */
+export async function cachedCompilation(input: {
+  name: string;
+  compileInto: CompileInto;
+  destination: string;
+  cacheRoot?: string;
+}): Promise<void> {
+  const root = input.cacheRoot ?? CACHE_ROOT;
+  const cached = path.join(root, `${input.name}.bin`);
+  await buildOnceUnderHold({
+    hold: `${cached}.hold`,
+    reuse: () => reuseCompiled(root, cached),
+    build: () => compileAndPublish(root, input.compileInto, cached),
+    holdLimitMs: COMPILE_HOLD_LIMIT_MS,
+    expired: (holder) =>
+      new Error(
+        `compiled-binary-hold-expired: ${cached}.hold is held by ${holder ?? 'a process that named no pid'} and ${cached} was never published`,
+      ),
+  });
+  await mkdir(path.dirname(input.destination), { recursive: true });
+  await rm(input.destination, { force: true });
+  await copyFile(cached, input.destination);
 }
 
 /**
@@ -337,30 +373,17 @@ export function cachedBuildBinary(input: {
    */
   cacheRoot?: string;
 }): (entrypoint: string, destination: string) => Promise<void> {
-  const root = input.cacheRoot ?? CACHE_ROOT;
   return async (entrypoint, destination) => {
     /*
      * The digest is in the name, so a stale entry is not judged — it is never
      * looked at. Sources that changed produce a different name and a build.
      */
     const digest = await sourceDigest(input.sourceRoot);
-    const cached = path.join(root, `${path.basename(entrypoint, '.ts')}-${digest}.bin`);
-    /*
-     * Several test files reach one name together after an edit: the first holds it and
-     * compiles, the others wait for the published binary (`buildOnceUnderHold`, the protocol
-     * of `publishOnce`, here for one file the eviction below counts).
-     */
-    await buildOnceUnderHold({
-      hold: `${cached}.hold`,
-      reuse: () => reuseCompiled(root, cached),
-      build: () => compileAndPublish(root, entrypoint, cached),
-      holdLimitMs: COMPILE_HOLD_LIMIT_MS,
-      expired: (holder) =>
-        new Error(
-          `compiled-binary-hold-expired: ${cached}.hold is held by ${holder ?? 'a process that named no pid'} and ${cached} was never published`,
-        ),
+    await cachedCompilation({
+      name: `${path.basename(entrypoint, '.ts')}-${digest}`,
+      compileInto: (staged) => compile(entrypoint, staged),
+      destination,
+      ...(input.cacheRoot === undefined ? {} : { cacheRoot: input.cacheRoot }),
     });
-    await mkdir(path.dirname(destination), { recursive: true });
-    await copyFile(cached, destination);
   };
 }

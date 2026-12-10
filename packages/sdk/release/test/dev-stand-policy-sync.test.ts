@@ -22,7 +22,7 @@ import {
 const tempRoot = temporaryRoots();
 
 describe('release-memory.json and outside-queue.json synchronization', () => {
-  test('preserves PM2 and unrelated systemd stands, archives history, and handles mode flips (pausable <-> keep)', async () => {
+  test('preserves unrelated systemd stands, archives history, and handles mode flips (pausable <-> keep)', async () => {
     const root = await tempRoot('dev-stand-policy-');
     const policyDir = path.join(root, 'etc-policy');
     const stateRoot = path.join(root, 'var-lib-state');
@@ -31,9 +31,8 @@ describe('release-memory.json and outside-queue.json synchronization', () => {
 
     const seed = {
       schema: 'release-memory/v1',
-      pausePm2: [{ name: 'legacy-pm2-app', reason: 'PM2 dev stand' }],
-      keepPm2: [{ name: 'small-pm2-bot', reason: 'always on' }],
       pauseSystemd: [{ unit: 'other-api-dev.service', reason: 'other stand' }],
+      keepSystemd: [{ unit: 'small-bot-dev.service', reason: 'always on' }],
       systemdSlice: 'dev-stands.slice',
     };
     await writeFile(
@@ -56,9 +55,8 @@ describe('release-memory.json and outside-queue.json synchronization', () => {
     const afterApply = ReleaseMemoryFileSchema.parse(
       JSON.parse(await readFile(path.join(policyDir, RELEASE_MEMORY_FILE), 'utf8')),
     );
-    expect(afterApply.pausePm2).toEqual(seed.pausePm2);
-    expect(afterApply.keepPm2).toEqual(seed.keepPm2);
-    expect(afterApply.pauseSystemd?.map((e) => e.unit)).toEqual([
+    expect(afterApply.keepSystemd).toEqual(seed.keepSystemd);
+    expect(afterApply.pauseSystemd.map((e) => e.unit)).toEqual([
       'other-api-dev.service',
       'demo-app-api-dev.service',
       'demo-app-web-dev.service',
@@ -96,6 +94,7 @@ describe('release-memory.json and outside-queue.json synchronization', () => {
       'demo-app-api-dev.service',
     ]);
     expect(afterFlip.keepSystemd?.map((e) => e.unit)).toEqual([
+      'small-bot-dev.service',
       'demo-app-web-dev.service',
     ]);
 
@@ -105,7 +104,7 @@ describe('release-memory.json and outside-queue.json synchronization', () => {
     expect(historyFiles.length).toBe(2);
   });
 
-  test('handles totalPausable === 0 on apply/remove, systemdSlice conflicts, PM2 collisions, and unmanaged hosts', async () => {
+  test('handles totalPausable === 0 on apply/remove, systemdSlice conflicts, legacy PM2 fields, and unmanaged hosts', async () => {
     const root = await tempRoot('dev-stand-policy-edge-');
     const policyDir = path.join(root, 'etc-policy');
     const stateRoot = path.join(root, 'var-lib-state');
@@ -145,13 +144,13 @@ describe('release-memory.json and outside-queue.json synchronization', () => {
       'dev-stand-policy-refused',
     );
 
-    // On remove when totalPausable === 0 while unrelated keepPm2 remains -> fail closed!
+    // On remove when totalPausable === 0 while unrelated keepSystemd remains -> fail closed!
     await writeFile(
       path.join(policyDir, RELEASE_MEMORY_FILE),
       `${JSON.stringify(
         {
           schema: 'release-memory/v1',
-          keepPm2: [{ name: 'kept-pm2', reason: 'must stay' }],
+          keepSystemd: [{ unit: 'kept-bot-dev.service', reason: 'must stay' }],
           pauseSystemd: [{ unit: 'solo-api-dev.service', reason: 'dev' }],
           systemdSlice: 'dev-stands.slice',
         },
@@ -227,13 +226,13 @@ describe('release-memory.json and outside-queue.json synchronization', () => {
       'dev-stand-policy-refused',
     );
 
-    // PM2 name collision refused
+    // Legacy PM2 fields in release-memory.json are refused
     await writeFile(
       path.join(policyDir, RELEASE_MEMORY_FILE),
       `${JSON.stringify(
         {
           schema: 'release-memory/v1',
-          pausePm2: [{ name: 'solo-api-dev.service', reason: 'pm2 collision' }],
+          pausePm2: [{ name: 'legacy-stand', reason: 'removed supervisor' }],
         },
         null,
         2,

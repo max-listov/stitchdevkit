@@ -3,9 +3,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
-import { createPm2Supervisor } from '../src/adapters/pm2.ts';
 import { createSystemdSupervisor } from '../src/adapters/systemd.ts';
-import { defineReleaseProject } from '../src/contract/project.ts';
 import { mergedStandardErrorProcesses } from '../src/contract/project-schema.ts';
 import type { ProductionRuntimeManifestDeclaration } from '../src/contract/runtime-manifest.ts';
 import type { SystemdManagedPolicy } from '../src/contract/systemd-policy.ts';
@@ -13,6 +11,7 @@ import {
   assertNoNewRuntimeErrors,
   captureLogOffsets,
 } from '../src/engine/stages/logs.ts';
+import { boundReleaseProject } from './fixtures/bound-release-project.ts';
 import { createReleaseFixture } from './project-fixture.ts';
 
 const tempRoot = temporaryRoots();
@@ -44,7 +43,7 @@ function managedProject(
   fixture: Awaited<ReturnType<typeof createReleaseFixture>>,
   signals: { errorLog?: string[]; combinedLog?: string[] },
 ) {
-  return defineReleaseProject({
+  return boundReleaseProject({
     ...fixture.project,
     runtimeErrorSignals: {
       errorLog: signals.errorLog ?? [],
@@ -122,9 +121,8 @@ describe('error-log patterns are refused where the streams are merged', () => {
   test('a process whose streams stay apart is untouched', async () => {
     const fixture = await createReleaseFixture();
 
-    const project = defineReleaseProject({
+    const project = boundReleaseProject({
       ...fixture.project,
-      processSupervisor: createPm2Supervisor({}),
       runtimeErrorSignals: { errorLog: ['\\bReferenceError\\b'], combinedLog: [] },
     });
 

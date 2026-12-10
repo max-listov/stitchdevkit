@@ -6,6 +6,7 @@ import type {
   WorkflowRunProof,
 } from 'stitchdevkit/release/library';
 import { inspectGateFreshness } from '../../packages/sdk/src/gate-freshness.ts';
+import { GATE_SELECTION_ENVIRONMENT, releaseComparison } from '../gate-selection.ts';
 import {
   PUBLIC_RELEASE_KEY_ID,
   PUBLIC_RELEASE_REPOSITORY,
@@ -35,9 +36,23 @@ import { requireReleasePublisherProfile } from './publisher.ts';
  */
 export const CI_WORKFLOW = 'ci.yml';
 
-export const receiptOfTree: ReceiptReading = async (root) =>
-  /* A patch owes a selective gate and a minor version a whole one; the gate chose, either proves the tree. */
-  await inspectGateFreshness({ root, requireFull: false });
+/**
+ * A patch owes a selective gate and a minor version a whole one. A working run selects from the last
+ * whole green run whatever the version, so the release asks the receipt for what the version owes:
+ * a selective receipt proves a patch, and only a whole one proves a new minor version (or a tree
+ * with no release to compare with).
+ */
+export async function receiptOwedByRelease(
+  root: string,
+  environment: Readonly<Record<string, string | undefined>>,
+) {
+  const release = await releaseComparison(root);
+  const requireFull = 'refusal' in release || release.newMinor;
+  return await inspectGateFreshness({ root, requireFull, environment });
+}
+
+export const receiptOfTree: ReceiptReading = (root) =>
+  receiptOwedByRelease(root, Bun.env);
 
 export const CLEAN_RUNNER: WorkflowRunProof = {
   kind: 'workflow-run',
@@ -49,7 +64,8 @@ export const CLEAN_RUNNER: WorkflowRunProof = {
 export const NODE_GATE: NodeReceiptProof = {
   kind: 'node-receipt',
   stage: 'gates',
-  command: ['bun', 'run', 'gates'],
+  /* The release's own gate counts from its tag, so a new minor version runs every test. */
+  command: ['env', `${GATE_SELECTION_ENVIRONMENT}=release`, 'bun', 'run', 'gates'],
   receipt: receiptOfTree,
 };
 

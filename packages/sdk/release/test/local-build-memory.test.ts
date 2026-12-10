@@ -10,7 +10,6 @@ import {
   measureLocalBuildMemory,
 } from '../src/build/local-build-memory.ts';
 import type { ReleaseGateCommand } from '../src/contract/commands.ts';
-import { defineReleaseProject } from '../src/contract/project.ts';
 import {
   runStageCommand,
   STAGE_COMMAND_CEILING_MS,
@@ -18,6 +17,7 @@ import {
   type StageOperatorInput,
 } from '../src/engine/command.ts';
 import { runEveryReleaseGate } from '../src/plan/gate-execution.ts';
+import { boundReleaseProject } from './fixtures/bound-release-project.ts';
 import { createReleaseFixture } from './project-fixture.ts';
 
 const tempRoot = temporaryRoots();
@@ -112,7 +112,7 @@ test('native ready heavy gates serialize under summed budget and all gate ids/gr
   try {
     await fixture(async (root) => {
       const measure = await hierarchy(root);
-      const project = defineReleaseProject({
+      const project = boundReleaseProject({
         ...projectFixture.project,
         componentCommands: {
           builds: {},
@@ -136,7 +136,7 @@ test('native ready heavy gates serialize under summed budget and all gate ids/gr
       await group(root, '/parent', String(256 * MB), 96 * MB);
       await writeFile(path.join(root, 'trace'), '');
       const barrier = path.join(root, 'release');
-      const parallel = defineReleaseProject({
+      const parallel = boundReleaseProject({
         ...project,
         componentCommands: {
           builds: {},
@@ -193,7 +193,7 @@ test('native gates remeasure the hierarchy after the active group before refusin
       await group(root, '/parent', String(limit), limit - initial);
       await group(root, '/parent/session', 'max');
       const current = path.join(root, 'parent/memory.current');
-      const project = defineReleaseProject({
+      const project = boundReleaseProject({
         ...projectFixture.project,
         componentCommands: {
           builds: {},

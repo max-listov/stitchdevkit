@@ -19,7 +19,6 @@ import {
 } from './control-options.ts';
 import type { HostAppsDriver } from './driver-contract.ts';
 import type { createHostAppsEventJournal } from './event-journal.ts';
-import type { HostAppsPm2Controller, HostAppsPm2ControlResult } from './pm2/contract.ts';
 import type {
   ApplicationStateReadinessContext,
   createHostAppsReadiness,
@@ -41,7 +40,6 @@ type EventJournal = ReturnType<typeof createHostAppsEventJournal>;
 type EventBase = Omit<HostAppsEvent, 'at' | 'phase' | 'outcome'>;
 type ActiveTarget = ActiveDeployment['manifest']['targets'][number];
 type Refusal = { status: 'stale-revision' | 'unsupported-contract' };
-type Pm2ActiveTarget = Extract<ActiveTarget, { kind: 'pm2' }>;
 /** What a systemd restart needs from the manifest, decided before anything is written. */
 interface SystemdSelection {
   boot: NonNullable<OperatorTarget['operator']['boot']>;
@@ -53,7 +51,6 @@ interface HostAppsRestarter {
   catalogFile: string;
   now: () => Date;
   driver: HostAppsDriver;
-  pm2Controller: HostAppsPm2Controller | undefined;
   snapshot: (options?: HostAppsControlOptions) => Promise<HostAppsSnapshot>;
   waitForReadiness: ReturnType<typeof createHostAppsReadiness>['waitForReadiness'];
   events: Pick<
@@ -153,71 +150,6 @@ export function createHostAppsRestarter(config: HostAppsRestarter) {
         });
       });
     }).then((result) => HostAppsRestartResultSchema.parse(result));
-  }
-
-  async function restartPm2(
-    row: HostAppRow,
-    before: HostAppsSnapshot,
-    control: HostAppsControlInvocation,
-  ): Promise<HostAppsRestartResult> {
-    const controller = config.pm2Controller;
-    if (
-      !controller ||
-      row.binding?.status !== 'verified' ||
-      row.instance?.kind !== 'pm2' ||
-      !row.instance.scope
-    )
-      return { status: 'unsupported-contract' };
-    const binding = row.binding;
-    return fenced<Pm2ActiveTarget>({
-      row,
-      before,
-      control,
-      select: (_active, target) =>
-        target?.kind === 'pm2' ? { selected: target } : { status: 'stale-revision' },
-      run: async ({ selected: target, invocationId, eventBase, emit }) => {
-        const controlled = await controller
-          .restart(
-            {
-              processName: target.processName,
-              expectedReleaseSha: binding.releaseSha,
-              expectedReleaseRoot: binding.releaseRoot,
-              ...(row.instance ? { expectedInstance: row.instance } : {}),
-            },
-            control,
-          )
-          .catch((): HostAppsPm2ControlResult => {
-            if (control.signal.aborted) return control.cancelled();
-            return { status: 'failed' };
-          });
-        if (controlled.status === 'cancelled') {
-          await events.appendCancelledEvent(eventBase);
-          if (controlled.effect === 'not-started')
-            await events.updatePendingRestart(invocationId, false);
-          return { ...controlled, invocationId };
-        }
-        if (controlled.status === 'restarted') {
-          await emit('mutated', 'pm2-restarted');
-          await emit('succeeded', 'ready');
-          await events.updatePendingRestart(invocationId, false);
-          return { status: 'restarted', invocationId };
-        }
-        if (controlled.status === 'not-ready') {
-          await emit('mutated', 'pm2-restarted');
-          await emit('failed', controlled.reason);
-          await events.updatePendingRestart(invocationId, false);
-          return { status: 'not-ready', invocationId, reason: controlled.reason };
-        }
-        await emit(
-          controlled.status === 'failed' ? 'failed' : 'refused',
-          controlled.status === 'failed' ? 'pm2-restart-failed' : controlled.status,
-        );
-        await events.updatePendingRestart(invocationId, false);
-        return controlled.status === 'failed'
-          ? { status: 'failed', invocationId }
-          : { status: controlled.status };
-      },
-    });
   }
 
   async function restartSystemd(
@@ -323,7 +255,6 @@ export function createHostAppsRestarter(config: HostAppsRestarter) {
     if (!row) return { status: 'not-found' };
     if (expected && !matchesHostAppsRestartObservation(expected, before, row))
       return { status: 'stale-revision' };
-    if (row.contract === 'pm2') return restartPm2(row, before, control);
     if (row.contract !== 'operator-v1' || !row.unit)
       return { status: 'unsupported-contract' };
     return restartSystemd(row, row.unit, before, expected, control);

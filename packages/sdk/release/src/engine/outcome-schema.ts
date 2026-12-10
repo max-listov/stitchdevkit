@@ -6,6 +6,7 @@ import {
 } from '../../../src/release-actor.ts';
 import { ReleaseAvailabilityEvidenceSchema } from '../../../src/release-availability.ts';
 import { ReleaseOperatorTimingSchema } from '../../../src/release-observability.ts';
+import { FailedRoleLogTailSchema } from '../cli/failed-role-logs.ts';
 import { ReleaseObservationIdentitySchema } from '../contract/observation.ts';
 import { RevisionPublicationReceiptContextSchema } from '../node/revision/revision-contract.ts';
 import { ComponentReleasePlanSchema } from '../plan/component-plan-contract.ts';
@@ -203,6 +204,7 @@ const ReleaseAttemptBaseSchema = z.object({
    * engine still has to parse.
    */
   failureDetail: z.string().min(1).nullable().default(null),
+  failedRoleLogs: z.array(FailedRoleLogTailSchema).optional(),
   recovery: z.enum(['not-needed', 'rolled-back', 'manual-required', 'unavailable']),
   /**
    * What a person has to do, when the engine has decided it cannot.

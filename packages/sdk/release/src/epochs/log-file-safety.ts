@@ -51,9 +51,6 @@ const SHARED_NGINX_LOGS = new Set(['access.log', 'error.log']);
 const SYSTEM_LOG_DIRECTORY = '/var/log';
 const NGINX_LOG_DIRECTORY = '/var/log/nginx';
 
-/** The PM2 daemon's own log, and the rotations pm2-logrotate makes of it (`pm2__DATE.log`). */
-const PM2_DAEMON_LOG = /^pm2(\.log|__.*\.log)(\..*)?$/;
-
 function rotatedFrom(name: string, base: string): boolean {
   return name === base || name.startsWith(`${base}.`);
 }
@@ -77,7 +74,6 @@ export function neverTouchReason(
     protectedPrefixes.some((prefix) => prefix.length > 0 && file.startsWith(prefix))
   )
     return 'host-service-log';
-  if (PM2_DAEMON_LOG.test(name)) return 'pm2-daemon-log';
   if (
     directory === SYSTEM_LOG_DIRECTORY &&
     [...NEVER_TOUCH_SYSTEM_LOGS].some((base) => rotatedFrom(name, base))
@@ -165,31 +161,6 @@ export async function inspectLogFile(file: string): Promise<LogFileInspection> {
       bytes: metadata.size,
     },
   };
-}
-
-const COMPRESSED_ROTATION_SUFFIX = '.gz';
-
-/** The date pm2-logrotate puts after `__`: `2026-09-30`, or `2026-09-30_00-00-00` with a time. */
-const ROTATION_DATE = /^\d{4}-\d{2}-\d{2}(?:[_T-][\w-]*)?$/;
-
-/**
- * pm2-logrotate writes `<stem>__<date><ext>` beside the file it rotates, and
- * `<stem>__<date><ext>.gz` when its `compress` option is on. What follows `__` must be a
- * date, so another process's file (`api__v2-out.log` beside a combined `api.log`) is not
- * taken for a rotation.
- */
-export function isPm2Rotation(name: string, active: string): boolean {
-  const extension = path.extname(active);
-  const stem = path.basename(active, extension);
-  const prefix = `${stem}__`;
-  const rotated = name.endsWith(COMPRESSED_ROTATION_SUFFIX)
-    ? name.slice(0, -COMPRESSED_ROTATION_SUFFIX.length)
-    : name;
-  return (
-    rotated.startsWith(prefix) &&
-    rotated.endsWith(extension) &&
-    ROTATION_DATE.test(rotated.slice(prefix.length, rotated.length - extension.length))
-  );
 }
 
 /** A name of a per-commit log: `template`'s name with `{commit}` as 7 to 40 lowercase hex digits. */

@@ -12,6 +12,13 @@ import {
   OutputWrittenAfterActivationSchema,
   outputsWrittenAfterActivation,
 } from '../host-apps/output-writes.ts';
+import { hostAppsPlatformPaths } from '../host-apps/paths.ts';
+import {
+  type ReadUnitSecurity,
+  UnitIsolationReportSchema,
+  unitIsolationOf,
+} from '../host-apps/unit-isolation.ts';
+import { readNodeTrafficSwitch } from '../node/read/traffic-switch-read.ts';
 import { readNodeRunPolicy } from '../node/run-policy.ts';
 import {
   readNodeMemoryPauses,
@@ -23,10 +30,20 @@ import {
   readOutsideQueuePolicy,
 } from '../run/outside-queue.ts';
 import {
+  inspectNodeRuntimes,
+  type NodeRuntimesReport,
+  NodeRuntimesReportSchema,
+  nodeRuntimesHealthy,
+} from '../runtime/node-runtime-inventory.ts';
+import {
   GitVersionCapabilitySchema,
   inspectGitVersionOutput,
   readGitVersionOutput,
 } from '../system/git-version.ts';
+import {
+  type TrafficSwitchNodeReport,
+  TrafficSwitchNodeReportSchema,
+} from '../traffic-switch/node-report.ts';
 
 function metricEvidenceIssues(snapshot: HostAppsSnapshot) {
   return snapshot.rows.flatMap((row) =>
@@ -132,6 +149,21 @@ export const HostAppsDoctorSchema = z.strictObject({
       ),
     }),
   ]),
+  /**
+   * The node's traffic switch: declared or not, installed or not, its version beside DevKit's,
+   * whether systemd holds its socket and whether it answers. Any finding degrades the doctor.
+   */
+  trafficSwitch: TrafficSwitchNodeReportSchema,
+  /**
+   * systemd's isolation score of each systemd unit the node runs and the settings that lower it.
+   * Informational: it never degrades the doctor.
+   */
+  unitIsolation: UnitIsolationReportSchema,
+  /**
+   * Node-installed Bun runtime binaries under `<nodeStateRoot>/runtimes/` and the retained
+   * releases holding each version. Missing, tampered, or unreadable runtime records degrade doctor.
+   */
+  nodeRuntimes: NodeRuntimesReportSchema,
 });
 
 /** The node's queue and what it calls heavy outside it, measured once. */
@@ -207,11 +239,15 @@ export async function hostAppsDoctor(
   operator: Pick<
     ReturnType<typeof createHostAppsOperator>,
     'snapshot' | 'eventEvidence' | 'pendingRestartIntents' | 'releasesOfAnotherIdentity'
-  >,
+  > &
+    Partial<Pick<ReturnType<typeof createHostAppsOperator>, 'nodeRuntimes'>>,
   options?: {
     gitVersion?: () => Promise<string | null>;
     measureOutsideQueue?: typeof measureOutsideQueue;
     readMemoryPauses?: typeof readNodeMemoryPauses;
+    inspectTrafficSwitch?: () => Promise<TrafficSwitchNodeReport>;
+    inspectNodeRuntimes?: () => Promise<NodeRuntimesReport>;
+    readUnitSecurity?: ReadUnitSecurity;
   },
 ): Promise<z.infer<typeof HostAppsDoctorSchema>> {
   const snapshot = await operator.snapshot();
@@ -230,6 +266,12 @@ export async function hostAppsDoctor(
       standPauses.orphanedStands.length === 0 &&
       standPauses.unknownStands.length === 0 &&
       standPauses.unrecoveredStands.length === 0);
+  const trafficSwitch = await (options?.inspectTrafficSwitch ?? readNodeTrafficSwitch)();
+  const nodeRuntimes = await (
+    options?.inspectNodeRuntimes ??
+    operator.nodeRuntimes ??
+    (() => inspectNodeRuntimes(hostAppsPlatformPaths({}).stateRoot))
+  )();
   const git = inspectGitVersionOutput(
     await (options?.gitVersion ?? (() => readGitVersionOutput()))(),
   );
@@ -242,6 +284,7 @@ export async function hostAppsDoctor(
       snapshot.rows.every(
         (row) =>
           row.state === 'running' ||
+          row.state === 'scheduled' ||
           row.state === 'retired' ||
           (row.state === 'stopped' && row.identity.environment === 'development'),
       ) &&
@@ -249,7 +292,10 @@ export async function hostAppsDoctor(
       written.length === 0 &&
       (outsideQueue.status === 'not-declared' ||
         (outsideQueue.status === 'measured' && outsideQueue.entries.length === 0)) &&
-      standPausesHealthy
+      standPausesHealthy &&
+      trafficSwitch.findings.length === 0 &&
+      trafficSwitch.services.length === 0 &&
+      nodeRuntimesHealthy(nodeRuntimes)
         ? 'ok'
         : 'degraded',
     catalogRevision: snapshot.catalogRevision,
@@ -266,6 +312,14 @@ export async function hostAppsDoctor(
     outputsWrittenAfterActivation: written,
     outsideQueue,
     standPauses,
+    trafficSwitch,
+    unitIsolation: await unitIsolationOf(
+      snapshot.rows.flatMap((row) =>
+        row.unit?.endsWith('.service') && row.state !== 'retired' ? [row.unit] : [],
+      ),
+      options?.readUnitSecurity,
+    ),
+    nodeRuntimes,
   });
 }
 

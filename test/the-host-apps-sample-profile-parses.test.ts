@@ -20,7 +20,7 @@ async function sample() {
 test('the sample node profile in the operator document parses and carries wireServices', async () => {
   const profile = HostAppsProfileSchema.parse(await sample());
   expect(profile.wireServices?.policies).toHaveLength(1);
-  expect(profile.mode).toBe('pm2');
+  expect(profile.mode).toBe('systemd');
 });
 
 test('the same sample with an unknown key or an empty namespace list is refused', async () => {

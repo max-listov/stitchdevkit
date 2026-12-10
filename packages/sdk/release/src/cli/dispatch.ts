@@ -1,0 +1,325 @@
+import { CodedError } from '../../../src/coded-error.ts';
+import { InstalledReleaseRefusal } from '../../../src/installed-release-refusal.ts';
+import { loadOnDemand } from '../../../src/load-on-demand.ts';
+import type { runNodePlaceCli } from '../node/run-place-cli.ts';
+import type { NodeUpdateInput } from '../node/update/update-lifecycle.ts';
+import {
+  ProjectReleaseCommands,
+  tryDelegateCompiledToProjectDevkit,
+  tryDelegatePackageBinToMachineDevkit,
+} from './compiled-delegation.ts';
+
+export interface DelegatedDispatchInput {
+  readonly args: readonly string[];
+  readonly cwd?: string;
+  readonly stdout: (text: string) => void;
+  readonly stderr: (text: string) => void;
+  readonly env?: Readonly<Record<string, string | undefined>>;
+  readonly allowMachineDelegation?: boolean;
+  readonly runPlace?: typeof runNodePlaceCli;
+  readonly location?: Pick<NodeUpdateInput, 'platform' | 'targetRoot' | 'homeDirectory'>;
+}
+
+function writeLine(sink: (text: string) => void): (line: string) => void {
+  return (line: string) => sink(`${line}\n`);
+}
+
+async function formatThrownError(
+  command: string,
+  error: unknown,
+  stderr: (text: string) => void,
+): Promise<number> {
+  const { formatCliError, suggestNextCommand } = await loadOnDemand(
+    () => import('./errors.ts'),
+  );
+  const rawMessage = error instanceof Error ? error.message : String(error);
+  const message =
+    error instanceof InstalledReleaseRefusal || error instanceof CodedError
+      ? `${error.code}: ${rawMessage}`
+      : rawMessage;
+  stderr(
+    formatCliError({
+      command,
+      message,
+      nextCommand: suggestNextCommand(command, error),
+    }),
+  );
+  return 1;
+}
+
+/**
+ * Attempt to dispatch a top-level delegated `devkit <subcommand>`.
+ * Returns `null` when the command belongs to `runTerminalCli` in `devkit-cli.ts`.
+ */
+export async function dispatchDelegatedDevkitSubcommand(
+  input: DelegatedDispatchInput,
+): Promise<number | null> {
+  const [command, ...rest] = input.args;
+  if (!command || command.startsWith('-')) return null;
+  const cwd = input.cwd ?? process.cwd();
+
+  const delegated = await tryDelegateCompiledToProjectDevkit({
+    cwd,
+    subcommand: command,
+    args: rest,
+    env: input.env,
+  });
+  if (delegated.delegated) return delegated.exitCode ?? 0;
+
+  if (input.allowMachineDelegation) {
+    const machineDelegated = await tryDelegatePackageBinToMachineDevkit({
+      cwd,
+      subcommand: command,
+      args: rest,
+      env: input.env,
+    });
+    if (machineDelegated.delegated) return machineDelegated.exitCode ?? 0;
+  }
+
+  try {
+    if (command === 'run') {
+      if (rest.length === 1 && (rest[0] === '--help' || rest[0] === '-h')) {
+        const { formatRunUsage } = await loadOnDemand(
+          () => import('../node/run-place-args.ts'),
+        );
+        input.stdout(`${formatRunUsage('devkit run')}\n`);
+        return 0;
+      }
+      const runPlace =
+        input.runPlace ??
+        (await loadOnDemand(() => import('../node/run-place-cli.ts'))).runNodePlaceCli;
+      return await runPlace(rest);
+    }
+
+    if (command === 'dev') {
+      const { runDevStandCli } = await loadOnDemand(() => import('../dev-stand/cli.ts'));
+      const errorLines: string[] = [];
+      const code = await runDevStandCli(rest, {
+        cwd,
+        hostSurface: true,
+        write: writeLine(input.stdout),
+        writeError: (line) => errorLines.push(line),
+      });
+      if (errorLines.length > 0) {
+        const { formatCliError } = await loadOnDemand(() => import('./errors.ts'));
+        for (const line of errorLines) {
+          input.stderr(
+            formatCliError({
+              command: 'dev',
+              message: line.replace(/^error:\s*/u, ''),
+            }),
+          );
+        }
+      }
+      return code;
+    }
+
+    if (command === 'process') {
+      const [{ runQuickRunCli }, { QuickRunRefusal }] = await Promise.all([
+        loadOnDemand(() => import('../quick-run/cli.ts')),
+        loadOnDemand(() => import('../quick-run/contract.ts')),
+      ]);
+      try {
+        return await runQuickRunCli({
+          cwd,
+          args: rest,
+          program: 'devkit process',
+          write: writeLine(input.stdout),
+        });
+      } catch (error) {
+        if (!(error instanceof QuickRunRefusal)) throw error;
+        return await formatThrownError('process', error, input.stderr);
+      }
+    }
+
+    if (command === 'doctor') {
+      const { runDoctorCli } = await loadOnDemand(
+        () => import('../../../src/doctor-cli.ts'),
+      );
+      return await runDoctorCli(rest, {
+        stdout: writeLine(input.stdout),
+        stderr: writeLine(input.stderr),
+      });
+    }
+
+    if (command === 'verify') {
+      const { runVerifyCli } = await loadOnDemand(
+        () => import('../../../src/consumer-verify-cli.ts'),
+      );
+      return await runVerifyCli(rest, {
+        stdout: writeLine(input.stdout),
+        stderr: writeLine(input.stderr),
+      });
+    }
+
+    if (command === 'quality') {
+      const { runQualityCli } = await loadOnDemand(
+        () => import('../../../quality/src/semantic-cli.ts'),
+      );
+      return await runQualityCli(rest, {
+        cwd,
+        ...(input.env ? { environment: input.env } : {}),
+        out: writeLine(input.stdout),
+        err: writeLine(input.stderr),
+      });
+    }
+
+    if (command === 'vendored') {
+      const { runVendoredCli } = await loadOnDemand(
+        () => import('../../../src/vendored-archives-cli.ts'),
+      );
+      return await runVendoredCli(rest, { stdout: writeLine(input.stdout) });
+    }
+
+    if (command === 'apps-install') {
+      const { runHostAppsInstallProtocol } = await loadOnDemand(
+        () => import('../host-apps/install-cli.ts'),
+      );
+      return await runHostAppsInstallProtocol({
+        args: [...rest],
+        ...(input.location?.platform ? { platform: input.location.platform } : {}),
+        ...(input.location?.homeDirectory
+          ? { homeDirectory: input.location.homeDirectory }
+          : {}),
+        write: writeLine(input.stdout),
+      });
+    }
+
+    if (command === 'apps') {
+      const { runHostAppsCli } = await loadOnDemand(() => import('../apps/cli.ts'));
+      return await runHostAppsCli({
+        args: [...rest],
+        write: input.stdout,
+        stderr: input.stderr,
+        ...(input.env ? { env: input.env } : {}),
+      });
+    }
+
+    if (command === 'artifact-gate') {
+      const { runArtifactGateCli } = await loadOnDemand(
+        () => import('../artifact-channel/gate-cli.ts'),
+      );
+      return await runArtifactGateCli(rest, {
+        stdout: writeLine(input.stdout),
+        stderr: writeLine(input.stderr),
+      });
+    }
+
+    if (command === 'land') {
+      const { runBatchLandCli } = await loadOnDemand(
+        () => import('../../../src/batch-land/cli.ts'),
+      );
+      return await runBatchLandCli(rest, {
+        stdout: writeLine(input.stdout),
+        stderr: writeLine(input.stderr),
+      });
+    }
+
+    if (command === 'deps') {
+      const { runDepsCli } = await loadOnDemand(() => import('../../../src/deps-cli.ts'));
+      return await runDepsCli(rest, {
+        stdout: writeLine(input.stdout),
+        stderr: writeLine(input.stderr),
+      });
+    }
+
+    if (command === 'node-policy') {
+      const [{ runNodePolicyCli }, { NodeCliUsageError }] = await Promise.all([
+        loadOnDemand(() => import('../node/policy/cli.ts')),
+        loadOnDemand(() => import('../node/release/cli-arguments.ts')),
+      ]);
+      try {
+        return await runNodePolicyCli({
+          args: rest,
+          ...(input.location?.targetRoot
+            ? { targetRoot: input.location.targetRoot }
+            : {}),
+          write: writeLine(input.stdout),
+        });
+      } catch (error) {
+        if (error instanceof NodeCliUsageError) {
+          if (error.help) {
+            input.stdout(`${error.message}\n`);
+            return 0;
+          }
+          const { formatCliError } = await loadOnDemand(() => import('./errors.ts'));
+          input.stderr(
+            formatCliError({
+              command: 'node-policy',
+              message: error.message,
+              nextCommand: 'devkit node-policy --help',
+            }),
+          );
+          return 2;
+        }
+        throw error;
+      }
+    }
+
+    if (command === 'env') {
+      const { runDevkitEnvCommand } = await loadOnDemand(() => import('./env.ts'));
+      const first = rest[0];
+      const wantsHelp =
+        !first ||
+        first === '--help' ||
+        first === '-h' ||
+        first === 'help' ||
+        rest.includes('--help') ||
+        rest.includes('-h');
+      if (wantsHelp) {
+        return await runDevkitEnvCommand({
+          cwd,
+          args: rest,
+          write: writeLine(input.stdout),
+        });
+      }
+      const { findReleaseProject } = await loadOnDemand(
+        () => import('../runner/release-runner-bin.ts'),
+      );
+      const hasProject = await findReleaseProject(cwd)
+        .then(() => true)
+        // tolerates: cwd without a release declaration falls back to standalone `devkit env`.
+        .catch(() => false);
+      if (hasProject) {
+        const { runReleaseRunnerCli } = await loadOnDemand(
+          () => import('../runner/release-runner-cli.ts'),
+        );
+        return await runReleaseRunnerCli(['env', ...rest], {
+          cwd,
+          write: writeLine(input.stdout),
+          writeError: writeLine(input.stderr),
+          ...(input.location?.targetRoot
+            ? { node: { targetRoot: input.location.targetRoot } }
+            : {}),
+        });
+      }
+      return await runDevkitEnvCommand({
+        cwd,
+        args: rest,
+        ...(input.location?.targetRoot
+          ? { node: { targetRoot: input.location.targetRoot } }
+          : {}),
+        write: writeLine(input.stdout),
+      });
+    }
+
+    if (ProjectReleaseCommands.has(command)) {
+      const { runReleaseRunnerCli } = await loadOnDemand(
+        () => import('../runner/release-runner-cli.ts'),
+      );
+      const releaseArgs = command === 'release' ? [...rest] : [command, ...rest];
+      return await runReleaseRunnerCli(releaseArgs, {
+        cwd,
+        write: writeLine(input.stdout),
+        writeError: writeLine(input.stderr),
+        ...(input.location?.targetRoot
+          ? { node: { targetRoot: input.location.targetRoot } }
+          : {}),
+      });
+    }
+
+    return null;
+  } catch (error) {
+    return await formatThrownError(command, error, input.stderr);
+  }
+}

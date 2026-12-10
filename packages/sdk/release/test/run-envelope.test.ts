@@ -15,7 +15,7 @@ import {
   nodeRunAdmission,
   nodeRunEnvelope,
 } from '../src/node/run-policy.ts';
-import { runAdmissionsFile } from '../src/run/admission.ts';
+import { runAdmissionsFile } from '../src/run/admission-registry.ts';
 import {
   createDefaultRunEnvelopeProbe,
   describeRunEnvelope,

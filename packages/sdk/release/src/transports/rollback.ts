@@ -19,7 +19,7 @@ import { ReleaseInvocationIdSchema } from '../engine/schema-core.ts';
 import { activeReleaseProgress } from '../progress/progress-stream.ts';
 import { resolveReleaseActorAsync } from '../release/actor-resolve.ts';
 import type { ReleaseCommandResult } from '../release/result-schema.ts';
-import { readReleaseEvidenceFile } from './outcome-read.ts';
+import { readReleaseEvidence } from './outcome-read.ts';
 import { buildRemoteShellCommand } from './remote-shell.ts';
 import { bindRemoteDeploymentRuntime, resolveActiveProductionSha } from './repository.ts';
 import {
@@ -180,14 +180,15 @@ async function readRollbackInvocation(
   ssh: string,
   invocationId: string,
 ) {
-  const file = path.join(
-    releaseRuntimeRoot(config.project),
-    'state/runtime/invocations',
-    `${invocationId}.json`,
-  );
-  const data = await readOptionalRemoteFile(config, ssh, file);
-  if (!data) return null;
-  const pointer = ReleaseInvocationPointerSchema.parse(JSON.parse(data));
+  const document = await readReleaseEvidence({
+    config,
+    ssh,
+    mode: 'direct',
+    evidence: path.posix.join('state/runtime/invocations', `${invocationId}.json`),
+    optional: true,
+  });
+  if (document === null) return null;
+  const pointer = ReleaseInvocationPointerSchema.parse(document);
   if (pointer.invocationId !== invocationId)
     throw new Error('rollback-invocation-pointer-mismatch');
   return pointer;
@@ -227,19 +228,12 @@ async function isServingReleaseUnsettled(
   ssh: string,
   targetSha: string,
 ): Promise<boolean> {
-  const file = path.join(
-    releaseRuntimeRoot(config.project),
-    'releases',
-    targetSha,
-    '.release.json',
-  );
+  const evidence = path.posix.join('releases', targetSha, '.release.json');
   // tolerates: unreadable or missing metadata on the node; treated as settled so refusal stays conservative.
-  const raw = await readReleaseEvidenceFile({ config, ssh, mode: 'direct', file }).catch(
+  const raw = await readReleaseEvidence({ config, ssh, mode: 'direct', evidence }).catch(
     () => null,
   );
-  const parsed = ReleaseRetentionMetadataSchema.safeParse(
-    raw === null ? null : parseJsonOrNull(raw),
-  );
+  const parsed = ReleaseRetentionMetadataSchema.safeParse(raw);
   return parsed.success && !activationIsSettled(parsed.data);
 }
 
@@ -248,18 +242,12 @@ async function alreadyActiveRefusal(
   ssh: string,
   targetSha: string,
 ): Promise<string> {
-  const file = path.join(
-    releaseRuntimeRoot(config.project),
-    'state',
-    config.project.attemptReportFile,
-  );
+  const evidence = path.posix.join('state', config.project.attemptReportFile);
   // tolerates: missing or unreadable attempt evidence. The target is already active either way.
-  const raw = await readReleaseEvidenceFile({ config, ssh, mode: 'direct', file }).catch(
+  const raw = await readReleaseEvidence({ config, ssh, mode: 'direct', evidence }).catch(
     () => null,
   );
-  const attempt = ReleaseAttemptSchema.safeParse(
-    raw === null ? null : parseJsonOrNull(raw),
-  );
+  const attempt = ReleaseAttemptSchema.safeParse(raw);
   if (
     attempt.success &&
     attempt.data.command === 'rollback' &&
@@ -269,33 +257,4 @@ async function alreadyActiveRefusal(
     return `rollback-unfinished: ${targetSha} serves, but the rollback that made it current (attempt ${attempt.data.attemptId}) is ${attempt.data.status} and was never verified; run deploy verify to prove and record the serving release`;
   }
   return `Rollback target is already active: ${targetSha}`;
-}
-
-async function readOptionalRemoteFile(
-  config: ReleaseDeployConfig,
-  ssh: string,
-  file: string,
-): Promise<string> {
-  const remote = await targetSsh({
-    ssh,
-    target: config.project,
-    remote: buildRemoteShellCommand([
-      'bash',
-      '-c',
-      'if [ -f "$1" ]; then cat "$1"; fi',
-      'rollback-evidence',
-      file,
-    ]),
-  });
-  const result = await runStageCommand({
-    command: remote.command,
-    args: remote.args,
-    cwd: config.projectRoot,
-    descendants: remote.descendants,
-    timeoutMs: STAGE_QUERY_TIMEOUT_MS,
-    output: { capture: { maxBytes: STAGE_OUTPUT_MAX_BYTES }, exit: 'judge' },
-  });
-  if (result.exitCode !== 0)
-    throw new Error(`Rollback cannot read ${file}: ${result.stderr}`);
-  return result.stdout;
 }

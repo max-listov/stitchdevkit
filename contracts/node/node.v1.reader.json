@@ -1,0 +1,162 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "node-section/v1",
+  "type": "object",
+  "properties": {
+    "nodeId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "environment": {
+      "type": "string",
+      "minLength": 1,
+      "x-devkit-open-enum": ["production", "staging", "development", "preview", "local"]
+    },
+    "hostname": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256
+    },
+    "bootId": {
+      "anyOf": [
+        {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "bootedAt": {
+      "anyOf": [
+        {
+          "type": "string",
+          "minLength": 20
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "devkitVersion": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64
+    },
+    "platform": {
+      "type": "string",
+      "minLength": 1,
+      "x-devkit-open-enum": ["linux", "darwin"]
+    },
+    "arch": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 32
+    },
+    "supervisor": {
+      "type": "string",
+      "minLength": 1,
+      "x-devkit-open-enum": ["systemd", "launchd", "none"]
+    },
+    "capabilities": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
+        "required": ["id", "version"],
+        "additionalProperties": true
+      }
+    },
+    "limits": {
+      "type": "object",
+      "properties": {
+        "maxConcurrentReads": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "maxWaitingReads": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "maxSnapshotBytes": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "required": ["maxConcurrentReads", "maxSnapshotBytes", "maxWaitingReads"],
+      "additionalProperties": true
+    },
+    "runtimes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "executable": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 512
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": ["executable", "kind", "version"],
+        "additionalProperties": true
+      }
+    },
+    "observedAt": {
+      "type": "string",
+      "minLength": 20
+    }
+  },
+  "required": [
+    "arch",
+    "bootId",
+    "bootedAt",
+    "capabilities",
+    "devkitVersion",
+    "environment",
+    "hostname",
+    "limits",
+    "nodeId",
+    "observedAt",
+    "platform",
+    "runtimes",
+    "supervisor"
+  ],
+  "additionalProperties": true
+}

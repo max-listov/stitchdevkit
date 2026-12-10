@@ -128,6 +128,28 @@ test('a new file, a changed test and a file a test only names are all reached', 
   ]);
 });
 
+test('a file of a tree in another language selects the tests that reach the file that builds it', async () => {
+  const root = await released();
+  await mkdir(path.join(root, 'native/cmd'), { recursive: true });
+  await writeFile(path.join(root, 'native/cmd/main.go'), 'package main\n');
+  /* Without the rule nothing imports or names the file, so the run is whole. */
+  expect((await resolve(root)).mode).toBe('full');
+  const withTree: GateSelectionRules = {
+    ...rules,
+    sourceTrees: [{ prefix: 'native/', readBy: 'src/b.ts' }],
+  };
+  const selection = await resolveGateSelection({
+    root,
+    rules: withTree,
+    environment: {},
+  });
+  expect(selected(selection)).toEqual(['structure/tree.test.ts', 'test/b.test.ts']);
+  /* This repository's switch module is such a tree, built by its script. */
+  expect(REPOSITORY_GATE_SELECTION_RULES.sourceTrees).toEqual([
+    { prefix: 'traffic-switch/', readBy: 'scripts/traffic-switch.ts' },
+  ]);
+});
+
 test('the version line of a manifest may change, and nothing else in it', async () => {
   const root = await released();
   const manifest = path.join(root, 'package.json');
@@ -205,6 +227,7 @@ test('a stage reads the selection of its gate run, and owes everything outside o
     mode: 'selective',
     reason: 'one file changed',
     base: 'v1.2.0',
+    source: { kind: 'release-tag', tag: 'v1.2.0' },
     changed: ['src/a.ts'],
     suite: ['test/a.test.ts'],
     total: 3,
@@ -286,6 +309,7 @@ test('a green run ends by naming the budget that judged it, and the line is read
     mode: 'selective',
     reason: 'one file changed',
     base: 'v1.0.0',
+    source: { kind: 'release-tag', tag: 'v1.0.0' },
     changed: ['a.ts'],
     suite: ['a.test.ts'],
     total: 9,
@@ -319,6 +343,7 @@ test('a run that owes more than a third of the test files is judged by the whole
     mode: 'selective',
     reason: 'files changed',
     base: 'v1.2.0',
+    source: { kind: 'release-tag', tag: 'v1.2.0' },
     changed: ['src/a.ts'],
     suite: Array.from({ length: suite }, (_, index) => `test/${index}.test.ts`),
     total: 9,

@@ -25,6 +25,7 @@ import {
   type ApplicationPublisherStatus,
   createRuntimeSnapshotDelivery,
 } from './runtime/snapshot-delivery.ts';
+import { notifySystemdReady } from './runtime/systemd-notify.ts';
 
 // biome-ignore lint/performance/noBarrelFile: The public runtime entry exposes its environment boundary.
 export {
@@ -36,6 +37,10 @@ export {
   type ApplicationRuntimeContext,
   readApplicationRuntimeContext,
 } from './runtime/context.ts';
+export {
+  notifySystemdReady,
+  type SystemdNotifyOutcome,
+} from './runtime/systemd-notify.ts';
 
 type RuntimeEnvironment = Readonly<Record<string, string | undefined>>;
 
@@ -204,6 +209,13 @@ export interface ReleasedApplication {
   start(): Promise<void>;
   /** Publishes the last state and stops; never throws, it runs on the way out. */
   close(): Promise<void>;
+  /**
+   * Says the application is ready to serve. Under a unit that waits for the handshake
+   * (`handshake` on a release's role or a DEV stand's) this is the `READY=1` systemd counts the
+   * start by, sent in either mode wherever `NOTIFY_SOCKET` is named, and a message that cannot be
+   * sent is thrown; where no socket is named nothing waits for it and nothing is sent.
+   */
+  ready(): Promise<void>;
 }
 
 /**
@@ -232,8 +244,17 @@ export function bindReleasedApplication(
       `release identity is incomplete: ${context.issues.map((issue) => issue.field).join(', ')}`,
     );
   }
+  /*
+   * The handshake does not depend on the release: a DEV stand's unit or any `Type=notify` unit
+   * names its socket, and the message goes wherever a socket is named.
+   */
+  const ready = async () => {
+    const outcome = await notifySystemdReady(environment);
+    if (outcome.status === 'failed')
+      throw new Error(`systemd-readiness-not-sent: ${outcome.reason}`);
+  };
   if (context.status === 'local') {
-    return { mode: 'local', async start() {}, async close() {} };
+    return { mode: 'local', async start() {}, async close() {}, ready };
   }
   const reportError = (error: unknown): void => {
     try {
@@ -253,6 +274,7 @@ export function bindReleasedApplication(
     async start() {
       await publisher.start();
     },
+    ready,
     async close() {
       await publisher.close().then(
         (status) => {

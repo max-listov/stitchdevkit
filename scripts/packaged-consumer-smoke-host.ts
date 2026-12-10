@@ -56,7 +56,7 @@ export async function runSmokeCommand(input: {
 /*
  * What two reads of the same host must agree on: everything but the moments and the live
  * measurements. A process that runs between the two reads moves its uptime, CPU and memory and
- * the time each was captured, and on a host whose PM2 runs anything that made the comparison red.
+ * the time each was captured, and on a host running live workloads that made the comparison red.
  */
 const MEASURED_SNAPSHOT_FIELDS = new Set([
   'capturedAt',
@@ -192,7 +192,7 @@ async function probeInstalledApps(
     callOutcome(['logs', 'missing/process', '-f', '--json']),
   ]);
   const installedSnapshot = JSON.parse(installedSnapshotText);
-  if (installedSnapshot.schema !== 'host-apps-snapshot/v2') {
+  if (installedSnapshot.schema !== 'host-apps-snapshot/v3') {
     throw new Error('Packaged host executable returned an invalid snapshot');
   }
   const explicitSnapshot = JSON.parse(explicitSnapshotText);

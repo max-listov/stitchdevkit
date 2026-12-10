@@ -64,12 +64,24 @@ async function catalogWithRoute(
       targets: [
         {
           id: 'web',
-          kind: 'pm2',
-          processName: 'shop-web',
+          kind: 'systemd',
+          unit: 'shop-web.service',
           lifecycle: 'continuous',
           criticality: 'critical',
           probes: [],
           resourceBudget: { memoryMb: 256, cpuPercent: 50 },
+          operator: {
+            app: 'shop',
+            process: 'shop-web',
+            log: { kind: 'journal' },
+            boot: {
+              unitFragmentSha256: 'f'.repeat(64),
+              executable: 'dist/index.js',
+              cwd: '.',
+              environmentFile: 'runtime/systemd/shop-web.environment',
+              probe: { kind: 'application-state', timeoutMs: 5_000 },
+            },
+          },
         },
       ],
       routes: (prefixes ?? [undefined]).map((pathPrefix, index) => ({

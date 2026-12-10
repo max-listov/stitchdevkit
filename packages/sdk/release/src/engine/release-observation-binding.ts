@@ -14,19 +14,13 @@ export function releaseObservationBindingIdentity(
   if (!metadata.observationArtifactIdentity) return undefined;
   const role = managed?.roles?.find((candidate) => candidate.processName === processName);
   const unit = project.processSupervisor.runtimeBindings;
-  const processTargets =
-    project.runtimeManifest?.targets.filter(
-      (target) => target.kind === 'pm2' && target.processName === processName,
-    ) ?? [];
   const targets =
-    processTargets.length > 0
-      ? processTargets
-      : (project.runtimeManifest?.targets.filter(
-          (target) =>
-            target.kind === 'systemd' &&
-            unit?.kind === 'systemd' &&
-            unit.processes[processName]?.unit === target.unit,
-        ) ?? []);
+    project.runtimeManifest?.targets.filter(
+      (target) =>
+        target.kind === 'systemd' &&
+        unit?.kind === 'systemd' &&
+        unit.processes[processName]?.unit === target.unit,
+    ) ?? [];
   if (!managed && targets.length === 0) return undefined;
   if (!managed && targets.length !== 1)
     throw new Error('release-component-target-ambiguous');

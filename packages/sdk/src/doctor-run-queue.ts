@@ -38,7 +38,7 @@ const RunQueueProjectReportSchema = z.strictObject({
 });
 type RunQueueProjectReport = z.infer<typeof RunQueueProjectReportSchema>;
 
-const RunQueueAuditSchema = z.strictObject({
+export const RunQueueAuditSchema = z.strictObject({
   schema: z.literal('run-queue-scripts/v1'),
   projects: z.array(RunQueueProjectReportSchema),
 });
@@ -226,6 +226,18 @@ function classifyCommandTokens(
     const subcommand = firstNonFlag(effective.slice(1));
     if (subcommand === 'check' || subcommand === 'gate') {
       return { kind: 'admitted', raw: rawStep, wrapper: null };
+    }
+  }
+  if (base === 'devkit') {
+    const subcommand = firstNonFlag(effective.slice(1));
+    if (subcommand === 'verify' || subcommand === 'check') {
+      return { kind: 'admitted', raw: rawStep, wrapper: null };
+    }
+    if (subcommand === 'release') {
+      const releaseSub = firstNonFlag(effective.slice(2));
+      if (releaseSub === 'check' || releaseSub === 'gate') {
+        return { kind: 'admitted', raw: rawStep, wrapper: null };
+      }
     }
   }
   if (base === 'bun' || base === 'node') {

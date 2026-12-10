@@ -6,10 +6,10 @@ import {
   type RunProgressUnavailableReason,
 } from '../../../src/run-progress-contract.ts';
 import {
-  accountRunProgressRoot,
   RunProgressReadError,
   readRunProgressFiles,
-} from '../../../src/run-progress-store.ts';
+} from '../../../src/run-progress-files.ts';
+import { accountRunProgressRoot } from '../../../src/run-progress-store.ts';
 import { resolveNodeQueueState } from '../node/run-policy.ts';
 
 /**

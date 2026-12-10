@@ -4,7 +4,6 @@ import path from 'node:path';
 import { git } from '../../../../test/fixtures/git.ts';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { defineReleaseDeployConfig } from '../src/contract/deploy-config.ts';
-import { defineReleaseProject } from '../src/contract/project.ts';
 import { resolveDeploymentPlan } from '../src/deployment/plan.ts';
 import {
   runStageCommand,
@@ -22,6 +21,7 @@ import { prepareRelease } from '../src/engine/stages/prepare.ts';
 import { reusableTreeDigest } from '../src/engine/stages/prepare-tree.ts';
 import { syncSource } from '../src/engine/stages/sync.ts';
 import { ComponentReleasePlanSchema } from '../src/plan/component-plan-contract.ts';
+import { boundReleaseProject } from './fixtures/bound-release-project.ts';
 import { createReleaseFixture } from './project-fixture.ts';
 import {
   addControlPlaneOnlyChange,
@@ -178,7 +178,7 @@ describe('public deployment plan', () => {
       timeoutMs: STAGE_COMMAND_CEILING_MS,
     });
     const targetSha = await git(fixture.publisherRoot, 'rev-parse', 'HEAD');
-    const project = defineReleaseProject({
+    const project = boundReleaseProject({
       ...fixture.project,
       processActivation: { targetBindingStrategy: 'zero-downtime' },
       processes: fixture.project.processes.map((process) => ({
@@ -390,7 +390,7 @@ describe('public deployment plan', () => {
     if (!fixtureComponentCommands) {
       throw new Error('Fixture component commands are required');
     }
-    const project = defineReleaseProject({
+    const project = boundReleaseProject({
       ...fixture.project,
       processes: fixture.project.processes.map((process) => ({
         ...process,
@@ -475,7 +475,7 @@ describe('public deployment plan', () => {
       'frontend-output/cache/images',
       'frontend-output/session/data',
     ];
-    const project = defineReleaseProject({
+    const project = boundReleaseProject({
       ...fixture.project,
       processes: [
         {

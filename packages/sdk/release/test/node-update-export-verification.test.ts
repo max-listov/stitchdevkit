@@ -31,7 +31,7 @@ test('a healthy apps answer proves current only with the complete same-generatio
     }),
   });
   const snapshot = HostAppsSnapshotSchema.parse({
-    schema: 'host-apps-snapshot/v2',
+    schema: 'host-apps-snapshot/v3',
     capturedAt: new Date().toISOString(),
     catalogRevision: 0,
     revisionSha256: 'a'.repeat(64),

@@ -16,7 +16,6 @@ const tempRoot = temporaryRoots();
 
 type Service =
   | { kind: 'systemd'; unit: string }
-  | { kind: 'pm2'; processName: string }
   | { kind: 'docker'; containerName: string };
 
 /** A manifest of one deployment whose only target is `service`, sealed at `releaseSha`. */
@@ -68,9 +67,7 @@ function deployment(input: {
             },
           },
         }
-      : input.service.kind === 'pm2'
-        ? { ...common, kind: 'pm2', processName: input.service.processName }
-        : { ...common, kind: 'docker', containerName: input.service.containerName };
+      : { ...common, kind: 'docker', containerName: input.service.containerName };
   return ProductionRuntimeManifestSchema.parse({
     schema: 'runtime-manifest/v1',
     identity: {
@@ -195,7 +192,6 @@ test("a unit a retained release can roll back to is still its deployment's", asy
 });
 
 for (const [name, service, claim] of [
-  ['a PM2 process', { kind: 'pm2', processName: 'shared-api' }, 'PM2 process shared-api'],
   [
     'a container',
     { kind: 'docker', containerName: 'shared-worker' },
@@ -234,7 +230,7 @@ test('two deployments of one repository stay two rows, each with its own service
       deploymentId: 'api',
       releaseSha: 'a'.repeat(40),
       repositoryId,
-      service: { kind: 'pm2', processName: 'shop-api' },
+      service: { kind: 'systemd', unit: 'shop-api.service' },
     }),
   });
   await registerHostAppsDeployment({
@@ -245,7 +241,7 @@ test('two deployments of one repository stay two rows, each with its own service
       deploymentId: 'worker',
       releaseSha: 'b'.repeat(40),
       repositoryId,
-      service: { kind: 'pm2', processName: 'shop-worker' },
+      service: { kind: 'systemd', unit: 'shop-worker.service' },
     }),
   });
   const rows = (await readHostAppsCatalog(catalogFile)).deployments;
@@ -266,7 +262,7 @@ test('two deployments of one repository stay two rows, each with its own service
       deploymentId: 'api',
       releaseSha: 'c'.repeat(40),
       repositoryId,
-      service: { kind: 'pm2', processName: 'shop-api' },
+      service: { kind: 'systemd', unit: 'shop-api.service' },
     }),
   });
   const after = (await readHostAppsCatalog(catalogFile)).deployments;
@@ -280,10 +276,10 @@ test('two deployments of one repository stay two rows, each with its own service
  * surface reads it. The release registers there, so the owner binding exists from the deploy on.
  */
 test('a release joins the catalog under its node state root, whatever the platform keeps there', () => {
-  const pm2 = deployment({
+  const container = deployment({
     project: 'alpha',
     releaseSha: 'a'.repeat(40),
-    service: { kind: 'pm2', processName: 'alpha-api' },
+    service: { kind: 'docker', containerName: 'alpha-api' },
   });
   const systemd = deployment({
     project: 'alpha',
@@ -291,7 +287,7 @@ test('a release joins the catalog under its node state root, whatever the platfo
     service: { kind: 'systemd', unit: 'alpha.service' },
   });
   const state = '/Users/example-user/Library/Application Support/StitchDevKit/apps/state';
-  expect(hostAppsCatalogFileFor({ nodeStateRoot: state, manifest: pm2 })).toBe(
+  expect(hostAppsCatalogFileFor({ nodeStateRoot: state, manifest: container })).toBe(
     `${state}/catalog.json`,
   );
   expect(hostAppsCatalogFileFor({ nodeStateRoot: state, manifest: systemd })).toBe(
@@ -299,21 +295,21 @@ test('a release joins the catalog under its node state root, whatever the platfo
   );
 });
 
-test("with no node context a systemd deployment joins its machine's catalog and a PM2 deployment joins none", () => {
+test("with no node context a systemd deployment joins its machine's catalog and a non-systemd deployment joins none", () => {
   const systemd = deployment({
     project: 'alpha',
     releaseSha: 'a'.repeat(40),
     service: { kind: 'systemd', unit: 'alpha.service' },
   });
-  const pm2 = deployment({
+  const container = deployment({
     project: 'alpha',
     releaseSha: 'a'.repeat(40),
-    service: { kind: 'pm2', processName: 'alpha-api' },
+    service: { kind: 'docker', containerName: 'alpha-api' },
   });
   expect(hostAppsCatalogFileFor({ manifest: systemd })).toEndWith('/catalog.json');
   expect(hostAppsCatalogFileFor({ manifest: systemd })).toBe(
     defaultHostAppsCatalogFile(),
   );
   /* A machine that holds no node has no state to create on a deployer's behalf. */
-  expect(hostAppsCatalogFileFor({ manifest: pm2 })).toBeNull();
+  expect(hostAppsCatalogFileFor({ manifest: container })).toBeNull();
 });

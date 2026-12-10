@@ -3,7 +3,7 @@ import { writeFileAtomic } from 'stitchkit/files';
 import { canonicalJson, mkdirExactMode, readTextOrNull } from '../../../src/index.ts';
 import { resolveReleaseObservationIdentity } from '../contract/observation.ts';
 import type { PlacementNotApplicable } from '../contract/placement-applicability.ts';
-import { getReleaseProcesses, type ReleaseProject } from '../contract/project.ts';
+import type { ReleaseProject } from '../contract/project.ts';
 import {
   type DeploymentRouteRole,
   type RuntimeRoute,
@@ -16,6 +16,10 @@ import {
   type ProductionRuntimeTarget,
 } from '../contract/runtime-manifest.ts';
 import type { StaticServing } from '../contract/static-site-contract.ts';
+import {
+  issuedPortOfPlacedTarget,
+  refuseServedPortOnFiles,
+} from '../deployment/placement.ts';
 import type { ReleaseLayout } from '../engine/layout.ts';
 import { createManagedApplicationRuntimePassport } from '../managed-application/managed-application-runtime-preset.ts';
 import { loopbackUpstream } from '../node/route/render.ts';
@@ -25,9 +29,13 @@ import {
   createRevisionBoundSystemdUnits,
   describeOperatorLog,
   managedJournalPolicyArtifactPath,
-  managedUnitOperatorLog,
   revisionBoundSystemdUnitArtifactPath,
 } from '../supervisor/systemd-boot-binding.ts';
+import {
+  createScheduledSystemdUnitsOf,
+  type ScheduledSystemdUnits,
+} from '../supervisor/systemd-schedule-units.ts';
+import { createStandbySystemdUnits } from '../supervisor/systemd-standby-units.ts';
 import {
   managedApplicationRuntimeIdentityBytes,
   managedApplicationRuntimeIdentityPath,
@@ -41,43 +49,37 @@ export function manifestsEqual(
   return canonicalJson(left) === canonicalJson(right);
 }
 
+type SystemdTarget = Extract<ProductionRuntimeTarget, { kind: 'systemd' }>;
+
 /**
- * Where a PM2 row's output is, read from the same place a systemd row reads it.
- *
- * The node hosts these deployments without supervising them, so the operator
- * surface projects the row with an honest `unsupported` for every proof only a
- * cgroup can give. Logs are not one of those: PM2 writes files, and the engine
- * binds `pm_log_path` to the declared process's `logs.combined` and then asserts
- * that binding on every activation as a condition of the app being canonical.
- * The source was therefore known all along — nobody had written it down, so the
- * slice answered `unsupported-contract`, which named the contract for something
- * that was only a missing declaration.
- *
- * Derived rather than declared, for the reason `boot` is: the same fact stated
- * twice is free to disagree with itself, and this contract has already paid for
- * that once.
+ * A scheduled target with what its release recorded of its units: the service and timer digests
+ * and the schedule. Only a target naming a scheduled role of the supervisor gets it: a scheduled
+ * target bound to a process is the operator's unit and timer, as before.
  */
-function withDerivedPm2Operator(
-  target: Extract<ProductionRuntimeTarget, { kind: 'pm2' }>,
-  project: ReleaseProject,
-  projectId: string,
-): ProductionRuntimeTarget {
-  if (target.operator) {
+function withScheduleEvidence(
+  target: SystemdTarget,
+  units: ScheduledSystemdUnits,
+): SystemdTarget {
+  if (!target.operator)
+    throw new Error(`Managed systemd target requires operator metadata: ${target.id}`);
+  if (target.operator.boot || target.operator.schedule)
     throw new Error(
-      `pm2-operator-derived: target ${target.id} declares operator metadata that is derived from its process declaration`,
+      `Managed systemd target unit evidence is derived and cannot be caller supplied: ${target.id}`,
     );
-  }
-  const declared = getReleaseProcesses(project).find(
-    (candidate) => candidate.name === target.processName,
-  );
-  if (!declared) {
-    throw new Error(
-      `pm2-operator-process-undeclared: target ${target.id} names process ${target.processName}, which this release does not declare`,
-    );
-  }
   return {
     ...target,
-    operator: { app: projectId, log: managedUnitOperatorLog(declared) },
+    operator: {
+      ...target.operator,
+      log: units.log,
+      schedule: {
+        timer: units.timer.unit,
+        unitFragmentSha256: units.service.sha256,
+        timerFragmentSha256: units.timer.sha256,
+        ...(units.launcher ? { launcher: units.launcher } : {}),
+        ...(units.launcherSha256 ? { launcherSha256: units.launcherSha256 } : {}),
+        run: units.run,
+      },
+    },
   };
 }
 
@@ -98,12 +100,14 @@ function placeDeclaredRoutes(input: {
   targets: ReadonlyArray<
     { id: string } & (
       | { kind: 'static'; serving: StaticServing }
-      | { kind: 'pm2' | 'systemd' | 'docker' }
+      | { kind: 'systemd' | 'docker' }
     )
   >;
   routes: readonly DeploymentRouteRole[];
   placements: readonly DeclaredPlacement[];
   environment: string;
+  project: ReleaseProject;
+  issuedPorts: Readonly<Record<string, string>> | undefined;
 }): RuntimeRoute[] {
   return input.routes.map((role) => {
     const sites = input.placements.filter(
@@ -113,7 +117,7 @@ function placeDeclaredRoutes(input: {
     const target = input.targets.find((one) => one.id === role.targetId);
     if (sites.length === 0) {
       throw new Error(
-        `runtime-route-unplaced: route ${role.id} binds target ${role.targetId}, and the passport places no site on it in ${input.environment}. Declare it in .passport.json as domain.sites[]: { "domain": "<name>", "environment": "${input.environment}", "target": "${role.targetId}"${target?.kind === 'static' ? '' : ', "port": <port>'} }`,
+        `runtime-route-unplaced: route ${role.id} binds target ${role.targetId}, and the passport places no site on it in ${input.environment}. Declare it in .passport.json as domain.sites[]: { "domain": "<name>", "environment": "${input.environment}", "target": "${role.targetId}"} }`,
       );
     }
     const common = {
@@ -126,32 +130,18 @@ function placeDeclaredRoutes(input: {
       domains: [...new Set(sites.map((site) => site.domain))].sort(),
       listeners: routeListeners(role.tls),
     };
-    const placed = sites.filter((site) => site.port !== null);
     if (target?.kind === 'static') {
-      /* Files are served by the node; a port beside them names a listener that will never exist. */
-      if (placed.length > 0)
-        throw new Error(
-          `runtime-route-static-port: route ${role.id} binds target ${role.targetId}, which is files the node serves, and the passport places it on port ${placed[0]?.port} (${placed[0]?.domain}) in ${input.environment}. Remove the port: a site of files is { "domain": "<name>", "environment": "${input.environment}", "target": "${role.targetId}" }`,
-        );
+      for (const site of sites) refuseServedPortOnFiles(site);
       return RuntimeRouteSchema.parse({ ...common, serving: target.serving });
     }
-    if (placed.length !== sites.length)
-      throw new Error(
-        `runtime-route-placement-incomplete: route ${role.id} binds target ${role.targetId}, a role that runs, and the passport gives ${sites.find((site) => site.port === null)?.domain} no port in ${input.environment}; a role that runs is placed on the port it listens on`,
-      );
-    const ports = [...new Set(placed.flatMap((site) => site.port ?? []))];
-    const port = ports[0];
-    if (ports.length !== 1 || port === undefined) {
-      /*
-       * The passport refuses this itself, and this refuses it again because the
-       * reader here is deliberately loose about the document's shape: one role
-       * has one listener, so two numbers would leave one of the names pointing at
-       * nothing.
-       */
-      throw new Error(
-        `runtime-route-ambiguous-port: route ${role.id} binds target ${role.targetId}, and the passport places it on ${ports.sort((left, right) => left - right).join(' and ')} in ${input.environment}; one role listens on one port`,
-      );
-    }
+    /* Every name of one role points at the one port the node issued that role. */
+    const [first] = sites;
+    if (first === undefined) throw new Error('unreachable: sites is not empty');
+    const port = issuedPortOfPlacedTarget({
+      project: input.project,
+      placement: first,
+      issuedPorts: input.issuedPorts,
+    });
     return RuntimeRouteSchema.parse({
       ...common,
       upstream: loopbackUpstream(LOOPBACK, port),
@@ -200,11 +190,16 @@ export function createProductionRuntimeManifest(input: {
       issuedPorts: input.issuedPorts,
     }).map((unit) => [unit.unit, unit]),
   );
+  const scheduledUnits = new Map(
+    createScheduledSystemdUnitsOf({
+      project: input.project,
+      releaseSha: input.releaseSha,
+    }).map((units) => [units.service.unit, units]),
+  );
   const targets = declaration.targets.map((target) => {
-    if (target.kind === 'pm2') {
-      return withDerivedPm2Operator(target, input.project, identity.projectId);
-    }
     if (target.kind !== 'systemd') return target;
+    const scheduled = scheduledUnits.get(target.unit);
+    if (scheduled) return withScheduleEvidence(target, scheduled);
     const managed = managedUnits.get(target.unit);
     if (!managed) {
       /*
@@ -254,6 +249,7 @@ export function createProductionRuntimeManifest(input: {
           environmentFile: managed.environmentFile,
           projectEnvironmentFile: managed.projectEnvironmentFile,
           launcher: managed.launcher,
+          ...(managed.launcherSha256 ? { launcherSha256: managed.launcherSha256 } : {}),
           args: managed.args,
           stopTimeoutMs: managed.stopTimeoutMs,
           policy: managed.policy,
@@ -296,6 +292,8 @@ export function createProductionRuntimeManifest(input: {
       routes: declaration.routes,
       placements: input.placements,
       environment: identity.environment,
+      project: input.project,
+      issuedPorts: input.issuedPorts,
     }),
     ...(input.notApplicable && Object.keys(input.notApplicable).length > 0
       ? { notApplicable: input.notApplicable }
@@ -356,6 +354,8 @@ export async function materializeProductionRuntimeManifest(input: {
   notApplicable: PlacementNotApplicable;
   /** The ports the node issued this deployment. */
   issuedPorts: Readonly<Record<string, string>> | undefined;
+  /** The standby ports the node issued roles behind its traffic switch; their units are written too. */
+  standbyPorts?: Readonly<Record<string, string>> | undefined;
   previousSha: string | null;
 }): Promise<ProductionRuntimeManifest | null> {
   const manifest = createProductionRuntimeManifest({
@@ -369,11 +369,19 @@ export async function materializeProductionRuntimeManifest(input: {
     previousSha: input.previousSha,
   });
   if (!manifest) return null;
-  for (const unit of createRevisionBoundSystemdUnits({
-    project: input.project,
-    releaseSha: manifest.releaseSha,
-    issuedPorts: input.issuedPorts,
-  })) {
+  for (const unit of [
+    ...createRevisionBoundSystemdUnits({
+      project: input.project,
+      releaseSha: manifest.releaseSha,
+      issuedPorts: input.issuedPorts,
+    }),
+    ...createStandbySystemdUnits({
+      project: input.project,
+      releaseSha: manifest.releaseSha,
+      issuedPorts: input.issuedPorts,
+      standbyPorts: input.standbyPorts,
+    }),
+  ]) {
     await writeDerivedReleaseEvidence(
       revisionBoundSystemdUnitArtifactPath(input.layout.releaseRoot, unit.unit),
       unit.contents,
@@ -387,6 +395,16 @@ export async function materializeProductionRuntimeManifest(input: {
       );
     }
   }
+  for (const units of createScheduledSystemdUnitsOf({
+    project: input.project,
+    releaseSha: manifest.releaseSha,
+  }))
+    for (const unit of [units.service, units.timer])
+      await writeDerivedReleaseEvidence(
+        revisionBoundSystemdUnitArtifactPath(input.layout.releaseRoot, unit.unit),
+        unit.contents,
+        0o644,
+      );
   if (manifest.managedApplicationRuntime) {
     await writeDerivedReleaseEvidence(
       managedApplicationRuntimeIdentityPath(input.layout),

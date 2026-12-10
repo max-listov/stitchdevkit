@@ -8,7 +8,7 @@ import type { EpochBaseline } from '../../release/src/epochs/baseline-contract.t
 import { openEpoch } from '../../release/src/epochs/open.ts';
 import type { EpochNodeClient } from '../../release/src/epochs/remote.ts';
 import { parseEpochJournal } from '../../src/epoch-journal.ts';
-import { appendParticipant } from '../src/document-stamp.ts';
+import { appendParticipant } from '../src/document-participants.ts';
 import { documentVocabulary } from '../src/document-vocabulary.ts';
 import { inspectEpochJournals } from '../src/epoch-conformance.ts';
 import {

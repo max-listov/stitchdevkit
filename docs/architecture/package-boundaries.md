@@ -27,6 +27,7 @@ updated: 2026-12-04 21:10 +08:00
 | Verifying the delivery | `stitchdevkit`: `verifyInstalledRelease` (the signed record and the archive), `devkit restore` |
 | Backlog and declarations | `stitchdevkit/quality/backlog`, `stitchdevkit/quality/backlog/browser`, `stitchdevkit/quality/passport` |
 | Shared-checkout batch landing | `stitchdevkit/batch-land` (`prepareBatchLandManifest`, `orderBatchWritePaths`, `resolveAffectedWorkspaces`, `acquireBatchLandLock`, `landPreparedBatch`) and `devkit-land` CLI |
+| Repository DEV stand declaration (`devkit.dev.ts`) | `stitchdevkit/release/dev-stand` (`defineDevStand`, `DevStandDeclarationSchema`, `DevStandRunnerRefusal`, `resolveDevStandRoleUnit`, `renderDevStandPlan`, `parseDevStandOwnership`) |
 | Desktop development stack supervision | `stitchdevkit/release/desktop-dev` (`defineDesktopDevStack`, `startDesktopDevOwner`, `createDesktopDevControl`, `startViteSupervisor`, `runDesktopDevBundle`, `stageBundleBuild`, `swapAppBundle`, `awaitDesktopDevRestart`) |
 
 The managed builder does not replace a complex graph automatically: selective outputs, database

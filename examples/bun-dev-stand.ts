@@ -1,12 +1,12 @@
 /**
  * Example: typed repository-level DEV stand declaration for `devkit-dev`.
  *
- * Replaces hand-written PM2 `ecosystem.dev.config.cjs` and raw systemd `.service`
+ * Replaces hand-written supervisor configs and raw systemd `.service`
  * files with one versioned TypeScript declaration in the repository.
  *
  * Run: `bun examples/bun-dev-stand.ts`
  */
-import { defineDevStand, renderDevStandPlan } from 'stitchdevkit/release';
+import { defineDevStand, renderDevStandPlan } from 'stitchdevkit/release/dev-stand';
 
 export const devStand = defineDevStand({
   id: 'example-shop',

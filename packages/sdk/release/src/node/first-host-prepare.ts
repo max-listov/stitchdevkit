@@ -13,8 +13,6 @@ import {
   initializeProductReleaseRegistry,
   readProductReleaseRegistry,
 } from '../product/product-release-registry.ts';
-import { pm2Home } from '../supervisor/pm2-home.ts';
-import { writePm2SysmonitDisabled } from '../supervisor/pm2-sysmonit.ts';
 import {
   assertGitVersionSupported,
   readGitVersionOutput,
@@ -139,12 +137,8 @@ async function ensureProductReleaseRegistry(
 export async function prepareFirstHostNode(input: {
   project: ReleaseProject;
   gitVersion?: () => Promise<string | null>;
-  pm2Home?: string;
 }): Promise<FirstHostPrepareResult> {
   await assertGitVersionSupported(input.gitVersion ?? (() => readGitVersionOutput()));
-  if (input.project.processSupervisor.id === 'pm2') {
-    await writePm2SysmonitDisabled(input.pm2Home ?? pm2Home());
-  }
   const runtimeRootPath = path.resolve(releaseRuntimeRoot(input.project));
   const stateRootPath = path.join(runtimeRootPath, 'state');
   const repositoryPath = path.resolve(input.project.repositoryRoot);

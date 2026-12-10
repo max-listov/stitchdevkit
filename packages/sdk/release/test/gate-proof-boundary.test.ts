@@ -1,17 +1,17 @@
 import { expect, test } from 'bun:test';
 import path from 'node:path';
 import { acquireRunScratch } from 'stitchdevkit';
-import { defineReleaseProject } from '../src/contract/project.ts';
 import { executeEveryReleaseGate, executeReleaseGates } from '../src/index.ts';
 import { ComponentReleasePlanSchema } from '../src/plan/component-plan-contract.ts';
 import { releaseGateDeclarationDigest } from '../src/plan/gate-execution.ts';
+import { boundReleaseProject } from './fixtures/bound-release-project.ts';
 import { portableProject } from './fixtures/portable-project.ts';
 
 const command = {
   executable: process.execPath,
   args: ['-e', 'throw new Error("gate-executed-negative-control")'],
 };
-const project = defineReleaseProject({
+const project = boundReleaseProject({
   ...portableProject,
   commands: { ...portableProject.commands, gates: command },
 });
@@ -24,7 +24,7 @@ test('public executors cannot turn caller assertions into an executed witness', 
     const forgedPrerequisites = { ...input, completedGates: ['missing'] };
     await expect(execute(forgedCommands)).rejects.toThrow('unproven command');
     await expect(execute(forgedPrerequisites)).rejects.toThrow('unproven command');
-    const succeeded = defineReleaseProject({
+    const succeeded = boundReleaseProject({
       ...project,
       commands: {
         ...project.commands,
@@ -45,7 +45,7 @@ test('issued gate evidence describes the captured executed declaration despite c
     const owner = await acquireRunScratch({ prefix: 'gate-declaration-capture' });
     try {
       const marker = path.join(owner.root, 'executed.txt');
-      const declared = defineReleaseProject({
+      const declared = boundReleaseProject({
         ...portableProject,
         commands: {
           ...portableProject.commands,
@@ -80,7 +80,7 @@ test('captured gate waves keep command arguments, env and selected IDs when call
   const owner = await acquireRunScratch({ prefix: 'gate-wave-capture' });
   try {
     const marker = path.join(owner.root, 'executed.txt');
-    const declared = defineReleaseProject({
+    const declared = boundReleaseProject({
       ...portableProject,
       componentCommands: {
         gates: {

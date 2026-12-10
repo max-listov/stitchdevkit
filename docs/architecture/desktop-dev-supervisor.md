@@ -4,13 +4,13 @@ description: Consumer-agnostic process-group owner, Vite dev-server supervision,
 type: architecture
 status: active
 created: 2026-12-04
-updated: 2026-12-05
+updated: 2026-12-09 19:54 +04:00
 ---
 
 # Desktop development supervisor
 
 `stitchdevkit/release/desktop-dev` provides a consumer-agnostic supervision primitive for local
-desktop development stacks (such as Tauri paired with a Vite dev server under PM2 or `launchd`).
+desktop development stacks (such as Tauri paired with a Vite dev server under `launchd`).
 Consumer identity, paths, commands, bundle metadata, lockfiles and active-work predicates enter
 strictly through `defineDesktopDevStack`.
 
@@ -25,8 +25,8 @@ normalizes defaults:
   `info`.
 - `ownerCommandMatcher` (`RegExp` or predicate function) identifies the stack's own owner process
   so a recycled PID running an unrelated command never blocks a fresh start.
-- `manager` selects either `pm2` (with parameterized `preservedEnvKeys` and `dumpBackupSuffix`) or
-  `launchd` (addressed through the shared `LAUNCHCTL` path).
+- `manager` configures `launchd` (`kind: 'launchd'`, `label`, optional `domain`, `plistPath`,
+  addressed through the shared `LAUNCHCTL` path); `launchd` is the sole supported process manager.
 - `restartGate` holds `sealDirectory` and an optional consumer-supplied `activeWork()` predicate.
 
 ## Process-group owner and zombie-safe ownership proof
@@ -42,12 +42,10 @@ gzip-archived log (`DevLogWriter`), records supervision facts into `events/dev-<
 (`createDevEventJournal`), watches declared `lockfiles` (`watchLockfiles` via `statOrNull` +
 `fileSha256OrNull`), and drains the group on leader exit (`onDesktopDevLeaderExit`).
 
-Owner entrypoints run under PM2 must not contain top-level `await`: PM2's Bun fork loader uses
-`require()`, which rejects async modules before user code runs. When a non-online manager entry
-fails before or during startup, `diagnoseOwnerFailure` inspects the last `owner failed` line after
-the last `owner pid <pid> starting` line in `stack.logFile`, falls back to the manager's actual
-error log path (`pm_err_log_path`, which carries PM2's suffixed index), and otherwise reports
-`nothing written` naming both files.
+When a non-online manager entry fails before or during startup, `diagnoseOwnerFailure` inspects the
+last `owner failed` line after the last `owner pid <pid> starting` line in `stack.logFile`, falls
+back to the manager's error log path when provided, and otherwise reports `nothing written` naming
+the checked files.
 
 `retireDesktopDevGroup` refuses to signal any group unless every live non-zombie member runs
 inside the canonicalized `repositoryRoot` (resolved with `realpathSync`). It resolves all member
@@ -130,9 +128,18 @@ safety:
   copied `extraBinaries` individually when `signingIdentity !== '-'` (honouring each binary's
   optional `entitlementsPath` and `hardenedRuntime` for `--options runtime`), and signs the staged
   bundle (`codesign`, optional `entitlementsPath`).
-- Own bundle processes stop through the restart gate. `swapAppBundle` moves `<app>` to
-  `<app>.previous`, renames `<app>.staged` into `<app>`, and rolls `.previous` back to `<app>` on
-  failure without ever deleting `.previous` while `<app>` is absent.
+- Own bundle processes stop through the restart gate. `swapAppBundle` (`desktop-dev/bundle-swap.ts`)
+  moves `<app>` to `<app>.previous`, renames `<app>.staged` into `<app>`, and rolls `.previous` back
+  to `<app>` on failure without ever deleting `.previous` while `<app>` is absent. Across the swap it
+  runs ordered macOS LaunchServices cleanup and registration via `forgetRegistration` (`lsregister -u`)
+  and `registerBundle` (`lsregister -f`) from `stitchkit/service-host/macos` (skipped off Darwin or
+  when `isHostLaunchServicesDisabled()` holds): it unregisters any stale `<app>.previous` before
+  removing it, unregisters `<app>` before moving it to `.previous`, unregisters `<app>.staged` before
+  renaming it into `<app>`, and after commit unregisters and removes `<app>.previous` before
+  registering the new `<app>` (or re-registers `<app>` after rolling back `.previous`). LaunchServices
+  errors do not abort or roll back the swap; every failed step is collected in
+  `launchServicesFailures` (`{ step: 'forget' | 'register', bundlePath, cause }`) and logged by the
+  runner via `describeLaunchServicesFailure` (`LaunchServices could not <step> <bundlePath>: <reason>`).
 - Before stopping any existing app or invoking LaunchServices, the runner probes the native log
   FIFO with `openLogFifoWriter` (`O_WRONLY | O_NONBLOCK`): when no live reader (owner) is open it
   refuses immediately with `DEV_LOG_FIFO_NO_READER` (`ENXIO`), and it re-verifies reader liveness
@@ -151,9 +158,7 @@ safety:
 
 ## Readiness, Cargo lock detection and lifecycle control
 
-`createDesktopDevControl` implements `up`, `restart`, `stop`, `status` and `persist` over either
-PM2 (`createPm2ManagerDriver`, preserving foreign `dump.pm2` entries and using `pm2JlistCommand`,
-`pm2CliEnvironment` and `parsePm2Jlist`/`parsePm2DeleteFailure`) or `launchd`
+`createDesktopDevControl` implements `up`, `restart`, `stop`, `status` and `persist` over `launchd`
 (`createLaunchdManagerDriver`).
 
 Both `up` and `restart` record pre-restart app PIDs and pass them as `excludeAppPids` to

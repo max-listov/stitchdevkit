@@ -44,11 +44,10 @@ export function createLaunchdRuntimeAdapter(input: {
   /**
    * The launchd domains this node may enumerate.
    *
-   * A domain is not guessable for the same reason a `PM2_HOME` is not: `system`,
-   * `user/501` and `gui/501` hold different jobs, the uid belongs to whoever set
-   * the machine up, and asking only the caller's own domain would answer about one
-   * while reporting on the node. So the node declares them, and an undeclared
-   * driver says so by name.
+   * A domain is not guessable: `system`, `user/501` and `gui/501` hold
+   * different jobs, the uid belongs to whoever set the machine up, and asking
+   * only the caller's own domain would answer about one while reporting on the
+   * node. So the node declares them, and an undeclared driver says so by name.
    *
    * Asked with `launchctl print <domain>` rather than `launchctl list`, and that
    * is a deliberate difference from how the rule was first written down. `list`
@@ -154,7 +153,7 @@ export function createLaunchdRuntimeAdapter(input: {
     if (!parsed.success) return {};
     const out = parsed.data.StandardOutPath;
     const error = parsed.data.StandardErrorPath;
-    /* One file for both streams is one combined channel, as with pm2. */
+    /* One file for both streams is one combined channel. */
     if (out !== undefined && out === error) return { combined: out };
     return {
       ...(out === undefined ? {} : { out }),
@@ -171,8 +170,8 @@ export function createLaunchdRuntimeAdapter(input: {
    * job is an address a person acts on.
    *
    * A status column that is neither a pid nor a dash is left `unknown` with what
-   * launchd said, rather than folded into `stopped`. The rule is the pm2 rule: a
-   * crash and a deliberate stop must not wear one badge.
+   * launchd said, rather than folded into `stopped`: a crash and a deliberate
+   * stop must not wear one badge.
    */
   const domains = input.enumerate?.domains;
   /*

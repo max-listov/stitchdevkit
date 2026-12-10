@@ -3,7 +3,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { inspectBacklogContract } from '../src/backlog-contract.ts';
-import { appendParticipant } from '../src/document-stamp.ts';
+import { appendParticipant } from '../src/document-participants.ts';
 import { participantSchema, sessionNameOf } from '../src/participant-identity.ts';
 import { inspectParticipantIdentity } from '../src/participant-identity-audit.ts';
 import { ownerEnvironment } from './fixtures/owner-zone.ts';

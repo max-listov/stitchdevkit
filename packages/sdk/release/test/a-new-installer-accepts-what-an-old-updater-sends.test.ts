@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { packageArchiveName } from '../../src/package-artifact.ts';
 import { DEVKIT_PACKAGE_NAME } from '../../src/package-identity.ts';
-import { parseHostAppsInstallOptions } from '../src/host-apps/install-cli.ts';
+import { parseHostAppsInstallOptions } from '../src/host-apps/install-cli-options.ts';
 
 /*
  * A node updates by installing the package of the next version with `bun add` and running that
@@ -49,8 +49,10 @@ test('the package an updater adds and the installer it runs keep their names', a
    * adds, so the name stays until no node runs that updater; the current updater reads the same
    * program from the package's entrypoints.
    */
-  expect(manifest.bin['devkit-apps-install']).toBeString();
-  expect(manifest.entrypoints['apps-install']).toBe(manifest.bin['devkit-apps-install']);
+  expect(manifest.bin).toEqual({ devkit: './release/src/devkit-cli.ts' });
+  expect(manifest.entrypoints['apps-install']).toBe(
+    './release/src/host-apps/install-cli.ts',
+  );
   /* The updater that calls it names the same program and sends the same arguments. */
   const updater = await readFile(
     path.resolve(import.meta.dir, '../src/node/update/apply.ts'),

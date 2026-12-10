@@ -1,27 +1,29 @@
-import path from 'node:path';
 import { APPLICATION_ACTIVATION_CONTEXT_ENV } from '../managed-application/application-activation-context.ts';
 import type { ProjectIssueSink, ReleaseProjectBase } from './project-validation-types.ts';
-import { wireServiceRefusals } from './wire-service.ts';
+import { descriptorInRuntimeState, wireServiceRefusals } from './wire-service.ts';
 import type { WireServiceRequest } from './wire-service-contract.ts';
 
 /**
- * One process owns each service and socket variable; node-supplied names cannot be overridden. A
- * service asked for by its kit is judged when the build resolves it from the release (`servicesOf`).
+ * Validates resolved wire services across all processes: per-process uniqueness and output
+ * containment, runtime-state exclusion, cross-process service ownership, and socket environment
+ * variable collisions against reserved, port, state, database, static, and sibling bindings.
  */
-export function validateProcessWireServices(
+export function validateResolvedWireServices(
   project: ReleaseProjectBase,
   ctx: ProjectIssueSink,
   servicesOf: (
     process: ReleaseProjectBase['processes'][number],
-  ) => readonly WireServiceRequest[] | undefined = (process) => process.wireServices,
+  ) => readonly WireServiceRequest[] | undefined,
 ): void {
   if (!project.processes.some((process) => servicesOf(process)?.length)) return;
   const serviceIds = new Set<string>();
   const socketNames = new Set<string>();
+  const allRuntimeStatePaths = project.processes.flatMap(
+    (entry) => entry.runtimeStatePaths,
+  );
   const reserved = new Set([
     APPLICATION_ACTIVATION_CONTEXT_ENV,
     'PATH',
-    'PM2_HOME',
     ...(project.environmentNames?.database ?? []),
     ...project.processes.flatMap((process) => [
       ...process.stateRootEnv,
@@ -35,31 +37,11 @@ export function validateProcessWireServices(
     if (!services) continue;
     const issue = (field: (string | number)[], message: string) =>
       ctx.addIssue({ code: 'custom', path: ['processes', index, ...field], message });
-    if (project.processSupervisor.id !== 'pm2')
-      issue(
-        ['wireServices'],
-        'process wireServices requires the PM2 supervisor; systemd services belong to its managed boot contract',
-      );
-    if (project.processActivation.targetBindingStrategy !== 'disruptive')
-      issue(
-        ['wireServices'],
-        'PM2 Wire service routing requires disruptive activation; no overlapping traffic-switch capability is declared',
-      );
     for (const refusal of wireServiceRefusals({ services, outputs: process.outputs }))
       issue(refusal.path, refusal.message);
     for (const [serviceIndex, service] of services.entries()) {
       if ('kit' in service) continue;
-      if (
-        project.processes
-          .flatMap((entry) => entry.runtimeStatePaths)
-          .some(
-            (state) =>
-              service.descriptor === path.posix.normalize(state) ||
-              service.descriptor.startsWith(
-                `${path.posix.normalize(state).replace(/\/$/, '')}/`,
-              ),
-          )
-      )
+      if (descriptorInRuntimeState(service.descriptor, allRuntimeStatePaths))
         issue(
           ['wireServices', serviceIndex, 'descriptor'],
           'wire descriptor must be an immutable output, outside every runtime state path',
@@ -82,4 +64,35 @@ export function validateProcessWireServices(
       socketNames.add(service.socketEnvironment);
     }
   }
+}
+
+/**
+ * One process owns each service and socket variable; node-supplied names cannot be overridden. A
+ * service asked for by its kit is judged when the build resolves it from the release (`servicesOf`).
+ */
+export function validateProcessWireServices(
+  project: ReleaseProjectBase,
+  ctx: ProjectIssueSink,
+  servicesOf: (
+    process: ReleaseProjectBase['processes'][number],
+  ) => readonly WireServiceRequest[] | undefined = (process) => process.wireServices,
+): void {
+  if (!project.processes.some((process) => servicesOf(process)?.length)) return;
+  for (const [index, process] of project.processes.entries()) {
+    const services = servicesOf(process);
+    if (!services) continue;
+    const issue = (field: (string | number)[], message: string) =>
+      ctx.addIssue({ code: 'custom', path: ['processes', index, ...field], message });
+    if (project.processSupervisor.runtimeBindings?.kind === 'systemd')
+      issue(
+        ['wireServices'],
+        'process wireServices belong to systemd managed boot bindings',
+      );
+    if (project.processActivation.targetBindingStrategy !== 'disruptive')
+      issue(
+        ['wireServices'],
+        'process Wire service routing requires disruptive activation; no overlapping traffic-switch capability is declared',
+      );
+  }
+  validateResolvedWireServices(project, ctx, servicesOf);
 }

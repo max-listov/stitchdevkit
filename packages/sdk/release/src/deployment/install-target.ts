@@ -38,13 +38,7 @@ import {
 } from '../runtime/manifest-registry.ts';
 import { withKernelFileLock } from '../system/kernel-file-lock.ts';
 import type { DeploymentInstallPlan, InstalledRelease } from './install-contract.ts';
-import { readDeploymentReservations } from './reservation-registry.ts';
-import { decideInstallationPort } from './reservations.ts';
-import {
-  describeDeploymentRootConflict,
-  inspectDeploymentRoot,
-  readDeploymentRootRegistry,
-} from './roots.ts';
+import { readThisNodeDeploymentRoot } from './node-facts.ts';
 
 export function withInstallLock<T>(
   runtimeRoot: string,
@@ -75,15 +69,8 @@ export async function readInstallTarget(input: {
     throw new Error('deployment-install-node-mismatch');
   await assertNodeIdentityOrigin(node.identity);
 
-  const registry = await readDeploymentRootRegistry(stateRoot);
-  const assignment = inspectDeploymentRoot({
-    registry,
-    identity: input.deployment,
-    declaredRoot: input.project.runtimeRoot,
-  });
-  if (assignment.status !== 'assigned')
-    throw new Error(describeDeploymentRootConflict(assignment));
-  const { runtimeRoot } = assignment;
+  /* The root the node's own profile places it under, read the way the runner on this node reads it. */
+  const runtimeRoot = await readThisNodeDeploymentRoot({ identity: input.deployment });
   if (
     input.project.runtimeRoot &&
     path.resolve(input.project.runtimeRoot) !== runtimeRoot
@@ -129,26 +116,6 @@ export async function assertInstallLayout(layout: ReleaseLayout): Promise<void> 
     const status = await lstatOrNull(directory);
     if (status && !status.isDirectory())
       throw new Error(`deployment-install-directory-conflict: ${directory}`);
-  }
-}
-
-export async function assertInstallPortClaims(
-  stateRoot: string,
-  plan: DeploymentInstallPlan,
-): Promise<void> {
-  const registry = await readDeploymentReservations(stateRoot);
-  for (const [variable, port] of Object.entries(plan.actions.ports)) {
-    if (port === null) continue;
-    const { outcome } = decideInstallationPort(
-      {
-        identity: plan.deployment,
-        variable,
-        port,
-      },
-      registry,
-    );
-    if (outcome.status === 'refused')
-      throw new Error(`deployment-install-port-conflict: ${outcome.detail}`);
   }
 }
 

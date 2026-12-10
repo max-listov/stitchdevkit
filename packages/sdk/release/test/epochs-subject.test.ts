@@ -39,12 +39,13 @@ const manifest = ProductionRuntimeManifestSchema.parse({
   targets: [
     {
       id: 'api',
-      kind: 'pm2',
-      processName: 'sample-api',
+      kind: 'systemd',
+      unit: 'sample-api.service',
       lifecycle: 'continuous',
       criticality: 'critical',
       probes: [],
       resourceBudget: { memoryMb: 256, cpuPercent: 50 },
+      operator: { app: 'sample', log: { kind: 'file', relativePath: 'logs/api.log' } },
     },
     {
       id: 'worker',
@@ -135,8 +136,12 @@ describe('resolving the subject of an epoch', () => {
       runtimeRoot: host.runtimeRoot,
       releaseSha: SHA,
       activatedAt: '2026-10-01T03:00:00.000Z',
-      pm2Targets: [{ id: 'api', processName: 'sample-api' }],
       systemdTargets: [
+        {
+          id: 'api',
+          unit: 'sample-api.service',
+          logRelativePath: 'logs/api.log',
+        },
         {
           id: 'worker',
           unit: 'sample-worker.service',

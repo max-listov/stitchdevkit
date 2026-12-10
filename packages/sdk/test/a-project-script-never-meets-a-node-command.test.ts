@@ -8,28 +8,39 @@ import { installedSdkConsumer } from './fixtures/installed-sdk-consumer.ts';
 const tempRoot = temporaryRoots();
 
 /*
- * `bun run` puts `node_modules/.bin` in front of the PATH. A package that declared a bin under the
- * name of a program the node installs answered a project's `devkit consumer-update` with its own
- * copy, and the update refused it as not the independently installed controller. The names of the
- * node's programs are therefore not names a project's `.bin` may hold.
+ * `bun run` puts `node_modules/.bin` in front of the PATH. Node-only programs remain outside
+ * `node_modules/.bin`, and the single unified `devkit` package bin forwards node-controller
+ * commands (`consumer-update`, `update`, `source`, `hold`, `resume`, ...) to the machine's
+ * independently installed `devkit` controller on PATH so a project script never updates itself
+ * from inside the `node_modules` tree being replaced.
  */
-const NODE_COMMANDS = [
-  'devkit',
+const NODE_ONLY_COMMANDS = [
   'apps',
+  'deployment-register',
+  'deployment-retire',
   'node-epoch',
+  'node-policy',
   'node-maintenance-receipt-read',
   'node-release-log-follow',
   'node-workload-run',
   'node-workload-guard',
 ];
 
-test('an installed package leaves a project the commands of a project and none of the node', async () => {
+const REMOVED_LEGACY_PROJECT_BINS = [
+  'devkit-quality',
+  'devkit-verify',
+  'devkit-doctor',
+  'devkit-release',
+  'devkit-dev',
+];
+
+test('an installed package exposes only the unified devkit bin and none of the node-only commands', async () => {
   const { consumer } = await installedSdkConsumer(tempRoot);
   const bins = await readdir(path.join(consumer, 'node_modules/.bin'));
-  for (const name of NODE_COMMANDS) expect(bins).not.toContain(name);
-  /* The denominator: the commands of a project are there. */
-  for (const name of ['devkit-quality', 'devkit-verify', 'devkit-doctor'])
-    expect(bins).toContain(name);
+  for (const name of NODE_ONLY_COMMANDS) expect(bins).not.toContain(name);
+  for (const name of REMOVED_LEGACY_PROJECT_BINS) expect(bins).not.toContain(name);
+  /* The denominator: the single unified project CLI bin is present. */
+  expect(bins).toContain('devkit');
 }, 180_000);
 
 test('a project script that calls `devkit` reaches the program installed on the machine', async () => {

@@ -68,8 +68,7 @@ export const NodeJobParameterSchema = z
     /*
      * The half that makes `path` worth having as its own kind. Without roots it is
      * a string wearing a type, and the declaration would read as a restriction
-     * while restricting nothing — which is exactly the defect measured in a pm2
-     * target's declared owner on the same day this was written.
+     * while restricting nothing.
      */
     if (value.kind === 'path' && value.roots === undefined)
       context.addIssue({

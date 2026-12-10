@@ -66,7 +66,7 @@ const NodeLocatorRouteSchema = z.strictObject({
 const NodeLocatorDeploymentSchema = z.strictObject({
   identity: ReleaseObservationIdentitySchema,
   targetId: z.string().min(1),
-  adapter: z.enum(['operator-v1', 'pm2', 'static', 'unsupported']),
+  adapter: z.enum(['operator-v1', 'static', 'unsupported']),
   releaseSha: GitShaSchema.nullable(),
   runtimeRoot: z.string().startsWith('/'),
   /** Where this deployment is declared to answer from: loopback upstreams, or the directory a route of files serves; empty without a route. */

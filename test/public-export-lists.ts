@@ -112,6 +112,14 @@ export const CORE_ROOT: PublicList = {
   ConsumerGateDeclarationSchema: CONSUMER_SCAN,
   ConsumerInstallDeclaration: null,
   ConsumerInstallDeclarationSchema: null,
+  ConsumerMechanicalMigration: TYPE_BESIDE,
+  ConsumerMechanicalMigrationId: TYPE_BESIDE,
+  ConsumerMechanicalMigrationIdSchema:
+    'validates canonical identifiers of automatic consumer-update mechanical migrations',
+  ConsumerMechanicalMigrationSchema: null,
+  ConsumerMechanicalMigrationStatus: TYPE_BESIDE,
+  ConsumerMechanicalMigrationStatusSchema:
+    'validates mechanical migration outcomes (applied, planned or warning)',
   ConsumerReceiptSchema: null,
   DEVKIT_ARCHIVE_DIRECTORY: null,
   CandidateGateProof: SIGNATURE_TYPE,
@@ -135,8 +143,7 @@ export const CORE_ROOT: PublicList = {
   GateSource: REQUESTED,
   GateSourceSchema: REQUESTED,
   GateToolIdentity: null,
-  GateToolIdentitySchema:
-    'validates the tool identity recorded in gate attestations and verified release receipts',
+  GateToolIdentitySchema: null,
   GitShaSchema: null,
   OffsetInstantSchema:
     'the offset form of the instant, beside UtcInstantSchema in the wire-primitives table of docs/architecture/package-boundaries.md; the only reader in this repository is Quality, which takes it from the module, not from the root',
@@ -198,6 +205,9 @@ export const CORE_ROOT: PublicList = {
   fileSha256: null,
   findStaleVersionReferences: CONSUMER_SCAN,
   formatConsumerUpdateOutcome: null,
+  formatMechanicalMigrations: null,
+  RunConsumerMechanicalMigrationsInput: SIGNATURE_TYPE,
+  runConsumerMechanicalMigrations: null,
   candidateGateProof: null,
   gateInputDigest: null,
   gateReuseRefusal: CONSUMER_SCAN,
@@ -285,6 +295,8 @@ export const RUNTIME_ROOT: PublicList = {
   createApplicationStatePublisher: null,
   ReleasedApplication: RUNTIME_CONTRACT,
   bindReleasedApplication: CONSUMER_SCAN,
+  notifySystemdReady: RUNTIME_CONTRACT,
+  SystemdNotifyOutcome: RUNTIME_CONTRACT,
   applicationStateRoot: null,
   RELEASE_STATE_ROOT_ENV: RUNTIME_CONTRACT,
 };
@@ -305,7 +317,8 @@ export const CORE_SUBPATHS: PublicList = {
   './darwin-native-packaging': null,
   './vendored-archives': null,
   './batch-land': null,
-  './pm2-predecessor-maintenance': null,
+  './app': null,
+  './cli': null,
   './runtime': null,
   './release': null,
   './quality': null,

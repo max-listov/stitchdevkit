@@ -5,7 +5,7 @@ import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { defineReleaseDeployConfig } from '../src/contract/deploy-config.ts';
 import { createReleaseLayout } from '../src/engine/layout.ts';
 import { ReleaseOptionsSchema } from '../src/engine/options-schema.ts';
-import { releaseDeployConfigOf } from '../src/release/project-command.ts';
+import { releaseDeployConfigOf } from '../src/release/project-declaration.ts';
 import { INSPECTION_COMMANDS } from '../src/runner/runner-inspection-commands.ts';
 import { defineStaticSiteRelease } from '../src/static-site/static-site-release.ts';
 import { TRANSPORT_ARTIFACT_DIRECTORY } from '../src/transports/artifact-channel.ts';
@@ -138,7 +138,7 @@ test('the declaration of a site hands its retired addresses to the deploy config
       retiredAddresses: ['/pricing'],
       verification: { domain: 'landing.invalid', pages: ['/'] },
     },
-    project: { branch: 'main', sshHost: 'node', runtimeRoot: '/srv/landing' },
+    project: { branch: 'main' },
   });
   expect(
     releaseDeployConfigOf({ staticSiteRelease: release }, '/work/landing').siteAddresses,

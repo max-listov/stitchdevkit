@@ -42,6 +42,11 @@ export const BACKLOG_STAGES: readonly BacklogStage[] = [
  * one identifier every tool already reads.
  */
 const TASK_NAME = /^\d{4}-\d{2}-\d{2}-[^/:\s]+\.md$/;
+
+/** Whether `name` is a task's name: its date, then its words (`2026-11-24-result.md`). */
+export function isTaskFileName(name: string): boolean {
+  return TASK_NAME.test(name);
+}
 const STAGE_SEGMENT = new RegExp(`(?:^|/)(?:${BACKLOG_STAGES.join('|')})/`);
 
 /**

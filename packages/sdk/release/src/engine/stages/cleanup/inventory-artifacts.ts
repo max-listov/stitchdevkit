@@ -1,9 +1,6 @@
-import { readdir, readFile, readlink } from 'node:fs/promises';
+import { readFile, readlink } from 'node:fs/promises';
 import path from 'node:path';
-import { z } from 'zod';
-import { isMissing } from '../../../../../src/fs-presence.ts';
 import { canonicalDigest, lstatOrNull, presenceOf } from '../../../../../src/index.ts';
-import { Pm2TemporaryAttemptReferenceSchema } from '../../../process/pm2-temporary-reconciliation-contract.ts';
 import type { RetentionArtifact } from '../../../release/capacity-retention-contract.ts';
 import { ReleaseInvocationPointerSchema } from '../../attempt.ts';
 import { BUILD_CACHE_ENTRIES_FILE } from '../../build-cache-transfer.ts';
@@ -110,39 +107,6 @@ export async function inventoryOwnedCaches(
   return artifacts;
 }
 
-const ReconciledAttemptsSchema = z.looseObject({
-  attempts: z.array(Pm2TemporaryAttemptReferenceSchema),
-});
-
-/**
- * The attempt files the reconciliation receipts beside them were proved from, or `null` when a
- * receipt cannot be read. The temporary PM2 history re-proves each receipt from these bytes, so
- * losing one to the TTL would turn every later history read into an answer of `unavailable`.
- */
-export async function attemptsNamedByReconciliations(
-  attemptsRoot: string,
-): Promise<ReadonlySet<string> | null> {
-  const root = path.join(path.dirname(attemptsRoot), 'pm2-temporary-reconciliations');
-  const named = new Set<string>();
-  try {
-    const entries = await readdir(root).catch((error: unknown) => {
-      if (isMissing(error)) return [];
-      throw error;
-    });
-    for (const entry of entries.filter((name) => name.endsWith('.json'))) {
-      const receipt = ReconciledAttemptsSchema.parse(
-        JSON.parse(await readFile(path.join(root, entry), 'utf8')),
-      );
-      for (const { sha, attemptId } of receipt.attempts)
-        named.add(`${sha}-${attemptId}.json`);
-    }
-    return named;
-  } catch (cause) {
-    console.error(`cleanup-reconciliation-unreadable: ${root}`, cause);
-    return null;
-  }
-}
-
 /**
  * The unresolved-invocation pin of one evidence file.
  *
@@ -155,11 +119,8 @@ async function evidencePins(
   invocationPointers: boolean,
   target: string,
   name: string,
-  reconciled: ReadonlySet<string> | null,
 ): Promise<RetentionArtifact['pins']> {
   if (!name.endsWith('.json')) return [];
-  if (!invocationPointers && (reconciled === null || reconciled.has(name)))
-    return ['unresolved-invocation'];
   const read = await presenceOf(() => readFile(target, 'utf8'));
   if (read.status === 'absent') return [];
   if (read.status === 'unavailable') {
@@ -191,7 +152,6 @@ export async function inventoryEvidence(run: CleanupRun): Promise<RetentionArtif
       60 *
       60 *
       1_000;
-  const reconciled = await attemptsNamedByReconciliations(layout.attemptsRoot);
   const artifacts: RetentionArtifact[] = [];
   for (const evidenceRoot of [layout.attemptsRoot, layout.invocationsRoot]) {
     const invocationPointers = evidenceRoot === layout.invocationsRoot;
@@ -218,7 +178,7 @@ export async function inventoryEvidence(run: CleanupRun): Promise<RetentionArtif
              */
             ...(invocationPointers ? {} : { ownBookkeeping: run.liveStageLogs }),
             pinsFor: (target, name) =>
-              evidencePins(run, invocationPointers, target, name, reconciled),
+              evidencePins(run, invocationPointers, target, name),
           }),
         (found) => summarizeOwnedInventoryArtifacts(run, found),
       )),

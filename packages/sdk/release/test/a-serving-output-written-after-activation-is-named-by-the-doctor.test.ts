@@ -2,9 +2,9 @@ import { expect, test } from 'bun:test';
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
-import { defineReleaseProject } from '../src/contract/project.ts';
 import { outputsWrittenAfterActivation } from '../src/host-apps/output-writes.ts';
 import { createRuntimeGeneration } from '../src/runtime/generation.ts';
+import { boundReleaseProject } from './fixtures/bound-release-project.ts';
 import { portableProject } from './fixtures/portable-project.ts';
 
 const tempRoot = temporaryRoots();
@@ -23,7 +23,7 @@ const nextTick = () =>
 async function servingRelease(runtimeStatePaths: string[]) {
   const root = await tempRoot('output-written-after-activation-');
   const releaseRoot = path.join(root, 'releases', sha);
-  const project = defineReleaseProject({
+  const project = boundReleaseProject({
     ...portableProject,
     processes: portableProject.processes.map((process) =>
       process.name === 'example-web' ? { ...process, runtimeStatePaths } : process,

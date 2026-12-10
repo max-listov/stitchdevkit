@@ -55,12 +55,11 @@ async function stagedProfile(root: string, platform: NodeJS.Platform = 'linux') 
   await mkdir(path.dirname(paths.profileFile), { recursive: true });
   const profile = HostAppsProfileSchema.parse({
     schema: 'host-apps-profile/v1',
-    mode: 'pm2',
+    mode: 'systemd',
     nodeId: 'fixture-node',
     environment: 'development',
     stateRoot: paths.stateRoot,
     observableWorktreeRoots: ['/owned/tree'],
-    pm2Command: '/owned/pm2',
     surfaceUpdateSource: { kind: 'local', root: '/owned/origin' },
   });
   await writeFileExactMode(paths.profileFile, `${JSON.stringify(profile)}\n`, {

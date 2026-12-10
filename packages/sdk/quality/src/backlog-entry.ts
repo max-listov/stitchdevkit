@@ -27,8 +27,8 @@ export {
   evaluateBacklogRatchet,
   measureBacklogDebt,
 } from './backlog-ratchet.ts';
+export { appendParticipant } from './document-participants.ts';
 export {
-  appendParticipant,
   declaredHeaderOrder,
   documentStamp,
   type StampableField,

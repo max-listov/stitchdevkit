@@ -7,26 +7,18 @@ import path from 'node:path';
  * The packed suite, whose templates a consumer adopts from ride inside it. Repository machinery (the
  * packer, the gates, the readiness script) is deliberately outside: tooling work must never
  * demand a version it does not change for anyone downstream. The release-readiness gate asks
- * git whether these paths moved past their version, and the publication-privacy scan reads
- * them as part of the surface a reader may see, so the two cannot disagree about what ships.
+ * git whether these paths moved past their version. The publication-privacy scan keeps no list of
+ * its own: it reads every file Git lists and the packed archive itself.
  */
-export const SHIPPING_PATHS: readonly string[] = ['packages'];
+/**
+ * Sources a release builds into assets beside the package: the node's traffic switch ships as a
+ * signed binary per architecture, so a change to it is a change a node receives.
+ */
+export const RELEASE_ASSET_SOURCE_PATHS: readonly string[] = ['traffic-switch'];
 
-/** Repository files a reader sees without receiving them in the suite. */
-export const REPOSITORY_READABLE_PATHS: readonly string[] = [
-  'scripts',
-  'test',
-  'docs',
-  'examples',
-  'contrib',
-  'README.md',
-  'CLAUDE.md',
-  'AGENTS.md',
-  'CONTRIBUTING.md',
-  'SECURITY.md',
-  'LICENSE',
-  'THIRD_PARTY_NOTICES.txt',
-  'llms.txt',
+export const SHIPPING_PATHS: readonly string[] = [
+  'packages',
+  ...RELEASE_ASSET_SOURCE_PATHS,
 ];
 
 const PACKAGE_DIRECTORY = 'packages/sdk';

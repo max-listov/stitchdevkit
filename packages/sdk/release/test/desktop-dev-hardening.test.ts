@@ -11,7 +11,6 @@ import {
   findSocketListener,
   inspectBuildActivity,
   parseSocketListenerFromLsof,
-  persistPm2Dump,
   readLogTail,
   stageBundleBuild,
 } from '../src/desktop-dev/index.ts';
@@ -19,20 +18,17 @@ import {
 const tempRoot = temporaryRoots();
 
 describe('desktop-dev exact modes, idempotent close, codesign order, and socket canonicalization', () => {
-  test('events, DevLogWriter, and persistPm2Dump enforce exact modes under umask 0o777 and clean up temp files on error', async () => {
+  test('events and DevLogWriter enforce exact modes under umask 0o777 and double close is idempotent', async () => {
     const root = await tempRoot('desktop-dev-umask-');
     const desktopDevIndex = path.resolve(import.meta.dir, '../src/desktop-dev/index.ts');
     const probeScript = path.join(root, 'umask-probe.ts');
     const eventsDir = path.join(root, 'nested', 'events');
     const logFile = path.join(root, 'nested-logs', 'sub', 'dev.log');
-    const dumpFile = path.join(root, 'pm2', 'dump.pm2');
-    await mkdir(path.dirname(dumpFile), { recursive: true });
-    await writeFile(dumpFile, JSON.stringify([{ name: 'other', status: 'online' }]));
 
     await writeFile(
       probeScript,
       [
-        `import { createDevEventJournal, DevLogWriter, persistPm2Dump } from ${JSON.stringify(desktopDevIndex)};`,
+        `import { createDevEventJournal, DevLogWriter } from ${JSON.stringify(desktopDevIndex)};`,
         'process.umask(0o777);',
         `const journal = createDevEventJournal(${JSON.stringify(eventsDir)}, { now: () => new Date('2026-06-15T12:00:00.000Z') });`,
         `journal.record({ type: 'service_started', lineageId: 'dev:stack', attemptId: 'a1', attemptOrdinal: 0, recovery: 'none', stage: 'owner', code: 'DEV_STACK_STARTED' });`,
@@ -41,7 +37,6 @@ describe('desktop-dev exact modes, idempotent close, codesign order, and socket 
         `writer.write('triggers-rotation\\n');`,
         'writer.close();',
         'writer.close();',
-        `await persistPm2Dump([{ name: 'studio-dev', pid: 42, pm2_env: { status: 'online', PATH: '/usr/bin' } }], { dumpFile: ${JSON.stringify(dumpFile)}, names: ['studio-dev'] });`,
       ].join('\n'),
     );
 
@@ -60,8 +55,6 @@ describe('desktop-dev exact modes, idempotent close, codesign order, and socket 
     expect(
       (await stat(path.join(path.dirname(logFile), gzArchives[0] ?? ''))).mode & 0o777,
     ).toBe(0o600);
-    expect((await stat(dumpFile)).mode & 0o777).toBe(0o600);
-    expect((await stat(`${dumpFile}.devkit-backup`)).mode & 0o777).toBe(0o600);
 
     // Double close() in-process is idempotent and never throws EBADF.
     const directLog = path.join(root, 'direct.log');
@@ -69,61 +62,6 @@ describe('desktop-dev exact modes, idempotent close, codesign order, and socket 
     directWriter.write('hello\n');
     directWriter.close();
     expect(() => directWriter.close()).not.toThrow();
-
-    // Under normal umask 0o022, persistPm2Dump still creates backupFile at 0o600 even when dumpFile was 0o644.
-    const umask022Dump = path.join(root, 'pm2-022', 'dump.pm2');
-    await mkdir(path.dirname(umask022Dump), { recursive: true });
-    await writeFile(umask022Dump, JSON.stringify([{ name: 'other', status: 'online' }]));
-    await chmod(umask022Dump, 0o644);
-    expect((await stat(umask022Dump)).mode & 0o777).toBe(0o644);
-    const probe022Script = path.join(root, 'umask-022-probe.ts');
-    await writeFile(
-      probe022Script,
-      [
-        `import { persistPm2Dump } from ${JSON.stringify(desktopDevIndex)};`,
-        'process.umask(0o022);',
-        `await persistPm2Dump([{ name: 'studio-dev', pid: 42, pm2_env: { status: 'online', PATH: '/usr/bin' } }], { dumpFile: ${JSON.stringify(umask022Dump)}, names: ['studio-dev'] });`,
-      ].join('\n'),
-    );
-    const outcome022 = await runProcess([process.execPath, probe022Script], root);
-    expect(outcome022.exitCode, outcome022.stderr).toBe(0);
-    expect((await stat(umask022Dump)).mode & 0o777).toBe(0o600);
-    expect((await stat(`${umask022Dump}.devkit-backup`)).mode & 0o777).toBe(0o600);
-
-    // persistPm2Dump cleans up its temporary file when the final rename fails.
-    const badDumpDir = path.join(root, 'bad-pm2');
-    const failingDump = path.join(badDumpDir, 'dump.pm2');
-    await mkdir(badDumpDir, { recursive: true });
-    const observedRename: { tempPath: string | null; tempMode: number | null } = {
-      tempPath: null,
-      tempMode: null,
-    };
-    await expect(
-      persistPm2Dump(
-        [
-          {
-            name: 'studio-dev',
-            pid: 42,
-            pm2_env: { status: 'online', PATH: '/usr/bin' },
-          },
-        ],
-        {
-          dumpFile: failingDump,
-          names: ['studio-dev'],
-          rename: async (from) => {
-            observedRename.tempPath = from;
-            observedRename.tempMode = (await stat(from)).mode & 0o777;
-            throw Object.assign(new Error('EXDEV: cross-device link not permitted'), {
-              code: 'EXDEV',
-            });
-          },
-        },
-      ),
-    ).rejects.toThrow('EXDEV');
-    expect(observedRename.tempPath).not.toBeNull();
-    expect(observedRename.tempMode).toBe(0o600);
-    const leftover = (await readdir(badDumpDir)).filter((name) => name.endsWith('.tmp'));
-    expect(leftover).toEqual([]);
   });
 
   test('stageBundleBuild signs copied extraBinaries inside-out without entitlements when signingIdentity is not ad-hoc', async () => {
@@ -154,9 +92,9 @@ describe('desktop-dev exact modes, idempotent close, codesign order, and socket 
       ],
       restartGate: { sealDirectory: path.join(root, 'seals') },
       manager: {
-        kind: 'pm2',
-        name: 'studio-dev',
-        configFile: path.join(root, 'ecosystem.config.cjs'),
+        kind: 'launchd',
+        label: 'com.example.studio.dev',
+        plistPath: path.join(root, 'com.example.studio.dev.plist'),
       },
     };
 

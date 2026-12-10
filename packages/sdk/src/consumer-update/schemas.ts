@@ -9,6 +9,10 @@ import { GitShaSchema, Sha256HexSchema } from '../wire-primitives.ts';
 import { ConsumerAlignmentSchema } from './alignment.ts';
 import { GateAttestationStateSchema } from './gate-attestation-state.ts';
 import {
+  type ConsumerMechanicalMigration,
+  ConsumerMechanicalMigrationSchema,
+} from './mechanical-migrations-schema.ts';
+import {
   ConsumerPassportMigrationSchema,
   ConsumerVocabularyDeclarationSchema,
 } from './passport-migration-record.ts';
@@ -80,6 +84,8 @@ export const ConsumerUpdatePlanSchema = z.object({
   passport: ConsumerPassportMigrationSchema.nullable().default(null),
   /** The vocabulary the suite requires the passport to declare, and whether the update declared it. */
   vocabulary: ConsumerVocabularyDeclarationSchema.nullable().default(null),
+  /** Planned mechanical consumer migrations previewed during planning. */
+  mechanicalMigrations: z.array(ConsumerMechanicalMigrationSchema).default([]),
   /** Digests of the previous release that a project may still pin, each with what replaces it. */
   previousPins: z.array(
     z.strictObject({ from: z.string().min(1), to: z.string().min(1).nullable() }),
@@ -175,6 +181,8 @@ export const ConsumerUpdateResultSchema = z.object({
   passport: ConsumerPassportMigrationSchema.optional(),
   /** Absent from a result whose passport owes the suite no vocabulary. */
   vocabulary: ConsumerVocabularyDeclarationSchema.optional(),
+  /** Mechanical consumer migrations planned (dry-run), applied, or warned during the update. */
+  appliedMigrations: z.array(ConsumerMechanicalMigrationSchema).default([]),
 });
 export type ConsumerUpdateResult = z.infer<typeof ConsumerUpdateResultSchema>;
 
@@ -238,6 +246,7 @@ export function consumerUpdateResult(
     path.join(root, 'bun.lock'),
   ),
   historicalReferences: readonly HistoricalReference[] = [],
+  appliedMigrations: readonly ConsumerMechanicalMigration[] = plan.mechanicalMigrations,
 ): ConsumerUpdateResult {
   return ConsumerUpdateResultSchema.parse({
     schemaVersion: 3,
@@ -248,6 +257,7 @@ export function consumerUpdateResult(
     alignment: plan.alignment,
     ...(plan.passport ? { passport: plan.passport } : {}),
     ...(plan.vocabulary ? { vocabulary: plan.vocabulary } : {}),
+    appliedMigrations,
     previous: plan.previousIdentity,
     next: plan.nextIdentity,
     changed: {

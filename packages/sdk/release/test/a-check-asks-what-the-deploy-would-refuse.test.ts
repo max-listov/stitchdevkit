@@ -5,9 +5,9 @@ import { git } from '../../../../test/fixtures/git.ts';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { createCommandMigrationAdapter } from '../src/adapters/command-migrations.ts';
 import { defineReleaseDeployConfig } from '../src/contract/deploy-config.ts';
-import { defineReleaseProject } from '../src/contract/project.ts';
 import { ProductionRuntimeManifestDeclarationSchema } from '../src/contract/runtime-manifest.ts';
 import { runPreDeployChecks } from '../src/runner/pre-deploy-check.ts';
+import { boundReleaseProject } from './fixtures/bound-release-project.ts';
 import { portableProject } from './fixtures/portable-project.ts';
 
 const tempRoot = temporaryRoots();
@@ -196,50 +196,6 @@ test('a named version whose delivery changed since its tag warns offline when su
   );
 });
 
-/*
- * A process that declares no stop window is killed 1.6 s after its signal, and the journal reads the
- * kill as an abnormal exit. The check says so for each such process and lets the release go on.
- */
-test('a PM2 process without a stop window is named with the default it will get, and one that declares it is not', async () => {
-  const baseConfig = await project("console.log('runner');\n");
-  const config = {
-    ...baseConfig,
-    project: {
-      ...baseConfig.project,
-      processes: baseConfig.project.processes.map((proc) => ({
-        ...proc,
-        runtimeStatePaths: proc.outputs.includes('services/web/.next')
-          ? [...proc.runtimeStatePaths, 'services/web/.next/server/route-cache']
-          : proc.runtimeStatePaths,
-      })),
-    },
-  };
-  const warned: string[] = [];
-  await expect(runPreDeployChecks(config, (line) => warned.push(line))).rejects.toThrow(
-    'Migration compatibility is unknown',
-  );
-  expect(warned.filter((line) => line.startsWith('⚠'))).toEqual([
-    '⚠ example-api declares no stopTimeoutMs: PM2 kills it 1600 ms after the stop signal; declare the window it needs to drain',
-    '⚠ example-web declares no stopTimeoutMs: PM2 kills it 1600 ms after the stop signal; declare the window it needs to drain',
-  ]);
-  /* The control: the processes that state their window are not named. */
-  const declared: string[] = [];
-  const stated = {
-    ...config,
-    project: {
-      ...config.project,
-      processes: config.project.processes.map((process) => ({
-        ...process,
-        stopTimeoutMs: 100_000,
-      })),
-    },
-  };
-  await expect(runPreDeployChecks(stated, (line) => declared.push(line))).rejects.toThrow(
-    'Migration compatibility is unknown',
-  );
-  expect(declared.filter((line) => line.startsWith('⚠'))).toEqual([]);
-});
-
 test('a runtime-manifest project without productRelease warns unless productReleaseNotApplicable is declared, and non-package.json application manifests are refused', async () => {
   const base = await project("console.log('runner');\n");
   const root = base.projectRoot;
@@ -267,9 +223,9 @@ test('a runtime-manifest project without productRelease warns unless productRele
     },
     targets: [
       {
-        kind: 'pm2',
+        kind: 'systemd',
         id: 'api',
-        processName: 'example-api',
+        unit: 'example-api.service',
         lifecycle: 'continuous',
         criticality: 'critical',
         probes: [],
@@ -328,7 +284,7 @@ test('a runtime-manifest project without productRelease warns unless productRele
 
   /* Declaring both productRelease and productReleaseNotApplicable is refused. */
   expect(() =>
-    defineReleaseProject({
+    boundReleaseProject({
       ...base.project,
       productReleaseNotApplicable: 'Contradiction',
     }),
@@ -336,7 +292,7 @@ test('a runtime-manifest project without productRelease warns unless productRele
 
   /* Non-package.json application manifests are refused at declaration time. */
   expect(() =>
-    defineReleaseProject({
+    boundReleaseProject({
       ...base.project,
       productRelease: base.project.productRelease
         ? {

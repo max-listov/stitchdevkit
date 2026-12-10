@@ -11,7 +11,8 @@ import { installedConsumerUpdateControllerFile } from '../src/consumer-update/co
 import { hostAppsPlatformPaths } from '../src/host-apps/paths.ts';
 import { readNodeUpdateStatus } from '../src/node/update/status.ts';
 import { runNodeUpdate } from '../src/node/update/update.ts';
-import { configured, nodeUpdateTest, verified } from './fixtures/node-update-node.ts';
+import { nodeUpdateTest } from './fixtures/node-update-native-gate.ts';
+import { configured, verified } from './fixtures/node-update-node.ts';
 
 /*
  * The node records the program that runs a consumer update, with its digest, and refuses a program

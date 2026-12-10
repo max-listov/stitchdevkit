@@ -9,12 +9,12 @@ import {
 } from '../../../src/index.ts';
 import { isStrictlyInside } from '../artifact/project-containment.ts';
 import {
-  fetchRetiredDeploymentArtifactManifest,
   type RetiredDeploymentHandoff,
   type RetiredHandoffLocalLocation,
   readRetiredDeploymentHandoff,
   verifyRetiredDeploymentHandoff,
 } from '../deployment/retired-handoff.ts';
+import { fetchRetiredDeploymentArtifactManifest } from '../deployment/retired-handoff-manifest.ts';
 import { deriveArtifactManifestRelativePath } from '../deployment/retired-manifest.ts';
 import { combineTimeoutSignal, raceWithAbortSignal } from './abort.ts';
 import { defineReleaseArtifactChannel, type ReleaseArtifactChannel } from './contract.ts';

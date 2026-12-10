@@ -11,7 +11,6 @@ import {
 import { NodePlaneManifestSchema } from '../node/read/plane-manifest.ts';
 import { NodeEngineFreshnessSchema } from '../node/update/engine-freshness.ts';
 import { ProductReleaseSchema } from '../product/product-release-contract.ts';
-import { HostAppsPm2ObservationSummarySchema } from './pm2/observation.ts';
 import { HostAppPresentationSchema } from './presentation-contract.ts';
 import { HostAppProcessInstanceSchema } from './process-instance.ts';
 
@@ -102,6 +101,19 @@ const HostAppStateSchema = z.enum([
   /** The manager holds the process and it does not run: stopped on purpose or on demand. */
   'stopped',
   'failed',
+  /**
+   * The process keeps failing and its manager keeps restarting it: it has been restarted
+   * `CRASH_LOOP_RESTARTS` times or more and is waiting for the next, or its restart delay has
+   * reached the ceiling of its backoff. A role in this state is not serving, whatever it did in
+   * the moments between two failures. New in `host-apps-snapshot/v3`; a `v2` reader reads it as
+   * `failed` (`hostAppsSnapshotV2`).
+   */
+  'crash-looping',
+  /**
+   * A scheduled role between its runs: its timer is armed and its last run did not fail. New in
+   * `host-apps-snapshot/v3`; a `v2` reader reads it as `running`.
+   */
+  'scheduled',
   'observer-unknown',
   'retired',
   'unexpected',
@@ -126,7 +138,7 @@ const HostMetricEvidenceSchema = z.strictObject({
     'observer-failed',
     'unsupported',
   ]),
-  source: z.enum(['systemd-cgroup', 'pm2-process', 'none']),
+  source: z.enum(['systemd-cgroup', 'none']),
   capturedAt: UtcInstantSchema,
   sampleWindowMs: z.number().positive().max(10_000).nullable(),
 });
@@ -159,6 +171,60 @@ const HostAppMetricEvidenceSchema = z
     memoryLimitBytes: UnmeasuredMetricEvidence,
     tasksCurrent: UnmeasuredMetricEvidence,
   });
+
+/**
+ * A scheduled role's timer and runs, as the row of its service carries them. The last run is what
+ * systemd recorded as it ended (`ExecStopPost=`), so it outlives the next run's start.
+ */
+export const HostAppScheduleSchema = z.strictObject({
+  timer: z.string().min(1),
+  /** The timer is loaded and active: systemd will start the role at `nextRunAt`. */
+  armed: z.boolean(),
+  nextRunAt: UtcInstantSchema.nullable(),
+  /** A run is going now: started after the last one ended. */
+  running: z.boolean(),
+  lastRun: z
+    .strictObject({
+      invocationId: z.string().regex(/^[0-9a-f]{32}$/),
+      startedAt: UtcInstantSchema.nullable(),
+      finishedAt: UtcInstantSchema,
+      durationMs: z.number().int().nonnegative().nullable(),
+      /** systemd's `$SERVICE_RESULT`: `success`, `exit-code`, `timeout`, `signal`, … */
+      result: z.string().min(1),
+      /** `$EXIT_CODE` and `$EXIT_STATUS`: `exited`/`7`, `killed`/`TERM`, … */
+      exitCode: z.string(),
+      exitStatus: z.string(),
+    })
+    .nullable(),
+});
+export type HostAppSchedule = z.infer<typeof HostAppScheduleSchema>;
+
+/**
+ * Where the node sends the traffic of a row's routes: through its traffic switch, with the port of
+ * the role's two each route is on and whether a target it left still drains; straight to the
+ * process; or that it cannot say, and why. New in `host-apps-snapshot/v3`.
+ */
+export const HostAppTrafficSchema = z.discriminatedUnion('via', [
+  z.strictObject({
+    via: z.literal('switch'),
+    routes: z.array(
+      z.strictObject({
+        route: z.string().min(1),
+        service: z.string().min(1),
+        /** `canonical`/`standby`: the role's own ports; `foreign`: another address; `absent`: the switch holds no service. */
+        slot: z.enum(['canonical', 'standby', 'foreign', 'absent']),
+        target: z.string().min(1).nullable(),
+        draining: z.boolean(),
+      }),
+    ),
+  }),
+  z.strictObject({ via: z.literal('direct') }),
+  z.strictObject({
+    via: z.literal('unavailable'),
+    reason: z.string().min(1),
+    detail: z.string().min(1),
+  }),
+]);
 
 export const HostAppRowSchema = z.strictObject({
   productRelease: ProductReleaseSchema.optional(),
@@ -204,13 +270,22 @@ export const HostAppRowSchema = z.strictObject({
     })
     .nullable()
     .optional(),
-  /** Supervisor read status and bounded diagnostics, independent of declared binding. */
-  observation: HostAppsPm2ObservationSummarySchema.optional(),
   unit: z.string().nullable(),
   instance: HostAppProcessInstanceSchema.optional(),
   pid: NullableMetricSchema,
   uptimeMs: NullableMetricSchema,
   restarts: NullableMetricSchema,
+  /**
+   * How long systemd waits before it restarts this unit next (`RestartUSecNext`). It grows with
+   * each restart of a failing unit, so beside `restarts` it says whether the unit is being retried
+   * every few seconds or once a minute. Null where the supervisor has no such delay and in
+   * snapshots written before the field.
+   */
+  nextRestartDelayMs: NullableMetricSchema.optional(),
+  /** A scheduled role's timer and runs. New in `host-apps-snapshot/v3`. */
+  schedule: HostAppScheduleSchema.optional(),
+  /** Where the node sends the row's routes; absent for a row no route serves and where nobody read the switch. */
+  traffic: HostAppTrafficSchema.optional(),
   cpuUsageNSec: NullableExactNumericCounterSchema,
   cpuUsageNSecExact: z
     .string()
@@ -227,13 +302,23 @@ export const HostAppRowSchema = z.strictObject({
   memoryLimitBytes: NullableMetricSchema,
   tasksCurrent: NullableMetricSchema,
   metricEvidence: HostAppMetricEvidenceSchema,
-  /** `static`: files the node serves; the row says which release the deployment's link names. */
-  contract: z.enum(['operator-v1', 'pm2', 'static', 'unsupported']),
+  /** `static`: files the node serves; unknown legacy contract values read back as `unsupported`. */
+  contract: z.enum(['operator-v1', 'static', 'unsupported']).or(
+    z
+      .string()
+      .min(1)
+      .transform((): 'unsupported' => 'unsupported'),
+  ),
   application: ManagedApplicationRuntimeProjectionSchema.optional(),
 });
 
+/**
+ * The node's picture of its applications. `v3` adds `nextRestartDelayMs`, `schedule` and `traffic` to a row
+ * and the `crash-looping` and `scheduled` states; a reader that does not ask for `v3` is answered in `v2`
+ * (`snapshot-v2.ts`), for one release.
+ */
 export const HostAppsSnapshotSchema = z.strictObject({
-  schema: z.literal('host-apps-snapshot/v2'),
+  schema: z.literal('host-apps-snapshot/v3'),
   /**
    * Who this machine is, read from its own identity file. Additive and
    * nullable so retained snapshots — written before a node knew its own

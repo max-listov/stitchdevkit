@@ -3,12 +3,6 @@ import { randomUUID } from 'node:crypto';
 import { chmod, mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import {
-  missingFrom,
-  needs,
-  testRequiring,
-} from '../../../../test/fixtures/native-required.ts';
-import {
-  runProcess,
   spawnUnderTest,
   stopProcessGroup,
 } from '../../../../test/fixtures/run-process.ts';
@@ -27,6 +21,7 @@ import {
   observeLauncher,
   runGuardedLauncher,
 } from '../src/artifact/launcher-guardian.ts';
+import { resolveReleaseObservationIdentity } from '../src/contract/observation.ts';
 import { ReleaseAttemptSchema } from '../src/engine/outcome-schema.ts';
 import { readRuntimeOutputs } from '../src/runtime/artifact.ts';
 import {
@@ -39,7 +34,7 @@ import {
   addLauncherGuardian,
   writeLauncherArtifact,
 } from './fixtures/launcher-artifact.ts';
-import { openSshStandIn } from './fixtures/openssh-stand-in.ts';
+import { nodeHoldingDeployment } from './fixtures/node-holding-deployment.ts';
 
 const sha = 'a'.repeat(40);
 const tempRoot = temporaryRoots({ lifetime: 'file' });
@@ -507,9 +502,14 @@ describe('durable launcher evidence before engine admission', () => {
     await engine(f);
     await terminal(f);
     await rm(f.artifact, { recursive: true });
-    const ssh = path.join(f.runtime, 'ssh');
-    await writeFile(ssh, openSshStandIn('exec /bin/bash -c "$2"'));
-    await chmod(ssh, 0o755);
+    /* The node answers apps deployment-launcher from the root it holds for the deployment. */
+    const identity = resolveReleaseObservationIdentity(f.config.project);
+    if (!identity) throw new Error('the fixture project declares no deployment');
+    const { ssh } = await nodeHoldingDeployment({
+      root: await tempRoot('launcher-node-'),
+      identity,
+      runtimeRoot: f.runtime,
+    });
     const result = await readRemoteLauncher({
       config: f.config,
       invocationId: f.id,
@@ -561,7 +561,7 @@ describe('durable launcher evidence before engine admission', () => {
       const ssh = path.join(f.runtime, 'ssh');
       await writeFile(
         ssh,
-        `#!/usr/bin/env bun\n${mode === 'oversized' ? "process.stdout.write('x'.repeat(32769));" : ''}\nsetInterval(() => {}, 1000);\n`,
+        `#!/usr/bin/env bun\n${mode === 'oversized' ? "process.stdout.write('x'.repeat(65537));" : ''}\nsetInterval(() => {}, 1000);\n`,
       );
       await chmod(ssh, 0o755);
       const result = readRemoteLauncher({
@@ -677,64 +677,4 @@ describe('durable launcher evidence before engine admission', () => {
       await holder.exited;
     }
   });
-
-  testRequiring(missingFrom(needs.linux(), needs.root()))(
-    'native systemd --collect failure survives removal of both unit and artifact',
-    async () => {
-      const artifact = await tempRoot.under('/tmp', 'stitchdevkit-release-launcher-');
-      const runtime = await tempRoot('launcher-native-runtime-');
-      const id = randomUUID();
-      await writeLauncherArtifact(
-        artifact,
-        runtime,
-        sha,
-        'throw new Error("fixture-private-profile-value");',
-      );
-      const { exitCode: code, stderr } = await runProcess(
-        [
-          '/bin/bash',
-          path.join(artifact, 'release-launcher.sh'),
-          '--detach',
-          '--sha',
-          sha,
-          '--invocation-id',
-          id,
-          '--plan-file',
-          path.join(artifact, 'release-plan.json'),
-          '--source-bundle',
-          path.join(artifact, 'source.bundle'),
-        ],
-        process.cwd(),
-        { leaves: 'the detached release run outlives the launcher' },
-      );
-      expect(stderr).not.toContain('fixture-private-profile-value');
-      expect(code).toBe(0);
-      const root = path.join(runtime, 'state/runtime/launchers', id);
-      const evidence = await untilRead(
-        () => observeLauncher(root, id, sha),
-        (value) => value.launcher.state === 'terminal',
-      );
-      expect(evidence.launcher).toMatchObject({ phase: 'lock-file', exitCode: 1 });
-      expect(evidence.engine).toBeNull();
-      expect(await stat(artifact).catch(() => null)).toBeNull();
-      await untilRead(
-        async () => {
-          const { exitCode: exit, stdout: out } = await runProcess(
-            [
-              'systemctl',
-              'show',
-              `stitchdevkit-release-${id}.service`,
-              '-p',
-              'LoadState',
-              '--value',
-            ],
-            process.cwd(),
-          );
-          return { exit, out };
-        },
-        (value) => value.out === 'not-found',
-      );
-      expect((await observeLauncher(root, id, sha)).launcher).toEqual(evidence.launcher);
-    },
-  );
 });

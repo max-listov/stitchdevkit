@@ -6,8 +6,8 @@ import {
   defineReleaseDeployConfig,
   type ReleaseDeployConfig,
 } from '../src/contract/deploy-config.ts';
-import { defineReleaseProject } from '../src/contract/project.ts';
 import { runStageCommand, STAGE_COMMAND_CEILING_MS } from '../src/engine/command.ts';
+import { boundReleaseProject } from './fixtures/bound-release-project.ts';
 import { createReleaseFixture } from './project-fixture.ts';
 
 const packageNames = ['dist', 'quality', 'release'];
@@ -300,7 +300,7 @@ export async function createSuiteAdoptionFixture(
     fixture.publisherRoot,
     'test: adopt suite N plus backend change',
   );
-  const project = defineReleaseProject({
+  const project = boundReleaseProject({
     ...fixture.project,
     processes: fixture.project.processes.map((process) => ({
       ...process,

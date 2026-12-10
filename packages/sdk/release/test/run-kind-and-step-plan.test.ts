@@ -15,8 +15,9 @@ import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { parseRunArguments } from '../src/node/run-place-args.ts';
 import { NODE_RUN_ENVELOPE_FILE } from '../src/node/run-policy.ts';
 import { readRunStepPlan, runStepPlanInNodePlace } from '../src/node/run-step-plan.ts';
-import { admitRun, runAdmissionsFile } from '../src/run/admission.ts';
+import { admitRun } from '../src/run/admission.ts';
 import { enterRunQueue, runQueueFile } from '../src/run/admission-queue.ts';
+import { runAdmissionsFile } from '../src/run/admission-registry.ts';
 import { baseProfile, stagedProfile } from './fixtures/node-profile-file.ts';
 import { probeWhere } from './fixtures/process-owner-probe.ts';
 
@@ -623,6 +624,7 @@ describe('typed run kinds, declarative step plans and progress summaries', () =>
 
     /* Direct public openRunProgress works identically for project scripts. */
     const direct = await openRunProgress({
+      environment: {},
       kind: 'test',
       label: 'direct-test',
       project: 'sample-app',

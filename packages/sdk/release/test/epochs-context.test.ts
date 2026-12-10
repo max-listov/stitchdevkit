@@ -22,7 +22,7 @@ describe('epoch context', () => {
   test('is the window from the last slice with new signatures flagged and no raw line in it', async () => {
     const { node, project, environment } = await stage();
     await appendFile(
-      node.file('api-error.log'),
+      node.file('api-out.log'),
       [
         '2026-09-25T10:00:00.000Z: Error: cache cold start',
         '2026-10-04T10:00:00.000Z: Error: cache cold start',

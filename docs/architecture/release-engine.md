@@ -4,7 +4,7 @@ description: One-command exact-SHA state machine, immutable outputs and recovery
 type: architecture
 status: active
 created: 2026-08-09
-updated: 2026-12-03 21:58 +08:00
+updated: 2026-12-09 19:54 +04:00
 ---
 
 # Release engine
@@ -84,8 +84,9 @@ state in a closure.
   objects. There is no schema barrel or second composition schema.
 - `contract/project-schema.ts` owns declaration shape, `project-validation.ts` owns semantic and
   host validation, and the small `project.ts` module only composes their public contract.
-- `adapters/pm2-definition.ts`, `pm2-inspection.ts` and `pm2-mutation.ts` own definition building,
-  observation and mutations; `pm2.ts` is the supervisor boundary that orders those operations.
+- `adapters/systemd.ts`, `systemd-activation.ts`, `systemd-observation.ts`, `systemd-recovery.ts`,
+  and `systemd-switch-*.ts` own systemd unit rendering, observation, activation, rollback, and
+  automatic `devkit-switch` traffic-switch handoff; `adapters/static.ts` owns atomic static sites.
 - `transports/transports.ts` chooses the operator mode, `portable-transport.ts` owns portable
   staging/execution, `snapshot.ts` owns isolated dirty capture, `snapshot-tree.ts` owns synthetic
   Git tree/ref mechanics, and `repository.ts` owns committed source identity and bundles.
@@ -153,7 +154,8 @@ rehearsed candidate is built before any migration runs, which is exactly the seq
 declaration rules out.
 
 Component gates declaring `reads: ['database']` run against the prepared database, not during
-artifact preparation. `dependsOn` remains the complete dependency graph across phases. The
+artifact preparation. A gate declaring `reads: ['network']` reaches something outside its tree at
+run time; a green run of such a source gate is never counted for another release of the tree. `dependsOn` remains the complete dependency graph across phases. The
 resolver validates that whole graph before projecting each phase; execution requires successful
 same-candidate evidence for prerequisites outside the current phase. An artifact gate cannot
 depend on an unexecuted database gate. Target gates may depend on verified source-gate evidence.
@@ -1427,18 +1429,16 @@ was published or sent.
 
 ## Moving a deployment off PM2
 
-A release may change the supervisor: the serving release ran under PM2 and this one declares
-systemd. Each adapter looks only at its own manager, so the systemd adapter would start its unit
-beside the PM2 process of the release before it — a bot then polls one token twice, Telegram
-answers the second `getUpdates` with 409 and the release rolls back on its own error signals.
-
-So activation reads the serving release's runtime manifest before the supervisor starts anything,
-and when it declares PM2 targets and this release's supervisor is not PM2, it runs
-`pm2 delete <those process names>` and `pm2 save --force`
-(`engine/stages/supervisor-handoff.ts`). Only the names the serving manifest declares are touched;
-a name PM2 no longer knows is already stopped. The move interrupts service by construction, so a
-`zero-downtime` activation refuses it (`supervisor-handoff-refused`) before any process changes,
-and a live PM2 refusal stops the release as `supervisor-handoff-stop-refused`.
+When a `systemd` release replaces a retained serving manifest that still declares legacy PM2 targets,
+activation runs a one-way migration bridge before starting any systemd unit
+(`engine/stages/supervisor-handoff.ts`, `retirePredecessorPm2Processes`): it reads the serving
+manifest loosely, deletes only the declared legacy PM2 process names (`pm2 delete`), closes
+`PM2_HOME` (`0700`) and dump files (`0600`) around `pm2 save --force`, and skips cleanly whenever no
+legacy PM2 targets exist or `pm2` is not installed on the host. A process PM2 no longer knows is
+treated as already stopped. Because moving off PM2 interrupts service, a `zero-downtime` activation
+refuses it (`supervisor-handoff-refused`) before any process changes, and a live `pm2` error refuses
+with `supervisor-handoff-stop-refused` or `supervisor-handoff-save-refused`. Rolling back into a
+retained legacy PM2 manifest fails closed before mutation with `runtime-target-kind-unsupported`.
 
 ## A rollback returns to the release it left
 
@@ -1472,60 +1472,23 @@ interval is not a substitute.
 
 The stage is not one act. Its operations are recorded individually in
 `processActivation.operations`, carried in `ReleaseCommandResult.activationOperations`,
-printed as the `activate-ops` line and tabled by the watcher:
+printed as the `activate-ops` line and tabled by the watcher.
 
-| | `delete` | `start-reload` |
-|---|---|---|
-| a consumer that exits on signal | 0.59 s | 0.17 s |
-| a consumer that does not | 8.50 s | 0.20 s |
+For `createSystemdSupervisor`, every planned process receives a typed decision (`reconcile`,
+`reload`, or `skip`) comparing the observed live unit binding against the target immutable release.
+A new immutable release changes `WorkingDirectory` and `DEVKIT_RELEASE_*` bindings, so changed units
+are written first together with their binding environment files, followed by one shared
+`systemctl daemon-reload`, wave-ordered stop/start (or `devkit-switch` dual-slot standby handoff /
+`singleInstance` pause), and exact `/proc/<MainPID>` + `systemctl show` readback. Unselected
+unchanged processes receive `skip` and keep their live PID, monotonic start clock, and bindings.
+Stop latency is bounded by each unit's declared `TimeoutStopSec` (`shutdown` budget / `stopTimeoutMs`):
+an application that drains promptly on `SIGTERM` releases its window quickly rather than waiting out
+its full timeout. Their operation sum sits slightly under the stage duration, and the remainder is
+control-plane bookkeeping, never inferred user impact.
 
-Bringing the new release up costs a fifth of a second everywhere. The rest is the previous
-process refusing to exit: pm2 signals it and waits until `kill_timeout` before killing it.
-`kill_timeout` is the process's declared `stopTimeoutMs` (PM2's own 1600 ms when it declares none), so
-the `delete` figure of a process that drains on a signal is bounded by the window it states, and a
-process that states a long window and then ignores the signal costs that whole window.
-That half belongs to the application, and no engine change shortens it — an application
-that closes its server, stops its pollers and drains its pool on `SIGINT` releases the
-window in under a second.
-
-Every process carries a typed decision with the inspected old binding, target binding, selected
-action and reason. A new immutable release changes cwd/executable, so a canonical process still
-gets `reconcile` (`target-binding-change`): delete/start is required to bind the new directory.
-`reload` is selected only when canonical definitions already target the same immutable release;
-an unselected unchanged process gets `skip`. `inspect`, `readback` and `save` complete the
-operation list; their sum is slightly under the stage duration, and the remainder is control-plane
-bookkeeping, never inferred user impact.
-
-A stopped PM2 row with `pid: 0` proves neither a clean stop of the predecessor it was nor that its
-descendants released an exclusive resource: runtime generation metadata authenticates the declaration
-and the retained bytes, not a historical native process epoch or confinement scope. A predecessor
-whose generation declares a stop policy and that is not online refuses with
-`pm2-stop-policy-generation-unproven` — in the release's first runtime stage, before its build and
-its first runtime mutation, and again at the activation, before any stop, candidate start or switch
-of `current`. Removing the
-registration by hand, an empty search by cwd or executable and the current daemon's cgroup do not turn
-that unknown into a verified stop.
-
-The common way such a row comes to exist is the release's own candidate crashing until PM2 gives up.
-That row never served: its activation attempted a candidate start and did not complete, so no
-candidate of the release was ever judged ready. A release whose activation fails that way removes
-the registrations of its own candidates PM2 no longer runs (`stopped` or `errored`, the release's
-SHA and root), saves the dump so that `pm2 resurrect` does not bring them back, and names the removal
-in its recovery steps (`retireStoppedCandidates`); the next release starts them afresh.
-
-That removal is the one deliberate exception to the rule above. It proves no closure of what a
-crashed candidate may have started, and it is accepted only because that candidate never became
-ready. A release that fails in `verify` has a completed activation: its candidates served, and a
-stopped one among them is left to the stop policy. A live candidate, a row of another release and
-any untracked process are left as they are. A row left by an earlier engine, or stopped by an
-operator, still refuses; its removal is the operator's, with the proof of closure the deployment
-owes.
-
-Wire reconciliation may delete an unchanged row it observed stopped while it removes that
-generation's service. Its stop evidence is `status: already-stopped`, `pid: null`,
-`commandIssued: false`, `observedStopped: true`; exit code, journal exit and signal stay unknown, so
-that evidence claims no clean historical exit and retires no predecessor stop-policy adoption. A live
-predecessor passes the ordinary stop and readback barrier.
+For target-binding handoffs through `devkit-switch`, `processActivation.interruptionMs` is `null`
+rather than a hardcoded constant: actual user-visible downtime is measured externally by
+`availabilityMeasurement`.
 
 Probes use the same deterministic DAG within their pre-activation or post-activation phase.
 Independent probes execute concurrently by wave; cross-phase, unknown and cyclic dependencies
@@ -1614,7 +1577,7 @@ prints a whitespace-collapsed excerpt of what arrived instead. Both fields are a
 probe declaring neither behaves exactly as before, and `createJsonProbe` keeps its own job
 for JSON payloads. Until this existed, a project serving HTML could prove that *something*
 answered with the expected status but not that the answer was its own page, so that evidence
-lived in a repository test: a claim about configuration rather than about the running server. Verification separately measures database readiness, output integrity, PM2 stability,
+lived in a repository test: a claim about configuration rather than about the running server. Verification separately measures database readiness, output integrity, process stability,
 probe waves and runtime logs without removing the independent fresh-process pass.
 
 Runtime logs are judged over an explicit window, recorded as `logWindow` in the verification
@@ -1712,61 +1675,29 @@ recovery, a preview and a verification of what serves are operations of their ow
 file once at its start.
 
 That first stage also asks the supervisor (`assertActivatable`) what its activation would refuse,
-before a build is spent or anything moves: PM2 closes its home and refuses a registered predecessor
-it will stop whose stop policy it cannot honour. While an open maintenance window holds the stop of
-its processes under its own quiescence proof, the release stops nothing itself and nothing is judged
-here.
+before a build is spent or anything moves — including `devkit-switch` availability, route binding,
+and pause-ceiling preflight checks when the node declares a traffic switch. While an open maintenance
+window holds the stop of its processes under its own quiescence proof, the release stops nothing
+itself and nothing is judged here.
 
 ### How a supervised process receives the private file
 
-A supervisor that names the file to its process manager — systemd's `EnvironmentFile=` — gives the
-process the file as it is at each start. PM2 has no such contract, so PM2 receives the values: the
-engine passes its snapshot in `ReleaseProcessActivationInput.privateEnvironment`, and every process
-the activation starts gets, in this order, the private file, its own generation's bindings over it,
-and the activation's capture context only when the activation carries one
-(`adapters/pm2-runtime-environment.ts`). A maintenance quiescence starts nothing and holds the same
-plan without the values (`ReleaseProcessActivationPlan`). A restore of interrupted predecessors is
-its own operation: it reads the file once and lays each predecessor's own authenticated bindings
-over it. A consumer's zero-downtime handoff reads the same snapshot from the activation input it is
-given. Generation
-identities, process snapshots and release evidence carry the declared bindings only, never a private
-value; the undeclared-environment check counts the names of the verifying operation's snapshot as
-declared and still names variables only a caller's shell put there.
-
-A PM2 snapshot reads its release's `.release.json` once (`readRetainedRelease`, one loose schema
-for every retained record): the generation, and the bindings the activation intended or retained
-for it, never the process's own environment. The one value a snapshot takes from the process is a
-release identity file (`DEVKIT_RELEASE_IDENTITY_FILE`) that a generation not managing its identity
-keeps no record of; the contract accepts only one bounded JSON file inside that very release.
-
-Delivering by value is a decision with consequences that are part of the contract (measured on an
-isolated PM2 7.0.3):
-
-- PM2 keeps every started app's environment in its daemon and its dump, and `pm2 jlist` shows it to
-  the account that owns the daemon. So before a release gives PM2 private values, PM2's home is
-  closed to that account (`0700`), and every `pm2 save` the engine runs (`savePm2Dump`) closes the
-  home before the write and the dump and its backup after it (`0600`) — PM2 writes the dump with the
-  saving process's umask, `0644` under `022`. The save is always `--force`: without it PM2 skips the
-  save of an empty list and exits zero, and the dump keeps a process the engine has just removed.
-  Projects that share one PM2 home under one account read each other's values; a project that must
-  not is given its own account or home.
-- The values a process runs with are the ones the release that started it read. A later edit of the
-  private file reaches no `pm2 restart`, automatic restart or `pm2 resurrect`: they all start the
-  stored environment again. It reaches a process at the next release that starts it (`reconcile`
-  deletes and starts; a `reload` of a process an earlier start merged keeps the merged names until it
-  is started afresh). Under systemd the same edit reaches the next start of the unit.
-
-Reading by reference under PM2 would need a launcher that reads a `0600` file before it drops to a
-process's own OS identity, which PM2 does not offer; the snapshot keeps one rule for the whole run
-instead, at the price stated above.
+Systemd loads the `0600` project environment file and the `0600` per-process binding environment file
+(`state/runtime/systemd/<encoded-process-name>.environment`) by reference via `EnvironmentFile=`,
+reading both as root before dropping privileges to the unit's declared `User=` and `Group=`.
+Because `EnvironmentFile=` is read on every unit start, an operator update to the project's private
+environment file takes effect on the next start or release. The engine reads the private file once at
+operation entry (`PrivateRuntimeEnvironment`) for required-name validation and undeclared-environment
+checks; generation identities, process snapshots, and release evidence record declared binding names
+only, never secret values.
 
 ## Process identity
 
-PM2 and systemd receive only planned processes. `reconcile` binds cwd, executable and release environment to
-the target immutable root. `skip` means no activation or rollback mutation. Persisted before/after
-snapshots and bindings protect PID/restart/start-time and output invariants for unselected
-processes. Every current snapshot carries a typed start clock. PM2 publishes Unix epoch
-milliseconds; systemd publishes monotonic microseconds together with the exact Linux boot id.
+`systemd` receives only planned processes. `reconcile` binds cwd, executable, unit file, and release
+environment to the target immutable root. `skip` means no activation or rollback mutation. Persisted
+before/after snapshots and bindings protect PID/restart/start-time and output invariants for
+unselected processes. Every current snapshot carries a typed start clock: systemd publishes monotonic
+microseconds together with the exact Linux boot id.
 The legacy numeric `startedAt` remains byte-compatible and must equal the typed value. A historical
 snapshot without clock metadata is `unknown/undeclared-clock-domain`; missing systemd timestamps
 and missing boot identity are distinct unknown outcomes. Readers never infer units from magnitude,
@@ -1837,17 +1768,7 @@ rebuilds the expected manifest/passport/unit set and requires every unit artifac
 file with byte-for-byte expected content. A symlink to identical external bytes is therefore not an
 engine-owned artifact.
 
-The first engine activation may find an existing PM2 registration with the same declared name but
-no `DEVKIT_RELEASE_SHA` and no `DEVKIT_RELEASE_ROOT`. That exact all-absent state is an unbound
-legacy registration: inspection keeps registration truth for planning, emits no invented binding
-snapshot, and selects `reconcile/definition-drift`. The explicit `disruptive` lifecycle then
-deletes it, starts the canonical definition and verifies the resulting SHA/root/cwd/executable and
-logs. One canonical field without the other, an invalid SHA, a relative root or a duplicate managed
-name is corrupt metadata and fails before mutation. `zero-downtime` cannot adopt an unknown previous
-binding truthfully and is refused until one disruptive reconcile has established canonical metadata;
-subsequent activations use the normal strict handoff/reload/skip rules.
-
-Both PM2 and systemd inspection recognize only canonical `DEVKIT_RELEASE_*` bindings
+Systemd inspection recognizes only canonical `DEVKIT_RELEASE_*` bindings
 (`DEVKIT_RELEASE_SHA`, `DEVKIT_RELEASE_ROOT`, `DEVKIT_RELEASE_STATE_ROOT`, and
 `DEVKIT_RELEASE_IDENTITY_FILE` for managed application runtimes), and wire-kit resolution accepts
 only `stitchdevkit.wireService` in a kit's `package.json`. A live process without canonical
@@ -1859,19 +1780,31 @@ New candidates always emit and require canonical `DEVKIT_RELEASE_*` variables an
 
 A project chooses one typed target-binding strategy for both forward activation and rollback:
 
-- `disruptive` is the compatibility default. A reconcile may use the canonical PM2
-  `delete → start → readback → save` lifecycle, emits a conspicuous warning before mutation
-  and records the allowed interruption window in activation, verification and command-result
-  evidence. It never claims zero downtime. Partial mutation uses the same selective recovery path
-  as any other activation failure.
-- `zero-downtime` is an explicit opt-in. Reconcile must perform
-  an owner-orchestrated two-binding handoff. `createPm2TargetBindingHandoff` starts and validates
-  a generation-scoped candidate, runs optional project warmup, switches and verifies traffic,
-  stops the old canonical registration, then starts and validates the final canonical target while
-  candidate traffic remains live. Only after a second verified switch does it remove the candidate.
-  `evidence.after` is the final canonical registration consumed by built-in `assertHealthy`, never
-  the temporary generation. Missing capability fails before symlink, log baseline or process
-  mutation.
+- `disruptive` is the compatibility default. `createSystemdSupervisor` stops changed units in
+  dependency wave order, writes updated unit/binding files, runs one `systemctl daemon-reload`,
+  starts units in reverse wave order, and verifies `/proc` and `systemctl show` readback (pausing
+  `singleInstance` roles behind `devkit-switch` when the node declares a switch). It emits a warning
+  before mutation, records the policy throughout release evidence, and never claims zero downtime.
+  Partial mutation uses the same selective recovery path as any other activation failure.
+- `zero-downtime` is an explicit opt-in requiring `availabilityMeasurement`. `createSystemdSupervisor`
+  wires every routed role automatically through the node's built-in Go `devkit-switch`
+  (`adapters/systemd-switch-handoff.ts`, [`traffic-switch.md`](./traffic-switch.md)) without any
+  public handoff factory or consumer router code:
+  - **Dual-slot roles (default):** starts a standby unit (`-standby.service`) on the node-issued
+    standby port, verifies exact SHA/root/port bindings and HTTP readiness, switches `devkit-switch`
+    to the standby port (draining in-flight requests on the predecessor), stops the old canonical
+    unit, installs and starts the new canonical unit, verifies it, switches `devkit-switch` back to
+    the canonical port, and stops/removes the standby unit. Once the final canonical unit is live
+    and serving, any failure retiring the standby unit is recorded on
+    `processActivation.cleanupFailure` without stopping or rolling back the live final generation.
+  - **Single-instance roles (`singleInstance: true` or `{ maxPauseMs }`):** `devkit-switch` holds
+    incoming requests under a bounded pause while the canonical unit stops and starts in place,
+    verifies HTTP readiness on resume, and lifts the pause after restoring the predecessor on
+    rollback.
+  - `evidence.after` is always the final canonical unit snapshot consumed by built-in
+    `assertHealthy`, never a standby unit. `processActivation.interruptionMs` is `null` for handoffs;
+    external continuity is measured by `availabilityMeasurement`. Missing switch capability or routes
+    not yet behind the switch fail closed before symlink, log baseline, or process mutation.
 
 The previously serving side is a process set, not necessarily one release generation. Selective
 releases may leave canonical processes on different immutable SHAs, so handoff context and evidence
@@ -1879,30 +1812,20 @@ carry the canonically sorted distinct `previousShas`; the exact process-to-root 
 `activation.before`. Only non-`skip` target bindings must share `targetSha`. Skipped snapshots keep
 their prior PID, restart count, start time, SHA and root through both candidate and final inspection.
 
-Ports, generation names, application readiness URLs and proxy writes are project-owned typed
-capabilities because PM2 cannot infer an external traffic router. DevKit owns their order and
-recovery. A warmup such as an image-optimizer request belongs in `warmCandidate`/`warmFinal`: its
-URL and assertion remain project configuration, but the engine guarantees it runs before the
-corresponding traffic switch. If a switch command loses its response after taking effect, the
-router is observed before recovery. A positively restored `previous` serving generation suppresses
-redundant automatic rollback; `target` or `unknown` remains eligible for the normal reverse
-handoff.
-
 `stopPrevious` is treated as mutation as soon as it is attempted: a lost command response may mean
-the canonical names are already gone. Late recovery first restores the current link, removes any
-partial final registration, calls the project-owned idempotent `restorePrevious`, validates
-`inspectPrevious` against every SHA/root in `activation.before`, waits for `assertPreviousReady`,
-and only then restores and verifies traffic. Temporary generations are cleaned only after that
-proof. If any step is ambiguous, the candidate is retained and ownership remains `unknown` so the
-engine cannot claim a safe rollback.
+the canonical units are already stopped. Late recovery first restores traffic back to the running
+standby candidate (or keeps the pause held), restores the `current` symlink and predecessor unit
+checkpoints/bindings, validates `inspectPrevious` against every SHA/root in `activation.before`,
+waits for `assertPreviousReady`, and restores traffic to the predecessor before retiring standby
+units. If any step is ambiguous, ownership remains `unknown` so the engine never claims an unproven
+rollback.
 
 The decision is sealed into the component plan and repeated in intent, activation evidence,
-verification, receipt and result projections. DevKit owns ordering and evidence; a consumer that
-opts into `zero-downtime` owns the listener or proxy hook that makes overlap possible. Older
-consumer declarations omit the field and therefore retain the supported disruptive lifecycle
-instead of failing as an accidental breaking change.
+verification, receipt and result projections. Older consumer declarations omitting
+`targetBindingStrategy` retain the supported `disruptive` lifecycle.
 
-Activation evidence reports `inspect → delete → start/reload → readback → save` in canonical order.
+Activation evidence records each supervisor operation in canonical order (`inspect`, unit/binding
+install, `daemon-reload`, stop/start or switch handoff, and `/proc` + `systemctl show` readback).
 Verification uses a bounded restart-stability policy driven by observed process identity instead
 of a fixed three-second activation delay.
 
@@ -1917,7 +1840,15 @@ plan production failed to carry out.
 - Actions: one dispatched workflow run that executes the source gates on its own exact-SHA
   hosted checkout, then calls the same deploy entry with `--dispatched` — the checksum-bound
   bundle over SSH, plus the run's own gate evidence. The whole release is one observable run
-  with named stages and a rendered summary.
+  with named stages and a rendered summary. Read-only and idempotent GitHub CLI queries
+  (`workflow-run-query.ts`, `workflow-run.ts`, and forge stages via `library/commands.ts`) share one
+  retry loop (`transports/gh-idempotent.ts`, `askIdempotentGh`: default 3 attempts, 1 s linear
+  backoff) backed by `foreign-text/gh.ts` (`isRetryableGhFailure`): transient HTTP statuses
+  (`429`, `500`, `502`, `503`, `504`), status-less Go/`gh` transport errors (`i/o timeout`,
+  `TLS handshake timeout`, `connection reset by peer`, `unexpected EOF`, temporary DNS/dial errors),
+  and single-call command timeouts are retried within the caller's budget, while non-retryable HTTP
+  statuses, auth/CLI errors, TLS certificate errors, and `no such host` fail closed immediately.
+  Non-idempotent dispatches (`gh workflow run`, `gh release create`) are never auto-retried.
 - Direct: the same checksum-bound bundle over pinned SSH, straight from the operator's machine.
   After the checksummed launcher validates the exact invocation, production accepts it into an
   invocation-scoped transient unit and the SSH call returns. The operator reads the lifecycle only
@@ -2251,7 +2182,7 @@ is live and verified, so failing the command would turn a good release into a re
 Transport changes delivery only. All modes use the same plan, runner, candidate semantics,
 migration/maintenance boundary, process adapter, probes, receipts and fresh verification.
 `ReleaseCommandResult` measures repository inspection, planning, publish, artifact assembly,
-transport and evidence readback independently from every remote lifecycle, PM2, verification,
+transport and evidence readback independently from every remote lifecycle, supervisor, verification,
 cleanup and fresh-verify span. Any remaining command wall is emitted as explicit unattributed
 orchestration time;
 parallel spans are presented as overlap rather than incorrectly summed.
@@ -2314,8 +2245,11 @@ A conflict with an existing file refuses before the write. A repeat requires the
 declaration; a changed request under the previous UUID is forbidden. The original release metadata, failed
 attempts and process evidence are not rewritten.
 
-## PM2 child OS identity
+## Service account and OS identity
 
-`ReleaseProcess.osIdentity` optionally seals positive numeric `uid` and `gid` in its runtime generation. These identify the child, independently of the PM2 manager account. PM2 ecosystem entries carry both IDs, save/resurrect retains them, and inspection checks all Linux real/effective/saved/filesystem credentials and supplementary groups through `/proc/<pid>/status`. A declared identity cannot silently launch root or an incompatible retained generation. Managed systemd uses its own boot.user/group contract and refuses this PM2 field.
+Managed systemd units declare their unprivileged service account through `boot.user` and
+`boot.group` (defaulting from `defineApp`'s `id` or `node-profile.json`'s `service` account).
+The legacy `ReleaseProcess.osIdentity` numeric `uid`/`gid` field is refused on managed systemd units
+in favor of `boot.user` and `boot.group`.
 
 Before mutation, activation checks the node-provisioned non-login service account and unprivileged primary group, executable/interpreter access, absence of writable immutable code, and write access to declared mutable paths. SHA-scoped runtime caches receive their process owner. Host account provisioning, sudoers policy, cross-project secret ACL and rollout acceptance belong to the node owner. The engine does not guess accounts, relocate persistent data, copy an interpreter out of a private home or rewrite host ACL. The first identity cutover must prepare compatible retained bindings or use roll-forward; automatic recovery across an identity mismatch is refused before that generation can start.

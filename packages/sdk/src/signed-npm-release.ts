@@ -3,11 +3,11 @@ import { realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { NodeUpdateRefusal } from '../release/src/node/update/refusal.ts';
 import {
-  assertEd25519PublicKeyPem,
   DEFAULT_GITHUB_RELEASES_API_BASE,
   readGithubReleaseHead,
 } from '../release/src/node/update/source-github-releases.ts';
 import { fetchBoundedWithRedirects } from '../release/src/node/update/source-github-releases-http.ts';
+import { assertEd25519PublicKeyPem } from '../release/src/node/update/source-github-releases-signature.ts';
 import { nodeUpdateHttpBase } from '../release/src/node/update/source-http.ts';
 import { readConsumerReceipt } from './accountability/receipt-read.ts';
 import { CONSUMER_RECEIPT_PATH } from './accountability/schemas.ts';

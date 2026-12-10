@@ -6,7 +6,6 @@ import { git } from '../../../../test/fixtures/git.ts';
 import type { ReleaseComponentCommands } from '../src/contract/adapters.ts';
 import { MANAGED_APPLICATION_RUNTIME_IDENTITY_RELATIVE_PATH } from '../src/contract/environment.ts';
 import type { ManagedApplicationRuntimeDeclaration } from '../src/contract/managed-application-runtime.ts';
-import { defineReleaseProject } from '../src/contract/project.ts';
 import { runStageCommand, STAGE_COMMAND_CEILING_MS } from '../src/engine/command.ts';
 import {
   type RehearsalReceipt,
@@ -19,6 +18,7 @@ import {
 } from '../src/engine/options-schema.ts';
 import { validateRehearsalReceipt } from '../src/engine/rehearsal-receipt.ts';
 import { runRelease } from '../src/engine/release.ts';
+import { boundReleaseProject } from './fixtures/bound-release-project.ts';
 import { createReleaseFixture } from './project-fixture.ts';
 
 function digestReceipt(receipt: Omit<RehearsalReceipt, 'candidateDigest'>): string {
@@ -64,9 +64,8 @@ describe('promotable candidate validation', () => {
       artifactPaths: ['build-output'],
       inputs: ['scripts/**'],
       runtime: {
-        mode: 'pm2',
+        mode: 'systemd',
         targetId: 'fixture-api',
-        processName: 'fixture-api',
       },
       scripts: {
         check: 'check',
@@ -107,7 +106,7 @@ describe('promotable candidate validation', () => {
         },
       },
     } satisfies ReleaseComponentCommands;
-    const project = defineReleaseProject({
+    const project = boundReleaseProject({
       ...fixture.project,
       observation: {
         enabled: true,
@@ -138,8 +137,8 @@ describe('promotable candidate validation', () => {
         targets: [
           {
             id: 'fixture-api',
-            kind: 'pm2',
-            processName: 'fixture-api',
+            kind: 'systemd',
+            unit: 'fixture-api.service',
             lifecycle: 'continuous',
             criticality: 'critical',
             probes: ['health'],
@@ -318,7 +317,7 @@ describe('promotable candidate validation', () => {
      * boundary because it is the directory its repository already tracks.
      */
     const fixture = await createReleaseFixture();
-    const project = defineReleaseProject({
+    const project = boundReleaseProject({
       ...fixture.project,
       candidate: {
         ...fixture.project.candidate,
@@ -377,7 +376,7 @@ describe('promotable candidate validation', () => {
   test('rejects migration drift before mutation', async () => {
     const fixture = await createReleaseFixture();
     let pending = ['001_initial'];
-    const project = defineReleaseProject({
+    const project = boundReleaseProject({
       ...fixture.project,
       database: {
         adapter: {

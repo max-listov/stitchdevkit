@@ -1,0 +1,165 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "stands-section/v1",
+  "type": "object",
+  "properties": {
+    "items": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "standId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "projectId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "projectRoot": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1024
+          },
+          "repositoryId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "roleId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "unit": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "kind": {
+            "type": "string",
+            "minLength": 1,
+            "x-devkit-open-enum": ["systemd", "quick-run", "declared"]
+          },
+          "state": {
+            "type": "string",
+            "minLength": 1,
+            "x-devkit-open-enum": [
+              "running",
+              "stopped",
+              "paused",
+              "failed",
+              "scheduled",
+              "missing",
+              "unknown"
+            ]
+          },
+          "condition": {
+            "type": "string",
+            "enum": ["serving", "not-serving", "transitional", "absent", "unknown"]
+          },
+          "paused": {
+            "type": "boolean"
+          },
+          "pauseReason": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "pinned": {
+            "type": "boolean"
+          },
+          "pinExpiresAt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 20
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "workingDirectory": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 1024
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "activeEnteredAt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 20
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "mainPid": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "activeEnteredAt",
+          "condition",
+          "kind",
+          "mainPid",
+          "pauseReason",
+          "paused",
+          "pinExpiresAt",
+          "pinned",
+          "projectId",
+          "projectRoot",
+          "repositoryId",
+          "roleId",
+          "standId",
+          "state",
+          "unit",
+          "workingDirectory"
+        ],
+        "additionalProperties": true
+      }
+    }
+  },
+  "required": ["items"],
+  "additionalProperties": true
+}

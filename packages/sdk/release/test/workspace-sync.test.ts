@@ -1,7 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { defineReleaseProject } from '../src/contract/project.ts';
 import {
   runStageCommand,
   STAGE_OUTPUT_MAX_BYTES,
@@ -10,12 +9,13 @@ import {
 import { createReleaseLayout } from '../src/engine/layout.ts';
 import { ReleaseOptionsSchema } from '../src/engine/options-schema.ts';
 import { syncDeclaredWorkspace } from '../src/engine/stages/workspace.ts';
+import { boundReleaseProject } from './fixtures/bound-release-project.ts';
 import { createReleaseFixture } from './project-fixture.ts';
 
 async function fixtureWithWorkspace() {
   const fixture = await createReleaseFixture();
   const workspacePath = path.join(fixture.root, 'workspace');
-  const project = defineReleaseProject({
+  const project = boundReleaseProject({
     ...fixture.project,
     workspace: { path: workspacePath },
   });
@@ -135,7 +135,7 @@ describe('declared workspace sync', () => {
     const options = ReleaseOptionsSchema.parse({
       command: 'verify',
       sha: fixture.sha,
-      project: defineReleaseProject(fixture.project),
+      project: boundReleaseProject(fixture.project),
     });
     expect(await syncDeclaredWorkspace(options, createReleaseLayout(options))).toBeNull();
   });

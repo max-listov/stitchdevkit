@@ -4,7 +4,7 @@ description: One declaration of tags, packages, proofs, signer and order, and th
 type: architecture
 status: active
 created: 2026-12-03
-updated: 2026-12-08
+updated: 2026-12-09 19:54 +04:00
 ---
 
 # Library publication primitive
@@ -138,11 +138,16 @@ npm workflow). When a `workflow-run` proof sets `retryWaitMs`, its settle stage 
 retryable attempt 1 failure (`failure`, `timed_out`, `startup_failure`) for `run_attempt > 1` on the
 same run id and re-watches the rerun within the total `watchTimeoutMs` budget; non-settled watch
 failures, manual cancellations (`cancelled`) and attempt 2+ failures fail immediately without
-sleeping. `watchWorkflowRun`, `readWorkflowRun`, and `findWorkflowRun` retry transient
-HTTP (`429`, `5xx`), single-query timeout, and status-less Go/`gh` network transport errors
-(`i/o timeout`, `TLS handshake timeout`, `connection reset by peer`, `EOF`, temporary DNS/dial
-errors) with linear backoff within their attempt and watch budgets, while failing closed
-immediately on non-retryable HTTP statuses, CLI/authentication errors, and TLS certificate errors.
+sleeping. `watchWorkflowRun`, `readWorkflowRun`, `findWorkflowRun`, and idempotent forge-stage `gh` calls
+(`captureIdempotentGh` / `releaseGhAnswer` in `library/forge-stages.ts`: release listing,
+`gh release download --clobber`, `gh run download` into per-attempt directories, and
+`gh release edit --draft=false`) share one retry loop (`transports/gh-idempotent.ts`,
+`askIdempotentGh`: default 3 attempts, 1 s linear backoff) retrying transient HTTP (`429`, `5xx`),
+single-query timeout, and status-less Go/`gh` network transport errors (`i/o timeout`,
+`TLS handshake timeout`, `connection reset by peer`, `EOF`, temporary DNS/dial errors) within their
+attempt and watch budgets, while failing closed immediately on non-retryable HTTP statuses,
+CLI/authentication errors, TLS certificate errors, `no such host`, and non-idempotent creation calls
+(`gh release create`, `gh workflow run`).
 
 `conductPublication` records each completed intermediate stage with its measured `durationMs` under
 `state: 'running'` and `transitionKey: 'stage-completed'`, keeping the four-state journal vocabulary

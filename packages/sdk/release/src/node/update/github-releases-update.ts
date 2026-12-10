@@ -212,6 +212,9 @@ export async function executeGithubReleasesUpdate(input: {
           applyInput: {
             version: head.version,
             suiteRoot,
+            ...(materialized.trafficSwitch
+              ? { trafficSwitch: materialized.trafficSwitch }
+              : {}),
             targetRoot: where.targetRoot,
             homeDirectory: where.homeDirectory,
             signal,

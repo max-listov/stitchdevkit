@@ -39,8 +39,8 @@ function manifest(
     },
     targets: Array.from({ length: targets }, (_unused, index) => ({
       id: `worker-${index}`,
-      kind: 'pm2',
-      processName: `inventory-app-${index}`,
+      kind: 'systemd',
+      unit: `inventory-app-${index}.service`,
       lifecycle: 'continuous',
       criticality: 'critical',
       probes: ['ready'],

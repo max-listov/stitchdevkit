@@ -6,8 +6,8 @@ import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { createConsumerInstallPlan } from '../../src/index.ts';
 import { applyPlanUnderTest } from '../../test/fixtures/apply-plan.ts';
 import { createSuiteFixture } from '../../test/fixtures/suite-fixture.ts';
-import { defineReleaseProject } from '../src/contract/project.ts';
 import { runLocalReleaseCheck } from '../src/runner/local-check.ts';
+import { boundReleaseProject } from './fixtures/bound-release-project.ts';
 import { createLoopbackDeployFixture } from './fixtures/loopback-host.ts';
 
 const tempRoot = temporaryRoots();
@@ -44,7 +44,7 @@ async function hostedProject() {
     ],
     root,
   );
-  const project = defineReleaseProject({
+  const project = boundReleaseProject({
     ...fixture.config.project,
     componentCommands: {
       builds: fixture.config.project.componentCommands?.builds ?? {},

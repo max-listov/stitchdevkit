@@ -212,17 +212,22 @@ describe('the candidate and its two proofs', () => {
     const ran = answeredCommands(() => undefined);
     const ctx = stageContext('/checkout', ran.commands);
     await gatesStage(ctx, async () => await (readings.shift() ?? fresh)());
-    expect(ran.asked).toEqual([['bun', 'run', 'gates']]);
+    /* The release's gate counts from its tag: a new minor version is whole there. */
+    expect(ran.asked).toEqual([
+      ['env', 'DEVKIT_GATE_SELECTION=release', 'bun', 'run', 'gates'],
+    ]);
     expect(ctx.said[0]).toContain('1 file modified since last full gate');
   });
 
   test('red gates stop the release, and so do green gates of a tree that changed under them', async () => {
     const red = answeredCommands((argv) =>
-      argv[2] === 'gates' ? { exitCode: 1 } : undefined,
+      argv.at(-1) === 'gates' ? { exitCode: 1 } : undefined,
     );
     await expect(
       gatesStage(stageContext('/checkout', red.commands), stale),
-    ).rejects.toThrow('release-gates-red: bun run gates exited 1');
+    ).rejects.toThrow(
+      'release-gates-red: env DEVKIT_GATE_SELECTION=release bun run gates exited 1',
+    );
     const moved = answeredCommands(() => undefined);
     await expect(
       gatesStage(stageContext('/checkout', moved.commands), stale),

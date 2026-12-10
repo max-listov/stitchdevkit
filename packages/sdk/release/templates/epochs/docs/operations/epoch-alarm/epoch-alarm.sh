@@ -3,9 +3,9 @@
 # project's notification. It runs no audit and starts no LLM.
 #
 #   EPOCH_NOTIFY_COMMAND  the project's command: receives the message text as one argument (required)
-#   EPOCH_QUALITY_COMMAND path to devkit-quality (default ./node_modules/.bin/devkit-quality)
+#   EPOCH_QUALITY_COMMAND path to devkit (default ./node_modules/.bin/devkit)
 #
-# Exit codes of `devkit-quality epochs . --due`: 0 not due, 10 due, 2 the journal cannot be read.
+# Exit codes of `devkit quality epochs . --due`: 0 not due, 10 due, 2 the journal cannot be read.
 # Exit code 2 is notified as well: silence is the alarm's only real failure.
 # A delivered reminder is a success (exit code 0); the unit turns red only when the reminder is
 # not delivered or the journal cannot be read.
@@ -13,9 +13,11 @@ set -u
 
 cd "$(dirname "$0")/../../.." || exit 2
 notify="${EPOCH_NOTIFY_COMMAND:?EPOCH_NOTIFY_COMMAND is not set}"
-quality="${EPOCH_QUALITY_COMMAND:-./node_modules/.bin/devkit-quality}"
-
-report="$("$quality" epochs . --due)"
+if [ -n "${EPOCH_QUALITY_COMMAND:-}" ]; then
+  report="$("$EPOCH_QUALITY_COMMAND" epochs . --due)"
+else
+  report="$(./node_modules/.bin/devkit quality epochs . --due)"
+fi
 code=$?
 
 case "$code" in

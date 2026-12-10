@@ -53,7 +53,7 @@ async function createConsumerFixture(prefix: string, name: string, spec: string)
   await writeFile(path.join(consumerRoot, 'package.json'), packageText);
   const profile: HostAppsProfile = {
     schema: 'host-apps-profile/v1',
-    mode: 'pm2',
+    mode: 'systemd',
     nodeId: 'test-node',
     environment: 'development',
     stateRoot,

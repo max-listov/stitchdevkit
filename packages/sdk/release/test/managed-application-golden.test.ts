@@ -21,17 +21,12 @@ import {
 } from '../src/host-apps/catalog.ts';
 import type { HostAppsDriver } from '../src/host-apps/driver-contract.ts';
 import { createHostAppsOperator } from '../src/host-apps/operator.ts';
+import { adoptManagedApplicationRelease } from '../src/managed-application/managed-application-adopt.ts';
 import {
   inspectManagedApplicationFirstHost,
   type ManagedApplicationFirstHostDriver,
   runManagedApplicationFirstHostCommand,
 } from '../src/managed-application/managed-application-first-host.ts';
-import {
-  adoptManagedApplicationRelease,
-  defineManagedApplicationRelease,
-  type ManagedApplicationRelease,
-} from '../src/managed-application/managed-application-release.ts';
-import type { ManagedApplicationReleaseDeclaration } from '../src/managed-application/managed-application-release-schema.ts';
 import { MANAGED_APPLICATION_RUNTIME_STATE_RELATIVE_PATH } from '../src/managed-application/managed-application-runtime-constants.ts';
 import { readManagedApplicationRuntimeProjection } from '../src/managed-application/managed-application-runtime-preset.ts';
 import { createManagedApplicationRuntimeSnapshotState } from '../src/managed-application/managed-application-runtime-snapshot-state.ts';
@@ -40,6 +35,10 @@ import type { ReleaseProcessSnapshot } from '../src/process/process-binding.ts';
 import { readProductionRuntimeManifest } from '../src/runtime/manifest.ts';
 import { createProductionRuntimeManifest } from '../src/runtime/manifest-build.ts';
 import { createRevisionBoundSystemdUnits } from '../src/supervisor/systemd-boot-binding.ts';
+import {
+  type BoundManagedApplicationReleaseInput,
+  boundManagedApplicationRelease,
+} from './fixtures/bound-release-project.ts';
 import { createReleaseFixture, FIXTURE_REPOSITORY_ID } from './project-fixture.ts';
 
 const LOOPBACK_HOST = '127.0.0.1';
@@ -57,14 +56,13 @@ const policy = {
 function application(
   runtimeRoot: string | undefined,
   environmentFile: string,
-  mode: 'pm2' | 'systemd',
   probe: ManagedBootProbe | undefined = {
     kind: 'http',
     url: ['http:', '', `${LOOPBACK_HOST}:3000`, 'health'].join('/'),
     timeoutMs: 1_000,
   },
-): ManagedApplicationReleaseDeclaration {
-  const common = {
+): BoundManagedApplicationReleaseInput['application'] {
+  return {
     schema: 'managed-application-release/v1',
     id: 'example-worker',
     packageRoot: '.',
@@ -84,40 +82,30 @@ function application(
     shutdown: { gracePeriodMs: 10_000, forceTimeoutMs: 5_000 },
     routes: [],
     roles: [],
-  } satisfies Omit<ManagedApplicationReleaseDeclaration, 'runtime'>;
-  return mode === 'pm2'
-    ? {
-        ...common,
-        runtime: {
-          mode,
-          ...(runtimeRoot ? { runtimeRoot } : {}),
-          environmentFile,
-        },
-      }
-    : {
-        ...common,
-        runtime: {
-          mode,
-          ...(runtimeRoot ? { runtimeRoot } : {}),
-          environmentFile,
-          unit: 'example-worker.service',
-          launcher: '/usr/bin/bun',
-          args: [],
-          user: 'example',
-          group: 'example',
-          policy,
-          nodeSockets: [],
-          nodeDirectories: [],
-          wireServices: [],
-          probe,
-        },
-      };
+    runtime: {
+      ...(runtimeRoot ? { runtimeRoot } : {}),
+      environmentFile,
+      unit: 'example-worker.service',
+      launcher: '/usr/bin/bun',
+      args: [],
+      user: 'example',
+      group: 'example',
+      policy,
+      nodeSockets: [],
+      nodeDirectories: [],
+      wireServices: [],
+      probe,
+    },
+  };
 }
 
-function fixturePm2Supervisor(): ReleaseProcessSupervisor {
+function fixtureSupervisor(
+  runtimeBindings: ReleaseProcessSupervisor['runtimeBindings'],
+): ReleaseProcessSupervisor {
   let snapshot: ReleaseProcessSnapshot | null = null;
   return {
-    id: 'pm2',
+    id: 'systemd',
+    runtimeBindings,
     capabilities: { targetBindingHandoff: false },
     async inspect(): Promise<Record<string, ReleaseProcessSnapshot>> {
       const snapshots: Record<string, ReleaseProcessSnapshot> = {};
@@ -157,40 +145,43 @@ function fixturePm2Supervisor(): ReleaseProcessSupervisor {
       };
     },
     async assertHealthy() {},
+    async captureRuntimeLogCursor() {
+      return '0';
+    },
+    async readRuntimeLogSince() {
+      return '';
+    },
   };
 }
 
 function defineFromFixture(
   fixture: Awaited<ReturnType<typeof createReleaseFixture>>,
-  runtimeMode: 'pm2' | 'systemd' = 'pm2',
   probe?: ManagedBootProbe,
-): ManagedApplicationRelease {
-  return defineManagedApplicationRelease({
-    application: application(
-      fixture.runtimeRoot,
-      fixture.environmentFile,
-      runtimeMode,
-      probe,
-    ),
+): ReturnType<typeof boundManagedApplicationRelease> {
+  const release = boundManagedApplicationRelease({
+    application: application(fixture.runtimeRoot, fixture.environmentFile, probe),
     project: {
       ...fixture.project,
-      /* systemd merges the streams, so the signal names the merged file. */
-      ...(runtimeMode === 'systemd'
-        ? {
-            runtimeErrorSignals: {
-              errorLog: [],
-              combinedLog: ['\\bReferenceError\\b'],
-            },
-          }
-        : {}),
+      runtimeErrorSignals: {
+        errorLog: [],
+        combinedLog: ['\\bReferenceError\\b'],
+      },
     },
     observation: { deploymentId: 'primary', environment: 'production' },
     readiness: { async verify() {} },
-    ...(runtimeMode === 'pm2' ? { pm2Supervisor: fixturePm2Supervisor() } : {}),
   });
+  return {
+    ...release,
+    project: {
+      ...release.project,
+      processSupervisor: fixtureSupervisor(
+        release.project.processSupervisor.runtimeBindings,
+      ),
+    },
+  };
 }
 
-function fullPlan(release: ManagedApplicationRelease) {
+function fullPlan(release: ReturnType<typeof boundManagedApplicationRelease>) {
   const component = release.componentGraph.components[0];
   if (!component) throw new Error('Golden component is missing');
   return ComponentReleasePlanSchema.parse({
@@ -213,45 +204,42 @@ function fullPlan(release: ManagedApplicationRelease) {
 }
 
 describe('golden managed application release', () => {
-  test('derives every repeated identity from one declaration for PM2 and systemd', async () => {
+  test('derives every repeated identity from one declaration for systemd', async () => {
     const fixture = await createReleaseFixture();
-    const pm2 = defineFromFixture(fixture);
-    expect(pm2.project.id).toBe('example-worker');
-    expect(pm2.project.processes.map((process) => process.name)).toEqual([
+    const systemd = defineFromFixture(fixture);
+    expect(systemd.project.id).toBe('example-worker');
+    expect(systemd.project.processes.map((process) => process.name)).toEqual([
       'example-worker',
     ]);
-    expect(pm2.project.managedApplicationRuntime).toMatchObject({
+    expect(systemd.project.managedApplicationRuntime).toMatchObject({
       applicationId: 'example-worker',
       componentId: 'example-worker',
       processName: 'example-worker',
       readinessProbeId: 'example-worker-readiness',
       runtime: {
-        mode: 'pm2',
         targetId: 'example-worker',
-        processName: 'example-worker',
       },
+      roles: [
+        {
+          id: 'example-worker',
+          unit: 'example-worker.service',
+        },
+      ],
     });
-    expect(pm2.project.runtimeManifest?.targets[0]).toMatchObject({
-      id: 'example-worker',
-      kind: 'pm2',
-      processName: 'example-worker',
-      probes: ['example-worker-readiness'],
-    });
-    expect(pm2.componentGraph.components[0]).toMatchObject({
+    expect(systemd.componentGraph.components[0]).toMatchObject({
       id: 'example-worker',
       outputs: ['build-output'],
       processes: ['example-worker'],
     });
     const deploy = defineReleaseDeployConfig({
-      project: pm2.project,
+      project: systemd.project,
       projectRoot: fixture.publisherRoot,
       artifactRoot: path.join(fixture.publisherRoot, '.release-artifact'),
       runnerEntrypoint: path.join(fixture.publisherRoot, 'scripts/build.ts'),
-      componentGraph: pm2.componentGraph,
+      componentGraph: systemd.componentGraph,
     });
     expect(deploy.componentGraph?.databaseInputs).toEqual(['migrations/**']);
 
-    const systemd = defineFromFixture(fixture, 'systemd');
     expect(systemd.project.processSupervisor.runtimeBindings).toMatchObject({
       kind: 'systemd',
       processes: {
@@ -296,7 +284,7 @@ describe('golden managed application release', () => {
         return { kind: states.get(target) ?? 'missing', symbolicLink: false };
       },
       async executable(name) {
-        return name !== 'pm2';
+        return name !== 'systemctl';
       },
       async bareRepository() {
         return 'bare';
@@ -335,16 +323,18 @@ describe('golden managed application release', () => {
   test('takes the root the node issued instead of naming its own', async () => {
     const fixture = await createReleaseFixture();
     const nodeState = path.join(fixture.root, 'node-state');
-    const rootless = application(undefined, fixture.environmentFile, 'pm2');
+    const rootless = application(undefined, fixture.environmentFile);
     /* The fixture names a root for every other test; this deployment names none. */
     const { runtimeRoot: declaredRoot, ...rootlessProject } = fixture.project;
     expect(declaredRoot).toBeString();
-    const release = defineManagedApplicationRelease({
+    const release = boundManagedApplicationRelease({
       application: rootless,
-      project: rootlessProject,
+      project: {
+        ...rootlessProject,
+        runtimeErrorSignals: { errorLog: [], combinedLog: ['\\bReferenceError\\b'] },
+      },
       observation: { deploymentId: 'primary', environment: 'production' },
       readiness: { async verify() {} },
-      pm2Supervisor: fixturePm2Supervisor(),
     });
     expect(release.project.runtimeRoot).toBeUndefined();
 
@@ -352,6 +342,9 @@ describe('golden managed application release', () => {
       ...fixture.options,
       project: {
         ...release.project,
+        processSupervisor: fixtureSupervisor(
+          release.project.processSupervisor.runtimeBindings,
+        ),
         deployment: { deploymentId: 'primary', environment: 'production' },
       },
       plan: fullPlan(release),
@@ -480,7 +473,7 @@ describe('golden managed application release', () => {
    * activation registers it, with the repository its passport names, in the catalog of the node it ran
    * on: nobody declares the owner a second time after the deploy, and a redeploy moves the one row.
    */
-  test('registers the PM2 deployment in the node catalog at activation and keeps one row through the next release', async () => {
+  test('registers the systemd deployment in the node catalog at activation and keeps one row through the next release', async () => {
     const fixture = await createReleaseFixture({ retainedReleases: 2 });
     const nodeState = path.join(fixture.root, 'node-state');
     const release = defineFromFixture(fixture);
@@ -511,7 +504,9 @@ describe('golden managed application release', () => {
       repositoryId: FIXTURE_REPOSITORY_ID,
       releaseSha: firstSha,
       runtimeRoot: fixture.runtimeRoot,
-      targets: [{ kind: 'pm2', id: 'example-worker', processName: 'example-worker' }],
+      targets: [
+        { kind: 'systemd', id: 'example-worker', unit: 'example-worker.service' },
+      ],
     });
 
     await writeFile(path.join(fixture.publisherRoot, 'second.txt'), 'second\n');
@@ -551,7 +546,7 @@ describe('golden managed application release', () => {
 
   test('projects and restarts the canonical systemd application', async () => {
     const fixture = await createReleaseFixture();
-    const release = defineFromFixture(fixture, 'systemd');
+    const release = defineFromFixture(fixture);
     const manifest = createProductionRuntimeManifest({
       placements: [],
       project: release.project,
@@ -687,7 +682,7 @@ describe('golden managed application release', () => {
    */
   test('proves readiness for an application with no HTTP listener', async () => {
     const fixture = await createReleaseFixture();
-    const release = defineFromFixture(fixture, 'systemd', {
+    const release = defineFromFixture(fixture, {
       kind: 'application-state',
       timeoutMs: 300,
     });

@@ -14,22 +14,15 @@ import {
   type ReleaseObservationIdentity,
   ReleaseObservationIdentitySchema,
 } from '../contract/observation.ts';
-import { SshAgentPolicySchema } from '../contract/project-schema.ts';
 import {
-  runStageCommand,
-  STAGE_OUTPUT_MAX_BYTES,
-  STAGE_QUERY_TIMEOUT_MS,
-} from '../engine/command.ts';
-import { nodeObservationStateRootForContext } from '../host-apps/paths.ts';
-import { readHostAppsProfile } from '../host-apps/profile.ts';
-import { resolveHostAppsProfileFile } from '../host-apps/profile-location.ts';
-import { buildRemoteShellCommand } from '../transports/remote-shell.ts';
-import { targetSsh } from '../transports/target-ssh.ts';
+  assertHandoffMatchesExpected,
+  assertNodeStateMatchesHandoff,
+} from './retired-handoff-match.ts';
 import {
-  type DeploymentRetiredManifestResult,
-  DeploymentRetiredManifestResultSchema,
-  readRetiredDeploymentArtifactManifest,
-} from './retired-manifest.ts';
+  queryRemoteRetirementState,
+  RetiredHandoffNodeTargetSchema,
+  resolveAuthoritativeLocalLocation,
+} from './retired-handoff-node.ts';
 import {
   type DeploymentRetirementState,
   DeploymentRetirementStateSchema,
@@ -68,36 +61,7 @@ export async function canonicalExistingPath(targetPath: string): Promise<string>
 }
 
 const MAX_HANDOFF_BYTES = 64 * 1024;
-const REMOTE_VERIFY_CONNECT_TIMEOUT_SECONDS = 15;
 const DEFAULT_PREDECESSOR_TIMEOUT_MS = 15_000;
-
-function hasAsciiControlOrSpace(value: string): boolean {
-  for (let index = 0; index < value.length; index += 1) {
-    const code = value.charCodeAt(index);
-    if (code <= 0x20 || code === 0x7f) return true;
-  }
-  return false;
-}
-
-const SafeRemoteHostSchema = z
-  .string()
-  .min(1)
-  .max(255)
-  .refine(
-    (value) => !value.startsWith('-') && !hasAsciiControlOrSpace(value),
-    'sshHost must be a non-empty host name without leading "-" or whitespace/control characters',
-  );
-
-const RetiredHandoffNodeTargetSchema = z.discriminatedUnion('mode', [
-  z.strictObject({
-    mode: z.literal('local'),
-  }),
-  z.strictObject({
-    mode: z.literal('ssh'),
-    sshHost: SafeRemoteHostSchema,
-    sshAgent: SshAgentPolicySchema.optional(),
-  }),
-]);
 
 export const RetiredDeploymentHandoffSchema = z.strictObject({
   schema: z.literal('retired-deployment-handoff/v1'),
@@ -188,45 +152,6 @@ export type ResolvedDeploymentPredecessorCommit =
       readonly handoff: RetiredDeploymentHandoff;
     };
 
-function assertHandoffMatchesExpected(
-  handoff: RetiredDeploymentHandoff,
-  expected: {
-    readonly expectedIdentity?: ReleaseObservationIdentity;
-    readonly expectedRuntimeRoot?: string;
-    readonly expectedSshHost?: string;
-  },
-): void {
-  if (
-    expected.expectedIdentity &&
-    canonicalJson(handoff.identity) !==
-      canonicalJson(ReleaseObservationIdentitySchema.parse(expected.expectedIdentity))
-  ) {
-    throw new Error(
-      `retired-deployment-handoff-identity-mismatch: handoff names ${handoff.identity.projectId}/${handoff.identity.deploymentId}/${handoff.identity.environment}`,
-    );
-  }
-  if (
-    expected.expectedRuntimeRoot &&
-    path.resolve(handoff.runtimeRoot) !== path.resolve(expected.expectedRuntimeRoot)
-  ) {
-    throw new Error(
-      `retired-deployment-handoff-root-mismatch: handoff names ${handoff.runtimeRoot}, expected ${expected.expectedRuntimeRoot}`,
-    );
-  }
-  if (expected.expectedSshHost) {
-    if (handoff.nodeTarget.mode !== 'ssh') {
-      throw new Error(
-        `retired-deployment-handoff-target-mismatch: expected ssh target ${expected.expectedSshHost}, received ${handoff.nodeTarget.mode}`,
-      );
-    }
-    if (handoff.nodeTarget.sshHost !== expected.expectedSshHost) {
-      throw new Error(
-        `retired-deployment-handoff-host-mismatch: handoff names ${handoff.nodeTarget.sshHost}, expected ${expected.expectedSshHost}`,
-      );
-    }
-  }
-}
-
 /**
  * Read and strictly validate the retired-deployment handoff JSON referenced by
  * `DEVKIT_RETIRED_DEPLOYMENT_HANDOFF`.
@@ -282,86 +207,6 @@ export async function readRetiredDeploymentHandoff(
   const parsed = RetiredDeploymentHandoffSchema.parse(JSON.parse(rawText));
   assertHandoffMatchesExpected(parsed, options ?? {});
   return parsed;
-}
-
-async function resolveAuthoritativeLocalLocation(
-  override?: RetiredHandoffLocalLocation,
-): Promise<RetiredHandoffLocalLocation> {
-  if (override) return override;
-  const profileFile = await resolveHostAppsProfileFile({});
-  const profile = await readHostAppsProfile({ profileFile });
-  return {
-    stateRoot: profile.stateRoot,
-    catalogFile: path.join(profile.stateRoot, 'catalog.json'),
-    observationStateRoot: nodeObservationStateRootForContext({
-      stateRoot: profile.stateRoot,
-      profileFile,
-    }),
-  };
-}
-
-async function queryRemoteRetirementState(input: {
-  target: { readonly sshHost: string; readonly sshAgent?: 'allowed' | 'none' };
-  identity: ReleaseObservationIdentity;
-  remoteCommand?: string;
-  controlMaster: 'auto' | 'no';
-  signal?: AbortSignal;
-}): Promise<{ exitCode: number; stdout: string; stderr: string }> {
-  const remote = await targetSsh({
-    ssh: input.remoteCommand ?? 'ssh',
-    target: input.target,
-    remote: buildRemoteShellCommand([
-      'apps',
-      'deployment-retirement-state',
-      input.identity.projectId,
-      input.identity.deploymentId,
-      input.identity.environment,
-      '--json',
-    ]),
-    headless: { connectTimeoutSeconds: REMOTE_VERIFY_CONNECT_TIMEOUT_SECONDS },
-    controlMaster: input.controlMaster,
-  });
-  return runStageCommand({
-    command: remote.command,
-    args: remote.args,
-    cwd: process.cwd(),
-    descendants: remote.descendants,
-    timeoutMs: STAGE_QUERY_TIMEOUT_MS,
-    ...(input.signal ? { signal: input.signal } : {}),
-    output: { capture: { maxBytes: STAGE_OUTPUT_MAX_BYTES }, exit: 'judge' },
-  });
-}
-
-function assertNodeStateMatchesHandoff(
-  handoff: RetiredDeploymentHandoff,
-  state: DeploymentRetirementState,
-): void {
-  if (state.status !== 'retired') {
-    throw new Error(
-      `retired-deployment-handoff-not-retired: node reports ${state.status} for ${handoff.identity.projectId}/${handoff.identity.deploymentId}/${handoff.identity.environment}`,
-    );
-  }
-  if (canonicalJson(state.identity) !== canonicalJson(handoff.identity)) {
-    throw new Error('retired-deployment-handoff-node-identity-mismatch');
-  }
-  if (
-    state.runtimeRoot === null ||
-    path.resolve(state.runtimeRoot) !== path.resolve(handoff.runtimeRoot)
-  ) {
-    throw new Error(
-      `retired-deployment-handoff-node-root-mismatch: node reports ${state.runtimeRoot ?? 'none'}, handoff names ${handoff.runtimeRoot}`,
-    );
-  }
-  if (state.retiredReleaseSha !== handoff.retiredReleaseSha) {
-    throw new Error(
-      `retired-deployment-handoff-node-sha-mismatch: node reports ${state.retiredReleaseSha ?? 'null'}, handoff names ${handoff.retiredReleaseSha}`,
-    );
-  }
-  if (state.retirement.receiptDigest !== handoff.retirement.receiptDigest) {
-    throw new Error(
-      `retired-deployment-handoff-node-digest-mismatch: node tombstone digest ${state.retirement.receiptDigest} differs from handoff ${handoff.retirement.receiptDigest}`,
-    );
-  }
 }
 
 /**
@@ -447,82 +292,6 @@ export async function resolveDeploymentPredecessorCommit(
     source: 'retired-handoff',
     handoff: verified,
   };
-}
-
-/** Fetch a relocated artifact channel manifest through the node's retirement guard. */
-export async function fetchRetiredDeploymentArtifactManifest(
-  handoff: RetiredDeploymentHandoff,
-  input: {
-    readonly distributionDir: string;
-    readonly relativePath: string;
-  },
-  options?: {
-    readonly signal?: AbortSignal;
-    readonly remoteCommand?: string;
-    readonly localLocation?: RetiredHandoffLocalLocation;
-  },
-): Promise<DeploymentRetiredManifestResult> {
-  const validated = RetiredDeploymentHandoffSchema.parse(handoff);
-  let result: DeploymentRetiredManifestResult;
-  if (validated.nodeTarget.mode === 'local') {
-    const location = await resolveAuthoritativeLocalLocation(options?.localLocation);
-    result = await readRetiredDeploymentArtifactManifest({
-      ...location,
-      identity: validated.identity,
-      distributionDir: input.distributionDir,
-      relativePath: input.relativePath,
-    });
-  } else {
-    const remote = await targetSsh({
-      ssh: options?.remoteCommand ?? 'ssh',
-      target: validated.nodeTarget,
-      remote: buildRemoteShellCommand([
-        'apps',
-        'deployment-retired-manifest',
-        validated.identity.projectId,
-        validated.identity.deploymentId,
-        validated.identity.environment,
-        '--distribution-dir',
-        input.distributionDir,
-        '--relative-path',
-        input.relativePath,
-        '--json',
-      ]),
-      headless: { connectTimeoutSeconds: REMOTE_VERIFY_CONNECT_TIMEOUT_SECONDS },
-      controlMaster: 'no',
-    });
-    const response = await runStageCommand({
-      command: remote.command,
-      args: remote.args,
-      cwd: process.cwd(),
-      descendants: remote.descendants,
-      timeoutMs: STAGE_QUERY_TIMEOUT_MS,
-      ...(options?.signal ? { signal: options.signal } : {}),
-      output: { capture: { maxBytes: STAGE_OUTPUT_MAX_BYTES }, exit: 'judge' },
-    });
-    if (response.exitCode !== 0 && response.exitCode !== 1) {
-      throw new Error(
-        `retired-deployment-manifest-node-check-failed: exit ${response.exitCode}: ${response.stderr || response.stdout}`,
-      );
-    }
-    result = DeploymentRetiredManifestResultSchema.parse(JSON.parse(response.stdout));
-  }
-
-  if (result.status !== 'refused') {
-    if (canonicalJson(result.identity) !== canonicalJson(validated.identity)) {
-      throw new Error('retired-deployment-manifest-identity-mismatch');
-    }
-    if (path.resolve(result.runtimeRoot) !== path.resolve(validated.runtimeRoot)) {
-      throw new Error('retired-deployment-manifest-root-mismatch');
-    }
-    if (result.retiredReleaseSha !== validated.retiredReleaseSha) {
-      throw new Error('retired-deployment-manifest-sha-mismatch');
-    }
-    if (result.receiptDigest !== validated.retirement.receiptDigest) {
-      throw new Error('retired-deployment-manifest-digest-mismatch');
-    }
-  }
-  return result;
 }
 
 function buildHandoffFromState(input: {

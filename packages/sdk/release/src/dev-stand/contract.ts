@@ -1,9 +1,24 @@
 import path from 'node:path';
 import { z } from 'zod';
+import { isReservedInfrastructureName } from '../contract/reserved-names.ts';
+import {
+  SystemdHandshakeSchema,
+  SystemdRestartBackoffSchema,
+} from '../contract/systemd-policy.ts';
 import {
   ProcessStopOrderError,
   processStopWaves,
 } from '../process/process-stop-order.ts';
+import {
+  DevStandDependencySchema,
+  DevStandJobSchema,
+  dependencyIssues,
+  dependencyRoleIds,
+} from './role-dependencies.ts';
+import {
+  DevStandScheduledRunSchema,
+  scheduledDevStandRoleIssues,
+} from './scheduled-role.ts';
 
 const DEFAULT_DEV_STAND_SLICE = 'dev-stands.slice';
 
@@ -52,6 +67,7 @@ export const DevStandRefusalCodeSchema = z.enum([
   'dev-stand-paused-by-run',
   'dev-stand-dependency-refused',
   'dev-stand-readiness-failed',
+  'dev-stand-job-failed',
   'dev-stand-command-failed',
   'dev-stand-args-invalid',
 ]);
@@ -69,19 +85,6 @@ export class DevStandRunnerRefusal extends Error {
     super(options?.preserveMessage ? message : `${code}: ${message}`, options);
     this.name = 'DevStandRunnerRefusal';
   }
-}
-
-/** Whether `name` collides with reserved DevKit or StitchWire infrastructure identifiers. */
-function isReservedInfrastructureName(name: string): boolean {
-  return (
-    name === 'stitchdevkit' ||
-    name === 'stitchdevkit.service' ||
-    name.startsWith('stitchdevkit-') ||
-    name.startsWith('stitchdevkit.') ||
-    name.startsWith('stitchdevkit_') ||
-    name.startsWith('stitchwire') ||
-    name.startsWith('devkitbuild')
-  );
 }
 
 /** Whether the basename of `executablePath` names a forbidden shell interpreter or `env`. */
@@ -303,32 +306,56 @@ export const DevStandReadinessSchema = z.strictObject({
 export type DevStandReadiness = z.infer<typeof DevStandReadinessSchema>;
 
 /** One process role within a repository-declared DEV stand. */
-export const DevStandRoleSchema = z.strictObject({
-  id: SlugSchema,
-  unit: ExplicitServiceUnitSchema.optional(),
-  cwd: RelativeCwdSchema.default('.'),
-  envFile: EnvFilePathSchema.optional(),
-  command: DevStandCommandSchema,
-  environment: z
-    .record(
-      z
-        .string()
-        .regex(
-          ENV_KEY_PATTERN,
-          'environment variable names must match /^[A-Za-z_][A-Za-z0-9_]*$/',
-        ),
-      SingleLineSafeStringSchema,
-    )
-    .optional(),
-  memoryMb: z.number().int().min(64).max(65_536).optional(),
-  stopTimeoutMs: z.number().int().min(1_000).max(600_000).default(15_000),
-  restart: z.enum(['on-failure', 'always', 'no']).default('on-failure'),
-  restartSec: z.number().int().min(1).max(60).default(2),
-  dependsOn: z.array(SlugSchema).max(32).optional(),
-  memoryPause: DevStandMemoryPauseSchema,
-  readiness: DevStandReadinessSchema.optional(),
-});
+export const DevStandRoleSchema = z
+  .strictObject({
+    id: SlugSchema,
+    unit: ExplicitServiceUnitSchema.optional(),
+    cwd: RelativeCwdSchema.default('.'),
+    envFile: EnvFilePathSchema.optional(),
+    command: DevStandCommandSchema,
+    environment: z
+      .record(
+        z
+          .string()
+          .regex(
+            ENV_KEY_PATTERN,
+            'environment variable names must match /^[A-Za-z_][A-Za-z0-9_]*$/',
+          ),
+        SingleLineSafeStringSchema,
+      )
+      .optional(),
+    memoryMb: z.number().int().min(64).max(65_536).optional(),
+    stopTimeoutMs: z.number().int().min(1_000).max(600_000).default(15_000),
+    /** Absent means `on-failure` after 2 s; a scheduled role declares neither. */
+    restart: z.enum(['on-failure', 'always', 'no']).optional(),
+    restartSec: z.number().int().min(1).max(60).optional(),
+    /** How restarts slow down; absent means the default backoff a release unit has too. */
+    restartBackoff: SystemdRestartBackoffSchema.optional(),
+    /** The role's process reports its own readiness (`Type=notify`), as a release role can. */
+    handshake: SystemdHandshakeSchema.optional(),
+    dependsOn: z.array(DevStandDependencySchema).max(32).optional(),
+    memoryPause: DevStandMemoryPauseSchema,
+    readiness: DevStandReadinessSchema.optional(),
+    /** The role runs to its end when the stand comes up, as a migration does (`role-dependencies.ts`). */
+    job: DevStandJobSchema.optional(),
+    /** The role runs on a schedule instead of running continuously (`scheduled-role.ts`). */
+    schedule: DevStandScheduledRunSchema.optional(),
+  })
+  .refine(
+    (role) =>
+      role.restartBackoff === undefined ||
+      role.restartBackoff.maxDelayMs >=
+        (role.restartSec ?? DEFAULT_DEV_STAND_RESTART_SEC) * 1_000,
+    {
+      error:
+        'restartBackoff.maxDelayMs is shorter than restartSec: the delay would shrink instead of grow',
+      path: ['restartBackoff', 'maxDelayMs'],
+    },
+  );
 export type DevStandRole = z.infer<typeof DevStandRoleSchema>;
+
+/** The delay before a continuous role's process is started again, when the role names none. */
+export const DEFAULT_DEV_STAND_RESTART_SEC = 2;
 
 /** Resolve the systemd `.service` unit name for a role within a stand. */
 export function resolveDevStandRoleUnit(
@@ -382,7 +409,7 @@ export const DevStandDeclarationSchema = z
       }
 
       const seenDeps = new Set<string>();
-      for (const [depIndex, dep] of (role.dependsOn ?? []).entries()) {
+      for (const [depIndex, dep] of dependencyRoleIds(role).entries()) {
         if (dep === role.id) {
           ctx.addIssue({
             code: 'custom',
@@ -401,12 +428,18 @@ export const DevStandDeclarationSchema = z
       }
     }
 
+    for (const issue of [
+      ...scheduledDevStandRoleIssues(declaration.roles),
+      ...dependencyIssues(declaration.roles),
+    ])
+      ctx.addIssue({ code: 'custom', ...issue });
+
     if (seenRoleIds.size !== declaration.roles.length) return;
     try {
       processStopWaves(
         declaration.roles.map((role) => ({
           name: role.id,
-          ...(role.dependsOn ? { dependsOn: role.dependsOn } : {}),
+          dependsOn: dependencyRoleIds(role),
         })),
         new Set(declaration.roles.map((role) => role.id)),
       );

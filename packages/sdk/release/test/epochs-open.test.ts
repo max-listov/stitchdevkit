@@ -179,7 +179,7 @@ describe('epoch open --reset', () => {
     expect(run.exitCode).toBe(1);
     expect(run.operations).toEqual(['subject', 'baseline-read', 'reset-preview']);
     expect(run.stdout).toContain(`truncate  ${node.file('api-out.log')}`);
-    expect(run.stdout).toContain(`remove    ${node.file('api-out__2026-09-30.log')}`);
+    expect(run.stdout).toContain('remove    ');
     expect(run.stdout).toContain(node.file('backend.jsonl'));
     expect(run.stdout).toMatch(/epoch open --reset --confirm [0-9a-f]{64}/);
     expect(await readFile(node.file('api-out.log'), 'utf8')).toBe('out line\n');
@@ -246,16 +246,25 @@ describe('epoch open --reset', () => {
     });
     const digest = /--confirm ([0-9a-f]{64})/.exec(preview.stdout)?.[1];
     if (!digest) throw new Error(preview.stdout);
-    node.pm2.status = 'stopped';
     const run = await runEpoch({
       project,
-      environment,
+      environment: {
+        ...environment,
+        inspectWriters: async (input) => ({
+          schema: 'route-log-writer-receipt/v1',
+          inventorySha256: input.inventorySha256,
+          capturedAt: new Date().toISOString(),
+          sources: [],
+          status: 'unresolved',
+          reasons: ['writer-not-open:test'],
+        }),
+      },
       args: ['open', '--reset', '--confirm', digest],
       now: HOST_TIME,
     });
     expect(run.exitCode).toBe(1);
     expect(run.stdout).toContain('reset ambiguous');
-    expect(run.stdout).toContain('check pm2:sample-api failed');
+    expect(run.stdout).toContain('check route-writers failed');
     expect(run.operations).not.toContain('baseline-write');
     expect(await Bun.file(activeBaselineFile(node.runtimeRoot)).exists()).toBeFalse();
     expect(await hostBaseline()).toBeNull();

@@ -10,21 +10,18 @@ import { ApplicationRuntimeSnapshotSchema } from './application-snapshot-protoco
 import { ManagedLogLifecycleSchema } from './managed-log-lifecycle.ts';
 import { ReleaseObservationIdentitySchema } from './observation.ts';
 import { RelativePathSchema } from './paths.ts';
+import {
+  EnvironmentNameSchema,
+  KebabIdentifierSchema,
+  PackageScriptSchema,
+  ServiceUnitSchema,
+} from './primitives.ts';
 
-const IdentifierSchema = z.string().regex(/^[a-z0-9-]+$/);
-const PackageScriptSchema = z.string().regex(/^[a-zA-Z0-9:_-]+$/);
-
-export const ManagedApplicationRuntimeBindingSchema = z.discriminatedUnion('mode', [
-  z.strictObject({
-    mode: z.literal('pm2'),
-    targetId: IdentifierSchema,
-    processName: z.string().min(1),
-  }),
-  z.strictObject({
-    mode: z.literal('systemd'),
-    targetId: IdentifierSchema,
-  }),
-]);
+export const ManagedApplicationRuntimeBindingSchema = z.strictObject({
+  targetId: KebabIdentifierSchema,
+  /** Retained for reading sealed systemd passports emitted prior to runtime mode removal. */
+  mode: z.literal('systemd').optional(),
+});
 
 export const ManagedApplicationShutdownBudgetSchema = z.strictObject({
   gracePeriodMs: z.number().int().positive().max(300_000),
@@ -37,8 +34,8 @@ export type ManagedApplicationShutdownBudget = z.infer<
 export const ManagedApplicationRuntimeDeclarationSchema = z
   .strictObject({
     schema: z.literal('managed-application-runtime-declaration/v1'),
-    applicationId: IdentifierSchema,
-    componentId: IdentifierSchema,
+    applicationId: KebabIdentifierSchema,
+    componentId: KebabIdentifierSchema,
     processName: z.string().min(1),
     packageRoot: RelativePathSchema,
     entrypoint: RelativePathSchema,
@@ -48,7 +45,7 @@ export const ManagedApplicationRuntimeDeclarationSchema = z
       check: PackageScriptSchema,
       test: PackageScriptSchema,
       lifecycle: PackageScriptSchema.optional(),
-      build: PackageScriptSchema,
+      build: PackageScriptSchema.optional(),
     }),
     /**
      * What this application's own commands need, so the node does not have to
@@ -81,7 +78,7 @@ export const ManagedApplicationRuntimeDeclarationSchema = z
      * already run the same checks.
      */
     gateExecution: z.enum(['source', 'target']).optional(),
-    readinessProbeId: IdentifierSchema,
+    readinessProbeId: KebabIdentifierSchema,
     /**
      * Every role this application runs, named in the passport a running process
      * reads.
@@ -96,17 +93,11 @@ export const ManagedApplicationRuntimeDeclarationSchema = z
     roles: z
       .array(
         z.strictObject({
-          id: IdentifierSchema,
+          id: KebabIdentifierSchema,
           processName: z.string().min(1),
           entrypoint: RelativePathSchema,
-          portEnvironmentName: z
-            .string()
-            .regex(/^[A-Z][A-Z0-9_]*$/)
-            .optional(),
-          unit: z
-            .string()
-            .regex(/^[A-Za-z0-9][A-Za-z0-9_.@:-]*\.service$/)
-            .optional(),
+          portEnvironmentName: EnvironmentNameSchema.optional(),
+          unit: ServiceUnitSchema.optional(),
         }),
       )
       .default([]),
@@ -150,7 +141,7 @@ export function passportDigest(passport: ManagedApplicationRuntimePassport): str
 
 const ManagedApplicationRuntimeTargetIdentitySchema =
   ReleaseObservationIdentitySchema.extend({
-    targetId: IdentifierSchema,
+    targetId: KebabIdentifierSchema,
   }).strict();
 
 export const ManagedApplicationRuntimeShutdownStatusSchema = z.strictObject({
@@ -171,7 +162,7 @@ export const ManagedApplicationRuntimeShutdownStatusSchema = z.strictObject({
 export const ManagedApplicationRuntimeServerStateSchema = z.strictObject({
   schema: z.literal('managed-application-runtime-server-state/v1'),
   identity: ManagedApplicationRuntimeTargetIdentitySchema,
-  applicationId: IdentifierSchema,
+  applicationId: KebabIdentifierSchema,
   releaseSha: GitShaSchema,
   declarationSha256: Sha256HexSchema,
   reportedAt: UtcInstantSchema,
@@ -192,7 +183,7 @@ export const ManagedApplicationRuntimeSnapshotStateSchema = z
   .strictObject({
     schema: z.literal('managed-application-runtime-snapshot-state/v1'),
     identity: ManagedApplicationRuntimeTargetIdentitySchema,
-    applicationId: IdentifierSchema,
+    applicationId: KebabIdentifierSchema,
     releaseSha: GitShaSchema,
     declarationSha256: Sha256HexSchema,
     reportedAt: UtcInstantSchema,
@@ -218,8 +209,8 @@ export const ManagedApplicationRuntimeObservedStateSchema = z.discriminatedUnion
 
 export const ManagedApplicationRuntimeProjectionSchema = z.strictObject({
   schema: z.literal('managed-application-runtime-projection/v1'),
-  applicationId: IdentifierSchema,
-  runtimeMode: z.enum(['pm2', 'systemd']),
+  applicationId: KebabIdentifierSchema,
+  runtimeMode: z.literal('systemd'),
   passportSha256: Sha256HexSchema,
   state: z.discriminatedUnion('status', [
     z.strictObject({

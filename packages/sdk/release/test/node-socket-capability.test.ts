@@ -5,9 +5,9 @@ import path from 'node:path';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { createSystemdSupervisor } from '../src/adapters/systemd.ts';
 import type { NodeSocketCapability } from '../src/contract/node-sockets.ts';
-import { defineReleaseProject } from '../src/contract/project.ts';
 import { withResolvedNodeSocketGrants } from '../src/engine/node-sockets.ts';
 import { createRevisionBoundSystemdUnits } from '../src/supervisor/systemd-boot-binding.ts';
+import { boundReleaseProject } from './fixtures/bound-release-project.ts';
 import { resolveNodeSocketGrants } from './fixtures/node-socket-grants.ts';
 import { createReleaseFixture } from './project-fixture.ts';
 
@@ -46,7 +46,7 @@ async function nodeProfile(sockets: Record<string, string> | null): Promise<stri
 
 async function projectWith(nodeSockets: NodeSocketCapability[]) {
   const fixture = await createReleaseFixture();
-  const project = defineReleaseProject({
+  const project = boundReleaseProject({
     ...fixture.project,
     /* Merged streams: the signal lives in the field that names the file. */
     runtimeErrorSignals: { errorLog: [], combinedLog: ['\\bReferenceError\\b'] },

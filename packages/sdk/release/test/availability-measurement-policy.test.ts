@@ -6,10 +6,10 @@ import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { operationalChecks } from '../../src/doctor-operational-checks.ts';
 import { inspectAvailabilityMeasurementPolicy } from '../../src/release-availability-policy.ts';
 import { defineReleaseDeployConfig } from '../src/contract/deploy-config.ts';
-import { defineReleaseProject } from '../src/contract/project.ts';
 import { ProductionRuntimeManifestDeclarationSchema } from '../src/contract/runtime-manifest.ts';
 import { httpAvailabilityMeasurement } from '../src/release/availability-http.ts';
 import { runPreDeployChecks } from '../src/runner/pre-deploy-check.ts';
+import { boundReleaseProject } from './fixtures/bound-release-project.ts';
 import { portableProject } from './fixtures/portable-project.ts';
 
 const tempRoot = temporaryRoots();
@@ -74,7 +74,7 @@ describe('inspectAvailabilityMeasurementPolicy', () => {
 
 describe('availability policy in defineReleaseProject, release:check and devkit-doctor', () => {
   async function createCheckProject(
-    overrides: Partial<Parameters<typeof defineReleaseProject>[0]> = {},
+    overrides: Partial<Parameters<typeof boundReleaseProject>[0]> = {},
   ) {
     const root = await tempRoot('avail-policy-check-');
     await git(root, 'init', '--quiet', '-b', 'main');
@@ -111,13 +111,13 @@ describe('availability policy in defineReleaseProject, release:check and devkit-
         ? [...proc.runtimeStatePaths, 'services/web/.next/server/route-cache']
         : proc.runtimeStatePaths,
     }));
-    const observation: Parameters<typeof defineReleaseProject>[0]['observation'] = {
+    const observation: Parameters<typeof boundReleaseProject>[0]['observation'] = {
       enabled: true,
       deploymentId: 'primary',
       environment: 'production',
     };
     return defineReleaseDeployConfig({
-      project: defineReleaseProject({
+      project: boundReleaseProject({
         ...portableProject,
         observation,
         database: undefined,
@@ -134,7 +134,7 @@ describe('availability policy in defineReleaseProject, release:check and devkit-
 
   test('refuses conflicting availabilityMeasurementNotApplicable declarations at schema time', () => {
     expect(() =>
-      defineReleaseProject({
+      boundReleaseProject({
         ...portableProject,
         availabilityMeasurement: httpAvailabilityMeasurement({
           probeId: 'public-web',
@@ -150,7 +150,7 @@ describe('availability policy in defineReleaseProject, release:check and devkit-
       'availabilityMeasurementNotApplicable cannot be declared alongside availabilityMeasurement',
     );
     expect(() =>
-      defineReleaseProject({
+      boundReleaseProject({
         ...portableProject,
         processActivation: { targetBindingStrategy: 'zero-downtime' },
         availabilityMeasurementNotApplicable: 'Not allowed on zero-downtime',
@@ -172,9 +172,18 @@ describe('availability policy in defineReleaseProject, release:check and devkit-
       },
       targets: [
         {
-          kind: 'pm2',
+          kind: 'systemd',
           id: 'api',
-          processName: 'example-api',
+          unit: 'example-api.service',
+          lifecycle: 'continuous',
+          criticality: 'critical',
+          probes: [],
+          resourceBudget: { memoryMb: 128, cpuPercent: 50 },
+        },
+        {
+          kind: 'systemd',
+          id: 'web',
+          unit: 'example-web.service',
           lifecycle: 'continuous',
           criticality: 'critical',
           probes: [],

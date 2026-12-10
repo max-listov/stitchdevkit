@@ -1,0 +1,231 @@
+import { z } from 'zod';
+import { BacklogClassificationSchema } from '../../../quality/src/backlog-classification.ts';
+import {
+  BatchLandManifestSchema,
+  BatchLandReportSchema,
+} from '../../../src/batch-land/contract.ts';
+import { RunQueueAuditSchema } from '../../../src/doctor-run-queue.ts';
+import { ConsumerDoctorResultSchema } from '../../../src/doctor-schema.ts';
+import { DevkitVendoredOutputSchema } from '../../../src/vendored-archives-cli.ts';
+import { DevkitArtifactGateOutputSchema } from '../artifact-channel/gate-cli.ts';
+import { ConsumerUpdateIssuerConfigureResultSchema } from '../consumer-update/authority-configure.ts';
+import { DependencyStorePruneSchema } from '../consumer-update/dependency-store.ts';
+import { GateDeclarationResultSchema } from '../consumer-update/gate-declaration.ts';
+import { ConsumerUpdateRunResultSchema } from '../consumer-update/run-contract.ts';
+import { LaunchDiffReportSchema } from '../launch-diff/contract.ts';
+import { DevkitNodePolicyActionOutputSchema } from '../node/policy/cli.ts';
+import { NodeUpdateSourceResultSchema } from '../node/update/configuration.ts';
+import { NodeUpdateResultSchema } from '../node/update/contract.ts';
+import { NodeSurfaceHoldSchema } from '../node/update/hold.ts';
+import { NodeUpdateStatusSchema } from '../node/update/status.ts';
+import { DevkitBindOutputSchema } from '../release/project-node-binding.ts';
+import { ReleaseCommandResultSchema } from '../release/result-schema.ts';
+import { NodeMemoryPauseSnapshotSchema } from '../run/node-memory-pauses.ts';
+import {
+  LocalCheckCachePlanSchema,
+  LocalCheckCacheReceiptSchema,
+} from '../runner/local-check-cache.ts';
+import { DevkitCheckOutputSchema } from '../runner/runner-repository-commands.ts';
+import { DevkitEnvOutputSchema } from './env-contract.ts';
+import { DevkitReleasesOutputSchema } from './releases.ts';
+import { DevkitRollbackOutputSchema } from './rollback.ts';
+import { DevkitSetupOutputSchema } from './setup-contract.ts';
+
+export const DevkitDoctorOutputSchema = z.union([
+  ConsumerDoctorResultSchema,
+  BacklogClassificationSchema,
+  RunQueueAuditSchema,
+]);
+
+export const DevkitVerifyOutputSchema = z.looseObject({
+  version: z.string().min(1).optional(),
+  source: z.string().min(1).optional(),
+  gates: z.string().min(1).optional(),
+});
+
+export const DevkitQualityOutputSchema = z.looseObject({
+  status: z.string().min(1).optional(),
+  schema: z.string().min(1).optional(),
+});
+
+export const DevkitRunOutputSchema = z.looseObject({
+  exitCode: z.number().int().nonnegative().optional(),
+});
+
+export const DevkitAppsInstallOutputSchema = z.looseObject({
+  schema: z.string().min(1).optional(),
+  status: z.string().min(1).optional(),
+  version: z.string().min(1).optional(),
+});
+
+export const DevkitAppsOutputSchema = z.looseObject({});
+
+export const DevkitReleaseOutputSchema = z.union([
+  ReleaseCommandResultSchema,
+  DevkitReleasesOutputSchema,
+  DevkitRollbackOutputSchema,
+  DevkitEnvOutputSchema,
+  DevkitSetupOutputSchema,
+  DevkitBindOutputSchema,
+  DevkitCheckOutputSchema,
+  LaunchDiffReportSchema,
+  z.looseObject({}),
+]);
+
+export const DevkitLandOutputSchema = z.union([
+  BatchLandReportSchema,
+  BatchLandManifestSchema,
+  z.strictObject({
+    out: z.string().min(1).optional(),
+    manifest: BatchLandManifestSchema,
+    unchanged: z.array(z.string()),
+  }),
+]);
+
+export const DevkitDepsOutputSchema = z.looseObject({
+  status: z.enum(['ok', 'outdated-remaining']),
+  root: z.string().min(1),
+  dryRun: z.boolean(),
+  hasWorkspaces: z.boolean(),
+  installRoots: z.array(z.string()),
+  manifestsScanned: z.number().int().nonnegative(),
+  manifestsUpdated: z.array(z.string()),
+});
+
+export const DevkitDevOutputSchema = z.looseObject({});
+
+export const DevkitProcessOutputSchema = z.looseObject({});
+
+export const DevkitExplainOutputSchema = z.looseObject({
+  id: z.string().min(1),
+  nodeFacts: z.looseObject({}),
+});
+
+export const DevkitNodePolicyShowOutputSchema = z.strictObject({
+  schema: z.literal('node-policy-show/v1'),
+  configDir: z.string().min(1),
+  layoutFile: z.string().min(1),
+  historyDir: z.string().min(1).nullable(),
+  files: z.array(
+    z.strictObject({
+      name: z.string().min(1),
+      path: z.string().min(1),
+      present: z.boolean(),
+      verdict: z.enum(['absent', 'sound', 'refused']),
+      said: z.string(),
+      document: z.unknown(),
+    }),
+  ),
+});
+
+export const DevkitNodePolicyOutputSchema = z.union([
+  DevkitNodePolicyShowOutputSchema,
+  DevkitNodePolicyActionOutputSchema,
+]);
+
+export const DevkitResumeOutputSchema = z.strictObject({
+  schema: z.literal('node-update-resume/v1'),
+  released: z.boolean(),
+});
+
+export const DevkitRestoreOutputSchema = z.strictObject({
+  status: z.enum(['current', 'restored', 'not-applicable']),
+  archive: z.string().nullable(),
+  version: z.string().nullable(),
+  sha256: z.string().nullable(),
+});
+
+export const DevkitHostedArchiveOutputSchema = z.strictObject({
+  status: z.enum(['published', 'current']),
+  repository: z.string(),
+  release: z.string(),
+  asset: z.string(),
+  version: z.string(),
+  sha256: z.string(),
+});
+
+/**
+ * Published JSON output schema registry for every `devkit <subcommand> --json` command.
+ * Consumers and agents validate structured CLI output against these schemas.
+ */
+export const DevkitCliOutputSchemas = {
+  doctor: DevkitDoctorOutputSchema,
+  verify: DevkitVerifyOutputSchema,
+  quality: DevkitQualityOutputSchema,
+  update: NodeUpdateResultSchema,
+  vendored: DevkitVendoredOutputSchema,
+  run: DevkitRunOutputSchema,
+  'apps-install': DevkitAppsInstallOutputSchema,
+  apps: DevkitAppsOutputSchema,
+  release: DevkitReleaseOutputSchema,
+  'artifact-gate': DevkitArtifactGateOutputSchema,
+  land: DevkitLandOutputSchema,
+  deps: DevkitDepsOutputSchema,
+  dev: DevkitDevOutputSchema,
+  process: DevkitProcessOutputSchema,
+  releases: DevkitReleasesOutputSchema,
+  rollback: DevkitRollbackOutputSchema,
+  env: DevkitEnvOutputSchema,
+  setup: DevkitSetupOutputSchema,
+  status: NodeUpdateStatusSchema,
+  bind: DevkitBindOutputSchema,
+  explain: DevkitExplainOutputSchema,
+  check: DevkitCheckOutputSchema,
+  deploy: ReleaseCommandResultSchema,
+  'launch-diff': LaunchDiffReportSchema,
+  'node-policy': DevkitNodePolicyOutputSchema,
+  source: NodeUpdateSourceResultSchema,
+  hold: NodeSurfaceHoldSchema,
+  resume: DevkitResumeOutputSchema,
+  'stand-pauses': NodeMemoryPauseSnapshotSchema,
+  'local-check-cache-plan': LocalCheckCachePlanSchema,
+  'local-check-cache-apply': LocalCheckCacheReceiptSchema,
+  'consumer-update': ConsumerUpdateRunResultSchema,
+  'gate-declaration': GateDeclarationResultSchema,
+  'dependency-store': DependencyStorePruneSchema,
+  restore: DevkitRestoreOutputSchema,
+  'hosted-archive': DevkitHostedArchiveOutputSchema,
+  'consumer-update-issuer': ConsumerUpdateIssuerConfigureResultSchema,
+} satisfies Record<string, z.ZodType>;
+
+export type DevkitSubcommandName = keyof typeof DevkitCliOutputSchemas;
+
+export const DEVKIT_SUBCOMMANDS: readonly DevkitSubcommandName[] = Object.freeze([
+  'doctor',
+  'verify',
+  'quality',
+  'update',
+  'vendored',
+  'run',
+  'apps-install',
+  'apps',
+  'release',
+  'artifact-gate',
+  'land',
+  'deps',
+  'dev',
+  'process',
+  'releases',
+  'rollback',
+  'env',
+  'setup',
+  'status',
+  'bind',
+  'explain',
+  'check',
+  'deploy',
+  'launch-diff',
+  'node-policy',
+  'source',
+  'hold',
+  'resume',
+  'stand-pauses',
+  'local-check-cache-plan',
+  'local-check-cache-apply',
+  'consumer-update',
+  'gate-declaration',
+  'dependency-store',
+  'restore',
+  'hosted-archive',
+  'consumer-update-issuer',
+]);

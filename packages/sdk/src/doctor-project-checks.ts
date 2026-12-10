@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
 import { validatePassportDependencyPins } from '../quality/src/passport-dependencies.ts';
+import { validatePassportDependencyTarballs } from '../quality/src/passport-dependency-tarballs.ts';
 import {
   type DependenciesPolicy,
   DependenciesPolicySchema,
@@ -142,14 +143,30 @@ export async function inspectQualityPassport(root: string): Promise<{
   const dependencies = extractValidatedDependenciesPolicy(text);
   if (dependencies === undefined) return classified;
   const violations = await validatePassportDependencyPins(root, { dependencies });
-  if (violations.length === 0) return classified;
+  if (violations.length > 0) {
+    return {
+      minimalIdentityPassport: classified.minimalIdentityPassport,
+      check: {
+        id: 'quality-passport',
+        status: 'failed',
+        blocking: true,
+        detail: `.passport.json rules.dependencies.pin validation failed: ${violations
+          .map((violation) => violation.message)
+          .join('; ')}`,
+      },
+    };
+  }
+  const tarballViolations = await validatePassportDependencyTarballs(root, {
+    dependencies,
+  });
+  if (tarballViolations.length === 0) return classified;
   return {
     minimalIdentityPassport: classified.minimalIdentityPassport,
     check: {
       id: 'quality-passport',
       status: 'failed',
       blocking: true,
-      detail: `.passport.json rules.dependencies.pin validation failed: ${violations
+      detail: `.passport.json rules.dependencies.tarballs validation failed: ${tarballViolations
         .map((violation) => violation.message)
         .join('; ')}`,
     },
@@ -214,9 +231,8 @@ export async function qualityGateCheck(
   };
 }
 
-/** The programs a node installs; a project's `node_modules/.bin` never holds them since 0.227. */
+/** Node-only host programs that must not be shadowed by stale copies in `node_modules/.bin`. */
 const NODE_PROGRAMS = [
-  'devkit',
   'apps',
   'node-epoch',
   'node-maintenance-receipt-read',
@@ -394,9 +410,12 @@ export async function workspaceChecks(
   const rootPackage = z
     .object({ scripts: z.record(z.string(), z.string()).optional() })
     .parse(JSON.parse(await readFile(path.join(root, 'package.json'), 'utf8')));
-  /* The command that verifies is the package's own `devkit-verify`, or a script of the project that calls `verifySelf`. */
+  /* The command that verifies is the package's own `devkit verify`, or a script of the project that calls `verifySelf`. */
   const canonicalVerifyScript = Object.entries(rootPackage.scripts ?? {}).find(
-    ([, command]) => command.includes('verifySelf') || command.includes('devkit-verify'),
+    ([, command]) =>
+      command.includes('verifySelf') ||
+      command.includes('devkit-verify') ||
+      /\bdevkit\s+verify\b/u.test(command),
   );
   checks.push({
     id: 'verification-command',
@@ -404,7 +423,7 @@ export async function workspaceChecks(
     blocking: true,
     detail: canonicalVerifyScript
       ? `verification command: bun run ${canonicalVerifyScript[0]}`
-      : 'no root script invokes devkit-verify or verifySelf',
+      : 'no root script invokes devkit verify or verifySelf',
   });
   return {
     checks,

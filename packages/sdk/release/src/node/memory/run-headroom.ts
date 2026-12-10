@@ -8,6 +8,7 @@ import {
   type ReleaseMemory,
   releaseMemoryListDrift,
 } from '../policy/release-memory-contract.ts';
+import { onlineNonPausableStands } from './non-pausable-stands.ts';
 import type { ReleaseMemoryPauseRunContext } from './pause-records.ts';
 import {
   describePauseInterruption,
@@ -15,13 +16,11 @@ import {
 } from './pause-restore.ts';
 import { prepareHeadroomStands } from './stand-headroom.ts';
 import {
-  onlineNonPausableStands,
-  type Pm2Control,
   pauseStandsForRun,
   readReleaseMemory,
   type recoverReleaseMemoryPause,
-  systemPm2,
 } from './stand-pause.ts';
+import { StandStateUnreadableError } from './stand-state-unreadable.ts';
 import {
   type SystemdStandControl,
   systemdDriftProbe,
@@ -33,13 +32,16 @@ export type RunPlaceHeadroomOutcome =
       status: 'admitted';
       restore: (options?: ReleaseMemoryPauseRestoreOptions) => Promise<void>;
     }
-  | { status: 'busy'; message: string; waitsFor: 'run-headroom-insufficient' }
+  | {
+      status: 'busy';
+      message: string;
+      waitsFor: 'run-headroom-insufficient' | 'stand-state-unreadable';
+    }
   | { status: 'refused'; message: string };
 
 export interface RunPlaceHeadroomDeps {
   measure?: () => Promise<Awaited<ReturnType<typeof measureReleaseHeadroom>>>;
   readMemory?: () => ReleaseMemory | null;
-  pm2?: Pm2Control;
   systemd?: SystemdStandControl;
   recover?: typeof recoverReleaseMemoryPause;
   prepareStands?: typeof prepareHeadroomStands;
@@ -47,6 +49,23 @@ export interface RunPlaceHeadroomDeps {
   drift?: typeof releaseMemoryListDrift;
   nonPausable?: typeof onlineNonPausableStands;
   now?: () => number;
+}
+
+/**
+ * A run that needs the stands' state and cannot read it waits in line, named. Unknown is neither
+ * "no stand to pause" nor "waiting will not free this memory", so it is not a refusal; and a
+ * supervisor that answers on the next ask lets the run pause its stands then. `shortage` is the
+ * measured refusal when there is one: an unread supervisor never claims a shortage nobody measured.
+ */
+function unreadableStandsWait(
+  error: StandStateUnreadableError,
+  shortage: string | null,
+): RunPlaceHeadroomOutcome {
+  return {
+    status: 'busy',
+    message: shortage === null ? error.message : `${shortage}; ${error.message}`,
+    waitsFor: 'stand-state-unreadable',
+  };
 }
 
 function describeNonWaitableMemoryRefusal(input: {
@@ -75,10 +94,13 @@ function describeNonWaitableMemoryRefusal(input: {
  *
  * Before measuring memory, adopts orphaned pausable stand holds from exited runs rather than
  * restarting them right before a heavy run, and identifies recently returned stands still
- * inside their startup warmup window so cold RSS cannot fool admission. When memory is short
- * (or warming stands remain online), pauses declared stands incrementally (`pausePm2`, then
- * `pauseSystemd`) and re-measures. Any refusal, disk-only shortage, or error immediately restores
- * adopted and newly paused stands so no stand is left stranded down.
+ * inside their startup warmup window so cold RSS cannot fool admission. When the stands cannot be
+ * read for that, memory is measured anyway: a run it suffices for is admitted without pausing
+ * anything, and a run it does not suffice for asks the stands again to pause them, and waits as
+ * `stand-state-unreadable` when they still cannot be read. When memory is short
+ * (or warming stands remain online), pauses declared systemd stands incrementally (`pauseSystemd`)
+ * and re-measures. Any refusal, disk-only shortage, or error immediately restores adopted and newly
+ * paused stands so no stand is left stranded down.
  */
 export async function admitRunPlaceHeadroom(input: {
   budget: Pick<RunBudget, 'memoryMb' | 'scratchMb'>;
@@ -93,7 +115,6 @@ export async function admitRunPlaceHeadroom(input: {
 }): Promise<RunPlaceHeadroomOutcome> {
   const required = releaseHeadroomRequirement(input.budget);
   const measure = input.deps?.measure ?? input.measure;
-  const pm2 = input.deps?.pm2 ?? systemPm2;
   const systemd = input.deps?.systemd ?? systemSystemd;
   const memory = (
     input.deps?.readMemory ?? (() => readReleaseMemory(input.policyDirectory))
@@ -109,30 +130,37 @@ export async function admitRunPlaceHeadroom(input: {
     if (input.deps?.recover !== undefined) {
       await input.deps.recover({
         records: input.recordsDirectory,
-        pm2,
         systemd,
         report: input.report,
       });
     } else {
-      const prepared = await (input.deps?.prepareStands ?? prepareHeadroomStands)({
-        memory,
-        records: input.recordsDirectory,
-        pm2,
-        systemd,
-        report: input.report,
-        ...(input.runContext ? { runContext: input.runContext } : {}),
-        ...(input.deps?.now ? { now: input.deps.now } : {}),
-      });
-      adopted = prepared.adopted;
-      warming = prepared.warming;
-      disarmAdoptedRestore = prepared.disarmAdoptedRestore;
-      activeRestore = prepared.restoreAdopted;
+      let prepared: Awaited<ReturnType<typeof prepareHeadroomStands>> | null = null;
+      try {
+        prepared = await (input.deps?.prepareStands ?? prepareHeadroomStands)({
+          memory,
+          records: input.recordsDirectory,
+          systemd,
+          report: input.report,
+          ...(input.runContext ? { runContext: input.runContext } : {}),
+          ...(input.deps?.now ? { now: input.deps.now } : {}),
+        });
+      } catch (error) {
+        // tolerates: stands that cannot be read before measuring; memory decides, and pausing reads them again.
+        if (!(error instanceof StandStateUnreadableError)) throw error;
+      }
+      if (prepared !== null) {
+        adopted = prepared.adopted;
+        warming = prepared.warming;
+        disarmAdoptedRestore = prepared.disarmAdoptedRestore;
+        activeRestore = prepared.restoreAdopted;
+      }
     }
   }
 
+  let initialRefusal: string | null = null;
   try {
     const initialMeasured = await measure();
-    const initialRefusal = releaseHeadroomRefusal({
+    initialRefusal = releaseHeadroomRefusal({
       measured: initialMeasured,
       required,
       subject: 'run',
@@ -165,7 +193,6 @@ export async function admitRunPlaceHeadroom(input: {
       }
       const nonPausable = await (input.deps?.nonPausable ?? onlineNonPausableStands)(
         null,
-        pm2,
         systemd,
       );
       if (nonPausable.length > 0) {
@@ -197,7 +224,6 @@ export async function admitRunPlaceHeadroom(input: {
     let lastMeasured: Awaited<ReturnType<typeof measureReleaseHeadroom>> | undefined;
     const session = await (input.deps?.pauseStands ?? pauseStandsForRun)({
       memory,
-      pm2,
       systemd,
       report: input.report,
       records: input.recordsDirectory,
@@ -216,7 +242,6 @@ export async function admitRunPlaceHeadroom(input: {
     }
     const drift = await (input.deps?.drift ?? releaseMemoryListDrift)(
       memory,
-      pm2,
       systemdDriftProbe(systemd),
     );
     if (drift !== null) input.report(`→ release memory: ${drift.said}`);
@@ -244,7 +269,6 @@ export async function admitRunPlaceHeadroom(input: {
       }
       const nonPausable = await (input.deps?.nonPausable ?? onlineNonPausableStands)(
         memory,
-        pm2,
         systemd,
       );
       return {
@@ -268,7 +292,6 @@ export async function admitRunPlaceHeadroom(input: {
     }
     const nonPausable = await (input.deps?.nonPausable ?? onlineNonPausableStands)(
       memory,
-      pm2,
       systemd,
     );
     return {
@@ -286,6 +309,8 @@ export async function admitRunPlaceHeadroom(input: {
       interrupted: true,
       detail: describePauseInterruption(error),
     }).catch(() => {});
+    if (error instanceof StandStateUnreadableError)
+      return unreadableStandsWait(error, initialRefusal);
     throw error;
   }
 }

@@ -6,52 +6,19 @@ import type { ReleaseProcessSupervisor } from '../src/contract/adapters.ts';
 import { createReleaseLayout, getActiveReleaseSha } from '../src/engine/layout.ts';
 import { ReleaseOptionsSchema } from '../src/engine/options-schema.ts';
 import { runRelease } from '../src/engine/release.ts';
-import { defineManagedApplicationRelease } from '../src/managed-application/managed-application-release.ts';
 import { ComponentReleasePlanSchema } from '../src/plan/component-plan-contract.ts';
 import { createHttpProbe, createJsonProbe } from '../src/probes/http.ts';
 import type { ReleaseProcessSnapshot } from '../src/process/process-binding.ts';
-import { command } from './fixtures/route-logging-process.ts';
+import { boundManagedApplicationRelease } from './fixtures/bound-release-project.ts';
+import { createTlsCertificate } from './fixtures/managed-application-probe-world.ts';
 import { createReleaseFixture } from './project-fixture.ts';
 
 const LOOPBACK_HOST = '127.0.0.1';
 
-async function createTlsCertificate(directory: string, domains: readonly string[]) {
-  const certificateFile = path.join(directory, 'certificate.pem');
-  const keyFile = path.join(directory, 'key.pem');
-  const primary = domains[0] ?? 'stage.example.invalid';
-  const san = domains.map((domain) => `DNS:${domain}`).join(',');
-  const issued = await command([
-    'openssl',
-    'req',
-    '-x509',
-    '-newkey',
-    'rsa:2048',
-    '-nodes',
-    '-keyout',
-    keyFile,
-    '-out',
-    certificateFile,
-    '-days',
-    '2',
-    '-subj',
-    `/CN=${primary}`,
-    '-addext',
-    `subjectAltName=${san}`,
-  ]);
-  if (issued.exitCode !== 0) {
-    throw new Error(`openssl certificate generation failed: ${issued.stderr}`);
-  }
-  return {
-    certificateFile,
-    certPem: await readFile(certificateFile, 'utf8'),
-    keyPem: await readFile(keyFile, 'utf8'),
-  };
-}
-
-function fixturePm2Supervisor(processName: string): ReleaseProcessSupervisor {
+function fixtureSupervisor(processName: string): ReleaseProcessSupervisor {
   let snapshot: ReleaseProcessSnapshot | null = null;
   return {
-    id: 'pm2',
+    id: 'systemd',
     capabilities: { targetBindingHandoff: false },
     async inspect(): Promise<Record<string, ReleaseProcessSnapshot>> {
       return snapshot ? { [processName]: snapshot } : {};
@@ -89,6 +56,12 @@ function fixturePm2Supervisor(processName: string): ReleaseProcessSupervisor {
       };
     },
     async assertHealthy() {},
+    async captureRuntimeLogCursor() {
+      return '0';
+    },
+    async readRuntimeLogSince() {
+      return '';
+    },
   };
 }
 
@@ -137,8 +110,8 @@ describe('managed application declared release probes rollback', () => {
     });
     try {
       const edgeOrigin = `https://${LOOPBACK_HOST}:${edgeServer.port}`;
-      const supervisor = fixturePm2Supervisor('example-app-stage-api');
-      const release = defineManagedApplicationRelease({
+      const supervisor = fixtureSupervisor('example-app-stage-api');
+      const release = boundManagedApplicationRelease({
         application: {
           schema: 'managed-application-release/v1',
           id: 'example-app',
@@ -170,13 +143,16 @@ describe('managed application declared release probes rollback', () => {
             },
           ],
           runtime: {
-            mode: 'pm2',
             runtimeRoot: fixture.runtimeRoot,
             environmentFile: fixture.environmentFile,
+            launcher: process.execPath,
+            user: 'app',
+            group: 'app',
           },
         },
         project: {
           ...fixture.project,
+          runtimeErrorSignals: { errorLog: [], combinedLog: ['\\bReferenceError\\b'] },
           probes: [
             createJsonProbe({
               id: 'public-api-health',
@@ -207,8 +183,14 @@ describe('managed application declared release probes rollback', () => {
           ],
         },
         observation: { deploymentId: 'primary', environment: 'stage' },
-        pm2Supervisor: supervisor,
       });
+      const supervisedProject = {
+        ...release.project,
+        processSupervisor: {
+          ...supervisor,
+          runtimeBindings: release.project.processSupervisor.runtimeBindings,
+        },
+      };
 
       const component = release.componentGraph.components[0];
       if (!component) throw new Error('Managed application component missing');
@@ -234,7 +216,7 @@ describe('managed application declared release probes rollback', () => {
         ...fixture.options,
         command: 'bootstrap',
         sha: firstSha,
-        project: release.project,
+        project: supervisedProject,
         plan,
         processMode: 'supervisor',
       });
@@ -273,7 +255,7 @@ describe('managed application declared release probes rollback', () => {
 
       expect(await getActiveReleaseSha(layout)).toBe(firstSha);
       const snapshots = await supervisor.inspect({
-        project: release.project,
+        project: supervisedProject,
         sha: firstSha,
         releaseRoot: layout.releaseRoot,
         currentLink: layout.currentLink,

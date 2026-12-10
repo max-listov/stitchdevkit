@@ -54,7 +54,7 @@ console.log('packed-waiting-on-ok',TASK_WAITING_ON_CONFORMANCE.length);
   await mkdir(path.dirname(file), { recursive: true });
   await writeFile(file, invalid);
   const refused = await runProcess(
-    ['bun', 'node_modules/.bin/devkit-quality', 'backlog', '.', '--write'],
+    ['bun', 'node_modules/.bin/devkit', 'quality', 'backlog', '.', '--write'],
     consumer,
   );
   expect(refused.exitCode).toBe(1);
@@ -62,7 +62,7 @@ console.log('packed-waiting-on-ok',TASK_WAITING_ON_CONFORMANCE.length);
   expect(await readFile(file, 'utf8')).toBe(invalid);
   await writeFile(file, invalid.replace('who: release', 'who: owner'));
   const accepted = await runProcess(
-    ['bun', 'node_modules/.bin/devkit-quality', 'backlog', '.'],
+    ['bun', 'node_modules/.bin/devkit', 'quality', 'backlog', '.'],
     consumer,
   );
   expect(accepted.exitCode, accepted.stdout + accepted.stderr).toBe(0);

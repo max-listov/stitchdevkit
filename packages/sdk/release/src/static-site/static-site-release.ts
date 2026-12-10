@@ -1,14 +1,25 @@
 import { z } from 'zod';
 import {
+  defaultGateDeclaration,
+  missingDefaultGateScripts,
+  missingDefaultGateScriptsReason,
+} from '../../../src/accountability/default-gate.ts';
+import {
   CONSUMER_GATE_DECLARATION_PATH,
+  type ConsumerGateDeclaration,
   ConsumerGateDeclarationSchema,
-  gateCommandScript,
+  gateCommandStep,
 } from '../../../src/accountability/schemas.ts';
 import { PackageScriptNameSchema } from '../../../src/package-scripts.ts';
 import { createStaticSupervisor } from '../adapters/static.ts';
 import type { ReleaseProbe } from '../contract/adapters.ts';
 import type { ReleaseGateCommand } from '../contract/commands.ts';
-import { defineReleaseProject, type ReleaseProject } from '../contract/project.ts';
+import { refuseNodeFactsInDeclaration } from '../contract/node-facts-in-declaration.ts';
+import { KebabIdentifierSchema, PortSchema } from '../contract/primitives.ts';
+import {
+  defineReleaseProject,
+  type RepositoryReleaseProject,
+} from '../contract/project.ts';
 import { DeploymentRouteRoleSchema } from '../contract/routing.ts';
 import { StaticServingSchema } from '../contract/static-site-contract.ts';
 import {
@@ -22,14 +33,40 @@ import {
   type StaticSiteProbeInput,
 } from '../probes/static-site.ts';
 
-const IdentifierSchema = z.string().regex(/^[a-z0-9-]+$/);
-
 /** The id of the gate that runs `script`: a `package.json` name, in the letters an id is made of. */
 function gateStepName(script: string): string {
   return script
     .toLowerCase()
     .replace(/[^a-z0-9-]+/g, '-')
     .replace(/^-+|-+$/g, '');
+}
+
+/**
+ * What a site's gates are derived from when its repository keeps no gate declaration
+ * (`CONSUMER_GATE_DECLARATION_PATH`): the `package.json` scripts and the passport, each imported
+ * by the declaration as JSON so the runner carries them to the node. The gates are the default gate an update derives from the same files.
+ */
+const DerivedSiteGateSchema = z.strictObject({
+  /** The `scripts` of the repository's `package.json`. */
+  packageScripts: z.record(z.string(), z.string()),
+  /** The repository's `.passport.json`, when it has one: rules in it owe the quality step. */
+  passport: z.unknown().optional(),
+});
+
+/** The gate declaration a site's `gate` stands for: the file as written, or the default of its scripts. */
+function siteGateDeclaration(
+  gate: z.infer<typeof DerivedSiteGateSchema> | ConsumerGateDeclaration,
+): ConsumerGateDeclaration {
+  if (!('packageScripts' in gate)) return gate;
+  const missing = missingDefaultGateScripts(gate.packageScripts);
+  if (missing.length > 0)
+    throw new Error(
+      `static-site-gate-underivable: ${missingDefaultGateScriptsReason(missing)}`,
+    );
+  return defaultGateDeclaration({
+    scripts: gate.packageScripts,
+    passportText: gate.passport === undefined ? null : JSON.stringify(gate.passport),
+  });
 }
 
 /** The one target of a site, and the id of its one route and its one probe. */
@@ -49,7 +86,7 @@ const STATE_DIRECTORIES = ['logs', 'runtime'];
  * `target` of `site` and no port), and the server in front of it is the node's.
  */
 export const StaticSiteDeclarationSchema = z.strictObject({
-  id: IdentifierSchema,
+  id: KebabIdentifierSchema,
   /** The directory of the repository the scripts run in. */
   packageRoot: z.string().min(1).default('.'),
   /** The paths a change to which is a change to the site. */
@@ -57,13 +94,15 @@ export const StaticSiteDeclarationSchema = z.strictObject({
   /** The `package.json` script whose build leaves the site. */
   scripts: z.strictObject({ build: PackageScriptNameSchema }),
   /**
-   * The gates, as the repository declares them for every proof of itself: its gate declaration
+   * The gates, as the repository has them for every proof of itself: its gate declaration
    * (`CONSUMER_GATE_DECLARATION_PATH`), imported by the declaration as JSON (`with { type: 'json' }`)
-   * so the runner carries it to the node and both machines plan the same gates. Each command is a
-   * `bun run <script>`. Read as `unknown` and parsed here: TypeScript widens the literals of an
-   * imported JSON file, and its `schemaVersion` would not be the literal `1`.
+   * so the runner carries it to the node and both machines plan the same gates; or, for a
+   * repository without that file, its `package.json` scripts and passport, from which the release
+   * derives the default gate as an update does. Each command is a `bun run <script>` or the quality
+   * step. Read as `unknown` and parsed here: TypeScript widens the literals of an imported JSON
+   * file, and its `schemaVersion` would not be the literal `1`.
    */
-  gate: z.unknown().pipe(ConsumerGateDeclarationSchema),
+  gate: z.union([DerivedSiteGateSchema, z.unknown().pipe(ConsumerGateDeclarationSchema)]),
   serving: StaticServingSchema,
   /**
    * Addresses the live site answers at that this site takes away on purpose. Before its files
@@ -87,7 +126,7 @@ export const StaticSiteDeclarationSchema = z.strictObject({
     files: z.array(z.string().min(1)).default([]),
     /** The node's listener when it is not the loopback: a route bound to one address alone. */
     address: z.string().min(1).optional(),
-    port: z.number().int().min(1).max(65_535).optional(),
+    port: PortSchema.optional(),
     certificateAuthorityFile: z.string().startsWith('/').optional(),
   }),
 });
@@ -127,20 +166,13 @@ function deriveStaticSiteShippingPaths(inputs: readonly string[]): string[] {
 export interface DefineStaticSiteReleaseInput {
   site: z.input<typeof StaticSiteDeclarationSchema>;
   /**
-   * The project half, as a managed application writes it: the branch, the host, the runtime root,
-   * the environment file, optional `productRelease` and what its defaults do not answer. A site
+   * The project half, as a managed application writes it: the branch, optional `productRelease` and what its defaults do not answer. A site
    * reads no log, so `runtimeErrorSignals` may be left out.
    */
   project: Omit<
     ManagedApplicationProjectShorthand,
     'runtimeErrorSignals' | 'stateDirectories' | 'productRelease' | 'probes'
   > & {
-    runtimeRoot: string;
-    /**
-     * Absent, `<runtimeRoot>/environment`: a site names no variable, so the release writes the
-     * file empty the first time and nothing reads it.
-     */
-    environmentFile?: string;
     runtimeErrorSignals?: ManagedApplicationProjectShorthand['runtimeErrorSignals'];
     /** Beside the two every release writes its reports and the logs of its run under. */
     stateDirectories?: string[];
@@ -158,7 +190,7 @@ export interface DefineStaticSiteReleaseInput {
 
 export interface StaticSiteRelease {
   declaration: StaticSiteDeclaration;
-  project: ReleaseProject;
+  project: RepositoryReleaseProject;
   componentGraph: ComponentGraph;
 }
 
@@ -173,6 +205,7 @@ export interface StaticSiteRelease {
 export function defineStaticSiteRelease(
   input: DefineStaticSiteReleaseInput,
 ): StaticSiteRelease {
+  refuseNodeFactsInDeclaration(input, 'site');
   const site = StaticSiteDeclarationSchema.parse(input.site);
   const script = (name: string) => ({
     executable: 'bun',
@@ -181,15 +214,21 @@ export function defineStaticSiteRelease(
     dependsOn: [],
   });
   const gates: Record<string, ReleaseGateCommand> = {};
-  for (const command of site.gate.commands) {
-    const name = gateCommandScript(command);
-    const id = `${site.id}-${gateStepName(name)}`;
+  for (const command of siteGateDeclaration(site.gate).commands) {
+    const step = gateCommandStep(command);
+    const id = `${site.id}-${gateStepName(step.name)}`;
     if (gates[id])
       throw new Error(
         `gate-command-repeated: ${CONSUMER_GATE_DECLARATION_PATH} names the gate ${id} twice, the second time as ${command}`,
       );
-    /* A declared gate runs where DevKit's own update runs it: at the repository root. */
-    gates[id] = { ...script(name), cwd: '.', phase: 'validate' };
+    /* A gate runs where DevKit's own update runs it: at the repository root. */
+    gates[id] = {
+      executable: 'bun',
+      args: [...step.args],
+      cwd: '.',
+      dependsOn: [],
+      phase: 'validate',
+    };
   }
   const build = `${site.id}-build`;
   const builds = { [build]: script(site.scripts.build) };
@@ -211,8 +250,6 @@ export function defineStaticSiteRelease(
   };
   const probes = [createStaticSiteProbe(verification), ...(input.probes ?? [])];
   const {
-    runtimeRoot,
-    environmentFile,
     runtimeErrorSignals,
     stateDirectories,
     productRelease: declaredProductRelease,
@@ -251,7 +288,6 @@ export function defineStaticSiteRelease(
     },
     {
       id: site.id,
-      runtimeRoot,
       build: script(site.scripts.build),
       test: Object.values(gates)[0] ?? script(site.scripts.build),
     },
@@ -259,8 +295,6 @@ export function defineStaticSiteRelease(
   const project = defineReleaseProject({
     ...projectInput,
     id: site.id,
-    runtimeRoot,
-    environmentFile: environmentFile ?? `${runtimeRoot.replace(/\/+$/, '')}/environment`,
     observation: {
       enabled: true,
       ...(input.observation ?? { deploymentId: 'primary', environment: 'production' }),

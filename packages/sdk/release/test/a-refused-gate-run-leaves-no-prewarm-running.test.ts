@@ -4,7 +4,6 @@ import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { until } from '../../../../test/fixtures/until.ts';
-import { defineReleaseProject } from '../src/contract/project.ts';
 import { runReleaseGateBatches } from '../src/plan/gate-execution.ts';
 import { ReleaseProgress, withReleaseProgress } from '../src/progress/progress-stream.ts';
 import { executeDirectSourceGateRun } from '../src/transports/direct-gate-evidence.ts';
@@ -14,6 +13,7 @@ import {
   PrewarmOfARefusedRelease,
 } from '../src/transports/gates-beside-prewarm.ts';
 import { executeDeployTransport } from '../src/transports/transports.ts';
+import { boundReleaseProject } from './fixtures/bound-release-project.ts';
 import {
   createLoopbackDeployFixture,
   loopbackReleasePlan,
@@ -143,7 +143,7 @@ describe('gates beside a prewarm', () => {
      * stages turns into a red test rather than a hang.
      */
     const staging = `/tmp/stitchdevkit-release-${process.pid}-`;
-    const project = defineReleaseProject({
+    const project = boundReleaseProject({
       ...fixture.config.project,
       componentCommands: {
         builds: fixture.config.project.componentCommands?.builds ?? {},
@@ -213,7 +213,7 @@ describe('gates beside a prewarm', () => {
   test('aborting executeDirectSourceGateRun terminates a live source gate process cleanly', async () => {
     const fixture = await createLoopbackDeployFixture();
     const marker = path.join(await tempRoot('direct-gate-abort-marker-'), 'started');
-    const project = defineReleaseProject({
+    const project = boundReleaseProject({
       ...fixture.config.project,
       componentCommands: {
         builds: fixture.config.project.componentCommands?.builds ?? {},
@@ -234,6 +234,8 @@ describe('gates beside a prewarm', () => {
     const run = executeDirectSourceGateRun({
       project,
       projectRoot: fixture.projectRoot,
+      stateRoot: fixture.operatorStateRoot,
+      runId: 'fixture-run',
       sha: fixture.sha,
       plan: loopbackReleasePlan,
       signal: controller.signal,
@@ -251,7 +253,7 @@ describe('gates beside a prewarm', () => {
   test('runReleaseGateBatches preserves an independent gate failure when abort arrives later in the same wave', async () => {
     const fixture = await createLoopbackDeployFixture();
     const started = path.join(await tempRoot('gate-wave-race-'), 'slow-started');
-    const project = defineReleaseProject({
+    const project = boundReleaseProject({
       ...fixture.config.project,
       componentCommands: {
         builds: fixture.config.project.componentCommands?.builds ?? {},

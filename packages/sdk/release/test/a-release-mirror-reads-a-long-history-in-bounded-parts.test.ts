@@ -202,11 +202,14 @@ describe('a release mirror reads a host history larger than one read', () => {
       );
     expect((await statusOf(attemptIdOf(103))).trim()).toBe('success');
     expect((await statusOf(attemptIdOf(99))).trim()).toBe('error');
-    /* A listing and four parts of half a read each: 1.6 MiB never passed through one read. */
+    /*
+     * One question to the node (apps deployment-attempts): the node reads the history under the
+     * root it holds and answers the records only, so 1.6 MiB of attempts never crosses the wire.
+     */
     const reads = (await readFile(path.join(fixture.root, 'ssh-reads'), 'utf8'))
       .trim()
       .split('\n');
-    expect(reads).toHaveLength(5);
+    expect(reads).toHaveLength(1);
 
     const second = await runMirrorSync(config, { ssh, gh });
 

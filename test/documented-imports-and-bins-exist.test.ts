@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { readdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
+import { isMissing } from 'stitchdevkit/fs';
 import { exposedNames } from './fixtures/public-names.ts';
 import { requireProcess } from './fixtures/run-process.ts';
 import {
@@ -226,8 +227,14 @@ describe('documented stitchdevkit imports, symbols and CLI commands exist', () =
 
     const findings: string[] = [];
     for (const file of targets) {
-      const bytes = await readFile(path.join(repositoryRoot, file));
-      if (bytes.includes(0)) continue;
+      // tolerates: a tracked file deleted from the working tree (ENOENT only) is no document the tree holds.
+      const bytes = await readFile(path.join(repositoryRoot, file)).catch(
+        (error: unknown) => {
+          if (isMissing(error)) return null;
+          throw error;
+        },
+      );
+      if (bytes === null || bytes.includes(0)) continue;
       findings.push(...inspectDocumentedSurface(file, bytes.toString('utf8'), surface));
     }
 
@@ -287,7 +294,7 @@ describe('documented stitchdevkit imports, symbols and CLI commands exist', () =
       "import { evaluateQuality } from 'stitchdevkit/quality';",
       '```',
       'Plugin: `"stitchdevkit/quality/plugins/no-type-assertions"`',
-      'Bin: `node_modules/.bin/devkit-verify` and `devkit-quality check`.',
+      'Bin: `node_modules/.bin/devkit` and `devkit quality check`.',
       '*(Historical note: the former `stitchdevkit/quality/passport-offer` subpath was removed.)*',
     ].join('\n');
 

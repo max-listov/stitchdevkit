@@ -1,0 +1,119 @@
+import { readlink } from 'node:fs/promises';
+import path from 'node:path';
+import {
+  runStageCommand,
+  STAGE_QUERY_TIMEOUT_MS,
+  type StageCapture,
+} from '../../engine/command.ts';
+import {
+  BoundedStatFingerprintCache,
+  regularFileFingerprint,
+} from '../../host-apps/stat-fingerprint-cache.ts';
+
+export interface ResolvedAppRuntime {
+  readonly interpreter: string | null;
+  readonly version: string | null;
+}
+
+const binaryVersionCache = new BoundedStatFingerprintCache<string | null>(128);
+
+const KNOWN_INTERPRETERS: ReadonlyMap<string, { name: string; args: readonly string[] }> =
+  new Map([
+    ['bun', { name: 'bun', args: ['--version'] }],
+    ['node', { name: 'node', args: ['--version'] }],
+    ['deno', { name: 'deno', args: ['--version'] }],
+    ['python', { name: 'python', args: ['--version'] }],
+    ['python3', { name: 'python', args: ['--version'] }],
+    ['ruby', { name: 'ruby', args: ['--version'] }],
+    ['go', { name: 'go', args: ['version'] }],
+  ]);
+
+function detectInterpreterName(executablePath: string): {
+  name: string;
+  args: readonly string[];
+} | null {
+  const base = path.basename(executablePath).toLowerCase();
+  const direct = KNOWN_INTERPRETERS.get(base);
+  if (direct !== undefined) return direct;
+  if (/^python3\.\d+$/.test(base)) return { name: 'python', args: ['--version'] };
+  return null;
+}
+
+function normalizeVersionOutput(stdout: string): string | null {
+  const firstLine = stdout.split(/\r?\n/)[0]?.trim() ?? '';
+  if (firstLine.length === 0) return null;
+  const semverMatch = /v?(\d+\.\d+\.\d+(?:[.-][0-9A-Za-z]+)*)/.exec(firstLine);
+  if (semverMatch?.[1]) return semverMatch[1];
+  return firstLine.slice(0, 120);
+}
+
+async function probeExecutableVersion(
+  executablePath: string,
+  args: readonly string[],
+  capture: StageCapture,
+): Promise<string | null> {
+  const fingerprint = await regularFileFingerprint(executablePath);
+  const cacheKey = `${executablePath}\0${args.join(' ')}`;
+  const cached = binaryVersionCache.get(cacheKey, fingerprint);
+  if (cached.hit) return cached.value;
+  try {
+    const result = await capture({
+      command: executablePath,
+      args: [...args],
+      cwd: '/',
+      pathPolicy: 'bounded-system',
+      descendants: 'terminate-after-leader',
+      timeoutMs: Math.min(STAGE_QUERY_TIMEOUT_MS, 2_000),
+      output: { capture: { maxBytes: 4_096 }, exit: 'judge' },
+    });
+    const text = result.stdout.trim() || result.stderr.trim();
+    const version = result.exitCode === 0 ? normalizeVersionOutput(text) : null;
+    if (fingerprint !== null) {
+      binaryVersionCache.set(cacheKey, fingerprint, version);
+    }
+    return version;
+  } catch {
+    // tolerates: unreachable or non-executable binary path leaves runtime version null without failing snapshot.
+    return null;
+  }
+}
+
+async function resolveExecutableFromPid(pid: number | null): Promise<string | null> {
+  if (pid === null || pid <= 0 || process.platform !== 'linux') return null;
+  try {
+    const target = await readlink(`/proc/${pid}/exe`);
+    return target.startsWith('/') ? target.replace(/ \(deleted\)$/, '') : null;
+  } catch {
+    // tolerates: exited process or restricted /proc/<pid>/exe simply falls back to ExecStart or null.
+    return null;
+  }
+}
+
+/**
+ * Resolves the runtime interpreter and version of a running/configured app from its live process
+ * executable (`/proc/<pid>/exe`) or systemd `ExecStart` path, caching `--version` probes by file
+ * stat fingerprint. Returns `{ interpreter: null, version: null }` when unobservable.
+ */
+export async function resolveAppRuntimeInfo(input: {
+  pid: number | null;
+  execStartPath?: string | null;
+  capture?: StageCapture;
+}): Promise<ResolvedAppRuntime> {
+  const capture = input.capture ?? runStageCommand;
+  const pidExe = await resolveExecutableFromPid(input.pid);
+  const candidates = [pidExe, input.execStartPath ?? null].filter(
+    (value): value is string => value?.startsWith('/') === true,
+  );
+  for (const executable of candidates) {
+    const detected = detectInterpreterName(executable);
+    if (detected === null) continue;
+    const version = await probeExecutableVersion(executable, detected.args, capture);
+    return { interpreter: detected.name, version };
+  }
+  const primary = candidates[0] ?? null;
+  if (primary !== null) {
+    const base = path.basename(primary);
+    return { interpreter: base.length > 0 ? base.slice(0, 64) : null, version: null };
+  }
+  return { interpreter: null, version: null };
+}

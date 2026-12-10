@@ -93,6 +93,19 @@ export async function regularFileStatKey(filePath: string): Promise<string | nul
   return formatStatKey(inspected.stats);
 }
 
+/**
+ * Stat fingerprint of the observation index, which the cached state stands for. `ctimeNs` is in it
+ * because `mtime` can be put back (`utimes`, `touch -r`) while the kernel moves `ctime` on every
+ * write, so a same-size rewrite in place with its old `mtime` still misses. The journal
+ * fingerprints keep `mtime`: their writer appends by rename, which moves it.
+ */
+async function indexFileStatKey(stateRoot: string): Promise<string | null> {
+  const inspected = await inspectLstat(indexFile(stateRoot));
+  if (inspected.status !== 'ok') return null;
+  if (!inspected.stats.isFile() || inspected.stats.isSymbolicLink()) return null;
+  return `${formatStatKey(inspected.stats)}:${inspected.stats.ctimeNs}`;
+}
+
 /** Stat fingerprint of `catalog.json`, distinguishing absence from a regular file. */
 export async function catalogStatKey(catalogFile: string): Promise<string | null> {
   const inspected = await inspectLstat(catalogFile);
@@ -243,7 +256,7 @@ export function createObservationIndexStateCache(): ObservationIndexStateCache {
   const storeAfterPersist: ObservationIndexStateCache['storeAfterPersist'] = async (
     input,
   ) => {
-    const statKey = await regularFileStatKey(indexFile(input.stateRoot));
+    const statKey = await indexFileStatKey(input.stateRoot);
     if (statKey === null) {
       cached = null;
       return;
@@ -313,7 +326,7 @@ export function createObservationIndexStateCache(): ObservationIndexStateCache {
 
   return {
     async loadForRead(stateRoot) {
-      const statKey = await regularFileStatKey(indexFile(stateRoot));
+      const statKey = await indexFileStatKey(stateRoot);
       if (statKey !== null && cached !== null && cached.statKey === statKey) {
         return { state: cached.state, unknownKeys: [...cached.unknownKeys] };
       }
@@ -322,7 +335,7 @@ export function createObservationIndexStateCache(): ObservationIndexStateCache {
       }
       const loaded = await readState(stateRoot);
       if (statKey !== null) {
-        const afterStatKey = await regularFileStatKey(indexFile(stateRoot));
+        const afterStatKey = await indexFileStatKey(stateRoot);
         if (afterStatKey === statKey) {
           cached = {
             statKey,
@@ -348,7 +361,7 @@ export function createObservationIndexStateCache(): ObservationIndexStateCache {
         evidenceKeyNow,
         sourceFingerprintsNow,
       ] = await Promise.all([
-        regularFileStatKey(indexFile(input.stateRoot)),
+        indexFileStatKey(input.stateRoot),
         catalogStatKey(input.catalogFile),
         cutoverSignature(input.cutoverDirectory),
         sourceEvidenceStatKey(input.stateRoot),

@@ -1,5 +1,7 @@
 import { z } from 'zod';
-import { normalizePosixPath, RelativePathSchema } from './paths.ts';
+import { normalizePosixPath } from '../../../src/posix-path.ts';
+import { RelativePathSchema } from './paths.ts';
+import { EnvironmentNameSchema } from './primitives.ts';
 
 /**
  * Pure browser-safe shape matching `@stitchwire/client/contracts`
@@ -29,7 +31,7 @@ export const WireServiceSchema = z.strictObject({
   ),
   /** The route the application serves its service on: the Wire agent's own rule for a binding. */
   endpointPath: WireServiceEndpointPathSchema,
-  socketEnvironment: z.string().regex(/^[A-Z][A-Z0-9_]*$/),
+  socketEnvironment: EnvironmentNameSchema,
 });
 export type WireService = z.infer<typeof WireServiceSchema>;
 
@@ -75,7 +77,7 @@ export const WireKitManifestSchema = z.strictObject({
     .regex(/^[a-z0-9][a-z0-9-]*$/),
   endpointPath: WireServiceEndpointPathSchema,
   /** The variable the kit reads its socket path from. */
-  socketEnvironment: z.string().regex(/^[A-Z][A-Z0-9_]*$/),
+  socketEnvironment: EnvironmentNameSchema,
   /** One of the kit's own `bin` entries and its arguments; the build runs it to write the descriptor. */
   descriptor: z
     .strictObject({

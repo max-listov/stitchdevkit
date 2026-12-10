@@ -70,11 +70,16 @@ describe('DevKit release workflows', () => {
     const smokeIndex = steps.indexOf('bun run release:smoke');
     expect(steps.filter((run) => run === 'bun run release:smoke')).toHaveLength(1);
     expect(checkLintIndex).toBeLessThan(smokeIndex);
-    const pm2 = steps.findIndex((run) =>
-      /^bun install --global pm2@\d+\.\d+\.\d+$/.test(run),
+    /* The switch is checked and cross-built through the repository's own pinned toolchain. */
+    const switchSteps = steps.filter((run) => run.includes('traffic-switch'));
+    expect(switchSteps).toHaveLength(1);
+    expect(switchSteps[0]).toContain('bun run traffic-switch:check');
+    expect(switchSteps[0]).toContain('bun scripts/traffic-switch.ts build');
+    expect(switchSteps[0]).toContain('--arch amd64,arm64');
+    expect(stepsOf(workflow).filter((step) => step.uses?.includes('setup-go'))).toEqual(
+      [],
     );
-    expect(pm2).toBeGreaterThanOrEqual(0);
-    expect(pm2).toBeLessThan(steps.indexOf('bun run release:smoke'));
+    expect(steps.some((run) => /\bpm2\b/i.test(run))).toBe(false);
     await expectPinnedActions(ciPath);
   });
 

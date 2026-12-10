@@ -2,7 +2,10 @@ import { createHash } from 'node:crypto';
 import { mkdir, readFile, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { canonicalDigest } from './canonical-json.ts';
-import { COMPILER_SLOT_WAIT_LIMIT_MS } from './compiler-admission.ts';
+import {
+  COMPILER_SLOT_WAIT_LIMIT_MS,
+  watchCompilerPlaces,
+} from './compiler-admission.ts';
 import {
   copyLibraryFiles,
   libraryTreeDigests,
@@ -162,7 +165,10 @@ export async function keepLibraryEmit(
   await publishByRename(preparing, path.join(cacheRoot, key));
 }
 
-/** How long a run waits for another process compiling the same key: slot wait plus emit bound. */
+/**
+ * How long a run waits for another process compiling the same key: slot wait plus emit bound,
+ * counted while the run's compiler places stand still when it names them.
+ */
 const KEY_HOLD_LIMIT_MS = COMPILER_SLOT_WAIT_LIMIT_MS + 150_000;
 
 /**
@@ -192,9 +198,10 @@ export async function compileLibraryEmitOnce(input: {
       await keepLibraryEmit(input.cacheRoot, input.key, input.staged, input.before);
     },
     holdLimitMs: KEY_HOLD_LIMIT_MS,
+    stillForMs: watchCompilerPlaces(),
     expired: (holder) =>
       new Error(
-        `library-emit-hold-expired: ${hold} is held by ${holder ?? 'a process that named no pid'} for more than ${KEY_HOLD_LIMIT_MS / 1000} s and its output was never published`,
+        `library-emit-hold-expired: ${hold} is held by ${holder ?? 'a process that named no pid'} for more than ${KEY_HOLD_LIMIT_MS / 1000} s, with the run's compiler places standing still that long when it names them, and its output was never published`,
       ),
   });
 }

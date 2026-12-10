@@ -5,6 +5,7 @@ import {
   testRequiring,
 } from '../../../../test/fixtures/native-required.ts';
 import { runProcess } from '../../../../test/fixtures/run-process.ts';
+import { untilRead } from '../../../../test/fixtures/until.ts';
 import {
   type CapturedCommand,
   STAGE_OUTPUT_MAX_BYTES,
@@ -539,39 +540,15 @@ describe('only exact shutdown or collection states receive bounded follow-up que
   });
 });
 
-/*
- * A release's gate scope was stopped by systemd after the kernel killed a compiler in it for
- * memory, and the release refused with `run-scope-unstoppable` instead: the unit sat `failed/failed`
- * with no cgroup until it was collected, and only `inactive/dead` was read as ended. A scope
- * without `--collect` keeps that state, so the proof does not depend on catching a moment.
+/**
+ * Wait until systemd has finished transitioning the scope out of live states (`activating`,
+ * `active`, `deactivating`). Reading `systemctl show` as soon as `systemd-run --scope` exits can
+ * observe the still-active unit with its initial `Result=success` before systemd records the
+ * terminal `failed` state.
  */
-testRequiring(missingFrom(needs.linux(), needs.root(), needs.systemd()))(
-  'a scope systemd stopped as failed after an OOM kill is ended, not unstoppable',
-  async () => {
-    const unit = runEnvelopeUnitName('devkit-run');
-    try {
-      await runProcess(
-        [
-          'systemd-run',
-          '--scope',
-          '--quiet',
-          '--unit',
-          unit,
-          '-p',
-          'MemoryMax=96M',
-          '-p',
-          'MemorySwapMax=0',
-          process.execPath,
-          '-e',
-          'const kept = []; for (;;) kept.push(Buffer.alloc(8 * 1024 * 1024, 1));',
-        ],
-        '/',
-        { timeoutMs: 60_000 },
-      ).catch((error: unknown) => {
-        /* The kernel killing the payload is the subject; anything else fails the proof. */
-        if (!(error instanceof Error && /SIG(KILL|TERM)$/.test(error.message)))
-          throw error;
-      });
+async function waitForSettledScopeState(unit: string): Promise<string> {
+  return untilRead(
+    async () => {
       const state = await runProcess(
         [
           'systemctl',
@@ -582,16 +559,139 @@ testRequiring(missingFrom(needs.linux(), needs.root(), needs.systemd()))(
         '/',
         { timeoutMs: 10_000 },
       );
-      expect(state.stdout).toContain('Result=oom-kill');
-      expect(state.stdout).toContain('ActiveState=failed');
+      return state.stdout;
+    },
+    (stdout) => {
+      const active = /^ActiveState=(?<state>.+)$/mu.exec(stdout)?.groups?.state;
+      return (
+        active !== undefined &&
+        active !== 'activating' &&
+        active !== 'active' &&
+        active !== 'deactivating'
+      );
+    },
+    15_000,
+    `settled ActiveState for ${unit}`,
+  );
+}
+
+/**
+ * Run a transient scope until systemd leaves it `failed/failed` for `expectedResult`, returning
+ * its settled `systemctl show` output and unit name.
+ *
+ * systemd does not serialize a transient scope's `ScopeResult` across `systemctl daemon-reload`:
+ * a sibling native test reloading systemd right after the failure flips `Result=` back to
+ * `success` while keeping `ActiveState=failed` (the journal still holds the original reason), and
+ * a reload during `stop-sigterm` can turn a `RuntimeMaxSec` timeout into `inactive/dead`. Retrying
+ * setup on that narrow reload collision guarantees `stopRunEnvelopeScope` is always tested against
+ * a real `failed/failed` scope whose cause is proven by `Result=` or its unit journal.
+ */
+async function startFailedScope(input: {
+  scopeArgs: readonly string[];
+  expectedResult: string;
+  expectedJournalLine: string;
+}): Promise<{ unit: string; state: string }> {
+  const attempts = 3;
+  let lastState = '';
+  let lastJournal = '';
+  for (let attempt = 1; attempt <= attempts; attempt++) {
+    const unit = runEnvelopeUnitName('devkit-run');
+    await runProcess(
+      ['systemd-run', '--scope', '--quiet', '--unit', unit, ...input.scopeArgs],
+      '/',
+      { timeoutMs: 60_000 },
+    ).catch((error: unknown) => {
+      /* systemd or the kernel stopping the scope is the subject; anything else fails the proof. */
+      if (!(error instanceof Error && /SIG(KILL|TERM)$/.test(error.message))) throw error;
+    });
+    const state = await waitForSettledScopeState(unit);
+    lastState = state;
+    if (state.includes('ActiveState=failed') && state.includes('SubState=failed')) {
+      if (state.includes(`Result=${input.expectedResult}`)) return { unit, state };
+      const journal = await runProcess(
+        ['journalctl', '-u', unit, '--no-pager', '--output=cat'],
+        '/',
+        { timeoutMs: 10_000 },
+      );
+      lastJournal = journal.stdout;
+      if (lastJournal.includes(input.expectedJournalLine)) return { unit, state };
+    }
+    await runProcess(['systemctl', 'reset-failed', unit], '/', {
+      timeoutMs: 10_000,
+    }).catch(() => undefined);
+  }
+  throw new Error(
+    `scope did not settle as failed (${input.expectedResult}) after ${attempts} attempts: ${JSON.stringify(lastState)} journal=${JSON.stringify(lastJournal)}`,
+  );
+}
+
+/*
+ * A release's gate scope was stopped by systemd after the kernel killed a compiler in it for
+ * memory, and the release refused with `run-scope-unstoppable` instead: the unit sat `failed/failed`
+ * with no cgroup until it was collected, and only `inactive/dead` was read as ended. A scope
+ * without `--collect` keeps that state, so the proof does not depend on catching a moment.
+ */
+testRequiring(missingFrom(needs.linux(), needs.root(), needs.systemd()))(
+  'a scope systemd stopped as failed after an OOM kill is ended, not unstoppable',
+  async () => {
+    let unit: string | null = null;
+    try {
+      const settled = await startFailedScope({
+        scopeArgs: [
+          '-p',
+          'MemoryMax=96M',
+          '-p',
+          'MemorySwapMax=0',
+          process.execPath,
+          '-e',
+          'const kept = []; for (;;) kept.push(Buffer.alloc(8 * 1024 * 1024, 1));',
+        ],
+        expectedResult: 'oom-kill',
+        expectedJournalLine: "Failed with result 'oom-kill'",
+      });
+      unit = settled.unit;
+      expect(settled.state).toContain('ActiveState=failed');
+      expect(settled.state).toContain('SubState=failed');
       /* `systemctl kill` of a failed unit may succeed or refuse; either way the unit has ended. */
       const stop = await stopRunEnvelopeScope({ unit, manager: 'system' });
       expect(stop).toMatchObject({ unit });
       expect(['stopped', 'absent']).toContain(stop.status);
     } finally {
-      await runProcess(['systemctl', 'reset-failed', unit], '/', {
-        timeoutMs: 10_000,
-      }).catch(() => undefined);
+      if (unit !== null)
+        await runProcess(['systemctl', 'reset-failed', unit], '/', {
+          timeoutMs: 10_000,
+        }).catch(() => undefined);
+    }
+  },
+  120_000,
+);
+
+/*
+ * Deterministic complement to the OOM proof: systemd stops the scope itself on `RuntimeMaxSec`
+ * without relying on kernel cgroup memory-event ordering, always leaving `failed/failed` with
+ * `Result=timeout` and an empty cgroup.
+ */
+testRequiring(missingFrom(needs.linux(), needs.root(), needs.systemd()))(
+  'a scope systemd stopped as failed after RuntimeMaxSec is ended, not unstoppable',
+  async () => {
+    let unit: string | null = null;
+    try {
+      const settled = await startFailedScope({
+        scopeArgs: ['-p', 'RuntimeMaxSec=1', '/bin/sleep', '30'],
+        expectedResult: 'timeout',
+        expectedJournalLine: 'Scope reached runtime time limit',
+      });
+      unit = settled.unit;
+      expect(settled.state).toContain('ActiveState=failed');
+      expect(settled.state).toContain('SubState=failed');
+      const stop = await stopRunEnvelopeScope({ unit, manager: 'system' });
+      expect(stop).toMatchObject({ unit });
+      expect(['stopped', 'absent']).toContain(stop.status);
+    } finally {
+      if (unit !== null)
+        await runProcess(['systemctl', 'reset-failed', unit], '/', {
+          timeoutMs: 10_000,
+        }).catch(() => undefined);
     }
   },
   120_000,

@@ -14,7 +14,6 @@ import type {
 import type { ReleaseProcessContext } from '../src/contract/adapters.ts';
 import type { ManagedApplicationRuntimeDeclaration } from '../src/contract/managed-application-runtime.ts';
 import type { ReleaseObservationDeclaration } from '../src/contract/observation.ts';
-import { defineReleaseProject } from '../src/contract/project.ts';
 import type {
   ProductionRuntimeManifestDeclaration,
   ProductionRuntimeTarget,
@@ -30,6 +29,7 @@ import { createRuntimeGeneration } from '../src/runtime/generation.ts';
 import type { RuntimeGeneration } from '../src/runtime/generation-contract.ts';
 import { readRuntimeGeneration } from '../src/runtime/generation-read.ts';
 import { createProductionRuntimeManifest } from '../src/runtime/manifest-build.ts';
+import { boundReleaseProject } from './fixtures/bound-release-project.ts';
 import { portableProject } from './fixtures/portable-project.ts';
 
 const previousSha = 'a'.repeat(40);
@@ -314,7 +314,7 @@ function createFixture(driver: FakeSystemdDriver) {
     driver,
     stabilityWindowMs: 0,
   });
-  const project = defineReleaseProject({
+  const project = boundReleaseProject({
     ...portableProject,
     /* Merged streams: the signal lives in the field that names the file. */
     runtimeErrorSignals: { errorLog: [], combinedLog: ['\\bReferenceError\\b'] },
@@ -362,7 +362,7 @@ function createManagedFixture(driver: FakeSystemdDriver) {
     resourceBudget: { memoryMb: 256, cpuPercent: 50 },
     operator: { app: 'example-service', process: id },
   });
-  const project = defineReleaseProject({
+  const project = boundReleaseProject({
     ...portableProject,
     /* Merged streams: the signal lives in the field that names the file. */
     runtimeErrorSignals: { errorLog: [], combinedLog: ['\\bReferenceError\\b'] },
@@ -417,7 +417,7 @@ function createManagedApplicationFixture(driver: FakeSystemdDriver) {
     stateExporter: 'stitchkit-application-snapshot/v1',
     shutdown: { gracePeriodMs: 10_000, forceTimeoutMs: 5_000 },
   };
-  const project = defineReleaseProject({
+  const project = boundReleaseProject({
     ...base.project,
     componentCommands:
       createManagedApplicationRuntimeComponentPreset(declaration).commands,
@@ -1217,7 +1217,7 @@ describe('systemd process supervisor', () => {
     });
 
     expect(() =>
-      defineReleaseProject({
+      boundReleaseProject({
         ...portableProject,
         /* Merged streams: the signal lives in the field that names the file. */
         runtimeErrorSignals: { errorLog: [], combinedLog: ['\\bReferenceError\\b'] },
@@ -1230,7 +1230,7 @@ describe('systemd process supervisor', () => {
       }),
     ).toThrow('systemd process binding has no runtime target');
     expect(() =>
-      defineReleaseProject({
+      boundReleaseProject({
         ...portableProject,
         /* Merged streams: the signal lives in the field that names the file. */
         runtimeErrorSignals: { errorLog: [], combinedLog: ['\\bReferenceError\\b'] },
@@ -1246,7 +1246,7 @@ describe('systemd process supervisor', () => {
       }),
     ).toThrow('runtime systemd target has no process binding');
     expect(() =>
-      defineReleaseProject({
+      boundReleaseProject({
         ...portableProject,
         /* Merged streams: the signal lives in the field that names the file. */
         runtimeErrorSignals: { errorLog: [], combinedLog: ['\\bReferenceError\\b'] },

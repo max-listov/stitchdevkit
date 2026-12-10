@@ -65,10 +65,11 @@ export async function prepareGateWorkspace(input: {
   console.log(
     `→ gate snapshot ${snapshot.fingerprint.slice(0, 12)} of ${input.checkout}`,
   );
-  /* Decided once, from the checkout and its release tags, and handed to every stage as a file. */
+  /* Decided once, from the checkout's last whole green run or its release tag, and handed to every stage as a file. */
   const scope = await resolveGateSelection({
     root: input.checkout,
     rules: REPOSITORY_GATE_SELECTION_RULES,
+    environment: input.environment,
   });
   const scopeFile = path.join(input.scratchRoot, 'gate-selection.json');
   await writeFile(scopeFile, JSON.stringify(scope));

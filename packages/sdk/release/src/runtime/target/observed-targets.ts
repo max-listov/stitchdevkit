@@ -94,7 +94,7 @@ export function observedTargetDetail(raw: string | undefined): string | undefine
 }
 
 const ObservedRuntimeTargetSchema = z.strictObject({
-  /** The driver's own name for it: a PM2 name, a unit, a container, a label. */
+  /** The driver's own name for it: a unit, a container, a label. */
   identity: z.string().min(1).max(256),
   status: ObservedTargetStatusSchema,
   /** Whatever the driver can add that a person reads: an image, a description. */
@@ -215,13 +215,12 @@ export type ObservedTargetSighting = {
  * `listed` is what it holds. `unavailable` is «I can enumerate and this attempt
  * did not» — the manager answered badly. `unsupported` is the one added last and
  * the one this file's whole argument is about: «I could enumerate, and nobody has
- * told me where to look». pm2 cannot be asked without a `PM2_HOME`, and launchd
- * cannot be asked without a domain; both of those come from a declaration, and
- * guessing either is the platform literal this project removes on sight. Before
- * this, a driver in that state fell into the same `unsupported` as one that never
- * learnt to enumerate, so «the node was not configured» and «the driver has no
- * such code» read identically — and only one of them is something an operator can
- * fix.
+ * told me where to look». launchd cannot be asked without a domain; that comes
+ * from a declaration, and guessing it is the platform literal this project
+ * removes on sight. Before this, a driver in that state fell into the same
+ * `unsupported` as one that never learnt to enumerate, so «the node was not
+ * configured» and «the driver has no such code» read identically — and only one
+ * of them is something an operator can fix.
  */
 export type ObservedTargetListing =
   | { status: 'listed'; targets: readonly ObservedTargetSighting[] }

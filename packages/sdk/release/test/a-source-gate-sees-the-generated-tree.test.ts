@@ -1,5 +1,4 @@
 import { describe, expect, test } from 'bun:test';
-import { defineReleaseProject } from '../src/contract/project.ts';
 import {
   runStageCommand,
   STAGE_COMMAND_CEILING_MS,
@@ -8,6 +7,7 @@ import {
 } from '../src/engine/command.ts';
 import { ComponentReleasePlanSchema } from '../src/plan/component-plan-contract.ts';
 import { executeDirectSourceGateRun } from '../src/transports/direct-gate-evidence.ts';
+import { boundReleaseProject } from './fixtures/bound-release-project.ts';
 import { createLoopbackDeployFixture } from './fixtures/loopback-host.ts';
 
 /*
@@ -41,7 +41,7 @@ const limits = { buildResourceLimits: { memoryMb: 128 } };
 
 async function run(generate: boolean, limited = false) {
   const fixture = await createLoopbackDeployFixture();
-  const project = defineReleaseProject({
+  const project = boundReleaseProject({
     ...fixture.config.project,
     commands: {
       ...fixture.config.project.commands,
@@ -86,6 +86,8 @@ async function run(generate: boolean, limited = false) {
   return executeDirectSourceGateRun({
     project,
     projectRoot: fixture.projectRoot,
+    stateRoot: fixture.operatorStateRoot,
+    runId: 'fixture-run',
     sha,
     plan,
   });
@@ -138,7 +140,7 @@ test('same successful generate command is satisfied once; different resource lim
     ],
     buildResourceLimits: { memoryMb: 128 },
   };
-  const project = defineReleaseProject({
+  const project = boundReleaseProject({
     ...fixture.config.project,
     commands: {
       ...fixture.config.project.commands,
@@ -160,12 +162,14 @@ test('same successful generate command is satisfied once; different resource lim
   const run = await executeDirectSourceGateRun({
     project,
     projectRoot: fixture.projectRoot,
+    stateRoot: fixture.operatorStateRoot,
+    runId: 'fixture-run',
     sha: fixture.sha,
     plan,
   });
   expect(run?.gates).toEqual(['needs-generated']);
   expect(await Bun.file(marker).text()).toBe('run\n');
-  const different = defineReleaseProject({
+  const different = boundReleaseProject({
     ...project,
     componentCommands: {
       ...project.componentCommands,
@@ -185,6 +189,8 @@ test('same successful generate command is satisfied once; different resource lim
   await executeDirectSourceGateRun({
     project: different,
     projectRoot: fixture.projectRoot,
+    stateRoot: fixture.operatorStateRoot,
+    runId: 'fixture-run',
     sha: fixture.sha,
     plan,
   });
@@ -204,7 +210,7 @@ test('runtime assertion settles ambient environment before generation and gate s
       `const p=${JSON.stringify(marker)}; await Bun.write(p,(await Bun.file(p).exists()?await Bun.file(p).text():'')+Bun.env.${name}+'\\n')`,
     ],
   };
-  const project = defineReleaseProject({
+  const project = boundReleaseProject({
     ...fixture.config.project,
     runtime: {
       ...fixture.config.project.runtime,
@@ -234,6 +240,8 @@ test('runtime assertion settles ambient environment before generation and gate s
     const result = await executeDirectSourceGateRun({
       project,
       projectRoot: fixture.projectRoot,
+      stateRoot: fixture.operatorStateRoot,
+      runId: 'fixture-run',
       sha: fixture.sha,
       plan,
     });
@@ -248,7 +256,7 @@ test('runtime assertion settles ambient environment before generation and gate s
 test('failed direct generate never yields a successful gate receipt', async () => {
   const fixture = await createLoopbackDeployFixture();
   const marker = `${fixture.root}/failed-generate-gate`;
-  const project = defineReleaseProject({
+  const project = boundReleaseProject({
     ...fixture.config.project,
     commands: {
       ...fixture.config.project.commands,
@@ -272,6 +280,8 @@ test('failed direct generate never yields a successful gate receipt', async () =
     executeDirectSourceGateRun({
       project,
       projectRoot: fixture.projectRoot,
+      stateRoot: fixture.operatorStateRoot,
+      runId: 'fixture-run',
       sha: fixture.sha,
       plan,
     }),
@@ -290,7 +300,7 @@ test('runtime callback input-file mutation completes before the successful gener
       `await Bun.write('generated.txt',await Bun.file('generation-input.txt').text()); await Bun.write(${JSON.stringify(marker)},(await Bun.file(${JSON.stringify(marker)}).exists()?await Bun.file(${JSON.stringify(marker)}).text():'')+await Bun.file('generated.txt').text()+'\\n')`,
     ],
   };
-  const project = defineReleaseProject({
+  const project = boundReleaseProject({
     ...fixture.config.project,
     runtime: {
       ...fixture.config.project.runtime,
@@ -320,6 +330,8 @@ test('runtime callback input-file mutation completes before the successful gener
   const result = await executeDirectSourceGateRun({
     project,
     projectRoot: fixture.projectRoot,
+    stateRoot: fixture.operatorStateRoot,
+    runId: 'fixture-run',
     sha: fixture.sha,
     plan,
   });

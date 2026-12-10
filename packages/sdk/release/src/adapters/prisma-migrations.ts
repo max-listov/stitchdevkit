@@ -10,16 +10,43 @@ import { CanonicalRelativePosixPathSchema } from '../contract/paths.ts';
 import { createCommandMigrationAdapter } from './command-migrations.ts';
 import { resolvePrismaExecutionCwd } from './prisma-workspace.ts';
 
+/** A column or table name as SQL writes it: `"quoted"` (with `""` inside), MySQL's `` `quoted` ``, or a bare word. */
+const SQL_IDENTIFIER = '(?:"(?:[^"]|"")+"|`[^`]+`|\\w+)';
+
 /**
- * Default destructive SQL pattern for Prisma migrations.
- *
- * Matches `DROP TABLE`, `DROP COLUMN`, `DROP SCHEMA`, `DROP DATABASE`,
- * `TRUNCATE`, `ALTER COLUMN ... TYPE`, and `ALTER COLUMN ... SET DATA TYPE`
- * (including multiline statements) while stopping at `;` so a preceding
- * `ALTER COLUMN ... SET DEFAULT ...;` cannot match a later `CREATE TYPE`.
+ * The rest of one column's definition in an `ALTER TABLE` clause list: up to the comma or semicolon
+ * that ends it, a parenthesised type argument (`DECIMAL(65,30)`) read whole.
  */
-export const DEFAULT_PRISMA_UNSAFE_SQL_PATTERN =
-  '\\b(?:DROP\\s+(?:TABLE|COLUMN|SCHEMA|DATABASE)|TRUNCATE)\\b|\\bALTER\\s+COLUMN\\s+[^;]+?\\b(?:SET\\s+DATA\\s+)?TYPE\\b';
+const SQL_COLUMN_CLAUSE = '(?:[^,;()]|\\([^()]*\\))*';
+
+/** A name that may carry its schema: `"public"."User"`. */
+const SQL_QUALIFIED_IDENTIFIER = `${SQL_IDENTIFIER}(?:\\s*\\.\\s*${SQL_IDENTIFIER})?`;
+
+/**
+ * Default destructive SQL pattern for Prisma migrations: what a running previous version of the
+ * application cannot survive.
+ *
+ * Matches `DROP TABLE`, `DROP COLUMN`, `DROP SCHEMA`, `DROP DATABASE`, `DROP VIEW` and
+ * `DROP MATERIALIZED VIEW` (the old version still reads it), `TRUNCATE`, a column's type
+ * change (`ALTER COLUMN <name> TYPE` and `ALTER COLUMN <name> SET DATA TYPE`, as Prisma writes it),
+ * a column made required (`ALTER COLUMN <name> SET NOT NULL`, which refuses the old version's
+ * inserts), a required column added without a default (`ADD COLUMN <name> <type> NOT NULL`, which
+ * a table with rows refuses and the old version's inserts fail; Prisma warns "This is not possible
+ * if the table is not empty"; a `DEFAULT`, an identity or a `SERIAL` fills it), and a rename of a
+ * column or a table (`RENAME COLUMN`, `ALTER TABLE <name> RENAME TO`), and a rename of a type or
+ * of an enum value (`ALTER TYPE <name> RENAME TO`, `RENAME VALUE`: the old version still writes
+ * the old name), across lines. A new enum value (`ALTER TYPE <name> ADD VALUE`) is admitted. The keyword must follow the column's own name, so a column named `type` with a
+ * new default (`ALTER COLUMN "type" SET DEFAULT`) is not a type change, and an index rename
+ * (`ALTER INDEX ... RENAME TO`, which Prisma writes for a renamed `@@index`) is not a table rename.
+ */
+export const DEFAULT_PRISMA_UNSAFE_SQL_PATTERN = [
+  '\\b(?:DROP\\s+(?:TABLE|COLUMN|SCHEMA|DATABASE|(?:MATERIALIZED\\s+)?VIEW)|TRUNCATE)\\b',
+  `\\bALTER\\s+COLUMN\\s+${SQL_IDENTIFIER}\\s+(?:(?:SET\\s+DATA\\s+)?TYPE|SET\\s+NOT\\s+NULL)\\b`,
+  '\\bRENAME\\s+COLUMN\\b',
+  `\\bADD\\s+COLUMN\\s+(?:IF\\s+NOT\\s+EXISTS\\s+)?${SQL_IDENTIFIER}(?!${SQL_COLUMN_CLAUSE}\\b(?:DEFAULT|GENERATED|(?:SMALL|BIG)?SERIAL)\\b)${SQL_COLUMN_CLAUSE}\\bNOT\\s+NULL\\b`,
+  `\\bALTER\\s+TABLE\\s+(?:IF\\s+EXISTS\\s+)?(?:ONLY\\s+)?${SQL_QUALIFIED_IDENTIFIER}\\s+RENAME\\s+TO\\b`,
+  `\\bALTER\\s+TYPE\\s+${SQL_QUALIFIED_IDENTIFIER}\\s+RENAME\\b`,
+].join('|');
 
 const PRISMA_ADAPTER_DEFAULT_ID = 'prisma';
 const PRISMA_MIGRATION_FILE = 'migration.sql';

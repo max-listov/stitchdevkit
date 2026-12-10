@@ -7,7 +7,7 @@ import { PortVariableKeySchema } from '../contract/port-variable.ts';
 import { ProductionRuntimeManifestSchema } from '../contract/runtime-manifest.ts';
 import { RUNTIME_MANIFEST_RELATIVE_PATH } from '../engine/owned-release-paths.ts';
 import {
-  DEFAULT_HOST_APPS_CATALOG_FILE,
+  defaultHostAppsCatalogFile,
   registerHostAppsDeployment,
 } from '../host-apps/catalog.ts';
 import { hostAppsPlatformPaths } from '../host-apps/paths.ts';
@@ -210,11 +210,7 @@ export async function runDeploymentRegister(input: {
     runtimeRoot,
     stateRoot: input.stateRoot ?? hostAppsPlatformPaths({}).stateRoot,
     ports,
-    catalogFile:
-      input.catalogFile ??
-      (hostAppsPlatformPaths({}).platform === 'linux'
-        ? DEFAULT_HOST_APPS_CATALOG_FILE
-        : path.join(hostAppsPlatformPaths({}).stateRoot, 'catalog.json')),
+    catalogFile: input.catalogFile ?? defaultHostAppsCatalogFile(),
   });
   (input.write ?? console.log)(JSON.stringify(result));
   return 0;

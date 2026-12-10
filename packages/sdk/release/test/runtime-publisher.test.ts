@@ -40,7 +40,7 @@ const declaration: ManagedApplicationRuntimeDeclaration = {
   entrypoint: 'build-output',
   artifactPaths: ['build-output'],
   inputs: ['src/**'],
-  runtime: { mode: 'pm2', targetId: 'api', processName: 'fixture-api' },
+  runtime: { mode: 'systemd', targetId: 'api' },
   scripts: {
     check: 'check',
     test: 'test',

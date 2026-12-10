@@ -135,6 +135,12 @@ export async function buildOnceUnderHold(input: {
   reuse: () => Promise<boolean>;
   build: () => Promise<void>;
   holdLimitMs: number;
+  /**
+   * How long, in ms, the work the holder waits on has stood still (`watchCompilerPlaces`), or
+   * `null` when nothing says: the limit counts that instead of the wait, so a holder queued behind
+   * a run's moving compilers is waited for.
+   */
+  stillForMs?: () => Promise<number | null>;
   expired: (holder: number | null) => Error;
 }): Promise<void> {
   await mkdir(path.dirname(input.hold), { recursive: true });
@@ -150,7 +156,8 @@ export async function buildOnceUnderHold(input: {
       return;
     }
     if (await clearDeadHold(input.hold)) continue;
-    if (Date.now() - started > input.holdLimitMs)
+    const still = (await input.stillForMs?.()) ?? null;
+    if ((still ?? Date.now() - started) > input.holdLimitMs)
       throw input.expired(await holderOf(input.hold));
     await Bun.sleep(HOLD_POLL_MS);
   }

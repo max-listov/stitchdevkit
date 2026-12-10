@@ -5,7 +5,7 @@ import type {
   RepositoryBoundariesSchema,
 } from './passport-rules-schema.ts';
 import { PASSPORT_FILE, type Passport } from './passport-schema.ts';
-import { SEMANTIC_RULES } from './semantic-policy.ts';
+import { SEMANTIC_RULES } from './semantic-rule-registry.ts';
 
 /**
  * The lint policy, as the materialiser needs it.

@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { readAttachedFailedRoleLogs } from '../../cli/failed-role-logs.ts';
 import { registerNodeReleaseObservationSource } from '../../node/observation/release-exporter.ts';
 import { sourceNotCaptured } from '../../release/content-contract.ts';
 import { bindReleaseIntentEvidence } from '../../release/intent-evidence.ts';
@@ -66,6 +67,9 @@ async function buildAttempt(
     failureCount: status === 'failed' ? context.failures.length : 0,
     failureKind: status === 'failed' ? failureKind(failure) : null,
     failureDetail: status === 'failed' ? describeAttemptFailure(failure) : null,
+    ...(status === 'failed' && readAttachedFailedRoleLogs(failure).length > 0
+      ? { failedRoleLogs: readAttachedFailedRoleLogs(failure) }
+      : {}),
     recovery: context.recovery,
     recoverySteps: context.recoverySteps,
     recoveryReasons: context.recoveryReasons,

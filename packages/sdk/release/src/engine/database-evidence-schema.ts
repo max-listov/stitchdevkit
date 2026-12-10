@@ -1,12 +1,15 @@
 import { z } from 'zod';
 import { GitShaSchema, Sha256HexSchema, UtcInstantSchema } from '../../../src/index.ts';
 import { ReleaseMigrationsAuditSchema } from '../../../src/release-observability.ts';
-import {
-  Pm2PredecessorResourcesSchema,
-  Pm2ResourceClosureSchema,
-} from '../adapters/pm2-resource-contract.ts';
 import { ProcessStopEvidenceSchema } from '../process/process-activation-stop.ts';
-import { Pm2MaintenanceQuiescenceSchema } from '../supervisor/pm2-maintenance-quiescence-contract.ts';
+import { ReleaseProcessSnapshotSchema } from '../process/process-binding.ts';
+
+const MaintenanceProcessQuiescenceSchema = z.object({
+  entries: z.record(
+    z.string().min(1),
+    z.object({ snapshot: ReleaseProcessSnapshotSchema }),
+  ),
+});
 
 export const MigrationSafetyEvidenceSchema = z.object({
   migration: z.string().min(1),
@@ -119,20 +122,12 @@ export const DatabaseMaintenanceJournalSchema = z.object({
 export type DatabaseMaintenanceJournal = z.infer<typeof DatabaseMaintenanceJournalSchema>;
 
 export const DatabaseMaintenanceEvidenceSchema = DatabaseMaintenanceJournalSchema.extend({
-  processQuiescence: Pm2MaintenanceQuiescenceSchema.optional(),
+  processQuiescence: MaintenanceProcessQuiescenceSchema.optional(),
   processQuiescenceFailure: z
     .strictObject({
       recoveryAllowed: z.boolean(),
       stops: z.array(ProcessStopEvidenceSchema).max(256),
-      resourceClosures: z
-        .array(
-          z.strictObject({
-            name: z.string().min(1),
-            resources: Pm2PredecessorResourcesSchema,
-            released: Pm2ResourceClosureSchema,
-          }),
-        )
-        .max(256),
+      resourceClosures: z.array(z.json()).max(256),
     })
     .optional(),
 });
@@ -169,9 +164,7 @@ export const DatabaseMutationEvidenceSchema = z.object({
    * The maintenance an attempt or a result archived, read as the journal reads it: its process
    * proofs are opaque. They were judged when the release ran, by the rules of the engine that ran
    * it, and an archive is history a node keeps for its retention — never a proof that authorizes
-   * anything now. Reading them by today's contract made one record of November, written in
-   * `pm2-maintenance-quiescence/v1`, and eight later ones whose stop evidence predates today's rules
-   * refuse the whole PM2 history of a node.
+   * anything now.
    */
   maintenance: DatabaseMaintenanceJournalSchema.nullable().default(null),
   transition: DatabaseTransitionPlanSchema.nullable().default(null),

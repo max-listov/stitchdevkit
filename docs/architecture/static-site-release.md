@@ -4,7 +4,7 @@ description: A release target without a process — a directory of ready files s
 type: architecture
 status: active
 created: 2026-11-12 10:39 +07:00
-updated: 2026-12-06 21:05 +04:00
+updated: 2026-12-08 16:33 +04:00
 ---
 
 # Releasing a static site
@@ -26,9 +26,11 @@ devkit consumer-update .
 The first writes `.devkit/gate.json` from the `package.json` scripts — the gates with which DevKit checks the
 repository on an update and which the site release runs before delivery. The second installs DevKit with
 the ownership of one root (`stitchdevkit` in `devDependencies` of the root `package.json`): a repository with
-several installation boundaries needs `--install <declaration.json>` (the format is in `--help`). Without
-`.devkit/gate.json` the installation answers `adoption-required` before the launch and before the issuing node
-and prints the first command with the scripts the repository has. A refusal of the issuing node names the code,
+several installation boundaries needs `--install <declaration.json>` (the format is in `--help`). A repository
+with `check` and `test` scripts needs no `.devkit/gate.json`: its gates are the default gate of those scripts,
+and the first command can be left out. Without either, the installation answers `adoption-required` before the
+launch and before the issuing node, names the missing script and prints the first command with the scripts the
+repository has. A refusal of the issuing node names the code,
 the cause and the call's trace, and
 a refusal that a repeat clears is repeated by the controller itself — the refusal contract is described in
 `consumer-adoption.md` (the issuer section). This is how the controller (the DevKit of the machine where the
@@ -76,8 +78,7 @@ export const staticSiteRelease = defineStaticSiteRelease({
   },
   project: {
     branch: 'main',
-    sshHost: 'node',
-    runtimeRoot: '/srv/landing',
+    deploymentReaders: [{ user: 'www-data' }],
     productRelease: {
       unit: { versionStrategy: { kind: 'calendar', timeZone: 'UTC' } },
     },
@@ -85,25 +86,51 @@ export const staticSiteRelease = defineStaticSiteRelease({
 });
 ```
 
+`project.deploymentReaders` names the account the node's web server reads the site as. The runtime
+root admits only root and the deployment's own group, so the release lets each named reader across
+it, and no further, by a POSIX ACL entry with `--x`: the release tree under `current` is readable to
+it, `state` is not. A site without a reader is refused before the release
+(`deployment-readers-missing`), since its server would answer 403 to every page; a group is named as
+`{ group: '<group>' }`. "Who may enter a deployment" in `systemd-migration.md` has the whole barrier.
+
 `project.productRelease` connects the site to the same product-release contract as a managed
 application (CalVer or SemVer in root `package.json` and `CHANGELOG.md`, sealed into
-`runtime-manifest/v1` and exposed as `productRelease` in `host-apps-snapshot/v2`). When
+`runtime-manifest/v1` and exposed as `productRelease` in `host-apps-snapshot/v3`). When
 `unit.shippingPaths` is omitted, literal paths are derived from `site.inputs` (stripping trailing
 `/**` and `/*`; mid-path globs refuse and ask for an explicit `shippingPaths` list). When
 `productRelease` is declared, `first-host` also checks `product-release-registry` on the node.
 
-The site's gates are the commands of its `.devkit/gate.json`, the same declaration by which DevKit checks the
-repository on an update: there is no second list in the declaration. The file is imported by the declaration and
-travels in the runner to the node, so both machines plan the same gates. Each command is `bun run <script>`
-and becomes the gate `<id>-<script>`, where the script name is written in lowercase letters, digits and hyphens
-(`lint:biome` → `<id>-lint-biome`, `typeCheck` → `<id>-typecheck`); two commands of one id are refused with
-`gate-command-repeated`, any other form with `gate-command-unsupported`.
+The site's gates are the repository's gates, by the rule DevKit checks the repository by on an update: the
+commands of its `.devkit/gate.json`, or, for a repository without that file, the default gate of its
+`package.json` scripts (`check` and `test`, with `db:generate`, `lint` and `build` when present, and
+`bun devkit-quality check` when `.passport.json` declares rules and `lint` does not already run it). There is no
+second list in the declaration. The declaration imports the file, or the scripts and the passport, as JSON, and
+they travel in the runner to the node, so both machines plan the same gates:
+
+```ts
+import manifest from '../../package.json' with { type: 'json' };
+import passport from '../../.passport.json' with { type: 'json' };
+
+// in site:
+gate: { packageScripts: manifest.scripts, passport },
+```
+
+Scripts without `check` or `test` give no default gate, and the declaration is refused with
+`static-site-gate-underivable` naming the missing script. Each command is `bun run <script>`, which becomes the
+gate `<id>-<script>`, where the script name is written in lowercase letters, digits and hyphens
+(`lint:biome` → `<id>-lint-biome`, `typeCheck` → `<id>-typecheck`), or the quality step, which becomes
+`<id>-quality`; two commands of one id are refused with `gate-command-repeated`, any other form with
+`gate-command-unsupported`.
 
 The site is built on the machine that releases it (`buildMode: 'portable-artifact'`,
 `buildSite: 'producer'` — the facade declares them itself), and the node gets only the files. The dependencies
 are installed with `bun install --frozen-lockfile`: the site does not need to keep an installation script of its
-own. The site reads no variables, so `environmentFile` is optional: by default
-`<runtimeRoot>/environment`, and the first release creates it itself, empty, with mode `0600`. The stage journal
+own. The site reads no variables and declares no environment file: like every deployment's, it is the node's
+answer (the file the deployment's link already names, else `<envRoot>/<id>/<env>.env` from the node profile),
+and the first release creates it itself, empty, with mode `0600`. Which account the node's web server
+runs as is the node's answer too (`webServer` in its profile): the node lets it across the
+deployment's runtime root to read the site, and refuses the release with `deployment-readers-missing`
+while its profile names none. The stage journal
 of the first release is written from the first stage: a missing file for a project that reads no environment
 is an empty source for journal redaction. The site's identity files are the root `bun.lock`: the site does not
 need to keep a package of its own in `scripts/release/`.
@@ -134,12 +161,11 @@ directory it composes itself, before rendering.
 | `immutablePrefixes` | Prefixes of files named by their content: `Cache-Control: public, max-age=31536000, immutable`. Everything else is `no-cache`, because activation changes a file under the same name |
 | `notFoundPage` | The site's page with which a missing address is answered, with status 404 |
 
-The names the site answers on are in the passport: `domain.sites[]` with `target: "site"` and without `port`,
-and beside it `domain.placement.ports.notApplicable` with a reason: the site takes a name and does not take a port.
-A role without a port is a role of files. A role of files that was given a port is refused by the release
-(`runtime-route-static-port`); so is a role without a port that is not a files target of this release
-(`runtime-placement-incomplete`, and when the route is sealed,
-`runtime-route-placement-incomplete`).
+The names the site answers on are in the passport: `domain.sites[]` with `target: "site"`, and beside it
+`domain.placement.ports.notApplicable` with a reason: the site takes a name and does not take a port. The
+node issues a port to a role that runs; a site's `port` only says where a running role is served today,
+for the first release to adopt (see the passport document). A site placed on a target that is neither files of this release nor
+a role that reads a port is refused (`runtime-placement-unreadable-role`).
 
 ## Activation
 
@@ -264,7 +290,7 @@ changes nothing. On the producer's machine:
 | `package-manager` | `package.json` names `"packageManager": "bun@<version>"` |
 | `peer-dependencies` | the libraries DevKit takes as peers are declared with a version in its range (not `latest`) |
 | `scripts` | every `package.json` script the release runs is declared |
-| `gate-declaration` | `.devkit/gate.json` exists, and the release runs exactly its commands |
+| `gate-declaration` | the release runs exactly the repository's gates: the commands of `.devkit/gate.json`, or without it the default gate of the `package.json` scripts |
 | `ignored-artifacts` | `.release-artifacts/` is ignored by Git; `devkit consumer-update` adds this to `.gitignore` itself |
 | `git-lfs` | a repository with files in Git LFS is released from a machine that has `git-lfs` and the objects |
 | `release-tree` | the commit holds every file the node reads from the release tree (`package.json`, `bun.lock`) |

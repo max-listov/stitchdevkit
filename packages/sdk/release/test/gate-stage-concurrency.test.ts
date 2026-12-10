@@ -4,7 +4,6 @@ import { runBuildResourceCommand } from '../src/build/build-resource-command.ts'
 import { buildExecution } from '../src/build/build-resource-context.ts';
 import { BuildResourcePolicySchema } from '../src/build/build-resource-policy.ts';
 import type { ReleaseGateCommand } from '../src/contract/commands.ts';
-import { defineReleaseProject } from '../src/contract/project.ts';
 import type {
   CapturedCommand,
   StageCaptureInput,
@@ -17,6 +16,7 @@ import {
   runReleaseGateBatches,
   sealed,
 } from '../src/plan/gate-execution.ts';
+import { boundReleaseProject } from './fixtures/bound-release-project.ts';
 import { portableProject } from './fixtures/portable-project.ts';
 
 const command = await loadOnDemand(() => import('../src/engine/command.ts'));
@@ -26,7 +26,7 @@ function gate(id: string, extra: Partial<ReleaseGateCommand> = {}): ReleaseGateC
 }
 
 function fixture(gates: Record<string, ReleaseGateCommand>) {
-  const project = defineReleaseProject({
+  const project = boundReleaseProject({
     ...portableProject,
     componentCommands: { gates, builds: {} },
   });

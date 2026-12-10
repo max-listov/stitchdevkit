@@ -1,4 +1,4 @@
-import { copyFile, link, lstat, mkdir, realpath, rm, symlink } from 'node:fs/promises';
+import { lstat, mkdir, realpath, rm, symlink } from 'node:fs/promises';
 import path from 'node:path';
 import {
   canonicalDigest,
@@ -36,6 +36,7 @@ import {
 import { RELEASE_CURRENT_LINK } from '../contract/static-site-contract.ts';
 import { type ExecutedGateEvidence, sealed } from '../plan/gate-execution.ts';
 import { buildInputDigest, type ReleaseIdentity } from '../release/identity.ts';
+import { placeArtifactFile } from './artifact-file-mode.ts';
 
 /**
  * The receipt is about these bytes, and it was minted rather than written.
@@ -348,32 +349,6 @@ export async function artifactBytesToWrite(input: {
     if (!(held?.isFile() && held.size === file.bytes)) bytes += file.bytes;
   }
   return bytes;
-}
-
-/**
- * Whether a held file may be one file with the release that already has it.
- *
- * Only where nothing runs: a release of files is read by a server and written by nobody, so two
- * releases can name the same bytes and removing either leaves the other whole. Beside a process
- * the release gets its own copy, because a program may write where it was started.
- */
-async function placeArtifactFile(
-  source: ArtifactFileSource,
-  destination: string,
-  share: boolean,
-): Promise<void> {
-  if (source.from === 'held' && share) {
-    try {
-      await link(source.file, destination);
-      return;
-    } catch (error) {
-      /* tolerates: a filesystem that cannot link here (another device, a link limit) gets a copy. */
-      if (!(error instanceof Error && 'code' in error)) throw error;
-      if (error.code !== 'EXDEV' && error.code !== 'EMLINK' && error.code !== 'EPERM')
-        throw error;
-    }
-  }
-  await copyFile(source.file, destination);
 }
 
 export async function adoptReleaseArtifact(

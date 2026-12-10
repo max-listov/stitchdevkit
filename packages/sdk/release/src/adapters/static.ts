@@ -1,5 +1,10 @@
+import path from 'node:path';
 import type { ReleaseProcessSupervisor } from '../contract/adapters.ts';
 import { STATIC_SUPERVISOR_ID } from '../contract/static-site-contract.ts';
+import {
+  adoptDeploymentAccess,
+  restoreDeploymentAccess,
+} from '../engine/deployment-access.ts';
 
 /**
  * The supervisor of a release that runs nothing: a directory of ready files a node serves.
@@ -32,8 +37,24 @@ export function createStaticSupervisor(): ReleaseProcessSupervisor {
     async plan() {
       return {};
     },
-    async activate(_context, input) {
-      if (!input.sameRelease) await input.switchCurrent();
+    /*
+     * The deployment's barrier is its owner's group alone, as for root units, and the readers it
+     * names — the web server that serves the files — are let across the runtime root. Given with
+     * the switch, so a release that never switches changes nobody's access.
+     */
+    async activate(context, input) {
+      if (input.sameRelease) return { actions: {}, after: {}, observation: 'complete' };
+      const previous = await adoptDeploymentAccess(
+        path.dirname(context.currentLink),
+        process.getgid?.() ?? 0,
+        context.project.deploymentReaders,
+      );
+      try {
+        await input.switchCurrent();
+      } catch (error) {
+        await restoreDeploymentAccess(previous);
+        throw error;
+      }
       return { actions: {}, after: {}, observation: 'complete' };
     },
     /* Nothing runs, so nothing can be unhealthy here: what is served is judged by the probes. */

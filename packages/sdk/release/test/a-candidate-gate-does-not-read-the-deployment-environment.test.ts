@@ -2,7 +2,6 @@ import { describe, expect, test } from 'bun:test';
 import { mkdir, readlink, rm, symlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
-import { defineReleaseProject } from '../src/contract/project.ts';
 import {
   createReleaseLayout,
   type ReleaseLayout,
@@ -10,6 +9,7 @@ import {
 } from '../src/engine/layout.ts';
 import { ReleaseOptionsSchema } from '../src/engine/options-schema.ts';
 import { prepareRelease } from '../src/engine/stages/prepare.ts';
+import { boundReleaseProject } from './fixtures/bound-release-project.ts';
 import {
   environmentRecorder,
   readRecordedEnvironment,
@@ -36,7 +36,7 @@ describe('a gate on a candidate does not read the deployment environment', () =>
     const builds = fixture.project.componentCommands?.builds ?? {};
     const build = builds['fixture-build'];
     if (!build) throw new Error('the fixture declares a build');
-    const project = defineReleaseProject({
+    const project = boundReleaseProject({
       ...fixture.project,
       componentCommands: {
         gates: {

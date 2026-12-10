@@ -16,11 +16,11 @@ import { writeActiveRuntimeManifestSetUnderLock } from '../../src/runtime/manife
 /** Every fixture this module hands out is removed after the test that asked for it. */
 const tempRoot = temporaryRoots();
 
-export function pm2Manifest(input: {
+export function systemdManifest(input: {
   projectId: string;
   repositoryId: string;
   releaseSha: string;
-  processPrefix: string;
+  unitPrefix: string;
 }): ProductionRuntimeManifest {
   return ProductionRuntimeManifestSchema.parse({
     schema: 'runtime-manifest/v1',
@@ -43,15 +43,23 @@ export function pm2Manifest(input: {
     },
     targets: ['backend', 'frontend'].map((id) => ({
       id,
-      kind: 'pm2',
-      processName: `${input.processPrefix}-${id}`,
+      kind: 'systemd',
+      unit: `${input.unitPrefix}-${id}.service`,
       lifecycle: 'continuous',
       criticality: 'critical',
       probes: ['health'],
       resourceBudget: { memoryMb: 256, cpuPercent: 50 },
       operator: {
         app: input.projectId,
+        process: id,
         log: { kind: 'file', relativePath: `logs/${id}-combined.log` },
+        boot: {
+          unitFragmentSha256: 'a'.repeat(64),
+          executable: 'dist/server.js',
+          cwd: '.',
+          environmentFile: '.env',
+          probe: { kind: 'http', url: 'http://127.0.0.1:3220/health', timeoutMs: 5_000 },
+        },
       },
     })),
     routes: [
@@ -75,17 +83,17 @@ export async function createIdentityCutoverFixture() {
   const catalogFile = path.join(stateRoot, 'catalog.json');
   const sourceRoot = path.join(root, 'legacy-product');
   const targetRoot = path.join(root, 'current-product');
-  const source = pm2Manifest({
+  const source = systemdManifest({
     projectId: 'legacy-product',
     repositoryId: 'example/legacy-product',
     releaseSha: 'a'.repeat(40),
-    processPrefix: 'legacy',
+    unitPrefix: 'legacy',
   });
-  const target = pm2Manifest({
+  const target = systemdManifest({
     projectId: 'current-product',
     repositoryId: 'example/current-product',
     releaseSha: 'b'.repeat(40),
-    processPrefix: 'current',
+    unitPrefix: 'current',
   });
   await mkdir(stateRoot, { recursive: true });
   await registerHostAppsDeployment({

@@ -13,8 +13,19 @@ import {
   stringField,
   stringValue,
   typescriptFilesUnder,
-  walk,
 } from './fixtures/source-syntax.ts';
+import {
+  argumentOf,
+  calledName,
+  collect,
+  comparesWith,
+  type Detector,
+  isCallOf,
+  isOneShotSha256Hex,
+  literalNumber,
+  literalText,
+  walksCausesByHand,
+} from './fixtures/syntax-detectors.ts';
 
 /*
  * A primitive written twice is fixed once: the cursor store lost 87% of a node's CPU in one copy
@@ -29,78 +40,6 @@ import {
  * and a copy of `canonicalDigest` with a local `sha256()` in between passed it for a release.
  */
 
-type Detector = (program: AstNode) => AstNode[];
-
-/** The name a call is made by: `f` of `f()` and `g` of `x.g()`. */
-function calledName(call: AstNode): string | null {
-  const callee = child(call, 'callee');
-  if (callee === null) return null;
-  if (callee.type === 'MemberExpression' && callee.computed !== true)
-    return identifierName(child(callee, 'property'));
-  return identifierName(callee);
-}
-
-function isCallOf(node: AstNode, name: string): boolean {
-  return node.type === 'CallExpression' && calledName(node) === name;
-}
-
-function argumentOf(call: AstNode, index: number): AstNode | null {
-  return children(call, 'arguments')[index] ?? null;
-}
-
-/** Every node of the tree for which `matches` holds, with its ancestors. */
-function collect(
-  program: AstNode,
-  matches: (node: AstNode, ancestors: readonly AstNode[]) => boolean,
-): AstNode[] {
-  const found: AstNode[] = [];
-  walk(program, (node, ancestors) => {
-    if (matches(node, ancestors)) found.push(node);
-  });
-  return found;
-}
-
-/** Whether an expression is `createHash('sha256')` or `new Bun.CryptoHasher('sha256')`. */
-function startsSha256(node: AstNode): boolean {
-  const algorithm = stringValue(argumentOf(node, 0))?.toLowerCase();
-  if (algorithm !== 'sha256') return false;
-  if (node.type === 'CallExpression') return calledName(node) === 'createHash';
-  if (node.type !== 'NewExpression') return false;
-  const callee = child(node, 'callee');
-  return callee?.type === 'MemberExpression'
-    ? identifierName(child(callee, 'property')) === 'CryptoHasher'
-    : identifierName(callee) === 'CryptoHasher';
-}
-
-/** `createHash('sha256').update(a).update(b).digest('hex')`: the one-shot hex digest of some bytes. */
-function isOneShotSha256Hex(call: AstNode): boolean {
-  if (calledName(call) !== 'digest' || stringValue(argumentOf(call, 0)) !== 'hex')
-    return false;
-  let at: AstNode | null = child(child(call, 'callee') ?? call, 'object');
-  while (at !== null && at.type === 'CallExpression' && calledName(at) === 'update') {
-    const callee = child(at, 'callee');
-    at = callee === null ? null : child(callee, 'object');
-  }
-  return at !== null && startsSha256(at);
-}
-
-const comparisons = new Set(['===', '!==', '==', '!=']);
-
-function comparesWith(node: AstNode, text: string): boolean {
-  return (
-    node.type === 'BinaryExpression' &&
-    comparisons.has(stringField(node, 'operator') ?? '') &&
-    (stringValue(child(node, 'left')) === text ||
-      stringValue(child(node, 'right')) === text)
-  );
-}
-
-/** The text a literal stands for: a string's value or a regular expression's source. */
-function literalText(node: AstNode): string | null {
-  if (node.type !== 'Literal') return null;
-  return regexSource(node) ?? stringValue(node);
-}
-
 interface Primitive {
   /** The sentence of the test: what is decided once. */
   rule: string;
@@ -109,8 +48,12 @@ interface Primitive {
   /** A file that writes the shape and stays, with why; a reason that excuses nothing is refused. */
   exceptions?: Readonly<Record<string, string>>;
   find: Detector;
+  /** Read beside the package sources: a shape a script writes as well as the packages. */
+  alsoUnder?: readonly string[];
   /** A source the detector must name, and one it must pass: the control of the detector. */
   bad: string;
+  /** The bad lines lean on each other (an import, a helper), so they are judged as one source. */
+  badIsOneSource?: true;
   good: string;
 }
 
@@ -167,10 +110,7 @@ function isOnlyAbsoluteCheck(check: AstNode): boolean {
 
 const SHELL_QUOTE_ESCAPE = "'\\''";
 
-const HELD_DIRECTORY_HANDLES = [
-  'packages/sdk/release/src/host-apps/event-journal.ts',
-  'packages/sdk/release/src/adapters/pm2-stop-policy-retirement-store.ts',
-];
+const HELD_DIRECTORY_HANDLES = ['packages/sdk/release/src/host-apps/event-journal.ts'];
 
 const PRIMITIVES: readonly Primitive[] = [
   {
@@ -258,12 +198,35 @@ const PRIMITIVES: readonly Primitive[] = [
       "export const third = (b: Uint8Array) => new Bun.CryptoHasher('sha256').update(b).digest('hex');",
       'export const copy = (value: unknown) => sha256Hex(canonicalJson(value));',
     ].join('\n'),
+    badIsOneSource: true,
     good: [
       "import { createHash } from 'node:crypto';",
       "// createHash('sha256').update(x).digest('hex') is sha256Hex",
       "export function stream(chunks: Uint8Array[]) { const hash = createHash('sha256'); for (const c of chunks) hash.update(c); return hash.digest('hex'); }",
       "export const other = (v: string) => createHash('sha512').update(v).digest('hex');",
       "export const base = (v: string) => createHash('sha256').update(v).digest('base64');",
+    ].join('\n'),
+  },
+  {
+    rule: 'whether a gh failure is worth asking again is isRetryableGhFailure, asked by askIdempotentGh',
+    owners: ['packages/sdk/release/src/foreign-text/gh.ts'],
+    find: (program) =>
+      collect(
+        program,
+        (node) =>
+          isCallOf(node, 'isTransientGhTransportError') ||
+          (isCallOf(node, 'has') &&
+            identifierName(child(child(node, 'callee') ?? node, 'object')) ===
+              'TRANSIENT_GH_STATUSES'),
+      ),
+    bad: [
+      'const retryable = status !== null ? TRANSIENT_GH_STATUSES.has(status) : isTransientGhTransportError(text);',
+      'const again = isTransientGhTransportError(answer.stderr);',
+    ].join('\n'),
+    good: [
+      'const again = isRetryableGhFailure(diagnostic);',
+      'const known = KNOWN_STATUSES.has(status);',
+      '// TRANSIENT_GH_STATUSES.has(status) is isRetryableGhFailure',
     ].join('\n'),
   },
   {
@@ -320,25 +283,6 @@ const PRIMITIVES: readonly Primitive[] = [
     good: "// '/bin/launchctl' is in launchctl-stage\nconst message = 'run /bin/launchctl print';",
   },
   {
-    rule: 'the PM2 listing a release adapter requires is pm2JlistCommand',
-    owners: [
-      'packages/sdk/release/src/adapters/pm2-jlist-command.ts',
-      'packages/sdk/release/src/host-apps/pm2/inventory.ts',
-    ],
-    find: (program) =>
-      collect(program, (node) => {
-        if (node.type !== 'Property' || identifierName(child(node, 'key')) !== 'args')
-          return false;
-        const value = child(node, 'value');
-        return (
-          value?.type === 'ArrayExpression' &&
-          stringValue(children(value, 'elements')[0] ?? null) === 'jlist'
-        );
-      }),
-    bad: "const command = { args: ['jlist'], cwd: '/' };",
-    good: "const command = { args: ['jlist-not'], cwd: '/' };\n// args: ['jlist']",
-  },
-  {
     rule: 'where a header ends is decided by splitFrontmatter',
     owners: ['packages/sdk/src/frontmatter.ts'],
     find: (program) =>
@@ -387,21 +331,84 @@ const PRIMITIVES: readonly Primitive[] = [
       'const tag = /^v\\d+\\.\\d+\\.\\d+$/;',
     ].join('\n'),
   },
+  {
+    rule: 'a path of the machine under a node root is underNodeRoot, not a conditional written again',
+    owners: ['packages/sdk/src/node-target-root.ts'],
+    find: (program) =>
+      collect(program, (node) => {
+        if (
+          node.type !== 'ConditionalExpression' ||
+          !comparesWith(child(node, 'test') ?? node, '/')
+        )
+          return false;
+        const joined = child(node, 'alternate');
+        if (joined === null || !isCallOf(joined, 'join')) return false;
+        const rest = argumentOf(joined, 1);
+        return (
+          rest !== null &&
+          isCallOf(rest, 'slice') &&
+          literalNumber(argumentOf(rest, 0)) === 1
+        );
+      }),
+    bad: [
+      "const a = (root: string, file: string) => root === '/' ? file : path.join(root, file.slice(1));",
+      "const b = (root: string, file: string) => (root === '/' ? file : path.join(path.resolve(root), file.slice(1)));",
+    ].join('\n'),
+    good: [
+      'const a = (root: string, file: string) => underNodeRoot(root, file);',
+      "const b = (root: string, file: string) => (root === '/' ? file : path.join(root, file));",
+    ].join('\n'),
+  },
+  {
+    rule: 'a failure and its causes are walked by causeTree, not by a loop or a recursion of its own',
+    owners: ['packages/sdk/release/src/terminal/cause-tree.ts'],
+    exceptions: {
+      'packages/sdk/release/src/artifact-channel/publish.ts':
+        'rebuilds the chain with every message redacted: it makes new errors along the causes, it does not read a failure',
+      'packages/sdk/release/src/node/update/install-terminal.ts':
+        'follows one way only, through `cause` and the first member of an AggregateError, so the code does not depend on the order parallel work failed in; causeTree visits every member',
+    },
+    alsoUnder: ['scripts'],
+    find: walksCausesByHand,
+    bad: [
+      'function chain(e: unknown) { let c = e; while (c instanceof Error) c = c.cause; }',
+      'function guarded(e: unknown) { let c = e; c = c instanceof Error ? c.cause : undefined; }',
+      "function describe(e: Error): string { return e.message + ' <- ' + describe(e.cause as Error); }",
+      'const w = (e: Error): unknown[] => [e, ...w(e.cause as Error)];',
+      'function loop(e: Error) { let current: unknown = e; while (current instanceof Error) { const { cause } = current; current = cause; } }',
+    ].join('\n'),
+    good: [
+      'const named = [...causeTree(error)].map(String);',
+      "const wrapped = new Error('x', { cause: error.cause });",
+      'function report(e: Error) { console.error(String(e.cause)); }',
+      '// current = current.cause walks the chain by hand',
+    ].join('\n'),
+  },
 ];
 
-const sourceFiles = (
-  await Promise.all(PACKAGE_SOURCE_DIRECTORIES.map(typescriptFilesUnder))
-)
-  .flat()
-  .filter((file) => !NOT_PRODUCTION.test(file) && !file.endsWith('.d.ts'));
-const texts = await readFiles(sourceFiles);
+const productionFiles = async (directories: readonly string[]) =>
+  (await Promise.all(directories.map(typescriptFilesUnder)))
+    .flat()
+    .filter((file) => !NOT_PRODUCTION.test(file) && !file.endsWith('.d.ts'));
+const sourceFiles = await productionFiles(PACKAGE_SOURCE_DIRECTORIES);
+const extraDirectories = [
+  ...new Set(PRIMITIVES.flatMap((entry) => entry.alsoUnder ?? [])),
+];
+const extraFiles = await productionFiles(extraDirectories);
+const texts = await readFiles([...sourceFiles, ...extraFiles]);
 const programs = new Map(
   [...texts].map(([file, text]): [string, AstNode] => [file, parseSource(file, text)]),
 );
 
 /** `file:line` of each place outside the owners that writes the shape. */
 function writersOf(primitive: Primitive, excusing = true): string[] {
-  return sourceFiles
+  const read = [
+    ...sourceFiles,
+    ...extraFiles.filter((file) =>
+      (primitive.alsoUnder ?? []).some((directory) => file.startsWith(`${directory}/`)),
+    ),
+  ];
+  return read
     .filter(
       (file) =>
         !primitive.owners.includes(file) &&
@@ -428,9 +435,13 @@ describe('a shared primitive is written once', () => {
 
   for (const primitive of PRIMITIVES)
     test(`control: the detector for "${primitive.rule}" names the shape and passes a mention`, () => {
-      expect(primitive.find(parseSource('bad.ts', primitive.bad)).length).toBeGreaterThan(
-        0,
-      );
+      /* Every bad line on its own, so one shape the detector stopped seeing is not hidden by another. */
+      for (const line of primitive.badIsOneSource
+        ? [primitive.bad]
+        : primitive.bad.split('\n'))
+        expect(primitive.find(parseSource('bad.ts', line)).length, line).toBeGreaterThan(
+          0,
+        );
       expect(primitive.find(parseSource('good.ts', primitive.good))).toEqual([]);
     });
 

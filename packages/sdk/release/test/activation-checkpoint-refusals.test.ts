@@ -2,7 +2,6 @@ import { expect, test } from 'bun:test';
 import { mkdir, readFile, readlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { ReleaseProcessContext } from '../src/contract/adapters.ts';
-import { defineReleaseProject } from '../src/contract/project.ts';
 import { describeAttemptFailure } from '../src/engine/attempt.ts';
 import { createReleaseLayout } from '../src/engine/layout.ts';
 import { readReleaseMetadata } from '../src/engine/metadata.ts';
@@ -20,6 +19,7 @@ import {
   type ProcessActivationResult,
 } from '../src/process/process-activation.ts';
 import { FAILURE_TEXT_MAX_LENGTH } from '../src/terminal/failure-text.ts';
+import { boundReleaseProject } from './fixtures/bound-release-project.ts';
 import { createReleaseFixture } from './project-fixture.ts';
 
 function unreadableCauses(): unknown[] {
@@ -69,7 +69,7 @@ test('unprintable failure causes cannot erase the typed activation checkpoint', 
 test('unprintable activation causes still produce a durable failed native attempt', async () => {
   for (const cause of unreadableCauses()) {
     const f = await createReleaseFixture();
-    const project = defineReleaseProject({
+    const project = boundReleaseProject({
       ...f.project,
       processSupervisor: {
         ...f.project.processSupervisor,

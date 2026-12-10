@@ -43,9 +43,9 @@ function makeStack(
     ownerCommandMatcher: /\/owner\.ts$/u,
     restartGate: { sealDirectory: path.join(root, 'data', 'restart-seals') },
     manager: {
-      kind: 'pm2',
-      name: 'studio-dev',
-      configFile: path.join(root, 'ecosystem.config.cjs'),
+      kind: 'launchd',
+      label: 'com.example.studio.dev',
+      plistPath: path.join(root, 'com.example.studio.dev.plist'),
     },
     ...overrides,
   });
@@ -85,7 +85,7 @@ describe('bundle-swap and bundle-stage', () => {
           events.push(`register:${path.basename(target)}`);
         },
       }),
-    ).toEqual({ status: 'swapped' });
+    ).toEqual({ status: 'swapped', launchServicesFailures: [] });
     expect(await readFile(path.join(appPath, 'ver'), 'utf8')).toBe('v2');
     expect(await Bun.file(path.join(stagedPath, 'ver')).exists()).toBe(false);
     expect(await Bun.file(path.join(previousPath, 'ver')).exists()).toBe(false);
@@ -580,7 +580,7 @@ describe('bundle-swap and bundle-stage', () => {
         `  productName: 'Studio Dev',`,
         '  ownerCommandMatcher: /owner/,',
         `  restartGate: { sealDirectory: ${JSON.stringify(path.join(root, 'seals'))} },`,
-        `  manager: { kind: 'pm2', name: 'ambient-dev', configFile: ${JSON.stringify(path.join(root, 'eco.cjs'))} },`,
+        `  manager: { kind: 'launchd', label: 'com.example.ambient.dev', plistPath: ${JSON.stringify(path.join(root, 'com.example.ambient.dev.plist'))} },`,
         '});',
         'try {',
         '  await runDesktopDevBundle(stack, {',

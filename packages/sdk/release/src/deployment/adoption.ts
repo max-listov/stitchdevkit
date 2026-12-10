@@ -62,6 +62,7 @@ export type DeploymentAdoptionOutcome =
         | 'root-conflict'
         | 'port-owned-by-another-deployment'
         | 'port-held-by-occupant'
+        | 'port-is-a-standby-port'
         | 'variable-conflict';
       detail: string;
     };

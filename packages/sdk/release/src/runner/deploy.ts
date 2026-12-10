@@ -61,6 +61,7 @@ export async function runDeployCli(
   config: ReleaseDeployConfig,
   args: string[],
   observer?: ReleaseCliObserver,
+  options?: { suppressOutput?: boolean },
 ): Promise<ReleaseCommandResult | null> {
   if (args[0] === 'deployment-install') {
     process.exitCode = await runDeploymentInstallCli(config, args.slice(1));
@@ -237,15 +238,19 @@ export async function runDeployCli(
     request.progressFile ??
       (await defaultReleaseProgressFile(config.projectRoot, invocationId)),
     invocationId,
-    request.rollbackSha && request.json ? { write: console.error } : undefined,
+    request.json || options?.suppressOutput ? { write: console.error } : undefined,
   );
   if (!request.progressFile) await pruneReleaseProgress(path.dirname(progress.file));
   try {
     const run = () =>
       withReleaseProgress(progress, () =>
-        executeDeployRelease(config, invocationRequest, observer, progress),
+        executeDeployRelease(config, invocationRequest, observer, progress, options),
       );
-    if (!request.rollbackSha) return await run();
+    if (!request.rollbackSha) {
+      return await (request.json || options?.suppressOutput
+        ? withDiagnosticCommandOutput(run)
+        : run());
+    }
     return await withRollbackProgressLock(progress.file, async () => {
       if (Bun.file(progress.file).size > 0) {
         console.error(
@@ -254,7 +259,9 @@ export async function runDeployCli(
         process.exitCode = 1;
         return null;
       }
-      return request.json ? withDiagnosticCommandOutput(run) : run();
+      return request.json || options?.suppressOutput
+        ? withDiagnosticCommandOutput(run)
+        : run();
     });
   } finally {
     progress.dispose();

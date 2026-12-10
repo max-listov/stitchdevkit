@@ -4,6 +4,10 @@ import {
   readSealedReleaseIdentity,
   rollbackIdentityRefusal,
 } from '../release/sealed-identity.ts';
+import {
+  assertSupportedManifestTargetKinds,
+  readProductionRuntimeManifestSource,
+} from '../runtime/manifest.ts';
 import { createReleaseLayout, getActiveReleaseSha, pathExists } from './layout.ts';
 import { activationIsSettled, readReleaseMetadata } from './metadata.ts';
 import type { ReleaseOptions } from './options-schema.ts';
@@ -21,6 +25,16 @@ export async function validateRollbackTarget(options: ReleaseOptions): Promise<v
   const currentSha = await getActiveReleaseSha(layout);
   if (currentSha === options.sha && activationIsSettled(metadata)) {
     throw new Error(`Rollback target is already active: ${options.sha}`);
+  }
+  const manifestSource = await readProductionRuntimeManifestSource(layout);
+  if (manifestSource !== null) {
+    let rawManifest: unknown;
+    try {
+      rawManifest = JSON.parse(manifestSource);
+    } catch {
+      rawManifest = null;
+    }
+    assertSupportedManifestTargetKinds(rawManifest);
   }
   // A retained runner declares its old identity; the serving seal is the authority.
   const refusal = rollbackIdentityRefusal({

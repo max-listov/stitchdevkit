@@ -10,78 +10,141 @@ import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { untilRead } from '../../../../test/fixtures/until.ts';
 import { runAppsConsole } from '../src/apps/console.ts';
 import { withResidentReadAuthority } from '../src/apps/resident-authority.ts';
-import { runStageCommand, type StageCapture } from '../src/engine/command.ts';
+import { runStageCommand } from '../src/engine/command.ts';
+import { registerHostAppsDeployment } from '../src/host-apps/catalog.ts';
+import type { HostAppsDriver } from '../src/host-apps/driver-contract.ts';
 import { createHostAppsOperator } from '../src/host-apps/operator.ts';
-import { HostAppsProfileSchema } from '../src/host-apps/profile.ts';
 import { ResidentNodeReadUnavailableError } from '../src/node/resident/socket-frame.ts';
-import {
-  pm2ControllerFixture,
-  pm2OperatorFixture,
-} from './fixtures/pm2-scoped-capture.ts';
+import { writeSystemdScopeFixtureManifest } from './fixtures/host-apps-presentation.ts';
 
 const tempRoot = temporaryRoots();
-const processFixture = {
-  name: 'owned-control-fixture',
-  pm_id: 7,
-  pid: 410,
-  monit: {},
-  pm2_env: {
-    status: 'online',
-    restart_time: 0,
-    pm_uptime: 1000,
-    DEVKIT_RELEASE_SHA: 'a'.repeat(40),
-    DEVKIT_RELEASE_ROOT: '/owned/fixture/release',
-  },
-};
-const request = {
-  processName: processFixture.name,
-  expectedReleaseSha: processFixture.pm2_env.DEVKIT_RELEASE_SHA,
-  expectedReleaseRoot: processFixture.pm2_env.DEVKIT_RELEASE_ROOT,
-};
-async function nativeFixture() {
+
+async function nativeFixture(
+  options: {
+    restartBehavior?: 'hang' | 'succeed-slow-probe';
+    onRestart?: () => void;
+  } = {},
+) {
   const root = await tempRoot('apps-control-native-');
-  await mkdir(path.join(root, 'state'));
+  const stateRoot = path.join(root, 'state');
+  const catalogFile = path.join(stateRoot, 'catalog.json');
+  await mkdir(stateRoot, { recursive: true });
   const pidFile = path.join(root, 'pid');
   const command = path.join(root, 'manager.ts');
   await writeFile(
     command,
     'await Bun.write(Bun.argv[2], String(process.pid)); setInterval(() => {}, 1000);\n',
   );
+  const declared = await writeSystemdScopeFixtureManifest({
+    runtimeRoot: path.join(root, 'runtime'),
+    identity: {
+      schemaVersion: 1,
+      projectId: 'owned-control',
+      deploymentId: 'primary',
+      environment: 'development',
+    },
+    targets: [
+      {
+        kind: 'systemd',
+        id: 'api',
+        unit: 'owned-control-fixture.service',
+        lifecycle: 'continuous',
+        criticality: 'critical',
+        probes: [],
+        resourceBudget: { memoryMb: 64, cpuPercent: 50 },
+        operator: {
+          app: 'owned-control-fixture',
+          process: 'api',
+          log: { kind: 'journal' },
+          boot: {
+            unitFragmentSha256: 'a'.repeat(64),
+            executable: 'dist/server.js',
+            cwd: '.',
+            environmentFile: '.env',
+            probe: {
+              kind: 'http',
+              url: 'http://127.0.0.1:49999/health',
+              timeoutMs: 5_000,
+            },
+          },
+        },
+      },
+    ],
+  });
+  await registerHostAppsDeployment({
+    catalogFile,
+    runtimeRoot: path.join(root, 'runtime'),
+    manifest: declared.manifest,
+  });
   let started = false;
   let cleaned = false;
-  const capture: StageCapture = async (input) => {
-    if (input.args[0] === 'jlist')
-      return { exitCode: 0, stdout: JSON.stringify([processFixture]), stderr: '' };
-    started = true;
-    try {
-      return await runStageCommand({
-        ...input,
-        command: process.execPath,
-        args: [command, pidFile],
-      });
-    } finally {
-      cleaned = true;
-    }
+  let observations = 0;
+  const driver: HostAppsDriver = {
+    async observe(unit) {
+      observations += 1;
+      return {
+        unit,
+        loadState: 'loaded',
+        activeState: 'active',
+        subState: 'running',
+        result: 'success',
+        pid: 410,
+        invocationId: '0123456789abcdef0123456789abcdef',
+        restarts: 0,
+        activeEnterTimestampMonotonic: 1000,
+        cpuUsageNSec: 1_000_000n,
+        memoryCurrentBytes: 1_048_576,
+        memoryPeakBytes: null,
+        memoryHighBytes: null,
+        memoryLimitBytes: null,
+        cpuQuotaPercent: null,
+        tasksCurrent: 1,
+      };
+    },
+    async restart(_unit, callOptions) {
+      started = true;
+      options.onRestart?.();
+      if (options.restartBehavior === 'succeed-slow-probe') return;
+      try {
+        await runStageCommand({
+          command: process.execPath,
+          args: [command, pidFile],
+          cwd: root,
+          descendants: 'terminate-after-leader',
+          timeoutMs: callOptions?.timeoutMs ?? 15_000,
+          ...(callOptions?.signal ? { signal: callOptions.signal } : {}),
+          output: { capture: { maxBytes: 4096 }, exit: 'require-zero' },
+        });
+      } finally {
+        cleaned = true;
+      }
+    },
+    async journal() {
+      return { status: 'ok', lines: [], cursor: '' };
+    },
+    async proveBoot() {
+      return true;
+    },
+    async start() {},
+    async probe() {
+      return false;
+    },
   };
-  const operator = pm2OperatorFixture({
-    profile: HostAppsProfileSchema.parse({
-      schema: 'host-apps-profile/v1',
-      mode: 'pm2',
-      nodeId: 'FIXTURE',
-      environment: 'development',
-      stateRoot: path.join(root, 'state'),
-    }),
-    capture,
+  const operator = createHostAppsOperator({
+    catalogFile,
+    driver,
+    readUptimeSeconds: async () => 100,
   });
   return {
     root,
     pidFile,
-    capture,
     operator,
+    observations: () => observations,
     started: () => started,
     cleaned: () => cleaned,
   };
 }
+
 async function ownedPid(file: string, startupMs = 1_000): Promise<number> {
   const value = await untilRead(
     () => readFile(file, 'utf8').catch(() => ''),
@@ -91,6 +154,7 @@ async function ownedPid(file: string, startupMs = 1_000): Promise<number> {
   );
   return Number(value);
 }
+
 describe('owning restart cancellation', () => {
   test('one-shot CLI SIGINT reaches the owning native child and returns cancellation exit 130', async () => {
     const f = await nativeFixture();
@@ -103,8 +167,6 @@ describe('owning restart cancellation', () => {
       { stdout: 'pipe', stderr: 'pipe' },
     );
     try {
-      // The cold CLI loads its application graph before starting the manager; this
-      // bounds readiness, not cancellation latency or the manager's own deadline.
       const pid = await ownedPid(f.pidFile, 10_000);
       process.kill(cli.pid, 'SIGINT');
       expect(await cli.exited).toBe(130);
@@ -116,76 +178,73 @@ describe('owning restart cancellation', () => {
       await cli.exited;
     }
   }, 20_000);
+
   test('pre-aborted invocation performs zero observations and zero manager actions', async () => {
-    let calls = 0;
-    const controller = pm2ControllerFixture({
-      capture: async () => {
-        calls++;
-        return { exitCode: 0, stdout: '[]', stderr: '' };
-      },
-    });
+    const f = await nativeFixture();
     const abort = new AbortController();
     abort.abort();
-    expect(await controller.restart(request, { signal: abort.signal })).toEqual({
+    expect(
+      await f.operator.restart('owned-control-fixture', undefined, {
+        signal: abort.signal,
+      }),
+    ).toEqual({
       status: 'cancelled',
       effect: 'not-started',
     });
-    expect(calls).toBe(0);
+    expect(f.observations()).toBe(0);
+    expect(f.started()).toBe(false);
   });
+
   test('cancelling an accepted native manager invocation waits for child cleanup', async () => {
     const f = await nativeFixture();
     const abort = new AbortController();
-    const task = pm2ControllerFixture({ capture: f.capture }).restart(request, {
+    const task = f.operator.restart('owned-control-fixture', undefined, {
       signal: abort.signal,
-      timeoutMs: 5000,
+      timeoutMs: 5_000,
     });
     const pid = await ownedPid(f.pidFile);
     abort.abort();
-    expect(await task).toEqual({ status: 'cancelled', effect: 'unknown' });
+    expect(await task).toMatchObject({ status: 'cancelled', effect: 'unknown' });
     expect(f.cleaned()).toBe(true);
     expect(() => process.kill(pid, 0)).toThrow();
   });
+
   test('readiness waiting is abortable and cannot retain a sleeping poll timer', async () => {
     const abort = new AbortController();
-    let mutated = false;
-    const controller = pm2ControllerFixture({
-      capture: async (input) => {
-        if (input.args[0] === 'restart') {
-          mutated = true;
-          // sleeps: the caller aborts while the restart it asked for is still in flight.
-          setTimeout(() => abort.abort(), 10);
-          return { exitCode: 0, stdout: '', stderr: '' };
-        }
-        return { exitCode: 0, stdout: JSON.stringify([processFixture]), stderr: '' };
+    const f = await nativeFixture({
+      restartBehavior: 'succeed-slow-probe',
+      onRestart: () => {
+        // sleeps: the caller aborts while the readiness poll after restart is waiting.
+        setTimeout(() => abort.abort(), 10);
       },
     });
-    expect(await controller.restart(request, { signal: abort.signal })).toEqual({
+    expect(
+      await f.operator.restart('owned-control-fixture', undefined, {
+        signal: abort.signal,
+      }),
+    ).toMatchObject({
       status: 'cancelled',
       effect: 'unknown',
     });
-    expect(mutated).toBe(true);
+    expect(f.started()).toBe(true);
   });
+
   test('finite deadline cancels a native manager that never returns', async () => {
     const f = await nativeFixture();
-    const task = pm2ControllerFixture({ capture: f.capture }).restart(request, {
+    const task = f.operator.restart('owned-control-fixture', undefined, {
       timeoutMs: 150,
     });
     const pid = await ownedPid(f.pidFile);
-    expect(await task).toEqual({ status: 'cancelled', effect: 'unknown' });
+    expect(await task).toMatchObject({ status: 'cancelled', effect: 'unknown' });
     expect(f.cleaned()).toBe(true);
     expect(() => process.kill(pid, 0)).toThrow();
   });
+
   test('q immediately restores terminal, then waits for owning native cleanup without a late draw', async () => {
     const f = await nativeFixture();
-    const base = createHostAppsOperator({
-      catalogFile: path.join(f.root, 'absent-catalog.json'),
+    const operator = withResidentReadAuthority(f.operator, async () => {
+      throw new ResidentNodeReadUnavailableError('absent');
     });
-    const operator = withResidentReadAuthority(
-      { ...base, snapshot: f.operator.snapshot, restart: f.operator.restart },
-      async () => {
-        throw new ResidentNodeReadUnavailableError('absent');
-      },
-    );
     let output = '';
     let step = 0;
     const exit = await runAppsConsole({

@@ -2,12 +2,12 @@ import { describe, expect, test } from 'bun:test';
 import { readFile, rm } from 'node:fs/promises';
 import path from 'node:path';
 import type { ReleaseSeedState } from '../src/contract/database-adapters.ts';
-import { defineReleaseProject } from '../src/contract/project.ts';
 import { createReleaseLayout } from '../src/engine/layout.ts';
 import { ReleaseOptionsSchema } from '../src/engine/options-schema.ts';
 import { resolveReleasePlannedStages } from '../src/engine/planned-stages.ts';
 import { runRelease } from '../src/engine/release.ts';
 import { seedInitialRelease } from '../src/engine/stages/seed.ts';
+import { boundReleaseProject } from './fixtures/bound-release-project.ts';
 import {
   createReleaseFixture,
   fixtureReleasePlan,
@@ -34,7 +34,7 @@ describe('seeding follows the database, not the presence of a release', () => {
   ) {
     const database = fixture.project.database;
     if (!database) throw new Error('the fixture declares a database');
-    return defineReleaseProject({
+    return boundReleaseProject({
       ...fixture.project,
       database: {
         ...database,
@@ -134,7 +134,7 @@ describe('seeding follows the database, not the presence of a release', () => {
 describe('a probe that needs seeded data says which stage owes it', () => {
   test('the failure names the missing stage rather than the product', async () => {
     const fixture = await createReleaseFixture();
-    const project = defineReleaseProject({
+    const project = boundReleaseProject({
       ...fixture.project,
       probes: [
         {
@@ -162,7 +162,7 @@ describe('a probe that needs seeded data says which stage owes it', () => {
 
   test('a probe that does not declare it fails as it always did', async () => {
     const fixture = await createReleaseFixture();
-    const project = defineReleaseProject({
+    const project = boundReleaseProject({
       ...fixture.project,
       probes: [
         {

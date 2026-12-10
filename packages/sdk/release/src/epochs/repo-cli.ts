@@ -9,7 +9,7 @@ import {
   type ReleaseObservationIdentity,
   resolveReleaseObservationIdentity,
 } from '../contract/observation.ts';
-import type { ReleaseProject } from '../contract/project.ts';
+import type { ReachableReleaseProject } from '../contract/project.ts';
 import { describeFailure } from '../terminal/failure-text.ts';
 import { adoptEpoch } from './adopt.ts';
 import { EpochCliError, EXIT_REFUSED } from './cli-error.ts';
@@ -39,7 +39,7 @@ export interface EpochCliInput {
    * `epochs` (logs the node does not own, the numbers script).
    */
   project: Pick<
-    ReleaseProject,
+    ReachableReleaseProject,
     'id' | 'deployment' | 'observation' | 'sshHost' | 'sshAgent' | 'epochs'
   >;
   projectRoot: string;

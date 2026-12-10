@@ -55,11 +55,11 @@ export interface RuntimeTargetAdapter<TTarget extends RuntimeTarget = RuntimeTar
    * Where this target's own output is, per channel, when the kind can say.
    *
    * The kind that already knows how to observe, start and stop a target is the
-   * one that knows where it writes: PM2 keeps the paths in `pm2_env`, launchd in
-   * the plist, systemd answers through the journal, an engine through its own
-   * logs. Answering this elsewhere would mean learning those four ways a second
-   * time. An adapter that cannot say returns nothing and the surface reports the
-   * channel unsupported rather than an empty page.
+   * one that knows where it writes: launchd keeps the paths in the plist,
+   * systemd answers through the journal or unit StandardOutput, a container
+   * engine through its own logs. Answering this elsewhere would mean learning
+   * those ways a second time. An adapter that cannot say returns nothing and
+   * the surface reports the channel unsupported rather than an empty page.
    */
   logSources?(input: {
     target: TTarget;

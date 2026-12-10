@@ -1,27 +1,20 @@
 import path from 'node:path';
 import type { z } from 'zod';
-import { canonicalDigest } from '../../../src/index.ts';
-import {
-  assertPackageScripts,
-  checkManagedApplicationRuntime,
-  type ManagedApplicationRuntimeCheck,
-} from '../adapters/managed-application-runtime-check.ts';
 import type { SystemdSupervisorDriver } from '../adapters/systemd-host-driver.ts';
-import type { SystemdTargetBindingHandoff } from '../adapters/systemd-runtime.ts';
-import type { ReleaseProcessSupervisor } from '../contract/adapters.ts';
 import type { ReleaseBuildCommand, ReleaseGateCommand } from '../contract/commands.ts';
 import {
   defineReleaseTransitionDeclaration,
   type ReleaseTransitionDeclaration,
 } from '../contract/deploy-config.ts';
-import { defineReleaseProject, type ReleaseProject } from '../contract/project.ts';
-import { withWireKitProject } from '../contract/wire-kit.ts';
-import { type ComponentGraph, ComponentGraphSchema } from '../plan/component-plan.ts';
-import { managedApplicationSystemdStopTimeoutMs } from '../supervisor/systemd-boot-binding.ts';
+import { managedApplicationGates } from '../contract/managed-application-gates.ts';
+import { refuseNodeFactsInDeclaration } from '../contract/node-facts-in-declaration.ts';
 import {
-  deploymentProcessPrefix,
-  type ResolvedApplicationRole,
-} from './application-role.ts';
+  defineReleaseProject,
+  type ReleaseProject,
+  type RepositoryReleaseProject,
+} from '../contract/project.ts';
+import { type ComponentGraph, ComponentGraphSchema } from '../plan/component-plan.ts';
+import type { ResolvedApplicationRole } from './application-role.ts';
 import { applicationRolePortNames } from './application-role-validation.ts';
 import {
   applicationRoles,
@@ -39,6 +32,7 @@ import {
   managedApplicationStaticTargets,
   partBuildId,
 } from './managed-application-parts.ts';
+import { buildManagedProcesses } from './managed-application-processes.ts';
 import {
   MANAGED_APPLICATION_PROJECT_DEFAULTS,
   type ManagedApplicationProjectShorthand,
@@ -52,8 +46,8 @@ import {
 import {
   hasPerRoleComponents,
   managedApplicationRoleComponents,
-  roleComponentGateIds,
 } from './managed-application-role-components.ts';
+import { applicationGatesWithMergedRoleLimits } from './managed-application-role-gates.ts';
 import { createManagedApplicationRuntimeComponentPreset } from './managed-application-runtime-preset.ts';
 import { resolveManagedApplicationGraphProbes } from './managed-application-selective-probes.ts';
 import { buildManagedApplicationUniversalGates } from './managed-application-universal-gates.ts';
@@ -66,18 +60,28 @@ export interface DefineManagedApplicationReleaseInput {
   observation?: { deploymentId: string; environment: string };
   /** Absent means "derive it from what the role declared", never "there is none". */
   readiness?: ManagedApplicationReadinessProbe;
-  pm2Supervisor?: ReleaseProcessSupervisor;
   systemdDriver?: SystemdSupervisorDriver;
-  systemdTargetBindingHandoff?: SystemdTargetBindingHandoff;
   releaseTransition?: ReleaseTransitionDeclaration;
 }
 
+/**
+ * A managed application's release as its repository states it. The node it goes to is bound on the
+ * release machine and answers its own roots, so the project here is the repository half.
+ */
 export interface ManagedApplicationRelease {
   declaration: ManagedApplicationReleaseDeclaration;
-  project: ReleaseProject;
+  project: RepositoryReleaseProject;
   componentGraph: ComponentGraph;
   releaseTransition?: ReleaseTransitionDeclaration;
 }
+
+/** A managed application's release bound to its node: what the node and the deploy run. */
+export type BoundManagedApplicationRelease = Omit<
+  ManagedApplicationRelease,
+  'project'
+> & {
+  project: ReleaseProject;
+};
 
 function resolveManagedApplicationObservation(
   input: DefineManagedApplicationReleaseInput,
@@ -103,80 +107,6 @@ function resolveManagedApplicationObservation(
   return input.observation ?? MANAGED_APPLICATION_PROJECT_DEFAULTS.observation;
 }
 
-function buildManagedProcesses(
-  application: ManagedApplicationReleaseDeclaration,
-  roles: readonly ResolvedApplicationRole[],
-  logRootOf: (role: ResolvedApplicationRole) => string,
-  observation: { deploymentId: string; environment: string },
-) {
-  const wireProjectId = deploymentProcessPrefix(application.id, observation);
-  return roles.map((role) => {
-    const effectiveStopExitPolicy = role.stopExitPolicy ?? role.exclusive?.stopExit;
-    const isPm2 = application.runtime.mode === 'pm2';
-    const mergedStatePathsEnv = {
-      ...(application.statePathsEnv ?? {}),
-      ...(role.statePathsEnv ?? {}),
-    };
-    const pm2WireServices =
-      isPm2 && application.runtime.wireServices?.length
-        ? withWireKitProject(
-            application.runtime.wireServices
-              .filter((service) => service.role === undefined || service.role === role.id)
-              .map(({ role: _role, ...service }) => service),
-            wireProjectId,
-          )
-        : [];
-    const pm2StopTimeoutMs =
-      isPm2 && (role.stopTimeoutMs !== undefined || effectiveStopExitPolicy !== undefined)
-        ? (role.stopTimeoutMs ??
-          managedApplicationSystemdStopTimeoutMs(application.shutdown))
-        : undefined;
-    const customLogs = application.roles.length === 0 ? application.logs : role.logs;
-    return {
-      name: role.processName,
-      cwd: role.cwd ?? role.packageRoot ?? application.packageRoot,
-      executable: role.entrypoint,
-      outputs: role.outputs ?? application.outputs,
-      runtimeStatePaths:
-        application.roles.length === 0
-          ? [...(application.runtimeStatePaths ?? [])]
-          : [...(role.runtimeStatePaths ?? [])],
-      ...(role.dependsOnProcessNames?.length
-        ? { dependsOn: [...role.dependsOnProcessNames] }
-        : {}),
-      stateRootEnv: application.stateRootEnvironment,
-      ...(Object.keys(mergedStatePathsEnv).length > 0
-        ? { statePathsEnv: mergedStatePathsEnv }
-        : {}),
-      portEnv: role.portEnvironmentName ? [role.portEnvironmentName] : [],
-      ...(isPm2 && role.args?.length ? { args: [...role.args] } : {}),
-      ...(isPm2 && role.interpreter ? { interpreter: role.interpreter } : {}),
-      ...(isPm2 && role.interpreterArgs?.length
-        ? { interpreterArgs: [...role.interpreterArgs] }
-        : {}),
-      ...(role.environment && Object.keys(role.environment).length > 0
-        ? { environment: { ...role.environment } }
-        : {}),
-      ...(role.exclusive ? { exclusiveResource: role.exclusive.resource } : {}),
-      ...(pm2WireServices && pm2WireServices.length > 0
-        ? { wireServices: pm2WireServices }
-        : {}),
-      ...(isPm2 && effectiveStopExitPolicy
-        ? { stopExitPolicy: effectiveStopExitPolicy }
-        : {}),
-      ...(pm2StopTimeoutMs !== undefined ? { stopTimeoutMs: pm2StopTimeoutMs } : {}),
-      ...(isPm2 && role.restart ? { restart: { ...role.restart } } : {}),
-      logs: customLogs
-        ? { ...customLogs }
-        : {
-            out: `${logRootOf(role)}/out.log`,
-            error: `${logRootOf(role)}/error.log`,
-            combined: `${logRootOf(role)}/combined.log`,
-          },
-    };
-  });
-}
-
 interface ManagedComponentCommandSet {
   gates: Record<string, ReleaseGateCommand>;
   builds: Record<string, ReleaseBuildCommand>;
@@ -184,8 +114,9 @@ interface ManagedComponentCommandSet {
 
 /**
  * Assemble project component commands from the exact components present in `componentGraph`.
- * Per-role components replace the single application-wide preset, so preset commands are omitted
- * whenever `roleCommands` is non-null.
+ * Per-role components replace the application's one build with a build per role, so the preset's
+ * build is omitted whenever `roleCommands` is non-null; the application's gates are not replaced
+ * and run once per release as universal gates (`managedApplicationGates`).
  */
 function buildManagedComponentCommands(input: {
   applicationId: string;
@@ -198,6 +129,7 @@ function buildManagedComponentCommands(input: {
   if (input.roleCommands) {
     return {
       gates: {
+        ...input.presetCommands.gates,
         ...input.universalGates,
         ...input.roleCommands.gates,
         ...input.partCommands.gates,
@@ -232,6 +164,7 @@ function buildManagedComponentCommands(input: {
 export function defineManagedApplicationRelease(
   input: DefineManagedApplicationReleaseInput,
 ): ManagedApplicationRelease {
+  refuseNodeFactsInDeclaration(input, 'application');
   const releaseTransition =
     input.releaseTransition === undefined
       ? undefined
@@ -244,6 +177,16 @@ export function defineManagedApplicationRelease(
   const roles = applicationRoles(application, observation);
   const derived = derivedProbes(roles, input.readiness, readinessProbeId);
   const declaredProbes = input.project.probes ?? [];
+  /* A probe bound to a process no role runs would verify no target: refused here, not dropped. */
+  const roleProcesses = new Set(
+    roles.filter((role) => role.schedule === undefined).map((role) => role.processName),
+  );
+  for (const probe of declaredProbes) {
+    if (probe.process !== undefined && !roleProcesses.has(probe.process))
+      throw new Error(
+        `Probe ${probe.id} uses unknown process: ${probe.process} (the roles run ${[...roleProcesses].join(', ')})`,
+      );
+  }
   const probes = [...derived, ...declaredProbes];
   const probeIds = new Set(probes.map((probe) => probe.id));
   const declaration = managedRuntimeDeclaration(application, roles, probeIds);
@@ -270,6 +213,7 @@ export function defineManagedApplicationRelease(
         })),
         applicationPackageRoot: application.packageRoot,
         applicationBuildScript: application.scripts.build,
+        applicationGates: managedApplicationGates(declaration),
         applicationDependencies: application.dependencies ?? [],
         gateExecution: application.gateExecution,
         ...(application.resourceLimits
@@ -286,22 +230,40 @@ export function defineManagedApplicationRelease(
   const componentCommands = buildManagedComponentCommands({
     applicationId: application.id,
     applicationDependencies: application.dependencies ?? [],
-    presetCommands: preset.commands,
+    presetCommands: {
+      gates: perRole
+        ? applicationGatesWithMergedRoleLimits(preset.commands.gates, {
+            roles,
+            context: {
+              applicationPackageRoot: application.packageRoot,
+              applicationGates: managedApplicationGates(declaration),
+            },
+            applicationGateLimits: application.resourceLimits?.gates,
+          })
+        : preset.commands.gates,
+      builds: preset.commands.builds,
+    },
     universalGates: universalGates.commands,
     roleCommands: roleComponents?.commands ?? null,
     partCommands: parts.commands,
   });
+  const primaryBuildCommand = roleComponents
+    ? presetCommand(
+        roleComponents.commands.builds,
+        roleComponents.components.flatMap((component) => component.builds),
+        '-build',
+      )
+    : presetCommand(preset.commands.builds, preset.component.builds, '-build');
   const projectInput = withManagedApplicationProjectDefaults(input.project, {
     id: application.id,
-    runtimeRoot: application.runtime.runtimeRoot,
-    build: presetCommand(preset.commands.builds, preset.component.builds, '-build'),
+    build: primaryBuildCommand,
     test: presetCommand(preset.commands.gates, preset.component.gates, '-test'),
   });
   const logRootOf = (role: ResolvedApplicationRole) =>
     roles.length === 1
       ? `runtime/${application.id}/logs`
       : `runtime/${application.id}/${role.id}/logs`;
-  const processes = buildManagedProcesses(application, roles, logRootOf, observation);
+  const processes = buildManagedProcesses(application, roles, logRootOf);
   const processLogDirectories = processes.flatMap((process) =>
     [process.logs.out, process.logs.error, process.logs.combined]
       .map((file) => path.posix.dirname(file))
@@ -326,29 +288,23 @@ export function defineManagedApplicationRelease(
       enabled: true,
       ...observation,
     },
-    ...(application.runtime.runtimeRoot
-      ? { runtimeRoot: application.runtime.runtimeRoot }
-      : {}),
     ...(application.release?.migrations
       ? { migrations: application.release.migrations }
       : {}),
-    environmentFile: application.runtime.environmentFile,
     processSupervisor: processSupervisor(
       application,
       roles,
-      input.pm2Supervisor,
       input.systemdDriver,
       observation,
-      input.systemdTargetBindingHandoff,
     ),
     managedApplicationRuntime: declaration,
     ...(roleComponents
       ? {
           managedApplicationComponents: {
             model: 'per-role' satisfies 'per-role',
-            roles: roles.map((role) => ({
-              id: role.id,
-              gates: roleComponentGateIds(role),
+            roles: roleComponents.components.map((component) => ({
+              id: component.id,
+              gates: component.gates,
             })),
           },
         }
@@ -394,7 +350,9 @@ export function defineManagedApplicationRelease(
   const componentGraph = ComponentGraphSchema.parse({
     schemaVersion: 2,
     ignoredPaths: project.impact?.ignoredPaths ?? [],
-    universalGates: universalGates.gateIds,
+    universalGates: roleComponents
+      ? [...preset.component.gates, ...universalGates.gateIds].sort()
+      : universalGates.gateIds,
     universalProbes: graphProbes.universalProbes,
     databaseInputs: application.databaseInputs,
     components: [
@@ -422,60 +380,4 @@ export function defineManagedApplicationRelease(
     componentGraph,
     ...(releaseTransition ? { releaseTransition } : {}),
   };
-}
-
-/** Adoption is a check: the scripts and the lock the declaration names are there. Nothing is written. */
-export async function adoptManagedApplicationRelease(input: {
-  release: ManagedApplicationRelease;
-  projectRoot: string;
-}): Promise<ManagedApplicationRuntimeCheck> {
-  const declaration = input.release.project.managedApplicationRuntime;
-  if (!declaration) throw new Error('Managed application declaration is missing');
-  const rootPackageRoot = input.release.declaration.packageRoot;
-  const checked = await checkManagedApplicationRuntime({
-    projectRoot: input.projectRoot,
-    declaration:
-      declaration.packageRoot === rootPackageRoot
-        ? declaration
-        : { ...declaration, packageRoot: rootPackageRoot },
-  });
-  const check =
-    declaration.packageRoot === rootPackageRoot
-      ? checked
-      : { ...checked, declarationSha256: canonicalDigest(declaration) };
-  for (const part of input.release.declaration.parts ?? [])
-    await assertPackageScripts({
-      packageFile: path.join(
-        path.resolve(input.projectRoot),
-        part.packageRoot ?? rootPackageRoot,
-        'package.json',
-      ),
-      scripts: [part.scripts.build, part.scripts.check, part.scripts.test].filter(
-        (script): script is string => script !== undefined,
-      ),
-    });
-  for (const role of input.release.declaration.roles) {
-    if (!role.scripts) continue;
-    await assertPackageScripts({
-      packageFile: path.join(
-        path.resolve(input.projectRoot),
-        role.packageRoot ?? rootPackageRoot,
-        'package.json',
-      ),
-      scripts: [role.scripts.build, role.scripts.check, role.scripts.test].filter(
-        (script): script is string => script !== undefined,
-      ),
-    });
-  }
-  for (const gate of input.release.declaration.universalGates ?? []) {
-    await assertPackageScripts({
-      packageFile: path.join(
-        path.resolve(input.projectRoot),
-        gate.packageRoot ?? rootPackageRoot,
-        'package.json',
-      ),
-      scripts: [gate.script],
-    });
-  }
-  return check;
 }

@@ -73,7 +73,7 @@ function apps(
     identity: ReleaseObservationIdentity;
     targetId: string;
     state: 'running' | 'observer-unknown';
-    contract?: 'operator-v1' | 'pm2';
+    contract?: 'operator-v1' | 'static' | 'unsupported';
   }>,
 ) {
   const metric: HostMetricEvidence = {
@@ -83,7 +83,7 @@ function apps(
     sampleWindowMs: null,
   };
   return HostAppsSnapshotSchema.parse({
-    schema: 'host-apps-snapshot/v2',
+    schema: 'host-apps-snapshot/v3',
     catalogRevision: 1,
     revisionSha256: '0'.repeat(64),
     capturedAt: '2026-08-24T05:00:00.000Z',
@@ -390,15 +390,21 @@ describe('node locator', () => {
     expect(answer.deployments[0]?.detail).toBe('adapter-unavailable');
   });
 
-  test('answers for a PM2 deployment beside a systemd one, naming the adapter', async () => {
+  test('maps an unrecognized historical snapshot contract to unsupported', async () => {
     const answer = await locateProjectDeployments({
       projectId: 'shop',
       catalog: catalog([{ identity, root: '/srv/shop', ids: ['api'] }]),
-      apps: apps([{ identity, targetId: 'api', state: 'running', contract: 'pm2' }]),
+      apps: HostAppsSnapshotSchema.parse({
+        ...apps([{ identity, targetId: 'api', state: 'running' }]),
+        rows: apps([{ identity, targetId: 'api', state: 'running' }]).rows.map((r) => ({
+          ...r,
+          contract: 'legacy-supervisor',
+        })),
+      }),
       routing: routing([]),
     });
 
-    expect(answer.deployments[0]?.adapter).toBe('pm2');
+    expect(answer.deployments[0]?.adapter).toBe('unsupported');
   });
 
   test('names the node it answered from, or says it has no identity', async () => {

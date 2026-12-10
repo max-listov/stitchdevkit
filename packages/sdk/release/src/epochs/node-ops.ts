@@ -23,7 +23,7 @@ import { EpochOpenRefusal } from './open-refusal.ts';
 import { executeReset, previewReset } from './reset.ts';
 import type { ResetHost } from './reset-host.ts';
 import { EpochResetRefusal } from './reset-refusal.ts';
-import { type Pm2Read, processResources, readPm2Processes } from './resources.ts';
+import { processResources } from './resources.ts';
 import {
   type EpochSubject,
   EpochSubjectError,
@@ -45,7 +45,6 @@ export interface NodeEpochEnvironment {
   timeZone: string;
   resolveSubject: (identity: ReleaseObservationIdentity) => Promise<EpochSubject>;
   routeOwnership: typeof readNodeRouteLogOwnership;
-  readPm2: () => Promise<Pm2Read>;
   readSystemd: typeof readSystemdResources;
   readRuns: (input: {
     identity: ReleaseObservationIdentity;
@@ -63,7 +62,6 @@ export function installedNodeEpochEnvironment(): NodeEpochEnvironment {
     timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
     resolveSubject: (identity) => resolveEpochSubject({ identity, nodeStateRoot }),
     routeOwnership: () => readNodeRouteLogOwnership(),
-    readPm2: () => readPm2Processes(),
     readSystemd: (targets) => readSystemdResources(targets),
     readRuns: (input) => readReleaseRuns(input),
   };
@@ -113,7 +111,6 @@ async function hostFor(
       : [],
     extraLogs,
     protectedPaths: ownership ? [ownership.securityAccessFile] : [],
-    readPm2: env.readPm2,
     now: env.now,
     ...(env.inspectWriters ? { inspectWriters: env.inspectWriters } : {}),
   };
@@ -193,10 +190,8 @@ async function readWindow(
   });
   const runs = await readRuns(env, request.identity, new Date(windowFrom).toISOString());
   const resources = processResources({
-    pm2: await env.readPm2(),
     systemd: await env.readSystemd(subject.systemdTargets),
     subject,
-    now,
   });
   const current = await readVerifiedActiveBaseline(subject.runtimeRoot, request.identity);
   if ('refusal' in current) return current.refusal;

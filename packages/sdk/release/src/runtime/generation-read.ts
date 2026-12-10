@@ -10,6 +10,7 @@ import {
   assertRuntimeGeneration,
   createRuntimeGeneration,
   generationEnvironment,
+  verifyRuntimeGenerationLauncher,
 } from './generation.ts';
 import {
   type RuntimeGeneration,
@@ -18,8 +19,7 @@ import {
 
 /**
  * What a retained release's `.release.json` says about its processes, read loosely: the file was
- * written by the engine version that made that release, so only these fields are a promise. This
- * is the one schema the runtime and the PM2 adapter read a retained release with.
+ * written by the engine version that made that release, so only these fields are a promise.
  */
 const RetainedReleaseSchema = z.object({
   sha: GitShaSchema,
@@ -71,43 +71,6 @@ function generationOf(
   return assertRuntimeGeneration(generation, name, binding, context.stateRoot);
 }
 
-/**
- * The environment a generation's bindings carry, from the record that bound it: the caller's
- * expected binding, else the release's intended or retained binding, never the process's own
- * environment.
- */
-function bindingEnvironmentOf(
-  context: ReleaseProcessContext,
-  generation: RuntimeGeneration,
-  retained: RetainedRelease | null,
-  expected?: ReleaseProcessBinding,
-): Record<string, string> {
-  const matches = (binding: ReleaseProcessBinding | undefined) =>
-    binding?.sha === generation.sha && binding.releaseRoot === generation.releaseRoot;
-  const binding =
-    matches(expected) && expected?.releaseEnvironment !== undefined
-      ? expected
-      : [
-          retained?.processActivationIntent?.intendedBindings[generation.process.name],
-          retained?.processActivation?.bindings[generation.process.name],
-        ].find(matches);
-  if (
-    binding?.runtimeGeneration &&
-    binding.runtimeGeneration.digest !== generation.digest
-  )
-    throw new Error(
-      `Runtime binding declaration provenance differs: ${generation.process.name}`,
-    );
-  return generationEnvironment(context, generation.process.name, {
-    sha: generation.sha,
-    releaseRoot: generation.releaseRoot,
-    runtimeGeneration: generation,
-    ...(binding?.releaseEnvironment
-      ? { releaseEnvironment: binding.releaseEnvironment }
-      : {}),
-  });
-}
-
 async function readJson(root: string, relative: string): Promise<unknown> {
   const boundary = await createManagedFileBoundary({
     root,
@@ -126,33 +89,14 @@ export async function readRuntimeGeneration(
   name: string,
   binding: { sha: string; releaseRoot: string },
 ): Promise<RuntimeGeneration> {
-  return generationOf(
+  const generation = generationOf(
     context,
     name,
     binding,
     await readRetainedRelease(binding.releaseRoot),
   );
-}
-
-/**
- * A running process's generation and the binding environment its record proves, from one read
- * of its release's record.
- */
-export async function readBoundGeneration(
-  context: ReleaseProcessContext,
-  name: string,
-  binding: { sha: string; releaseRoot: string },
-  expected?: ReleaseProcessBinding,
-): Promise<{
-  generation: RuntimeGeneration;
-  bindingEnvironment: Record<string, string>;
-}> {
-  const retained = await readRetainedRelease(binding.releaseRoot);
-  const generation = generationOf(context, name, binding, retained);
-  return {
-    generation,
-    bindingEnvironment: bindingEnvironmentOf(context, generation, retained, expected),
-  };
+  await verifyRuntimeGenerationLauncher(generation);
+  return generation;
 }
 
 /** The retained declaration owns its inventory, independently of a future candidate. */
@@ -175,8 +119,10 @@ export async function readRuntimeGenerationInventory(
       { cause: error },
     );
   }
-  for (const [name, generation] of Object.entries(generations))
+  for (const [name, generation] of Object.entries(generations)) {
     assertRuntimeGeneration(generation, name, binding, context.stateRoot);
+    await verifyRuntimeGenerationLauncher(generation);
+  }
   return generations;
 }
 
@@ -195,6 +141,7 @@ export async function exactEnvironment(
   const generation =
     binding.runtimeGeneration ??
     (await readRuntimeGeneration(context, processName, binding));
+  await verifyRuntimeGenerationLauncher(generation);
   return generationEnvironment(context, processName, {
     ...binding,
     runtimeGeneration: generation,

@@ -23,17 +23,14 @@ if (process.argv[3] === '--manager-child') {
   const owner = await createInstalledRuntimeOwner({
     profile: HostAppsProfileSchema.parse({
       schema: 'host-apps-profile/v1',
-      mode: 'pm2',
+      mode: 'systemd',
       nodeId: 'fixture-node',
       environment: 'production',
       stateRoot: root,
-      pm2Command: path.join(root, 'pm2'),
-      observedScopes: {
-        pm2: [{ managerScope: root, osUid: process.getuid?.() ?? 501 }],
-      },
     }),
-    platform: 'darwin',
+    platform: 'linux',
     bootId: async () => 'fixture-boot',
+    systemctl: path.join(root, 'systemctl'),
   });
   const unused = async () => {
     throw new Error('unused observation handler');

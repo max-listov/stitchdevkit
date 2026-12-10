@@ -1,6 +1,5 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { commit, git } from '../../../../test/fixtures/git.ts';
-import { defineReleaseProject } from '../src/contract/project.ts';
 import {
   createReleaseLayout,
   getActiveReleaseSha,
@@ -12,6 +11,7 @@ import { runRelease } from '../src/engine/release.ts';
 import { unservedCandidatesOfOtherCommits } from '../src/engine/stages/prepare-unserved.ts';
 import { overrideReleaseCapacity } from '../src/release/capacity.ts';
 import { CapacityRetentionPolicySchema } from '../src/release/capacity-retention-contract.ts';
+import { boundReleaseProject } from './fixtures/bound-release-project.ts';
 import { createReleaseFixture } from './project-fixture.ts';
 
 afterEach(() => {
@@ -85,7 +85,7 @@ describe('a candidate nothing served does not hold the release of another commit
       ...first,
       command: 'auto',
       sha: fixedSha,
-      project: defineReleaseProject({ ...fixture.project, retention: unreachableFloor }),
+      project: boundReleaseProject({ ...fixture.project, retention: unreachableFloor }),
     });
     expect(await unservedCandidatesOfOtherCommits(fixed, abandonedLayout)).toEqual([
       abandonedSha,
@@ -135,7 +135,7 @@ describe('a candidate nothing served does not hold the release of another commit
       ...first,
       command: 'auto',
       sha: fixedSha,
-      project: defineReleaseProject({ ...fixture.project, retention: unreachableFloor }),
+      project: boundReleaseProject({ ...fixture.project, retention: unreachableFloor }),
     });
 
     await runRelease(fixed);

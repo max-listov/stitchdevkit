@@ -1,9 +1,10 @@
 import { z } from 'zod';
 import { isAbsolutePath } from '../../../src/absolute-path.ts';
+import { normalizePosixPath } from '../../../src/posix-path.ts';
 import { Sha256HexSchema, UtcInstantSchema } from '../../../src/wire-primitives.ts';
 import { ReleaseObservationIdentitySchema } from './observation.ts';
 import { OwnedLogSourceSchema } from './owned-log.ts';
-import { normalizePosixPath } from './paths.ts';
+import { KebabIdentifierSchema } from './primitives.ts';
 
 const RouteLogPathSchema = z
   .string()
@@ -16,7 +17,6 @@ const RouteLogPathSchema = z
       [...value].every((character) => (character.codePointAt(0) ?? 0) >= 0x20),
     'log paths must be canonical absolute paths without nginx punctuation or traversal',
   );
-const Identifier = z.string().regex(/^[a-z0-9-]+$/);
 
 export const DeploymentRouteLoggingPolicySchema = z.strictObject({
   owner: z.literal('node-owned'),
@@ -41,7 +41,7 @@ export type DeploymentRouteLoggingPolicy = z.infer<
 /** Only an installed node owner chooses source paths and scanner protection. */
 export const NodeRouteLoggingOwnershipSchema = z.strictObject({
   schema: z.literal('node-route-logging-owner/v1'),
-  nodeId: Identifier,
+  nodeId: KebabIdentifierSchema,
   logRoot: RouteLogPathSchema,
   securitySnippetFile: RouteLogPathSchema,
   securitySnippetSha256: Sha256HexSchema,
@@ -65,9 +65,9 @@ export type DeploymentRouteLogSource = z.infer<typeof DeploymentRouteLogSourceSc
 
 export const DeploymentRouteLogInventorySchema = z.strictObject({
   schema: z.literal('deployment-route-log-inventory/v1'),
-  nodeId: Identifier,
+  nodeId: KebabIdentifierSchema,
   deployment: ReleaseObservationIdentitySchema,
-  routeId: Identifier,
+  routeId: KebabIdentifierSchema,
   configSha256: Sha256HexSchema,
   writerConfigSha256: Sha256HexSchema,
   inventorySha256: Sha256HexSchema,

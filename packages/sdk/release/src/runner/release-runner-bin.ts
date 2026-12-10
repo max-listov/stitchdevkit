@@ -12,16 +12,12 @@ import {
   RELEASE_RUNNER_PATH,
   resolveReleaseProjectModule,
 } from '../../../src/release-project-modules.ts';
-import {
-  type ReleaseProjectDeclaration,
-  runReleaseProjectCommand,
-} from '../release/project-command.ts';
-import {
-  extractReleaseProfileArgs,
-  getActiveReleaseProfileContext,
-  ReleaseProfileError,
-  withReleaseProfileContext,
-} from './release-profile.ts';
+import { releaseDeclarationOf } from '../app/app-module.ts';
+import { extractEnvironmentFlag } from '../app/release-env-flag.ts';
+import { runReleaseProjectCommand } from '../release/project-command.ts';
+import type { ReleaseProjectDeclaration } from '../release/project-declaration.ts';
+import type { ReleaseNodeBindingContext } from '../release/project-node-binding.ts';
+import { releaseProfileImportRefusal } from '../release/release-profile-removal.ts';
 import {
   type DevkitReleasePinVerification,
   isCanonicalGeneratedReleaseDeployConfig,
@@ -35,8 +31,7 @@ export class ReleaseRunnerRefusal extends Error {
       | 'release-declaration-missing'
       | 'release-runner-file-present'
       | 'release-runner-deploy-config-exported'
-      | 'release-runner-devkit-mismatch'
-      | 'release-profile-args-invalid',
+      | 'release-runner-devkit-mismatch',
     message: string,
   ) {
     super(`${code}: ${message}`);
@@ -170,20 +165,13 @@ export async function runDevkitRelease(input: {
   program: string;
   /** Where the usage goes; standard output by default. */
   write?: (line: string) => void;
+  /** Where the deployment binding lives and how the bound node is read; the machine's own by default. */
+  node?: ReleaseNodeBindingContext;
   devkit?: Omit<
     Parameters<typeof assertReleaseRunnerDevkit>[0],
     'projectRoot' | 'declaration'
   >;
 }): Promise<void> {
-  let extracted: ReturnType<typeof extractReleaseProfileArgs>;
-  try {
-    extracted = extractReleaseProfileArgs(input.args);
-  } catch (cause) {
-    if (cause instanceof ReleaseProfileError) {
-      throw new ReleaseRunnerRefusal('release-profile-args-invalid', cause.message);
-    }
-    throw cause;
-  }
   const { projectRoot, declaration } = await findReleaseProject(input.cwd);
   await assertNoRunnerFile(projectRoot, declaration);
   const delegation = await tryDelegateDualInstalledDevkitRelease({
@@ -200,38 +188,44 @@ export async function runDevkitRelease(input: {
     return;
   }
   await assertReleaseRunnerDevkit({ projectRoot, declaration, ...input.devkit });
-  const outer = getActiveReleaseProfileContext();
-  const profileContext = {
-    ...(outer?.profilePath !== undefined ? { profilePath: outer.profilePath } : {}),
-    ...(outer?.envName !== undefined ? { envName: outer.envName } : {}),
-    ...(extracted.profilePath !== undefined
-      ? { profilePath: path.resolve(input.cwd, extracted.profilePath) }
-      : {}),
-    ...(extracted.envName !== undefined ? { envName: extracted.envName } : {}),
-  };
-  await withReleaseProfileContext(profileContext, async () => {
-    /* The declaration's path is known only here, at run time, and only after the DevKit it imports is held to this one. */
-    const module: ReleaseProjectDeclaration = await loadOnDemand(
-      () => import(declaration),
-    );
-    if (
-      module.releaseDeployConfig !== undefined &&
-      !(await isCanonicalGeneratedReleaseDeployConfig(
-        module.releaseDeployConfig,
-        declaration,
-        projectRoot,
-      ))
-    )
-      throw new ReleaseRunnerRefusal(
-        'release-runner-deploy-config-exported',
-        `${path.relative(projectRoot, declaration)} exports releaseDeployConfig, which names a runner file of its own; export managedApplicationRelease or staticSiteRelease, use the canonical runner.ts path beside the declaration, or keep the runner file`,
-      );
-    await runReleaseProjectCommand({
-      declaration: module,
+  /* The declaration's path is known only here, at run time, and only after the DevKit it imports is held to this one. */
+  const profileReader = releaseProfileImportRefusal(await readFile(declaration, 'utf8'));
+  if (profileReader) throw profileReader;
+  const extractedEnv = extractEnvironmentFlag(input.args);
+  if (extractedEnv.error !== undefined) {
+    throw new Error(extractedEnv.error);
+  }
+  const bindEnv =
+    extractedEnv.environment === undefined &&
+    extractedEnv.args[0] === 'bind' &&
+    extractedEnv.args[1] !== undefined &&
+    !extractedEnv.args[1].startsWith('-')
+      ? extractedEnv.args[1]
+      : undefined;
+  const targetEnvironment = extractedEnv.environment ?? bindEnv;
+  const module: ReleaseProjectDeclaration = await releaseDeclarationOf(
+    await loadOnDemand(() => import(declaration)),
+    projectRoot,
+    targetEnvironment !== undefined ? { environment: targetEnvironment } : {},
+  );
+  if (
+    module.releaseDeployConfig !== undefined &&
+    !(await isCanonicalGeneratedReleaseDeployConfig(
+      module.releaseDeployConfig,
+      declaration,
       projectRoot,
-      args: extracted.remainingArgs,
-      generatedRunner: { declaration, program: input.program },
-      ...(input.write ? { write: input.write } : {}),
-    });
+    ))
+  )
+    throw new ReleaseRunnerRefusal(
+      'release-runner-deploy-config-exported',
+      `${path.relative(projectRoot, declaration)} exports releaseDeployConfig, which names a runner file of its own; export managedApplicationRelease or staticSiteRelease, use the canonical runner.ts path beside the declaration, or keep the runner file`,
+    );
+  await runReleaseProjectCommand({
+    declaration: module,
+    projectRoot,
+    args: extractedEnv.args,
+    generatedRunner: { declaration, program: input.program },
+    ...(input.write ? { write: input.write } : {}),
+    ...(input.node ? { node: input.node } : {}),
   });
 }

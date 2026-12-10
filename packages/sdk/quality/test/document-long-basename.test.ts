@@ -3,7 +3,8 @@ import { chmod, readdir, readFile, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { replaceInspectedBacklogFile } from '../src/backlog-repair-file.ts';
-import { appendParticipant, stampDocument } from '../src/document-stamp.ts';
+import { appendParticipant } from '../src/document-participants.ts';
+import { stampDocument } from '../src/document-stamp.ts';
 import { ownerEnvironment } from './fixtures/owner-zone.ts';
 
 const environment = await ownerEnvironment();

@@ -15,7 +15,7 @@
   <img src="https://img.shields.io/badge/Node-%E2%89%A524-339933?labelColor=18181b&logo=nodedotjs&logoColor=6cc24a" alt="Node >= 24" />
   <img src="https://img.shields.io/badge/TypeScript-strict-3178c6?labelColor=18181b&logo=typescript&logoColor=3178c6" alt="TypeScript strict" />
   <a href="./llms.txt"><img src="https://img.shields.io/badge/AI--Ready-llms.txt-0f766e?labelColor=18181b" alt="AI-Ready llms.txt" /></a>
-  <img src="https://img.shields.io/badge/Entrypoints-36-0f766e?labelColor=18181b" alt="36 package entrypoints" />
+  <img src="https://img.shields.io/badge/Entrypoints-38-0f766e?labelColor=18181b" alt="38 package entrypoints" />
 </p>
 
 <p align="center">
@@ -33,11 +33,11 @@
 Built to be adopted straight from an AI session (Claude Code, Codex, Cursor, Antigravity). Paste this once into your agent:
 
 ```text
-Adopt StitchDevKit in this repository: read https://raw.githubusercontent.com/max-listov/stitchdevkit/main/llms.txt, create .passport.json, route heavy scripts through devkit-run --kind <kind>, and verify with devkit-doctor --run-queue .
+Adopt StitchDevKit in this repository: read https://raw.githubusercontent.com/max-listov/stitchdevkit/main/llms.txt, create .passport.json, route heavy scripts through devkit run --kind <kind>, and verify with devkit doctor --run-queue .
 ```
 
 > [!TIP]
-> **LLM-native by design:** [`llms.txt`](./llms.txt) maps all 36 entrypoints, 12 CLIs and 42 architecture specs · [`AGENTS.md`](./AGENTS.md) & [`CLAUDE.md`](./CLAUDE.md) encode every invariant · `devkit-doctor --json` returns machine-readable diagnostics.
+> **LLM-native by design:** [`llms.txt`](./llms.txt) maps all 38 entrypoints, 1 CLI and 49 architecture specs · [`AGENTS.md`](./AGENTS.md) & [`CLAUDE.md`](./CLAUDE.md) encode every invariant · `devkit doctor --json` returns machine-readable diagnostics.
 
 ---
 
@@ -235,6 +235,8 @@ Compiled `.js` + strict `.d.ts` (`Bundler` & `NodeNext`, `skipLibCheck: false`).
 | `stitchdevkit` | Node / Bun | Core accountability, finite command runner, suite manifests & receipts |
 | `stitchdevkit/quality` | Node / Bun | Quality verdict, Biome 2.6 presets, GritQL plugins, passport, backlog & policy |
 | `stitchdevkit/release` | Node / Bun | Exact-SHA release engine, probes, migration safety, supervisors & run admission |
+| `stitchdevkit/app` | Node / Bun | Short application declaration (`defineApp` and role presets) |
+| `stitchdevkit/cli` | Node / Bun | Unified `devkit` CLI Zod output schemas (`DevkitCliOutputSchemas`), agent detection & error contracts |
 | `stitchdevkit/runtime` | Node / Bun | Zero-weight application runtime heartbeat & release identity binding |
 | `stitchdevkit/fs` | Pure `node:*` | Exact-mode filesystem helpers (zero external dependencies) |
 | `stitchdevkit/primitives` | **Browser-safe** | Wire primitives, semantic versions, passport identity & epoch parser |
@@ -249,11 +251,11 @@ Compiled `.js` + strict `.d.ts` (`Bundler` & `NodeNext`, `skipLibCheck: false`).
 | `stitchdevkit/release/artifacts` | Node / Bun | Changelog, release content, task-result builds, consumer updates & maintenance |
 
 <details>
-<summary>All 36 subpaths and 12 CLI binaries</summary>
+<summary>All 38 subpaths and 1 CLI binary</summary>
 
-**Remaining subpaths:** `stitchdevkit/canonical-json-web`, `stitchdevkit/program-stitchkit`, `stitchdevkit/darwin-native-packaging`, `stitchdevkit/vendored-archives`, `stitchdevkit/batch-land`, `stitchdevkit/pm2-predecessor-maintenance`, `stitchdevkit/release/adapters`, `stitchdevkit/release/epochs`, `stitchdevkit/release/read-only/wire-client`, `stitchdevkit/release/probes/mcp`, `stitchdevkit/release/library`, `stitchdevkit/release/npm`, `stitchdevkit/release/publication`, `stitchdevkit/release/desktop-dev`, `stitchdevkit/quality/biome`, `stitchdevkit/quality/biome-core`, `stitchdevkit/quality/biome-tailwind`, `stitchdevkit/quality/plugins/*`, `stitchdevkit/quality/passport`, `stitchdevkit/quality/backlog`, `stitchdevkit/quality/policy`.
+**Remaining subpaths:** `stitchdevkit/canonical-json-web`, `stitchdevkit/program-stitchkit`, `stitchdevkit/darwin-native-packaging`, `stitchdevkit/vendored-archives`, `stitchdevkit/batch-land`, `stitchdevkit/release/adapters`, `stitchdevkit/release/epochs`, `stitchdevkit/release/read-only/wire-client`, `stitchdevkit/release/probes/mcp`, `stitchdevkit/release/library`, `stitchdevkit/release/npm`, `stitchdevkit/release/publication`, `stitchdevkit/release/desktop-dev`, `stitchdevkit/release/dev-stand`, `stitchdevkit/quality/biome`, `stitchdevkit/quality/biome-core`, `stitchdevkit/quality/biome-tailwind`, `stitchdevkit/quality/plugins/*`, `stitchdevkit/quality/passport`, `stitchdevkit/quality/backlog`, `stitchdevkit/quality/policy`.
 
-**CLI binaries:** `devkit-doctor`, `devkit-verify`, `devkit-quality`, `devkit-update`, `devkit-vendored`, `devkit-land`, `devkit-deps`, `devkit-dev`, `devkit-run`, `devkit-apps-install`, `devkit-release`, `devkit-artifact-gate`.
+**CLI binary:** `devkit` (subcommands: `setup`, `deploy`, `releases`, `rollback`, `env`, `bind`, `explain`, `check`, `launch-diff`, `release`, `dev`, `process`, `run`, `doctor`, `verify`, `quality`, `vendored`, `artifact-gate`, `land`, `deps`, `status`, `update`, `node-policy`, `apps`, `apps-install`, `source`, `hold`, `resume`, `stand-pauses`).
 
 </details>
 
@@ -262,7 +264,7 @@ Compiled `.js` + strict `.d.ts` (`Bundler` & `NodeNext`, `skipLibCheck: false`).
 | Capability | Linux x64 | macOS arm64 | Notes |
 |---|---|---|---|
 | Quality (`biome`, GritQL, passport, backlog) | Supported | Supported | Bun & Node 24+ |
-| Release engine, probes, static sites, PM2 | Supported | Supported | Exact-SHA immutable releases |
+| Release engine, probes, static sites, systemd | Supported | Supported (systemd Linux-only) | Exact-SHA immutable releases |
 | Shared node run admission & cgroup v2 | Supported | Limited | cgroup v2 scopes require Linux systemd |
 | macOS desktop signing & notarization | — | Supported | Requires `codesign` & `notarytool` |
 
@@ -312,7 +314,7 @@ Signed host tarball install: [`contrib/install.sh`](./contrib/install.sh) · [`d
 | **Operating & hacking** | [Vision](./docs/VISION.md) · [Boundaries](docs/architecture/package-boundaries.md) · [Release Engine](docs/architecture/release-engine.md) · [Control Plane](docs/architecture/node-control-plane.md) · [`CONTRIBUTING.md`](./CONTRIBUTING.md) · [`CLAUDE.md`](./CLAUDE.md) |
 
 <details>
-<summary>Full architecture &amp; decision reference (42 architecture docs + ADR)</summary>
+<summary>Full architecture &amp; decision reference (49 architecture docs + ADR)</summary>
 
 #### Quality, passports & repository contracts
 - [`passport.md`](docs/architecture/passport.md) — Current shape of `.passport.json`, naming history and schema/reader boundary
@@ -323,23 +325,28 @@ Signed host tarball install: [`contrib/install.sh`](./contrib/install.sh) · [`d
 - [`consumer-accountability.md`](docs/architecture/consumer-accountability.md) — Receipt, gate attestation and self-verification
 
 #### Shared runs, observation & node operations
+- [`devkit-cli.md`](docs/architecture/devkit-cli.md) — Unified `devkit` CLI binary, `releases`, argumentless `rollback`, zero-echo `env`, one-command `setup`, failed-role log tails, agent detection and published Zod schemas (`stitchdevkit/cli`)
 - [`shared-run-admission.md`](docs/architecture/shared-run-admission.md) — One node slot, workload lifetime and enforcement envelope for all launchers
 - [`project-runs.md`](docs/architecture/project-runs.md) — Node-owned lifecycle for project runs, system services, native apps, open targets and simulators
 - [`host-apps-operator.md`](docs/architecture/host-apps-operator.md) — Interactive `apps` operator surface, commands and exact restarts
-- [`dev-stands.md`](docs/architecture/dev-stands.md) — Parking and waking dev stands across hot, idle, cold and pinned states
+- [`quick-run.md`](docs/architecture/quick-run.md) — Single-command declaration-free systemd process launcher, export to `devkit.dev.ts` and 1-to-1 PM2 command replacement reference
+- [`dev-stands.md`](docs/architecture/dev-stands.md) — Local `devkit-dev` stack orchestration (`devkit.config.ts` / `devkit.dev.ts`, conditional dependencies, oneshot jobs, readiness) and node parking across hot, idle, cold and pinned states
 - [`desktop-dev-supervisor.md`](docs/architecture/desktop-dev-supervisor.md) — Desktop development stack supervision, Vite silence/page-walk self-healing, macOS app-bundle staging and restart gates
 - [`batch-land.md`](docs/architecture/batch-land.md) — Dependency-ordered, locked, checked atomic batch landing with safe rollback and observer retouch recovery
 - [`node-control-plane.md`](docs/architecture/node-control-plane.md) — Node-local releases, immutable serving, environment placement, routing inventory and federated actions
+- [`node-contract.md`](docs/architecture/node-contract.md) — Unified multi-section node snapshot, segmented event stream, stateless journald target logs, evolution rules and read socket permissions
 - [`node-owned-logging.md`](docs/architecture/node-owned-logging.md) — Route declarations, effective-context verification, writer receipts and scanner migration
 - [`node-update.md`](docs/architecture/node-update.md) — `devkit update`, automatic Linux/macOS schedules, progress, JSON and preview
 - [`dev-delivery.md`](docs/architecture/dev-delivery.md) — Fast reversible working-tree dev delivery (`dev:deliver`, `dev:restore`, `dev:status`) kept to inner nodes by the shared zone mark
 - [`release-observation.md`](docs/architecture/release-observation.md) — Stable identity, durable journal, lifecycle events, verdicts and external availability evidence
 - [`availability-and-switching-policy.md`](docs/architecture/availability-and-switching-policy.md) — Availability measurement standard (`httpAvailabilityMeasurement`) and `zero-downtime` vs `disruptive` switching policy
+- [`traffic-switch.md`](docs/architecture/traffic-switch.md) — Node traffic switch: health-checked switch with drain, pause for single-instance roles, updates by handing its sockets to its successor, restart without lost requests
 - [`application-lifecycle-evidence.md`](docs/architecture/application-lifecycle-evidence.md) — Correlated stop-to-ready attestations independent of supervisor timing
 
 #### Release engine & delivery targets
 - [`release-engine.md`](docs/architecture/release-engine.md) — State machine and core/integration boundary
 - [`release-adoption.md`](docs/architecture/release-adoption.md) — Full integration of release tooling into a consumer repository
+- [`release-explain-and-migrations.md`](docs/architecture/release-explain-and-migrations.md) — Versioned release-explain/v1 schema, plan diffing, semantic plan assertions and automatic consumer-update migrations
 - [`release-origin.md`](docs/architecture/release-origin.md) — Signed content-addressed origin, its writer, readers and replicas
 - [`release-acceleration.md`](docs/architecture/release-acceleration.md) — Parallel dependency waves, persistent caches and selective activation without dropping gates
 - [`release-cards.md`](docs/architecture/release-cards.md) — Terminal release transitions as typed data, thin formatters and atomic incident journal
@@ -348,8 +355,9 @@ Signed host tarball install: [`contrib/install.sh`](./contrib/install.sh) · [`d
 - [`managed-application-runtime.md`](docs/architecture/managed-application-runtime.md) — Canonical release passport, component gates and bounded application-state projection
 - [`managed-deployment.md`](docs/architecture/managed-deployment.md) — One declaration, verified producer artifacts and exact supervisor bindings
 - [`production-runtime-manifest.md`](docs/architecture/production-runtime-manifest.md) — Typed desired runtime state sealed into exact releases
-- [`runtime-generation.md`](docs/architecture/runtime-generation.md) — Per-generation environment/boot declarations, PM2/systemd verification and rollback
-- [`systemd-migration.md`](docs/architecture/systemd-migration.md) — Migrating single-process, multi-role, zero-downtime and DEV stand workloads from PM2 to systemd
+- [`runtime-generation.md`](docs/architecture/runtime-generation.md) — Per-generation environment/boot declarations, systemd verification and rollback
+- [`launch-diff.md`](docs/architecture/launch-diff.md) — Read-only pre-release comparison of declared process launch fields against live systemd units or legacy snapshots
+- [`systemd-migration.md`](docs/architecture/systemd-migration.md) — One-time migration from legacy PM2 setups to native systemd and `devkit-dev`
 - [`migration-safety.md`](docs/architecture/migration-safety.md) — Destructive migration verdicts
 - [`static-site-release.md`](docs/architecture/static-site-release.md) — Releasing prebuilt static sites with directory routes and node probes
 - [`desktop-release.md`](docs/architecture/desktop-release.md) — Signing nested macOS binaries, notarization, Gatekeeper verification and update packages
@@ -361,6 +369,7 @@ Signed host tarball install: [`contrib/install.sh`](./contrib/install.sh) · [`d
 - [`release-suite.md`](docs/architecture/release-suite.md) — Packer, manifests, integrity and the stages that publish DevKit
 - [`release-library.md`](docs/architecture/release-library.md) — Library publication primitive: tags, packages, proofs, signer and the shared stages
 - [`consumer-adoption.md`](docs/architecture/consumer-adoption.md) — Suite updater and transactional rollback
+- [`devkit-deps.md`](docs/architecture/devkit-deps.md) — Dependency upgrade CLI (`devkit-deps`): registry resolution, credentials, limits, signed Ed25519 tarballs and atomic multi-root rollback
 - [`publication.md`](docs/architecture/publication.md) — History-free source snapshots, license notices, dist-only npm packaging and signed installs
 - [`publication-readiness.md`](docs/architecture/publication-readiness.md) — Separating reusable source bytes from private evidence and history review
 - [`CONSUMER_BREAKING_CHANGES.md`](packages/sdk/CONSUMER_BREAKING_CHANGES.md) — Version-to-version consumer migration guide

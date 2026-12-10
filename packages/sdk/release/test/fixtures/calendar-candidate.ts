@@ -19,7 +19,6 @@ export async function configureCalendarCandidateFixture(host: LoopbackDeployFixt
     '# Changelog\n\n## 2026.09.24.1\n\nInitial calendar consumer delivery.\n',
   );
   const declaration = {
-    registryFile: path.join(host.runtimeRoot, 'product-releases.json'),
     target: 'loopback',
     unit: {
       id: 'loopback',

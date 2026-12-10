@@ -6,6 +6,7 @@ import {
   type ProcessActivationEvidence,
 } from '../../process/process-activation.ts';
 import { readReleasePassportFacts } from '../../release/passport-read.ts';
+import { verifyRuntimeGenerationLauncher } from '../../runtime/generation.ts';
 import { assertProductionRuntimeManifestForActivation } from '../../runtime/manifest.ts';
 import {
   assertBuildInputFingerprints,
@@ -59,6 +60,9 @@ export async function admitActivation(
 ): Promise<ActivationAdmission> {
   const layout = createReleaseLayout(options);
   const metadata = await readReleaseMetadata(layout);
+  for (const generation of Object.values(metadata.runtimeGenerations ?? {})) {
+    await verifyRuntimeGenerationLauncher(generation);
+  }
   await retainedProductRelease(options);
   if (!internal.automaticRecovery) {
     await assertProductionRuntimeManifestForActivation({

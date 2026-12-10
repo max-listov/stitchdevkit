@@ -1,3 +1,4 @@
+import { systemdUnitAwaitsRestart } from '../supervisor/systemd-unit-lifecycle.ts';
 import { type DevStandRole, DevStandRunnerRefusal } from './contract.ts';
 import type { DevStandHostDriver, DevStandSystemdUnitSnapshot } from './host-driver.ts';
 
@@ -11,7 +12,7 @@ function isUnitDeadOrRestarting(
   return (
     snapshot.activeState === 'failed' ||
     snapshot.activeState === 'inactive' ||
-    (snapshot.activeState === 'activating' && snapshot.subState === 'auto-restart')
+    systemdUnitAwaitsRestart(snapshot)
   );
 }
 

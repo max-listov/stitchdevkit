@@ -160,8 +160,9 @@ exec bash -c "$2"`),
       `
 import { project } from ${JSON.stringify(path.join(fixture.projectRoot, 'scripts/project.ts'))};
 import { runDeployCli } from ${JSON.stringify(path.resolve(import.meta.dir, '../src/runner/deploy.ts'))};
+import { bindReleaseProject, reachableReleaseProject } from ${JSON.stringify(path.resolve(import.meta.dir, '../src/contract/project.ts'))};
 const config = {
-  project,
+  project: reachableReleaseProject(bindReleaseProject(project, ${JSON.stringify(fixture.node.facts)}), ${JSON.stringify(fixture.node.sshHost)}),
   projectRoot: ${JSON.stringify(fixture.projectRoot)},
   artifactRoot: ${JSON.stringify(fixture.artifactRoot)},
   runnerEntrypoint: ${JSON.stringify(fixture.config.runnerEntrypoint)},

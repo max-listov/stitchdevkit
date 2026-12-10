@@ -31,6 +31,31 @@ function strictText(file: string, bytes: Uint8Array): string {
   return text;
 }
 
+/** Text written as UTF-16 says so by its byte order mark; it is read as the text it is. */
+function utf16Text(file: string, bytes: Uint8Array): string | null {
+  const encoding =
+    bytes[0] === 0xff && bytes[1] === 0xfe
+      ? 'utf-16le'
+      : bytes[0] === 0xfe && bytes[1] === 0xff
+        ? 'utf-16be'
+        : null;
+  if (encoding === null) return null;
+  let text: string;
+  try {
+    text = new TextDecoder(encoding, { fatal: true }).decode(bytes);
+  } catch (cause) {
+    throw new Error(`Publication text is not valid ${encoding.toUpperCase()}: ${file}`, {
+      cause,
+    });
+  }
+  for (const character of text) {
+    const code = character.codePointAt(0) ?? 0;
+    if (code < 32 && ![9, 10, 12, 13].includes(code))
+      throw new Error(`Publication text contains binary control bytes: ${file}`);
+  }
+  return text;
+}
+
 /** Raw bytes and either alignment of UTF-16 strings remain visible in known binary formats. */
 function inspectBinaryStrings(bytes: Uint8Array, inspect: InspectText) {
   const findings = inspect(
@@ -293,21 +318,36 @@ function inspectSignature(file: string, text: string, inspect: InspectText) {
   ];
 }
 
-/** Format decoding supplements the raw scan; unknown opaque formats remain a refusal. */
+/** The rule a Git tree names a file by when its bytes are neither text nor a format it reads. */
+export const UNREADABLE_BINARY_RULE = 'binary bytes the scanner cannot read';
+
+/**
+ * Format decoding supplements the raw scan.
+ *
+ * A file is text by its bytes, not by its name: UTF-16 by its byte order mark, and any other file
+ * without a NUL byte as UTF-8, so a language the repository never used before is read without a
+ * list to extend. A file with a NUL byte is binary: a known format has its strings read, and any
+ * other is never passed over. A surface that ships refuses it (`unknownBinary: 'refuse'`); a Git
+ * tree names it as a finding (`unknownBinary` answers it), which an exemption at the file excuses
+ * with its reason when the file is a binary on purpose.
+ */
 export function inspectPublicationBytes(
   file: string,
   bytes: Uint8Array,
   inspect: InspectText,
-  textPath: boolean,
+  unknownBinary: 'refuse' | ((file: string) => PublicationPrivacyFinding),
 ): PublicationPrivacyFinding[] {
   if (isKnownBinary(file, bytes))
     return distinctFindings(inspectBinaryStrings(bytes, inspect));
+  const utf16 = utf16Text(file, bytes);
+  if (utf16 !== null) return distinctFindings(inspect(utf16));
+  if (bytes.includes(0)) {
+    if (unknownBinary !== 'refuse') return [unknownBinary(file)];
+    throw new Error(`Publication surface has no declared scanner for: ${file}`);
+  }
   const signature =
     Buffer.from(bytes.subarray(0, 29)).toString('ascii') ===
     '-----BEGIN PGP SIGNATURE-----';
-  const shebang = bytes[0] === 0x23 && bytes[1] === 0x21;
-  if (!textPath && !signature && !shebang)
-    throw new Error(`Publication surface has no declared scanner for: ${file}`);
   const text = strictText(file, bytes);
   const findings = signature
     ? inspectSignature(file, text, inspect)

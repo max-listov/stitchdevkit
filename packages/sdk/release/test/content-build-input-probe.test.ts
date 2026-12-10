@@ -2,7 +2,6 @@ import { describe, expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { defineReleaseProject } from '../src/contract/project.ts';
 import { createReleaseLayout, getActiveReleaseSha } from '../src/engine/layout.ts';
 import { ReleaseOptionsSchema } from '../src/engine/options-schema.ts';
 import {
@@ -15,6 +14,7 @@ import { prepareRelease } from '../src/engine/stages/prepare.ts';
 import { syncSource } from '../src/engine/stages/sync.ts';
 import { ComponentReleasePlanSchema } from '../src/plan/component-plan-contract.ts';
 import { ReleaseProbeFailure } from '../src/release/probe-failure.ts';
+import { boundReleaseProject } from './fixtures/bound-release-project.ts';
 import { createReleaseFixture, fixtureReleasePlan } from './project-fixture.ts';
 
 function fingerprint(value: string): string {
@@ -30,7 +30,7 @@ describe('content and external candidate identity', () => {
     let backups = 0;
     let applies = 0;
     let probeCalls = 0;
-    const project = defineReleaseProject({
+    const project = boundReleaseProject({
       ...fixture.project,
       buildCaches: [],
       buildInputs: [
@@ -156,7 +156,7 @@ describe('content and external candidate identity', () => {
   test('refuses protected content before backup when exact scope is absent', async () => {
     const fixture = await createReleaseFixture();
     let backupCalled = false;
-    const project = defineReleaseProject({
+    const project = boundReleaseProject({
       ...fixture.project,
       content: {
         id: 'catalog',
@@ -200,7 +200,7 @@ describe('content and external candidate identity', () => {
   test('never retries an uncertain content apply and records manual recovery', async () => {
     const fixture = await createReleaseFixture();
     let applies = 0;
-    const project = defineReleaseProject({
+    const project = boundReleaseProject({
       ...fixture.project,
       content: {
         id: 'catalog',
@@ -252,7 +252,7 @@ describe('content and external candidate identity', () => {
   test('invalidates and rebuilds only an unbound stale candidate', async () => {
     const fixture = await createReleaseFixture();
     let external = 'one';
-    const project = defineReleaseProject({
+    const project = boundReleaseProject({
       ...fixture.project,
       buildCaches: [],
       buildInputs: [
@@ -297,7 +297,7 @@ describe('content and external candidate identity', () => {
     await writeFile(contentPath, 'old');
     let backups = 0;
     let applies = 0;
-    const project = defineReleaseProject({
+    const project = boundReleaseProject({
       ...fixture.project,
       buildCaches: [],
       content: {
@@ -365,7 +365,7 @@ describe('content and external candidate identity', () => {
     const externalPath = path.join(fixture.runtimeRoot, 'state', 'data', 'drift');
     await mkdir(path.dirname(externalPath), { recursive: true });
     await writeFile(externalPath, 'before');
-    const project = defineReleaseProject({
+    const project = boundReleaseProject({
       ...fixture.project,
       buildCaches: [],
       buildInputs: [
@@ -414,7 +414,7 @@ describe('content and external candidate identity', () => {
     );
     const events: string[] = [];
     let firstCalls = 0;
-    const project = defineReleaseProject({
+    const project = boundReleaseProject({
       ...fixture.project,
       probes: [
         {
@@ -458,7 +458,7 @@ describe('content and external candidate identity', () => {
     expect(events.at(-1)).toBe('downstream');
 
     let exhaustedCalls = 0;
-    const exhaustedProject = defineReleaseProject({
+    const exhaustedProject = boundReleaseProject({
       ...fixture.project,
       probes: [
         {
@@ -486,7 +486,7 @@ describe('content and external candidate identity', () => {
     expect(exhaustedCalls).toBe(3);
 
     let semanticCalls = 0;
-    const semanticProject = defineReleaseProject({
+    const semanticProject = boundReleaseProject({
       ...fixture.project,
       probes: [
         {
@@ -514,7 +514,7 @@ describe('content and external candidate identity', () => {
     expect(semanticCalls).toBe(1);
 
     let budgetCalls = 0;
-    const budgetProject = defineReleaseProject({
+    const budgetProject = boundReleaseProject({
       ...fixture.project,
       probes: [
         {
@@ -544,7 +544,7 @@ describe('content and external candidate identity', () => {
     expect(budgetCalls).toBe(1);
 
     let defaultCalls = 0;
-    const defaultProject = defineReleaseProject({
+    const defaultProject = boundReleaseProject({
       ...fixture.project,
       probes: [
         {

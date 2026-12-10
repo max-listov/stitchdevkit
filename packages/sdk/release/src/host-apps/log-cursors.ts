@@ -23,18 +23,6 @@ const HostAppsLogCursorStateSchema = z.strictObject({
   backend: z.discriminatedUnion('kind', [
     z.strictObject({ kind: z.literal('journal'), cursor: z.string().min(1).max(16_384) }),
     z.strictObject({ kind: z.literal('file'), ...HostAppsFileCursorSchema.shape }),
-    z.strictObject({
-      kind: z.literal('pm2-files'),
-      streams: z
-        .array(
-          z.strictObject({
-            source: z.enum(['stdout', 'stderr']),
-            ...HostAppsFileCursorSchema.shape,
-          }),
-        )
-        .min(1)
-        .max(2),
-    }),
   ]),
   issuedAt: UtcInstantSchema,
   expiresAt: UtcInstantSchema,

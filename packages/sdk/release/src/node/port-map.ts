@@ -11,6 +11,11 @@ import {
   RuntimePortLeaseSchema,
 } from '../deployment/reservation-contract.ts';
 import { readDeploymentReservations } from '../deployment/reservation-registry.ts';
+import {
+  isStandbyReservation,
+  standbyReservationOf,
+} from '../deployment/standby-reservation.ts';
+import { nodeTakenPorts } from '../deployment/taken-ports.ts';
 import { catalogNotApplicable, readHostAppsCatalog } from '../host-apps/catalog.ts';
 
 /**
@@ -21,13 +26,20 @@ import { catalogNotApplicable, readHostAppsCatalog } from '../host-apps/catalog.
  * contract makes it a wire shape, and a wire shape that TypeScript describes
  * and nothing validates is a shape the sender can break silently. The type is
  * inferred from the schema so the two cannot disagree.
+ *
+ * `v2` adds each deployment's `standbyPort`: the port beside its own where a release's candidate
+ * listens while the node's traffic switch moves the route, null for a role with none. The registry
+ * files a standby port as a reservation of its own (`standby-reservation.ts`); `v2` names it beside
+ * the role it stands for instead of as a row. A reader that does not ask for `v2` is answered `v1`
+ * for one release (`port-map-v1.ts`), where it is the row the registry holds.
  */
 export const NodePortMapSchema = z.strictObject({
-  schema: z.literal('node-port-map/v1'),
+  schema: z.literal('node-port-map/v2'),
   range: z.strictObject({ from: z.number().int(), to: z.number().int() }),
   deployments: z.array(
     z.strictObject({
       port: z.number().int(),
+      standbyPort: z.number().int().nullable(),
       identity: ReleaseObservationIdentitySchema,
       variable: z.string().min(1),
       profile: DeploymentProfileSchema,
@@ -64,22 +76,21 @@ export async function readNodePortMap(input: {
     port,
     availableAt: until,
   }));
-  const taken = new Set([
-    ...registry.reservations.map((entry) => entry.port),
-    ...registry.runtimeLeases.map((entry) => entry.port),
-    ...registry.occupants.map((entry) => entry.port),
-    ...quarantined.map((entry) => entry.port),
-  ]);
+  const taken = nodeTakenPorts(registry, nowMs);
   const free: number[] = [];
   for (let port = registry.range.from; port <= registry.range.to; port += 1) {
     if (!taken.has(port)) free.push(port);
   }
   return {
-    schema: 'node-port-map/v1',
+    schema: 'node-port-map/v2',
     range: registry.range,
     deployments: registry.reservations
+      .filter((entry) => !isStandbyReservation(entry))
       .map((entry) => ({
         port: entry.port,
+        standbyPort:
+          standbyReservationOf(registry.reservations, entry.identity, entry.variable)
+            ?.port ?? null,
         identity: entry.identity,
         variable: entry.variable,
         profile: entry.profile,
@@ -105,7 +116,7 @@ export function describeNodePortMap(map: NodePortMap): string {
   ];
   for (const entry of map.deployments) {
     lines.push(
-      `  ${entry.port}  ${entry.profile.padEnd(11)} ${entry.identity.projectId}/${entry.identity.deploymentId}/${entry.identity.environment} (${entry.variable})${entry.expiresAt ? ` · expires ${entry.expiresAt}` : ''}`,
+      `  ${entry.port}  ${entry.profile.padEnd(11)} ${entry.identity.projectId}/${entry.identity.deploymentId}/${entry.identity.environment} (${entry.variable})${entry.standbyPort === null ? '' : ` · standby ${entry.standbyPort}`}${entry.expiresAt ? ` · expires ${entry.expiresAt}` : ''}`,
     );
   }
   for (const entry of map.occupants) {

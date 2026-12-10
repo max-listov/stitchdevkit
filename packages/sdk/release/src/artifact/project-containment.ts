@@ -1,6 +1,6 @@
 import { realpath } from 'node:fs/promises';
 import path from 'node:path';
-import { isMissing, lstatOrNull } from '../../../src/index.ts';
+import { isMissing, lstatOrNull } from '../../../src/fs-presence.ts';
 
 /** `child` is below `parent`, by the two paths as written; neither is resolved. */
 export function isStrictlyInside(parent: string, child: string): boolean {

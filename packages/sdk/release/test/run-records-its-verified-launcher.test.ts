@@ -6,8 +6,9 @@ import { observeProcessInstance, type ProcessInstance } from 'stitchkit/process'
 import { WORK_ORIGIN_ENV, type WorkOwner } from 'stitchkit/service-host/work';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { NODE_RUN_ENVELOPE_FILE } from '../src/node/run-policy.ts';
-import { admitRun, runAdmissionsFile } from '../src/run/admission.ts';
+import { admitRun } from '../src/run/admission.ts';
 import { enterRunQueue, runQueueFile } from '../src/run/admission-queue.ts';
+import { runAdmissionsFile } from '../src/run/admission-registry.ts';
 import { resolveVerifiedRunLauncher } from '../src/run/launcher-origin.ts';
 import { readRunLauncherRecord, readRunWaiterMeta } from '../src/run/run-place-record.ts';
 import { baseProfile, stagedProfile } from './fixtures/node-profile-file.ts';

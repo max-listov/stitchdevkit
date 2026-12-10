@@ -1,6 +1,5 @@
 import { z } from 'zod';
 import type { StageOperatorInput } from '../engine/command.ts';
-import { activeStageLog, recordEngineEvidence } from '../engine/stage-log.ts';
 import { resolveHostAppsProfileFile } from '../host-apps/profile-location.ts';
 import { heldNodeRunMemoryLimit } from '../node/held-run.ts';
 import {
@@ -9,13 +8,23 @@ import {
   measureCgroupMemoryRoom,
   ownCgroup,
 } from '../system/cgroup-memory.ts';
-import { gibibytes } from '../terminal/gibibytes.ts';
 import { BuildResourceLimitsSchema } from './build-resource-limits.ts';
 import {
   type BuildResourcePolicy,
   readBuildResourcePolicy,
   resolveBuildResourceLimits,
 } from './build-resource-policy.ts';
+import {
+  type LocalBuildMemoryReclaim,
+  type PendingCommand,
+  type RunningLedger,
+  roomBeside,
+  tryReclaimIdleHeadroom,
+} from './local-build-memory-ledger.ts';
+import {
+  type LocalBuildMemoryAdmissionRecord,
+  reportLocalBuildMemoryAdmission,
+} from './local-build-memory-record.ts';
 
 export interface LocalMemoryMeasurement {
   availableMemoryBytes: number;
@@ -82,85 +91,6 @@ function heldPlace(): { memoryLimitBytes: number | null } | null {
   const memoryLimitBytes = heldNodeRunMemoryLimit();
   return memoryLimitBytes === undefined ? null : { memoryLimitBytes };
 }
-
-/** What one local build command was admitted with; the release log keeps it whole. */
-export interface LocalBuildMemoryAdmissionRecord {
-  buildResources: 'not-enforced';
-  reason: 'non-transferable-local-check';
-  /**
-   * `alone-in-node-run`: inside a node's run place a command that does not fit the room measured
-   * while nothing else runs starts alone instead of being refused; the place's scope bounds it.
-   */
-  localMemoryAdmission: 'exclusive-unbudgeted' | 'admitted' | 'alone-in-node-run';
-  command: string;
-  requestedBytes: number | null;
-  /** What the running commands declared together once this one was admitted. */
-  runningReservedBytes: number | null;
-  /**
-   * How long the command waited for the memory it declares, from the measurement that first found
-   * it not fitting beside the running commands to its start; zero when it fitted at once. Waiting
-   * for a command that runs alone to end is not counted: that is the order of the commands, not a
-   * shortage of memory.
-   */
-  waitedMs: number;
-  measured: LocalMemoryMeasurement;
-}
-
-/**
- * The admission as the sentence an operator reads. `not-enforced` in the record means that the
- * admission is a check made on this machine before the command starts, and that no memory limit
- * is placed on the command; the sentence says so in those words.
- */
-export function describeLocalBuildMemoryAdmission(
-  record: LocalBuildMemoryAdmissionRecord,
-): string {
-  const { measured } = record;
-  const room =
-    measured.cgroup.status === 'limited' &&
-    measured.availableMemoryBytes < measured.hostAvailableMemoryBytes
-      ? `${gibibytes(measured.availableMemoryBytes)} available in ${measured.cgroup.path} (machine ${gibibytes(measured.hostAvailableMemoryBytes)})`
-      : `${gibibytes(measured.availableMemoryBytes)} available`;
-  const admitted =
-    record.requestedBytes === null
-      ? 'runs alone: it declares no memory'
-      : record.localMemoryAdmission === 'alone-in-node-run'
-        ? `runs alone in the node's run place: it declares ${gibibytes(record.requestedBytes)}, more than the room left beside the run that started it, and the place's scope bounds it`
-        : `admitted for ${gibibytes(record.requestedBytes)}${record.runningReservedBytes !== null && record.runningReservedBytes > record.requestedBytes ? ` (running commands reserve ${gibibytes(record.runningReservedBytes)} together)` : ''}`;
-  const waited =
-    record.waitedMs === 0
-      ? ''
-      : ` after waiting ${record.waitedMs < 1000 ? `${record.waitedMs} ms` : `${(record.waitedMs / 1000).toFixed(1)} s`} for memory to free`;
-  return `→ build memory: ${record.command} ${admitted}${waited}; ${room}. A check on this machine before it starts, not a limit placed on it`;
-}
-
-/**
- * The release log keeps every admission; the operator reads one only when it decided something.
- * A command admitted at once was decided by nothing, and a line before each command buries the
- * stages the commands run in. A command that waited for memory is the one an operator asks about,
- * and a refusal is an error of its own.
- */
-function reportLocalBuildMemoryAdmission(record: LocalBuildMemoryAdmissionRecord): void {
-  const text = JSON.stringify(record);
-  if (record.waitedMs > 0 || record.localMemoryAdmission === 'alone-in-node-run')
-    recordEngineEvidence(text, describeLocalBuildMemoryAdmission(record));
-  else activeStageLog()?.evidence(text);
-}
-
-interface PendingCommand {
-  requiredBytes: number | null;
-  /** When a measurement found the command's memory not fitting, while it still waits for it. */
-  waitingSince: number | null;
-  /** The time waited for memory in earlier spells, ended by a wait for a command's turn. */
-  waitedForMemoryMs: number;
-  /** Whether pausing declared release-memory stands was already attempted for this command. */
-  reclaimAttempted: boolean;
-  input: StageOperatorInput;
-  execute(input: StageOperatorInput): Promise<void>;
-  resolve(): void;
-  reject(error: unknown): void;
-  signal?: AbortSignal;
-  detach(): void;
-}
 export interface LocalBuildMemoryAdmission {
   run(
     input: StageOperatorInput,
@@ -187,37 +117,6 @@ function refuseAllUnmeasured(
       ),
     );
   }
-}
-
-/**
- * What the running commands hold. A measurement taken while they run already misses the memory
- * they have claimed and still shows the memory they declared and have not claimed yet, so the room
- * for the next command is the smaller of two readings: the room measured when nothing ran, less
- * every running declaration, and the room measured now.
- *
- * This holds while the running commands are what takes memory after the idle reading. Memory
- * another process of the machine takes before a running command has claimed its own is counted
- * by neither reading, so the admission can exceed the room by that much: it is a check before a
- * command starts, not a limit placed on it, and the record says so.
- */
-interface RunningLedger {
-  count: number;
-  reservedBytes: number;
-  /** A command that declares no memory runs alone: nothing starts beside it. */
-  exclusive: boolean;
-  /** The measurement taken when nothing was running. */
-  idle: LocalMemoryMeasurement | null;
-}
-
-function roomBeside(ledger: RunningLedger, measured: LocalMemoryMeasurement): number {
-  const idle = ledger.idle ?? measured;
-  return Math.max(
-    0,
-    Math.min(
-      idle.availableMemoryBytes - ledger.reservedBytes,
-      measured.availableMemoryBytes,
-    ),
-  );
 }
 
 async function resolveRequiredBytes(
@@ -247,49 +146,6 @@ async function resolveRequiredBytes(
       command: command.command,
     });
   return null;
-}
-
-async function tryReclaimIdleHeadroom(input: {
-  pending: PendingCommand[];
-  owed: PendingCommand | null;
-  measured: LocalMemoryMeasurement;
-  reclaimMemory: NonNullable<
-    Parameters<typeof createLocalBuildMemoryAdmission>[0]
-  >['reclaimMemory'];
-  clearOwed: (request: PendingCommand) => void;
-}): Promise<'reclaimed' | 'error' | 'none'> {
-  if (!input.reclaimMemory) return 'none';
-  const candidate =
-    input.owed && input.pending.includes(input.owed)
-      ? input.owed
-      : (input.pending[0] ?? null);
-  if (
-    candidate === null ||
-    candidate.signal?.aborted ||
-    candidate.reclaimAttempted ||
-    candidate.requiredBytes === null ||
-    candidate.requiredBytes <= input.measured.availableMemoryBytes
-  ) {
-    return 'none';
-  }
-  candidate.reclaimAttempted = true;
-  try {
-    const reclaimed = await input.reclaimMemory({
-      requiredBytes: candidate.requiredBytes,
-      measured: input.measured,
-      ...(candidate.signal ? { signal: candidate.signal } : {}),
-    });
-    return reclaimed ? 'reclaimed' : 'none';
-  } catch (error) {
-    const index = input.pending.indexOf(candidate);
-    if (index >= 0) {
-      input.pending.splice(index, 1);
-      input.clearOwed(candidate);
-      candidate.detach();
-      candidate.reject(error);
-    }
-    return 'error';
-  }
 }
 
 /**
@@ -329,11 +185,7 @@ export function createLocalBuildMemoryAdmission(
      * insufficient memory (for example pausing `release-memory.json` stands). Returns `true`
      * when memory was reclaimed and admission should re-measure; `false` proceeds to refusal.
      */
-    reclaimMemory?: (input: {
-      requiredBytes: number;
-      measured: LocalMemoryMeasurement;
-      signal?: AbortSignal;
-    }) => Promise<boolean>;
+    reclaimMemory?: LocalBuildMemoryReclaim;
   } = {},
 ): LocalBuildMemoryAdmission {
   const place = input.nodeRunPlace === undefined ? heldPlace() : input.nodeRunPlace;

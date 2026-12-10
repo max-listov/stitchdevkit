@@ -21,7 +21,7 @@ import { catalogDigest, selector } from './row-projection.ts';
 /**
  * Where one target's output actually is, or nothing when this node cannot say.
  *
- * A materialized manifest names the source: for a unit or a PM2 app this engine
+ * A materialized manifest names the source: for a unit this engine
  * binds, it is derived from that binding, and a systemd target the engine did
  * not generate is refused at release time unless it states one. So an absent
  * source here is a manifest this engine never produced, and guessing one for it

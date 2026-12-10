@@ -38,7 +38,7 @@ export async function mixedRuntimeProgram(root: string, consumer: string) {
       entrypoint: 'program.js',
       artifactPaths: ['program.js'],
       inputs: ['entry.ts'],
-      runtime: { mode: 'pm2', targetId: 'app', processName: 'mixed-program' },
+      runtime: { targetId: 'app' },
       scripts: {
         check: 'check',
         test: 'test',

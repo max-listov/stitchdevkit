@@ -136,14 +136,17 @@ test('real SIGTERM during an unresolved await exits 130, releases node-update.lo
     import.meta.dir,
     '../src/node/update/cancellation.ts',
   );
-  const answerPath = path.resolve(import.meta.dir, '../src/node/commands/answer.ts');
+  const flushStreamsPath = path.resolve(
+    import.meta.dir,
+    '../src/node/commands/flush-streams.ts',
+  );
   const contractPath = path.resolve(import.meta.dir, '../src/node/update/contract.ts');
   const updatePath = path.resolve(import.meta.dir, '../src/node/update/update.ts');
   await writeFile(
     driver,
     [
       "import { writeFile } from 'node:fs/promises';",
-      `import { flushNodeProcessStreams } from ${JSON.stringify(answerPath)};`,
+      `import { flushNodeProcessStreams } from ${JSON.stringify(flushStreamsPath)};`,
       `import { nodeUpdateCancellation } from ${JSON.stringify(cancellationPath)};`,
       `import { nodeUpdateExitCode } from ${JSON.stringify(contractPath)};`,
       `import { runNodeUpdate } from ${JSON.stringify(updatePath)};`,

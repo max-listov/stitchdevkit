@@ -1,4 +1,4 @@
-import { readdir, stat, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
 import { fileSha256, withRunScratch } from '../../../src/index.ts';
@@ -9,7 +9,12 @@ import {
 } from '../npm/contracts.ts';
 import { verifyTrustedNpmPackages } from '../npm/verify.ts';
 import { candidateBranch } from './candidate.ts';
-import { type ReleaseContext, releaseAnswer } from './commands.ts';
+import {
+  captureIdempotentGh,
+  type ReleaseContext,
+  releaseAnswer,
+  releaseGhAnswer,
+} from './commands.ts';
 import type {
   LibraryArchiveSource,
   LibraryNpmTrigger,
@@ -75,7 +80,7 @@ export async function releaseOnGithub(
 ): Promise<PublishedRelease | null> {
   const seenKeys = new Set<string>();
   for (let page = 1; page <= GITHUB_RELEASES_MAX_PAGES; page += 1) {
-    const listed = await context.commands.capture([
+    const listed = await captureIdempotentGh(context, [
       'gh',
       'api',
       `repos/${repository}/releases?per_page=${GITHUB_RELEASES_PER_PAGE}&page=${page}`,
@@ -222,7 +227,8 @@ export async function downloadReleaseAssets(
   context: ReleaseContext,
   input: { repository: string; directory: string },
 ): Promise<void> {
-  await releaseAnswer(
+  /* `--clobber`: a repeated download replaces what a cut one left, instead of refusing it. */
+  await releaseGhAnswer(
     context,
     [
       'gh',
@@ -233,6 +239,7 @@ export async function downloadReleaseAssets(
       input.repository,
       '--dir',
       input.directory,
+      '--clobber',
     ],
     { timeoutMs: 600_000 },
   );
@@ -283,22 +290,61 @@ async function downloadArchives(
     throw new Error(
       `release-npm-run-missing: no successful ${event} ${workflow} run of ${branch} at ${input.sha.slice(0, 12)} holds the artifact ${input.archives.name}`,
     );
-  await releaseAnswer(
+  await downloadRunArtifact(context, {
+    runId: run.id,
+    repository: input.repository,
+    name: input.archives.name,
+    directory: input.directory,
+  });
+}
+
+/**
+ * `gh run download` of one artifact into `directory`, asked again after the forge did not answer.
+ *
+ * `gh` (2.106.1) has no `--clobber` and refuses to extract over a file an earlier attempt left
+ * (`openat <file>: file exists`), so each attempt is told a directory nobody wrote to, and only
+ * the attempt that succeeded moves its files into `directory`.
+ */
+async function downloadRunArtifact(
+  context: ReleaseContext,
+  input: { runId: number; repository: string; name: string; directory: string },
+): Promise<void> {
+  const attemptDirectory = (attempt: number) =>
+    `${input.directory}.gh-run-download-${attempt}`;
+  let succeeded = 0;
+  const outcome = await captureIdempotentGh(
     context,
-    [
-      'gh',
-      'run',
-      'download',
-      String(run.id),
-      '--repo',
-      input.repository,
-      '--name',
-      input.archives.name,
-      '--dir',
-      input.directory,
-    ],
+    async (attempt) => {
+      succeeded = attempt;
+      await rm(attemptDirectory(attempt), { recursive: true, force: true });
+      return [
+        'gh',
+        'run',
+        'download',
+        String(input.runId),
+        '--repo',
+        input.repository,
+        '--name',
+        input.name,
+        '--dir',
+        attemptDirectory(attempt),
+      ];
+    },
     { timeoutMs: 600_000 },
   );
+  try {
+    if (outcome.exitCode !== 0)
+      throw new Error(
+        `gh run download ${input.runId} --repo ${input.repository} --name ${input.name} exited ${outcome.exitCode}: ${outcome.stderr || outcome.stdout}`,
+      );
+    await mkdir(input.directory, { recursive: true });
+    const downloaded = attemptDirectory(succeeded);
+    for (const entry of await readdir(downloaded))
+      await rename(path.join(downloaded, entry), path.join(input.directory, entry));
+  } finally {
+    for (let attempt = 1; attempt <= succeeded; attempt += 1)
+      await rm(attemptDirectory(attempt), { recursive: true, force: true });
+  }
 }
 
 /**
@@ -424,7 +470,7 @@ export async function publishReleaseStage(
     context.say(`✓ publish-release: ${context.tag} is already public`);
     return;
   }
-  await releaseAnswer(context, [
+  await releaseGhAnswer(context, [
     'gh',
     'release',
     'edit',

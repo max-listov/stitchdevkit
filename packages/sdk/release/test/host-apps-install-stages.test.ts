@@ -159,7 +159,7 @@ describe('the units the installer writes say what they are meant to', () => {
       paths.profileFile,
       `${JSON.stringify({
         schema: 'host-apps-profile/v1',
-        mode: 'pm2',
+        mode: 'launchd',
         nodeId: 'mac-xml-rollback',
         environment: 'development',
         stateRoot: paths.stateRoot,
@@ -670,6 +670,7 @@ describe('the node profile keeps what the operator wrote and states what the nod
       'resident-node-read',
       'host-apps-presentation-asset-read',
       'node-dev-stands-read',
+      'node-traffic-switch-read',
       'node-release-live-log-read',
       'host-apps-catalog',
       'node-release-observation',
@@ -688,7 +689,7 @@ describe('the node profile keeps what the operator wrote and states what the nod
     expect(resolved.residentReadInstalled).toBe(false);
     expect(resolved.capabilityIds).not.toContain('resident-node-read');
     expect(resolved.capabilityIds).not.toContain('host-apps-presentation-asset-read');
-    expect(resolved.profile.mode).toBe('pm2');
+    expect(resolved.profile.mode).toBe('launchd');
   });
 
   test('a macOS node cannot be given a systemd profile', async () => {
@@ -704,7 +705,7 @@ describe('the node profile keeps what the operator wrote and states what the nod
         paths,
         version: '1.2.3',
       }),
-    ).rejects.toThrow('macOS apps installation supports only pm2 profile');
+    ).rejects.toThrow('macOS apps installation supports only launchd profile');
   });
 
   test('two route inputs are refused before the profile is built', async () => {

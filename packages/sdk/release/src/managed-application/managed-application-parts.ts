@@ -1,13 +1,13 @@
 import { z } from 'zod';
+import { normalizePosixPath } from '../../../src/posix-path.ts';
 import type { BuildResourceLimitsSchema } from '../build/build-resource-limits.ts';
 import type { ReleaseBuildCommand, ReleaseGateCommand } from '../contract/commands.ts';
-import { normalizePosixPath, RelativePathSchema } from '../contract/paths.ts';
+import { optionalComponentGates } from '../contract/managed-application-gates.ts';
+import { RelativePathSchema } from '../contract/paths.ts';
+import { KebabIdentifierSchema, PackageScriptSchema } from '../contract/primitives.ts';
 import type { ProductionRuntimeTarget } from '../contract/runtime-manifest.ts';
 import { StaticServingSchema } from '../contract/static-site-contract.ts';
 import { ManagedApplicationResourceLimitsSchema } from './managed-application-universal-gates.ts';
-
-const IdentifierSchema = z.string().regex(/^[a-z0-9-]+$/);
-const PackageScriptSchema = z.string().regex(/^[a-zA-Z0-9:_-]+$/);
 
 /**
  * A part of a managed application that no process runs: a static bundle the routes serve, a
@@ -18,12 +18,12 @@ const PackageScriptSchema = z.string().regex(/^[a-zA-Z0-9:_-]+$/);
  * application's supervised process targets (under `targetId` when given, otherwise `id`).
  */
 export const ManagedApplicationPartSchema = z.strictObject({
-  id: IdentifierSchema,
+  id: KebabIdentifierSchema,
   /** Where its scripts run; the application's package root when absent. */
   packageRoot: RelativePathSchema.optional(),
   inputs: z.array(z.string().min(1)).min(1),
   /** Other parts, or the application itself, whose change selects this part too. */
-  dependencies: z.array(IdentifierSchema).default([]),
+  dependencies: z.array(KebabIdentifierSchema).default([]),
   outputs: z.array(RelativePathSchema).min(1),
   scripts: z.strictObject({
     build: PackageScriptSchema,
@@ -33,11 +33,11 @@ export const ManagedApplicationPartSchema = z.strictObject({
   /** How the node serves this part's built files when it is a static web target. */
   serving: StaticServingSchema.optional(),
   /** Runtime target id for a served static part; defaults to `id` when `serving` is declared. */
-  targetId: IdentifierSchema.optional(),
+  targetId: KebabIdentifierSchema.optional(),
   /** Per-part build and gate resource limits overriding `application.resourceLimits`. */
   resourceLimits: ManagedApplicationResourceLimitsSchema.optional(),
   /** Declared probe ids attached selectively to this part's component when `universalProbes` is set. */
-  componentProbes: z.array(IdentifierSchema).optional(),
+  componentProbes: z.array(KebabIdentifierSchema).optional(),
 });
 export type ManagedApplicationPart = z.infer<typeof ManagedApplicationPartSchema>;
 
@@ -191,13 +191,7 @@ export function managedApplicationPartComponents(input: {
       : {};
     const cwd = part.packageRoot ?? input.applicationPackageRoot;
     const partGates: string[] = [];
-    const declaredGates: { kind: string; script: string | undefined }[] = [
-      { kind: 'check', script: part.scripts.check },
-      { kind: 'test', script: part.scripts.test },
-    ];
-    for (const { kind, script } of declaredGates) {
-      if (!script) continue;
-      const id = `${part.id}-${kind}`;
+    for (const { id, script } of optionalComponentGates(part.id, part.scripts)) {
       gates[id] = {
         executable: 'bun',
         args: ['run', script],

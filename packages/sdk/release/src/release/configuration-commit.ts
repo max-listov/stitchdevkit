@@ -28,6 +28,7 @@ async function runnerProjectFiles(input: { runner: ReleaseRunnerSource; sha?: st
     ...(runner.files ? { files: runner.files, graphEntry: runner.graphRoot } : {}),
     entry: 'release-runner.js',
     metafile: true,
+    minify: true,
   });
   const root = path.resolve(input.runner.projectRoot);
   const generated = new Set(

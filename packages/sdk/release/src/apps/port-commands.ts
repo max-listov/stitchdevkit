@@ -12,11 +12,17 @@ import {
   ExternalOccupantTransitionRequestSchema,
 } from '../deployment/reservation-contract.ts';
 import { readHostAppsProfile } from '../host-apps/profile.ts';
+import { readNginxEffectiveConfig } from '../node/nginx/nginx-effective-config.ts';
 import {
   describeNodePortMap,
   NodePortMapSchema,
   readNodePortMap,
 } from '../node/port-map.ts';
+import {
+  describeNodePortReconcile,
+  NodePortReconcileSchema,
+  reconcileNodePorts,
+} from '../node/port-reconcile.ts';
 
 const ExternalOccupantOutcomeSchema = z.discriminatedUnion('status', [
   z.strictObject({
@@ -46,9 +52,22 @@ const OccupyInputSchema = z.strictObject({
  * still started by hand — so the node never issues its port to a deployment. Declaring is not
  * claiming: the port is already taken, and a port a deployment holds is refused by name.
  */
-export function appsPortCommands(input: { stateRoot?: () => Promise<string> } = {}) {
+/** The configuration nginx serves, or null on a node without it or one that cannot be read. */
+async function effectiveNginxText(): Promise<string | null> {
+  if (Bun.which('nginx') === null) return null;
+  const effective = await readNginxEffectiveConfig();
+  return effective.status === 'ok' ? effective.text : null;
+}
+
+export function appsPortCommands(
+  input: {
+    stateRoot?: () => Promise<string>;
+    effectiveNginx?: () => Promise<string | null>;
+  } = {},
+) {
   const stateRoot =
     input.stateRoot ?? (async () => (await readHostAppsProfile({})).stateRoot);
+  const effectiveNginx = input.effectiveNginx ?? effectiveNginxText;
   return [
     defineCliCommand({
       name: 'occupant-transition',
@@ -82,6 +101,25 @@ export function appsPortCommands(input: { stateRoot?: () => Promise<string> } = 
       handler: async () => readNodePortMap({ stateRoot: await stateRoot() }),
       present: ({ result, options }) =>
         options.json ? `${JSON.stringify(result)}\n` : `${describeNodePortMap(result)}\n`,
+    }),
+    defineCliCommand({
+      name: 'ports-reconcile',
+      description:
+        "Before a rollout, read only: each site's passport port, the node's registry, its route and nginx, and what the next release does with the port, discrepancies marked.",
+      input: z.strictObject({
+        projects: z.array(z.string().min(1)).default([]),
+      }),
+      output: NodePortReconcileSchema,
+      handler: async ({ input: { projects } }) =>
+        reconcileNodePorts({
+          stateRoot: await stateRoot(),
+          projects,
+          nginxText: await effectiveNginx(),
+        }),
+      present: ({ result, options }) =>
+        options.json
+          ? `${JSON.stringify(result)}\n`
+          : `${describeNodePortReconcile(result)}\n`,
     }),
     defineCliCommand({
       name: 'occupy',

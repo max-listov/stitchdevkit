@@ -13,11 +13,7 @@ import {
   unregisterHostAppsDeployment,
 } from '../host-apps/catalog.ts';
 import { nodeObservationStateRootForContext } from '../host-apps/paths.ts';
-import {
-  createPm2InventoryReader,
-  type Pm2InventoryReader,
-} from '../host-apps/pm2/scoped-inventory.ts';
-import { hostAppsAdapters, readHostAppsProfile } from '../host-apps/profile.ts';
+import { readHostAppsProfile } from '../host-apps/profile.ts';
 import { resolveHostAppsProfileFile } from '../host-apps/profile-location.ts';
 import { retireNodeReleaseObservationSource } from '../node/observation/source-retirement.ts';
 import {
@@ -25,13 +21,11 @@ import {
   type NginxFragmentDriver,
 } from '../node/route/driver.ts';
 import { retireInstalledRoutes } from '../node/route/retirement.ts';
-import type { GenerationWireServiceDriver } from '../node/service/generation-driver.ts';
 import type { DeploymentRetirementDriver } from './retirement.ts';
 import {
   preflightRetiredDeploymentData,
   removeRetiredDeploymentData,
 } from './retirement-data.ts';
-import { retireScopedPm2Processes } from './retirement-pm2.ts';
 
 /**
  * The half that made the command a claim.
@@ -53,8 +47,6 @@ interface InstalledRetirementDriverInput {
   catalogFile?: string;
   stateRoot?: string;
   capture?: StageCapture;
-  pm2Inventory?: Pm2InventoryReader;
-  wireServiceDriver?: GenerationWireServiceDriver;
   nginx?: NginxFragmentDriver;
   /** Where the node's nginx fragments live; absent means the profile's own root. */
   includeRoot?: string | null;
@@ -85,14 +77,6 @@ export async function createInstalledDeploymentRetirementDriver(
     profileFile,
   });
   const capture: StageCapture = input.capture ?? runStageCommand;
-  const adapters = hostAppsAdapters(profile);
-  const pm2Inventory =
-    input.pm2Inventory ??
-    createPm2InventoryReader({
-      ...(input.capture ? { capture: input.capture } : {}),
-      ...(profile.pm2Command ? { pm2Command: profile.pm2Command } : {}),
-      ...(profile.observedScopes?.pm2 ? { scopes: profile.observedScopes.pm2 } : {}),
-    });
   const includeRoot =
     input.includeRoot === undefined
       ? (profile.routes?.includeRoot ?? null)
@@ -118,34 +102,13 @@ export async function createInstalledDeploymentRetirementDriver(
     },
 
     /**
-     * Stop it under whichever adapter supervises it. PM2 names the process,
-     * systemd names the unit, and both come from the catalog rather than from
-     * the caller.
+     * Stop systemd units supervised by this deployment, read from the catalog
+     * rather than from the caller.
      */
     async stopProcesses(identity) {
       const deployment = await catalogDeployment(catalogFile, identity);
       if (!deployment) return;
-      const pm2Target = deployment.targets.find((target) => target.kind === 'pm2');
-      if (pm2Target) {
-        if (!adapters.includes('pm2'))
-          throw new Error(
-            `deployment-retire-stop-unsupported: ${pm2Target.processName} is supervised by PM2 and this node has no pm2 adapter`,
-          );
-        await retireScopedPm2Processes({
-          identity,
-          catalogFile,
-          runtimeRoot: deployment.runtimeRoot,
-          command: profile.pm2Command ?? 'pm2',
-          capture,
-          inventory: pm2Inventory,
-          nodeProfileFile: profileFile,
-          ...(input.wireServiceDriver
-            ? { wireServiceDriver: input.wireServiceDriver }
-            : {}),
-        });
-      }
       for (const target of deployment.targets) {
-        if (target.kind === 'pm2') continue;
         if (target.kind === 'static') continue;
         if (target.kind === 'systemd') {
           const loadState = await capture({

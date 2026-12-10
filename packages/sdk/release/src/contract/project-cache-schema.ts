@@ -25,7 +25,7 @@ import { RelativePathSchema } from './paths.ts';
  * `project-validation-build.ts`.
  */
 export const RuntimeErrorSignalsSchema = z
-  .object({
+  .strictObject({
     errorLog: z.array(z.string().min(1)).default([]),
     combinedLog: z.array(z.string().min(1)).default([]),
     /* A line one of these matches is not a match of the field it narrows. */
@@ -46,7 +46,7 @@ export const RuntimeErrorSignalsSchema = z
     },
   );
 
-export const ReleaseBuildCacheSchema = z.object({
+export const ReleaseBuildCacheSchema = z.strictObject({
   id: z.string().regex(/^[a-z0-9-]+$/),
   candidatePath: RelativePathSchema,
   statePath: RelativePathSchema,
@@ -110,7 +110,7 @@ export const ReleaseBuildCacheSchema = z.object({
  * this accelerates the tool, never substitutes its verdict. A full plan
  * never restores: the from-scratch proof exists by construction.
  */
-export const ReleaseGateCacheSchema = z.object({
+export const ReleaseGateCacheSchema = z.strictObject({
   id: z.string().regex(/^[a-z0-9-]+$/),
   gate: z.string().min(1),
   candidatePath: RelativePathSchema,
@@ -119,7 +119,7 @@ export const ReleaseGateCacheSchema = z.object({
   retainedEntries: z.number().int().min(1).default(2),
 });
 
-export const ReleasePrepareCacheSchema = z.object({
+export const ReleasePrepareCacheSchema = z.strictObject({
   id: z.string().regex(/^[a-z0-9-]+$/),
   candidatePaths: z.array(RelativePathSchema).min(1),
   statePath: RelativePathSchema,

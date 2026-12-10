@@ -12,10 +12,10 @@ import { accountabilityConsumer } from './fixtures/accountability-consumer.ts';
  * about it.
  */
 const DECLARATION_SCRIPTS = {
-  'quality:check': 'devkit-quality check',
+  'quality:check': 'devkit quality check',
   gate: 'bun run check',
-  'release:check': 'devkit-release check',
-  deploy: 'devkit-release deploy',
+  'release:check': 'devkit check',
+  deploy: 'devkit deploy',
 };
 
 async function singleBoundaryConsumer(scripts: Record<string, string>) {

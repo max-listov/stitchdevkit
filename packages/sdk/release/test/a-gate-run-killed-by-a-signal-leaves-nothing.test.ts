@@ -51,12 +51,12 @@ describe('a gate run stopped by a signal', () => {
       script,
       [
         `import { ComponentReleasePlanSchema } from ${source('packages/sdk/release/src/plan/component-plan-contract.ts')};`,
-        `import { defineReleaseProject } from ${source('packages/sdk/release/src/contract/project.ts')};`,
+        `import { boundReleaseProject } from ${source('packages/sdk/release/test/fixtures/bound-release-project.ts')};`,
         `import { runStageCommand, STAGE_OUTPUT_MAX_BYTES, STAGE_QUERY_TIMEOUT_MS } from ${source('packages/sdk/release/src/engine/command.ts')};`,
         `import { executeDirectSourceGateRun } from ${source('packages/sdk/release/src/transports/direct-gate-evidence.ts')};`,
         `import { createLoopbackDeployFixture } from ${source('packages/sdk/release/test/fixtures/loopback-host.ts')};`,
         'const fixture = await createLoopbackDeployFixture();',
-        'const project = defineReleaseProject({',
+        'const project = boundReleaseProject({',
         '  ...fixture.config.project,',
         '  commands: {',
         '    ...fixture.config.project.commands,',
@@ -80,7 +80,7 @@ describe('a gate run stopped by a signal', () => {
         "  descendants: 'terminate-after-leader', timeoutMs: STAGE_QUERY_TIMEOUT_MS,",
         "  output: { capture: { maxBytes: STAGE_OUTPUT_MAX_BYTES }, exit: 'require-zero' },",
         '})).stdout;',
-        'await executeDirectSourceGateRun({ project, projectRoot: fixture.projectRoot, sha, plan });',
+        "await executeDirectSourceGateRun({ project, projectRoot: fixture.projectRoot, sha, plan, stateRoot: fixture.operatorStateRoot, runId: 'killed-run' });",
       ].join('\n'),
     );
 

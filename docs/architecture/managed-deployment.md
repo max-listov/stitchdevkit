@@ -4,7 +4,7 @@ description: One declaration, verified producer artifacts and exact runtime bind
 type: architecture
 status: active
 created: 2026-10-12 10:55 +07:00
-updated: 2026-12-03 03:10 +08:00
+updated: 2026-12-09 19:54 +04:00
 ---
 
 # The single managed deployment contract
@@ -25,7 +25,7 @@ of the same operation. No separate deploy engine is created for it.
 | Repository | Committed passport `repositoryId` | Project, placement or managed release |
 | Project | Explicit project attribution | The only application in the repository |
 | Application | The managed application declaration | A deployment on every node |
-| Deployment | Deployment identity and node placement | The PID and the PM2 name are not this identity |
+| Deployment | Deployment identity and node placement | The PID and the systemd unit name are not this identity |
 | Release | The exact source SHA and the listed build-input fingerprints | Serving or acceptance |
 | Artifact | Release identity, target platform/architecture/runtime and verified file digests | The producer's execution platform or a successful launch |
 | Process | Independent supervisor observation and process epoch | Desired state or acceptance derived from a discovered process |
@@ -75,22 +75,23 @@ ordinary install/build limits, even if the receiver supports artifact delivery.
 
 | Guarantee | Resource execution on Linux | Verified artifact delivery on Darwin |
 | --- | --- | --- |
-| Memory and CPU ceiling | Kernel-enforced systemd/cgroup limits when grants are present | Unavailable through PM2; no producer build is performed on the receiver |
+| Memory and CPU ceiling | Kernel-enforced systemd/cgroup limits when grants are present | Unavailable on Darwin; no producer build is performed on the receiver |
 | Tasks/process tree ceiling | `TasksMax` and the owning cgroup | No equivalent Linux kernel guarantee |
 | Build admission | Node policy and shared build slots | The producer's obligation; local feedback is not transferable enforcement |
 | Scratch ceiling | Measurement of growth and cleanup, without a filesystem quota | Owned verification scratch and cleanup, without a hard filesystem quota |
-| Runtime binding | Exact managed systemd or a declared PM2 generation | Exact declared PM2 generation with native qualification |
+| Runtime binding | Exact managed systemd unit (`createSystemdSupervisor`) or atomic static site (`createStaticSupervisor`) | Static/desktop artifact delivery only (`systemd` supervision is Linux-only) |
 
-A PM2 memory restart is a restart policy, not a hard memory ceiling. A requirement of a Linux
-resource envelope cannot be met by removing the bounds or by passing local feedback off as
-node enforcement. A Darwin source build that requires these limits still gets a
-refusal. The supported delivery model requires an independently qualified artifact
-producer and does not promise a cross-build for any application. Actual execution on
-Darwin arm64 is a separate native acceptance boundary; Linux controlled tests and cross-build
-output do not replace it.
+A requirement of a Linux resource envelope cannot be met by removing the bounds or by passing local
+feedback off as node enforcement. A Darwin source build that requires these limits still gets a
+refusal. The supported delivery model requires an independently qualified artifact producer and does
+not promise a cross-build for any application. Actual execution on Darwin arm64 is a separate native
+acceptance boundary; Linux controlled tests and cross-build output do not replace it.
 
 What a host is able to carry it says before the write. `explain` prints beside the project
-(not inside it) the `executionCapability` document (`execution-capability/v1`), and `check`
+(not inside it) the `executionCapability` document (`execution-capability/v1`) and, for a
+supervisor that moves routes through the node's traffic switch, `trafficSwitching`: what the next
+release does with the traffic and the refusal it would meet (`docs/architecture/traffic-switch.md`,
+section "Release"). `check`
 ends with the same document on one line. It contains: `host` (platform, arch,
 runtimeVersion), `supervisor`, whether the node has a declared build policy, `runtime` — what the
 supervisor holds for a running process — and two ways of getting a release: `sourceBuild` and
@@ -100,15 +101,15 @@ wall time.
 
 A resource boundary takes three values. `enforced`: the OS resource manager holds it and
 cuts the work off at the line. `watched`: the engine or the supervisor watches and acts afterwards; the
-process may exceed the number between checks (PM2 memory restart, a command deadline).
+process may exceed the number between checks (a command deadline).
 `unavailable`: on this host nobody holds it or observes it. An impossible boundary
 is named, not marked as fulfilled.
 
-| Host | `sourceBuild` | `artifactDelivery` | `runtime` under PM2 |
+| Host | `sourceBuild` | `artifactDelivery` | `runtime` under `systemd` |
 | --- | --- | --- | --- |
-| Linux with a build policy | `supported`: memory, CPU, process tree and wall time `enforced`, scratch `unavailable` | `supported` | memory `watched`, CPU and process tree `unavailable` |
+| Linux with a build policy | `supported`: memory, CPU, process tree and wall time `enforced`, scratch `unavailable` | `supported` | memory, CPU and process tree `enforced` via cgroup v2 (`MemoryMax`, `CPUQuota`, `TasksMax`) |
 | Linux without a build policy | a command with limits or a class is refused with the code `build-resource-limits-requires-node-policy` or `build-resource-class-requires-node-policy`; without them `supported` without boundaries except the deadline | `supported` | the same |
-| Darwin | a command with limits or a class, and any command of a node with a policy, are refused with the code `build-resource-enforcement-unsupported-platform`; the platform is checked before the policy | `supported` in `local` mode for PM2 with a portable build, a matching target artifact, database gates without bounds and the launcher's tools; otherwise `refused` with the code `launcher-tools-missing` naming the missing ones | PM2: memory `watched`, CPU and process tree `unavailable` |
+| Darwin | a command with limits or a class, and any command of a node with a policy, are refused with the code `build-resource-enforcement-unsupported-platform`; the platform is checked before the policy | `supported` in `local` mode for portable artifacts and launcher tools (`bash`, `shasum`, `perl`, `nohup`/`nice`); otherwise `refused` with the code `launcher-tools-missing` naming the missing ones | `systemd` supervision is Linux-only (`unavailable` on Darwin) |
 
 The launcher that accepts an artifact is a shell script, and the host is judged by its tools, not by the
 OS name. It needs bash, `sha256sum` or `shasum`, `flock` or `perl`, `systemd-run` or `nohup` with
@@ -146,7 +147,7 @@ policy refuses such a gate with limits before `migrate`, not after the database 
 
 ## How DevKit enters a host over ssh
 
-Every `ssh`, `scp` and `rsync --rsh` DevKit starts — to the release target (`project.sshHost`), to the
+Every `ssh`, `scp` and `rsync --rsh` DevKit starts — to the release target (the node alias of the deployment binding), to the
 node an epoch command asks, to the signed store a node updates from, to the node a development build is
 delivered to (`scripts/dev-delivery`) — takes its options from one builder,
 `transports/target-ssh.ts`. The executable is still the caller's (`TransportExecutables` is where a test
@@ -201,78 +202,45 @@ written, not where it is used.
 ## Roles
 
 An application of several processes declares `roles[]`: a role has its own `entrypoint`, port name
-(`portEnvironmentName`), readiness, resource budget, and under systemd its own `unit`. An empty list
-means one role described by the application's own fields. The application's single component
-owns the processes of all roles, and each role's readiness is a separate probe of the graph: a release of
-one revision checks all roles. Under systemd each unit stops within the application's
-`shutdown` budget (`TimeoutStopSec`, the section about the shutdown budget in
-`managed-application-runtime.md`). The launcher's arguments are shared by default (`runtime.args`), and
-a role that needs its own (a web front end — the `production` mode) declares `args`. Under PM2 a role
-does not declare `args`: there the supervisor starts the entrypoint itself, and such a declaration is a
-refusal.
+(`portEnvironmentName`), readiness, resource budget, and systemd `unit`. An empty list means one role
+described by the application's own fields. The application's component graph owns the processes of
+every role, and each role's readiness is a separate probe of the graph: a release of one revision
+checks all roles. Under systemd each unit stops within the application's `shutdown` budget
+(`TimeoutStopSec`, the section about the shutdown budget in `managed-application-runtime.md`). The
+launcher's arguments are shared by default (`runtime.args`), and a role that needs its own (for
+example a web front end) declares `args`.
 
 ## Singleton and recovery
 
-An application that consumes one exclusive external resource (a bot's polling session,
-a single-writer lock) declares it: `exclusive: { resource, stopExit }` on the application
-or on the role that owns it. `resource` names what two generations must not hold at
-once. `stopExit` is the stop contract: the exit codes with which the signal handler
-ends after drain. Under PM2 it is mandatory; a systemd unit sets its own
-exit policy, so `stopExit` beside it is a refusal.
+An application that consumes one exclusive external resource (a bot's polling session, a
+single-writer lock) declares `exclusive: { resource }` on the application or on the role that owns
+it (or `polls: 'telegram'` / `telegramBot(...)` in `defineApp`). `resource` names what two
+generations must not hold at once. Systemd manages signal exit and stop timeouts natively via the
+unit's `TimeoutStopSec=` and `KillMode=control-group`.
 
-The project refuses a declaration that cannot be proven: a resource without a stop contract under
-PM2, a zero-downtime handoff (it starts a generation beside the predecessor), a second
-holder of the same resource. An application of several roles declares the resource on the role
-that owns it, not on the application.
+The project refuses a declaration that cannot be proven: overlapping `zero-downtime` for an
+exclusive resource (unless the role declares `singleInstance`, which pauses incoming HTTP requests in
+the node's `devkit-switch` rather than booting a standby instance), or a second holder of the same
+resource. An application of several roles declares the resource on the role that owns it, not on the
+application.
 
-Execution is a disruptive sequential activation. PM2 performs stop, waits for drain and
-release, reads the exact stopped readback and deletes the row before starting the successor. A successful
-delete or an unchanged process name do not by themselves prove the absence of overlap.
-The fast PM2 deletion path records an unverified retirement and does not satisfy
-singleton acceptance: the stop contract forces the process through the barrier.
+For exclusive roles without `singleInstance`, execution is a disruptive sequential activation:
+systemd stops the predecessor unit (and waits for its cgroup to drain within `TimeoutStopSec`) before
+starting the successor unit. For dual-slot HTTP roles behind `devkit-switch`, `createSystemdSupervisor`
+wires overlapping standby handoff automatically; for single-instance HTTP roles (`singleInstance: true`
+or `{ maxPauseMs }`), `devkit-switch` holds incoming requests under a bounded pause while the unit
+restarts in place and lifts the pause on rollback ([`traffic-switch.md`](./traffic-switch.md)).
 
-The stop contract belongs to the predecessor. It is recorded by the retained release record
-(`.release.json`: the generation and the bytes of the outputs), and the successor cannot weaken it with its
-declaration. An exit with a code outside the contract, like a process that did not release the resource
-before `stopTimeoutMs` (SIGKILL kills it), gives a refused stop: `predecessorStop` equals
-`attempted`, `candidateStart` is `not-attempted`, and the successor does not start. Recovery
-reads exactly this boundary and requires `manual-required`: restore only the
-stopped predecessors by the captured bindings and repeat the deploy with an admitted stop
-contract. They are restored by `restoreStoppedPm2Predecessors` from `stitchdevkit/release/adapters`
-by the candidate's context and the `processActivation` evidence of the refused activation. A rollback does
-not help here: current was not switched, and a rollback to the same SHA refuses as already active.
-
-A holder the engine did not start is not replaced: first adoption requires explicit
-predecessor artifacts and state bindings, the refusal comes before any stop, and the old
-holder keeps the resource. The native PM2 fixture (`pm2-singleton-handover`) proves
-this on real PM2 with a lock file instead of a token: drain and release precede the successor's
-acquire, a restart of the same release goes through the same barrier, a bad exit and a hung
-holder give a refused stop without a successor, and a control application without a declaration
-gets an `unverified` retirement.
-
-An HTTP overlap requires the existing explicit target-binding handoff capability and independently
-verified traffic switching. A singleton consumer must not use this strategy
-with simultaneous running of generations.
-
-A custom PM2 handoff takes the CLI environment through `pm2CliEnvironment` from
-`stitchdevkit/release/adapters`: the function keeps only the caller's `PATH`, `HOME` and `PM2_HOME`,
-with a native account fallback for the supervisor home. Explicit activation keys
-are added after the cleanup: `{ ...pm2CliEnvironment(), ...activationEnvironment }`.
-Merging the result with `Bun.env` is not allowed: PM2 carries the CLI environment into the application.
-The application's own environment is set by the retained ecosystem `env`; the shared helper does not
-change this declaration and does not delete already saved PM2 keys on reload.
-
-First adoption keeps the exact previous mutable boot definition and environment.
-Subsequent releases keep immutable runtime generations. Failed readiness
-restores the proven prior generation, when the recovery policy allows it.
-A rollback incompatible with data migrations remains a typed manual-recovery refusal.
-Unavailable recovery observation stays unknown and does not count as success.
+Subsequent releases keep immutable runtime generations. Failed readiness restores the proven prior
+generation when the recovery policy allows it. A rollback incompatible with data migrations remains a
+typed manual-recovery refusal. Unavailable recovery observation stays unknown and does not count as
+success.
 
 ## The recipe through the ordinary API
 
 This is the only description of the recipe. The package README and the consumer template refer here, and
-`release/test/the-managed-deployment-recipe-runs-as-written.test.ts` executes every
-command of this section as a process on a fixture project with real PM2 in its own `PM2_HOME`.
+`release/test/the-managed-deployment-recipe-runs-as-written.test.ts` executes the
+commands of this section as processes on a fixture project with a staged systemd node.
 A command that disappears from here or from the runner turns this test red.
 
 The project keeps two things: a statically imported declaration (`scripts/release/declaration.ts`,
@@ -303,8 +271,15 @@ Before the first command:
 - The passport (`.passport.json`) declares the ports and routes or the reason there are none
   (`domain.placement.{ports,routes}.notApplicable`).
 - `entrypoint` is an executable program: the supervisor starts it as is, without an interpreter.
-- The node has an environment file, a state root `<runtimeRoot>/state`, a bare repository
-  `<runtimeRoot>/repo.git` with the project's branch, `git >= 2.36.0` (required for
+- The node has a node profile (`node-profile.json` beside its apps profile, written once from what the
+  node already does when DevKit installs a version there; `node-profile-missing` names the
+  `node-policy write` that writes the same profile on a node already current), and the profile
+  places the deployment: its root is `<appsRoot>/<project>-<deployment>-<environment>`, and its
+  environment file is the one the root's environment link already names, else
+  `<envRoot>/<project>/<environment>.env`. The declaration names none of these: `explain --node`
+  prints what the node answers.
+- The node has that environment file, a state root `<root>/state`, a bare repository
+  `<root>/repo.git` with the project's branch, `git >= 2.36.0` (required for
   `git worktree list --porcelain -z`), an initialized product release registry when
   `productRelease` is declared, and
   a build resource policy (`build-resources.json` beside the node profile): the build of a managed
@@ -324,9 +299,6 @@ On a Mac — the same commands, with what Darwin supports (verified by a run on 
   and gates with it refuse.
 - The runtime root is declared without a symlink in the path: `/private/tmp/...`, not `/tmp/...`
   (`runtime-root-not-canonical`).
-- The `apps` installation writes into the profile the path to PM2 it found in the operator's PATH
-  (`pm2Command`): the installed program looks for commands on a bounded path and will not find PM2 from
-  `~/.bun/bin` by itself.
 
 1. Look at the resolved declaration and this node's `executionCapability`.
 
@@ -340,13 +312,21 @@ On a Mac — the same commands, with what Darwin supports (verified by a run on 
    bun scripts/release/runner.ts check
    ```
 
-3. Check the runner bundle.
+3. Bind the environment to the node this machine reaches it by, once per release machine. The alias is
+   the one SSH answers to; a release machine that is also the node names the alias it reaches itself by.
+   Every command after this one asks that node for its facts through its installed `apps`.
+
+   ```bash
+   bun scripts/release/runner.ts bind production --node <ssh-alias>
+   ```
+
+4. Check the runner bundle.
 
    ```bash
    bun scripts/release/runner.ts bundle
    ```
 
-4. Check the application's SDK adoption. The command reads the installed package and the declaration, and
+5. Check the application's SDK adoption. The command reads the installed package and the declaration, and
    writes nothing. The dependencies and all declared `candidate.identityFiles` must be
    committed before deploy: it releases only a clean committed tree.
 
@@ -354,13 +334,13 @@ On a Mac — the same commands, with what Darwin supports (verified by a run on 
    bun scripts/release/runner.ts adopt
    ```
 
-5. Check the node's readiness.
+6. Check the node's readiness.
 
    ```bash
    bun scripts/release/runner.ts first-host
    ```
 
-6. Release the committed revision. A repeat on the same revision is a no-op; a new revision
+7. Release the committed revision. A repeat on the same revision is a no-op; a new revision
    is activated after the previous one's verification, and a failed verification before database changes
    returns the previous release.
 
@@ -368,24 +348,24 @@ On a Mac — the same commands, with what Darwin supports (verified by a run on 
    bun scripts/release/runner.ts deploy
    ```
 
-7. Finish an activated release if the final verification was interrupted.
+8. Finish an activated release if the final verification was interrupted.
 
    ```bash
    bun scripts/release/runner.ts deploy verify
    ```
 
-8. Return a retained release by its SHA; its own runner and configuration are used.
+9. Return a retained release by its SHA; its own runner and configuration are used.
 
    ```bash
    bun scripts/release/runner.ts deploy --rollback <retained-sha>
    ```
 
-9. Look at what runs now: the release, the process, the PID, the uptime and the incident — with one call
-   on the node.
+10. Look at what runs now: the release, the process, the PID, the uptime and the incident — with one
+    call on the node.
 
-   ```bash
-   apps status <application-id>
-   ```
+    ```bash
+    apps status <application-id>
+    ```
 
 Check the typed terminal result and the accepted manifest: a health response of an old mutable
 checkout does not prove delivery of the new release.
@@ -470,33 +450,74 @@ its shell deploys and owner declarations stay its files, and a script that ran a
 is named by doctor with a command for deletion (`consumer-adoption.md`); immutable evidence is kept. Native
 Mac qualification uses owned fixtures without live credentials.
 
-## The recipe through the declaration alone
+## The canonical declaration (`devkit.config.ts` and `devkit-release`)
 
-A project can keep nothing in `scripts/release` but its declaration (`scripts/release/declaration.ts`, or
-`scripts/release/project-config.ts`): no runner file, no release package and no second lock. The
-`devkit-release` program of the installed package generates the runner, the same one call of
-`runReleaseProjectCommand` with the declaration, at the canonical path `scripts/release/runner.ts` in
-memory. It is bundled from there, so the artifact, the release control plane (`scripts/release/**`) and the
-runner the node executes are what they are for a runner file; the commit comparison before a deploy judges
-the declaration and what it imports, and a hosted gate attests the bytes of the generated runner, not of
-`devkit-release`. `release-tree-file-missing`, the candidate identity and the release steps are those of
-the recipe above.
+The canonical layout keeps a single declaration at the repository root — `devkit.config.ts` using
+`defineApp` from `stitchdevkit/app` — with no runner file, no separate release package, and no second
+lockfile:
+
+```ts
+import { bunApi, defineApp, nextApp, prisma } from 'stitchdevkit/app';
+
+export default defineApp({
+  id: 'example-shop',
+  roles: {
+    api: bunApi({ dir: 'apps/api' }),
+    web: nextApp({ dir: 'apps/web' }),
+  },
+  migrate: prisma({ dir: 'packages/db' }),
+  gates: { lifecycle: 'lint' },
+});
+```
+
+`defineApp` derives gates (`check`, `test`, optional `gates.lifecycle`, and `gates.source`) and builds
+from `package.json`, readiness from each role's preset (`bunApi`, `nextApp`, `bunWorker`,
+`telegramBot`), ports and host roots from the node profile, HTTP routes and `availabilityMeasurement`
+from `.passport.json`, and local DEV stand roles for `devkit-dev` from `roles` and their optional
+`dev` overrides. Lower-level declarations (`scripts/release/declaration.ts` or
+`scripts/release/project-config.ts` exporting `managedApplicationRelease`, `staticSiteRelease`, or a
+canonical `releaseDeployConfig`) continue to work through the same `devkit-release` entrypoint.
+`resolveReleaseProjectModule` checks `package.json` `stitchdevkit.releaseModule` first, then
+`devkit.config.ts`, `scripts/release/project-config.ts`, `scripts/release/declaration.ts`,
+`scripts/releases/project-config.ts`, and `scripts/releases/declaration.ts`.
+
+The `devkit-release` program generates the runner — the same call of `runReleaseProjectCommand` with
+the declaration — at the canonical path `scripts/release/runner.ts` in memory. It is bundled from
+there, so the artifact, the release control plane (`scripts/release/**`), and the runner the node
+executes match a handwritten runner; the commit comparison before a deploy judges the declaration and
+what it imports, and a hosted gate attests the bytes of the generated runner, not of `devkit-release`.
+`release-tree-file-missing`, the candidate identity, and the release steps are those of the recipe
+above. To target another environment on a `devkit.config.ts` project without maintaining a second
+runner file, pass `-e <environment>` (for example `devkit-release deploy -e stage`; default
+`production`).
 
 Before the first command:
 
-- The root `package.json` depends on `stitchdevkit`, and `bun.lock` at the root is its only lock:
-  `install:boundaries` is `bun install --frozen-lockfile`, `release:check` is `devkit-release check`, and
+- **Single-boundary install (`declaration` layout):** the root `package.json` pins an exact
+  `stitchdevkit` version, `bun.lock` at the root is the only lock, `install:boundaries` is
+  `bun install --frozen-lockfile`, `release:check` is `devkit-release check`, and
   `candidate.identityFiles` names `bun.lock`.
-- The pin is verifiable: `.devkit/dependencies.json` signed by an origin this machine approves, or an exact
-  npm version. `devkit-release` runs only when the `stitchdevkit` the declaration imports is the installation
-  it runs from, at the version the project pins; otherwise it refuses before any command
-  (`release-runner-devkit-mismatch`, with the two installations or the two versions).
-- `devkit-release` refuses a project that still has `scripts/release/runner.ts` (`release-runner-file-present`:
-  that runner is the project's) and a declaration that exports `releaseDeployConfig`
-  (`release-runner-deploy-config-exported`: it names a runner file of its own).
-- A move from the first layout is one commit: the runner file, `scripts/release/package.json`, its lock and
-  its `node_modules` removed, `stitchdevkit` added to the root, and the identity without
-  `scripts/release/bun.lock`. A rollback across the move runs the retained release's own runner.
+- **Dual-install (`prepared-declaration` layout):** a monorepo that installs `stitchdevkit` at both
+  the repository root and beside its release declaration (for example `scripts/release/package.json`
+  and `scripts/release/bun.lock`) pins the exact same npm version in every boundary and sets
+  `release:check` to `bun run release:prepare && devkit-release check`. `verifyInstalledNpmRelease`
+  verifies all installed paths (`installedPaths`), and when root `devkit-release` is invoked while
+  the declaration imports `stitchdevkit` from its verified sibling installation inside the repository
+  root, `tryDelegateDualInstalledDevkitRelease` transparently delegates execution to that
+  installation's `devkit-release` (guarded against loops by `DEVKIT_RELEASE_DELEGATED=1`). Any
+  version skew, unverified or orphan `node_modules`, or symlink escape fails closed with
+  `release-runner-devkit-mismatch`.
+- **Migrating away from `scripts/release/runner.ts`:** `devkit-release` refuses a competing
+  `runner.ts` beside the declaration (`release-runner-file-present`) so two entrypoints cannot
+  diverge. `devkit consumer-update` automatically retires boilerplate `scripts/release/runner.ts`
+  wrappers and rewrites matching root `package.json` scripts to `devkit-release`
+  (`retire-boilerplate-release-runner`), while preserving custom runners with a warning;
+  `devkit-doctor` emits a non-blocking advisory warning (`declaration-layout-migration`) with a
+  tailored `devkit.config.ts` starter whenever legacy `scripts/release/` files remain. A declaration
+  without `runner.ts` that exports `releaseDeployConfig` is accepted when `runnerEntrypoint` names
+  the canonical `runner.ts` path beside the declaration (`isCanonicalGeneratedReleaseDeployConfig`);
+  any non-canonical `runnerEntrypoint` refuses with `release-runner-deploy-config-exported`.
+- A rollback across the move from a legacy runner file runs the retained release's own runner.
 
 `check` and `gate` take the node's run place themselves: run outside one, `devkit-release` runs itself
 again inside the place, and its exit code is the check's.
@@ -526,8 +547,7 @@ again inside the place, and its exit code is the check's.
    ```
 
 The other commands of the runner (`bundle`, `adopt`, `first-host`, `deploy verify`, `epoch`) are the same
-words after `devkit-release`. `release/test/a-project-moves-to-the-declaration-alone-and-back.test.ts` runs these commands as written
-on the recipe's fixture project after it moves to this layout.
+words after `devkit-release`. `release/test/a-declaration-alone-releases-through-devkit-release.test.ts` exercises this layout through `devkit-release`.
 
 ## Several environments of one application on one node
 
@@ -554,13 +574,13 @@ All commands (`explain`, `check`, `bundle`, `adopt`, `first-host`, `deploy`, `de
 ### What each environment declares separately
 
 - **The deployment identity**: its own `observation: { deploymentId, environment }` (for example, `{ deploymentId: 'primary', environment: 'production' }` and `{ deploymentId: 'primary', environment: 'stage' }`).
-- **Roots and secrets on the node**: separate `runtimeRoot`, `environmentFile`, `<runtimeRoot>/state` and `<runtimeRoot>/repo.git` (unless `repositoryRoot` is explicitly shared).
-- **Systemd**: separate `unit` names for each environment and each role; under PM2 the process names are derived automatically.
+- **Roots and secrets on the node**: the node places each environment apart by its profile — its own root `<appsRoot>/<project>-<deployment>-<environment>` with `state` and `repo.git` under it, and its own environment file `<envRoot>/<project>/<environment>.env` — and the release machine binds each environment once (`bind <environment> --node <ssh-alias>`).
+- **Systemd**: separate `unit` names for each environment and each role (derived automatically from `id`, environment, and role in `defineApp`).
 - **The passport (`.passport.json`)**: separate entries in `domain.sites[]` for each `environment` with their own domains and ports. A port reservation with `exclusive: true` is incompatible with two deployments of one project on one node (`exclusive-conflict`): for co-location on one host, `exclusive` is not enabled on the port reservation profile.
 
 ### What is isolated automatically
 
 - **The artifact directory (`artifactRoot`)**: for `scripts/release/runner.ts` `.release-artifacts` is kept, and for each additional runner its own directory `.release-artifacts/deployments/<slug>-<hash>` is derived inside the ignored `.release-artifacts` (if needed, the path can be overridden with the `artifactRoot` parameter). Cleaning the root `.release-artifacts` when the main runner builds does not delete the `deployments/` subdirectory.
-- **PM2 process names and the Wire Kit `projectId`**: for `primary`/`production` the prefix stays equal to `<applicationId>` (`<applicationId>-<role>` with several roles — without breaking changes). For other environments with `deploymentId === 'primary'` `<applicationId>-<environment>` is derived (when it exceeds 63 characters, a truncated prefix with an 8-character hash), and for non-`primary` deployments `<applicationId>-<deploymentId>-<environment>-<hash>` (within 63 characters), so different `(deploymentId, environment)` pairs do not overlap. Internal `role.id` and route target IDs do not change.
+- **Wire Kit `projectId` and systemd unit prefixes**: for `primary`/`production` the prefix stays equal to `<applicationId>` (`<applicationId>-<role>` with several roles). For other environments with `deploymentId === 'primary'` `<applicationId>-<environment>` is derived (when it exceeds 63 characters, a truncated prefix with an 8-character hash), and for non-`primary` deployments `<applicationId>-<deploymentId>-<environment>-<hash>` (within 63 characters), so different `(deploymentId, environment)` pairs do not overlap. Internal `role.id` and route target IDs do not change. Projects on `devkit.config.ts` select environments with `-e <environment>` on `devkit-release` instead of maintaining a second runner file.
 - **Locks, `current`, retained releases and the `host-apps` catalog**: each environment keeps its own `current`, retained releases and state in its `runtimeRoot`, and the catalog records and locks are separated by `(projectId, deploymentId, environment)`. A rollback of one environment (`bun scripts/release/stage-runner.ts deploy --rollback <sha>`) does not touch the processes, `current`, `state/` and catalog of the other environment.
 - **Observation through `apps`**: when two environments of one application run on a node, the short name `apps status <application-id>` returns `ambiguous-target`; a particular environment is chosen with the exact selector `apps status <project>/<deployment>/<environment>/<target>` (for example, `apps status <app>/primary/stage/<app>`).

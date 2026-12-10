@@ -3,7 +3,6 @@ import type { z } from 'zod';
 import { createStaticSupervisor } from '../../src/adapters/static.ts';
 import { computeArtifactIdentity } from '../../src/artifact/hermetic-artifact.ts';
 import type { ReleaseProbe } from '../../src/contract/adapters.ts';
-import { defineReleaseProject } from '../../src/contract/project.ts';
 import type { DeploymentRouteRoleSchema } from '../../src/contract/routing.ts';
 import type { StaticServingSchema } from '../../src/contract/static-site-contract.ts';
 import { resolveBuildInputFingerprints } from '../../src/engine/build-inputs.ts';
@@ -21,6 +20,7 @@ import {
   executedGatesFor,
   fixtureReleasePlan,
 } from '../project-fixture.ts';
+import { boundReleaseProject } from './bound-release-project.ts';
 
 /** The plan of a release whose only output is the site: no process and no database. */
 export const staticSitePlan = ComponentReleasePlanSchema.parse({
@@ -64,8 +64,9 @@ export async function staticSiteFixture(
       : {}),
     ...(input.retainedReleases ? { retainedReleases: input.retainedReleases } : {}),
   });
-  const project = defineReleaseProject({
+  const project = boundReleaseProject({
     ...fixture.project,
+    /* The node's web server serves the release: it reads past the deployment's barrier. */
     processSupervisor: createStaticSupervisor(),
     processes: [],
     /* A site of files has no database; the fixture it is made from has one. */

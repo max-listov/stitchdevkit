@@ -1,6 +1,5 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { readFile } from 'node:fs/promises';
-import { defineReleaseProject } from '../src/contract/project.ts';
 import { ReleaseVerificationSchema } from '../src/engine/evidence-schema.ts';
 import { createReleaseLayout } from '../src/engine/layout.ts';
 import { ReleaseOptionsSchema } from '../src/engine/options-schema.ts';
@@ -8,6 +7,7 @@ import { ReleaseAttemptSchema } from '../src/engine/outcome-schema.ts';
 import { runRelease } from '../src/engine/release.ts';
 import { createJsonProbe } from '../src/probes/http.ts';
 import { createTelegramProbe } from '../src/probes/telegram.ts';
+import { boundReleaseProject } from './fixtures/bound-release-project.ts';
 import { createReleaseFixture, fixtureReleasePlan } from './project-fixture.ts';
 
 const servers: Bun.Server<undefined>[] = [];
@@ -32,7 +32,7 @@ async function releaseWithReadiness(fetch: (sha: string, attempt: number) => Res
     phase: 'post-activation',
   });
   // The script follows engine attempts; unrelated wire requests cannot consume its responses.
-  const project = defineReleaseProject({
+  const project = boundReleaseProject({
     ...fixture.project,
     probes: [
       {
@@ -80,7 +80,7 @@ describe('post-activation readiness retry', () => {
       phase: 'post-activation',
       requirement: 'required',
     });
-    const project = defineReleaseProject({ ...fixture.project, probes: [probe] });
+    const project = boundReleaseProject({ ...fixture.project, probes: [probe] });
     const options = ReleaseOptionsSchema.parse({
       ...fixture.options,
       project,

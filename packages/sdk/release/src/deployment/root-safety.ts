@@ -2,7 +2,7 @@ import { realpathSync } from 'node:fs';
 import { realpath } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import path from 'node:path';
-import { lstatOrNull } from '../../../src/index.ts';
+import { lstatOrNull } from '../../../src/fs-presence.ts';
 import { resolveThroughExistingAncestor } from '../../../src/path-ancestor.ts';
 import type { ReleaseObservationIdentity } from '../contract/observation.ts';
 import { impossibleRuntimeRoot, temporaryDirectories } from '../host-apps/catalog.ts';

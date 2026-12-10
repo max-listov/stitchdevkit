@@ -283,3 +283,26 @@ describe('the missing-socket refusal says what it can see', () => {
     ).toBe(false);
   });
 });
+
+/*
+ * A node that predates node-profile/v1 is given the profile it already lives by when DevKit is
+ * installed or updated on it, so the runner on the node can read its layout from one file. The
+ * write is data migration: once, from the base the node has always issued roots under, and never
+ * over a profile the operator wrote.
+ */
+describe('installing a surface gives a node its node profile once', () => {
+  test("writes node-profile.json on a node without one and keeps the operator's own on the next install", async () => {
+    const targetRoot = await nodeRoot();
+    const nodeProfile = path.join(targetRoot, 'etc/stitchdevkit/node-profile.json');
+    await installHostApps({ packageRoot, targetRoot, nodeId: 'node-delta', buildBinary });
+    expect(JSON.parse(await readFile(nodeProfile, 'utf8'))).toEqual({
+      schema: 'node-profile/v1',
+      appsRoot: '/srv',
+      envRoot: '/etc',
+    });
+    const own = `${JSON.stringify({ schema: 'node-profile/v1', appsRoot: '/data/apps', envRoot: '/etc/apps' }, null, 2)}\n`;
+    await writeFile(nodeProfile, own);
+    await installHostApps({ packageRoot, targetRoot, nodeId: 'node-delta', buildBinary });
+    expect(await readFile(nodeProfile, 'utf8')).toBe(own);
+  }, 180_000);
+});

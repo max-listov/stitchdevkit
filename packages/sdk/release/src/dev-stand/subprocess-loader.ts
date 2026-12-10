@@ -1,5 +1,4 @@
-import { mkdtemp, realpath, rm, stat } from 'node:fs/promises';
-import os from 'node:os';
+import { realpath, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
 import { readBoundedRegularBytes } from '../../../src/bounded-file.ts';
@@ -11,22 +10,18 @@ import {
 } from '../../../src/command.ts';
 import { isMissing } from '../../../src/fs-presence.ts';
 import { nodeTargetRoot } from '../../../src/node-target-root.ts';
+import { withRunScratch } from '../../../src/run-scratch.ts';
 import {
   DevStandRefusalCodeSchema,
   DevStandRunnerRefusal,
   isForbiddenShellExecutable,
 } from './contract.ts';
-import { scanPathForExecutables } from './executable.ts';
+import { hostExecutableLookup, rankedBunCandidates } from './executable.ts';
 import { readDevStandHostDefaults } from './host-defaults.ts';
 
 const DECLARATION_LOAD_TIMEOUT_MS = 30_000;
 const DECLARATION_OUTPUT_MAX_BYTES = 2 * 1024 * 1024;
 const SUBPROCESS_STREAM_MAX_BYTES = 256 * 1024;
-const STANDARD_SHARED_BIN_DIRS: readonly string[] = [
-  '/usr/local/bin',
-  '/usr/bin',
-  '/bin',
-];
 
 const SubprocessDeclarationSuccessSchema = z.strictObject({
   ok: z.literal(true),
@@ -40,11 +35,17 @@ const SubprocessDeclarationFailureSchema = z.strictObject({
   message: z.string(),
 });
 
+type SubprocessDeclarationResult = z.infer<typeof SubprocessDeclarationResultSchema>;
+
 const SubprocessDeclarationResultSchema = z.discriminatedUnion('ok', [
   SubprocessDeclarationSuccessSchema,
   SubprocessDeclarationFailureSchema,
 ]);
 
+/**
+ * The loader program: it imports the declaration once and writes what it exported, or why it
+ * could not, to a file, because the declaration owns the subprocess's standard output.
+ */
 const DECLARATION_LOADER_SCRIPT = [
   "import { writeFileSync } from 'node:fs';",
   "import { pathToFileURL } from 'node:url';",
@@ -58,7 +59,8 @@ const DECLARATION_LOADER_SCRIPT = [
   "  const hasDefault = loaded && typeof loaded === 'object' && 'default' in loaded && loaded.default !== undefined;",
   "  const hasNamed = loaded && typeof loaded === 'object' && 'devStand' in loaded && loaded.devStand !== undefined;",
   '  const found = Boolean(hasDefault || hasNamed);',
-  '  const declaration = hasDefault ? loaded.default : hasNamed ? loaded.devStand : null;',
+  '  const rawDeclaration = hasDefault ? loaded.default : hasNamed ? loaded.devStand : null;',
+  "  const declaration = rawDeclaration && typeof rawDeclaration === 'object' && rawDeclaration.kind === 'devkit-app/v1' && rawDeclaration.roles && typeof rawDeclaration.roles === 'object' ? { ...rawDeclaration, roles: Object.fromEntries(Object.entries(rawDeclaration.roles).map(([id, role]) => { if (!role || typeof role !== 'object') return [id, role]; const { probes: _probes, ...rest } = role; return [id, rest]; })) } : rawDeclaration;",
   '  writeFileSync(outputFile, JSON.stringify({ ok: true, found, declaration }), "utf8");',
   '} catch (error) {',
   '  const refusalCode =',
@@ -69,13 +71,9 @@ const DECLARATION_LOADER_SCRIPT = [
   '  writeFileSync(outputFile, JSON.stringify({ ok: false, refusalCode, message }), "utf8");',
   '  process.exitCode = 1;',
   '}',
+  '/* The result is on disk: a handle the declaration left open (a timer, a client) must not hold the loader until its deadline. */',
+  'process.exit(process.exitCode ?? 0);',
 ].join('\n');
-
-const BUN_BINARY_NAME_PATTERN = /^bun(?:\.exe|-[0-9A-Za-z._-]+)?$/i;
-
-function isBunBinaryName(filePath: string): boolean {
-  return BUN_BINARY_NAME_PATTERN.test(path.basename(filePath));
-}
 
 async function isUsableBunExecutable(
   candidate: string,
@@ -87,7 +85,6 @@ async function isUsableBunExecutable(
     if (!info.isFile() || (info.mode & 0o111) === 0) return false;
     const resolved = await realpath(candidate);
     if (isForbiddenShellExecutable(resolved)) return false;
-    if (!isBunBinaryName(candidate) && !isBunBinaryName(resolved)) return false;
     if (selfRealPath !== null && resolved === selfRealPath) return false;
     return true;
   } catch {
@@ -97,8 +94,10 @@ async function isUsableBunExecutable(
 }
 
 /**
- * Find a working physical `bun` runtime on the host for evaluating an external repository's
- * `devkit.dev.ts` when `devkit-dev` runs from a compiled standalone binary (`/$bunfs/`).
+ * The bun that evaluates a repository's `devkit.dev.ts`: the first usable one of the list a role's
+ * `bun` is chosen from (`rankedBunCandidates`), so the declaration and its units run the same
+ * runtime. The compiled `devkit-dev` itself is never taken for bun, and a named bun that cannot
+ * run is refused by name instead of quietly replaced.
  */
 export async function resolveBunForDeclarationLoader(input: {
   bunPath?: string;
@@ -126,34 +125,28 @@ export async function resolveBunForDeclarationLoader(input: {
     // tolerates: malformed host defaults are refused by the command's own policy check, while down/logs still need bun to load the declaration.
     hostDefaults = null;
   }
-
-  const candidates: string[] = [];
-  const seen = new Set<string>();
-  const push = (candidate: string | null | undefined) => {
-    if (!candidate || seen.has(candidate)) return;
-    seen.add(candidate);
-    candidates.push(candidate);
-  };
-
-  push(input.bunPath);
-  push(hostDefaults?.bunPath);
-  for (const dir of hostDefaults?.preferredBinDirs ?? []) {
-    push(path.posix.join(dir, 'bun'));
-  }
-  for (const dir of STANDARD_SHARED_BIN_DIRS) {
-    push(path.posix.join(dir, 'bun'));
-  }
+  const bunPath = input.bunPath ?? hostDefaults?.bunPath;
   const pathEnv = input.pathEnv ?? Bun.env.PATH;
-  const fromPath =
-    input.whichAll !== undefined
-      ? input.whichAll('bun')
-      : scanPathForExecutables('bun', pathEnv);
-  for (const found of fromPath) push(found);
-  push((input.which ?? ((name: string) => Bun.which(name)))('bun'));
-  if (!selfIsCompiled) {
-    const base = path.basename(process.execPath).toLowerCase();
-    if (base === 'bun' || base === 'bun.exe') push(process.execPath);
+  const lookup = hostExecutableLookup({
+    ...(input.which !== undefined ? { which: input.which } : {}),
+    ...(input.whichAll !== undefined ? { whichAll: input.whichAll } : {}),
+    pathEnv,
+  });
+  let candidates: string[] = [];
+  try {
+    candidates = rankedBunCandidates({
+      ...(bunPath !== undefined ? { bunPath } : {}),
+      ...lookup,
+      ...(hostDefaults?.preferredBinDirs !== undefined
+        ? { preferredBinDirs: hostDefaults.preferredBinDirs }
+        : {}),
+    });
+  } catch (error) {
+    if (bunPath !== undefined) throw error;
+    // tolerates: no bun anywhere is the refusal below, which says how to provide one.
   }
+  if (selfIsCompiled)
+    candidates = candidates.filter((candidate) => candidate !== process.execPath);
 
   for (const candidate of candidates) {
     if (await isUsableBunExecutable(candidate, selfRealPath)) return candidate;
@@ -161,13 +154,76 @@ export async function resolveBunForDeclarationLoader(input: {
 
   throw new DevStandRunnerRefusal(
     'dev-stand-executable-unsafe',
-    'cannot find a bun executable to load devkit.dev.ts from the global host command; install bun on PATH, pass --bun-path, or configure bunPath in dev-stand-defaults.json',
+    bunPath !== undefined
+      ? `bun ${bunPath} cannot run devkit.dev.ts: it is not an executable file, or it is this devkit-dev`
+      : 'cannot find a bun executable to load devkit.dev.ts from the global host command; install bun on PATH, pass --bun-path, or configure bunPath in dev-stand-defaults.json',
   );
 }
 
 /**
- * Evaluate a repository's `devkit.dev.ts` inside an external `bun --no-env-file` subprocess so
- * bare package imports resolve from the repository's own `node_modules` instead of `/$bunfs/`.
+ * A dev stand name the declaration asked of the release barrel, which no longer holds them: the
+ * name, from Bun's link error, or `null` for any other failure.
+ */
+function devStandNameAskedOfTheBarrel(message: string): string | null {
+  const match =
+    /^Export named '([A-Za-z_$][\w$]*)' not found in module '[^']*[\\/]release[\\/]src[\\/]index\.[jt]s'/.exec(
+      message,
+    );
+  const name = match?.[1];
+  return name?.includes('DevStand') ? name : null;
+}
+
+/** A dev stand name the declaration imports, and the specifier that imports it as it is written. */
+interface MovedImport {
+  name: string;
+  specifier: string;
+}
+
+/**
+ * Every dev stand name the declaration imports from the release barrel, the one Bun named first.
+ * Bun's link error stops at the first missing export, so the replacement line is read from the
+ * source: one line that names them all is one edit, not one per name. Each specifier keeps its
+ * local name and whether it is a type (`renderDevStandPlan as render`, `type DevStandDeclaration`),
+ * so the line pasted as it is leaves the declaration's own names defined.
+ */
+async function devStandImportsFromTheBarrel(
+  configFile: string,
+  named: string,
+): Promise<MovedImport[]> {
+  let source: string;
+  try {
+    source = await Bun.file(configFile).text();
+  } catch {
+    // tolerates: a declaration that cannot be read again; the name Bun gave is still the answer.
+    return [{ name: named, specifier: named }];
+  }
+  const moved = new Map<string, string>();
+  for (const statement of source.matchAll(
+    /\bimport\s+(type\s+)?\{([^}]*)\}\s*from\s*['"]stitchdevkit\/release['"]/gu,
+  ))
+    for (const written of (statement[2] ?? '').split(',')) {
+      const specifier = written.trim().replace(/\s+/gu, ' ');
+      const name = specifier.replace(/^type /u, '').split(' as ')[0] ?? '';
+      if (!name.includes('DevStand') || moved.has(name)) continue;
+      const typeOnly = statement[1] !== undefined && !specifier.startsWith('type ');
+      moved.set(name, typeOnly ? `type ${specifier}` : specifier);
+    }
+  if (!moved.has(named)) moved.set(named, named);
+  const asked = moved.get(named) ?? named;
+  return [
+    { name: named, specifier: asked },
+    ...[...moved]
+      .filter(([name]) => name !== named)
+      .map(([name, specifier]) => ({ name, specifier })),
+  ];
+}
+
+/**
+ * Evaluate a repository's `devkit.dev.ts`, once, inside an external `bun --no-env-file`
+ * subprocess, so bare package imports resolve from the repository's own `node_modules` instead of
+ * `/$bunfs/`. The declaration imports `stitchdevkit/release/dev-stand`, which reaches nothing else
+ * of the release; one that still asks `stitchdevkit/release` for a dev stand name is refused with
+ * the import to write.
  */
 export async function loadDevStandModuleViaBunSubprocess(input: {
   projectRoot: string;
@@ -175,11 +231,46 @@ export async function loadDevStandModuleViaBunSubprocess(input: {
   bunExecutable: string;
   timeoutMs?: number;
 }): Promise<{ found: boolean; candidate: unknown }> {
-  const timeoutMs = input.timeoutMs ?? DECLARATION_LOAD_TIMEOUT_MS;
-  const tempDir = await mkdtemp(path.join(os.tmpdir(), 'devkit-dev-load-'));
-  const outputFile = path.join(tempDir, 'declaration.json');
+  const result = await evaluateDeclaration(input);
+  if (!result.ok) {
+    if (result.refusalCode !== null) {
+      const refusalCode = DevStandRefusalCodeSchema.safeParse(result.refusalCode);
+      if (refusalCode.success) {
+        throw new DevStandRunnerRefusal(refusalCode.data, result.message, {
+          preserveMessage: true,
+        });
+      }
+    }
+    const asked = devStandNameAskedOfTheBarrel(result.message);
+    if (asked === null)
+      throw new DevStandRunnerRefusal(
+        'dev-stand-declaration-invalid',
+        `failed to load ${input.configFile}: ${result.message}`,
+      );
+    const moved = await devStandImportsFromTheBarrel(input.configFile, asked);
+    const names = moved.map((entry) => entry.name).join(', ');
+    const specifiers = moved.map((entry) => entry.specifier).join(', ');
+    throw new DevStandRunnerRefusal(
+      'dev-stand-declaration-invalid',
+      `${input.configFile} imports ${names} from 'stitchdevkit/release', which no longer exports the dev stand declaration; import ${moved.length === 1 ? 'it' : 'them'} from 'stitchdevkit/release/dev-stand': import { ${specifiers} } from 'stitchdevkit/release/dev-stand';`,
+    );
+  }
+  return {
+    found: result.found,
+    candidate: result.found ? result.declaration : undefined,
+  };
+}
 
-  try {
+/** One evaluation of the declaration in its own `bun` process, and the result it wrote. */
+async function evaluateDeclaration(input: {
+  projectRoot: string;
+  configFile: string;
+  bunExecutable: string;
+  timeoutMs?: number;
+}): Promise<SubprocessDeclarationResult> {
+  const timeoutMs = input.timeoutMs ?? DECLARATION_LOAD_TIMEOUT_MS;
+  return withRunScratch({ prefix: 'devkit-dev-load' }, async (scratch) => {
+    const outputFile = path.join(scratch.root, 'declaration.json');
     let outcome: CommandOutcome;
     try {
       outcome = await runFiniteCommand({
@@ -247,31 +338,6 @@ export async function loadDevStandModuleViaBunSubprocess(input: {
         `failed to decode evaluated declaration for ${input.configFile}: unexpected loader payload`,
       );
     }
-
-    if (!parsed.data.ok) {
-      if (parsed.data.refusalCode !== null) {
-        const refusalCode = DevStandRefusalCodeSchema.safeParse(parsed.data.refusalCode);
-        if (refusalCode.success) {
-          throw new DevStandRunnerRefusal(refusalCode.data, parsed.data.message, {
-            preserveMessage: true,
-          });
-        }
-      }
-      throw new DevStandRunnerRefusal(
-        'dev-stand-declaration-invalid',
-        `failed to load ${input.configFile}: ${parsed.data.message}`,
-      );
-    }
-
-    return {
-      found: parsed.data.found,
-      candidate: parsed.data.found ? parsed.data.declaration : undefined,
-    };
-  } finally {
-    try {
-      await rm(tempDir, { recursive: true, force: true });
-    } catch {
-      // tolerates: best-effort cleanup of the declaration loader scratch directory.
-    }
-  }
+    return parsed.data;
+  });
 }

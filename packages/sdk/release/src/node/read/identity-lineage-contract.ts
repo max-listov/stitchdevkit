@@ -1,7 +1,6 @@
 import { z } from 'zod';
 import { Sha256HexSchema, UtcInstantSchema } from '../../../../src/wire-primitives.ts';
 import { ReleaseObservationIdentitySchema } from '../../contract/observation.ts';
-import { Pm2TemporaryProcessReadInputSchema } from './pm2-temporary-contract.ts';
 
 const NodeIdentityLineageCursorSchema = z
   .string()
@@ -15,7 +14,6 @@ export type NodeIdentityLineageReadInput = z.infer<
 >;
 export const NodeTargetsReadInputSchema = z.strictObject({
   lineage: NodeIdentityLineageReadInputSchema.optional(),
-  temporaryProcesses: Pm2TemporaryProcessReadInputSchema.optional(),
 });
 export type NodeTargetsReadInput = z.infer<typeof NodeTargetsReadInputSchema>;
 

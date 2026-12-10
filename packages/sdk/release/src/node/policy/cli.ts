@@ -25,15 +25,26 @@ import {
 } from './set-envelope.ts';
 
 const USAGE_TEXT = [
-  'usage: node-policy <show|check|write|set> [options]',
+  'usage: devkit node-policy <show|check|write|set> [options]',
   'subcommands:',
   '  show  [--to <dir>] [--layout <file>] [--json]',
-  '  check [--from <dir> | --file <file>] [--to <dir>] [--layout <file>]',
-  '  write (--from <dir> | --file <file>) [--to <dir>] [--layout <file>] [--history-dir <dir>]',
+  '  check [--from <dir> | --file <file>] [--to <dir>] [--layout <file>] [--json]',
+  '  write (--from <dir> | --file <file>) [--to <dir>] [--layout <file>] [--history-dir <dir>] [--json]',
   '  set   [--memory-mb <n>] [--concurrent-runs <n>] [--cpu-percent <n>] [--scratch-mb <n>]',
-  '        [--slice <name>] [--slice-percent <n>] [--to <dir>] [--layout <file>] [--history-dir <dir>] [--check]',
+  '        [--slice <name>] [--slice-percent <n>] [--to <dir>] [--layout <file>] [--history-dir <dir>] [--check] [--json]',
   'exit: 0 sound/written, 1 refused, 2 invalid arguments',
 ].join('\n');
+
+export const DevkitNodePolicyActionOutputSchema = z.strictObject({
+  schema: z.literal('devkit-node-policy/v1'),
+  subcommand: z.enum(['check', 'write', 'set']),
+  ok: z.boolean(),
+  exitCode: z.number().int().nonnegative(),
+  lines: z.array(z.string()),
+});
+export type DevkitNodePolicyActionOutput = z.infer<
+  typeof DevkitNodePolicyActionOutputSchema
+>;
 
 const POSITIVE_INT = z.coerce.number().int().positive();
 const SLICE_PERCENT = z.coerce.number().int().min(1).max(100);
@@ -47,8 +58,8 @@ export interface NodePolicyDefaults {
 
 export type ParsedNodePolicyCommand =
   | { kind: 'show'; request: NodePolicyShowRequest; json: boolean }
-  | { kind: 'policy'; request: NodePolicyRequest }
-  | { kind: 'set'; request: NodePolicySetRequest };
+  | { kind: 'policy'; request: NodePolicyRequest; json?: boolean }
+  | { kind: 'set'; request: NodePolicySetRequest; json?: boolean };
 
 function usageError(message: string, help = false): NodeCliUsageError {
   return new NodeCliUsageError(message, null, help);
@@ -108,12 +119,14 @@ export function parseNodePolicyArguments(
             '--to': 'string',
             '--layout': 'string',
             '--history-dir': 'string',
+            '--json': 'flag',
           }
         : {
             '--from': 'string',
             '--file': 'string',
             '--to': 'string',
             '--layout': 'string',
+            '--json': 'flag',
           };
     const options = parseFixedNodeReleaseArguments(rest, allowed, subcommand);
     const from = nodeOption(NON_EMPTY_STRING.optional(), options, '--from');
@@ -138,6 +151,7 @@ export function parseNodePolicyArguments(
           : { kind: 'in-place' };
     return {
       kind: 'policy',
+      ...(options['--json'] === true ? { json: true } : {}),
       request: {
         mode: subcommand,
         source,
@@ -162,6 +176,7 @@ export function parseNodePolicyArguments(
         '--layout': 'string',
         '--history-dir': 'string',
         '--check': 'flag',
+        '--json': 'flag',
       },
       'set',
     );
@@ -196,6 +211,7 @@ export function parseNodePolicyArguments(
     );
     return {
       kind: 'set',
+      ...(options['--json'] === true ? { json: true } : {}),
       request: {
         to: path.resolve(explicitTo ?? defaults.to),
         layout: path.resolve(explicitLayout ?? defaults.layout),
@@ -241,12 +257,40 @@ export async function runNodePolicyCli(input: {
 
   if (parsed.kind === 'set') {
     const outcome = await setRunEnvelopePolicy(parsed.request, input.deps);
-    for (const line of outcome.lines) write(`→ node policy: ${line}`);
+    if (parsed.json) {
+      write(
+        JSON.stringify(
+          DevkitNodePolicyActionOutputSchema.parse({
+            schema: 'devkit-node-policy/v1',
+            subcommand: 'set',
+            ok: outcome.exitCode === 0,
+            exitCode: outcome.exitCode,
+            lines: outcome.lines,
+          }),
+        ),
+      );
+    } else {
+      for (const line of outcome.lines) write(`→ node policy: ${line}`);
+    }
     return outcome.exitCode;
   }
 
   const outcome = await runNodePolicy(parsed.request, input.deps);
-  for (const line of outcome.lines) write(`→ node policy: ${line}`);
+  if (parsed.json) {
+    write(
+      JSON.stringify(
+        DevkitNodePolicyActionOutputSchema.parse({
+          schema: 'devkit-node-policy/v1',
+          subcommand: parsed.request.mode,
+          ok: outcome.exitCode === 0,
+          exitCode: outcome.exitCode,
+          lines: outcome.lines,
+        }),
+      ),
+    );
+  } else {
+    for (const line of outcome.lines) write(`→ node policy: ${line}`);
+  }
   return outcome.exitCode;
 }
 

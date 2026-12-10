@@ -23,6 +23,7 @@ import {
   NodeDevStandsStateSchema,
 } from './contract.ts';
 import { DevStandError } from './errors.ts';
+import { resolveOmittedStandRoles } from './unit-roles.ts';
 
 const INFRASTRUCTURE_PREFIXES: readonly string[] = ['stitchdevkit-', 'stitchwire'];
 
@@ -47,16 +48,10 @@ export function isStandPermanent(
   const units = new Set(
     (policy.permanentServices?.units ?? []).map((entry) => normalizeUnitName(entry)),
   );
-  const processes = new Set(policy.permanentServices?.processes ?? []);
   if (projects.has(stand.projectId) || projects.has(stand.id)) return true;
   for (const role of stand.roles) {
-    if (role.kind === 'systemd') {
-      if (matchesInfrastructure(role.unit) || units.has(normalizeUnitName(role.unit)))
-        return true;
-    } else if (role.kind === 'pm2') {
-      if (matchesInfrastructure(role.processName) || processes.has(role.processName))
-        return true;
-    }
+    if (matchesInfrastructure(role.unit) || units.has(normalizeUnitName(role.unit)))
+      return true;
   }
   return false;
 }
@@ -69,9 +64,26 @@ export async function devStandsPolicyFile(profileFile?: string): Promise<string>
   return path.join(path.dirname(resolvedProfile), NODE_DEV_STANDS_POLICY_FILE);
 }
 
+function collectStandsWithoutRoles(rawJson: unknown): Set<string> {
+  const omitted = new Set<string>();
+  if (typeof rawJson !== 'object' || rawJson === null) return omitted;
+  const stands = Reflect.get(rawJson, 'stands');
+  if (!Array.isArray(stands)) return omitted;
+  for (const entry of stands) {
+    if (typeof entry !== 'object' || entry === null) continue;
+    const id = Reflect.get(entry, 'id');
+    const roles = Reflect.get(entry, 'roles');
+    if (typeof id === 'string' && roles === undefined) {
+      omitted.add(id);
+    }
+  }
+  return omitted;
+}
+
 /** Reads `dev-stands.json` beside `apps-profile.json`. Absent -> `null`; malformed/unreadable -> fail-closed error. */
 export async function readNodeDevStandsPolicy(
   profileFile?: string,
+  options: { systemdUnitDir?: string | null } = {},
 ): Promise<NodeDevStandsPolicy | null> {
   const file = await devStandsPolicyFile(profileFile);
   const raw = await readFile(file, 'utf8').catch((error: unknown) => {
@@ -81,7 +93,8 @@ export async function readNodeDevStandsPolicy(
     });
   });
   if (raw === null) return null;
-  const parsed = NodeDevStandsPolicySchema.safeParse(parseJsonOrNull(raw));
+  const rawJson = parseJsonOrNull(raw);
+  const parsed = NodeDevStandsPolicySchema.safeParse(rawJson);
   if (!parsed.success) {
     throw new DevStandError(
       'policy-unreadable',
@@ -90,7 +103,13 @@ export async function readNodeDevStandsPolicy(
         .join('; ')}`,
     );
   }
-  return parsed.data;
+  const omittedRolesStandIds = collectStandsWithoutRoles(rawJson);
+  const stands = await resolveOmittedStandRoles({
+    stands: parsed.data.stands,
+    omittedRolesStandIds,
+    systemdUnitDir: options.systemdUnitDir,
+  });
+  return { ...parsed.data, stands };
 }
 
 /** Resolves the state root used for dev-stands state and locks. */

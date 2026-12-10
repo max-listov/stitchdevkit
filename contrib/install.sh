@@ -42,10 +42,7 @@ Host-apps bootstrap options (require --bootstrap-host-apps):
   --bootstrap-host-apps                 Run devkit-apps-install immediately after verified extraction
   --node-id <id>                        Stable node identity for apps-profile.json
   --environment <env>                   Node environment (e.g. production, development)
-  --profile <systemd|pm2>               Primary supervisor mode for this node
-  --adapters <list>                     Comma-separated adapters (systemd, pm2)
-  --pm2-command <abs-path>              Absolute path to the node PM2 binary
-  --observed-pm2-scope <abs-path[:uid]> PM2_HOME scope to observe (repeatable, max 8)
+  --profile <systemd|launchd>           Primary supervisor mode for this node
   --github-releases <owner/repo>        Override github-releases update source (defaults to --repo)
   --target-root <abs-path>              Stage host-apps installation under a custom absolute root
 EOF
@@ -70,13 +67,8 @@ BOOTSTRAP_HAS_OPTION=0
 BOOTSTRAP_NODE_ID=""
 BOOTSTRAP_ENVIRONMENT=""
 BOOTSTRAP_PROFILE=""
-BOOTSTRAP_ADAPTERS=""
-BOOTSTRAP_PM2_COMMAND=""
 BOOTSTRAP_TARGET_ROOT=""
 BOOTSTRAP_GITHUB_RELEASES=""
-BOOTSTRAP_OBSERVED_PM2_SCOPES=""
-NL='
-'
 
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -162,21 +154,14 @@ while [ "$#" -gt 0 ]; do
     --profile)
       [ "$#" -ge 2 ] || { echo "error: --profile requires a value" >&2; exit 2; }
       [ -n "$2" ] || { echo "error: --profile must not be empty" >&2; exit 2; }
+      case "$2" in
+        systemd|launchd) ;;
+        *)
+          echo "error: unsupported --profile '$2'; supported values: systemd, launchd" >&2
+          exit 2
+          ;;
+      esac
       BOOTSTRAP_PROFILE="$2"
-      BOOTSTRAP_HAS_OPTION=1
-      shift 2
-      ;;
-    --adapters)
-      [ "$#" -ge 2 ] || { echo "error: --adapters requires a value" >&2; exit 2; }
-      [ -n "$2" ] || { echo "error: --adapters must not be empty" >&2; exit 2; }
-      BOOTSTRAP_ADAPTERS="$2"
-      BOOTSTRAP_HAS_OPTION=1
-      shift 2
-      ;;
-    --pm2-command)
-      [ "$#" -ge 2 ] || { echo "error: --pm2-command requires a value" >&2; exit 2; }
-      [ -n "$2" ] || { echo "error: --pm2-command must not be empty" >&2; exit 2; }
-      BOOTSTRAP_PM2_COMMAND="$2"
       BOOTSTRAP_HAS_OPTION=1
       shift 2
       ;;
@@ -194,25 +179,9 @@ while [ "$#" -gt 0 ]; do
       BOOTSTRAP_HAS_OPTION=1
       shift 2
       ;;
-    --observed-pm2-scope)
-      [ "$#" -ge 2 ] || { echo "error: --observed-pm2-scope requires a value" >&2; exit 2; }
-      if [ -z "$2" ]; then
-        echo "error: --observed-pm2-scope must not be empty" >&2
-        exit 2
-      fi
-      case "$2" in
-        *"$NL"*)
-          echo "error: --observed-pm2-scope must not contain newlines" >&2
-          exit 2
-          ;;
-      esac
-      if [ -z "$BOOTSTRAP_OBSERVED_PM2_SCOPES" ]; then
-        BOOTSTRAP_OBSERVED_PM2_SCOPES="$2"
-      else
-        BOOTSTRAP_OBSERVED_PM2_SCOPES="${BOOTSTRAP_OBSERVED_PM2_SCOPES}${NL}$2"
-      fi
-      BOOTSTRAP_HAS_OPTION=1
-      shift 2
+    --adapters|--pm2-command|--observed-pm2-scope)
+      echo "error: $1 was removed; configure systemd or launchd via --profile" >&2
+      exit 2
       ;;
     -h|--help)
       usage
@@ -1085,7 +1054,7 @@ if [ -n "$PREVIOUS_VERSION" ] \
           if cmp -s "$_check_shim" "$SHIM_PATH" 2>/dev/null; then
             _bootstrap_fast_ok=1
             if [ "$BOOTSTRAP_HOST_APPS" -eq 1 ]; then
-              _cur_apps_rel="$(read_package_field "$PREFIX/package/package.json" "bin.devkit-apps-install")"
+              _cur_apps_rel="$(read_package_field "$PREFIX/package/package.json" "entrypoints.apps-install")"
               if [ -z "$_cur_apps_rel" ]; then
                 _cur_apps_rel="release/src/host-apps/install-cli.js"
               fi
@@ -1203,12 +1172,12 @@ else
 fi
 
 if [ "$BOOTSTRAP_HOST_APPS" -eq 1 ]; then
-  _apps_bin_rel="$(read_package_field "$PREFIX/package/package.json" "bin.devkit-apps-install")"
+  _apps_bin_rel="$(read_package_field "$PREFIX/package/package.json" "entrypoints.apps-install")"
   if [ -z "$_apps_bin_rel" ]; then
     _apps_bin_rel="release/src/host-apps/install-cli.js"
   fi
   if ! is_safe_rel_path "$_apps_bin_rel"; then
-    echo "error: installed package declares unsafe bin.devkit-apps-install path: $_apps_bin_rel" >&2
+    echo "error: installed package declares unsafe entrypoints.apps-install path: $_apps_bin_rel" >&2
     exit 1
   fi
   _apps_entry="$PREFIX/package/${_apps_bin_rel#./}"
@@ -1232,32 +1201,8 @@ if [ "$BOOTSTRAP_HOST_APPS" -eq 1 ]; then
   if [ -n "$BOOTSTRAP_PROFILE" ]; then
     set -- "$@" --profile "$BOOTSTRAP_PROFILE"
   fi
-  if [ -n "$BOOTSTRAP_ADAPTERS" ]; then
-    set -- "$@" --adapters "$BOOTSTRAP_ADAPTERS"
-  fi
-  if [ -n "$BOOTSTRAP_PM2_COMMAND" ]; then
-    set -- "$@" --pm2-command "$BOOTSTRAP_PM2_COMMAND"
-  fi
   if [ -n "$BOOTSTRAP_TARGET_ROOT" ]; then
     set -- "$@" --target-root "$BOOTSTRAP_TARGET_ROOT"
-  fi
-  if [ -n "$BOOTSTRAP_OBSERVED_PM2_SCOPES" ]; then
-    _remaining="$BOOTSTRAP_OBSERVED_PM2_SCOPES"
-    while [ -n "$_remaining" ]; do
-      case "$_remaining" in
-        *"$NL"*)
-          _scope="${_remaining%%"$NL"*}"
-          _remaining="${_remaining#*"$NL"}"
-          ;;
-        *)
-          _scope="$_remaining"
-          _remaining=""
-          ;;
-      esac
-      if [ -n "$_scope" ]; then
-        set -- "$@" --observed-pm2-scope "$_scope"
-      fi
-    done
   fi
   if [ "$JSON_OUTPUT" -eq 1 ]; then
     if ! bun --no-env-file "$@" >"$WORKDIR/bootstrap-stdout.json"; then

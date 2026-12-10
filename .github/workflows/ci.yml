@@ -23,8 +23,6 @@ jobs:
         with:
           bun-version: 1.4.5
       - run: bun install --frozen-lockfile
-      - name: Install the native recipe supervisor
-        run: bun install --global pm2@7.1.0
       - name: Typecheck and lint in parallel
         run: |
           bun run check &
@@ -35,4 +33,10 @@ jobs:
           wait "$pid_check" || status=$?
           wait "$pid_lint" || status=$?
           exit "$status"
+      # The switch's Go module on the toolchain the repository pins, fetched and verified by the
+      # same script the node gate and the release assets use; the race detector takes the runner's gcc.
+      - name: Check and cross-build the traffic switch
+        run: |
+          bun run traffic-switch:check
+          bun scripts/traffic-switch.ts build --version ci --out "$RUNNER_TEMP/traffic-switch" --arch amd64,arm64
       - run: bun run release:smoke

@@ -45,7 +45,6 @@ export interface EpochSubject {
   runtimeRoot: string;
   releaseSha: string;
   activatedAt: string;
-  pm2Targets: { id: string; processName: string }[];
   /** `logRelativePath` is relative to `<runtimeRoot>/state`; `null` when the unit logs to the journal. */
   systemdTargets: { id: string; unit: string; logRelativePath: string | null }[];
   /** Targets whose logs this layer does not read, named so their absence is visible. */
@@ -97,7 +96,6 @@ export async function resolveEpochSubject(input: {
     runtimeRoot,
     releaseSha: entry.releaseSha,
     activatedAt: entry.activatedAt,
-    pm2Targets: [],
     systemdTargets: [],
     unreadTargets: [],
     routes: manifest.routes.map((route) => ({
@@ -107,9 +105,7 @@ export async function resolveEpochSubject(input: {
     })),
   };
   for (const target of manifest.targets) {
-    if (target.kind === 'pm2') {
-      subject.pm2Targets.push({ id: target.id, processName: target.processName });
-    } else if (target.kind === 'systemd') {
+    if (target.kind === 'systemd') {
       const log = target.operator?.log;
       subject.systemdTargets.push({
         id: target.id,

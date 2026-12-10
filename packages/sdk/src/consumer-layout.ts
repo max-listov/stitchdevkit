@@ -28,10 +28,17 @@ const CANONICAL_RELEASE_SCRIPTS: readonly string[] = [
 /** The check of a project whose release tooling is a package of its own with its runner file. */
 const CANONICAL_RELEASE_CHECK = `bun run release:prepare && bun ${RELEASE_RUNNER_PATH} check`;
 /** The check of a project that keeps only its declaration: DevKit generates the runner. */
-const DECLARATION_RELEASE_CHECK = 'devkit-release check';
-/** The check of a dual-install project that installs its release boundary before delegating to `devkit-release`. */
-const PREPARED_DECLARATION_RELEASE_CHECK =
-  'bun run release:prepare && devkit-release check';
+const DECLARATION_RELEASE_CHECK = 'devkit check';
+const DECLARATION_RELEASE_CHECKS: ReadonlySet<string> = new Set([
+  DECLARATION_RELEASE_CHECK,
+  'devkit release check',
+]);
+/** The check of a dual-install project that installs its release boundary before delegating to `devkit`. */
+const PREPARED_DECLARATION_RELEASE_CHECK = 'bun run release:prepare && devkit check';
+const PREPARED_DECLARATION_RELEASE_CHECKS: ReadonlySet<string> = new Set([
+  PREPARED_DECLARATION_RELEASE_CHECK,
+  'bun run release:prepare && devkit release check',
+]);
 
 const ReleaseEngineLayoutSchema = z.object({
   state: z.enum(['absent', 'adopted', 'partial']),
@@ -73,9 +80,9 @@ export async function classifyReleaseEngineLayout(input: {
       ? 'missing'
       : check === CANONICAL_RELEASE_CHECK
         ? 'canonical'
-        : check === DECLARATION_RELEASE_CHECK
+        : DECLARATION_RELEASE_CHECKS.has(check)
           ? 'declaration'
-          : check === PREPARED_DECLARATION_RELEASE_CHECK
+          : PREPARED_DECLARATION_RELEASE_CHECKS.has(check)
             ? 'prepared-declaration'
             : 'custom';
   const hasReleasePrepare = Boolean(input.rootScripts['release:prepare']);
@@ -96,14 +103,17 @@ export async function classifyReleaseEngineLayout(input: {
   const existingRunnerPath = hasDefaultRunner
     ? RELEASE_RUNNER_PATH
     : declarationRunnerPath;
-  const declarationPackagePath = path.posix.join(declarationDir, 'package.json');
-  const hasReleasePackage =
-    declarationDir !== '.' &&
-    (await Bun.file(path.join(input.consumerRoot, declarationPackagePath)).exists());
+  const declarationPackagePath =
+    declarationDir !== '.'
+      ? path.posix.join(declarationDir, 'package.json')
+      : 'scripts/release/package.json';
+  const hasReleasePackage = await Bun.file(
+    path.join(input.consumerRoot, declarationPackagePath),
+  ).exists();
   const hasAnyMarker =
     releaseCheck !== 'missing' || hasReleasePrepare || hasCanonicalRunner;
   const declarationRequirement =
-    'scripts/release(s)/project-config.ts, scripts/release(s)/declaration.ts, or package.json stitchdevkit.releaseModule';
+    'devkit.config.ts, scripts/release(s)/project-config.ts, scripts/release(s)/declaration.ts, or package.json stitchdevkit.releaseModule';
   const missingPrerequisites =
     releaseCheck === 'declaration'
       ? [

@@ -2,10 +2,10 @@ import { z } from 'zod';
 import { Sha256HexSchema } from '../../../src/index.ts';
 import { TargetBindingStrategySchema } from '../../../src/release-availability.ts';
 import { BuildDataFingerprintIdSchema } from '../build/build-data.ts';
+import { KebabIdentifierSchema } from '../contract/primitives.ts';
 import { ComponentSelectionSchema } from './component-selection.ts';
 import { ServingCompositionSchema } from './serving-composition.ts';
 
-const IdentifierSchema = z.string().regex(/^[a-z0-9-]+$/);
 const OutputPathSchema = z
   .string()
   .min(1)
@@ -43,7 +43,7 @@ const CanonicalOutputArraySchema = z
   });
 
 const OrderedIdentifierArraySchema = z
-  .array(IdentifierSchema)
+  .array(KebabIdentifierSchema)
   .superRefine((values, context) => {
     if (new Set(values).size !== values.length) {
       context.addIssue({
@@ -78,13 +78,16 @@ export const ComponentReleasePlanSchema = z
     reusedOutputs: CanonicalOutputArraySchema,
     processes: CanonicalStringArraySchema,
     disabledProcesses: CanonicalStringArraySchema.optional(),
-    processOutputs: z.record(IdentifierSchema, CanonicalOutputArraySchema),
+    processOutputs: z.record(KebabIdentifierSchema, CanonicalOutputArraySchema),
     probes: CanonicalStringArraySchema,
     databaseImpact: z.boolean(),
     targetBindingStrategy: TargetBindingStrategySchema.default('disruptive'),
     buildInputProviderIds: CanonicalStringArraySchema.optional(),
     buildInputFingerprints: z
-      .record(z.union([IdentifierSchema, BuildDataFingerprintIdSchema]), Sha256HexSchema)
+      .record(
+        z.union([KebabIdentifierSchema, BuildDataFingerprintIdSchema]),
+        Sha256HexSchema,
+      )
       .optional(),
     contentActions: CanonicalStringArraySchema.optional(),
     contentOverwriteScopes: CanonicalStringArraySchema.optional(),

@@ -32,7 +32,7 @@ const HOST_APP_ROW_METRIC_FIELDS: readonly (keyof HostAppRow)[] = [
   'metricEvidence',
 ];
 
-const HostAppsConditionalReadBaseSchema = z.object({
+export const HostAppsConditionalReadBaseSchema = z.object({
   schema: z.literal('host-apps-conditional-read/v1'),
   revision: Sha256HexSchema,
   observedAt: UtcInstantSchema,
@@ -40,7 +40,7 @@ const HostAppsConditionalReadBaseSchema = z.object({
 
 /**
  * The opt-in conditional answer. The ordinary read keeps its exact
- * `host-apps-snapshot/v2` shape; only a caller that sends `knownRevision`
+ * snapshot shape; only a caller that sends `knownRevision`
  * receives this envelope. A `full` answer carries the whole snapshot, metrics
  * included, so a caller that wants the live figures asks with `null`.
  */

@@ -18,7 +18,7 @@ import {
   inspectStaticSiteHost,
   type SiteRouteSurface,
 } from '../src/static-site/static-site-host-readiness.ts';
-import { defineStaticSiteRelease } from '../src/static-site/static-site-release.ts';
+import { boundStaticSiteRelease } from './fixtures/bound-release-project.ts';
 
 const tempRoot = temporaryRoots();
 const identity: ReleaseObservationIdentity = {
@@ -236,7 +236,7 @@ test('a relative include and dhparam are read where the node keeps its configura
 });
 
 function site(runtimeRoot: string, logging: boolean) {
-  return defineStaticSiteRelease({
+  return boundStaticSiteRelease({
     site: {
       id: 'landing',
       inputs: ['src/**'],
@@ -261,7 +261,11 @@ function site(runtimeRoot: string, logging: boolean) {
       },
       verification: { domain: 'landing.invalid', pages: ['/'] },
     },
-    project: { branch: 'main', sshHost: 'node.invalid', runtimeRoot },
+    project: {
+      branch: 'main',
+      sshHost: 'node.invalid',
+      runtimeRoot,
+    },
   });
 }
 

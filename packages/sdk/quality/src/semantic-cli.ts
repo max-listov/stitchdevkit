@@ -2,6 +2,7 @@
 
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import type { ProcessEnvironment } from './cli-context.ts';
 import { runSemanticCli } from './cli-run.ts';
 
 /*
@@ -9,12 +10,25 @@ import { runSemanticCli } from './cli-run.ts';
  * file only gives them the process: its arguments, its directory, its environment and its two streams, and
  * ends it with the code they return.
  */
-process.exit(
-  await runSemanticCli(process.argv.slice(2), {
-    cwd: process.cwd(),
+/** Run `devkit quality` and return the process exit code. */
+export async function runQualityCli(
+  args: readonly string[],
+  output?: {
+    cwd?: string;
+    environment?: ProcessEnvironment;
+    out?: (line: string) => void;
+    err?: (line: string) => void;
+  },
+): Promise<number> {
+  return runSemanticCli(args, {
+    cwd: output?.cwd ?? process.cwd(),
     packageRoot: resolve(dirname(fileURLToPath(import.meta.url)), '..'),
-    environment: Bun.env,
-    out: (line) => console.log(line),
-    err: (line) => console.error(line),
-  }),
-);
+    environment: output?.environment ?? Bun.env,
+    out: output?.out ?? ((line) => console.log(line)),
+    err: output?.err ?? ((line) => console.error(line)),
+  });
+}
+
+if (import.meta.main) {
+  process.exit(await runQualityCli(process.argv.slice(2)));
+}

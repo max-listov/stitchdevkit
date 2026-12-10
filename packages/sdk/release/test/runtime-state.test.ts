@@ -17,11 +17,11 @@ import {
 } from '../../../../test/fixtures/native-required.ts';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { mkdirExactMode, writeFileExactMode } from '../../src/index.ts';
-import { createSystemdSupervisor } from '../src/adapters/systemd.ts';
-import { defineReleaseProject } from '../src/contract/project.ts';
 import { hashOutputTrees } from '../src/engine/candidate.ts';
 import { materializeRuntimeState } from '../src/engine/runtime-state.ts';
 import { resolvePosixOwner } from '../src/system/os-identity.ts';
+import { boundReleaseProject } from './fixtures/bound-release-project.ts';
+import { createSystemdRuntimeStateProject } from './fixtures/systemd-runtime-state-project.ts';
 import { createReleaseFixture } from './project-fixture.ts';
 
 const tempRoot = temporaryRoots();
@@ -46,7 +46,7 @@ async function createRuntimeStateFixture() {
     'build-time',
   );
   await writeFile(path.join(releaseRoot, output, 'server.js'), 'immutable');
-  const project = defineReleaseProject({
+  const project = boundReleaseProject({
     ...fixture.project,
     processes: [
       {
@@ -59,66 +59,6 @@ async function createRuntimeStateFixture() {
     ],
   });
   return { project, releaseRoot, runtimeStateRoot, output, runtimeStatePath };
-}
-
-async function createSystemdRuntimeStateProject(input: {
-  fixture: Awaited<ReturnType<typeof createReleaseFixture>>;
-  output: string;
-  runtimeStatePaths: string[];
-  user: string;
-  group: string;
-}) {
-  const fixtureProcess = input.fixture.project.processes.at(0);
-  if (!fixtureProcess) throw new Error('Fixture process is required');
-  return defineReleaseProject({
-    ...input.fixture.project,
-    observation: { enabled: true, deploymentId: 'primary', environment: 'production' },
-    runtimeErrorSignals: { errorLog: [], combinedLog: ['\\bReferenceError\\b'] },
-    processSupervisor: createSystemdSupervisor({
-      processes: {
-        [fixtureProcess.name]: {
-          unit: 'fixture-web.service',
-          boot: {
-            launcher: '/usr/bin/bun',
-            user: input.user,
-            group: input.group,
-            probe: { kind: 'application-state', timeoutMs: 5_000 },
-          },
-        },
-      },
-    }),
-    runtimeManifest: {
-      policy: {
-        mode: 'production',
-        dev: false,
-        watch: false,
-        hmr: false,
-        build: false,
-        typecheck: false,
-      },
-      targets: [
-        {
-          id: fixtureProcess.name,
-          kind: 'systemd',
-          unit: 'fixture-web.service',
-          lifecycle: 'continuous',
-          criticality: 'critical',
-          probes: [],
-          resourceBudget: { memoryMb: 256, cpuPercent: 50 },
-        },
-      ],
-      routes: [],
-    },
-    processes: [
-      {
-        ...fixtureProcess,
-        cwd: 'packages/frontend',
-        executable: `${input.output}/server.js`,
-        outputs: [input.output],
-        runtimeStatePaths: input.runtimeStatePaths,
-      },
-    ],
-  });
 }
 
 describe('runtime-writable output state', () => {
@@ -245,7 +185,7 @@ describe('runtime-writable output state', () => {
     const fixtureProcess = fixture.project.processes.at(0);
     if (!fixtureProcess) throw new Error('Fixture process is required');
     expect(() =>
-      defineReleaseProject({
+      boundReleaseProject({
         ...fixture.project,
         processes: [
           {
@@ -262,7 +202,7 @@ describe('runtime-writable output state', () => {
     const fixtureProcess = fixture.project.processes.at(0);
     if (!fixtureProcess) throw new Error('Fixture process is required');
     expect(() =>
-      defineReleaseProject({
+      boundReleaseProject({
         ...fixture.project,
         processes: [
           {
@@ -276,7 +216,7 @@ describe('runtime-writable output state', () => {
     ).toThrow('runtime state');
   });
 
-  test('sets traverse-only 0751 intermediate dirs and chowns statePath for non-root systemd units', async () => {
+  test('admits only the unit group through the state chain and chowns statePath for non-root systemd units', async () => {
     const fixture = await createReleaseFixture();
     const fixtureProcess = fixture.project.processes.at(0);
     if (!fixtureProcess) throw new Error('Fixture process is required');
@@ -288,7 +228,9 @@ describe('runtime-writable output state', () => {
     const imageCache = `${output}/cache/images`;
     const routeCache = `${output}/server/route-cache`;
     await mkdir(path.join(releaseRoot, imageCache), { recursive: true });
-    await mkdir(path.join(releaseRoot, routeCache), { recursive: true });
+    /* The build left `.next/cache` and no `.next/server`: the engine makes the second. */
+    const buildCacheMode =
+      (await stat(path.join(releaseRoot, output, 'cache'))).mode & 0o777;
     await writeFile(path.join(releaseRoot, output, 'server.js'), 'immutable');
 
     /* Pre-create state/runtime at 0750 and an existing systemd env file at 0600. */
@@ -333,14 +275,28 @@ describe('runtime-writable output state', () => {
     expect(resolvedOwners).toEqual([{ user: 'appuser', group: 'appgroup' }]);
     const expectedImagePath = path.join(runtimeStateRoot, imageCache);
     const expectedRoutePath = path.join(runtimeStateRoot, routeCache);
-    expect(chowned).toEqual([
+    /* The state paths are the unit's; the release's directories above them keep their owner and take its group. */
+    const owner = (await stat(stateRoot)).uid;
+    expect(chowned.filter((entry) => entry.uid === 1001)).toEqual([
       { targetPath: expectedImagePath, uid: 1001, gid: 1002 },
       { targetPath: expectedRoutePath, uid: 1001, gid: 1002 },
     ]);
+    const chainChowns = chowned.filter((entry) => entry.uid !== 1001);
+    expect(chainChowns.every((entry) => entry.uid === owner && entry.gid === 1002)).toBe(
+      true,
+    );
+
+    /*
+     * The directories every release shares are the deployment's barrier: a prepare makes the
+     * missing ones closed and changes none it finds, whose group is given at activation
+     * (`adoptDeploymentAccess`), so a release being prepared cannot take them from one that serves.
+     */
+    expect((await stat(runtimeDir)).mode & 0o777).toBe(0o750);
+    expect((await stat(path.join(runtimeDir, 'releases'))).mode & 0o777).toBe(0o710);
+    for (const shared of [stateRoot, runtimeDir, path.join(runtimeDir, 'releases')])
+      expect(chainChowns.map((entry) => entry.targetPath)).not.toContain(shared);
 
     const intermediatePaths = [
-      runtimeDir,
-      path.join(runtimeDir, 'releases'),
       runtimeStateRoot,
       path.join(runtimeStateRoot, 'packages'),
       path.join(runtimeStateRoot, 'packages', 'frontend'),
@@ -349,12 +305,20 @@ describe('runtime-writable output state', () => {
       path.join(runtimeStateRoot, output, 'server'),
     ];
     for (const dir of intermediatePaths) {
-      expect((await stat(dir)).mode & 0o777).toBe(0o751);
+      expect((await stat(dir)).mode & 0o777).toBe(0o710);
+      expect(chainChowns.map((entry) => entry.targetPath)).toContain(dir);
     }
     expect((await stat(expectedImagePath)).mode & 0o777).toBe(0o750);
     expect((await stat(expectedRoutePath)).mode & 0o777).toBe(0o750);
     /* Private systemd environment files under state/runtime/systemd keep 0600 untouched. */
     expect((await stat(envFile)).mode & 0o777).toBe(0o600);
+    /* The release side of a link: the release tree's mode whatever the umask, the build's own kept. */
+    expect((await stat(path.join(releaseRoot, output, 'server'))).mode & 0o777).toBe(
+      0o755,
+    );
+    expect((await stat(path.join(releaseRoot, output, 'cache'))).mode & 0o777).toBe(
+      buildCacheMode,
+    );
   });
 
   test('skips systemd owner chown when unprivileged or when boot.user is root', async () => {

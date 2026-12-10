@@ -1,4 +1,5 @@
 import { ambientEnvironmentWith, type runFiniteCommand } from '../../../../src/index.ts';
+import { startSystemdUnit } from '../../adapters/systemd-unit-start.ts';
 import type { RuntimeTarget } from '../../contract/runtime-owner.ts';
 import { parseProperties, scalarProperty } from '../../foreign-text/systemctl.ts';
 import { hostOutputText, RUNTIME_HOST_OUTPUT_MAX_BYTES } from '../logs/host-output.ts';
@@ -22,6 +23,18 @@ import { withPackageOwners } from './systemd-ownership.ts';
 type SystemdTarget = Extract<RuntimeTarget, { kind: 'systemd' }>;
 
 const FILE_STANDARD_OUTPUT_MODES = new Set(['append', 'file', 'truncate']);
+/**
+ * The `StandardOutput=` values whose lines reach the unit's journal: `kmsg` writes to the kernel
+ * log "in addition to the journal" (systemd.exec(5)). Every other value sends them somewhere
+ * `journalctl -u` does not read (`null`, `tty`, `socket`, `fd:`, `inherit`), so an empty journal
+ * there says nothing about the process and is refused, not shown.
+ */
+const JOURNAL_STANDARD_OUTPUT_MODES = new Set([
+  'journal',
+  'journal+console',
+  'kmsg',
+  'kmsg+console',
+]);
 const STANDARD_OUTPUT_FILE_PREFIXES: readonly string[] = [
   'append:',
   'file:',
@@ -151,7 +164,12 @@ async function resolveStandardOutputTarget(input: {
   signal: AbortSignal;
 }): Promise<StandardOutputResolution> {
   const value = input.standardOutput;
-  if (!value) return { kind: 'journal' };
+  if (!value)
+    return {
+      kind: 'unsupported',
+      reason:
+        'systemd did not report the unit StandardOutput; where its lines go is unknown',
+    };
   if (STANDARD_OUTPUT_FILE_PREFIXES.some((prefix) => value.startsWith(prefix))) {
     const inlinePath = parseInlineStandardOutputFilePath(value);
     if (inlinePath !== null) return { kind: 'file', path: inlinePath };
@@ -160,7 +178,12 @@ async function resolveStandardOutputTarget(input: {
       reason: `systemd unit StandardOutput=${value} does not specify an absolute log file path`,
     };
   }
-  if (!FILE_STANDARD_OUTPUT_MODES.has(value)) return { kind: 'journal' };
+  if (JOURNAL_STANDARD_OUTPUT_MODES.has(value)) return { kind: 'journal' };
+  if (!FILE_STANDARD_OUTPUT_MODES.has(value))
+    return {
+      kind: 'unsupported',
+      reason: `systemd unit StandardOutput=${value} does not write to the journal or a file DevKit can read`,
+    };
   const cat = await input.command({
     argv: [input.systemctl, ...input.domainArgs, 'cat', input.unit, '--no-pager'],
     environment: ambientEnvironmentWith({ LC_ALL: 'C', TZ: 'UTC' }),
@@ -195,8 +218,6 @@ export function createSystemdRuntimeAdapter(input: {
   journalctl?: string;
   /** Which package installed a unit file; absent on a node without a package database. */
   packageOwner?: PlatformPackageOwner;
-  /** The PM2 homes this node enumerates, so their `pm2 startup` unit is recognised. */
-  pm2Homes?: readonly string[];
 }): RuntimeTargetAdapter<SystemdTarget> {
   const args = (target: SystemdTarget, tail: string[]) => [
     ...(target.domain === 'system'
@@ -261,7 +282,6 @@ export function createSystemdRuntimeAdapter(input: {
         command: input.command,
         ...(input.systemctl ? { systemctl: input.systemctl } : {}),
         owner: input.packageOwner,
-        ...(input.pm2Homes ? { pm2Homes: input.pm2Homes } : {}),
         targets,
         signal,
       }),
@@ -332,10 +352,8 @@ export function createSystemdRuntimeAdapter(input: {
    *
    * One channel, not two: journald records a unit's stdout and stderr interleaved
    * and distinguishes them by priority rather than by stream, so offering `out` and
-   * `err` would mean inventing a split systemd does not make. The refusal of an
-   * invented `combined` on pm2 and the offer of a real one here are the same rule
-   * read from opposite ends — the node says what the source is, not what a panel
-   * would find convenient.
+   * `err` would mean inventing a split systemd does not make — the node says what
+   * the source is, not what a panel would find convenient.
    */
   const readLog: RuntimeTargetAdapter<SystemdTarget>['readLog'] = async (request) => {
     if (request.stream !== 'combined') {
@@ -429,19 +447,26 @@ export function createSystemdRuntimeAdapter(input: {
     readLog,
     observe,
     listObserved,
-    start: async (target, signal) =>
-      assertRuntimeManagerCommandSucceeded(
-        await input.command({
-          argv: [
-            input.systemctl ?? '/usr/bin/systemctl',
-            ...args(target, ['start', target.unit]),
-          ],
+    /* A unit that fell into its start limit is forgotten first (`startSystemdUnit`). */
+    start: async (target, signal) => {
+      const systemctl = async (tail: readonly string[]) => {
+        const outcome = await input.command({
+          argv: [input.systemctl ?? '/usr/bin/systemctl', ...args(target, [...tail])],
           environment: 'ambient',
           descendants: 'terminate-after-leader',
           output: { capture: { maxBytes: RUNTIME_HOST_OUTPUT_MAX_BYTES } },
           signal,
-        }),
-      ),
+        });
+        assertRuntimeManagerCommandSucceeded(outcome);
+        return hostOutputText(outcome, 'stdout');
+      };
+      await startSystemdUnit(target.unit, {
+        query: systemctl,
+        run: async (tail) => {
+          await systemctl(tail);
+        },
+      });
+    },
     stop: async (target, signal) =>
       assertRuntimeManagerCommandSucceeded(
         await input.command({

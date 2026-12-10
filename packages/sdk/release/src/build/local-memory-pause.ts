@@ -7,12 +7,10 @@ import {
 } from '../node/memory/pause-restore.ts';
 import { prepareHeadroomStands } from '../node/memory/stand-headroom.ts';
 import {
-  type Pm2Control,
   pauseStandsForRun,
   RELEASE_MEMORY_PAUSES,
   readReleaseMemory,
   type recoverReleaseMemoryPause,
-  systemPm2,
 } from '../node/memory/stand-pause.ts';
 import {
   type SystemdStandControl,
@@ -35,7 +33,6 @@ export interface LocalReleaseMemoryReclaimerDeps {
   recordsDirectory?: string;
   readNodePolicy?: typeof readNodeRunPolicy;
   readMemory?: (policyDirectory: string) => ReleaseMemory | null;
-  pm2?: Pm2Control;
   systemd?: SystemdStandControl;
   recover?: typeof recoverReleaseMemoryPause;
   prepareStands?: typeof prepareHeadroomStands;
@@ -68,7 +65,6 @@ export function createLocalReleaseMemoryReclaimer(input: {
 }): LocalReleaseMemoryReclaimer {
   const report = input.report ?? ((line: string) => console.log(line));
   const measure = input.deps?.measure ?? measureLocalBuildMemory;
-  const pm2 = input.deps?.pm2 ?? systemPm2;
   const systemd = input.deps?.systemd ?? systemSystemd;
   let recovered = false;
   let pausedStands: string[] = [];
@@ -112,7 +108,6 @@ export function createLocalReleaseMemoryReclaimer(input: {
         if (input.deps?.recover !== undefined) {
           await input.deps.recover({
             records: recordsDirectory,
-            pm2,
             systemd,
             report,
           });
@@ -120,7 +115,6 @@ export function createLocalReleaseMemoryReclaimer(input: {
           const prepared = await (input.deps?.prepareStands ?? prepareHeadroomStands)({
             memory,
             records: recordsDirectory,
-            pm2,
             systemd,
             report,
             ...(input.runContext ? { runContext: input.runContext } : {}),
@@ -143,7 +137,6 @@ export function createLocalReleaseMemoryReclaimer(input: {
       try {
         const session = await (input.deps?.pauseStands ?? pauseStandsForRun)({
           memory,
-          pm2,
           systemd,
           report,
           records: recordsDirectory,
@@ -159,7 +152,6 @@ export function createLocalReleaseMemoryReclaimer(input: {
         });
         const drift = await (input.deps?.drift ?? releaseMemoryListDrift)(
           memory,
-          pm2,
           systemdDriftProbe(systemd),
         );
         if (drift !== null) report(`→ release memory: ${drift.said}`);

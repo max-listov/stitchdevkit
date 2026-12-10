@@ -8,6 +8,7 @@ import { createInstalledHostAppsOperator } from '../../host-apps/runtime.ts';
 import { runNodeCommandMain } from '../commands/answer.ts';
 import { nodeOption, parseFixedNodeReleaseArguments } from '../release/cli-arguments.ts';
 import { createCatalogHostRoutingInventoryReader } from '../route/routing.ts';
+import { readSwitchedRouteEvidence } from '../route/switched-route-evidence.ts';
 import {
   describeNodeLocatorAnswer,
   locateProjectDeployments,
@@ -74,6 +75,7 @@ async function locateInstalled(projectId: string): Promise<NodeLocatorAnswer> {
         ...(profile.routes?.domainPolicies
           ? { domainPolicies: profile.routes.domainPolicies }
           : {}),
+        throughSwitch: await readSwitchedRouteEvidence(profile.stateRoot),
       }).read();
     } catch {
       // tolerates: a routing reader that refuses (a snapshot not tied to this catalog) or a router config that cannot be read; locate answers with routes unknown.

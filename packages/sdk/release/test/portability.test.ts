@@ -6,6 +6,7 @@ import { requireProcess, runProcess } from '../../../../test/fixtures/run-proces
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { withCompilerSlot } from '../../src/compiler-admission.ts';
 import { compilerThreadArguments } from '../../src/compiler-threads.ts';
+import { nodePolicyDirectory } from '../src/deployment/node-facts.ts';
 
 const tempRoot = temporaryRoots();
 
@@ -15,6 +16,13 @@ describe('private package portability', () => {
     const packageOutput = path.join(root, 'package');
     const consumerRoot = path.join(root, 'consumer');
     const toolingRoot = path.join(consumerRoot, 'scripts/release');
+    /* The node the bundled runner answers for: its profile places the deployment, not the project. */
+    const nodeRoot = path.join(root, 'node');
+    await mkdir(nodePolicyDirectory(nodeRoot), { recursive: true });
+    await writeFile(
+      path.join(nodePolicyDirectory(nodeRoot), 'node-profile.json'),
+      `${JSON.stringify({ schema: 'node-profile/v1', appsRoot: path.join(root, 'apps'), envRoot: path.join(root, 'etc') })}\n`,
+    );
     await mkdir(packageOutput, { recursive: true });
     await mkdir(toolingRoot, { recursive: true });
     const artifact = await packSdkArtifact(
@@ -141,7 +149,7 @@ describe('private package portability', () => {
       path.join(toolingRoot, 'project.ts'),
       [
         "import { defineReleaseProject } from 'stitchdevkit/release';",
-        "import { createBunRuntimeAdapter, createPm2Supervisor } from 'stitchdevkit/release/adapters';",
+        "import { createBunRuntimeAdapter, createSystemdSupervisor } from 'stitchdevkit/release/adapters';",
         /*
          * The observation surfaces, typechecked where a consumer that installs
          * the archive compiles its public declarations. These operational
@@ -171,12 +179,11 @@ describe('private package portability', () => {
         "if (!/^[0-9]+$/.test(NODE_OBSERVATION_DESCRIPTOR.revision)) throw new Error('observation-revision-unshaped: ' + NODE_OBSERVATION_DESCRIPTOR.revision);",
         "for (const entry of NODE_OBSERVATION_DESCRIPTOR.operations) { if (entry.path !== '/v1/node-observation/' + entry.id) throw new Error('observation-route-unexpected: ' + entry.path); }",
         'export const project = defineReleaseProject({',
-        "id:'fixture',branch:'main',sshHost:'fixture',githubWorkflow:'deploy.yml',",
-        "repositoryRoot:'/srv/fixture/repo.git',runtimeRoot:'/srv/fixture',environmentFile:'/etc/fixture/env',",
+        "id:'fixture',deployment:{deploymentId:'primary',environment:'production'},branch:'main',githubWorkflow:'deploy.yml',",
         "environmentLink:'.env',verificationReportFile:'runtime/verification.json',attemptReportFile:'runtime/attempt.json',bootstrapSeedMarkerFile:'runtime/bootstrap.json',",
         "stateDirectories:['logs','runtime'],retainedReleases:2,lockWaitSeconds:1200,",
         "runtime:createBunRuntimeAdapter({packageFile:'package.json',lockfile:'bun.lock'}),",
-        'processSupervisor:createPm2Supervisor({}),',
+        "processSupervisor:createSystemdSupervisor({processes:{fixture:{unit:'fixture.service'}}}),",
         "commands:{gates:{executable:'bun',args:['run','gates']},install:{executable:'bun',args:['install']},build:{executable:'bun',args:['run','build']}},",
         /* The runner takes stitchdevkit from scripts/release, whose lock the identity names (release-runner-lock-unbound). */
         "candidate:{ttlSeconds:86400,identityFiles:['bun.lock','scripts/release/bun.lock']},",
@@ -203,6 +210,7 @@ describe('private package portability', () => {
         '    }),',
         '  },',
         '  projectRoot,',
+        `  node: { targetRoot: ${JSON.stringify(nodeRoot)} },`,
         '  args: Bun.argv.slice(2),',
         '});',
       ].join('\n'),
@@ -211,11 +219,13 @@ describe('private package portability', () => {
       path.join(toolingRoot, 'bundle.ts'),
       [
         "import path from 'node:path';",
-        "import { buildReleaseArtifact, defineReleaseDeployConfig } from 'stitchdevkit/release';",
+        "import { bindReleaseProject, buildReleaseArtifact, defineReleaseDeployConfig } from 'stitchdevkit/release';",
         "import { project } from './project';",
         "const projectRoot = path.resolve(import.meta.dir, '../..');",
+        /* The artifact carries the node's root, so the library call binds the facts its node answers. */
+        "const bound = bindReleaseProject(project, { repositoryRoot: '/srv/fixture/repo.git', runtimeRoot: '/srv/fixture', environmentFile: '/etc/fixture/env', productReleaseRegistryFile: '/srv/fixture/state/runtime/product-release-registry.json' });",
         'await buildReleaseArtifact(defineReleaseDeployConfig({',
-        'project, projectRoot,',
+        'project: bound, projectRoot,',
         "artifactRoot:path.join(projectRoot,'.release-artifacts'),",
         "runnerEntrypoint:path.join(import.meta.dir,'runner.ts'),",
         '}));',
@@ -243,12 +253,12 @@ describe('private package portability', () => {
     });
     await requireProcess(['bun', 'install', '--frozen-lockfile'], consumerRoot);
 
-    const { exitCode, stdout } = await runProcess(
+    const { exitCode, stdout, stderr } = await runProcess(
       ['bun', path.join(artifactRoot, 'release-runner.js'), 'lock-wait-seconds'],
       root,
       { environmentWith: { FORCE_COLOR: '1' }, exact: true },
     );
-    expect(exitCode).toBe(0);
+    expect({ exitCode, stderr }).toEqual({ exitCode: 0, stderr: '' });
     expect(stdout).toBe('1200\n');
     /*
      * Real installs and a real bundle: on a loaded CI runner this runs past the

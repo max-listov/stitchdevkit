@@ -12,7 +12,6 @@ import {
   STAGE_OUTPUT_MAX_BYTES,
   STAGE_QUERY_TIMEOUT_MS,
 } from '../engine/command.ts';
-import { readReleaseEvidenceFile } from './outcome-read.ts';
 import { portableNodeScript } from './portable-userland.ts';
 import { buildRemoteShellCommand } from './remote-shell.ts';
 import { resolveActiveProductionSha } from './repository.ts';
@@ -131,10 +130,9 @@ async function runStagedServingRunner(input: Parameters<typeof runServingRunner>
         signal,
       });
       cleanupSafe = true;
-      const stdout = await readReleaseEvidenceFile({
+      const stdout = await readStagedAnswer({
         config,
         ssh,
-        mode: 'direct',
         file: path.join(remoteRoot, input.answerFile),
       });
       return { sha, exitCode: 0, stdout, stderr: '' };
@@ -157,6 +155,33 @@ async function runStagedServingRunner(input: Parameters<typeof runServingRunner>
         `Remote ${input.purpose} staging retained while node outcome is unknown: ${remoteRoot}`,
       );
   }
+}
+
+/**
+ * The answer the shipped runner left in the private directory this release staged it in. That
+ * directory is the release's own (made above with mode 700, removed below), not a file of the
+ * deployment, so it is read back as what it is rather than asked of the node's evidence.
+ */
+async function readStagedAnswer(input: {
+  config: ReleaseDeployConfig;
+  ssh: string;
+  file: string;
+}): Promise<string> {
+  const remote = await targetSsh({
+    ssh: input.ssh,
+    target: input.config.project,
+    remote: buildRemoteShellCommand(['cat', input.file]),
+  });
+  return (
+    await runStageCommand({
+      command: remote.command,
+      args: remote.args,
+      cwd: input.config.projectRoot,
+      descendants: remote.descendants,
+      timeoutMs: STAGE_QUERY_TIMEOUT_MS,
+      output: { capture: { maxBytes: STAGE_OUTPUT_MAX_BYTES }, exit: 'require-zero' },
+    })
+  ).stdout;
 }
 
 async function cleanupServingRunner(input: {

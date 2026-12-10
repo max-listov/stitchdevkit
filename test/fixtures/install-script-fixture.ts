@@ -58,8 +58,10 @@ export async function buildSignedReleaseFixture(
         type: 'module',
         bin: {
           devkit: binRel,
-          ...(appsInstallBinRel ? { 'devkit-apps-install': appsInstallBinRel } : {}),
         },
+        ...(appsInstallBinRel
+          ? { entrypoints: { 'apps-install': appsInstallBinRel } }
+          : {}),
       },
       null,
       2,

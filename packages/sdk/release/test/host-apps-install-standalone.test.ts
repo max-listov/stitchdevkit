@@ -1,6 +1,5 @@
 import { describe, expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
-import { existsSync } from 'node:fs';
 import {
   mkdir,
   readdir,
@@ -25,7 +24,6 @@ import { startResidentNodeReadService } from '../src/node/resident/node-read-ser
 import type { NodeUpdateProof } from '../src/node/update/contract.ts';
 import { RUNTIME_OWNER_DESCRIPTOR } from '../src/runtime/owner/owner-descriptor.ts';
 import { cachedBuildBinary } from './fixtures/compiled-binary.ts';
-import { runInstalledWorkloadGuard } from './fixtures/installed-workload-guard.ts';
 
 /* Installed nodes keep service and supervisor sockets under these roots: each must fit 103 bytes. */
 const tempRoot = temporaryRoots();
@@ -86,6 +84,7 @@ describe('host apps standalone command publication', () => {
         'node-dev-stands-read',
         'node-release-live-log-read',
         'node-release-observation',
+        'node-traffic-switch-read',
         'release-log-follow',
         'resident-node-read',
         'systemd',
@@ -225,22 +224,7 @@ describe('host apps standalone command publication', () => {
     expect(guardCode).not.toBe(0);
     expect(guardStdout).toBe('');
     expect(guardStderr).toContain('run-workload-guard-argument-invalid');
-    if (
-      process.platform === 'linux' &&
-      process.getuid?.() === 0 &&
-      existsSync('/run/systemd/system')
-    ) {
-      const workload = await runInstalledWorkloadGuard({
-        root: targetRoot,
-        executable: path.join(path.dirname(internalRunner), 'node-workload-guard'),
-      });
-      expect(workload.status).toBe('completed');
-      if (workload.status === 'completed') {
-        expect(workload.exitCode).toBe(0);
-        expect([...workload.stdout]).toEqual([0, 128, 255]);
-        expect(new TextDecoder().decode(workload.stderr)).toBe('error');
-      }
-    }
+    /* The guard running a workload in a scope needs root: `an-installed-node-binary-guards-a-workload-as-root`. */
     const runnerFixture = path.join(targetRoot, 'runner-fixture');
     await mkdir(runnerFixture, { recursive: true });
     const identityFile = path.join(runnerFixture, 'identity.json');
@@ -365,7 +349,7 @@ describe('host apps standalone command publication', () => {
       { environmentWith: { [NODE_ROOT_ENVIRONMENT]: targetRoot } },
     );
     expect(exitCode).toBe(0);
-    expect(JSON.parse(stdout).schema).toBe('host-apps-snapshot/v2');
+    expect(JSON.parse(stdout).schema).toBe('host-apps-snapshot/v3');
     const { exitCode: versionExitCode, stdout: versionOutput } = await runProcess(
       [receipt.executable, '--version'],
       process.cwd(),

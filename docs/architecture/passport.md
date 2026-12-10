@@ -63,7 +63,7 @@ and the full Node passport surface through `stitchdevkit/quality/passport` (see
 - `identity` — `repositoryId`, `project`, `productName`, `role`, `originRepositoryId`,
   `supersededBy`, `policy`
 - `layout` — `documentationRoots`, `backlogRoots`, `surfaces`, `ruleFiles` (`files` and `linkRoots`: rule files and the roots under which every path in backticks must exist; checked by the `rule-links` mode)
-- `rules` — backlog requirements, the rule threshold, plugin acceptance, `workspaceVersions` (allowlist of independent workspace release lines allowed to declare `"version"`), `dependencies.pin` (declarative dependency version pins with mandatory `reason`, globally as `<pkg>` or workspace-scoped as `<workspace-rel>:<pkg>`, consumed by `devkit-deps upgrade` and validated by `devkit-quality check` and `devkit-doctor` while keeping `PassportCatalogSchema` backward-compatible via loose `rules`), boundaries (`boundaries.restrictedImports` — the repository's own forbidden imports: `group`, `message`, `except`; materialized together with DevKit's own prohibitions)
+- `rules` — backlog requirements, the rule threshold, plugin acceptance, `workspaceVersions` (allowlist of independent workspace release lines allowed to declare `"version"`), `dependencies.pin` (declarative dependency version pins with mandatory `reason`, globally as `<pkg>` or workspace-scoped as `<workspace-rel>:<pkg>`, consumed by `devkit-deps upgrade` and validated by `devkit-quality check` and `devkit-doctor`), `dependencies.tarballs` (signed GitHub Release sources for `file:` tarball dependencies: `repository`, `asset` template holding `{version}` once, optional `tagPrefix`, and mutually exclusive `publicKeyPem` or repository-relative `publicKeyFile`, verified against Ed25519-signed `SHA256SUMS` + `SHA256SUMS.sig` by `devkit-deps upgrade` and validated on disk by `devkit-quality check` and `devkit-doctor`; because `DependenciesPolicySchema` is strict, upgrade fleet catalog readers running `PassportCatalogSchema` before adding `rules.dependencies.tarballs` to a repository passport), boundaries (`boundaries.restrictedImports` — the repository's own forbidden imports: `group`, `message`, `except`; materialized together with DevKit's own prohibitions)
 - `domain` — `client`, `finance`, `orderSource`
 - `presentation` — optional versioned icon token, repository-owned image, and/or compact display `shortName`
 - `source` — the paired source of a private half
@@ -259,28 +259,53 @@ The environment is **not guessed** and not read as `production`: the passport re
 one, and the refusal names the domain (`domain.sites.<n>.environment (site <domain>)`). A placement
 without an environment is all the more impossible: no deployment can refer to it.
 
-A site may name a **placement**: a role and the port that role listens on.
+A site may name a **placement**: the role that answers on that name.
+
+```json
+{ "domain": "api.example.app", "environment": "production", "target": "backend" }
+```
+
+`target` is the id of a runtime target as the release configuration names it. The port that role
+listens on is **not** the passport's, and not the release configuration's either: the node issues it
+from its range (`ports` in `node-profile.json`, otherwise the range its reservation registry holds),
+keeps it across releases through the reservation it filed for the role's port variable, and refuses a
+conflict by name. The route to the role points at that issued port.
+
+A site of a product that already runs may name the port it is served on today:
 
 ```json
 { "domain": "api.example.app", "environment": "production", "target": "backend", "port": 3061 }
 ```
 
-`target` is the id of a runtime target as the release configuration names it; `port` is a number the
-node **reserves** rather than hands out. The node's role here is exactly that: take what is declared
-or refuse, naming the holder. Both fields are declared together or neither: a domain with a port and
-no role gives the node nothing to point at, and a role without a port is a role, not a placement, and
-the release configuration declares it anyway.
+Ports do not change under a running product. The first release of a deployment the node holds no
+reservation for **adopts** that port: from the site's `port`, or from the upstream of a route the node
+itself holds for this deployment and name (`runtime/routes.json`). The port is reserved when it is free
+or already this deployment's; when another deployment, an external occupant, a runtime lease or a
+quarantine holds it, the release is refused with `deployment-port-adoption-refused`, naming both owners
+and the command that shows them, and no other port is issued in its place. A site port and a route port
+that disagree are refused with `deployment-port-adoption-ambiguous`, not chosen between. Only a role
+served on no port is issued one from the range. Once the node holds the reservation, the reservation
+is the port: a different number in the passport changes nothing and is reported as a discrepancy. A
+`port` without a `target` is refused (`domain.sites.<n>.target`, `runtime-route-placement-unreadable`):
+a port with no role tells the node nothing to adopt it for.
+
+`apps ports-reconcile <dir>...` runs before a rollout and changes nothing: for every site of the
+passports under the given directories it prints the passport port, the registry's holders, the node's
+route, the loopback ports nginx proxies the name to (`nginx -T`), and what the next release does with
+the port (`adopt`, `keep`, `held`, `issue`, `files`, `refuse`, `ambiguous`), marking each discrepancy.
+The case it exists for is a name nginx serves on a port that neither the passport nor a node route
+names: the first release would issue a new port and move the product, and the line says which `port`
+to add to the site.
 A site without a placement stays lawful: the product answers on names this fleet does not host —
 client servers, redirects, `www.` aliases.
 
-One role in one environment listens on one port. Two names for one role are ordinary (a site and its
-`www.`), and both carry one number; two different numbers are not two listeners but a miss in which
-one of the names points into the void, and the parser rejects it.
-
-Why this is in the passport: a measurement of one product on 16 September — the port was written in
-nine places across one repository and two machines (`.env.example`, `.env`, two `ecosystem*.cjs`,
-release probes, `portEnv`, nginx on two machines by hand, the process's `-p` argument), the domain in
-four. One fact in nine files drifts at the very first edit of one of them.
+Why the domain is here and the port is not: a measurement of one product on 16 September — the port
+was written in nine places across one repository and two machines (`.env.example`, `.env`, two
+`ecosystem*.cjs`, release probes, `portEnv`, nginx on two machines by hand, the process's `-p`
+argument), the domain in four. The domain is a fact of the product, so it has one place, here. The
+port is a fact of the node that runs the product, so it has one place there. The site's `port` is
+not a second statement of it: it is read once, as where a running product is served before the node
+holds anything, and after that only as a discrepancy.
 
 A page and an API are one kind of entry. `api.school.example.com` is a name the product answers on,
 and that is all the list asserts; what to expect at that name is known to whoever knocks on it, and a
@@ -303,7 +328,7 @@ drift at the very first edit of one of them.
 ### `domain.placement` — which halves of a placement the product does not have
 
 The placement of an application consists of two halves: the **ports** its roles listen on (the
-`environmentNames.ports` names in the release configuration, or the site port above), and the
+`environmentNames.ports` names in the release configuration, each issued a port by the node), and the
 **routes** to it (`runtimeManifest.routes`). An empty half reads as "forgotten": a long-polling bot
 that listens to no one and a webhook someone forgot to declare are indistinguishable from outside. So
 the absence is declared in words:
@@ -320,8 +345,8 @@ release of an application with a runtime manifest refuses with `application-pass
 a half is neither declared nor declared not applicable, and when it is declared and named not
 applicable at the same time; the refusal names the half and both ways to close it. The check runs in
 `release:check` before the tag and on admission of a candidate on the node before anything is handed
-to it; a retained rollout and a rollback do not repeat it. A hosted site is a port and a route at
-once, so the passport parser rejects a `placement` that denies a half while a site is hosted.
+to it; a retained rollout and a rollback do not repeat it. A hosted site is a route, so the passport
+parser rejects a `placement` that denies the routes while a site is hosted.
 
 The node carries the reasons into the manifest (`notApplicable`), into the catalog and into the
 answers of `node-ports-read` and `node-routes-read` (the `notApplicable` field: the deployment

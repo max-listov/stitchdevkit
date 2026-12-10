@@ -160,7 +160,10 @@ test('a product can inspect its dirty source before a hosted product release req
   const { project } = await loadOnDemand(
     () => import(path.join(host.projectRoot, 'scripts/project.ts')),
   );
-  const config = defineReleaseDeployConfig({ ...host.config, project });
+  const config = defineReleaseDeployConfig({
+    ...host.config,
+    project: host.bind(project),
+  });
   const source = await resolveReleaseSource(config, {
     dirty: true,
     activeProductionSha: null,

@@ -6,23 +6,21 @@ import type { ReleaseOperatorTiming } from '../../../src/release-observability.t
 import type { ReleaseDeployConfig } from '../contract/deploy-config.ts';
 import { releaseRuntimeRoot } from '../contract/project-schema.ts';
 import { runStageCommand, STAGE_COMMAND_CEILING_MS } from '../engine/command.ts';
-import { installedEffectiveConfig } from '../engine/stages/activate-routes.ts';
+import { installedEffectiveConfig } from '../engine/stages/activation-route-surface.ts';
 import type { RevisionPublicationReceiptContext } from '../node/revision/revision-contract.ts';
 import type { ComponentReleasePlan } from '../plan/component-plan-contract.ts';
 import { LocalStageProgress } from '../progress/local-stage-progress.ts';
 import { activeReleaseProgress } from '../progress/progress-stream.ts';
 import type { ReleaseIntentDeclaration } from '../release/intent-evidence.ts';
-import type { Pm2PredecessorReplacementRequest } from '../supervisor/pm2-predecessor-replacement-contract.ts';
 import { TRANSPORT_ARTIFACT_DIRECTORY } from './artifact-channel.ts';
 import { deliverArtifactLocally } from './artifact-delivery.ts';
 import { defaultTransportExecutables, type TransportExecutables } from './executables.ts';
 import {
   ephemeralStagingRoot,
-  preparePortableArtifact,
-  runDirect,
   transferredArtifactFiles,
   transportCarriesArtifact,
-} from './portable-transport.ts';
+} from './portable-staging.ts';
+import { preparePortableArtifact, runDirect } from './portable-transport.ts';
 import { siteAddressCheckOf } from './site-address-check.ts';
 
 /** Prepare source/install/generate on production without gates or activation. */
@@ -34,7 +32,6 @@ export async function prewarmDeployTransport(input: {
   snapshot?: { baseSha: string; parentSha: string; branch: string };
   lineageAnchorSha?: string;
   executables?: Partial<TransportExecutables>;
-  predecessorReplacements?: readonly Pm2PredecessorReplacementRequest[];
   /**
    * Stops the prewarm of a release that will not happen. Checked between its steps and passed to
    * every command that reaches the node, so a release refused by its gates does not go on
@@ -42,8 +39,6 @@ export async function prewarmDeployTransport(input: {
    */
   signal?: AbortSignal;
 }): Promise<void> {
-  if (input.predecessorReplacements !== undefined)
-    throw new Error('Prewarm does not accept predecessor replacements');
   const { signal, ...prepared } = input;
   const executables = { ...defaultTransportExecutables, ...input.executables };
   signal?.throwIfAborted();
@@ -72,7 +67,6 @@ export async function runLocal(input: {
   releaseIntent?: ReleaseIntentDeclaration;
   actor?: ReleaseActor;
   operatorTiming?: ReleaseOperatorTiming;
-  predecessorReplacements?: readonly Pm2PredecessorReplacementRequest[];
 }): Promise<void> {
   // The project keeps its artifact directory; the launcher runs from a removable copy.
   const stagingRoot = ephemeralStagingRoot();
@@ -84,7 +78,6 @@ export async function runLocal(input: {
       false,
       input.publication !== undefined,
       input.releaseIntent !== undefined,
-      input.predecessorReplacements !== undefined,
       {
         withActor: input.actor !== undefined,
         withOperatorTiming: input.operatorTiming !== undefined,
@@ -142,12 +135,6 @@ export async function runLocal(input: {
         ...(input.actor ? ['--actor-file', path.join(stagingRoot, 'actor.json')] : []),
         ...(input.operatorTiming
           ? ['--operator-timing-file', path.join(stagingRoot, 'operator-timing.json')]
-          : []),
-        ...(input.predecessorReplacements
-          ? [
-              '--predecessor-replacements-file',
-              path.join(stagingRoot, 'predecessor-replacements.json'),
-            ]
           : []),
         ...(input.snapshot
           ? [

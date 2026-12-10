@@ -13,7 +13,6 @@ import {
   type ReleaseObservationIdentity,
   resolveReleaseObservationIdentity,
 } from '../src/contract/observation.ts';
-import { defineReleaseProject } from '../src/contract/project.ts';
 import { ReleaseOptionsSchema } from '../src/engine/options-schema.ts';
 import { ReleaseLifecycleReceiptSchema } from '../src/engine/outcome-schema.ts';
 import { releaseReceiptArtifactPath } from '../src/engine/receipt-artifact.ts';
@@ -40,6 +39,7 @@ import {
 import { ReleaseVerifiedEventV4Schema } from '../src/release/verified-release-event-contract.ts';
 import { createVerifiedReleaseReceiptReader } from '../src/release/verified-release-receipt.ts';
 import { VerifiedReleaseReceiptReadInputSchema } from '../src/release/verified-release-receipt-contract.ts';
+import { boundReleaseProject } from './fixtures/bound-release-project.ts';
 import { createReleaseFixture } from './project-fixture.ts';
 
 const tempRoot = temporaryRoots();
@@ -190,7 +190,7 @@ describe('release observation', () => {
       phase: 'post-activation',
       async verify() {},
     };
-    const project = defineReleaseProject({
+    const project = boundReleaseProject({
       ...fixture.project,
       observation: { enabled: true, deploymentId: 'primary', environment: 'production' },
       probes: [...fixture.project.probes, availabilityProbe],

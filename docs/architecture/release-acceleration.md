@@ -4,7 +4,7 @@ description: Reduce release latency through one job, parallel dependency waves, 
 type: architecture
 status: active
 created: 2026-08-09
-updated: 2026-11-24 22:51 +08:00
+updated: 2026-12-09 14:39 +04:00
 ---
 
 # Release acceleration
@@ -55,6 +55,23 @@ a fresh exact-SHA operator clone; sealed evidence binds the source tree, gate pl
 runner and invocation before the target may reuse it. Gate execution retains a private
 declaration/plan/environment snapshot captured before execution. Gate evidence is sealed from
 that same snapshot; changes to the caller's objects cannot cover unexecuted commands.
+
+A direct release counts a green run of its source gates on the same tree instead of running them
+again. The bench records each green run in the operator's state (`operatorStateRoot`, the user's
+local-check state of the project by default), and `release:check` on a clean tree runs its source
+gates on that bench, so the check before a release is the run the release counts. The record is
+keyed by the tree (`<sha>^{tree}`, so a reworded commit counts), the gate declaration, the
+installed DevKit and Bun, and the environment the gates receive, kept as one salted digest per
+variable; the variables that name the invocation (`npm_lifecycle_*`, the shell's and the terminal
+session's own, DevKit's `DEVKIT_*` run coordination) are left out. The plan's source gates must be
+among those the run ran, and a full plan counts only a run that restored no gate cache. A gate
+declared `reads: ['network']` is never recorded or counted, nor is a run that read a retired
+deployment's handover. Anything short of a match runs the gates as before and says why in one line
+(`→ source gates: run (…)`); a counted run says which (`→ source gates: counted the green run …`),
+and the sealed evidence names it (`provenance.reusedFrom`) rather than presenting it as this
+invocation's run. There is no age limit: the environment is part of the key. Measured on one
+consumer's full release, the operator's source gates took about 240 of 487 s while the node
+prewarm built beside them; none of the node's 245 s was a gate the tree had proved.
 All target-bound gates and lifecycle work remain on the target. The main lifecycle resumes that
 candidate after typed evidence validates. Inside the
 candidate, typed dependency waves run independent gates and builds in parallel. Persistent
@@ -63,6 +80,43 @@ miss of its exact key from its newest earlier entry and keeps one earlier entry 
 the attempt reports it as `{ hit: false, restoredFrom }`. That is right for a cache that validates
 its own entries — Next.js's `.next/cache` — where a changed lockfile otherwise made the build cold:
 130–197 s against 33–61 s warm on one project. `exact`, the default, builds cold as before.
+Next.js keys what it caches by the absolute path of the project and of its own installation, so a
+cache restored into a release directory at another path (`releases/<sha>`) is mostly not reused.
+Measured on a generated Next.js 16.5 application of 1742 modules built directly inside
+`releases/<sha>` with an installation of its own: webpack rebuilt all 5057 modules (28.8 to 29.8 s
+whatever was restored, against 29.0 s cold) and Turbopack took 7.2 to 7.9 s against 4.4 s cold.
+
+To let Next.js caches survive `releases/<sha>` rotation without mutating immutable releases, the
+build phase runs any release that builds a Next.js output (`.next`, `.next/standalone`, or an
+eligible `.next/cache` build cache) inside one stable project directory,
+`<runtimeRoot>/build-workspace`, serialized by a per-project kernel flock
+(`<runtimeRoot>/.build-workspace.lock`). Selective releases that reuse the Next.js output skip the
+workspace completely. Inside the lock, `build-workspace-sync` replicates the exact candidate tree
+from `releases/<sha>` (including its own `node_modules` and materialized reused outputs) via hard
+links on the same volume with a copy fallback across devices, keeping symlink targets verbatim and
+copying the temporary `.git` worktree pointer only for the build so tracked-file mutations remain
+refused and no stale worktree pointer outlives the build. Declared `buildCaches` restore into
+`<runtimeRoot>/build-workspace` under their declared `exact`/`nearest` and `transfer` policies;
+undeclared `.next/cache` directories stay workspace-owned across releases via atomic rename and are
+excluded from output transfer (since `materializeRuntimeState` replaces `.next/cache` in
+`releases/<sha>` with a SHA-scoped runtime-state link). Once build waves succeed,
+`build-workspace-transfer` hard-links built outputs (and declared build caches for
+`build-cache-save`) back into `releases/<sha>`.
+
+Relocation of Next.js 16.5 outputs from `<runtimeRoot>/build-workspace` into `releases/<sha>` was
+verified across webpack and Turbopack, `next start` and `output: 'standalone'`, and both root and
+monorepo layouts: while `.next` retains build-path metadata (`required-server-files.json`/`.js`,
+embedded config in `standalone/server.js`, and webpack `clientModules` opaque map keys, `trace`,
+and `types/`), production runtime does not dereference those paths on disk (verified with zero
+filesystem syscalls to the build workspace under `strace` across App Router SSR, Route Handlers,
+Server Actions, ISR `revalidatePath`, proxy, Pages Router SSR/API, static assets, `/_next/image`,
+and server errors after both deleting the workspace and overwriting it with a newer release).
+Measured end-to-end through `prepareRelease` on the 1742-module fixture with `transfer: 'link'`
+and `restore: 'nearest'`: webpack completed in 13.3 s after a lockfile change and 12.4 s on an
+exact hit with 0 built / 5057 cached modules (against 26.2 s cold and 26.3 s when the cache was
+cleared); Turbopack completed in 3.1 s after a lockfile change (`turbopack-persistence` 41 ms) and
+2.8 s on an exact hit (27 ms) against 6.6 s cold (750 ms) and 6.1 s when cleared (524 ms).
+Undeclared build caches still default to `restore: 'exact'`.
 A build cache declared `transfer: 'link'` travels between the node state and the candidate as
 hard links, so a restore and a save write no file where both are on one volume; a file that
 cannot be linked is copied, and `copy`, the default, writes the bytes each way. A linked file is
@@ -87,9 +141,11 @@ for the files declared written in place, which are copied whatever `transfer` sa
 Selective releases build only
 affected components, reuse verified immutable outputs and skip unselected PM2 processes. Runtime
 caches live outside sealed output trees. Planned gates always execute after frozen install on the
-immutable candidate or the hosted run driving the release. Local `verifySelf` evidence remains a warm developer cache and never
-substitutes for that run. Acceleration therefore removes transport, install, build and activation
-duplication without turning a local workspace result into production evidence.
+immutable candidate or the hosted run driving the release, or are a counted green run of the
+same tree on the direct release bench (above). Local `verifySelf` evidence of a working tree
+remains a warm developer cache and never substitutes for that run. Acceleration therefore removes
+transport, install, build, gate and activation duplication without turning a working-tree result
+into production evidence.
 
 ## Guarantees retained
 

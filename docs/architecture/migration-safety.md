@@ -4,7 +4,7 @@ description: Exact-byte compatibility admission, online/maintenance strategy and
 type: architecture
 status: active
 created: 2026-08-09
-updated: 2026-12-07 18:03 +04:00
+updated: 2026-12-08 18:28 +04:00
 ---
 
 # Migration safety
@@ -12,14 +12,21 @@ updated: 2026-12-07 18:03 +04:00
 The command migration adapter checks every pending migration before the database changes. For
 Prisma projects, use `createPrismaMigrationAdapter` from `stitchdevkit/release/adapters` instead of
 repeating `createCommandMigrationAdapter` boilerplate: pass
-`{ schema, migrationsRoot?, cwd?, config?, databaseUrlEnv?, maintenanceVerdicts?, compatibilityVerdicts? }`
+`{ schema, migrationsRoot?, cwd?, config?, databaseUrlEnv?, unsafeSqlPattern?, maintenanceVerdicts?, compatibilityVerdicts? }`
 with all path fields relative to the repository/release root. DevKit derives `migrationsRoot`
 (`<dirname(schema)>/migrations`), runs `bun x --no-install prisma migrate status`, resolves
 `--schema` (and optional `--config`) relative to the effective working directory, fails closed on
 failed/diverged/missing sections (extracting pending IDs strictly from the unapplied block),
 injects `DATABASE_URL` fail-closed when `databaseUrlEnv` is set, and applies
-`DEFAULT_PRISMA_UNSAFE_SQL_PATTERN` (matching `DROP`, `TRUNCATE`, and `ALTER COLUMN ... [SET DATA] TYPE`
-without crossing `;`). When `cwd` is omitted, `inspect` automatically discovers a Prisma 7
+`DEFAULT_PRISMA_UNSAFE_SQL_PATTERN`, or the project's own `unsafeSqlPattern` in its place (matching
+`DROP` of a table, column, schema, database or view, `TRUNCATE`, a type change
+`ALTER COLUMN <name> [SET DATA] TYPE`, a column made required `ALTER COLUMN <name> SET NOT NULL`, a
+required column added without a default `ADD COLUMN [IF NOT EXISTS] <name> … NOT NULL` with no
+`DEFAULT`, `GENERATED` or `SERIAL` in its own definition, and a rename `RENAME COLUMN`,
+`ALTER TABLE <name> RENAME TO` or `ALTER TYPE <name> RENAME`; the keyword must follow the column's own
+name, so a column named `type` with a new default and an `ALTER INDEX ... RENAME TO` are not
+matched). A migration the pattern refuses that is safe for its data is admitted by a verdict bound to
+its SHA-256, not by weakening the pattern. When `cwd` is omitted, `inspect` automatically discovers a Prisma 7
 workspace package directory strictly below `releaseRoot` holding `node_modules/.bin/prisma`, a
 Prisma 7 config file (`prisma7.config.*`, `prisma.config.*`, `.config/prisma*`, or directory index
 forms), or (when `config` is explicit) an owning `package.json`, verifying `realpath` containment

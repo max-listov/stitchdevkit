@@ -162,9 +162,10 @@ export const TYPE_ONLY_MODULES = [
   'packages/sdk/release/src/host-apps/install/contract.ts',
   'packages/sdk/release/src/contract/database-adapters.ts',
   'packages/sdk/release/src/contract/project-validation-types.ts',
-  'packages/sdk/release/src/host-apps/pm2/contract.ts',
   'packages/sdk/release/src/runtime/owner/owner-input.ts',
   'packages/sdk/release/src/runtime/operation/operation-driver.ts',
+  'packages/sdk/release/src/node/snapshot/section-envelope-types.ts',
+  'packages/sdk/release/src/release/project-explain-assert-contract.ts',
 ];
 
 interface FileCoverage {

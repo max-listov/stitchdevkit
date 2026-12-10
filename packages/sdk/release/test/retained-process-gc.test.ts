@@ -6,7 +6,6 @@ import { z } from 'zod';
 import { git } from '../../../../test/fixtures/git.ts';
 import { runProcess } from '../../../../test/fixtures/run-process.ts';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
-import { defineReleaseProject } from '../src/contract/project.ts';
 import { hashOutputTrees } from '../src/engine/candidate.ts';
 import { runStageCommand, STAGE_COMMAND_CEILING_MS } from '../src/engine/command.ts';
 import { ReleaseRetentionMetadataSchema } from '../src/engine/evidence-schema.ts';
@@ -19,6 +18,7 @@ import {
 import { createActivationSetIdentity } from '../src/process/process-binding.ts';
 import { createRuntimeGeneration } from '../src/runtime/generation.ts';
 import { RuntimeGenerationSchema } from '../src/runtime/generation-contract.ts';
+import { boundReleaseProject } from './fixtures/bound-release-project.ts';
 import { readReleaseGcStatus } from './fixtures/release-gc-status.ts';
 import { createReleaseFixture } from './project-fixture.ts';
 
@@ -62,7 +62,7 @@ async function fixture(
   const f = await createReleaseFixture({ retainedReleases: 2 });
   const first = f.project.processes[0];
   if (!first) throw new Error('Fixture process is missing');
-  const historical = defineReleaseProject({
+  const historical = boundReleaseProject({
     ...f.project,
     processes: ['fixture-api', 'fixture-worker'].map((name) => ({ ...first, name })),
   });
@@ -181,7 +181,7 @@ async function fixture(
   }
   const layout = createReleaseLayout({ ...f.options, sha: active });
   await symlink(layout.releaseRoot, layout.currentLink);
-  const project = defineReleaseProject({
+  const project = boundReleaseProject({
     ...historical,
     processes: candidateNames.map((name) => ({ ...first, name })),
   });

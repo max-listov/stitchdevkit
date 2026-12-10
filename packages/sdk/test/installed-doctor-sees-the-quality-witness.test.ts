@@ -12,7 +12,7 @@ import { packDevkitArtifact } from './fixtures/packed-devkit.ts';
 import { createTestOrigin, signedTestRecord } from './fixtures/signed-origin.ts';
 
 /** Quality as the installed package puts it in a project: its own bin, not the author checkout. */
-const INSTALLED_QUALITY = './node_modules/.bin/devkit-quality check';
+const INSTALLED_QUALITY = './node_modules/.bin/devkit quality check';
 
 /**
  * Verification and the doctor, both from the installed archive: `verifySelf` through the package

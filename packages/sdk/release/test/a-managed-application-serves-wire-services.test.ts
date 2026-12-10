@@ -3,7 +3,6 @@ import { createHash } from 'node:crypto';
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { createSystemdSupervisor } from '../src/adapters/systemd.ts';
-import { defineReleaseProject } from '../src/contract/project.ts';
 import type {
   WireService,
   WireServiceRequest,
@@ -11,6 +10,7 @@ import type {
 import { hostAppsPlatformPaths } from '../src/host-apps/paths.ts';
 import { ManagedApplicationReleaseDeclarationSchema } from '../src/managed-application/managed-application-release-schema.ts';
 import { createRevisionBoundSystemdUnits } from '../src/supervisor/systemd-boot-binding.ts';
+import { boundReleaseProject } from './fixtures/bound-release-project.ts';
 import { createReleaseFixture } from './project-fixture.ts';
 
 const SERVICE: WireService = {
@@ -29,7 +29,7 @@ async function unitOf(
   await prepare?.(fixture);
   const [declared] = fixture.project.processes;
   if (!declared) throw new Error('fixture process missing');
-  const project = defineReleaseProject({
+  const project = boundReleaseProject({
     ...fixture.project,
     processes: [
       { ...declared, executable: 'build-output/index.js', outputs: ['build-output'] },
@@ -217,8 +217,6 @@ describe('a managed release declares its wire services', () => {
       scripts: { check: 'check', test: 'test', lifecycle: 'lifecycle', build: 'build' },
       resourceBudget: { memoryMb: 256, cpuPercent: 50 },
       runtime: {
-        mode: 'systemd',
-        environmentFile: '/etc/fixture.env',
         unit: 'fixture-app.service',
         launcher: '/usr/bin/bun',
         user: 'fixture',

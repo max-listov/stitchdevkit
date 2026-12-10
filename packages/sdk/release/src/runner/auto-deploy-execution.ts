@@ -25,7 +25,6 @@ import {
 } from '../release/result-schema.ts';
 import { unattributedOrchestrationIntervals } from '../release/slo.ts';
 import { collectAutoReleaseIntent } from '../release/work-items-collect.ts';
-import type { Pm2PredecessorReplacementRequestsSchema } from '../supervisor/pm2-predecessor-replacement-contract.ts';
 import { getWorkflowRunDisplayName } from '../transports/actions.ts';
 import { withProducedArtifact } from '../transports/producer-artifact.ts';
 import { publishDeploySource } from '../transports/publication.ts';
@@ -92,12 +91,7 @@ export async function executeNoOpDeploy(input: {
   orchestration: ReleaseOrchestrationTiming[];
   plan: ComponentReleasePlan;
   snapshot: { baseSha: string; parentSha: string; branch: string } | null;
-  predecessorReplacements:
-    | ReturnType<typeof Pm2PredecessorReplacementRequestsSchema.parse>
-    | undefined;
 }): Promise<ReleaseCommandResult> {
-  if (input.predecessorReplacements)
-    throw new Error('A no-op deploy cannot use predecessor replacements');
   const publication = await publishDeploySource({
     config: input.config,
     sha: input.targetSha,
@@ -208,9 +202,6 @@ export async function dispatchDeployTransport(input: {
   startedAt: Date;
   orchestration: ReleaseOrchestrationTiming[];
   releaseIntent: ReleaseIntentDeclaration | undefined;
-  predecessorReplacements:
-    | ReturnType<typeof Pm2PredecessorReplacementRequestsSchema.parse>
-    | undefined;
   replacedPaths: string[];
   snapshot: { baseSha: string; parentSha: string; branch: string } | null | undefined;
   executables: { ssh?: string; scp?: string; gh?: string } | undefined;
@@ -237,9 +228,6 @@ export async function dispatchDeployTransport(input: {
       orchestration: input.orchestration,
       planIntent: deployPlanIntentArgument(input.request),
       releaseIntent: input.releaseIntent,
-      ...(input.predecessorReplacements
-        ? { predecessorReplacements: input.predecessorReplacements }
-        : {}),
       replacedPaths: input.replacedPaths,
       ...(input.snapshot ? { snapshot: input.snapshot } : {}),
       ...(input.request.gateEvidencePath

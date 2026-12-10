@@ -2,6 +2,7 @@ import path from 'node:path';
 import { z } from 'zod';
 import { fileSha256OrNull } from '../file-sha256.ts';
 import { readDirentsOrEmpty } from '../fs-presence.ts';
+import { zodIssueLine } from '../zod-issue-line.ts';
 import {
   type BatchLandAddEntry,
   BatchLandError,
@@ -12,7 +13,6 @@ import {
   type BatchLandRemoveEntry,
   type BatchLandReplaceEntry,
   batchRelativePathProblem,
-  formatBatchLandZodIssues,
 } from './contract.ts';
 import {
   comparePaths,
@@ -125,7 +125,7 @@ export async function prepareBatchLandManifest(
     if (!parsedObservers.success)
       throw new BatchLandError(
         'invalid-manifest',
-        `Invalid observers: ${formatBatchLandZodIssues(parsedObservers.error)}`,
+        `Invalid observers: ${zodIssueLine(parsedObservers.error)}`,
       );
     validatedObservers = parsedObservers.data;
   }
@@ -228,7 +228,7 @@ export async function prepareBatchLandManifest(
   if (!parsed.success)
     throw new BatchLandError(
       'invalid-manifest',
-      `Prepared manifest failed validation: ${formatBatchLandZodIssues(parsed.error)}`,
+      `Prepared manifest failed validation: ${zodIssueLine(parsed.error)}`,
     );
 
   return { manifest: parsed.data, unchanged };

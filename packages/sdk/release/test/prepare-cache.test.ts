@@ -2,9 +2,9 @@ import { describe, expect, test } from 'bun:test';
 import { existsSync } from 'node:fs';
 import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { defineReleaseProject } from '../src/contract/project.ts';
 import { restorePrepareCache } from '../src/engine/prepare-cache.ts';
 import { savePrepareCache } from '../src/engine/prepare-cache-save.ts';
+import { boundReleaseProject } from './fixtures/bound-release-project.ts';
 import { createReleaseFixture } from './project-fixture.ts';
 
 describe('digest-bound prepare cache', () => {
@@ -16,7 +16,7 @@ describe('digest-bound prepare cache', () => {
     await writeFile(path.join(releaseRoot, 'bun.lock'), 'lock-v1');
     await writeFile(path.join(releaseRoot, 'package.json'), '{"name":"fixture"}\n');
     await writeFile(path.join(releaseRoot, 'node_modules/pkg/index.js'), 'cached');
-    const project = defineReleaseProject({
+    const project = boundReleaseProject({
       ...fixture.project,
       stateDirectories: [...fixture.project.stateDirectories, 'prepare-cache'],
       prepareCache: {
@@ -50,7 +50,7 @@ describe('digest-bound prepare cache', () => {
       (await restorePrepareCache({ project, releaseRoot, stateRoot })).hit,
     ).toBeTrue();
 
-    const narrowedProject = defineReleaseProject({
+    const narrowedProject = boundReleaseProject({
       ...project,
       commands: {
         ...project.commands,
@@ -65,7 +65,7 @@ describe('digest-bound prepare cache', () => {
     expect(narrowed.hit).toBeFalse();
     expect(narrowed.key).not.toBe(cold.key);
 
-    const changedBoundary = defineReleaseProject({
+    const changedBoundary = boundReleaseProject({
       ...project,
       prepareCache: {
         id: 'dependencies',
@@ -109,7 +109,7 @@ describe('digest-bound prepare cache', () => {
     await writeFile(path.join(releaseRoot, 'bun.lock'), 'lock-v1');
     await writeFile(path.join(releaseRoot, 'package.json'), '{"name":"fixture"}\n');
     await writeFile(path.join(releaseRoot, 'node_modules/pkg/index.js'), 'cached');
-    const project = defineReleaseProject({
+    const project = boundReleaseProject({
       ...fixture.project,
       stateDirectories: [...fixture.project.stateDirectories, 'prepare-cache'],
       prepareCache: {
@@ -139,7 +139,7 @@ describe('digest-bound prepare cache', () => {
     await writeFile(path.join(releaseRoot, 'bun.lock'), 'lock-v1');
     await writeFile(path.join(releaseRoot, 'package.json'), '{"name":"fixture"}\n');
     await writeFile(path.join(releaseRoot, 'node_modules/pkg/index.js'), 'cached');
-    const project = defineReleaseProject({
+    const project = boundReleaseProject({
       ...fixture.project,
       stateDirectories: [...fixture.project.stateDirectories, 'prepare-cache'],
       prepareCache: {
@@ -190,7 +190,7 @@ describe('digest-bound prepare cache', () => {
     await mkdir(releaseRoot, { recursive: true });
     await writeFile(path.join(releaseRoot, 'bun.lock'), 'lock-v1');
     await writeFile(path.join(releaseRoot, 'package.json'), '{"name":"fixture"}\n');
-    const project = defineReleaseProject({
+    const project = boundReleaseProject({
       ...fixture.project,
       stateDirectories: [...fixture.project.stateDirectories, 'prepare-cache'],
       commands: {
@@ -245,7 +245,7 @@ describe('digest-bound prepare cache', () => {
     await writeFile(path.join(releaseRoot, 'bun.lock'), 'lock-v1');
     await writeFile(path.join(releaseRoot, 'package.json'), '{"name":"fixture"}\n');
     await writeFile(path.join(releaseRoot, 'node_modules/pkg/index.js'), 'cached');
-    const project = defineReleaseProject({
+    const project = boundReleaseProject({
       ...fixture.project,
       stateDirectories: [...fixture.project.stateDirectories, 'prepare-cache'],
       prepareCache: {
@@ -277,7 +277,7 @@ describe('digest-bound prepare cache', () => {
     await writeFile(path.join(releaseRoot, 'bun.lock'), 'lock-v1');
     await writeFile(path.join(releaseRoot, 'package.json'), '{"name":"fixture"}\n');
     await writeFile(path.join(releaseRoot, 'node_modules/pkg/index.js'), 'cached');
-    const project = defineReleaseProject({
+    const project = boundReleaseProject({
       ...fixture.project,
       stateDirectories: [...fixture.project.stateDirectories, 'prepare-cache'],
       prepareCache: {
@@ -332,7 +332,7 @@ describe('digest-bound prepare cache', () => {
     await writeFile(path.join(releaseRoot, 'bun.lock'), 'lock-v1');
     await writeFile(path.join(releaseRoot, 'package.json'), '{"name":"fixture"}\n');
     await writeFile(path.join(releaseRoot, 'node_modules/pkg/index.js'), 'cached');
-    const project = defineReleaseProject({
+    const project = boundReleaseProject({
       ...fixture.project,
       stateDirectories: [...fixture.project.stateDirectories, 'prepare-cache'],
       prepareCache: {

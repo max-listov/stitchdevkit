@@ -2,6 +2,7 @@ import { rm } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
 import { runLocalBuildResourceCheck } from '../build/build-resource-context.ts';
+import { sshRetiredHandoffTarget } from '../deployment/project-retired-handoff.ts';
 import {
   type ComponentReleasePlan,
   ComponentReleasePlanSchema,
@@ -9,11 +10,43 @@ import {
 import { executeEveryReleaseGate, executeReleaseGates } from '../plan/gate-execution.ts';
 import { writeTransportGateEvidence } from '../transports/gate-evidence.ts';
 import { releaseRunnerProgram } from './release-runner-program.ts';
-import { type RunnerCommand, runnerOfContext } from './runner-command.ts';
+import {
+  type RepositoryRunnerContext,
+  type RunnerCommand,
+  runnerOfContext,
+} from './runner-command.ts';
 import { withRunnerNodeRunPlace } from './runner-run-place.ts';
 
-/** `gate`: run the project's gates here, and write transport evidence when a deploy asked for it. */
-export const runGate: RunnerCommand = async (context) => {
+/**
+ * `gate` of a project bound to its node: without `--local` the gates also ask that node whether a
+ * retired deployment handed its data over, so the probe is aimed at the node the binding names.
+ */
+export const runGate: RunnerCommand = (context) =>
+  runRepositoryGate({
+    ...context,
+    capabilities: {
+      ...context.capabilities,
+      retiredDeploymentHandoff:
+        context.capabilities.retiredDeploymentHandoff ??
+        (context.args.includes('--local')
+          ? 'local'
+          : context.project.sshHost === undefined
+            ? undefined
+            : sshRetiredHandoffTarget({
+                ...context.project,
+                sshHost: context.project.sshHost,
+              })),
+    },
+  });
+
+/**
+ * `gate`: run the project's gates here, and write transport evidence when a deploy asked for it.
+ *
+ * It reads the repository half of the project only. The one question a gate may ask a node — the
+ * retired-deployment handoff — arrives as a target the caller resolved; `--local` asks this
+ * machine, and a gate with neither refuses instead of guessing a node.
+ */
+export async function runRepositoryGate(context: RepositoryRunnerContext): Promise<void> {
   const { project, projectRoot, args } = context;
   const runner = { project, projectRoot, ...runnerOfContext(context) };
   let plan: ComponentReleasePlan | null = null;
@@ -59,7 +92,11 @@ export const runGate: RunnerCommand = async (context) => {
        */
       if (evidenceOut) await rm(path.resolve(evidenceOut), { force: true });
       const retiredDeploymentHandoff =
-        context.capabilities.retiredDeploymentHandoff ?? (local ? 'local' : 'ssh');
+        context.capabilities.retiredDeploymentHandoff ?? (local ? 'local' : null);
+      if (retiredDeploymentHandoff === null)
+        throw new Error(
+          'gate-node-unbound: a gate without --local asks the node of the deployment about a retired one, and this project is bound to no node here; run gate --local, or bind the environment first',
+        );
       const executeGates = () =>
         plan
           ? executeReleaseGates({
@@ -90,4 +127,4 @@ export const runGate: RunnerCommand = async (context) => {
       }
     },
   });
-};
+}

@@ -10,8 +10,8 @@ import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { until } from '../../../../test/fixtures/until.ts';
 import { writeFileExactMode } from '../../src/exact-mode-file.ts';
 import { runStageCommand } from '../src/engine/command.ts';
-import { defineManagedApplicationRelease } from '../src/managed-application/managed-application-release.ts';
 import { createRevisionBoundSystemdUnit } from '../src/supervisor/systemd-boot-binding.ts';
+import { boundManagedApplicationRelease } from './fixtures/bound-release-project.ts';
 
 const roots = temporaryRoots();
 
@@ -89,7 +89,7 @@ testRequiring(
           `import os,signal\nopen(${JSON.stringify(marker)},'w').write(str(os.getpid()))\nsignal.pause()\n`,
           { mode: 0o644 },
         );
-        const managed = defineManagedApplicationRelease({
+        const managed = boundManagedApplicationRelease({
           application: {
             id,
             entrypoint: 'consumer.py',
@@ -97,7 +97,6 @@ testRequiring(
             outputs: ['consumer.py'],
             scripts: { check: 'check', test: 'test', lifecycle: 'test', build: 'build' },
             runtime: {
-              mode: 'systemd',
               runtimeRoot,
               environmentFile: path.join(root, `${id}.env`),
               unit,

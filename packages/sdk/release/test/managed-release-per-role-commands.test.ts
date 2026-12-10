@@ -1,28 +1,28 @@
 import { describe, expect, test } from 'bun:test';
 import { defineReleaseDeployConfig } from '../src/contract/deploy-config.ts';
 import { ManagedApplicationRuntimeDeclarationSchema } from '../src/contract/managed-application-runtime.ts';
-import { defineReleaseProject } from '../src/contract/project.ts';
-import {
-  type DefineManagedApplicationReleaseInput,
-  defineManagedApplicationRelease,
-} from '../src/managed-application/managed-application-release.ts';
 import {
   bunApiRole,
   nextAppRole,
   telegramBotRole,
 } from '../src/managed-application/role-presets.ts';
 import { createProductionRuntimeManifest } from '../src/runtime/manifest-build.ts';
+import {
+  type BoundManagedApplicationReleaseInput,
+  boundManagedApplicationRelease,
+  boundReleaseProject,
+} from './fixtures/bound-release-project.ts';
 
 const SCRIPTS = { check: 'check', test: 'test', lifecycle: 'lifecycle', build: 'build' };
-const PM2: Extract<
-  DefineManagedApplicationReleaseInput['application']['runtime'],
-  { mode: 'pm2' }
-> = {
-  mode: 'pm2',
+const PER_ROLE_SCRIPTS = { check: 'check', test: 'test', lifecycle: 'lifecycle' };
+const SYSTEMD: BoundManagedApplicationReleaseInput['application']['runtime'] = {
   runtimeRoot: '/srv/app',
   environmentFile: '/etc/app/prod.env',
+  launcher: '/usr/local/bin/bun',
+  user: 'app',
+  group: 'app',
 };
-const BASE_PROJECT: DefineManagedApplicationReleaseInput['project'] = {
+const BASE_PROJECT: BoundManagedApplicationReleaseInput['project'] = {
   branch: 'main',
   sshHost: 'prod.example.invalid',
   repositoryRoot: '/srv/app/repo.git',
@@ -32,7 +32,7 @@ const BASE_PROJECT: DefineManagedApplicationReleaseInput['project'] = {
 const READINESS = { verify: async () => undefined };
 
 function assertCommandsMatchGraph(
-  release: ReturnType<typeof defineManagedApplicationRelease>,
+  release: ReturnType<typeof boundManagedApplicationRelease>,
 ) {
   const expectedGates = [
     ...new Set([
@@ -54,14 +54,14 @@ function assertCommandsMatchGraph(
 }
 
 describe('per-role managed application componentCommands', () => {
-  test('nextAppRole, bunApiRole and telegramBotRole omit orphaned preset commands and keep passport schema unchanged', () => {
-    const nextOnly = defineManagedApplicationRelease({
+  test('nextAppRole, bunApiRole and telegramBotRole omit the orphaned preset build, run the application gates once and keep passport schema unchanged', () => {
+    const nextOnly = boundManagedApplicationRelease({
       application: {
         id: 'app',
-        scripts: SCRIPTS,
+        scripts: PER_ROLE_SCRIPTS,
         resourceBudget: { memoryMb: 512, cpuPercent: 100 },
-        runtime: PM2,
-        roles: [nextAppRole({ id: 'frontend', port: 3_000 })],
+        runtime: SYSTEMD,
+        roles: [nextAppRole({ id: 'frontend' })],
       },
       project: BASE_PROJECT,
     });
@@ -69,26 +69,31 @@ describe('per-role managed application componentCommands', () => {
     expect(Object.keys(nextOnly.project.componentCommands?.builds ?? {})).toEqual([
       'frontend-build',
     ]);
+    // The role preset's `check` and `test` in the application's package are the application's
+    // gates, so they run once, under the application's ids.
     expect(Object.keys(nextOnly.project.componentCommands?.gates ?? {}).sort()).toEqual([
-      'frontend-check',
-      'frontend-test',
+      'app-check',
+      'app-lifecycle',
+      'app-test',
     ]);
     expect(nextOnly.project.componentCommands?.builds['app-build']).toBeUndefined();
-    expect(nextOnly.project.componentCommands?.gates['app-check']).toBeUndefined();
-    expect(nextOnly.project.componentCommands?.gates['app-test']).toBeUndefined();
-    expect(nextOnly.project.componentCommands?.gates['app-lifecycle']).toBeUndefined();
+    expect(nextOnly.componentGraph.universalGates).toEqual([
+      'app-check',
+      'app-lifecycle',
+      'app-test',
+    ]);
     expect(nextOnly.project.managedApplicationComponents).toEqual({
       model: 'per-role',
-      roles: [{ id: 'frontend', gates: ['frontend-check', 'frontend-test'] }],
+      roles: [{ id: 'frontend', gates: [] }],
     });
     assertCommandsMatchGraph(nextOnly);
 
-    const withUniversalAndParts = defineManagedApplicationRelease({
+    const withUniversalAndParts = boundManagedApplicationRelease({
       application: {
         id: 'app',
-        scripts: SCRIPTS,
+        scripts: PER_ROLE_SCRIPTS,
         resourceBudget: { memoryMb: 512, cpuPercent: 100 },
-        runtime: PM2,
+        runtime: SYSTEMD,
         universalGates: [{ id: 'schema-check', script: 'check:schema' }],
         parts: [
           {
@@ -102,14 +107,12 @@ describe('per-role managed application componentCommands', () => {
           bunApiRole({
             id: 'api',
             dir: 'apps/api',
-            port: 4_000,
             portEnvironmentName: 'API_PORT',
             componentDependencies: ['shared'],
           }),
           nextAppRole({
             id: 'frontend',
             dir: 'apps/frontend',
-            port: 3_000,
             portEnvironmentName: 'PORT',
           }),
           telegramBotRole({
@@ -131,6 +134,9 @@ describe('per-role managed application componentCommands', () => {
     ).toEqual([
       'api-check',
       'api-test',
+      'app-check',
+      'app-lifecycle',
+      'app-test',
       'bot-check',
       'bot-test',
       'frontend-check',
@@ -158,11 +164,12 @@ describe('per-role managed application componentCommands', () => {
           domain: 'app.example.invalid',
           environment: 'production',
           target: 'frontend',
-          port: 3_000,
+          servedPort: null,
         },
       ],
       releaseSha: 'a'.repeat(40),
       previousSha: null,
+      issuedPorts: { PORT: '3000' },
     });
     const runtimeDeclaration = manifest?.managedApplicationRuntime?.declaration;
     expect(runtimeDeclaration).toBeDefined();
@@ -176,20 +183,16 @@ describe('per-role managed application componentCommands', () => {
     expect(Object.keys(runtimeDeclaration?.roles[0] ?? {})).not.toContain('gates');
   });
 
-  test('handles role.id === application.id, zero-gate roles, universalGates collisions and single-component preservation', () => {
-    const sameIdRole = defineManagedApplicationRelease({
+  test('handles role.id === application.id, roles without gates of their own, universalGates collisions and single-component preservation', () => {
+    // A role named like the application builds under its own id, but its gate cannot take the id of
+    // the application gate that runs once per release.
+    const sameIdRole = boundManagedApplicationRelease({
       application: {
         id: 'web',
-        scripts: SCRIPTS,
+        scripts: PER_ROLE_SCRIPTS,
         resourceBudget: { memoryMb: 512, cpuPercent: 100 },
-        runtime: PM2,
-        roles: [
-          nextAppRole({
-            id: 'web',
-            port: 3_000,
-            scripts: { build: 'build:web', check: 'check:web' },
-          }),
-        ],
+        runtime: SYSTEMD,
+        roles: [nextAppRole({ id: 'web', scripts: { build: 'build:web' } })],
       },
       project: BASE_PROJECT,
     });
@@ -200,24 +203,41 @@ describe('per-role managed application componentCommands', () => {
       'run',
       'build:web',
     ]);
-    expect(Object.keys(sameIdRole.project.componentCommands?.gates ?? {})).toEqual([
-      'web-check',
-    ]);
+    expect(Object.keys(sameIdRole.project.componentCommands?.gates ?? {}).sort()).toEqual(
+      ['web-check', 'web-lifecycle', 'web-test'],
+    );
     expect(sameIdRole.project.componentCommands?.gates['web-check']?.args).toEqual([
       'run',
-      'check:web',
+      'check',
     ]);
-    expect(sameIdRole.project.componentCommands?.gates['web-test']).toBeUndefined();
-    expect(sameIdRole.project.componentCommands?.gates['web-lifecycle']).toBeUndefined();
     assertCommandsMatchGraph(sameIdRole);
+    expect(() =>
+      boundManagedApplicationRelease({
+        application: {
+          id: 'web',
+          scripts: PER_ROLE_SCRIPTS,
+          resourceBudget: { memoryMb: 512, cpuPercent: 100 },
+          runtime: SYSTEMD,
+          roles: [
+            nextAppRole({
+              id: 'web',
+              scripts: { build: 'build:web', check: 'check:web' },
+            }),
+          ],
+        },
+        project: BASE_PROJECT,
+      }),
+    ).toThrow(
+      /role web gate web-check runs check:web and collides with the application gate web-check/,
+    );
 
-    // Hand-written per-role component without scripts produces zero gates and runs cleanly.
-    const zeroGateRole = defineManagedApplicationRelease({
+    // A hand-written per-role component without scripts still runs the application's gates.
+    const zeroGateRole = boundManagedApplicationRelease({
       application: {
         id: 'app',
         scripts: SCRIPTS,
         resourceBudget: { memoryMb: 512, cpuPercent: 100 },
-        runtime: PM2,
+        runtime: SYSTEMD,
         roles: [
           {
             id: 'worker',
@@ -233,44 +253,34 @@ describe('per-role managed application componentCommands', () => {
     expect(Object.keys(zeroGateRole.project.componentCommands?.builds ?? {})).toEqual([
       'worker-build',
     ]);
-    expect(zeroGateRole.project.componentCommands?.gates).toEqual({});
+    expect(
+      Object.keys(zeroGateRole.project.componentCommands?.gates ?? {}).sort(),
+    ).toEqual(['app-check', 'app-lifecycle', 'app-test']);
+    expect(zeroGateRole.componentGraph.components[0]?.gates).toEqual([]);
     assertCommandsMatchGraph(zeroGateRole);
 
-    // In per-role mode, <appId>-lifecycle is free for universalGates, while role gates remain reserved.
-    const perRoleUniversal = defineManagedApplicationRelease({
-      application: {
-        id: 'app',
-        scripts: SCRIPTS,
-        resourceBudget: { memoryMb: 512, cpuPercent: 100 },
-        runtime: PM2,
-        universalGates: [{ id: 'app-lifecycle', script: 'lifecycle' }],
-        roles: [nextAppRole({ id: 'frontend', port: 3_000 })],
-      },
-      project: BASE_PROJECT,
-    });
-    expect(
-      Object.keys(perRoleUniversal.project.componentCommands?.gates ?? {}).sort(),
-    ).toEqual(['app-lifecycle', 'frontend-check', 'frontend-test']);
-    expect(() =>
-      defineManagedApplicationRelease({
-        application: {
-          id: 'app',
-          scripts: SCRIPTS,
-          resourceBudget: { memoryMb: 512, cpuPercent: 100 },
-          runtime: PM2,
-          universalGates: [{ id: 'frontend-check', script: 'check' }],
-          roles: [nextAppRole({ id: 'frontend', port: 3_000 })],
-        },
-        project: BASE_PROJECT,
-      }),
-    ).toThrow(/collides with a derived managed application gate/);
+    // The application gates stay reserved against universalGates in per-role mode, as do role gates.
+    for (const id of ['app-lifecycle', 'frontend-check'])
+      expect(() =>
+        boundManagedApplicationRelease({
+          application: {
+            id: 'app',
+            scripts: PER_ROLE_SCRIPTS,
+            resourceBudget: { memoryMb: 512, cpuPercent: 100 },
+            runtime: SYSTEMD,
+            universalGates: [{ id, script: 'lifecycle' }],
+            roles: [nextAppRole({ id: 'frontend' })],
+          },
+          project: BASE_PROJECT,
+        }),
+      ).toThrow(/collides with a derived managed application gate/);
 
     // Single-component modes (roles: [] and named roles without per-role inputs/outputs) keep preset commands.
     for (const roles of [
       [],
       [{ id: 'api', entrypoint: 'dist/index.js', portEnvironmentName: 'PORT' }],
     ]) {
-      const single = defineManagedApplicationRelease({
+      const single = boundManagedApplicationRelease({
         application: {
           id: 'app',
           entrypoint: 'dist/index.js',
@@ -278,7 +288,7 @@ describe('per-role managed application componentCommands', () => {
           outputs: ['dist'],
           scripts: SCRIPTS,
           resourceBudget: { memoryMb: 512, cpuPercent: 100 },
-          runtime: PM2,
+          runtime: SYSTEMD,
           roles,
         },
         project: BASE_PROJECT,
@@ -298,7 +308,7 @@ describe('per-role managed application componentCommands', () => {
 
     // In single-component mode, <appId>-lifecycle remains reserved against universalGates.
     expect(() =>
-      defineManagedApplicationRelease({
+      boundManagedApplicationRelease({
         application: {
           id: 'app',
           entrypoint: 'dist/index.js',
@@ -306,7 +316,7 @@ describe('per-role managed application componentCommands', () => {
           outputs: ['dist'],
           scripts: SCRIPTS,
           resourceBudget: { memoryMb: 512, cpuPercent: 100 },
-          runtime: PM2,
+          runtime: SYSTEMD,
           universalGates: [{ id: 'app-lifecycle', script: 'lifecycle' }],
         },
         project: BASE_PROJECT,
@@ -316,18 +326,18 @@ describe('per-role managed application componentCommands', () => {
   });
 
   test('defineReleaseProject fails closed on invalid managedApplicationComponents or missing commands', () => {
-    const perRole = defineManagedApplicationRelease({
+    const perRole = boundManagedApplicationRelease({
       application: {
         id: 'app',
-        scripts: SCRIPTS,
+        scripts: PER_ROLE_SCRIPTS,
         resourceBudget: { memoryMb: 512, cpuPercent: 100 },
-        runtime: PM2,
-        roles: [nextAppRole({ id: 'frontend', port: 3_000 })],
+        runtime: SYSTEMD,
+        roles: [nextAppRole({ id: 'frontend', dir: 'apps/frontend' })],
       },
       project: BASE_PROJECT,
     }).project;
 
-    const single = defineManagedApplicationRelease({
+    const single = boundManagedApplicationRelease({
       application: {
         id: 'app',
         entrypoint: 'dist/index.js',
@@ -335,16 +345,19 @@ describe('per-role managed application componentCommands', () => {
         outputs: ['dist'],
         scripts: SCRIPTS,
         resourceBudget: { memoryMb: 512, cpuPercent: 100 },
-        runtime: PM2,
+        runtime: SYSTEMD,
       },
       project: BASE_PROJECT,
       readiness: READINESS,
     }).project;
 
-    // Stripping managedApplicationRuntime (e.g. a consumer replacing componentCommands with a custom graph)
-    // remains compatible and drops dangling managedApplicationComponents from the returned project.
+    /*
+     * Per-role components describe the roles of a managed application. A project that strips the
+     * application (a consumer replacing componentCommands with a custom graph) and keeps them is
+     * refused by name; nothing it declared is dropped in silence.
+     */
     const { managedApplicationRuntime: _omitRuntime, ...customBase } = perRole;
-    const customProject = defineReleaseProject({
+    const custom = {
       ...customBase,
       componentCommands: {
         gates: {},
@@ -357,19 +370,25 @@ describe('per-role managed application componentCommands', () => {
           },
         },
       },
-    });
-    expect(customProject.managedApplicationRuntime).toBeUndefined();
-    expect(customProject.managedApplicationComponents).toBeUndefined();
+    };
+    /* The refusal opens with its stable code, which a caller matches instead of the prose. */
+    expect(() => boundReleaseProject(custom)).toThrow(
+      'managed-application-components-without-runtime: managedApplicationComponents describe the roles of a managed application, and this project declares none (managedApplicationRuntime); remove managedApplicationComponents or declare the application',
+    );
+    const { managedApplicationComponents: _omitComponents, ...customProject } = custom;
+    expect(
+      boundReleaseProject(customProject).managedApplicationComponents,
+    ).toBeUndefined();
 
     expect(() =>
-      defineReleaseProject({
+      boundReleaseProject({
         ...perRole,
         componentCommands: undefined,
       }),
     ).toThrow(/managed-application-runtime build is required: frontend-build/);
 
     expect(() =>
-      defineReleaseProject({
+      boundReleaseProject({
         ...perRole,
         managedApplicationComponents: {
           model: 'per-role',
@@ -379,7 +398,7 @@ describe('per-role managed application componentCommands', () => {
     ).toThrow(/per-role gate backend-check does not belong to role frontend/);
 
     expect(() =>
-      defineReleaseProject({
+      boundReleaseProject({
         ...perRole,
         managedApplicationRuntime: perRole.managedApplicationRuntime
           ? { ...perRole.managedApplicationRuntime, roles: [] }
@@ -388,7 +407,7 @@ describe('per-role managed application componentCommands', () => {
     ).toThrow(/per-role components require declared roles/);
 
     expect(() =>
-      defineReleaseProject({
+      boundReleaseProject({
         ...perRole,
         managedApplicationComponents: {
           model: 'per-role',
@@ -401,7 +420,7 @@ describe('per-role managed application componentCommands', () => {
     ).toThrow(/per-role component id is duplicated: frontend/);
 
     expect(() =>
-      defineReleaseProject({
+      boundReleaseProject({
         ...perRole,
         managedApplicationComponents: {
           model: 'per-role',
@@ -414,7 +433,7 @@ describe('per-role managed application componentCommands', () => {
     ).toThrow(/per-role component references unknown role: ghost/);
 
     expect(() =>
-      defineReleaseProject({
+      boundReleaseProject({
         ...perRole,
         managedApplicationComponents: {
           model: 'per-role',
@@ -424,7 +443,7 @@ describe('per-role managed application componentCommands', () => {
     ).toThrow(/per-role component is missing for role: frontend/);
 
     expect(() =>
-      defineReleaseProject({
+      boundReleaseProject({
         ...perRole,
         managedApplicationComponents: {
           model: 'per-role',
@@ -434,7 +453,7 @@ describe('per-role managed application componentCommands', () => {
     ).toThrow(/per-role gate is duplicated for frontend: frontend-check/);
 
     expect(() =>
-      defineReleaseProject({
+      boundReleaseProject({
         ...perRole,
         componentCommands: {
           gates: perRole.componentCommands?.gates ?? {},
@@ -446,7 +465,7 @@ describe('per-role managed application componentCommands', () => {
     const { 'frontend-check': _droppedGate, ...remainingPerRoleGates } =
       perRole.componentCommands?.gates ?? {};
     expect(() =>
-      defineReleaseProject({
+      boundReleaseProject({
         ...perRole,
         componentCommands: {
           gates: remainingPerRoleGates,
@@ -458,7 +477,7 @@ describe('per-role managed application componentCommands', () => {
     const { 'app-test': _droppedSingleGate, ...remainingSingleGates } =
       single.componentCommands?.gates ?? {};
     expect(() =>
-      defineReleaseProject({
+      boundReleaseProject({
         ...single,
         componentCommands: {
           gates: remainingSingleGates,

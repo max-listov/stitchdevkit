@@ -64,9 +64,9 @@ async function configureRetryFixture(host: LoopbackDeployFixture) {
     },
     targets: [
       {
-        kind: 'pm2',
+        kind: 'systemd',
         id: 'api',
-        processName: 'service-api',
+        unit: 'service-api.service',
         lifecycle: 'continuous',
         criticality: 'critical',
         probes: [],
@@ -75,8 +75,9 @@ async function configureRetryFixture(host: LoopbackDeployFixture) {
     ],
     routes: [],
   });
-  const registryFile = path.join(host.runtimeRoot, 'product-releases.json');
-  await mkdir(host.runtimeRoot, { recursive: true });
+  /* The registry is the one the node answers for the deployment. */
+  const { registryFile } = host;
+  await mkdir(path.dirname(registryFile), { recursive: true });
   await initializeProductReleaseRegistry(registryFile);
   const declaration: ProductReleaseDeclaration = {
     registryFile,
@@ -103,8 +104,15 @@ import nodePath from 'node:path';
 
 export const project = defineReleaseProject({
   ...originalProject,
+  processSupervisor: {
+    ...originalProject.processSupervisor,
+    runtimeBindings: {
+      kind: 'systemd',
+      processes: { 'service-api': { unit: 'service-api.service' } },
+    },
+  },
   runtimeManifest: ${JSON.stringify(runtimeManifest)},
-  productRelease: ${JSON.stringify(declaration)},
+  productRelease: ${JSON.stringify({ ...declaration, registryFile: undefined })},
   hostRequirements: [
     {
       id: 'fixture-preflight',
@@ -164,7 +172,7 @@ export const project = defineReleaseProject({
     `import { defineReleaseDeployConfig, runReleaseProjectCommand } from ${JSON.stringify(Bun.resolveSync('stitchdevkit/release', import.meta.dir))};
 import { project } from ${JSON.stringify(projectFile)};
 const releaseDeployConfig = defineReleaseDeployConfig({ ...${JSON.stringify(host.config)}, project });
-await runReleaseProjectCommand({ declaration: { releaseDeployConfig }, projectRoot: releaseDeployConfig.projectRoot, args: ['deploy', ...Bun.argv.slice(2)] });
+await runReleaseProjectCommand({ declaration: { releaseDeployConfig }, projectRoot: releaseDeployConfig.projectRoot, node: { targetRoot: ${JSON.stringify(host.nodeRoot)} }, args: ['deploy', ...Bun.argv.slice(2)] });
 `,
   );
 

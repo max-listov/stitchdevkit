@@ -16,8 +16,6 @@ import {
   parseBunTestSummary,
 } from '../src/foreign-text/bun-test.ts';
 import {
-  computeAutoShardCount,
-  resolveAutoShardCount,
   resolveShardScratchBase,
   runShardedBunTest,
   runShardedBunTestInNodePlace,
@@ -444,70 +442,21 @@ describe('foreign-text bun test summary parser', () => {
       'line2',
     );
   });
-});
 
-describe('auto shard sizing', () => {
-  test('respects cgroup memory, CPU budget, queue concurrentRuns and DEVKIT_WAVE_CONCURRENCY', async () => {
+  test('reads the empty-suite notice in the words Bun uses for a person and for an agent', () => {
+    /* As Bun 1.4.5 prints them: with `AGENT=0` (or no agent variables) and with `AGENT=1`. */
+    const notices = [
+      'No tests found!\n\nTests need ".test" in the filename\n',
+      'The following filters did not match any test files:\n .\n',
+      '\u001b[33mThe following filters did not match any test files in --cwd="/tmp/x y":\u001b[0m\n .\n',
+      'error: 0 test files matching **{.test,.spec,_test_,_spec_}.{js,ts,jsx,tsx} in --cwd="/tmp/x"\n',
+    ];
+    for (const notice of notices)
+      expect(parseBunTestSummary(notice).noTestsFound, notice).toBe(true);
+    /* Control: a filter line or a failure that only mentions the words is not the notice. */
     expect(
-      computeAutoShardCount({
-        cpuPercent: 1200,
-        memoryLimitMb: 2048,
-        availableParallelism: 18,
-        concurrentRuns: 1,
-        waveConcurrency: 1,
-      }),
-    ).toBe(5);
-    expect(
-      computeAutoShardCount({
-        cpuPercent: 400,
-        memoryLimitMb: 8192,
-        availableParallelism: 18,
-        concurrentRuns: 1,
-        waveConcurrency: 1,
-      }),
-    ).toBe(4);
-    expect(
-      computeAutoShardCount({
-        cpuPercent: null,
-        memoryLimitMb: null,
-        availableParallelism: 18,
-        concurrentRuns: 1,
-        waveConcurrency: 1,
-      }),
-    ).toBe(8);
-    expect(
-      computeAutoShardCount({
-        cpuPercent: null,
-        memoryLimitMb: null,
-        availableParallelism: 18,
-        concurrentRuns: 2,
-        waveConcurrency: 1,
-      }),
-    ).toBe(4);
-    expect(
-      computeAutoShardCount({
-        cpuPercent: null,
-        memoryLimitMb: null,
-        availableParallelism: 18,
-        concurrentRuns: 1,
-        waveConcurrency: 4,
-      }),
-    ).toBe(2);
-
-    const resolved = await resolveAutoShardCount({
-      held: {
-        unit: 'devkit-run-0123456789ab.scope',
-        manager: 'system',
-        scratchBytes: 1024,
-        cpuPercent: 800,
-      },
-      requestedMemoryMb: 3072,
-      grantedMemoryMb: 4096,
-      readCgroupMemoryLimitMb: async () => 1536,
-      environment: { DEVKIT_WAVE_CONCURRENCY: '2' },
-      availableParallelism: 16,
-    });
-    expect(resolved).toBe(2);
+      parseBunTestSummary('error: 0 test files matching were expected\n').noTestsFound,
+    ).toBe(false);
   });
 });
 
@@ -673,7 +622,7 @@ describe('sharded bun test execution', () => {
     });
     expect(exit2).toBe(0);
 
-    /* More shards than files (empty shards) stays green, and shards: 1 runs directly. */
+    /* More shards than files starts a shard per file and stays green, and shards: 1 runs directly. */
     const exitEmptyShards = await runShardedBunTest({
       argv: [process.execPath, 'test', 'one.test.ts', 'two.test.ts'],
       shards: 4,
@@ -782,31 +731,44 @@ describe('sharded bun test execution', () => {
       earlyLines.some((l) => l.includes('exited 0 without a bun test summary')),
     ).toBe(true);
 
-    /* 4. Empty dir: fails without --pass-with-no-tests, passes with --pass-with-no-tests. */
+    /*
+     * 4. Empty dir: fails without --pass-with-no-tests, passes with --pass-with-no-tests, whether
+     * Bun takes its caller for a person or for an agent (it words the notice differently).
+     */
     const emptyDir = path.join(base, 'empty');
     await mkdir(emptyDir, { recursive: true });
-    expect(
-      await runShardedBunTest({
-        argv: [process.execPath, 'test', '.'],
-        shards: 2,
-        cwd: emptyDir,
-        environment: env,
-        report: () => {},
-        writeStdout: () => {},
-        writeStderr: () => {},
-      }),
-    ).not.toBe(0);
-    expect(
-      await runShardedBunTest({
-        argv: [process.execPath, 'test', '--pass-with-no-tests', '.'],
-        shards: 2,
-        cwd: emptyDir,
-        environment: env,
-        report: () => {},
-        writeStdout: () => {},
-        writeStderr: () => {},
-      }),
-    ).toBe(0);
+    for (const agent of ['0', '1']) {
+      const asCaller = ambientEnvironmentWithoutInspector({
+        XDG_CACHE_HOME: cacheRoot,
+        AGENT: agent,
+      });
+      for (const filter of [['.'], []]) {
+        expect(
+          await runShardedBunTest({
+            argv: [process.execPath, 'test', ...filter],
+            shards: 2,
+            cwd: emptyDir,
+            environment: asCaller,
+            report: () => {},
+            writeStdout: () => {},
+            writeStderr: () => {},
+          }),
+          `AGENT=${agent} ${filter.join(' ')}`,
+        ).not.toBe(0);
+        expect(
+          await runShardedBunTest({
+            argv: [process.execPath, 'test', '--pass-with-no-tests', ...filter],
+            shards: 2,
+            cwd: emptyDir,
+            environment: asCaller,
+            report: () => {},
+            writeStdout: () => {},
+            writeStderr: () => {},
+          }),
+          `AGENT=${agent} --pass-with-no-tests ${filter.join(' ')}`,
+        ).toBe(0);
+      }
+    }
   }, 30_000);
 
   test('AbortSignal and SIGTERM stop all shard descendants without orphans', async () => {
@@ -985,10 +947,11 @@ describe('sharded bun test execution', () => {
     const pkgDir = path.join(cliDir, 'pkg');
     await mkdir(cacheDir, { recursive: true });
     await mkdir(pkgDir, { recursive: true });
-    await writeFile(
-      path.join(pkgDir, 'cli.test.ts'),
-      "import { expect, test } from 'bun:test'; test('cli', () => expect(2 + 2).toBe(4));\n",
-    );
+    for (const name of ['cli', 'cli-two'])
+      await writeFile(
+        path.join(pkgDir, `${name}.test.ts`),
+        `import { expect, test } from 'bun:test'; test('${name}', () => expect(2 + 2).toBe(4));\n`,
+      );
     const cliRes = await runProcess(
       [
         process.execPath,
@@ -1012,7 +975,7 @@ describe('sharded bun test execution', () => {
       },
     );
     expect(cliRes.exitCode).toBe(0);
-    expect(cliRes.stderr).toContain('devkit-run shards: 2 shards, 1 files, 1 pass');
+    expect(cliRes.stderr).toContain('devkit-run shards: 2 shards, 2 files, 2 pass');
   }, 30_000);
 
   test('disables cache on broken symlink into git worktree, uses cached timings to balance shards on rerun, and keeps pre-start failures out of onStart', async () => {

@@ -1,20 +1,23 @@
 import { describe, expect, test } from 'bun:test';
-import { createHash } from 'node:crypto';
 import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import {
+  type StandInPackage,
+  startPackageRegistry,
+} from '../../../test/fixtures/package-registry.ts';
 import { runProcess } from '../../../test/fixtures/run-process.ts';
 import { temporaryRoots } from '../../../test/fixtures/temp-root.ts';
 import {
   evaluateOutdatedRows,
   parseBunOutdatedStdout,
 } from '../src/deps/outdated-check.ts';
-import {
-  DEFAULT_NPM_REGISTRY,
-  type RegistryMetadataFetcher,
-  type RegistryPackageMetadata,
-  resolveLatestStableVersion,
+import { DEFAULT_NPM_REGISTRY } from '../src/deps/registry-config.ts';
+import type {
+  RegistryMetadataFetcher,
+  RegistryPackageMetadata,
 } from '../src/deps/stable-registry.ts';
 import { type DepsCommandRunner, upgradeDependencies } from '../src/deps/upgrade.ts';
+import { chooseUpgradeTarget } from '../src/deps/upgrade-target.ts';
 
 const tempRoot = temporaryRoots();
 const DEPS_CLI = path.resolve(import.meta.dir, '../src/deps-cli.ts');
@@ -77,83 +80,43 @@ function makeStubRunner(outdatedStdout: string, cmds: string[][]): DepsCommandRu
   };
 }
 
-const writeTgzField = (tar: Uint8Array, offset: number, text: string) => {
-  for (let i = 0; i < text.length; i += 1) tar[offset + i] = text.charCodeAt(i);
-};
-
-/** Build a valid minimal POSIX ustar `.tgz` archive containing `package/package.json`. */
-function createMinimalPackageTgz(packageName: string, version: string): Uint8Array {
-  const body = new TextEncoder().encode(jsonText({ name: packageName, version }));
-  const tar = new Uint8Array(2048);
-  const sz = `${body.byteLength.toString(8).padStart(11, '0')}\0`;
-  writeTgzField(tar, 0, 'package/package.json');
-  writeTgzField(tar, 100, '0000644\x000000000\x000000000\x00');
-  writeTgzField(tar, 124, `${sz}00000000000\x00        0`);
-  writeTgzField(tar, 257, 'ustar\x0000');
-  const sum = tar.subarray(0, 512).reduce((acc, b) => acc + b, 0);
-  writeTgzField(tar, 148, `${sum.toString(8).padStart(6, '0')}\0 `);
-  tar.set(body, 512);
-  return Bun.gzipSync(tar);
-}
-
-function startMockNpmRegistry(
+/** The stand-in packages of a loopback registry, from the metadata the unit tests use. */
+function standIns(
   packages: Readonly<Record<string, RegistryPackageMetadata>>,
-) {
-  const tarballs = new Map<string, { bytes: Uint8Array; integrity: string }>();
-  for (const [name, spec] of Object.entries(packages)) {
-    for (const version of Object.keys(spec.versions ?? {})) {
-      const bytes = createMinimalPackageTgz(name, version);
-      const integrity = `sha512-${createHash('sha512').update(bytes).digest('base64')}`;
-      tarballs.set(`${encodeURIComponent(name)}-${version}.tgz`, { bytes, integrity });
-    }
-  }
-  let serverPort = 0;
-  const server = Bun.serve({
-    hostname: '127.0.0.1',
-    port: 0,
-    fetch(request): Response {
-      const pathname = new URL(request.url).pathname;
-      if (pathname.startsWith('/tarballs/')) {
-        const entry = tarballs.get(pathname.slice(10));
-        return entry
-          ? new Response(Buffer.from(entry.bytes))
-          : new Response('404', { status: 404 });
-      }
-      const pkgName = decodeURIComponent(pathname.slice(1));
-      const spec = packages[pkgName];
-      if (!spec) return new Response('404', { status: 404 });
-      const versions = Object.fromEntries(
-        Object.entries(spec.versions ?? {}).map(([version, meta]) => {
-          const key = `${encodeURIComponent(pkgName)}-${version}.tgz`;
-          const tarball = `http://127.0.0.1:${serverPort}/tarballs/${key}`;
-          const dist = { tarball, integrity: tarballs.get(key)?.integrity };
-          const dep =
-            meta?.deprecated !== undefined ? { deprecated: meta.deprecated } : {};
-          return [version, { name: pkgName, version, ...dep, dist }];
-        }),
-      );
-      return Response.json({ name: pkgName, 'dist-tags': spec['dist-tags'], versions });
-    },
-  });
-  serverPort = server.port ?? 0;
-  return { url: `http://127.0.0.1:${serverPort}`, stop: () => server.stop(true) };
+): StandInPackage[] {
+  return Object.entries(packages).map(([name, metadata]) => ({
+    name,
+    distTags: Object.fromEntries(
+      Object.entries(metadata['dist-tags'] ?? {}).flatMap(([tag, version]) =>
+        version === undefined ? [] : [[tag, version]],
+      ),
+    ),
+    versions: Object.fromEntries(
+      Object.entries(metadata.versions ?? {}).map(([version, meta]) => [
+        version,
+        meta?.deprecated === undefined ? {} : { deprecated: meta.deprecated },
+      ]),
+    ),
+  }));
 }
 
-describe('resolveLatestStableVersion', () => {
+describe('chooseUpgradeTarget', () => {
   test('prefers clean dist-tags.latest and skips alpha/beta/rc/canary and deprecated 1000.0.0', () => {
+    const target = (current: string, metadata: RegistryPackageMetadata) => {
+      const decision = chooseUpgradeTarget({ current, metadata });
+      return decision.kind === 'upgrade' ? decision.version : decision.kind;
+    };
     const pre = vers('3.0.0-alpha.1', '3.0.0-beta.2', '3.0.0-rc.1', '3.0.0-canary.9');
-    expect(resolveLatestStableVersion('clean-pkg', pkgMeta('2.4.0', pre))).toBe('2.4.0');
+    expect(target('2.0.0', pkgMeta('2.4.0', pre))).toBe('2.4.0');
     const rc = vers('7.8.0', '7.9.2', '8.0.0-alpha.1', '9.0.0-canary.0');
-    expect(resolveLatestStableVersion('rc-latest-pkg', pkgMeta('8.0.0-rc.1', rc))).toBe(
-      '7.9.2',
-    );
+    expect(target('7.8.0', pkgMeta('8.0.0-rc.1', rc))).toBe('7.9.2');
     const dep = pkgMeta('1000.0.0', {
       '0.81.4': { deprecated: '' },
       '0.88.1': {},
       '0.89.0-rc.0': {},
       '1000.0.0': { deprecated: 'Accidental publication' },
     });
-    expect(resolveLatestStableVersion('react-native', dep)).toBe('0.88.1');
+    expect(target('0.81.4', dep)).toBe('0.88.1');
   });
 });
 
@@ -364,16 +327,18 @@ describe('upgradeDependencies deterministic registry behavior', () => {
       ],
       metadataCache: new Map([['tailwindcss', pkgMeta('4.1.0')]]),
       fetchRegistryMetadata: makeRegistryFetcher({}),
-      registryConfig: { defaultRegistry: DEFAULT_NPM_REGISTRY, scopedRegistries: {} },
+      registryFor: () => ({ url: DEFAULT_NPM_REGISTRY, authorization: null }),
     });
     expect(evaluated.exempted).toHaveLength(2);
     expect(evaluated.remainingUnpinnedStable).toEqual([
       {
         packageName: 'tailwindcss',
+        registryName: 'tailwindcss',
         section: 'dependencies',
         current: '3.4.19',
         update: '3.4.19',
         latest: '4.1.0',
+        latestHeldByReleaseAge: false,
         workspace: '@example/backend',
       },
     ]);
@@ -397,15 +362,18 @@ describe('devkit-deps CLI end-to-end', () => {
   });
 
   test('live end-to-end upgrade with real bun install and bun outdated on single-package, workspace and failing unpinned repos', async () => {
-    const registry = startMockNpmRegistry({
-      'fixture-core': pkgMeta('1.3.0', vers('1.0.0', '2.0.0-rc.1')),
-      'fixture-pinned': pkgMeta('4.0.0', vers('3.4.19')),
-      'fixture-deprecated': pkgMeta('1000.0.0', {
-        '0.80.0': {},
-        '0.88.1': {},
-        '1000.0.0': { deprecated: 'Accidental' },
+    const registry = await startPackageRegistry({
+      upstream: null,
+      packages: standIns({
+        'fixture-core': pkgMeta('1.3.0', vers('1.0.0', '2.0.0-rc.1')),
+        'fixture-pinned': pkgMeta('4.0.0', vers('3.4.19')),
+        'fixture-deprecated': pkgMeta('1000.0.0', {
+          '0.80.0': {},
+          '0.88.1': {},
+          '1000.0.0': { deprecated: 'Accidental' },
+        }),
+        'fixture-peer': pkgMeta('2.0.0', vers('1.0.0')),
       }),
-      'fixture-peer': pkgMeta('2.0.0', vers('1.0.0')),
     });
     try {
       const cacheDir = await tempRoot('devkit-deps-bun-cache-');
@@ -497,7 +465,7 @@ describe('devkit-deps CLI end-to-end', () => {
       expect(failRun.stdout).toContain('Remaining unpinned stable updates (1)');
       expect(failRun.stdout).toContain('fixture-core');
     } finally {
-      registry.stop();
+      registry.close();
     }
   }, 60_000);
 });

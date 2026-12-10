@@ -3,7 +3,6 @@ import type { ReleaseObservationIdentity } from '../src/contract/observation.ts'
 import type { HostAppsCatalog } from '../src/host-apps/contract.ts';
 import { createContainerRuntimeAdapter } from '../src/runtime/driver/container-driver.ts';
 import { createDpkgPackageOwner } from '../src/runtime/driver/platform-ownership.ts';
-import { createPm2RuntimeAdapter } from '../src/runtime/driver/pm2-driver.ts';
 import { createSystemdRuntimeAdapter } from '../src/runtime/driver/systemd-driver.ts';
 import { attributeRuntimeTarget } from '../src/runtime/target/attribution.ts';
 import type {
@@ -35,7 +34,7 @@ const exec = (program: string, argv: string) =>
 /*
  * What systemd and dpkg answer on an Ubuntu node, measured: a netplan generator
  * unit under `/run/systemd/system` whose file no package ships and whose program
- * netplan does, and the unit `pm2 startup` wrote into `/etc/systemd/system`.
+ * netplan does.
  */
 const host = hostCommandStub(async ({ command, args }) => {
   if (command.endsWith('dpkg-query')) {
@@ -55,9 +54,6 @@ const host = hostCommandStub(async ({ command, args }) => {
         'netplan-ovs-cleanup.service loaded inactive dead OpenVSwitch configuration for cleanup',
         'runtime-script.service loaded active running Written by hand for this boot',
         'run-u42.service loaded active running A command wrapped by systemd-run',
-        'pm2-root.service loaded active running PM2 process manager',
-        'pm2-elsewhere.service loaded active running PM2 of a home nobody enumerates',
-        'pm2-lookalike.service loaded active running Named like it, does something else',
       ].join('\n'),
       stderr: '',
     };
@@ -81,25 +77,6 @@ const host = hostCommandStub(async ({ command, args }) => {
           'Id=run-u42.service',
           'FragmentPath=/run/systemd/transient/run-u42.service',
           `ExecStart=${exec('/usr/sbin/netplan', '/usr/sbin/netplan status')}`,
-        ].join('\n'),
-        [
-          'Id=pm2-root.service',
-          'FragmentPath=/etc/systemd/system/pm2-root.service',
-          'PIDFile=/root/.pm2/pm2.pid',
-          `ExecStart=${exec('/usr/lib/node_modules/pm2/bin/pm2', '/usr/lib/node_modules/pm2/bin/pm2 resurrect')}`,
-          `ExecStop=${exec('/usr/lib/node_modules/pm2/bin/pm2', '/usr/lib/node_modules/pm2/bin/pm2 kill')}`,
-        ].join('\n'),
-        [
-          'Id=pm2-elsewhere.service',
-          'FragmentPath=/etc/systemd/system/pm2-elsewhere.service',
-          'PIDFile=/srv/other/.pm2/pm2.pid',
-          `ExecStart=${exec('/usr/lib/node_modules/pm2/bin/pm2', '/usr/lib/node_modules/pm2/bin/pm2 resurrect')}`,
-        ].join('\n'),
-        [
-          'Id=pm2-lookalike.service',
-          'FragmentPath=/etc/systemd/system/pm2-lookalike.service',
-          'PIDFile=/root/.pm2/pm2.pid',
-          `ExecStart=${exec('/usr/bin/bash', '/usr/bin/bash /srv/example/pm2')}`,
         ].join('\n'),
       ].join('\n\n'),
       stderr: '',
@@ -129,7 +106,7 @@ function attribute(
   });
 }
 
-describe('a unit written at boot or by the process manager', () => {
+describe('a unit written at boot', () => {
   const systemd = () =>
     listed(
       createSystemdRuntimeAdapter({
@@ -140,7 +117,6 @@ describe('a unit written at boot or by the process manager', () => {
           command: host,
           libIsUsrLib: async () => true,
         }),
-        pm2Homes: ['/root/.pm2'],
       }),
     );
 
@@ -163,82 +139,6 @@ describe('a unit written at boot or by the process manager', () => {
     expect(attribute(sightings.get('runtime-script.service')).status).toBe('unknown');
     /* systemd-run wraps a caller's command, whatever program it names. */
     expect(attribute(sightings.get('run-u42.service')).status).toBe('unknown');
-  });
-
-  test('the `pm2 startup` unit belongs to the PM2 home it resurrects', async () => {
-    const sightings = await systemd();
-    expect(attribute(sightings.get('pm2-root.service'))).toMatchObject({
-      status: 'platform',
-      platform: {
-        evidence: 'pm2-startup',
-        packages: ['pm2'],
-        path: '/etc/systemd/system/pm2-root.service',
-      },
-    });
-    expect(attribute(sightings.get('pm2-elsewhere.service')).status).toBe('unknown');
-    expect(attribute(sightings.get('pm2-lookalike.service')).status).toBe('unknown');
-  });
-
-  test('without the PM2 homes of this node no startup unit is recognised', async () => {
-    const sightings = await listed(
-      createSystemdRuntimeAdapter({
-        nodeId: 'node-alpha',
-        bootId: async () => 'boot',
-        command: host,
-        packageOwner: createDpkgPackageOwner({
-          command: host,
-          libIsUsrLib: async () => true,
-        }),
-      }),
-    );
-    expect(attribute(sightings.get('pm2-root.service')).status).toBe('unknown');
-  });
-
-  test('a module PM2 installed into its home is PM2’s; a process claiming to be one is not', async () => {
-    const entry = (name: string, pmId: number, env: Record<string, unknown>) => ({
-      pm_id: pmId,
-      name,
-      pm2_env: { status: 'online', ...env },
-    });
-    const sightings = await listed(
-      createPm2RuntimeAdapter({
-        nodeId: 'node-alpha',
-        bootId: async () => 'boot',
-        pm2Command: '/usr/bin/pm2',
-        enumerate: { scopes: [{ managerScope: '/root/.pm2', osUid: 0 }] },
-        command: hostCommandStub(async () => ({
-          exitCode: 0,
-          stderr: '',
-          stdout: JSON.stringify([
-            entry('pm2-logrotate', 0, {
-              pmx_module: true,
-              pm_cwd: '/root/.pm2/modules/pm2-logrotate/node_modules/pm2-logrotate',
-              pm_exec_path:
-                '/root/.pm2/modules/pm2-logrotate/node_modules/pm2-logrotate/app.js',
-            }),
-            entry('posing-module', 1, {
-              pmx_module: true,
-              pm_cwd: '/srv/example',
-              pm_exec_path: '/srv/example/app.js',
-            }),
-            entry('unmarked', 2, {
-              pm_cwd: '/root/.pm2/modules/x',
-              pm_exec_path: '/root/.pm2/modules/x/app.js',
-            }),
-          ]),
-        })),
-      }),
-    );
-    expect(attribute(sightings.get('pm2-logrotate'))).toMatchObject({
-      status: 'platform',
-      platform: {
-        evidence: 'pm2-module',
-        packages: ['pm2-logrotate'],
-        path: '/root/.pm2/modules/pm2-logrotate/node_modules/pm2-logrotate/app.js',
-      },
-    });
-    expect(attribute(sightings.get('posing-module')).status).toBe('unknown');
-    expect(attribute(sightings.get('unmarked')).status).toBe('unknown');
   });
 });
 

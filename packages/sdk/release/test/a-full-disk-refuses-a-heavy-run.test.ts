@@ -95,14 +95,20 @@ test('a build directory over its quota loses its oldest entries after the run', 
   const now = () => new Date('2026-02-01T00:00:00Z');
 
   /* Another run of the project holds a place: its build is writing there, so nothing goes. */
-  await enforceBuildDirectoryQuotas({ ...quota, busy: true }, { measure, now });
+  await enforceBuildDirectoryQuotas(
+    { ...quota, busy: async () => true },
+    { measure, now },
+  );
   expect((await readdir(build)).sort()).toEqual(['middle', 'newest', 'oldest']);
   expect(said).toEqual([
     `→ build directory ${build} holds 3.0 GiB of 2.0 GiB; left as it is, another run of app-alpha holds a place`,
   ]);
 
   said.length = 0;
-  await enforceBuildDirectoryQuotas({ ...quota, busy: false }, { measure, now });
+  await enforceBuildDirectoryQuotas(
+    { ...quota, busy: async () => false },
+    { measure, now },
+  );
   expect((await readdir(build)).sort()).toEqual(['middle', 'newest']);
   expect(said).toEqual([
     `→ build directory ${build} held 3.0 GiB of 2.0 GiB: removed its 1 oldest entry (oldest), 2.0 GiB left`,
@@ -125,7 +131,10 @@ test('a build directory over its quota loses its oldest entries after the run', 
 
   /* Under the quota nothing is removed and nothing is said. */
   said.length = 0;
-  await enforceBuildDirectoryQuotas({ ...quota, busy: false }, { measure, now });
+  await enforceBuildDirectoryQuotas(
+    { ...quota, busy: async () => false },
+    { measure, now },
+  );
   expect((await readdir(build)).sort()).toEqual(['middle', 'newest']);
   expect(said).toEqual([]);
 });
@@ -171,7 +180,7 @@ test('a build directory linked into a user cache is trimmed there, and a link an
           { path: 'native/elsewhere', quotaGb: 1 },
         ],
       },
-      busy: false,
+      busy: async () => false,
       report: (line) => said.push(line),
     },
     { measure, now: () => new Date('2026-02-01T00:00:00Z'), cacheRoots: [cache] },
@@ -203,7 +212,7 @@ test('the size the node records is what the directory holds on disk', async () =
     project: 'app-alpha',
     root,
     declared: found.declared,
-    busy: false,
+    busy: async () => false,
     report: () => {},
   });
   const [record] = await readNodeBuildDirectories(stateRoot);
@@ -234,7 +243,7 @@ test('a node below its free-space threshold refuses the run and names the build 
       project: 'app-alpha',
       root,
       declared: found.declared,
-      busy: true,
+      busy: async () => true,
       report: () => {},
     },
     { measure, now: () => new Date('2026-02-01T00:00:00Z') },
@@ -359,7 +368,7 @@ test('a stale top-level build directory with a fresh nested file or subdir survi
         schema: 'devkit-build-directories/v1',
         directories: [{ path: 'DerivedData', quotaGb: 2 }],
       },
-      busy: false,
+      busy: async () => false,
       report: (line) => said.push(line),
     },
     { measure, now: () => new Date('2026-02-01T00:00:00Z') },
@@ -448,7 +457,7 @@ test('subtree age walk never follows symlinks, survives symlink cycles and dangl
         schema: 'devkit-build-directories/v1',
         directories: [{ path: 'build', quotaGb: 3 }],
       },
-      busy: false,
+      busy: async () => false,
       report: (line) => said.push(line),
     },
     { measure, now: () => new Date('2026-02-01T00:00:00Z') },
@@ -495,7 +504,7 @@ test('quota report bounds long removal lists, fails closed on scan budget overfl
     project: 'app-edge',
     root,
     declared,
-    busy: false,
+    busy: async () => false,
   };
 
   /* Immediate pre-stat deadline hit returns budget-exceeded with null observedWrittenMs. */
@@ -685,7 +694,7 @@ test('an unreadable nested directory is skipped untouched while genuinely older 
       "    project: 'app-unreadable',",
       '    root,',
       "    declared: { schema: 'devkit-build-directories/v1', directories: [{ path: 'DerivedData', quotaGb: 2 }] },",
-      '    busy: false,',
+      '    busy: async () => false,',
       '    report: (line) => said.push(line),',
       '  }, {',
       '    measure: async (paths) => new Map(paths.map((entry) => [entry, GIB / 1024])),',

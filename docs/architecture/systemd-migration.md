@@ -4,18 +4,30 @@ description: Complete generic step-by-step migration plan for moving single-proc
 type: architecture
 status: active
 created: 2026-12-07 11:00 +04:00
-updated: 2026-12-07 23:15 +04:00
+updated: 2026-12-09 19:54 +04:00
 ---
 
 # Migrating from PM2 to systemd
 
-This guide is the complete, self-contained migration plan for any project upgrading StitchDevKit and
-moving Linux production applications and shared development stands from PM2 to native `systemd`.
-PM2 remains an optional supported adapter during gradual transitions, so you can move one host and
-one service at a time without degradation.
+This guide is the complete, self-contained one-time migration plan for moving Linux production
+applications and shared development stands from legacy PM2 setups to native `systemd`.
+PM2 supervision, observation, and adapter APIs (as well as any public `TargetBindingHandoff` factory)
+are absent from StitchDevKit; traffic switching is wired internally in `createSystemdSupervisor`
+through the node's `devkit-switch`, and only two minimal migration bridges remain for upgrading live
+hosts:
+
+- **One-way predecessor handoff** (`supervisor-handoff.ts`): when a `systemd` release replaces a
+  retained manifest carrying legacy PM2 targets, DevKit executes `pm2 delete` + `pm2 save` once and
+  skips cleanly when no legacy targets exist or `pm2` is not installed on the host. Rolling back
+  into a retained legacy PM2 manifest fails closed before stopping any service with
+  `runtime-target-kind-unsupported`.
+- **`devkit-doctor` migration diagnostics**: detects legacy PM2 files and fields
+  (`ecosystem*.config.*`, `createPm2Supervisor`, `runtime.mode`, `stopExitPolicy`,
+  `predecessorStopPolicyAdoptions`) and prints concrete instructions for migrating to `defineApp`
+  and `devkit.dev.ts`.
 
 For complete runnable TypeScript references, see:
-- [`examples/bun-systemd-nextjs-release.ts`](../../examples/bun-systemd-nextjs-release.ts) — production `defineManagedApplicationRelease` and `createSystemdSupervisor` with `createSystemdTargetBindingHandoff`;
+- [`examples/bun-systemd-nextjs-release.ts`](../../examples/bun-systemd-nextjs-release.ts) — production `defineManagedApplicationRelease` and `createSystemdSupervisor` with automatic traffic-switch routing;
 - [`examples/bun-dev-stand.ts`](../../examples/bun-dev-stand.ts) — repository-level `defineDevStand` declaration for `devkit-dev`.
 
 ## Migration roadmap at a glance
@@ -34,19 +46,19 @@ Phase 5: Retire PM2 and pm2-logrotate once zero workloads remain
 
 | Workload shape | Recommended API | Cutover strategy | Key primitives |
 |---|---|---|---|
-| Single-process or multi-role Bun / Next.js app | `defineManagedApplicationRelease` (`stitchdevkit/release`) | Single release (`disruptive`) | `runtime.mode: 'systemd'`, `runtimeStatePaths`, `roles[].dependsOn`, `DEFAULT_MANAGED_LOG_LIFECYCLE` |
+| Single-process or multi-role Bun / Next.js app | `defineApp` (`stitchdevkit/app`) or `defineManagedApplicationRelease` (`stitchdevkit/release`) | Single release (`disruptive`) | `runtime` (`launcher`, `user`, `group`, optional `unit`/`probe`), `runtimeStatePaths`, `roles[].dependsOn`, `DEFAULT_MANAGED_LOG_LIFECYCLE` |
 | Custom multi-process layout | `defineReleaseProject` + `createSystemdSupervisor` (`stitchdevkit/release/adapters`) | Single release (`disruptive`) | Per-process `boot`, `runtimeStatePaths`, `dependsOn`, `DEFAULT_MANAGED_LOG_LIFECYCLE` |
-| Zero-downtime HTTP app | Either API above + `createSystemdTargetBindingHandoff` | **Two-step cutover** (`disruptive` → `zero-downtime`) | `createSystemdTargetBindingHandoff`, `observeSystemdStandbyUnits`, `httpAvailabilityMeasurement` |
+| Zero-downtime HTTP app | Either API above + the node's traffic switch | **Two-step cutover** (`disruptive` → `zero-downtime`) | Automatic traffic-switch wiring in `createSystemdSupervisor`, optional `singleInstance` pause mode, HTTP readiness on every routed role, `httpAvailabilityMeasurement` |
 | Static assets only | `createStaticSupervisor` | Atomic symlink swap | `<runtimeRoot>/current` (see [`static-site-release.md`](./static-site-release.md)) |
-| Shared Linux dev stands (`bun --watch`, `next dev`) | `defineDevStand` (`stitchdevkit/release`) + `devkit-dev` | Project by project | `devkit.dev.ts`, `devkit-dev up/apply/logs/status`, `outside-queue.json` (`exemptCgroups`), `release-memory/v1` |
+| Shared Linux dev stands (`bun --watch`, `next dev`) | `defineDevStand` (`stitchdevkit/release/dev-stand`) + `devkit-dev` | Project by project | `devkit.dev.ts`, `devkit-dev up/apply/logs/status`, `outside-queue.json` (`exemptCgroups`), `release-memory/v1` |
 
 ---
 
 ## Phase 1: Upgrade StitchDevKit first
 
 Always upgrade the host surface before adopting new systemd policy fields (`pauseSystemd`,
-`keepSystemd`, `systemdSlice`, `standKinds`) or deploying systemd units with `dependsOn` /
-`systemdTargetBindingHandoff`:
+`keepSystemd`, `systemdSlice`, `standKinds`) or deploying systemd units with `dependsOn` or a
+release through the traffic switch:
 
 1. Upgrade the installed host surface (`devkit update`) on target Linux hosts.
 2. Upgrade the `stitchdevkit` package in your project repository.
@@ -99,7 +111,7 @@ Create a typed, versioned `devkit.dev.ts` at the repository root (zero hardcoded
 raw systemd directives — see [`examples/bun-dev-stand.ts`](../../examples/bun-dev-stand.ts)):
 
 ```ts
-import { defineDevStand } from 'stitchdevkit/release';
+import { defineDevStand } from 'stitchdevkit/release/dev-stand';
 
 export default defineDevStand({
   id: 'example-shop',
@@ -129,6 +141,19 @@ export default defineDevStand({
 });
 ```
 
+A role that runs on a schedule instead of continuously declares `schedule`
+(`{ schedule: { calendar: '*-*-* 03:00:00', catchUp: true } | { everyMs }, timeoutMs }`). Its service
+is a `oneshot` with `TimeoutStartSec=` and no install section, and its timer of the same name
+(`<unit>.timer`, the release's own schedule directives) is the unit `apply` enables and `up`
+starts; `down` and `remove` stop the timer before a run that is going, and `remove` deletes both
+(`dev-stand/scheduled-role.ts`). Such a role declares no `readiness`, `handshake`, `restart`,
+`restartSec` or `restartBackoff`, no role depends on it, and its `memoryPause.mode` is `keep`: a
+pause stops a service and its return starts it, which for a run is one run more. `devkit-dev
+status` prints the role's timer on its own line — `armed (next …)`, `stopped (…)` after `down`, or
+`timer missing` when its file is gone — beside the state of its last run, and the node's DEV stand
+row reads the same timer: `scheduled`, `stopped` with `timer-not-armed`, `missing` with
+`timer-missing`, or `observer-unknown` when the node cannot read it.
+
 > [!NOTE]
 > Systemd applies `EnvironmentFile=` after `Environment=`. Keep per-role variables such as `PORT`
 > out of shared `.env` files, or declare a per-role `envFile` on individual roles.
@@ -143,7 +168,7 @@ devkit-dev explain
 
 1. Stop and delete the old PM2 dev process(es) for this project (`pm2 delete <names>`).
 2. Apply the managed systemd units, synchronize `/etc/stitchdevkit/release-memory.json` (preserving
-   every other project's `pausePm2`, `keepPm2`, `pauseSystemd`, and `keepSystemd` entries), and
+   every other project's `pauseSystemd` and `keepSystemd` entries), and
    start the stand in dependency wave order:
 
 ```bash
@@ -159,7 +184,24 @@ devkit-dev restart api             # re-applies if devkit.dev.ts drifted, restar
 devkit-dev logs web --lines 100    # bounded journald read by role name (or --follow)
 devkit-dev down                    # wave-ordered stop (dependents first)
 devkit-dev remove --sync-memory-policy  # removes only units owned by this checkout
+devkit-dev ready --wait 60 --json  # exit 0 once every role is ready; otherwise what holds each
+devkit-dev ports --json            # TCP ports each role's processes listen on (from its cgroup)
+devkit-dev graph --json            # conditions, start order, and the critical chain by systemd time
 ```
+
+A role waits for the roles it depends on by condition. `dependsOn: [{ role: 'api', condition }]`
+takes `started` (the provider's start returned), `healthy` (its readiness check passed, or its
+handshake arrived; a role with neither is healthy once started) or `completed-successfully`. A bare
+id waits for `healthy`, which is what it always meant, or for `completed-successfully` when it
+names a job. A role with `job: { timeoutMs }` runs to its end when the stand comes up, as a
+migration or a seed does. It is a `Type=oneshot` with `RemainAfterExit=yes`, so its success is the
+unit's state until the stand goes down, and it carries no readiness, handshake, restart or
+schedule. A job that ends in anything but exit 0 stops `up` with `dev-stand-job-failed`, systemd's
+`Result` and the last twenty lines it wrote, and no role waiting for it is started. A condition
+binds the roles one `up` starts: `up web` does not wait for a role it was not asked to start.
+
+`up` applies the difference to a running stand. A role whose unit `apply` has just rewritten is
+restarted. Every other running role is left as it runs: its `systemctl start` changes nothing.
 
 4. Confirm host-wide policy consistency:
 
@@ -175,9 +217,17 @@ What `devkit-dev` guarantees under the hood:
   (and `devkit dev`) alongside `node-policy`-managed `/etc/stitchdevkit/dev-stand-defaults.json`
   (`dev-stand-host-defaults/v1`, read with `O_NOFOLLOW`), providing machine-wide defaults for
   `user`, `group`, `allowRoot`, `bunPath`, and `preferredBinDirs` while explicit CLI flags always
-  take precedence. When invoked from the compiled standalone host binary (`/$bunfs/`),
-  `devkit-dev` evaluates `devkit.dev.ts` in a bounded external `bun --no-env-file` subprocess so
-  bare package imports resolve against the repository's own `node_modules`. Read-only
+  take precedence. Whether invoked from the compiled standalone host binary (`/$bunfs/`) or from
+  a project's own `node_modules/.bin/devkit dev`, `devkit dev` evaluates `devkit.dev.ts` in a
+  bounded external `bun --no-env-file` subprocess, so bare package imports resolve against the
+  repository's own `node_modules` and whatever the declaration prints while it is evaluated
+  (a `dotenv` banner, a debug line) stays out of `--json` output. The loader exits as soon as it
+  has written what the declaration exported, so a timer or a client the declaration leaves open
+  does not hold it until its 30 s deadline. The declaration imports
+  `stitchdevkit/release/dev-stand`, which reaches the stand contract and its renderer and nothing
+  else of the release, so it is evaluated once, in tens of milliseconds; the release barrel
+  `stitchdevkit/release` no longer holds those names, and a declaration that still asks it for one
+  is refused with the import to write. Read-only
   `devkit-dev status` infers `User=`/`Group=` from owned installed units
   on root-owned checkouts without requiring defaults, whereas mutating commands stay fail-closed
   (with `restart` preflighting defaults and identity before stopping any unit).
@@ -185,7 +235,11 @@ What `devkit-dev` guarantees under the hood:
   four tiers (`preferredBinDirs`, shared system directories such as `/usr/local/bin`, other
   accessible `PATH` entries, and `/root` last) while verifying every intermediate symlink hop for
   non-root target traversal; rendered units prepend both role-local and repository-root
-  `node_modules/.bin` to `PATH`.
+  `node_modules/.bin` to `PATH`. The bun that evaluates `devkit.dev.ts` is chosen from the same
+  ranked list as the bun a role's `ExecStart` names (`rankedBunCandidates`), so the declaration and
+  its units run one runtime. A named bun (`--bun-path`, or `bunPath` in host defaults) is the sole
+  candidate: any value that is not an absolute path to a file (or symlink target) named `bun` fails
+  closed with `dev-stand-executable-unsafe`.
 - **Ownership fence:** every rendered unit carries a `[X-StitchDevKit-DevStand]` section (`Id`,
   `Role`, canonical checkout `Root`, and `Digest`). `apply` and `remove` open targets with
   `O_NOFOLLOW`, check vendor/host unit shadowing, and refuse to touch production or foreign units.
@@ -194,14 +248,15 @@ What `devkit-dev` guarantees under the hood:
   effect), `TimeoutStopSec=<stopTimeoutMs>ms`, and `StandardOutput=journal` / `StandardError=journal`.
 - **Automatic memory pausing & recovery:** heavy runs pause active `pauseSystemd` units
   incrementally in declared order (`systemctl stop`), record holds in
-  `<stateRoot>/release-memory-pauses/<pid>.json` (omitting `standKinds` when all paused stands are
-  PM2), run `systemctl reset-failed` + `systemctl start` on return, skip manually restarted units,
+  `<stateRoot>/release-memory-pauses/<pid>.json` (always recording `standKinds` with `'systemd'`),
+  run `systemctl reset-failed` + `systemctl start` on return, skip manually restarted units,
   and detect `auto-restart` crash loops during the 30-second settle window.
-- **Unified observation in `apps list` and `host-apps-snapshot/v2`:** on Linux hosts whose
-  `apps-profile.json` `adapters` include `'systemd'` (both hybrid `mode: 'pm2'` and `mode: 'systemd'`),
-  managed `systemd` dev stands (`dev-stands.json` `kind: 'systemd'` roles and `[X-StitchDevKit-DevStand]`
-  unit files) appear alongside PM2 or catalog deployments with `.passport.json` identity, presentation
-  assets (`host-apps-presentation-asset-read`), cgroup metrics, and honest `stopped`/`missing`/`failed`
+- **Unified observation in `apps list` and `host-apps-snapshot/v3`:** on Linux hosts running
+  `mode: 'systemd'`, managed `systemd` dev stands (`dev-stands.json` entries — either deriving
+  roles automatically from installed `devkit-dev` `[X-StitchDevKit-DevStand]` units or declaring
+  explicit `kind: 'systemd'` roles — and `[X-StitchDevKit-DevStand]` unit files) appear alongside
+  catalog deployments with `.passport.json` identity, presentation assets
+  (`host-apps-presentation-asset-read`), cgroup metrics, and honest `stopped`/`missing`/`failed`
   states; `apps doctor` accepts `stopped` development rows while degrading on `failed` or `missing` roles.
 
 ---
@@ -212,12 +267,77 @@ What `devkit-dev` guarantees under the hood:
 
 | Area | PM2 declaration | `systemd` declaration | Notes |
 |---|---|---|---|
-| Runtime mode | `runtime: { mode: 'pm2', processName, ... }` | `runtime: { mode: 'systemd', unit, launcher, user, group, probe, logLifecycle, ... }` | `launcher` is an absolute non-shell executable (e.g. `/usr/local/bin/bun`) |
+| Runtime config | `runtime: { mode: 'pm2', processName, ... }` | `runtime: { launcher, user, group, unit?, probe?, logLifecycle?, ... }` | `launcher` is an absolute non-shell executable (e.g. `/usr/local/bin/bun`); `mode` is removed and `unit` defaults to `<processName>.service` |
 | Log rotation | `pm2-logrotate` + file logs | `logLifecycle: DEFAULT_MANAGED_LOG_LIFECYCLE` | Uses `systemd-journal-namespace`; `apps logs` reads `LogNamespace` / `StandardOutput` automatically |
-| Writable build caches | Often implicit under PM2 | Explicit `runtimeStatePaths` (e.g. `['.next/cache', '.next/server/route-cache']`) | Required under `ProtectSystem=strict`; engine sets `0o751` traverse + `0o750` `chown(uid, gid)` automatically while keeping `0o600` env files private |
-| Multi-process order | `roles[]` / `processes[].dependsOn` | Order `roles[]` providers-first + declare `dependsOn` | Renders sorted `After=<depUnit>` (never `PartOf=`/`Requires=`); wave-ordered stop, reverse-wave start & recovery |
+| Writable build caches | Often implicit under PM2 | Explicit `runtimeStatePaths` (e.g. `['.next/cache', '.next/server/route-cache']`) | Required under `ProtectSystem=strict`; the unit's group may cross `state` and the unit's account writes its own state paths (see "Who may enter a deployment" below) |
+| Multi-process order | `roles[]` / `processes[].dependsOn` | Order `roles[]` providers-first + declare `dependsOn` | Renders sorted `After=<depUnit>` (never `PartOf=`/`Requires=`); `After=` orders systemd unit start only and does not prove application readiness — readiness comes from `Type=notify` (`handshake`) or explicit HTTP/command readiness probes alongside wave-ordered stop and reverse-wave start/recovery |
 | Stop timeout | `process.stopTimeoutMs` | Derived from `application.shutdown` (managed) or `boot.stopTimeoutMs` (raw) | Remove PM2-only `process.stopTimeoutMs` |
-| PM2-only fields | `interpreterArgs`, `restart`, `stopExitPolicy`, `predecessorStopPolicyAdoptions` | **Remove** | Systemd handles signal exit, restart policy (`boot.policy`), and stop timeouts natively in the unit |
+| PM2-only fields | `mode`, `interpreterArgs`, `restart`, `stopExitPolicy`, `predecessorStopPolicyAdoptions` | **Remove** (use `launcherArgs` for flags like `['--bun']`) | Systemd handles signal exit, restart policy (`boot.policy`), and stop timeouts natively in the unit |
+
+#### Who may enter a deployment
+
+A deployment is entered by root, which runs the release, and by the group its units run as, and by
+nobody else. The barrier is four directories every unit crosses to its code and its state: the
+runtime root, `state`, `state/runtime` and `state/runtime/releases`. Each is `0o710`, owned by root
+and by that group: the group may follow a path it knows and may list none of them; every other
+account is refused at the runtime root, so it lists neither `releases` nor `state` and reads no file
+of a release.
+
+- **The group comes from the units that will run.** It is read from the `User=` and `Group=` of each
+  unit file the release carries (`.release/systemd/<unit>`). Units running as root add nothing; a
+  deployment of root units alone admits group root, which leaves it to root.
+- **The group changes hands at activation, and nowhere else.** Once the previous release's units are
+  stopped and before the next ones start, the barrier takes the next release's group. A rehearsal or
+  a prepare never changes it, so a release being prepared under another group cannot take the state
+  of the release that serves. A rollback reads the group from the unit files of the release it
+  returns to and gives the barrier back to it. An activation that fails puts the barrier back as it
+  found it before it restarts the previous units.
+- **Units of one deployment run as one group.** Units of one release under two groups are refused
+  (`release-unit-groups-diverge`), and so are the processes of one release keeping runtime state under
+  two groups (`runtime-state-groups-diverge`). A handoff through the traffic switch keeps the old
+  units serving while the new ones start, so a handoff that would change the group is refused
+  (`deployment-group-changes-under-handoff`): change the group with an ordinary activation.
+- **`state` belongs to DevKit.** Its mode and group are set by every activation, so a mode or a group
+  an operator gave `state` to open it to another service (a web server serving uploads from it, a
+  backup account reading it) does not survive the next release. Nothing but the units' group is let
+  into `state`: keep what another service reads from it outside the runtime root.
+- **A reader of the release tree is declared.** The node's web server serving a site, or the static
+  part of an application, from `<runtimeRoot>/current` is not the deployment's group. It is named in
+  the project's `deploymentReaders` (`[{ user: 'www-data' }]` or `[{ group: '<group>' }]`), and every
+  activation makes the declared readers the only named entries of the runtime root's POSIX ACL, each
+  with `--x`: it crosses the root and nothing more, the release tree inside is readable to it, and
+  `state` still refuses it, so a reader of the code is not a reader of the secrets. A reader the
+  project no longer names is taken off at the next activation; a failed activation puts the ACL back
+  as it found it. A project with a `static` target and no reader is refused before the release
+  (`deployment-readers-missing`), because its server would answer 403 to every page.
+- **Inside the barrier the tree is readable.** The release tree is made under the engine's file
+  creation mask, `0o022`, whatever the mask of the shell that started the release: the checkout, the
+  build output and the directories that hold a state link are `0o755` and `0o644`. A file of a
+  portable artifact takes `0o755` when it was built executable and `0o644` otherwise, whatever mask
+  it was built under. A build that writes its output with narrower modes of its own on the node keeps
+  them, so that output must be readable by the unit's account.
+- **The state path itself** (`state/runtime/releases/<sha>/<path>`) is `0o750`, owned by the declared
+  `user:group`, and its per-release parents are `0o710` with the unit's group. This is the only place
+  under `state` the account can write.
+- **What stays root's:** the binding environments under `state/runtime/systemd` are `0o600` in a
+  `0o750` directory that only root reads; systemd reads them before it changes to the unit's account.
+  The project environment file stays `0o600`, and the project's `stateDirectories` and the engine's
+  receipts stay `0o750` with group root. Keep anything secret you place under `state` at `0o600`
+  (files) or `0o750` (directories) with group root.
+- **A static site is outside this model.** It is served by the static supervisor, not by a unit, and
+  has no unit group to admit; its deployment keeps the modes the web server reads.
+
+`packages/sdk/release/test/systemd-units-native.test.ts` exercises this on a real systemd
+with a unit running as `nobody`: the unit writes and reads its state through the release's link, and
+gets `EACCES` when it reads the project environment or its binding environment, or lists `state`,
+`state/runtime` or `state/runtime/systemd`; another account (`daemon`) is refused at `state`.
+`packages/sdk/release/test/managed-release-path-native.test.ts` runs a first release, an update and a
+rollback through the node's engine entry under umask `077` and `022`, with the role answering over
+HTTP from code and state the release made, while `daemon` and `www-data` list neither the runtime
+root nor `releases` and read no file of the release.
+`packages/sdk/release/test/managed-release-access-native.test.ts` rehearses and activates a release
+under another group beside one that serves and rolls back to it, and releases from an artifact built
+under umask `077`.
 
 #### Managed multi-role example (`defineManagedApplicationRelease`)
 
@@ -261,9 +381,6 @@ export const managedRelease = defineManagedApplicationRelease({
       },
     ],
     runtime: {
-      mode: 'systemd',
-      runtimeRoot: '/srv/example-shop',
-      environmentFile: '/etc/example-shop.env',
       unit: 'example-shop-api.service',
       launcher: '/usr/local/bin/bun',
       user: 'shopapp',
@@ -274,9 +391,7 @@ export const managedRelease = defineManagedApplicationRelease({
   },
   project: {
     branch: 'main',
-    sshHost: 'prod.example.invalid',
     githubWorkflow: 'deploy.yml',
-    repositoryRoot: '/srv/example-shop/repo.git',
     stateDirectories: ['logs', 'runtime'],
     runtimeErrorSignals: { errorLog: [], combinedLog: ['\\bReferenceError\\b'] },
   },
@@ -285,16 +400,18 @@ export const managedRelease = defineManagedApplicationRelease({
 
 #### Lower-level `createSystemdSupervisor`
 
-When using `defineReleaseProject` directly, replace `createPm2Supervisor()` with
-`createSystemdSupervisor({ processes, targetBindingHandoff? })` from
+When using `defineReleaseProject` directly, use
+`createSystemdSupervisor({ processes })` from
 `stitchdevkit/release/adapters`, declare per-process `boot` (`launcher`, `args`, `user`, `group`,
 `probe`, optional `stopTimeoutMs`, `policy`, and `logLifecycle: DEFAULT_MANAGED_LOG_LIFECYCLE`),
-and keep `runtimeStatePaths` and `dependsOn` (by process `name`) on each `processes[]` entry.
+and keep `runtimeStatePaths`, `dependsOn` (by process `name`), and optional `singleInstance` on each
+`processes[]` entry. Traffic-switch routing is wired automatically for every declared systemd route.
 
 ### Step 3.2 — Host preflight (before touching live traffic)
 
 1. Provision the Linux service user and group (`boot.user` / `boot.group`) on the target host and
-   verify permissions on the `0600` environment file (`runtime.environmentFile`).
+   verify permissions on the `0600` environment file the node answers for the deployment
+   (`explain --node`, `nodeFacts.facts.environmentFile`).
 2. Run adoption and read-only host readiness checks:
 
 ```bash
@@ -365,36 +482,61 @@ adoption in the same release.** Perform two separate, independently verifiable d
    `apps doctor` → delete legacy PM2 rows and `pm2 save`).
 3. Confirm canonical units survive `apps restart <selector>` and pass all probes cleanly.
 
-### Step 4.2 — Release 2: Attach `createSystemdTargetBindingHandoff` and enable `zero-downtime`
+### Step 4.2 — Release 2: Release through the node's traffic switch and enable `zero-downtime`
 
-Compose `createSystemdTargetBindingHandoff(...)` and `observeSystemdStandbyUnits(...)` from
-`stitchdevkit/release/adapters`:
+The node declares and installs its traffic switch
+([`traffic-switch.md`](./traffic-switch.md)); `createSystemdSupervisor` wires every routed role
+through it automatically without any switching option in the declaration:
 
 ```text
-old canonical systemd unit(s) serving
-  → startCandidate (standby systemd units bound to candidate releaseRoot on alternate ports)
-  → inspectCandidate (observeSystemdStandbyUnits proves exact SHA, releaseRoot, and standby ports)
-  → assertCandidateReady + optional warmCandidate
-  → switchTrafficToCandidate + assertServing('candidate')
+Dual-slot role (default):
+old canonical systemd unit(s) serving, the switch routing to them
+  → standby unit of each routed role, written with the release, started on its standby port
+  → the standby units are observed at the exact SHA, releaseRoot and standby ports
+  → the switch moves each route to its standby port once its readiness path answers
   → stop old canonical units (dependency wave order) + install/start new canonical units
-  → inspect canonical units + assertFinalReady + optional warmFinal
-  → switchTrafficToFinal + assertServing('final')
-  → cleanupCandidate (stop/remove standby units)
+  → the switch moves each route back to the deployment's port once it answers
+  → the standby units are stopped and removed (cleanup failure warns without stopping final)
+
+Single-instance role (`singleInstance: true` or `singleInstance: { maxPauseMs }`):
+old canonical systemd unit serving behind the switch
+  → switch pauses incoming requests (draining in-flight requests within `maxPauseMs`)
+  → stop old canonical unit + install/start new canonical unit
+  → verify unit binding + switch resumes after HTTP readiness passes (or rolls back and resumes previous)
 ```
 
-1. Pass the handoff into `createSystemdSupervisor({ processes, targetBindingHandoff })` or into
-   `defineManagedApplicationRelease({ ..., systemdTargetBindingHandoff })` (passing
-   `systemdTargetBindingHandoff` under `runtime.mode: 'pm2'` is refused).
-2. **Respect the `routes: []` boundary:** when your handoff callbacks switch reverse-proxy
-   upstreams dynamically (for example rewriting an nginx upstream include between canonical and
-   standby ports), declare `routes: []` (or keep only static outer routes not touched by the
-   handoff) so node route-fragment publication cannot overwrite the active standby upstream
-   mid-cutover.
-3. Flip `processActivation.targetBindingStrategy` to `'zero-downtime'`, deploy, and verify that
-   `availabilityMeasurement` records `interruptionMs: 0` and standby units are cleanly removed.
-4. On any failure during final unit start or traffic switch, the handoff state machine restores
-   traffic back to the running standby candidate before running final cleanup and restoring
-   predecessor unit checkpoints and bindings.
+1. Release 1 on a node that declares its switch is disruptive and puts the routes behind it; a
+   zero-downtime release refuses a route nginx does not yet send through the switch
+   (`traffic-switch-routes-not-behind-switch`). Both `defineManagedApplicationRelease` and
+   `createSystemdSupervisor({ processes })` wire the switch automatically for every declared route.
+   The engine checks preflight before `current` moves, whatever the strategy: a disruptive release
+   on a node that declares a switch is refused there too when the switch does not answer or when a
+   `singleInstance` role's `maxPauseMs` exceeds the switch ceiling
+   (`traffic-switch-pause-exceeds-ceiling`). It refuses before anything starts on a node without a
+   switch (`traffic-switch-not-installed`), a routed role without an HTTP readiness
+   (`traffic-switch-readiness-missing`), a changed role no route serves
+   (`traffic-switch-role-without-route`), a route whose process reads several ports and names none
+   of them (`traffic-switch-route-port-ambiguous`), a dual-slot role the node issued no standby port
+   (`traffic-switch-standby-port-missing`) and a route sealed on another port than the one the node
+   issued (`traffic-switch-route-port-differs`). Whether nginx sends a route through the switch is
+   read from the route the node installed (its fragment's upstream is the switch's listening
+   address), not from the services the switch holds. A role or unit named with the standby suffix
+   (`api-standby.service`, `api.standby`) is refused by name (`systemd-role-name-reserved`): it is
+   the name the standby of another role takes.
+2. On a node with a switch every dual-slot routed port is placed with a standby port beside it, from
+   the same range. Single-instance roles (`singleInstance`) need no standby port and render no
+   standby unit.
+3. Flip `processActivation.targetBindingStrategy` to `'zero-downtime'`, deploy, and verify external
+   continuity through `serviceAvailability` (measured by `availabilityMeasurement` with zero outage
+   intervals) and confirm standby units are cleanly removed (`processActivation.interruptionMs` is
+   `null` for handoffs because route continuity is measured externally rather than assumed as a
+   constant).
+4. On any failure during final unit start or traffic switch, the overlap handoff restores traffic
+   back to the running standby candidate before running final cleanup and restoring predecessor unit
+   checkpoints and bindings; once the final generation is serving, a failure retiring the standby
+   unit is reported on `processActivation.cleanupFailure` without stopping or rolling back the live
+   final unit. In `singleInstance` pause mode, a start or readiness failure rolls back to the
+   previous unit and lifts the pause on the switch so requests are never left stuck.
 
 ---
 
@@ -404,8 +546,7 @@ Once every production application on a host runs on `systemd` (or `static`) and 
 a shared dev host runs in `dev-stands.slice`:
 
 1. Confirm `pm2 jlist` reports no application processes (only `pm2-logrotate`, if still installed).
-2. On a dev host, remove `pausePm2` and `keepPm2` from `/etc/stitchdevkit/release-memory.json` via
-   `node-policy write --file <candidate.json>` and confirm `node-policy check` passes.
+2. On a dev host, ensure `/etc/stitchdevkit/release-memory.json` contains only `pauseSystemd` / `keepSystemd` / `systemdSlice` (removing any legacy `pausePm2` / `keepPm2` keys via `node-policy write --file <candidate.json>`) and confirm `node-policy check` passes.
 3. Stop and disable the host PM2 service (which also retires `pm2-logrotate`, since `journald`
    namespaces and [`node-owned-logging.md`](./node-owned-logging.md) now own log retention).
 4. Run a final `apps doctor --json` check to confirm the host is green without PM2.

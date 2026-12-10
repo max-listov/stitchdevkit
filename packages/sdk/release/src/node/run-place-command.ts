@@ -1,5 +1,10 @@
 import { type CommandEnvironment, runTerminalCommand } from '../../../src/index.ts';
 import type { RunProgressKind } from '../../../src/run-progress-contract.ts';
+import {
+  environmentRecord,
+  withPlacesNamed,
+  withRunCompilerPlaces,
+} from './run-compiler-places.ts';
 import type { NodeRunWait } from './run-line.ts';
 import { runPlaceEnvironment, withNodeRunPlace } from './run-place.ts';
 
@@ -39,6 +44,8 @@ export async function runInNodePlace(input: {
   task?: string;
   /** Optional smaller memory ceiling in MiB (bounded by the node envelope policy). */
   memoryMb?: number;
+  /** What one compiler place weighs, declared; measured by the last run of the command otherwise. */
+  compilerMemoryMb?: number;
   argv: readonly [string, ...string[]];
   runtimeMaxSeconds?: number;
   wait?: NodeRunWait;
@@ -51,6 +58,23 @@ export async function runInNodePlace(input: {
 > {
   const execute = input.deps?.execute ?? runNodeRunCommand;
   const report = input.report ?? ((line: string) => console.log(line));
+  /* The command and every process it starts share one directory of compiler places. */
+  const withPlaces = (
+    environment: CommandEnvironment,
+    memoryMb: number | null,
+    start: (environment: CommandEnvironment) => Promise<number>,
+  ) =>
+    withRunCompilerPlaces(
+      {
+        environment: environmentRecord(environment),
+        cwd: process.cwd(),
+        argv: input.argv,
+        memoryMb,
+        declaredMb: input.compilerMemoryMb,
+        report,
+      },
+      (additions) => start(withPlacesNamed(environment, additions)),
+    );
   const outcome = await withNodeRunPlace({
     label: input.label,
     ...(input.projectId === undefined ? {} : { projectId: input.projectId }),
@@ -63,16 +87,24 @@ export async function runInNodePlace(input: {
     ...(input.wait ? { wait: input.wait } : {}),
     report,
     ...(input.deps ? { deps: input.deps } : {}),
+    failed: (exitCode: number) => exitCode !== 0,
     inside: (held) =>
-      execute(input.argv, runPlaceEnvironment(held, {}, input.deps?.ambientEnvironment)),
+      withPlaces(
+        runPlaceEnvironment(held, {}, input.deps?.ambientEnvironment),
+        /* Inside a scope its cgroup limit is the run's memory, read with it. */
+        null,
+        (environment) => execute(input.argv, environment),
+      ),
     unmanaged: ({ environment }) => {
       report('→ this node declares no run envelope: resource limits are not applied');
-      return execute(input.argv, environment);
+      return withPlaces(environment, null, (named) => execute(input.argv, named));
     },
     granted: (run) => {
       const [head, ...rest] = [...run.wrapper, ...input.argv];
       if (head === undefined) throw new Error('node-run-empty-command');
-      return execute([head, ...rest], run.environment, run.signal);
+      return withPlaces(run.environment, run.memoryMb, (environment) =>
+        execute([head, ...rest], environment, run.signal),
+      );
     },
   });
   return outcome.status === 'refused'

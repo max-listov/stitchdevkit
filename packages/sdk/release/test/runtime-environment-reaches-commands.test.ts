@@ -4,7 +4,6 @@ import path from 'node:path';
 import type { BuildMode } from '../src/build/build-mode.ts';
 import type { ReleaseProbe } from '../src/contract/adapters.ts';
 import type { ReleaseCommand } from '../src/contract/command-schema.ts';
-import { defineReleaseProject } from '../src/contract/project.ts';
 import { createReleaseLayout, pathExists } from '../src/engine/layout.ts';
 import { ReleaseOptionsSchema } from '../src/engine/options-schema.ts';
 import { ReleaseAttemptSchema } from '../src/engine/outcome-schema.ts';
@@ -14,6 +13,7 @@ import { migrateRelease } from '../src/engine/stages/migrate.ts';
 import { preflightRelease } from '../src/engine/stages/preflight.ts';
 import { prepareRelease } from '../src/engine/stages/prepare.ts';
 import { seedInitialRelease } from '../src/engine/stages/seed.ts';
+import { boundReleaseProject } from './fixtures/bound-release-project.ts';
 import {
   environmentRecorder,
   readRecordedEnvironment,
@@ -73,7 +73,7 @@ for (const scenario of scenarios) {
         observedByProbes[phase] = context.environment;
       },
     });
-    const project = defineReleaseProject({
+    const project = boundReleaseProject({
       ...fixture.project,
       buildMode: scenario.mode,
       environmentNames: { required: [], database: ['DATABASE_URL'] },
@@ -178,7 +178,7 @@ test('a portable restore point receives the runtime binding before migration', a
   if (!database) throw new Error('the fixture declares a database');
   const options = ReleaseOptionsSchema.parse({
     ...fixture.options,
-    project: defineReleaseProject({
+    project: boundReleaseProject({
       ...fixture.project,
       buildMode: 'portable-artifact',
       environmentNames: { database: ['DATABASE_URL'] },

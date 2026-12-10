@@ -76,7 +76,7 @@ jobs:
           readonly OBSERVATION_DEADLINE_MS=600000
           attempts_dir="$RUNTIME_ROOT/state/runtime/attempts"
           invocation_file="$RUNTIME_ROOT/state/runtime/invocations/$INVOCATION_ID.json"
-          started_ms=$(date +%s%3N)
+          started_ms=$(($(date +%s%N)/1000000))
           deadline_ms=$((started_ms + OBSERVATION_DEADLINE_MS))
           verdict="observation-failed"
           attempt_file=""
@@ -98,7 +98,7 @@ jobs:
               --jq '.[0].description // ""' 2>/dev/null
           }
 
-          while [ "$(date +%s%3N)" -lt "$deadline_ms" ]; do
+          while [ "$(($(date +%s%N)/1000000))" -lt "$deadline_ms" ]; do
             candidate=$(find_attempt || true)
             if [ -n "$candidate" ]; then
               attempt_file="$candidate"
@@ -124,10 +124,10 @@ jobs:
             signal=$(launch_signal || true)
             if [ "$signal" = "devkit:launcher-not-invoked" ] && [ -z "$signal_observed_at" ]; then
               signal_observed_at=$(date -u +%Y-%m-%dT%H:%M:%S.%3NZ)
-              grace_deadline_ms=$(( $(date +%s%3N) + NOT_LAUNCHED_GRACE_MS ))
+              grace_deadline_ms=$(( $(($(date +%s%N)/1000000)) + NOT_LAUNCHED_GRACE_MS ))
               grace_expired_at=$(date -u -d "@$((grace_deadline_ms / 1000))" +%Y-%m-%dT%H:%M:%SZ)
             fi
-            if [ -n "$signal_observed_at" ] && [ "$(date +%s%3N)" -ge "$grace_deadline_ms" ]; then
+            if [ -n "$signal_observed_at" ] && [ "$(($(date +%s%N)/1000000))" -ge "$grace_deadline_ms" ]; then
               verdict="not-launched"
               break
             fi

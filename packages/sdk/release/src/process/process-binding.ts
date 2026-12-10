@@ -261,11 +261,6 @@ export interface ProcessInstanceTiming {
   startTime?: ProcessStartTime | undefined;
 }
 
-/** A start time read off the wall clock in milliseconds, the way PM2 reports `pm_uptime`. */
-export function unixEpochStartTime(value: number): ProcessStartTime {
-  return { status: 'known', value, domain: 'unix-epoch', unit: 'milliseconds' };
-}
-
 export function sameProcessStartTime(
   left: ProcessInstanceTiming,
   right: ProcessInstanceTiming,

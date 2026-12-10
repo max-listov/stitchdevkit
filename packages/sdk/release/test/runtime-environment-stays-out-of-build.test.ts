@@ -4,12 +4,12 @@ import path from 'node:path';
 import { runProcess } from '../../../../test/fixtures/run-process.ts';
 import { computeArtifactIdentity } from '../src/artifact/hermetic-artifact.ts';
 import type { ReleaseCommand } from '../src/contract/command-schema.ts';
-import { defineReleaseProject } from '../src/contract/project.ts';
 import { createReleaseLayout, pathExists } from '../src/engine/layout.ts';
 import { ReleaseOptionsSchema } from '../src/engine/options-schema.ts';
 import { runRelease } from '../src/engine/release.ts';
 import { packReleaseArtifact } from '../src/engine/release-artifact.ts';
 import { computeReleaseIdentity } from '../src/release/identity.ts';
+import { boundReleaseProject } from './fixtures/bound-release-project.ts';
 import { createReleaseFixture, executedGatesFor } from './project-fixture.ts';
 
 const PRIVATE_VALUE = 'runtime-private-sentinel-not-a-build-input';
@@ -55,7 +55,7 @@ test('portable build, source/database gates and packed artifact receive no priva
   const options = ReleaseOptionsSchema.parse({
     ...fixture.options,
     plan: { ...fixture.options.plan, gates: ['a-source-env', 'z-database-env'] },
-    project: defineReleaseProject({
+    project: boundReleaseProject({
       ...fixture.project,
       buildMode: 'portable-artifact',
       componentCommands: {

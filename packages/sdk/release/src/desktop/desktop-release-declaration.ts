@@ -2,8 +2,8 @@ import { z } from 'zod';
 import { GitShaSchema, Sha256HexSchema } from '../../../src/index.ts';
 import { SemanticVersionSchema } from '../../../src/semantic-version.ts';
 import { RelativePathSchema } from '../contract/paths.ts';
+import { LeadingAlnumIdentifierSchema } from '../contract/primitives.ts';
 
-const IdentifierSchema = z.string().regex(/^[a-z0-9][a-z0-9-]*$/);
 const EntitlementSchema = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]*$/);
 
 /**
@@ -87,7 +87,7 @@ export const DesktopReleaseDataSchema = z
   .strictObject({
     schema: z.literal('desktop-release/v1').default('desktop-release/v1'),
     /** Names the package file and the receipt; the application's own id, not a bundle id. */
-    id: IdentifierSchema,
+    id: LeadingAlnumIdentifierSchema,
     /** The `.app` the build leaves, relative to the project root. */
     appBundle: RelativePathSchema.refine((value) => value.endsWith('.app'), {
       error: 'appBundle names the built .app directory',
@@ -118,7 +118,7 @@ export const DesktopReleaseDataSchema = z
         .default(['bun', 'run', 'tauri', 'signer', 'sign']),
       /** Environment name to the origin its build reads updates from. */
       channels: z
-        .record(IdentifierSchema, ChannelUrlSchema)
+        .record(LeadingAlnumIdentifierSchema, ChannelUrlSchema)
         .refine((channels) => Object.keys(channels).length > 0, {
           error: 'a desktop release declares at least one update channel',
         }),
@@ -181,8 +181,8 @@ export interface PreparedDesktopUpdateDelivery {
 
 export const PreparedDesktopUpdateSchema = z.strictObject({
   schema: z.literal('desktop-prepared-update/v2'),
-  applicationId: IdentifierSchema,
-  channel: IdentifierSchema,
+  applicationId: LeadingAlnumIdentifierSchema,
+  channel: LeadingAlnumIdentifierSchema,
   channelUrl: ChannelUrlSchema,
   version: SemanticVersionSchema,
   platform: z.enum(['darwin-aarch64', 'darwin-x86_64']),

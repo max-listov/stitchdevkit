@@ -5,10 +5,10 @@ import {
   ReleaseOptionsSchema,
   readDatabaseMaintenanceEvidence,
 } from 'stitchdevkit/release/artifacts';
-import { defineReleaseProject } from '../src/contract/project.ts';
 import { prepareDatabaseMaintenance as prepareStage } from '../src/engine/database-maintenance.ts';
 import { readDatabaseMaintenanceEvidence as readStage } from '../src/engine/database-maintenance-state.ts';
 import { maintenanceFixture } from './database-maintenance-fixture.ts';
+import { boundReleaseProject } from './fixtures/bound-release-project.ts';
 
 test('the preparation and evidence exports are the production implementation', () => {
   expect(prepareDatabaseMaintenance).toBe(prepareStage);
@@ -57,7 +57,7 @@ for (const failure of ['throw', 'mismatch']) {
     const maintenance = database?.maintenance;
     if (!database || !maintenance) throw new Error('Fixture maintenance is missing');
     const refusal = new Error('consumer guard refused');
-    const project = defineReleaseProject({
+    const project = boundReleaseProject({
       ...fixture.options.project,
       database: {
         ...database,

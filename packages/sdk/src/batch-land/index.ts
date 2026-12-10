@@ -82,6 +82,18 @@ export {
   prepareBatchLandManifest,
 } from './prepare.ts';
 export {
+  type BatchLandDesktopDevStandEntry,
+  BatchLandDesktopDevStandEntrySchema,
+  type BatchLandDevStandDeclaration,
+  BatchLandDevStandDeclarationSchema,
+  type BatchLandStandEntry,
+  BatchLandStandEntrySchema,
+  type BatchLandStandRestartPath,
+  BatchLandStandRestartPathSchema,
+  DESKTOP_DEV_STACK_FILE,
+  DEV_STAND_DECLARATION_FILE,
+} from './stand-contract.ts';
+export {
   type BatchLandAffectedWorkspace,
   type BatchLandAffectedWorkspaceReason,
   BatchLandAffectedWorkspaceReasonSchema,

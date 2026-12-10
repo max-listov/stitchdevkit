@@ -1,11 +1,17 @@
+import { randomUUID } from 'node:crypto';
 import { chmod, copyFile, mkdir, rm, writeFile } from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import { RELEASE_ARTIFACT_DIRECTORY } from '../../../src/accountability/schemas.ts';
-import { fileSha256, lstatOrNull, readDirentsOrEmpty } from '../../../src/index.ts';
+import { sha256Hex } from '../../../src/canonical-json.ts';
+import { fileSha256 } from '../../../src/file-sha256.ts';
+import { lstatOrNull, readDirentsOrEmpty } from '../../../src/fs-presence.ts';
 import { resolveThroughExistingAncestor } from '../../../src/path-ancestor.ts';
+import { buildOnceUnderHold, publishByRename } from '../../../src/process-hold.ts';
 import { acquireRunScratch } from '../../../src/run-scratch.ts';
 import type { ReleaseDeployConfig } from '../contract/deploy-config.ts';
 import { resolveReleaseObservationIdentity } from '../contract/observation.ts';
+import type { ReleaseProject, RepositoryReleaseProject } from '../contract/project.ts';
 import { releaseRuntimeRoot } from '../contract/project-schema.ts';
 import {
   runStageCommand,
@@ -17,6 +23,7 @@ import {
   buildRuntimeProgram,
   copyRuntimeProgram,
   runtimeArtifactFiles,
+  verifyRuntimeProgram,
 } from '../runtime/artifact.ts';
 import { LauncherContextSchema } from './launcher-evidence.ts';
 import { isSameOrAncestor, isStrictlyInside } from './project-containment.ts';
@@ -60,7 +67,9 @@ async function assertNoSymlinkSegmentsBelow(root: string, target: string): Promi
   }
 }
 
-export async function assertArtifactRootSafe(config: ReleaseDeployConfig): Promise<void> {
+export async function assertArtifactRootSafe(
+  config: ReleaseDeployConfig<RepositoryReleaseProject>,
+): Promise<void> {
   const resolvedProjectRoot = path.resolve(config.projectRoot);
   const resolvedArtifactRoot = path.resolve(resolvedProjectRoot, config.artifactRoot);
   const deploymentsRoot = path.join(
@@ -188,30 +197,74 @@ export async function releaseArtifactTransferFiles(root: string): Promise<string
 const LAUNCHER_GUARDIAN_ENTRY = 'release-launcher-guardian.js';
 let launcherGuardian: Promise<string> | undefined;
 
+async function compileLauncherGuardianInto(root: string, cwd: string): Promise<void> {
+  // Keep this independent compilation outside the calling runtime: covered Bun
+  // workers cannot safely rebuild the modules they are currently executing.
+  await runStageCommand({
+    command: 'bun',
+    args: [
+      Bun.resolveSync('../runtime/artifact-cli.js', import.meta.dir),
+      Bun.resolveSync('./launcher-guardian.js', import.meta.dir),
+      root,
+      LAUNCHER_GUARDIAN_ENTRY,
+    ],
+    cwd,
+    descendants: 'terminate-after-leader',
+    timeoutMs: STAGE_QUERY_TIMEOUT_MS,
+    output: { capture: { maxBytes: STAGE_OUTPUT_MAX_BYTES }, exit: 'require-zero' },
+  });
+}
+
 /**
- * The launcher guardian, built once per process: it is the package's own program and the same for
- * every artifact a process writes, and its build is a process of its own. A suite that releases a
- * loopback project in dozens of files built it once per release.
+ * The launcher guardian, built once per process (or once per isolated test run when the run owns
+ * its scratch root): it is the package's own program and identical for every artifact written from
+ * the same immutable source tree.
  */
 function builtLauncherGuardian(cwd: string): Promise<string> {
   launcherGuardian ??= (async () => {
+    if (Bun.env.DEVKIT_TEST_SCRATCH_OWNED === '1') {
+      const guardianEntry = Bun.resolveSync('./launcher-guardian.js', import.meta.dir);
+      const artifactCli = Bun.resolveSync('../runtime/artifact-cli.js', import.meta.dir);
+      const key = sha256Hex(
+        [Bun.version, process.platform, process.arch, guardianEntry, artifactCli].join(
+          '\0',
+        ),
+      ).slice(0, 16);
+      const target = path.join(os.tmpdir(), `devkit-launcher-guardian-${key}`);
+      const reuse = async () => {
+        try {
+          await verifyRuntimeProgram({ root: target, entry: LAUNCHER_GUARDIAN_ENTRY });
+          return true;
+        } catch {
+          // tolerates: cache entry not yet published in this test run scratch.
+          return false;
+        }
+      };
+      await buildOnceUnderHold({
+        hold: `${target}.hold`,
+        reuse,
+        build: async () => {
+          const staging = `${target}.building-${process.pid}-${randomUUID()}`;
+          await mkdir(staging, { recursive: true });
+          try {
+            await compileLauncherGuardianInto(staging, cwd);
+            await publishByRename(staging, target);
+          } catch (error) {
+            await rm(staging, { recursive: true, force: true });
+            throw error;
+          }
+        },
+        holdLimitMs: STAGE_QUERY_TIMEOUT_MS + 60_000,
+        expired: (holder) =>
+          new Error(
+            `launcher-guardian-build-hold-expired: ${target}.hold held by ${holder ?? 'unknown pid'}`,
+          ),
+      });
+      return target;
+    }
     /* Held for the life of the process; the run-scratch sweeper takes it once the process is gone. */
     const { root } = await acquireRunScratch({ prefix: 'launcher-guardian' });
-    // Keep this independent compilation outside the calling runtime: covered Bun
-    // workers cannot safely rebuild the modules they are currently executing.
-    await runStageCommand({
-      command: 'bun',
-      args: [
-        Bun.resolveSync('../runtime/artifact-cli.js', import.meta.dir),
-        Bun.resolveSync('./launcher-guardian.js', import.meta.dir),
-        root,
-        LAUNCHER_GUARDIAN_ENTRY,
-      ],
-      cwd,
-      descendants: 'terminate-after-leader',
-      timeoutMs: STAGE_QUERY_TIMEOUT_MS,
-      output: { capture: { maxBytes: STAGE_OUTPUT_MAX_BYTES }, exit: 'require-zero' },
-    });
+    await compileLauncherGuardianInto(root, cwd);
     return root;
   })().catch((error: unknown) => {
     launcherGuardian = undefined;
@@ -231,7 +284,7 @@ function builtLauncherGuardian(cwd: string): Promise<string> {
  * `bundle.ts` to prove the runner builds — running a release is `deploy`.
  */
 export async function buildReleaseArtifact(
-  config: ReleaseDeployConfig,
+  config: ReleaseDeployConfig<ReleaseProject>,
   releaseSha?: string,
 ): Promise<void> {
   const runner = await boundReleaseRunnerProgram(config);
@@ -243,6 +296,7 @@ export async function buildReleaseArtifact(
     ...(runner.files ? { files: runner.files, graphEntry: runner.graphRoot } : {}),
     root: config.artifactRoot,
     entry: 'release-runner.js',
+    minify: true,
   });
 
   const launcherPath = path.join(config.artifactRoot, 'release-launcher.sh');

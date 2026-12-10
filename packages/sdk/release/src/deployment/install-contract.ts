@@ -9,7 +9,7 @@ import { ComponentReleasePlanSchema } from '../plan/component-plan-contract.ts';
 import { ProductPublicationSchema } from '../product/product-release-contract.ts';
 import { ProductVersionSchema } from '../product/product-version.ts';
 import { ReleaseUnitKeySchema } from '../release/unit-contract.ts';
-import { DeploymentPortRequestsSchema } from './placement.ts';
+import { DeploymentPortRequestsSchema } from './port-adoption.ts';
 
 export const DeploymentInstallSelectionSchema = z.strictObject({
   deployment: ReleaseObservationIdentitySchema,

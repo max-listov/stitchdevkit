@@ -23,6 +23,7 @@ export function releaseProcessContextFor(
     stateRoot: layout.stateRoot,
     nodeProfileFile: options.nodeProfileFile,
     issuedPorts: options.nodeIssuedPorts,
+    issuedStandbyPorts: options.nodeIssuedStandbyPorts,
     issuedDatabase: options.nodeIssuedDatabase,
   };
 }

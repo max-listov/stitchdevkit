@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import {
@@ -132,4 +132,40 @@ test('a cgroup the node declares exempt is not named, however busy', async () =>
     wait: kernel.window,
   });
   expect(found).toEqual([]);
+});
+
+/** A cgroupfs read that fails with `code` for one file, the way the kernel answers for a cgroup it removed. */
+function failingFor(file: string, code: string) {
+  return async (read: string) => {
+    if (read.endsWith(file))
+      throw Object.assign(new Error(`${code}: cgroup file read failed, read '${read}'`), {
+        code,
+      });
+    return readFile(read, 'utf8');
+  };
+}
+
+test('a cgroup removed between listing it and reading it is passed over, not a failed run', async () => {
+  /* Each measurement is of a fresh node: the window accounts its CPU once. */
+  const measure = async (readCgroupFile: (file: string) => Promise<string>) => {
+    const kernel = await node();
+    return measureOutsideQueue({
+      policy,
+      slice: 'dev-workload.slice',
+      cgroupRoot: kernel.cgroupRoot,
+      procRoot: kernel.procRoot,
+      wait: kernel.window,
+      readCgroupFile,
+    });
+  };
+  /* The editor's session scope ends during the walk: cgroupfs answers its files with ENODEV. */
+  for (const file of [`${editor}/cgroup.procs`, `${editor}/cpu.stat`]) {
+    const found = await measure(failingFor(file, 'ENODEV'));
+    expect(found.map((entry) => entry.cgroup)).toEqual([session]);
+  }
+  /* Control: any other error of a cgroup file is the node's fault and is not passed over. */
+  await expect(measure(failingFor(`${editor}/cgroup.procs`, 'EACCES'))).rejects.toThrow(
+    'EACCES',
+  );
+  await expect(measure(failingFor(`${editor}/cpu.stat`, 'EIO'))).rejects.toThrow('EIO');
 });

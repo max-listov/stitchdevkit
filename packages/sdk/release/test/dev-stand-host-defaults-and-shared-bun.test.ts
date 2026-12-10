@@ -19,7 +19,6 @@ import { restartDevStand, upDevStand } from '../src/dev-stand/lifecycle.ts';
 import { statusDevStand } from '../src/dev-stand/observe.ts';
 import { applyDevStand, explainDevStand } from '../src/dev-stand/reconcile.ts';
 import { runDevkitCli } from '../src/devkit-cli.ts';
-import { runNodeMulticall } from '../src/node/commands/multicall-cli.ts';
 import { runNodePolicy, showNodePolicy } from '../src/node/policy/policy.ts';
 import { cachedBuildBinary } from './fixtures/compiled-binary.ts';
 import {
@@ -27,7 +26,6 @@ import {
   createMockHost,
   expectRefusalCode,
   makeSampleDeclaration,
-  SHARED_NON_SHELL_EXECUTABLE,
 } from './fixtures/dev-stand-launcher-host.ts';
 
 const tempRoot = temporaryRoots();
@@ -226,7 +224,7 @@ describe('host defaults precedence, root-owned fail-closed guards, and read-only
         schema: 'dev-stand-host-defaults/v1',
         user: 'devuser',
         group: 'devgroup',
-        bunPath: SHARED_NON_SHELL_EXECUTABLE,
+        bunPath: host.bunPath,
       }),
     );
 
@@ -536,26 +534,24 @@ describe('shared bun binary selection and PATH scanning', () => {
 });
 
 describe('global host surface (devkit-dev multicall, devkit dev, cross-realm & compiled binary)', () => {
-  test('runNodeMulticall devkit-dev and runDevkitCli dev handle --help and refusals without stack traces', async () => {
+  test('runDevkitCli dev handles --help and refusals without stack traces', async () => {
     const out: string[] = [];
     const err: string[] = [];
     expect(
-      await runNodeMulticall({
-        command: 'devkit-dev',
-        args: ['--help'],
-        write: (text) => out.push(text),
-        writeError: (text) => err.push(text),
+      await runDevkitCli({
+        args: ['dev', '--help'],
+        stdout: (text) => out.push(text),
+        stderr: (text) => err.push(text),
       }),
     ).toBe(0);
     expect(out.join('')).toContain('Usage: devkit-dev');
 
     err.length = 0;
     expect(
-      await runNodeMulticall({
-        command: 'devkit-dev',
-        args: [],
-        write: (text) => out.push(text),
-        writeError: (text) => err.push(text),
+      await runDevkitCli({
+        args: ['dev'],
+        stdout: (text) => out.push(text),
+        stderr: (text) => err.push(text),
       }),
     ).toBe(1);
     expect(err.join('')).toContain('error: dev-stand-args-invalid');
@@ -682,9 +678,7 @@ describe('global host surface (devkit-dev multicall, devkit dev, cross-realm & c
     );
     await chmod(binaryPath, 0o755);
 
-    const devkitDevLink = path.join(binDir, 'devkit-dev');
     const devkitLink = path.join(binDir, 'devkit');
-    await symlink(binaryPath, devkitDevLink);
     await symlink(binaryPath, devkitLink);
 
     await writeFile(
@@ -710,23 +704,6 @@ describe('global host surface (devkit-dev multicall, devkit dev, cross-realm & c
     );
 
     const env = { [NODE_ROOT_ENVIRONMENT]: nodeRoot };
-    const direct = await runProcess(
-      [
-        devkitDevLink,
-        'explain',
-        '--json',
-        '--user',
-        'root',
-        '--bun-path',
-        SHARED_NON_SHELL_EXECUTABLE,
-      ],
-      repoDir,
-      { environmentWith: env, timeoutMs: 30_000 },
-    );
-    expect(direct.stderr).toBe('');
-    expect(direct.exitCode).toBe(0);
-    expect(JSON.parse(direct.stdout).plan.id).toBe('compiled-demo');
-
     const viaDevkit = await runProcess(
       [
         devkitLink,
@@ -736,7 +713,7 @@ describe('global host surface (devkit-dev multicall, devkit dev, cross-realm & c
         '--user',
         'root',
         '--bun-path',
-        SHARED_NON_SHELL_EXECUTABLE,
+        process.execPath,
       ],
       repoDir,
       { environmentWith: env, timeoutMs: 30_000 },

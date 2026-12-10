@@ -6,7 +6,7 @@ import { runHostAppsInstallCli } from '../src/host-apps/install-cli.ts';
 import { hostAppsPlatformPaths } from '../src/host-apps/paths.ts';
 import { NodeUpdateCancelled } from '../src/node/update/cancellation.ts';
 import { cachedBuildBinary } from './fixtures/compiled-binary.ts';
-import { nodeUpdateTest } from './fixtures/node-update-node.ts';
+import { nodeUpdateTest } from './fixtures/node-update-native-gate.ts';
 import { createUpdateNode } from './fixtures/node-update-origin.ts';
 
 const packageRoot = path.resolve(import.meta.dir, '../..');

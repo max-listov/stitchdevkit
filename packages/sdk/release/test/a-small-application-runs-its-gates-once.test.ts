@@ -1,10 +1,12 @@
 import { describe, expect, test } from 'bun:test';
 import { ManagedApplicationRuntimeDeclarationSchema } from '../src/contract/managed-application-runtime.ts';
 import { DEFAULT_SYSTEMD_START_LIMIT } from '../src/contract/systemd-policy.ts';
-import { defineManagedApplicationRelease } from '../src/managed-application/managed-application-release.ts';
-import type { ManagedApplicationReleaseDeclaration } from '../src/managed-application/managed-application-release-schema.ts';
 import { createManagedApplicationRuntimeComponentPreset } from '../src/managed-application/managed-application-runtime-preset.ts';
 import { sourceGateDependencyProblems } from '../src/plan/component-plan.ts';
+import {
+  type BoundManagedApplicationReleaseInput,
+  boundManagedApplicationRelease,
+} from './fixtures/bound-release-project.ts';
 import { createReleaseFixture } from './project-fixture.ts';
 
 /*
@@ -72,7 +74,7 @@ describe('a small application runs its gates once', () => {
 
   test('the release a managed application defines carries the declaration to its gates', async () => {
     const fixture = await createReleaseFixture();
-    const application: ManagedApplicationReleaseDeclaration = {
+    const application: BoundManagedApplicationReleaseInput['application'] = {
       schema: 'managed-application-release/v1',
       id: 'small-worker',
       packageRoot: '.',
@@ -88,7 +90,6 @@ describe('a small application runs its gates once', () => {
       routes: [],
       roles: [],
       runtime: {
-        mode: 'systemd',
         runtimeRoot: fixture.runtimeRoot,
         environmentFile: fixture.environmentFile,
         unit: 'small-worker.service',
@@ -111,7 +112,7 @@ describe('a small application runs its gates once', () => {
         probe: { kind: 'application-state', timeoutMs: 1_000 },
       },
     };
-    const release = defineManagedApplicationRelease({
+    const release = boundManagedApplicationRelease({
       application,
       project: {
         ...fixture.project,

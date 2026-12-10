@@ -6,7 +6,8 @@ import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { inspectBacklogContract } from '../src/backlog-contract.ts';
 import { repairBacklogContract } from '../src/backlog-contract-repair.ts';
 import { replaceInspectedBacklogFile } from '../src/backlog-repair-file.ts';
-import { appendParticipant, stampDocument } from '../src/document-stamp.ts';
+import { appendParticipant } from '../src/document-participants.ts';
+import { stampDocument } from '../src/document-stamp.ts';
 import {
   assertTaskWaitingOnDocument,
   assertTaskWaitingOnFrontmatter,

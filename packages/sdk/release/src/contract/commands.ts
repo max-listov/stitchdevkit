@@ -7,7 +7,7 @@ import {
 } from '../plan/component-plan.ts';
 import type { ComponentReleasePlan } from '../plan/component-plan-contract.ts';
 import { type ReleaseCommand, ReleaseCommandSchema } from './command-schema.ts';
-import type { ReleaseProject } from './project.ts';
+import type { ReleaseProject, RepositoryReleaseProject } from './project.ts';
 
 export const ReleaseGateCommandSchema = ReleaseCommandSchema.extend(
   ReleaseGateDefinitionSchema.shape,
@@ -33,7 +33,7 @@ export type ReleaseBuildCommand = z.infer<typeof ReleaseBuildCommandSchema>;
  * every project written before this declaration meant.
  */
 export function partitionReleaseGates(
-  project: ReleaseProject,
+  project: RepositoryReleaseProject,
   plan?: ComponentReleasePlan | null,
 ): { artifact: string[]; database: string[] } {
   const definitions = project.componentCommands?.gates;
@@ -49,7 +49,7 @@ export function partitionReleaseGates(
 }
 
 export function partitionReleaseGatesByExecution(
-  project: ReleaseProject,
+  project: RepositoryReleaseProject,
   plan?: ComponentReleasePlan | null,
 ): { source: string[]; target: string[] } {
   const definitions = project.componentCommands?.gates;
@@ -84,7 +84,7 @@ export interface ReleaseGateStep {
 }
 
 export function resolveReleaseGateBatches(
-  project: ReleaseProject,
+  project: RepositoryReleaseProject,
   plan?: ComponentReleasePlan | null,
   /** Which half of the split to resolve; absent means every gate the plan names. */
   reading?: 'artifact' | 'database',

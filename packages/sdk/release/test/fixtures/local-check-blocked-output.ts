@@ -1,28 +1,57 @@
 import { writeSync } from 'node:fs';
-import { readdir, rm } from 'node:fs/promises';
+import { readdir, readFile, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { until } from '../../../../../test/fixtures/until.ts';
 import { runScratchRoot } from '../../../src/run-scratch-root.ts';
-import { defineReleaseProject } from '../../src/contract/project.ts';
+import {
+  RUN_SCRATCH_OWNER_FILE,
+  RunScratchOwnerSchema,
+} from '../../../src/run-scratch-sweep.ts';
 import { runLocalReleaseCheck } from '../../src/runner/local-check.ts';
+import { boundReleaseProject } from './bound-release-project.ts';
 import { indexBytes } from './local-check-index.ts';
 import { createLoopbackDeployFixture } from './loopback-host.ts';
 
-/** The run directories a check takes, in the account's one scratch root. */
-const scratchNames = () => readdir(runScratchRoot()).catch(() => []);
+/** The local-check scratch directories owned by this process in the account's shared scratch root. */
+async function ownLocalCheckScratches(): Promise<string[]> {
+  const root = runScratchRoot();
+  const names = await readdir(root).catch(
+    // tolerates: scratch root absent before any local check has run.
+    () => [],
+  );
+  const owned: string[] = [];
+  for (const name of names) {
+    if (!name.startsWith('devkit-local-check-')) continue;
+    const raw = await readFile(
+      path.join(root, name, RUN_SCRATCH_OWNER_FILE),
+      'utf8',
+    ).catch(
+      // tolerates: sibling worker scratch removed or not yet stamped during concurrent tests.
+      () => null,
+    );
+    if (!raw) continue;
+    try {
+      const owner = RunScratchOwnerSchema.parse(JSON.parse(raw));
+      if (owner.pid === process.pid) owned.push(name);
+    } catch {
+      // tolerates: partial owner marker written by another worker mid-flight.
+    }
+  }
+  return owned;
+}
 
 const [controlRoot] = process.argv.slice(2);
 if (!controlRoot) throw new Error('fixture control root required');
 const fixture = await createLoopbackDeployFixture();
 const before = await indexBytes(fixture.projectRoot);
-const beforeScratch = new Set(await scratchNames());
+const beforeScratch = new Set(await ownLocalCheckScratches());
 const lifetime = new AbortController();
 const reason = new Error('fixture-native-sink-cancel');
 const observe = setInterval(() => {
   if (Bun.file(path.join(controlRoot, 'cancel')).size > 0) lifetime.abort(reason);
 }, 5);
 try {
-  const project = defineReleaseProject({
+  const project = boundReleaseProject({
     ...fixture.config.project,
     commands: {
       ...fixture.config.project.commands,
@@ -43,10 +72,7 @@ try {
   }).catch((error: unknown) => error);
   // An acquired real native scratch is the observed cancellation boundary.
   await until(
-    async () =>
-      (await scratchNames()).some(
-        (name) => name.startsWith('devkit-local-check-') && !beforeScratch.has(name),
-      ),
+    async () => (await ownLocalCheckScratches()).some((name) => !beforeScratch.has(name)),
     10_000,
     'the check acquired its native scratch',
   );
@@ -70,8 +96,8 @@ try {
   await Bun.write(path.join(controlRoot, 'transmit'), 'transmit');
   const error = await running;
   const after = await indexBytes(fixture.projectRoot);
-  const remaining = (await scratchNames()).filter(
-    (name) => name.startsWith('devkit-local-check-') && !beforeScratch.has(name),
+  const remaining = (await ownLocalCheckScratches()).filter(
+    (name) => !beforeScratch.has(name),
   );
   await Bun.write(
     path.join(controlRoot, 'result.json'),

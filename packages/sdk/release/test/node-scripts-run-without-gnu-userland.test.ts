@@ -11,7 +11,6 @@ import {
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { until, untilModulePath } from '../../../../test/fixtures/until.ts';
 import { kernelFileLockIsAvailable } from '../src/system/kernel-file-lock.ts';
-import { launcherObservationNodeScript } from '../src/transports/launcher-observation.ts';
 import {
   controlStatusNodeScript,
   portableNodeScript,
@@ -49,13 +48,12 @@ else if (process.argv[2] === 'lock-wait-seconds') console.log('1');
 else console.log('ran ' + command);
 `;
 
-/** A staged runner directory: the runner, the observer and their checksums, as the node keeps them. */
+/** A staged runner directory: the runner and its checksums, as the node keeps them. */
 async function stagedRunner(): Promise<{ root: string; calls: string; lock: string }> {
   const root = await tempRoot('devkit-node-runner-');
   await writeFile(path.join(root, 'release-runner.js'), RUNNER);
-  await writeFile(path.join(root, 'observer.js'), RUNNER);
   await requireProcess(
-    ['bash', '-c', 'sha256sum release-runner.js observer.js > checksums.sha256'],
+    ['bash', '-c', 'sha256sum release-runner.js > checksums.sha256'],
     root,
   );
   return {
@@ -142,12 +140,6 @@ describe('node scripts on a userland with neither sha256sum, flock nor readlink 
       args: (root) => [path.join(root, 'state/release.lock')],
       expected: ['lock-file', `rollback --sha ${sha} --expected-current ${active}`],
     },
-    {
-      name: 'launcher observation',
-      script: () => launcherObservationNodeScript(),
-      args: (root) => [root, 'invocation-1', sha, '42'],
-      expected: [`observe invocation-1 ${sha} 42`],
-    },
   ];
 
   for (const run of verifiedRuns) {
@@ -164,7 +156,6 @@ describe('node scripts on a userland with neither sha256sum, flock nor readlink 
         path.join(runner.root, 'release-runner.js'),
         `${RUNNER}\n// changed\n`,
       );
-      await writeFile(path.join(runner.root, 'observer.js'), `${RUNNER}\n// changed\n`);
       const result = await onMac(run.script(runner.root), run.args(runner.root), runner);
       expect(result.exitCode).not.toBe(0);
       expect(result.stderr).toContain(': FAILED');
@@ -223,7 +214,7 @@ if (process.argv[2] === 'rollback') {
 `,
     );
     await requireProcess(
-      ['bash', '-c', 'sha256sum release-runner.js observer.js > checksums.sha256'],
+      ['bash', '-c', 'sha256sum release-runner.js > checksums.sha256'],
       retained.root,
     );
     const script = servingRunnerNodeScript({

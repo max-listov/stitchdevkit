@@ -18,9 +18,7 @@ const tempRoot = temporaryRoots();
 test('a process attributed only by its repository is shown and never managed', async () => {
   const stateRoot = await tempRoot('runtime-repository-only-');
   const checkout = path.join(stateRoot, 'checkout');
-  const home = path.join(stateRoot, 'pm2-home');
   await mkdir(checkout);
-  await mkdir(home);
   await writeFile(
     path.join(checkout, '.passport.json'),
     JSON.stringify({
@@ -41,37 +39,53 @@ test('a process attributed only by its repository is shown and never managed', a
     proposals: [],
   });
   await writeFile(catalogFile, catalogBytes);
-  /* The manager answers one question and records every call, so a control command would show. */
-  const calls = path.join(stateRoot, 'pm2-calls');
-  const pm2Command = path.join(stateRoot, 'pm2');
-  const entry = {
-    pm_id: 0,
-    name: 'example-bot',
-    pid: 4242,
-    pm2_env: { status: 'online', pm_uptime: 1_700_000_000_000, pm_cwd: checkout },
-  };
+  /* The manager answers read-only queries and records every call, so a control command would show. */
+  const calls = path.join(stateRoot, 'systemctl-calls');
+  const systemctl = path.join(stateRoot, 'systemctl');
   await writeFile(
-    pm2Command,
-    `#!/bin/sh\necho "$*" >> '${calls}'\nif [ "$#" -ne 1 ] || [ "$1" != 'jlist' ]; then exit 73; fi\ncat <<'JSON'\n${JSON.stringify([entry])}\nJSON\n`,
+    systemctl,
+    [
+      '#!/bin/sh',
+      `echo "$*" >> '${calls}'`,
+      'for arg in "$@"; do',
+      '  if [ "$arg" = "list-units" ]; then',
+      '    echo "example-bot.service loaded active running Example Bot"',
+      '    exit 0',
+      '  fi',
+      '  if [ "$arg" = "show" ]; then',
+      '    echo "Id=example-bot.service"',
+      '    echo "ActiveState=active"',
+      '    echo "MainPID=4242"',
+      '    echo "InvocationID=inv-example-bot"',
+      '    echo "FragmentPath=/etc/systemd/system/example-bot.service"',
+      `    echo "WorkingDirectory=${checkout}"`,
+      '    echo "Transient=no"',
+      '    echo "Slice=system.slice"',
+      '    echo "ExecStart={ path=/usr/local/bin/bun ; argv[]=/usr/local/bin/bun dist/bot.js ; ignore_errors=no }"',
+      '    exit 0',
+      '  fi',
+      'done',
+      'exit 73',
+      '',
+    ].join('\n'),
   );
-  await chmod(pm2Command, 0o755);
+  await chmod(systemctl, 0o755);
   const owner = await createInstalledRuntimeOwner({
     profile: HostAppsProfileSchema.parse({
       schema: 'host-apps-profile/v1',
-      mode: 'pm2',
+      mode: 'systemd',
       nodeId: 'node-alpha',
       environment: 'development',
       stateRoot,
-      pm2Command,
-      observedScopes: { pm2: [{ managerScope: home, osUid: 501 }] },
     }),
-    platform: 'darwin',
+    platform: 'linux',
     bootId: async () => 'b'.repeat(64),
+    systemctl,
   });
 
   const page = await owner.observedTargets();
-  const driver = page.drivers.find((item) => item.kind === 'pm2');
-  if (driver?.status !== 'listed') throw new Error('the fixture PM2 must be listed');
+  const driver = page.drivers.find((item) => item.kind === 'systemd');
+  if (driver?.status !== 'listed') throw new Error('the fixture systemd must be listed');
   const target = driver.targets[0];
   /* Shown with what the files say, and nothing the files do not say. */
   expect(target?.attribution).toEqual({
@@ -135,8 +149,11 @@ test('a process attributed only by its repository is shown and never managed', a
     ).toMatchObject({ status: 'not-found' });
   }
 
-  /* Nothing was asked of the manager but to list, and nothing was declared on the process's behalf. */
+  /* Nothing was asked of the manager but to read, and nothing was declared on the process's behalf. */
   const asked = (await readFile(calls, 'utf8')).trim().split('\n');
-  expect(new Set(asked)).toEqual(new Set(['jlist']));
+  expect(asked.length).toBeGreaterThan(0);
+  expect(
+    asked.every((line) => line.includes('list-units') || line.includes('show')),
+  ).toBe(true);
   expect(await readFile(catalogFile, 'utf8')).toBe(catalogBytes);
 });

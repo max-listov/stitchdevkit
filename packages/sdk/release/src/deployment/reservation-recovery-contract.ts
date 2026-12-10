@@ -7,8 +7,8 @@ import {
 } from '../../../src/index.ts';
 import { ReleaseObservationIdentitySchema } from '../contract/observation.ts';
 import { PortVariableKeySchema } from '../contract/port-variable.ts';
+import { PortSchema } from '../contract/primitives.ts';
 
-const PortSchema = z.number().int().min(1).max(65_535);
 export const DeploymentReservationRecoveryRequestSchema = z.strictObject({
   requestId: z.uuid(),
   sha: GitShaSchema,

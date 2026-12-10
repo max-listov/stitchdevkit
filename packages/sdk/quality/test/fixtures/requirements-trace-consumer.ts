@@ -43,7 +43,8 @@ export async function verifyRequirementsTraceConsumer(consumer: string): Promise
     runProcess(
       [
         process.execPath,
-        'node_modules/.bin/devkit-quality',
+        'node_modules/.bin/devkit',
+        'quality',
         'requirements-trace',
         '.',
         '--declaration',

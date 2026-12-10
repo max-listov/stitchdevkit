@@ -23,9 +23,8 @@ export async function portNativeFixture() {
         domain: 'api.example.invalid',
         environment: 'production',
         target: 'api',
-        port: 3066,
       },
-      { domain: 'example.invalid', environment: 'production', target: 'web', port: 3065 },
+      { domain: 'example.invalid', environment: 'production', target: 'web' },
     ],
   });
   await writeFile(
@@ -59,6 +58,24 @@ export async function portNativeFixture() {
     mode: 0o600,
   });
   const project = portBindingProject(config);
+  const identity = resolveReleaseObservationIdentity(project);
+  if (!identity) throw new Error('identity required');
+  /*
+   * The ports the serving release holds: issued by the node before the release, each from a range of
+   * one, so the serving processes are sealed with 3066 and 3065 and the release reuses the reservations.
+   */
+  await reserveFixtureDeploymentPort({
+    stateRoot,
+    identity,
+    variable: 'API_PORT',
+    range: { from: 3066, to: 3066 },
+  });
+  await reserveFixtureDeploymentPort({
+    stateRoot,
+    identity,
+    variable: 'PORT',
+    range: { from: 3065, to: 3065 },
+  });
   const options = ReleaseOptionsSchema.parse({
     ...f.options,
     project,
@@ -67,8 +84,6 @@ export async function portNativeFixture() {
     plan: config.plan,
   });
   await runRelease(options);
-  const identity = resolveReleaseObservationIdentity(project);
-  if (!identity) throw new Error('identity required');
   // Seed the exact bad allocation using the real allocator, preserving serving evidence.
   const file = deploymentReservationFile(stateRoot);
   await rm(file);

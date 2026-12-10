@@ -29,29 +29,9 @@ const DeclaredUnitTargetSchema = RuntimeTargetSchema.refine(
   (target) => target.kind === 'systemd' || target.kind === 'launchd',
   {
     error:
-      'only a systemd unit or a launchd job is declared as a target; a PM2 process is a `process`, a container a `container`',
+      'only a systemd unit or a launchd job is declared as a target; a container is declared as `container` and a transient unit as `transient`',
   },
 );
-
-/**
- * A PM2 process, by what survives its recreation.
- *
- * A PM2 target is addressed by `pmId`, and a development stand is recreated
- * with `pm2 delete` and `pm2 start` as a matter of course — the id changes and
- * a declaration keyed on it is stale after the first restart. What does not
- * change is the manager, the process name and the directory it runs in, so
- * those are the coordinates. The directory matches at or below the declared
- * one: a process of the same name started from another checkout is somebody
- * else's and stays `unknown`.
- */
-const DeclaredProcessSchema = z.strictObject({
-  manager: z.literal('pm2'),
-  /** The `PM2_HOME` the process lives in, as the node reports it. */
-  managerScope: z.string().min(1).max(256).startsWith('/'),
-  osUid: z.number().int().nonnegative(),
-  name: z.string().min(1).max(256),
-  workingDirectory: z.string().min(1).max(4_096).startsWith('/'),
-});
 
 /**
  * A container, by what survives its recreation.
@@ -59,10 +39,9 @@ const DeclaredProcessSchema = z.strictObject({
  * The target carries a container id, and `docker compose up --force-recreate` or
  * a `docker run` after `docker rm` hands out a new one. What stays is the engine
  * and its scope, and either the name the container was given or the compose
- * project directory it was created from — the same coordinate a PM2 process has
- * in its working directory. Both may be named, and then both must hold. A
- * container of the same name under another engine or scope, or one created from
- * another directory, is somebody else's and stays `unknown`.
+ * project directory it was created from. Both may be named, and then both must
+ * hold. A container of the same name under another engine or scope, or one
+ * created from another directory, is somebody else's and stays `unknown`.
  */
 const DeclaredContainerSchema = z
   .strictObject({
@@ -171,10 +150,6 @@ export const NodeUnitDeclarationSchema = z.strictObject({
       z.union([
         z.strictObject({
           target: DeclaredUnitTargetSchema,
-          role: RuntimeProductSchema.shape.role,
-        }),
-        z.strictObject({
-          process: DeclaredProcessSchema,
           role: RuntimeProductSchema.shape.role,
         }),
         z.strictObject({
@@ -306,7 +281,7 @@ function transientMatches(
 }
 
 /**
- * Where a unit is, in one of the four shapes a declaration names it by.
+ * Where a unit is, in one of the three shapes a declaration names it by.
  *
  * Shared by every declaration that names units — a product's and an operator's —
  * so «this entry is that target» has one answer whoever is speaking.
@@ -318,7 +293,6 @@ export const DeclaredUnitSchema = z.union([
    * configured id actually owns.
    */
   z.strictObject({ target: DeclaredUnitTargetSchema }),
-  z.strictObject({ process: DeclaredProcessSchema }),
   z.strictObject({ container: DeclaredContainerSchema }),
   z.strictObject({ transient: DeclaredTransientUnitSchema }),
 ]);
@@ -332,12 +306,12 @@ export type DeclaredUnitSighting = {
   transient?: ObservedTransientUnit | undefined;
 };
 
-/** Whether a declared unit is this target, and which of the four shapes it is. */
+/** Whether a declared unit is this target, and which of the three shapes it is. */
 export function declaredUnitMatch(
   unit: DeclaredUnit,
   target: z.infer<typeof RuntimeTargetSchema>,
   sighting?: DeclaredUnitSighting,
-): 'container' | 'process' | 'transient' | 'unit' | null {
+): 'container' | 'transient' | 'unit' | null {
   if ('container' in unit)
     return target.kind === 'container' &&
       containerMatches(unit.container, target, sighting)
@@ -347,18 +321,6 @@ export function declaredUnitMatch(
     return target.kind === 'systemd' && transientMatches(unit.transient, target, sighting)
       ? 'transient'
       : null;
-  if ('process' in unit) {
-    const declared = unit.process;
-    const workingDirectory = sighting?.workingDirectory;
-    return target.kind === 'pm2' &&
-      target.managerScope === declared.managerScope &&
-      target.osUid === declared.osUid &&
-      sighting?.identity === declared.name &&
-      workingDirectory !== undefined &&
-      atOrInside(declared.workingDirectory, workingDirectory)
-      ? 'process'
-      : null;
-  }
   const declared = unit.target;
   const matches =
     declared.kind === 'systemd' && target.kind === 'systemd'

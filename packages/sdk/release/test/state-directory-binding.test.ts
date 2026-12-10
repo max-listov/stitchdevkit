@@ -9,13 +9,13 @@ import {
   writeFile,
 } from 'node:fs/promises';
 import path from 'node:path';
-import { defineReleaseProject } from '../src/contract/project.ts';
 import {
   bindReleaseStateDirectories,
   createReleaseLayout,
   ensureReleaseDirectories,
 } from '../src/engine/layout.ts';
 import { ReleaseOptionsSchema } from '../src/engine/options-schema.ts';
+import { boundReleaseProject } from './fixtures/bound-release-project.ts';
 import { createReleaseFixture, prepareDeclaredReleaseRoot } from './project-fixture.ts';
 
 async function boundLayout(input: {
@@ -23,7 +23,7 @@ async function boundLayout(input: {
   prepare?: (releaseRoot: string) => Promise<void>;
 }) {
   const fixture = await createReleaseFixture();
-  const project = defineReleaseProject({
+  const project = boundReleaseProject({
     ...fixture.project,
     /* The engine requires a few of its own; a test adds to them, never replaces. */
     stateDirectories: [

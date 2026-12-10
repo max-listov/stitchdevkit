@@ -1,6 +1,6 @@
 {
   "name": "stitchdevkit",
-  "version": "0.309.3",
+  "version": "0.310.0",
   "private": true,
   "type": "module",
   "license": "MIT",
@@ -19,7 +19,8 @@
     "./darwin-native-packaging": "./src/darwin-native-packaging.ts",
     "./vendored-archives": "./src/vendored-archives.ts",
     "./batch-land": "./src/batch-land/index.ts",
-    "./pm2-predecessor-maintenance": "./release/src/pm2-predecessor-maintenance.ts",
+    "./app": "./release/src/app/index.ts",
+    "./cli": "./release/src/cli/index.ts",
     "./runtime": "./release/src/runtime.ts",
     "./release": "./release/src/index.ts",
     "./release/adapters": "./release/src/adapters/index.ts",
@@ -36,6 +37,7 @@
     "./release/npm": "./release/src/npm/index.ts",
     "./release/publication": "./release/src/publication/conductor.ts",
     "./release/desktop-dev": "./release/src/desktop-dev/index.ts",
+    "./release/dev-stand": "./release/src/dev-stand/index.ts",
     "./quality": "./quality/src/verdict.ts",
     "./quality/biome": "./quality/configs/biome.json",
     "./quality/biome-core": "./quality/configs/biome-core.json",
@@ -48,18 +50,7 @@
     "./quality/policy": "./quality/src/policy-entry.ts"
   },
   "bin": {
-    "devkit-doctor": "./src/doctor-cli.ts",
-    "devkit-verify": "./src/consumer-verify-cli.ts",
-    "devkit-quality": "./quality/src/semantic-cli.ts",
-    "devkit-update": "./src/update-cli.ts",
-    "devkit-vendored": "./src/vendored-archives-cli.ts",
-    "devkit-run": "./release/src/node/run-place-cli.ts",
-    "devkit-apps-install": "./release/src/host-apps/install-cli.ts",
-    "devkit-release": "./release/src/runner/release-runner-cli.ts",
-    "devkit-artifact-gate": "./release/src/artifact-channel/gate-cli.ts",
-    "devkit-land": "./src/batch-land/cli.ts",
-    "devkit-deps": "./src/deps-cli.ts",
-    "devkit-dev": "./release/src/dev-stand/cli.ts"
+    "devkit": "./release/src/devkit-cli.ts"
   },
   "entrypoints": {
     "update": "./src/update-cli.ts",
@@ -83,8 +74,6 @@
     "CHANGELOG.md",
     "CONSUMER_BREAKING_CHANGES.md",
     "release/README.md",
-    "release/PM2_PREDECESSOR_MAINTENANCE.md",
-    "release/PM2_TEMPORARY_PROCESSES.md",
     "release/DATABASE_MAINTENANCE.md",
     "quality/README.md"
   ],
@@ -104,8 +93,6 @@
     "stitchkit": "0.140.0",
     "@stitchwire/client": "0.33.0",
     "ky": "2.2.0",
-    "pm2-axon": "4.0.1",
-    "pm2-axon-rpc": "0.7.1",
     "oxc-parser": "0.161.0",
     "@modelcontextprotocol/client": "2.4.0",
     "dotenv": "18.0.10",

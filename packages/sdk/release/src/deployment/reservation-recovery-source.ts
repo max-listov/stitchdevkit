@@ -3,7 +3,8 @@ import path from 'node:path';
 import { canonicalDigest, canonicalJson } from '../../../src/index.ts';
 import { resolveIssuedPortForProcess } from '../contract/environment.ts';
 import { resolveReleaseObservationIdentity } from '../contract/observation.ts';
-import { getReleaseProcesses } from '../contract/project.ts';
+import { isScopedPortVariableKey } from '../contract/port-variable.ts';
+import { getReleaseProcesses, type ReleaseProject } from '../contract/project.ts';
 import {
   runStageCommand,
   STAGE_OUTPUT_MAX_BYTES,
@@ -16,12 +17,52 @@ import { readReleaseMetadata } from '../engine/metadata.ts';
 import type { ReleaseOptions } from '../engine/options-schema.ts';
 import { readReleasePrivateEnvironment } from '../engine/release-binding.ts';
 import { validateSuccessfulProcessActivation } from '../process/process-activation.ts';
+import type { ReleaseProcessBinding } from '../process/process-binding.ts';
 import { RELEASE_PASSPORT_FILE } from '../release/passport-read.ts';
-import { declaredNodePortsByVariable } from './placement.ts';
 import { digestReservationBytes } from './reservation-recovery-journal.ts';
 import { readDeploymentRootRegistry } from './roots.ts';
 
-/** Read-only proof of the declaration and live placement, including mixed bindings. */
+/**
+ * The port each name the deployment reads holds in the serving release.
+ *
+ * Neither the declaration nor the passport names a port: the node issued one, and the serving
+ * release was sealed with it. That sealed port, which the live process is then held to, is what a
+ * disproven allocation is corrected to. Two processes of one name sealed with two ports are refused.
+ */
+function sealedPortsByVariable(
+  project: ReleaseProject,
+  bindings: Readonly<Record<string, ReleaseProcessBinding>>,
+): Map<string, number> {
+  const ports = new Map<string, number>();
+  const marker = 'declared-name';
+  for (const name of project.environmentNames?.ports ?? []) {
+    const variable = isScopedPortVariableKey(name)
+      ? name.slice(name.indexOf(':') + 1)
+      : name;
+    for (const processDeclaration of getReleaseProcesses(project)) {
+      if (!processDeclaration.portEnv.includes(variable)) continue;
+      const reads = resolveIssuedPortForProcess(
+        project,
+        processDeclaration.name,
+        variable,
+        {
+          [name]: marker,
+        },
+      );
+      if (reads !== marker) continue;
+      const sealed = bindings[processDeclaration.name]?.releaseEnvironment?.[variable];
+      if (sealed === undefined) continue;
+      const port = Number(sealed);
+      const earlier = ports.get(name);
+      if (earlier !== undefined && earlier !== port)
+        throw new Error(`reservation-recovery-sealed-port-mismatch: ${name}`);
+      ports.set(name, port);
+    }
+  }
+  return ports;
+}
+
+/** Read-only proof of the serving release's sealed ports and live placement, including mixed bindings. */
 export async function readReservationRecoverySource(options: ReleaseOptions) {
   const stateRoot = options.nodeStateRoot;
   const identity = resolveReleaseObservationIdentity(options.project);
@@ -73,12 +114,6 @@ export async function readReservationRecoverySource(options: ReleaseOptions) {
     canonicalDigest(JSON.parse(source)) !== canonicalDigest(JSON.parse(passport.source))
   )
     throw new Error('reservation-recovery-serving-declaration-mismatch');
-  const ports = declaredNodePortsByVariable({
-    project: options.project,
-    placements: passport.placements,
-    environment: identity.environment,
-  });
-  if (ports.size === 0) throw new Error('reservation-recovery-declared-ports-required');
   const environment = await readReleasePrivateEnvironment(options);
   const metadata = await readReleaseMetadata(layout);
   const activation = metadata.processActivation;
@@ -99,6 +134,8 @@ export async function readReservationRecoverySource(options: ReleaseOptions) {
     ),
     expectedSelectedProcesses: activation.selectedProcesses,
   });
+  const ports = sealedPortsByVariable(options.project, activation.bindings);
+  if (ports.size === 0) throw new Error('reservation-recovery-sealed-ports-required');
   const issuedPorts = Object.fromEntries(
     [...ports].map(([variable, port]) => [variable, String(port)]),
   );

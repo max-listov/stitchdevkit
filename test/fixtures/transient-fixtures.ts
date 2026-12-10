@@ -5,4 +5,4 @@
  * Every test that reads the repository as a whole leaves them out before it looks.
  */
 export const TRANSIENT_FIXTURE_DIRECTORY =
-  /^\.(?:quality|semantic|portability)-fixture-/u;
+  /^\.(?:(?:quality|semantic|portability)-fixture|chromium-probe)-/u;

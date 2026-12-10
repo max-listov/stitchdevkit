@@ -5,19 +5,22 @@ import type {
 import { getReleaseProcesses } from '../contract/project.ts';
 import { type ReleaseProcessSnapshot, sameInstance } from '../process/process-binding.ts';
 import { processStopWaves } from '../process/process-stop-order.ts';
-import { exactEnvironment } from '../runtime/generation-read.ts';
 import {
   systemdStopProcesses,
   writeSystemdUnitsAndBindings,
 } from './systemd-activation.ts';
 import type { SystemdUnitInstallCheckpoint } from './systemd-host-driver.ts';
-import { expectedEnvironment, observeUntilReadable } from './systemd-observation.ts';
+import { observeUntilReadable } from './systemd-observation.ts';
+import { previousBinding } from './systemd-recovery.ts';
 import {
   assertBoundSnapshot,
   type SystemdRuntime,
   type SystemdTargetBindingHandoff,
 } from './systemd-runtime.ts';
-import { executeTargetBindingHandoff } from './target-binding-handoff.ts';
+import {
+  executeTargetBindingHandoff,
+  type TargetBindingHandoffCapabilities,
+} from './target-binding-handoff.ts';
 
 export type SystemdTrafficGeneration = 'previous' | 'candidate' | 'final' | 'unknown';
 
@@ -34,12 +37,13 @@ export interface SystemdTargetBindingHandoffContext {
 }
 
 /**
- * Infrastructure capabilities that DevKit cannot infer from systemd units alone.
+ * What a handoff does beyond the canonical units: the standby candidate and the traffic.
  *
- * DevKit owns the canonical unit lifecycle (dependency stop/start waves via `processStopWaves`,
- * revision-bound unit installation before `beforeCandidateStart`, bounded `observeUntilReadable`
- * readback, exact binding verification, and checkpoint rollback). The project supplies only its
- * standby candidate lifecycle and external traffic router (for example nginx upstream switching).
+ * The lifecycle owns the canonical unit lifecycle (dependency stop/start waves via
+ * `processStopWaves`, revision-bound unit installation before `beforeCandidateStart`, bounded
+ * `observeUntilReadable` readback, exact binding verification, and checkpoint rollback). These
+ * capabilities are supplied by the node's traffic switch (`createSwitchTargetBindingHandoff`):
+ * the standby units and the moves of the routes.
  */
 export interface SystemdTargetBindingHandoffCapabilities {
   startCandidate(context: SystemdTargetBindingHandoffContext): Promise<void>;
@@ -62,6 +66,12 @@ export interface SystemdTargetBindingHandoffCapabilities {
   switchTrafficToFinal(context: SystemdTargetBindingHandoffContext): Promise<void>;
   restoreTraffic(context: SystemdTargetBindingHandoffContext): Promise<void>;
   cleanupCandidate(context: SystemdTargetBindingHandoffContext): Promise<void>;
+  /** The services a traffic switch moved to a generation (`TargetBindingHandoffCapabilities`). */
+  switchedServices?: TargetBindingHandoffCapabilities<SystemdTargetBindingHandoffContext>['switchedServices'];
+  /** Single-instance services held under pause alongside an overlap handoff. */
+  pausedServices?: TargetBindingHandoffCapabilities<SystemdTargetBindingHandoffContext>['pausedServices'];
+  /** Single-instance processes deferred to switch-pause rather than standby start. */
+  deferredCandidateProcesses?: ReadonlySet<string>;
   /** Optional readiness probe run after restoring previous canonical units before restoring traffic. */
   assertPreviousReady?(context: SystemdTargetBindingHandoffContext): Promise<void>;
 }
@@ -77,6 +87,8 @@ export async function observeSystemdStandbyUnits(input: {
   context: SystemdTargetBindingHandoffContext;
   standbyUnits: Readonly<Record<string, string>>;
   standbyPorts?: Readonly<Record<string, string>>;
+  /** Single-instance processes deferred to switch-pause; observed untouched on their canonical unit. */
+  pausedProcesses?: ReadonlySet<string>;
 }): Promise<Record<string, ReleaseProcessSnapshot>> {
   const { process: releaseContext, activation, runtime } = input.context;
   const standbyContext: ReleaseProcessContext = input.standbyPorts
@@ -88,7 +100,8 @@ export async function observeSystemdStandbyUnits(input: {
   const mutated: string[] = [];
   const effectiveBindings = Object.fromEntries(
     Object.entries(runtime.processes).map(([name, binding]) => {
-      if (activation.actions[name] === 'skip') return [name, binding];
+      if (activation.actions[name] === 'skip' || input.pausedProcesses?.has(name))
+        return [name, binding];
       mutated.push(name);
       const standbyUnit = input.standbyUnits[name];
       if (!standbyUnit) {
@@ -106,24 +119,6 @@ export async function observeSystemdStandbyUnits(input: {
   return readback.snapshots;
 }
 
-async function previousBindingFor(
-  context: ReleaseProcessContext,
-  name: string,
-  previous: NonNullable<ReleaseProcessActivationInput['before'][string]>,
-) {
-  return previous.releaseEnvironment
-    ? await exactEnvironment(context, name, {
-        sha: previous.releaseSha,
-        releaseRoot: previous.releaseRoot,
-        releaseEnvironment: previous.releaseEnvironment,
-        runtimeGeneration: previous.runtimeGeneration,
-      })
-    : expectedEnvironment(context, name, {
-        sha: previous.releaseSha,
-        releaseRoot: previous.releaseRoot,
-      });
-}
-
 async function startOrRestartUnit(runtime: SystemdRuntime, unit: string): Promise<void> {
   if (runtime.driver.start) {
     await runtime.driver.start(unit);
@@ -133,13 +128,12 @@ async function startOrRestartUnit(runtime: SystemdRuntime, unit: string): Promis
 }
 
 /**
- * Build the strict zero-downtime callback accepted by `createSystemdSupervisor`.
+ * The strict zero-downtime lifecycle a systemd handoff runs, given its standby and traffic halves.
  *
  * Keeps the project's canonical systemd units, `runtimeManifest`, `LogNamespace`, `host-apps`
- * boot proofs, and reboot enablement intact while overlapping traffic through a standby candidate
- * unit and external router (such as nginx).
+ * boot proofs, and reboot enablement intact while traffic overlaps through a standby candidate.
  */
-export function createSystemdTargetBindingHandoff(
+export function systemdHandoffLifecycle(
   capabilities: SystemdTargetBindingHandoffCapabilities,
 ): SystemdTargetBindingHandoff {
   return async (process, activation, runtime) => {
@@ -170,7 +164,7 @@ export function createSystemdTargetBindingHandoff(
           await runtime.driver.writeBinding(
             process,
             name,
-            await previousBindingFor(process, name, previous),
+            await previousBinding(process, name, previous),
           );
         }
         const mutatedIndex = writtenMutated.indexOf(name);
@@ -182,7 +176,7 @@ export function createSystemdTargetBindingHandoff(
           await runtime.driver.writeBinding(
             process,
             name,
-            await previousBindingFor(process, name, previous),
+            await previousBinding(process, name, previous),
           );
         }
         const mutatedIndex = writtenMutated.indexOf(name);
@@ -244,6 +238,12 @@ export function createSystemdTargetBindingHandoff(
         switchTrafficToFinal: capabilities.switchTrafficToFinal,
         restoreTraffic: capabilities.restoreTraffic,
         cleanupCandidate: capabilities.cleanupCandidate,
+        ...(capabilities.switchedServices
+          ? { switchedServices: capabilities.switchedServices }
+          : {}),
+        ...(capabilities.pausedServices
+          ? { pausedServices: capabilities.pausedServices }
+          : {}),
         async cleanupFinal() {
           for (const wave of stopWaves) {
             for (const name of wave) {
@@ -289,6 +289,9 @@ export function createSystemdTargetBindingHandoff(
         supervisorLabel: 'systemd',
         createContext: (base) => ({ ...base, runtime }),
         sameSkippedInstance: sameInstance,
+        ...(capabilities.deferredCandidateProcesses
+          ? { deferredCandidateProcesses: capabilities.deferredCandidateProcesses }
+          : {}),
         assertFinalSnapshots(input, snapshots) {
           const verified = { ...snapshots };
           for (const releaseProcess of getReleaseProcesses(process.project).filter(

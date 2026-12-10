@@ -2,7 +2,6 @@ import { expect, test } from 'bun:test';
 import path from 'node:path';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { readLauncherProgress } from '../src/artifact/launcher-progress.ts';
-import { defineReleaseProject } from '../src/contract/project.ts';
 import {
   exitDatabaseMaintenance,
   markDatabaseMaintenanceActivated,
@@ -24,6 +23,7 @@ import {
 } from '../src/engine/stage-operations.ts';
 import { migrateRelease } from '../src/engine/stages/migrate.ts';
 import { maintenanceFixture } from './database-maintenance-fixture.ts';
+import { boundReleaseProject } from './fixtures/bound-release-project.ts';
 
 const tempRoot = temporaryRoots();
 
@@ -124,7 +124,7 @@ test('a restore point inside the window is followed by a second proof of the sto
   const fixture = await maintenanceFixture({});
   const options = ReleaseOptionsSchema.parse({
     ...fixture.options,
-    project: defineReleaseProject({
+    project: boundReleaseProject({
       ...fixture.options.project,
       restorePoint: {
         executable: 'bun',

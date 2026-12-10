@@ -7,7 +7,7 @@ import type { RuntimeTargetAdapter } from './drivers.ts';
 
 type ManagerTarget = Extract<
   RuntimeTarget,
-  { kind: 'pm2' | 'systemd' | 'container' | 'launchd' }
+  { kind: 'systemd' | 'container' | 'launchd' }
 >;
 
 export type ManagerObservation =

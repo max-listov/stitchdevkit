@@ -1,4 +1,5 @@
 import type { TargetBindingStrategy } from '../../../src/release-availability.ts';
+import type { NodeTrafficAnswer } from '../deployment/deployment-traffic.ts';
 import type { ReleaseActivationAttempt } from '../managed-application/application-activation-attempt.ts';
 import type {
   ProcessActivationEvidence,
@@ -10,17 +11,17 @@ import type {
   ReleaseProcessDecision,
   ReleaseProcessSnapshot,
 } from '../process/process-binding.ts';
-import type { Pm2MaintenanceQuiescence } from '../supervisor/pm2-maintenance-quiescence-contract.ts';
-import type { Pm2PredecessorReplacementRequest } from '../supervisor/pm2-predecessor-replacement-contract.ts';
-import type { ManagedBootProbe } from './boot-probe.ts';
+import type { DeclaredBootProbe } from './boot-probe.ts';
 import type { ReleaseBuildCommand, ReleaseGateCommand } from './commands.ts';
 import type { PrivateRuntimeEnvironment } from './environment.ts';
 import type { ManagedLogLifecycle } from './managed-log-lifecycle.ts';
 import type { NodeDirectoryCapability } from './node-directories.ts';
 import type { NodeSocketCapability } from './node-sockets.ts';
 import type { ReleaseProbePhase } from './probe-phase.ts';
-import type { ReleaseProject } from './project.ts';
-import type { SystemdManagedPolicy } from './systemd-policy.ts';
+import type { ReleaseProject, RepositoryReleaseProject } from './project.ts';
+import type { SystemdHandshake, SystemdManagedPolicy } from './systemd-policy.ts';
+import type { SystemdScheduleBinding } from './systemd-schedule.ts';
+import type { TrafficSwitchingExplanation } from './traffic-switching.ts';
 import type { WireServiceRequest } from './wire-service-contract.ts';
 
 export interface RuntimeIdentity {
@@ -214,8 +215,18 @@ export interface ReleaseProcessContext {
    * signal said the release succeeded.
    */
   issuedPorts?: Readonly<Record<string, string>> | undefined;
+  /**
+   * The standby ports the node issued roles served through its traffic switch, keyed like
+   * `issuedPorts` by the declared name of the port each stands in for.
+   */
+  issuedStandbyPorts?: Readonly<Record<string, string>> | undefined;
   /** The database the node issued this deployment, by declared name. */
   issuedDatabase?: Readonly<Record<string, string>> | undefined;
+}
+
+/** Supervisor-issued proof that predecessors stopped before a maintenance window mutated state. */
+export interface MaintenanceProcessQuiescence {
+  entries: Record<string, { snapshot: ReleaseProcessSnapshot }>;
 }
 
 /**
@@ -225,10 +236,8 @@ export interface ReleaseProcessContext {
  * (`ReleaseProcessActivationInput`).
  */
 export interface ReleaseProcessActivationPlan {
-  /** Engine-observed maintenance stop, authenticated again before deleting a stopped predecessor. */
-  maintenanceQuiescence?: Pm2MaintenanceQuiescence;
-  /** Invocation-scoped, exact native predecessor grants; absent means strict ordinary stop. */
-  predecessorReplacements?: readonly Pm2PredecessorReplacementRequest[];
+  /** Engine-observed maintenance stop, authenticated again before replacing a stopped predecessor. */
+  maintenanceQuiescence?: MaintenanceProcessQuiescence;
   /** The engine durably records stop/start boundaries before the supervisor proceeds. */
   checkpoint?: (result: ProcessActivationResult) => Promise<void>;
   /** Preserve the old log interval, then begin candidate verification immediately before its start. */
@@ -263,9 +272,17 @@ export interface ReleaseProcessActivationInput extends ReleaseProcessActivationP
   privateEnvironment: PrivateRuntimeEnvironment;
 }
 
+/** The routes the front proxy sends to one address instead of their processes' ports. */
+export interface ReleaseRouteUpstreams {
+  /** The loopback `<host>:<port>` they go to. */
+  listen: string;
+  /** The ids of the routes, as the runtime manifest names them. */
+  routes: readonly string[];
+}
+
 export interface SystemdManagedBootBinding {
-  /** Absolute, fixed interpreter/runtime. The release process executable is appended. */
-  launcher: string;
+  /** Absolute interpreter/runtime; defaults to the node runtime store when omitted. */
+  launcher?: string;
   /** Fixed argv passed to `launcher` before the release process executable (e.g. `['--bun']`). */
   launcherArgs?: readonly string[];
   /** Fixed argv appended after the release process executable. Shell execution is forbidden. */
@@ -274,6 +291,8 @@ export interface SystemdManagedBootBinding {
   group: string;
   /** Bounded effective cgroup and failure policy owned by the revision-bound unit. */
   policy?: SystemdManagedPolicy;
+  /** The process reports its own readiness (`Type=notify`); absent means started once forked. */
+  handshake?: SystemdHandshake;
   /** Node-enforced stdout/stderr lifecycle; absent only on retained historical units. */
   logLifecycle?: ManagedLogLifecycle;
   /**
@@ -299,7 +318,7 @@ export interface SystemdManagedBootBinding {
    * HTTP endpoint, or the canonical application state the engine already owns.
    * The historical shape without a discriminant is read as HTTP.
    */
-  probe: ManagedBootProbe | { url: string; timeoutMs: number };
+  probe: DeclaredBootProbe | { url: string; timeoutMs: number };
 }
 
 export interface SystemdRuntimeProcessBinding {
@@ -335,10 +354,10 @@ export interface ReleaseProcessSupervisor {
       admission: unknown;
       quiesce(): Promise<void>;
     },
-  ): Promise<Pm2MaintenanceQuiescence>;
+  ): Promise<MaintenanceProcessQuiescence>;
   assertMaintenanceQuiesced?(
     context: ReleaseProcessContext,
-    proof: Pm2MaintenanceQuiescence,
+    proof: MaintenanceProcessQuiescence,
   ): Promise<void>;
   /** Restore a captured pre-DevKit predecessor; false means no capture exists. */
   recoverInitial?(context: ReleaseProcessContext): Promise<boolean>;
@@ -367,10 +386,41 @@ export interface ReleaseProcessSupervisor {
   runtimeBindings?: {
     kind: 'systemd';
     processes: Readonly<Record<string, SystemdRuntimeProcessBinding>>;
+    /**
+     * Roles that have no process between their runs, by name: systemd starts each on its
+     * schedule. They are not processes — nothing observes, probes or hands them off — and the
+     * engine installs, arms and removes them with the release (`adapters/systemd-schedules.ts`).
+     */
+    schedules?: Readonly<Record<string, SystemdScheduleBinding>>;
   };
   capabilities?: {
     targetBindingHandoff: boolean;
   };
+  /**
+   * Whether each port of the deployment is placed with a standby port beside it, because the node
+   * runs its dual-slot roles behind a traffic switch; false when absent.
+   */
+  placesStandbyPorts?(project?: ReleaseProject): Promise<boolean>;
+  /**
+   * Where the front proxy sends the routes the supervisor moves itself, settled before the routes
+   * are installed; null, or absent, when every route goes to its process's own port.
+   */
+  routeUpstreams?(context: ReleaseProcessContext): Promise<ReleaseRouteUpstreams | null>;
+  /** What the next release will do with the routes' traffic; absent where the supervisor moves none. */
+  explainTrafficSwitching?(
+    project: RepositoryReleaseProject,
+    node?: NodeTrafficAnswer,
+  ): Promise<TrafficSwitchingExplanation>;
+  /**
+   * What the activation would be refused for, asked before `current` moves or a process is touched,
+   * for every strategy: the zero-downtime handoff's refusals, and for a release that restarts its
+   * processes the refusals of putting its routes where they go once they run (`routeUpstreams`).
+   * Absent when the supervisor has nothing to ask ahead.
+   */
+  preflightTargetBindingHandoff?(
+    context: ReleaseProcessContext,
+    input: Pick<ReleaseProcessActivationInput, 'actions' | 'targetBindingStrategy'>,
+  ): Promise<void>;
   inspect(
     context: ReleaseProcessContext,
   ): Promise<Record<string, ReleaseProcessSnapshot>>;

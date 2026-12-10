@@ -6,7 +6,6 @@ import { canonicalJson } from 'stitchdevkit';
 import { git } from '../../../../test/fixtures/git.ts';
 import type { ReleaseProbe, ReleaseProcessSupervisor } from '../src/contract/adapters.ts';
 import type { ReleaseObservationDeclaration } from '../src/contract/observation.ts';
-import { defineReleaseProject } from '../src/contract/project.ts';
 import {
   ActiveRuntimeManifestSetSchema,
   type ProductionRuntimeManifestDeclaration,
@@ -49,6 +48,7 @@ import type {
   ReleaseProcessAction,
   ReleaseProcessSnapshot,
 } from '../src/process/process-binding.ts';
+import { boundReleaseProject } from './fixtures/bound-release-project.ts';
 import { readReleaseGcStatus } from './fixtures/release-gc-status.ts';
 import { runRelease } from './fixtures/release-without-pm2.ts';
 import { createReleaseFixture, fixtureReleasePlan } from './project-fixture.ts';
@@ -257,7 +257,7 @@ describe('immutable release preparation', () => {
     });
     await runRelease(prewarm);
     const layout = createReleaseLayout(prewarm);
-    const failingProject = defineReleaseProject({
+    const failingProject = boundReleaseProject({
       ...fixture.project,
       componentCommands: {
         gates: {
@@ -515,7 +515,7 @@ describe('immutable release preparation', () => {
   test('rehearses prepare, migration safety and pre-activation probes without mutation', async () => {
     const fixture = await createReleaseFixture();
     let preflightRuns = 0;
-    const project = defineReleaseProject({
+    const project = boundReleaseProject({
       ...fixture.project,
       probes: [
         {
@@ -565,7 +565,7 @@ describe('immutable release preparation', () => {
 
   test('fails rehearsal when a required probe capability is absent', async () => {
     const fixture = await createReleaseFixture();
-    const project = defineReleaseProject({
+    const project = boundReleaseProject({
       ...fixture.project,
       probes: [
         {
@@ -601,7 +601,7 @@ describe('immutable release preparation', () => {
     let healthChecks = 0;
     let probeChecks = 0;
     let processSnapshots: Record<string, ReleaseProcessSnapshot> = {};
-    const project = defineReleaseProject({
+    const project = boundReleaseProject({
       ...fixture.project,
       database: undefined,
       processSupervisor: {
@@ -693,7 +693,7 @@ describe('immutable release preparation', () => {
 
   test('audits only its own span while the release path still judges from activation', async () => {
     const fixture = await createReleaseFixture();
-    const project = defineReleaseProject({
+    const project = boundReleaseProject({
       ...fixture.project,
       database: undefined,
     });
@@ -730,7 +730,7 @@ describe('immutable release preparation', () => {
 
   test('fails a standalone audit for an error logged while it runs', async () => {
     const fixture = await createReleaseFixture();
-    const baseProject = defineReleaseProject({
+    const baseProject = boundReleaseProject({
       ...fixture.project,
       database: undefined,
     });
@@ -748,7 +748,7 @@ describe('immutable release preparation', () => {
         processMode: 'supervisor',
       }),
     );
-    const project = defineReleaseProject({
+    const project = boundReleaseProject({
       ...baseProject,
       probes: [
         {
@@ -773,7 +773,7 @@ describe('immutable release preparation', () => {
     const fixture = await createReleaseFixture();
     const bootstrap = ReleaseOptionsSchema.parse({
       ...fixture.options,
-      project: defineReleaseProject({
+      project: boundReleaseProject({
         ...fixture.project,
         database: undefined,
       }),
@@ -783,7 +783,7 @@ describe('immutable release preparation', () => {
     const layout = createReleaseLayout(bootstrap);
     const otherSha = '9'.repeat(40);
     await mkdir(path.join(layout.releasesRoot, otherSha), { recursive: true });
-    const project = defineReleaseProject({
+    const project = boundReleaseProject({
       ...bootstrap.project,
       probes: [
         {
@@ -828,9 +828,9 @@ describe('immutable release preparation', () => {
       },
       targets: [
         {
-          kind: 'pm2',
+          kind: 'systemd',
           id: 'fixture-api',
-          processName: 'fixture-api',
+          unit: 'fixture-api.service',
           lifecycle: 'continuous',
           criticality: 'critical',
           probes: ['runtime-ready'],
@@ -847,7 +847,7 @@ describe('immutable release preparation', () => {
     const bootstrapOptions = ReleaseOptionsSchema.parse({
       ...fixture.options,
       processMode: 'supervisor',
-      project: defineReleaseProject({
+      project: boundReleaseProject({
         ...fixture.project,
         database: undefined,
         observation,
@@ -882,7 +882,7 @@ describe('immutable release preparation', () => {
       timeoutMs: STAGE_COMMAND_CEILING_MS,
     });
     const failingSha = await git(fixture.publisherRoot, 'rev-parse', 'HEAD');
-    const project = defineReleaseProject({
+    const project = boundReleaseProject({
       ...fixture.project,
       database: undefined,
       observation,
@@ -1897,7 +1897,7 @@ describe('immutable release preparation', () => {
       'Migration unsafe-migration requires a maintenance verdict: detected RENAME TO';
     const fixtureDatabase = fixture.project.database;
     if (!fixtureDatabase) throw new Error('Fixture database capability is missing');
-    const project = defineReleaseProject({
+    const project = boundReleaseProject({
       ...fixture.project,
       database: {
         adapter: {
@@ -2220,7 +2220,7 @@ describe('immutable release preparation', () => {
 
   test('reuses an exact-SHA inventory for a pinned steady-state generation', async () => {
     const fixture = await createReleaseFixture({ retainedReleases: 1 });
-    const project = defineReleaseProject({
+    const project = boundReleaseProject({
       ...fixture.project,
       stateDirectories: [
         ...fixture.project.stateDirectories,
@@ -2434,7 +2434,7 @@ describe('immutable release preparation', () => {
       },
       async assertHealthy() {},
     };
-    const project = defineReleaseProject({
+    const project = boundReleaseProject({
       ...fixture.project,
       processActivation: { targetBindingStrategy: 'zero-downtime' },
       processSupervisor: supervisor,
@@ -2582,7 +2582,7 @@ describe('immutable release preparation', () => {
     });
     const nextSha = await git(fixture.publisherRoot, 'rev-parse', 'HEAD');
     let mutationCalled = false;
-    const project = defineReleaseProject({
+    const project = boundReleaseProject({
       ...fixture.project,
       processActivation: { targetBindingStrategy: 'zero-downtime' },
       processSupervisor: {

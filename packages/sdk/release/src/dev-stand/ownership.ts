@@ -4,7 +4,7 @@ import path from 'node:path';
 import { isMissing, lstatOrNull, readdirOrEmpty } from '../../../src/fs-presence.ts';
 import { errnoCodeOf } from '../../../src/os-errno.ts';
 import { DevStandRunnerRefusal } from './contract.ts';
-import { parseDevStandOwnership } from './render.ts';
+import { parseDevStandOwnership } from './ownership-section.ts';
 
 const MAX_SYSTEMD_UNIT_BYTES = 1_048_576;
 
@@ -162,7 +162,7 @@ function canPosixIdentityAccess(
   return (fileStat.mode & bits.other) !== 0;
 }
 
-function canPosixIdentityRead(
+export function canPosixIdentityRead(
   fileStat: Pick<Stats, 'uid' | 'gid' | 'mode'>,
   identity: PosixAccessIdentity,
 ): boolean {
@@ -299,7 +299,7 @@ export async function verifyDevStandEnvFile(input: {
 }
 
 /**
- * Scan `systemdUnitDir` for `.service` files owned by this stand and checkout whose role is no
+ * Scan `systemdUnitDir` for `.service` and `.timer` files owned by this stand and checkout whose role is no
  * longer declared in `declaration.roles`. Symlinks and foreign units are skipped safely.
  */
 export async function findStaleDevStandUnits(input: {
@@ -312,7 +312,7 @@ export async function findStaleDevStandUnits(input: {
   const entries = await readdirOrEmpty(input.systemdUnitDir);
   const stale: StaleDevStandUnit[] = [];
   for (const name of entries.sort()) {
-    if (!name.endsWith('.service') || input.declaredUnits.has(name)) continue;
+    if (!/\.(service|timer)$/.test(name) || input.declaredUnits.has(name)) continue;
     const candidatePath = path.join(input.systemdUnitDir, name);
     const read = await readBoundedRegularFileNoFollow(candidatePath);
     if (read.status !== 'present') continue;

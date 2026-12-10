@@ -9,6 +9,7 @@ import {
   runNodePolicy,
   showNodePolicy,
 } from '../packages/sdk/release/src/node/policy/policy.ts';
+import type { ReleaseMemorySystemdProbe } from '../packages/sdk/release/src/node/policy/release-memory-contract.ts';
 import { setRunEnvelopePolicy } from '../packages/sdk/release/src/node/policy/set-envelope.ts';
 import { temporaryRoots } from './fixtures/temp-root.ts';
 
@@ -75,8 +76,9 @@ function envelope(
 
 const releaseMemory = {
   schema: 'release-memory/v1',
-  pausePm2: [{ name: 'stand-a', reason: 'a dev stand a release may stop' }],
-  keepPm2: [{ name: 'stand-b', reason: 'the owner keeps it running' }],
+  pauseSystemd: [{ unit: 'stand-a.service', reason: 'a dev stand a release may stop' }],
+  keepSystemd: [{ unit: 'stand-b.service', reason: 'the owner keeps it running' }],
+  systemdSlice: 'dev-stands.slice',
 };
 
 const json = (value: unknown) => `${JSON.stringify(value, null, 2)}\n`;
@@ -104,12 +106,30 @@ async function node(input: {
   return { root, from, to, layout, historyDir };
 }
 
-const holds = (names: string[] | null) => ({ held: async () => names });
+function holdsSystemd(units: string[] | null): ReleaseMemorySystemdProbe {
+  return {
+    inspectUnits: async (requested) => {
+      if (units === null) return null;
+      const set = new Set(units);
+      return new Map(
+        requested.map((unit) => [
+          unit,
+          {
+            loadState: set.has(unit) ? 'loaded' : 'not-found',
+            activeState: set.has(unit) ? 'active' : 'inactive',
+            subState: set.has(unit) ? 'running' : 'dead',
+          },
+        ]),
+      );
+    },
+    sliceServices: async () => (units === null ? null : [...units]),
+  };
+}
 
 describe('installed node-policy command', () => {
   test('a sound directory is written whole, mode 644, archives replaced files locally, and a second write changes nothing', async () => {
     const place = await node({ envelope: envelope(), releaseMemory, receipt: receipt() });
-    const pm2 = holds(['stand-a', 'stand-b']);
+    const systemd = holdsSystemd(['stand-a.service', 'stand-b.service']);
     const clock = () => new Date('2026-11-28T07:15:00.000Z');
     const written = await runNodePolicy(
       {
@@ -119,14 +139,14 @@ describe('installed node-policy command', () => {
         layout: place.layout,
         historyDir: place.historyDir,
       },
-      { pm2, now: clock },
+      { systemd, now: clock },
     );
     expect(written.exitCode).toBe(0);
     expect(written.lines).toContain(
       `run-envelope.json: fits: 1 run(s) × 7168 MiB = 7168 MiB against 19942 MiB, 100% of the 19942 MiB ${place.layout} gives dev-workload.slice`,
     );
     expect(written.lines).toContain(
-      'release-memory.json: names every stand PM2 holds: 1 paused by a release, 1 kept running',
+      'release-memory.json: names every systemd stand: 1 paused by a release, 1 kept running in dev-stands.slice',
     );
     for (const name of ['run-envelope.json', 'release-memory.json']) {
       const target = path.join(place.to, name);
@@ -143,7 +163,7 @@ describe('installed node-policy command', () => {
         layout: place.layout,
         historyDir: place.historyDir,
       },
-      { pm2, now: clock },
+      { systemd, now: clock },
     );
     expect(again.lines.filter((line) => line.endsWith(': unchanged'))).toHaveLength(2);
 
@@ -162,7 +182,7 @@ describe('installed node-policy command', () => {
         layout: place.layout,
         historyDir: place.historyDir,
       },
-      { pm2, now: clock },
+      { systemd, now: clock },
     );
     expect(replaced.exitCode).toBe(0);
     expect(
@@ -304,7 +324,7 @@ describe('installed node-policy command', () => {
         layout: place.layout,
         historyDir: place.historyDir,
       },
-      { pm2: holds(['stand-a', 'stand-b']) },
+      { systemd: holdsSystemd(['stand-a.service', 'stand-b.service']) },
     );
     expect(refused.exitCode).toBe(1);
     expect(refused.lines[0]).toStartWith(
@@ -421,7 +441,7 @@ describe('installed node-policy command', () => {
     ).toStartWith('run-envelope.json: run-envelope-unplaced:');
   });
 
-  test('a list of stands that parted from PM2, or PM2 that cannot be read, is refused', async () => {
+  test('a list of stands that parted from systemd, systemd that cannot be read, or legacy pausePm2 is refused', async () => {
     const place = await node({ releaseMemory });
     const drift = await runNodePolicy(
       {
@@ -431,11 +451,11 @@ describe('installed node-policy command', () => {
         layout: place.layout,
         historyDir: null,
       },
-      { pm2: holds(['stand-a', 'stand-c']) },
+      { systemd: holdsSystemd(['stand-a.service', 'stand-c.service']) },
     );
     expect(drift.exitCode).toBe(1);
     expect(drift.lines[0]).toBe(
-      'release-memory.json: release-memory-drift: release-memory.json names stand-b, which PM2 does not hold; PM2 holds stand-c, which release-memory.json does not name and no release pauses',
+      'release-memory.json: release-memory-drift: release-memory.json names stand-b.service, which systemd does not have loaded; systemd slice dev-stands.slice holds stand-c.service, which release-memory.json does not name and no release pauses',
     );
     const unread = await runNodePolicy(
       {
@@ -445,9 +465,30 @@ describe('installed node-policy command', () => {
         layout: place.layout,
         historyDir: null,
       },
-      { pm2: holds(null) },
+      { systemd: holdsSystemd(null) },
     );
     expect(unread.lines[0]).toStartWith('release-memory.json: release-memory-unjudged:');
+
+    const legacyPm2 = await node({
+      releaseMemory: {
+        schema: 'release-memory/v1',
+        pausePm2: [{ name: 'legacy-stand', reason: 'removed' }],
+      },
+    });
+    const refusedLegacy = await runNodePolicy(
+      {
+        mode: 'check',
+        source: { kind: 'directory', directory: legacyPm2.from },
+        to: legacyPm2.to,
+        layout: legacyPm2.layout,
+        historyDir: null,
+      },
+      { systemd: holdsSystemd([]) },
+    );
+    expect(refusedLegacy.exitCode).toBe(1);
+    expect(refusedLegacy.lines[0]).toStartWith(
+      'release-memory.json: release-memory-unreadable:',
+    );
   });
 
   test('a document that is not its schema, an unknown file, or an empty directory is refused', async () => {

@@ -21,7 +21,7 @@ import {
   writeFileExactMode,
 } from 'stitchdevkit';
 import { z } from 'zod';
-import { inspectPublicationText, isPublicationTextPath } from './publication-privacy.ts';
+import { inspectPublicationText } from './publication-privacy.ts';
 
 const DEFAULT_PRIVATE_EVIDENCE_ROOT = '/var/lib/stitchdevkit/private-evidence';
 
@@ -120,11 +120,12 @@ export async function preservePrivateEvidence(input: {
     const records = [];
     const unsupportedPaths: string[] = [];
     for (const relative of await walk(source)) {
-      if (!isPublicationTextPath(relative)) {
+      const bytes = await readFile(path.join(source, relative));
+      /* A NUL byte makes a file binary; its name says nothing about whether it is text. */
+      if (bytes.includes(0)) {
         unsupportedPaths.push(relative);
         continue;
       }
-      const bytes = await readFile(path.join(source, relative));
       const findings = inspectPublicationText(relative, bytes.toString('utf8'));
       if (findings.length === 0) continue;
       const target = path.join(destination, 'objects', relative);

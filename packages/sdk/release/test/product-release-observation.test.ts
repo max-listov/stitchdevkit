@@ -66,9 +66,9 @@ const manifest = ProductionRuntimeManifestSchema.parse({
   },
   targets: [
     {
-      kind: 'pm2',
+      kind: 'systemd',
       id: 'backend',
-      processName: 'example-backend',
+      unit: 'example-backend.service',
       lifecycle: 'continuous',
       criticality: 'critical',
       probes: [],

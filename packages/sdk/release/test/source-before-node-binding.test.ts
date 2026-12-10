@@ -103,7 +103,7 @@ test('a placement whose role cannot receive its port refuses before root assignm
           domain: 'example.invalid',
           environment: 'production',
           target: 'unknown',
-          port: 3066,
+          servedPort: null,
         },
       ],
       sha: f.sha,
@@ -120,7 +120,6 @@ test('prewarm fetches a fresh source bundle before any node port is allocated', 
       domain: 'api.example.invalid',
       environment: 'production',
       target: 'api',
-      port: 3066,
     },
   ]);
   await git(f.publisherRoot, 'add', '.passport.json');
@@ -157,8 +156,8 @@ test('prewarm fetches a fresh source bundle before any node port is allocated', 
         targets: [
           {
             id: 'api',
-            kind: 'pm2',
-            processName: processDeclaration.name,
+            kind: 'systemd',
+            unit: `${processDeclaration.name}.service`,
             lifecycle: 'continuous',
             criticality: 'critical',
             probes: [],
@@ -172,7 +171,7 @@ test('prewarm fetches a fresh source bundle before any node port is allocated', 
   const registry = await readDeploymentReservations(options.nodeStateRoot ?? '');
   expect(
     registry.reservations.map((r) => ({ variable: r.variable, port: r.port })),
-  ).toEqual([{ variable: 'API_PORT', port: 3066 }]);
+  ).toEqual([{ variable: 'API_PORT', port: 41_000 }]);
   expect(registry.quarantined).toEqual([]);
   expect(await git(f.repositoryRoot, 'rev-parse', sha)).toBe(sha);
   expect(

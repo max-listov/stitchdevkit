@@ -10,7 +10,6 @@ import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import packageMetadata from '../../package.json' with { type: 'json' };
 import { runDevkitCli } from '../src/devkit-cli.ts';
 import { hostAppsPlatformPaths } from '../src/host-apps/paths.ts';
-import { readPm2HostInventory } from '../src/host-apps/pm2/inventory.ts';
 import { HostAppsProfileSchema } from '../src/host-apps/profile.ts';
 import { readNodeUpdateStatus } from '../src/node/update/status.ts';
 import {
@@ -29,7 +28,7 @@ async function stageNodeProfile(targetRoot: string) {
   await mkdirExactMode(path.dirname(paths.profileFile), { mode: 0o755, recursive: true });
   const profile = HostAppsProfileSchema.parse({
     schema: 'host-apps-profile/v1',
-    mode: 'pm2',
+    mode: 'systemd',
     nodeId: 'fixture-node',
     environment: 'development',
     stateRoot: paths.stateRoot,
@@ -96,35 +95,6 @@ test('surface update names the read that threw, and a clean read stays silent', 
   expect(result.detail).toContain('release-origin-replica-receipt-unavailable');
   expect(result.detail).toContain('replica.json');
   expect(await Bun.file(nodeSurfaceUpdatePath(machine.stateRoot)).exists()).toBe(false);
-});
-
-test('pm2 inventory distinguishes a failed capture, a nonzero exit and unparseable output', async () => {
-  const capture = (exitCode: number, stdout: string) => async () => ({
-    exitCode,
-    stdout,
-    stderr: '',
-    timedOut: false,
-  });
-  const failure = new Error('spawn pm2 ENOENT');
-  expect(
-    await readPm2HostInventory({
-      command: 'pm2',
-      capture: async () => {
-        throw failure;
-      },
-    }),
-  ).toEqual({ status: 'unavailable', reason: 'capture-failed', cause: failure });
-  expect(await readPm2HostInventory({ command: 'pm2', capture: capture(3, '') })).toEqual(
-    { status: 'unavailable', reason: 'nonzero-exit', exitCode: 3 },
-  );
-  const unparseable = await readPm2HostInventory({
-    command: 'pm2',
-    capture: capture(0, '{not json'),
-  });
-  expect(unparseable).toMatchObject({ status: 'unavailable', reason: 'unparseable' });
-  expect(
-    await readPm2HostInventory({ command: 'pm2', capture: capture(0, '[]') }),
-  ).toMatchObject({ status: 'ok', processes: [] });
 });
 
 test('devkit status distinguishes an unconfigured fresh install from a configured node and --version answers read-only', async () => {

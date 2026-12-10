@@ -2,49 +2,57 @@ import { z } from 'zod';
 import { AbsolutePathSchema } from '../../../src/absolute-path.ts';
 import { canonicalDigest } from '../../../src/index.ts';
 import type { ReleaseProbe } from '../contract/adapters.ts';
-import { type ManagedBootProbe, ManagedBootProbeSchema } from '../contract/boot-probe.ts';
-import { RelativePathSchema } from '../contract/paths.ts';
+import {
+  type DeclaredBootProbe,
+  DeclaredBootProbeSchema,
+} from '../contract/boot-probe.ts';
+import {
+  CanonicalRelativePosixPathSchema,
+  RelativePathSchema,
+} from '../contract/paths.ts';
+import {
+  EnvironmentNameSchema,
+  KebabIdentifierSchema,
+  ServiceUnitSchema,
+} from '../contract/primitives.ts';
 import { isReleaseProbe } from '../contract/project-capability-guards.ts';
 import {
   type CanonicalProcessLogs,
   CanonicalProcessLogsSchema,
-  type ProcessRestartPolicy,
-  ProcessRestartPolicySchema,
 } from '../contract/release-process.ts';
 import { RuntimeResourceBudgetSchema } from '../contract/runtime-manifest.ts';
 import {
-  type StopExitPolicy,
-  StopExitPolicySchema,
-} from '../contract/stop-exit-policy.ts';
+  type SingleInstanceDeclaration,
+  SingleInstanceSchema,
+} from '../contract/single-instance.ts';
 import { StopTimeoutMsSchema } from '../contract/stop-timeout.ts';
+import {
+  type SystemdHandshake,
+  SystemdHandshakeSchema,
+} from '../contract/systemd-policy.ts';
+import {
+  type SystemdScheduledRun,
+  SystemdScheduledRunSchema,
+} from '../contract/systemd-schedule.ts';
 import {
   type ApplicationRoleScripts,
   ApplicationRoleScriptsSchema,
-  CanonicalRuntimeStatePathSchema,
 } from './managed-application-role-components.ts';
 import {
   type ManagedApplicationResourceLimits,
   ManagedApplicationResourceLimitsSchema,
 } from './managed-application-universal-gates.ts';
 
-const IdentifierSchema = z.string().regex(/^[a-z0-9-]+$/);
-const EnvironmentNameSchema = z.string().regex(/^[A-Z][A-Z0-9_]*$/);
-const ServiceUnitSchema = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.@:-]*\.service$/);
-
 export const ApplicationRoleResourceBudgetSchema = RuntimeResourceBudgetSchema;
 type ApplicationRoleResourceBudget = z.infer<typeof ApplicationRoleResourceBudgetSchema>;
 
 /**
  * The external resource only one consumer may hold at a time: a bot's polling session, a
- * single-writer lock. A role that holds one is replaced only after its predecessor is proven gone.
- *
- * Under PM2 the proof is the stop contract: the exit codes the application's signal handlers end
- * with once they have drained, which the stop reads back. A systemd unit stops before it starts and
- * states its own exit policy, so it names the resource and nothing else.
+ * single-writer lock. A role that holds one is replaced only after its predecessor is proven gone;
+ * a systemd unit stops before it starts and states its own exit policy.
  */
 export const ExclusiveResourceSchema = z.strictObject({
   resource: z.string().regex(/^[a-z0-9][a-z0-9:._-]{0,63}$/),
-  stopExit: StopExitPolicySchema.optional(),
 });
 type ExclusiveResource = z.infer<typeof ExclusiveResourceSchema>;
 
@@ -65,7 +73,7 @@ type ExclusiveResource = z.infer<typeof ExclusiveResourceSchema>;
  */
 export const ApplicationRoleSchema = z
   .strictObject({
-    id: IdentifierSchema,
+    id: KebabIdentifierSchema,
     entrypoint: RelativePathSchema,
     /** The name the node fills with this role's port; absent means it does not listen. */
     portEnvironmentName: EnvironmentNameSchema.optional(),
@@ -74,19 +82,25 @@ export const ApplicationRoleSchema = z
      * a role with no listener it is the application-state form, which selects
      * nothing and reads the state the engine already owns.
      */
-    readiness: ManagedBootProbeSchema.optional(),
+    readiness: DeclaredBootProbeSchema.optional(),
+    /**
+     * The role's process says itself when it is ready, and its unit waits for that (`Type=notify`):
+     * a start counts only after `bindReleasedApplication(...).ready()`, and a process that does not
+     * call it within `timeoutMs` fails the start.
+     */
+    handshake: SystemdHandshakeSchema.optional(),
     /** Absent means the application's budget: a role does not have to differ. */
     resourceBudget: ApplicationRoleResourceBudgetSchema.optional(),
     /** The systemd unit this role runs as, when the node supervises it that way. */
     unit: ServiceUnitSchema.optional(),
-    /** Absent means `<applicationId>-<roleId>`, which is what keeps two roles apart. */
-    processName: z.string().min(1).optional(),
     /** The resource this role alone may hold; see `ExclusiveResourceSchema`. */
     exclusive: ExclusiveResourceSchema.optional(),
     /**
-     * The arguments this role's launcher passes after the entrypoint; under systemd absent means
-     * the application's `runtime.args`, and under PM2 absent means none.
+     * Declares that this role cannot run two instances at once; when routed behind the node's
+     * traffic switch, releases pause requests, restart in place, check health, and resume.
      */
+    singleInstance: SingleInstanceSchema.optional(),
+    /** The arguments this role's launcher passes after the entrypoint; absent means `runtime.args`. */
     args: z.array(z.string()).optional(),
     /** Process working directory relative to the release root; absent means `packageRoot` or the application's. */
     cwd: RelativePathSchema.optional(),
@@ -99,24 +113,17 @@ export const ApplicationRoleSchema = z
     /** Package scripts for building and validating this role's component. */
     scripts: ApplicationRoleScriptsSchema.optional(),
     /** Shared parts or sibling role component ids whose change selects this role's component too. */
-    componentDependencies: z.array(IdentifierSchema).optional(),
-    /** Explicit absolute interpreter for PM2 process launch or per-role systemd launcher override. */
+    componentDependencies: z.array(KebabIdentifierSchema).optional(),
+    /** Explicit per-role absolute systemd launcher override. */
     interpreter: AbsolutePathSchema.optional(),
-    /** Arguments passed to `interpreter` / `runtime.launcher` before the entrypoint (e.g. `['--bun']`). */
-    interpreterArgs: z
-      .array(z.string().refine((value) => !/[\0\r\n]/.test(value)))
-      .max(256)
-      .optional(),
+    /** Arguments passed to the launcher before the entrypoint (for example `['--bun']`). */
+    launcherArgs: z.array(z.string().min(1)).max(32).optional(),
     /** Fixed non-secret environment variables declared for this role's process. */
     environment: z.record(EnvironmentNameSchema, z.string()).optional(),
     /** Explicit existing absolute state paths exported as environment variables for this role. */
     statePathsEnv: z.record(EnvironmentNameSchema, AbsolutePathSchema).optional(),
-    /** Per-role graceful stop window in milliseconds (PM2 `kill_timeout`, systemd `TimeoutStopSec`). */
+    /** Per-role graceful stop window in milliseconds (systemd `TimeoutStopSec`). */
     stopTimeoutMs: StopTimeoutMsSchema.optional(),
-    /** PM2-only admissible signal exit codes for this role's stop contract (never under systemd). */
-    stopExitPolicy: StopExitPolicySchema.optional(),
-    /** PM2-only restart policy for this role (never under systemd; systemd uses `runtime.policy.restart`). */
-    restart: ProcessRestartPolicySchema.optional(),
     /** Custom relative log file paths for this role under the deployment state root. */
     logs: CanonicalProcessLogsSchema.optional(),
     /** Per-role build and gate resource limits overriding `application.resourceLimits`. */
@@ -126,11 +133,18 @@ export const ApplicationRoleSchema = z
       .array(z.custom<ReleaseProbe>(isReleaseProbe, { error: 'role probe is invalid' }))
       .optional(),
     /** Additional declared probe ids attached selectively to this role's component when `universalProbes` is set. */
-    componentProbes: z.array(IdentifierSchema).optional(),
+    componentProbes: z.array(KebabIdentifierSchema).optional(),
     /** Output-nested writable subtrees materialized as release-scoped state symlinks. */
-    runtimeStatePaths: z.array(CanonicalRuntimeStatePathSchema).optional(),
+    runtimeStatePaths: z.array(CanonicalRelativePosixPathSchema).optional(),
     /** Other role ids of this application that this role depends on for drain and start ordering. */
-    dependsOn: z.array(IdentifierSchema).optional(),
+    dependsOn: z.array(KebabIdentifierSchema).optional(),
+    /**
+     * The role runs on a schedule instead of continuously: a systemd `oneshot` service its timer
+     * starts (`calendar` or `everyMs`), at most `timeoutMs` per run, never two runs at once. It has
+     * no process between its runs, so it declares nothing a running process has (port, readiness,
+     * ordering) and is never the application's first role.
+     */
+    schedule: SystemdScheduledRunSchema.optional(),
   })
   .superRefine((value, context) => {
     const add = (path: string[], message: string) =>
@@ -152,16 +166,6 @@ export const ApplicationRoleSchema = z
         add(['outputs'], `role ${value.id} outputs must be unique`);
       }
     }
-    if (value.stopExitPolicy !== undefined && value.exclusive?.stopExit !== undefined) {
-      const left = [...value.stopExitPolicy.codes].sort().join(',');
-      const right = [...value.exclusive.stopExit.codes].sort().join(',');
-      if (left !== right) {
-        add(
-          ['stopExitPolicy'],
-          `role ${value.id} declares conflicting stopExitPolicy and exclusive.stopExit`,
-        );
-      }
-    }
   });
 export type ApplicationRole = z.infer<typeof ApplicationRoleSchema>;
 
@@ -171,10 +175,14 @@ export interface ResolvedApplicationRole {
   entrypoint: string;
   processName: string;
   portEnvironmentName: string | null;
-  readiness: ManagedBootProbe | null;
+  readiness: DeclaredBootProbe | null;
+  /** The readiness handshake this role's unit waits for; omitted when it waits for none. */
+  handshake?: SystemdHandshake;
   resourceBudget: ApplicationRoleResourceBudget;
-  unit: string | null;
+  unit: string;
   exclusive: ExclusiveResource | null;
+  /** Single-instance switch-pause declaration for this role; omitted when dual-slot overlap applies. */
+  singleInstance?: SingleInstanceDeclaration;
   /** The launcher arguments this role declared; null means the application's. */
   args: string[] | null;
   /** Process working directory declared for this role; omitted when inheriting the application's. */
@@ -191,18 +199,14 @@ export interface ResolvedApplicationRole {
   componentDependencies?: string[];
   /** Explicit interpreter declared for this role; omitted when absent. */
   interpreter?: string;
-  /** Explicit interpreter arguments declared for this role; omitted when absent. */
-  interpreterArgs?: string[];
+  /** Arguments passed to the launcher before the entrypoint; omitted when inheriting `runtime.launcherArgs`. */
+  launcherArgs?: string[];
   /** Fixed non-secret environment variables for this role; omitted when empty. */
   environment?: Record<string, string>;
   /** Explicit existing absolute state paths for this role; omitted when empty. */
   statePathsEnv?: Record<string, string>;
   /** Per-role stop timeout override in milliseconds; omitted when inheriting application shutdown. */
   stopTimeoutMs?: number;
-  /** PM2 stop exit policy declared on this role; omitted when absent. */
-  stopExitPolicy?: StopExitPolicy;
-  /** PM2 restart policy declared on this role; omitted when absent. */
-  restart?: ProcessRestartPolicy;
   /** Custom log file paths declared for this role; omitted when using default layout. */
   logs?: CanonicalProcessLogs;
   /** Per-role build/gate resource limits overriding application defaults; omitted when absent. */
@@ -215,6 +219,8 @@ export interface ResolvedApplicationRole {
   runtimeStatePaths?: string[];
   /** Resolved dependency process names for this role; omitted when empty. */
   dependsOnProcessNames?: string[];
+  /** The role's schedule; omitted for a role that runs continuously. */
+  schedule?: SystemdScheduledRun;
   /** True for the role the single-role shorthand describes, false for the rest. */
   primary: boolean;
 }
@@ -279,27 +285,14 @@ export function resolveApplicationRoles(input: {
   resourceBudget: ApplicationRoleResourceBudget;
   observation?: { deploymentId: string; environment: string } | undefined;
   unit?: string | undefined;
-  readiness?: ManagedBootProbe | undefined;
+  readiness?: DeclaredBootProbe | undefined;
+  handshake?: SystemdHandshake | undefined;
   portEnvironmentName?: string | undefined;
   exclusive?: ExclusiveResource | undefined;
+  singleInstance?: SingleInstanceDeclaration | undefined;
   runtimeStatePaths?: readonly string[] | undefined;
 }): ResolvedApplicationRole[] {
   const prefix = deploymentProcessPrefix(input.applicationId, input.observation);
-  /*
-   * A second deployment of one application lives beside the first under its own prefix. A role
-   * that names its process itself steps outside that prefix, and the name it picks may be the one
-   * the first deployment holds: the same declaration read for two environments would then start
-   * both under one process name, and the later release would replace the earlier one's process.
-   */
-  if (prefix !== input.applicationId) {
-    for (const role of input.roles) {
-      const name = role.processName;
-      if (name !== undefined && name !== prefix && !name.startsWith(`${prefix}-`))
-        throw new Error(
-          `role ${role.id} names its process ${name}: a deployment beside primary production keeps its process names under ${prefix}, because a name outside it may be the one production holds`,
-        );
-    }
-  }
   if (input.roles.length === 0) {
     const runtimeStatePaths = input.runtimeStatePaths?.length
       ? [...input.runtimeStatePaths]
@@ -311,9 +304,16 @@ export function resolveApplicationRoles(input: {
         processName: prefix,
         portEnvironmentName: input.portEnvironmentName ?? null,
         readiness: input.readiness ?? null,
+        ...(input.handshake ? { handshake: { ...input.handshake } } : {}),
         resourceBudget: input.resourceBudget,
-        unit: input.unit ?? null,
+        unit: input.unit ?? `${prefix}.service`,
         exclusive: input.exclusive ?? null,
+        ...(input.singleInstance !== undefined
+          ? {
+              singleInstance:
+                input.singleInstance === true ? true : { ...input.singleInstance },
+            }
+          : {}),
         args: null,
         ...(runtimeStatePaths ? { runtimeStatePaths } : {}),
         primary: true,
@@ -321,7 +321,7 @@ export function resolveApplicationRoles(input: {
     ];
   }
   const processNameByRoleId = new Map<string, string>(
-    input.roles.map((role) => [role.id, role.processName ?? `${prefix}-${role.id}`]),
+    input.roles.map((role) => [role.id, `${prefix}-${role.id}`]),
   );
   return input.roles.map((role, index) => {
     const runtimeStatePaths = role.runtimeStatePaths?.length
@@ -338,13 +338,24 @@ export function resolveApplicationRoles(input: {
     return {
       id: role.id,
       entrypoint: role.entrypoint,
-      processName: role.processName ?? `${prefix}-${role.id}`,
+      processName: `${prefix}-${role.id}`,
       portEnvironmentName: role.portEnvironmentName ?? null,
       readiness: role.readiness ?? null,
+      ...(role.handshake ? { handshake: { ...role.handshake } } : {}),
       resourceBudget: role.resourceBudget ?? input.resourceBudget,
-      /* One role and no unit of its own reads as the application's unit. */
-      unit: role.unit ?? (input.roles.length === 1 ? (input.unit ?? null) : null),
+      /* One role and no unit of its own reads as the application's unit, or derives `<prefix>-<role>.service`. */
+      unit:
+        role.unit ??
+        (input.roles.length === 1
+          ? (input.unit ?? `${prefix}-${role.id}.service`)
+          : `${prefix}-${role.id}.service`),
       exclusive: role.exclusive ?? null,
+      ...(role.singleInstance !== undefined
+        ? {
+            singleInstance:
+              role.singleInstance === true ? true : { ...role.singleInstance },
+          }
+        : {}),
       args: role.args ? [...role.args] : null,
       ...(role.cwd !== undefined ? { cwd: role.cwd } : {}),
       ...(role.packageRoot !== undefined ? { packageRoot: role.packageRoot } : {}),
@@ -355,8 +366,8 @@ export function resolveApplicationRoles(input: {
         ? { componentDependencies: [...role.componentDependencies] }
         : {}),
       ...(role.interpreter !== undefined ? { interpreter: role.interpreter } : {}),
-      ...(role.interpreterArgs !== undefined
-        ? { interpreterArgs: [...role.interpreterArgs] }
+      ...(role.launcherArgs !== undefined
+        ? { launcherArgs: [...role.launcherArgs] }
         : {}),
       ...(role.environment && Object.keys(role.environment).length > 0
         ? { environment: { ...role.environment } }
@@ -365,15 +376,14 @@ export function resolveApplicationRoles(input: {
         ? { statePathsEnv: { ...role.statePathsEnv } }
         : {}),
       ...(role.stopTimeoutMs !== undefined ? { stopTimeoutMs: role.stopTimeoutMs } : {}),
-      ...(role.stopExitPolicy !== undefined
+      ...(role.schedule !== undefined
         ? {
-            stopExitPolicy: {
-              ...role.stopExitPolicy,
-              codes: [...role.stopExitPolicy.codes],
+            schedule: {
+              ...role.schedule,
+              schedule: { ...role.schedule.schedule },
             },
           }
         : {}),
-      ...(role.restart !== undefined ? { restart: { ...role.restart } } : {}),
       ...(role.logs !== undefined ? { logs: { ...role.logs } } : {}),
       ...(role.resourceLimits !== undefined
         ? {

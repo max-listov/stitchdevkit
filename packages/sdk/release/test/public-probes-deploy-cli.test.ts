@@ -57,7 +57,7 @@ project.processSupervisor.activate = async (...args) => {
     `import { defineReleaseDeployConfig, runReleaseProjectCommand } from ${JSON.stringify(Bun.resolveSync('stitchdevkit/release', import.meta.dir))};
 import { project } from ${JSON.stringify(path.join(f.projectRoot, 'scripts/project.ts'))};
 const releaseDeployConfig = defineReleaseDeployConfig({ ...${JSON.stringify(f.config)}, project, releaseTransition: { stateDirectory: "release-transitions" } });
-await runReleaseProjectCommand({ declaration: { releaseDeployConfig }, projectRoot: releaseDeployConfig.projectRoot, args: ['deploy', ...Bun.argv.slice(2)] });
+await runReleaseProjectCommand({ declaration: { releaseDeployConfig }, projectRoot: releaseDeployConfig.projectRoot, node: { targetRoot: ${JSON.stringify(f.nodeRoot)} }, args: ['deploy', ...Bun.argv.slice(2)] });
 `,
   );
   await runStageCommand({

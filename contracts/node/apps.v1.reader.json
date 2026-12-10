@@ -1,0 +1,713 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "apps-section/v1",
+  "type": "object",
+  "properties": {
+    "items": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "deployment": {
+            "type": "object",
+            "properties": {
+              "schemaVersion": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 1
+              },
+              "projectId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              "deploymentId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              "environment": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64
+              }
+            },
+            "required": ["deploymentId", "environment", "projectId", "schemaVersion"],
+            "additionalProperties": true
+          },
+          "role": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "selector": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 384
+          },
+          "alias": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "unit": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "source": {
+            "type": "string",
+            "minLength": 1,
+            "x-devkit-open-enum": ["release", "dev-stand", "quick-run"]
+          },
+          "presentation": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "icon": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 128
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "shortName": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 64
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "asset": {
+                    "anyOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "status": {
+                            "type": "string",
+                            "minLength": 1,
+                            "x-devkit-open-enum": ["available", "unavailable"]
+                          },
+                          "sha256": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 64
+                          },
+                          "bytes": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "mediaType": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 64
+                          },
+                          "reason": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 64
+                          }
+                        },
+                        "required": ["status"],
+                        "additionalProperties": true
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "required": ["asset", "icon"],
+                "additionalProperties": true
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "productRelease": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "releaseSha": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 40,
+                "maxLength": 40
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "repositoryId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "state": {
+            "type": "string",
+            "minLength": 1,
+            "x-devkit-open-enum": [
+              "running",
+              "starting",
+              "stopping",
+              "stopped",
+              "failed",
+              "degraded",
+              "scheduled",
+              "missing",
+              "observer-unknown"
+            ]
+          },
+          "condition": {
+            "type": "string",
+            "enum": ["serving", "not-serving", "transitional", "absent", "unknown"]
+          },
+          "incident": {
+            "type": "string",
+            "minLength": 1,
+            "x-devkit-open-enum": [
+              "none",
+              "oom-killed",
+              "crash-loop",
+              "start-limit",
+              "failed-exit",
+              "probe-failed",
+              "missing-unit",
+              "policy-drift",
+              "unknown"
+            ]
+          },
+          "restarts": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "nextRestartDelayMs": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "invocationId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "activeEnteredAt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 20
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "mainPid": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "workingDirectory": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 1024
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "runtime": {
+            "type": "object",
+            "properties": {
+              "interpreter": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "version": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 128
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": ["interpreter", "version"],
+            "additionalProperties": true
+          },
+          "metrics": {
+            "type": "object",
+            "properties": {
+              "cpuUsageNSec": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 32
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "memoryCurrentBytes": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "memoryPeakBytes": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "memoryLimitBytes": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "tasksCurrent": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "tasksMax": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "ioReadBytes": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 32
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "ioWriteBytes": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 32
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "metricEvidence": {
+                "type": "object",
+                "properties": {
+                  "cpuUsageNSec": {
+                    "type": "object",
+                    "properties": {
+                      "status": {
+                        "type": "string",
+                        "minLength": 1,
+                        "x-devkit-open-enum": [
+                          "available",
+                          "unavailable",
+                          "not-applicable"
+                        ]
+                      },
+                      "reason": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 128
+                      }
+                    },
+                    "required": ["reason", "status"],
+                    "additionalProperties": true
+                  },
+                  "memoryCurrentBytes": {
+                    "type": "object",
+                    "properties": {
+                      "status": {
+                        "type": "string",
+                        "minLength": 1,
+                        "x-devkit-open-enum": [
+                          "available",
+                          "unavailable",
+                          "not-applicable"
+                        ]
+                      },
+                      "reason": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 128
+                      }
+                    },
+                    "required": ["reason", "status"],
+                    "additionalProperties": true
+                  },
+                  "ioReadBytes": {
+                    "type": "object",
+                    "properties": {
+                      "status": {
+                        "type": "string",
+                        "minLength": 1,
+                        "x-devkit-open-enum": [
+                          "available",
+                          "unavailable",
+                          "not-applicable"
+                        ]
+                      },
+                      "reason": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 128
+                      }
+                    },
+                    "required": ["reason", "status"],
+                    "additionalProperties": true
+                  },
+                  "ioWriteBytes": {
+                    "type": "object",
+                    "properties": {
+                      "status": {
+                        "type": "string",
+                        "minLength": 1,
+                        "x-devkit-open-enum": [
+                          "available",
+                          "unavailable",
+                          "not-applicable"
+                        ]
+                      },
+                      "reason": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 128
+                      }
+                    },
+                    "required": ["reason", "status"],
+                    "additionalProperties": true
+                  }
+                },
+                "required": [
+                  "cpuUsageNSec",
+                  "ioReadBytes",
+                  "ioWriteBytes",
+                  "memoryCurrentBytes"
+                ],
+                "additionalProperties": true
+              }
+            },
+            "required": [
+              "cpuUsageNSec",
+              "ioReadBytes",
+              "ioWriteBytes",
+              "memoryCurrentBytes",
+              "memoryLimitBytes",
+              "memoryPeakBytes",
+              "metricEvidence",
+              "tasksCurrent",
+              "tasksMax"
+            ],
+            "additionalProperties": true
+          },
+          "ports": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "role": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 128
+                },
+                "port": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 65535
+                },
+                "standbyPort": {
+                  "anyOf": [
+                    {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 65535
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "protocol": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 16
+                }
+              },
+              "required": ["port", "role"],
+              "additionalProperties": true
+            }
+          },
+          "routes": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "domain": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 256
+                },
+                "target": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 128
+                },
+                "status": {
+                  "type": "string",
+                  "minLength": 1,
+                  "x-devkit-open-enum": ["active", "inactive", "pending", "unknown"]
+                }
+              },
+              "required": ["domain", "status", "target"],
+              "additionalProperties": true
+            }
+          },
+          "probe": {
+            "type": "object",
+            "properties": {
+              "status": {
+                "type": "string",
+                "minLength": 1,
+                "x-devkit-open-enum": [
+                  "healthy",
+                  "unhealthy",
+                  "not-configured",
+                  "skipped",
+                  "unknown"
+                ]
+              },
+              "checkedAt": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "minLength": 20
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": ["checkedAt", "status"],
+            "additionalProperties": true
+          },
+          "lastFailure": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "at": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "minLength": 20
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "kind": {
+                    "type": "string",
+                    "minLength": 1,
+                    "x-devkit-open-enum": [
+                      "oom-killed",
+                      "crash",
+                      "exit-nonzero",
+                      "signal",
+                      "start-limit",
+                      "timeout",
+                      "unknown"
+                    ]
+                  },
+                  "ref": {
+                    "anyOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "operation": {
+                            "type": "string",
+                            "minLength": 1,
+                            "x-devkit-open-enum": [
+                              "host-app-failure-read",
+                              "node-release-observation-read",
+                              "node-release-receipt-read",
+                              "node-release-log-read",
+                              "node-release-live-log-read",
+                              "node-target-log-read",
+                              "node-snapshot-read"
+                            ]
+                          },
+                          "input": {
+                            "type": "object",
+                            "additionalProperties": true
+                          }
+                        },
+                        "required": ["input", "operation"],
+                        "additionalProperties": true
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "required": ["at", "kind", "ref"],
+                "additionalProperties": true
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "activeEnteredAt",
+          "alias",
+          "condition",
+          "deployment",
+          "incident",
+          "invocationId",
+          "lastFailure",
+          "mainPid",
+          "metrics",
+          "nextRestartDelayMs",
+          "ports",
+          "presentation",
+          "probe",
+          "productRelease",
+          "releaseSha",
+          "repositoryId",
+          "restarts",
+          "role",
+          "routes",
+          "runtime",
+          "selector",
+          "source",
+          "state",
+          "unit",
+          "workingDirectory"
+        ],
+        "additionalProperties": true
+      }
+    }
+  },
+  "required": ["items"],
+  "additionalProperties": true
+}

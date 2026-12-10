@@ -4,7 +4,7 @@ description: One node slot, workload lifetime and enforcement envelope for all c
 type: architecture
 status: active
 created: 2026-10-01 22:54 +07:00
-updated: 2026-12-08 01:18 +04:00
+updated: 2026-12-09 19:54 +04:00
 ---
 
 # Shared admission of resource-bounded runs
@@ -154,7 +154,7 @@ once.
 | the place is free and nobody waits | the run goes | the run goes |
 | the place is taken, or another run is before this one in line | queue: a line saying whom it waits for, when that changes and once a minute; the place goes to the first in line; when the time is up, `command not started: …` with the waiting time, code 75 | `command not started: run-admission-full` or `run-admission-queued` naming the holder or the first in line, code 75 |
 | the `run-admissions` lock is held past one write window (10 s) | treated as busy (`run-admission-lock-busy`): waits and retries both asking and queue entry within `--wait` (bounding each lock attempt to the remaining wait); when the time is up, one-line `command not started: …`, code 75 | one-line `command not started: run-admission-lock-busy: …`, code 75 |
-| no memory for the budget, stands hold it | pauses online `pausePm2` and active `pauseSystemd` stands incrementally in declared `release-memory.json` order, stopping as soon as live headroom fits the run's memory budget, and restores them on any outcome (success, failure, signal); if still short with no other run active, refuses immediately naming online non-pausable stands | the same |
+| no memory for the budget, stands hold it | pauses active `pauseSystemd` stands incrementally in declared `release-memory.json` order, stopping as soon as live headroom fits the run's memory budget, and restores them on any outcome (success, failure, signal); if still short with no other run active, refuses immediately naming online non-pausable stands | the same |
 | no memory (held by another run) or disk for the budget | it waits for other runs to give them back, as for the place, the place returned meanwhile | refusal `run-headroom-insufficient`, code 75 |
 | the envelope is not declared | the command runs without resource limits and registers a local named run on macOS or Linux | the same |
 
@@ -193,6 +193,32 @@ as such; a bare shell has none. Both travel beside the place and the wait as `ru
 strictly by every DevKit on the node, and `readNodeQueue()` joins them to each holder and waiter as
 `task` and `initiator: { address, proof } | null`.
 
+### The compilers of a run share its places
+
+Every process a run starts shares one directory of compiler places (`DEVKIT_COMPILER_SLOTS`,
+`packages/sdk/src/compiler-admission.ts`): the workers of `bun test --parallel=N`, the shards of
+`--shards`, whatever the command starts. `devkit-run` names the directory in the run's scratch, as
+the gate names its own for its stages and workers; a run whose environment already names one keeps
+it. Without it each process held three compilers of its own, and `--parallel=2` held six.
+
+How many places the run has follows from what one compiler weighs
+(`packages/sdk/release/src/node/run-compiler-places.ts`): `min(3, floor(memory × 2/3 / weight))`,
+at least one, where memory is the tighter of the run's limit and its cgroup's, and two thirds is
+what compilers may hold beside the processes that start them (three compilers of 1.85 GiB with their
+`bun test` held 5.9 GiB of a 9 GiB envelope). The weight is declared (`--compiler-memory-mb <mib>`),
+measured by the last run of the same command in the same directory, or assumed at 3072 MiB, above
+the heaviest compiler measured on a node (this package's library emit, 2805 to 2854 MiB). The
+decision is printed before the command:
+`→ compiler places: 2 (envelope 9216 MiB, per place 3072 MiB assumed until a run measures it)`.
+
+A process that holds a place samples the processes it started after taking it, once a second, and
+writes the heaviest tree to the run's weight log when the place goes back
+(`packages/sdk/src/compiler-weight.ts`). The run keeps the heaviest as
+`$XDG_CACHE_HOME/stitchdevkit/compiler-place-memory/<key>.json` for its next run. A process of a
+run that names no places still holds its own compilers to three places, so one test that
+type-checks four projects starts three compilers, not four. `--observe-only` takes no place and
+names no compiler places.
+
 ### A retry is a run of its own
 
 `devkit-run --attempts <2-5>` runs the command again after a failure, and each attempt takes the
@@ -210,12 +236,48 @@ and `--attempts`, requires a `bun test` command (`bun` basename or `process.exec
 `--update-timings`, `--parallel`, `--reporter=junit` / `--reporter junit`, `--reporter-outfile`,
 `--coverage`, `--coverage-reporter`, `--coverage-dir`, `--watch`) with usage exit `64`.
 
-When `--shards auto` is requested (`packages/sdk/release/src/node/bun-test-shards.ts`), shard
-count is bounded by:
+When `--shards auto` is requested (`packages/sdk/release/src/node/bun-test-shard-count.ts`), shard
+count is bounded by what one shard weighs and what the run may hold:
 
-- on Linux cgroup-bounded or held scopes: `min(max(1, floor(cpuPercent / 100)), max(1, floor(memoryLimitMb / 384)))`, where `memoryLimitMb` is the tightest positive limit among `--memory-mb`, the granted envelope memory, and cgroup `memory.max` (`packages/sdk/src/cgroup-memory-limit.ts`);
+- one shard weighs what `--shard-memory-mb <mib>` declares; otherwise what the last run of the same
+  command in the same directory measured for its heaviest shard, times 1.25 and at least 256 MiB;
+  otherwise an assumed 2048 MiB until a run has measured it. The heaviest shard decides, so a shard
+  whose tests start compilers or pack an install sizes the whole run;
+- on Linux cgroup-bounded or held scopes: `min(max(1, floor(cpuPercent / 100)), floor((memoryLimitMb - 256) / shardMb))`, where `memoryLimitMb` is the tightest positive limit among `--memory-mb`, the granted envelope memory, and cgroup `memory.max` (`packages/sdk/src/cgroup-memory-limit.ts`), and 256 MiB stays with the runner that starts the shards;
 - on macOS or unmanaged hosts with no memory/CPU envelope: `min(max(1, floor(os.availableParallelism() * 0.5)), 8)`, divided by `concurrentRuns` when a `node-run-queue/v1` policy admits more than one concurrent run (never reading `os.freemem()`);
-- inside a parallel step wave: divided by `DEVKIT_WAVE_CONCURRENCY` (floor `1`) to prevent cross-task memory exhaustion, then capped to `1..8`.
+- inside a parallel step wave: divided by `DEVKIT_WAVE_CONCURRENCY` (floor `1`) to prevent cross-task memory exhaustion, then capped to `1..8`;
+- after a measured run that did not finish (killed for memory, interrupted): below that run's count.
+
+The decision is printed before the shards start, with its numbers:
+`→ shards: 4 (envelope 9216 MiB, per shard 2048 MiB assumed until a run measures it)`.
+
+No run starts more shards than it has test files, `auto` or `N`: a shard past the last file has
+nothing to run and still pays a `bun test` start. The files are counted before the shards start
+(`packages/sdk/release/src/node/bun-test-files.ts`) the way Bun discovers them: a `./`, `../` or
+`/` argument names a file or a directory, any other argument is a substring of the relative path,
+`node_modules` and hidden directories are passed over, and `pathIgnorePatterns` is followed. A
+count Bun's own would differ from (`--changed`, `--cwd`, `--config`, a `[test] root`, a flag it
+does not know) is not taken, and the count stays as it was. The decision line ends with the files
+(`…, 2 test files)`), and a bounded `--shards N` says `→ shards: 2 (4 requested, 2 test files)`.
+
+
+Every sharded run measures its shards (`packages/sdk/release/src/node/bun-test-shard-memory.ts`).
+The resident memory of each shard's process tree (the `bun test` process and every process
+under it by parent, including what its tests start in groups of their own) is read from `/proc`
+when the shard starts and every second.
+The peaks are written to `$XDG_CACHE_HOME/stitchdevkit/bun-test-shard-memory/<key>.json` beside the
+timings cache as they grow, marked unfinished, and once more, complete, when the shards have
+reported. A run the kernel killed therefore still leaves what it measured up to the kill.
+
+A failed run in a scope this process opened is asked of the scope's journal
+(`packages/sdk/release/src/node/run-scope-memory.ts`), on the plain and the sharded path alike.
+The kernel kills one process of a scope over its `MemoryMax`, systemd stops the rest, and the
+command's exit code (often `143`) says nothing more. When the journal holds `Failed with result
+'oom-kill'` for the unit, the run says so on stderr and keeps the command's exit code:
+`run-memory-exceeded: <unit> was stopped by systemd after the kernel killed a process of it for
+memory (oom-kill); peak <n> MiB, envelope <n> MiB`. The peak is the `memory peak` systemd writes
+when the unit ends; a scope ended without that line reached its envelope, which is said. A journal
+that cannot be read is said as unknown, never as "not memory".
 
 On Linux nodes where `withNodeRunPlace` grants a `systemd-run` scope wrapper, `devkit-run`
 re-enters itself once inside that wrapper (`packages/sdk/release/src/node/run-scope-reentry.ts`)
@@ -290,7 +352,12 @@ directory's own `mtime`: an entry is the unit a build tool keeps apart, and a bu
 deep inside an existing output tree stays newer than untouched caches. If scanning entry ages
 exceeds its time budget, eviction fails closed for that directory; unreadable entries are left
 untouched and named alongside the removed entry names in the report line. When another run of the
-same project holds a place nothing is removed, because its build is writing there. The sizes go to
+same project holds a place nothing is removed, because its build is writing there; that question is
+asked again before every removal, since scanning a large directory takes minutes. An entry last
+written within the last 30 minutes (`FRESH_BUILD_ENTRY_MS`) is never removed: it is the product of a
+build that just finished, usually the one whose run is measuring. A directory that stays over its
+quota because of a fresh entry, a run that took a place or an unreadable entry is said so in the
+report line, with the entries named, instead of being trimmed further. The sizes go to
 the node's record (`<stateRoot>/build-directories/`), which is what the refusal reads. A node
 without the file refuses nothing; a project without a declaration has nothing measured.
 
@@ -344,7 +411,11 @@ say it:
 
 Refused: in this repository a whole `bun test` (no file, directory or filter named) on a node with a
 run policy starts only inside a run place; outside one the test preload exits 75 with
-`test-suite-outside-the-queue`. The heavy package scripts (`test`, `check`, `test:workspaces`,
+`test-suite-outside-the-queue`. A run policy that is there and cannot be read (`run-envelope.json` or
+`run-queue-policy.json`: not JSON, not its schema, `EACCES`) leaves whether the node queues the suite
+unknown, not "no queue": the preload refuses the same runs with `test-run-policy-unreadable`, naming the
+file and the cause, and `node-policy check` names what to repair. A named file is not refused either way.
+The heavy package scripts (`test`, `check`, `test:workspaces`,
 `test:conformance`, `test:runtime-generations`, `test:native`) take their place through `devkit-run`,
 and `devkit-doctor --run-queue` flags a project's heavy script that does not.
 
@@ -483,26 +554,26 @@ pause history are read through `readNodeMemoryPauses()` from `stitchdevkit/relea
 
 ### Stand pause attribution, expected return, and history
 
-When a heavy run pauses PM2 or systemd stands declared in `release-memory.json` (`pauseStandsForRun`),
+When a heavy run pauses systemd stands declared in `release-memory.json` (`pauseStandsForRun`),
 `admitRunPlaceHeadroom` prepares existing pause records before measuring (`prepareHeadroomStands`)
-and then pauses active stands incrementally in declared `pausePm2` then `pauseSystemd` order, stopping
+and then pauses active stands incrementally in declared `pauseSystemd` order, stopping
 as soon as live available memory covers the run's requested memory budget and leaving later stands
-untouched. `release-memory/v1` accepts optional `pausePm2`, `keepPm2`, `pauseSystemd` (`{ unit, reason }`),
-`keepSystemd` (`{ unit, reason }`), and `systemdSlice` (`*.slice`) with at least 1 and at most 32
-pausable stands combined across `pausePm2` and `pauseSystemd`, so shared development hosts can migrate
-gradually from PM2 to `dev-stands.slice` systemd units (exempted via `outside-queue.json`
-`exemptCgroups`). Orphaned holds left by exited runs whose stands remain stopped and listed in
-`pausePm2` or `pauseSystemd` are adopted directly into the incoming run's `<pid>.json` (written
-atomically before removing the dead owner's record) rather than restarted right before a heavy run,
-and are restored when the adopting run finishes (or at once if the run is refused or waits on disk
-space). Stands recently started by DevKit within the startup warmup window (`STAND_WARMUP_MS`, 120 s,
-observed from both active `returnedAt` records and recent `history.jsonl` entries) cannot be trusted
-at their cold startup RSS and are re-paused before measuring headroom rather than letting a queued
-run admit on fake free memory and overflow the shared slice once those servers warm up; once past
-`STAND_WARMUP_MS`, warm stands whose real memory already fits are left untouched. The per-PID pause
-file `<stateRoot>/release-memory-pauses/<pid>.json` remains strictly `release-memory-pause/v1`,
-omitting the optional `standKinds` map whenever all paused entries are PM2 so older DevKit
-installations sharing the host keep reading PM2-only records cleanly. Attribution metadata live in
+untouched. `release-memory/v1` requires `pauseSystemd` (between 1 and 32 concrete `.service` units,
+each `{ unit, reason }`), optional `keepSystemd` (up to 32 units, disjoint from `pauseSystemd`), and
+optional `systemdSlice` (`*.slice`, such as `dev-stands.slice`, exempted via `outside-queue.json`
+`exemptCgroups`); the strict schema rejects any undeclared key. Orphaned
+holds left by exited runs whose stands remain stopped and listed in `pauseSystemd` are adopted
+directly into the incoming run's `<pid>.json` (written atomically before removing the dead owner's
+record) rather than restarted right before a heavy run, and are restored when the adopting run
+finishes (or at once if the run is refused or waits on disk space). Stands recently started by
+DevKit within the startup warmup window (`STAND_WARMUP_MS`, 120 s, observed from both active
+`returnedAt` records and recent `history.jsonl` entries) cannot be trusted at their cold startup RSS
+and are re-paused before measuring headroom rather than letting a queued run admit on fake free
+memory and overflow the shared slice once those servers warm up; once past `STAND_WARMUP_MS`, warm
+stands whose real memory already fits are left untouched. The per-PID pause file
+`<stateRoot>/release-memory-pauses/<pid>.json` remains strictly `release-memory-pause/v1` and always
+writes `standKinds` mapping every paused stand to `'systemd'`; records without `standKinds` or
+naming an unsupported supervisor kind are refused fail-closed. Attribution metadata live in
 the companion sidecar `release-memory-pauses/context/<pid>.json` (`release-memory-pause-context/v1`,
 mode `0640` under a `02770` Linux / `0750` non-Linux directory), written before each stop and bound
 to `<pid>.json` by `(pid, process, pausedAt)`. It records `admissionId`, `label`, `project`, `kind`,
@@ -510,13 +581,13 @@ and per-stand `reasons` captured from `release-memory.json`, and is removed when
 removed or swept when orphaned during `recoverReleaseMemoryPause`. Any abort signal or supervisor
 stop failure mid-pause restores the stands already stopped before propagating the error.
 
-Restoring stands (`runRestore`) checks which paused stands are already active before calling PM2 or
+Restoring stands (`runRestore`) checks which paused stands are already active before calling
 `systemctl start` (running `systemctl reset-failed` when recovering a failed unit) so a stand
 started manually during the pause is left running rather than restarted. If all paused stands are
-already active or have left their supervisor (`left-pm2` / `left-systemd`), `<pid>.json` and its
-context sidecar are removed at once instead of waiting through the 30-second settle window; during
-settlement, systemd units stuck in `auto-restart` are detected as fallen just like crashed PM2
-processes. Every transition appends a `release-memory-pause-history/v1` record (`returned`,
+already active or are no longer loaded in systemd (`left-systemd`), `<pid>.json` and its context
+sidecar are removed at once instead of waiting through the 30-second settle window; during
+settlement, systemd units stuck in `activating`/`auto-restart` or `failed` are detected as fallen.
+Every transition appends a `release-memory-pause-history/v1` record (`returned`,
 `started-again`, `left-down`, or `started-externally`, with `interrupted: true` and interruption
 `detail` on `SIGINT`/`SIGTERM`/`SIGHUP`, mid-pause abort/stop failure, and `SIGKILL`/crash recovery)
 under a kernel file lock (`.history.lock`) into `release-memory-pauses/history.jsonl` (mode `0640`),
@@ -526,8 +597,8 @@ recovery, stands that did come up are recorded as `returned`, failed stands are 
 `returnedAt` so observers and later recovery retry them.
 
 `readNodeMemoryPauses()` joins each record with its matched context (falling back to live queue
-holders by PID for active pauses without a sidecar), configured `pausePm2` and `pauseSystemd`
-stands, and recent history (`historyWindowMs`, defaulting to 24 hours). For `state: 'active'` holds
+holders by PID for active pauses without a sidecar), configured `pauseSystemd` stands, and recent
+history (`historyWindowMs`, defaulting to 24 hours). For `state: 'active'` holds
 only, it derives `expectedDurationMs` and `expectedReturnAt` from live `run-progress/v1`
 (`summarizeRunProgress`), falling back to the newest non-zero `run-progress/history` entry matching
 `project` and `kind` (only when unambiguous if `kind` is `null`); orphaned and returning holds
@@ -778,12 +849,9 @@ supports Linux/systemd; it explicitly refuses on other platforms.
 
 ## End of a run: what it started is what stops
 
-A gate run starts supervisor processes inside its scratch (tests ask PM2 about the node, and PM2
-answers by starting a daemon). The scratch directory was deleted on every exit the run sees; the
-daemon was deleted by nothing except a normal `release()`. Measured on a shared node: a run that ended
-in a floor refusal left the PM2 daemon and its whole scope alive for more than three hours; in both
-recorded green runs it was stopped by `release()` (the line
-`stopped 1 process(es) this run left inside …`), that is, the daemon is present in a green run too.
+A gate run can leave background helper or child processes rooted in its scratch directory when a
+stage fails, aborts, or is killed by `SIGKILL`/OOM. Leaving those processes alive keeps the run's
+transient scope occupied and blocks subsequent queued runs on the node.
 
 Four layers, each catches its own case:
 
@@ -798,7 +866,7 @@ Four layers, each catches its own case:
 2. **The gate script** (`scripts/gate-run-admission.ts`, entry `enterGateRun`). The whole `bun run gates`
    is one run: the controller works under root on Linux. Ordinary stages are executed as the publisher
    profile's `gateUser` or the original `SUDO_USER`; `test:native` stays under root and must execute the
-   managed recipe with `DEVKIT_REQUIRE_NATIVE=1`. No Linux/root/systemd/PM2 or no ordinary gate account
+   managed recipe with `DEVKIT_REQUIRE_NATIVE=1`. Missing Linux/root/systemd or no ordinary gate account
    is a named refusal, not a silent skip. A release's `gates` stage runs the same command.
    The place, the memory headroom check (against the budget the run declared itself) and the scope are
    taken by the package's `withNodeRunPlace` once, before the first stage, and the script is started
@@ -914,6 +982,24 @@ node-policy write --from <directory>          # judges and installs all policy f
 node-policy set --memory-mb 9216              # updates run-envelope.json fields after judging fit
 ```
 
+The same command judges and writes two files that describe where applications live rather than how
+heavy runs are admitted. `node-profile.json` (`node-profile/v1`) holds only what no other node file
+holds: `appsRoot` (the base the node issues a deployment's runtime root under), `envRoot` (the base of
+a deployment's environment file, `<envRoot>/<id>/<env>.env`), the `service` account (`user`/`group`,
+or `dynamic`), the `defaults` budget of an application that declares none, the `ports` range it
+issues a role's port from, and `webServer`, the account (or group) its web server runs as
+(`{ "user": "www-data" }` on Debian). The node gives `webServer` as a reader to each deployment whose
+files it serves (`deploymentReaders`, a POSIX ACL `--x` on the runtime root), and refuses such a
+deployment with `deployment-readers-missing` while its profile names none; a declaration that still
+writes `deploymentReaders` is refused with `node-fact-in-declaration`. The node's identity and
+environment stay in `apps-profile.json`, its Bun in `dev-stand-defaults.json` (`bunPath`), the
+budget of heavy runs in `run-envelope.json`. A deployment binding (`deployment-binding/v1`,
+`{ project, environment, node }`) lives on the release machine at `deployments/<project>/<env>.json`
+under the same directory, names the SSH alias of the node an environment is released to, and is
+refused (`deployment-binding-misplaced`) when stored under a path its own fields do not name.
+`devkit-release bind <env> --node <ssh alias>` writes it through the same judge, atomic write and
+revision archive.
+
 `--to` (by default the node profile's directory) and `--layout` (by default
 `DEVKIT_HOST_LAYOUT_RECEIPT`, falling back to `/var/lib/fleet/host-resources.json`) override
 the target directory and layout receipt; `--history-dir` overrides the local revision archive. On a
@@ -933,10 +1019,13 @@ refusal writes nothing:
   `run-envelope-exceeds-layout` (both numbers and the share). The live `memory.max` of the layer is
   still checked by every run (`run-envelope-exceeds-slice`): the receipt judges the claim before the
   write, the kernel judges the run.
-- `release-memory.json` must match the applications PM2 holds (when `pausePm2`/`keepPm2` are
-  configured) and every loaded `.service` unit with `SliceOf=` equal to `systemdSlice` plus every
-  declared `pauseSystemd`/`keepSystemd` unit (`release-memory-drift`), and each referenced
-  supervisor must be readable (`release-memory-unjudged`).
+- `release-memory.json` must match systemd (`release-memory-drift`): every declared
+  `pauseSystemd` and `keepSystemd` unit must report `LoadState=loaded`, and when `systemdSlice` is
+  set, `readSystemdSliceServices` queries the slice unit's own `SliceOf=` property
+  (`systemctl show --no-pager --property=SliceOf -- <systemdSlice>`, which lists the units assigned
+  to that slice), keeps loaded `.service` tokens (ignoring `.scope`, `.socket`, `.mount`, `.slice`),
+  and verifies that every loaded `.service` in that slice is named in either `pauseSystemd` or
+  `keepSystemd`. Unreadable `systemctl` output fails closed as `release-memory-unjudged`.
 - `run-priorities.json` must parse as `node-run-priorities/v1` with each project named at most once.
 
 The file is written atomically, with mode 644; one identical to the installed one is not rewritten

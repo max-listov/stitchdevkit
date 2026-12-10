@@ -41,6 +41,7 @@ export function backlogInvocation(context: CliContext): BacklogInvocation {
   const documentationRoots = listOption(context, '--documentation-roots');
   const repositoryKey = context.options.get('--repository-key');
   const rawArtifactRegistry = context.options.get('--raw-artifact-registry');
+  const source = context.options.get('--source');
   const requiredFields = listOption(context, '--require')?.map((entry) => {
     const [field, since] = entry.split(':');
     if (!field || !since)
@@ -58,6 +59,7 @@ export function backlogInvocation(context: CliContext): BacklogInvocation {
       ...(documentationRoots?.length ? { documentationRoots } : {}),
       ...(repositoryKey ? { repositoryKey } : {}),
       ...(rawArtifactRegistry === undefined ? {} : { rawArtifactRegistry }),
+      ...(source === undefined ? {} : { sourceCheckout: resolvePath(context, source) }),
       ...(requiredFields?.length ? { requiredFields } : {}),
     },
   };

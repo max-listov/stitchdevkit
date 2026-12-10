@@ -15,7 +15,7 @@ import {
 } from '../engine/release-artifact.ts';
 import { assertCanonicalRuntimeRoot } from '../engine/runtime-root-canonical.ts';
 import { assertSealedPlanFits } from '../engine/sealed-plan-admission.ts';
-import { installedEffectiveConfig } from '../engine/stages/activate-routes.ts';
+import { installedEffectiveConfig } from '../engine/stages/activation-route-surface.ts';
 import { prepareFirstHostNode } from '../node/first-host-prepare.ts';
 import {
   appendObservationEvent,

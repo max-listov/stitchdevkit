@@ -7,12 +7,9 @@ import {
   OwnerFileError as PublicOwnerFileError,
   readOwnerFile as publicReadOwnerFile,
 } from '../src/backlog-entry.ts';
+import { appendParticipant } from '../src/document-participants.ts';
 import { documentPassportAt } from '../src/document-passport.ts';
-import {
-  appendParticipant,
-  documentStamp,
-  stampDocument,
-} from '../src/document-stamp.ts';
+import { documentStamp, stampDocument } from '../src/document-stamp.ts';
 import {
   OwnerFileError,
   readOwnerFile,

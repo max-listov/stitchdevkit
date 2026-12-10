@@ -2,8 +2,10 @@ import { describe, expect, test } from 'bun:test';
 import { chmod, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { git } from '../../../../test/fixtures/git.ts';
-import type { ReleaseProcessSupervisor } from '../src/contract/adapters.ts';
-import { defineReleaseProject } from '../src/contract/project.ts';
+import type {
+  ReleaseProcessSupervisor,
+  ReleaseRouteUpstreams,
+} from '../src/contract/adapters.ts';
 import { runStageCommand, STAGE_COMMAND_CEILING_MS } from '../src/engine/command.ts';
 import { createReleaseLayout } from '../src/engine/layout.ts';
 import { readReleaseMetadata } from '../src/engine/metadata.ts';
@@ -17,11 +19,8 @@ import type {
   ReleaseProcessBinding,
   ReleaseProcessSnapshot,
 } from '../src/process/process-binding.ts';
-import {
-  createReleaseFixture,
-  type ReleaseFixture,
-  writeFixturePassport,
-} from './project-fixture.ts';
+import { boundReleaseProject } from './fixtures/bound-release-project.ts';
+import { createReleaseFixture, type ReleaseFixture } from './project-fixture.ts';
 
 const LOOPBACK = '127.0.0.1';
 
@@ -94,25 +93,23 @@ async function nodeProfile(input: {
 }
 
 /** One more revision on the fixture's branch, so two releases can exist at once. */
-/** Where this fixture's one role answers, as its passport states it. */
-const placedAt = (port: number) => ({
+/** The name this fixture's one role answers on, as its passport states it; the node issues the port. */
+const placedOn = () => ({
   domain: 'shop.example.invalid',
   environment: 'production',
   target: 'api',
-  port,
 });
+/*
+ * A candidate that routes elsewhere is one the node issued another port: the stages run without
+ * admission, so the issued port is handed to them, as admission hands it.
+ */
+const CANDIDATE_PORT = 41_001;
 
-async function commitRevision(
-  fixture: ReleaseFixture,
-  message: string,
-  port?: number,
-): Promise<string> {
+async function commitRevision(fixture: ReleaseFixture, message: string): Promise<string> {
   await writeFile(
     path.join(fixture.publisherRoot, `${message.replace(/\W+/g, '-')}.txt`),
     `${message}\n`,
   );
-  if (port !== undefined)
-    await writeFixturePassport(fixture.publisherRoot, [placedAt(port)]);
   await runStageCommand({
     command: 'git',
     args: ['add', '.'],
@@ -160,7 +157,11 @@ function routeSupervisor(state: {
 }): ReleaseProcessSupervisor {
   let sequence = 100;
   return {
-    id: 'pm2',
+    id: 'systemd',
+    runtimeBindings: {
+      kind: 'systemd',
+      processes: { api: { unit: 'api.service' } },
+    },
     capabilities: { targetBindingHandoff: true },
     async inspect() {
       return state.snapshots;
@@ -188,21 +189,31 @@ function routeSupervisor(state: {
       return { actions, after: state.snapshots, observation: 'complete' };
     },
     async assertHealthy() {},
+    async routeUpstreams() {
+      return supervisorUpstreams;
+    },
   };
 }
 
+/** Where the fixture's supervisor sends its routes itself; none unless a test says so. */
+let supervisorUpstreams: ReleaseRouteUpstreams | null = null;
+
 function projectWithRoute(fixture: ReleaseFixture) {
-  return defineReleaseProject({
+  return boundReleaseProject({
     ...fixture.project,
     observation: { enabled: true, deploymentId: 'primary', environment: 'production' },
     processSupervisor: routeSupervisor(supervisorState),
+    environmentNames: { ports: ['FIXTURE_PORT'] },
     processes: [
       {
         name: 'api',
         cwd: '.',
         executable: 'build-output',
-        outputs: ['build-output'],
+        /* `port-reader.js` is the fixture's output that reads the port it is issued. */
+        outputs: ['build-output', 'port-reader.js'],
         stateRootEnv: [],
+        /* The name the node fills with the port it issues this role; the route points there. */
+        portEnv: ['FIXTURE_PORT'],
         logs: {
           out: 'logs/api-out.log',
           error: 'logs/api-error.log',
@@ -221,9 +232,9 @@ function projectWithRoute(fixture: ReleaseFixture) {
       },
       targets: [
         {
-          kind: 'pm2',
+          kind: 'systemd',
           id: 'api',
-          processName: 'api',
+          unit: 'api.service',
           lifecycle: 'continuous',
           criticality: 'critical',
           probes: [],
@@ -231,9 +242,9 @@ function projectWithRoute(fixture: ReleaseFixture) {
         },
       ],
       /*
-       * The role, and only the role. Which name answers and on which port is the
-       * passport's to say, so the fixture below commits one — and the fragment
-       * follows the document rather than an argument passed to the release.
+       * The role, and only the role. Which name answers is the passport's to say, and
+       * on which port the node's: the fragment follows the document and the issued
+       * port rather than an argument passed to the release.
        */
       routes: [{ id: 'api', targetId: 'api' }],
     },
@@ -262,7 +273,7 @@ describe('a rollback puts back the route it replaced', () => {
   async function stage() {
     const fixture = await createReleaseFixture({
       retainedReleases: 3,
-      sites: [placedAt(41_000)],
+      sites: [placedOn()],
     });
     supervisorState = { snapshots: {} };
     const nodeRoot = path.join(fixture.root, 'node');
@@ -280,6 +291,7 @@ describe('a rollback puts back the route it replaced', () => {
     fixture: ReleaseFixture;
     profileFile: string;
     sha?: string;
+    port?: number;
     recovery?: boolean;
     expectedCurrent?: string;
   }) {
@@ -290,6 +302,8 @@ describe('a rollback puts back the route it replaced', () => {
       project: projectWithRoute(input.fixture),
       processMode: 'supervisor',
       nodeProfileFile: input.profileFile,
+      /* The stages run without admission, so the port the node issued the role is handed in. */
+      nodeIssuedPorts: { FIXTURE_PORT: String(input.port ?? 41_000) },
       ...(input.expectedCurrent ? { expectedCurrent: input.expectedCurrent } : {}),
       plan: ComponentReleasePlanSchema.parse({
         schemaVersion: 5,
@@ -301,10 +315,10 @@ describe('a rollback puts back the route it replaced', () => {
         components: ['fixture'],
         gates: ['fixture-gate'],
         builds: ['fixture-build'],
-        outputs: ['build-output'],
+        outputs: ['build-output', 'port-reader.js'],
         reusedOutputs: [],
         processes: ['api'],
-        processOutputs: { api: ['build-output'] },
+        processOutputs: { api: ['build-output', 'port-reader.js'] },
         probes: [],
         databaseImpact: false,
       }),
@@ -327,6 +341,19 @@ describe('a rollback puts back the route it replaced', () => {
     if (!file) throw new Error('the node installed no fragment');
     return await readFile(path.join(includeRoot, file), 'utf8');
   }
+
+  test('a route the supervisor moves through the switch is installed to the switch, once its process runs', async () => {
+    const { fixture, includeRoot, profileFile } = await stage();
+    supervisorUpstreams = { listen: `${LOOPBACK}:39281`, routes: ['api'] };
+    try {
+      await activateAt({ fixture, profileFile });
+    } finally {
+      supervisorUpstreams = null;
+    }
+    const fragment = await onlyFragment(includeRoot);
+    expect(fragment).toContain(`proxy_pass http://${LOOPBACK}:39281`);
+    expect(fragment).not.toContain(`${LOOPBACK}:41000`);
+  }, 180_000);
 
   test('the candidate records the bytes it replaced, and recovery restores them', async () => {
     const { fixture, includeRoot, profileFile } = await stage();
@@ -357,13 +384,14 @@ describe('a rollback puts back the route it replaced', () => {
     expect(beforeCandidate).toContain(`${LOOPBACK}:41000`);
 
     /* A candidate that routes somewhere else, then fails its verification. */
-    const candidateSha = await commitRevision(fixture, 'candidate revision', 41_001);
+    const candidateSha = await commitRevision(fixture, 'candidate revision');
     const candidate = await activateAt({
       fixture,
       sha: candidateSha,
       profileFile,
+      port: CANDIDATE_PORT,
     });
-    expect(await onlyFragment(includeRoot)).toContain(`${LOOPBACK}:41001`);
+    expect(await onlyFragment(includeRoot)).toContain(`${LOOPBACK}:${CANDIDATE_PORT}`);
     /* What the candidate replaced is on disk, because the call that undoes it is
      * a different call: activation fails, and only what was written survives. */
     expect(
@@ -385,7 +413,9 @@ describe('a rollback puts back the route it replaced', () => {
     });
 
     expect(await onlyFragment(includeRoot)).toBe(beforeCandidate);
-    expect(await onlyFragment(includeRoot)).not.toContain(`${LOOPBACK}:41001`);
+    expect(await onlyFragment(includeRoot)).not.toContain(
+      `${LOOPBACK}:${CANDIDATE_PORT}`,
+    );
     /* And the processes came back with it: one transaction, not two halves. */
     expect(supervisorState.snapshots.api?.releaseSha).toBe(serving.sha);
   }, 180_000);
@@ -401,11 +431,12 @@ describe('a rollback puts back the route it replaced', () => {
   test('a restore that leaves the tree unparseable refuses instead of reloading', async () => {
     const { fixture, includeRoot, profileFile } = await stage();
     await activateAt({ fixture, profileFile });
-    const candidateSha = await commitRevision(fixture, 'candidate revision', 41_001);
+    const candidateSha = await commitRevision(fixture, 'candidate revision');
     await activateAt({
       fixture,
       sha: candidateSha,
       profileFile,
+      port: CANDIDATE_PORT,
     });
 
     /* From here on the machine's nginx refuses everything it is given. */
@@ -433,11 +464,12 @@ describe('a rollback puts back the route it replaced', () => {
   test('an unreadable candidate fails the rollback instead of quietly routing nowhere', async () => {
     const { fixture, includeRoot, profileFile } = await stage();
     await activateAt({ fixture, profileFile });
-    const candidateSha = await commitRevision(fixture, 'candidate revision', 41_001);
+    const candidateSha = await commitRevision(fixture, 'candidate revision');
     const candidate = await activateAt({
       fixture,
       sha: candidateSha,
       profileFile,
+      port: CANDIDATE_PORT,
     });
     await rm(createReleaseLayout(candidate).metadataPath);
 
@@ -450,13 +482,13 @@ describe('a rollback puts back the route it replaced', () => {
       }),
     ).rejects.toThrow();
     /* Nothing was quietly put back: the fragment is still the candidate's. */
-    expect(await onlyFragment(includeRoot)).toContain(`${LOOPBACK}:41001`);
+    expect(await onlyFragment(includeRoot)).toContain(`${LOOPBACK}:${CANDIDATE_PORT}`);
   }, 180_000);
 
   test('a candidate that never routed leaves nothing to undo, which is a state', async () => {
     const fixture = await createReleaseFixture({
       retainedReleases: 3,
-      sites: [placedAt(41_000)],
+      sites: [placedOn()],
     });
     supervisorState = { snapshots: {} };
     const nodeRoot = path.join(fixture.root, 'node');

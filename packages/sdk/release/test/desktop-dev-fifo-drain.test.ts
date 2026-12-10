@@ -30,9 +30,9 @@ function makeStack(root: string, appCommand: readonly [string, ...string[]]) {
     ownerCommandMatcher: /\/owner\.ts$/u,
     restartGate: { sealDirectory: path.join(root, 'data', 'restart-seals') },
     manager: {
-      kind: 'pm2',
-      name: 'studio-dev',
-      configFile: path.join(root, 'ecosystem.config.cjs'),
+      kind: 'launchd',
+      label: 'com.example.studio.dev',
+      plistPath: path.join(root, 'com.example.studio.dev.plist'),
     },
   });
 }

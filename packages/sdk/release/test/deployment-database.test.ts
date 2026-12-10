@@ -9,7 +9,6 @@ import { until } from '../../../../test/fixtures/until.ts';
 import type { ReleaseEphemeralDatabaseContext } from '../src/contract/database-adapters.ts';
 import { getReleaseProcessBindingEnvironment } from '../src/contract/environment.ts';
 import { ReleaseObservationIdentitySchema } from '../src/contract/observation.ts';
-import { defineReleaseProject } from '../src/contract/project.ts';
 import {
   collectDeploymentDatabaseDebt,
   deploymentDatabaseDebts,
@@ -24,6 +23,7 @@ import {
 } from '../src/deployment/database-registry.ts';
 import { expirePreviewReservations } from '../src/deployment/preview-reservation-expiry.ts';
 import { resolveNodeBinding } from '../src/engine/node-binding.ts';
+import { boundReleaseProject } from './fixtures/bound-release-project.ts';
 import { reserveFixtureDeploymentPort } from './fixtures/deployment-reservation.ts';
 import { probeWhere } from './fixtures/process-owner-probe.ts';
 import { createReleaseFixture } from './project-fixture.ts';
@@ -508,7 +508,7 @@ describe('the issued database reaches the process and is taken back with the por
     const node = path.join(fixture.root, 'database-node');
     const declared = fixture.options.project.database;
     if (!declared) throw new Error('the fixture declares a database');
-    const project = defineReleaseProject({
+    const project = boundReleaseProject({
       ...fixture.options.project,
       runtimeRoot: undefined,
       environmentNames: { required: [], ports: [], database: ['DATABASE_URL'] },

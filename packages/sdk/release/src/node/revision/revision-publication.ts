@@ -7,6 +7,7 @@ import {
   UtcInstantSchema,
 } from '../../../../src/index.ts';
 import { ReleaseObservationIdentitySchema } from '../../contract/observation.ts';
+import { KebabIdentifierSchema } from '../../contract/primitives.ts';
 import { ReleaseLifecycleReceiptSchema } from '../../engine/outcome-schema.ts';
 import { ReleaseInvocationIdSchema } from '../../engine/schema-core.ts';
 import { ComponentReleasePlanSchema } from '../../plan/component-plan-contract.ts';
@@ -19,8 +20,6 @@ import {
   RevisionPublicationPolicySchema,
   RevisionSourceSchema,
 } from './revision-contract.ts';
-
-const IdentifierSchema = z.string().regex(/^[a-z0-9-]+$/);
 
 export const REVISION_PUBLICATION_LIFECYCLE: [
   'source-resolved',
@@ -47,9 +46,9 @@ export const RevisionPublicationPlanSchema = z.strictObject({
   reason: z.string().min(8).max(512),
   releasePlan: ComponentReleasePlanSchema,
   releasePlanDigest: Sha256HexSchema,
-  plannedGates: z.array(IdentifierSchema),
-  executedGates: z.array(IdentifierSchema),
-  omittedGates: z.array(IdentifierSchema),
+  plannedGates: z.array(KebabIdentifierSchema),
+  executedGates: z.array(KebabIdentifierSchema),
+  omittedGates: z.array(KebabIdentifierSchema),
   mandatoryRuntimeVerification: z.literal(true),
   lifecycle: z.tuple([
     z.literal('source-resolved'),

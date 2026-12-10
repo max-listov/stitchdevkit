@@ -5,13 +5,17 @@ import path from 'node:path';
 import { requireProcess } from '../../../../test/fixtures/run-process.ts';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { fileSha256, readTextOrNull } from '../../src/index.ts';
-import type { NodeDevStandDeclaration } from '../src/node/dev-stands/contract.ts';
+import { defineDevStand } from '../src/dev-stand/contract.ts';
+import { renderDevStandPlan } from '../src/dev-stand/render.ts';
 import {
   parkDevStand,
   sweepIdleDevStands,
   wakeDevStand,
 } from '../src/node/dev-stands/park-wake.ts';
-import { pinDevStand } from '../src/node/dev-stands/policy-store.ts';
+import {
+  pinDevStand,
+  readNodeDevStandsPolicy,
+} from '../src/node/dev-stands/policy-store.ts';
 import { readNodeDevStands } from '../src/node/dev-stands/read.ts';
 import {
   startStandRoles,
@@ -19,7 +23,6 @@ import {
   verifyStandReadinessAndRoutes,
 } from '../src/node/dev-stands/role-control.ts';
 import { admitRun } from '../src/run/admission.ts';
-import { procStatExited } from '../src/system/proc-fs.ts';
 import { restoreSealedFixtureDirectories } from './fixtures/sealed-fixture.ts';
 
 const tempRoot = temporaryRoots({ beforeRemoval: restoreSealedFixtureDirectories });
@@ -42,8 +45,13 @@ async function reserveEphemeralPort(): Promise<number> {
 
 async function isProcessRunning(pid: number): Promise<boolean> {
   if (process.platform === 'linux') {
-    const stat = await readTextOrNull(`/proc/${pid}/stat`);
-    return stat !== null && !procStatExited(stat);
+    const statText = await readTextOrNull(`/proc/${pid}/stat`);
+    if (statText === null) return false;
+    const state = statText.slice(
+      statText.lastIndexOf(')') + 2,
+      statText.lastIndexOf(')') + 3,
+    );
+    return state !== 'Z' && state !== 'X';
   }
   try {
     process.kill(pid, 0);
@@ -53,11 +61,77 @@ async function isProcessRunning(pid: number): Promise<boolean> {
   }
 }
 
-describe('dev stands end-to-end lifecycle (park, idle sweep, wake)', () => {
-  test('idle sweep respects pin/active-run/expiry, reclaims real df blocks, preserves protected files, and wake enforces headroom and restores routes', async () => {
+async function createFakeSystemctl(input: {
+  root: string;
+  projectRoot: string;
+  unitName: string;
+  stateFile: string;
+}): Promise<string> {
+  const scriptPath = path.join(input.root, 'fake-systemctl');
+  await writeFile(input.stateFile, JSON.stringify({ pid: 0, activeState: 'inactive' }));
+  await writeFile(
+    scriptPath,
+    [
+      '#!/usr/bin/env bun',
+      "import { readFileSync, writeFileSync } from 'node:fs';",
+      "import { spawn } from 'node:child_process';",
+      `const stateFile = ${JSON.stringify(input.stateFile)};`,
+      `const expectedUnit = ${JSON.stringify(input.unitName)};`,
+      `const projectRoot = ${JSON.stringify(input.projectRoot)};`,
+      'const [cmd, ...rest] = Bun.argv.slice(2);',
+      'const unit = rest.filter((arg) => !arg.startsWith("-")).at(-1);',
+      'const state = JSON.parse(readFileSync(stateFile, "utf8"));',
+      'function alive(pid) {',
+      '  if (!pid || pid <= 0) return false;',
+      '  try { process.kill(pid, 0); return true; } catch { return false; }',
+      '}',
+      'if (unit !== expectedUnit) {',
+      '  if (cmd === "show") { console.log("LoadState=not-found\\nActiveState=inactive\\nMainPID=0\\nTasksCurrent=0"); process.exit(0); }',
+      '  process.exit(1);',
+      '}',
+      'if (cmd === "show") {',
+      '  const running = state.activeState === "active" && alive(state.pid);',
+      '  if (!running && state.activeState === "active") {',
+      '    state.activeState = "inactive"; state.pid = 0; writeFileSync(stateFile, JSON.stringify(state));',
+      '  }',
+      '  console.log("LoadState=loaded\\nActiveState=" + (running ? "active" : "inactive") + "\\nMainPID=" + (running ? state.pid : 0) + "\\nTasksCurrent=" + (running ? 1 : 0));',
+      '  process.exit(0);',
+      '}',
+      'if (cmd === "start") {',
+      '  if (!(state.activeState === "active" && alive(state.pid))) {',
+      '    const child = spawn(process.execPath, ["scripts/server.ts"], { cwd: projectRoot, detached: true, stdio: "ignore" });',
+      '    child.unref();',
+      '    state.pid = child.pid ?? 0;',
+      '    state.activeState = "active";',
+      '    writeFileSync(stateFile, JSON.stringify(state));',
+      '  }',
+      '  process.exit(0);',
+      '}',
+      'if (cmd === "stop") {',
+      '  if (state.pid > 0) {',
+      '    try { process.kill(-state.pid, "SIGTERM"); } catch {}',
+      '    try { process.kill(state.pid, "SIGTERM"); } catch {}',
+      '    const deadline = Date.now() + 3000;',
+      '    while (alive(state.pid) && Date.now() < deadline) { Bun.sleepSync(20); }',
+      '  }',
+      '  state.pid = 0;',
+      '  state.activeState = "inactive";',
+      '  writeFileSync(stateFile, JSON.stringify(state));',
+      '  process.exit(0);',
+      '}',
+      'process.exit(1);',
+    ].join('\n'),
+  );
+  await chmod(scriptPath, 0o755);
+  return scriptPath;
+}
+
+describe('dev stands end-to-end lifecycle (devkit-dev unit derivation, park, idle sweep, wake)', () => {
+  test('idle sweep respects pin/active-run/expiry, derives roles from devkit-dev units, reclaims real df blocks, preserves protected files, and wake restores routes', async () => {
     const root = await tempRoot('dev-stands-lifecycle-');
     const etcDir = path.join(root, 'etc');
     const stateRoot = path.join(root, 'state');
+    const unitDir = path.join(root, 'systemd-units');
     const localPkgRoot = path.join(root, 'local-pkg');
     const projectRoot = path.join(root, 'demo-stand');
     const runDir = path.join(root, 'run');
@@ -65,6 +139,7 @@ describe('dev stands end-to-end lifecycle (park, idle sweep, wake)', () => {
       [
         etcDir,
         stateRoot,
+        unitDir,
         localPkgRoot,
         path.join(projectRoot, 'src'),
         path.join(projectRoot, 'scripts'),
@@ -79,8 +154,8 @@ describe('dev stands end-to-end lifecycle (park, idle sweep, wake)', () => {
     await writeFile(path.join(localPkgRoot, 'index.js'), 'export const v = "1";\n');
 
     const port = await reserveEphemeralPort();
-    const pidFile = path.join(runDir, 'server.pid');
     const childPidFile = path.join(runDir, 'worker.pid');
+    const unitStateFile = path.join(runDir, 'systemd-state.json');
     const distPayloadBytes = 12 * 1024 * 1024;
 
     await writeFile(
@@ -101,9 +176,6 @@ describe('dev stands end-to-end lifecycle (park, idle sweep, wake)', () => {
       path.join(projectRoot, 'src/app.ts'),
       'export const banner = "example-service-ready";\n',
     );
-    // Build writes a real non-sparse 12 MiB file into dist/ so removal always frees real OS blocks.
-    // The stand's own source is named through a URL: the installed lane rebinds every quoted relative
-    // import in a test file to the package archive, and this one belongs to the stand, not the package.
     await writeFile(
       path.join(projectRoot, 'scripts/build.ts'),
       [
@@ -134,16 +206,6 @@ describe('dev stands end-to-end lifecycle (park, idle sweep, wake)', () => {
         "const shutdown = () => { server.stop(true); try { child.kill('SIGTERM'); } catch {} process.exit(0); };",
         "process.on('SIGTERM', shutdown);",
         "process.on('SIGINT', shutdown);",
-      ].join('\n'),
-    );
-    await writeFile(
-      path.join(projectRoot, 'scripts/start.ts'),
-      [
-        "import { writeFileSync } from 'node:fs';",
-        "import { spawn } from 'node:child_process';",
-        `const proc = spawn(process.execPath, ['scripts/server.ts'], { cwd: ${JSON.stringify(projectRoot)}, detached: true, stdio: 'ignore' });`,
-        'proc.unref();',
-        `writeFileSync(${JSON.stringify(pidFile)}, String(proc.pid) + '\\n');`,
       ].join('\n'),
     );
 
@@ -189,64 +251,108 @@ describe('dev stands end-to-end lifecycle (park, idle sweep, wake)', () => {
       ),
     );
 
-    const profileFile = path.join(etcDir, 'apps-profile.json');
-    const policyFile = path.join(etcDir, 'dev-stands.json');
-    const profileJson = {
-      schema: 'host-apps-profile/v1',
-      mode: 'systemd',
-      nodeId: 'dev-node-1',
-      environment: 'development',
-      stateRoot,
-    };
-    await writeFile(profileFile, `${JSON.stringify(profileJson)}\n`);
-    const standDecl: NodeDevStandDeclaration = {
+    // Render devkit-dev unit into unitDir — dev-stands.json omits `roles`!
+    const devStandDecl = defineDevStand({
       id: 'demo-stand',
-      projectId: 'example-service',
-      projectRoot,
-      permanent: false,
-      recoverablePaths: ['node_modules', 'dist'],
       roles: [
         {
-          kind: 'pidfile',
           id: 'web',
-          pidFile,
-          startArgv: [process.execPath, 'scripts/start.ts'],
-          cwd: projectRoot,
-          stopTimeoutMs: 5_000,
-          startTimeoutMs: 10_000,
-          forceKillOnTimeout: true,
+          command: { executable: 'bun', args: ['scripts/server.ts'] },
+          memoryPause: { mode: 'pausable', reason: 'demo web' },
         },
       ],
-      wake: {
-        lockfile: 'bun.lock',
-        install: ['bun', 'install', '--frozen-lockfile'],
-        build: ['bun', 'run', 'build'],
-        requiredDiskBytes: 64 * 1024 * 1024,
-        requiredMemoryBytes: 64 * 1024 * 1024,
-        commandTimeoutMs: 120_000,
-        readinessUrls: [`http://127.0.0.1:${port}/health`],
-        externalUrls: [`http://127.0.0.1:${port}/`],
-        probeTimeoutMs: 10_000,
-        probeIntervalMs: 100,
+    });
+    const plan = renderDevStandPlan({
+      declaration: devStandDecl,
+      repoRoot: projectRoot,
+      user: 'devuser',
+      group: 'devgroup',
+      resolvedExecutables: { web: process.execPath },
+    });
+    const renderedUnit = plan.units[0];
+    if (!renderedUnit) throw new Error('expected rendered unit');
+    await writeFile(path.join(unitDir, renderedUnit.unit), renderedUnit.contents);
+
+    const fakeSystemctl = await createFakeSystemctl({
+      root,
+      projectRoot,
+      unitName: renderedUnit.unit,
+      stateFile: unitStateFile,
+    });
+    const roleOptions = { systemctlCommand: fakeSystemctl };
+
+    const profileFile = path.join(etcDir, 'apps-profile.json');
+    const policyFile = path.join(etcDir, 'dev-stands.json');
+    await writeFile(
+      profileFile,
+      `${JSON.stringify({
+        schema: 'host-apps-profile/v1',
+        mode: 'systemd',
+        nodeId: 'dev-node-1',
+        environment: 'development',
+        stateRoot,
+      })}\n`,
+    );
+    await writeFile(
+      policyFile,
+      `${JSON.stringify({
+        schema: 'node-dev-stands-policy/v1',
+        autoPark: { enabled: true, defaultIdleAfterSeconds: 1800 },
+        stands: [
+          {
+            id: 'demo-stand',
+            projectId: 'example-service',
+            projectRoot,
+            permanent: false,
+            recoverablePaths: ['node_modules', 'dist'],
+            wake: {
+              lockfile: 'bun.lock',
+              install: ['bun', 'install', '--frozen-lockfile'],
+              build: ['bun', 'run', 'build'],
+              requiredDiskBytes: 64 * 1024 * 1024,
+              requiredMemoryBytes: 64 * 1024 * 1024,
+              commandTimeoutMs: 120_000,
+              readinessUrls: [`http://127.0.0.1:${port}/health`],
+              externalUrls: [`http://127.0.0.1:${port}/`],
+              probeTimeoutMs: 10_000,
+              probeIntervalMs: 100,
+            },
+            activity: { idleAfterSeconds: 1800, ignoredPaths: [] },
+          },
+        ],
+      })}\n`,
+    );
+
+    const resolvedPolicy = await readNodeDevStandsPolicy(profileFile, {
+      systemdUnitDir: unitDir,
+    });
+    const standDecl = resolvedPolicy?.stands[0];
+    if (!standDecl) throw new Error('expected resolved stand');
+    expect(standDecl.roles).toEqual([
+      {
+        kind: 'systemd',
+        id: 'web',
+        unit: renderedUnit.unit,
+        stopTimeoutMs: 15_000,
+        startTimeoutMs: 30_000,
       },
-      activity: { idleAfterSeconds: 1800, ignoredPaths: [] },
-    };
-    const policyJson = {
-      schema: 'node-dev-stands-policy/v1',
-      autoPark: { enabled: true, defaultIdleAfterSeconds: 1800 },
-      stands: [standDecl],
-    };
-    await writeFile(policyFile, `${JSON.stringify(policyJson)}\n`);
+    ]);
 
     try {
-      await startStandRoles(standDecl);
+      await startStandRoles(standDecl, roleOptions);
       await verifyStandReadinessAndRoutes({
         readinessUrls: standDecl.wake?.readinessUrls ?? [],
         externalUrls: standDecl.wake?.externalUrls ?? [],
         timeoutMs: 10_000,
         intervalMs: 50,
       });
-      const serverPid = Number((await readTextOrNull(pidFile))?.trim());
+      const rawState: unknown = JSON.parse((await readTextOrNull(unitStateFile)) ?? '{}');
+      const serverPid =
+        typeof rawState === 'object' &&
+        rawState !== null &&
+        typeof Reflect.get(rawState, 'pid') === 'number'
+          ? Number(Reflect.get(rawState, 'pid'))
+          : 0;
       const workerPid = Number((await readTextOrNull(childPidFile))?.trim());
       expect(serverPid).toBeGreaterThan(0);
       expect(workerPid).toBeGreaterThan(0);
@@ -260,7 +366,6 @@ describe('dev stands end-to-end lifecycle (park, idle sweep, wake)', () => {
         'src/dirty.ts',
         'scripts/build.ts',
         'scripts/server.ts',
-        'scripts/start.ts',
         '.env',
         'data/app.sqlite',
       ]) {
@@ -274,7 +379,11 @@ describe('dev stands end-to-end lifecycle (park, idle sweep, wake)', () => {
       for (let i = 0; i < 3; i += 1) {
         expect((await fetch(`http://127.0.0.1:${port}/health`)).status).toBe(200);
       }
-      const beforeSweep = await readNodeDevStands({ profileFile });
+      const beforeSweep = await readNodeDevStands({
+        profileFile,
+        systemdUnitDir: unitDir,
+        roleOptions,
+      });
       expect(beforeSweep.stands[0]?.state).toBe('idle');
       expect(beforeSweep.stands[0]?.reclaimableBytes ?? 0).toBeGreaterThanOrEqual(
         distPayloadBytes,
@@ -289,7 +398,11 @@ describe('dev stands end-to-end lifecycle (park, idle sweep, wake)', () => {
       expect(admitted.status).toBe('admitted');
       if (admitted.status !== 'admitted') throw new Error('expected admitted run');
       try {
-        const busySweep = await sweepIdleDevStands({ profileFile });
+        const busySweep = await sweepIdleDevStands({
+          profileFile,
+          systemdUnitDir: unitDir,
+          roleOptions,
+        });
         expect(busySweep.actions[0]?.action).toBe('hot');
         expect(await isProcessRunning(serverPid)).toBe(true);
         expect(await Bun.file(path.join(projectRoot, 'dist/asset.bin')).exists()).toBe(
@@ -299,7 +412,7 @@ describe('dev stands end-to-end lifecycle (park, idle sweep, wake)', () => {
         await admitted.release();
       }
 
-      // 2) Active pin skips idle sweep (role & files untouched); expired pin allows sweep to park!
+      // 2) Active pin skips idle sweep; expired pin allows sweep to park.
       const pinExpiryMs = Date.now() + 600_000;
       const pinned = await pinDevStand({
         standId: 'demo-stand',
@@ -309,27 +422,36 @@ describe('dev stands end-to-end lifecycle (park, idle sweep, wake)', () => {
         profileFile,
       });
       expect(pinned.status).toBe('pinned');
-      const pinnedSweep = await sweepIdleDevStands({ profileFile });
+      const pinnedSweep = await sweepIdleDevStands({
+        profileFile,
+        systemdUnitDir: unitDir,
+        roleOptions,
+      });
       expect(pinnedSweep.actions[0]?.action).toBe('skipped-pinned');
       expect(await isProcessRunning(serverPid)).toBe(true);
       expect(await Bun.file(path.join(projectRoot, 'dist/asset.bin')).exists()).toBe(
         true,
       );
 
-      // Past pin expiry: read reports pin: null & idle, and sweep parks & frees real OS blocks.
       const afterExpiry = () => new Date(pinExpiryMs + 60_000);
-      const expiredRead = await readNodeDevStands({ profileFile, now: afterExpiry });
+      const expiredRead = await readNodeDevStands({
+        profileFile,
+        now: afterExpiry,
+        systemdUnitDir: unitDir,
+        roleOptions,
+      });
       expect(expiredRead.stands[0]?.pin).toBeNull();
       expect(expiredRead.stands[0]?.state).toBe('idle');
 
-      /*
-       * Real blocks, proven by the file itself: what the disk has free before and after depends on
-       * every other writer of a shared disk (the gates run many), so it is recorded, not compared.
-       */
       const allocatedBytes =
         (await stat(path.join(projectRoot, 'dist/asset.bin'))).blocks * 512;
       expect(allocatedBytes).toBeGreaterThanOrEqual(distPayloadBytes);
-      const swept = await sweepIdleDevStands({ profileFile, now: afterExpiry });
+      const swept = await sweepIdleDevStands({
+        profileFile,
+        now: afterExpiry,
+        systemdUnitDir: unitDir,
+        roleOptions,
+      });
 
       expect(swept.actions).toHaveLength(1);
       expect(swept.actions[0]?.action).toBe('parked');
@@ -356,7 +478,12 @@ describe('dev stands end-to-end lifecycle (park, idle sweep, wake)', () => {
         ).exists(),
       ).toBe(false);
 
-      const afterPark = await readNodeDevStands({ profileFile, now: afterExpiry });
+      const afterPark = await readNodeDevStands({
+        profileFile,
+        now: afterExpiry,
+        systemdUnitDir: unitDir,
+        roleOptions,
+      });
       expect(afterPark.stands[0]?.state).toBe('cold');
       expect(afterPark.stands[0]?.reclaimableBytes).toBe(0);
       expect(afterPark.stands[0]?.lastFreedBytes).toBe(parkRecord?.freedBytes ?? -1);
@@ -371,6 +498,8 @@ describe('dev stands end-to-end lifecycle (park, idle sweep, wake)', () => {
         wakeDevStand({
           standId: 'demo-stand',
           profileFile,
+          systemdUnitDir: unitDir,
+          roleOptions,
           measureHeadroom: async () => ({
             freeDiskBytes: 1_024,
             availableMemoryBytes: 1_024,
@@ -381,11 +510,13 @@ describe('dev stands end-to-end lifecycle (park, idle sweep, wake)', () => {
         false,
       );
 
-      // 4) Wake positive control restores install, build, role, /health & / route.
+      // 4) Wake positive control restores install, build, systemd role, /health & / route.
       const woken = await wakeDevStand({
         standId: 'demo-stand',
         profileFile,
         now: afterExpiry,
+        systemdUnitDir: unitDir,
+        roleOptions,
       });
       expect(woken.state).toBe('hot');
       expect(woken.wake.verifiedUrls).toEqual([
@@ -396,7 +527,12 @@ describe('dev stands end-to-end lifecycle (park, idle sweep, wake)', () => {
       expect(routeResp.status).toBe(200);
       expect(await routeResp.text()).toBe('example-service-ready');
 
-      const afterWake = await readNodeDevStands({ profileFile, now: afterExpiry });
+      const afterWake = await readNodeDevStands({
+        profileFile,
+        now: afterExpiry,
+        systemdUnitDir: unitDir,
+        roleOptions,
+      });
       expect(afterWake.stands[0]?.state).toBe('hot');
       expect(afterWake.stands[0]?.roles[0]?.status).toBe('running');
 
@@ -404,10 +540,12 @@ describe('dev stands end-to-end lifecycle (park, idle sweep, wake)', () => {
         standId: 'demo-stand',
         profileFile,
         now: afterExpiry,
+        systemdUnitDir: unitDir,
+        roleOptions,
       });
       expect(parkedAgain.state).toBe('cold');
     } finally {
-      await stopStandRoles(standDecl).catch(() => undefined);
+      await stopStandRoles(standDecl, roleOptions).catch(() => undefined);
     }
   }, 120_000);
 
@@ -461,7 +599,7 @@ describe('dev stands end-to-end lifecycle (park, idle sweep, wake)', () => {
     const lockedDir = path.join(unreadableProject, 'src/locked');
     await chmod(lockedDir, 0o000);
     try {
-      const read = await readNodeDevStands({ profileFile });
+      const read = await readNodeDevStands({ profileFile, systemdUnitDir: null });
       const emptyView = read.stands.find((entry) => entry.id === 'empty-stand');
       expect(emptyView?.state).toBe('unknown');
       expect(emptyView?.activity.status).toBe('unavailable');
@@ -469,6 +607,7 @@ describe('dev stands end-to-end lifecycle (park, idle sweep, wake)', () => {
 
       const swept = await sweepIdleDevStands({
         profileFile,
+        systemdUnitDir: null,
         now: () => new Date(Date.now() + 3_600_000),
       });
       expect(swept.actions.find((entry) => entry.standId === 'empty-stand')?.action).toBe(

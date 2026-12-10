@@ -1,0 +1,18 @@
+[
+  "schema",
+  "services[].name",
+  "services[].hosts",
+  "services[].pathPrefix",
+  "services[].target",
+  "services[].health.path",
+  "services[].health.timeoutMs",
+  "services[].health.intervalMs",
+  "services[].health.requestTimeoutMs",
+  "services[].maxConnections",
+  "services[].lastSwitchAt",
+  "services[].pause.since",
+  "services[].pause.drainMs",
+  "services[].pause.waitTimeoutMs",
+  "services[].pause.maxQueued",
+  "services[].pause.maxPauseMs"
+]

@@ -1,3 +1,7 @@
+import {
+  systemdUnitAwaitsRestart,
+  systemdUnitCrashLoops,
+} from '../supervisor/systemd-unit-lifecycle.ts';
 import { readHostUptimeSeconds } from '../system/boot-clock.ts';
 import {
   type HostAppIdentity,
@@ -10,9 +14,10 @@ import {
   type DevStandProjectPassport,
   type DevStandSnapshotError,
   type DiscoveredDevStandUnit,
+  devStandDeploymentOf,
   discoverManagedSystemdDevStands,
+  hostAppIdentityOfDevStandUnit,
   loadDevStandPassportsByRoot,
-  resolveDevStandIdentity,
 } from './dev-stand-discovery.ts';
 import type { HostAppsDriver, HostAppsSystemdObservation } from './driver-contract.ts';
 import type { HostAppsPresentations } from './presentation.ts';
@@ -22,15 +27,17 @@ import {
   createHostAppsCpuSampler,
   deploymentKey,
   evidence,
+  incidentOf,
   selector,
   uptimeMs,
 } from './row-projection.ts';
+import { scheduledDevStandRow } from './scheduled-row.ts';
 import { cgroupFields } from './snapshot-rows.ts';
 import { createDefaultHostAppsDriver } from './systemd-driver.ts';
 
 const CPU_MAX_SAMPLE_INTERVAL_MS = 10_000;
 
-function devStandObservationState(observation: HostAppsSystemdObservation): {
+export function devStandObservationState(observation: HostAppsSystemdObservation): {
   state: HostAppRow['state'];
   incident: string | null;
   restarts: number | null;
@@ -48,15 +55,18 @@ function devStandObservationState(observation: HostAppsSystemdObservation): {
       restarts: observation.restarts,
     };
   }
+  if (systemdUnitAwaitsRestart(observation)) {
+    return {
+      state: systemdUnitCrashLoops(observation) ? 'crash-looping' : 'failed',
+      incident: incidentOf(observation, undefined),
+      restarts: observation.restarts,
+    };
+  }
   if (
     observation.activeState === 'activating' ||
     observation.activeState === 'reloading'
   ) {
-    return {
-      state: 'starting',
-      incident: observation.subState === 'auto-restart' ? 'auto-restart' : null,
-      restarts: observation.restarts,
-    };
+    return { state: 'starting', incident: null, restarts: observation.restarts };
   }
   if (observation.activeState === 'failed') {
     return {
@@ -247,6 +257,7 @@ async function observedDevStandRow(input: {
       : {}),
     uptimeMs: computedUptimeMs,
     restarts: mapped.restarts,
+    nextRestartDelayMs: input.observation.nextRestartDelayMs ?? null,
     ...cgroupFields({
       observation: normalizedObservation,
       cpu: cpuReading,
@@ -259,7 +270,7 @@ async function observedDevStandRow(input: {
 /**
  * Decorate a host-apps operator so managed `systemd` DEV stands (`dev-stands.json` and units
  * carrying `[X-StitchDevKit-DevStand]`) appear in read-only `snapshot()` and `presentations()`
- * alongside PM2 or catalog deployments without altering `revisionSha256` or `catalogRevision`.
+ * alongside catalog deployments without altering `revisionSha256` or `catalogRevision`.
  */
 export function withSystemdDevStandsObservation<
   Operator extends {
@@ -338,7 +349,7 @@ export function withSystemdDevStandsObservation<
 
     for (const entry of candidates) {
       const passport = passports.get(entry.projectRoot);
-      const identity = resolveDevStandIdentity(entry, passport, usedSelectors);
+      const identity = hostAppIdentityOfDevStandUnit(entry, passport, usedSelectors);
       if (!entry.validUnit) {
         devStandErrors.push({
           deployment: deploymentKey(identity),
@@ -375,14 +386,48 @@ export function withSystemdDevStandsObservation<
       }
 
       observedCpuSampleKeys.add(`${selector(identity)}\u0000${entry.unit}`);
+      const row = await observedDevStandRow({
+        identity,
+        entry,
+        passport,
+        observation,
+        cpu,
+        readUptimeOnce,
+        capturedAt,
+      });
+      if (entry.timer === null) {
+        devStandRows.push(row);
+        continue;
+      }
+      const timer = entry.timer;
+      const scheduled = await scheduledDevStandRow({
+        row,
+        timer,
+        driver,
+        observation,
+        options,
+        readUptimeOnce,
+        capturedAt,
+      }).catch((error: unknown) => {
+        // tolerates: a timer that cannot be read leaves the role observer-unknown and the snapshot degraded.
+        options.signal?.throwIfAborted();
+        if (error instanceof Error) return null;
+        throw error;
+      });
+      if (scheduled !== null) {
+        devStandRows.push(scheduled);
+        continue;
+      }
+      devStandErrors.push({
+        deployment: deploymentKey(identity),
+        outcome: 'observation-failed',
+      });
       devStandRows.push(
-        await observedDevStandRow({
+        failedDevStandRow({
           identity,
           entry,
           passport,
-          observation,
-          cpu,
-          readUptimeOnce,
+          incident: 'observation-failed',
           capturedAt,
         }),
       );
@@ -418,12 +463,11 @@ export function withSystemdDevStandsObservation<
     });
     if (discovered.entries.length === 0) return merged;
     const passports = await loadDevStandPassportsByRoot(discovered.entries);
-    const usedSelectors = new Set<string>();
+    /* A presentation belongs to a deployment, which a role's collision never renames. */
     for (const entry of discovered.entries) {
       const passport = passports.get(entry.projectRoot);
       if (!passport?.presentation) continue;
-      const identity = resolveDevStandIdentity(entry, passport, usedSelectors);
-      const key = deploymentKey(identity);
+      const key = deploymentKey(devStandDeploymentOf(entry, passport));
       if (!merged.has(key)) merged.set(key, passport.presentation);
     }
     return merged;

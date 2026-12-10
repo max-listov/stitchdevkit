@@ -1,0 +1,377 @@
+import type { z } from 'zod';
+import {
+  ContractDeploymentIdentityContract,
+  contractBoolean,
+  contractGitSha,
+  contractInt,
+  contractNonEmptyString,
+  contractNonNegInt,
+  contractString,
+  contractUtcInstant,
+  MetricEvidenceContract,
+} from '../../contract/node-contract-primitives.ts';
+import {
+  type ContractShape,
+  contractArray,
+  contractNullable,
+  contractObject,
+  contractOptional,
+  NodeAppConditionContract,
+  openEnum,
+  type ReaderOf,
+  type WriterOf,
+} from '../../contract/node-contract-shape.ts';
+import { NodeEventRefContract } from '../events/contract.ts';
+
+/*
+ * Sections 1-5 of `node-snapshot/v1`: `node`, `apps`, `releases`, `runs`, `memory`.
+ * Pure browser-safe contracts built with `node-contract-shape.ts` (imports `zod` only).
+ */
+
+const NodeCapabilityContract = contractObject({
+  id: contractNonEmptyString(128),
+  version: contractInt({ min: 1 }),
+});
+
+const NodeRuntimeSummaryContract = contractObject({
+  kind: contractNonEmptyString(64),
+  version: contractNullable(contractNonEmptyString(128)),
+  executable: contractNullable(contractNonEmptyString(512)),
+});
+
+const NodeSectionDataContractDef = contractObject(
+  {
+    nodeId: contractNonEmptyString(128),
+    environment: openEnum(['production', 'staging', 'development', 'preview', 'local']),
+    hostname: contractNonEmptyString(256),
+    bootId: contractNullable(contractNonEmptyString(128)),
+    bootedAt: contractNullable(contractUtcInstant()),
+    devkitVersion: contractNonEmptyString(64),
+    platform: openEnum(['linux', 'darwin']),
+    arch: contractNonEmptyString(32),
+    supervisor: openEnum(['systemd', 'launchd', 'none']),
+    capabilities: contractArray(NodeCapabilityContract),
+    limits: contractObject({
+      maxConcurrentReads: contractInt({ min: 1 }),
+      maxWaitingReads: contractInt({ min: 1 }),
+      maxSnapshotBytes: contractInt({ min: 1 }),
+    }),
+    runtimes: contractArray(NodeRuntimeSummaryContract),
+    observedAt: contractUtcInstant(),
+  },
+  { title: 'node-section/v1' },
+);
+export type NodeSectionData = ReaderOf<typeof NodeSectionDataContractDef>;
+export type NodeSectionDataWriter = WriterOf<typeof NodeSectionDataContractDef>;
+export const NodeSectionDataContract: ContractShape<
+  z.ZodType<NodeSectionDataWriter>,
+  z.ZodType<NodeSectionData>
+> = NodeSectionDataContractDef;
+export const NodeSectionDataSchema: z.ZodType<NodeSectionData> =
+  NodeSectionDataContractDef.reader;
+
+const AppPresentationAssetContract = contractObject({
+  status: openEnum(['available', 'unavailable']),
+  sha256: contractOptional(contractNonEmptyString(64)),
+  bytes: contractOptional(contractNonNegInt()),
+  mediaType: contractOptional(contractNonEmptyString(64)),
+  reason: contractOptional(contractNonEmptyString(64)),
+});
+
+const AppPresentationContract = contractObject({
+  icon: contractNullable(contractNonEmptyString(128)),
+  shortName: contractOptional(contractNullable(contractNonEmptyString(64))),
+  asset: contractNullable(AppPresentationAssetContract),
+});
+
+const AppRuntimeContract = contractObject({
+  interpreter: contractNullable(contractNonEmptyString(64)),
+  version: contractNullable(contractNonEmptyString(128)),
+});
+
+const AppMetricsContract = contractObject({
+  cpuUsageNSec: contractNullable(contractNonEmptyString(32)),
+  memoryCurrentBytes: contractNullable(contractNonNegInt()),
+  memoryPeakBytes: contractNullable(contractNonNegInt()),
+  memoryLimitBytes: contractNullable(contractNonNegInt()),
+  tasksCurrent: contractNullable(contractNonNegInt()),
+  tasksMax: contractNullable(contractNonNegInt()),
+  ioReadBytes: contractNullable(contractNonEmptyString(32)),
+  ioWriteBytes: contractNullable(contractNonEmptyString(32)),
+  metricEvidence: contractObject({
+    cpuUsageNSec: MetricEvidenceContract,
+    memoryCurrentBytes: MetricEvidenceContract,
+    ioReadBytes: MetricEvidenceContract,
+    ioWriteBytes: MetricEvidenceContract,
+  }),
+});
+
+const AppPortContract = contractObject({
+  role: contractNonEmptyString(128),
+  port: contractInt({ min: 1, max: 65_535 }),
+  standbyPort: contractOptional(contractNullable(contractInt({ min: 1, max: 65_535 }))),
+  protocol: contractOptional(contractNonEmptyString(16)),
+});
+
+const AppRouteContract = contractObject({
+  domain: contractNonEmptyString(256),
+  target: contractNonEmptyString(128),
+  status: openEnum(['active', 'inactive', 'pending', 'unknown']),
+});
+
+const AppProbeContract = contractObject({
+  status: openEnum(['healthy', 'unhealthy', 'not-configured', 'skipped', 'unknown']),
+  checkedAt: contractNullable(contractUtcInstant()),
+});
+
+const AppLastFailureContract = contractObject({
+  at: contractNullable(contractUtcInstant()),
+  kind: openEnum([
+    'oom-killed',
+    'crash',
+    'exit-nonzero',
+    'signal',
+    'start-limit',
+    'timeout',
+    'unknown',
+  ]),
+  ref: contractNullable(NodeEventRefContract),
+});
+
+const NodeSnapshotAppItemContract = contractObject({
+  deployment: ContractDeploymentIdentityContract,
+  role: contractNonEmptyString(128),
+  selector: contractNonEmptyString(384),
+  alias: contractNullable(contractNonEmptyString(256)),
+  unit: contractNonEmptyString(256),
+  source: openEnum(['release', 'dev-stand', 'quick-run']),
+  presentation: contractNullable(AppPresentationContract),
+  productRelease: contractNullable(contractNonEmptyString(128)),
+  releaseSha: contractNullable(contractGitSha()),
+  repositoryId: contractNullable(contractNonEmptyString(200)),
+  state: openEnum([
+    'running',
+    'starting',
+    'stopping',
+    'stopped',
+    'failed',
+    'degraded',
+    'scheduled',
+    'missing',
+    'observer-unknown',
+  ]),
+  condition: NodeAppConditionContract,
+  incident: openEnum([
+    'none',
+    'oom-killed',
+    'crash-loop',
+    'start-limit',
+    'failed-exit',
+    'probe-failed',
+    'missing-unit',
+    'policy-drift',
+    'unknown',
+  ]),
+  restarts: contractNullable(contractNonNegInt()),
+  nextRestartDelayMs: contractNullable(contractNonNegInt()),
+  invocationId: contractNullable(contractNonEmptyString(64)),
+  activeEnteredAt: contractNullable(contractUtcInstant()),
+  mainPid: contractNullable(contractNonNegInt()),
+  workingDirectory: contractNullable(contractNonEmptyString(1_024)),
+  runtime: AppRuntimeContract,
+  metrics: AppMetricsContract,
+  ports: contractArray(AppPortContract),
+  routes: contractArray(AppRouteContract),
+  probe: AppProbeContract,
+  lastFailure: contractNullable(AppLastFailureContract),
+});
+
+const AppsSectionDataContractDef = contractObject(
+  {
+    items: contractArray(NodeSnapshotAppItemContract),
+  },
+  { title: 'apps-section/v1' },
+);
+export type AppsSectionData = ReaderOf<typeof AppsSectionDataContractDef>;
+export type AppsSectionDataWriter = WriterOf<typeof AppsSectionDataContractDef>;
+export const AppsSectionDataContract: ContractShape<
+  z.ZodType<AppsSectionDataWriter>,
+  z.ZodType<AppsSectionData>
+> = AppsSectionDataContractDef;
+export const AppsSectionDataSchema: z.ZodType<AppsSectionData> =
+  AppsSectionDataContractDef.reader;
+
+const RetainedGenerationContract = contractObject({
+  releaseSha: contractGitSha(),
+  productRelease: contractNullable(contractNonEmptyString(128)),
+  recordedAt: contractNullable(contractUtcInstant()),
+  active: contractBoolean(),
+  manifestPresent: contractBoolean(),
+});
+
+const ReleaseDeploymentSummaryContract = contractObject({
+  identity: ContractDeploymentIdentityContract,
+  repositoryId: contractNullable(contractNonEmptyString(200)),
+  runtimeRoot: contractNonEmptyString(1_024),
+  activeReleaseSha: contractNullable(contractGitSha()),
+  productRelease: contractNullable(contractNonEmptyString(128)),
+  registeredAt: contractUtcInstant(),
+  targets: contractArray(
+    contractObject({
+      id: contractNonEmptyString(128),
+      kind: openEnum(['systemd', 'static', 'scheduled', 'desktop', 'other']),
+      unit: contractNullable(contractNonEmptyString(256)),
+      lifecycle: openEnum(['continuous', 'scheduled', 'static', 'other']),
+    }),
+  ),
+  retained: contractArray(RetainedGenerationContract),
+});
+
+const ReleasesSectionDataContractDef = contractObject(
+  {
+    deployments: contractArray(ReleaseDeploymentSummaryContract),
+    observation: contractObject({
+      status: openEnum(['ok', 'unavailable']),
+      reason: contractOptional(contractNonEmptyString(128)),
+      detail: contractOptional(contractString({ max: 512 })),
+    }),
+    publications: contractArray(
+      contractObject({
+        id: contractNonEmptyString(256),
+        status: openEnum([
+          'pending',
+          'running',
+          'succeeded',
+          'failed',
+          'cancelled',
+          'superseded',
+          'unknown',
+        ]),
+        projectId: contractNonEmptyString(128),
+        deploymentId: contractNonEmptyString(128),
+        environment: contractNonEmptyString(64),
+        releaseSha: contractNullable(contractGitSha()),
+        updatedAt: contractNullable(contractUtcInstant()),
+      }),
+    ),
+    databases: contractArray(
+      contractObject({
+        id: contractNonEmptyString(256),
+        engine: contractNonEmptyString(64),
+        status: openEnum(['ok', 'degraded', 'unavailable', 'unknown']),
+        detail: contractOptional(contractNullable(contractString({ max: 512 }))),
+      }),
+    ),
+  },
+  { title: 'releases-section/v1' },
+);
+export type ReleasesSectionData = ReaderOf<typeof ReleasesSectionDataContractDef>;
+export type ReleasesSectionDataWriter = WriterOf<typeof ReleasesSectionDataContractDef>;
+export const ReleasesSectionDataContract: ContractShape<
+  z.ZodType<ReleasesSectionDataWriter>,
+  z.ZodType<ReleasesSectionData>
+> = ReleasesSectionDataContractDef;
+export const ReleasesSectionDataSchema: z.ZodType<ReleasesSectionData> =
+  ReleasesSectionDataContractDef.reader;
+
+const RunUsageContract = contractObject({
+  cpuUsageNSec: contractNullable(contractNonEmptyString(32)),
+  memoryCurrentBytes: contractNullable(contractNonNegInt()),
+  metricEvidence: contractObject({
+    cpuUsageNSec: MetricEvidenceContract,
+    memoryCurrentBytes: MetricEvidenceContract,
+  }),
+});
+
+const ActiveRunSummaryContract = contractObject({
+  id: contractNonEmptyString(128),
+  label: contractNonEmptyString(256),
+  kind: openEnum(['test', 'build', 'gate', 'release', 'other']),
+  requestedMemoryMb: contractNonNegInt(),
+  pid: contractNullable(contractNonNegInt()),
+  scopeUnit: contractNullable(contractNonEmptyString(256)),
+  startedAt: contractUtcInstant(),
+  usage: RunUsageContract,
+});
+
+const QueuedRunSummaryContract = contractObject({
+  id: contractNonEmptyString(128),
+  label: contractNonEmptyString(256),
+  kind: openEnum(['test', 'build', 'gate', 'release', 'other']),
+  requestedMemoryMb: contractNonNegInt(),
+  enqueuedAt: contractUtcInstant(),
+});
+
+const RunsSectionDataContractDef = contractObject(
+  {
+    limits: contractObject({
+      maxConcurrentRuns: contractNonNegInt(),
+      maxMemoryMb: contractNonNegInt(),
+    }),
+    active: contractArray(ActiveRunSummaryContract),
+    queued: contractArray(QueuedRunSummaryContract),
+  },
+  { title: 'runs-section/v1' },
+);
+export type RunsSectionData = ReaderOf<typeof RunsSectionDataContractDef>;
+export type RunsSectionDataWriter = WriterOf<typeof RunsSectionDataContractDef>;
+export const RunsSectionDataContract: ContractShape<
+  z.ZodType<RunsSectionDataWriter>,
+  z.ZodType<RunsSectionData>
+> = RunsSectionDataContractDef;
+export const RunsSectionDataSchema: z.ZodType<RunsSectionData> =
+  RunsSectionDataContractDef.reader;
+
+const MemoryPauseItemContract = contractObject({
+  unit: contractNonEmptyString(256),
+  standId: contractNullable(contractNonEmptyString(128)),
+  roleId: contractNullable(contractNonEmptyString(128)),
+  reason: openEnum(['run-headroom', 'manual', 'release', 'unknown']),
+  pausedAt: contractNullable(contractUtcInstant()),
+  resumedAt: contractNullable(contractUtcInstant()),
+  active: contractBoolean(),
+  runId: contractNullable(contractNonEmptyString(128)),
+});
+
+const MemoryPauseHistoryItemContract = contractObject({
+  unit: contractNonEmptyString(256),
+  action: openEnum(['paused', 'resumed', 'failed', 'drift']),
+  at: contractUtcInstant(),
+  runId: contractNullable(contractNonEmptyString(128)),
+  detail: contractNullable(contractString({ max: 512 })),
+});
+
+const MemoryDriftItemContract = contractObject({
+  unit: contractNonEmptyString(256),
+  expected: openEnum(['paused', 'running']),
+  actual: contractNonEmptyString(64),
+  detail: contractNullable(contractString({ max: 512 })),
+});
+
+const MemorySectionDataContractDef = contractObject(
+  {
+    envelope: contractObject({
+      concurrentRuns: contractNonNegInt(),
+      memoryMb: contractNonNegInt(),
+      hostTotalMb: contractNullable(contractNonNegInt()),
+      reservedMb: contractNullable(contractNonNegInt()),
+      headroomMb: contractNullable(contractNonNegInt()),
+    }),
+    pauses: contractArray(MemoryPauseItemContract),
+    history: contractArray(MemoryPauseHistoryItemContract),
+    configured: contractObject({
+      pause: contractArray(contractNonEmptyString(256)),
+      keep: contractArray(contractNonEmptyString(256)),
+    }),
+    drift: contractArray(MemoryDriftItemContract),
+  },
+  { title: 'memory-section/v1' },
+);
+export type MemorySectionData = ReaderOf<typeof MemorySectionDataContractDef>;
+export type MemorySectionDataWriter = WriterOf<typeof MemorySectionDataContractDef>;
+export const MemorySectionDataContract: ContractShape<
+  z.ZodType<MemorySectionDataWriter>,
+  z.ZodType<MemorySectionData>
+> = MemorySectionDataContractDef;
+export const MemorySectionDataSchema: z.ZodType<MemorySectionData> =
+  MemorySectionDataContractDef.reader;

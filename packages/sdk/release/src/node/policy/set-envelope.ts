@@ -1,12 +1,9 @@
 import path from 'node:path';
 import type { z } from 'zod';
 import { NODE_RUN_ENVELOPE_FILE, NodeRunEnvelopeFileSchema } from '../run-policy.ts';
-import {
-  installNodePolicyFile,
-  judgeNodePolicyText,
-  parseNodePolicyDocument,
-  readOptionalPolicyText,
-} from './policy.ts';
+import { judgeNodePolicyText } from './judge.ts';
+import { parseNodePolicyDocument } from './parse-document.ts';
+import { installNodePolicyFile, readOptionalPolicyText } from './policy.ts';
 
 export interface NodePolicySetPatch {
   memoryMb?: number;

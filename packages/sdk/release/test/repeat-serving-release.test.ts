@@ -4,7 +4,6 @@ import { lstat, readdir, readFile, readlink, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { canonicalDigest } from 'stitchdevkit';
 import { git } from '../../../../test/fixtures/git.ts';
-import { defineReleaseProject } from '../src/contract/project.ts';
 import {
   RehearsalReceiptSchema,
   type ReleaseMetadata,
@@ -25,6 +24,7 @@ import {
 } from '../src/plan/serving-composition-refusal.ts';
 import { ProcessActivationIntentSchema } from '../src/process/process-activation.ts';
 import { createActivationSetIdentity } from '../src/process/process-binding.ts';
+import { boundReleaseProject } from './fixtures/bound-release-project.ts';
 import { createProcessScopedFixture } from './fixtures/process-scoped-reuse.ts';
 import { createReleaseFixture } from './project-fixture.ts';
 
@@ -32,7 +32,7 @@ async function confirmedServingRelease() {
   const fixture = await createProcessScopedFixture({ names: ['backend', 'web'] });
   const confirmations: boolean[] = [];
   const supervisor = fixture.project.processSupervisor;
-  const project = defineReleaseProject({
+  const project = boundReleaseProject({
     ...fixture.project,
     verificationReportFile: 'runtime/custom-verification.json',
     processSupervisor: {

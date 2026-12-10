@@ -1,5 +1,6 @@
 import type { z } from 'zod';
 import { canonicalJson } from '../../../../src/index.ts';
+import type { ReleaseRouteUpstreams } from '../../contract/adapters.ts';
 import { resolveReleaseObservationIdentity } from '../../contract/observation.ts';
 import type { DeploymentRouteCheckpoint } from '../../node/route/schema.ts';
 import {
@@ -45,6 +46,8 @@ export async function commitProcessActivation(input: {
   automaticRecovery?: boolean;
   candidateRouteCheckpoints: readonly DeploymentRouteCheckpoint[];
   routeComposition: Awaited<ReturnType<typeof resolveActivationRouteComposition>>;
+  /** Where the supervisor sends the routes it moves itself, settled once its processes run. */
+  routeUpstreams?: () => Promise<ReleaseRouteUpstreams | null>;
   onEvidence?: (evidence: ProcessActivationEvidence) => void;
 }): Promise<ProcessActivationEvidence> {
   const { options, layout, intent, logOffsets } = input;
@@ -99,9 +102,9 @@ export async function commitProcessActivation(input: {
       before,
       predecessorBindings: intent.previousBindings,
       predecessorRetirement: observed?.predecessorRetirement,
-      temporaryProcesses: observed?.temporaryProcesses,
       observation: observationFailure ? 'unknown' : (observed?.observation ?? 'unknown'),
       ...(observationFailure ? { observationFailure } : {}),
+      ...(observed?.cleanupFailure ? { cleanupFailure: observed.cleanupFailure } : {}),
       after: observed?.after ?? {},
       supervisorStates: observed?.supervisorStates,
       operations: observed?.operations ?? [],
@@ -213,11 +216,18 @@ export async function commitProcessActivation(input: {
         }),
       );
     } else {
+      const upstreams =
+        input.routeComposition && input.routeUpstreams
+          ? await measureStageOperation('route-upstreams', () =>
+              (input.routeUpstreams ?? (async () => null))(),
+            )
+          : null;
       const routed = await measureStageOperation('route-install', () =>
         installActivationRoutes({
           identity: resolveReleaseObservationIdentity(options.project),
           manifest: input.routeComposition,
           issuedPorts: options.nodeIssuedPorts,
+          ...(upstreams ? { upstreams } : {}),
           runtimeRoot: layout.runtimeRoot,
           beforeInstall: async (routeCheckpoint) => {
             routeCheckpoints ??= [];
@@ -295,7 +305,6 @@ export async function commitProcessActivation(input: {
         observation: evidence.observation ?? 'unknown',
         observationFailure: evidence.observationFailure,
         predecessorRetirement: evidence.predecessorRetirement,
-        temporaryProcesses: evidence.temporaryProcesses,
         operations: evidence.operations,
         progress: evidence.progress,
         servingGeneration: result?.servingGeneration,

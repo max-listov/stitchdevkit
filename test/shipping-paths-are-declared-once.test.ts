@@ -3,14 +3,11 @@ import { mkdir, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { ConsumerUpdateAdoptionRequirementSchema } from '../packages/sdk/src/consumer-update/schemas.ts';
 import {
-  CURRENT_PUBLICATION_PATHS,
-  inspectPublicationPaths,
+  inspectPublicationTree,
+  publicationTreeFiles,
 } from '../scripts/publication-privacy.ts';
-import {
-  packedRepositoryPaths,
-  REPOSITORY_READABLE_PATHS,
-  SHIPPING_PATHS,
-} from '../scripts/shipping-paths.ts';
+import { packedRepositoryPaths, SHIPPING_PATHS } from '../scripts/shipping-paths.ts';
+import { requireProcess } from './fixtures/run-process.ts';
 import { temporaryRoots } from './fixtures/temp-root.ts';
 
 const repositoryRoot = path.resolve(import.meta.dir, '..');
@@ -24,16 +21,21 @@ describe('what ships is declared once', () => {
     }
   });
 
-  test('the privacy scan reads everything the package packs, templates included', () => {
+  test('the privacy scan reads everything the package packs, templates included', async () => {
+    const read = await publicationTreeFiles(repositoryRoot, 'working-tree');
     for (const relative of packedRepositoryPaths(repositoryRoot))
-      expect(CURRENT_PUBLICATION_PATHS).toContain(relative);
-    for (const relative of REPOSITORY_READABLE_PATHS)
-      expect(CURRENT_PUBLICATION_PATHS).toContain(relative);
-    expect(CURRENT_PUBLICATION_PATHS).toContain('packages/sdk/README.md');
-    expect(CURRENT_PUBLICATION_PATHS).toContain('packages/sdk/release/templates');
+      expect(
+        read.some((file) => file === relative || file.startsWith(`${relative}/`)),
+      ).toBe(true);
+    expect(read).toContain('packages/sdk/README.md');
+    expect(read.some((file) => file.startsWith('packages/sdk/release/templates/'))).toBe(
+      true,
+    );
+    /* The switch's source ships as a release asset and is read like the package. */
+    expect(read.some((file) => file.startsWith('traffic-switch/'))).toBe(true);
   });
 
-  test('a leak written into a template or a package README is found through the declared paths', async () => {
+  test('a leak written into a template or a package README is found in the tree Git lists', async () => {
     const root = await tempRoot('shipping-leak-');
     const leak = `see ${'/'}${'home'}/someone/project/file.ts`;
     await mkdir(path.join(root, 'packages/sdk/release/templates/consumer'), {
@@ -44,14 +46,8 @@ describe('what ships is declared once', () => {
       leak,
     );
     await writeFile(path.join(root, 'packages/sdk/release/README.md'), leak);
-    const found = await inspectPublicationPaths({
-      root,
-      paths: CURRENT_PUBLICATION_PATHS.filter(
-        (relative) =>
-          relative === 'packages/sdk/release/templates' ||
-          relative === 'packages/sdk/release/README.md',
-      ),
-    });
+    await requireProcess(['git', 'init', '-q'], root);
+    const found = await inspectPublicationTree({ root, scope: 'working-tree' });
     expect(found.map((finding) => finding.file).sort()).toEqual([
       'packages/sdk/release/README.md',
       'packages/sdk/release/templates/consumer/README.md',
@@ -64,7 +60,7 @@ describe('what ships is declared once', () => {
     ).text();
     expect(source).toContain("from './shipping-paths.ts'");
     expect(source).not.toMatch(/const SHIPPING_PATHS\b/);
-    expect(SHIPPING_PATHS).toEqual(['packages']);
+    expect(SHIPPING_PATHS).toEqual(['packages', 'traffic-switch']);
   });
 });
 

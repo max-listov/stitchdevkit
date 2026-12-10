@@ -593,13 +593,13 @@ describe('npm-installed stitchdevkit verification and doctor', () => {
         timeoutMs: 30_000,
       });
       expect(doctorHelp.exitCode, doctorHelp.stderr).toBe(0);
-      expect(doctorHelp.stdout).toContain('devkit-doctor');
+      expect(doctorHelp.stdout).toContain('devkit doctor');
 
       const verifyHelp = await runProcess([process.execPath, VERIFY_CLI, flag], SDK_DIR, {
         timeoutMs: 30_000,
       });
       expect(verifyHelp.exitCode, verifyHelp.stderr).toBe(0);
-      expect(verifyHelp.stdout).toContain('Usage: devkit-verify');
+      expect(verifyHelp.stdout).toContain('Usage: devkit verify');
     }
   });
 

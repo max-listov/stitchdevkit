@@ -1,13 +1,11 @@
-import { readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { orNullWhenAbsent } from '../../../src/index.ts';
 import type { ReleaseActor } from '../../../src/release-actor.ts';
 import type { ReleaseOperatorTiming } from '../../../src/release-observability.ts';
 import type { ArtifactIdentity } from '../artifact/artifact-identity-contract.ts';
 import {
   buildReleaseArtifact,
   releaseArtifactFiles,
-  releaseArtifactTransferFiles,
   writeArtifactChecksums,
 } from '../artifact/bundle.ts';
 import type { ReleaseDeployConfig } from '../contract/deploy-config.ts';
@@ -24,30 +22,32 @@ import type { ExecutedGateEvidence } from '../plan/gate-execution.ts';
 import { canonicalJsonForRelease } from '../release/canonical-json-refusal.ts';
 import type { ReleaseIntentDeclaration } from '../release/intent-evidence.ts';
 import {
-  type Pm2PredecessorReplacementRequest,
-  Pm2PredecessorReplacementRequestsSchema,
-} from '../supervisor/pm2-predecessor-replacement-contract.ts';
-import {
   stageTransportArtifact,
   TRANSPORT_ARTIFACT_DIRECTORY,
 } from './artifact-channel.ts';
 import {
-  ARTIFACT_STREAM_SCRIPT,
   deliverArtifactOverSsh,
   TRANSPORT_ARTIFACT_METADATA,
 } from './artifact-delivery.ts';
 import {
   type DirectSourceGateRun,
+  type ReusedSourceGateRun,
   runnerDigest,
   sealDirectGateEvidence,
 } from './direct-gate-evidence.ts';
 import type { TransportExecutables } from './executables.ts';
 import { observeDirectReleaseInvocation } from './launcher-observation.ts';
+import {
+  ephemeralStagingRoot,
+  stageOnNode,
+  transferredArtifactFiles,
+  transportCarriesArtifact,
+} from './portable-staging.ts';
 import { controlStatusNodeScript } from './portable-userland.ts';
 import { buildRemoteShellCommand } from './remote-shell.ts';
 import { createExactSourceBundle } from './repository.ts';
 import { siteAddressCheckOf } from './site-address-check.ts';
-import { type SshTarget, targetSsh } from './target-ssh.ts';
+import { targetSsh } from './target-ssh.ts';
 import { TransportSteps } from './transport-steps.ts';
 
 export async function preparePortableArtifact(input: {
@@ -56,12 +56,14 @@ export async function preparePortableArtifact(input: {
   activeSha: string | null;
   plan: ComponentReleasePlan;
   gateEvidencePath?: string;
-  directGateRun?: { run: DirectSourceGateRun; invocationId: string };
+  directGateRun?: {
+    run: DirectSourceGateRun | ReusedSourceGateRun;
+    invocationId: string;
+  };
   publication?: RevisionPublicationReceiptContext;
   releaseIntent?: ReleaseIntentDeclaration;
   actor?: ReleaseActor;
   operatorTiming?: ReleaseOperatorTiming;
-  predecessorReplacements?: readonly Pm2PredecessorReplacementRequest[];
   snapshot?: { baseSha: string; parentSha: string; branch: string };
   /** Built bytes travel inside the checksummed directory instead of a second build. */
   artifact?: {
@@ -72,9 +74,6 @@ export async function preparePortableArtifact(input: {
     gates: ExecutedGateEvidence;
   };
 }): Promise<void> {
-  const predecessorReplacements = input.predecessorReplacements
-    ? Pm2PredecessorReplacementRequestsSchema.parse(input.predecessorReplacements)
-    : undefined;
   // Hold evidence before rebuilding its possible source directory; its bytes and digest stay exact.
   if (input.gateEvidencePath && input.directGateRun) {
     throw new Error('Transport artifact cannot carry two gate evidence producers');
@@ -140,12 +139,6 @@ export async function preparePortableArtifact(input: {
       `${canonicalJsonForRelease(input.operatorTiming, { subject: 'operator-timing', stage: 'artifact' })}\n`,
     );
   }
-  if (predecessorReplacements) {
-    await writeFile(
-      path.join(input.config.artifactRoot, 'predecessor-replacements.json'),
-      `${canonicalJsonForRelease(predecessorReplacements, { subject: 'predecessor-replacements', stage: 'artifact' })}\n`,
-    );
-  }
   const staging = input.artifact
     ? await stageTransportArtifact({
         project: input.config.project,
@@ -174,104 +167,8 @@ export async function preparePortableArtifact(input: {
     ...(input.releaseIntent ? ['release-intent.json'] : []),
     ...(input.actor ? ['actor.json'] : []),
     ...(input.operatorTiming ? ['operator-timing.json'] : []),
-    ...(predecessorReplacements ? ['predecessor-replacements.json'] : []),
     ...(staging ? TRANSPORT_ARTIFACT_METADATA : []),
   ]);
-}
-
-/**
- * The launcher's files, including invocation evidence covered by its checksums. The built bytes
- * are not among them: they reach the staging by the artifact delivery, which sends what the node
- * lacks.
- */
-export async function transferredArtifactFiles(
-  root: string,
-  withGateEvidence: boolean,
-  withPublication: boolean,
-  withReleaseIntent: boolean,
-  withPredecessorReplacements = false,
-  extras?: { withActor?: boolean; withOperatorTiming?: boolean },
-): Promise<string[]> {
-  return [
-    ...(await releaseArtifactTransferFiles(root)),
-    'source.bundle',
-    'release-plan.json',
-    ...(withGateEvidence ? ['gate-evidence.json'] : []),
-    ...(withPublication ? ['publication.json'] : []),
-    ...(withReleaseIntent ? ['release-intent.json'] : []),
-    ...(extras?.withActor ? ['actor.json'] : []),
-    ...(extras?.withOperatorTiming ? ['operator-timing.json'] : []),
-    ...(withPredecessorReplacements ? ['predecessor-replacements.json'] : []),
-  ];
-}
-
-/** Whether this prepared transport directory carries built bytes. */
-export async function transportCarriesArtifact(artifactRoot: string): Promise<boolean> {
-  const entry = await orNullWhenAbsent(() =>
-    stat(path.join(artifactRoot, TRANSPORT_ARTIFACT_DIRECTORY)),
-  );
-  return entry?.isDirectory() === true;
-}
-
-/** Both transports use an ephemeral directory the launcher verifies and removes. */
-export function ephemeralStagingRoot(): string {
-  return `/tmp/stitchdevkit-release-${process.pid}-${Date.now()}`;
-}
-
-/**
- * Make the staging directory on the node and put the launcher's files there, with the artifact's
- * description when one travels, through one ssh connection as one tar stream.
- *
- * They went as three commands — `install -d`, `scp -r` of the launcher's files, `scp` of the
- * description — and `scp` (the SFTP protocol since OpenSSH 9) pays several round trips for every
- * file and a connection for every call: a site released from a Mac spent 15 s on 4.7 MB of launcher
- * files and 3.6 s on a 400 KB description, where one stream of the same bytes takes a fraction.
- */
-async function stageOnNode(input: {
-  artifactRoot: string;
-  projectRoot: string;
-  target: SshTarget;
-  remoteRoot: string;
-  names: readonly string[];
-  artifactDirectory: string | null;
-  executables: Pick<TransportExecutables, 'ssh' | 'bash'>;
-  signal?: AbortSignal;
-}): Promise<void> {
-  const list = path.join(input.artifactRoot, 'release-launcher.travel');
-  await writeFile(list, input.names.map((name) => `${name}\0`).join(''));
-  try {
-    const unpack = await targetSsh({
-      ssh: input.executables.ssh,
-      target: input.target,
-      remote: buildRemoteShellCommand([
-        'sh',
-        '-c',
-        'install -d -m 700 "$1" && { [ -z "$2" ] || install -d -m 700 "$2"; } && exec tar -xf - --no-same-owner -C "$1"',
-        'launcher-staging',
-        input.remoteRoot,
-        input.artifactDirectory ?? '',
-      ]),
-    });
-    await runStageCommand({
-      command: input.executables.bash,
-      args: [
-        '-c',
-        ARTIFACT_STREAM_SCRIPT,
-        'launcher-staging',
-        input.artifactRoot,
-        list,
-        unpack.command,
-        ...unpack.args,
-      ],
-      cwd: input.projectRoot,
-      descendants: unpack.descendants,
-      output: 'operator',
-      timeoutMs: STAGE_COMMAND_CEILING_MS,
-      signal: input.signal,
-    });
-  } finally {
-    await rm(list, { force: true });
-  }
 }
 
 export async function runDirect(input: {
@@ -287,7 +184,6 @@ export async function runDirect(input: {
   releaseIntent?: ReleaseIntentDeclaration;
   actor?: ReleaseActor;
   operatorTiming?: ReleaseOperatorTiming;
-  predecessorReplacements?: readonly Pm2PredecessorReplacementRequest[];
   snapshot?: { baseSha: string; parentSha: string; branch: string };
   lifecycleMode?: 'auto' | 'prewarm';
   lineageAnchorSha?: string;
@@ -300,8 +196,6 @@ export async function runDirect(input: {
   signal?: AbortSignal;
 }): Promise<void> {
   const { signal } = input;
-  if (input.lifecycleMode === 'prewarm' && input.predecessorReplacements !== undefined)
-    throw new Error('Prewarm does not accept predecessor replacements');
   const remoteRoot = ephemeralStagingRoot();
   const carriesArtifact = await transportCarriesArtifact(input.config.artifactRoot);
   let productionOwnsStaging = false;
@@ -317,7 +211,6 @@ export async function runDirect(input: {
       input.withGateEvidence,
       input.publication !== undefined,
       input.releaseIntent !== undefined,
-      input.predecessorReplacements !== undefined,
       {
         withActor: input.lifecycleMode !== 'prewarm' && input.actor !== undefined,
         withOperatorTiming:
@@ -428,12 +321,6 @@ export async function runDirect(input: {
           : []),
         ...(input.lifecycleMode !== 'prewarm' && input.operatorTiming
           ? ['--operator-timing-file', `${remoteRoot}/operator-timing.json`]
-          : []),
-        ...(input.predecessorReplacements
-          ? [
-              '--predecessor-replacements-file',
-              `${remoteRoot}/predecessor-replacements.json`,
-            ]
           : []),
         ...(input.snapshot
           ? [

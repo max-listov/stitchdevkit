@@ -15,7 +15,7 @@ async function publish(services: {
   const stateRoot = await tempRoot('devkit-plane-why-');
   const profile = HostAppsProfileSchema.parse({
     schema: 'host-apps-profile/v1',
-    mode: 'pm2',
+    mode: 'systemd',
     nodeId: 'node-alpha',
     environment: 'development',
     stateRoot,

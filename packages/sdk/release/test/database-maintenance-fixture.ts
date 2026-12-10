@@ -5,9 +5,10 @@ import type {
   DatabaseMaintenanceInspection,
   ReleaseDatabaseCapability,
 } from '../src/contract/database-adapters.ts';
-import { defineReleaseProject, type ReleaseProject } from '../src/contract/project.ts';
+import type { ReleaseProject } from '../src/contract/project.ts';
 import { ReleaseOptionsSchema } from '../src/engine/options-schema.ts';
 import { prepareRelease } from '../src/engine/stages/prepare.ts';
+import { boundReleaseProject } from './fixtures/bound-release-project.ts';
 import { createReleaseFixture } from './project-fixture.ts';
 
 function maintenanceDatabase(input: {
@@ -149,7 +150,7 @@ export async function maintenanceFixture(input: {
     events,
     ...input,
   });
-  const project: ReleaseProject = defineReleaseProject({
+  const project: ReleaseProject = boundReleaseProject({
     ...fixture.project,
     database: { ...capability.database, ordering: input.ordering },
   });

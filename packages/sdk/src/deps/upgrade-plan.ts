@@ -4,8 +4,9 @@ import type { DependencyPin } from '../../quality/src/passport-rules-schema.ts';
 import { readBoundedRegularFile, readBoundedRegularFileOrNull } from '../bounded-file.ts';
 import { workspaceManifestFiles } from '../consumer-install-roots.ts';
 import { parseJsonOrNull } from '../json-text.ts';
-import { DEVKIT_PACKAGE_NAME } from '../package-identity.ts';
-import { isConcreteSemverPartial } from '../semantic-version.ts';
+import { compareSemanticVersions } from '../semantic-version.ts';
+import { parseRangeForm, rangeFloor } from './range-form.ts';
+import type { UnmanagedSection } from './unmanaged-fields.ts';
 
 const MAX_MANIFEST_BYTES = 1_048_576;
 
@@ -32,7 +33,6 @@ const SKIPPED_SPEC_PREFIXES: readonly string[] = [
   'http://',
   'https://',
   'github:',
-  'npm:',
   'jsr:',
   'patch:',
 ];
@@ -64,8 +64,28 @@ export interface PlannedDependencyChange {
   readonly packageName: string;
   readonly from: string;
   readonly to: string;
-  readonly kind: 'upgraded' | 'pinned';
+  /**
+   * `upgraded`: the range is rewritten around a newer version. `refreshed`: the range already
+   * admits the newer version and stays as written, while the lockfile moves to it. `pinned`: the
+   * range a `.passport.json` pin declares. `tarball`: a `file:` archive moved to a newer signed
+   * release tarball.
+   */
+  readonly kind: 'upgraded' | 'refreshed' | 'pinned' | 'tarball';
+  /** The version the dependency is at (locked, else the floor of its range). */
+  readonly current?: string;
+  /** The version it moves to. */
+  readonly target?: string;
   readonly reason?: string;
+}
+
+/** A dependency the plan leaves where it is, and why. */
+export interface HeldDependencyReport {
+  readonly relativeManifestPath: string;
+  readonly section: UpgradeableDependencySection;
+  readonly packageName: string;
+  readonly spec: string;
+  readonly current: string;
+  readonly reason: string;
 }
 
 export interface PinnedDependencyReport {
@@ -82,13 +102,12 @@ export interface PinnedDependencyReport {
 
 export interface SkippedDependencyReport {
   readonly relativeManifestPath: string;
-  readonly section: UpgradeableDependencySection;
+  /** A dependency section, or a field that decides versions and is not rewritten (`unmanaged-fields.ts`). */
+  readonly section: UpgradeableDependencySection | UnmanagedSection;
   readonly packageName: string;
   readonly spec: string;
   readonly reason: string;
 }
-
-export type SemverRangePrefix = '^' | '~' | '=' | '';
 
 function detectJsonIndent(rawText: string): string {
   const match = /\r?\n([ \t]+)"/u.exec(rawText);
@@ -122,12 +141,25 @@ function parseManifestDocument(input: {
   };
 }
 
-/** Read root `package.json` plus every declared workspace member manifest via `workspaceManifestFiles`. */
-export async function discoverProjectManifests(root: string): Promise<{
+/**
+ * Read the `package.json` of `installRoot` (the project root by default) plus every workspace
+ * member it declares, naming each relative to `projectRoot`.
+ */
+export async function discoverProjectManifests(
+  projectRoot: string,
+  installRoot: string = projectRoot,
+): Promise<{
   readonly manifests: ManifestDocument[];
   readonly hasWorkspaces: boolean;
 }> {
-  const resolvedRoot = path.resolve(root);
+  const project = path.resolve(projectRoot);
+  const resolvedRoot = path.resolve(installRoot);
+  const relativeToProject = (file: string) =>
+    path.relative(project, file).replaceAll('\\', '/');
+  const directoryOf = (file: string): string | null => {
+    const directory = path.posix.dirname(relativeToProject(file));
+    return directory === '.' ? null : directory;
+  };
   const rootManifestPath = path.join(resolvedRoot, 'package.json');
   const rootRaw = await readBoundedRegularFileOrNull(
     rootManifestPath,
@@ -138,8 +170,8 @@ export async function discoverProjectManifests(root: string): Promise<{
   }
   const rootDoc = parseManifestDocument({
     absolutePath: rootManifestPath,
-    relativePath: 'package.json',
-    workspaceRelDir: null,
+    relativePath: relativeToProject(rootManifestPath),
+    workspaceRelDir: directoryOf(rootManifestPath),
     rawText: rootRaw,
   });
   const workspacesCheck = RootWorkspacesFieldSchema.safeParse(rootDoc.data);
@@ -154,14 +186,12 @@ export async function discoverProjectManifests(root: string): Promise<{
   const memberPaths = hasWorkspaces ? await workspaceManifestFiles(resolvedRoot) : [];
   const manifests: ManifestDocument[] = [rootDoc];
   for (const memberPath of memberPaths) {
-    const relativePath = path.relative(resolvedRoot, memberPath).replaceAll('\\', '/');
-    const workspaceRelDir = path.posix.dirname(relativePath);
     const memberRaw = await readBoundedRegularFile(memberPath, MAX_MANIFEST_BYTES);
     manifests.push(
       parseManifestDocument({
         absolutePath: memberPath,
-        relativePath,
-        workspaceRelDir,
+        relativePath: relativeToProject(memberPath),
+        workspaceRelDir: directoryOf(memberPath),
         rawText: memberRaw,
       }),
     );
@@ -176,44 +206,6 @@ export function skippedSpecProtocol(spec: string): string | null {
     if (trimmed.startsWith(prefix)) return prefix;
   }
   return null;
-}
-
-/**
- * Parse a simple upgradeable SemVer range (`^1.2.3`, `~1.2.3`, `=1.2.3`, `1.2.3`, `1.2.x`) into
- * its preserved prefix, or return `null` for wildcards, dist-tags, or compound ranges.
- */
-export function parseUpgradeableSemverPrefix(spec: string): SemverRangePrefix | null {
-  const trimmed = spec.trim();
-  if (trimmed.length === 0) return null;
-  let prefix: SemverRangePrefix = '';
-  let rest = trimmed;
-  if (trimmed.startsWith('^')) {
-    prefix = '^';
-    rest = trimmed.slice(1);
-  } else if (trimmed.startsWith('~')) {
-    prefix = '~';
-    rest = trimmed.slice(1);
-  } else if (trimmed.startsWith('=')) {
-    prefix = '=';
-    rest = trimmed.slice(1);
-  }
-  if (rest.length === 0) return null;
-  return isConcreteSemverPartial(rest) ? prefix : null;
-}
-
-/**
- * Format the upgraded version spec while preserving `^`/`~`/exact prefixes.
- *
- * `stitchdevkit` always stays pinned to an exact SemVer without `^` or `~` to preserve artifact
- * binding verification.
- */
-export function formatUpgradedSpec(
-  packageName: string,
-  prefix: SemverRangePrefix,
-  targetVersion: string,
-): string {
-  if (packageName === DEVKIT_PACKAGE_NAME) return targetVersion;
-  return `${prefix}${targetVersion}`;
 }
 
 /**
@@ -277,4 +269,53 @@ export function renderUpdatedManifest(
   }
   const serialized = JSON.stringify(nextRoot, null, doc.indent);
   return doc.trailingNewline ? `${serialized}\n` : serialized;
+}
+
+/** A plan that would write a version below the current one, refused before anything is written. */
+export class DepsPlanRefusal extends Error {
+  readonly code = 'deps-plan-downgrade';
+  constructor(message: string) {
+    super(`deps-plan-downgrade: ${message}`);
+    this.name = 'DepsPlanRefusal';
+  }
+}
+
+/**
+ * The invariant every write is held to: an upgraded or refreshed dependency moves to a version
+ * strictly above the current one, and a rewritten range admits nothing below the current version.
+ */
+export function assertPlanNeverDowngrades(
+  changes: readonly PlannedDependencyChange[],
+): void {
+  for (const change of changes) {
+    if (change.kind === 'pinned') continue;
+    const where = `${change.relativeManifestPath} [${change.section}] ${change.packageName}`;
+    if (change.current === undefined || change.target === undefined)
+      throw new DepsPlanRefusal(`${where} has no current or target version`);
+    if (compareSemanticVersions(change.target, change.current) <= 0)
+      throw new DepsPlanRefusal(
+        `${where} would move from ${change.current} to ${change.target}`,
+      );
+    if (change.kind === 'tarball') {
+      if (!change.to.startsWith('file:') || change.to === change.from)
+        throw new DepsPlanRefusal(`${where} would write "${change.to}"`);
+      continue;
+    }
+    const range = change.to.startsWith('npm:')
+      ? change.to.slice(change.to.indexOf('@', 'npm:@'.length) + 1)
+      : change.to;
+    const form = parseRangeForm(range);
+    if (form === null) throw new DepsPlanRefusal(`${where} would write "${change.to}"`);
+    if (
+      compareSemanticVersions(rangeFloor(form), change.current) < 0 &&
+      change.kind === 'upgraded'
+    )
+      throw new DepsPlanRefusal(
+        `${where} would write "${change.to}", whose floor is below ${change.current}`,
+      );
+    if (!Bun.semver.satisfies(change.target, range))
+      throw new DepsPlanRefusal(
+        `${where} would write "${change.to}", which excludes ${change.target}`,
+      );
+  }
 }

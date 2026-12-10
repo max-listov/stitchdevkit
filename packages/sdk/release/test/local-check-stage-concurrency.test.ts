@@ -3,13 +3,13 @@ import { loadOnDemand } from '../../src/load-on-demand.ts';
 import { runBuildResourceCommand } from '../src/build/build-resource-command.ts';
 import { buildExecution } from '../src/build/build-resource-context.ts';
 import { BuildResourcePolicySchema } from '../src/build/build-resource-policy.ts';
-import { defineReleaseProject } from '../src/contract/project.ts';
 import type {
   CapturedCommand,
   StageCaptureInput,
   StageOperatorInput,
 } from '../src/engine/command.ts';
 import { runLocalReleaseCheck } from '../src/runner/local-check.ts';
+import { boundReleaseProject } from './fixtures/bound-release-project.ts';
 import { createLoopbackDeployFixture } from './fixtures/loopback-host.ts';
 
 const command = await loadOnDemand(() => import('../src/engine/command.ts'));
@@ -25,7 +25,7 @@ async function observe(
   options: { final?: boolean; failures?: Map<string, Error>; cancel?: boolean } = {},
 ) {
   const fixture = await createLoopbackDeployFixture();
-  const project = defineReleaseProject({
+  const project = boundReleaseProject({
     ...fixture.config.project,
     componentCommands: {
       gates: { check: { ...synthetic('check'), phase: 'validate', dependsOn: [] } },

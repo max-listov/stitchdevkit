@@ -6,7 +6,7 @@ import { commandText, runFiniteCommand } from 'stitchdevkit';
 import { MANAGED_RECIPE_SYSTEMD_RUN } from '../packages/sdk/release/test/fixtures/managed-recipe-host.ts';
 import { GATE_STAGES } from '../scripts/gates.ts';
 import { NATIVE_LANE_FILES, runNativeRecipe } from '../scripts/native-conformance.ts';
-import { NATIVE_LANE_ENVIRONMENT } from './fixtures/linux-cgroup.ts';
+import { NATIVE_LANE_ENVIRONMENT } from './fixtures/native-required.ts';
 import { runProcess } from './fixtures/run-process.ts';
 import { temporaryRoots } from './fixtures/temp-root.ts';
 
@@ -59,7 +59,7 @@ test('the native command owns its scratch, retains failure status and refuses a 
 test('native concurrency fits a single-core budget and is capped beside the installed lane', async () => {
   for (const { cpuPercent, workers } of [
     { cpuPercent: 100, workers: 1 },
-    { cpuPercent: 1200, workers: 6 },
+    { cpuPercent: 1200, workers: 7 },
   ]) {
     let invoked = false;
     const code = await runNativeRecipe(
@@ -90,7 +90,7 @@ test('a native worker override lowers the lane share of the budget and never rai
     { requested: '1', cpuPercent: 1200, workers: 1 },
     { requested: '2', cpuPercent: 1200, workers: 2 },
     { requested: '2', cpuPercent: 100, workers: 1 },
-    { requested: '32', cpuPercent: 1200, workers: 6 },
+    { requested: '32', cpuPercent: 1200, workers: 7 },
   ]) {
     const code = await runNativeRecipe(
       {
@@ -176,7 +176,8 @@ test('the gate keeps source and packed native lanes privileged and refuses missi
   );
   expect(result.exitCode).toBe(1);
   expect(result.stderr).toContain('native-conformance-required: missing');
-  expect(result.stderr).toContain('pm2');
+  expect(result.stderr).toContain('python3');
+  expect(result.stderr).not.toContain('pm2');
   expect(result.stdout).not.toContain('sdk-pack-fresh');
 });
 
@@ -186,7 +187,7 @@ test('files named on the command line replace the lane list inside the same boun
     seen.push([...command.argv]);
     return 0;
   };
-  const one = 'packages/sdk/release/test/maintenance-pm2-native.test.ts';
+  const one = 'packages/sdk/release/test/dev-stands-native-systemd.test.ts';
   expect(await runNativeRecipe(null, record, {}, [one])).toBe(0);
   expect(await runNativeRecipe(null, record, {})).toBe(0);
   const files = (argv: string[]) => argv.filter((part) => part.endsWith('.test.ts'));

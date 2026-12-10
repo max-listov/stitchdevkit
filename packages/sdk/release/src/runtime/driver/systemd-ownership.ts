@@ -27,7 +27,6 @@ const KNOWN_EXEC_FIELD_TAIL =
 type ShownCommand = { path: string; argv: string[] };
 type ShownUnit = {
   fragment?: string;
-  pidFile?: string;
   workingDirectory?: string;
   program?: string;
   transient: boolean;
@@ -111,7 +110,6 @@ export function parseShownUnits(stdout: string): Map<string, ShownUnit> {
       const value = line.slice(at + 1);
       if (key === 'Id') id = value;
       else if (key === 'FragmentPath' && value) unit.fragment = value;
-      else if (key === 'PIDFile' && value) unit.pidFile = value;
       else if (key === 'WorkingDirectory' && value.startsWith('/'))
         unit.workingDirectory = value;
       else if (key === 'Transient') unit.transient = value === 'yes';
@@ -186,27 +184,9 @@ function transientPrograms(
   return programs;
 }
 
-/**
- * The unit `pm2 startup` writes to bring a PM2 home back after a reboot.
- *
- * Recognised by what it does rather than by its name: its PID file is the daemon
- * PID file inside a PM2 home this node enumerates, and it runs `pm2 resurrect`. A
- * unit named `pm2-root.service` that does anything else stays unknown.
- */
-function pm2Startup(unit: ShownUnit, pm2Homes: readonly string[]): boolean {
-  if (unit.pidFile === undefined) return false;
-  if (!pm2Homes.some((home) => path.join(home, 'pm2.pid') === unit.pidFile)) return false;
-  return unit.commands.some(
-    (command) =>
-      path.basename(command.path) === 'pm2' &&
-      command.argv.slice(1).includes('resurrect'),
-  );
-}
-
 function platformOf(
   unit: ShownUnit,
   owners: ReadonlyMap<string, RuntimePlatformOwner>,
-  pm2Homes: readonly string[],
 ): RuntimePlatformOwner | undefined {
   if (unit.transient) return undefined;
   const fragment = unit.fragment;
@@ -214,8 +194,6 @@ function platformOf(
   const packaged = owners.get(fragment);
   if (packaged) return packaged;
   if (unit.unparsedCommands) return undefined;
-  if (pm2Startup(unit, pm2Homes))
-    return { evidence: 'pm2-startup', packages: ['pm2'], path: fragment };
   if (!runtimeFragment(fragment) || unit.commands.length === 0) return undefined;
   const packages = new Set<string>();
   for (const file of commandFiles(unit)) {
@@ -237,19 +215,16 @@ function platformOf(
  * loaded from, whether it is transient, its slice and what it runs; the package
  * database says whose those files are. A unit file a package shipped is that
  * package's. A unit a generator wrote under `/run/systemd` has no package behind
- * its file, so the question moves to what it runs. The unit `pm2 startup` wrote
- * belongs to the PM2 home it resurrects. A transient unit carries its slice and
- * resolved command programs for declared transient matching and never becomes
- * platform. Anything else has no evidence and stays as it was. Either question
- * failing costs the evidence, never the listing.
+ * its file, so the question moves to what it runs. A transient unit carries its
+ * slice and resolved command programs for declared transient matching and never
+ * becomes platform. Anything else has no evidence and stays as it was. Either
+ * question failing costs the evidence, never the listing.
  */
 export async function withPackageOwners(input: {
   command: typeof runFiniteCommand;
   systemctl?: string;
   owner?: PlatformPackageOwner | undefined;
   targets: ObservedTargetSighting[];
-  /** The PM2 homes this node enumerates; a startup unit of any other is not recognised. */
-  pm2Homes?: readonly string[];
   signal: AbortSignal;
 }): Promise<ObservedTargetSighting[]> {
   if (input.targets.length === 0) return input.targets;
@@ -259,7 +234,7 @@ export async function withPackageOwners(input: {
         input.systemctl ?? '/usr/bin/systemctl',
         '--system',
         'show',
-        `--property=Id,FragmentPath,PIDFile,WorkingDirectory,Transient,Slice,${[...COMMAND_PROPERTIES].join(',')}`,
+        `--property=Id,FragmentPath,WorkingDirectory,Transient,Slice,${[...COMMAND_PROPERTIES].join(',')}`,
         '--',
         ...input.targets.map((target) => target.identity),
       ],
@@ -290,7 +265,7 @@ export async function withPackageOwners(input: {
       : new Map<string, RuntimePlatformOwner>();
     return input.targets.map((target) => {
       const unit = units.get(target.identity);
-      const platform = unit && platformOf(unit, owners, input.pm2Homes ?? []);
+      const platform = unit && platformOf(unit, owners);
       return {
         ...target,
         ...(unit?.workingDirectory ? { workingDirectory: unit.workingDirectory } : {}),

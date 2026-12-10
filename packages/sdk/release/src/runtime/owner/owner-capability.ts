@@ -35,14 +35,9 @@ export const RuntimeOwnerCapabilitySchema = z.strictObject(RuntimeOwnerCapabilit
  *
  * A node and the consumer reading it upgrade on different clocks — that is not a
  * defect to be scheduled away, it is the arrangement. So an additive field on the
- * newer side must cost the older reader that field and nothing else. Strict
- * parsing here cost whole nodes: `streams` was added to the pm2 driver in 0.123.0,
- * a consumer vendored one wave earlier rejected the entire answer with
- * "Unrecognized key: 'streams'", and its panel showed two live nodes as
- * unavailable with no state, no buttons and no definitions — while both nodes were
- * answering every request. Only the nodes with a pm2 driver disappeared, because
- * only they carried the new field, which is why the version numbers looked
- * innocent.
+ * newer side must cost the older reader that field and nothing else: strict
+ * parsing previously rejected whole capability payloads when a driver added an
+ * additive field like `streams`.
  *
  * The same rule and the same reason already govern the observation index
  * (`node/observation/release-exporter.ts`, `readState`): unknown KEYS are

@@ -15,10 +15,10 @@ import { NodeJobArgumentsSchema } from '../../node/job/node-job-contract.ts';
  * Which channel of a target's own output is being followed.
  *
  * Support is declared by the kind rather than assumed, because the sources are
- * genuinely different: PM2 and launchd write two independent files with no shared
+ * genuinely different: launchd can write two independent files with no shared
  * clock and no shared numbering, so a time-ordered merge of them would be an
  * invention — and an invented order is the same false green as an invented
- * verdict, only about which line came first. Those kinds offer `out` and `err`.
+ * verdict, only about which line came first. Those targets offer `out` and `err`.
  * A kind whose source is already one stream with real timestamps offers
  * `combined`.
  */
@@ -63,7 +63,7 @@ export const ProposeInputSchema = RequestSchema.extend({
 }).strict();
 
 export const ExternalReviewInputSchema = RequestSchema.extend({
-  targetId: RuntimeIdSchema,
+  targetId: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.@:-]{0,127}$/),
   observationId: z.string().min(1).max(256),
 }).strict();
 

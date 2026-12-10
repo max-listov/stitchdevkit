@@ -3,9 +3,8 @@ import path from 'node:path';
 import { z } from 'zod';
 import { GitShaSchema } from '../../../src/index.ts';
 import type { ReleaseDeployConfig } from '../contract/deploy-config.ts';
-import { releaseRuntimeRoot } from '../contract/project-schema.ts';
 import { ReleaseAttemptSchema } from '../engine/outcome-schema.ts';
-import { readReleaseEvidenceFile } from './outcome-read.ts';
+import { readReleaseEvidence } from './outcome-read.ts';
 import { runServingRunner } from './serving-runner.ts';
 
 const ServingReleaseVerificationSchema = z.strictObject({
@@ -48,17 +47,16 @@ export async function verifyServingRelease(input: {
   const sha = run.sha;
   const stderrDetail =
     run.exitCode === 0 ? null : run.stderr.trim().slice(-2_000) || null;
-  const attemptPath = path.join(
-    releaseRuntimeRoot(config.project),
-    'state',
-    config.project.attemptReportFile,
-  );
+  const attemptEvidence = path.posix.join('state', config.project.attemptReportFile);
   let rawAttempt: unknown;
   let attemptReadError: string | null = null;
   try {
-    rawAttempt = JSON.parse(
-      await readReleaseEvidenceFile({ config, ssh, mode: 'direct', file: attemptPath }),
-    );
+    rawAttempt = await readReleaseEvidence({
+      config,
+      ssh,
+      mode: 'direct',
+      evidence: attemptEvidence,
+    });
   } catch (error) {
     if (run.exitCode === 0) throw error;
     attemptReadError = error instanceof Error ? error.message : String(error);

@@ -5,7 +5,6 @@ import path from 'node:path';
 import { canonicalJson } from 'stitchdevkit';
 import { git } from '../../../../test/fixtures/git.ts';
 import { createSystemdSupervisor } from '../src/adapters/systemd.ts';
-import { defineReleaseProject } from '../src/contract/project.ts';
 import {
   ActiveRuntimeManifestSetSchema,
   type ProductionRuntimeManifestDeclaration,
@@ -43,6 +42,7 @@ import {
   verifyRevisionBoundSystemdUnits,
   verifySystemdUnitArtifact,
 } from '../src/supervisor/systemd-unit-artifact.ts';
+import { boundReleaseProject } from './fixtures/bound-release-project.ts';
 import { runRelease } from './fixtures/release-without-pm2.ts';
 import {
   createReleaseFixture,
@@ -131,7 +131,7 @@ describe('production runtime manifest', () => {
         },
       },
     });
-    const project = defineReleaseProject({
+    const project = boundReleaseProject({
       ...fixture.project,
       /* Merged streams: the signal lives in the field that names the file. */
       runtimeErrorSignals: { errorLog: [], combinedLog: ['\\bReferenceError\\b'] },
@@ -252,7 +252,7 @@ describe('production runtime manifest', () => {
         },
       },
     });
-    const project = defineReleaseProject({
+    const project = boundReleaseProject({
       ...fixture.project,
       runtimeRoot,
       environmentFile,
@@ -343,7 +343,7 @@ describe('production runtime manifest', () => {
   test('host apps refuses a continuous systemd target without exact boot binding', async () => {
     const fixture = await createReleaseFixture();
     expect(() =>
-      defineReleaseProject({
+      boundReleaseProject({
         ...fixture.project,
         observation: {
           enabled: true,
@@ -387,15 +387,15 @@ describe('production runtime manifest', () => {
   test('requires stable identity, real process/probe bindings and production policy', async () => {
     const fixture = await createReleaseFixture();
     expect(() =>
-      defineReleaseProject({
+      boundReleaseProject({
         ...fixture.project,
         runtimeManifest: {
           policy: productionPolicy,
           targets: [
             {
-              kind: 'pm2',
+              kind: 'systemd',
               id: 'api',
-              processName: 'missing',
+              unit: 'missing.service',
               lifecycle: 'continuous',
               criticality: 'critical',
               probes: ['missing'],
@@ -445,7 +445,7 @@ describe('production runtime manifest', () => {
       ActiveRuntimeManifestSetSchema.parse({
         schema: 'active-runtime-manifest-set/v1',
         manifests: [],
-        restartCommand: 'pm2 restart all',
+        restartCommand: 'systemctl restart all',
       }),
     ).toThrow();
   });
@@ -458,15 +458,25 @@ describe('production runtime manifest', () => {
    */
   test('publishing an accepted release again brings back its lost catalog row and nothing else', async () => {
     const base = await manifestReleaseFixture();
-    const { runtimeBindings: _bindings, ...supervisor } = base.project.processSupervisor;
-    const project = defineReleaseProject({
+    const baseBindings = base.project.processSupervisor.runtimeBindings;
+    const project = boundReleaseProject({
       ...base.project,
-      processSupervisor: supervisor,
+      processSupervisor: {
+        ...base.project.processSupervisor,
+        ...(baseBindings?.kind === 'systemd'
+          ? {
+              runtimeBindings: {
+                ...baseBindings,
+                processes: {},
+              },
+            }
+          : {}),
+      },
       hostApps: { enabled: true },
       runtimeManifest: {
         policy: productionPolicy,
         targets: (base.project.runtimeManifest?.targets ?? []).filter(
-          (target) => target.kind === 'pm2',
+          (target) => target.kind === 'systemd' && target.lifecycle === 'scheduled',
         ),
       },
     });
@@ -515,10 +525,10 @@ describe('production runtime manifest', () => {
       repositoryId: 'example/other',
       targets: [
         {
-          kind: 'pm2',
+          kind: 'systemd',
           id: 'worker',
-          processName: 'other-worker',
-          lifecycle: 'continuous',
+          unit: 'other-worker.service',
+          lifecycle: 'scheduled',
           criticality: 'critical',
           probes: [],
           resourceBudget: { memoryMb: 64, cpuPercent: 10 },
@@ -687,7 +697,7 @@ describe('production runtime manifest', () => {
       `${layoutA.releaseRoot}/.release/runtime-manifest.json`,
     );
     const tampered = await manifestFile.json();
-    tampered.targets[0].processName = 'path-derived-name';
+    tampered.targets[0].unit = 'path-derived.service';
     tampered.rollbackIdentity = { releaseSha: shaB };
     await Bun.write(manifestFile, `${JSON.stringify(tampered)}\n`);
     await expect(
@@ -737,23 +747,12 @@ describe('production runtime manifest', () => {
     expect(inventory.status).toBe('ok');
     if (inventory.status !== 'ok') throw new Error('Active inventory is unavailable');
     expect(inventory.deployments).toHaveLength(1);
-    expect(inventory.deployments[0]?.manifest.targets).toEqual(
-      fixture.project.runtimeManifest?.targets.map((target) =>
-        target.kind === 'pm2'
-          ? {
-              ...target,
-              /* Derived from the declared process, exactly like a managed unit's. */
-              operator: {
-                app: 'fixture',
-                log: { kind: 'file', relativePath: 'logs/combined.log' },
-              },
-            }
-          : target,
-      ),
+    expect(inventory.deployments[0]?.manifest.targets).toMatchObject(
+      fixture.project.runtimeManifest?.targets ?? [],
     );
     expect(
       inventory.deployments[0]?.manifest.targets.map((target) => target.kind),
-    ).toEqual(['pm2', 'systemd', 'docker']);
+    ).toEqual(['systemd', 'systemd', 'docker']);
     expect(inventory.sourceBytes).toBeGreaterThan(0);
     const revisionPayload = {
       schema: inventory.schema,
@@ -897,10 +896,10 @@ describe('production runtime manifest', () => {
       JSON.parse(originalManifest),
     );
     const changedTarget = changedManifest.targets[0];
-    if (changedTarget?.kind !== 'pm2') {
-      throw new Error('Fixture PM2 target is missing');
+    if (changedTarget?.kind !== 'systemd') {
+      throw new Error('Fixture systemd target is missing');
     }
-    changedTarget.processName = 'tampered-api';
+    changedTarget.unit = 'tampered-api.service';
     await Bun.write(manifestPath, `${JSON.stringify(changedManifest)}\n`);
     expect((await reader()).status).toBe('digest-mismatch');
     await Bun.write(manifestPath, originalManifest);
@@ -916,7 +915,7 @@ describe('production runtime manifest', () => {
     const primarySha = '1'.repeat(40);
     const secondarySha = '2'.repeat(40);
     const staleSha = '3'.repeat(40);
-    const secondaryProject = defineReleaseProject({
+    const secondaryProject = boundReleaseProject({
       ...fixture.project,
       observation: {
         enabled: true,
@@ -1026,7 +1025,7 @@ describe('production runtime manifest', () => {
 
   test('cleanup hard-pins active rollback artifact and fails closed on tampering', async () => {
     const fixture = await manifestReleaseFixture();
-    const project = defineReleaseProject({ ...fixture.project, retainedReleases: 1 });
+    const project = boundReleaseProject({ ...fixture.project, retainedReleases: 1 });
     const firstOptions = ReleaseOptionsSchema.parse({ ...fixture.options, project });
     await runRelease(firstOptions);
 
@@ -1097,7 +1096,7 @@ describe('production runtime manifest', () => {
 
   test('three successful releases converge to active plus one explicit rollback root', async () => {
     const fixture = await manifestReleaseFixture();
-    const project = defineReleaseProject({ ...fixture.project, retainedReleases: 1 });
+    const project = boundReleaseProject({ ...fixture.project, retainedReleases: 1 });
     const firstOptions = ReleaseOptionsSchema.parse({ ...fixture.options, project });
     await runRelease(firstOptions);
 

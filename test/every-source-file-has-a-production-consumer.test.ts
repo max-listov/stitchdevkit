@@ -52,8 +52,6 @@ const HELD_BY_TESTS: Readonly<Record<string, string>> = {
     'test seam: a harness whose supervisors are doubles states once that the host PM2 is not the handoff to touch',
   'packages/sdk/release/src/release/capacity.ts#overrideReleaseCapacity':
     'test seam: a harness states the capacity retention reasons about instead of asking the disk',
-  'packages/sdk/release/src/host-apps/pm2/inventory.ts#pm2DaemonState':
-    'the socket probe by environment alone, which the daemon tests drive with real sockets; the read paths use probePm2DaemonSocket with a scope',
   'packages/sdk/release/src/engine/stages/sync.ts#syncSource':
     'test seam: the engine fixtures run the sync stage on its own to lay down a release source; production composes fetchReleaseSource itself',
   'packages/sdk/release/src/contract/adapters.ts#ReleaseComponentCommands':

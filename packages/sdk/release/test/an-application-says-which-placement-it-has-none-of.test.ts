@@ -29,12 +29,24 @@ const policy = {
 };
 const target = {
   id: 'bot',
-  kind: 'pm2',
-  processName: 'bot',
+  kind: 'systemd',
+  unit: 'bot.service',
   lifecycle: 'continuous',
   criticality: 'critical',
   probes: [],
   resourceBudget: { memoryMb: 256, cpuPercent: 50 },
+  operator: {
+    app: 'bot',
+    process: 'bot',
+    log: { kind: 'journal' },
+    boot: {
+      unitFragmentSha256: 'f'.repeat(64),
+      executable: 'dist/index.js',
+      cwd: '.',
+      environmentFile: 'runtime/systemd/bot.environment',
+      probe: { kind: 'application-state', timeoutMs: 5_000 },
+    },
+  },
 };
 
 test('each half is declared or declared absent; neither and both are refused by name', () => {
@@ -82,33 +94,27 @@ test('a release project is judged on its port names, its sites and its route rol
   expect(() =>
     assertReleasePlacementComplete({
       project,
-      placements: [{ environment: 'development', port: 3000 }],
-      notApplicable: { routes: 'no inbound traffic' },
+      placements: [{ environment: 'development' }],
+      notApplicable: { ports: 'the site is files the node serves' },
     }),
-  ).toThrow(/no ports are declared/);
-  /* A placed site is a port and a route at once. */
+  ).toThrow(/no routes are declared/);
+  /* A placed site is a route; a port is a name the release reads, and this one reads none. */
   assertReleasePlacementComplete({
     project,
-    placements: [{ environment: 'production', port: 3000 }],
-    notApplicable: {},
-  });
-  expect(() =>
-    assertReleasePlacementComplete({
-      project,
-      placements: [{ environment: 'production', port: 3000 }],
-      notApplicable: { routes: 'no inbound traffic' },
-    }),
-  ).toThrow(/routes are declared in .* says they do not apply/);
-  /* A site of files is placed on a name and on no port: a route, and not a port. */
-  assertReleasePlacementComplete({
-    project,
-    placements: [{ environment: 'production', port: null }],
+    placements: [{ environment: 'production' }],
     notApplicable: { ports: 'the site is files the node serves' },
   });
   expect(() =>
     assertReleasePlacementComplete({
       project,
-      placements: [{ environment: 'production', port: null }],
+      placements: [{ environment: 'production' }],
+      notApplicable: { ports: 'the site is files the node serves', routes: 'none' },
+    }),
+  ).toThrow(/routes are declared in .* says they do not apply/);
+  expect(() =>
+    assertReleasePlacementComplete({
+      project,
+      placements: [{ environment: 'production' }],
       notApplicable: {},
     }),
   ).toThrow(/no ports are declared/);
@@ -139,7 +145,7 @@ test('the release reads the reasons its passport owner reads', async () => {
   );
 });
 
-test('the passport owner refuses a placement that denies a placed site', () => {
+test('the passport owner refuses a placement that denies the route or the port of a placed site', () => {
   const parsed = PassportSchema.safeParse({
     schemaVersion: 1,
     identity: { repositoryId: 'owner/bot', policy: 'own-private' },
@@ -151,16 +157,41 @@ test('the passport owner refuses a placement that denies a placed site', () => {
           domain: 'hook.example.app',
           environment: 'production',
           target: 'bot',
-          port: 3040,
         },
       ],
-      placement: { ports: { notApplicable: 'bot on long polling' } },
+      placement: { routes: { notApplicable: 'bot on long polling' } },
     },
   });
   expect(parsed.success).toBe(false);
   expect(JSON.stringify(parsed.error?.issues)).toContain(
-    'says the product has no ports, but hook.example.app is placed on bot:3040',
+    'says the product has no routes, but hook.example.app is placed on bot',
   );
+  /* A site served on a port, with the ports half declared absent: two facts that cannot both hold. */
+  const served = (placement: Record<string, unknown> | undefined) =>
+    PassportSchema.safeParse({
+      schemaVersion: 1,
+      identity: { repositoryId: 'owner/bot', policy: 'own-private' },
+      layout: { surfaces: [{ path: 'src', classification: 'deliverable' }] },
+      rules: { deferred: {} },
+      domain: {
+        sites: [
+          {
+            domain: 'hook.example.app',
+            environment: 'production',
+            target: 'bot',
+            port: 3040,
+          },
+        ],
+        ...(placement ? { placement } : {}),
+      },
+    });
+  const denied = served({ ports: { notApplicable: 'bot on long polling' } });
+  expect(denied.success).toBe(false);
+  expect(JSON.stringify(denied.error?.issues)).toContain(
+    'says the product listens on no port, but hook.example.app is served on port 3040',
+  );
+  /* The same site with nothing denied is lawful: the port is where the role runs today. */
+  expect(served(undefined).success).toBe(true);
 });
 
 test('the node reads say which deployment has no ports or routes, and why', async () => {

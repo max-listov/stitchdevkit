@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { isAbsolutePath } from '../../../src/absolute-path.ts';
-import { normalizePosixPath } from './paths.ts';
+import { normalizePosixPath } from '../../../src/posix-path.ts';
 
 /** Durable file producers share ownership independently of parser and supervisor. */
 export const OwnedLogSourceSchema = z

@@ -25,7 +25,7 @@ const sighting = (workingDirectory: string): ObservedTargetSighting => ({
   identity: 'same-name',
   status: 'running',
   workingDirectory,
-  target: { kind: 'pm2', managerScope: '/tmp/manager', osUid: 1000, pmId: 1 },
+  target: { kind: 'systemd', domain: 'system', osUid: null, unit: 'same-name.service' },
 });
 const unknown: RuntimeAttribution = { status: 'unknown', product: null, provenance: [] };
 

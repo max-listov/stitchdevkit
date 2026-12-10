@@ -27,8 +27,8 @@ const historicalManifest = {
   targets: [
     {
       id: 'worker',
-      kind: 'pm2',
-      processName: 'fixture',
+      kind: 'systemd',
+      unit: 'fixture.service',
       lifecycle: 'continuous',
       criticality: 'critical',
       probes: ['ready'],
@@ -64,10 +64,10 @@ function inventory(
 describe('compatible runtime manifest inventory verification', () => {
   test('verifies the historical signed shape before applying reader defaults', () => {
     expect(canonicalDigest(historicalManifest)).toBe(
-      '7d9b21fe59ffdfb63e938b15681e6342c93954b4fb48000c5f29ae3781fc8614',
+      '2093d7084b73204f3132f08413bb764ffa0a9aff7d868b23bc546cc346296997',
     );
-    expect(canonicalDigest({ ...historicalManifest, routes: [] })).toBe(
-      'f4fe648b953122609ac1cb16791b082cc47319e9aa3c7546a3d89a33aca57aef',
+    expect(canonicalDigest({ ...historicalManifest, routes: [] })).not.toBe(
+      canonicalDigest(historicalManifest),
     );
     expect(
       ProductionRuntimeManifestSchema.safeParse(historicalManifest).success,

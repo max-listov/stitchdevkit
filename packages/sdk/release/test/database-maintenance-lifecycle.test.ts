@@ -1,7 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { readFile, unlink } from 'node:fs/promises';
 import path from 'node:path';
-import { defineReleaseProject } from '../src/contract/project.ts';
 import {
   closeMaintenanceBeforeMutation,
   failedBeforeMutation,
@@ -25,6 +24,7 @@ import { ReleaseAttemptSchema } from '../src/engine/outcome-schema.ts';
 import { runRelease } from '../src/engine/release.ts';
 import { migrateRelease } from '../src/engine/stages/migrate.ts';
 import { maintenanceFixture } from './database-maintenance-fixture.ts';
+import { boundReleaseProject } from './fixtures/bound-release-project.ts';
 
 describe('database maintenance lifecycle', () => {
   test('ordinary exit cannot erase a manual-required failure or imply completed SQL', async () => {
@@ -217,7 +217,7 @@ describe('database maintenance lifecycle', () => {
   test('runs the complete maintenance boundary through activation, verification and exit', async () => {
     const fixture = await maintenanceFixture({});
     const supervisor = fixture.options.project.processSupervisor;
-    const project = defineReleaseProject({
+    const project = boundReleaseProject({
       ...fixture.options.project,
       processSupervisor: {
         ...supervisor,
@@ -262,7 +262,7 @@ describe('database maintenance lifecycle', () => {
   test('keeps maintenance active across migrate-before-build until target activation', async () => {
     const fixture = await maintenanceFixture({ ordering: 'migrate-before-build' });
     const supervisor = fixture.options.project.processSupervisor;
-    const project = defineReleaseProject({
+    const project = boundReleaseProject({
       ...fixture.options.project,
       processSupervisor: {
         ...supervisor,

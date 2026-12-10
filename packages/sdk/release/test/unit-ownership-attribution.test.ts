@@ -285,63 +285,6 @@ describe('a product installer declares its own units', () => {
     expect(attribute('example-unrelated.service').status).toBe('unknown');
   });
 
-  test('a PM2 process is declared by manager, name and directory, not by its id', async () => {
-    const stateRoot = await temporaryRoot();
-    await writeNodeUnitDeclaration(
-      stateRoot,
-      declaration('example/stand', [
-        {
-          process: {
-            manager: 'pm2',
-            managerScope: '/root/.pm2',
-            osUid: 0,
-            name: 'example-backend-dev',
-            workingDirectory: '/srv/example',
-          },
-          role: 'backend-dev',
-        },
-      ]),
-    );
-    const { declarations } = await readNodeUnitDeclarations(stateRoot);
-    const attribute = (
-      pmId: number,
-      sighting: { identity: string; workingDirectory?: string },
-      managerScope = '/root/.pm2',
-    ) =>
-      attributeRuntimeTarget({
-        target: { kind: 'pm2', managerScope, osUid: 0, pmId },
-        definitions: [],
-        catalog: emptyCatalog,
-        unitDeclarations: declarations,
-        sighting,
-      });
-    const own = { identity: 'example-backend-dev', workingDirectory: '/srv/example' };
-    expect(attribute(5, own)).toMatchObject({
-      status: 'declared',
-      product: { repositoryId: 'example/stand', role: 'backend-dev' },
-      provenance: [
-        {
-          source: 'installation-declaration',
-          identity: 'process:example/stand/backend-dev',
-        },
-      ],
-    });
-    /* `pm2 delete` and `pm2 start` give it a new id; it is still the same process. */
-    expect(attribute(17, own).status).toBe('declared');
-    expect(
-      attribute(5, { ...own, workingDirectory: '/srv/example/packages/backend' }).status,
-    ).toBe('declared');
-    /* The same name from another checkout, another PM2_HOME, or no directory at all. */
-    expect(attribute(5, { ...own, workingDirectory: '/srv/example-other' }).status).toBe(
-      'unknown',
-    );
-    expect(attribute(5, own, '/srv/other/.pm2').status).toBe('unknown');
-    expect(attribute(5, { identity: own.identity }).status).toBe('unknown');
-    expect(attribute(5, { ...own, identity: 'example-frontend-dev' }).status).toBe(
-      'unknown',
-    );
-  });
-
   test('two repositories claiming one unit are a conflict, not the first of them', async () => {
     const stateRoot = await temporaryRoot();
     for (const repositoryId of ['example/one', 'example/two'])

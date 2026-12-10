@@ -1,7 +1,6 @@
 import { describe, expect, test } from 'bun:test';
-import { chmod, mkdir, rm, writeFile } from 'node:fs/promises';
+import { mkdir, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { defineReleaseDeployConfig } from '../src/contract/deploy-config.ts';
 import { STAGE_OUTPUT_MAX_BYTES } from '../src/engine/command.ts';
 import { ActiveReleaseControlSchema } from '../src/engine/control.ts';
@@ -30,16 +29,21 @@ import {
 } from './failed-release-inspection-helpers.ts';
 import { createLoopbackDeployFixture } from './fixtures/loopback-host.ts';
 
-const tempRoot = temporaryRoots();
-
-describe('4-fact superseded deployment inspection (local and remote SSH projection)', () => {
-  test('agrees between local disk and remote SSH projection across every verdict and precedence edge', async () => {
+describe('4-fact superseded deployment inspection (local and the node it asks)', () => {
+  test('agrees between local disk and the node answering apps deployment-superseded across every verdict and precedence edge', async () => {
     const host = await createLoopbackDeployFixture();
+    /*
+     * The node answers from the root it holds for the deployment and the registry it publishes
+     * into there; each case starts that layout again, so local and remote read the same files.
+     */
     const freshLayout = async () => {
-      const root = await tempRoot('superseded-state-');
-      const runtimeRoot = path.join(root, 'runtime');
-      const registryFile = path.join(root, 'product-release-registry.json');
-      await mkdir(runtimeRoot, { recursive: true });
+      const runtimeRoot = host.runtimeRoot;
+      const registryFile = path.join(
+        runtimeRoot,
+        'state/runtime/product-release-registry.json',
+      );
+      await rm(runtimeRoot, { recursive: true, force: true });
+      await mkdir(path.dirname(registryFile), { recursive: true });
       await initializeProductReleaseRegistry(registryFile);
       return { runtimeRoot, registryFile };
     };
@@ -53,7 +57,9 @@ describe('4-fact superseded deployment inspection (local and remote SSH projecti
       const local = await inspectLocalSupersededVersion(target);
       const remote = await inspectRemoteSupersededVersion({
         config: host.config,
-        ...target,
+        unitId: target.unitId,
+        version,
+        sha,
         ssh: host.executables.ssh,
       });
       expect(remote.status).toBe(local.status);
@@ -360,7 +366,7 @@ describe('4-fact superseded deployment inspection (local and remote SSH projecti
       expect(actionsState.status).toBe('unknown');
     }
 
-    /* 12. Omitted project.runtimeRoot: local falls back fail-closed when unassigned; direct resolves via bindRemoteDeploymentRuntime. */
+    /* 12. Omitted project.runtimeRoot: local falls back fail-closed when unassigned; the node answers from the root it holds. */
     {
       const { runtimeRoot, registryFile } = await freshLayout();
       await writeAttemptFile(runtimeRoot, `${SHA_A}-0001.json`, sampleAttempt());
@@ -400,19 +406,7 @@ describe('4-fact superseded deployment inspection (local and remote SSH projecti
       });
       expect(localUnassigned.status).toBe('unknown');
 
-      const appsBin = path.join(path.dirname(host.executables.ssh), 'apps');
-      const rootAnswer = JSON.stringify({
-        schema: 'deployment-root-read/v1',
-        identity: {
-          schemaVersion: 1,
-          projectId: host.config.project.id,
-          deploymentId: 'primary',
-          environment: 'production',
-        },
-        runtimeRoot,
-      });
-      await writeFile(appsBin, `#!/usr/bin/env bash\necho '${rootAnswer}'\n`);
-      await chmod(appsBin, 0o755);
+      /* The node resolves the root itself: nothing of it travels from the release machine. */
       const remoteResolved = await inspectSupersededProductVersion({
         config: omittedRootConfig,
         mode: 'direct',
@@ -423,19 +417,16 @@ describe('4-fact superseded deployment inspection (local and remote SSH projecti
       });
       expect(remoteResolved).toEqual({ status: 'failed-unserved' });
 
-      /* Negative control: remote apps deployment-root fails -> fail-closed unknown. */
-      await writeFile(appsBin, '#!/usr/bin/env bash\nexit 1\n');
-      await chmod(appsBin, 0o755);
-      const remoteUnassigned = await inspectSupersededProductVersion({
+      /* Negative control: a node that does not answer leaves the version unknown. */
+      const unanswered = await inspectSupersededProductVersion({
         config: omittedRootConfig,
         mode: 'direct',
         unitId: 'fixture-app',
         version: '2026.12.03.1',
         sha: SHA_A,
-        ssh: host.executables.ssh,
+        ssh: '/bin/false',
       });
-      expect(remoteUnassigned.status).toBe('unknown');
-      await rm(appsBin, { force: true });
+      expect(unanswered.status).toBe('unknown');
     }
   }, 180_000);
 });

@@ -1,6 +1,6 @@
-import { defineReleaseProject } from '../src/contract/project.ts';
 import type { ProductionRuntimeManifestDeclaration } from '../src/contract/runtime-manifest.ts';
 import { ReleaseOptionsSchema } from '../src/engine/options-schema.ts';
+import { boundReleaseProject } from './fixtures/bound-release-project.ts';
 import { createReleaseFixture } from './project-fixture.ts';
 
 const productionPolicy: ProductionRuntimeManifestDeclaration['policy'] = {
@@ -23,13 +23,34 @@ export async function manifestReleaseFixture(
   probeVerify: () => Promise<void> = async () => {},
 ) {
   const fixture = await createReleaseFixture();
-  const project = defineReleaseProject({
+  const project = boundReleaseProject({
     ...fixture.project,
     processSupervisor: {
       ...fixture.project.processSupervisor,
       runtimeBindings: {
         kind: 'systemd',
-        processes: { 'fixture-api': { unit: 'fixture-maintenance.service' } },
+        processes: { 'fixture-api': { unit: 'fixture-api.service' } },
+        schedules: {
+          'fixture-maintenance': {
+            unit: 'fixture-maintenance.service',
+            launcher: '/usr/local/bin/bun',
+            launcherArgs: [],
+            entrypoint: 'build-output',
+            args: [],
+            cwd: '.',
+            user: 'app',
+            group: 'app',
+            memoryMb: 128,
+            cpuPercent: 20,
+            nodeSockets: [],
+            nodeDirectories: [],
+            run: {
+              schedule: { calendar: 'daily', catchUp: true },
+              timeoutMs: 60_000,
+              verify: 'none',
+            },
+          },
+        },
       } satisfies NonNullable<
         (typeof fixture.project.processSupervisor)['runtimeBindings']
       >,
@@ -53,9 +74,9 @@ export async function manifestReleaseFixture(
       policy: productionPolicy,
       targets: [
         {
-          kind: 'pm2',
+          kind: 'systemd',
           id: 'api',
-          processName: 'fixture-api',
+          unit: 'fixture-api.service',
           lifecycle: 'continuous',
           criticality: 'critical',
           probes: ['health'],
@@ -69,6 +90,7 @@ export async function manifestReleaseFixture(
           criticality: 'non-critical',
           probes: ['health'],
           resourceBudget: { memoryMb: 128, cpuPercent: 20 },
+          operator: { app: 'fixture', process: 'fixture-maintenance' },
         },
         {
           kind: 'docker',

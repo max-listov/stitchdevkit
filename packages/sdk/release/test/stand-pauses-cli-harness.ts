@@ -1,10 +1,8 @@
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
-import {
-  type Pm2Control,
-  RELEASE_MEMORY_PAUSES,
-} from '../src/node/memory/stand-pause.ts';
+import { RELEASE_MEMORY_PAUSES } from '../src/node/memory/stand-pause.ts';
+import type { SystemdStandControl } from '../src/node/memory/systemd-stand-control.ts';
 import type { ReleaseMemory } from '../src/node/policy/release-memory-contract.ts';
 import { restoreSealedFixtureDirectories } from './fixtures/sealed-fixture.ts';
 
@@ -12,35 +10,37 @@ const tempRoot = temporaryRoots({ beforeRemoval: restoreSealedFixtureDirectories
 
 export const POLICY: ReleaseMemory = {
   schema: 'release-memory/v1',
-  pausePm2: [
-    { name: 'dev-frontend', reason: 'dev server holds 3 GiB' },
-    { name: 'dev-backend', reason: 'dev API holds 1 GiB' },
+  pauseSystemd: [
+    { unit: 'dev-frontend.service', reason: 'dev server holds 3 GiB' },
+    { unit: 'dev-backend.service', reason: 'dev API holds 1 GiB' },
   ],
 };
 
-export function memoryPm2(initialOnline: readonly string[]): {
-  pm2: Pm2Control;
+export function memorySystemd(initialOnline: readonly string[]): {
+  systemd: SystemdStandControl;
   calls: string[];
   online: Set<string>;
 } {
   const online = new Set(initialOnline);
-  const held = ['dev-frontend', 'dev-backend'];
+  const held = ['dev-frontend.service', 'dev-backend.service'];
   const calls: string[] = [];
   return {
     calls,
     online,
-    pm2: {
-      online: async (names) => names.filter((name) => online.has(name)),
+    systemd: {
+      online: async (units) => units.filter((unit) => online.has(unit)),
       fallen: async () => [],
-      held: async () => held,
-      stop: async (names) => {
-        calls.push(`stop:${names.join(',')}`);
-        for (const name of names) online.delete(name);
+      held: async (units) =>
+        units === undefined ? held : units.filter((unit) => held.includes(unit)),
+      stop: async (units) => {
+        calls.push(`stop:${units.join(',')}`);
+        for (const unit of units) online.delete(unit);
       },
-      start: async (names) => {
-        calls.push(`start:${names.join(',')}`);
-        for (const name of names) online.add(name);
+      start: async (units) => {
+        calls.push(`start:${units.join(',')}`);
+        for (const unit of units) online.add(unit);
       },
+      sliceServices: async () => [],
     },
   };
 }

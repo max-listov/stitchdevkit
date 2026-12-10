@@ -12,7 +12,7 @@ import { expectedEnvironment, observeAll } from './systemd-observation.ts';
 import type { SystemdRuntime } from './systemd-runtime.ts';
 
 /** The binding the previous release wrote, as it has to be written back. */
-async function previousBinding(
+export async function previousBinding(
   context: ReleaseProcessContext,
   name: string,
   previous: NonNullable<ReleaseProcessActivationInput['before'][string]>,

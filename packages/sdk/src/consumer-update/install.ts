@@ -1,10 +1,10 @@
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
+import { resolveConsumerGateDeclaration } from '../accountability/default-gate.ts';
 import {
   CONSUMER_GATE_DECLARATION_PATH,
   CONSUMER_RECEIPT_PATH,
-  ConsumerGateDeclarationSchema,
   ConsumerReceiptSchema,
   DEVKIT_ARCHIVE_DIRECTORY,
   DEVKIT_TREE_IGNORED,
@@ -95,11 +95,20 @@ export async function gateDeclarationCommand(
   return command(declared.length > 0 ? declared.join(',') : '<script>[,<script>…]');
 }
 
-/** What a first installation without a gate declaration says: why, and the command that writes it. */
+/**
+ * What a first installation says when it has no gates to be verified by: no declaration, and a
+ * `package.json` that gives no default gate either (why, as the resolution says it), and the command
+ * that writes a declaration.
+ */
 export async function missingGateDeclarationMessage(
   consumerRoot: string,
 ): Promise<string> {
-  return `consumer-install-gate-declaration-missing: ${path.join(consumerRoot, CONSUMER_GATE_DECLARATION_PATH)} is absent; a first installation is verified by the gates the repository declares there. Write it, then install again: ${await gateDeclarationCommand(consumerRoot)}`;
+  const resolved = await resolveConsumerGateDeclaration(consumerRoot);
+  const why =
+    resolved.status === 'missing-default-requirements'
+      ? resolved.reason
+      : `${CONSUMER_GATE_DECLARATION_PATH} is absent`;
+  return `consumer-install-gate-declaration-missing: ${why}. A first installation is verified by the repository's gates: add the scripts, or write ${path.join(consumerRoot, CONSUMER_GATE_DECLARATION_PATH)}, then install again: ${await gateDeclarationCommand(consumerRoot)}`;
 }
 
 /** What a first installation with a gate declaration this DevKit cannot read says: where, and how to repair it. */
@@ -107,12 +116,20 @@ export function invalidGateDeclarationMessage(consumerRoot: string): string {
   return `consumer-install-gate-declaration-invalid: ${path.join(consumerRoot, CONSUMER_GATE_DECLARATION_PATH)} is not a gate declaration (schemaVersion 1, commands of the form \`bun run <script>\`); correct it, or remove it and write it with \`devkit gate-declaration\`, then install again`;
 }
 
-/** The gate declaration a first installation is verified by, as text, or the refusal naming it. */
-async function consumerGateDeclarationText(consumerRoot: string): Promise<string> {
-  const gate = path.join(consumerRoot, CONSUMER_GATE_DECLARATION_PATH);
-  const text = await readBoundedRegularFileOrNull(gate, 1_048_576);
-  if (text === null) throw new Error(await missingGateDeclarationMessage(consumerRoot));
-  return text;
+/**
+ * Refuses a first installation that has no gates to be verified by. The gates are the ones
+ * `devkit-verify --gate` runs: `.devkit/gate.json` when the repository declares it, else the
+ * default gate of its `package.json` scripts (`resolveConsumerGateDeclaration`), so a repository
+ * with `check` and `test` installs without writing a declaration.
+ */
+async function assertConsumerGates(consumerRoot: string): Promise<void> {
+  const resolved = await resolveConsumerGateDeclaration(consumerRoot);
+  if (resolved.status === 'ok') return;
+  if (resolved.status === 'missing-default-requirements')
+    throw new Error(await missingGateDeclarationMessage(consumerRoot));
+  throw new Error(`${invalidGateDeclarationMessage(consumerRoot)} (${resolved.reason})`, {
+    cause: resolved.cause,
+  });
 }
 
 /** First installation uses explicit ownership, never a fabricated previous receipt. */
@@ -150,9 +167,7 @@ export async function createConsumerInstallPlan(input: {
     await assertConsumerPath(consumerRoot, file, 'install path');
   if (await fileSha256OrNull(receiptPath))
     throw new Error('Consumer already has a receipt; use update');
-  ConsumerGateDeclarationSchema.parse(
-    JSON.parse(await consumerGateDeclarationText(consumerRoot)),
-  );
+  await assertConsumerGates(consumerRoot);
   const names = [...new Set(declaration.packages.map((entry) => entry.name))].sort();
   if (names.join(',') !== DEVKIT_PACKAGE_NAME)
     throw new Error('Install must declare all suite packages');
@@ -161,7 +176,8 @@ export async function createConsumerInstallPlan(input: {
   const receiptPackageFiles = new Set<string>();
   const preconditions: Record<string, string | null> = {
     [receiptPath]: null,
-    [gate]: await fileSha256(gate),
+    /* A gate derived from package.json stays derived: the install requires the file still absent. */
+    [gate]: await fileSha256OrNull(gate),
   };
   const topology = await resolveConsumerInstallRoots(
     consumerRoot,

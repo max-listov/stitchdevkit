@@ -3,7 +3,10 @@ import { mkdir, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises
 import path from 'node:path';
 import { z } from 'zod';
 import { sha256Hex } from './canonical-json.ts';
-import { COMPILER_SLOT_WAIT_LIMIT_MS } from './compiler-admission.ts';
+import {
+  COMPILER_SLOT_WAIT_LIMIT_MS,
+  watchCompilerPlaces,
+} from './compiler-admission.ts';
 import {
   copyLibraryTree,
   inLibraryBatches,
@@ -159,7 +162,10 @@ async function keepPreparedLibrary(
   await publishByRename(preparing, kept);
 }
 
-/** A preparation waits for a compiler slot and compiles at most once: slot wait plus emit bound and the rest. */
+/**
+ * A preparation waits for a compiler slot and compiles at most once: slot wait plus emit bound and
+ * the rest, counted while the run's compiler places stand still when it names them.
+ */
 const PREPARED_HOLD_LIMIT_MS = COMPILER_SLOT_WAIT_LIMIT_MS + 240_000;
 
 /**
@@ -180,9 +186,10 @@ export async function prepareLibraryOnce(input: {
     reuse: () => restorePreparedLibrary(kept, input.staged),
     build: async () => keepPreparedLibrary(kept, input.staged, await input.prepare()),
     holdLimitMs: PREPARED_HOLD_LIMIT_MS,
+    stillForMs: watchCompilerPlaces(),
     expired: (holder) =>
       new Error(
-        `library-prepared-hold-expired: ${kept}.hold is held by ${holder ?? 'a process that named no pid'} for more than ${PREPARED_HOLD_LIMIT_MS / 1000} s and its preparation was never published`,
+        `library-prepared-hold-expired: ${kept}.hold is held by ${holder ?? 'a process that named no pid'} for more than ${PREPARED_HOLD_LIMIT_MS / 1000} s, with the run's compiler places standing still that long when it names them, and its preparation was never published`,
       ),
   });
 }

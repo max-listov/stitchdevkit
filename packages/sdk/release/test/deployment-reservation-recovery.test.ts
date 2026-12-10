@@ -17,11 +17,9 @@ import { readState } from '../src/node/observation/release-state.ts';
 import { withNodeStateLock } from '../src/node/state-lock.ts';
 import { portNativeFixture } from './port-native-fixture.ts';
 import { reservationRecoveryArgs, runPortNative } from './port-native-runner.ts';
-import { preparePm2Readback } from './port-pm2-fixture.ts';
 
 test('native recovery corrects both ports atomically and retries without runtime or original evidence changes', async () => {
   const f = await portNativeFixture();
-  const readback = await preparePm2Readback(f);
   await writeFileExactMode(f.environmentFile, 'NODE_ENV=production\n', { mode: 0o600 });
   const paths = [
     path.join(f.runtimeRoot, 'releases', f.sha, '.release.json'),
@@ -29,7 +27,6 @@ test('native recovery corrects both ports atomically and retries without runtime
     f.environmentFile,
     f.config.snapshotsFile,
     f.config.eventsFile,
-    readback.file,
   ];
   const before = await Promise.all(paths.map((p) => readFile(p, 'utf8')));
   const first = await runPortNative(f, reservationRecoveryArgs(f));
@@ -196,7 +193,7 @@ test('an unproven interrupted commit refuses after non-cooperative registry drif
   ).toBe('prepared');
 }, 120_000);
 
-test('native prewarm retry refuses the bad reservation then succeeds after correction', async () => {
+test('native prewarm after correction keeps the ports the serving release was sealed with', async () => {
   const f = await portNativeFixture();
   const args = [
     'prewarm',
@@ -213,10 +210,12 @@ test('native prewarm retry refuses the bad reservation then succeeds after corre
     '--transport-run-id',
     'port-native',
   ];
-  const refused = await runPortNative(f, args);
-  expect(refused.code).toBe(1);
-  expect(refused.stderr).toContain('node-binding-declared-port-unavailable');
-  expect(await readFile(f.file, 'utf8')).toBe(f.bytes);
+  /* Before the correction the registry names 41000/41001; nothing in the repository disagrees with it. */
+  expect(
+    (await readDeploymentReservations(f.stateRoot)).reservations
+      .map((e) => e.port)
+      .sort(),
+  ).toEqual([41_000, 41_001]);
   await f.recover();
   const retry = await runPortNative(f, args);
   expect(retry.code).toBe(0);
@@ -227,7 +226,7 @@ test('native prewarm retry refuses the bad reservation then succeeds after corre
   ).toEqual([3065, 3066]);
 }, 120_000);
 
-test('fresh native source-bundle prewarm imports both declared ports before any allocation', async () => {
+test('fresh native source-bundle prewarm is issued both ports from the node range before it builds', async () => {
   const f = await portNativeFixture();
   await writeFile(path.join(f.publisherRoot, 'next'), 'new source');
   await git(f.publisherRoot, 'add', 'next');
@@ -263,8 +262,8 @@ test('fresh native source-bundle prewarm imports both declared ports before any 
       port: e.port,
     })),
   ).toEqual([
-    { variable: 'PORT', port: 3065 },
-    { variable: 'API_PORT', port: 3066 },
+    { variable: 'API_PORT', port: 41_000 },
+    { variable: 'PORT', port: 41_001 },
   ]);
   expect(run.stdout.match(/→ git fetch --atomic/g)?.length).toBe(1);
   const bootstrap = await runPortNative(f, [

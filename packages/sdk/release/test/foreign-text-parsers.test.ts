@@ -10,7 +10,6 @@ import {
   formatNpmCommandOutput,
   parseNpmInstallFailure,
 } from '../src/foreign-text/npm.ts';
-import { parsePm2DeleteFailure } from '../src/foreign-text/pm2.ts';
 import { parseSshFailure } from '../src/foreign-text/ssh.ts';
 import {
   parseProperties,
@@ -64,27 +63,6 @@ describe('ssh', () => {
     expect(
       parseSshFailure('Permission denied (publickey).\nNo such file or directory'),
     ).toBe('authentication');
-  });
-});
-
-describe('pm2', () => {
-  test('an unknown process or namespace is already stopped', () => {
-    expect(
-      parsePm2DeleteFailure('[PM2][ERROR] Process or Namespace service-a not found'),
-    ).toBe('process-unknown');
-    expect(parsePm2DeleteFailure("[PM2][ERROR] Process 4 doesn't exist")).toBe(
-      'process-unknown',
-    );
-  });
-
-  test('a real refusal is not mistaken for an unknown process', () => {
-    for (const text of [
-      '',
-      '[PM2][ERROR] Permission denied, to give access to current user, add it to pm2 group',
-      '[PM2][ERROR] Error: connect ECONNREFUSED /var/lib/pm2/rpc.sock',
-      'Error: spawn pm2 ENOENT',
-    ])
-      expect(parsePm2DeleteFailure(text)).toBeNull();
   });
 });
 
@@ -146,6 +124,8 @@ describe('gh', () => {
       'invalid argument "abc" for "--limit"',
       'Get "https://api.github.com/": tls: failed to verify certificate: x509: certificate signed by unknown authority',
       'Get "https://invalid.example/": dial tcp: lookup invalid.example: no such host',
+      /* What `gh` 2.106.1 prints for a name that does not exist under `GH_DEBUG`; without it only the first and last lines. */
+      'error connecting to no-such-host.invalid\nlookup no-such-host.invalid on 127.0.0.53:53: no such host\ncheck your internet connection or https://githubstatus.com',
       'EOF',
       'job timed out after 30 minutes',
       'gh: Bad credentials (HTTP 401)',

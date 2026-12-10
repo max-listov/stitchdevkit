@@ -1,7 +1,6 @@
 import { beforeAll, describe, expect, test } from 'bun:test';
 import { mkdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
-import { predecessorPartitions } from '../packages/sdk/release/test/fixtures/pm2-predecessor-cases.ts';
 import { bindInstalledTestImports } from '../scripts/installed-test-imports.ts';
 import {
   adaptLaneFile,
@@ -85,35 +84,6 @@ describe('replaceFound', () => {
 });
 
 describe('the lane description matches the test directories', () => {
-  test('every native predecessor case is declared and installed exactly once', async () => {
-    const outer = RELEASE_LANE_TESTS.filter((name) =>
-      name.startsWith('pm2-predecessor-replacement'),
-    );
-    const registered: string[] = [];
-    for (const name of outer) {
-      const text = await readFile(
-        path.join(source, 'packages/sdk/release/test', name),
-        'utf8',
-      );
-      const matches = [...text.matchAll(/testPredecessorPartition\(\s*'([^']+)'\s*\)/g)];
-      expect(matches, name).toHaveLength(1);
-      const key = matches[0]?.[1];
-      if (key === undefined) throw new Error(`Missing exact native case: ${name}`);
-      registered.push(key);
-    }
-    expect(registered.sort()).toEqual(Object.keys(predecessorPartitions).sort());
-    const fixture = await readFile(
-      path.join(
-        source,
-        'packages/sdk/release/test/fixtures/pm2-predecessor-replacement.fixture.ts',
-      ),
-      'utf8',
-    );
-    const defined = [...fixture.matchAll(/registerCase\(\s*'([^']+)'/g)].map(
-      (match) => match[1],
-    );
-    expect(defined.sort()).toEqual(Object.keys(predecessorPartitions).sort());
-  });
   const packages = [
     { directory: 'packages/sdk/test', names: CORE_LANE_TESTS },
     { directory: 'packages/sdk/release/test', names: RELEASE_LANE_TESTS },
@@ -186,10 +156,7 @@ test('the installed tests point at the archives and carry their fixtures', async
     `from '${path.join(installed.installedRelease, 'src/host-apps/install.js')}'`,
   );
   expect(install).not.toContain("from '../../src/package-root'");
-  const failure = await readFile(
-    path.join(consumer, 'host-apps-pm2-observation-failure.test.ts'),
-    'utf8',
-  );
+  const failure = await readFile(path.join(consumer, 'actions-watcher.test.ts'), 'utf8');
   expect(failure).toContain(
     `from '${path.join(installed.installedDevkit, 'src/command-error.js')}'`,
   );
@@ -197,11 +164,11 @@ test('the installed tests point at the archives and carry their fixtures', async
     path.join(installed.installedRelease, 'src/command-error.js'),
   );
   const snapshotFixture = await readFile(
-    path.join(consumer, 'fixtures/host-apps-pm2-installed-snapshot.ts'),
+    path.join(consumer, 'fixtures/resident-held-read.ts'),
     'utf8',
   );
   expect(snapshotFixture).toContain(
-    `from '${path.join(installed.installedRelease, 'src/host-apps/runtime.js')}'`,
+    `from '${path.join(installed.installedRelease, 'src/host-apps/profile.js')}'`,
   );
   const native = await readFile(
     path.join(consumer, CORE_TESTS_DIRECTORY, 'consumer-owner-native.test.ts'),
@@ -371,8 +338,8 @@ describe('the lane starts its longest files first', () => {
     const suite: Record<string, number> = JSON.parse(
       await readFile(path.join(source, 'test/test-timings.json'), 'utf8'),
     ).files;
-    const proof = 'maintenance-pm2-native.test.ts';
+    const proof = 'resident-consumer-filesystem.test.ts';
     expect(suite[`packages/sdk/release/test/${proof}`]).toBeLessThan(1_000);
-    expect(recorded[proof]).toBeGreaterThan(30_000);
+    expect(recorded[proof]).toBeGreaterThan(2_000);
   });
 });

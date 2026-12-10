@@ -17,7 +17,7 @@ const tempRoot = temporaryRoots();
 function makeGithubHostProfile(stateRoot: string): HostAppsProfile {
   return {
     schema: 'host-apps-profile/v1',
-    mode: 'pm2',
+    mode: 'systemd',
     nodeId: 'test-node',
     environment: 'development',
     stateRoot,
@@ -450,7 +450,7 @@ describe('devkit consumer-update on github-releases machines without origin-prof
       }),
       readProfile: async () => ({
         schema: 'host-apps-profile/v1',
-        mode: 'pm2',
+        mode: 'systemd',
         nodeId: 'test-node',
         environment: 'development',
         stateRoot,

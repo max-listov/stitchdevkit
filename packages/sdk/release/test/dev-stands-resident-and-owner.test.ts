@@ -1,14 +1,12 @@
 import { describe, expect, test } from 'bun:test';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, writeFile } from 'node:fs/promises';
 import { request as httpRequest } from 'node:http';
 import path from 'node:path';
 import { LOCAL_API_VERSION } from '@stitchwire/client/contracts';
-import {
-  spawnUnderTest,
-  stopProcessGroup,
-} from '../../../../test/fixtures/run-process.ts';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { until } from '../../../../test/fixtures/until.ts';
+import { defineDevStand } from '../src/dev-stand/contract.ts';
+import { renderDevStandPlan } from '../src/dev-stand/render.ts';
 import { runNodeMulticall } from '../src/node/commands/multicall-cli.ts';
 import { runNodeDevStandCli } from '../src/node/dev-stands/cli.ts';
 import { parkDevStand } from '../src/node/dev-stands/park-wake.ts';
@@ -26,7 +24,6 @@ import {
   RUNTIME_OWNER_SERVICE,
 } from '../src/runtime/owner/owner-policy.ts';
 import { createRuntimeOwnerWireClient } from '../src/runtime/wire/owner-wire-client.ts';
-import { writeRecordedPidfile } from './fixtures/recorded-pidfile-role.ts';
 
 const tempRoot = temporaryRoots();
 
@@ -77,10 +74,11 @@ describe('dev stands resident read API and runtime-owner pin/unpin command', () 
     const root = await tempRoot('dev-stands-resident-');
     const etcDir = path.join(root, 'etc');
     const stateRoot = path.join(root, 'state');
+    const unitDir = path.join(root, 'systemd-units');
     const projectRoot = path.join(root, 'demo-stand');
-    const pidFile = path.join(root, 'web.pid');
     await mkdir(etcDir, { recursive: true });
     await mkdir(stateRoot, { recursive: true });
+    await mkdir(unitDir, { recursive: true });
     await mkdir(path.join(projectRoot, 'src'), { recursive: true });
     await mkdir(path.join(projectRoot, 'node_modules/pkg'), { recursive: true });
     await writeFile(path.join(projectRoot, 'src/index.ts'), 'export const v = 1;\n');
@@ -88,6 +86,41 @@ describe('dev stands resident read API and runtime-owner pin/unpin command', () 
       path.join(projectRoot, 'node_modules/pkg/file.bin'),
       'x'.repeat(4096),
     );
+
+    const renderedPlan = renderDevStandPlan({
+      declaration: defineDevStand({
+        id: 'demo-stand.v2_dev',
+        roles: [
+          {
+            id: 'web',
+            command: { executable: 'bun', args: ['src/index.ts'] },
+            memoryPause: { mode: 'pausable', reason: 'resident test' },
+          },
+        ],
+      }),
+      repoRoot: projectRoot,
+      user: 'devuser',
+      group: 'devgroup',
+      resolvedExecutables: { web: process.execPath },
+    });
+    const renderedUnit = renderedPlan.units[0];
+    if (!renderedUnit) throw new Error('expected rendered unit');
+    await writeFile(path.join(unitDir, renderedUnit.unit), renderedUnit.contents);
+
+    const fakeSystemctl = path.join(root, 'fake-systemctl');
+    await writeFile(
+      fakeSystemctl,
+      [
+        '#!/usr/bin/env bun',
+        'const [cmd, unit] = Bun.argv.slice(2);',
+        `if (cmd === 'show' && unit === ${JSON.stringify(renderedUnit.unit)}) {`,
+        '  console.log("LoadState=loaded\\nActiveState=active\\nMainPID=4242\\nTasksCurrent=1");',
+        '  process.exit(0);',
+        '}',
+        'process.exit(1);',
+      ].join('\n'),
+    );
+    await chmod(fakeSystemctl, 0o755);
 
     const profileFile = path.join(etcDir, 'apps-profile.json');
     const policyFile = path.join(etcDir, 'dev-stands.json');
@@ -138,24 +171,10 @@ describe('dev stands resident read API and runtime-owner pin/unpin command', () 
             projectRoot,
             permanent: false,
             recoverablePaths: ['node_modules'],
-            roles: [
-              {
-                kind: 'pidfile',
-                id: 'web',
-                pidFile,
-                startArgv: ['true'],
-              },
-            ],
           },
         ],
       })}\n`,
     );
-
-    const roleChild = spawnUnderTest(
-      [process.execPath, '-e', 'setInterval(() => {}, 1000);'],
-      { cwd: root },
-    );
-    await writeRecordedPidfile(pidFile, roleChild.pid);
 
     // No manually injected runtimeOwner: exercises real node-read-service -> createInstalledRuntimeOwner wiring.
     const service = await startResidentNodeReadService({
@@ -163,6 +182,8 @@ describe('dev stands resident read API and runtime-owner pin/unpin command', () 
       socketPath: path.join(root, 'node-read.sock'),
       httpSocketPath: path.join(root, 'node-http.sock'),
       runtimeOwnerSocketPath: path.join(root, 'runtime-owner.sock'),
+      devStandSystemdUnitDir: unitDir,
+      devStandRoleOptions: { systemctlCommand: fakeSystemctl },
     });
 
     try {
@@ -212,10 +233,10 @@ describe('dev stands resident read API and runtime-owner pin/unpin command', () 
       expect(strictResp.result.stands[0]?.roles).toEqual([
         {
           id: 'web',
-          kind: 'pidfile',
+          kind: 'systemd',
           status: 'running',
-          pid: roleChild.pid,
-          unit: null,
+          pid: 4242,
+          unit: renderedUnit.unit,
           processName: null,
         },
       ]);
@@ -443,7 +464,6 @@ describe('dev stands resident read API and runtime-owner pin/unpin command', () 
       expect(helpLines.join('')).toContain('usage: node-dev-stand');
     } finally {
       await service.close();
-      await stopProcessGroup(roleChild);
     }
   });
 

@@ -3,9 +3,9 @@ import { inspectNextjsRuntimePolicy } from '../../../src/nextjs-runtime-policy.t
 import { inspectAvailabilityMeasurementPolicy } from '../../../src/release-availability-policy.ts';
 import type { ReleaseDeployConfig } from '../contract/deploy-config.ts';
 import { resolveReleaseObservationIdentity } from '../contract/observation.ts';
+import type { RepositoryReleaseProject } from '../contract/project.ts';
 import { assertReleasePlacementComplete } from '../contract/project.ts';
-import { PM2_DEFAULT_STOP_TIMEOUT_MS } from '../contract/stop-timeout.ts';
-import { declaredNodePortsByVariable } from '../deployment/placement.ts';
+import { assertPlacedSitesReadPorts } from '../deployment/placement.ts';
 import {
   runStageCommand,
   STAGE_OUTPUT_MAX_BYTES,
@@ -34,8 +34,10 @@ import { boundReleaseRunnerProgram } from './release-runner-program.ts';
 export async function runPreDeployChecks(
   config: Pick<
     ReleaseDeployConfig,
-    'project' | 'projectRoot' | 'runnerEntrypoint' | 'generatedRunner'
-  >,
+    'projectRoot' | 'runnerEntrypoint' | 'generatedRunner'
+  > & {
+    project: RepositoryReleaseProject;
+  },
   announce: (line: string) => void = (line) => console.log(line),
 ): Promise<void> {
   announce(
@@ -44,11 +46,11 @@ export async function runPreDeployChecks(
   if (config.project.runtimeManifest) {
     const passport = readReleasePassportFacts(config.projectRoot);
     assertReleasePlacementComplete({ project: config.project, ...passport });
-    announce('✓ the passport declares every port and route, or why there is none');
-    /* Every placed site names a role this release delivers its port to, as the node asks. */
+    announce('✓ the passport declares every route, or why there is none');
+    /* Every placed site names a role the node issues a port to. */
     const environment = resolveReleaseObservationIdentity(config.project)?.environment;
     if (environment !== undefined) {
-      declaredNodePortsByVariable({
+      assertPlacedSitesReadPorts({
         project: config.project,
         placements: passport.placements,
         environment,
@@ -104,18 +106,6 @@ export async function runPreDeployChecks(
       );
     }
   }
-  /*
-   * A process that declares no stop window is signalled and, 1.6 s later, killed: the supervisor's
-   * default says nothing about work the application drains on the signal, and a journal that reads
-   * the kill as an abnormal exit names no cause. The project that drains states its window; one that
-   * does not is told, and the release goes on, because only the project knows which it is.
-   */
-  if (config.project.processSupervisor.id === 'pm2')
-    for (const process of config.project.processes)
-      if (process.stopTimeoutMs === undefined)
-        announce(
-          `⚠ ${process.name} declares no stopTimeoutMs: PM2 kills it ${PM2_DEFAULT_STOP_TIMEOUT_MS} ms after the stop signal; declare the window it needs to drain`,
-        );
   const systemdBindings =
     config.project.processSupervisor.runtimeBindings?.kind === 'systemd'
       ? config.project.processSupervisor.runtimeBindings.processes
@@ -124,8 +114,12 @@ export async function runPreDeployChecks(
     supervisorId: config.project.processSupervisor.id,
     processes: config.project.processes.map((process) => {
       const boot = systemdBindings?.[process.name]?.boot;
-      const interpreter = process.interpreter ?? boot?.launcher;
-      const interpreterArgs = process.interpreterArgs ?? boot?.launcherArgs;
+      const interpreter =
+        process.interpreter ??
+        boot?.launcher ??
+        config.project.nodeRuntimeLauncher?.executable ??
+        (boot ? 'bun' : undefined);
+      const interpreterArgs = boot?.launcherArgs;
       const args = process.args ?? boot?.args;
       return {
         name: process.name,
@@ -137,9 +131,6 @@ export async function runPreDeployChecks(
         ...(args === undefined ? {} : { args: [...args] }),
         outputs: process.outputs,
         runtimeStatePaths: process.runtimeStatePaths,
-        ...(process.stopExitPolicy === undefined
-          ? {}
-          : { stopExitPolicy: process.stopExitPolicy }),
       };
     }),
   });
@@ -185,6 +176,7 @@ export async function runPreDeployChecks(
       ...(runner.files ? { files: runner.files, graphEntry: runner.graphRoot } : {}),
       root: scratch.root,
       entry: 'release-runner.js',
+      minify: true,
     });
     announce('✓ the release program packages as a deploy packages it');
   } finally {

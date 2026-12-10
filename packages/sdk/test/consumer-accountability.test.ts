@@ -28,7 +28,7 @@ import {
   formatRunProgressEnvironment,
   RUN_PROGRESS_ENVIRONMENT,
 } from '../src/run-progress-contract.ts';
-import { readRunProgressFiles } from '../src/run-progress-store.ts';
+import { readRunProgressFiles } from '../src/run-progress-files.ts';
 import { accountabilityConsumer } from './fixtures/accountability-consumer.ts';
 
 /** The arguments a reader takes for a fixture: where it is and the key its release verifies by. */

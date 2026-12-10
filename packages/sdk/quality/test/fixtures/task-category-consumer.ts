@@ -49,7 +49,7 @@ console.log('packed-browser-category-ok');
   await writeFile(file, original);
   const run = (...args: string[]) =>
     runProcess(
-      [process.execPath, 'node_modules/.bin/devkit-quality', 'backlog', '.', ...args],
+      [process.execPath, 'node_modules/.bin/devkit', 'quality', 'backlog', '.', ...args],
       consumer,
     );
   const refusal = await run();
@@ -76,7 +76,7 @@ console.log('packed-browser-category-ok');
   expect(required.stdout).toContain('priority is required of tasks by updated');
   expect(await readFile(file, 'utf8')).toBe(unclassified);
   const doctor = await runProcess(
-    [process.execPath, 'node_modules/.bin/devkit-doctor', '--backlogs', '.', '--json'],
+    [process.execPath, 'node_modules/.bin/devkit', 'doctor', '--backlogs', '.', '--json'],
     consumer,
   );
   expect(doctor.exitCode, doctor.stderr).toBe(0);
@@ -89,7 +89,8 @@ console.log('packed-browser-category-ok');
   const unavailable = await runProcess(
     [
       process.execPath,
-      'node_modules/.bin/devkit-doctor',
+      'node_modules/.bin/devkit',
+      'doctor',
       '--backlogs',
       'absent',
       '--json',

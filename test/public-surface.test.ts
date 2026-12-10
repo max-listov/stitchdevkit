@@ -4,18 +4,15 @@ import path from 'node:path';
 import { preservePrivateEvidence } from '../scripts/private-evidence-preserve.ts';
 import {
   applyPublicationExemptions,
-  CURRENT_PUBLICATION_PATHS,
   inspectPublicationPaths,
   inspectPublicationText,
-  isPublicationTextPath,
-  type PublicationPrivacyFinding,
+  inspectPublicationTree,
   privateShapes,
+  publicationTreeFiles,
   readTrackedPublicationBytes,
   readTrackedPublicationText,
   readTrackedPublicationTexts,
-  trackedPublicationFiles,
 } from '../scripts/publication-privacy.ts';
-import { inspectPublicationBytes } from '../scripts/publication-privacy-bytes.ts';
 import { auditPublicationReadiness } from '../scripts/publication-readiness-audit.ts';
 import { withPublishedDependencyBytes } from '../scripts/publication-upstream.ts';
 import { packSdkArtifact } from './fixtures/pack-sdk-artifact.ts';
@@ -95,7 +92,6 @@ describe('public surface', () => {
       path.join(root, 'docs/decisions/history.md'),
       'responsible: private session',
     );
-    expect(CURRENT_PUBLICATION_PATHS).toContain('docs');
     expect(await inspectPublicationPaths({ root, paths: ['docs'] })).toEqual([
       {
         file: 'docs/decisions/history.md',
@@ -143,9 +139,8 @@ describe('public surface', () => {
   test('the complete current-facing and package surface is structurally public-safe', async () => {
     const repositoryRoot = path.resolve(import.meta.dir, '..');
     expect(
-      await inspectPublicationPaths({
+      await inspectPublicationTree({
         root: repositoryRoot,
-        paths: CURRENT_PUBLICATION_PATHS,
         scope: 'working-tree',
         exemptions: SELF_EXEMPTIONS,
       }),
@@ -163,16 +158,12 @@ describe('public surface', () => {
    */
   test('the tracked surface carries no private fact either', async () => {
     const repositoryRoot = path.resolve(import.meta.dir, '..');
-    const files = await trackedPublicationFiles(
-      repositoryRoot,
-      CURRENT_PUBLICATION_PATHS,
-    );
+    const files = await publicationTreeFiles(repositoryRoot, 'tracked');
     expect(files.length).toBeGreaterThan(0);
-    const findings: PublicationPrivacyFinding[] = [];
     const blobs = await readTrackedPublicationBytes(repositoryRoot, files);
     /* One batch for every file, and what it reads for text files is what one blob read gives. */
     expect([...blobs.keys()]).toEqual(files);
-    const textFiles = files.filter(isPublicationTextPath);
+    const textFiles = files.filter((file) => !blobs.get(file)?.includes(0));
     for (const file of [
       textFiles[0],
       textFiles[Math.floor(textFiles.length / 2)],
@@ -182,20 +173,13 @@ describe('public surface', () => {
         expect(new TextDecoder().decode(blobs.get(file))).toBe(
           await readTrackedPublicationText(repositoryRoot, file),
         );
-    for (const [file, contents] of blobs)
-      findings.push(
-        ...inspectPublicationBytes(
-          file,
-          contents,
-          (text, context) =>
-            inspectPublicationText(file, text, {
-              scope: 'tracked',
-              httpUrlPathnames: context !== 'binary',
-            }),
-          isPublicationTextPath(file),
-        ),
-      );
-    expect(applyPublicationExemptions(findings, SELF_EXEMPTIONS)).toEqual([]);
+    expect(
+      await inspectPublicationTree({
+        root: repositoryRoot,
+        scope: 'tracked',
+        exemptions: SELF_EXEMPTIONS,
+      }),
+    ).toEqual([]);
   }, 120_000);
 
   test('recognises structural private facts without carrying a private-name denylist', () => {
@@ -322,7 +306,7 @@ describe('publication scopes and portable conventions', () => {
     });
     expect(workingTree).toEqual([]);
 
-    const tracked = await trackedPublicationFiles(root, ['docs']);
+    const tracked = await publicationTreeFiles(root, 'tracked');
     expect(tracked).toEqual(['docs/note.md']);
     const committed = await commandOutput(root, ['show', 'HEAD:docs/note.md']);
     expect(await readTrackedPublicationText(root, 'docs/note.md')).toBe(committed);

@@ -10,7 +10,7 @@ import {
   resolveRunProgressRoot,
   summarizeRunProgress,
 } from '../../../src/run-progress-contract.ts';
-import { readAllRunProgressHistory } from '../../../src/run-progress-store.ts';
+import { readAllRunProgressHistory } from '../../../src/run-progress-files.ts';
 import { UtcInstantSchema } from '../../../src/wire-primitives.ts';
 import {
   DEFAULT_PAUSE_HISTORY_WINDOW_MS,
@@ -410,7 +410,7 @@ export async function readNodeMemoryPauses(
   });
 }
 
-/** A stand whose newest pause history event is an unresolved `left-down` failure (excluding `left-pm2` and `left-systemd`). */
+/** A stand whose newest pause history event is an unresolved `left-down` failure (excluding `left-systemd`). */
 export interface UnresolvedLeftDownStand {
   name: string;
   endedAt: string;
@@ -423,9 +423,9 @@ export interface UnresolvedLeftDownStand {
 
 /**
  * Find stands whose most recent history entry is a return/recovery failure (`outcome: 'left-down'`,
- * excluding `detail: 'left-pm2'` and `detail: 'left-systemd'`). Any later `returned`,
- * `started-again`, or `started-externally` entry clears the stand. Expects `history` sorted
- * newest-first as returned by `readNodeMemoryPauses`.
+ * excluding `detail: 'left-systemd'`). Any later `returned`, `started-again`, or
+ * `started-externally` entry clears the stand. Expects `history` sorted newest-first as returned
+ * by `readNodeMemoryPauses`.
  */
 export function unresolvedLeftDownStands(
   history: readonly NodeMemoryPauseHistoryEntry[],
@@ -436,11 +436,7 @@ export function unresolvedLeftDownStands(
     for (const stand of entry.stands) {
       if (seen.has(stand.name)) continue;
       seen.add(stand.name);
-      if (
-        entry.outcome === 'left-down' &&
-        entry.detail !== 'left-pm2' &&
-        entry.detail !== 'left-systemd'
-      ) {
+      if (entry.outcome === 'left-down' && entry.detail !== 'left-systemd') {
         unrecovered.push({
           name: stand.name,
           endedAt: entry.endedAt,

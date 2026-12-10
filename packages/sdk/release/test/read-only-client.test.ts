@@ -339,17 +339,23 @@ describe('read-only client surface', () => {
       }).call(snapshotRequest);
     };
     for (const conditional of [false, true]) {
-      await expect(snapshot('host-apps-snapshot/v3', conditional)).resolves.toMatchObject(
+      /* v3 is current, and v2 — a resident before 0.310.0 — is read beside it for one release. */
+      for (const current of ['host-apps-snapshot/v3', 'host-apps-snapshot/v2'])
+        await expect(snapshot(current, conditional)).resolves.toMatchObject({
+          status: 'supported',
+          response: { status: 'ok', operation: 'host-apps-snapshot' },
+        });
+      await expect(snapshot('host-apps-snapshot/v4', conditional)).resolves.toMatchObject(
         {
           status: 'unsupported-domain-version',
           operation: 'host-apps-snapshot',
-          schema: 'host-apps-snapshot/v3',
+          schema: 'host-apps-snapshot/v4',
         },
       );
       for (const broken of [
         'host-apps-snapshot/v1',
-        'node-dev-stands-read/v3',
-        'host-apps-snapshot/v3 ',
+        'node-dev-stands-read/v4',
+        'host-apps-snapshot/v4 ',
       ]) {
         await expect(snapshot(broken, conditional)).resolves.toMatchObject({
           status: 'malformed',

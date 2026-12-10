@@ -28,6 +28,8 @@ import {
   assertNoUndeclaredSdkImports,
   findUndeclaredSdkImports,
 } from './application-imports.ts';
+import { runConsumerMechanicalMigrations } from './mechanical-migrations.ts';
+import type { ConsumerMechanicalMigration } from './mechanical-migrations-schema.ts';
 import { prepareConsumerMigration } from './migration-input.ts';
 import { assertConsumerPath } from './paths.ts';
 import {
@@ -62,9 +64,9 @@ export function consumerVerificationCommand(
 ): string {
   const verificationEntrypoint = path.relative(
     consumerRoot,
-    path.join(devkitBoundary(items), 'node_modules', '.bin', 'devkit-verify'),
+    path.join(devkitBoundary(items), 'node_modules', '.bin', 'devkit'),
   );
-  return `bun --no-install ${shellQuote(`./${verificationEntrypoint}`)} .`;
+  return `bun --no-install ${shellQuote(`./${verificationEntrypoint}`)} verify .`;
 }
 
 export async function createConsumerUpdatePlan(input: {
@@ -172,6 +174,25 @@ export async function createConsumerUpdatePlan(input: {
     packageContents,
     apply: input.align === true,
   });
+  const mechanicalMigrations: ConsumerMechanicalMigration[] = [];
+  if (passport !== null || vocabulary?.editable) {
+    const reasons: string[] = [];
+    if (passport !== null) reasons.push(`remove retired ${passport.removed}`);
+    if (vocabulary?.editable) reasons.push(`declare ${vocabulary.declared}`);
+    mechanicalMigrations.push({
+      id: 'align-passport',
+      status: 'planned',
+      files: [PASSPORT_FILE],
+      detail: reasons.join('; '),
+    });
+  }
+  mechanicalMigrations.push(
+    ...(await runConsumerMechanicalMigrations({
+      consumerRoot,
+      mode: 'dry-run',
+      includePassport: false,
+    })),
+  );
   const undeclared = await undeclaredSuiteDeclarations({
     consumerRoot,
     declared: new Set(
@@ -290,6 +311,7 @@ export async function createConsumerUpdatePlan(input: {
     alignment,
     passport,
     vocabulary,
+    mechanicalMigrations,
     items,
     packageContents: Object.fromEntries(packageContents),
     receiptContent: `${JSON.stringify(
@@ -340,6 +362,6 @@ export async function qualityPluginsCommandIn(
     },
   );
   return present
-    ? "bun --no-install './node_modules/.bin/devkit-quality' plugins .devkit/plugins"
+    ? "bun --no-install './node_modules/.bin/devkit' quality plugins .devkit/plugins"
     : null;
 }

@@ -1,12 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { chmod, mkdir, readFile, symlink, utimes, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import {
-  spawnUnderTest,
-  stopProcessGroup,
-} from '../../../../test/fixtures/run-process.ts';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
-import { until } from '../../../../test/fixtures/until.ts';
 import { runNodeDevStandCli } from '../src/node/dev-stands/cli.ts';
 import { DevStandError } from '../src/node/dev-stands/errors.ts';
 import {
@@ -24,7 +19,6 @@ import { readNodeDevStands } from '../src/node/dev-stands/read.ts';
 import { validateRecoverablePath } from '../src/node/dev-stands/recoverable-path-validation.ts';
 import { NodeCliUsageError } from '../src/node/release/cli-arguments.ts';
 import { admitRun } from '../src/run/admission.ts';
-import { recordPidfileInstance } from './fixtures/recorded-pidfile-role.ts';
 import { restoreSealedFixtureDirectories } from './fixtures/sealed-fixture.ts';
 
 const tempRoot = temporaryRoots({ beforeRemoval: restoreSealedFixtureDirectories });
@@ -350,10 +344,29 @@ describe('dev stands path safety and fail-closed guards', () => {
     expect(swept.actions[0]?.action).toBe('skipped-unknown');
   });
 
-  test('non-quiescent or unreadable role aborts park before deleting a single file', async () => {
+  test('non-quiescent or unloaded systemd role aborts park before deleting a single file', async () => {
     const root = await tempRoot('dev-stands-quiescence-');
     const projectRoot = path.join(root, 'demo-stand');
-    const pidFile = path.join(root, 'stubborn.pid');
+    const stateFile = path.join(root, 'unit-state.json');
+    const fakeSystemctl = path.join(root, 'fake-systemctl');
+    await writeFile(
+      fakeSystemctl,
+      [
+        '#!/usr/bin/env bun',
+        "import { readFileSync } from 'node:fs';",
+        `const stateFile = ${JSON.stringify(stateFile)};`,
+        'const state = JSON.parse(readFileSync(stateFile, "utf8"));',
+        'const [cmd] = Bun.argv.slice(2);',
+        'if (cmd === "show") {',
+        '  console.log("LoadState=" + state.loadState + "\\nActiveState=" + state.activeState + "\\nMainPID=" + state.mainPid + "\\nTasksCurrent=" + state.tasks);',
+        '  process.exit(0);',
+        '}',
+        'if (cmd === "stop") { process.exit(state.stopExitCode ?? 0); }',
+        'process.exit(1);',
+      ].join('\n'),
+    );
+    await chmod(fakeSystemctl, 0o755);
+
     const fixture = await createNodeFixture({
       projectRoot,
       policy: basePolicy(
@@ -362,81 +375,67 @@ describe('dev stands path safety and fail-closed guards', () => {
         {
           roles: [
             {
-              kind: 'pidfile',
+              kind: 'systemd',
               id: 'stubborn-worker',
-              pidFile,
-              startArgv: ['true'],
+              unit: 'demo-stubborn.service',
               stopTimeoutMs: 250,
-              forceKillOnTimeout: false,
             },
           ],
         },
       ),
     });
-    const readyFile = path.join(root, 'stubborn.ready');
-    const child = spawnUnderTest(
-      [
-        process.execPath,
-        '-e',
-        `const fs = require("node:fs"); process.on("SIGTERM", () => {}); fs.writeFileSync(${JSON.stringify(readyFile)}, "ready"); setInterval(() => {}, 1000);`,
-      ],
-      { cwd: root },
-    );
-    try {
-      await until(() => Bun.file(readyFile).exists());
-      await writeFile(pidFile, `${child.pid}\n`);
-      /* A living process nobody recorded is not the role: park refuses it and removes nothing. */
-      const unrecorded = await readNodeDevStands({ profileFile: fixture.profileFile });
-      expect(unrecorded.stands[0]?.roles[0]?.status).toBe('unknown');
-      await expect(
-        parkDevStand({ standId: 'demo-stand', profileFile: fixture.profileFile }),
-      ).rejects.toMatchObject({ code: 'role-stop-failed' });
-      expect(
-        await Bun.file(
-          path.join(fixture.projectRoot, 'node_modules/pkg/data.txt'),
-        ).exists(),
-      ).toBe(true);
-      /* The record a start through the stand writes beside the PID file. */
-      await recordPidfileInstance(pidFile, child.pid);
-      await until(async () => {
-        const snap = await readNodeDevStands({ profileFile: fixture.profileFile });
-        return snap.stands[0]?.roles[0]?.status === 'running';
-      });
-      await expect(
-        parkDevStand({ standId: 'demo-stand', profileFile: fixture.profileFile }),
-      ).rejects.toMatchObject({ code: 'role-quiescence-timeout' });
-      expect(
-        await Bun.file(
-          path.join(fixture.projectRoot, 'node_modules/pkg/data.txt'),
-        ).exists(),
-      ).toBe(true);
-    } finally {
-      await stopProcessGroup(child);
-    }
 
-    // Unreadable pidfile -> role-stop-failed, zero deletions.
-    await writeFile(pidFile, '999999\n');
-    await chmod(pidFile, 0o000);
-    try {
-      if (process.getuid?.() !== 0) {
-        await expect(
-          parkDevStand({ standId: 'demo-stand', profileFile: fixture.profileFile }),
-        ).rejects.toMatchObject({ code: 'role-stop-failed' });
-      }
-      // Malformed pidfile works regardless of uid (including root).
-      await chmod(pidFile, 0o600);
-      await writeFile(pidFile, 'not-a-pid\n');
-      await expect(
-        parkDevStand({ standId: 'demo-stand', profileFile: fixture.profileFile }),
-      ).rejects.toMatchObject({ code: 'role-stop-failed' });
-      expect(
-        await Bun.file(
-          path.join(fixture.projectRoot, 'node_modules/pkg/data.txt'),
-        ).exists(),
-      ).toBe(true);
-    } finally {
-      await chmod(pidFile, 0o600);
-    }
+    // 1) Unloaded unit -> unknown -> role-stop-failed, zero deletions.
+    await writeFile(
+      stateFile,
+      JSON.stringify({
+        loadState: 'not-found',
+        activeState: 'inactive',
+        mainPid: 0,
+        tasks: 0,
+      }),
+    );
+    const unloaded = await readNodeDevStands({
+      profileFile: fixture.profileFile,
+      roleOptions: { systemctlCommand: fakeSystemctl },
+    });
+    expect(unloaded.stands[0]?.roles[0]?.status).toBe('unknown');
+    await expect(
+      parkDevStand({
+        standId: 'demo-stand',
+        profileFile: fixture.profileFile,
+        roleOptions: { systemctlCommand: fakeSystemctl },
+      }),
+    ).rejects.toMatchObject({ code: 'role-stop-failed' });
+    expect(
+      await Bun.file(
+        path.join(fixture.projectRoot, 'node_modules/pkg/data.txt'),
+      ).exists(),
+    ).toBe(true);
+
+    // 2) Active unit that never transitions to inactive after stop -> role-quiescence-timeout, zero deletions.
+    await writeFile(
+      stateFile,
+      JSON.stringify({
+        loadState: 'loaded',
+        activeState: 'active',
+        mainPid: 4321,
+        tasks: 1,
+        stopExitCode: 0,
+      }),
+    );
+    await expect(
+      parkDevStand({
+        standId: 'demo-stand',
+        profileFile: fixture.profileFile,
+        roleOptions: { systemctlCommand: fakeSystemctl },
+      }),
+    ).rejects.toMatchObject({ code: 'role-quiescence-timeout' });
+    expect(
+      await Bun.file(
+        path.join(fixture.projectRoot, 'node_modules/pkg/data.txt'),
+      ).exists(),
+    ).toBe(true);
   });
 
   test('corrupt dev-stands.json and corrupt state.json fail closed and never overwrite corrupt state', async () => {

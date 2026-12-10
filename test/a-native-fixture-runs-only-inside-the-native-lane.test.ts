@@ -1,8 +1,6 @@
 import { expect, test } from 'bun:test';
-import {
-  assertInsideNativeLane,
-  NATIVE_LANE_ENVIRONMENT,
-} from './fixtures/linux-cgroup.ts';
+import { assertInsideNativeLane } from './fixtures/linux-cgroup.ts';
+import { NATIVE_LANE_ENVIRONMENT } from './fixtures/native-required.ts';
 
 test('a native fixture outside the native lane refuses and names the bounded way to run it', () => {
   expect(() => assertInsideNativeLane({})).toThrow(

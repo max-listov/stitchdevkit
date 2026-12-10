@@ -1,6 +1,6 @@
 {
   "name": "stitchdevkit-workspace",
-  "version": "0.309.3",
+  "version": "0.310.0",
   "private": true,
   "type": "module",
   "packageManager": "bun@1.4.5",
@@ -8,11 +8,12 @@
     "packages/*"
   ],
   "scripts": {
-    "check": "devkit-run --label stitchdevkit-check --kind quality --memory-mb 4096 -- sh -c 'rm -rf .tsbuildinfo && bun run --workspaces --sequential check && tsc -p tsconfig.json --noEmit'",
-    "test": "devkit-run --label stitchdevkit-test --kind test -- bun scripts/coverage-floor.ts",
-    "test:workspaces": "devkit-run --label stitchdevkit-test-workspaces --kind test --shards auto -- bun test --isolate packages/sdk test",
+    "check": "devkit run --label stitchdevkit-check --kind quality --memory-mb 4096 -- sh -c 'rm -rf .tsbuildinfo && bun run --workspaces --sequential check && tsc -p tsconfig.json --noEmit'",
+    "test": "devkit run --label stitchdevkit-test --kind test -- bun scripts/coverage-floor.ts",
+    "test:workspaces": "devkit run --label stitchdevkit-test-workspaces --kind test --shards auto -- bun test --isolate packages/sdk test",
     "lint": "biome check --error-on-warnings .",
     "lint:format": "biome check --linter-enabled=false --error-on-warnings .",
+    "traffic-switch:check": "bun scripts/traffic-switch.ts check",
     "lint:fix": "biome check --write --error-on-warnings .",
     "gates": "bun scripts/gates.ts",
     "install:idempotent": "bun scripts/install-idempotence.ts",
@@ -24,6 +25,7 @@
     "release:smoke": "bun scripts/release-smoke.ts",
     "stitchkit:latest-lane": "bun scripts/stitchkit-latest-lane.ts",
     "biome:latest": "bun scripts/biome-latest.ts",
+    "deps:npm-live": "bun scripts/deps-npm-live.ts",
     "acceptance:live-log-wire": "bun scripts/live-log-wire-acceptance.ts",
     "status": "bun scripts/status.ts",
     "dev:deliver": "bun scripts/dev-delivery.ts deliver",
@@ -50,9 +52,9 @@
     "suite:verify": "bun packages/sdk/src/suite-cli.ts verify",
     "quality:plugins": "bun packages/sdk/quality/src/semantic-cli.ts plugins .devkit/plugins",
     "quality:policy": "bun packages/sdk/quality/src/semantic-cli.ts policy biome.json",
-    "test:runtime-generations": "devkit-run --label stitchdevkit-runtime-generations --kind test -- bun scripts/runtime-generation-conformance.ts",
-    "test:conformance": "devkit-run --label stitchdevkit-conformance --kind test -- bun scripts/mixed-generation-conformance.ts",
-    "test:native": "devkit-run --label stitchdevkit-native --kind test -- bun scripts/native-conformance.ts"
+    "test:runtime-generations": "devkit run --label stitchdevkit-runtime-generations --kind test -- bun scripts/runtime-generation-conformance.ts",
+    "test:conformance": "devkit run --label stitchdevkit-conformance --kind test -- bun scripts/mixed-generation-conformance.ts",
+    "test:native": "devkit run --label stitchdevkit-native --kind test -- bun scripts/native-conformance.ts"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.10",

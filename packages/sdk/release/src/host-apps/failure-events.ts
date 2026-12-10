@@ -277,19 +277,33 @@ export function createHostAppFailureEvents(
   return { capture, readSlice };
 }
 
-function dropIn(identity: HostAppIdentity): string {
+/** The capture the node installs, which systemd runs after each start and stop of a bound unit. */
+const INSTALLED_EVENT_CAPTURE = '/usr/local/lib/stitchdevkit/apps/current/event-capture';
+
+function dropIn(identity: HostAppIdentity, captureExecutable: string): string {
   const target = selector(identity);
   return [
     '[Service]',
-    `ExecStartPost=-+/usr/local/lib/stitchdevkit/apps/current/event-capture start ${target}`,
-    `ExecStopPost=-+/usr/local/lib/stitchdevkit/apps/current/event-capture stop ${target}`,
+    `ExecStartPost=-+${captureExecutable} start ${target}`,
+    `ExecStopPost=-+${captureExecutable} stop ${target}`,
     '',
   ].join('\n');
 }
 
 export async function syncHostAppFailureEventBindings(
-  input: { catalogFile?: string; targetRoot?: string; reload?: () => Promise<void> } = {},
+  input: {
+    catalogFile?: string;
+    targetRoot?: string;
+    reload?: () => Promise<void>;
+    /** The capture the drop-ins run; absent means the one the node installs. */
+    captureExecutable?: string;
+  } = {},
 ): Promise<void> {
+  const captureExecutable = input.captureExecutable ?? INSTALLED_EVENT_CAPTURE;
+  if (!/^\/[A-Za-z0-9_./@+-]+$/.test(captureExecutable))
+    throw new Error(
+      `host-apps-event-capture-path-unsupported: ${captureExecutable} is not an absolute path a unit line can carry unquoted`,
+    );
   const catalogFile = path.resolve(input.catalogFile ?? DEFAULT_HOST_APPS_CATALOG_FILE);
   const targetRoot = path.resolve(input.targetRoot ?? '/');
   const catalog = await readHostAppsCatalog(catalogFile);
@@ -356,7 +370,7 @@ export async function syncHostAppFailureEventBindings(
         );
       },
     );
-    const value = dropIn(binding.identity);
+    const value = dropIn(binding.identity, captureExecutable);
     const previous = await readTextOrNull(file);
     if (previous === value) continue;
     await writeFileAtomic(file, value, { mode: 0o644 });

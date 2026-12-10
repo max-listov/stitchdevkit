@@ -12,7 +12,7 @@ import {
   ApplicationWireResultSchema,
   applicationWireDescriptor,
 } from './application-wire-contract.ts';
-import { createWireStand, WIRE } from './pm2-wire-stand.ts';
+import { createWireStand, WIRE } from './wire-stand.ts';
 
 const roots = temporaryRoots();
 export async function createApplicationWireRig() {

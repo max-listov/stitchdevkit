@@ -37,7 +37,13 @@ export async function acceptedLauncher(
   const id = randomUUID();
   const root = await acceptLauncher(artifact, id, sha);
   const config = defineReleaseDeployConfig({
-    project: { ...portableProject, runtimeRoot: runtime, lockWaitSeconds: 1 },
+    project: {
+      ...portableProject,
+      runtimeRoot: runtime,
+      lockWaitSeconds: 1,
+      /* The deployment its node is asked about, by the identity the node holds it under. */
+      observation: { enabled: true, deploymentId: 'primary', environment: 'production' },
+    },
     projectRoot: runtime,
     artifactRoot: artifact,
     runnerEntrypoint: path.join(runtime, 'runner.ts'),

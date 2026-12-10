@@ -13,7 +13,6 @@ import { ReleaseProcessSnapshotMapSchema } from '../src/process/process-binding.
 import { acquireRuntimePortLease } from '../src/runtime/port-lease.ts';
 import { portNativeFixture } from './port-native-fixture.ts';
 import { reservationRecoveryArgs, runPortNative } from './port-native-runner.ts';
-import { preparePm2Readback } from './port-pm2-fixture.ts';
 
 const refusalReasons: Record<string, string> = {
   digest: 'stale-registry: digest differs',
@@ -29,8 +28,6 @@ const refusalReasons: Record<string, string> = {
   'process-sha': 'serving-process-mismatch',
   noncanonical: 'serving-process-mismatch',
   stopped: 'serving-process-mismatch',
-  'pm2-port': 'serving-process-mismatch',
-  'pm2-unbound': 'serving-process-mismatch',
   foreign: 'port-owned',
   occupant: 'port-owned',
   lease: 'port-owned',
@@ -85,17 +82,6 @@ for (const [fault, reason] of Object.entries(refusalReasons)) {
         value.pid = 0;
       }
       await writeFile(f.config.snapshotsFile, JSON.stringify(snapshots));
-    }
-    if (fault === 'pm2-port' || fault === 'pm2-unbound') {
-      const readback = await preparePm2Readback(f);
-      const [app] = readback.apps;
-      if (!app) throw new Error('PM2 fixture app missing');
-      if (fault === 'pm2-port') app.pm2_env.API_PORT = '41000';
-      if (fault === 'pm2-unbound') {
-        delete app.pm2_env.DEVKIT_RELEASE_SHA;
-        delete app.pm2_env.DEVKIT_RELEASE_ROOT;
-      }
-      await writeFile(readback.file, JSON.stringify(readback.apps));
     }
     if (fault === 'process') await writeFile(f.config.snapshotsFile, '{}');
     if (fault === 'foreign')

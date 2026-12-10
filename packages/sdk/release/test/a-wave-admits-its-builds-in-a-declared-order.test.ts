@@ -21,6 +21,8 @@ import { withBuildResources } from '../src/build/build-resource-stage.ts';
 import { runReleaseBuildWaves } from '../src/build/release-build-waves.ts';
 import type { ReleaseCommand } from '../src/contract/command-schema.ts';
 import { batchReleaseBuilds } from '../src/plan/component-plan.ts';
+import { ReleaseProgressEventSchema } from '../src/progress/progress-contract.ts';
+import { ReleaseProgress, withReleaseProgress } from '../src/progress/progress-stream.ts';
 
 const tempRoot = temporaryRoots({
   beforeRemoval: async (root) => {
@@ -48,6 +50,27 @@ const command = (
     Pick<ReleaseCommand, 'buildResourceClass' | 'buildResourceLimits'>
   > = {},
 ): ReleaseCommand => ({ executable: 'build', args: [name], ...declared });
+
+/**
+ * How many queue windows the builds of a release waited through, from the admission notices its
+ * progress stream recorded: a window opens with a build's `waiting` while no other build waits,
+ * and closes when the last waiting build is refused or admitted. Builds that wait together share
+ * one window; a build that starts waiting only after the one before it was refused opens another.
+ */
+async function queueWindows(stream: string): Promise<number> {
+  const waiting = new Set<string>();
+  let windows = 0;
+  for (const line of (await readFile(stream, 'utf8')).split('\n')) {
+    if (!line) continue;
+    const event = ReleaseProgressEventSchema.parse(JSON.parse(line));
+    if (event.kind !== 'build.admission') continue;
+    if (event.notice.status === 'waiting') {
+      if (waiting.size === 0) windows += 1;
+      waiting.add(event.commandId);
+    } else waiting.delete(event.commandId);
+  }
+  return windows;
+}
 
 /*
  * A wave's builds have no dependency between them and all started together, so on a class with
@@ -169,36 +192,52 @@ describe('a wave admits its builds in a declared order', () => {
           wrapper: [],
         }),
       );
+      /* Each release behind the holder records its admission notices in its own stream. */
+      const behindTheHolder = async (name: string, batches: ReleaseCommand[][]) => {
+        const stream = path.join(root, `${name}.ndjson`);
+        const progress = new ReleaseProgress(stream, crypto.randomUUID(), {
+          write: () => {},
+          heartbeatMs: 3_600_000,
+        });
+        try {
+          for (const batch of batches)
+            await withReleaseProgress(progress, () =>
+              withBuildResources(frame(), () =>
+                runReleaseBuildWaves({
+                  root,
+                  batches: [batch],
+                  environment: {},
+                  buildMode: 'build-in-place',
+                  wrapper: [],
+                }),
+              ),
+            ).catch((error: unknown) => {
+              // tolerates: each wave behind the holder is refused; the windows it waited are the subject.
+              expect(String(error)).toContain('Release build wave 1 failed');
+            });
+        } finally {
+          progress.dispose();
+        }
+        return queueWindows(stream);
+      };
+      const one = { executable: process.execPath, args: ['-e', '1'] };
+      const two = {
+        executable: process.execPath,
+        args: ['-e', '2'],
+        buildResourceLimits: { memoryMb: 64 },
+      };
       try {
         await until(() => Bun.file(started).exists());
-        const startedAt = performance.now();
-        const wave = withBuildResources(frame(), () =>
-          runReleaseBuildWaves({
-            root,
-            batches: [
-              [
-                { executable: process.execPath, args: ['-e', '1'] },
-                {
-                  executable: process.execPath,
-                  args: ['-e', '2'],
-                  buildResourceLimits: { memoryMb: 64 },
-                },
-              ],
-            ],
-            environment: {},
-            buildMode: 'build-in-place',
-            wrapper: [],
-          }),
-        );
-        await expect(wave).rejects.toThrow('Release build wave 1 failed');
-        /* One window and the scopes' start, well short of the two windows a queue of two took. */
-        expect(performance.now() - startedAt).toBeLessThan(2 * waitSeconds * 1000);
+        expect(await behindTheHolder('one-wave', [[one, two]])).toBe(1);
+        /* The negative control: the same two builds queued one after the other wait two windows. */
+        expect(await behindTheHolder('two-in-a-row', [[two], [one]])).toBe(2);
       } finally {
         await Bun.write(release, 'go');
         await holder;
       }
     },
-    60_000,
+    /* The bound against a hang: three windows of three seconds and their scopes, with room for a loaded node. */
+    120_000,
   );
 
   testRequiring(missingFrom(needs.linux(), needs.root()))(

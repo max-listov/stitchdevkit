@@ -1,5 +1,5 @@
 import type { ReleaseDeployConfig } from '../contract/deploy-config.ts';
-import type { ReleaseProject } from '../contract/project.ts';
+import type { RepositoryReleaseProject } from '../contract/project.ts';
 import { runLocalReleaseCheck } from '../runner/local-check.ts';
 import { runPreDeployChecks } from '../runner/pre-deploy-check.ts';
 import { readExecutionCapability } from '../system/execution-capability.ts';
@@ -33,14 +33,14 @@ export const RELEASE_CHECK_USAGE = [
  * a check runs on a machine that need not be the one the deploy executes on.
  */
 export async function runReleaseCheck(input: {
-  project: ReleaseProject;
+  project: RepositoryReleaseProject;
   projectRoot: string;
   /** The runner a deploy packages: the one executing this check. */
   runnerEntrypoint: string;
   /** Present when that runner is the one DevKit generates from the declaration. */
   generatedRunner?: ReleaseDeployConfig['generatedRunner'];
   localCheck?: (check: {
-    project: ReleaseProject;
+    project: RepositoryReleaseProject;
     projectRoot: string;
     buildFrame: 'node';
   }) => Promise<unknown>;

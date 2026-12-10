@@ -19,10 +19,10 @@ export async function verifyPackagedConsumerNext(input: {
     );
   const command = input.commands[0];
   if (!command) throw new Error('Packed updater did not provide its verifier command');
-  const bin = path.join(input.consumerRoot, 'node_modules/.bin/devkit-verify');
+  const bin = path.join(input.consumerRoot, 'node_modules/.bin/devkit');
   const authorEntry = path.join(
     input.consumerRoot,
-    'node_modules/stitchdevkit/src/consumer-verify-cli.ts',
+    'node_modules/stitchdevkit/release/src/devkit-cli.ts',
   );
   // Qualify the public JS bin independently of any retained author source.
   await rm(authorEntry, { force: true });
@@ -50,7 +50,7 @@ export async function verifyPackagedConsumerNext(input: {
   const forged = path.join(input.consumerRoot, 'forged-bin');
   const marker = path.join(input.consumerRoot, 'forged-verifier-ran');
   await mkdir(forged);
-  const fake = path.join(forged, 'devkit-verify');
+  const fake = path.join(forged, 'devkit');
   await writeFile(fake, '#!/bin/sh\nprintf forged > forged-verifier-ran\n');
   await chmod(fake, 0o755);
   await rename(bin, `${bin}.held`);
@@ -69,7 +69,7 @@ export async function verifyPackagedConsumerNext(input: {
     );
     if (
       refused.exitCode === 0 ||
-      !refused.stderr.includes('devkit-verify') ||
+      !refused.stderr.includes('devkit') ||
       (await Bun.file(marker).exists())
     )
       throw refusal(

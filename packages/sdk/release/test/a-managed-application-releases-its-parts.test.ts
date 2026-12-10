@@ -3,15 +3,14 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { defineReleaseDeployConfig } from '../src/contract/deploy-config.ts';
-import { declaredNodePortsByVariable } from '../src/deployment/placement.ts';
-import {
-  adoptManagedApplicationRelease,
-  type DefineManagedApplicationReleaseInput,
-  defineManagedApplicationRelease,
-} from '../src/managed-application/managed-application-release.ts';
+import { adoptManagedApplicationRelease } from '../src/managed-application/managed-application-adopt.ts';
 import { planComponentRelease } from '../src/plan/component-plan.ts';
 import { runPreDeployChecks } from '../src/runner/pre-deploy-check.ts';
 import { createProductionRuntimeManifest } from '../src/runtime/manifest-build.ts';
+import {
+  type BoundManagedApplicationReleaseInput,
+  boundManagedApplicationRelease,
+} from './fixtures/bound-release-project.ts';
 
 /*
  * An application with an API and a static bundle used to keep a build nobody planned: the
@@ -23,8 +22,8 @@ import { createProductionRuntimeManifest } from '../src/runtime/manifest-build.t
 const tempRoot = temporaryRoots();
 
 function application(
-  overrides: Partial<DefineManagedApplicationReleaseInput['application']> = {},
-): DefineManagedApplicationReleaseInput['application'] {
+  overrides: Partial<BoundManagedApplicationReleaseInput['application']> = {},
+): BoundManagedApplicationReleaseInput['application'] {
   return {
     id: 'parts-app',
     entrypoint: 'packages/backend/dist/index.js',
@@ -37,7 +36,6 @@ function application(
       build: 'build:backend',
     },
     runtime: {
-      mode: 'systemd',
       runtimeRoot: '/srv/parts-app',
       environmentFile: '/etc/parts-app/env',
       unit: 'parts-app.service',
@@ -61,9 +59,9 @@ function application(
 }
 
 function release(
-  overrides: Partial<DefineManagedApplicationReleaseInput['application']> = {},
+  overrides: Partial<BoundManagedApplicationReleaseInput['application']> = {},
 ) {
-  return defineManagedApplicationRelease({
+  return boundManagedApplicationRelease({
     application: application(overrides),
     project: {
       productRelease: {
@@ -171,7 +169,7 @@ describe('a managed application releases its parts', () => {
 
   test('a part that cannot mean one thing is refused by name', () => {
     const refusal = (
-      overrides: Partial<DefineManagedApplicationReleaseInput['application']>,
+      overrides: Partial<BoundManagedApplicationReleaseInput['application']>,
     ) => {
       try {
         release(overrides);
@@ -228,7 +226,7 @@ describe('a managed application releases its parts', () => {
   });
 
   test('a hybrid systemd API and static web part passes runPreDeployChecks and refuses non-static portless sites', async () => {
-    const hybrid = defineManagedApplicationRelease({
+    const hybrid = boundManagedApplicationRelease({
       application: application({
         roles: [
           {
@@ -297,7 +295,6 @@ describe('a managed application releases its parts', () => {
         domain: 'api.example.invalid',
         environment: 'production',
         target: 'api',
-        port: 3100,
       },
       {
         domain: 'app.example.invalid',
@@ -324,27 +321,21 @@ describe('a managed application releases its parts', () => {
         domain: 'api.example.invalid',
         environment: 'production',
         target: 'api',
-        port: 3100,
+        servedPort: null,
       },
       {
         domain: 'app.example.invalid',
         environment: 'production',
         target: 'web',
-        port: null,
+        servedPort: null,
       },
     ];
-    expect([
-      ...declaredNodePortsByVariable({
-        project: hybrid.project,
-        placements,
-        environment: 'production',
-      }),
-    ]).toEqual([['API_PORT', 3100]]);
-
+    /* The route of a role that runs points at the port the node issued it, not at one written down. */
     const sealed = createProductionRuntimeManifest({
       project: hybrid.project,
       repositoryId: 'owner/hybrid-app',
       placements,
+      issuedPorts: { API_PORT: '3100' },
       releaseSha: 'a'.repeat(40),
       previousSha: null,
     });
@@ -368,101 +359,42 @@ describe('a managed application releases its parts', () => {
     expect(appOnly.builds).toEqual(['app-build']);
     expect(appOnly.processes).toEqual([]);
 
-    /* Negative control: a non-static target without a port still fails with runtime-placement-incomplete. */
-    await writePassport([
-      {
-        domain: 'api.example.invalid',
-        environment: 'production',
-        target: 'api',
-      },
-    ]);
-    await expect(
+    const precheck = () =>
       runPreDeployChecks(
-        {
-          project: hybrid.project,
-          projectRoot: root,
-          runnerEntrypoint,
-        },
+        { project: hybrid.project, projectRoot: root, runnerEntrypoint },
         () => {},
-      ),
-    ).rejects.toThrow('runtime-placement-incomplete');
+      );
 
-    /* Negative control: an unknown target without a port still fails with runtime-placement-incomplete. */
+    /* Negative control: a port with no role to adopt it for is refused by name. */
     await writePassport([
-      {
-        domain: 'api.example.invalid',
-        environment: 'production',
-        target: 'api',
-        port: 3100,
-      },
+      { domain: 'api.example.invalid', environment: 'production', port: 3100 },
+    ]);
+    await expect(precheck()).rejects.toThrow('runtime-route-placement-unreadable');
+
+    /* Negative control: a site placed on a role nothing in the release runs is refused by name. */
+    await writePassport([
+      { domain: 'api.example.invalid', environment: 'production', target: 'api' },
       {
         domain: 'app.example.invalid',
         environment: 'production',
         target: 'unknown-target',
       },
     ]);
-    await expect(
-      runPreDeployChecks(
-        {
-          project: hybrid.project,
-          projectRoot: root,
-          runnerEntrypoint,
-        },
-        () => {},
-      ),
-    ).rejects.toThrow('runtime-placement-incomplete');
+    await expect(precheck()).rejects.toThrow('runtime-placement-unreadable-role');
 
-    /* Negative control: placing a port on a static target is refused. */
-    await writePassport([
-      {
-        domain: 'api.example.invalid',
-        environment: 'production',
-        target: 'api',
-        port: 3100,
-      },
-      {
-        domain: 'app.example.invalid',
-        environment: 'production',
-        target: 'web',
-        port: 3200,
-      },
-    ]);
-    await expect(
-      runPreDeployChecks(
-        {
-          project: hybrid.project,
-          projectRoot: root,
-          runnerEntrypoint,
-        },
-        () => {},
-      ),
-    ).rejects.toThrow('runtime-placement-unreadable-role');
-
+    /* Negative control: a route to a role the node issued no port is refused, not pointed at a guess. */
     expect(() =>
       createProductionRuntimeManifest({
         project: hybrid.project,
         repositoryId: 'owner/hybrid-app',
-        placements: [
-          {
-            domain: 'api.example.invalid',
-            environment: 'production',
-            target: 'api',
-            port: 3100,
-          },
-          {
-            domain: 'app.example.invalid',
-            environment: 'production',
-            target: 'web',
-            port: 3200,
-          },
-        ],
+        placements,
         releaseSha: 'a'.repeat(40),
         previousSha: null,
       }),
-    ).toThrow('runtime-route-static-port');
+    ).toThrow('runtime-placement-port-unissued: api.example.invalid is placed on api');
   });
 
-  test('hybrid static parts work with default targetId, nested serving root, single-role shorthand and pm2 supervision', () => {
+  test('hybrid static parts work with default targetId, nested serving root, single-role shorthand and multi-role systemd supervision', () => {
     const shorthand = release({
       parts: [
         {
@@ -487,12 +419,7 @@ describe('a managed application releases its parts', () => {
       { id: 'web', kind: 'static' },
     ]);
 
-    const pm2Hybrid = release({
-      runtime: {
-        mode: 'pm2',
-        runtimeRoot: '/srv/parts-app',
-        environmentFile: '/etc/parts-app/env',
-      },
+    const multiRoleHybrid = release({
       roles: [
         {
           id: 'api',
@@ -517,19 +444,19 @@ describe('a managed application releases its parts', () => {
       ],
     });
     expect(
-      pm2Hybrid.project.runtimeManifest?.targets.map((target) => ({
+      multiRoleHybrid.project.runtimeManifest?.targets.map((target) => ({
         id: target.id,
         kind: target.kind,
       })),
     ).toEqual([
-      { id: 'api', kind: 'pm2' },
+      { id: 'api', kind: 'systemd' },
       { id: 'web', kind: 'static' },
     ]);
   });
 
   test('invalid static part declarations are refused by name', () => {
     const refusal = (
-      overrides: Partial<DefineManagedApplicationReleaseInput['application']>,
+      overrides: Partial<BoundManagedApplicationReleaseInput['application']>,
     ) => {
       try {
         release(overrides);

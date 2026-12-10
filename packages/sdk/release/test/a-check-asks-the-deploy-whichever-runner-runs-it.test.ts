@@ -20,8 +20,8 @@ const runtimeManifest = ProductionRuntimeManifestDeclarationSchema.parse({
   targets: [
     {
       id: 'bot',
-      kind: 'pm2',
-      processName: portableProject.processes[0]?.name ?? 'missing',
+      kind: 'systemd',
+      unit: `${portableProject.processes[0]?.name ?? 'missing'}.service`,
       lifecycle: 'continuous',
       criticality: 'critical',
       probes: [],
@@ -82,9 +82,9 @@ test('a site placed on a role that reads no port is refused before the tag', asy
         domain: 'hook.example.app',
         environment: 'production',
         target: 'bot',
-        port: 3040,
       },
     ],
+    placement: { ports: { notApplicable: 'the declaration reads no port' } },
   });
   await expect(
     runReleaseCheck({
@@ -94,6 +94,6 @@ test('a site placed on a role that reads no port is refused before the tag', asy
       localCheck: async () => {},
     }),
   ).rejects.toThrow(
-    'runtime-placement-unreadable-role: the passport places hook.example.app on bot:3040',
+    'runtime-placement-unreadable-role: the passport places hook.example.app on bot in production',
   );
 });

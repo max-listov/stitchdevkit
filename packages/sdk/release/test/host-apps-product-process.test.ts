@@ -29,13 +29,14 @@ function fixture() {
       typecheck: false,
     },
     targets: ['web', 'mini'].map((id) => ({
-      kind: 'pm2',
+      kind: 'systemd',
       id,
-      processName: `sample-${id}`,
+      unit: `sample-${id}.service`,
       lifecycle: 'continuous',
       criticality: 'critical',
       probes: [],
       resourceBudget: { memoryMb: 128, cpuPercent: 50 },
+      operator: { app: 'sample', process: `sample-${id}` },
     })),
     productRelease: {
       release: {
@@ -157,7 +158,7 @@ test('a wrong SHA, digest, foreign process or missing output refuses the join', 
     ...manifest,
     targets: manifest.targets.map((target) => ({
       ...target,
-      processName: 'sample-foreign',
+      operator: { app: 'sample', process: 'sample-foreign' },
     })),
   });
   expect(withHostAppProductRelease(web, [foreign]).state).toBe('degraded');

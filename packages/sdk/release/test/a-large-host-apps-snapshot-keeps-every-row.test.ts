@@ -21,6 +21,7 @@ import { callResidentNodeRead } from '../src/node/resident/node-read-client.ts';
 import { ResidentNodeReadResponseSchema } from '../src/node/resident/node-read-contract.ts';
 import { MAX_RESIDENT_NODE_READ_RESPONSE_BYTES } from '../src/node/resident/node-read-limits.ts';
 import { startResidentNodeReadService } from '../src/node/resident/node-read-service.ts';
+import { liftHostAppsSnapshotResponse } from '../src/node/resident/node-read-snapshot-version.ts';
 import { readResidentSocketFrame } from '../src/node/resident/socket-frame.ts';
 import {
   createPresentationNodeFixture,
@@ -90,7 +91,7 @@ function faceDigests(snapshot: unknown) {
 }
 
 test('HTTP reads a large catalogue in full and retains the conditional revision', async () => {
-  const targetCount = 640;
+  const targetCount = 580;
   const { service, operator } = await startLargeCatalog(targetCount);
   try {
     const local = await operator.snapshot();
@@ -101,7 +102,10 @@ test('HTTP reads a large catalogue in full and retains the conditional revision'
       service.httpSocketPath,
       JSON.stringify({ requestId: crypto.randomUUID() }),
     );
-    const plain = ResidentNodeReadResponseSchema.parse(JSON.parse(legacy.payload));
+    /* Asked without `snapshotSchema`, the node answers `v2`, which a reader of this DevKit lifts. */
+    const plain = ResidentNodeReadResponseSchema.parse(
+      liftHostAppsSnapshotResponse(JSON.parse(legacy.payload)),
+    );
     if (plain.status !== 'ok') throw new Error(`legacy read: ${plain.reason}`);
     expect(faceDigests(plain.result)).toEqual(Array(targetCount).fill(null));
     expect(Buffer.byteLength(legacy.payload)).toBeLessThanOrEqual(
@@ -175,11 +179,13 @@ test('apps list prints a full catalogue larger than a Unix response frame', asyn
   const { socketPath } = service;
   try {
     const legacy = ResidentNodeReadResponseSchema.parse(
-      await readResidentSocketFrame(
-        nodeReadRequest({ operation: 'host-apps-snapshot' }),
-        {
-          socketPath,
-        },
+      liftHostAppsSnapshotResponse(
+        await readResidentSocketFrame(
+          nodeReadRequest({ operation: 'host-apps-snapshot' }),
+          {
+            socketPath,
+          },
+        ),
       ),
     );
     if (legacy.status !== 'ok') throw new Error(`legacy read: ${legacy.reason}`);

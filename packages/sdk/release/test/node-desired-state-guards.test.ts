@@ -50,12 +50,24 @@ function manifest(): ProductionRuntimeManifest {
     targets: [
       {
         id: 'worker',
-        kind: 'pm2',
-        processName: 'example-worker',
+        kind: 'systemd',
+        unit: 'example-worker.service',
         lifecycle: 'continuous',
         criticality: 'non-critical',
         probes: [],
         resourceBudget: { memoryMb: 128, cpuPercent: 25 },
+        operator: {
+          app: 'example',
+          process: 'example-worker',
+          log: { kind: 'journal' },
+          boot: {
+            unitFragmentSha256: 'f'.repeat(64),
+            executable: 'dist/index.js',
+            cwd: '.',
+            environmentFile: 'runtime/systemd/example-worker.environment',
+            probe: { kind: 'application-state', timeoutMs: 5_000 },
+          },
+        },
       },
     ],
     routes: [],

@@ -1,4 +1,5 @@
 import { parseJsonOrNull } from '../json-text.ts';
+import { zodIssueLine } from '../zod-issue-line.ts';
 import {
   type BatchLandCheckSpec,
   BatchLandCheckSpecSchema,
@@ -8,7 +9,6 @@ import {
   BatchLandError,
   type BatchLandObserver,
   type BatchLandReport,
-  formatBatchLandZodIssues,
 } from './contract.ts';
 
 export const BATCH_LAND_USAGE = [
@@ -34,7 +34,7 @@ export const BATCH_LAND_USAGE = [
   '    --format-check <json>     Structured pre-write check JSON {name,argv,passPaths?,extensions?,...}',
   '    --before-write-check <j>  Structured pre-write check JSON (repeatable)',
   '    --post-land-check <json>  Structured post-land check JSON with rollback on failure (repeatable)',
-  '    --warn-prefix <prefix>    Emit sensitive-path-prefix warning for paths under <prefix> (repeatable)',
+  '    --warn-prefix <prefix>    Emit sensitive-path-prefix warning for extra paths outside stand declarations (repeatable)',
   '    --verify-url <url>        HTTP observer URL (repeatable)',
   '    --expected-status <code>  Exact HTTP status required by --verify-url (default 2xx)',
   '    --content-type <text>     Required substring in HTTP Content-Type header',
@@ -75,7 +75,7 @@ function parseCheckSpecFlag(raw: string, flag: string): BatchLandCheckSpec {
   if (!parsed.success) {
     throw new BatchLandError(
       'usage',
-      `Option ${flag} requires a valid BatchLandCheckSpec JSON object: ${formatBatchLandZodIssues(parsed.error)}`,
+      `Option ${flag} requires a valid BatchLandCheckSpec JSON object: ${zodIssueLine(parsed.error)}`,
     );
   }
   return parsed.data;

@@ -95,7 +95,7 @@ describe('package portability', () => {
       }),
     );
     const report = await run(
-      ['bun', 'node_modules/.bin/devkit-quality', 'check'],
+      ['bun', 'node_modules/.bin/devkit', 'quality', 'check'],
       consumer,
     );
     expect(report.exitCode, report.output).toBe(0);
@@ -245,7 +245,7 @@ describe('package portability', () => {
     expect(lint.output).toContain('Use the canonical type directly');
 
     const semantic = await run(
-      ['bun', 'node_modules/.bin/devkit-quality', 'scan', 'silent.ts'],
+      ['bun', 'node_modules/.bin/devkit', 'quality', 'scan', 'silent.ts'],
       consumerDirectory,
     );
     expect(semantic.exitCode).not.toBe(0);

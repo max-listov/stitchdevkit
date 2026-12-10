@@ -9,21 +9,17 @@ updated: 2026-11-12 19:04 +07:00
 
 # Consumer template
 
-Consumer keeps one deploy path:
+Consumer keeps one canonical root declaration and one deploy path:
 
 ```text
 package.json
-scripts/release/
-  deploy.ts
-  runner.ts
-  bundle.ts
-  project-config.ts
-  package.json
-  bun.lock
+bun.lock
+devkit.config.ts          # short declaration (`export default defineApp({ ... })` from `stitchdevkit/app`)
+.passport.json            # repository identity and environment domains (`domain.sites[]`)
 .github/workflows/deploy.yml
-.devkit/gate.json         # consumer-owned gate declaration; never synthesized by updater
-.devkit/dependencies.json # schema 6: the signed release record, the archive path, the package files
-.devkit/archives/*          # the one installed archive; outside git, restored by `devkit restore .`
+.devkit/gate.json         # optional consumer-owned gate declaration; never synthesized by updater
+.devkit/dependencies.json # schema 6 (origin-installed consumers; npm consumers omit)
+.devkit/archives/*        # installed origin archive; outside git, restored by `devkit restore .`
 ```
 
 Root scripts:
@@ -32,26 +28,43 @@ Root scripts:
 {
   "quality:check": "devkit-quality check",
   "gate": "<consumer gate chain>",
-  "release:check": "bun run release:prepare && bun scripts/release/runner.ts check",
-  "release:prepare": "cd scripts/release && bun install --frozen-lockfile",
-  "deploy": "bun run release:prepare && bun scripts/release/deploy.ts"
+  "release:check": "devkit-release check",
+  "deploy": "devkit-release deploy"
 }
 ```
 
-A managed application (`defineManagedApplicationRelease`) keeps a declaration and one
-`scripts/release/runner.ts` instead of the separate entries above; its commands, from `explain` to
-deploy, rollback and status, are
-the managed deployment recipe in `docs/architecture/managed-deployment.md` of the DevKit
-repository.
+Canonical `devkit.config.ts` (production release and local `devkit-dev` stand from one file):
 
-Both `scripts/release/` and `scripts/releases/` are recognized by `devkit-doctor` and
-`devkit-release` (`project-config.ts` or `declaration.ts`); projects that keep their release
-declaration at another path can point `"stitchdevkit": { "releaseModule": "scripts/releases/..." }`
-in root `package.json`. For multi-process `Bun + PM2 + Prisma + Next.js` monorepos using single-version
-calendar releases (`versionStrategy: { kind: 'calendar', timeZone: 'UTC' }` with no `"version"` fields
-in private workspace sub-packages), omit `outputs` on process-owning entries of `componentGraph` and
-let `defineReleaseDeployConfig` derive them directly from `project.processes[].outputs`; see the
-runnable example `examples/bun-pm2-prisma-nextjs-release.ts`.
+```ts
+import { bunApi, defineApp, nextApp } from 'stitchdevkit/app';
+
+export default defineApp({
+  id: 'shop',
+  roles: {
+    api: bunApi({ dir: 'apps/api', dev: { memoryMb: 512 } }),
+    web: nextApp({ dir: 'apps/web', dev: { memoryMb: 1536, after: ['api'] } }),
+  },
+  env: { secret: ['SESSION_SECRET'] },
+  state: ['data'],
+});
+```
+
+Bind each target node once on the release machine (never store host names, runtime roots or ports
+in the repository):
+
+```bash
+devkit-release bind production --node <ssh-alias>
+devkit-release explain
+devkit-release check
+devkit-dev up
+```
+
+No `scripts/release/runner.ts` or separate `scripts/release/package.json` is needed: `devkit-release`
+generates the runner from `devkit.config.ts` and `devkit-dev` starts the local systemd stand from the
+same file. Existing repositories still on `scripts/release/project-config.ts` or
+`scripts/releases/declaration.ts` can run `devkit-doctor .` for a tailored migration patch to
+`devkit.config.ts`. For low-level escape hatches (`defineManagedApplicationRelease`), see
+`docs/architecture/managed-deployment.md` and `examples/bun-systemd-nextjs-release.ts`.
 
 The update is `devkit consumer-update .`: the issuer is the machine's Wire node, so no script names
 one. A project does not keep an update script of its own; `doctor` names the ones copied from an
@@ -76,9 +89,11 @@ same StitchKit. Two rules then apply to it together, and neither alone says what
 ## Consumer gate declaration
 
 `.devkit/gate.json` is consumer-owned executable policy. It names the real package scripts that
-prove this repository, so DevKit cannot infer or synthesize it without weakening accountability.
-Create it before the first suite update — `devkit gate-declaration . --scripts check,lint,test`
-writes it from scripts `package.json` declares, and a first installation without it answers
+prove this repository; DevKit never writes it. Without it, `devkit-verify --gate`, `devkit-doctor`,
+the first installation and every update run the default gate of the `package.json` scripts
+(`check` and `test`, with `lint`, `build` and `db:generate` when present). A repository with a
+different policy, or without those scripts, declares it — `devkit gate-declaration . --scripts check,lint,test`
+writes it from scripts `package.json` declares, and a first installation that has neither answers
 `adoption-required` before anything is written, with exactly that command — or by hand using the strict contract
 documented in `docs/architecture/consumer-accountability.md`; the canonical shape is:
 
@@ -176,8 +191,6 @@ non-ignored untracked bytes into a temporary worktree outside the repository. Th
 or installs exact dependencies, regenerates code, runs every release gate and every release build.
 It never reads production, publishes source or creates release evidence; its JSON result is
 explicitly non-transferable. A green summary names untracked bytes because they are not published.
-A PM2 process that declares no `stopTimeoutMs` is named with a `⚠` line: PM2 kills it 1600 ms after the
-stop signal, so a process that drains work on the signal declares the window it needs.
 A custom `release:check` is never overwritten by the updater and is a blocking doctor finding with
 the exact replacement command.
 
@@ -292,7 +305,7 @@ adapter. Every pending migration must be classified `online-compatible` or
 also declares the complete DB process inventory and typed surface/quiesce/backup/recovery hooks.
 DevKit then owns `enter → quiesce → verified backup → migrate → activate → verify → exit`, keeps
 maintenance active after any post-mutation ambiguity and records the full interval. Do not put
-nginx, systemd, PM2 or backup assumptions in DevKit: those mechanics stay inside the consumer
+nginx, systemd or backup assumptions in DevKit: those mechanics stay inside the consumer
 capability.
 
 Adopting a new DevKit suite is one command from here, then one edit. The issuer is the machine's own

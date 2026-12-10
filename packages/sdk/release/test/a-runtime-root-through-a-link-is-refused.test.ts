@@ -3,10 +3,10 @@ import { mkdir, readdir, symlink } from 'node:fs/promises';
 import path from 'node:path';
 import { runUnprivileged } from '../../../../test/fixtures/as-unprivileged.ts';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
-import { defineReleaseProject } from '../src/contract/project.ts';
 import { ReleaseOptionsSchema } from '../src/engine/options-schema.ts';
 import { runRelease } from '../src/engine/release.ts';
 import { assertCanonicalRuntimeRoot } from '../src/engine/runtime-root-canonical.ts';
+import { boundReleaseProject } from './fixtures/bound-release-project.ts';
 import { createReleaseFixture } from './project-fixture.ts';
 
 /*
@@ -74,7 +74,7 @@ describe('a runtime root reached through a symbolic link', () => {
     const declared = path.join(linked, 'runtime');
     const options = ReleaseOptionsSchema.parse({
       ...f.options,
-      project: defineReleaseProject({ ...f.project, runtimeRoot: declared }),
+      project: boundReleaseProject({ ...f.project, runtimeRoot: declared }),
     });
 
     await expect(runRelease(options)).rejects.toThrow(

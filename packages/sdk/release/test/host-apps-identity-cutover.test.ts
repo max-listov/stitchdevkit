@@ -18,6 +18,7 @@ import {
   readHostAppsCatalog,
   registerHostAppsDeployment,
 } from '../src/host-apps/catalog.ts';
+import type { HostAppsDriver } from '../src/host-apps/driver-contract.ts';
 import {
   executeHostAppsIdentityCutover,
   previewHostAppsIdentityCutover,
@@ -33,8 +34,54 @@ import {
 } from '../src/runtime/manifest-registry.ts';
 import {
   createIdentityCutoverFixture,
-  pm2Manifest,
+  systemdManifest,
 } from './fixtures/identity-cutover.ts';
+
+function cutoverDriver(releaseRoot: string): HostAppsDriver {
+  return {
+    async observe(unit) {
+      const running = unit.startsWith('current-');
+      return {
+        unit,
+        loadState: running ? 'loaded' : 'not-found',
+        activeState: running ? 'active' : 'inactive',
+        subState: running ? 'running' : 'dead',
+        result: 'success',
+        pid: unit.endsWith('backend.service') ? 101 : 102,
+        invocationId: '0123456789abcdef0123456789abcdef',
+        restarts: 0,
+        activeEnterTimestampMonotonic: 100_000,
+        cpuUsageNSec: 1_000_000n,
+        memoryCurrentBytes: 64 * 1024 * 1024,
+        memoryPeakBytes: null,
+        memoryHighBytes: null,
+        memoryLimitBytes: 256 * 1024 * 1024,
+        memorySwapLimitBytes: 0,
+        cpuQuotaPercent: 50,
+        tasksCurrent: 4,
+        tasksMax: 128,
+        oomPolicy: 'stop',
+        killMode: 'control-group',
+        restart: 'on-failure',
+        workingDirectory: releaseRoot,
+        restartDelayMs: 2_000,
+        startLimitIntervalMs: 10_000,
+        startLimitBurst: 5,
+      };
+    },
+    async restart() {},
+    async journal() {
+      return { status: 'ok', lines: [], cursor: '' };
+    },
+    async proveBoot() {
+      return true;
+    },
+    async start() {},
+    async probe() {
+      return true;
+    },
+  };
+}
 
 const tempRoot = temporaryRoots();
 
@@ -118,19 +165,11 @@ describe('host apps identity cutover', () => {
     const value = await createIdentityCutoverFixture();
     const operator = createHostAppsOperator({
       catalogFile: value.catalogFile,
-      pm2Observer: {
-        async observe(processName) {
-          return {
-            status: processName.startsWith('current-') ? 'running' : 'missing',
-            pid: processName.endsWith('backend') ? 101 : 102,
-            restarts: 0,
-            uptimeMs: 1_000,
-            releaseSha: value.target.releaseSha,
-            releaseRoot: path.join(value.targetRoot, 'releases', value.target.releaseSha),
-          };
-        },
-      },
+      driver: cutoverDriver(
+        path.join(value.targetRoot, 'releases', value.target.releaseSha),
+      ),
       now: () => new Date('2026-09-20T13:00:00.000Z'),
+      readUptimeSeconds: async () => 100,
     });
     const previewFile = path.join(value.root, 'preview-request.json');
     await writeFile(previewFile, JSON.stringify(value.request));
@@ -229,11 +268,11 @@ describe('host apps identity cutover', () => {
     });
     expect(preview.status).toBe('ready');
     if (preview.status !== 'ready') throw new Error('preview refused');
-    const unrelated = pm2Manifest({
+    const unrelated = systemdManifest({
       projectId: 'unrelated',
       repositoryId: 'example/unrelated',
       releaseSha: 'c'.repeat(40),
-      processPrefix: 'unrelated',
+      unitPrefix: 'unrelated',
     });
     await registerHostAppsDeployment({
       catalogFile: value.catalogFile,
@@ -409,11 +448,11 @@ describe('host apps identity cutover', () => {
     await registerHostAppsDeployment({
       catalogFile,
       runtimeRoot,
-      manifest: pm2Manifest({
+      manifest: systemdManifest({
         projectId: 'missing-runtime',
         repositoryId: 'example/missing-runtime',
         releaseSha: 'd'.repeat(40),
-        processPrefix: 'missing',
+        unitPrefix: 'missing',
       }),
     });
     const receipt = await createHostAppsOperator({ catalogFile }).reconcile();
@@ -473,18 +512,10 @@ describe('releases from before an identity cutover', () => {
     await cutOver(value);
     const operator = createHostAppsOperator({
       catalogFile: value.catalogFile,
-      pm2Observer: {
-        async observe() {
-          return {
-            status: 'running',
-            pid: 101,
-            restarts: 0,
-            uptimeMs: 1_000,
-            releaseSha: value.target.releaseSha,
-            releaseRoot: path.join(value.targetRoot, 'releases', value.target.releaseSha),
-          };
-        },
-      },
+      driver: cutoverDriver(
+        path.join(value.targetRoot, 'releases', value.target.releaseSha),
+      ),
+      readUptimeSeconds: async () => 100,
     });
     const output: string[] = [];
     await runHostAppsCli({
@@ -529,11 +560,11 @@ describe('releases from before an identity cutover', () => {
     ]);
 
     /* The next registration writes the mark down from the same fact. */
-    const next = pm2Manifest({
+    const next = systemdManifest({
       projectId: 'current-product',
       repositoryId: 'example/current-product',
       releaseSha: 'c'.repeat(40),
-      processPrefix: 'current',
+      unitPrefix: 'current',
     });
     await registerHostAppsDeployment({
       catalogFile: value.catalogFile,

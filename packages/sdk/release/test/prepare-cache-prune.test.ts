@@ -1,9 +1,9 @@
 import { describe, expect, test } from 'bun:test';
 import { mkdir, utimes, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { defineReleaseProject } from '../src/contract/project.ts';
 import { CleanupReportSchema } from '../src/engine/cleanup-schema.ts';
 import { prunePrepareCache } from '../src/engine/prepare-cache-save.ts';
+import { boundReleaseProject } from './fixtures/bound-release-project.ts';
 import { createReleaseFixture } from './project-fixture.ts';
 
 const digest = (fill: string) => fill.repeat(64 / fill.length);
@@ -19,7 +19,7 @@ describe('prepare cache pruning', () => {
     const fixture = await createReleaseFixture();
     const stateRoot = path.join(fixture.root, 'prune-state');
     const cacheRoot = path.join(stateRoot, 'prepare-cache');
-    const project = defineReleaseProject({
+    const project = boundReleaseProject({
       ...fixture.project,
       stateDirectories: [...fixture.project.stateDirectories, 'prepare-cache'],
       prepareCache: {
@@ -75,7 +75,7 @@ describe('prepare cache pruning', () => {
     const fixture = await createReleaseFixture();
     const stateRoot = path.join(fixture.root, 'prune-state');
     const cacheRoot = path.join(stateRoot, 'prepare-cache');
-    const project = defineReleaseProject({
+    const project = boundReleaseProject({
       ...fixture.project,
       stateDirectories: [...fixture.project.stateDirectories, 'prepare-cache'],
       prepareCache: {
@@ -114,11 +114,11 @@ describe('prepare cache pruning', () => {
     };
     expect(
       await prunePrepareCache({
-        project: defineReleaseProject(fixture.project),
+        project: boundReleaseProject(fixture.project),
         stateRoot: path.join(fixture.root, 'missing-state'),
       }),
     ).toEqual(zeros);
-    const declared = defineReleaseProject({
+    const declared = boundReleaseProject({
       ...fixture.project,
       stateDirectories: [...fixture.project.stateDirectories, 'prepare-cache'],
       prepareCache: {

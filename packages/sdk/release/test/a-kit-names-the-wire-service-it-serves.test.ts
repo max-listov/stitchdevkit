@@ -3,10 +3,8 @@ import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { requireProcess } from '../../../../test/fixtures/run-process.ts';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
-import { createPm2Supervisor } from '../src/adapters/pm2.ts';
 import { createSystemdSupervisor } from '../src/adapters/systemd.ts';
 import type { ManagedBootProbe } from '../src/contract/boot-probe.ts';
-import { defineReleaseProject } from '../src/contract/project.ts';
 import { readWireKit, resolveProcessWireServices } from '../src/contract/wire-kit.ts';
 import {
   WireKitManifestSchema,
@@ -20,6 +18,7 @@ import {
   wireKitDescriptorPaths,
   writeWireKitDescriptors,
 } from '../src/engine/wire-kit-descriptors.ts';
+import { boundReleaseProject } from './fixtures/bound-release-project.ts';
 import { createReleaseFixture } from './project-fixture.ts';
 
 const tempRoot = temporaryRoots();
@@ -183,16 +182,19 @@ describe('a kit names the service it serves', () => {
   });
 });
 
-async function pm2Project(
+async function fixtureProject(
   services: WireServiceRequest[],
   extra: { portEnv?: string[] } = {},
 ) {
   const fixture = await createReleaseFixture();
   const [base] = fixture.project.processes;
   if (!base) throw new Error('fixture process missing');
-  return defineReleaseProject({
+  return boundReleaseProject({
     ...fixture.project,
-    processSupervisor: createPm2Supervisor({}),
+    processSupervisor: {
+      ...fixture.project.processSupervisor,
+      runtimeBindings: undefined,
+    },
     processes: [
       {
         ...base,
@@ -205,7 +207,7 @@ async function pm2Project(
 }
 
 async function build(
-  project: Awaited<ReturnType<typeof pm2Project>>,
+  project: Awaited<ReturnType<typeof fixtureProject>>,
   root: string,
   options: {
     built?: boolean;
@@ -232,7 +234,7 @@ async function build(
 
 describe('the build writes the descriptor of a kit service', () => {
   test('a declared kit becomes the project service, and its descriptor is in the built output', async () => {
-    const project = await pm2Project([{ kit: 'fixture-kit' }]);
+    const project = await fixtureProject([{ kit: 'fixture-kit' }]);
     expect(project.processes[0]?.wireServices).toEqual([
       { kit: 'fixture-kit', projectId: project.id },
     ]);
@@ -248,7 +250,7 @@ describe('the build writes the descriptor of a kit service', () => {
   });
 
   test('the descriptor the build wrote is the engine own file, not drift of the candidate', async () => {
-    const project = await pm2Project([{ kit: 'fixture-kit' }]);
+    const project = await fixtureProject([{ kit: 'fixture-kit' }]);
     const root = await releaseRoot();
     await installKit(path.join(root, PROCESS.cwd));
     await build(project, root);
@@ -270,7 +272,7 @@ describe('the build writes the descriptor of a kit service', () => {
   });
 
   test('a carried-over output without the descriptor, a failing kit and another service stop the build', async () => {
-    const project = await pm2Project([{ kit: 'fixture-kit' }]);
+    const project = await fixtureProject([{ kit: 'fixture-kit' }]);
     const root = await releaseRoot();
     await installKit(root);
     await expect(build(project, root, { built: false })).rejects.toThrow(
@@ -287,7 +289,7 @@ describe('the build writes the descriptor of a kit service', () => {
   });
 
   test('a process that keeps running the output of an earlier release has its descriptor read there', async () => {
-    const project = await pm2Project([{ kit: 'fixture-kit' }]);
+    const project = await fixtureProject([{ kit: 'fixture-kit' }]);
     const serving = await releaseRoot();
     await installKit(serving);
     await build(project, serving);
@@ -315,7 +317,7 @@ describe('the build writes the descriptor of a kit service', () => {
   });
 
   test('a kit socket variable the process already owns is refused as at definition', async () => {
-    const project = await pm2Project([{ kit: 'fixture-kit' }], {
+    const project = await fixtureProject([{ kit: 'fixture-kit' }], {
       portEnv: ['KIT_SOCKET'],
     });
     const root = await releaseRoot();
@@ -327,7 +329,7 @@ describe('the build writes the descriptor of a kit service', () => {
 
   test('the same kit asked twice is refused at definition', async () => {
     await expect(
-      pm2Project([{ kit: 'fixture-kit' }, { kit: 'fixture-kit' }]),
+      fixtureProject([{ kit: 'fixture-kit' }, { kit: 'fixture-kit' }]),
     ).rejects.toThrow('the service of fixture-kit is declared twice');
   });
 
@@ -342,7 +344,7 @@ describe('the build writes the descriptor of a kit service', () => {
       wireServices: [{ kit: 'fixture-kit', projectId: 'acme' }],
       probe: { kind: 'application-state', timeoutMs: 1_000 } satisfies ManagedBootProbe,
     };
-    const project = defineReleaseProject({
+    const project = boundReleaseProject({
       ...fixture.project,
       runtimeErrorSignals: { errorLog: [], combinedLog: ['\\bReferenceError\\b'] },
       processes: [

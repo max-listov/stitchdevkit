@@ -88,23 +88,26 @@ export async function measureOutsideQueue(input: {
   cgroupRoot?: string;
   procRoot?: string;
   wait?: (milliseconds: number) => Promise<void>;
+  /** Reads one cgroup file; the kernel's cgroupfs unless a test stands in for it. */
+  readCgroupFile?: (file: string) => Promise<string>;
 }): Promise<OutsideQueueEntry[]> {
   const cgroupRoot = input.cgroupRoot ?? '/sys/fs/cgroup';
   const procRoot = input.procRoot ?? '/proc';
+  const read = input.readCgroupFile ?? ((file: string) => readFile(file, 'utf8'));
   const queue = new RegExp(
     `^${sliceCgroupPath(input.slice).replaceAll('.', '\\.')}/devkit-run-[0-9a-f]{12}\\.scope(?:/|$)`,
   );
   const exempt = input.policy.exemptCgroups ?? [];
-  const outside = (await populatedCgroups(cgroupRoot)).filter(
+  const outside = (await populatedCgroups(cgroupRoot, read)).filter(
     (cgroup) =>
       !queue.test(cgroup) &&
       !/^devkitbuild[0-9a-f]+\.slice(?:\/|$)/.test(cgroup) &&
       !exempt.some((prefix) => cgroup === prefix || cgroup.startsWith(`${prefix}/`)),
   );
-  const before = await sample(cgroupRoot, procRoot, outside);
+  const before = await sample(cgroupRoot, procRoot, outside, read);
   const windowMs = input.policy.windowSeconds * 1000;
   await (input.wait ?? Bun.sleep)(windowMs);
-  const after = await sample(cgroupRoot, procRoot, outside);
+  const after = await sample(cgroupRoot, procRoot, outside, read);
   const found: OutsideQueueEntry[] = [];
   for (const cgroup of outside) {
     const first = before.get(cgroup);
@@ -156,18 +159,41 @@ export function describeOutsideQueue(entries: readonly OutsideQueueEntry[]): str
   });
 }
 
+/**
+ * A read of a cgroup's file that answers `null` when the cgroup is gone: absent (`ENOENT`), or
+ * removed between listing it and reading it, which cgroupfs answers with `ENODEV` — a scope that
+ * ended during the walk. Only for cgroup files: elsewhere `ENODEV` names a fault. Every other
+ * error is thrown.
+ */
+async function orNullWhenCgroupGone<T>(read: () => Promise<T>): Promise<T | null> {
+  try {
+    return await read();
+  } catch (error) {
+    // tolerates: a cgroup that is gone holds nothing to measure; any other error is thrown.
+    if (
+      isMissing(error) ||
+      (error instanceof Error && 'code' in error && error.code === 'ENODEV')
+    )
+      return null;
+    throw error;
+  }
+}
+
 /** Every cgroup below the root that holds a process; the root's own are the kernel's threads. */
-async function populatedCgroups(cgroupRoot: string): Promise<string[]> {
+async function populatedCgroups(
+  cgroupRoot: string,
+  read: (file: string) => Promise<string>,
+): Promise<string[]> {
   const found: string[] = [];
   const visit = async (relative: string, depth: number): Promise<void> => {
     const directory = path.join(cgroupRoot, relative);
-    const entries = await orNullWhenAbsent(() =>
+    const entries = await orNullWhenCgroupGone(() =>
       readdir(directory, { withFileTypes: true }),
     );
     if (entries === null) return;
     if (relative) {
-      const procs = await orNullWhenAbsent(() =>
-        readFile(path.join(directory, 'cgroup.procs'), 'utf8'),
+      const procs = await orNullWhenCgroupGone(() =>
+        read(path.join(directory, 'cgroup.procs')),
       );
       if (procs?.trim()) found.push(relative);
     }
@@ -190,22 +216,19 @@ async function sample(
   cgroupRoot: string,
   procRoot: string,
   cgroups: readonly string[],
+  read: (file: string) => Promise<string>,
 ): Promise<Map<string, CgroupSample>> {
   const samples = new Map<string, CgroupSample>();
   for (const cgroup of cgroups) {
     const directory = path.join(cgroupRoot, cgroup);
-    const cpu = await orNullWhenAbsent(() =>
-      readFile(path.join(directory, 'cpu.stat'), 'utf8'),
-    );
+    const cpu = await orNullWhenCgroupGone(() => read(path.join(directory, 'cpu.stat')));
     const usage = cpu ? /^usage_usec (\d+)$/m.exec(cpu)?.[1] : undefined;
     if (usage === undefined) continue;
-    const memory = await orNullWhenAbsent(() =>
-      readFile(path.join(directory, 'memory.current'), 'utf8'),
+    const memory = await orNullWhenCgroupGone(() =>
+      read(path.join(directory, 'memory.current')),
     );
     const pids = (
-      (await orNullWhenAbsent(() =>
-        readFile(path.join(directory, 'cgroup.procs'), 'utf8'),
-      )) ?? ''
+      (await orNullWhenCgroupGone(() => read(path.join(directory, 'cgroup.procs')))) ?? ''
     )
       .split('\n')
       .filter(Boolean)

@@ -9,9 +9,9 @@ import type {
   SystemdUnitState,
 } from '../../src/adapters/systemd-host-driver.ts';
 import type { ReleaseProcessContext } from '../../src/contract/adapters.ts';
-import { defineReleaseProject } from '../../src/contract/project.ts';
 import type { ReleaseProcessBinding } from '../../src/process/process-binding.ts';
 import { createRuntimeGeneration } from '../../src/runtime/generation.ts';
+import { boundReleaseProject } from './bound-release-project.ts';
 import { portableProject } from './portable-project.ts';
 
 export const PREVIOUS_SHA = '1'.repeat(40);
@@ -254,7 +254,7 @@ export function makeDependsOnProject(
         probe: { kind: 'application-state', timeoutMs: 5_000 },
       }
     : undefined;
-  return defineReleaseProject({
+  return boundReleaseProject({
     ...portableProject,
     id: 'multi-systemd',
     runtimeRoot,

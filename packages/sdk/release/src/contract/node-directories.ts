@@ -6,11 +6,10 @@ import { z } from 'zod';
  * The same boundary as node sockets, for a directory the node shares between
  * services: a local Telegram Bot API server keeps the files it downloads under
  * one directory, and a bot that works on those files deletes each one when it
- * is done. Under PM2 the bot wrote there as it liked; inside a managed unit
- * everything outside the state root is read-only, so the delete fails and the
- * directory only grows. A project names the capability, the node answers with
- * the path, and the unit gains one `ReadWritePaths` entry — never a path taken
- * from a declaration.
+ * is done. Inside a managed unit everything outside the state root is read-only,
+ * so the delete fails unless granted. A project names the capability, the node
+ * answers with the path, and the unit gains one `ReadWritePaths` entry — never
+ * a path taken from a declaration.
  */
 export const NodeDirectoryCapabilitySchema = z.enum(['telegram-bot-api-files']);
 export type NodeDirectoryCapability = z.infer<typeof NodeDirectoryCapabilitySchema>;

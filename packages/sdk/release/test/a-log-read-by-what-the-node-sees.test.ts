@@ -19,43 +19,52 @@ import { runtimeOwnerContract } from '../src/runtime/owner/owner-contract.ts';
 
 const tempRoot = temporaryRoots();
 
-/** A node whose PM2 answers `jlist` with one online application writing one file. */
+/** A node whose systemd answers with one active unit writing one log file. */
 async function node() {
   const stateRoot = await tempRoot('devkit-observed-log-');
-  const home = path.join(stateRoot, 'pm2-home');
-  await mkdir(home, { recursive: true });
-  const logFile = path.join(home, 'live-bot.log');
+  const logDir = path.join(stateRoot, 'logs');
+  await mkdir(logDir, { recursive: true });
+  const logFile = path.join(logDir, 'live-bot.log');
   await writeFile(logFile, 'first line\nsecond line\n');
-  const pm2Command = path.join(stateRoot, 'pm2');
-  const entry = {
-    pm_id: 0,
-    name: 'live-bot',
-    pid: 4242,
-    pm2_env: {
-      status: 'online',
-      pm_uptime: 1_700_000_000_000,
-      pm_out_log_path: logFile,
-      pm_err_log_path: logFile,
-    },
-  };
+  const systemctl = path.join(stateRoot, 'systemctl');
   await writeFile(
-    pm2Command,
-    `#!/bin/sh\ncat <<'JSON'\n${JSON.stringify([entry])}\nJSON\n`,
+    systemctl,
+    [
+      '#!/bin/sh',
+      'for arg in "$@"; do',
+      '  if [ "$arg" = "list-units" ]; then',
+      '    echo "live-bot.service loaded active running Live Bot"',
+      '    exit 0',
+      '  fi',
+      '  if [ "$arg" = "show" ]; then',
+      '    echo "Id=live-bot.service"',
+      '    echo "ActiveState=active"',
+      '    echo "MainPID=4242"',
+      '    echo "InvocationID=inv-live-bot"',
+      '    echo "FragmentPath=/etc/systemd/system/live-bot.service"',
+      `    echo "StandardOutput=file:${logFile}"`,
+      '    echo "Transient=no"',
+      '    echo "Slice=system.slice"',
+      '    echo "ExecStart={ path=/usr/local/bin/bun ; argv[]=/usr/local/bin/bun dist/bot.js ; ignore_errors=no }"',
+      '    exit 0',
+      '  fi',
+      'done',
+      'exit 1',
+      '',
+    ].join('\n'),
   );
-  await chmod(pm2Command, 0o755);
+  await chmod(systemctl, 0o755);
   const owner = await createInstalledRuntimeOwner({
     profile: HostAppsProfileSchema.parse({
       schema: 'host-apps-profile/v1',
-      mode: 'pm2',
+      mode: 'systemd',
       nodeId: 'node-alpha',
       environment: 'production',
       stateRoot,
-      pm2Command,
-      /* The declaration without which the listing cannot be asked at all. */
-      observedScopes: { pm2: [{ managerScope: home, osUid: 501 }] },
     }),
-    platform: process.platform,
+    platform: 'linux',
     bootId: async () => 'b'.repeat(64),
+    systemctl,
   });
   return { owner, logFile };
 }
@@ -64,8 +73,8 @@ describe('a log is read by what the node sees, not only by what it was told', ()
   test('a sighting with no declaration anywhere reads its own output', async () => {
     const { owner } = await node();
     const page = await owner.observedTargets();
-    const driver = page.drivers.find((entry) => entry.kind === 'pm2');
-    if (driver?.status !== 'listed') throw new Error('the pm2 driver listed');
+    const driver = page.drivers.find((entry) => entry.kind === 'systemd');
+    if (driver?.status !== 'listed') throw new Error('the systemd driver listed');
     const sighted = driver.targets[0];
     if (!sighted) throw new Error('one application is listed');
     const slice = await owner.targetLogs({

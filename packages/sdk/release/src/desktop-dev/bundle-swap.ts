@@ -15,10 +15,35 @@ export interface BundleSwapPorts {
   registerBundle?(target: string): Promise<void>;
 }
 
+/**
+ * A LaunchServices step that failed. The swap does not depend on it, so it is not a refusal, but it
+ * is said: a bundle macOS still knows at a dead path, or does not know at the live one, opens the
+ * wrong build or none, and nothing else would tell the operator why.
+ */
+export interface LaunchServicesFailure {
+  readonly step: 'forget' | 'register';
+  readonly bundlePath: string;
+  readonly cause: unknown;
+}
+
 export type BundleSwapResult =
   | { readonly status: 'no-staged' }
-  | { readonly status: 'swapped' }
-  | { readonly status: 'rolled-back'; readonly cause: unknown };
+  | {
+      readonly status: 'swapped';
+      readonly launchServicesFailures: readonly LaunchServicesFailure[];
+    }
+  | {
+      readonly status: 'rolled-back';
+      readonly cause: unknown;
+      readonly launchServicesFailures: readonly LaunchServicesFailure[];
+    };
+
+/** One line per failed LaunchServices step, for the runner's log. */
+export function describeLaunchServicesFailure(failure: LaunchServicesFailure): string {
+  const reason =
+    failure.cause instanceof Error ? failure.cause.message : String(failure.cause);
+  return `LaunchServices could not ${failure.step} ${failure.bundlePath}: ${reason}`;
+}
 
 async function defaultForgetRegistration(target: string): Promise<void> {
   if (process.platform !== 'darwin' || isHostLaunchServicesDisabled()) return;
@@ -56,42 +81,46 @@ export async function swapAppBundle(
   const staged = `${appPath}.staged`;
   const previous = `${appPath}.previous`;
   if (!(await ports.exists(staged))) return { status: 'no-staged' };
-  const forget = ports.forgetRegistration ?? defaultForgetRegistration;
-  const register = ports.registerBundle ?? defaultRegisterBundle;
+  const launchServicesFailures: LaunchServicesFailure[] = [];
+  const step =
+    (name: LaunchServicesFailure['step'], run: (target: string) => Promise<void>) =>
+    async (bundlePath: string): Promise<void> => {
+      try {
+        await run(bundlePath);
+      } catch (cause) {
+        launchServicesFailures.push({ step: name, bundlePath, cause });
+      }
+    };
+  const forget = step('forget', ports.forgetRegistration ?? defaultForgetRegistration);
+  const register = step('register', ports.registerBundle ?? defaultRegisterBundle);
 
   const hadLiveApp = await ports.exists(appPath);
   if (hadLiveApp) {
     if (await ports.exists(previous)) {
-      // tolerates: best-effort LaunchServices cleanup before deleting a stale previous bundle.
-      await forget(previous).catch(() => undefined);
+      await forget(previous);
     }
     await ports.remove(previous);
-    // tolerates: best-effort LaunchServices unregister before moving the live bundle aside.
-    await forget(appPath).catch(() => undefined);
+    await forget(appPath);
     await ports.rename(appPath, previous);
   }
 
-  // tolerates: best-effort LaunchServices unregister of the staged path before commit rename.
-  await forget(staged).catch(() => undefined);
+  await forget(staged);
   try {
     await ports.rename(staged, appPath);
   } catch (cause) {
     if (await ports.exists(previous)) {
       await ports.rename(previous, appPath);
-      // tolerates: best-effort LaunchServices restore after rolling back to the previous bundle.
-      await register(appPath).catch(() => undefined);
+      await register(appPath);
     }
-    return { status: 'rolled-back', cause };
+    return { status: 'rolled-back', cause, launchServicesFailures };
   }
 
   if (await ports.exists(appPath)) {
     if (await ports.exists(previous)) {
-      // tolerates: best-effort LaunchServices unregister before deleting the displaced bundle.
-      await forget(previous).catch(() => undefined);
+      await forget(previous);
     }
     await ports.remove(previous);
-    // tolerates: best-effort LaunchServices registration of the newly committed dev bundle.
-    await register(appPath).catch(() => undefined);
+    await register(appPath);
   }
-  return { status: 'swapped' };
+  return { status: 'swapped', launchServicesFailures };
 }

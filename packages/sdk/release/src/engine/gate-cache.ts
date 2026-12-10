@@ -3,7 +3,7 @@ import { cp, mkdir, readFile, rename, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
 import { canonicalJson, mkdirExactMode, Sha256HexSchema } from '../../../src/index.ts';
-import type { ReleaseProject } from '../contract/project.ts';
+import type { RepositoryReleaseProject } from '../contract/project.ts';
 import { keyedCacheEntries, removeEntriesBeyond } from './cache-entries.ts';
 import { hashOutputTrees } from './candidate.ts';
 import { installRelevantBytes } from './install-inputs.ts';
@@ -30,7 +30,7 @@ export function describeGateCacheOutcome(outcome: GateCacheOutcome): string {
     : `${outcome.id} cold`;
 }
 
-type GateCache = ReleaseProject['gateCaches'][number];
+type GateCache = RepositoryReleaseProject['gateCaches'][number];
 
 /*
  * The cache key binds everything that may change what the tool would compute:
@@ -89,7 +89,7 @@ function entryPaths(stateRoot: string, cache: GateCache, key: string) {
  * pruning rule in both places.
  */
 export async function restoreGateCaches(input: {
-  project: ReleaseProject;
+  project: RepositoryReleaseProject;
   releaseRoot: string;
   stateRoot: string;
   runnerSha256?: string;
@@ -158,7 +158,7 @@ export async function restoreGateCaches(input: {
  * `retainedEntries` are pruned newest-use first.
  */
 export async function saveGateCaches(input: {
-  project: ReleaseProject;
+  project: RepositoryReleaseProject;
   releaseRoot: string;
   stateRoot: string;
   runnerSha256?: string;

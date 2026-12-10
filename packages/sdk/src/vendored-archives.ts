@@ -1,21 +1,10 @@
-import {
-  chmod,
-  copyFile,
-  readdir,
-  readFile,
-  realpath,
-  rename,
-  rm,
-  stat,
-} from 'node:fs/promises';
-import os from 'node:os';
+import { readdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
-import { commandText, runFiniteCommand } from './command.ts';
-import { fileSha256 } from './file-sha256.ts';
 import { isMissing } from './fs-presence.ts';
-import { withRunScratch } from './run-scratch.ts';
-import { isSha256Hex, Sha256HexSchema } from './wire-primitives.ts';
+import { VendoredArchiveSchema } from './vendored-archive-schema.ts';
+import { moveArchive } from './vendored-archives-move.ts';
+import { gh, versionOf } from './vendored-release-assets.ts';
 
 /**
  * Where a project declares the archives it vendors from another project's releases: the typed
@@ -27,55 +16,6 @@ import { isSha256Hex, Sha256HexSchema } from './wire-primitives.ts';
  * five projects moved four such archives by hand, with a sum compared by eye each time.
  */
 export const VENDORED_ARCHIVES_FILE = '.devkit/vendored-archives.json';
-
-const RelativeDirectorySchema = z
-  .string()
-  .min(1)
-  .refine(
-    (value) =>
-      !path.isAbsolute(value) && !value.split(/[\\/]/).some((part) => part === '..'),
-    { error: 'a directory inside the project' },
-  );
-
-const ChecksumSchema = z.discriminatedUnion('kind', [
-  /** A `sha256sum` listing published beside the asset (`<digest>  <name>` per line). */
-  z.strictObject({ kind: z.literal('sha256sums'), file: z.string().min(1) }),
-  /** A JSON manifest named `<asset><suffix>` whose `sha256` is the asset's digest. */
-  z.strictObject({ kind: z.literal('asset-manifest'), suffix: z.string().min(1) }),
-]);
-
-const VendoredArchiveSchema = z.strictObject({
-  /** What the project calls it in the report. */
-  name: z.string().min(1),
-  /** The directory that holds the archive, relative to the project root. */
-  directory: RelativeDirectorySchema,
-  /** The asset's file name with `{version}` where its version stands, e.g. `client-{version}.tgz`. */
-  asset: z
-    .string()
-    .min(1)
-    .refine((value) => value.split('{version}').length === 2 && !/[\\/]/.test(value), {
-      error: 'one file name holding {version} once',
-    }),
-  source: z.strictObject({
-    kind: z.literal('github-release'),
-    repository: z.string().regex(/^[\w.-]+\/[\w.-]+$/),
-    /** Optional release tag prefix (e.g. `client-v`) for multi-product repositories. */
-    tagPrefix: z.string().min(1).optional(),
-    checksum: ChecksumSchema,
-  }),
-  /**
-   * Files of the same release kept beside the archive under a name of the project's own, such as a
-   * service descriptor: taken with the archive and checked by the same sums.
-   */
-  companions: z
-    .array(
-      z.strictObject({
-        asset: z.string().regex(/^[^\\/]+$/),
-        file: z.string().regex(/^[^\\/]+$/),
-      }),
-    )
-    .default([]),
-});
 export type VendoredArchive = z.infer<typeof VendoredArchiveSchema>;
 
 export const VendoredArchivesDeclarationSchema = z.strictObject({
@@ -101,24 +41,6 @@ export interface ReleaseSource {
     assets: readonly string[];
     directory: string;
   }): Promise<void>;
-}
-
-const GH_TIMEOUT_MS = 120_000;
-
-async function gh(argv: readonly string[]): Promise<string> {
-  const outcome = await runFiniteCommand({
-    argv: ['gh', ...argv],
-    cwd: os.tmpdir(),
-    environment: 'ambient',
-    descendants: 'terminate-after-leader',
-    output: { capture: { maxBytes: 4 * 1024 * 1024 } },
-    timeoutMs: GH_TIMEOUT_MS,
-  });
-  if (outcome.exitCode !== 0)
-    throw new Error(
-      `gh ${argv.slice(0, 2).join(' ')} exited ${outcome.exitCode}: ${commandText(outcome, 'stderr', { trim: true, invalid: 'replace' })}`,
-    );
-  return commandText(outcome, 'stdout', { trim: false, invalid: 'refuse' });
 }
 
 /** GitHub releases through the `gh` command the operator is signed in with. */
@@ -168,17 +90,6 @@ export const githubReleaseSource: ReleaseSource = {
     ]);
   },
 };
-
-const escapeRegExp = (text: string) => text.replaceAll(/[.*+?^${}()|[\]\\]/g, '\\$&');
-
-function assetPattern(asset: string): RegExp {
-  const [before = '', after = ''] = asset.split('{version}');
-  return new RegExp(`^${escapeRegExp(before)}(\\d+(?:\\.\\d+)*)${escapeRegExp(after)}$`);
-}
-
-function versionOf(asset: string, name: string): string | null {
-  return assetPattern(asset).exec(name)?.[1] ?? null;
-}
 
 /** Numeric comparison of dotted versions; a missing part counts as zero. */
 export function compareVersions(left: string, right: string): number {
@@ -376,61 +287,6 @@ export function describeVendoredArchive(report: VendoredArchiveReport): string {
   }
 }
 
-async function expectedDigest(
-  archive: VendoredArchive,
-  assetName: string,
-  directory: string,
-): Promise<string> {
-  const checksum = archive.source.checksum;
-  if (checksum.kind === 'sha256sums') {
-    const listing = await readFile(path.join(directory, checksum.file), 'utf8');
-    const line = listing
-      .split('\n')
-      .map((entry) => entry.trim().split(/\s+\*?/))
-      .find(([, name]) => name === assetName);
-    if (!line?.[0] || !isSha256Hex(line[0]))
-      throw new Error(`${checksum.file} names no sha256 for ${assetName}`);
-    return line[0];
-  }
-  const manifest = z
-    .object({ sha256: Sha256HexSchema })
-    .parse(
-      JSON.parse(
-        await readFile(path.join(directory, `${assetName}${checksum.suffix}`), 'utf8'),
-      ),
-    );
-  return manifest.sha256;
-}
-
-/** Every `package.json` of the project outside installed and built trees. */
-async function manifests(root: string, directory = root): Promise<string[]> {
-  const found: string[] = [];
-  for (const entry of await readdir(directory, { withFileTypes: true })) {
-    if (entry.name === 'node_modules' || entry.name.startsWith('.')) continue;
-    const full = path.join(directory, entry.name);
-    if (entry.isDirectory()) found.push(...(await manifests(root, full)));
-    else if (entry.name === 'package.json') found.push(full);
-  }
-  return found;
-}
-
-/**
- * Point a manifest at the new archive. Only a whole file name is replaced — one that follows `/` or
- * `:` and ends the quoted value — so `wire-client-1.0.0.tgz` is not touched when `client-1.0.0.tgz`
- * moves. The write follows a link to the file it names and keeps that file's mode.
- */
-async function replaceInFile(file: string, from: string, to: string): Promise<boolean> {
-  const target = await realpath(file);
-  const text = await readFile(target, 'utf8');
-  const name = new RegExp(`(?<=[/:])${escapeRegExp(from)}(?=")`, 'g');
-  if (!name.test(text)) return false;
-  const temporary = `${target}.vendored-${process.pid}`;
-  await Bun.write(temporary, text.replace(name, to));
-  await chmod(temporary, (await stat(target)).mode & 0o7777);
-  await rename(temporary, target);
-  return true;
-}
-
 export interface VendoredArchiveUpdate {
   name: string;
   from: string;
@@ -495,78 +351,4 @@ function pendingMove(
   return state.found.includes(to) && from !== undefined
     ? { from, to, tag: state.tag }
     : null;
-}
-
-interface ArchiveMove {
-  root: string;
-  source: ReleaseSource;
-  archive: VendoredArchive;
-  from: string;
-  to: string;
-  tag: string;
-}
-
-/** One archive moved, its download kept in a scratch directory the run owns. */
-function moveArchive(input: ArchiveMove): Promise<VendoredArchiveUpdate> {
-  return withRunScratch({ prefix: 'devkit-vendored' }, (scratch) =>
-    moveArchiveThrough(input, scratch.root),
-  );
-}
-
-async function moveArchiveThrough(
-  input: ArchiveMove,
-  scratch: string,
-): Promise<VendoredArchiveUpdate> {
-  const { archive, from, to } = input;
-  const directory = path.join(input.root, archive.directory);
-  const placed = [
-    { asset: to, file: to },
-    ...archive.companions.map((companion) => ({
-      asset: companion.asset,
-      file: companion.file,
-    })),
-  ];
-  try {
-    const checksum = archive.source.checksum;
-    const taken = placed.map((entry) => entry.asset);
-    await input.source.download({
-      repository: archive.source.repository,
-      tag: input.tag,
-      assets: [
-        ...taken,
-        ...(checksum.kind === 'sha256sums'
-          ? [checksum.file]
-          : taken.map((asset) => `${asset}${checksum.suffix}`)),
-      ],
-      directory: scratch,
-    });
-    for (const asset of taken) {
-      const expected = await expectedDigest(archive, asset, scratch);
-      const actual = await fileSha256(path.join(scratch, asset));
-      if (actual !== expected)
-        throw new Error(
-          `${asset} from release ${input.tag} has sha256 ${actual}, the release says ${expected}; this archive was not changed`,
-        );
-    }
-    /* Every file is copied in beside its place first, so a copy that fails changes nothing. */
-    for (const entry of placed)
-      await copyFile(
-        path.join(scratch, entry.asset),
-        path.join(directory, `${entry.file}.partial`),
-      );
-    for (const entry of [...placed].reverse())
-      await rename(
-        path.join(directory, `${entry.file}.partial`),
-        path.join(directory, entry.file),
-      );
-    const changed: string[] = [];
-    for (const manifest of await manifests(input.root))
-      if (await replaceInFile(manifest, from, to))
-        changed.push(path.relative(input.root, manifest));
-    await rm(path.join(directory, from));
-    return { name: archive.name, from, to, manifests: changed.sort() };
-  } finally {
-    for (const entry of placed)
-      await rm(path.join(directory, `${entry.file}.partial`), { force: true });
-  }
 }

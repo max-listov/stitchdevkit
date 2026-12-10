@@ -9,7 +9,6 @@ import { NODE_ROOT_ENVIRONMENT } from '../../src/node-target-root.ts';
 import { defineReleaseArtifactChannel } from '../src/artifact-channel/contract.ts';
 import { runArtifactPublicationGate } from '../src/artifact-channel/gate.ts';
 import type { ReleaseObservationIdentity } from '../src/contract/observation.ts';
-import { defineReleaseProject } from '../src/contract/project.ts';
 import { ProductionRuntimeManifestSchema } from '../src/contract/runtime-manifest.ts';
 import type { ProjectRetiredHandoffTarget } from '../src/deployment/project-retired-handoff.ts';
 import {
@@ -31,6 +30,7 @@ import {
   executeReleaseGates,
 } from '../src/plan/gate-execution.ts';
 import { runReleaseEngineCli } from '../src/runner/runner.ts';
+import { boundReleaseProject } from './fixtures/bound-release-project.ts';
 import { openSshStandIn } from './fixtures/openssh-stand-in.ts';
 import { portableProject } from './fixtures/portable-project.ts';
 
@@ -634,7 +634,7 @@ describe('full self-hosted artifact channel relocation lifecycle', () => {
       ].join('\n'),
     );
 
-    const project = defineReleaseProject({
+    const project = boundReleaseProject({
       ...portableProject,
       id: IDENTITY.projectId,
       sshHost: 'prod-fixture',
@@ -684,6 +684,7 @@ describe('full self-hosted artifact channel relocation lifecycle', () => {
 
     const sshProbeTarget: ProjectRetiredHandoffTarget = {
       mode: 'ssh',
+      sshHost: project.sshHost,
       remoteCommand: node.sshBin,
     };
 

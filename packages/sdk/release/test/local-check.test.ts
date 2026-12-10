@@ -17,8 +17,8 @@ import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { until } from '../../../../test/fixtures/until.ts';
 import { takeRunScratchRoot } from '../../src/run-scratch-root.ts';
 import { writeRunScratchOwner } from '../../test/fixtures/run-scratch-owner.ts';
-import { defineReleaseProject } from '../src/contract/project.ts';
 import { runLocalReleaseCheck } from '../src/runner/local-check.ts';
+import { boundReleaseProject } from './fixtures/bound-release-project.ts';
 import { git, indexBytes } from './fixtures/local-check-index.ts';
 import { createLoopbackDeployFixture } from './fixtures/loopback-host.ts';
 
@@ -55,7 +55,7 @@ describe('isolated local release check', () => {
     };
 
     const result = await runLocalReleaseCheck({
-      project: defineReleaseProject({
+      project: boundReleaseProject({
         ...fixture.config.project,
         commands: {
           ...fixture.config.project.commands,
@@ -98,7 +98,7 @@ describe('isolated local release check', () => {
     await writeFile(reviewed, 'console.log("unstaged")\n');
     await writeFile(path.join(fixture.projectRoot, 'untracked.ts'), 'export {}\n');
     const before = await indexBytes(fixture.projectRoot);
-    const project = defineReleaseProject({
+    const project = boundReleaseProject({
       ...fixture.config.project,
       componentCommands: {
         builds: fixture.config.project.componentCommands?.builds ?? {},
@@ -194,7 +194,7 @@ describe('isolated local release check', () => {
     const fixture = await createLoopbackDeployFixture();
     const componentCommands = fixture.config.project.componentCommands;
     if (!componentCommands) throw new Error('fixture component commands are missing');
-    const project = defineReleaseProject({
+    const project = boundReleaseProject({
       ...fixture.config.project,
       componentCommands: {
         ...componentCommands,
@@ -220,7 +220,7 @@ describe('isolated local release check', () => {
   test('restores a valid warm dependency entry without running install', async () => {
     const fixture = await createLoopbackDeployFixture();
     const localStateRoot = path.join(fixture.root, 'local-check-state');
-    const project = defineReleaseProject({
+    const project = boundReleaseProject({
       ...fixture.config.project,
       stateDirectories: [...fixture.config.project.stateDirectories, 'prepare-cache'],
       commands: {
@@ -327,7 +327,7 @@ describe('scratch left by a run that was killed', () => {
      * proves it for the failing path, which is the one that leaves debris.
      */
     await runLocalReleaseCheck({
-      project: defineReleaseProject({
+      project: boundReleaseProject({
         ...fixture.config.project,
         componentCommands: {
           gates: {

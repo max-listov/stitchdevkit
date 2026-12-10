@@ -9,13 +9,15 @@ import {
   extractChangelogRelativeLinks,
   type PublicChangelogFinding,
   PublicChangelogFindingSchema,
-  type PublicChangelogPolicy,
-  type PublicChangelogRelativeLink,
   type PublicChangelogValidation,
   resolveChangelogRelativePath,
   rewriteChangelogRelativeLinks,
   validatePublicChangelogSection,
 } from '../release/public-changelog.ts';
+import type {
+  PublicChangelogPolicy,
+  PublicChangelogRelativeLink,
+} from '../release/public-changelog-contract.ts';
 
 /** GitHub Releases body size ceiling (bytes, UTF-8). */
 export const GITHUB_RELEASE_MAX_BODY_BYTES = 125_000;

@@ -2,7 +2,6 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import { rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { git } from '../../../../test/fixtures/git.ts';
-import { defineReleaseProject } from '../src/contract/project.ts';
 import { runStageCommand, STAGE_COMMAND_CEILING_MS } from '../src/engine/command.ts';
 import { runPendingReleaseGc } from '../src/engine/gc.ts';
 import { createReleaseLayout, pathExists } from '../src/engine/layout.ts';
@@ -23,6 +22,7 @@ import {
   type CapacityRetentionPolicy,
   CapacityRetentionPolicySchema,
 } from '../src/release/capacity-retention-contract.ts';
+import { boundReleaseProject } from './fixtures/bound-release-project.ts';
 import { createReleaseFixture } from './project-fixture.ts';
 
 /** One more commit on the publisher's branch, pushed, and its sha. */
@@ -204,7 +204,7 @@ describe('the judgement runs against the real host before the candidate exists',
     await runRelease(first);
 
     const nextSha = await nextCommit(fixture.publisherRoot);
-    const constrained = defineReleaseProject({
+    const constrained = boundReleaseProject({
       ...fixture.project,
       retention: policy({ minimumStartFreeBytes: 1_000_000_000_000 }),
     });
@@ -232,7 +232,7 @@ describe('the judgement runs against the real host before the candidate exists',
     const first = ReleaseOptionsSchema.parse(fixture.options);
     await runRelease(first);
 
-    const constrained = defineReleaseProject({
+    const constrained = boundReleaseProject({
       ...fixture.project,
       retention: policy({ minimumStartFreeBytes: 1_000_000_000_000 }),
     });

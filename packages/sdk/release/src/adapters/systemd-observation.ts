@@ -1,9 +1,6 @@
 import path from 'node:path';
 import type { ReleaseProcessContext } from '../contract/adapters.ts';
-import {
-  type ManagedBootProbe,
-  normalizeManagedBootProbe,
-} from '../contract/boot-probe.ts';
+import type { DeclaredBootProbe } from '../contract/boot-probe.ts';
 import {
   getReleaseProcessBindingEnvironment,
   RELEASE_IDENTITY_FILE_ENV,
@@ -214,7 +211,7 @@ export function readbackBudgetMs(
   processes: Readonly<
     Record<
       string,
-      { boot?: { probe?: ManagedBootProbe | { url: string; timeoutMs: number } } }
+      { boot?: { probe?: DeclaredBootProbe | { url: string; timeoutMs: number } } }
     >
   >,
   mutated: readonly string[],
@@ -223,7 +220,7 @@ export function readbackBudgetMs(
   for (const name of mutated) {
     const probe = processes[name]?.boot?.probe;
     if (!probe) continue;
-    budget = Math.max(budget, normalizeManagedBootProbe(probe).timeoutMs);
+    budget = Math.max(budget, probe.timeoutMs);
   }
   return budget;
 }

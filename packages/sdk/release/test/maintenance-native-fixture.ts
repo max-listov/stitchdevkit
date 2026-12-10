@@ -5,6 +5,7 @@ import { fileSha256 } from 'stitchdevkit';
 import type { z } from 'zod';
 import { runProcess } from '../../../../test/fixtures/run-process.ts';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
+import type { ReleaseProject } from '../src/contract/project.ts';
 import { runStageCommand, STAGE_COMMAND_CEILING_MS } from '../src/engine/command.ts';
 import { DatabaseMaintenanceEvidenceSchema } from '../src/engine/database-evidence-schema.ts';
 import { ReleaseAttemptSchema } from '../src/engine/outcome-schema.ts';
@@ -52,7 +53,14 @@ export async function fixture(
     }),
   );
   await writeFile(config.eventsFile, '');
-  return { ...f, config, configFile };
+  /* The deployment its node is asked about, by the identity the node holds it under. */
+  const observation: ReleaseProject['observation'] = {
+    enabled: true,
+    deploymentId: 'primary',
+    environment: 'production',
+  };
+  const project = { ...f.project, observation };
+  return { ...f, project, config, configFile };
 }
 export async function result(f: Awaited<ReturnType<typeof fixture>>) {
   const stateRoot = path.join(f.runtimeRoot, 'state');

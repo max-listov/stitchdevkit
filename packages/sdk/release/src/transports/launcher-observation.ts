@@ -1,20 +1,20 @@
-import {
-  commandText,
-  GitShaSchema,
-  overranCommandBound,
-  runFiniteCommand,
-} from '../../../src/index.ts';
+import { overranCommandBound } from '../../../src/command-error.ts';
+import { GitShaSchema } from '../../../src/wire-primitives.ts';
 import {
   type LauncherObservation,
   LauncherObservationSchema,
-  launcherEvidenceRoot,
 } from '../artifact/launcher-evidence.ts';
 import type { ReleaseDeployConfig } from '../contract/deploy-config.ts';
-import { releaseRuntimeRoot } from '../contract/project-schema.ts';
+import { isReleaseRefusal } from '../contract/release-refusal.ts';
+import {
+  type DeploymentLauncherRead,
+  DeploymentLauncherReadSchema,
+  LAUNCHER_OBSERVATION_MAX_BYTES,
+} from '../deployment/deployment-launcher-read.ts';
+import { ReleaseInvocationIdSchema } from '../engine/schema-core.ts';
 import { LauncherProgressReport } from './launcher-progress-report.ts';
-import { portableNodeScript } from './portable-userland.ts';
-import { buildRemoteShellCommand } from './remote-shell.ts';
-import { targetSsh } from './target-ssh.ts';
+import { askDeploymentNode, deploymentNodeCommand } from './node-ask.ts';
+import { deploymentNodeOf } from './outcome-read.ts';
 
 export class LauncherObservationError extends Error {
   constructor(
@@ -45,8 +45,8 @@ function refusalReason(evidence: LauncherObservation): string {
   return '';
 }
 
-/** What one observation may carry, stderr included: the runner bounds both streams together. */
-const OBSERVATION_MAX_BYTES = 32_768;
+/** What of a read's bound the connection to the node and its `apps` keep; the observer has the rest. */
+const LAUNCHER_CONNECTION_MS = 2_000;
 
 /** The node answered more than an observation may hold: a refusal, never a node caught mid-write. */
 export class LauncherObservationOversized extends Error {
@@ -65,43 +65,47 @@ export async function readRemoteLauncher(input: {
   /** Stage log bytes already shown; the reply carries the events after them. */
   progressFrom?: number;
 }): Promise<LauncherObservation | null> {
-  const root = launcherEvidenceRoot(
-    releaseRuntimeRoot(input.config.project),
-    input.invocationId,
-  );
+  const { identity, node } = deploymentNodeOf(input.config, 'its launcher');
+  let answer: DeploymentLauncherRead;
   try {
-    const remote = await targetSsh({
-      ssh: input.ssh,
-      target: input.config.project,
-      remote: buildRemoteShellCommand([
-        'bash',
-        '-c',
-        launcherObservationNodeScript(),
-        'launcher-observation',
-        root,
-        input.invocationId,
-        input.sha,
-        String(input.progressFrom ?? 0),
-      ]),
-    });
-    const result = await runFiniteCommand({
-      argv: [remote.command, ...remote.args],
+    answer = await askDeploymentNode({
+      argv: deploymentNodeCommand({
+        subject: 'launcher',
+        identity,
+        options: [
+          '--invocationId',
+          input.invocationId,
+          '--sha',
+          input.sha,
+          '--progressFrom',
+          String(input.progressFrom ?? 0),
+          '--timeoutMs',
+          String(Math.max(1, input.timeoutMs - LAUNCHER_CONNECTION_MS)),
+        ],
+      }),
+      node,
       cwd: input.config.projectRoot,
-      environment: 'ambient',
-      descendants: remote.descendants,
-      output: { capture: { maxBytes: OBSERVATION_MAX_BYTES } },
+      ssh: input.ssh,
+      schema: DeploymentLauncherReadSchema,
+      maxBytes: 2 * LAUNCHER_OBSERVATION_MAX_BYTES,
       timeoutMs: input.timeoutMs,
     });
-    if (result.exitCode !== 0) return null;
-    return LauncherObservationSchema.parse(
-      JSON.parse(commandText(result, 'stdout', { trim: false })),
-    );
   } catch (error) {
     if (overranCommandBound(error, 'timeout')) return null;
     if (overranCommandBound(error, 'output-budget'))
       throw new LauncherObservationOversized({ cause: error });
+    /* A node that did not answer this time is asked again on the next poll, as a lost connection was. */
+    if (isReleaseRefusal(error) && error.code === 'node-unanswered') return null;
     throw error;
   }
+  if (answer.outcome === 'oversized')
+    throw new LauncherObservationOversized({
+      cause: new Error(
+        `the observer answered more than ${LAUNCHER_OBSERVATION_MAX_BYTES} bytes`,
+      ),
+    });
+  if (answer.outcome === 'unavailable') return null;
+  return LauncherObservationSchema.parse(answer.observation);
 }
 
 /**
@@ -143,7 +147,7 @@ async function observeUntilVerdict(
   report: LauncherProgressReport,
 ): Promise<LauncherObservation> {
   GitShaSchema.parse(input.sha);
-  launcherEvidenceRoot(releaseRuntimeRoot(input.config.project), input.invocationId);
+  ReleaseInvocationIdSchema.parse(input.invocationId);
   const now = input.now ?? (() => performance.now());
   const sleep = input.sleep ?? Bun.sleep;
   const budget =
@@ -230,11 +234,4 @@ async function observeUntilVerdict(
     wait = Math.min(interval, wait * 2);
   }
   throw new LauncherObservationError('observation-unavailable', last);
-}
-
-/** What the node runs to observe a launcher: `$1` evidence root, `$2` invocation, `$3` SHA, `$4` stage log cursor. */
-export function launcherObservationNodeScript(): string {
-  return portableNodeScript(
-    'cd "$1" && devkit_sha256_check_quiet checksums.sha256 && bun observer.js observe "$2" "$3" "$4"',
-  );
 }

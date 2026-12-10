@@ -20,8 +20,7 @@ export type PlacementNotApplicable = z.infer<typeof PlacementNotApplicableSchema
 
 const HALVES = {
   ports: {
-    declared:
-      '`environmentNames.ports` or a placed `domain.sites[]` entry in `.passport.json`',
+    declared: '`environmentNames.ports`, each issued a port by the node',
     exempt: '`domain.placement.ports.notApplicable`',
   },
   routes: {

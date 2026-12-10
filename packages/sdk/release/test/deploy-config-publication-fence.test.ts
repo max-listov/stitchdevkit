@@ -6,10 +6,10 @@ import {
   assertSingleCommandDeployConfig,
   defineReleaseDeployConfig,
 } from '../src/contract/deploy-config.ts';
-import { defineReleaseProject } from '../src/contract/project.ts';
 import { ReleaseUnitSchema } from '../src/release/unit-contract.ts';
 import { resolveRequestedPlan } from '../src/runner/auto-deploy.ts';
 import { runDeployCli } from '../src/runner/deploy.ts';
+import { boundReleaseProject } from './fixtures/bound-release-project.ts';
 import { createLoopbackDeployFixture } from './fixtures/loopback-host.ts';
 
 test('missing graph refuses before calendar publication, index, gates or remote work', async () => {
@@ -32,7 +32,7 @@ test('missing graph refuses before calendar publication, index, gates or remote 
   );
   await git(fixture.projectRoot, 'add', 'scripts/runner.ts');
   await git(fixture.projectRoot, 'commit', '-m', 'fixture pending application change');
-  fixture.config.project = defineReleaseProject({
+  fixture.config.project = boundReleaseProject({
     ...fixture.config.project,
     productRelease: {
       unit: ReleaseUnitSchema.parse({
@@ -154,7 +154,7 @@ test('defineReleaseDeployConfig infers omitted component outputs from owned proc
   /* Negative control 3: two processes in one component with differing outputs still refuse. */
   const firstProcess = fixture.config.project.processes[0];
   if (!firstProcess) return;
-  const dualProject = defineReleaseProject({
+  const dualProject = boundReleaseProject({
     ...fixture.config.project,
     processes: [
       firstProcess,

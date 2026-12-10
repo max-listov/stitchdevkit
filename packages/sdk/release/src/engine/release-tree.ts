@@ -1,6 +1,6 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import type { ReleaseProject } from '../contract/project.ts';
+import type { RepositoryReleaseProject } from '../contract/project.ts';
 import {
   presentationFromPassport,
   RELEASE_PASSPORT_FILE,
@@ -25,7 +25,7 @@ import type { ReleaseOptions } from './options-schema.ts';
  * named on the producer before anything travels, not by the node after the delivery. The seal of
  * the candidate hashes the identity files among them.
  */
-export function releaseTreeRequirements(project: ReleaseProject): string[] {
+export function releaseTreeRequirements(project: RepositoryReleaseProject): string[] {
   return [
     ...new Set([
       ...(project.runtime.treeFiles ?? []),
@@ -192,7 +192,7 @@ export async function addReleaseWorktree(input: {
  */
 export async function releaseTreeFilesMissing(
   root: string,
-  project: ReleaseProject,
+  project: RepositoryReleaseProject,
 ): Promise<string[]> {
   const required = [
     ...new Set([
@@ -227,7 +227,7 @@ export interface UncommittedTreeFile {
 /** Each requirement the commit or working tree lacks, with where it stands in the working tree. */
 export async function releaseTreeFilesNotCommitted(
   root: string,
-  project: ReleaseProject,
+  project: RepositoryReleaseProject,
 ): Promise<UncommittedTreeFile[]> {
   const required = [
     ...new Set([

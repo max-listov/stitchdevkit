@@ -18,15 +18,7 @@ import {
 import { defaultPublicationRoot } from '../publication/observe-cli.ts';
 import { assertPublicationProjectMatchesRepository } from '../publication/project-id-guard.ts';
 import { resolveReleaseActorAsync } from '../release/actor-resolve.ts';
-import {
-  ReleaseContentSourceUnavailableError,
-  readDeclaredReleaseContent,
-} from '../release/content.ts';
-import {
-  assertReleaseContentIdentity,
-  assertReleaseContentNotes,
-  type ReleaseContent,
-} from '../release/content-contract.ts';
+import type { ReleaseContent } from '../release/content-contract.ts';
 import type { ReleaseIntentDeclaration } from '../release/intent-evidence.ts';
 import { collectAutoReleaseIntent } from '../release/work-items-collect.ts';
 import {
@@ -37,20 +29,19 @@ import {
 } from './candidate.ts';
 import { type ReleaseContext, releaseAnswer } from './commands.ts';
 import {
-  type LibraryArchiveSource,
   type LibraryReleaseDeclaration,
   libraryDeclarationRefusal,
   npmArchiveName,
   type ResolvedLibraryTag,
 } from './contract.ts';
-import { githubReleaseStage, publishReleaseStage, verifyStage } from './forge-stages.ts';
 import type { RegistryHasVersion } from './npm-registry-wait.ts';
-import { npmStage } from './npm-stage.ts';
 import {
   nodeReceiptStage,
   workflowRunSettleStage,
   workflowRunStartStage,
 } from './proofs.ts';
+import { previousReleaseSha, resolveLibraryReleaseContent } from './release-content.ts';
+import { runTagStage } from './release-tag-stage.ts';
 import { isPostPushStage, libraryReleaseStages, libraryStagePlan } from './stage-plan.ts';
 import { candidateStage, commitStage, pushStage, tagStage } from './tree-stages.ts';
 
@@ -252,170 +243,6 @@ export async function runLibraryStage(
       tag,
       resolvedSeams,
     );
-}
-
-async function runTagStage(
-  declaration: LibraryReleaseDeclaration,
-  context: ReleaseContext,
-  kind: 'github-release' | 'npm' | 'verify' | 'publish-release',
-  tag: ResolvedLibraryTag,
-  seams: LibraryStageSeams,
-): Promise<void> {
-  const { repository } = declaration.forge;
-  const { assets, npm } = declaration;
-  const directory = assets.builtOn === 'node' ? assets.directory(tag.name) : null;
-  if (kind === 'github-release') {
-    if (assets.builtOn !== 'node' || directory === null)
-      throw new Error('library-assets-not-built-here');
-    const title =
-      declaration.releaseTitle === undefined ? undefined : declaration.releaseTitle(tag);
-    return await githubReleaseStage(context, {
-      repository,
-      directory,
-      ...(title === undefined ? {} : { title }),
-      notes: () =>
-        assets.notes({
-          root: context.root,
-          version: tag.version,
-          tag: tag.name,
-          directory: path.join(context.root, directory),
-        }),
-    });
-  }
-  if (kind === 'npm')
-    return await npmStage(context, {
-      repository,
-      trigger: npm,
-      packages: tag.packages,
-      directory,
-      githubRelease: declaration.githubRelease,
-      ...(seams.published === undefined ? {} : { published: seams.published }),
-      ...(seams.watch === undefined ? {} : { watch: seams.watch }),
-      ...(seams.sleep === undefined ? {} : { sleep: seams.sleep }),
-      ...(seams.registryFetch === undefined
-        ? {}
-        : { registryFetch: seams.registryFetch }),
-      ...(seams.now === undefined ? {} : { now: seams.now }),
-      ...(seams.npmVisibilityTimeoutMs === undefined
-        ? {}
-        : { visibilityTimeoutMs: seams.npmVisibilityTimeoutMs }),
-      ...(seams.npmVisibilityPollIntervalMs === undefined
-        ? {}
-        : { visibilityPollIntervalMs: seams.npmVisibilityPollIntervalMs }),
-    });
-  if (kind === 'verify') {
-    const archives: LibraryArchiveSource =
-      assets.builtOn === 'node' ? { kind: 'release-asset' } : assets.archives;
-    let defaultArchiveEvent: string | undefined;
-    if (
-      archives.kind === 'workflow-artifact' &&
-      archives.event === undefined &&
-      archives.workflow !== undefined &&
-      archives.workflow !== npm.workflow
-    ) {
-      const matchingProof = declaration.proofs.find(
-        (proof) => proof.kind === 'workflow-run' && proof.workflow === archives.workflow,
-      );
-      if (matchingProof !== undefined && matchingProof.kind === 'workflow-run')
-        defaultArchiveEvent =
-          matchingProof.event ??
-          (matchingProof.start === undefined ? 'push' : 'workflow_dispatch');
-    }
-    return await verifyStage(context, {
-      repository,
-      packages: tag.packages,
-      workflow: npm.workflow,
-      npmTriggerKind: npm.kind,
-      ...(defaultArchiveEvent === undefined ? {} : { defaultArchiveEvent }),
-      archives,
-      verify: assets.verify ?? null,
-      ...(declaration.candidate === undefined
-        ? {}
-        : { branchPrefix: declaration.candidate.branchPrefix }),
-      ...(seams.verifyNpm === undefined ? {} : { verifyNpm: seams.verifyNpm }),
-    });
-  }
-  return await publishReleaseStage(context, { repository, latest: tag.latest });
-}
-
-function scopeLibraryReleaseContent(
-  content: ReleaseContent,
-  tagNames: readonly string[],
-): ReleaseContent {
-  if (content.status !== 'declared' || tagNames.length === 0) return content;
-  const tagSet = new Set(tagNames);
-  const matching = content.units.filter((entry) =>
-    tagSet.has(`${entry.unit.tagPrefix}${entry.version}`),
-  );
-  return matching.length > 0 ? { ...content, units: matching } : content;
-}
-
-async function resolveLibraryReleaseContent(input: {
-  root: string;
-  sha: string;
-  version: string;
-  tagNames: readonly string[];
-  repositoryId: string;
-  explicit?: ReleaseContent;
-}): Promise<ReleaseContent> {
-  let content: ReleaseContent;
-  if (input.explicit !== undefined) {
-    content = input.explicit;
-  } else {
-    try {
-      content = await readDeclaredReleaseContent({
-        repositoryRoot: input.root,
-        sha: input.sha,
-        repositoryId: input.repositoryId,
-      });
-    } catch (error) {
-      /*
-       * A minimal fixture checkout with no committed root package.json has no declared release
-       * units; any error while reading declared release units (missing changelog, invalid or
-       * conflicting passport, invalid schema) still fails closed before stage 1.
-       */
-      if (
-        error instanceof ReleaseContentSourceUnavailableError &&
-        error.file === 'package.json'
-      ) {
-        return { status: 'unavailable', reason: 'release-unit-not-declared' };
-      }
-      throw error;
-    }
-  }
-  const scoped = scopeLibraryReleaseContent(content, input.tagNames);
-  assertReleaseContentIdentity(scoped, {
-    sha: input.sha,
-    version: input.version,
-    ...(input.explicit === undefined ? { repositoryId: input.repositoryId } : {}),
-  });
-  assertReleaseContentNotes(scoped);
-  return scoped;
-}
-
-async function previousReleaseSha(
-  git: ReleaseGit,
-  sha: string,
-  tagPrefix: string,
-): Promise<string | null> {
-  try {
-    const described = (
-      await git([
-        'describe',
-        '--tags',
-        '--abbrev=0',
-        '--match',
-        `${tagPrefix}*`,
-        `${sha}^`,
-      ])
-    ).trim();
-    if (described.length === 0) return null;
-    const resolved = (await git(['rev-parse', `${described}^{commit}`])).trim();
-    return /^[0-9a-f]{40}$/u.test(resolved) ? resolved : null;
-  } catch {
-    // tolerates: root commit or missing prior tag simply leaves auto work-item window unavailable
-    return null;
-  }
 }
 
 /**

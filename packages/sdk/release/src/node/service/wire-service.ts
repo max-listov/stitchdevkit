@@ -7,6 +7,7 @@ import {
   mkdirExactMode,
   readTextOrNull,
 } from '../../../../src/index.ts';
+import { underNodeRoot } from '../../../../src/node-target-root.ts';
 import type { hostAppsPlatformPaths } from '../../host-apps/paths.ts';
 import type { HostAppsProfile } from '../../host-apps/profile.ts';
 import {
@@ -71,7 +72,7 @@ function declared(profile: HostAppsProfile): WireServicesProfile | null {
 }
 
 function nodeConfigFileIn(targetRoot: string, file: string): string {
-  return targetRoot === '/' ? file : path.join(path.resolve(targetRoot), file.slice(1));
+  return underNodeRoot(path.resolve(targetRoot), file);
 }
 
 function wireServiceFiles(serviceRoot: string, service: string) {
@@ -142,13 +143,6 @@ export async function declareWireService(
   return withWireServiceLock(input.profile.stateRoot, input.service, () =>
     declareUnderLock(input),
   );
-}
-
-/** Validate policy, immutable descriptor and the current owner before a candidate is stopped/started. */
-export function checkWireServicePublication(
-  input: Omit<DeclareWireServiceInput, 'check'>,
-): Promise<WireServiceAnswer> {
-  return declareUnderLock({ ...input, check: true }, false);
 }
 
 async function declareUnderLock(

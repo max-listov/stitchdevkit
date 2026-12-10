@@ -38,9 +38,11 @@ export async function writeSupplyPackage(input: {
       name: 'stitchdevkit',
       version: input.version,
       type: 'module',
-      files: [...new Set(Object.keys(files).map((file) => file.split('/')[0]))],
+      files: [
+        ...new Set(['lib', ...Object.keys(files).map((file) => file.split('/')[0])]),
+      ],
       exports: { '.': './index.js' },
-      bin: { 'devkit-update': PACKED_UPDATER_BIN },
+      bin: { devkit: PACKED_UPDATER_BIN },
       entrypoints: { update: PACKED_UPDATER_BIN },
       ...(input.dependencies ? { dependencies: input.dependencies } : {}),
     }),

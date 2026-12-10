@@ -2,12 +2,13 @@ import type {
   ReleaseProcessActivationInput,
   ReleaseProcessContext,
 } from '../contract/adapters.ts';
-import type { Pm2TemporaryProcessEvidence } from '../process/pm2-temporary-process-contract.ts';
 import {
   ProcessActivationFailure,
   type ProcessActivationResult,
+  type ProcessActivationTimeline,
 } from '../process/process-activation.ts';
 import type { ReleaseProcessSnapshot } from '../process/process-binding.ts';
+import { describeFailure } from '../terminal/failure-text.ts';
 import {
   assertExactPrevious,
   assertExactTarget,
@@ -60,17 +61,42 @@ export interface TargetBindingHandoffCapabilities<
   restoreTraffic(context: TContext): Promise<void>;
   cleanupCandidate(context: TContext): Promise<void>;
   cleanupFinal(context: TContext): Promise<void>;
+  /**
+   * The services a traffic switch moved to `generation`, with what each one's drain did; absent
+   * for a router that moves traffic without a switch, whose timeline names no service.
+   */
+  switchedServices?(
+    generation: 'candidate' | 'final',
+  ): readonly TrafficSwitchServiceMove[];
+  /** Single-instance services held under traffic switch pause during this handoff. */
+  pausedServices?(): readonly TrafficSwitchServicePause[];
 }
 
-export interface TargetBindingTemporaryTracker {
-  observe(stage: 'before-start' | 'active' | 'before-cleanup' | 'retired'): Promise<void>;
-  evidence(): Pm2TemporaryProcessEvidence;
+type TrafficSwitchServiceMove = NonNullable<
+  ProcessActivationTimeline['trafficSwitches'][number]['services']
+>[number];
+
+type TrafficSwitchServicePause = NonNullable<
+  ProcessActivationTimeline['trafficPauses']
+>[number];
+
+/** One switch of the timeline, with the services it moved when the router names them. */
+function trafficSwitch(
+  generation: 'candidate' | 'final',
+  capabilities: Pick<TargetBindingHandoffCapabilities<never>, 'switchedServices'>,
+): ProcessActivationTimeline['trafficSwitches'][number] {
+  const services = capabilities.switchedServices?.(generation);
+  return {
+    generation,
+    observedAt: new Date().toISOString(),
+    ...(services ? { services: [...services] } : {}),
+  };
 }
 
 export interface TargetBindingHandoffOptions<
   TContext extends TargetBindingHandoffContext,
 > {
-  supervisorLabel: 'PM2' | 'systemd';
+  supervisorLabel: 'systemd';
   createContext(base: TargetBindingHandoffContext): TContext;
   sameSkippedInstance?: (
     previous: ReleaseProcessSnapshot,
@@ -80,19 +106,14 @@ export interface TargetBindingHandoffOptions<
     input: ReleaseProcessActivationInput,
     snapshots: Record<string, ReleaseProcessSnapshot>,
   ) => Record<string, ReleaseProcessSnapshot>;
-  createTemporaryTracker?: (
-    context: () => TContext,
-  ) => TargetBindingTemporaryTracker | undefined;
+  /** Single-instance processes held under switch pause instead of running a standby candidate. */
+  deferredCandidateProcesses?: ReadonlySet<string>;
 }
 
 interface HandoffRunState<TContext extends TargetBindingHandoffContext> {
   readonly activation: ReleaseProcessActivationInput;
   readonly context: () => TContext;
-  readonly temporary: TargetBindingTemporaryTracker | undefined;
-  readonly trafficSwitches: Array<{
-    generation: 'candidate' | 'final';
-    observedAt: string;
-  }>;
+  readonly trafficSwitches: ProcessActivationTimeline['trafficSwitches'];
   readonly oldProcessStops: Record<string, string>;
   candidateSnapshots: Record<string, ReleaseProcessSnapshot>;
   finalSnapshots: Record<string, ReleaseProcessSnapshot>;
@@ -108,13 +129,9 @@ interface HandoffRunState<TContext extends TargetBindingHandoffContext> {
 async function retireCandidate<TContext extends TargetBindingHandoffContext>(
   state: HandoffRunState<TContext>,
   capabilities: TargetBindingHandoffCapabilities<TContext>,
-): Promise<unknown[]> {
+): Promise<void> {
   state.cleanupCandidateAttempted = true;
-  const unread: unknown[] = [];
-  await state.temporary?.observe('before-cleanup').catch((error) => unread.push(error));
   await capabilities.cleanupCandidate(state.context());
-  await state.temporary?.observe('retired').catch((error) => unread.push(error));
-  return unread;
 }
 
 async function recoverTargetBindingHandoff<TContext extends TargetBindingHandoffContext>(
@@ -132,10 +149,7 @@ async function recoverTargetBindingHandoff<TContext extends TargetBindingHandoff
       (servingGeneration === 'candidate' || servingGeneration === 'final') &&
       !state.trafficSwitches.some(({ generation }) => generation === servingGeneration)
     ) {
-      state.trafficSwitches.push({
-        generation: servingGeneration,
-        observedAt: new Date().toISOString(),
-      });
+      state.trafficSwitches.push(trafficSwitch(servingGeneration, capabilities));
     }
   } catch (recoveryError) {
     recoveryErrors.push(recoveryError);
@@ -225,7 +239,7 @@ async function recoverTargetBindingHandoff<TContext extends TargetBindingHandoff
   }
   if (servingGeneration === 'previous' && state.candidateStarted) {
     try {
-      recoveryErrors.push(...(await retireCandidate(state, capabilities)));
+      await retireCandidate(state, capabilities);
     } catch (recoveryError) {
       recoveryErrors.push(recoveryError);
     }
@@ -255,10 +269,12 @@ async function recoverTargetBindingHandoff<TContext extends TargetBindingHandoff
       observation: reportedServingGeneration === 'unknown' ? 'unknown' : 'complete',
       servingGeneration: reportedServingGeneration,
       interruptionMs: null,
-      ...(state.temporary ? { temporaryProcesses: state.temporary.evidence() } : {}),
       timeline: {
         targetReadyAt: state.targetReadyAt,
         trafficSwitches: state.trafficSwitches,
+        ...(capabilities.pausedServices && capabilities.pausedServices().length > 0
+          ? { trafficPauses: [...capabilities.pausedServices()] }
+          : {}),
         oldProcessStops: state.oldProcessStops,
       },
     },
@@ -287,7 +303,7 @@ export async function executeTargetBindingHandoff<
   );
   const targetSha = exactBindingSha(activation);
   const sameSkipped = options.sameSkippedInstance ?? defaultSameSkippedInstance;
-  const activeState: HandoffRunState<TContext> = {
+  const runState: HandoffRunState<TContext> = {
     activation,
     context: () =>
       options.createContext({
@@ -295,11 +311,10 @@ export async function executeTargetBindingHandoff<
         activation,
         previousShas,
         targetSha,
-        candidateSnapshots: activeState.candidateSnapshots,
-        finalSnapshots: activeState.finalSnapshots,
-        restoredPreviousSnapshots: activeState.restoredPreviousSnapshots,
+        candidateSnapshots: runState.candidateSnapshots,
+        finalSnapshots: runState.finalSnapshots,
+        restoredPreviousSnapshots: runState.restoredPreviousSnapshots,
       }),
-    temporary: undefined,
     trafficSwitches: [],
     oldProcessStops: {},
     candidateSnapshots: {},
@@ -312,18 +327,17 @@ export async function executeTargetBindingHandoff<
     currentSwitched: false,
     targetReadyAt: null,
   };
-  const temporary = options.createTemporaryTracker?.(activeState.context);
-  const runState: HandoffRunState<TContext> = temporary
-    ? Object.assign(activeState, { temporary })
-    : activeState;
 
   try {
-    await runState.temporary?.observe('before-start');
     runState.candidateStarted = true;
     await capabilities.startCandidate(runState.context());
-    await runState.temporary?.observe('active');
     runState.candidateSnapshots = await capabilities.inspectCandidate(runState.context());
-    assertExactTarget(activation, runState.candidateSnapshots, sameSkipped);
+    assertExactTarget(
+      activation,
+      runState.candidateSnapshots,
+      sameSkipped,
+      options.deferredCandidateProcesses,
+    );
     await capabilities.assertCandidateReady(runState.context());
     await capabilities.warmCandidate?.(runState.context());
     runState.targetReadyAt = new Date().toISOString();
@@ -332,10 +346,7 @@ export async function executeTargetBindingHandoff<
       throw new Error('Traffic router did not bind the candidate generation');
     }
     await capabilities.assertServing(runState.context(), 'candidate');
-    runState.trafficSwitches.push({
-      generation: 'candidate',
-      observedAt: new Date().toISOString(),
-    });
+    runState.trafficSwitches.push(trafficSwitch('candidate', capabilities));
     if (!activation.sameRelease) {
       await activation.switchCurrent();
       runState.currentSwitched = true;
@@ -373,27 +384,34 @@ export async function executeTargetBindingHandoff<
       throw new Error('Traffic router did not bind the final canonical generation');
     }
     await capabilities.assertServing(runState.context(), 'final');
-    runState.trafficSwitches.push({
-      generation: 'final',
-      observedAt: new Date().toISOString(),
-    });
-    for (const unread of await retireCandidate(runState, capabilities)) {
-      console.error(
-        `⚠ temporary ${options.supervisorLabel} evidence is unavailable: ${unread instanceof Error ? unread.message : String(unread)}`,
+    runState.trafficSwitches.push(trafficSwitch('final', capabilities));
+    /*
+     * Final is already serving and previous is stopped. A failure retiring the standby candidate
+     * must never trigger recovery or stop the live final generation: report it separately instead.
+     */
+    let cleanupFailure: string | undefined;
+    try {
+      await retireCandidate(runState, capabilities);
+    } catch (cleanupError) {
+      cleanupFailure = describeFailure(cleanupError).slice(0, 512);
+      console.warn(
+        `warning: standby candidate cleanup failed while final generation is serving: ${cleanupFailure}`,
       );
     }
+    const trafficPauses = capabilities.pausedServices?.();
     return {
       actions: activation.actions,
       after: runState.finalSnapshots,
       observation: 'complete',
       servingGeneration: 'target',
-      interruptionMs: 0,
-      ...(runState.temporary
-        ? { temporaryProcesses: runState.temporary.evidence() }
-        : {}),
+      interruptionMs: null,
+      ...(cleanupFailure ? { cleanupFailure } : {}),
       timeline: {
         targetReadyAt: runState.targetReadyAt,
         trafficSwitches: runState.trafficSwitches,
+        ...(trafficPauses && trafficPauses.length > 0
+          ? { trafficPauses: [...trafficPauses] }
+          : {}),
         oldProcessStops: runState.oldProcessStops,
       },
       handoff: {

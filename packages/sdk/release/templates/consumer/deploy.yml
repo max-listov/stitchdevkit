@@ -4,8 +4,9 @@
 # candidate, migrate, build, activation, fresh verify — over SSH, and renders
 # every stage with real timings.
 #
-# Fill in the two placeholders: <SSH_HOST_ALIAS> must equal `sshHost` in
-# project-config.ts. Secrets: SSH_PRIVATE_KEY, SSH_USER, VPS_HOST.
+# Fill in the two placeholders: <SSH_HOST_ALIAS> must equal the node the
+# deployment is bound to (`devkit-release bind <env> --node <alias>`).
+# Secrets: SSH_PRIVATE_KEY, SSH_USER, VPS_HOST.
 name: Release
 run-name: release · ${{ inputs.releaseName }} · ${{ inputs.invocationId }}
 
@@ -97,7 +98,7 @@ jobs:
         uses: actions/cache@v6
         with:
           path: ~/.bun/install/cache
-          key: bun-${{ runner.os }}-${{ hashFiles('bun.lock', 'scripts/release/bun.lock') }}
+          key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
 
       # The publisher exports public origin content only. The approved run/key/version/digest
       # are deployment configuration, never values extracted from the candidate being tested.
@@ -141,9 +142,7 @@ jobs:
           mv -T -- "$RUNNER_TEMP/devkit-archive.tgz" "$archive"
 
       - name: Install exact dependencies
-        run: |
-          bun install --frozen-lockfile
-          cd scripts/release && bun install --frozen-lockfile
+        run: bun install --frozen-lockfile
 
       - name: Install independently approved origin trust for source admission
         env:
@@ -179,17 +178,17 @@ jobs:
         env:
           PLAN_INTENT: ${{ inputs.planIntent }}
         run: |
-          bun scripts/release/deploy.ts plan $PLAN_INTENT \
+          ./node_modules/.bin/devkit release deploy plan $PLAN_INTENT \
             --out .release-artifacts/release-plan.json
 
       - name: Prewarm production candidate and run source gates in parallel
         env:
           PLAN_INTENT: ${{ inputs.planIntent }}
         run: |
-          bun scripts/release/deploy.ts prewarm $PLAN_INTENT \
+          ./node_modules/.bin/devkit release deploy prewarm $PLAN_INTENT \
             --out .release-artifacts/prewarm-evidence.json &
           prewarm_pid=$!
-          bun scripts/release/runner.ts gate \
+          ./node_modules/.bin/devkit release gate \
             --plan "$(cat .release-artifacts/release-plan.json)" \
             --evidence-out .release-artifacts/gate-evidence.json
           wait "$prewarm_pid"
@@ -208,7 +207,7 @@ jobs:
             printf '%s\n' "$RELEASE_INTENT" > .release-artifacts/release-intent.json
             release_intent_args=(--release-intent-file .release-artifacts/release-intent.json)
           fi
-          bun scripts/release/deploy.ts --dispatched $PLAN_INTENT \
+          ./node_modules/.bin/devkit release deploy --dispatched $PLAN_INTENT \
             --invocation-id "$INVOCATION_ID" \
             --gate-evidence .release-artifacts/gate-evidence.json \
             --prewarm-evidence .release-artifacts/prewarm-evidence.json \

@@ -4,7 +4,6 @@ import { z } from 'zod';
 import {
   GitShaSchema,
   isMissing,
-  mkdirExactMode,
   orNullWhenAbsent,
   readTextOrNull,
   Sha256HexSchema,
@@ -15,7 +14,12 @@ import { readBuildResourcePolicy } from '../build/build-resource-policy.ts';
 import { resolveHostAppsProfileFile } from '../host-apps/profile-location.ts';
 import { measureReleaseCapacity } from '../release/capacity.ts';
 import type { CapacityRetentionPolicy } from '../release/capacity-retention-contract.ts';
-import { getActiveReleaseSha, pathExists, type ReleaseLayout } from './layout.ts';
+import {
+  ensureRuntimeRoot,
+  getActiveReleaseSha,
+  pathExists,
+  type ReleaseLayout,
+} from './layout.ts';
 import { describeReapedReservations } from './release-disk-registry.ts';
 import { admitReleaseDisk } from './release-disk-reservation.ts';
 import {
@@ -372,7 +376,7 @@ export async function assertReleaseFits(input: {
    * one — the case that actually emptied a shared host.
    */
   const candidateSha = path.basename(input.layout.releaseRoot);
-  await mkdirExactMode(input.layout.runtimeRoot, { recursive: true, mode: 0o750 });
+  await ensureRuntimeRoot(input.layout.runtimeRoot);
   const verdict = await admitReleaseDisk({
     stateRoot: nodeStateRoot,
     writeRoot: input.layout.runtimeRoot,

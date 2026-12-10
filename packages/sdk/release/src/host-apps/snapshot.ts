@@ -1,7 +1,6 @@
 import { realpath, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { isMissing } from '../../../src/fs-presence.ts';
-import { canonicalJson } from '../../../src/index.ts';
 import { RELEASE_CURRENT_LINK } from '../contract/static-site-contract.ts';
 import { getActiveReleaseSha } from '../engine/layout.ts';
 import { readManagedApplicationRuntimeProjection } from '../managed-application/managed-application-runtime-preset.ts';
@@ -9,6 +8,7 @@ import {
   type ActiveRuntimeManifestInventoryReadResult,
   createActiveRuntimeManifestInventoryReader,
 } from '../read-only/active-runtime-manifest-inventory.ts';
+import type { NodeSwitchRoutes } from '../traffic-switch/node-routes.ts';
 import { processBindingForTarget, readProcessBindings } from './binding-projection.ts';
 import { readHostAppsCatalog } from './catalog.ts';
 import {
@@ -23,13 +23,6 @@ import {
   type HostAppsOwnership,
   readHostAppsOwnership,
 } from './ownership.ts';
-import { projectHostAppsPm2Binding } from './pm2/binding.ts';
-import type { HostAppsPm2Observer } from './pm2/contract.ts';
-import {
-  normalizeHostAppsPm2Observation,
-  unavailableHostAppsPm2Observation,
-} from './pm2/observation.ts';
-import { pm2ObservationFailure } from './pm2/observation-failure.ts';
 import {
   type ReleasePresentationRead,
   readHostAppReleasePresentation,
@@ -51,6 +44,9 @@ import {
   unsupportedRow,
   uptimeMs,
 } from './row-projection.ts';
+import { withHostAppTraffic } from './row-traffic.ts';
+import { scheduledRow } from './scheduled-row.ts';
+import { inactiveRows, sameIdentity, unreadableRows } from './snapshot-inactive-rows.ts';
 import {
   batchSnapshotObservers,
   type HostAppsSnapshotObservers,
@@ -60,20 +56,20 @@ import {
   type CatalogDeployment,
   type OperatorTarget,
   ownedUnitRow,
-  pm2Row,
   systemdOperatorRow,
 } from './snapshot-rows.ts';
 
-/** What a snapshot reads and how: the catalog, the observers of the two supervisors and the clocks. */
+/** What a snapshot reads and how: the catalog, the systemd driver, and the clocks. */
 interface HostAppsSnapshotReader {
   catalogFile: string;
   now: () => Date;
   driver: HostAppsDriver;
-  pm2Observer: HostAppsPm2Observer | undefined;
   readUptimeSeconds: () => Promise<number>;
   cpu: ReturnType<typeof createHostAppsCpuSampler>;
   /** Certificate states the caller already read, projected into the snapshot. */
   certificates: HostAppsOwnership['certificates'] | undefined;
+  /** One read of the node's traffic switch per snapshot; absent, rows say nothing of their traffic. */
+  trafficRoutes?: () => Promise<NodeSwitchRoutes>;
 }
 
 /** One pass over the catalog: the rows and errors it adds up to, and the observers it reads through. */
@@ -92,9 +88,6 @@ interface DeploymentInventory {
   resolvedRuntimeRoot: string | null;
 }
 
-const sameIdentity = (left: unknown, right: unknown) =>
-  canonicalJson(left) === canonicalJson(right);
-
 const activeOf = (
   inventory: ActiveRuntimeManifestInventoryReadResult & { status: 'ok' },
   deployment: CatalogDeployment,
@@ -103,94 +96,17 @@ const activeOf = (
     sameIdentity(entry.manifest.identity, deployment.identity),
   );
 
-/** The units and process names every active manifest of the catalog asks to be observed. */
+/** The units every active manifest of the catalog asks to be observed. */
 function declaredTargets(inventories: DeploymentInventory[]) {
   const systemdUnits = new Set<string>();
-  const pm2Names = new Set<string>();
   for (const { deployment, inventory } of inventories) {
     if (inventory.status !== 'ok') continue;
     for (const target of activeOf(inventory, deployment)?.manifest.targets ?? []) {
       if (target.kind === 'systemd') systemdUnits.add(target.unit);
-      if (target.kind === 'pm2') pm2Names.add(target.processName);
     }
     for (const owned of deployment.ownedSystemdTargets) systemdUnits.add(owned.unit);
   }
-  return { systemdUnits, pm2Names };
-}
-
-/** A row for each target of a deployment the node cannot read an active manifest for. */
-function unreadableRows(
-  pass: SnapshotPass,
-  deployment: CatalogDeployment,
-  inventory: Exclude<ActiveRuntimeManifestInventoryReadResult, { status: 'ok' }>,
-): void {
-  pass.errors.push({
-    deployment: deploymentKey(deployment.identity),
-    outcome: inventory.status,
-  });
-  for (const target of deployment.targets)
-    pass.rows.push(
-      unsupportedRow({
-        deployment,
-        target,
-        releaseSha: '0'.repeat(40),
-        state: 'observer-unknown',
-        incident: inventory.status,
-        capturedAt: pass.capturedAt,
-        metricStatus: 'observer-failed',
-        metricSource: 'none',
-      }),
-    );
-}
-
-/** The targets of a deployment whose active manifest is gone or whose retirement is under way. */
-function inactiveRows(
-  pass: SnapshotPass,
-  deployment: CatalogDeployment,
-  inventory: ActiveRuntimeManifestInventoryReadResult & { status: 'ok' },
-  active: ActiveDeployment | undefined,
-): boolean {
-  const transition = inventory.transitions.find((entry) =>
-    sameIdentity(entry.identity, deployment.identity),
-  );
-  if (transition) {
-    const retiredTargets =
-      deployment.releases.find((release) => release.releaseSha === transition.releaseSha)
-        ?.targets ?? deployment.targets;
-    for (const target of retiredTargets)
-      pass.rows.push(
-        unsupportedRow({
-          deployment,
-          target,
-          releaseSha: transition.releaseSha,
-          state: 'retired',
-          incident: transition.state,
-          capturedAt: pass.capturedAt,
-          metricStatus: 'unavailable',
-          metricSource: 'none',
-        }),
-      );
-    return true;
-  }
-  if (active) return false;
-  for (const target of deployment.targets)
-    pass.rows.push(
-      unsupportedRow({
-        deployment,
-        target,
-        releaseSha: deployment.releases.at(-1)?.releaseSha ?? '0'.repeat(40),
-        state: 'missing',
-        incident: 'catalog-entry-has-no-active-manifest',
-        capturedAt: pass.capturedAt,
-        metricStatus: 'unavailable',
-        metricSource: 'none',
-      }),
-    );
-  pass.errors.push({
-    deployment: deploymentKey(deployment.identity),
-    outcome: 'observation-failed',
-  });
-  return true;
+  return { systemdUnits };
 }
 
 /**
@@ -237,29 +153,6 @@ async function targetRows(
       passport?.declaration.runtime.targetId === target.id
         ? context.applicationProjection
         : undefined;
-    if (target.kind === 'pm2' && reader.pm2Observer) {
-      const raw = await pass.observePm2(target.processName).catch((cause: unknown) => {
-        options.signal?.throwIfAborted();
-        return unavailableHostAppsPm2Observation(
-          pm2ObservationFailure({ reason: 'observer-failed', cause }),
-        );
-      });
-      options.signal?.throwIfAborted();
-      pass.rows.push(
-        pm2Row({
-          deployment,
-          target,
-          active,
-          application,
-          capturedAt,
-          projection: projectHostAppsPm2Binding({
-            observed: normalizeHostAppsPm2Observation(raw),
-            declaredBinding,
-          }),
-        }),
-      );
-      continue;
-    }
     if (target.kind === 'static') {
       pass.rows.push(
         staticRow({
@@ -294,21 +187,33 @@ async function targetRows(
     pass.observedCpuSampleKeys.add(cpuSampleKey);
     try {
       const observation = await pass.observeSystemd(target.unit);
+      const row = systemdOperatorRow({
+        deployment,
+        target: operatorTarget,
+        active,
+        declaredBinding,
+        observation,
+        cpu: reader.cpu.cpuPercent(cpuSampleKey, observation, capturedAt),
+        uptimeMs: await uptimeMs(
+          observation.activeEnterTimestampMonotonic,
+          reader.readUptimeSeconds,
+        ),
+        application,
+        capturedAt,
+      });
+      const schedule = target.operator.schedule;
+      if (schedule && !reader.driver.observeTimer) throw new Error('no timer observer');
       pass.rows.push(
-        systemdOperatorRow({
-          deployment,
-          target: operatorTarget,
-          active,
-          declaredBinding,
-          observation,
-          cpu: reader.cpu.cpuPercent(cpuSampleKey, observation, capturedAt),
-          uptimeMs: await uptimeMs(
-            observation.activeEnterTimestampMonotonic,
-            reader.readUptimeSeconds,
-          ),
-          application,
-          capturedAt,
-        }),
+        schedule && reader.driver.observeTimer
+          ? await scheduledRow(row, {
+              runtimeRoot: context.runtimeRoot,
+              service: observation,
+              timer: await reader.driver.observeTimer(schedule.timer, options),
+              capturedAt,
+              // tolerates: an unreadable uptime leaves a monotonic timer's next run unknown (`nextRunAt: null`), never invented.
+              uptimeSeconds: await reader.readUptimeSeconds().catch(() => null),
+            })
+          : row,
       );
     } catch {
       pass.rows.push(
@@ -494,8 +399,9 @@ export function createHostAppsSnapshotReader(reader: HostAppsSnapshotReader) {
         : [],
     );
     const repositories = catalogRepositoryKeys(catalog);
+    const traffic = reader.trafficRoutes ? await reader.trafficRoutes() : null;
     return HostAppsSnapshotSchema.parse({
-      schema: 'host-apps-snapshot/v2',
+      schema: 'host-apps-snapshot/v3',
       node:
         nodeIdentity.status === 'installed'
           ? {
@@ -510,7 +416,11 @@ export function createHostAppsSnapshotReader(reader: HostAppsSnapshotReader) {
       rows: pass.rows.map((row) => {
         const release = withHostAppProductRelease(row, manifests);
         const withRepository = withHostAppRepository(release, repositories);
-        return withHostAppPresentation(withRepository, pass.presentations);
+        return withHostAppTraffic(
+          withHostAppPresentation(withRepository, pass.presentations),
+          catalog,
+          traffic,
+        );
       }),
       /*
        * Read from the same registries that own these facts. Gathering them here

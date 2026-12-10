@@ -150,6 +150,19 @@ export function productPublicationTargetDigest(
     : null;
 }
 
+/**
+ * A product release as the repository declares it: the unit and the target. Where the node keeps
+ * the registry of what it published is the node's fact, filled in when the project is bound.
+ */
+export const RepositoryProductReleaseDeclarationSchema = z
+  .strictObject({
+    unit: ReleaseUnitSchema,
+    target: ReleaseUnitKeySchema,
+  })
+  .refine((value) => value.unit.targets.includes(value.target), {
+    error: 'deployment artifact target must be declared',
+  });
+
 export const ProductReleaseDeclarationSchema = z
   .strictObject({
     unit: ReleaseUnitSchema,

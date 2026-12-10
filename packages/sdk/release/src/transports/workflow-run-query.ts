@@ -1,5 +1,4 @@
 import { z } from 'zod';
-import { overranCommandBound } from '../../../src/command-error.ts';
 import {
   type CapturedCommand,
   runStageCommand,
@@ -7,10 +6,7 @@ import {
   STAGE_QUERY_TIMEOUT_MS,
   type StageCapture,
 } from '../engine/command.ts';
-import { isRetryableGhFailure } from '../foreign-text/gh.ts';
-
-const DEFAULT_READ_QUERY_ATTEMPTS = 3;
-const DEFAULT_READ_QUERY_BACKOFF_MS = 1_000;
+import { askIdempotentGh } from './gh-idempotent.ts';
 
 export const WORKFLOW_RUNS_PER_PAGE = 100;
 
@@ -48,9 +44,10 @@ export interface FindWorkflowRunInput {
 }
 
 /**
- * Execute one read-only `gh api` GET query with bounded linear-backoff retries on transient
- * HTTP statuses (429, 5xx), transient network/transport errors (`status === null`), and single-call
- * command timeouts. Non-transient failures return or throw fail-closed on the first attempt.
+ * Execute one read-only `gh api` GET query through the one retry loop of an idempotent `gh` call
+ * (`askIdempotentGh`): transient HTTP statuses (429, 5xx), transient transport errors and
+ * single-call command timeouts are asked again with a linear backoff. Non-transient failures
+ * return or throw fail-closed on the first attempt.
  */
 export async function runReadOnlyGhApi(input: {
   command?: string;
@@ -62,43 +59,23 @@ export async function runReadOnlyGhApi(input: {
   timeoutMs?: number;
   sleep?: (milliseconds: number) => Promise<void>;
 }): Promise<CapturedCommand> {
-  const attempts = input.attempts ?? DEFAULT_READ_QUERY_ATTEMPTS;
-  if (!Number.isSafeInteger(attempts) || attempts < 1) {
-    throw new Error('gh query attempts must be a positive integer');
-  }
-  const backoffMs = input.backoffMs ?? DEFAULT_READ_QUERY_BACKOFF_MS;
-  if (!Number.isFinite(backoffMs) || backoffMs < 0) {
-    throw new Error('gh query backoffMs must be a non-negative finite number');
-  }
   const execute = input.execute ?? runStageCommand;
-  const sleep = input.sleep ?? Bun.sleep;
   const command = input.command ?? 'gh';
   const timeoutMs = input.timeoutMs ?? STAGE_QUERY_TIMEOUT_MS;
-
-  for (let attempt = 1; ; attempt += 1) {
-    let result: CapturedCommand;
-    try {
-      result = await execute({
+  return await askIdempotentGh<CapturedCommand>({
+    ask: async () =>
+      await execute({
         command,
         args: input.args,
         cwd: input.cwd,
         descendants: 'terminate-after-leader',
         timeoutMs,
         output: { capture: { maxBytes: STAGE_OUTPUT_MAX_BYTES }, exit: 'judge' },
-      });
-    } catch (cause) {
-      if (overranCommandBound(cause, 'timeout') && attempt < attempts) {
-        await sleep(Math.floor(backoffMs * attempt));
-        continue;
-      }
-      throw cause;
-    }
-
-    if (result.exitCode === 0) return result;
-    const diagnostic = `${result.stdout}\n${result.stderr}`;
-    if (!isRetryableGhFailure(diagnostic) || attempt >= attempts) return result;
-    await sleep(Math.floor(backoffMs * attempt));
-  }
+      }),
+    ...(input.attempts === undefined ? {} : { attempts: input.attempts }),
+    ...(input.backoffMs === undefined ? {} : { backoffMs: input.backoffMs }),
+    ...(input.sleep === undefined ? {} : { sleep: input.sleep }),
+  });
 }
 
 /** Fetch and validate one page of workflow runs from GitHub Actions REST API. */

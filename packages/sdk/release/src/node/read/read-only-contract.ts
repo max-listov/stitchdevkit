@@ -18,13 +18,16 @@ import {
 } from '../../read-only/read-only-host-apps-contract.ts';
 import { CompatibleObservationPageSchema } from '../../read-only/read-only-observation-contract.ts';
 import { CompatibleNodeRoutesReadResultSchema } from '../../read-only/read-only-routes-contract.ts';
+import { NODE_TRAFFIC_SWITCH_READ } from '../../traffic-switch/node-report.ts';
 import { NODE_DEV_STANDS_READ } from '../dev-stands/contract.ts';
+import { NODE_EVENTS_READ, NodeEventPageSchema } from '../events/contract.ts';
+import { NODE_TARGET_LOG_READ, NodeTargetLogPageSchema } from '../logs/contract.ts';
 import {
   type ResidentNodeReadRequest,
   ResidentNodeReadRequestSchema,
 } from '../resident/node-read-request.ts';
+import { NODE_SNAPSHOT_READ, NodeSnapshotSchema } from '../snapshot/contract.ts';
 import { NodeIdentityLineagePageSchema } from './identity-lineage-contract.ts';
-import { Pm2TemporaryProcessPageSchema } from './pm2-temporary-contract.ts';
 
 const CompatibleResponseBaseSchema = z.looseObject({
   schema: z.string(),
@@ -46,8 +49,12 @@ const CompatibleResidentNodeOperationSchema = z.enum([
   'node-publications-read',
   'node-execution-capability-read',
   NODE_DEV_STANDS_READ,
+  NODE_TRAFFIC_SWITCH_READ,
   'node-release-log-read',
   'node-release-live-log-read',
+  NODE_SNAPSHOT_READ,
+  NODE_EVENTS_READ,
+  NODE_TARGET_LOG_READ,
 ]);
 
 /*
@@ -59,13 +66,23 @@ const CompatibleResidentNodeOperationSchema = z.enum([
  * on: the schema tag, and the status where the result carries one.
  */
 const CompatibleNodePortMapSchema = z.looseObject({
-  schema: z.literal('node-port-map/v1'),
+  schema: z.enum(['node-port-map/v1', 'node-port-map/v2']),
 });
 const CompatibleNodeDatabasesSchema = z.looseObject({
   schema: z.literal('node-databases-read/v1'),
 });
 const CompatibleNodeExecutionCapabilitySchema = z.looseObject({
   schema: z.literal('node-execution-capability/v1'),
+});
+/*
+ * The switch report, read by its tag and its open values: a finding, a route's slot or a reason
+ * a newer node names is a string this reader keeps rather than a refusal of the whole answer.
+ */
+const CompatibleNodeTrafficSwitchSchema = z.looseObject({
+  schema: z.literal('traffic-switch-node/v1'),
+  declared: z.boolean(),
+  findings: z.array(z.string()),
+  routes: z.looseObject({ status: z.string() }),
 });
 const CompatibleNodePublicationsSchema = z.looseObject({
   schema: z.literal('node-publications/v1'),
@@ -114,8 +131,15 @@ const CompatibleNodeReleaseLiveLogReadResultSchema = z.looseObject({
 const CompatibleNodeTargetsReadResultSchema = z.looseObject({
   schema: z.literal('node-targets-read/v1'),
   revision: z.number().int().nonnegative(),
+  /** `reason` is open: a code this reader does not know is still an unavailable index. */
+  observation: z
+    .looseObject({
+      status: z.literal('unavailable'),
+      reason: z.string().min(1),
+      detail: z.string(),
+    })
+    .optional(),
   lineage: NodeIdentityLineagePageSchema.optional(),
-  temporaryProcesses: Pm2TemporaryProcessPageSchema.optional(),
   deployments: z.array(
     z.looseObject({
       identity: ReleaseObservationIdentitySchema,
@@ -209,8 +233,33 @@ const CompatibleResidentNodeReadResponseSchema = z.union([
     result: CompatibleNodeDevStandsReadResultSchema,
   }),
   CompatibleResponseBaseSchema.extend({
+    status: z.literal('ok'),
+    operation: z.literal(NODE_TRAFFIC_SWITCH_READ),
+    result: CompatibleNodeTrafficSwitchSchema,
+  }),
+  CompatibleResponseBaseSchema.extend({
+    status: z.literal('ok'),
+    operation: z.literal(NODE_SNAPSHOT_READ),
+    result: NodeSnapshotSchema,
+  }),
+  CompatibleResponseBaseSchema.extend({
+    status: z.literal('ok'),
+    operation: z.literal(NODE_EVENTS_READ),
+    result: NodeEventPageSchema,
+  }),
+  CompatibleResponseBaseSchema.extend({
+    status: z.literal('ok'),
+    operation: z.literal(NODE_TARGET_LOG_READ),
+    result: NodeTargetLogPageSchema,
+  }),
+  CompatibleResponseBaseSchema.extend({
     status: z.literal('refused'),
-    reason: z.enum(['invalid-request', 'request-id-conflict', 'request-oversized']),
+    reason: z.enum([
+      'invalid-request',
+      'unsupported-operation',
+      'request-id-conflict',
+      'request-oversized',
+    ]),
   }),
   CompatibleResponseBaseSchema.extend({
     status: z.literal('unavailable'),

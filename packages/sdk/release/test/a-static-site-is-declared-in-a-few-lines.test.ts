@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
-import { declaredPortsByVariable } from '../src/deployment/placement.ts';
-import { releaseDeployConfigOf } from '../src/release/project-command.ts';
+import { assertPlacedSitesReadPorts } from '../src/deployment/placement.ts';
+import { releaseDeployConfigOf } from '../src/release/project-declaration.ts';
 import { defineStaticSiteRelease } from '../src/static-site/static-site-release.ts';
 
 const declared = () =>
@@ -31,9 +31,6 @@ const declared = () =>
     },
     project: {
       branch: 'main',
-      sshHost: 'node.invalid',
-      runtimeRoot: '/srv/landing',
-      environmentFile: '/srv/landing/environment',
     },
   });
 
@@ -63,7 +60,9 @@ test('a site is a dozen lines, and what they make is an ordinary release project
   expect(project.probes.map((probe) => [probe.id, probe.phase])).toEqual([
     ['site-pages', 'post-activation'],
   ]);
-  expect(project.repositoryRoot).toBe('/srv/landing/repo.git');
+  /* Where the node keeps the repository is the node's to answer, not the declaration's. */
+  for (const field of ['repositoryRoot', 'runtimeRoot', 'environmentFile', 'sshHost'])
+    expect(Object.hasOwn(project, field)).toBe(false);
   expect(componentGraph.components).toMatchObject([
     {
       id: 'landing',
@@ -132,25 +131,22 @@ function declaredInput(): Parameters<typeof defineStaticSiteRelease>[0] {
     },
     project: {
       branch: 'main',
-      sshHost: 'node.invalid',
-      runtimeRoot: '/srv/landing',
-      environmentFile: '/srv/landing/environment',
     },
   };
 }
 
-test('a site with a role and no port is a placement only of files: for a role that runs it is half of one', () => {
+test('a site placed on its files reads no port, and a site placed on a role nothing runs is refused', () => {
   const { project } = declared();
   const placement = (target: string) => ({
     project,
     environment: 'production',
     placements: [
-      { domain: 'landing.invalid', environment: 'production', target, port: null },
+      { domain: 'landing.invalid', environment: 'production', target, servedPort: null },
     ],
   });
-  expect([...declaredPortsByVariable(placement('site'))]).toEqual([]);
-  expect(() => declaredPortsByVariable(placement('typo'))).toThrow(
-    'runtime-placement-incomplete: the passport places landing.invalid on typo in production and names no port, and typo is not a target of files in this release',
+  expect(() => assertPlacedSitesReadPorts(placement('site'))).not.toThrow();
+  expect(() => assertPlacedSitesReadPorts(placement('typo'))).toThrow(
+    'runtime-placement-unreadable-role: the passport places landing.invalid on typo in production, and nothing in this release reads a port for typo',
   );
 });
 
@@ -259,7 +255,6 @@ test('a static site accepts productRelease with CalVer in root package.json and 
   });
   expect(project.productRelease).toEqual({
     target: 'production',
-    registryFile: '/srv/landing/state/runtime/product-release-registry.json',
     unit: {
       id: 'landing',
       kind: 'application',

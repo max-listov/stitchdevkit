@@ -6,7 +6,7 @@ import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { inspectBacklogContract } from '../src/backlog-contract.ts';
 import { participantsOf } from '../src/backlog-contract-journal.ts';
 import { describeBacklogContract } from '../src/backlog-contract-report.ts';
-import { appendParticipant } from '../src/document-stamp.ts';
+import { appendParticipant } from '../src/document-participants.ts';
 import { documentVocabulary } from '../src/document-vocabulary.ts';
 import {
   isRouteKey,

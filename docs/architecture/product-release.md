@@ -4,7 +4,7 @@ description: The release unit version, immutable delivery and observable placeme
 type: architecture
 status: active
 created: 2026-09-12 17:12 +07:00
-updated: 2026-12-06 20:04 +04:00
+updated: 2026-12-08 16:33 +04:00
 ---
 
 # Product release
@@ -197,19 +197,6 @@ and restore repeats the check at the moment the archive is read.
 bun run deploy prepare --component backend --component web --out /tmp/prepared-candidate.json
 ```
 
-After preparation the owner calls the public `capturePm2PredecessorReplacement` on the
-native node with the returned final SHA and keeps the verified array of grants. Then:
-
-```bash
-bun run deploy --direct --component backend --component web --predecessor-replacements-file /tmp/predecessor-grants.json
-```
-
-For a grant-bearing deploy, naming works only as a check: the manifest version's tag with the same
-prepared composition is on HEAD or on its ancestor from which the delivery has not changed
-(`current` or `unchanged`). Otherwise `product-candidate-not-prepared` refuses
-before any change of the source/tag and before processes are stopped. Another SHA or composition requires a new
-preparation and a fresh native capture; a grant is not rebound. The checks of the grant schema,
-SHA, native instance/generation and shutdown policy stay with their existing owners.
 `--local` selects the local transport for both commands; `--force-full` sets the whole
 allowed composition instead of a `--component` list.
 
@@ -360,13 +347,13 @@ productRelease: {
     members: [],
     zeroMajorBreaking: 'minor',
   },
-  registryFile: productRegistryFile,
   target: 'linux-x64',
 }
 ```
 
-`productRegistryFile` is an absolute owner-configured path. State roots and addresses are not part
-of a generic unit. The existing component graph, probes, transport and database policy are kept.
+The registry file is a fact of the node, not of the declaration: the node answers it as
+`<deployment root>/state/runtime/product-release-registry.json` when the project is bound to it.
+State roots and addresses are not part of a generic unit. The existing component graph, probes, transport and database policy are kept.
 An independent CLI declares its own id/manifest/tagPrefix. A suite lists `members`.
 
 1. Declare the full shipping scope and the required build inputs for the unit.

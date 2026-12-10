@@ -348,7 +348,7 @@ export function stripLeadingPrefixes(tokens: readonly string[]): string[] {
     nextBase === 'devkit-run' ||
     nextBase === 'devkit-verify' ||
     nextBase === 'devkit-release' ||
-    (nextBase === 'devkit' && afterEnv[lookahead + 1] === 'run') ||
+    nextBase === 'devkit' ||
     next.startsWith('./node_modules/.bin/') ||
     next.startsWith('node_modules/.bin/')
   ) {

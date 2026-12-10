@@ -1,11 +1,11 @@
 import { expect, test } from 'bun:test';
 import path from 'node:path';
-import { defineReleaseProject } from '../src/contract/project.ts';
 import { createReleaseLayout } from '../src/engine/layout.ts';
 import { ReleaseOptionsSchema } from '../src/engine/options-schema.ts';
 import { ReleaseAttemptSchema } from '../src/engine/outcome-schema.ts';
 import { runRelease } from '../src/engine/release.ts';
 import { verifyRelease } from '../src/engine/stages/verify.ts';
+import { boundReleaseProject } from './fixtures/bound-release-project.ts';
 import { createReleaseFixture } from './project-fixture.ts';
 
 const commands: ('auto' | 'bootstrap')[] = ['auto', 'bootstrap'];
@@ -30,7 +30,7 @@ for (const command of commands)
         let seedInspected = 0;
         let selectedProbe = 0;
         let unselectedProbe = 0;
-        const project = defineReleaseProject({
+        const project = boundReleaseProject({
           ...fixture.project,
           database: {
             ...fixture.project.database,

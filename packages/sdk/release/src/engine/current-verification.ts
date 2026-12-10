@@ -17,6 +17,7 @@ import {
   resolveExistingReleaseRuntimeProject,
 } from './node-binding.ts';
 import { withResolvedNodeDirectoryGrants } from './node-directories.ts';
+import { withResolvedNodeRuntimeLauncher } from './node-runtime-launcher.ts';
 import { withResolvedNodeSocketGrants } from './node-sockets.ts';
 import { type ReleaseOptions, ReleaseOptionsSchema } from './options-schema.ts';
 import { resolveReleasePlannedStages } from './planned-stages.ts';
@@ -50,10 +51,16 @@ export async function resolveCurrentVerificationOptions(
     ...nodeContext,
     command: 'verify',
     sha: expectedSha,
-    project: await withResolvedNodeDirectoryGrants(
-      await withResolvedNodeSocketGrants(project, nodeContext.nodeProfileFile),
-      nodeContext.nodeProfileFile,
-    ),
+    project: await withResolvedNodeRuntimeLauncher({
+      project: await withResolvedNodeDirectoryGrants(
+        await withResolvedNodeSocketGrants(project, nodeContext.nodeProfileFile),
+        nodeContext.nodeProfileFile,
+      ),
+      sha: expectedSha,
+      command: 'verify',
+      mode: 'retained-only',
+      nodeStateRoot: nodeContext.nodeStateRoot,
+    }),
     processMode,
     plan,
     nodeIssuedPorts: await readIssuedNodePorts(project, nodeContext.nodeStateRoot),

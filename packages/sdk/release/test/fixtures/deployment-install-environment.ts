@@ -1,5 +1,5 @@
 import { expect } from 'bun:test';
-import { mkdir, readdir, readFile, readlink } from 'node:fs/promises';
+import { mkdir, readdir, readFile, readlink, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileSha256, lstatOrNull } from 'stitchdevkit';
 import { git } from '../../../../../test/fixtures/git.ts';
@@ -12,14 +12,16 @@ import {
   pinBuildDataSnapshot,
 } from '../../src/build/build-data.ts';
 import { defineReleaseDeployConfig } from '../../src/contract/deploy-config.ts';
-import { defineReleaseProject } from '../../src/contract/project.ts';
+import { repositoryHalf } from '../../src/contract/project.ts';
 import { DeploymentInstallResultSchema } from '../../src/deployment/install-contract.ts';
+import { nodePolicyDirectory } from '../../src/deployment/node-facts.ts';
 import { assignDeploymentRoot } from '../../src/deployment/roots.ts';
 import { hashOutputTrees } from '../../src/engine/candidate.ts';
 import { packReleaseArtifact } from '../../src/engine/release-artifact.ts';
 import { assignNodeIdentity } from '../../src/host-apps/node-identity.ts';
 import { hostAppsPlatformPaths } from '../../src/host-apps/paths.ts';
 import { HostAppsProfileSchema } from '../../src/host-apps/profile.ts';
+import { NODE_PROFILE_FILE } from '../../src/node/policy/node-profile-contract.ts';
 import { inspectProductRelease } from '../../src/product/product-release-preflight.ts';
 import {
   initializeProductReleaseRegistry,
@@ -27,6 +29,7 @@ import {
 } from '../../src/product/product-release-registry.ts';
 import { ReleaseUnitSchema } from '../../src/release/unit-contract.ts';
 import { executedGatesFor } from '../project-fixture.ts';
+import { boundReleaseProject } from './bound-release-project.ts';
 import { staticSiteFixture, staticSitePlan } from './static-site.ts';
 
 export const envInstallNodeId = 'env-install-node';
@@ -95,10 +98,8 @@ export async function assertCanaryAbsentUnder(
 
 export async function createEnvInstallFixture() {
   const { fixture, project } = await staticSiteFixture();
-  const { publisherRoot, repositoryRoot, root } = fixture;
+  const { publisherRoot, root } = fixture;
   const artifactStore = path.join(root, 'published-artifacts');
-  const registryFile = path.join(root, 'product-releases.json');
-  await initializeProductReleaseRegistry(registryFile);
 
   const nodeRoot = path.join(root, 'node');
   const { profileFile, stateRoot } = hostAppsPlatformPaths({ targetRoot: nodeRoot });
@@ -124,7 +125,30 @@ export async function createEnvInstallFixture() {
   });
   if (assigned.status !== 'assigned') throw new Error('fixture root unavailable');
   const { runtimeRoot } = assigned;
-  const environmentFile = path.join(runtimeRoot, 'state', 'app.env');
+  /*
+   * The install runs on the node, and the node answers where the deployment's repository, registry
+   * and environment file are, by the profile it holds: under the root it registered, and the
+   * environment file under its environment root.
+   */
+  const envRoot = path.join(root, 'etc');
+  await writeFile(
+    path.join(nodePolicyDirectory(nodeRoot), NODE_PROFILE_FILE),
+    `${JSON.stringify({ schema: 'node-profile/v1', appsRoot: path.join(root, 'assigned-deployments'), envRoot, webServer: { user: 'www-data' } })}\n`,
+  );
+  const repositoryRoot = path.join(runtimeRoot, 'repo.git');
+  await mkdir(runtimeRoot, { recursive: true });
+  await rename(fixture.repositoryRoot, repositoryRoot);
+  const registryFile = path.join(
+    runtimeRoot,
+    'state/runtime/product-release-registry.json',
+  );
+  await mkdir(path.dirname(registryFile), { recursive: true });
+  await initializeProductReleaseRegistry(registryFile);
+  const environmentFile = path.join(
+    envRoot,
+    envInstallDeployment.projectId,
+    `${envInstallDeployment.environment}.env`,
+  );
   const backupDir = path.join(runtimeRoot, 'state', 'runtime', 'environment-backups');
   const failActivationMarker = path.join(root, 'fail-activation.marker');
   const observedHashFile = path.join(root, 'observed-secret.hash');
@@ -145,13 +169,13 @@ export async function createEnvInstallFixture() {
   const sdk = Bun.resolveSync('stitchdevkit/release', import.meta.dir);
   const rootSdk = Bun.resolveSync('stitchdevkit', import.meta.dir);
   const adapters = Bun.resolveSync('stitchdevkit/release/adapters', import.meta.dir);
-  const { runtimeRoot: _fixtureRuntimeRoot, ...unboundProject } = project;
+  /* What the consumer writes: the repository half; the node answers the rest. */
+  const unboundProject = repositoryHalf(project);
   const hostApps: { enabled: true } = { enabled: true };
   const buildMode = 'portable-artifact';
   const buildBounds: ('environment' | 'network')[] = ['network'];
   const projectDeclaration = {
     ...unboundProject,
-    environmentFile,
     environmentNames: { required: ['APP_SECRET'] },
     hostApps,
     buildMode,
@@ -161,7 +185,7 @@ export async function createEnvInstallFixture() {
     ],
     verificationReportFile: 'verification/result.json',
     stateDirectories: [...unboundProject.stateDirectories, 'verification'],
-    productRelease: { unit, registryFile, target: envInstallTarget },
+    productRelease: { unit, target: envInstallTarget },
   };
 
   await Bun.write(
@@ -333,8 +357,12 @@ export const config = defineReleaseDeployConfig({
   };
 
   const config = defineReleaseDeployConfig({
-    project: defineReleaseProject({
+    project: boundReleaseProject({
       ...projectDeclaration,
+      repositoryRoot,
+      runtimeRoot,
+      environmentFile,
+      productRelease: { ...projectDeclaration.productRelease, registryFile },
       buildMode: 'portable-artifact',
       runtime: createBunRuntimeAdapter({
         packageFile: 'package.json',

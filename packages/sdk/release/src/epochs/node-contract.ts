@@ -146,8 +146,6 @@ export const NodeEpochRefusalCodeSchema = z.enum([
   'epoch-reset-deploy-lock-held',
   'epoch-reset-blocked-files',
   'epoch-reset-inventory-drift',
-  'epoch-reset-pm2-unavailable',
-  'epoch-reset-pm2-target-missing',
   'epoch-serving-release-changed',
   'epoch-open-deploy-lock-held',
   'epoch-subject-deployment-not-on-node',

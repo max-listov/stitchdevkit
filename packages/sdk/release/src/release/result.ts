@@ -1,6 +1,12 @@
 import type { ReleaseActor, ReleaseAttemptNumber } from '../../../src/release-actor.ts';
 import type { TargetBindingStrategy } from '../../../src/release-availability.ts';
 import type { ReleaseTimingBreakdown } from '../../../src/release-observability.ts';
+import { suggestNextCommand } from '../cli/errors.ts';
+import {
+  attachFailedRoleLogs,
+  formatFailedRoleLogTails,
+  readAttachedFailedRoleLogs,
+} from '../cli/failed-role-logs.ts';
 import type { ReleaseObservationIdentity } from '../contract/observation.ts';
 import { ReleaseInvocationFailure } from '../transports/invocation-failure.ts';
 import { LauncherObservationError } from '../transports/launcher-observation.ts';
@@ -69,6 +75,16 @@ export function formatReleaseResult(result: ReleaseCommandResult): string {
   if (result.status === 'failed' || result.status === 'rejected') {
     const detail = result.failure?.detail ?? 'unknown failure';
     const engineDetail = result.failure?.engineDetail ?? null;
+    const failureError = Object.assign(new Error(engineDetail ?? detail), {
+      ...(result.failure?.kind ? { code: result.failure.kind } : {}),
+    });
+    if (result.failure?.failedRoleLogs && result.failure.failedRoleLogs.length > 0) {
+      attachFailedRoleLogs(failureError, result.failure.failedRoleLogs);
+    }
+    const nextHint =
+      result.failure?.stage === 'verify' || result.failure?.stage === 'activate'
+        ? 'devkit rollback'
+        : suggestNextCommand(result.command, failureError);
     return [
       `✗ deploy failed: ${detail}`,
       ...(engineDetail
@@ -86,7 +102,9 @@ export function formatReleaseResult(result: ReleaseCommandResult): string {
         ? [`  recovery    ${result.recoveryReasons.join(', ')}`]
         : []),
       ...(result.recoverySteps ?? []).map((step) => `  recovery    ${step}`),
+      ...formatFailedRoleLogTails(result.failure?.failedRoleLogs ?? []),
       ...describeObservers(result),
+      `Next: ${nextHint}`,
     ].join('\n');
   }
   if (result.status === 'no-op') {
@@ -128,6 +146,11 @@ export function formatReleaseResult(result: ReleaseCommandResult): string {
     ...(result.cleanup
       ? [
           `  cleanup     ${result.cleanup.operations.map((operation) => `${operation.id}=${(operation.durationMs / 1000).toFixed(1)}s`).join(' · ')}`,
+        ]
+      : []),
+    ...(result.processActivation?.cleanupFailure
+      ? [
+          `  standby     cleanup failed (serving release unaffected): ${result.processActivation.cleanupFailure}`,
         ]
       : []),
     ...(result.slowestCommands.length > 0
@@ -381,6 +404,13 @@ export function failedReleaseResult(input: {
       stage: failureStage,
       detail,
       ...(engineDetail ? { engineDetail } : {}),
+      ...(() => {
+        const tails =
+          attempt?.failedRoleLogs && attempt.failedRoleLogs.length > 0
+            ? attempt.failedRoleLogs
+            : readAttachedFailedRoleLogs(input.error);
+        return tails.length > 0 ? { failedRoleLogs: tails } : {};
+      })(),
     },
   });
 }

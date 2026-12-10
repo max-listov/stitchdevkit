@@ -1,0 +1,41 @@
+{
+  "schema": "traffic-switch-state/v1",
+  "services": [
+    {
+      "name": "shop",
+      "hosts": ["shop.example.com"],
+      "pathPrefix": "/",
+      "target": "127.0.0.1:39201",
+      "health": {
+        "path": "/health",
+        "timeoutMs": 30000,
+        "intervalMs": 250,
+        "requestTimeoutMs": 2000
+      },
+      "maxConnections": 256,
+      "lastSwitchAt": "2026-12-08T12:00:00Z",
+      "pause": null
+    },
+    {
+      "name": "jobs",
+      "hosts": [],
+      "pathPrefix": "/jobs",
+      "target": "127.0.0.1:39202",
+      "health": {
+        "path": "/",
+        "timeoutMs": 30000,
+        "intervalMs": 250,
+        "requestTimeoutMs": 2000
+      },
+      "maxConnections": 64,
+      "lastSwitchAt": "2026-12-08T12:00:00Z",
+      "pause": {
+        "since": "2026-12-08T12:01:00Z",
+        "drainMs": 30000,
+        "waitTimeoutMs": 30000,
+        "maxQueued": 1024,
+        "maxPauseMs": 120000
+      }
+    }
+  ]
+}

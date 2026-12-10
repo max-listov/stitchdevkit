@@ -233,6 +233,7 @@ export const BatchLandWarningSchema = z.strictObject({
     'parse-failed',
     'workspace-manifest-unreadable',
     'sensitive-path-prefix',
+    'stand-restart',
   ]),
   path: BatchRelativePathSchema,
   detail: z.string().min(1),
@@ -244,6 +245,7 @@ export const BatchLandRefusalCodeSchema = z.enum([
   'invalid-path',
   'overlapping-roots',
   'root-unavailable',
+  'stand-declaration-invalid',
   'locked',
   'lock-unavailable',
   'format-check-failed',
@@ -329,13 +331,3 @@ export const BatchLandReportSchema = z.strictObject({
   lockHolder: BatchLandLockHolderSchema.nullable().optional(),
 });
 export type BatchLandReport = z.infer<typeof BatchLandReportSchema>;
-
-/** Format Zod issues into a concise single-line operator diagnostic. */
-export function formatBatchLandZodIssues(error: z.ZodError): string {
-  return error.issues
-    .map((issue) => {
-      const location = issue.path.length > 0 ? `${issue.path.join('.')}: ` : '';
-      return `${location}${issue.message}`;
-    })
-    .join('; ');
-}

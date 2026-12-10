@@ -78,6 +78,8 @@ export interface ConsumerUpdateRun {
   issuerNode: string | null;
   /** What changes for the consumer on the way to the target; null until it is known. */
   changes: ConsumerChanges | null;
+  /** Mechanical migrations planned, applied, or warned during the run. */
+  appliedMigrations: ConsumerUpdateRunResult['appliedMigrations'];
   completed: boolean;
   exitCode: number;
   diagnosticFailure: string | null;
@@ -98,6 +100,7 @@ export function openConsumerUpdateRun(input: ConsumerUpdateRunInput): ConsumerUp
     npmRelease: undefined,
     issuerNode: request.issuer ?? null,
     changes: null,
+    appliedMigrations: undefined,
     completed: false,
     exitCode: 1,
     diagnosticFailure: null,
@@ -129,6 +132,9 @@ export function runResult(
     suite: run.suite,
     ...(run.npmRelease ? { npmRelease: run.npmRelease } : {}),
     ...(run.changes ? { changes: run.changes } : {}),
+    ...(run.appliedMigrations !== undefined
+      ? { appliedMigrations: run.appliedMigrations }
+      : {}),
     outcome,
     exitCode: run.exitCode,
     detail: detail.slice(0, 4096),

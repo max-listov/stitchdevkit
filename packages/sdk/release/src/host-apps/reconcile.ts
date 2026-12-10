@@ -89,6 +89,7 @@ async function reconcileBootTarget(
       unit: target.unit,
       unitFragmentSha256: boot.unitFragmentSha256,
       executable: boot.launcher ?? path.join(releaseRoot, boot.executable),
+      ...(boot.launcherSha256 ? { launcherSha256: boot.launcherSha256 } : {}),
       cwd: path.join(releaseRoot, boot.cwd),
       environmentFile: path.join(deployment.runtimeRoot, 'state', boot.environmentFile),
       projectEnvironmentFile: boot.projectEnvironmentFile,

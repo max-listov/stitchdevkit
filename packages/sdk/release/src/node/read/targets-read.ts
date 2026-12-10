@@ -7,10 +7,14 @@ import {
 } from '../../deployment/retirement.ts';
 import {
   type DeploymentRootRegistry,
+  deploymentRootRegistryFile,
   readDeploymentRootRegistry,
 } from '../../deployment/roots.ts';
 import { readHostAppsCatalog, withHostAppsCatalogLock } from '../../host-apps/catalog.ts';
-import { readPm2TemporaryProcessPage } from '../../process/pm2-temporary-history.ts';
+import {
+  BoundedStatFingerprintCache,
+  regularFileFingerprint,
+} from '../../host-apps/stat-fingerprint-cache.ts';
 import { identityKey, indexFile } from '../observation/release-identity.ts';
 import { readState } from '../observation/release-state.ts';
 import type { IndexState } from '../observation/release-state-schema.ts';
@@ -23,12 +27,35 @@ import {
   type NodeTargetsReadResult,
   NodeTargetsReadResultSchema,
 } from './targets-contract.ts';
+import { readObservationOrUnavailable } from './targets-observation.ts';
 
 type TargetDeployment = NodeTargetsReadResult['deployments'][number];
 
 interface ObservationDeploymentHint {
   firstOccurredAt?: string;
   repositoryId?: string;
+}
+
+const observationHintsCache = new WeakMap<
+  IndexState['records'],
+  Map<string, ObservationDeploymentHint>
+>();
+const deploymentRootRegistryCache =
+  new BoundedStatFingerprintCache<DeploymentRootRegistry>(64);
+
+async function readCachedDeploymentRootRegistry(
+  ownerStateRoot: string,
+): Promise<DeploymentRootRegistry> {
+  const file = deploymentRootRegistryFile(ownerStateRoot);
+  const fingerprint = await regularFileFingerprint(file);
+  const cached = deploymentRootRegistryCache.get(file, fingerprint);
+  if (cached.hit) return cached.value;
+  const parsed = await readDeploymentRootRegistry(ownerStateRoot);
+  const afterFingerprint = await regularFileFingerprint(file);
+  if (fingerprint !== null && afterFingerprint === fingerprint) {
+    deploymentRootRegistryCache.set(file, fingerprint, parsed);
+  }
+  return parsed;
 }
 
 /**
@@ -38,6 +65,8 @@ interface ObservationDeploymentHint {
 function observationDeploymentHints(
   records: IndexState['records'],
 ): Map<string, ObservationDeploymentHint> {
+  const cached = observationHintsCache.get(records);
+  if (cached !== undefined) return cached;
   const hints = new Map<string, ObservationDeploymentHint>();
   for (const record of records) {
     if (record.kind !== 'event') continue;
@@ -61,6 +90,7 @@ function observationDeploymentHints(
     }
     hints.set(key, existing);
   }
+  observationHintsCache.set(records, hints);
   return hints;
 }
 
@@ -87,7 +117,7 @@ async function collectPreActivationDeployments(input: {
   observationStateRoot: string;
   seenKeys: Set<string>;
   roots: DeploymentRootRegistry;
-  observationState: IndexState;
+  observationState: Pick<IndexState, 'records' | 'checkpoints'>;
 }): Promise<TargetDeployment[]> {
   const { ownerStateRoot, observationStateRoot, seenKeys, roots, observationState } =
     input;
@@ -152,10 +182,22 @@ async function collectPreActivationDeployments(input: {
  * `deployment-roots.json` or accepted into node release observation before reaching `activate`
  * appear with `targets: []` so downstream consumers never reject lifecycle events of a first
  * deployment (including failures on `prepare`, `preflight`, `candidate` or `migrate`).
+ *
+ * An observation index that cannot be read does not take the desired state down with it: the
+ * catalog and the declared roots are answered, and `observation: { status: 'unavailable', reason,
+ * detail }` says that what only the index knows (deployments it accepted before their first
+ * activation, and the repository it names for a declared root) is missing from the answer, not
+ * absent from the node. Only a failure to read, parse or validate the index is answered so; any
+ * other failure is thrown. A lineage asked for beside it, which is read from the index, reads as
+ * `evidence-unavailable`.
  */
 export async function readNodeTargets(
   catalogFile: string,
   input: NodeTargetsReadInput = {},
+  options: {
+    /** The observation index, from a reader that caches it (the resident exporter's); else read whole. */
+    readObservationState?: () => Promise<{ state: IndexState }>;
+  } = {},
 ): Promise<NodeTargetsReadResult> {
   const request = NodeTargetsReadInputSchema.parse(input);
   const resolvedCatalogFile = path.resolve(catalogFile);
@@ -164,12 +206,15 @@ export async function readNodeTargets(
     path.dirname(ownerStateRoot),
     'node-release-observation',
   );
+  const readObservationState =
+    options.readObservationState ?? (() => readState(observationStateRoot));
   const read = async () => {
-    const [catalog, roots, observation] = await Promise.all([
+    const [catalog, roots, read] = await Promise.all([
       readHostAppsCatalog(resolvedCatalogFile),
-      readDeploymentRootRegistry(ownerStateRoot),
-      readState(observationStateRoot),
+      readCachedDeploymentRootRegistry(ownerStateRoot),
+      readObservationOrUnavailable(readObservationState),
     ]);
+    const observation = 'state' in read ? read : null;
     const catalogDeployments: TargetDeployment[] = catalog.deployments.map(
       (deployment) => ({
         identity: deployment.identity,
@@ -192,26 +237,19 @@ export async function readNodeTargets(
       observationStateRoot,
       seenKeys,
       roots,
-      observationState: observation.state,
+      observationState: observation?.state ?? { records: [], checkpoints: {} },
     });
     return NodeTargetsReadResultSchema.parse({
       schema: 'node-targets-read/v1',
       revision: catalog.revision,
-      ...(request.temporaryProcesses
-        ? {
-            temporaryProcesses: await readPm2TemporaryProcessPage({
-              catalog,
-              request: request.temporaryProcesses,
-            }),
-          }
-        : {}),
+      ...('state' in read ? {} : { observation: read }),
       ...(request.lineage
         ? {
             lineage: await readNodeIdentityLineage({
               catalog,
               ownerStateRoot,
               request: request.lineage,
-              observationState: observation.state,
+              ...(observation === null ? {} : { observationState: observation.state }),
             }),
           }
         : {}),
@@ -223,7 +261,5 @@ export async function readNodeTargets(
       ),
     });
   };
-  return request.lineage || request.temporaryProcesses
-    ? withHostAppsCatalogLock(resolvedCatalogFile, read)
-    : read();
+  return request.lineage ? withHostAppsCatalogLock(resolvedCatalogFile, read) : read();
 }

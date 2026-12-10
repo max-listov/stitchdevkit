@@ -20,12 +20,15 @@ import {
   PUBLIC_RELEASE_PUBLIC_KEY_PEM,
   PUBLIC_RELEASE_REPOSITORY,
   PublicReleaseManifestSchema,
+  trafficSwitchReleaseArtifacts,
   verifyPublicReleaseDirectory,
 } from '../scripts/publication-guard.ts';
 import {
-  githubRepositoryFromUrl,
   loadVerifiedReleaseKeyRing,
   resolvePublicationRootPublicKeyPem,
+} from '../scripts/publication-release-key-authority.ts';
+import {
+  githubRepositoryFromUrl,
   verifyReleaseKeyRingAssets,
 } from '../scripts/publication-release-verification.ts';
 import { runReleaseKeyRingCli } from '../scripts/release-key-ring.ts';
@@ -101,6 +104,8 @@ async function writeMinimalReleaseDirectory(input: {
   signingPrivateKeyPem?: string;
   ringText?: string;
   ringSignatureBytes?: Uint8Array;
+  /** Leave one switch binary out of the release, as a release that forgot it would. */
+  withoutSwitch?: 'amd64' | 'arm64';
 }): Promise<void> {
   await mkdir(input.releaseDir, { recursive: true });
   const tarballName = 'stitchdevkit-0.297.0.tgz';
@@ -113,6 +118,15 @@ async function writeMinimalReleaseDirectory(input: {
   await writeFile(installerPath, installerBytes);
   await chmod(installerPath, 0o755);
   await writeFile(path.join(input.releaseDir, THIRD_PARTY_NOTICES_FILE), noticesBytes);
+  /* The switch binaries a DevKit release carries, here as synthetic bytes. */
+  const switches = trafficSwitchReleaseArtifacts('0.297.0')
+    .filter((artifact) => artifact.arch !== input.withoutSwitch)
+    .map((artifact) => ({
+      ...artifact,
+      bytes: Buffer.from(`synthetic ${artifact.arch} switch\n`, 'utf8'),
+    }));
+  for (const artifact of switches)
+    await writeFile(path.join(input.releaseDir, artifact.name), artifact.bytes);
 
   const manifest = PublicReleaseManifestSchema.parse({
     schema: 'stitch-release-manifest/v1',
@@ -145,6 +159,13 @@ async function writeMinimalReleaseDirectory(input: {
         bytes: noticesBytes.length,
         platforms: [...PUBLIC_RELEASE_PLATFORMS],
       },
+      ...switches.map((artifact) => ({
+        name: artifact.name,
+        kind: artifact.kind,
+        sha256: sha256Hex(artifact.bytes),
+        bytes: artifact.bytes.length,
+        platforms: artifact.platforms,
+      })),
     ],
   });
   const manifestBytes = Buffer.from(`${JSON.stringify(manifest, null, 2)}\n`, 'utf8');
@@ -158,6 +179,10 @@ async function writeMinimalReleaseDirectory(input: {
     [PUBLIC_RELEASE_INSTALLER_FILE, installerBytes],
     [PUBLIC_RELEASE_MANIFEST_FILE, manifestBytes],
     [THIRD_PARTY_NOTICES_FILE, noticesBytes],
+    ...switches.map((artifact): readonly [string, Uint8Array] => [
+      artifact.name,
+      artifact.bytes,
+    ]),
   ];
   const checksumsText = `${[...checksumEntries]
     .sort(([a], [b]) => a.localeCompare(b))
@@ -515,6 +540,27 @@ describe('publication guard release key ring verification', () => {
       REPOSITORY_ROOT,
     );
     expect(cliOk.exitCode, cliOk.stderr).toBe(0);
+    expect(verified.assets).toContain('devkit-switch-0.297.0-linux-arm64');
+
+    // Negative control: a signed release that lacks one switch binary is refused by name.
+    const noSwitchDir = path.join(root, 'no-switch-release');
+    await writeMinimalReleaseDirectory({
+      releaseDir: noSwitchDir,
+      signingPrivateKeyPem: activePair.privateKeyPem,
+      ringText: validRing.ringText,
+      ringSignatureBytes: validRing.signatureBytes,
+      withoutSwitch: 'arm64',
+    });
+    await expect(
+      verifyPublicReleaseDirectory({
+        releaseDir: noSwitchDir,
+        expectSignature: true,
+        rootPublicKeyPem: rootPair.publicKeyPem,
+        now: FIXED_NOW,
+      }),
+    ).rejects.toThrow(
+      'publication-guard-missing-traffic-switch: devkit-switch-0.297.0-linux-arm64',
+    );
 
     // Negative control: omitting rootPublicKeyPem refuses instead of schema-only parsing.
     await expect(verifyPublicReleaseDirectory({ releaseDir: okDir })).rejects.toThrow(

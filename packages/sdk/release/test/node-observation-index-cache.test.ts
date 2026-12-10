@@ -115,6 +115,14 @@ describe('node release observation index cache and byte-bounded retention', () =
       for (const elapsedMs of durations) {
         expect(elapsedMs).toBeLessThan(50);
       }
+      /* Positive control: both spies see a read and parse when the index changes, so the zeros above are counted, not blind. */
+      const indexBytes = await readFile(indexFile(large.stateRoot));
+      await writeFile(indexFile(large.stateRoot), indexBytes);
+      await utimes(indexFile(large.stateRoot), new Date(), new Date(Date.now() + 60_000));
+      const afterRewrite = await exporter.read({ after: large.lastCursor, limit: 100 });
+      expect(afterRewrite).toMatchObject({ status: 'ok', records: [] });
+      expect(readSpy.mock.calls.length).toBeGreaterThan(0);
+      expect(parseSpy.mock.calls.length).toBeGreaterThan(0);
     } finally {
       readSpy.mockRestore();
       parseSpy.mockRestore();

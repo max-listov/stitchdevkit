@@ -6,7 +6,16 @@ import {
   type OperatorDeployMode,
   OperatorDeployModeSchema,
 } from '../transports/schemas.ts';
-import type { ReleaseProject } from './project.ts';
+import {
+  assertEveryCommandIsReached,
+  assertNoGateRunsTwice,
+  withManagedApplicationGates,
+} from './component-command-coverage.ts';
+import type {
+  ReachableReleaseProject,
+  ReleaseProject,
+  RepositoryReleaseProject,
+} from './project.ts';
 
 /**
  * Which transport a bare `bun run deploy` takes. The declaration belongs to
@@ -74,8 +83,15 @@ export interface GeneratedReleaseRunner {
   program: string;
 }
 
-export interface ReleaseDeployConfig {
-  project: ReleaseProject;
+/**
+ * A deploy configuration. The release machine runs one whose project is bound to its node and
+ * reachable by the binding's alias (the default); a declaration states one whose project is the
+ * repository half, and `devkit-release` binds it before any command that needs the node.
+ */
+export interface ReleaseDeployConfig<
+  Project extends RepositoryReleaseProject = ReachableReleaseProject,
+> {
+  project: Project;
   projectRoot: string;
   artifactRoot: string;
   runnerEntrypoint: string;
@@ -84,10 +100,19 @@ export interface ReleaseDeployConfig {
   transport?: ReleaseTransportDeclaration;
   releaseTransition?: ReleaseTransitionDeclaration;
   siteAddresses?: ReleaseSiteAddressDeclaration;
+  /**
+   * Where this machine keeps what the project's releases carry between runs on it: the source
+   * gates' tool caches and the records of their green runs, which a release of the same tree
+   * counts. This user's local-check state of the project by default, which is also where
+   * `release:check` records.
+   */
+  operatorStateRoot?: string;
 }
 
-export interface ReleaseDeployConfigInput {
-  project: ReleaseProject;
+export interface ReleaseDeployConfigInput<
+  Project extends RepositoryReleaseProject = ReachableReleaseProject,
+> {
+  project: Project;
   projectRoot: string;
   artifactRoot: string;
   runnerEntrypoint: string;
@@ -96,10 +121,13 @@ export interface ReleaseDeployConfigInput {
   transport?: ReleaseTransportDeclaration;
   releaseTransition?: ReleaseTransitionDeclaration;
   siteAddresses?: ReleaseSiteAddressDeclaration;
+  operatorStateRoot?: string;
 }
 
 /** Transport-only operations accept a config without a graph; a planned deploy does not. */
-export function assertSingleCommandDeployConfig(config: ReleaseDeployConfig): void {
+export function assertSingleCommandDeployConfig<Project extends RepositoryReleaseProject>(
+  config: ReleaseDeployConfig<Project>,
+): void {
   if (!config.componentGraph) {
     throw new Error(
       'Single-command deploy requires componentGraph in ReleaseDeployConfig; no release version or tag was created',
@@ -149,13 +177,16 @@ function inferComponentOutputs(
   };
 }
 
-export function defineReleaseDeployConfig(
-  config: ReleaseDeployConfigInput,
-): ReleaseDeployConfig {
+export function defineReleaseDeployConfig<
+  Project extends RepositoryReleaseProject = ReachableReleaseProject,
+>(config: ReleaseDeployConfigInput<Project>): ReleaseDeployConfig<Project> {
   const absolutePaths: Record<string, string> = {
     projectRoot: config.projectRoot,
     artifactRoot: config.artifactRoot,
     runnerEntrypoint: config.runnerEntrypoint,
+    ...(config.operatorStateRoot === undefined
+      ? {}
+      : { operatorStateRoot: config.operatorStateRoot }),
     ...(config.generatedRunner
       ? {
           'generatedRunner.declaration': config.generatedRunner.declaration,
@@ -181,8 +212,11 @@ export function defineReleaseDeployConfig(
       'A generated release runner sits beside its declaration: generatedRunner.declaration must be in the directory of runnerEntrypoint',
     );
   const componentGraph = config.componentGraph
-    ? ComponentGraphSchema.parse(
-        inferComponentOutputs(config.componentGraph, config.project.processes),
+    ? withManagedApplicationGates(
+        ComponentGraphSchema.parse(
+          inferComponentOutputs(config.componentGraph, config.project.processes),
+        ),
+        config.project,
       )
     : undefined;
   if (componentGraph) {
@@ -221,6 +255,8 @@ export function defineReleaseDeployConfig(
     };
     assertKnown(graphGates, new Set(Object.keys(commands.gates)), 'gate');
     assertKnown(graphBuilds, new Set(Object.keys(commands.builds)), 'build');
+    assertEveryCommandIsReached(commands, graphGates, graphBuilds);
+    assertNoGateRunsTwice(commands);
     assertKnown(
       graphProbes,
       new Set(config.project.probes.map((probe) => probe.id)),
@@ -316,5 +352,8 @@ export function defineReleaseDeployConfig(
         }
       : {}),
     ...(releaseTransition ? { releaseTransition } : {}),
+    ...(config.operatorStateRoot === undefined
+      ? {}
+      : { operatorStateRoot: config.operatorStateRoot }),
   };
 }

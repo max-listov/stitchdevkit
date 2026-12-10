@@ -11,7 +11,7 @@ import {
   type LocalMemoryMeasurement,
 } from '../src/build/local-build-memory.ts';
 import { createLocalReleaseMemoryReclaimer } from '../src/build/local-memory-pause.ts';
-import type { Pm2Control } from '../src/node/memory/stand-pause.ts';
+import type { SystemdStandControl } from '../src/node/memory/systemd-stand-control.ts';
 import type { ReleaseMemory } from '../src/node/policy/release-memory-contract.ts';
 
 const GIB = 1024 * 1024 * 1024;
@@ -24,38 +24,44 @@ function measured(bytes: number): LocalMemoryMeasurement {
   };
 }
 
-function fakePm2(
+function fakeSystemd(
   initialOnline: readonly string[],
   stoppedLog: string[],
   startedLog: string[],
 ): {
-  control: Pm2Control;
+  control: SystemdStandControl;
   online: Set<string>;
 } {
   const online = new Set(initialOnline);
+  const all = [...new Set(initialOnline)];
   return {
     online,
     control: {
-      async online(names) {
-        return names.filter((name) => online.has(name));
+      async online(units) {
+        return units.filter((unit) => online.has(unit));
       },
-      async stop(names) {
-        for (const name of names) {
-          online.delete(name);
-          stoppedLog.push(name);
+      async stop(units) {
+        for (const unit of units) {
+          online.delete(unit);
+          stoppedLog.push(unit);
         }
       },
-      async start(names) {
-        for (const name of names) {
-          online.add(name);
-          startedLog.push(name);
+      async start(units) {
+        for (const unit of units) {
+          online.add(unit);
+          startedLog.push(unit);
         }
       },
       async fallen() {
         return [];
       },
-      async held() {
-        return [...new Set([...initialOnline, ...online])];
+      async held(units) {
+        return units === undefined
+          ? [...all]
+          : units.filter((unit) => all.includes(unit));
+      },
+      async sliceServices() {
+        return [...all];
       },
     },
   };
@@ -63,13 +69,17 @@ function fakePm2(
 
 const POLICY: ReleaseMemory = {
   schema: 'release-memory/v1',
-  pausePm2: [
+  pauseSystemd: [
     {
-      name: 'dev-frontend',
+      unit: 'dev-frontend.service',
       reason: 'Next dev server holds 3 GiB needed by release gates',
     },
-    { name: 'dev-backend', reason: 'Dev API holds 1 GiB needed by release gates' },
+    {
+      unit: 'dev-backend.service',
+      reason: 'Dev API holds 1 GiB needed by release gates',
+    },
   ],
+  systemdSlice: 'dev-stands.slice',
 };
 
 const tempRoot = temporaryRoots();
@@ -82,13 +92,17 @@ describe('local deploy gates pause release-memory stands before refusing headroo
     const stopped: string[] = [];
     const started: string[] = [];
     const reports: string[] = [];
-    const pm2 = fakePm2(['dev-frontend', 'dev-backend'], stopped, started);
+    const systemd = fakeSystemd(
+      ['dev-frontend.service', 'dev-backend.service'],
+      stopped,
+      started,
+    );
 
-    // Available RAM grows by 3 GiB when dev-frontend stops and by 1 GiB when dev-backend stops.
+    // Available RAM grows by 3 GiB when dev-frontend.service stops and by 1 GiB when dev-backend.service stops.
     const measure = async () => {
       let avail = 5 * GIB;
-      if (!pm2.online.has('dev-frontend')) avail += 3 * GIB;
-      if (!pm2.online.has('dev-backend')) avail += 1 * GIB;
+      if (!systemd.online.has('dev-frontend.service')) avail += 3 * GIB;
+      if (!systemd.online.has('dev-backend.service')) avail += 1 * GIB;
       return measured(avail);
     };
 
@@ -104,7 +118,7 @@ describe('local deploy gates pause release-memory stands before refusing headroo
         policyDirectory: temp,
         recordsDirectory,
         readMemory: () => POLICY,
-        pm2: pm2.control,
+        systemd: systemd.control,
         drift: async () => null,
         measure,
       },
@@ -114,7 +128,7 @@ describe('local deploy gates pause release-memory stands before refusing headroo
     try {
       await runLocalBuildResourceCheck(
         async () => {
-          // Command requires 7 GiB; initial available is 5 GiB -> pauses dev-frontend (8 GiB >= 7 GiB) and admits!
+          // Command requires 7 GiB; initial available is 5 GiB -> pauses dev-frontend.service (8 GiB >= 7 GiB) and admits!
           const admission = localBuildResourceCheck.getStore();
           if (!admission) throw new Error('expected active localBuildResourceCheck');
           await admission.run(
@@ -128,9 +142,9 @@ describe('local deploy gates pause release-memory stands before refusing headroo
               buildResourceLimits: { memoryMb: 7 * 1024 },
             },
             async () => {
-              expect(pm2.online.has('dev-frontend')).toBe(false);
-              // Incremental mode: stopped once 8 GiB >= 7 GiB, did not stop dev-backend unnecessarily.
-              expect(pm2.online.has('dev-backend')).toBe(true);
+              expect(systemd.online.has('dev-frontend.service')).toBe(false);
+              // Incremental mode: stopped once 8 GiB >= 7 GiB, did not stop dev-backend.service unnecessarily.
+              expect(systemd.online.has('dev-backend.service')).toBe(true);
               executed = true;
             },
           );
@@ -147,10 +161,12 @@ describe('local deploy gates pause release-memory stands before refusing headroo
     }
 
     expect(executed).toBe(true);
-    expect(stopped).toEqual(['dev-frontend']);
-    expect(started).toEqual(['dev-frontend']);
-    expect(pm2.online.has('dev-frontend')).toBe(true);
-    expect(reports.some((line) => line.includes('paused dev-frontend'))).toBe(true);
+    expect(stopped).toEqual(['dev-frontend.service']);
+    expect(started).toEqual(['dev-frontend.service']);
+    expect(systemd.online.has('dev-frontend.service')).toBe(true);
+    expect(reports.some((line) => line.includes('paused dev-frontend.service'))).toBe(
+      true,
+    );
   });
 
   test('negative control: refuses with headroom-insufficient when no release-memory stand can free enough memory, restoring any paused stand', async () => {
@@ -159,11 +175,11 @@ describe('local deploy gates pause release-memory stands before refusing headroo
     await mkdir(recordsDirectory, { recursive: true });
     const stopped: string[] = [];
     const started: string[] = [];
-    const pm2 = fakePm2(['dev-frontend'], stopped, started);
+    const systemd = fakeSystemd(['dev-frontend.service'], stopped, started);
 
-    // Even after pausing dev-frontend (+1 GiB -> 5 GiB total), the command still requires 7 GiB.
+    // Even after pausing dev-frontend.service (+1 GiB -> 5 GiB total), the command still requires 7 GiB.
     const measure = async () =>
-      measured(pm2.online.has('dev-frontend') ? 4 * GIB : 5 * GIB);
+      measured(systemd.online.has('dev-frontend.service') ? 4 * GIB : 5 * GIB);
 
     const reclaimer = createLocalReleaseMemoryReclaimer({
       report: () => {},
@@ -171,7 +187,7 @@ describe('local deploy gates pause release-memory stands before refusing headroo
         policyDirectory: temp,
         recordsDirectory,
         readMemory: () => POLICY,
-        pm2: pm2.control,
+        systemd: systemd.control,
         drift: async () => null,
         measure,
       },
@@ -213,10 +229,10 @@ describe('local deploy gates pause release-memory stands before refusing headroo
       throw new Error(`expected LocalBuildMemoryRefusedError, got ${String(caught)}`);
     }
     expect(caught.detail.reason).toBe('headroom-insufficient');
-    expect(stopped).toEqual(['dev-frontend']);
+    expect(stopped).toEqual(['dev-frontend.service']);
     // Paused stand was immediately restored when pausing did not free enough memory.
-    expect(started).toEqual(['dev-frontend']);
-    expect(pm2.online.has('dev-frontend')).toBe(true);
+    expect(started).toEqual(['dev-frontend.service']);
+    expect(systemd.online.has('dev-frontend.service')).toBe(true);
   });
 
   test('negative control: refuses with headroom-insufficient when no release-memory.json exists', async () => {

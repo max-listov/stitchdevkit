@@ -1,113 +1,22 @@
 import { describe, expect, test } from 'bun:test';
-import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { defineReleaseDeployConfig } from '../src/contract/deploy-config.ts';
-import { defineManagedApplicationRelease } from '../src/managed-application/managed-application-release.ts';
-import type { ManagedApplicationReleaseDeclaration } from '../src/managed-application/managed-application-release-schema.ts';
 import { planComponentRelease } from '../src/plan/component-plan.ts';
 import { createHttpProbe, createJsonProbe } from '../src/probes/http.ts';
 import { readProbeJson } from '../src/probes/http-response.ts';
 import { createStaticSiteProbe } from '../src/probes/static-site.ts';
 import { ReleaseProbeFailure } from '../src/release/probe-failure.ts';
 import { explainReleaseProject } from '../src/release/project-explain.ts';
-import { command } from './fixtures/route-logging-process.ts';
+import { boundManagedApplicationRelease } from './fixtures/bound-release-project.ts';
+import {
+  baseApplication,
+  createTlsCertificate,
+} from './fixtures/managed-application-probe-world.ts';
 import { createReleaseFixture } from './project-fixture.ts';
 
 const tempRoot = temporaryRoots();
 const LOOPBACK_HOST = '127.0.0.1';
-
-async function createTlsCertificate(directory: string, domains: readonly string[]) {
-  const certificateFile = path.join(directory, 'certificate.pem');
-  const keyFile = path.join(directory, 'key.pem');
-  const primary = domains[0] ?? 'stage.example.invalid';
-  const san = domains.map((domain) => `DNS:${domain}`).join(',');
-  const issued = await command([
-    'openssl',
-    'req',
-    '-x509',
-    '-newkey',
-    'rsa:2048',
-    '-nodes',
-    '-keyout',
-    keyFile,
-    '-out',
-    certificateFile,
-    '-days',
-    '2',
-    '-subj',
-    `/CN=${primary}`,
-    '-addext',
-    `subjectAltName=${san}`,
-  ]);
-  if (issued.exitCode !== 0) {
-    throw new Error(`openssl certificate generation failed: ${issued.stderr}`);
-  }
-  return {
-    certificateFile,
-    certPem: await readFile(certificateFile, 'utf8'),
-    keyPem: await readFile(keyFile, 'utf8'),
-  };
-}
-
-function baseApplication(
-  runtimeRoot: string,
-  environmentFile: string,
-  readinessUrl: string,
-  options?: { withStaticPart?: boolean; nonHttpRole?: boolean },
-): ManagedApplicationReleaseDeclaration {
-  return {
-    schema: 'managed-application-release/v1',
-    id: 'example-app',
-    packageRoot: '.',
-    entrypoint: 'build-output',
-    inputs: ['scripts/**'],
-    databaseInputs: ['migrations/**'],
-    outputs: ['build-output'],
-    scripts: {
-      check: 'check',
-      test: 'test',
-      lifecycle: 'test:lifecycle',
-      build: 'build',
-    },
-    resourceBudget: { memoryMb: 256, cpuPercent: 50 },
-    stateRootEnvironment: ['RUNTIME_DATA_ROOT'],
-    shutdown: { gracePeriodMs: 10_000, forceTimeoutMs: 5_000 },
-    routes: [],
-    roles: [
-      {
-        id: 'api',
-        entrypoint: 'build-output',
-        ...(options?.nonHttpRole
-          ? { readiness: { kind: 'application-state', timeoutMs: 1_000 } }
-          : {
-              portEnvironmentName: 'API_PORT',
-              readiness: { kind: 'http', url: readinessUrl, timeoutMs: 1_000 },
-            }),
-      },
-    ],
-    ...(options?.withStaticPart
-      ? {
-          parts: [
-            {
-              id: 'web',
-              inputs: ['web/**'],
-              dependencies: [],
-              outputs: ['web-dist'],
-              scripts: { build: 'build:web' },
-              serving: {
-                root: 'web-dist',
-                cleanUrls: true,
-                immutablePrefixes: ['/assets/'],
-                notFoundPage: '404.html',
-              },
-            },
-          ],
-        }
-      : {}),
-    runtime: { mode: 'pm2', runtimeRoot, environmentFile },
-  };
-}
 
 function errorCauseText(error: unknown): string {
   if (!(error instanceof Error)) return String(error);
@@ -125,7 +34,7 @@ describe('managed application declared release probes', () => {
   test('merges declared public probes beside derived api-readiness in explain, targets and component plan', async () => {
     const fixture = await createReleaseFixture();
     const readinessUrl = `http://${LOOPBACK_HOST}:3000/health`;
-    const release = defineManagedApplicationRelease({
+    const release = boundManagedApplicationRelease({
       application: baseApplication(
         fixture.runtimeRoot,
         fixture.environmentFile,
@@ -134,6 +43,7 @@ describe('managed application declared release probes', () => {
       ),
       project: {
         ...fixture.project,
+        runtimeErrorSignals: { errorLog: [], combinedLog: ['\\bReferenceError\\b'] },
         probes: [
           createJsonProbe({
             id: 'public-api-health',
@@ -170,7 +80,7 @@ describe('managed application declared release probes', () => {
     ]);
     expect(release.project.runtimeManifest?.targets[0]).toMatchObject({
       id: 'api',
-      processName: 'example-app-stage-api',
+      operator: { process: 'example-app-stage-api' },
       probes: ['api-readiness', 'public-api-health'],
     });
 
@@ -214,7 +124,7 @@ describe('managed application declared release probes', () => {
     const fixture = await createReleaseFixture();
     const readinessUrl = `http://${LOOPBACK_HOST}:3000/health`;
     expect(() =>
-      defineManagedApplicationRelease({
+      boundManagedApplicationRelease({
         application: baseApplication(
           fixture.runtimeRoot,
           fixture.environmentFile,
@@ -222,6 +132,7 @@ describe('managed application declared release probes', () => {
         ),
         project: {
           ...fixture.project,
+          runtimeErrorSignals: { errorLog: [], combinedLog: ['\\bReferenceError\\b'] },
           probes: [
             createHttpProbe({
               id: 'api-readiness',
@@ -235,7 +146,7 @@ describe('managed application declared release probes', () => {
     ).toThrow('release probe id must be unique: api-readiness');
 
     expect(() =>
-      defineManagedApplicationRelease({
+      boundManagedApplicationRelease({
         application: baseApplication(
           fixture.runtimeRoot,
           fixture.environmentFile,
@@ -243,6 +154,7 @@ describe('managed application declared release probes', () => {
         ),
         project: {
           ...fixture.project,
+          runtimeErrorSignals: { errorLog: [], combinedLog: ['\\bReferenceError\\b'] },
           probes: [
             createHttpProbe({
               id: 'public-site',
@@ -276,7 +188,7 @@ describe('managed application declared release probes', () => {
       }),
     ).toThrow('serverName, certificateAuthorityFile, or both');
 
-    const nonHttpWithPublicProbe = defineManagedApplicationRelease({
+    const nonHttpWithPublicProbe = boundManagedApplicationRelease({
       application: baseApplication(
         fixture.runtimeRoot,
         fixture.environmentFile,
@@ -285,6 +197,7 @@ describe('managed application declared release probes', () => {
       ),
       project: {
         ...fixture.project,
+        runtimeErrorSignals: { errorLog: [], combinedLog: ['\\bReferenceError\\b'] },
         probes: [
           createHttpProbe({
             id: 'public-site',

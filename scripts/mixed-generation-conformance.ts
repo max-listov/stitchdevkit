@@ -77,12 +77,9 @@ function readLifecycleEvidence(stdout: string) {
 }
 
 /*
- * The proofs run inside a scratch this script owns, as the gate's own suite does.
- * They drive a real release engine, which asks PM2 about the node; run with the
- * caller's environment that question started a PM2 daemon in the caller's home
- * and nothing ever stopped it — one orphaned daemon per release, found five deep
- * on a shared host. In the scratch the daemon's home is the run's, and the
- * scratch stops whatever was started inside it before it goes.
+ * The proofs run inside a scratch this script owns, as the gate's own suite does,
+ * so whatever processes or files a release fixture creates stay contained inside the
+ * run scratch and are cleaned up before exit.
  */
 async function conformance(): Promise<number> {
   const scratch = await acquireRunScratch({

@@ -64,6 +64,16 @@ function receiptFile(stateHome: string, root: string): string {
   );
 }
 
+/**
+ * Where the last whole gate receipt of a checkout is kept beside its receipt. A selective run
+ * replaces the receipt of a tree it changed, and a later selection still needs the tree the last
+ * whole run proved: that run is the one every test was proven on, so it is the only base a
+ * selection may count from.
+ */
+export function wholeGateReceiptPathOf(receiptPath: string): string {
+  return receiptPath.replace(/\.json$/u, '.whole.json');
+}
+
 function declaredStateHome(environment: NonNullable<GateFreshnessEnvironment>) {
   const { XDG_STATE_HOME: xdgState, HOME: home } = environment;
   if (xdgState !== undefined && path.isAbsolute(xdgState)) return xdgState;

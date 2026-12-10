@@ -6,7 +6,6 @@ import type { NodeRouteLoggingOwnership } from '../src/contract/route-logging.ts
 import type { ExtraLogDeclaration } from '../src/epochs/baseline-contract.ts';
 import { nodeOwnedRouteLogs, type OwnedRouteLog } from '../src/epochs/log-files.ts';
 import type { ResetHost } from '../src/epochs/reset-host.ts';
-import type { Pm2Read } from '../src/epochs/resources.ts';
 import type { EpochSubject } from '../src/epochs/subject.ts';
 import {
   initializeOwnedLogGenerations,
@@ -25,7 +24,7 @@ const OWNER_GID = process.getgid?.() ?? 0;
 const FILE_MODE = 0o640;
 const LEDGER_CONFIG_DIGEST = 'a'.repeat(64);
 
-/** A temporary node: one deployment with PM2 files, a node-owned route with a rotation, and neighbours. */
+/** A temporary node: one deployment with a systemd log file, a node-owned route with a rotation, and neighbours. */
 export interface EpochHost {
   root: string;
   nodeStateRoot: string;
@@ -35,8 +34,6 @@ export interface EpochHost {
   routeLogs: OwnedRouteLog[];
   ownership: NodeRouteLoggingOwnership;
   sharedSecurityFile: string;
-  /** What `readPm2` reports; a test changes it to simulate a restart or a replaced process. */
-  pm2: { restarts: number; status: string; uptime: number };
   extraLogs: ExtraLogDeclaration[];
   host: () => ResetHost;
   file: (...segments: string[]) => string;
@@ -76,8 +73,9 @@ export async function createEpochHost(): Promise<EpochHost> {
     runtimeRoot,
     releaseSha: 'c'.repeat(40),
     activatedAt: '2026-10-01T00:00:00.000Z',
-    pm2Targets: [{ id: 'api', processName: 'sample-api' }],
-    systemdTargets: [],
+    systemdTargets: [
+      { id: 'api', unit: 'sample-api.service', logRelativePath: 'logs/api-out.log' },
+    ],
     unreadTargets: [],
     routes: [
       {
@@ -92,19 +90,8 @@ export async function createEpochHost(): Promise<EpochHost> {
     ],
   };
 
-  const pm2 = {
-    restarts: 2,
-    status: 'online',
-    uptime: Date.parse('2026-10-04T00:00:00.000Z'),
-  };
   const out = path.join(logDirectory, 'api-out.log');
-  const error = path.join(logDirectory, 'api-error.log');
-  const combined = path.join(logDirectory, 'api-combined.log');
   await writeLog(out, 'out line\n');
-  await writeLog(error, 'error line\n');
-  await writeLog(combined, 'combined line\n');
-  await writeLog(path.join(logDirectory, 'api-out__2026-09-30.log'), 'old out\n');
-  await writeLog(path.join(logDirectory, 'api-error__2026-09-30.log'), 'old error\n');
   await writeLog(path.join(logDirectory, 'backend.jsonl'), '{"project":"file"}\n');
   await writeLog(path.join(logDirectory, 'api-out-neighbour.log'), 'not a rotation\n');
   await writeLog(path.join(logDirectory, 'web-access.log'), 'extra access\n');
@@ -156,7 +143,6 @@ export async function createEpochHost(): Promise<EpochHost> {
     routeLogs,
     ownership,
     sharedSecurityFile: ownership.securityAccessFile,
-    pm2,
     extraLogs,
     file: (...segments) => path.join(logDirectory, ...segments),
     host: () => ({
@@ -164,27 +150,6 @@ export async function createEpochHost(): Promise<EpochHost> {
       routeLogs,
       extraLogs: fixture.extraLogs,
       protectedPaths: [ownership.securityAccessFile],
-      readPm2: async (): Promise<Pm2Read> => ({
-        status: 'ok',
-        rejectedNames: [],
-        processes: [
-          {
-            name: 'sample-api',
-            pm_id: 0,
-            pid: 4242,
-            monit: { memory: 1_048_576, cpu: 3 },
-            pm2_env: {
-              status: pm2.status,
-              restart_time: pm2.restarts,
-              pm_uptime: pm2.uptime,
-              pm_out_log_path: out,
-              pm_err_log_path: error,
-              pm_log_path: combined,
-              DEVKIT_RELEASE_SHA: subject.releaseSha,
-            },
-          },
-        ],
-      }),
       inspectWriters: async (input) => ({
         schema: 'route-log-writer-receipt/v1',
         inventorySha256: input.inventorySha256,

@@ -1,12 +1,10 @@
 import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
-import { parseManagedPm2Apps } from '../../src/adapters/pm2-definition.ts';
-import { snapshots as inspectPm2Snapshots } from '../../src/adapters/pm2-inspection.ts';
 import type { ReleaseProcessSupervisor } from '../../src/contract/adapters.ts';
-import { defineReleaseProject } from '../../src/contract/project.ts';
 import { ComponentReleasePlanSchema } from '../../src/plan/component-plan-contract.ts';
 import { ReleaseProcessSnapshotMapSchema } from '../../src/process/process-binding.ts';
+import { boundReleaseProject } from './bound-release-project.ts';
 
 export const PortBindingFixtureSchema = z.object({
   repositoryRoot: z.string(),
@@ -16,7 +14,6 @@ export const PortBindingFixtureSchema = z.object({
   snapshotsFile: z.string(),
   eventsFile: z.string(),
   nodeProfileFile: z.string(),
-  pm2AppsFile: z.string().optional(),
   plan: ComponentReleasePlanSchema,
 });
 export function portBindingProject(config: z.infer<typeof PortBindingFixtureSchema>) {
@@ -26,16 +23,14 @@ export function portBindingProject(config: z.infer<typeof PortBindingFixtureSche
     );
   const supervisor: ReleaseProcessSupervisor = {
     id: 'port-fixture',
-    inspect: async (context) =>
-      config.pm2AppsFile
-        ? inspectPm2Snapshots(
-            context,
-            parseManagedPm2Apps(
-              context.project,
-              JSON.parse(await readFile(config.pm2AppsFile, 'utf8')),
-            ),
-          )
-        : snapshots(),
+    runtimeBindings: {
+      kind: 'systemd',
+      processes: {
+        'fixture-api': { unit: 'fixture-api.service' },
+        'fixture-web': { unit: 'fixture-web.service' },
+      },
+    },
+    inspect: async () => snapshots(),
     plan: async (_context, input) =>
       Object.fromEntries(
         Object.keys(input.bindings).map((name) => [
@@ -74,7 +69,7 @@ export function portBindingProject(config: z.infer<typeof PortBindingFixtureSche
     },
     assertHealthy: async () => {},
   };
-  return defineReleaseProject({
+  return boundReleaseProject({
     id: 'port-fixture',
     branch: 'main',
     sshHost: 'fixture',
@@ -152,14 +147,14 @@ export function portBindingProject(config: z.infer<typeof PortBindingFixtureSche
         typecheck: false,
       },
       targets: [
-        ['api', 'fixture-api'],
-        ['web', 'fixture-web'],
-      ].map(([id, name]) => {
-        if (!id || !name) throw new Error('fixture role missing');
+        ['api', 'fixture-api.service'],
+        ['web', 'fixture-web.service'],
+      ].map(([id, unit]) => {
+        if (!id || !unit) throw new Error('fixture role missing');
         return {
           id,
-          kind: 'pm2',
-          processName: name,
+          kind: 'systemd',
+          unit,
           lifecycle: 'continuous',
           criticality: 'critical',
           probes: [],

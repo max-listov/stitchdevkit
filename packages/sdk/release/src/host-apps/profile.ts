@@ -17,7 +17,6 @@ import {
 import { RuntimeInventoryPolicySchema } from '../runtime/owner/installation-contract.ts';
 import { RuntimeOwnerServiceSchema } from '../runtime/owner/owner-declaration.ts';
 import { RetainedNodeSurfacesSchema } from './generations.ts';
-import { Pm2ManagerScopeSchema } from './pm2/scope.ts';
 import { resolveHostAppsProfileFile } from './profile-location.ts';
 
 export const RouteExposureAddressesSchema = z.strictObject({
@@ -27,25 +26,15 @@ export const RouteExposureAddressesSchema = z.strictObject({
 });
 
 /** The two supervisors a node can have, named for what they are. */
-const NodeSupervisorSchema = z.enum(['systemd', 'pm2']);
+const NodeSupervisorSchema = z.enum(['systemd', 'launchd']);
 
 export const HostAppsProfileSchema = z
   .strictObject({
     schema: z.literal('host-apps-profile/v1'),
     surfaceUpdateSource: NodeUpdateSourceSchema.optional(),
     inventory: RuntimeInventoryPolicySchema.optional(),
-    /**
-     * What this node *is*: which adapter supervises the deployments it owns.
-     * It no longer decides what the node may observe — see `adapters`.
-     */
+    /** Which supervisor manages the deployments owned by this node. */
     mode: NodeSupervisorSchema,
-    /**
-     * What this node *can do*. A systemd node that also hosts deployments
-     * under PM2 lists both, so "we do not touch what already runs under PM2"
-     * stops meaning "this program does not work on that machine".
-     * Historical profiles carry only their mode, and read as exactly that.
-     */
-    adapters: z.array(NodeSupervisorSchema).min(1).optional(),
     /*
      * Deliberately looser than `ReleaseNodeIdSchema`, and only for reading: a
      * profile written before the identity contract existed must stay readable,
@@ -73,14 +62,6 @@ export const HostAppsProfileSchema = z
     environment: z.string().regex(/^[a-z0-9-]+$/),
     stateRoot: absolutePath('host apps state root must be absolute'),
     /**
-     * Where PM2 lives on this node, when it is not on the bounded system path.
-     *
-     * A node whose PM2 comes from a version manager was previously unobservable
-     * — the operator resolved a bare name against `/usr/bin` and friends, found
-     * nothing, and reported `unavailable` about processes that were running.
-     * The node says where its own supervisor is; nothing is guessed.
-     */
-    /**
      * How long this node holds a freed port before issuing it again.
      *
      * Declared here because the answer depends on the caches in front of this
@@ -94,21 +75,6 @@ export const HostAppsProfileSchema = z
       .nonnegative()
       .max(30 * 24 * 60 * 60 * 1_000)
       .optional(),
-    pm2Command: absolutePath('pm2 command must be an absolute path').optional(),
-    /**
-     * The PM2 homes and launchd domains this node may enumerate.
-     *
-     * Node policy, on the same border as the run envelope and the port quarantine:
-     * a repository cannot know which PM2 homes exist on the machine it lands on,
-     * and neither can this package. Both managers keep a separate world per scope —
-     * PM2 per `PM2_HOME`, launchd per domain — so a listing without a declared
-     * scope either guesses one or answers about the caller's own, and «the caller's
-     * own» reported as «the node's» is the empty-list lie with extra steps.
-     *
-     * A node that declares neither still observes, starts and stops every declared
-     * target: only the question «what is running here that nobody declared» goes
-     * unanswered, and the driver says exactly that by name.
-     */
     /**
      * The long work this node may be asked to run, by name.
      *
@@ -122,9 +88,15 @@ export const HostAppsProfileSchema = z
      * right default: the code existing is not authority.
      */
     jobs: z.array(DeclaredNodeJobSchema).max(32).optional(),
+    /**
+     * The launchd domains this node may enumerate.
+     *
+     * Node policy, on the same border as the run envelope and the port quarantine:
+     * launchd keeps a separate world per domain, so a listing without a declared
+     * scope either guesses one or answers about the caller's own.
+     */
     observedScopes: z
       .strictObject({
-        pm2: z.array(Pm2ManagerScopeSchema).min(1).max(8).optional(),
         launchd: z
           .array(
             z.strictObject({
@@ -161,12 +133,9 @@ export const HostAppsProfileSchema = z
         /**
          * Where nginx lives on this node, when it is not on the bounded system path.
          *
-         * The same answer PM2 already gets one line above, for the same reason:
-         * a node staged under a root, or one whose nginx comes from a package
-         * that does not install into `/usr/sbin`, had no way to say so — the
-         * driver resolved a bare name against the bounded system path and a
-         * release could not install a route it was otherwise entitled to.
-         * Absolute, and read from a root-owned profile, so this widens no trust
+         * A node staged under a root, or one whose nginx comes from a package
+         * that does not install into `/usr/sbin`, declares its exact binary here;
+         * absolute and read from a root-owned profile, so this widens no trust
          * boundary the bare name did not already have.
          */
         executable: absolutePath('nginx executable must be absolute').optional(),
@@ -177,9 +146,7 @@ export const HostAppsProfileSchema = z
      *
      * The node names the path because the socket is the node's; a project names
      * only the capability. Without this, a managed unit's sandbox blocks every
-     * node socket and the declaration has no way to ask — which is how an
-     * application that published product metrics under PM2 went silent the day
-     * it became a managed unit.
+     * node socket and the declaration has no way to ask.
      */
     sockets: NodeSocketGrantsSchema.optional(),
     /** Removed in 0.239.1; the installer drops it once, a reader refuses it by name. */
@@ -266,13 +233,6 @@ export const HostAppsProfileSchema = z
     }
   });
 export type HostAppsProfile = z.infer<typeof HostAppsProfileSchema>;
-
-/** The adapters a node can host, defaulting to the one it supervises with. */
-export function hostAppsAdapters(
-  profile: HostAppsProfile,
-): readonly HostAppsProfile['mode'][] {
-  return profile.adapters ?? [profile.mode];
-}
 
 /**
  * Top-level keys an earlier suite accepted in `host-apps-profile/v1` and a later one removed.

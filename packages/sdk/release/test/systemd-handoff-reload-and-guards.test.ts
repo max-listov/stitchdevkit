@@ -2,9 +2,9 @@ import { describe, expect, test } from 'bun:test';
 import path from 'node:path';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import {
-  createSystemdTargetBindingHandoff,
   observeSystemdStandbyUnits,
   type SystemdTrafficGeneration,
+  systemdHandoffLifecycle,
 } from '../src/adapters/systemd-handoff.ts';
 import type { ReleaseProcessContext } from '../src/contract/adapters.ts';
 import {
@@ -28,7 +28,7 @@ describe('systemd zero-downtime target-binding handoff reload and guards', () =>
     const driver = new HandoffSystemdDriver();
 
     /* First verify missing handoff refuses live reload under zero-downtime (never silently disruptive). */
-    const plainProject = makeHandoffProject(runtimeRoot, driver);
+    const plainProject = makeHandoffProject(runtimeRoot, driver, null);
     const same = await seedHandoffReleaseTree(
       runtimeRoot,
       TARGET_SHA,
@@ -79,7 +79,7 @@ describe('systemd zero-downtime target-binding handoff reload and guards', () =>
     const project = makeHandoffProject(
       runtimeRoot,
       driver,
-      createSystemdTargetBindingHandoff({
+      systemdHandoffLifecycle({
         async startCandidate(ctx) {
           seedStandbyUnits({
             driver,
@@ -139,7 +139,7 @@ describe('systemd zero-downtime target-binding handoff reload and guards', () =>
     );
     expect(switchCurrentCalls).toBe(0);
     expect(result.handoff?.mode).toBe('target-binding');
-    expect(result.interruptionMs).toBe(0);
+    expect(result.interruptionMs).toBeNull();
     expect(Object.keys(result.timeline?.oldProcessStops ?? {})).toEqual(['web']);
   });
 

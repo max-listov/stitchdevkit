@@ -17,6 +17,10 @@ export function validateRuntimeManifest(
 ): void {
   const processNames = declaredProcessNames(project);
   const systemdBindings = systemdBindingsOf(project);
+  const runtimeBindings = project.processSupervisor.runtimeBindings;
+  const scheduleUnits = new Set(
+    Object.values(runtimeBindings?.schedules ?? {}).map((binding) => binding.unit),
+  );
   if (project.runtimeManifest) {
     if (!project.observation?.enabled) {
       ctx.addIssue({
@@ -63,13 +67,6 @@ export function validateRuntimeManifest(
         });
       }
       targetIds.add(target.id);
-      if (target.kind === 'pm2' && !processNames.has(target.processName)) {
-        ctx.addIssue({
-          code: 'custom',
-          path: ['runtimeManifest', 'targets', index, 'processName'],
-          message: `runtime PM2 target references unknown process: ${target.processName}`,
-        });
-      }
       if (target.kind === 'systemd') {
         if (systemdTargetUnits.has(target.unit)) {
           ctx.addIssue({
@@ -79,7 +76,18 @@ export function validateRuntimeManifest(
           });
         }
         systemdTargetUnits.add(target.unit);
-        if (!systemdBindings) {
+        /*
+         * A scheduled target names either a scheduled role of the supervisor, which the engine
+         * installs, or a process binding, whose unit and timer the operator keeps.
+         */
+        if (scheduleUnits.has(target.unit)) {
+          if (target.lifecycle !== 'scheduled')
+            ctx.addIssue({
+              code: 'custom',
+              path: ['runtimeManifest', 'targets', index, 'lifecycle'],
+              message: `scheduled-role-target-not-scheduled: ${target.id} names ${target.unit}, a scheduled role, so its lifecycle is 'scheduled'`,
+            });
+        } else if (!systemdBindings) {
           ctx.addIssue({
             code: 'custom',
             path: ['runtimeManifest', 'targets', index, 'unit'],
@@ -121,6 +129,17 @@ export function validateRuntimeManifest(
       }
     }
   }
+  for (const unit of scheduleUnits)
+    if (
+      !project.runtimeManifest?.targets.some(
+        (target) => target.kind === 'systemd' && target.unit === unit,
+      )
+    )
+      ctx.addIssue({
+        code: 'custom',
+        path: ['runtimeManifest', 'targets'],
+        message: `scheduled-role-without-target: ${unit} is a scheduled role of the systemd supervisor and no runtime target names it`,
+      });
   validateManagedApplicationRuntimeProject(project, ctx);
 }
 
@@ -138,36 +157,16 @@ export function validateHostApps(
         message: 'host apps requires a production runtime manifest',
       });
     } else {
-      /*
-       * The catalog is the node's inventory of what it owns, and a deployment
-       * under PM2 is owned. This used to demand that *every* target be
-       * systemd, which was the older design where the adapter was a property
-       * of the whole host — and `host-apps/operator.ts` says in its own words that the
-       * design moved: "A deployment's adapter follows its own target instead",
-       * observed through a bounded, catalog-authorized observer asked about
-       * one declared process name. Discovery is still refused; declaring a
-       * target is not discovery.
-       *
-       * The check outlived the design it belonged to, and three consumers in
-       * one day each wrote the refusal down as a principle — one of them
-       * quoting this very message — while the operator surface had already
-       * been built to project a PM2 row beside the systemd ones, with an
-       * honest `unsupported` for every proof only a cgroup can give.
-       *
-       * A systemd target still owes its operator metadata, because the
-       * surface reads it. Anything that is neither is refused by name rather
-       * than admitted into an inventory nothing can answer for.
-       */
       const inadmissible = project.runtimeManifest.targets.filter((target) =>
         target.kind === 'systemd'
           ? target.operator === undefined
-          : target.kind !== 'pm2' && target.kind !== 'static',
+          : target.kind !== 'static',
       );
       if (inadmissible.length > 0) {
         ctx.addIssue({
           code: 'custom',
           path: ['runtimeManifest', 'targets'],
-          message: `host-apps-target-not-admissible: ${inadmissible.map((target) => `${target.id} (${target.kind})`).join(', ')} — a systemd target needs operator metadata, a pm2 target is observed through the node's bounded adapter, a static target by the release its pointer names, and no other kind is admitted`,
+          message: `host-apps-target-not-admissible: ${inadmissible.map((target) => `${target.id} (${target.kind})`).join(', ')} — a systemd target needs operator metadata, a static target is observed by the release its pointer names, and no other kind is admitted`,
         });
       }
     }

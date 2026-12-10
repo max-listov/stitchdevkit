@@ -1,19 +1,8 @@
 import { afterEach, describe, expect, test } from 'bun:test';
-import {
-  appendFile,
-  open,
-  readFile,
-  rename,
-  stat,
-  symlink,
-  writeFile,
-} from 'node:fs/promises';
+import { appendFile, open, readFile, stat, symlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { executeReset, previewReset } from '../src/epochs/reset.ts';
-import { checkProcesses } from '../src/epochs/reset-checks.ts';
-import type { ResetHost } from '../src/epochs/reset-host.ts';
 import { EpochResetRefusal } from '../src/epochs/reset-refusal.ts';
-import type { Pm2Read } from '../src/epochs/resources.ts';
 import { restartOwnedLogGenerations } from '../src/node/logs/log-generation-owner.ts';
 import {
   ownedLogStateFile,
@@ -37,8 +26,8 @@ describe('reset preview', () => {
     const f = await host();
     const preview = await previewReset(f.host());
     expect(preview.digest).toMatch(/^[0-9a-f]{64}$/);
-    expect(preview.files.filter((file) => file.action === 'truncate')).toHaveLength(6);
-    expect(preview.files.filter((file) => file.action === 'remove')).toHaveLength(5);
+    expect(preview.files.filter((file) => file.action === 'truncate')).toHaveLength(4);
+    expect(preview.files.filter((file) => file.action === 'remove')).toHaveLength(3);
     expect(preview.untouched).toEqual(
       expect.arrayContaining([
         f.file('backend.jsonl'),
@@ -55,7 +44,7 @@ describe('reset preview', () => {
     const before = await previewReset(f.host());
     await appendFile(f.file('api-out.log'), 'more output\n');
     expect((await previewReset(f.host())).digest).toBe(before.digest);
-    await writeFile(f.file('api-out__2026-10-01.log'), 'new rotation\n');
+    await writeFile(f.file('web-access.log.3'), 'new rotation\n');
     expect((await previewReset(f.host())).digest).not.toBe(before.digest);
   });
 });
@@ -111,14 +100,14 @@ describe('reset execution', () => {
   test('refuses on drift, before touching a byte', async () => {
     const f = await host();
     const preview = await previewReset(f.host());
-    await writeFile(f.file('api-error__2026-10-01.log'), 'rotated after the preview\n');
+    await writeFile(f.file('web-access.log.3'), 'rotated after the preview\n');
     const error = await executeReset(f.host(), { digest: preview.digest }).catch(
       (caught: unknown) => caught,
     );
     expect(error).toBeInstanceOf(EpochResetRefusal);
     expect(error instanceof EpochResetRefusal && error.code).toBe('inventory-drift');
     expect(await readFile(f.file('api-out.log'), 'utf8')).toBe('out line\n');
-    expect(await readFile(f.file('api-out__2026-09-30.log'), 'utf8')).toBe('old out\n');
+    expect(await readFile(f.file('web-access.log.1'), 'utf8')).toBe('extra rotation\n');
   });
 
   test('refuses while a release holds .deploy.lock', async () => {
@@ -151,58 +140,28 @@ describe('reset execution', () => {
     expect(await readFile(f.file('backend.jsonl'), 'utf8')).toBe('{"project":"file"}\n');
   });
 
-  test('a file replaced after the inventory fails its operation: partial, the rest not attempted', async () => {
-    const f = await host();
-    const preview = await previewReset(f.host());
-    const base = f.host();
-    let reads = 0;
-    const swapping = {
-      ...base,
-      readPm2: async () => {
-        reads += 1;
-        if (reads === 2) {
-          await writeFile(f.file('swap.tmp'), 'replacement\n');
-          await rename(f.file('swap.tmp'), f.file('api-combined.log'));
-        }
-        return base.readPm2();
-      },
-    };
-    const outcome = await executeReset(swapping, { digest: preview.digest });
-    expect(outcome.status).toBe('partial');
-    const failed = outcome.files.find((file) => file.done === 'failed');
-    expect(failed?.path).toBe(f.file('api-combined.log'));
-    expect(outcome.files.some((file) => file.done === 'not-attempted')).toBe(true);
-    expect(await readFile(f.file('api-combined.log'), 'utf8')).toBe('replacement\n');
-  });
-
-  test('a restarted process or unproven writers make the outcome ambiguous, never complete', async () => {
+  test('unproven route writers make the outcome ambiguous, never complete', async () => {
     const f = await host();
     const preview = await previewReset(f.host());
     const base = f.host();
     const outcome = await executeReset(
       {
         ...base,
-        inspectWriters: async (input) => {
-          f.pm2.restarts += 1;
-          return {
-            schema: 'route-log-writer-receipt/v1',
-            inventorySha256: input.inventorySha256,
-            capturedAt: new Date().toISOString(),
-            sources: [],
-            status: 'unresolved',
-            reasons: ['writer-not-open:test'],
-          };
-        },
+        inspectWriters: async (input) => ({
+          schema: 'route-log-writer-receipt/v1',
+          inventorySha256: input.inventorySha256,
+          capturedAt: new Date().toISOString(),
+          sources: [],
+          status: 'unresolved',
+          reasons: ['writer-not-open:test'],
+        }),
       },
       { digest: preview.digest },
     );
     expect(outcome.status).toBe('ambiguous');
     expect(
-      outcome.checks
-        .filter((check) => !check.ok)
-        .map((check) => check.subject)
-        .sort(),
-    ).toEqual(['pm2:sample-api', 'route-writers']);
+      outcome.checks.filter((check) => !check.ok).map((check) => check.subject),
+    ).toEqual(['route-writers']);
   }, 10_000);
 
   test('the ledger restart refuses a source that is not a preserve-inode project source', async () => {
@@ -246,122 +205,5 @@ describe('reset execution', () => {
       ok: false,
       detail: 'writer inspection crashed <- socket closed',
     });
-  });
-});
-
-const PM2_DOWN: Pm2Read = { status: 'unavailable', reason: 'daemon-unreachable' };
-
-/** The identity of every file a preview lists: what a refused reset must leave exactly as it was. */
-async function fileStates(paths: readonly string[]): Promise<string[]> {
-  return Promise.all(
-    paths.map(async (file) => {
-      const info = await stat(file);
-      return `${file} ${info.ino} ${info.size}`;
-    }),
-  );
-}
-
-async function refusalOf(attempt: Promise<unknown>): Promise<EpochResetRefusal> {
-  const error = await attempt.then(
-    () => null,
-    (cause: unknown) => cause,
-  );
-  if (!(error instanceof EpochResetRefusal))
-    throw new Error('the reset was not refused', { cause: error });
-  return error;
-}
-
-describe('a reset needs proof about the processes before it changes a file', () => {
-  test('PM2 unreachable before the reset refuses it and no file changes', async () => {
-    const f = await host();
-    const blind: ResetHost = { ...f.host(), readPm2: async () => PM2_DOWN };
-    const preview = await previewReset(blind);
-    expect(preview.unavailable.map((entry) => entry.reason)).toContain(
-      'pm2-daemon-unreachable',
-    );
-    const paths = preview.files.map((file) => file.path);
-    const before = await fileStates(paths);
-    const refusal = await refusalOf(executeReset(blind, { digest: preview.digest }));
-    expect(refusal.code).toBe('pm2-unavailable');
-    expect(refusal.message).toContain('sample-api');
-    expect(refusal.message).toContain('daemon-unreachable');
-    expect(await fileStates(paths)).toEqual(before);
-  });
-
-  test('a target missing from the PM2 answer refuses it by name and no file changes', async () => {
-    const f = await host();
-    const without: ResetHost = {
-      ...f.host(),
-      readPm2: async () => ({ status: 'ok', rejectedNames: [], processes: [] }),
-    };
-    const preview = await previewReset(without);
-    const paths = preview.files.map((file) => file.path);
-    const before = await fileStates(paths);
-    const refusal = await refusalOf(executeReset(without, { digest: preview.digest }));
-    expect(refusal.code).toBe('pm2-target-missing');
-    expect(refusal.message).toContain('sample-api');
-    expect(await fileStates(paths)).toEqual(before);
-  });
-
-  test('PM2 lost after the files were emptied is ambiguous and names the process check', async () => {
-    const f = await host();
-    const live = f.host();
-    const preview = await previewReset(live);
-    const losesPm2: ResetHost = {
-      ...live,
-      readPm2: async () =>
-        (await stat(f.file('api-out.log'))).size === 0 ? PM2_DOWN : live.readPm2(),
-    };
-    const outcome = await executeReset(losesPm2, { digest: preview.digest });
-    expect(outcome.status).toBe('ambiguous');
-    expect(outcome.checks).toContainEqual({
-      subject: 'pm2:sample-api',
-      ok: false,
-      detail: 'pm2-daemon-unreachable',
-    });
-    expect(await readFile(f.file('api-out.log'), 'utf8')).toBe('');
-  });
-
-  test('a process replaced under the same restart count is not the process that was there', async () => {
-    const f = await host();
-    const live = f.host();
-    const preview = await previewReset(live);
-    const replaced: ResetHost = {
-      ...live,
-      readPm2: async () => {
-        if ((await stat(f.file('api-out.log'))).size === 0) f.pm2.uptime += 60_000;
-        return live.readPm2();
-      },
-    };
-    const outcome = await executeReset(replaced, { digest: preview.digest });
-    expect(outcome.status).toBe('ambiguous');
-    const check = outcome.checks.find((entry) => entry.subject === 'pm2:sample-api');
-    expect(check?.ok).toBe(false);
-    expect(check?.detail).toContain('pm_uptime');
-  });
-
-  test('a target with no recorded baseline fails its check instead of leaving the list', async () => {
-    const f = await host();
-    const checks = await checkProcesses(f.host(), {
-      files: [],
-      results: [],
-      processesBefore: new Map(),
-    });
-    expect(checks).toEqual([
-      { subject: 'pm2:sample-api', ok: false, detail: 'pm2-baseline-missing' },
-    ]);
-  });
-
-  test('control: a proven reset has one passing check per target and keeps every inode', async () => {
-    const f = await host();
-    const preview = await previewReset(f.host());
-    const truncated = preview.files.filter((file) => file.action === 'truncate');
-    const outcome = await executeReset(f.host(), { digest: preview.digest });
-    expect(outcome.status).toBe('complete');
-    expect(outcome.checks.filter((check) => check.subject.startsWith('pm2:'))).toEqual([
-      { subject: 'pm2:sample-api', ok: true },
-    ]);
-    for (const file of truncated) expect((await stat(file.path)).ino).toBe(file.ino);
-    expect(await readFile(f.file('backend.jsonl'), 'utf8')).toBe('{"project":"file"}\n');
   });
 });

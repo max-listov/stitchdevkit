@@ -3,9 +3,10 @@ import path from 'node:path';
 import { createSystemdSupervisor } from '../src/adapters/systemd.ts';
 import type { ReleaseProcessContext } from '../src/contract/adapters.ts';
 import type { DeploymentProfile } from '../src/contract/observation.ts';
-import { defineReleaseProject, type ReleaseProject } from '../src/contract/project.ts';
+import type { ReleaseProject } from '../src/contract/project.ts';
 import { createRuntimeGeneration } from '../src/runtime/generation.ts';
 import { createRevisionBoundSystemdUnits } from '../src/supervisor/systemd-boot-binding.ts';
+import { boundReleaseProject } from './fixtures/bound-release-project.ts';
 import { createReleaseFixture } from './project-fixture.ts';
 
 /*
@@ -23,7 +24,7 @@ const BUILT_BYTES_PROFILES: readonly DeploymentProfile[] = ['production', 'previ
 async function projectFor(profile: DeploymentProfile) {
   const fixture = await createReleaseFixture();
   const environment = profile === 'preview' ? 'preview-run-1' : profile;
-  const project = defineReleaseProject({
+  const project = boundReleaseProject({
     ...fixture.project,
     runtimeErrorSignals: { errorLog: [], combinedLog: ['\\bReferenceError\\b'] },
     processSupervisor: createSystemdSupervisor({

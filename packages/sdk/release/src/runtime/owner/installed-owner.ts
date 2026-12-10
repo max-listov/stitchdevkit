@@ -103,6 +103,8 @@ export async function createInstalledRuntimeOwner(input: {
    * point of it — a run binding that survived a reboot would be a lie.
    */
   bootId?: () => Promise<string>;
+  /** Override `systemctl` executable path for deterministic tests. */
+  systemctl?: string;
 }) {
   const platform = input.platform ?? process.platform;
   const currentBoot = input.bootId ?? (() => readBootIdentity(platform));
@@ -110,6 +112,7 @@ export async function createInstalledRuntimeOwner(input: {
     profile: input.profile,
     platform,
     currentBoot,
+    ...(input.systemctl ? { systemctl: input.systemctl } : {}),
   });
   const events = createRuntimeEventHub();
   const store = createFileRuntimeOperationStore(input.profile.stateRoot);

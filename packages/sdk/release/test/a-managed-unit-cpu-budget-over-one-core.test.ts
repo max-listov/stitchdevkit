@@ -2,11 +2,11 @@ import { expect, test } from 'bun:test';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { createSystemdSupervisor } from '../src/adapters/systemd.ts';
-import { defineReleaseProject } from '../src/contract/project.ts';
 import type { ProductionRuntimeManifestDeclaration } from '../src/contract/runtime-manifest.ts';
 import { createReleaseLayout } from '../src/engine/layout.ts';
 import { ReleaseOptionsSchema } from '../src/engine/options-schema.ts';
 import { materializeProductionRuntimeManifest } from '../src/runtime/manifest-build.ts';
+import { boundReleaseProject } from './fixtures/bound-release-project.ts';
 import {
   createReleaseFixture,
   FIXTURE_REPOSITORY_ID,
@@ -43,7 +43,7 @@ const fixtureProjectWith = async (cpuPercent: number) => {
       },
     },
   });
-  const project = defineReleaseProject({
+  const project = boundReleaseProject({
     ...fixture.project,
     probes: [{ id: 'health', phase: 'post-activation', async verify() {} }],
     processSupervisor: supervisor,
@@ -104,7 +104,7 @@ test('the cpu budget stays a ceiling: 400 is admitted, 401 is refused', async ()
   expect(admitted.runtimeManifest?.targets[0]?.kind).toBe('systemd');
   const { project: ceiling } = await fixtureProjectWith(400);
   expect(() =>
-    defineReleaseProject({
+    boundReleaseProject({
       ...ceiling,
       runtimeManifest: {
         policy: productionPolicy,

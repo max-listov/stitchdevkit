@@ -52,6 +52,7 @@ export function assertExactTarget(
     previous: ReleaseProcessSnapshot,
     current: ReleaseProcessSnapshot,
   ) => boolean,
+  deferred?: ReadonlySet<string>,
 ): void {
   const expectedNames = Object.keys(input.actions).sort();
   const actualNames = Object.keys(snapshots).sort();
@@ -65,7 +66,7 @@ export function assertExactTarget(
     const snapshot = snapshots[name];
     const binding = input.bindings[name];
     if (!snapshot || !binding) throw new Error(`Target snapshot is missing: ${name}`);
-    if (input.actions[name] === 'skip') {
+    if (input.actions[name] === 'skip' || deferred?.has(name)) {
       const previous = input.before[name];
       if (!previous || !sameSkipped(previous, snapshot)) {
         throw new Error(`Skipped process changed during target start: ${name}`);

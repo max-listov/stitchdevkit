@@ -1,9 +1,7 @@
 import path from 'node:path';
 import { requireProcess } from '../test/fixtures/run-process.ts';
-import {
-  GATE_SCRATCH_ENVIRONMENT,
-  isolatedTestEnvironment,
-} from './coverage-test-run.ts';
+import { isolatedTestEnvironment } from './coverage-test-run.ts';
+import { GATE_SCRATCH_ENVIRONMENT } from './gate-scratch-environment.ts';
 
 const REPOSITORY = path.resolve(import.meta.dir, '..');
 const PREPARE_TIMEOUT_MS = 120_000;

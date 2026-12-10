@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { UtcInstantSchema } from '../../../src/index.ts';
+import { UtcInstantSchema } from '../../../src/wire-primitives.ts';
 import {
   DeploymentProfileSchema,
   type ReleaseObservationIdentity,
@@ -124,14 +124,18 @@ export const RuntimePortLeaseSchema = z.strictObject({
 
 export type RuntimePortLease = z.infer<typeof RuntimePortLeaseSchema>;
 
+/** The ports a node issues from, both ends included. */
+export const PortRangeSchema = z
+  .strictObject({ from: z.number().int().min(1), to: z.number().int().max(65_535) })
+  .refine((value) => value.from <= value.to, {
+    error: 'reservation range must not be inverted',
+  });
+export type PortRange = z.infer<typeof PortRangeSchema>;
+
 export const DeploymentReservationRegistrySchema = z.strictObject({
   schema: z.literal('deployment-reservations/v1'),
   revision: z.number().int().nonnegative(),
-  range: z
-    .strictObject({ from: z.number().int().min(1), to: z.number().int().max(65_535) })
-    .refine((value) => value.from <= value.to, {
-      error: 'reservation range must not be inverted',
-    }),
+  range: PortRangeSchema,
   reservations: z.array(DeploymentReservationSchema),
   /**
    * Freed ports serve their quarantine here. A port handed straight back
@@ -174,7 +178,7 @@ export type DeploymentReservationRegistry = z.infer<
   typeof DeploymentReservationRegistrySchema
 >;
 
-interface ActivePortQuarantine {
+export interface ActivePortQuarantine {
   port: number;
   releasedAt: string;
   until: string;

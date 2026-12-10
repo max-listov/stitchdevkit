@@ -185,6 +185,12 @@ testRequiring(needs.root())(
       `import { withKernelFileLock } from './kernel-file-lock.js';
        console.log(await withKernelFileLock(${JSON.stringify(lockFile)}, async () => 'taken', undefined, 300));`,
     );
+    /* The other user reads what this process wrote whatever umask the run was started under. */
+    await Promise.all([
+      chmod(path.join(root, 'bun'), 0o755),
+      chmod(path.join(root, 'kernel-file-lock.js'), 0o644),
+      chmod(path.join(root, 'taker.js'), 0o644),
+    ]);
     const taker = (gid: number) =>
       runProcessSync([path.join(root, 'bun'), path.join(root, 'taker.js')], root, {
         uid: 65534,
@@ -192,7 +198,7 @@ testRequiring(needs.root())(
         timeoutMs: 10_000,
       });
     const reader = taker(process.getgid?.() ?? 0);
-    expect(reader.stdout).toBe('taken');
+    expect(reader.stdout, reader.stderr).toBe('taken');
     expect(await Bun.file(lockFile).text()).toBe(trace);
     /* Not in the file's group, the user is refused with the real cause, not a timeout. */
     const stranger = taker(65534);
