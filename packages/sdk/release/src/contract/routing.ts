@@ -59,7 +59,7 @@ const CertificatePaths = {
  * `node-owned` claims the fact and not the issuance: the node points at these
  * bytes and reports their validity without becoming an ACME client.
  */
-const RouteTlsDeclarationSchema = z.discriminatedUnion('owner', [
+export const RouteTlsDeclarationSchema = z.discriminatedUnion('owner', [
   z.strictObject({ owner: z.literal('none') }),
   z.strictObject({ owner: z.literal('node-owned'), ...CertificatePaths }),
   z.strictObject({ owner: z.literal('external'), ...CertificatePaths }),

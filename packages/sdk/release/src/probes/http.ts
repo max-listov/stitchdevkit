@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { UtcInstantSchema } from '../../../src/index.ts';
 import type { ReleaseProbe, ReleaseProbeAttemptDetail } from '../contract/adapters.ts';
+import { RequestHeadersSchema } from '../contract/http-headers.ts';
 import { ReleaseProbePhaseSchema } from '../contract/probe-phase.ts';
 import {
   fetchProbeResponse,
@@ -12,7 +13,7 @@ import {
   refineTemporaryStatuses,
   resolveProbeTlsInit,
 } from './http-response.ts';
-import { RequestHeadersSchema, redactRequestFailure } from './request-headers.ts';
+import { redactRequestFailure } from './request-headers.ts';
 
 const TRANSIENT_RETRY = { maxAttempts: 3, backoffMs: [250, 750], budgetMs: 3_000 };
 

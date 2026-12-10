@@ -22,6 +22,7 @@ import {
   runGuardedLauncher,
 } from '../src/artifact/launcher-guardian.ts';
 import { resolveReleaseObservationIdentity } from '../src/contract/observation.ts';
+import { LAUNCHER_OBSERVATION_MAX_BYTES } from '../src/deployment/deployment-launcher-read.ts';
 import { ReleaseAttemptSchema } from '../src/engine/outcome-schema.ts';
 import { readRuntimeOutputs } from '../src/runtime/artifact.ts';
 import {
@@ -561,7 +562,7 @@ describe('durable launcher evidence before engine admission', () => {
       const ssh = path.join(f.runtime, 'ssh');
       await writeFile(
         ssh,
-        `#!/usr/bin/env bun\n${mode === 'oversized' ? "process.stdout.write('x'.repeat(65537));" : ''}\nsetInterval(() => {}, 1000);\n`,
+        `#!/usr/bin/env bun\n${mode === 'oversized' ? `process.stdout.write('x'.repeat(${2 * LAUNCHER_OBSERVATION_MAX_BYTES + 1}));` : ''}\nsetInterval(() => {}, 1000);\n`,
       );
       await chmod(ssh, 0o755);
       const result = readRemoteLauncher({

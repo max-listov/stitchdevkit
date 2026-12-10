@@ -1,6 +1,7 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { withCompilerSlot } from '../../packages/sdk/src/compiler-admission.ts';
+import { compilerThreadArguments } from '../../packages/sdk/src/compiler-threads.ts';
 import { packSdkArtifact } from './pack-sdk-artifact.ts';
 import { requireProcess } from './run-process.ts';
 
@@ -37,9 +38,13 @@ export async function packedFixtureConsumer(input: {
       },
     }),
   );
-  await requireProcess([process.execPath, 'install'], consumer, {
-    ...(input.installTimeoutMs ? { timeoutMs: input.installTimeoutMs } : {}),
-  });
+  await requireProcess(
+    [process.execPath, 'install', '--ignore-scripts', '--prefer-offline'],
+    consumer,
+    {
+      ...(input.installTimeoutMs ? { timeoutMs: input.installTimeoutMs } : {}),
+    },
+  );
   let waits = false;
   for (const name of input.fixtures) {
     const source = await readFile(path.join(RELEASE_FIXTURES, name), 'utf8');
@@ -80,6 +85,7 @@ export async function packedFixtureConsumer(input: {
         path.join(repository, 'node_modules/typescript/bin/tsc'),
         '-p',
         'tsconfig.json',
+        ...compilerThreadArguments(),
       ],
       consumer,
     ),

@@ -146,7 +146,7 @@ function classify(
             ...where,
             spec: currentSpec,
             reason:
-              'not a single version or range devkit-deps rewrites (a compound range, tag or wildcard); declare it in .passport.json rules.dependencies.pin or write a simple range',
+              'not a single version or range devkit deps rewrites (a compound range, tag or wildcard); declare it in .passport.json rules.dependencies.pin or write a simple range',
           });
           continue;
         }

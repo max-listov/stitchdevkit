@@ -23,7 +23,7 @@ import {
   loadEpochJournals,
 } from './journals.ts';
 import { openEpoch } from './open.ts';
-import { runEpochProbe } from './probe.ts';
+import { type EpochProbeTarget, runEpochProbe } from './probe.ts';
 import {
   createEpochNodeClient,
   EpochNodeRefusal,
@@ -41,7 +41,8 @@ export interface EpochCliInput {
   project: Pick<
     ReachableReleaseProject,
     'id' | 'deployment' | 'observation' | 'sshHost' | 'sshAgent' | 'epochs'
-  >;
+  > &
+    Partial<Pick<ReachableReleaseProject, 'runtimeRoot' | 'environmentFile'>>;
   projectRoot: string;
   args: string[];
   /** How the node is asked; ssh to `project.sshHost` by default. */
@@ -62,6 +63,56 @@ const COMMAND_FLAGS: Readonly<Record<string, readonly string[]>> = {
   open: ['subject', 'cadence', 'reset', 'confirm', 'adopt', 'participant', 'project'],
   init: ['force'],
 };
+
+const EPOCH_VALUE_FLAGS: ReadonlySet<string> = new Set([
+  '--subject',
+  '--cadence',
+  '--confirm',
+  '--participant',
+  '--project',
+]);
+
+const REPOSITORY_EPOCH_SUBCOMMANDS: ReadonlySet<string> = new Set(['due', 'init']);
+
+export const EPOCH_USAGE = [
+  'Usage: devkit release epoch <status|check|context|open|due|init> [options]',
+  '',
+  '  status   read active epoch status against the bound node [--json] [--subject <name>]',
+  '  check    verify active epoch journal matches the node baseline [--json] [--subject <name>]',
+  '  context  collect active epoch audit window, logs and probe numbers [--json] [--subject <name>]',
+  '  open     open a new epoch on the bound node [--subject <name>] [--cadence <iso>] [--reset] [--confirm <digest>] [--adopt] [--participant <spec>] [--project <key>]',
+  '  due      check locally whether the active epoch slice is due [--json] [--subject <name>]',
+  '  init     create epoch journal templates locally [--force]',
+].join('\n');
+
+function isEpochHelpArgs(args: readonly string[]): boolean {
+  for (const token of args) {
+    if (token === '--') return false;
+    if (token === '--help' || token === '-h') return true;
+  }
+  return args[0] === 'help';
+}
+
+/** Whether `args` (`['epoch', ...]`) invokes a repository-local epoch command or help request that never contacts a node. */
+export function isRepositoryEpochArgs(args: readonly string[]): boolean {
+  if (args[0] !== 'epoch') return false;
+  if (isEpochHelpArgs(args.slice(1))) return true;
+  for (let i = 1; i < args.length; i += 1) {
+    const token = args[i];
+    if (!token) continue;
+    if (token === '--') {
+      const next = args[i + 1];
+      return next !== undefined && REPOSITORY_EPOCH_SUBCOMMANDS.has(next);
+    }
+    if (EPOCH_VALUE_FLAGS.has(token)) {
+      i += 1;
+      continue;
+    }
+    if (token.startsWith('-')) continue;
+    return REPOSITORY_EPOCH_SUBCOMMANDS.has(token);
+  }
+  return false;
+}
 
 function parseEpochArguments(args: readonly string[]) {
   try {
@@ -108,6 +159,54 @@ function identityOf(project: EpochCliInput['project']): ReleaseObservationIdenti
   return identity;
 }
 
+export interface RepositoryEpochCliInput {
+  projectRoot: string;
+  args: string[];
+  now?: () => Date;
+  write?: (line: string) => void;
+  stderr?: (line: string) => void;
+}
+
+/** Execute repository-local epoch subcommands (`due`, `init`) without node bindings or SSH. */
+export async function runRepositoryEpochCli(
+  input: RepositoryEpochCliInput,
+): Promise<number> {
+  const write = input.write ?? ((line: string) => console.log(line));
+  const stderr = input.stderr ?? ((line: string) => console.error(line));
+  const now = input.now ?? (() => new Date());
+  try {
+    if (isEpochHelpArgs(input.args)) {
+      write(EPOCH_USAGE);
+      return 0;
+    }
+    const { command, values } = parseEpochArguments(input.args);
+    if (command === 'init') {
+      return await initEpochTemplates({
+        projectRoot: input.projectRoot,
+        force: values.force === true,
+        write,
+      });
+    }
+    if (command === 'due') {
+      const journals = await loadEpochJournals(input.projectRoot);
+      const due = epochDueEntry(activeJournalOf(journals, values.subject), now());
+      write(
+        values.json
+          ? JSON.stringify(due)
+          : `${due.epochId}: slice ${due.due ? 'DUE since' : 'not due until'} ${due.dueAt} (last ${due.lastSliceAt ?? 'none'})`,
+      );
+      return due.due ? EPOCH_DUE_EXIT_CODE : 0;
+    }
+    throw new EpochCliError(`epoch ${command} requires a bound target node`);
+  } catch (error) {
+    if (error instanceof EpochCliError) {
+      stderr(`epoch: ${error.message}`);
+      return error.exitCode;
+    }
+    throw error;
+  }
+}
+
 /**
  * The repository side of epochs: `status | check | context | open | due | init`.
  *
@@ -120,23 +219,21 @@ export async function runEpochCli(input: EpochCliInput): Promise<number> {
   const stderr = input.stderr ?? ((line: string) => console.error(line));
   const now = input.now ?? (() => new Date());
   try {
-    const { command, values } = parseEpochArguments(input.args);
-    if (command === 'init')
-      return await initEpochTemplates({
-        projectRoot: input.projectRoot,
-        force: values.force === true,
-        write,
-      });
-    const journals = await loadEpochJournals(input.projectRoot);
-    if (command === 'due') {
-      const due = epochDueEntry(activeJournalOf(journals, values.subject), now());
-      write(
-        values.json
-          ? JSON.stringify(due)
-          : `${due.epochId}: slice ${due.due ? 'DUE since' : 'not due until'} ${due.dueAt} (last ${due.lastSliceAt ?? 'none'})`,
-      );
-      return due.due ? EPOCH_DUE_EXIT_CODE : 0;
+    if (isEpochHelpArgs(input.args)) {
+      write(EPOCH_USAGE);
+      return 0;
     }
+    const { command, values } = parseEpochArguments(input.args);
+    if (command === 'init' || command === 'due') {
+      return await runRepositoryEpochCli({
+        projectRoot: input.projectRoot,
+        args: input.args,
+        now,
+        write,
+        stderr,
+      });
+    }
+    const journals = await loadEpochJournals(input.projectRoot);
     const identity = identityOf(input.project);
     const client = createEpochNodeClient({
       identity,
@@ -164,6 +261,15 @@ export async function runEpochCli(input: EpochCliInput): Promise<number> {
         write,
       });
     }
+    const probeTarget: EpochProbeTarget = {
+      sshHost: input.project.sshHost,
+      ...(input.project.runtimeRoot !== undefined
+        ? { runtimeRoot: input.project.runtimeRoot }
+        : {}),
+      ...(input.project.environmentFile !== undefined
+        ? { environmentFile: input.project.environmentFile }
+        : {}),
+    };
     if (command === 'open')
       return await openEpoch({
         client,
@@ -175,6 +281,7 @@ export async function runEpochCli(input: EpochCliInput): Promise<number> {
         reset: values.reset === true,
         confirm: values.confirm,
         probe: input.project.epochs?.probe,
+        probeTarget,
         participant: values.participant,
         project: values.project,
         environment: input.environment,
@@ -228,6 +335,7 @@ export async function runEpochCli(input: EpochCliInput): Promise<number> {
         script: input.project.epochs?.probe,
         projectRoot: input.projectRoot,
         window: { from: window.window.windowFrom, to: window.window.to },
+        target: probeTarget,
       }),
     });
     write(values.json ? JSON.stringify(context) : renderEpochContext(context).trimEnd());

@@ -176,7 +176,7 @@ test('a vocabulary the update declares, would declare under --align, or leaves t
   expect(undecided).toContain(
     'declare "rules": { "vocabulary": "en" } or "rules": { "vocabulary": "ru" } in .passport.json',
   );
-  expect(undecided).toContain('`devkit-quality backlog --write`');
+  expect(undecided).toContain('`devkit quality backlog --write`');
   /* Both migrations of one passport are said together, the removed key first. */
   expect(
     passportNotice({
@@ -291,7 +291,7 @@ test('the notice is one line under the first line of a list of pins, ahead of th
 test('a verdict that leaves the verification to the operator names the command that writes the attestation', () => {
   const stale =
     gateAttestationNotice({ path: '.devkit/gates.json', current: false }) ?? '';
-  expect(stale).toContain('devkit-verify');
+  expect(stale).toContain('devkit verify');
   expect(
     actionRequiredDetail(
       {
@@ -303,7 +303,7 @@ test('a verdict that leaves the verification to the operator names the command t
       'applied',
       stale,
     ),
-  ).toContain('devkit-verify');
+  ).toContain('devkit verify');
   /* The negative control: a current attestation, or none read, adds nothing. */
   expect(gateAttestationNotice({ path: '.devkit/gates.json', current: true })).toBeNull();
   expect(gateAttestationNotice(undefined)).toBeNull();

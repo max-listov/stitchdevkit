@@ -249,6 +249,12 @@ export async function startPackageRegistry(input: {
   const upstream = input.upstream === undefined ? PUBLIC_NPM_REGISTRY : input.upstream;
   const requests: RegistryRequest[] = [];
   let upstreamFailure: string | null = null;
+  type CachedUpstreamResponse = {
+    readonly status: number;
+    readonly headers: ReadonlyArray<[string, string]>;
+    readonly body: Uint8Array;
+  };
+  const upstreamCache = new Map<string, Promise<CachedUpstreamResponse | null>>();
   const unreachable = () =>
     new Response(upstreamFailure, {
       status: 502,
@@ -273,21 +279,40 @@ export async function startPackageRegistry(input: {
       if (upstream === null) return new Response('not found', { status: 404 });
       if (upstreamFailure !== null) return unreachable();
       const accept = request.headers.get('accept');
-      try {
-        const passed = await fetch(`${upstream}${url.pathname}${url.search}`, {
-          headers: accept ? { accept } : {},
-          signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
-        });
-        const headers = new Headers(passed.headers);
-        for (const header of TRANSFER_HEADERS) headers.delete(header);
-        return new Response(await passed.arrayBuffer(), {
-          status: passed.status,
-          headers,
-        });
-      } catch (error) {
-        upstreamFailure ??= `registry-upstream-unreachable: ${upstream}${url.pathname}: ${error instanceof Error ? `${error.name}: ${error.message}` : String(error)}`;
-        return unreachable();
+      const cacheKey =
+        request.method === 'GET' ? `${url.pathname}${url.search}\0${accept ?? ''}` : null;
+      const fetchUpstream = async (): Promise<CachedUpstreamResponse | null> => {
+        try {
+          const passed = await fetch(`${upstream}${url.pathname}${url.search}`, {
+            headers: accept ? { accept } : {},
+            signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
+          });
+          const headers = new Headers(passed.headers);
+          for (const header of TRANSFER_HEADERS) headers.delete(header);
+          const entry: CachedUpstreamResponse = {
+            status: passed.status,
+            headers: [...headers.entries()],
+            body: new Uint8Array(await passed.arrayBuffer()),
+          };
+          if (cacheKey !== null && passed.status !== 200) upstreamCache.delete(cacheKey);
+          return entry;
+        } catch (error) {
+          if (cacheKey !== null) upstreamCache.delete(cacheKey);
+          upstreamFailure ??= `registry-upstream-unreachable: ${upstream}${url.pathname}: ${error instanceof Error ? `${error.name}: ${error.message}` : String(error)}`;
+          return null;
+        }
+      };
+      let pending = cacheKey !== null ? upstreamCache.get(cacheKey) : undefined;
+      if (pending === undefined) {
+        pending = fetchUpstream();
+        if (cacheKey !== null) upstreamCache.set(cacheKey, pending);
       }
+      const result = await pending;
+      if (result === null) return unreachable();
+      return new Response(Buffer.from(result.body), {
+        status: result.status,
+        headers: new Headers([...result.headers]),
+      });
     },
   });
   return {

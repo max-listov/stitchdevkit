@@ -187,14 +187,7 @@ export const RELEASE_SUBSTITUTIONS: Record<string, Substitution[]> = {
         JSON.stringify(path.join(consumer, 'fixture-workspace.json')),
     },
   ],
-  'fixtures/loopback-node.ts': [
-    {
-      literal: "path.resolve(import.meta.dir, '../../src/apps/cli.ts')",
-      replacement: ({ installedRelease }) =>
-        JSON.stringify(path.join(installedRelease, 'src/apps/cli.js')),
-    },
-  ],
-  'fixtures/node-holding-deployment.ts': [
+  'fixtures/bundled-apps-cli.ts': [
     {
       literal: "path.resolve(import.meta.dir, '../../src/apps/cli.ts')",
       replacement: ({ installedRelease }) =>

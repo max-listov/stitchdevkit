@@ -1,10 +1,8 @@
 import { readFile, readlink } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
-import type { LoadedReleaseContext } from './accountability/inspect.ts';
 import { metadataOutput } from './accountability/support.ts';
 import { readBoundedRegularFileOrNull } from './bounded-file.ts';
-import { classifyReleaseEngineLayout, inspectConsumerLayout } from './consumer-layout.ts';
 import { operationalPolicyChecks } from './doctor-availability-check.ts';
 import { type DoctorCheck, fileState, unreadableReason } from './doctor-schema.ts';
 import { type Presence, presenceOf } from './fs-presence.ts';
@@ -14,9 +12,9 @@ import { TargetBindingStrategySchema } from './release-availability.ts';
 import {
   PROJECT_CONFIG_MODULE,
   RELEASE_PROJECT_MODULES,
-  RELEASE_RUNNER_PATH,
   resolveReleaseProjectModule,
 } from './release-project-modules.ts';
+import { codeWithoutComments } from './source-comments.ts';
 
 /**
  * What a failed project-declaration check says: that the declaration is missing from a
@@ -35,66 +33,9 @@ export function missingDeclarationDetail(
 const LIBRARY_RELEASE_IMPORT_RE =
   /(?:^|[;\r\n])\s*(?:import|export)\s+(?:type\s+)?(?:\*\s+as\s+[$\w]+|\{[^}]*\}|[$\w]+(?:\s*,\s*(?:\*\s+as\s+[$\w]+|\{[^}]*\}))?)\s+from\s+['"]stitchdevkit\/release\/library['"]/;
 
-/** Strips JS/TS line and block comments while keeping string and template literals intact. */
-function stripJsComments(source: string): string {
-  let out = '';
-  let state: 'code' | 'single' | 'double' | 'template' | 'line' | 'block' = 'code';
-  for (let i = 0; i < source.length; i += 1) {
-    const ch = source[i] ?? '';
-    const next = source[i + 1] ?? '';
-    if (state === 'line') {
-      if (ch === '\n' || ch === '\r') {
-        state = 'code';
-        out += ch;
-      }
-      continue;
-    }
-    if (state === 'block') {
-      if (ch === '*' && next === '/') {
-        state = 'code';
-        i += 1;
-        out += ' ';
-      }
-      continue;
-    }
-    if (state === 'single' || state === 'double' || state === 'template') {
-      out += ch;
-      if (ch === '\\') {
-        if (i + 1 < source.length) {
-          out += next;
-          i += 1;
-        }
-        continue;
-      }
-      if (
-        (state === 'single' && ch === "'") ||
-        (state === 'double' && ch === '"') ||
-        (state === 'template' && ch === '`')
-      ) {
-        state = 'code';
-      }
-      continue;
-    }
-    if (ch === '/' && next === '/') {
-      state = 'line';
-      i += 1;
-      continue;
-    }
-    if (ch === '/' && next === '*') {
-      state = 'block';
-      i += 1;
-      continue;
-    }
-    if (ch === "'") state = 'single';
-    else if (ch === '"') state = 'double';
-    else if (ch === '`') state = 'template';
-    out += ch;
-  }
-  return out;
-}
-
-function importsLibraryReleaseContract(source: string): boolean {
-  return LIBRARY_RELEASE_IMPORT_RE.test(stripJsComments(source));
+/** Whether a JS/TS module source imports or re-exports `stitchdevkit/release/library` outside comments. */
+export function importsLibraryReleaseContract(source: string): boolean {
+  return LIBRARY_RELEASE_IMPORT_RE.test(codeWithoutComments('module.ts', source));
 }
 
 /**
@@ -104,7 +45,43 @@ function importsLibraryReleaseContract(source: string): boolean {
  * project root in `process.argv[3]`); one that does not expand is answered as `declarationRefused`.
  */
 const READ_RELEASE_PROJECT =
-  'const loaded=await import(process.argv[1]); let m=loaded; if(loaded.default!==undefined){try{m=await (await import(process.argv[2])).releaseDeclarationOf(loaded,process.argv[3]);}catch(error){console.log(JSON.stringify({declarationRefused:String(error?.message??error)}));process.exit(0);}} const hasAppExport="releaseProject" in m||"managedApplicationRelease" in m||"staticSiteRelease" in m||"releaseDeployConfig" in m; const p=m.releaseProject??m.managedApplicationRelease?.project??m.staticSiteRelease?.project??m.releaseDeployConfig?.project; const u=p?.productRelease?.unit??m.productUnit; const sb=p?.processSupervisor?.runtimeBindings?.kind==="systemd"?p.processSupervisor.runtimeBindings.processes:undefined; const isLib=(v)=>Boolean(v&&typeof v==="object"&&typeof v.stageEntry==="string"&&v.stageEntry.length>0&&typeof v.forge?.repository==="string"&&v.forge.repository.length>0&&typeof v.journal?.projectId==="string"&&v.journal.projectId.length>0&&Array.isArray(v.tags)&&v.tags.length>0&&Array.isArray(v.proofs)&&v.proofs.length>0); const hasLibraryObjectExport=!hasAppExport&&Object.values(m).some(isLib); const hasExportedFunction=!hasAppExport&&Object.values(m).some((v)=>typeof v==="function"); const buildCommands=p?.componentCommands?.builds&&typeof p.componentCommands.builds==="object"?Object.entries(p.componentCommands.builds).map(([id,cmd])=>({id,...(typeof cmd?.executable==="string"?{executable:cmd.executable}:{}),args:Array.isArray(cmd?.args)?cmd.args.filter((a)=>typeof a==="string"):[],...(typeof cmd?.cwd==="string"?{cwd:cmd.cwd}:{})})):undefined; console.log(JSON.stringify({hasAppExport,hasLibraryObjectExport,hasExportedFunction,id:p?.id,observation:p?.observation,runtimeManifest:p?.runtimeManifest,hostApps:p?.hostApps,runtimeRoot:p?.runtimeRoot,supervisorId:typeof p?.processSupervisor?.id==="string"?p.processSupervisor.id:undefined,processes:Array.isArray(p?.processes)?p.processes.map((pr)=>{const b=typeof pr?.name==="string"?sb?.[pr.name]?.boot:undefined;const interp=typeof pr?.interpreter==="string"?pr.interpreter:typeof b?.launcher==="string"?b.launcher:undefined;const interpArgs=Array.isArray(b?.launcherArgs)?b.launcherArgs:undefined;const args=Array.isArray(pr?.args)?pr.args:Array.isArray(b?.args)?b.args:undefined;return {name:pr?.name,executable:pr?.executable,...(interp!==undefined?{interpreter:interp}:{}),...(interpArgs!==undefined?{interpreterArgs:interpArgs}:{}),...(args!==undefined?{args}:{}),outputs:Array.isArray(pr?.outputs)?pr.outputs:[],runtimeStatePaths:Array.isArray(pr?.runtimeStatePaths)?pr.runtimeStatePaths:[]};}):[],...(buildCommands!==undefined?{buildCommands}:{}),hasAvailabilityMeasurement:p?.availabilityMeasurement!==undefined,availabilityMeasurementNotApplicable:typeof p?.availabilityMeasurementNotApplicable==="string"?p.availabilityMeasurementNotApplicable:undefined,targetBindingStrategy:p?.processActivation?.targetBindingStrategy,hasHttpSurface:(Array.isArray(p?.runtimeManifest?.routes)&&p.runtimeManifest.routes.length>0)||(Array.isArray(p?.runtimeManifest?.targets)&&p.runtimeManifest.targets.some((t)=>t?.kind==="static"))||(Array.isArray(p?.environmentNames?.ports)&&p.environmentNames.ports.length>0)||(Array.isArray(p?.processes)&&p.processes.some((pr)=>Array.isArray(pr?.portEnv)&&pr.portEnv.length>0))||(Array.isArray(p?.probes)&&p.probes.some((pr)=>pr?.phase==="public")),productUnit:u&&typeof u==="object"?{kind:typeof u.kind==="string"?u.kind:undefined,versionStrategyKind:typeof u.versionStrategy?.kind==="string"?u.versionStrategy.kind:null}:undefined}))';
+  'const loaded=await import(process.argv[1]); let m=loaded; if(loaded.default!==undefined){if(!process.argv[2]){console.log(JSON.stringify({declarationRefused:"stitchdevkit is not installed in this project; run bun install to inspect defineApp declarations"}));process.exit(0);}try{m=await (await import(process.argv[2])).releaseDeclarationOf(loaded,process.argv[3]);}catch(error){console.log(JSON.stringify({declarationRefused:String(error?.message??error)}));process.exit(0);}} const hasAppExport="releaseProject" in m||"managedApplicationRelease" in m||"staticSiteRelease" in m||"releaseDeployConfig" in m; const p=m.releaseProject??m.managedApplicationRelease?.project??m.staticSiteRelease?.project??m.releaseDeployConfig?.project; const u=p?.productRelease?.unit??m.productUnit; const sb=p?.processSupervisor?.runtimeBindings?.kind==="systemd"?p.processSupervisor.runtimeBindings.processes:undefined; const isLib=(v)=>Boolean(v&&typeof v==="object"&&typeof v.stageEntry==="string"&&v.stageEntry.length>0&&typeof v.forge?.repository==="string"&&v.forge.repository.length>0&&typeof v.journal?.projectId==="string"&&v.journal.projectId.length>0&&Array.isArray(v.tags)&&v.tags.length>0&&Array.isArray(v.proofs)&&v.proofs.length>0); const hasLibraryObjectExport=!hasAppExport&&Object.values(m).some(isLib); const hasExportedFunction=!hasAppExport&&Object.values(m).some((v)=>typeof v==="function"); const buildCommands=p?.componentCommands?.builds&&typeof p.componentCommands.builds==="object"?Object.entries(p.componentCommands.builds).map(([id,cmd])=>({id,...(typeof cmd?.executable==="string"?{executable:cmd.executable}:{}),args:Array.isArray(cmd?.args)?cmd.args.filter((a)=>typeof a==="string"):[],...(typeof cmd?.cwd==="string"?{cwd:cmd.cwd}:{})})):undefined; console.log(JSON.stringify({hasAppExport,hasLibraryObjectExport,hasExportedFunction,id:p?.id,observation:p?.observation,runtimeManifest:p?.runtimeManifest,hostApps:p?.hostApps,runtimeRoot:p?.runtimeRoot,supervisorId:typeof p?.processSupervisor?.id==="string"?p.processSupervisor.id:undefined,processes:Array.isArray(p?.processes)?p.processes.map((pr)=>{const b=typeof pr?.name==="string"?sb?.[pr.name]?.boot:undefined;const interp=typeof pr?.interpreter==="string"?pr.interpreter:typeof b?.launcher==="string"?b.launcher:undefined;const interpArgs=Array.isArray(b?.launcherArgs)?b.launcherArgs:undefined;const args=Array.isArray(pr?.args)?pr.args:Array.isArray(b?.args)?b.args:undefined;return {name:pr?.name,executable:pr?.executable,...(interp!==undefined?{interpreter:interp}:{}),...(interpArgs!==undefined?{interpreterArgs:interpArgs}:{}),...(args!==undefined?{args}:{}),outputs:Array.isArray(pr?.outputs)?pr.outputs:[],runtimeStatePaths:Array.isArray(pr?.runtimeStatePaths)?pr.runtimeStatePaths:[]};}):[],...(buildCommands!==undefined?{buildCommands}:{}),hasAvailabilityMeasurement:p?.availabilityMeasurement!==undefined,availabilityMeasurementNotApplicable:typeof p?.availabilityMeasurementNotApplicable==="string"?p.availabilityMeasurementNotApplicable:undefined,targetBindingStrategy:p?.processActivation?.targetBindingStrategy,hasHttpSurface:(Array.isArray(p?.runtimeManifest?.routes)&&p.runtimeManifest.routes.length>0)||(Array.isArray(p?.runtimeManifest?.targets)&&p.runtimeManifest.targets.some((t)=>t?.kind==="static"))||(Array.isArray(p?.environmentNames?.ports)&&p.environmentNames.ports.length>0)||(Array.isArray(p?.processes)&&p.processes.some((pr)=>Array.isArray(pr?.portEnv)&&pr.portEnv.length>0))||(Array.isArray(p?.probes)&&p.probes.some((pr)=>pr?.phase==="public")),productUnit:u&&typeof u==="object"?{kind:typeof u.kind==="string"?u.kind:undefined,versionStrategyKind:typeof u.versionStrategy?.kind==="string"?u.versionStrategy.kind:null}:undefined}))';
+
+/** Resolve `bun` for child inspection; inside a compiled `$bunfs` binary `process.execPath` is not `bun`. */
+function resolveDoctorBunExecutable(): string | null {
+  return Bun.main.includes('$bunfs') ? Bun.which('bun') : process.execPath;
+}
+
+/**
+ * Resolve the `app-module` expander for `defineApp` declarations. Inside a compiled `$bunfs`
+ * binary, `import.meta.dir` is virtual and cannot be imported by a child `bun -e` process, so we
+ * locate the project's installed `stitchdevkit` package on disk instead.
+ */
+function resolveDoctorAppModule(root: string, moduleFile: string): string {
+  if (!Bun.main.includes('$bunfs')) {
+    return Bun.resolveSync('../release/src/app/app-module.js', import.meta.dir);
+  }
+  const searchDirs = [...new Set([path.dirname(moduleFile), root])];
+  for (const dir of searchDirs) {
+    try {
+      const pkgJson = Bun.resolveSync('stitchdevkit/package.json', dir);
+      const pkgDir = path.dirname(pkgJson);
+      for (const candidate of [
+        './release/src/app/app-module.js',
+        './release/src/app/app-module.ts',
+      ]) {
+        try {
+          return Bun.resolveSync(candidate, pkgDir);
+        } catch {
+          // tolerates: source vs built stitchdevkit layouts carry .ts or .js app-module entrypoints.
+        }
+      }
+    } catch {
+      // tolerates: stitchdevkit may not be installed in this directory when running standalone host doctor.
+    }
+  }
+  return '';
+}
 
 /** What a failed node-catalog check says, from how the catalog read ended and what it held. */
 export function catalogRowDetail(input: {
@@ -145,20 +122,31 @@ export async function operationalChecks(
     return checks;
   }
   const module = resolvedModule.status === 'found' ? resolvedModule.module : null;
-  const operationalRead =
-    module === null
-      ? null
-      : await metadataOutput(
-          [
-            process.execPath,
-            '-e',
-            READ_RELEASE_PROJECT,
-            path.join(root, module),
-            Bun.resolveSync('../release/src/app/app-module.js', import.meta.dir),
-            root,
-          ],
-          root,
-        );
+  let operationalRead: Awaited<ReturnType<typeof metadataOutput>> | null = null;
+  if (module !== null) {
+    const bunExecutable = resolveDoctorBunExecutable();
+    if (bunExecutable === null) {
+      checks.push({
+        id: 'release-engine',
+        status: 'failed',
+        blocking: true,
+        detail: `${module} cannot be inspected because bun is not available on PATH`,
+      });
+      return checks;
+    }
+    const moduleFile = path.join(root, module);
+    operationalRead = await metadataOutput(
+      [
+        bunExecutable,
+        '-e',
+        READ_RELEASE_PROJECT,
+        moduleFile,
+        resolveDoctorAppModule(root, moduleFile),
+        root,
+      ],
+      root,
+    );
+  }
   const rawOperationalJson =
     operationalRead === null || operationalRead.exitCode !== 0
       ? null
@@ -347,132 +335,6 @@ export async function operationalChecks(
         detail: registered
           ? 'active deployment is registered in the node catalog'
           : catalogRowDetail({ read: catalogRead, valid: catalog?.success === true }),
-      });
-    }
-  }
-  return checks;
-}
-
-/** The gate attestation is machine-local: Git does not track it. */
-export async function attestationCheck(
-  root: string,
-  attestationPath: string,
-): Promise<DoctorCheck> {
-  const attestationRelative = path.relative(root, attestationPath).replaceAll('\\', '/');
-  /*
-   * `:(literal)` and `--` because this is a consumer-declared path, not a
-   * pattern: a declaration beginning with `:` would otherwise read as pathspec
-   * magic and silence the check while the file stays committed.
-   */
-  const pathspec = ['--', `:(literal)${attestationRelative}`];
-  const inIndex = await metadataOutput(
-    ['git', 'ls-files', '--error-unmatch', ...pathspec],
-    root,
-  );
-  /* HEAD as well as the index: a staged-only `git rm --cached` still ships the
-   * file to every clone, and the next checkout restores it. */
-  const inHead = await metadataOutput(
-    ['git', 'ls-tree', '--name-only', 'HEAD', ...pathspec],
-    root,
-  );
-  const cannotJudge = inIndex.exitCode === 128;
-  const tracked = inIndex.exitCode === 0 || inHead.output.length > 0;
-  return {
-    id: 'attestation-untracked',
-    status: cannotJudge || tracked ? 'failed' : 'passed',
-    blocking: true,
-    detail: cannotJudge
-      ? `cannot judge ${attestationRelative}: ${root} is not a Git work tree`
-      : tracked
-        ? `${attestationRelative} is tracked: run git rm --cached '${attestationRelative}' and ignore it`
-        : `${attestationRelative} is machine-local`,
-  };
-}
-
-/**
- * The release boundary follows the canonical layout.
- *
- * The release boundary is whichever managed install root is not the consumer root — derived from
- * the receipt rather than assumed, so no directory name of any consumer appears here. A consumer
- * that installs everything in one boundary has a release layout only when its `release:check` says
- * it releases from the declaration alone (`devkit-release check`): its release is then the
- * directory of the declaration, which `devkit-release` runs from. Any other single-boundary
- * consumer has no separate release layout to inspect and gets no finding about one.
- */
-export async function layoutChecks(input: {
-  root: string;
-  installRoots: readonly string[];
-  rootScripts: Record<string, string>;
-  loaded: LoadedReleaseContext;
-  currentVersion: string | null;
-}): Promise<DoctorCheck[]> {
-  const { root, installRoots, rootScripts, loaded, currentVersion } = input;
-  const checks: DoctorCheck[] = [];
-  const resolvedModule = await resolveReleaseProjectModule(root);
-  const declarationDirectory =
-    resolvedModule.status === 'found'
-      ? path.dirname(resolvedModule.module)
-      : path.dirname(RELEASE_RUNNER_PATH);
-  const releaseLayout = await classifyReleaseEngineLayout({
-    consumerRoot: root,
-    rootScripts,
-  });
-  const releaseCheckKind = releaseLayout.releaseCheck;
-  const releaseRoot =
-    installRoots.find((installRoot) => installRoot !== root) ??
-    ((releaseCheckKind === 'declaration' ||
-      releaseCheckKind === 'prepared-declaration') &&
-    declarationDirectory !== '.'
-      ? path.join(root, declarationDirectory)
-      : undefined);
-  if (releaseRoot) {
-    const layoutFindings = await inspectConsumerLayout({
-      consumerRoot: root,
-      releaseRoot,
-      rootScripts,
-      version: currentVersion,
-      updaterOwnedFiles: [
-        ...loaded.dependencies.flatMap((entry) =>
-          entry.packageFiles.map((file) => path.join(root, file)),
-        ),
-        ...installRoots.map((installRoot) => path.join(installRoot, 'bun.lock')),
-      ],
-    });
-    /*
-     * Advisory while the fleet converges: these conventions make one
-     * instruction fit every consumer, but a consumer that ignores them still
-     * releases correctly. Raising them to blocking is a separate decision.
-     */
-    for (const finding of layoutFindings) {
-      checks.push({
-        id: finding.id,
-        status: 'failed',
-        blocking: finding.blocking ?? false,
-        detail: finding.detail,
-      });
-    }
-    if (layoutFindings.length === 0) {
-      checks.push({
-        id: 'layout',
-        status: 'passed',
-        blocking: false,
-        detail: 'release boundary follows the canonical layout',
-      });
-    }
-  } else if (releaseCheckKind === 'declaration' && declarationDirectory === '.') {
-    if (releaseLayout.state === 'partial') {
-      checks.push({
-        id: 'layout-release-engine-partial',
-        status: 'failed',
-        blocking: true,
-        detail: `partial DevKit release-engine layout; missing or incompatible: ${releaseLayout.missingPrerequisites.join(', ')}. Complete the canonical devkit.config.ts layout or remove leftover legacy files`,
-      });
-    } else {
-      checks.push({
-        id: 'layout',
-        status: 'passed',
-        blocking: false,
-        detail: 'release declaration follows the canonical root devkit.config.ts layout',
       });
     }
   }

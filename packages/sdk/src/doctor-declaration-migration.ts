@@ -1,9 +1,13 @@
 import path from 'node:path';
-import { readBoundedRegularFileOrNull } from './bounded-file.ts';
+import { BoundedFileReadError, readBoundedRegularFileOrNull } from './bounded-file.ts';
+import { importsLibraryReleaseContract } from './doctor-operational-checks.ts';
 import type { DoctorCheck } from './doctor-schema.ts';
 import { statOrNull } from './fs-presence.ts';
 import { parseJsonOrNull } from './json-text.ts';
-import { APP_DECLARATION_MODULE } from './release-project-modules.ts';
+import {
+  APP_DECLARATION_MODULE,
+  resolveReleaseProjectModule,
+} from './release-project-modules.ts';
 
 const LEGACY_DECLARATION_FILES: readonly string[] = [
   'scripts/release/project-config.ts',
@@ -81,8 +85,30 @@ function sanitizeId(raw: string | undefined, fallbackDirName: string): string {
 
 interface SuggestedRole {
   readonly id: string;
-  readonly preset: 'bunApi' | 'nextApp' | 'bunWorker';
+  readonly preset: 'bunApi' | 'nextApp' | 'bunWorker' | 'telegramBot';
   readonly dir: string;
+}
+
+function inferRolePreset(
+  id: string,
+  pkg: PackageManifestSummary,
+  fromPackagesWorkspace: boolean,
+): SuggestedRole['preset'] | null {
+  if ('next' in pkg.dependencies) return 'nextApp';
+  if ('grammy' in pkg.dependencies) return 'telegramBot';
+  if (id.includes('worker') || id.includes('job')) {
+    if (
+      !fromPackagesWorkspace ||
+      pkg.scripts.build !== undefined ||
+      pkg.scripts.start !== undefined ||
+      pkg.scripts.dev !== undefined
+    ) {
+      return 'bunWorker';
+    }
+    return null;
+  }
+  if (!fromPackagesWorkspace) return 'bunApi';
+  return pkg.scripts.start !== undefined ? 'bunApi' : null;
 }
 
 async function detectSuggestedRoles(
@@ -91,7 +117,9 @@ async function detectSuggestedRoles(
 ): Promise<SuggestedRole[]> {
   const roles: SuggestedRole[] = [];
   for (const glob of manifest.workspaces) {
-    if (!glob.startsWith('apps/')) continue;
+    const isApps = glob.startsWith('apps/');
+    const isPackages = glob.startsWith('packages/');
+    if (!isApps && !isPackages) continue;
     for await (const relative of new Bun.Glob(`${glob}/package.json`).scan({
       cwd: root,
     })) {
@@ -100,17 +128,16 @@ async function detectSuggestedRoles(
         await readBoundedRegularFileOrNull(path.join(root, relative)),
       );
       const id = sanitizeId(path.posix.basename(dir), 'app');
-      const hasNext = 'next' in pkg.dependencies;
-      const preset: SuggestedRole['preset'] = hasNext
-        ? 'nextApp'
-        : id.includes('worker') || id.includes('job')
-          ? 'bunWorker'
-          : 'bunApi';
+      const preset = inferRolePreset(id, pkg, isPackages);
+      if (preset === null) continue;
       roles.push({ id, preset, dir });
     }
   }
   roles.sort((left, right) => left.id.localeCompare(right.id));
   if (roles.length > 0) return roles;
+  if ('grammy' in manifest.dependencies) {
+    return [{ id: 'bot', preset: 'telegramBot', dir: '.' }];
+  }
   const preset: SuggestedRole['preset'] =
     'next' in manifest.dependencies ? 'nextApp' : 'bunApi';
   return [{ id: 'app', preset, dir: '.' }];
@@ -131,6 +158,14 @@ async function detectPrismaDir(
   return null;
 }
 
+const JS_IDENTIFIER_RE = /^[A-Za-z_$][A-Za-z0-9_$]*$/u;
+
+function formatRolePropertyKey(key: string): string {
+  return JS_IDENTIFIER_RE.test(key)
+    ? key
+    : `'${key.replaceAll('\\', '\\\\').replaceAll("'", "\\'")}'`;
+}
+
 function renderStarterConfig(input: {
   id: string;
   roles: readonly SuggestedRole[];
@@ -142,8 +177,13 @@ function renderStarterConfig(input: {
   if (input.prismaDir !== null) imports.add('prisma');
   const importList = [...imports].sort().join(', ');
   const roleLines = input.roles.map((role) => {
-    const args = role.dir === '.' ? '' : `{ dir: '${role.dir}' }`;
-    return `    ${role.id}: ${role.preset}(${args}),`;
+    const fields: string[] = [];
+    if (role.dir !== '.') fields.push(`dir: '${role.dir}'`);
+    if (role.preset === 'telegramBot') {
+      fields.push("apiRoot: 'https://api.telegram.org'");
+    }
+    const args = fields.length === 0 ? '' : `{ ${fields.join(', ')} }`;
+    return `    ${formatRolePropertyKey(role.id)}: ${role.preset}(${args}),`;
   });
   const lines = [
     `import { ${importList} } from 'stitchdevkit/app';`,
@@ -167,13 +207,39 @@ function renderStarterConfig(input: {
   return lines.join('\n');
 }
 
+async function isLibraryReleaseRepository(
+  root: string,
+  foundLegacy: readonly string[],
+): Promise<boolean> {
+  const candidates = new Set(
+    foundLegacy.filter((relative) => /\.(?:[cm]?ts|[cm]?js)$/u.test(relative)),
+  );
+  const resolved = await resolveReleaseProjectModule(root);
+  if (resolved.status === 'found') candidates.add(resolved.module);
+  for (const relative of candidates) {
+    let source: string | null;
+    try {
+      source = await readBoundedRegularFileOrNull(path.join(root, relative));
+    } catch (error) {
+      if (error instanceof BoundedFileReadError) {
+        /* tolerates: empty or oversized declaration files are not treated as library releases */
+        continue;
+      }
+      throw error;
+    }
+    if (source !== null && importsLibraryReleaseContract(source)) return true;
+  }
+  return false;
+}
+
 /**
  * Advisory migration helper in `devkit-doctor`: detects legacy release declaration layouts
  * (`scripts/release(s)/project-config.ts`, `declaration.ts`, `prepare-config.ts`, `runner.ts`,
  * `package.json`, `deploy.ts`, `bundle.ts`) and emits a concrete migration patch to the canonical
  * root `devkit.config.ts` (`defineApp` from `stitchdevkit/app`) + `devkit-release`.
  *
- * Returns `null` when no legacy release declaration files exist.
+ * Returns `null` when no legacy release declaration files exist or when the repository declares
+ * a library release (`stitchdevkit/release/library`), which cannot migrate to `defineApp`.
  */
 export async function declarationMigrationDoctorCheck(
   root: string,
@@ -184,6 +250,7 @@ export async function declarationMigrationDoctorCheck(
     if (info?.isFile()) foundLegacy.push(relative);
   }
   if (foundLegacy.length === 0) return null;
+  if (await isLibraryReleaseRepository(root, foundLegacy)) return null;
 
   const hasCanonicalConfig =
     (await statOrNull(path.join(root, APP_DECLARATION_MODULE)))?.isFile() === true;
@@ -194,10 +261,10 @@ export async function declarationMigrationDoctorCheck(
   const roles = await detectSuggestedRoles(root, rootManifest);
   const prismaDir = await detectPrismaDir(root, rootManifest);
   const lifecycleScript =
-    rootManifest.scripts.lint !== undefined
-      ? 'lint'
-      : rootManifest.scripts.lifecycle !== undefined
-        ? 'lifecycle'
+    rootManifest.scripts.lifecycle !== undefined
+      ? 'lifecycle'
+      : rootManifest.scripts.lint !== undefined
+        ? 'lint'
         : null;
   const starterConfig = renderStarterConfig({
     id: appId,
@@ -208,8 +275,8 @@ export async function declarationMigrationDoctorCheck(
 
   const steps = [
     hasCanonicalConfig
-      ? `1. Remove legacy files superseded by ${APP_DECLARATION_MODULE}: git rm ${foundLegacy.join(' ')}`
-      : `1. Create ${APP_DECLARATION_MODULE}:\n${starterConfig}\n2. Remove legacy files: git rm ${foundLegacy.join(' ')}`,
+      ? `1. Remove legacy files superseded by ${APP_DECLARATION_MODULE}: rm ${foundLegacy.join(' ')}`
+      : `1. Create ${APP_DECLARATION_MODULE}:\n${starterConfig}\n2. Remove legacy files: rm ${foundLegacy.join(' ')}`,
     `${hasCanonicalConfig ? '2' : '3'}. Update root package.json scripts: "release:check": "devkit check", "deploy": "devkit deploy" (and remove "release:prepare")`,
     `${hasCanonicalConfig ? '3' : '4'}. Bind your target node once and verify: devkit bind production --node <ssh-alias> && devkit explain && devkit check`,
   ];

@@ -284,12 +284,11 @@ export async function readSystemdJournalLog(input: {
       redaction,
     });
   }
-  const tail = await journalEntries(
-    input.query,
-    ['--lines', '1', '--reverse'],
-    'shortened',
-  );
-  const tailCursor = tail.entries[0]?.__CURSOR ?? cursor;
+  const tailCursor =
+    requested === null && input.maxLines === 1 && page.entries.length === 1
+      ? cursor
+      : ((await journalEntries(input.query, ['--lines', '1', '--reverse'], 'shortened'))
+          .entries[0]?.__CURSOR ?? cursor);
   return RuntimeTargetLogSliceSchema.parse({
     schema: 'runtime-target-log-slice/v1',
     status: input.running === false ? 'ended' : 'live',

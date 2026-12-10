@@ -1,6 +1,7 @@
 import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import type { z } from 'zod';
+import { z } from 'zod';
+import { isMissing } from './fs-presence.ts';
 import { declaredPackageImports } from './package-declared-imports.ts';
 import { DEVKIT_PACKAGE_NAME } from './package-identity.ts';
 import { emitLibrary, libraryEmitKey } from './package-library-emit.ts';
@@ -10,7 +11,7 @@ import {
   prepareLibraryOnce,
 } from './package-library-prepared-cache.ts';
 import { stageLibrarySource } from './package-library-source.ts';
-import { runtimeGraphDigest } from './package-runtime-graph.ts';
+import { RuntimeGraphSchema, runtimeGraphDigest } from './package-runtime-graph.ts';
 import {
   buildApplicationRuntimeHelper,
   buildTerminalCore,
@@ -30,16 +31,22 @@ async function completeLibraryPackage(input: {
   scratch: string;
   metadata: z.infer<typeof AuthorPackageSchema>;
   cacheRoot: string | null;
+  emitKey?: { key: string; before: Map<string, string> };
 }): Promise<string[]> {
   const { packageRoot, staged, metadata } = input;
-  await emitLibrary(packageRoot, staged, input.scratch, { cacheRoot: input.cacheRoot });
-  const terminal = await buildTerminalCore(packageRoot, staged);
-  const helper = await buildApplicationRuntimeHelper(packageRoot, staged);
-  const updater = await buildPackedUpdater({
-    packageRoot,
-    staged,
-    additionalNotices: [terminal.notice],
+  await emitLibrary(packageRoot, staged, input.scratch, {
+    cacheRoot: input.cacheRoot,
+    ...(input.emitKey ? { emitKey: input.emitKey } : {}),
   });
+  const [terminal, helper, updater] = await Promise.all([
+    buildTerminalCore(packageRoot, staged),
+    buildApplicationRuntimeHelper(packageRoot, staged),
+    buildPackedUpdater({ packageRoot, staged }),
+  ]);
+  await writeFile(
+    path.join(staged, 'lib/THIRD_PARTY_NOTICES.txt'),
+    [...updater.notices, terminal.notice].join('\n\n'),
+  );
   await writeFile(
     path.join(staged, PACKAGE_IMPORT_INVENTORY),
     `${JSON.stringify(await declaredPackageImports(staged, metadata), null, 2)}\n`,
@@ -56,7 +63,47 @@ async function completeLibraryPackage(input: {
     path.join(staged, 'package.json'),
     `${JSON.stringify(packedPackageMetadata(metadata, { runtimeGraph }), null, 2)}\n`,
   );
-  return [...terminal.read, ...helper, ...updater];
+  return [...terminal.read, ...helper, ...updater.read];
+}
+
+const RestoredManifestSchema = z
+  .object({
+    version: z.string().optional(),
+    devkitRuntimeGraph: z.unknown().optional(),
+  })
+  .loose();
+
+/**
+ * Prepared cache entries are keyed without manifest `version` because emitted code, bundled
+ * helpers (which import `../../package.json` externally) and the runtime graph do not depend on
+ * it. When a warm entry was built for another version, rewrite only `staged/package.json` so the
+ * restored tree matches a cold preparation byte-for-byte.
+ */
+async function alignRestoredManifestVersion(
+  staged: string,
+  metadata: z.infer<typeof AuthorPackageSchema>,
+): Promise<void> {
+  const manifestPath = path.join(staged, 'package.json');
+  const raw = await readFile(manifestPath, 'utf8').catch((error: unknown) => {
+    // tolerates: minimal synthetic unit-test cache fixtures that write only a marker file without package.json.
+    if (isMissing(error)) return null;
+    throw error;
+  });
+  if (raw === null) return;
+  const restored = RestoredManifestSchema.parse(JSON.parse(raw));
+  if (restored.version === metadata.version) return;
+  const runtimeGraph =
+    restored.devkitRuntimeGraph !== undefined
+      ? RuntimeGraphSchema.parse(restored.devkitRuntimeGraph)
+      : undefined;
+  await writeFile(
+    manifestPath,
+    `${JSON.stringify(
+      packedPackageMetadata(metadata, runtimeGraph ? { runtimeGraph } : {}),
+      null,
+      2,
+    )}\n`,
+  );
 }
 
 /**
@@ -85,25 +132,29 @@ export async function prepareLibraryPackage(
   const staged = path.join(owner.root, 'package');
   try {
     await stageLibrarySource({ packageRoot, staged, files: metadata.files });
-    const complete = () =>
+    const complete = (emitKey?: { key: string; before: Map<string, string> }) =>
       completeLibraryPackage({
         packageRoot,
         staged,
         scratch: owner.root,
         metadata,
         cacheRoot,
+        ...(emitKey ? { emitKey } : {}),
       });
     if (cacheRoot === null) await complete();
-    else
+    else {
+      const emitKey = await libraryEmitKey(packageRoot, staged);
       await prepareLibraryOnce({
         cacheRoot,
         key: await libraryPreparedKey({
-          emitKey: (await libraryEmitKey(packageRoot, staged)).key,
+          emitKey: emitKey.key,
           staged,
         }),
         staged,
-        prepare: complete,
+        prepare: () => complete(emitKey),
       });
+      await alignRestoredManifestVersion(staged, metadata);
+    }
     return { root: staged, release: () => owner.release().then(() => {}) };
   } catch (error) {
     await owner.release();

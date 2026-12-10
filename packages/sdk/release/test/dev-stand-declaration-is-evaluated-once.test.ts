@@ -90,6 +90,8 @@ describe('a dev stand declaration', () => {
     const reached = await relativeClosure(ENTRY);
     expect(reached.has(BARREL)).toBe(false);
     expect([...reached].map((file) => path.relative(PACKAGE_ROOT, file)).sort()).toEqual([
+      'release/src/contract/boot-probe.ts',
+      'release/src/contract/http-headers.ts',
       'release/src/contract/node-directories.ts',
       'release/src/contract/node-sockets.ts',
       'release/src/contract/paths.ts',

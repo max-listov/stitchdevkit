@@ -382,7 +382,20 @@ export type RewriteScriptsOutcome =
   | { status: 'invalid'; detail: string }
   | { status: 'changed'; nextContent: string; updatedScripts: string[] };
 
-/** Rewrite root `package.json` script invocations of a retired boilerplate runner to `devkit-release`. */
+const TOP_LEVEL_DEVKIT_RELEASE_SUBCOMMANDS: ReadonlySet<string> = new Set([
+  'release',
+  'releases',
+  'rollback',
+  'setup',
+  'bind',
+  'explain',
+  'check',
+  'deploy',
+  'launch-diff',
+  'env',
+]);
+
+/** Rewrite root `package.json` script invocations of a retired boilerplate runner to unified `devkit`. */
 export function rewritePackageScriptsForDevkitRelease(
   packageJsonRaw: string,
   runnerRelativePath: string,
@@ -401,7 +414,7 @@ export function rewritePackageScriptsForDevkitRelease(
   }
   const normalizedRunner = runnerRelativePath.replaceAll('\\', '/').replace(/^\.\//u, '');
   const matcher = new RegExp(
-    `(^|\\s)bun(?:\\s+--no-env-file)?(?:\\s+run)?\\s+(?:\\.\\/)?${escapeRegExp(normalizedRunner)}(?=\\s|$)`,
+    `(^|\\s)bun(?:\\s+--no-env-file)?(?:\\s+run)?\\s+(?:\\.\\/)?${escapeRegExp(normalizedRunner)}(?:(\\s+)([A-Za-z0-9-]+))?(?=\\s|$)`,
     'gu',
   );
   const nextScripts: Record<string, unknown> = Object.fromEntries(
@@ -410,7 +423,21 @@ export function rewritePackageScriptsForDevkitRelease(
   const updatedScripts: string[] = [];
   for (const [name, value] of Object.entries(nextScripts)) {
     if (typeof value !== 'string') continue;
-    const replaced = value.replace(matcher, '$1devkit-release');
+    const replaced = value.replace(
+      matcher,
+      (
+        _match,
+        lead: string,
+        space: string | undefined,
+        subcommand: string | undefined,
+      ) => {
+        if (subcommand === undefined) return `${lead}devkit release`;
+        if (TOP_LEVEL_DEVKIT_RELEASE_SUBCOMMANDS.has(subcommand)) {
+          return `${lead}devkit${space ?? ' '}${subcommand}`;
+        }
+        return `${lead}devkit release${space ?? ' '}${subcommand}`;
+      },
+    );
     if (replaced !== value) {
       nextScripts[name] = replaced;
       updatedScripts.push(name);

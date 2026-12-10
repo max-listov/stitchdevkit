@@ -1,4 +1,7 @@
-import type { ReleaseProcessSupervisor } from '../contract/adapters.ts';
+import type {
+  ReleaseProcessSupervisor,
+  SystemdProcessBindingInput,
+} from '../contract/adapters.ts';
 import { ServiceUnitSchema } from '../contract/primitives.ts';
 import { getReleaseProcesses } from '../contract/project.ts';
 import {
@@ -28,7 +31,7 @@ import type { SystemdRuntime, SystemdTargetBindingHandoff } from './systemd-runt
 import { createSwitchTargetBindingHandoff } from './systemd-switch-handoff.ts';
 
 export interface SystemdSupervisorConfig {
-  processes: Record<string, SystemdProcessBinding>;
+  processes: Record<string, SystemdProcessBindingInput>;
   /** Roles systemd starts on a schedule, by name; none by default. */
   schedules?: Record<string, SystemdScheduleBindingInput>;
   driver?: SystemdSupervisorDriver;
@@ -73,7 +76,7 @@ export function createSystemdSupervisorWithHandoff(
   handoff: SystemdTargetBindingHandoff | null,
 ): ReleaseProcessSupervisor {
   const units = new Set<string>();
-  const processes = Object.fromEntries(
+  const processes: Record<string, SystemdProcessBinding> = Object.fromEntries(
     Object.entries(config.processes).map(([name, binding]) => {
       if (!name) throw new Error('systemd process binding name cannot be empty');
       const unit = ServiceUnitSchema.parse(binding.unit);

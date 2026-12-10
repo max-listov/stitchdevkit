@@ -183,7 +183,7 @@ export function consumeRunnerImportStatement(
 
   if (spec.startsWith('./') && !spec.slice(2).includes('/')) {
     const base = path.posix.basename(spec);
-    if (!allowedDeclarations.has(base)) {
+    if (!matchesAllowedDeclaration(base, allowedDeclarations)) {
       return {
         nextIndex,
         refusal: {
@@ -204,4 +204,18 @@ export function consumeRunnerImportStatement(
     nextIndex,
     refusal: { kind: 'custom', reason: `imports additional module ${spec}` },
   };
+}
+
+function matchesAllowedDeclaration(
+  base: string,
+  allowedDeclarations: ReadonlySet<string>,
+): boolean {
+  if (allowedDeclarations.has(base)) return true;
+  const stem = base.replace(/\.(?:[cm]?ts|[cm]?js)$/u, '');
+  for (const allowed of allowedDeclarations) {
+    if (allowed.replace(/\.(?:[cm]?ts|[cm]?js)$/u, '') === stem) {
+      return true;
+    }
+  }
+  return false;
 }

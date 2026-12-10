@@ -1,5 +1,6 @@
 import path from 'node:path';
 import { z } from 'zod';
+import { CodedError } from '../../../src/coded-error.ts';
 import {
   canonicalDigest,
   canonicalJson,
@@ -48,6 +49,49 @@ const ManifestSchema = z.object({
 });
 const MemberSchema = z.object({ version: ProductVersionSchema });
 
+function parseProductManifest(
+  rawText: string,
+  manifestFile: string,
+): z.infer<typeof ManifestSchema> {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(rawText);
+  } catch (error) {
+    throw new CodedError(
+      'product-manifest-invalid',
+      `product-manifest-invalid: ${manifestFile} is not valid JSON (${error instanceof Error ? error.message : String(error)})`,
+      { cause: error },
+    );
+  }
+  if (
+    typeof raw === 'object' &&
+    raw !== null &&
+    !Array.isArray(raw) &&
+    Reflect.get(raw, 'release') === undefined
+  ) {
+    throw new CodedError(
+      'product-manifest-release-missing',
+      `product-manifest-release-missing: ${manifestFile} is missing the required "release" field (add e.g. "release": { "kind": "patch", "audience": [], "migration": "" })`,
+    );
+  }
+  const parsed = ManifestSchema.safeParse(raw);
+  if (!parsed.success) {
+    const issues = parsed.error.issues
+      .map((issue) =>
+        issue.path.length > 0
+          ? `${issue.path.join('.')}: ${issue.message}`
+          : issue.message,
+      )
+      .join('; ');
+    throw new CodedError(
+      'product-manifest-invalid',
+      `product-manifest-invalid: ${manifestFile}: ${issues}`,
+      { cause: parsed.error },
+    );
+  }
+  return parsed.data;
+}
+
 /** Read the product name from committed bytes, never the publisher's working tree. */
 export async function readProductReleaseSource(input: {
   repositoryRoot: string;
@@ -56,10 +100,9 @@ export async function readProductReleaseSource(input: {
 }) {
   const unit = ReleaseUnitSchema.parse(input.unit);
   const sha = GitShaSchema.parse(input.sha);
-  const manifest = ManifestSchema.parse(
-    JSON.parse(
-      (await git(input.repositoryRoot, ['show', `${sha}:${unit.manifest}`])).out,
-    ),
+  const manifest = parseProductManifest(
+    (await git(input.repositoryRoot, ['show', `${sha}:${unit.manifest}`])).out,
+    unit.manifest,
   );
   parseProductVersion(manifest.version, unit.versionStrategy);
   const tag = `${unit.tagPrefix}${manifest.version}`;
@@ -218,7 +261,7 @@ export async function assertProductReleaseTreeReady(input: {
 }> {
   const unit = ReleaseUnitSchema.parse(input.unit);
   const read = (file: string) => Bun.file(path.join(input.root, file)).text();
-  const manifest = ManifestSchema.parse(JSON.parse(await read(unit.manifest)));
+  const manifest = parseProductManifest(await read(unit.manifest), unit.manifest);
   parseProductVersion(manifest.version, unit.versionStrategy);
   for (const member of unit.members) {
     if (MemberSchema.parse(JSON.parse(await read(member))).version !== manifest.version)

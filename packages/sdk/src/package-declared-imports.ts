@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { moduleSpecifiers } from './module-specifiers.ts';
 import { visitLibraryFiles } from './package-library-emit.ts';
+import { inLibraryBatches } from './package-library-files.ts';
 import { packageNameOf } from './package-name.ts';
 import type {
   PackageImportInventory,
@@ -20,13 +21,27 @@ interface ImportedPackage {
  * anything runs, but the consumer's compiler still resolves them from the installed tree.
  */
 async function scanPackageImports(root: string): Promise<Map<string, ImportedPackage>> {
-  const found = new Map<string, ImportedPackage>();
+  const files: string[] = [];
   await visitLibraryFiles(root, async (file) => {
+    if (file.endsWith('.d.ts') || /\.[cm]?js$/.test(file)) files.push(file);
+  });
+  files.sort();
+  const perFile = new Map<
+    string,
+    readonly { name: string; value: string; declaration: boolean }[]
+  >();
+  await inLibraryBatches(files, async (file) => {
     const declaration = file.endsWith('.d.ts');
-    if (!declaration && !/\.[cm]?js$/.test(file)) return;
+    const imports: { name: string; value: string; declaration: boolean }[] = [];
     for (const { value } of moduleSpecifiers(file, await readFile(file, 'utf8'))) {
       const name = packageNameOf(value);
-      if (name === null) continue;
+      if (name !== null) imports.push({ name, value, declaration });
+    }
+    perFile.set(file, imports);
+  });
+  const found = new Map<string, ImportedPackage>();
+  for (const file of files) {
+    for (const { name, value, declaration } of perFile.get(file) ?? []) {
       const entry = found.get(name) ?? {
         file: path.relative(root, file),
         runtime: new Set<string>(),
@@ -34,7 +49,7 @@ async function scanPackageImports(root: string): Promise<Map<string, ImportedPac
       if (!declaration) entry.runtime.add(value);
       found.set(name, entry);
     }
-  });
+  }
   return found;
 }
 

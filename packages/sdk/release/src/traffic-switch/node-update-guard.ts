@@ -152,22 +152,27 @@ export async function restorePriorFiles(files: readonly PriorFile[]): Promise<vo
 }
 
 /**
- * Stage the new binary beside the installed one and let it judge itself against the node's state,
- * then take the staged copy away: the update writes the same bytes in place only when it is about
- * to start them. Refused, nothing else was touched.
+ * Stage the new binary beside the installed one and let it judge itself against the node's state.
+ * A binary that refuses itself is removed at once, leaving nothing else touched; one that passes
+ * stays at the returned `.next` path for the caller to promote into place and remove in `finally`.
  */
 export async function stagedAndChecked(
   layout: TrafficSwitchNodeLayout,
   bytes: Uint8Array,
   version: string,
-): Promise<void> {
+): Promise<string> {
   const staged = `${layout.binary}.next`;
   await mkdirExactMode(path.dirname(staged), { recursive: true, mode: 0o755 });
   await writeFileAtomic(staged, bytes, { mode: 0o755, durability: 'none' });
-  const refused = await selfCheckTrafficSwitch(staged, layout, version).finally(() =>
-    rm(staged, { force: true }),
-  );
-  if (refused === null) return;
+  let refused: string | null;
+  try {
+    refused = await selfCheckTrafficSwitch(staged, layout, version);
+  } catch (error) {
+    await rm(staged, { force: true });
+    throw error;
+  }
+  if (refused === null) return staged;
+  await rm(staged, { force: true });
   throw new TrafficSwitchInstallRefusal(
     'traffic-switch-self-check-failed',
     `the new switch refused itself before it was given the port, and nothing was changed (${refused})`,

@@ -78,7 +78,10 @@ export function devStandObservationState(observation: HostAppsSystemdObservation
       restarts: observation.restarts,
     };
   }
-  if (observation.activeState === 'active' && observation.subState === 'running') {
+  if (
+    observation.activeState === 'active' &&
+    (observation.subState === 'running' || observation.subState === 'exited')
+  ) {
     const healthy = observation.result === 'success' || observation.result === '';
     return {
       state: healthy ? 'running' : 'degraded',

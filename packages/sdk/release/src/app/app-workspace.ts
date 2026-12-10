@@ -202,11 +202,31 @@ export async function deriveShippingPaths(projectRoot: string): Promise<string[]
       listed = null;
     }
     if (listed && listed.exitCode === 0) {
+      const deleted = new Set<string>();
+      try {
+        const deletedResult = await runFiniteCommand({
+          argv: ['git', 'ls-files', '--deleted', '-z'],
+          cwd: projectRoot,
+          environment: 'ambient',
+          timeoutMs: 10_000,
+          descendants: 'terminate-after-leader',
+          output: { capture: { maxBytes: 4_194_304 } },
+        });
+        if (deletedResult.exitCode === 0) {
+          for (const entry of commandText(deletedResult, 'stdout', { trim: false }).split(
+            '\0',
+          )) {
+            if (entry.length > 0) deleted.add(entry);
+          }
+        }
+      } catch {
+        // tolerates: git deleted-file listing may fail on partial checkouts; keep tracked list intact.
+      }
       const topLevels = [
         ...new Set(
           commandText(listed, 'stdout', { trim: false })
             .split('\0')
-            .filter(Boolean)
+            .filter((file) => file.length > 0 && !deleted.has(file))
             .map((file) => file.split('/')[0] ?? '')
             .filter(isShippingTopLevel),
         ),

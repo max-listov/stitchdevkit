@@ -42,35 +42,44 @@ import { createSystemdScheduleHost } from './systemd-schedule-host.ts';
 import type { SystemdScheduleHost } from './systemd-schedules.ts';
 import { startSystemdUnit } from './systemd-unit-start.ts';
 
-export const SystemdManagedBootBindingSchema = z.strictObject({
-  launcher: absolutePath('systemd launcher must be absolute')
-    .refine(
-      (value) => !['sh', 'bash', 'dash', 'zsh', 'fish'].includes(path.basename(value)),
-      { error: 'systemd managed binding cannot use a shell launcher' },
-    )
-    .optional(),
-  launcherArgs: z
-    .array(z.string().refine((value) => !/[\0\r\n]/.test(value)))
-    .max(256)
-    .optional(),
-  args: z.array(z.string().refine((value) => !/[\0\r\n]/.test(value))).default([]),
-  user: z.string().regex(/^[A-Za-z_][A-Za-z0-9_-]*$/),
-  group: z.string().regex(/^[A-Za-z_][A-Za-z0-9_-]*$/),
-  policy: SystemdManagedPolicySchema.optional(),
-  handshake: SystemdHandshakeSchema.optional(),
-  logLifecycle: ManagedLogLifecycleSchema.optional(),
-  /*
-   * Capabilities, never paths. The node decides what each name resolves to,
-   * so a project cannot grant itself write access to somewhere it chose.
-   */
-  nodeSockets: z.array(NodeSocketCapabilitySchema).default([]),
-  nodeDirectories: z.array(NodeDirectoryCapabilitySchema).default([]),
-  wireServices: z.array(WireServiceRequestSchema).default([]),
-  /** Explicit unit stop boundary; overrides the application shutdown default when set. */
-  stopTimeoutMs: StopTimeoutMsSchema.optional(),
-  /* A role's path is addressed on the issued port when the unit is written (`addressBootProbe`). */
-  probe: DeclaredBootProbeSchema,
-});
+export const SystemdManagedBootBindingSchema = z
+  .strictObject({
+    launcher: absolutePath('systemd launcher must be absolute')
+      .refine(
+        (value) => !['sh', 'bash', 'dash', 'zsh', 'fish'].includes(path.basename(value)),
+        { error: 'systemd managed binding cannot use a shell launcher' },
+      )
+      .optional(),
+    launcherArgs: z
+      .array(z.string().refine((value) => !/[\0\r\n]/.test(value)))
+      .max(256)
+      .optional(),
+    args: z.array(z.string().refine((value) => !/[\0\r\n]/.test(value))).default([]),
+    user: z.string().regex(/^[A-Za-z_][A-Za-z0-9_-]*$/),
+    /** OS group the managed unit runs under; defaults to `user` when omitted. */
+    group: z
+      .string()
+      .regex(/^[A-Za-z_][A-Za-z0-9_-]*$/)
+      .optional(),
+    policy: SystemdManagedPolicySchema.optional(),
+    handshake: SystemdHandshakeSchema.optional(),
+    logLifecycle: ManagedLogLifecycleSchema.optional(),
+    /*
+     * Capabilities, never paths. The node decides what each name resolves to,
+     * so a project cannot grant itself write access to somewhere it chose.
+     */
+    nodeSockets: z.array(NodeSocketCapabilitySchema).default([]),
+    nodeDirectories: z.array(NodeDirectoryCapabilitySchema).default([]),
+    wireServices: z.array(WireServiceRequestSchema).default([]),
+    /** Explicit unit stop boundary; overrides the application shutdown default when set. */
+    stopTimeoutMs: StopTimeoutMsSchema.optional(),
+    /* A role's path is addressed on the issued port when the unit is written (`addressBootProbe`). */
+    probe: DeclaredBootProbeSchema,
+  })
+  .transform((value) => ({
+    ...value,
+    group: value.group ?? value.user,
+  }));
 
 export interface SystemdProcessBinding {
   unit: string;

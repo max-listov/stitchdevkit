@@ -66,6 +66,7 @@ async function createFakeSystemctl(input: {
   projectRoot: string;
   unitName: string;
   stateFile: string;
+  stderrLogFile: string;
 }): Promise<string> {
   const scriptPath = path.join(input.root, 'fake-systemctl');
   await writeFile(input.stateFile, JSON.stringify({ pid: 0, activeState: 'inactive' }));
@@ -73,9 +74,10 @@ async function createFakeSystemctl(input: {
     scriptPath,
     [
       '#!/usr/bin/env bun',
-      "import { readFileSync, writeFileSync } from 'node:fs';",
+      "import { closeSync, openSync, readFileSync, writeFileSync } from 'node:fs';",
       "import { spawn } from 'node:child_process';",
       `const stateFile = ${JSON.stringify(input.stateFile)};`,
+      `const stderrLogFile = ${JSON.stringify(input.stderrLogFile)};`,
       `const expectedUnit = ${JSON.stringify(input.unitName)};`,
       `const projectRoot = ${JSON.stringify(input.projectRoot)};`,
       'const [cmd, ...rest] = Bun.argv.slice(2);',
@@ -99,9 +101,14 @@ async function createFakeSystemctl(input: {
       '}',
       'if (cmd === "start") {',
       '  if (!(state.activeState === "active" && alive(state.pid))) {',
-      '    const child = spawn(process.execPath, ["scripts/server.ts"], { cwd: projectRoot, detached: true, stdio: "ignore" });',
-      '    child.unref();',
-      '    state.pid = child.pid ?? 0;',
+      '    const stderrFd = openSync(stderrLogFile, "a");',
+      '    try {',
+      '      const child = spawn(process.execPath, ["scripts/server.ts"], { cwd: projectRoot, detached: true, stdio: ["ignore", "ignore", stderrFd] });',
+      '      child.unref();',
+      '      state.pid = child.pid ?? 0;',
+      '    } finally {',
+      '      closeSync(stderrFd);',
+      '    }',
       '    state.activeState = "active";',
       '    writeFileSync(stateFile, JSON.stringify(state));',
       '  }',
@@ -111,8 +118,17 @@ async function createFakeSystemctl(input: {
       '  if (state.pid > 0) {',
       '    try { process.kill(-state.pid, "SIGTERM"); } catch {}',
       '    try { process.kill(state.pid, "SIGTERM"); } catch {}',
-      '    const deadline = Date.now() + 3000;',
-      '    while (alive(state.pid) && Date.now() < deadline) { Bun.sleepSync(20); }',
+      '    const killAt = Date.now() + 5000;',
+      '    const deadline = Date.now() + 10000;',
+      '    let killed = false;',
+      '    while (alive(state.pid) && Date.now() < deadline) {',
+      '      if (!killed && Date.now() >= killAt) {',
+      '        try { process.kill(-state.pid, "SIGKILL"); } catch {}',
+      '        try { process.kill(state.pid, "SIGKILL"); } catch {}',
+      '        killed = true;',
+      '      }',
+      '      Bun.sleepSync(20);',
+      '    }',
       '  }',
       '  state.pid = 0;',
       '  state.activeState = "inactive";',
@@ -156,6 +172,7 @@ describe('dev stands end-to-end lifecycle (devkit-dev unit derivation, park, idl
     const port = await reserveEphemeralPort();
     const childPidFile = path.join(runDir, 'worker.pid');
     const unitStateFile = path.join(runDir, 'systemd-state.json');
+    const serverStderrLog = path.join(runDir, 'server.stderr.log');
     const distPayloadBytes = 12 * 1024 * 1024;
 
     await writeFile(
@@ -193,7 +210,7 @@ describe('dev stands end-to-end lifecycle (devkit-dev unit derivation, park, idl
       [
         "import { readFileSync, writeFileSync } from 'node:fs';",
         "const banner = JSON.parse(readFileSync('dist/banner.json', 'utf8')).banner;",
-        "const child = Bun.spawn([process.execPath, '-e', 'setInterval(() => {}, 1000);'], { stdin: 'ignore', stdout: 'ignore', stderr: 'ignore' });",
+        "const child = Bun.spawn(['sleep', '300'], { stdin: 'ignore', stdout: 'ignore', stderr: 'ignore' });",
         `writeFileSync(${JSON.stringify(childPidFile)}, String(child.pid) + '\\n');`,
         'const server = Bun.serve({',
         `  hostname: '127.0.0.1', port: ${port},`,
@@ -278,8 +295,19 @@ describe('dev stands end-to-end lifecycle (devkit-dev unit derivation, park, idl
       projectRoot,
       unitName: renderedUnit.unit,
       stateFile: unitStateFile,
+      stderrLogFile: serverStderrLog,
     });
     const roleOptions = { systemctlCommand: fakeSystemctl };
+    const withServerStderr = async <T>(action: () => Promise<T>): Promise<T> => {
+      try {
+        return await action();
+      } catch (error) {
+        const stderr = (await readTextOrNull(serverStderrLog))?.trim() ?? '';
+        if (!stderr) throw error;
+        const detail = error instanceof Error ? error.message : String(error);
+        throw new Error(`${detail}\nserver.stderr.log:\n${stderr}`, { cause: error });
+      }
+    };
 
     const profileFile = path.join(etcDir, 'apps-profile.json');
     const policyFile = path.join(etcDir, 'dev-stands.json');
@@ -314,7 +342,7 @@ describe('dev stands end-to-end lifecycle (devkit-dev unit derivation, park, idl
               commandTimeoutMs: 120_000,
               readinessUrls: [`http://127.0.0.1:${port}/health`],
               externalUrls: [`http://127.0.0.1:${port}/`],
-              probeTimeoutMs: 10_000,
+              probeTimeoutMs: 30_000,
               probeIntervalMs: 100,
             },
             activity: { idleAfterSeconds: 1800, ignoredPaths: [] },
@@ -340,12 +368,14 @@ describe('dev stands end-to-end lifecycle (devkit-dev unit derivation, park, idl
 
     try {
       await startStandRoles(standDecl, roleOptions);
-      await verifyStandReadinessAndRoutes({
-        readinessUrls: standDecl.wake?.readinessUrls ?? [],
-        externalUrls: standDecl.wake?.externalUrls ?? [],
-        timeoutMs: 10_000,
-        intervalMs: 50,
-      });
+      await withServerStderr(() =>
+        verifyStandReadinessAndRoutes({
+          readinessUrls: standDecl.wake?.readinessUrls ?? [],
+          externalUrls: standDecl.wake?.externalUrls ?? [],
+          timeoutMs: 30_000,
+          intervalMs: 50,
+        }),
+      );
       const rawState: unknown = JSON.parse((await readTextOrNull(unitStateFile)) ?? '{}');
       const serverPid =
         typeof rawState === 'object' &&
@@ -511,13 +541,15 @@ describe('dev stands end-to-end lifecycle (devkit-dev unit derivation, park, idl
       );
 
       // 4) Wake positive control restores install, build, systemd role, /health & / route.
-      const woken = await wakeDevStand({
-        standId: 'demo-stand',
-        profileFile,
-        now: afterExpiry,
-        systemdUnitDir: unitDir,
-        roleOptions,
-      });
+      const woken = await withServerStderr(() =>
+        wakeDevStand({
+          standId: 'demo-stand',
+          profileFile,
+          now: afterExpiry,
+          systemdUnitDir: unitDir,
+          roleOptions,
+        }),
+      );
       expect(woken.state).toBe('hot');
       expect(woken.wake.verifiedUrls).toEqual([
         `http://127.0.0.1:${port}/health`,

@@ -73,7 +73,11 @@ async function roleReadiness(
       kind === 'scheduled' ? 'its timer is not armed' : 'its unit is not active',
     );
   if (kind === 'scheduled' || role.readiness === undefined) return answer(null);
-  const probe = await driver.probeHttp(role.readiness.url, READY_PROBE_TIMEOUT_MS);
+  const probe = await driver.probeHttp(
+    role.readiness.url,
+    READY_PROBE_TIMEOUT_MS,
+    role.readiness.headers,
+  );
   return answer(
     probe.ok
       ? null

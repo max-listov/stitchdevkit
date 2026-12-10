@@ -27,49 +27,27 @@ describe('deployment-install CLI environment provisioning', () => {
     const canary = 'CANARY_REFUSED_SECRET_774411';
     const validStdin = encoder.encode(`APP_SECRET=${canary}\n`);
 
-    // plan mode rejects env flags (exit 2, invalid-request)
-    const planWithPath = await node.invoke('plan', [
-      '--environment-path',
-      node.environmentFile,
+    // plan mode rejects env flags and partial flags on apply are rejected (exit 2, invalid-request)
+    const [planWithPath, planWithStdin, onlyPath, onlyStdin] = await Promise.all([
+      node.invoke('plan', ['--environment-path', node.environmentFile]),
+      node.invoke('plan', ['--environment-stdin'], { stdin: validStdin }),
+      node.invoke('apply', [
+        '--confirm',
+        digest,
+        '--environment-path',
+        node.environmentFile,
+      ]),
+      node.invoke('apply', ['--confirm', digest, '--environment-stdin'], {
+        stdin: validStdin,
+      }),
     ]);
-    expect(planWithPath.exitCode).toBe(2);
-    expect(planWithPath.result).toMatchObject({
-      status: 'refused',
-      code: 'invalid-request',
-    });
-
-    const planWithStdin = await node.invoke('plan', ['--environment-stdin'], {
-      stdin: validStdin,
-    });
-    expect(planWithStdin.exitCode).toBe(2);
-    expect(planWithStdin.result).toMatchObject({
-      status: 'refused',
-      code: 'invalid-request',
-    });
-
-    // partial flags on apply rejected (exit 2, invalid-request)
-    const onlyPath = await node.invoke('apply', [
-      '--confirm',
-      digest,
-      '--environment-path',
-      node.environmentFile,
-    ]);
-    expect(onlyPath.exitCode).toBe(2);
-    expect(onlyPath.result).toMatchObject({
-      status: 'refused',
-      code: 'invalid-request',
-    });
-
-    const onlyStdin = await node.invoke(
-      'apply',
-      ['--confirm', digest, '--environment-stdin'],
-      { stdin: validStdin },
-    );
-    expect(onlyStdin.exitCode).toBe(2);
-    expect(onlyStdin.result).toMatchObject({
-      status: 'refused',
-      code: 'invalid-request',
-    });
+    for (const refused of [planWithPath, planWithStdin, onlyPath, onlyStdin]) {
+      expect(refused.exitCode).toBe(2);
+      expect(refused.result).toMatchObject({
+        status: 'refused',
+        code: 'invalid-request',
+      });
+    }
 
     // plan-changed leaves pre-existing env file, runtimeRoot and nodeRoot completely untouched
     const priorContent = 'APP_SECRET=PRIOR_STABLE_SECRET_1001\n';
@@ -112,61 +90,61 @@ describe('deployment-install CLI environment provisioning', () => {
     ).toEqual(stateBeforePlanChanged);
     expect(stale.stdout + stale.stderr).not.toContain(canary);
 
-    // mismatched --environment-path refused before write
+    // mismatched path, reserved engine variable and malformed dotenv line are refused before write without leaking canary
     const wrongPath = path.join(node.runtimeRoot, 'state', 'wrong.env');
-    const mismatched = await node.invoke(
-      'apply',
-      ['--confirm', digest, '--environment-path', wrongPath, '--environment-stdin'],
-      { stdin: validStdin },
-    );
+    const [mismatched, reserved, malformed] = await Promise.all([
+      node.invoke(
+        'apply',
+        ['--confirm', digest, '--environment-path', wrongPath, '--environment-stdin'],
+        { stdin: validStdin },
+      ),
+      node.invoke(
+        'apply',
+        [
+          '--confirm',
+          digest,
+          '--environment-path',
+          node.environmentFile,
+          '--environment-stdin',
+        ],
+        {
+          stdin: encoder.encode(
+            `APP_SECRET=${canary}\nDEVKIT_APPLICATION_ACTIVATION_CONTEXT=injected_${canary}\n`,
+          ),
+        },
+      ),
+      node.invoke(
+        'apply',
+        [
+          '--confirm',
+          digest,
+          '--environment-path',
+          node.environmentFile,
+          '--environment-stdin',
+        ],
+        {
+          stdin: encoder.encode(`APP_SECRET=${canary}\nMALFORMED_LINE_${canary}\n`),
+        },
+      ),
+    ]);
+
     expect(mismatched.exitCode).toBe(1);
     expect(mismatched.result).toMatchObject({
       status: 'refused',
       code: 'installation-failed',
     });
     expect(mismatched.stderr).toContain('deployment-install-environment-path-mismatch');
-    expect(await lstatOrNull(wrongPath)).toBeNull();
-    expect(await fileSha256(node.environmentFile)).toBe(priorHash);
     expect(mismatched.stdout + mismatched.stderr).not.toContain(canary);
 
-    // reserved engine variable refused without leaking canary
-    const reserved = await node.invoke(
-      'apply',
-      [
-        '--confirm',
-        digest,
-        '--environment-path',
-        node.environmentFile,
-        '--environment-stdin',
-      ],
-      {
-        stdin: encoder.encode(
-          `APP_SECRET=${canary}\nDEVKIT_APPLICATION_ACTIVATION_CONTEXT=injected_${canary}\n`,
-        ),
-      },
-    );
     expect(reserved.exitCode).toBe(1);
     expect(reserved.stderr).toContain('environment-content-reserved-name');
     expect(reserved.stdout + reserved.stderr).not.toContain(canary);
-    expect(await fileSha256(node.environmentFile)).toBe(priorHash);
 
-    // malformed dotenv line refused without leaking canary
-    const malformed = await node.invoke(
-      'apply',
-      [
-        '--confirm',
-        digest,
-        '--environment-path',
-        node.environmentFile,
-        '--environment-stdin',
-      ],
-      {
-        stdin: encoder.encode(`APP_SECRET=${canary}\nMALFORMED_LINE_${canary}\n`),
-      },
-    );
     expect(malformed.exitCode).toBe(1);
     expect(malformed.stderr).toContain('environment-content-syntax-error');
     expect(malformed.stdout + malformed.stderr).not.toContain(canary);
+
+    expect(await lstatOrNull(wrongPath)).toBeNull();
     expect(await fileSha256(node.environmentFile)).toBe(priorHash);
 
     // symlink target refused
@@ -344,82 +322,90 @@ describe('deployment-install CLI environment provisioning', () => {
   }, 90_000);
 
   test('failed activation restores prior env-file, removes newly created env-file, and leaks no secret canary', async () => {
-    // Case A: fresh install fails during post-activation probe -> newly created env-file is removed
-    const freshNode = await createEnvInstallFixture();
-    await freshNode.releaseFixture('1.0.0');
-    const freshPlan = await freshNode.invoke('plan');
-    if (freshPlan.result.status !== 'planned') throw new Error(freshPlan.stderr);
+    const runFreshCase = async () => {
+      // Case A: fresh install fails during post-activation probe -> newly created env-file is removed
+      const freshNode = await createEnvInstallFixture();
+      await freshNode.releaseFixture('1.0.0');
+      const freshPlan = await freshNode.invoke('plan');
+      if (freshPlan.result.status !== 'planned') throw new Error(freshPlan.stderr);
 
-    const freshSecret = 'ROLLBACK_FRESH_SECRET_334455';
-    await Bun.write(freshNode.failActivationMarker, 'fail\n');
-    const freshFailed = await freshNode.invoke(
-      'apply',
-      [
-        '--confirm',
-        freshPlan.result.plan.digest,
-        '--environment-path',
-        freshNode.environmentFile,
-        '--environment-stdin',
-      ],
-      { stdin: encoder.encode(`APP_SECRET=${freshSecret}\n`) },
-    );
-    expect(freshFailed.exitCode).toBe(1);
-    expect(freshFailed.result).toMatchObject({
-      status: 'refused',
-      code: 'installation-failed',
-    });
-    expect(await readFile(freshNode.observedHashFile, 'utf8')).toBe(
-      canonicalDigest(freshSecret),
-    );
-    expect(await lstatOrNull(freshNode.environmentFile)).toBeNull();
-    expect(freshFailed.stdout + freshFailed.stderr).not.toContain(freshSecret);
-    await assertCanaryAbsentUnder(
-      [freshNode.runtimeRoot, freshNode.nodeRoot],
-      freshSecret,
-      new Set(),
-    );
+      const freshSecret = 'ROLLBACK_FRESH_SECRET_334455';
+      await Bun.write(freshNode.failActivationMarker, 'fail\n');
+      const freshFailed = await freshNode.invoke(
+        'apply',
+        [
+          '--confirm',
+          freshPlan.result.plan.digest,
+          '--environment-path',
+          freshNode.environmentFile,
+          '--environment-stdin',
+        ],
+        { stdin: encoder.encode(`APP_SECRET=${freshSecret}\n`) },
+      );
+      expect(freshFailed.exitCode).toBe(1);
+      expect(freshFailed.result).toMatchObject({
+        status: 'refused',
+        code: 'installation-failed',
+      });
+      expect(await readFile(freshNode.observedHashFile, 'utf8')).toBe(
+        canonicalDigest(freshSecret),
+      );
+      expect(await lstatOrNull(freshNode.environmentFile)).toBeNull();
+      expect(freshFailed.stdout + freshFailed.stderr).not.toContain(freshSecret);
+      await assertCanaryAbsentUnder(
+        [freshNode.runtimeRoot, freshNode.nodeRoot],
+        freshSecret,
+        new Set(),
+      );
+    };
 
-    // Case B: pre-existing env-file fails during post-activation probe -> prior bytes restored
-    const existingNode = await createEnvInstallFixture();
-    await existingNode.releaseFixture('1.0.0');
-    const existingPlan = await existingNode.invoke('plan');
-    if (existingPlan.result.status !== 'planned') throw new Error(existingPlan.stderr);
+    const runExistingCase = async () => {
+      // Case B: pre-existing env-file fails during post-activation probe -> prior bytes restored
+      const existingNode = await createEnvInstallFixture();
+      await existingNode.releaseFixture('1.0.0');
+      const existingPlan = await existingNode.invoke('plan');
+      if (existingPlan.result.status !== 'planned') throw new Error(existingPlan.stderr);
 
-    const priorContent = 'APP_SECRET=PRIOR_BEFORE_FAILURE_667788\n';
-    await mkdirExactMode(path.dirname(existingNode.environmentFile), {
-      mode: 0o750,
-      recursive: true,
-    });
-    await writeFileExactMode(existingNode.environmentFile, priorContent, { mode: 0o600 });
+      const priorContent = 'APP_SECRET=PRIOR_BEFORE_FAILURE_667788\n';
+      await mkdirExactMode(path.dirname(existingNode.environmentFile), {
+        mode: 0o750,
+        recursive: true,
+      });
+      await writeFileExactMode(existingNode.environmentFile, priorContent, {
+        mode: 0o600,
+      });
 
-    const failingSecret = 'NEW_SECRET_THAT_FAILS_ACTIVATION_990011';
-    await Bun.write(existingNode.failActivationMarker, 'fail\n');
-    const existingFailed = await existingNode.invoke(
-      'apply',
-      [
-        '--confirm',
-        existingPlan.result.plan.digest,
-        '--environment-path',
-        existingNode.environmentFile,
-        '--environment-stdin',
-      ],
-      { stdin: encoder.encode(`APP_SECRET=${failingSecret}\n`) },
-    );
-    expect(existingFailed.exitCode).toBe(1);
-    expect(existingFailed.result).toMatchObject({
-      status: 'refused',
-      code: 'installation-failed',
-    });
-    expect(await readFile(existingNode.observedHashFile, 'utf8')).toBe(
-      canonicalDigest(failingSecret),
-    );
-    expect((await lstat(existingNode.environmentFile)).mode & 0o777).toBe(0o600);
-    expect(await readFile(existingNode.environmentFile, 'utf8')).toBe(priorContent);
-    expect(existingFailed.stdout + existingFailed.stderr).not.toContain(failingSecret);
-    await assertCanaryAbsentUnder(
-      [existingNode.runtimeRoot, existingNode.nodeRoot],
-      failingSecret,
-      new Set(),
-    );
+      const failingSecret = 'NEW_SECRET_THAT_FAILS_ACTIVATION_990011';
+      await Bun.write(existingNode.failActivationMarker, 'fail\n');
+      const existingFailed = await existingNode.invoke(
+        'apply',
+        [
+          '--confirm',
+          existingPlan.result.plan.digest,
+          '--environment-path',
+          existingNode.environmentFile,
+          '--environment-stdin',
+        ],
+        { stdin: encoder.encode(`APP_SECRET=${failingSecret}\n`) },
+      );
+      expect(existingFailed.exitCode).toBe(1);
+      expect(existingFailed.result).toMatchObject({
+        status: 'refused',
+        code: 'installation-failed',
+      });
+      expect(await readFile(existingNode.observedHashFile, 'utf8')).toBe(
+        canonicalDigest(failingSecret),
+      );
+      expect((await lstat(existingNode.environmentFile)).mode & 0o777).toBe(0o600);
+      expect(await readFile(existingNode.environmentFile, 'utf8')).toBe(priorContent);
+      expect(existingFailed.stdout + existingFailed.stderr).not.toContain(failingSecret);
+      await assertCanaryAbsentUnder(
+        [existingNode.runtimeRoot, existingNode.nodeRoot],
+        failingSecret,
+        new Set(),
+      );
+    };
+
+    await Promise.all([runFreshCase(), runExistingCase()]);
   }, 120_000);
 });

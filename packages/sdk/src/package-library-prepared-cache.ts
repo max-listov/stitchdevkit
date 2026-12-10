@@ -7,6 +7,7 @@ import {
   COMPILER_SLOT_WAIT_LIMIT_MS,
   watchCompilerPlaces,
 } from './compiler-admission.ts';
+import { packageManifestVersionlessDigest } from './package-library-emit-cache.ts';
 import {
   copyLibraryTree,
   inLibraryBatches,
@@ -34,6 +35,10 @@ import { Sha256HexSchema } from './wire-primitives.ts';
  *   is kept under the name of the bytes it was staged with. Nothing here sees that; the run does,
  *   which asks at its end whether its tree still has the digest it started with (the gate's snapshot
  *   and `verify:sdk`, `assertPreparedSdkCurrent` in `bun run test`), and the cache dies with the run.
+ * - The manifest is hashed without `version`: `prepareLibraryPackage` rewrites `staged/package.json`
+ *   for the requested version after restore, and `lib/entrypoints/update.js` imports
+ *   `../../package.json` externally, so synthetic-version packs of identical sources reuse the same
+ *   prepared tree without baking in a prior version.
  * - The installed packages it embeds (every bundler input below `node_modules`, with its package's
  *   manifest and notices, and the declarations the terminal core copies) are not in the name, which
  *   is decided before anything is bundled. They are recorded with the kept tree, by real path and
@@ -60,8 +65,10 @@ const RUNNING_PACKER: PreparedKeyContext = {
 
 /**
  * The name of a prepared library: the compilation's own name (staged sources, compiler, types,
- * threads, tsconfig chain, lockfile) and what that name leaves out — the manifest as written (its
- * version is in the archive), the packer's own source, Bun, the platform and the architecture.
+ * threads, tsconfig chain, lockfile) and what that name leaves out — the manifest canonically
+ * without `version` (after restore, `prepareLibraryPackage` rewrites `staged/package.json` for
+ * the requested version, and `lib/entrypoints/update.js` imports `../../package.json` externally),
+ * the packer's own source, Bun, the platform and the architecture.
  */
 export async function libraryPreparedKey(input: {
   emitKey: string;
@@ -76,7 +83,12 @@ export async function libraryPreparedKey(input: {
     hash.update('\0');
   };
   part('emit', input.emitKey);
-  part('manifest', await readFile(path.join(input.staged, 'package.json')));
+  const manifestPath = path.join(input.staged, 'package.json');
+  const manifestBytes = await readFile(manifestPath);
+  part(
+    'manifest',
+    await packageManifestVersionlessDigest(manifestPath, sha256Hex(manifestBytes)),
+  );
   const packer = await libraryTreeDigests(context.packer);
   for (const [file, digest] of [...packer].sort(([a], [b]) => a.localeCompare(b)))
     part(`packer:${file}`, digest);

@@ -10,11 +10,15 @@ import {
   compilerSlotCount,
 } from '../../src/compiler-admission.ts';
 import {
+  COMPILER_PLACE_CACHE_DIR_ENVIRONMENT,
+  COMPILER_PROFILE_CWD_ENVIRONMENT,
   type CompilerPlaceWeight,
+  compilerPlaceProfilePath,
   compilerPlaceWeight,
   decideCompilerPlaces,
   describeCompilerPlaces,
   nextCompilerPlaceProfile,
+  resolveCompilerPlaceProfilePath,
   withRunCompilerPlaces,
 } from '../src/node/run-compiler-places.ts';
 import type { NodeRunPlace } from '../src/node/run-place-acquire.ts';
@@ -31,48 +35,82 @@ const tempRoot = temporaryRoots();
 const ADMISSION = path.resolve(import.meta.dir, '../../src/compiler-admission.ts');
 
 /**
- * A stand-in compiler: it says it runs, holds 96 MiB, and stays until it sees every compiler the
- * run could start at once, or for a bounded while when places keep the others out.
+ * A stand-in compiler: it says it runs, optionally holds memory, and stays until it sees every
+ * compiler the run could start at once, or for a bounded while when places keep the others out.
  */
-const PROBE = `
+function probeSource(options: {
+  holdMs: number;
+  allocMb: number;
+  onceMarker?: string;
+}): string {
+  const markerGuard = options.onceMarker
+    ? `if (await Bun.file(${JSON.stringify(options.onceMarker)}).exists()) process.exit(0);\n`
+    : '';
+  const allocate =
+    options.allocMb > 0
+      ? `const weight = Buffer.alloc(${options.allocMb} * 1024 * 1024, 1);\n`
+      : '';
+  const touch = options.allocMb > 0 ? 'weight.fill(2);\n' : '';
+  const recordMarker = options.onceMarker
+    ? `await writeFile(${JSON.stringify(options.onceMarker)}, '1');\n`
+    : '';
+  return `
 import { mkdir, readdir, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-const dir = process.argv[2];
+${markerGuard}const dir = process.argv[2];
 const mine = path.join(dir, 'running', String(process.pid));
 await mkdir(path.join(dir, 'running'), { recursive: true });
 await writeFile(mine, '');
-const weight = Buffer.alloc(96 * 1024 * 1024, 1);
-let most = 0;
-const until = performance.now() + 1_500;
+${allocate}let most = 0;
+const until = performance.now() + ${options.holdMs};
 while (performance.now() < until) {
   most = Math.max(most, (await readdir(path.join(dir, 'running'))).length);
   if (most >= 6) break;
   await Bun.sleep(50);
 }
 await writeFile(path.join(dir, 'most-' + process.pid), String(most));
-weight.fill(2);
-await rm(mine);
+${touch}${recordMarker}await rm(mine);
 `;
+}
 
-/** A test file that starts three compilers at once through the places, as a fixture does. */
-const testFile = (probe: string, dir: string) => `
+/** A test file that starts `probes` compilers at once through the places, as a fixture does. */
+const testFile = (probe: string, dir: string, probes: number) => `
 import { test } from 'bun:test';
 import { withCompilerSlot } from ${JSON.stringify(ADMISSION)};
 test('compiles', async () => {
-  await Promise.all([0, 1, 2].map(() => withCompilerSlot(async () => {
+  await Promise.all(${JSON.stringify(Array.from({ length: probes }, (_, index) => index))}.map(() => withCompilerSlot(async () => {
     const child = Bun.spawn([process.execPath, ${JSON.stringify(probe)}, ${JSON.stringify(dir)}]);
     if ((await child.exited) !== 0) throw new Error('the probe failed');
   })));
 }, 120_000);
 `;
 
-async function project() {
+async function project(
+  options: {
+    holdMs?: number;
+    allocMb?: number;
+    fileNames?: readonly string[];
+    probesPerFile?: number;
+    onceMarker?: boolean;
+  } = {},
+) {
+  const holdMs = options.holdMs ?? 350;
+  const allocMb = options.allocMb ?? 0;
+  const fileNames = options.fileNames ?? ['a', 'b'];
+  const probesPerFile = options.probesPerFile ?? 3;
   const root = await tempRoot('compiler-places-');
   const dir = path.join(root, 'seen');
   const probe = path.join(root, 'probe.ts');
-  await Bun.write(probe, PROBE);
-  const files = ['a', 'b'].map((name) => path.join(root, `${name}.test.ts`));
-  for (const file of files) await Bun.write(file, testFile(probe, dir));
+  await Bun.write(
+    probe,
+    probeSource({
+      holdMs,
+      allocMb,
+      ...(options.onceMarker ? { onceMarker: path.join(dir, 'measured.marker') } : {}),
+    }),
+  );
+  const files = fileNames.map((name) => path.join(root, `${name}.test.ts`));
+  for (const file of files) await Bun.write(file, testFile(probe, dir, probesPerFile));
   const most = async () => {
     const seen = (await readdir(dir)).filter((name) => name.startsWith('most-'));
     const counts = await Promise.all(
@@ -83,7 +121,7 @@ async function project() {
   const argv: [string, ...string[]] = [
     process.execPath,
     'test',
-    '--parallel=2',
+    ...(files.length > 1 ? [`--parallel=${files.length}`] : []),
     ...files,
   ];
   return { root, dir, files, argv, most };
@@ -159,7 +197,7 @@ describe('the processes of one run share its compiler places', () => {
     });
 
     /* Control: the same two processes without the run's places hold three compilers each. */
-    const alone = await project();
+    const alone = await project({ holdMs: 1_500, allocMb: 0 });
     const result = await runProcess(alone.argv, alone.root, {
       timeoutMs: 120_000,
       environment: { PATH: Bun.env.PATH ?? '/usr/bin:/bin', HOME: alone.root },
@@ -169,7 +207,13 @@ describe('the processes of one run share its compiler places', () => {
   }, 240_000);
 
   test('the next run of the command weighs a place by what this one measured', async () => {
-    const fixture = await project();
+    const fixture = await project({
+      holdMs: 1_150,
+      allocMb: 96,
+      fileNames: ['a'],
+      probesPerFile: 1,
+      onceMarker: true,
+    });
     const lines: string[] = [];
     const ambientEnvironment = {
       PATH: Bun.env.PATH ?? '/usr/bin:/bin',
@@ -255,6 +299,107 @@ describe('a run that does not finish never lowers the weight of a place', () => 
       placeMb: 1_300,
       complete: false,
     });
+  });
+
+  test('ephemeral checkouts and homes share one compiler profile when profile cwd and cache dir are anchored', async () => {
+    const root = await tempRoot('compiler-profile-anchor-');
+    const checkout = path.join(root, 'checkout');
+    const sharedCache = path.join(root, 'shared-profile-cache');
+    const firstTree = path.join(root, 'run-1', 'tree');
+    const secondTree = path.join(root, 'run-2', 'tree');
+    const firstHome = path.join(root, 'home-1');
+    const secondHome = path.join(root, 'home-2');
+    const argv = ['bun', 'run', 'test'];
+
+    const anchoredFirst = {
+      HOME: firstHome,
+      [COMPILER_PROFILE_CWD_ENVIRONMENT]: checkout,
+      [COMPILER_PLACE_CACHE_DIR_ENVIRONMENT]: sharedCache,
+    };
+    const anchoredSecond = {
+      HOME: secondHome,
+      [COMPILER_PROFILE_CWD_ENVIRONMENT]: checkout,
+      [COMPILER_PLACE_CACHE_DIR_ENVIRONMENT]: sharedCache,
+    };
+    const firstPath = resolveCompilerPlaceProfilePath(anchoredFirst, firstTree, argv);
+    const secondPath = resolveCompilerPlaceProfilePath(anchoredSecond, secondTree, argv);
+    expect(firstPath).not.toBeNull();
+    expect(firstPath).toBe(secondPath);
+    expect(path.dirname(firstPath ?? '')).toBe(sharedCache);
+
+    const anchoredLines: string[] = [];
+    await withRunCompilerPlaces(
+      {
+        environment: anchoredFirst,
+        cwd: firstTree,
+        argv,
+        memoryMb: 9_216,
+        report: (line) => anchoredLines.push(line),
+        readCgroupMemoryLimitMb: async () => null,
+      },
+      async (additions) => {
+        const log = additions[COMPILER_WEIGHT_LOG_ENVIRONMENT];
+        if (log === undefined) throw new Error('no weight log named');
+        await writeFile(log, `${JSON.stringify({ peakMb: 1_600 })}\n`);
+      },
+    );
+    await withRunCompilerPlaces(
+      {
+        environment: anchoredSecond,
+        cwd: secondTree,
+        argv,
+        memoryMb: 9_216,
+        report: (line) => anchoredLines.push(line),
+        readCgroupMemoryLimitMb: async () => null,
+      },
+      async () => {},
+    );
+    expect(anchoredLines.map((line) => line.replace(/^.*per place /u, ''))).toEqual([
+      '3072 MiB assumed until a run measures it)',
+      '2000 MiB measured by the last run, peak 1600 MiB + 25 %)',
+    ]);
+    expect(await readdir(sharedCache)).toEqual([path.basename(firstPath ?? '')]);
+
+    /* Negative control: without the overrides, distinct checkouts and homes keep separate profiles. */
+    const unanchoredFirst = { HOME: firstHome };
+    const unanchoredSecond = { HOME: secondHome };
+    expect(resolveCompilerPlaceProfilePath(unanchoredFirst, firstTree, argv)).toBe(
+      compilerPlaceProfilePath(path.join(firstHome, '.cache'), firstTree, argv),
+    );
+    expect(resolveCompilerPlaceProfilePath(unanchoredSecond, secondTree, argv)).toBe(
+      compilerPlaceProfilePath(path.join(secondHome, '.cache'), secondTree, argv),
+    );
+    const unanchoredLines: string[] = [];
+    await withRunCompilerPlaces(
+      {
+        environment: unanchoredFirst,
+        cwd: firstTree,
+        argv,
+        memoryMb: 9_216,
+        report: (line) => unanchoredLines.push(line),
+        readCgroupMemoryLimitMb: async () => null,
+      },
+      async (additions) => {
+        const log = additions[COMPILER_WEIGHT_LOG_ENVIRONMENT];
+        if (log === undefined) throw new Error('no weight log named');
+        await writeFile(log, `${JSON.stringify({ peakMb: 1_600 })}\n`);
+      },
+    );
+    await withRunCompilerPlaces(
+      {
+        environment: unanchoredSecond,
+        cwd: secondTree,
+        argv,
+        memoryMb: 9_216,
+        report: (line) => unanchoredLines.push(line),
+        readCgroupMemoryLimitMb: async () => null,
+      },
+      async () => {},
+    );
+    expect(unanchoredLines.map((line) => line.replace(/^.*per place /u, ''))).toEqual([
+      '3072 MiB assumed until a run measures it)',
+      '3072 MiB assumed until a run measures it)',
+    ]);
   });
 });
 

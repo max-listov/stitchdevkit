@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { isMissing } from '../../../../../src/fs-presence.ts';
+import { mkdirExactMode } from '../../../../../src/index.ts';
 import {
   readHostAppsCatalog,
   withHostAppsCatalogLock,
@@ -42,6 +43,65 @@ type PreparedSourceArtifactWrite = {
   evidence: NodeReleaseSourceEvidence;
 };
 
+const SOURCE_ARTIFACT_CONCURRENCY = 24;
+
+async function prepareOneRecoveredSourceArtifact(
+  stateRoot: string,
+  item: RecoveredSourceArtifact,
+): Promise<
+  | { status: 'write'; write: PreparedSourceArtifactWrite }
+  | { status: 'skip' }
+  | { status: 'conflict' }
+> {
+  let expectedSource: ObservationSourceEvidence;
+  let existing: NodeReleaseSourceEvidence | null;
+  try {
+    expectedSource = observationSourceEvidence(item.sourceRecord);
+    existing = await readNodeReleaseSourceArtifact(stateRoot, item.dedupeKey);
+  } catch {
+    return { status: 'conflict' };
+  }
+  if (!existing) {
+    return {
+      status: 'write',
+      write: {
+        dedupeKey: item.dedupeKey,
+        evidence: NodeReleaseSourceEvidenceSchema.parse({
+          status: 'available',
+          source: expectedSource,
+          acceptedProjectionDigest: digest(item.event),
+          provenance: 'captured',
+        }),
+      },
+    };
+  }
+  if (existing.source?.digest !== expectedSource.digest) {
+    return { status: 'conflict' };
+  }
+  if (existing.status === 'unproven') {
+    return {
+      status: 'write',
+      write: {
+        dedupeKey: item.dedupeKey,
+        evidence: NodeReleaseSourceEvidenceSchema.parse({
+          status: 'available',
+          source: expectedSource,
+          acceptedProjectionDigest: digest(item.event),
+          provenance: 'reconstructed',
+        }),
+      },
+    };
+  }
+  if (
+    !statableProjectionDigests(expectedSource.record).includes(
+      existing.acceptedProjectionDigest,
+    )
+  ) {
+    return { status: 'conflict' };
+  }
+  return { status: 'skip' };
+}
+
 /**
  * Validate every recovered record against any existing immutable source-evidence artifact
  * before writing anything to disk. Any digest conflict or corrupt existing artifact refuses
@@ -53,48 +113,34 @@ export async function prepareRecoveredSourceArtifacts(
 ): Promise<
   { status: 'ok'; writes: PreparedSourceArtifactWrite[] } | { status: 'conflict' }
 > {
+  if (artifacts.length === 0) return { status: 'ok', writes: [] };
+  const prepared: Array<PreparedSourceArtifactWrite | null> = Array.from(
+    { length: artifacts.length },
+    () => null,
+  );
+  let nextIndex = 0;
+  let conflicted = false;
+  const workerCount = Math.min(SOURCE_ARTIFACT_CONCURRENCY, artifacts.length);
+  await Promise.all(
+    Array.from({ length: workerCount }, async () => {
+      while (!conflicted && nextIndex < artifacts.length) {
+        const index = nextIndex;
+        nextIndex += 1;
+        const item = artifacts[index];
+        if (!item) return;
+        const outcome = await prepareOneRecoveredSourceArtifact(stateRoot, item);
+        if (outcome.status === 'conflict') {
+          conflicted = true;
+          return;
+        }
+        if (outcome.status === 'write') prepared[index] = outcome.write;
+      }
+    }),
+  );
+  if (conflicted) return { status: 'conflict' };
   const writes: PreparedSourceArtifactWrite[] = [];
-  for (const item of artifacts) {
-    let expectedSource: ObservationSourceEvidence;
-    let existing: NodeReleaseSourceEvidence | null;
-    try {
-      expectedSource = observationSourceEvidence(item.sourceRecord);
-      existing = await readNodeReleaseSourceArtifact(stateRoot, item.dedupeKey);
-    } catch {
-      return { status: 'conflict' };
-    }
-    if (!existing) {
-      writes.push({
-        dedupeKey: item.dedupeKey,
-        evidence: NodeReleaseSourceEvidenceSchema.parse({
-          status: 'available',
-          source: expectedSource,
-          acceptedProjectionDigest: digest(item.event),
-          provenance: 'captured',
-        }),
-      });
-      continue;
-    }
-    if (existing.source?.digest !== expectedSource.digest) {
-      return { status: 'conflict' };
-    }
-    if (existing.status === 'unproven') {
-      writes.push({
-        dedupeKey: item.dedupeKey,
-        evidence: NodeReleaseSourceEvidenceSchema.parse({
-          status: 'available',
-          source: expectedSource,
-          acceptedProjectionDigest: digest(item.event),
-          provenance: 'reconstructed',
-        }),
-      });
-    } else if (
-      !statableProjectionDigests(expectedSource.record).includes(
-        existing.acceptedProjectionDigest,
-      )
-    ) {
-      return { status: 'conflict' };
-    }
+  for (const write of prepared) {
+    if (write !== null) writes.push(write);
   }
   return { status: 'ok', writes };
 }
@@ -104,9 +150,31 @@ export async function persistPreparedSourceArtifacts(
   stateRoot: string,
   writes: readonly PreparedSourceArtifactWrite[],
 ): Promise<void> {
-  for (const item of writes) {
-    await writeNodeReleaseSourceArtifact(stateRoot, item.dedupeKey, item.evidence);
-  }
+  if (writes.length === 0) return;
+  await mkdirExactMode(path.join(stateRoot, 'source-evidence'), {
+    mode: 0o750,
+    recursive: true,
+  });
+  let nextIndex = 0;
+  const failure: { captured?: { reason: unknown } } = {};
+  const workerCount = Math.min(SOURCE_ARTIFACT_CONCURRENCY, writes.length);
+  await Promise.all(
+    Array.from({ length: workerCount }, async () => {
+      while (failure.captured === undefined && nextIndex < writes.length) {
+        const index = nextIndex;
+        nextIndex += 1;
+        const item = writes[index];
+        if (!item) return;
+        try {
+          await writeNodeReleaseSourceArtifact(stateRoot, item.dedupeKey, item.evidence);
+        } catch (reason) {
+          failure.captured ??= { reason };
+          return;
+        }
+      }
+    }),
+  );
+  if (failure.captured !== undefined) throw failure.captured.reason;
 }
 
 async function withRecoveryPlan<T>(

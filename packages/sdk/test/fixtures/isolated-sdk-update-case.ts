@@ -1,8 +1,20 @@
 import { expect } from 'bun:test';
-import { cp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { createHash, randomUUID } from 'node:crypto';
+import {
+  copyFile,
+  cp,
+  mkdir,
+  readFile,
+  rename,
+  rm,
+  stat,
+  writeFile,
+} from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import { requireProcess } from '../../../../test/fixtures/run-process.ts';
 import { loadSelf } from '../../src/accountability/inspect.ts';
+import { sha256Hex } from '../../src/canonical-json.ts';
 import { withCompilerSlot } from '../../src/compiler-admission.ts';
 import { compilerThreadArguments } from '../../src/compiler-threads.ts';
 import { inspectConsumerSdkDependencies } from '../../src/consumer-sdk-dependencies.ts';
@@ -16,6 +28,7 @@ import {
   DEVKIT_PACKAGE_NAME,
   type DevKitPackageName,
 } from '../../src/package-identity.ts';
+import { buildOnceUnderHold, publishByRename } from '../../src/process-hold.ts';
 import { applyPlanUnderTest } from './apply-plan.ts';
 import { mixedRuntimeProgram } from './mixed-runtime-program.ts';
 import { archivedQualifiedSuite } from './qualified-suite.ts';
@@ -24,6 +37,8 @@ import {
   prepareQualityConsumer,
 } from './quality-consumer-contract.ts';
 import { createTestOrigin, publishSuite } from './signed-origin.ts';
+
+const STITCHKIT_PATCH_HOLD_LIMIT_MS = 120_000;
 
 export async function packNextPatchStitchkit(
   root: string,
@@ -34,28 +49,82 @@ export async function packNextPatchStitchkit(
   const installedRoot = path.dirname(
     Bun.resolveSync('stitchkit/package.json', import.meta.dir),
   );
-  const staging = path.join(root, 'newer-stitchkit-src');
+  const manifestDigest = sha256Hex(
+    await readFile(path.join(installedRoot, 'package.json')),
+  );
+  const digest = createHash('sha256')
+    .update(
+      [
+        'stitchkit-patch',
+        installedVersion,
+        nextVersion,
+        manifestDigest,
+        Bun.version,
+      ].join('\0'),
+    )
+    .digest('hex')
+    .slice(0, 16);
+  const shared = path.join(
+    os.tmpdir(),
+    `devkit-stitchkit-patch-${process.getuid?.() ?? 'shared'}`,
+    digest,
+  );
+  const archiveName = `stitchkit-${nextVersion}.tgz`;
+  const cachedArchive = path.join(shared, archiveName);
+  await buildOnceUnderHold({
+    hold: `${shared}.hold`,
+    reuse: async () =>
+      // tolerates: a cached archive that is not published yet; false builds it once.
+      (await stat(cachedArchive).catch(() => null)) !== null,
+    build: async () => {
+      const preparing = `${shared}.preparing-${process.pid}-${randomUUID()}`;
+      const staging = path.join(preparing, 'src');
+      try {
+        await mkdir(preparing, { recursive: true });
+        await cp(installedRoot, staging, {
+          recursive: true,
+          filter: (entry) => path.basename(entry) !== 'node_modules',
+        });
+        const manifestPath = path.join(staging, 'package.json');
+        const manifest = JSON.parse(await readFile(manifestPath, 'utf8'));
+        manifest.version = nextVersion;
+        await writeFile(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
+        const packed = (
+          await requireProcess(
+            [
+              'bun',
+              'pm',
+              'pack',
+              '--destination',
+              preparing,
+              '--ignore-scripts',
+              '--quiet',
+            ],
+            staging,
+          )
+        ).trim();
+        const packedPath = path.isAbsolute(packed)
+          ? packed
+          : path.join(preparing, packed);
+        const expectedPath = path.join(preparing, archiveName);
+        if (packedPath !== expectedPath) await rename(packedPath, expectedPath);
+        await rm(staging, { recursive: true, force: true });
+        await publishByRename(preparing, shared);
+      } finally {
+        await rm(preparing, { recursive: true, force: true });
+      }
+    },
+    holdLimitMs: STITCHKIT_PATCH_HOLD_LIMIT_MS,
+    expired: (holder) =>
+      new Error(
+        `stitchkit-patch-hold-expired: ${shared}.hold is held by ${holder ?? 'a process that named no pid'} and ${shared} was never published`,
+      ),
+  });
   const destination = path.join(root, 'newer-stitchkit-pack');
   await mkdir(destination, { recursive: true });
-  await cp(installedRoot, staging, {
-    recursive: true,
-    filter: (entry) => path.basename(entry) !== 'node_modules',
-  });
-  const manifestPath = path.join(staging, 'package.json');
-  const manifest = JSON.parse(await readFile(manifestPath, 'utf8'));
-  manifest.version = nextVersion;
-  await writeFile(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
-  const packed = (
-    await requireProcess(
-      ['bun', 'pm', 'pack', '--destination', destination, '--ignore-scripts', '--quiet'],
-      staging,
-    )
-  ).trim();
-  await rm(staging, { recursive: true, force: true });
-  return {
-    version: nextVersion,
-    archivePath: path.isAbsolute(packed) ? packed : path.join(destination, packed),
-  };
+  const archivePath = path.join(destination, archiveName);
+  await copyFile(cachedArchive, archivePath);
+  return { version: nextVersion, archivePath };
 }
 
 export async function verifyMixedRootIsolatedUpdate(
@@ -63,39 +132,53 @@ export async function verifyMixedRootIsolatedUpdate(
   suiteRoot: string,
   linker: 'hoisted' | 'isolated',
 ): Promise<void> {
-  const qualified = await archivedQualifiedSuite(suiteRoot);
-  const origin = await createTestOrigin();
-  await publishSuite(origin, qualified.manifestPath);
   const consumerRoot = path.join(root, 'consumer');
-  await mkdir(path.join(consumerRoot, '.devkit'), { recursive: true });
-  await mkdir(path.join(consumerRoot, 'scripts/release'), { recursive: true });
-  for (const boundary of [consumerRoot, path.join(consumerRoot, 'scripts/release')])
-    await writeFile(
-      path.join(boundary, 'bunfig.toml'),
-      `[install]\nlinker="${linker}"\n`,
-    );
-  const application = {
-    name: 'mixed-root-app',
-    type: 'module',
-    private: true,
-    // The application chooses its own versions by declaring them, never by overriding the tool's.
-    dependencies: { stitchkit: '0.108.1', zod: '4.6.7', ky: '1.10.0' },
-    devDependencies: {
-      typescript: '7.0.2',
-      '@types/bun': '1.4.3',
-      '@biomejs/biome': '2.6.2',
-    },
-  };
-  await writeFile(path.join(consumerRoot, 'package.json'), JSON.stringify(application));
-  await writeFile(
-    path.join(consumerRoot, 'scripts/release/package.json'),
-    JSON.stringify({ name: 'standalone-release-tool', type: 'module', private: true }),
-  );
-  await writeFile(
-    path.join(consumerRoot, '.devkit/gate.json'),
-    JSON.stringify({ schemaVersion: 1, commands: ['bun --version'] }),
-  );
-  await requireProcess(['git', 'init', '-q'], consumerRoot);
+  const [qualified, origin] = await Promise.all([
+    archivedQualifiedSuite(suiteRoot),
+    createTestOrigin(),
+    (async () => {
+      await Promise.all([
+        mkdir(path.join(consumerRoot, '.devkit'), { recursive: true }),
+        mkdir(path.join(consumerRoot, 'scripts/release'), { recursive: true }),
+      ]);
+      const application = {
+        name: 'mixed-root-app',
+        type: 'module',
+        private: true,
+        // The application chooses its own versions by declaring them, never by overriding the tool's.
+        dependencies: { stitchkit: '0.108.1', zod: '4.6.7', ky: '1.10.0' },
+        devDependencies: {
+          typescript: '7.0.2',
+          '@types/bun': '1.4.3',
+          '@biomejs/biome': '2.6.2',
+        },
+      };
+      await Promise.all([
+        ...[consumerRoot, path.join(consumerRoot, 'scripts/release')].map((boundary) =>
+          writeFile(
+            path.join(boundary, 'bunfig.toml'),
+            `[install]\nlinker="${linker}"\n`,
+          ),
+        ),
+        writeFile(path.join(consumerRoot, 'package.json'), JSON.stringify(application)),
+        writeFile(
+          path.join(consumerRoot, 'scripts/release/package.json'),
+          JSON.stringify({
+            name: 'standalone-release-tool',
+            type: 'module',
+            private: true,
+          }),
+        ),
+        writeFile(
+          path.join(consumerRoot, '.devkit/gate.json'),
+          JSON.stringify({ schemaVersion: 1, commands: ['bun --version'] }),
+        ),
+        prepareQualityConsumer(consumerRoot),
+        requireProcess(['git', 'init', '-q'], consumerRoot),
+      ]);
+    })(),
+  ]);
+  await publishSuite(origin, qualified.manifestPath);
   const applicationPackages: DevKitPackageName[] = ['stitchdevkit'];
   const declaration: ConsumerInstallDeclaration = {
     schemaVersion: 1,
@@ -120,7 +203,6 @@ export async function verifyMixedRootIsolatedUpdate(
     declaration,
     binding: origin.binding,
   };
-  await prepareQualityConsumer(consumerRoot);
   const biomeBefore = await readFile(path.join(consumerRoot, 'biome.json'), 'utf8');
   const sharedFile = path.join(consumerRoot, 'config/biome-shared.jsonc');
   const sharedBefore = await readFile(sharedFile, 'utf8');
@@ -143,26 +225,33 @@ export async function verifyMixedRootIsolatedUpdate(
   const repeated = await createConsumerUpdatePlan(input);
   expect(await readFile(path.join(consumerRoot, 'biome.json'), 'utf8')).toBe(biomeBefore);
   expect((await applyPlanUnderTest(repeated)).mode).toBe('applied');
-  expect(await inspect()).toMatchObject({ status: 'passed', blocking: false });
-  expect(await Promise.all(untouched.map((file) => fileSha256(file)))).toEqual(before);
-  expect(
-    JSON.parse(await readFile(path.join(consumerRoot, 'package.json'), 'utf8'))
-      .dependencies.stitchkit,
-  ).toBe('0.108.1');
-  await mixedRuntimeProgram(root, consumerRoot);
-  for (const boundary of [consumerRoot, path.join(consumerRoot, 'scripts/release')]) {
-    await writeFile(
-      path.join(boundary, 'probe.ts'),
-      `
+  const probeBoundaries = [consumerRoot, path.join(consumerRoot, 'scripts/release')];
+  await Promise.all(
+    probeBoundaries.map((boundary) =>
+      writeFile(
+        path.join(boundary, 'probe.ts'),
+        `
 import assert from 'node:assert/strict';
 import {runFiniteCommand} from 'stitchdevkit';
 import {defineManagedApplicationRelease} from 'stitchdevkit/release';
 assert.equal(typeof runFiniteCommand,'function'); assert.equal(typeof defineManagedApplicationRelease,'function');
 console.log('standalone tool dependency graph verified');
 `,
-    );
-    await requireProcess(['bun', '--no-install', 'probe.ts'], boundary);
-  }
+      ),
+    ),
+  );
+  const [repeatedInspection, afterUntouched, manifestText] = await Promise.all([
+    inspect(),
+    Promise.all(untouched.map((file) => fileSha256(file))),
+    readFile(path.join(consumerRoot, 'package.json'), 'utf8'),
+    ...probeBoundaries.map((boundary) =>
+      requireProcess(['bun', '--no-install', 'probe.ts'], boundary),
+    ),
+  ]);
+  expect(repeatedInspection).toMatchObject({ status: 'passed', blocking: false });
+  expect(afterUntouched).toEqual(before);
+  expect(JSON.parse(manifestText).dependencies.stitchkit).toBe('0.108.1');
+  await mixedRuntimeProgram(root, consumerRoot);
   // Restore the previous policy files to exercise the controlled-file rollback of the update.
   const biomeFile = path.join(consumerRoot, 'biome.json');
   const biomeCurrent = await readFile(biomeFile, 'utf8');
@@ -196,11 +285,17 @@ console.log('standalone tool dependency graph verified');
   );
   await writeFile(biomeFile, biomeCurrent);
   await writeFile(sharedFile, sharedCurrent);
-  expect(await inspect()).toMatchObject({ status: 'passed', blocking: false });
-  await verifyMixedRootTypechecks(consumerRoot);
+  const typecheckProjects = await prepareMixedRootTypechecks(consumerRoot);
+  const [afterRollbackInspection] = await Promise.all([
+    inspect(),
+    runMixedRootTypechecks(consumerRoot, typecheckProjects),
+  ]);
+  expect(afterRollbackInspection).toMatchObject({ status: 'passed', blocking: false });
 }
 
-async function verifyMixedRootTypechecks(consumerRoot: string): Promise<void> {
+async function prepareMixedRootTypechecks(
+  consumerRoot: string,
+): Promise<{ checks: string; projects: string[] }> {
   await writeFile(
     path.join(consumerRoot, 'runtime-types.ts'),
     `import './quality-contract.ts';
@@ -250,15 +345,22 @@ bindReleasedApplication({id:'invalid'},{onError:()=>{}});
       );
       projects.push(name);
     }
+  return { checks, projects };
+}
+
+async function runMixedRootTypechecks(
+  consumerRoot: string,
+  prepared: { checks: string; projects: string[] },
+): Promise<void> {
   await Promise.all(
-    projects.map((name) =>
+    prepared.projects.map((name) =>
       withCompilerSlot(() =>
         requireProcess(
           [
             'bun',
             'node_modules/typescript/bin/tsc',
             '-p',
-            path.join(checks, name),
+            path.join(prepared.checks, name),
             ...compilerThreadArguments(),
           ],
           consumerRoot,

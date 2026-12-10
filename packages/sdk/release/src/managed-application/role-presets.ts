@@ -3,7 +3,10 @@ import { AbsolutePathSchema } from '../../../src/absolute-path.ts';
 import { isNextjsBinaryPath } from '../../../src/nextjs-runtime-policy.ts';
 import { normalizePosixPath } from '../../../src/posix-path.ts';
 import type { ReleaseProbe } from '../contract/adapters.ts';
-import { DeclaredBootProbeSchema } from '../contract/boot-probe.ts';
+import {
+  DeclaredBootProbeSchema,
+  HttpProbeHeadersSchema,
+} from '../contract/boot-probe.ts';
 import {
   CanonicalRelativePosixPathSchema,
   RelativePathSchema,
@@ -163,6 +166,7 @@ export const BunApiRoleInputSchema = z
     portEnvironmentName: EnvironmentNameSchema.default('PORT'),
     healthPath: HealthPathSchema.default('/health'),
     healthJson: HealthJsonSchema.optional(),
+    healthHeaders: HttpProbeHeadersSchema.optional(),
     readinessTimeoutMs: BootProbeTimeoutSchema.default(DEFAULT_BOOT_PROBE_TIMEOUT_MS),
     exclusive: ExclusiveResourceSchema.optional(),
     exclusiveResource: ExclusiveResourceSchema.shape.resource.optional(),
@@ -214,6 +218,7 @@ export function bunApiRole(
       path: parsed.healthPath,
       timeoutMs: parsed.readinessTimeoutMs,
       ...(parsed.healthJson !== undefined ? { json: parsed.healthJson } : {}),
+      ...(parsed.healthHeaders !== undefined ? { headers: parsed.healthHeaders } : {}),
     },
     packageRoot: parsed.packageRoot ?? dir,
     cwd: parsed.cwd ?? dir,
@@ -236,6 +241,7 @@ export const NextAppRoleInputSchema = z
     portEnvironmentName: EnvironmentNameSchema.default('PORT'),
     healthPath: HealthPathSchema.default('/api/health'),
     healthJson: HealthJsonSchema.optional(),
+    healthHeaders: HttpProbeHeadersSchema.optional(),
     readinessTimeoutMs: BootProbeTimeoutSchema.default(DEFAULT_BOOT_PROBE_TIMEOUT_MS),
     /** Use Next.js `output: 'standalone'` (`<dir>/.next/standalone/server.js`) instead of `next start`. */
     standalone: z.boolean().optional(),
@@ -302,6 +308,7 @@ export function nextAppRole(
       path: parsed.healthPath,
       timeoutMs: parsed.readinessTimeoutMs,
       ...(parsed.healthJson !== undefined ? { json: parsed.healthJson } : {}),
+      ...(parsed.healthHeaders !== undefined ? { headers: parsed.healthHeaders } : {}),
     },
     packageRoot: parsed.packageRoot ?? dir,
     cwd: parsed.cwd ?? dir,

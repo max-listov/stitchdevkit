@@ -20,6 +20,7 @@ import { formatReleaseResult } from '../src/release/result.ts';
 import { ReleaseTerminalResultSchema } from '../src/release/terminal-result.ts';
 import { kernelFileLockIsAvailable } from '../src/system/kernel-file-lock.ts';
 import { executeDeployTransport } from '../src/transports/transports.ts';
+import { bundledEngine } from './fixtures/loopback-engine.ts';
 import {
   createLoopbackDeployFixture,
   loopbackReleasePlan,
@@ -51,10 +52,10 @@ project.processSupervisor.activate = async (...args) => {
   const firstSha = await git(f.projectRoot, 'rev-parse', 'HEAD');
   const entry = path.join(f.root, 'deploy-cli.ts');
   const bundle = path.join(f.root, 'deploy-cli.js');
-  const sdk = Bun.resolveSync('stitchdevkit/release', import.meta.dir);
+  const sdk = await bundledEngine();
   await writeFile(
     entry,
-    `import { defineReleaseDeployConfig, runReleaseProjectCommand } from ${JSON.stringify(Bun.resolveSync('stitchdevkit/release', import.meta.dir))};
+    `import { defineReleaseDeployConfig, runReleaseProjectCommand } from ${JSON.stringify(sdk)};
 import { project } from ${JSON.stringify(path.join(f.projectRoot, 'scripts/project.ts'))};
 const releaseDeployConfig = defineReleaseDeployConfig({ ...${JSON.stringify(f.config)}, project, releaseTransition: { stateDirectory: "release-transitions" } });
 await runReleaseProjectCommand({ declaration: { releaseDeployConfig }, projectRoot: releaseDeployConfig.projectRoot, node: { targetRoot: ${JSON.stringify(f.nodeRoot)} }, args: ['deploy', ...Bun.argv.slice(2)] });
@@ -111,22 +112,23 @@ await runReleaseProjectCommand({ declaration: { releaseDeployConfig }, projectRo
     deployed.invocationId ?? '',
     '--local',
   ];
-  const terminal = ReleaseTerminalResultSchema.parse(
-    JSON.parse((await cli([...args, '--json'])).stdout),
-  );
+  const [jsonResult, textResult, invalidResult] = await Promise.all([
+    cli([...args, '--json']),
+    cli(args),
+    runProcess(
+      [process.execPath, bundle, ...args, '--result-file', resultFile],
+      f.projectRoot,
+      { environmentWith, exact: true },
+    ),
+  ]);
+  const terminal = ReleaseTerminalResultSchema.parse(JSON.parse(jsonResult.stdout));
   expect(terminal.association).toBe('receipt-bound');
   if (terminal.status !== 'verified')
     throw new Error('Expected verified terminal result');
   expect(terminal.verification.operations).toEqual(deployed.verificationOperations);
-  expect((await cli(args)).stdout).toContain('Original operator outcome is retained');
-  expect(await readFile(resultFile, 'utf8')).toBe(originalResult);
-  const { exitCode: invalidCode, stderr: invalidStderr } = await runProcess(
-    [process.execPath, bundle, ...args, '--result-file', resultFile],
-    f.projectRoot,
-    { environmentWith, exact: true },
-  );
-  expect(invalidCode).toBe(1);
-  expect(invalidStderr).toContain('Usage: deploy result');
+  expect(textResult.stdout).toContain('Original operator outcome is retained');
+  expect(invalidResult.exitCode).toBe(1);
+  expect(invalidResult.stderr).toContain('Usage: deploy result');
   expect(await readFile(resultFile, 'utf8')).toBe(originalResult);
 
   // A second real release leaves the first runner available for native rollback.

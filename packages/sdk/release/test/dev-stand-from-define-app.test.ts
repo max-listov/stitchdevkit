@@ -254,4 +254,384 @@ describe('devkit-dev directly from devkit.config.ts (defineApp)', () => {
       }),
     ).rejects.toThrow('dev-stand-executable-unsafe');
   }, 60_000);
+
+  test('skips recursive root scripts.dev invoking devkit dev for single-package defineApp roles and refuses explicit recursion', async () => {
+    const repo = await tempRoot('dev-stand-single-pkg-');
+    await mkdir(path.join(repo, 'src'), { recursive: true });
+    await mkdir(path.join(repo, 'node_modules'), { recursive: true });
+    await symlink(devkitPackageRoot, path.join(repo, 'node_modules/stitchdevkit'));
+    await writeFile(
+      path.join(repo, 'package.json'),
+      JSON.stringify({
+        name: 'single-pkg',
+        private: true,
+        scripts: {
+          dev: 'devkit dev up',
+          check: 'true',
+          test: 'true',
+          build: 'true',
+        },
+      }),
+    );
+    await writeFile(path.join(repo, 'src/bot.ts'), 'export {};\n');
+    await writeFile(
+      path.join(repo, 'devkit.config.ts'),
+      [
+        `import { bunWorker, defineApp, nextApp } from ${JSON.stringify(APP_INDEX)};`,
+        'export default defineApp({',
+        "  id: 'single-pkg',",
+        '  roles: {',
+        "    bot: bunWorker({ dir: '.', entry: 'dist/bot.js' }),",
+        "    web: nextApp({ dir: '.' }),",
+        '  },',
+        '});',
+        '',
+      ].join('\n'),
+    );
+    const stateRoot = await tempRoot('dev-stand-single-state-');
+    const policyDir = await tempRoot('dev-stand-single-policy-');
+    const bunPath = await realpath(process.execPath);
+
+    const loaded = await loadDevStandDeclaration({
+      cwd: repo,
+      bunPath,
+      policyDir,
+      stateRoot,
+      persistReservations: false,
+      skipDevkitCheck: true,
+    });
+    const botRole = loaded.declaration.roles.find((role) => role.id === 'bot');
+    const webRole = loaded.declaration.roles.find((role) => role.id === 'web');
+    expect(botRole?.command).toEqual({
+      executable: 'bun',
+      args: ['--watch', 'src/bot.ts'],
+    });
+    expect(webRole?.command).toEqual({
+      executable: 'bun',
+      args: ['x', '--no-install', 'next', 'dev'],
+    });
+
+    /* Negative control: explicit dev.command pointing at a recursive devkit dev script is refused. */
+    await writeFile(
+      path.join(repo, 'devkit.config.ts'),
+      [
+        `import { bunWorker, defineApp } from ${JSON.stringify(APP_INDEX)};`,
+        'export default defineApp({',
+        "  id: 'single-pkg',",
+        "  roles: { bot: bunWorker({ dir: '.', entry: 'dist/bot.js', dev: { command: 'dev' } }) },",
+        '});',
+        '',
+      ].join('\n'),
+    );
+    await expect(
+      loadDevStandDeclaration({
+        cwd: repo,
+        bunPath,
+        policyDir,
+        stateRoot,
+        persistReservations: false,
+        skipDevkitCheck: true,
+      }),
+    ).rejects.toThrow('dev-stand-declaration-invalid');
+  }, 60_000);
+
+  test('uses custom portEnvironmentName, honors fixed passport or dev.port, merges role.env + dev.environment and keeps single-role unit names', async () => {
+    const repo = await createAppRepo(
+      [
+        `import { bunApi, bunWorker, defineApp, nextApp } from ${JSON.stringify(APP_INDEX)};`,
+        'export default defineApp({',
+        "  id: 'custom-dev',",
+        '  roles: {',
+        '    api: bunApi({',
+        "      dir: 'apps/api',",
+        "      portEnvironmentName: 'API_PORT',",
+        "      health: '/healthz',",
+        "      env: { SHARED: 'role-api', ROLE_ONLY: 'yes' },",
+        "      dev: { memoryMb: 512, environment: { SHARED: 'dev-api', DEV_ONLY: '1' } },",
+        '    }),',
+        '    web: nextApp({',
+        "      dir: 'apps/web',",
+        "      portEnvironmentName: 'WEB_PORT',",
+        "      env: { INTERNAL_API_URL: 'http://127.0.0.1:4123' },",
+        "      dev: { memoryMb: 1024, after: ['api'] },",
+        '    }),',
+        '    worker: bunWorker({',
+        "      dir: 'apps/worker',",
+        "      entry: 'apps/worker/dist/jobs.js',",
+        "      env: { QUEUE_MODE: 'prod-default' },",
+        "      dev: { environment: { QUEUE_MODE: 'dev-override' } },",
+        '    }),',
+        '  },',
+        "  env: { plain: { SHARED: 'app-plain', APP_FLAG: 'true' } },",
+        '});',
+        '',
+      ].join('\n'),
+    );
+    await writeFile(
+      path.join(repo, '.passport.json'),
+      JSON.stringify({
+        schemaVersion: 1,
+        identity: { project: 'custom-dev', repositoryId: 'example/custom-dev' },
+        domain: {
+          sites: [
+            {
+              domain: 'dev.api.example.com',
+              environment: 'development',
+              target: 'api',
+              port: 4123,
+            },
+            {
+              domain: 'api.example.com',
+              environment: 'production',
+              target: 'api',
+              port: 5000,
+            },
+            {
+              domain: 'web.example.com',
+              environment: 'production',
+              target: 'web',
+              port: 5001,
+            },
+          ],
+        },
+      }),
+    );
+
+    const stateRoot = await tempRoot('dev-stand-custom-state-');
+    const policyDir = await tempRoot('dev-stand-custom-policy-');
+    const unitDir = await tempRoot('dev-stand-custom-units-');
+    const bunPath = await realpath(process.execPath);
+
+    const loaded = await loadDevStandDeclaration({
+      cwd: repo,
+      bunPath,
+      policyDir,
+      stateRoot,
+      persistReservations: true,
+      skipDevkitCheck: true,
+    });
+    expect(loaded.issuedPorts?.api).toBe(4123);
+    expect(typeof loaded.issuedPorts?.web).toBe('number');
+    expect(loaded.issuedPorts?.web).not.toBe(5001);
+
+    const apiRole = loaded.declaration.roles.find((role) => role.id === 'api');
+    const webRole = loaded.declaration.roles.find((role) => role.id === 'web');
+    const workerRole = loaded.declaration.roles.find((role) => role.id === 'worker');
+
+    expect(apiRole?.environment).toEqual({
+      APP_FLAG: 'true',
+      SHARED: 'dev-api',
+      ROLE_ONLY: 'yes',
+      DEV_ONLY: '1',
+      API_PORT: '4123',
+    });
+    expect(apiRole?.environment?.PORT).toBeUndefined();
+    expect(apiRole?.readiness?.url).toBe('http://127.0.0.1:4123/healthz');
+
+    expect(webRole?.environment).toEqual({
+      APP_FLAG: 'true',
+      SHARED: 'app-plain',
+      INTERNAL_API_URL: 'http://127.0.0.1:4123',
+      WEB_PORT: String(loaded.issuedPorts?.web),
+    });
+    expect(webRole?.environment?.PORT).toBeUndefined();
+    expect(webRole?.readiness?.url).toBe(`http://127.0.0.1:${loaded.issuedPorts?.web}/`);
+
+    expect(workerRole?.environment).toEqual({
+      APP_FLAG: 'true',
+      SHARED: 'app-plain',
+      QUEUE_MODE: 'dev-override',
+    });
+
+    /* Only dynamic web role created a reservation, under its custom WEB_PORT variable. */
+    const registry = await readDeploymentReservations(stateRoot);
+    expect(registry.reservations.map((entry) => entry.variable)).toEqual(['WEB_PORT']);
+
+    /* Explicit role.dev.port overrides .passport.json development port. */
+    await writeFile(
+      path.join(repo, 'devkit.config.ts'),
+      [
+        `import { bunApi, defineApp, nextApp } from ${JSON.stringify(APP_INDEX)};`,
+        'export default defineApp({',
+        "  id: 'custom-dev',",
+        '  roles: {',
+        "    api: bunApi({ dir: 'apps/api', portEnvironmentName: 'API_PORT', dev: { port: 4999 } }),",
+        "    web: nextApp({ dir: 'apps/web', portEnvironmentName: 'WEB_PORT', dev: { port: 3999 } }),",
+        '  },',
+        '});',
+        '',
+      ].join('\n'),
+    );
+    const overridden = await loadDevStandDeclaration({
+      cwd: repo,
+      bunPath,
+      policyDir,
+      stateRoot: await tempRoot('dev-stand-override-state-'),
+      persistReservations: false,
+      skipDevkitCheck: true,
+    });
+    expect(overridden.issuedPorts).toEqual({ api: 4999, web: 3999 });
+    expect(
+      overridden.declaration.roles.find((role) => role.id === 'api')?.environment,
+    ).toEqual({ API_PORT: '4999' });
+
+    /* Negative control 1: two roles colliding on the same fixed DEV port are refused. */
+    await writeFile(
+      path.join(repo, 'devkit.config.ts'),
+      [
+        `import { bunApi, defineApp, nextApp } from ${JSON.stringify(APP_INDEX)};`,
+        'export default defineApp({',
+        "  id: 'custom-dev',",
+        '  roles: {',
+        "    api: bunApi({ dir: 'apps/api', dev: { port: 4999 } }),",
+        "    web: nextApp({ dir: 'apps/web', dev: { port: 4999 } }),",
+        '  },',
+        '});',
+        '',
+      ].join('\n'),
+    );
+    await expect(
+      loadDevStandDeclaration({
+        cwd: repo,
+        bunPath,
+        policyDir,
+        stateRoot: await tempRoot('dev-stand-collide-state-'),
+        persistReservations: false,
+        skipDevkitCheck: true,
+      }),
+    ).rejects.toThrow('dev-stand-declaration-invalid');
+
+    /* Negative control 2: non-listening role with dev.port is refused. */
+    await writeFile(
+      path.join(repo, 'devkit.config.ts'),
+      [
+        `import { bunWorker, defineApp } from ${JSON.stringify(APP_INDEX)};`,
+        'export default defineApp({',
+        "  id: 'custom-dev',",
+        "  roles: { worker: bunWorker({ dir: 'apps/worker', dev: { port: 4999 } }) },",
+        '});',
+        '',
+      ].join('\n'),
+    );
+    await expect(
+      loadDevStandDeclaration({
+        cwd: repo,
+        bunPath,
+        policyDir,
+        stateRoot: await tempRoot('dev-stand-nonlisten-state-'),
+        persistReservations: false,
+        skipDevkitCheck: true,
+      }),
+    ).rejects.toThrow();
+
+    /* Negative control 3: conflicting development ports in .passport.json for the same role fail closed. */
+    await writeFile(
+      path.join(repo, '.passport.json'),
+      JSON.stringify({
+        schemaVersion: 1,
+        identity: { project: 'custom-dev', repositoryId: 'example/custom-dev' },
+        domain: {
+          sites: [
+            {
+              domain: 'dev-a.api.example.com',
+              environment: 'development',
+              target: 'api',
+              port: 4100,
+            },
+            {
+              domain: 'dev-b.api.example.com',
+              environment: 'development',
+              target: 'api',
+              port: 4200,
+            },
+          ],
+        },
+      }),
+    );
+    await writeFile(
+      path.join(repo, 'devkit.config.ts'),
+      [
+        `import { bunApi, defineApp } from ${JSON.stringify(APP_INDEX)};`,
+        'export default defineApp({',
+        "  id: 'custom-dev',",
+        "  roles: { api: bunApi({ dir: 'apps/api', portEnvironmentName: 'API_PORT' }) },",
+        '});',
+        '',
+      ].join('\n'),
+    );
+    await expect(
+      loadDevStandDeclaration({
+        cwd: repo,
+        bunPath,
+        policyDir,
+        stateRoot: await tempRoot('dev-stand-conflict-passport-state-'),
+        persistReservations: false,
+        skipDevkitCheck: true,
+      }),
+    ).rejects.toThrow('conflicting development ports');
+
+    /* Two roles sharing the same custom portEnvironmentName reserve target-scoped variables. */
+    await writeFile(
+      path.join(repo, '.passport.json'),
+      JSON.stringify({
+        schemaVersion: 1,
+        identity: { project: 'custom-dev', repositoryId: 'example/custom-dev' },
+      }),
+    );
+    await writeFile(
+      path.join(repo, 'devkit.config.ts'),
+      [
+        `import { bunApi, defineApp, nextApp } from ${JSON.stringify(APP_INDEX)};`,
+        'export default defineApp({',
+        "  id: 'shared-custom-port',",
+        '  roles: {',
+        "    api: bunApi({ dir: 'apps/api', portEnvironmentName: 'SERVICE_PORT' }),",
+        "    web: nextApp({ dir: 'apps/web', portEnvironmentName: 'SERVICE_PORT' }),",
+        '  },',
+        '});',
+        '',
+      ].join('\n'),
+    );
+    const sharedPortState = await tempRoot('dev-stand-shared-custom-port-state-');
+    await loadDevStandDeclaration({
+      cwd: repo,
+      bunPath,
+      policyDir,
+      stateRoot: sharedPortState,
+      persistReservations: true,
+      skipDevkitCheck: true,
+    });
+    const sharedRegistry = await readDeploymentReservations(sharedPortState);
+    expect(sharedRegistry.reservations.map((entry) => entry.variable)).toEqual([
+      'api:SERVICE_PORT',
+      'web:SERVICE_PORT',
+    ]);
+
+    /* Single-role app identity uses `<app>-dev.service` rather than duplicating `<app>-<app>-dev.service`. */
+    await writeFile(
+      path.join(repo, 'devkit.config.ts'),
+      [
+        `import { defineApp, telegramBot } from ${JSON.stringify(APP_INDEX)};`,
+        'export default defineApp({',
+        "  id: 'echo-bot',",
+        "  roles: { 'echo-bot': telegramBot({ dir: 'apps/worker', apiRoot: 'https://api.telegram.org' }) },",
+        '});',
+        '',
+      ].join('\n'),
+    );
+    const singleLoaded = await loadDevStandDeclaration({
+      cwd: repo,
+      bunPath,
+      policyDir,
+      stateRoot: await tempRoot('dev-stand-single-id-state-'),
+      persistReservations: false,
+      skipDevkitCheck: true,
+    });
+    expect(singleLoaded.declaration.roles[0]?.unit).toBe('echo-bot-dev.service');
+
+    /* Suppress unused variable warning while ensuring unitDir fixture stays exercised. */
+    expect(
+      makeFakeDriver({ policyDir, stateRoot, systemdUnitDir: unitDir }),
+    ).toBeDefined();
+  }, 60_000);
 });

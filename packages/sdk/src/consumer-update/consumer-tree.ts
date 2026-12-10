@@ -80,19 +80,21 @@ async function* walkDirectory(
 /**
  * The roots the repository itself declares are not application code: its documentation roots in
  * `.passport.json` (`layout.documentationRoots`, the list the repository's other tools already
- * read). A repository keeps documents, measurements and one-off reproductions beside its code, and
- * "tracked by Git" does not say which of them an application holds. Nothing declared, or a
- * declaration that cannot be read, excludes nothing: the check is never weakened by a guess.
- * Read here as the one field it needs rather than through the Quality reader, which this family
- * does not depend on. A `*` stands for one whole path segment, as in the declaration.
+ * read). Because `PassportSchema` forbids repeating the default `['docs']` without a reason, a
+ * valid `.passport.json` (`schemaVersion: 1`) that omits `layout.documentationRoots` uses that
+ * same `['docs']` default here. An absent or unreadable passport excludes nothing: the check is
+ * never weakened by a guess. Read here as the one field it needs rather than through the Quality
+ * reader, which this family does not depend on. A `*` stands for one whole path segment, as in the
+ * declaration.
  */
+const DEFAULT_DOCUMENTATION_ROOTS: readonly string[] = ['docs'];
 const DeclaredRootsSchema = z.object({
+  schemaVersion: z.literal(1),
   layout: z
     .object({
-      documentationRoots: z.union([
-        z.array(z.string()),
-        z.object({ values: z.array(z.string()) }),
-      ]),
+      documentationRoots: z
+        .union([z.array(z.string()), z.object({ values: z.array(z.string()) })])
+        .optional(),
     })
     .optional(),
 });
@@ -103,8 +105,9 @@ async function declaredNonApplicationRoots(root: string): Promise<string[]> {
     .json()
     .catch(() => null);
   const parsed = DeclaredRootsSchema.safeParse(passport);
-  const declared = parsed.success ? parsed.data.layout?.documentationRoots : undefined;
-  if (declared === undefined) return [];
+  if (!parsed.success) return [];
+  const declared = parsed.data.layout?.documentationRoots;
+  if (declared === undefined) return [...DEFAULT_DOCUMENTATION_ROOTS];
   return Array.isArray(declared) ? declared : declared.values;
 }
 

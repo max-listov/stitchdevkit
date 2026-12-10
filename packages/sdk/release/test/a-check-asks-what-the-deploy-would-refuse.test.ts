@@ -5,7 +5,10 @@ import { git } from '../../../../test/fixtures/git.ts';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { createCommandMigrationAdapter } from '../src/adapters/command-migrations.ts';
 import { defineReleaseDeployConfig } from '../src/contract/deploy-config.ts';
-import { ProductionRuntimeManifestDeclarationSchema } from '../src/contract/runtime-manifest.ts';
+import {
+  normalizeDeclaredRuntimeManifest,
+  ProductionRuntimeManifestDeclarationSchema,
+} from '../src/contract/runtime-manifest.ts';
 import { runPreDeployChecks } from '../src/runner/pre-deploy-check.ts';
 import { boundReleaseProject } from './fixtures/bound-release-project.ts';
 import { portableProject } from './fixtures/portable-project.ts';
@@ -212,28 +215,31 @@ test('a runtime-manifest project without productRelease warns unless productRele
       },
     }),
   );
-  const runtimeManifest = ProductionRuntimeManifestDeclarationSchema.parse({
-    policy: {
-      mode: 'production',
-      dev: false,
-      watch: false,
-      hmr: false,
-      build: false,
-      typecheck: false,
-    },
-    targets: [
-      {
-        kind: 'systemd',
-        id: 'api',
-        unit: 'example-api.service',
-        lifecycle: 'continuous',
-        criticality: 'critical',
-        probes: [],
-        resourceBudget: { memoryMb: 128, cpuPercent: 50 },
+  const runtimeManifest = normalizeDeclaredRuntimeManifest(
+    ProductionRuntimeManifestDeclarationSchema.parse({
+      policy: {
+        mode: 'production',
+        dev: false,
+        watch: false,
+        hmr: false,
+        build: false,
+        typecheck: false,
       },
-    ],
-    routes: [],
-  });
+      targets: [
+        {
+          kind: 'systemd',
+          id: 'api',
+          unit: 'example-api.service',
+          lifecycle: 'continuous',
+          criticality: 'critical',
+          probes: [],
+          resourceBudget: { memoryMb: 128, cpuPercent: 50 },
+        },
+      ],
+      routes: [],
+    }),
+    base.project.id,
+  );
   const quietProcesses = base.project.processes.map((proc) => ({
     ...proc,
     stopTimeoutMs: 100_000,

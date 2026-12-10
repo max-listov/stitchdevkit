@@ -16,7 +16,12 @@ import {
   trafficSwitchReleaseArtifacts,
   verifyPublicReleaseDirectory,
 } from '../publication-guard.ts';
-import { DEV_RESTORE_COMMAND, nodeUpdatePlan, readNodeHold } from './node-hold.ts';
+import {
+  DEV_RESTORE_COMMAND,
+  nodeUpdatePlan,
+  readNodeHold,
+  resolveHostDevkit,
+} from './node-hold.ts';
 
 /**
  * The stages of a DevKit release that are DevKit's own, not the publication primitive's: the
@@ -225,7 +230,14 @@ export async function nodeUpdateStage(
       `release-node-update-invalid-retry: delayMs must be a finite number >= 0 (got ${delayMs})`,
     );
   }
-  const hold = await readNodeHold(context.commands);
+  const hostDevkit = await resolveHostDevkit(context.commands);
+  if (hostDevkit === null) {
+    context.say(
+      '✓ node-update: no devkit is installed on this machine, nothing to update',
+    );
+    return;
+  }
+  const hold = await readNodeHold(context.commands, hostDevkit);
   if (hold === null) {
     context.say(
       '✓ node-update: no devkit is installed on this machine, nothing to update',
@@ -243,11 +255,11 @@ export async function nodeUpdateStage(
       );
   }
   for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
-    const exitCode = await context.commands.terminal(['devkit', 'update']);
+    const exitCode = await context.commands.terminal([hostDevkit, 'update']);
     if (exitCode !== 0)
       throw new Error(`release-node-update-failed: devkit update exited ${exitCode}`);
     const status = NodeStatusSchema.parse(
-      JSON.parse(await releaseAnswer(context, ['devkit', 'status', '--json'])),
+      JSON.parse(await releaseAnswer(context, [hostDevkit, 'status', '--json'])),
     );
     if (
       status.installedVersion === context.version &&

@@ -321,6 +321,19 @@ export interface SystemdManagedBootBinding {
   probe: DeclaredBootProbe | { url: string; timeoutMs: number };
 }
 
+/** Input form of `SystemdManagedBootBinding` where `group` may be omitted and defaults to `user`. */
+export type SystemdManagedBootBindingInput = Omit<SystemdManagedBootBinding, 'group'> & {
+  /** OS group the unit runs under; defaults to `user` when omitted. */
+  group?: string;
+};
+
+/** Input form of a systemd process binding accepted by `SystemdSupervisorConfig['processes']`. */
+export interface SystemdProcessBindingInput {
+  unit: string;
+  /** Opt-in ownership of the installed revision-bound unit. */
+  boot?: SystemdManagedBootBindingInput;
+}
+
 export interface SystemdRuntimeProcessBinding {
   unit: string;
   /** Opt-in ownership of the installed revision-bound unit. */

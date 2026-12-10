@@ -68,11 +68,12 @@ async function tsconfigChain(file: string, seen = new Set<string>()): Promise<st
 
 /**
  * `package.json` `version` never alters emitted `.js` or `.d.ts` bytes (TypeScript widens JSON
- * `version` to `string`), whereas synthetic-version canary and release-pack tests change only
- * `version` and formatting. Hashing the manifest canonically without `version` lets them reuse
- * the run's compiled library emit while still invalidating on any other manifest change.
+ * `version` to `string`) or bundled helpers (the packed updater imports `../../package.json`
+ * externally), whereas synthetic-version canary and release-pack tests change only `version` and
+ * formatting. Hashing the manifest canonically without `version` lets both the emit cache and the
+ * prepared cache reuse one build while still invalidating on any other manifest change.
  */
-async function packageManifestEmitKey(
+export async function packageManifestVersionlessDigest(
   filePath: string,
   fallbackDigest: string,
 ): Promise<string> {
@@ -121,7 +122,7 @@ export async function libraryEmitInputs(input: {
     part(
       `staged:${file}`,
       file === 'package.json'
-        ? await packageManifestEmitKey(path.join(input.staged, file), digest)
+        ? await packageManifestVersionlessDigest(path.join(input.staged, file), digest)
         : digest,
     );
   return { key: hash.digest('hex'), before };

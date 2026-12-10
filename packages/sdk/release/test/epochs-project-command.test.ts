@@ -3,6 +3,7 @@ import type { z } from 'zod';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import type { EpochsDeclarationSchema } from '../src/epochs/baseline-contract.ts';
 import { runReleaseProjectCommand } from '../src/release/project-command.ts';
+import { releaseCommandHalf } from '../src/release/project-command-half.ts';
 import { createEpochProject } from './epochs-project-fixture.ts';
 import {
   type BoundManagedApplicationReleaseInput,
@@ -112,5 +113,60 @@ describe('the epoch command of a managed application runner', () => {
         project: { ...releaseInput.project, epochs: { probe: '../outside.ts' } },
       }),
     ).toThrow('inside its configured root');
+  });
+
+  test('repository-local epoch subcommands (due, init) run offline without node deployment-facts while host-reading subcommands stay on release-machine', async () => {
+    const declaration = { managedApplicationRelease };
+    expect(releaseCommandHalf(['epoch', 'due', '--json'], declaration, 'usage')).toBe(
+      'repository',
+    );
+    expect(releaseCommandHalf(['epoch', '--json', 'due'], declaration, 'usage')).toBe(
+      'repository',
+    );
+    expect(releaseCommandHalf(['epoch', 'init'], declaration, 'usage')).toBe(
+      'repository',
+    );
+    for (const hostSubcommand of ['status', 'check', 'context', 'open']) {
+      expect(releaseCommandHalf(['epoch', hostSubcommand], declaration, 'usage')).toBe(
+        'release-machine',
+      );
+    }
+
+    const project = await createEpochProject({ journals: ['2026-09-24-production.md'] });
+    const lines: string[] = [];
+    /* Deliberately supply no deployment binding and a poisoned node reader that fails if contacted. */
+    await runReleaseProjectCommand({
+      declaration,
+      projectRoot: project.root,
+      node: {
+        askNode: async () => {
+          throw new Error(
+            'unexpected SSH / deployment-facts read during offline epoch command',
+          );
+        },
+      },
+      args: ['epoch', 'due', '--json'],
+      write: (line) => lines.push(line),
+    });
+    expect(process.exitCode).toBe(10);
+    const duePayload = JSON.parse(lines.join('\n'));
+    expect(duePayload.epochId).toBe('production/2026-09-24');
+    expect(duePayload.due).toBe(true);
+
+    const freshRoot = await tempRoot('epochs-offline-init-');
+    const initLines: string[] = [];
+    await runReleaseProjectCommand({
+      declaration,
+      projectRoot: freshRoot,
+      node: {
+        askNode: async () => {
+          throw new Error('unexpected SSH / deployment-facts read during epoch init');
+        },
+      },
+      args: ['epoch', 'init'],
+      write: (line) => initLines.push(line),
+    });
+    expect(process.exitCode).toBe(0);
+    expect(initLines.join('\n')).toContain('docs/epochs/README.md');
   });
 });

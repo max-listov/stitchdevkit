@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
 import { ProjectPresentationSchema } from '../../../quality/src/passport-presentation-schema.ts';
+import { CodedError } from '../../../src/coded-error.ts';
 import {
   NotApplicableReasonSchema,
   type PlacementNotApplicable,
@@ -162,6 +163,166 @@ function issueLocation(written: unknown, path: readonly PropertyKey[]): string {
 export function readReleasePlacements(releaseRoot: string): DeclaredPlacement[] {
   const file = path.join(releaseRoot, RELEASE_PASSPORT_FILE);
   return placementsFromPassport(readReleasePassportJson(file), file);
+}
+
+export interface PassportSiteFilter {
+  environment?: string | undefined;
+  target?: string | undefined;
+  /**
+   * Exclude `www.<apex>` redirect aliases when `<apex>` is declared for the same
+   * `(environment, target)` pair. Defaults to `true`.
+   */
+  canonicalOnly?: boolean | undefined;
+}
+
+export interface PassportSiteTargetFilter {
+  environment: string;
+  target: string;
+}
+
+const EMBEDDED_PASSPORT_LABEL = '<embedded .passport.json>';
+
+/**
+ * Either a repository/release directory path containing `.passport.json` on disk, or an already
+ * loaded passport JSON object (for example, statically imported so `Bun.build` inlines it into a
+ * standalone bundle that executes on a remote node without `.passport.json` on disk).
+ */
+export type PassportSiteSource = string | Readonly<Record<string, unknown>>;
+
+function passportSiteSourceLabel(source: PassportSiteSource): string {
+  return typeof source === 'string'
+    ? path.join(source, RELEASE_PASSPORT_FILE)
+    : EMBEDDED_PASSPORT_LABEL;
+}
+
+function resolvePassportSitePlacements(source: PassportSiteSource): {
+  readonly label: string;
+  readonly placements: DeclaredPlacement[];
+} {
+  if (typeof source === 'string') {
+    return {
+      label: path.join(source, RELEASE_PASSPORT_FILE),
+      placements: readReleasePlacements(source),
+    };
+  }
+  return {
+    label: EMBEDDED_PASSPORT_LABEL,
+    placements: placementsFromPassport(source, EMBEDDED_PASSPORT_LABEL),
+  };
+}
+
+export function filterCanonicalPlacements<
+  T extends { domain: string; environment: string; target: string },
+>(placements: readonly T[]): T[] {
+  const byTarget = new Map<string, Set<string>>();
+  for (const placement of placements) {
+    const key = `${placement.environment}\0${placement.target}`;
+    let domains = byTarget.get(key);
+    if (!domains) {
+      domains = new Set();
+      byTarget.set(key, domains);
+    }
+    domains.add(placement.domain.toLowerCase());
+  }
+  return placements.filter((placement) => {
+    const lower = placement.domain.toLowerCase();
+    if (!lower.startsWith('www.')) return true;
+    const apex = lower.slice(4);
+    if (apex.length === 0) return true;
+    const key = `${placement.environment}\0${placement.target}`;
+    return !byTarget.get(key)?.has(apex);
+  });
+}
+
+/**
+ * Read placed site domains from `.passport.json` on disk or an embedded passport object,
+ * optionally filtering by `environment` and `target`.
+ *
+ * When `canonicalOnly` is true (the default), a `www.<apex>` redirect alias is excluded whenever
+ * `<apex>` is placed on the same `(environment, target)` pair.
+ */
+export function passportSiteDomains(
+  source: PassportSiteSource,
+  filter?: PassportSiteFilter,
+): string[] {
+  const matched = resolvePassportSitePlacements(source).placements.filter(
+    (placement) =>
+      (filter?.environment === undefined ||
+        placement.environment === filter.environment) &&
+      (filter?.target === undefined || placement.target === filter.target),
+  );
+  const canonicalOnly = filter?.canonicalOnly ?? true;
+  const kept = canonicalOnly ? filterCanonicalPlacements(matched) : matched;
+  return [...new Set(kept.map((placement) => placement.domain))].sort();
+}
+
+/**
+ * Return the single canonical site domain placed for `(environment, target)` in `.passport.json`
+ * or an embedded passport object. Throws a `CodedError` when zero or multiple canonical domains
+ * match.
+ */
+export function requirePassportSiteDomain(
+  source: PassportSiteSource,
+  filter: PassportSiteTargetFilter,
+): string {
+  const domains = passportSiteDomains(source, {
+    environment: filter.environment,
+    target: filter.target,
+    canonicalOnly: true,
+  });
+  const label = passportSiteSourceLabel(source);
+  const [domain] = domains;
+  if (domain === undefined) {
+    throw new CodedError(
+      'passport-site-domain-missing',
+      `passport-site-domain-missing: ${label} declares no site for environment "${filter.environment}" and target "${filter.target}"`,
+    );
+  }
+  if (domains.length > 1) {
+    throw new CodedError(
+      'passport-site-domain-ambiguous',
+      `passport-site-domain-ambiguous: ${label} declares multiple canonical sites for environment "${filter.environment}" and target "${filter.target}": ${domains.join(', ')}`,
+    );
+  }
+  return domain;
+}
+
+/**
+ * Return the single canonical site port placed for `(environment, target)` in `.passport.json`
+ * or an embedded passport object. Throws a `CodedError` when zero or multiple distinct ports
+ * match.
+ */
+export function requirePassportSitePort(
+  source: PassportSiteSource,
+  filter: PassportSiteTargetFilter,
+): number {
+  const { label, placements } = resolvePassportSitePlacements(source);
+  const matched = placements.filter(
+    (placement) =>
+      placement.environment === filter.environment && placement.target === filter.target,
+  );
+  const canonical = filterCanonicalPlacements(matched);
+  const ports = [
+    ...new Set(
+      canonical
+        .map((placement) => placement.servedPort)
+        .filter((port): port is number => port !== null),
+    ),
+  ].sort((left, right) => left - right);
+  const [port] = ports;
+  if (port === undefined) {
+    throw new CodedError(
+      'passport-site-port-missing',
+      `passport-site-port-missing: ${label} declares no site port for environment "${filter.environment}" and target "${filter.target}"`,
+    );
+  }
+  if (ports.length > 1) {
+    throw new CodedError(
+      'passport-site-port-ambiguous',
+      `passport-site-port-ambiguous: ${label} declares multiple site ports for environment "${filter.environment}" and target "${filter.target}": ${ports.join(', ')}`,
+    );
+  }
+  return port;
 }
 
 /**

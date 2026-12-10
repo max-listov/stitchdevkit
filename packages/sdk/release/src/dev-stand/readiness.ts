@@ -45,7 +45,7 @@ export async function waitForDevStandRoleReadiness(
       1,
       Math.min(READINESS_PROBE_REQUEST_CAP_MS, remaining > 0 ? remaining : 1),
     );
-    const probe = await driver.probeHttp(readiness.url, probeTimeout);
+    const probe = await driver.probeHttp(readiness.url, probeTimeout, readiness.headers);
     if (probe.ok) return;
     const afterRemaining = deadline - nowMs();
     if (afterRemaining <= 0) {

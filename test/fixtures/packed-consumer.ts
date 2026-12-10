@@ -76,7 +76,7 @@ export async function installConsumer(input: {
   }
   for (const root of input.installRoots ?? ['.'])
     await installFromRegistry(
-      ['bun', 'install', '--ignore-scripts', '--backend', 'copyfile'],
+      ['bun', 'install', '--ignore-scripts', '--prefer-offline', '--backend', 'copyfile'],
       path.join(input.directory, root),
       input.registry,
     );

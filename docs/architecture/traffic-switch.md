@@ -486,7 +486,7 @@ the installer brings the switch to the declaration (`applyTrafficSwitchNode`):
    during an attempt: a refused one puts the previous binary back at once, before the journal is
    read and before the wait, so a running switch that falls while the update waits is started
    again by systemd from the binary it ran (proved by killing it in the wait,
-   `traffic-switch-handover.test.ts`). Changed units: the service is restarted (the recovery path,
+   `traffic-switch-handover-pause-native.test.ts`). Changed units: the service is restarted (the recovery path,
    with its pause), and a changed socket unit is restarted too.
 5. The installer waits until the switch answers `status` with the new version, then watches it for
    `TRAFFIC_SWITCH_OBSERVATION_MS` (5 s): every 200 ms the service must be active with the same

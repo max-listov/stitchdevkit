@@ -40,7 +40,7 @@ export async function managedReleasePathProject(
       outputs: ['dist'],
       entrypoint: `dist/${config.role}.js`,
       runtimeStatePaths: [config.statePath],
-      scripts: { check: 'check', test: 'check', lifecycle: 'check', build: 'build' },
+      scripts: { check: 'check', test: 'check', build: 'build' },
       runtime: {
         runtimeRoot: config.runtimeRoot,
         environmentFile: config.environmentFile,

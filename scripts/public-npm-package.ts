@@ -1,8 +1,17 @@
-import { copyFile, cp, lstat, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import {
+  copyFile,
+  lstat,
+  mkdir,
+  readFile,
+  rename,
+  rm,
+  writeFile,
+} from 'node:fs/promises';
 import path from 'node:path';
 import { isMissing } from 'stitchdevkit';
 import { z } from 'zod';
 import { prepareLibraryPackage } from '../packages/sdk/src/package-library.ts';
+import { copyLibraryTree } from '../packages/sdk/src/package-library-files.ts';
 import {
   renderWorkspaceThirdPartyNotices,
   THIRD_PARTY_NOTICES_FILE,
@@ -127,7 +136,13 @@ export async function stagePublicNpmPackage(input: {
   repositoryRoot: string;
   outputDir: string;
   libraryCacheRoot?: string | null;
-}): Promise<{ packageDir: string; version: string; name: string; repository: string }> {
+}): Promise<{
+  packageDir: string;
+  version: string;
+  name: string;
+  repository: string;
+  noticesContent: string;
+}> {
   const repositoryRoot = path.resolve(input.repositoryRoot);
   const outputDir = path.resolve(input.outputDir);
   await assertSourceManifestsPrivate(repositoryRoot);
@@ -143,7 +158,21 @@ export async function stagePublicNpmPackage(input: {
   try {
     await rm(outputDir, { recursive: true, force: true });
     await mkdir(path.dirname(outputDir), { recursive: true });
-    await cp(prepared.root, outputDir, { recursive: true });
+    try {
+      await rename(prepared.root, outputDir);
+    } catch (error: unknown) {
+      // tolerates: scratch root and outputDir live on different filesystems; fall back to batched tree copy.
+      if (
+        typeof error === 'object' &&
+        error !== null &&
+        'code' in error &&
+        error.code === 'EXDEV'
+      ) {
+        await copyLibraryTree(prepared.root, outputDir);
+      } else {
+        throw error;
+      }
+    }
   } finally {
     await prepared.release();
   }
@@ -178,5 +207,6 @@ export async function stagePublicNpmPackage(input: {
     version: verified.version,
     name: verified.name,
     repository: githubRepositoryFromUrl(verified.repository.url),
+    noticesContent: notices.content,
   };
 }

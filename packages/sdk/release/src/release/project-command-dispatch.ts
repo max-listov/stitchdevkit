@@ -25,7 +25,6 @@ import { releaseRunnerProgram } from '../runner/release-runner-program.ts';
 import { ReleaseUsageError } from '../runner/release-usage-error.ts';
 import { isReleaseEngineCommand, runReleaseEngineCli } from '../runner/runner.ts';
 import type { RunnerOfContext } from '../runner/runner-command.ts';
-import { runGate } from '../runner/runner-gate.ts';
 import {
   REPOSITORY_COMMANDS,
   repositoryCommandOf,
@@ -112,7 +111,7 @@ export async function dispatchDeclarationCommand(
   });
 }
 
-/** `explain`, `check`, `gate --local` and `adopt`: the repository half, no node read. */
+/** `explain`, `check`, `gate`, `epoch due|init` and `adopt`: the repository half, no node read. */
 export async function dispatchRepositoryCommand(
   input: ReleaseCommandDispatch & {
     config: ReleaseDeployConfig<RepositoryReleaseProject>;
@@ -145,7 +144,7 @@ export async function dispatchRepositoryCommand(
   });
 }
 
-/** `deploy`, `bundle`, `epoch`, `gate` and a site's `first-host`: bound to the node they reach. */
+/** `deploy`, `bundle`, `epoch` and a site's `first-host`: bound to the node they reach. */
 export async function dispatchReleaseMachineCommand(
   input: ReleaseCommandDispatch & {
     config: ReleaseDeployConfig<ReachableReleaseProject>;
@@ -193,15 +192,6 @@ export async function dispatchReleaseMachineCommand(
       projectRoot,
       args: rest,
       write: input.write,
-    });
-    return;
-  }
-  if (command === 'gate') {
-    await runGate({
-      project: config.project,
-      projectRoot: config.projectRoot,
-      args: input.args,
-      capabilities: { runner: runnerOf(config) },
     });
     return;
   }

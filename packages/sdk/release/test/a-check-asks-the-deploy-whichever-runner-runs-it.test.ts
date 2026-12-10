@@ -2,33 +2,39 @@ import { expect, test } from 'bun:test';
 import { writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
-import { ProductionRuntimeManifestDeclarationSchema } from '../src/contract/runtime-manifest.ts';
+import {
+  normalizeDeclaredRuntimeManifest,
+  ProductionRuntimeManifestDeclarationSchema,
+} from '../src/contract/runtime-manifest.ts';
 import { runReleaseCheck } from '../src/release/check.ts';
 import { portableProject } from './fixtures/portable-project.ts';
 
 const tempRoot = temporaryRoots();
 
-const runtimeManifest = ProductionRuntimeManifestDeclarationSchema.parse({
-  policy: {
-    mode: 'production',
-    dev: false,
-    watch: false,
-    hmr: false,
-    build: false,
-    typecheck: false,
-  },
-  targets: [
-    {
-      id: 'bot',
-      kind: 'systemd',
-      unit: `${portableProject.processes[0]?.name ?? 'missing'}.service`,
-      lifecycle: 'continuous',
-      criticality: 'critical',
-      probes: [],
-      resourceBudget: { memoryMb: 256, cpuPercent: 50 },
+const runtimeManifest = normalizeDeclaredRuntimeManifest(
+  ProductionRuntimeManifestDeclarationSchema.parse({
+    policy: {
+      mode: 'production',
+      dev: false,
+      watch: false,
+      hmr: false,
+      build: false,
+      typecheck: false,
     },
-  ],
-});
+    targets: [
+      {
+        id: 'bot',
+        kind: 'systemd',
+        unit: `${portableProject.processes[0]?.name ?? 'missing'}.service`,
+        lifecycle: 'continuous',
+        criticality: 'critical',
+        probes: [],
+        resourceBudget: { memoryMb: 256, cpuPercent: 50 },
+      },
+    ],
+  }),
+  portableProject.id,
+);
 
 async function rootWithPassport(domain: unknown): Promise<string> {
   const root = await tempRoot('release-check-runner-');

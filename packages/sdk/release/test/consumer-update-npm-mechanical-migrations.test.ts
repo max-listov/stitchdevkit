@@ -201,8 +201,8 @@ describe('devkit consumer-update npm path automatic mechanical migrations', () =
       const pkgAfter = JSON.parse(
         await readFile(path.join(consumerRoot, 'package.json'), 'utf8'),
       );
-      expect(pkgAfter.scripts['release:explain']).toBe('devkit-release explain --json');
-      expect(pkgAfter.scripts['release:deploy']).toBe('devkit-release deploy');
+      expect(pkgAfter.scripts['release:explain']).toBe('devkit explain --json');
+      expect(pkgAfter.scripts['release:deploy']).toBe('devkit deploy');
       const configAfter = await readFile(
         path.join(consumerRoot, 'scripts/release/project-config.ts'),
         'utf8',

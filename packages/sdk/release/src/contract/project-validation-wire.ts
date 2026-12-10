@@ -73,26 +73,39 @@ export function validateResolvedWireServices(
 export function validateProcessWireServices(
   project: ReleaseProjectBase,
   ctx: ProjectIssueSink,
-  servicesOf: (
+  servicesOf?: (
     process: ReleaseProjectBase['processes'][number],
-  ) => readonly WireServiceRequest[] | undefined = (process) => process.wireServices,
+  ) => readonly WireServiceRequest[] | undefined,
 ): void {
-  if (!project.processes.some((process) => servicesOf(process)?.length)) return;
-  for (const [index, process] of project.processes.entries()) {
-    const services = servicesOf(process);
-    if (!services) continue;
-    const issue = (field: (string | number)[], message: string) =>
-      ctx.addIssue({ code: 'custom', path: ['processes', index, ...field], message });
-    if (project.processSupervisor.runtimeBindings?.kind === 'systemd')
-      issue(
-        ['wireServices'],
-        'process wireServices belong to systemd managed boot bindings',
-      );
-    if (project.processActivation.targetBindingStrategy !== 'disruptive')
-      issue(
-        ['wireServices'],
-        'process Wire service routing requires disruptive activation; no overlapping traffic-switch capability is declared',
-      );
+  const resolveServices = servicesOf ?? ((process) => process.wireServices);
+  if (project.processes.some((process) => resolveServices(process)?.length)) {
+    for (const [index, process] of project.processes.entries()) {
+      const services = resolveServices(process);
+      if (!services) continue;
+      const issue = (field: (string | number)[], message: string) =>
+        ctx.addIssue({ code: 'custom', path: ['processes', index, ...field], message });
+      if (project.processSupervisor.runtimeBindings?.kind === 'systemd')
+        issue(
+          ['wireServices'],
+          'process wireServices belong to systemd managed boot bindings',
+        );
+      if (project.processActivation.targetBindingStrategy !== 'disruptive')
+        issue(
+          ['wireServices'],
+          'process Wire service routing requires disruptive activation; no overlapping traffic-switch capability is declared',
+        );
+    }
+    validateResolvedWireServices(project, ctx, resolveServices);
   }
-  validateResolvedWireServices(project, ctx, servicesOf);
+  if (
+    servicesOf === undefined &&
+    project.processSupervisor.runtimeBindings?.kind === 'systemd'
+  ) {
+    const bindings = project.processSupervisor.runtimeBindings.processes;
+    validateResolvedWireServices(
+      project,
+      ctx,
+      (process) => bindings[process.name]?.boot?.wireServices,
+    );
+  }
 }

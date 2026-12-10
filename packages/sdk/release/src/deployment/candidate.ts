@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { assertNoConsumerDevDeliveryForRelease } from '../../../src/consumer-dev-delivery.ts';
 import { devkitVersion } from '../../../src/devkit-version.ts';
 import { candidateGateProof, canonicalJson, GitShaSchema } from '../../../src/index.ts';
 import type { ReleaseDeployConfig } from '../contract/deploy-config.ts';
@@ -70,6 +71,7 @@ export async function prepareDeploymentCandidate(
   executables?: { ssh?: string },
 ): Promise<PreparedProductRelease> {
   if (request.dirty) throw new Error('Candidate preparation requires committed source');
+  await assertNoConsumerDevDeliveryForRelease(config.projectRoot);
   assertSingleCommandDeployConfig(config);
   await assertReleaseConfigurationCommitted({ runner: config });
   const product = config.project.productRelease;

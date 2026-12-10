@@ -109,6 +109,8 @@ export async function installedReleaseChecks(
   loaded: LoadedReleaseContext,
 ): Promise<DoctorCheck[]> {
   const checks: DoctorCheck[] = [];
+  const activeDevDelivery =
+    loaded.release?.source === 'npm' ? loaded.release.devDelivery : undefined;
   checks.push(
     loaded.release
       ? {
@@ -118,7 +120,9 @@ export async function installedReleaseChecks(
           detail:
             loaded.release.source === 'origin-suite'
               ? `release ${loaded.release.version} (${loaded.release.suiteDigest}) is the one this machine approved`
-              : `npm release ${loaded.release.version} (${loaded.release.integrity.slice(0, 20)}…) matches package.json, bun.lock and node_modules`,
+              : activeDevDelivery !== undefined
+                ? `temporary dev-delivery build ${loaded.release.version} (${activeDevDelivery.buildHash.slice(0, 12)}, backed up from npm ${activeDevDelivery.backedUpVersion}) matches package.json, bun.lock and node_modules`
+                : `npm release ${loaded.release.version} (${loaded.release.integrity.slice(0, 20)}…) matches package.json, bun.lock and node_modules`,
         }
       : {
           id:
@@ -131,6 +135,14 @@ export async function installedReleaseChecks(
             loaded.releaseError?.message ?? 'the installed release cannot be verified',
         },
   );
+  if (loaded.release?.source === 'npm' && activeDevDelivery !== undefined) {
+    checks.push({
+      id: 'dev-delivery-active',
+      status: 'warning',
+      blocking: false,
+      detail: `temporary dev-delivery build active (${loaded.release.version}, build ${activeDevDelivery.buildHash.slice(0, 12)}, backed up from npm ${activeDevDelivery.backedUpVersion}); run dev:restore before release`,
+    });
+  }
   const firstDependency = loaded.dependencies[0];
   const graph =
     loaded.release?.source === 'origin-suite' &&
@@ -150,7 +162,9 @@ export async function installedReleaseChecks(
       ? (loaded.releaseError?.message ??
         `package manifests fail to pin ${DEVKIT_PACKAGE_NAME} from npm`)
       : loaded.mode === 'npm'
-        ? `package manifests pin the single StitchDevKit package ${DEVKIT_PACKAGE_NAME} from npm`
+        ? activeDevDelivery !== undefined
+          ? `package manifests pin the single StitchDevKit package ${DEVKIT_PACKAGE_NAME} via active temporary dev-delivery build (backed up from npm ${activeDevDelivery.backedUpVersion})`
+          : `package manifests pin the single StitchDevKit package ${DEVKIT_PACKAGE_NAME} from npm`
         : `receipt owns the single StitchDevKit package ${DEVKIT_PACKAGE_NAME}`,
   });
   checks.push(

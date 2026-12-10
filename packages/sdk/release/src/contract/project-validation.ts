@@ -23,6 +23,11 @@ import {
 } from './project-validation-runtime.ts';
 import type { ReleaseProjectBase } from './project-validation-types.ts';
 import { validateProcessWireServices } from './project-validation-wire.ts';
+import {
+  type NormalizedProductionRuntimeManifestDeclaration,
+  normalizeDeclaredRuntimeManifest,
+  type ProductionRuntimeManifestDeclaration,
+} from './runtime-manifest.ts';
 
 /**
  * The fields a repository never states: the release machine's alias of the node, and the node's
@@ -99,10 +104,31 @@ function validateReleaseProject(project: ReleaseProjectBase, ctx: z.RefinementCt
   }
 }
 
+function normalizeProjectRuntimeManifest<
+  T extends {
+    id: string;
+    runtimeManifest?: ProductionRuntimeManifestDeclaration | undefined;
+  },
+>(
+  project: T,
+): Omit<T, 'runtimeManifest'> & {
+  runtimeManifest?: NormalizedProductionRuntimeManifestDeclaration | undefined;
+} {
+  const { runtimeManifest, ...rest } = project;
+  if (runtimeManifest === undefined) return rest;
+  return {
+    ...rest,
+    runtimeManifest: normalizeDeclaredRuntimeManifest(runtimeManifest, project.id),
+  };
+}
+
 /** A release project the engine can run: the repository half and the node's facts. */
-export const ReleaseProjectSchema =
-  ReleaseProjectBaseSchema.superRefine(validateReleaseProject);
+export const ReleaseProjectSchema = ReleaseProjectBaseSchema.superRefine(
+  validateReleaseProject,
+).transform(normalizeProjectRuntimeManifest);
 
 /** The repository half of a release project, before it is bound to a node. */
 export const RepositoryReleaseProjectSchema =
-  RepositoryReleaseProjectBaseSchema.superRefine(validateReleaseProject);
+  RepositoryReleaseProjectBaseSchema.superRefine(validateReleaseProject).transform(
+    normalizeProjectRuntimeManifest,
+  );

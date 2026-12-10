@@ -129,7 +129,10 @@ test('a consumer bundle on another stitchkit minor with read-only/local keeps on
       2,
     ),
   );
-  await requireProcess(['bun', 'install', '--ignore-scripts'], consumer);
+  await requireProcess(
+    ['bun', 'install', '--ignore-scripts', '--prefer-offline'],
+    consumer,
+  );
 
   const entry = path.join(consumer, 'entry.ts');
   await writeFile(

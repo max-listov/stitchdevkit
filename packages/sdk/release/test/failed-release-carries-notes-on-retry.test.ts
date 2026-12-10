@@ -4,7 +4,10 @@ import path from 'node:path';
 import { git } from '../../../../test/fixtures/git.ts';
 import { runProcess } from '../../../../test/fixtures/run-process.ts';
 import { defineReleaseDeployConfig } from '../src/contract/deploy-config.ts';
-import { ProductionRuntimeManifestDeclarationSchema } from '../src/contract/runtime-manifest.ts';
+import {
+  normalizeDeclaredRuntimeManifest,
+  ProductionRuntimeManifestDeclarationSchema,
+} from '../src/contract/runtime-manifest.ts';
 import { prepareDeploymentCandidate } from '../src/deployment/candidate.ts';
 import { ReleaseAttemptSchema } from '../src/engine/outcome-schema.ts';
 import { ComponentGraphSchema } from '../src/plan/component-plan.ts';
@@ -16,6 +19,7 @@ import { deployProject, prewarmProject } from '../src/runner/auto-deploy.ts';
 import { runPreDeployChecks } from '../src/runner/pre-deploy-check.ts';
 import { rollbackProject } from '../src/transports/rollback.ts';
 import { attestGate, declareGate } from './fixtures/attested-gate.ts';
+import { bundledEngine } from './fixtures/loopback-engine.ts';
 import {
   createLoopbackDeployFixture,
   type LoopbackDeployFixture,
@@ -53,28 +57,31 @@ async function configureRetryFixture(host: LoopbackDeployFixture) {
       2,
     )}\n`,
   );
-  const runtimeManifest = ProductionRuntimeManifestDeclarationSchema.parse({
-    policy: {
-      mode: 'production',
-      dev: false,
-      watch: false,
-      hmr: false,
-      build: false,
-      typecheck: false,
-    },
-    targets: [
-      {
-        kind: 'systemd',
-        id: 'api',
-        unit: 'service-api.service',
-        lifecycle: 'continuous',
-        criticality: 'critical',
-        probes: [],
-        resourceBudget: { memoryMb: 128, cpuPercent: 50 },
+  const runtimeManifest = normalizeDeclaredRuntimeManifest(
+    ProductionRuntimeManifestDeclarationSchema.parse({
+      policy: {
+        mode: 'production',
+        dev: false,
+        watch: false,
+        hmr: false,
+        build: false,
+        typecheck: false,
       },
-    ],
-    routes: [],
-  });
+      targets: [
+        {
+          kind: 'systemd',
+          id: 'api',
+          unit: 'service-api.service',
+          lifecycle: 'continuous',
+          criticality: 'critical',
+          probes: [],
+          resourceBudget: { memoryMb: 128, cpuPercent: 50 },
+        },
+      ],
+      routes: [],
+    }),
+    host.config.project.id,
+  );
   /* The registry is the one the node answers for the deployment. */
   const { registryFile } = host;
   await mkdir(path.dirname(registryFile), { recursive: true });
@@ -128,8 +135,8 @@ export const project = defineReleaseProject({
   database: {
     ordering: 'migrate-before-build',
     migrate: {
-      executable: 'bun',
-      args: ['-e', 'if (await Bun.file("migrations/fail-migrate").exists()) process.exit(127);'],
+      executable: 'sh',
+      args: ['-c', 'test ! -f migrations/fail-migrate || exit 127'],
     },
     adapter: {
       id: 'fixture-db',
@@ -167,9 +174,10 @@ export const project = defineReleaseProject({
 
   /* Load the project module so direct API calls and CLI share one project declaration. */
   const cliFile = path.join(host.root, 'retry-deploy-cli.ts');
+  const sdk = await bundledEngine();
   await writeFile(
     cliFile,
-    `import { defineReleaseDeployConfig, runReleaseProjectCommand } from ${JSON.stringify(Bun.resolveSync('stitchdevkit/release', import.meta.dir))};
+    `import { defineReleaseDeployConfig, runReleaseProjectCommand } from ${JSON.stringify(sdk)};
 import { project } from ${JSON.stringify(projectFile)};
 const releaseDeployConfig = defineReleaseDeployConfig({ ...${JSON.stringify(host.config)}, project });
 await runReleaseProjectCommand({ declaration: { releaseDeployConfig }, projectRoot: releaseDeployConfig.projectRoot, node: { targetRoot: ${JSON.stringify(host.nodeRoot)} }, args: ['deploy', ...Bun.argv.slice(2)] });
@@ -196,11 +204,8 @@ await runReleaseProjectCommand({ declaration: { releaseDeployConfig }, projectRo
         database: {
           ordering: 'migrate-before-build',
           migrate: {
-            executable: 'bun',
-            args: [
-              '-e',
-              'if (await Bun.file("migrations/fail-migrate").exists()) process.exit(127);',
-            ],
+            executable: 'sh',
+            args: ['-c', 'test ! -f migrations/fail-migrate || exit 127'],
           },
           adapter: {
             id: 'fixture-db',

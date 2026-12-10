@@ -12,11 +12,8 @@ import {
 import { readConsumerReceiptFile } from './accountability/receipt-read.ts';
 import { CONSUMER_GATE_DECLARATION_PATH } from './accountability/schemas.ts';
 import { declarationMigrationDoctorCheck } from './doctor-declaration-migration.ts';
-import {
-  attestationCheck,
-  layoutChecks,
-  operationalChecks,
-} from './doctor-operational-checks.ts';
+import { attestationCheck, layoutChecks } from './doctor-layout-checks.ts';
+import { operationalChecks } from './doctor-operational-checks.ts';
 import { type OwnerFileCheckOptions, ownerFileCheck } from './doctor-owner-check.ts';
 import { pm2MigrationDoctorCheck } from './doctor-pm2-migration.ts';
 import { projectChecks, workspaceChecks } from './doctor-project-checks.ts';

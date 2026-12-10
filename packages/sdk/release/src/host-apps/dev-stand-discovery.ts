@@ -123,13 +123,19 @@ function normalizeDeclaredServiceUnit(rawUnit: string): {
 }
 
 /**
- * A stand's scheduled role is the one whose service is one run (`Type=oneshot`, which the renderer
- * writes for it and for no role that stays up); its timer is named after the service. Read from the
- * service, so a timer file that is gone reads as missing rather than as a role that is not scheduled.
+ * A stand's scheduled role is a one-shot service without `RemainAfterExit=yes` (a DEV job sets
+ * `Type=oneshot` + `RemainAfterExit=yes` and has no timer, whereas a scheduled role omits
+ * `RemainAfterExit=yes` and pairs with a `.timer` unit). Read from the service so a deleted timer
+ * file still reads as missing rather than as a role that is not scheduled.
  */
 function scheduledTimerOf(unit: string, bytes: Uint8Array): string | null {
-  const text = new TextDecoder('utf-8', { fatal: false }).decode(bytes);
-  return text.split('\n').includes('Type=oneshot') ? systemdTimerOf(unit) : null;
+  const lines = new TextDecoder('utf-8', { fatal: false })
+    .decode(bytes)
+    .split('\n')
+    .map((line) => line.trim());
+  if (!lines.includes('Type=oneshot')) return null;
+  if (lines.includes('RemainAfterExit=yes')) return null;
+  return systemdTimerOf(unit);
 }
 
 function slugifyIdentityPart(raw: string, fallbackPrefix: string): string {

@@ -109,42 +109,51 @@ export const ManagedApplicationReleaseDeclarationSchema = z
     resourceLimits: ManagedApplicationResourceLimitsSchema.optional(),
     /** Where check, lifecycle and test run; see the runtime declaration. */
     gateExecution: z.enum(['source', 'target']).optional(),
-    runtime: z.strictObject({
-      unit: ServiceUnitSchema.optional(),
-      /** Explicit absolute launcher; defaults to `<nodeStateRoot>/runtimes/` Bun when omitted. */
-      launcher: z.string().startsWith('/').optional(),
-      /** Arguments passed to `launcher` before the entrypoint (for example `['--bun']`). */
-      launcherArgs: z
-        .array(z.string().refine((value) => !/[\0\r\n]/.test(value)))
-        .max(256)
-        .optional(),
-      args: z.array(z.string()).default([]),
-      user: z.string().regex(/^[A-Za-z_][A-Za-z0-9_-]*$/),
-      group: z.string().regex(/^[A-Za-z_][A-Za-z0-9_-]*$/),
-      policy: SystemdManagedPolicySchema.default(DEFAULT_MANAGED_APPLICATION_POLICY),
-      logLifecycle: ManagedLogLifecycleSchema.optional(),
-      /**
-       * Node-owned sockets this application is allowed to reach.
-       *
-       * A managed unit is sandboxed: everything outside its state root is
-       * read-only, and connecting to a unix socket needs write access to
-       * its inode. A capability is the ask — never a path, because a path in
-       * a project's declaration is a project granting itself write access
-       * wherever it likes. The node resolves the name, and the resulting
-       * `ReadWritePaths` entry is part of the unit's digest.
-       */
-      nodeSockets: z.array(NodeSocketCapabilitySchema).default([]),
-      /** Node-owned directories this application writes, by capability; never a path. */
-      nodeDirectories: z.array(NodeDirectoryCapabilitySchema).default([]),
-      /**
-       * Wire services this application serves; the node declares each once the application listens and
-       * withdraws it when the unit stops. See `ManagedWireServiceSchema`.
-       */
-      wireServices: z.array(ManagedWireServiceSchema).max(8).default([]),
-      probe: DeclaredBootProbeSchema.optional(),
-      /** The single-role shorthand's handshake; an application of several roles declares it on each. */
-      handshake: SystemdHandshakeSchema.optional(),
-    }),
+    runtime: z
+      .strictObject({
+        unit: ServiceUnitSchema.optional(),
+        /** Explicit absolute launcher; defaults to `<nodeStateRoot>/runtimes/` Bun when omitted. */
+        launcher: z.string().startsWith('/').optional(),
+        /** Arguments passed to `launcher` before the entrypoint (for example `['--bun']`). */
+        launcherArgs: z
+          .array(z.string().refine((value) => !/[\0\r\n]/.test(value)))
+          .max(256)
+          .optional(),
+        args: z.array(z.string()).default([]),
+        user: z.string().regex(/^[A-Za-z_][A-Za-z0-9_-]*$/),
+        /** OS group the managed units run under; defaults to `user` when omitted. */
+        group: z
+          .string()
+          .regex(/^[A-Za-z_][A-Za-z0-9_-]*$/)
+          .optional(),
+        policy: SystemdManagedPolicySchema.default(DEFAULT_MANAGED_APPLICATION_POLICY),
+        logLifecycle: ManagedLogLifecycleSchema.optional(),
+        /**
+         * Node-owned sockets this application is allowed to reach.
+         *
+         * A managed unit is sandboxed: everything outside its state root is
+         * read-only, and connecting to a unix socket needs write access to
+         * its inode. A capability is the ask — never a path, because a path in
+         * a project's declaration is a project granting itself write access
+         * wherever it likes. The node resolves the name, and the resulting
+         * `ReadWritePaths` entry is part of the unit's digest.
+         */
+        nodeSockets: z.array(NodeSocketCapabilitySchema).default([]),
+        /** Node-owned directories this application writes, by capability; never a path. */
+        nodeDirectories: z.array(NodeDirectoryCapabilitySchema).default([]),
+        /**
+         * Wire services this application serves; the node declares each once the application listens and
+         * withdraws it when the unit stops. See `ManagedWireServiceSchema`.
+         */
+        wireServices: z.array(ManagedWireServiceSchema).max(8).default([]),
+        probe: DeclaredBootProbeSchema.optional(),
+        /** The single-role shorthand's handshake; an application of several roles declares it on each. */
+        handshake: SystemdHandshakeSchema.optional(),
+      })
+      .transform((runtime) => ({
+        ...runtime,
+        group: runtime.group ?? runtime.user,
+      })),
     resourceBudget: RuntimeResourceBudgetSchema,
     /**
      * The external resource this application alone may hold, such as a bot's polling session. An

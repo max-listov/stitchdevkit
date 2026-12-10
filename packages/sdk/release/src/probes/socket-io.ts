@@ -1,12 +1,12 @@
 import { z } from 'zod';
 import type { ReleaseProbe } from '../contract/adapters.ts';
+import { RequestHeadersSchema } from '../contract/http-headers.ts';
 import { ReleaseProbePhaseSchema } from '../contract/probe-phase.ts';
 import {
   type ReleaseProbeFailure,
   semanticProbeFailure,
   transientTransportFailure,
 } from '../release/probe-failure.ts';
-import { RequestHeadersSchema } from './request-headers.ts';
 
 // With lib.dom present, Bun's ambient types select the browser constructor and hide
 // its native headers option. This declaration describes the actual Bun constructor.

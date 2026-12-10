@@ -8,6 +8,10 @@ import {
   type RunEnvelopeManager,
   stopRunEnvelopeScope,
 } from 'stitchdevkit/release';
+import {
+  COMPILER_PLACE_CACHE_DIR_ENVIRONMENT,
+  COMPILER_PROFILE_CWD_ENVIRONMENT,
+} from '../packages/sdk/release/src/node/run-compiler-places.ts';
 import { NAMED_RUN_ENVIRONMENT } from '../packages/sdk/release/src/run/named-run.ts';
 import { BUN_INSPECTOR_STRIPPED_ENVIRONMENT } from '../packages/sdk/src/command.ts';
 import {
@@ -60,9 +64,9 @@ export const TEST_TIMEOUT_MS = 300_000;
 const MAXIMUM_TEST_WORKERS = 32;
 
 /**
- * The part of the CPU budget the workers take. With compiler places bounded separately by the
- * memory envelope, one worker per allowed core (12 workers on 12 cores) keeps the suite busy
- * across I/O and subprocess waits while staying well inside the 9 GiB anonymous memory envelope.
+ * The part of the CPU budget the workers take: one worker per core (12 workers on 12 cores).
+ * Oversubscribing past the core budget (7/6, 14 workers on 12 cores) regressed the suite by
+ * queuing workers behind compiler slots and contending for CPU.
  */
 const WORKER_SHARE_OF_CPU_BUDGET = 1;
 
@@ -93,27 +97,18 @@ export function testWorkers(
 }
 
 /**
- * The lanes' workers for each core the node lets the run use. The lanes wait on what they start —
- * systemd units, a Next server per case and Chromium — and leave the cores idle: a
- * whole gate run of 631 s consumed 4718 CPU-s (`systemd`'s account of its scope), so if the suite
- * before them kept 9 to 10 of the 12 cores busy, which was not measured per stage, the 177 s of the
- * lanes had 1 to 4 at work. With a worker per core they ran 754 s of native and 1146 s of
- * installed files in 171 s and 172 s: a lane was its files over its workers, and four workers more
- * run a third more files at once on the same idle cores. What bounds them is memory, 3.15 GiB of
- * anonymous memory at twelve workers of the run's 7 GiB. The gate's wave line
- * (`gate-wave-usage.ts`) reports both numbers for every whole run; it is what this is lowered by.
- * Five for three (20) was measured and is not used: the lanes took the same 155-160 s as at
- * sixteen, and with eight native workers the native negative controls that race real cgroup
- * and Chromium timing admitted what they refuse in two whole runs of six (an occupied predecessor
- * port, an unknown cgroup member during maintenance).
+ * The lanes' workers for each core the node lets the run use: one worker per core (12 total on 12
+ * cores) so the native and installed lanes fill the core budget without oversubscribing ext4 and
+ * systemd while both lanes overlap.
  */
-const LANE_WORKERS_PER_CORE = 7 / 6;
+const LANE_WORKERS_PER_CORE = 1;
 /**
- * The native lane's part of the lanes' workers: half of fourteen (7 native and 7 installed on 12
- * cores), staying strictly below the eight-worker systemd/cgroup contention threshold while
- * keeping two cores free from over-provisioned installed workers while native tests run beside it.
+ * The native lane's part of the lanes' workers: 2/3 (8 native and 4 installed on 12 cores),
+ * balancing the native and installed lanes without triggering the 9-worker PID 1 contention cliff
+ * (measured on 12 cores: 9n+3i bloated native file-time from 1,072 s to 1,338 s and slowed wall
+ * time while 7n+5i left 5 installed workers idle for 97 s).
  */
-const NATIVE_SHARE_OF_LANE_WORKERS = 1 / 2;
+const NATIVE_SHARE_OF_LANE_WORKERS = 2 / 3;
 
 /**
  * The workers of the native and the installed lane, which run side by side in one admitted run and
@@ -247,13 +242,13 @@ export function isolatedTestEnvironment(
             'library-build-cache',
           ),
           /*
-           * The compilers of the whole gate run share its places, whichever stage or worker starts
-           * them: four at once took a run past its memory envelope (`compiler-admission.ts`).
+           * Keep the compiler places named by the enclosing run (such as `withRunCompilerPlaces`,
+           * which also separates privileged and unprivileged lanes by UID), falling back to a
+           * run-owned directory when none was declared.
            */
-          [COMPILER_SLOTS_ENVIRONMENT]: path.join(
-            base[GATE_SCRATCH_ENVIRONMENT] || scratchRoot,
-            'compiler-slots',
-          ),
+          [COMPILER_SLOTS_ENVIRONMENT]:
+            base[COMPILER_SLOTS_ENVIRONMENT] ||
+            path.join(base[GATE_SCRATCH_ENVIRONMENT] || scratchRoot, 'compiler-slots'),
           [COMPILER_SLOT_LOG_ENVIRONMENT]: path.join(
             scratchRoot,
             'compiler-slot-log.jsonl',
@@ -288,6 +283,12 @@ export function isolatedTestEnvironment(
      */
     [RUN_PROGRESS_ENVIRONMENT]: undefined,
     [NAMED_RUN_ENVIRONMENT]: undefined,
+    /*
+     * The enclosing gate run's compiler profile coordinates belong to the gate stages themselves,
+     * not to nested fixture tests executing `withRunCompilerPlaces` inside isolated test scratch.
+     */
+    [COMPILER_PROFILE_CWD_ENVIRONMENT]: undefined,
+    [COMPILER_PLACE_CACHE_DIR_ENVIRONMENT]: undefined,
   };
 }
 

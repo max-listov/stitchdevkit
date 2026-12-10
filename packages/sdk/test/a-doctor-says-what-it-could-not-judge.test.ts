@@ -1,8 +1,15 @@
 import { describe, expect, test } from 'bun:test';
+import { mkdir, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+import { temporaryRoots } from '../../../test/fixtures/temp-root.ts';
+import type { LoadedReleaseContext } from '../src/accountability/inspect.ts';
+import { layoutChecks } from '../src/doctor-layout-checks.ts';
 import {
   catalogRowDetail,
   missingDeclarationDetail,
 } from '../src/doctor-operational-checks.ts';
+
+const tempRoot = temporaryRoots();
 
 describe('a project declaration check', () => {
   test('a module that loaded and lacks the declaration says it is missing', () => {
@@ -39,6 +46,145 @@ describe('a node catalog check', () => {
     );
     expect(catalogRowDetail({ read: { status: 'ok', value: '{}' }, valid: true })).toBe(
       'active deployment has no node catalog row',
+    );
+  });
+});
+
+describe('release boundary classification in layoutChecks', () => {
+  const minimalLoaded = (root: string, packageFiles: string[]): LoadedReleaseContext => ({
+    root,
+    mode: 'npm',
+    receiptPath: path.join(root, '.devkit/dependencies.json'),
+    receipt: null,
+    release: null,
+    releaseError: null,
+    dependencies: [
+      {
+        source: 'npm',
+        name: 'stitchdevkit',
+        version: '0.310.0',
+        integrity: null,
+        packageFiles,
+      },
+    ],
+  });
+
+  test('ignores unrelated nested template install roots in a library monorepo without a DevKit release boundary', async () => {
+    const root = await tempRoot('doctor-layout-library-monorepo-');
+    const templateDir = path.join(root, 'packages/starter/template');
+    await mkdir(templateDir, { recursive: true });
+    await writeFile(
+      path.join(root, 'package.json'),
+      JSON.stringify({
+        name: 'example-toolkit',
+        private: true,
+        workspaces: ['packages/*'],
+        scripts: { check: 'true', test: 'true', 'release:check': 'bun run verify:lib' },
+      }),
+    );
+    await writeFile(
+      path.join(templateDir, 'package.json'),
+      JSON.stringify({ name: 'starter-template', private: true }),
+    );
+
+    const checks = await layoutChecks({
+      root,
+      installRoots: [root, templateDir],
+      rootScripts: {
+        check: 'true',
+        test: 'true',
+        'release:check': 'bun run verify:lib',
+      },
+      loaded: minimalLoaded(root, [
+        'package.json',
+        'packages/starter/template/package.json',
+      ]),
+      currentVersion: '0.310.0',
+    });
+    expect(checks).toEqual([]);
+  });
+
+  test('still inspects real scripts/release and declared releaseModule boundaries even when nested templates also exist', async () => {
+    const root = await tempRoot('doctor-layout-real-release-boundary-');
+    const templateDir = path.join(root, 'packages/starter/template');
+    const releaseDir = path.join(root, 'scripts/release');
+    await mkdir(templateDir, { recursive: true });
+    await mkdir(releaseDir, { recursive: true });
+    await writeFile(
+      path.join(root, 'package.json'),
+      JSON.stringify({
+        name: 'example-app',
+        private: true,
+        scripts: { 'release:prepare': 'cd scripts/release && bun install' },
+      }),
+    );
+    await writeFile(
+      path.join(templateDir, 'package.json'),
+      JSON.stringify({ name: 'starter-template', private: true }),
+    );
+    await writeFile(
+      path.join(releaseDir, 'package.json'),
+      JSON.stringify({ name: 'example-app-release', private: true }),
+    );
+
+    const releaseChecks = await layoutChecks({
+      root,
+      installRoots: [root, templateDir, releaseDir],
+      rootScripts: { 'release:prepare': 'cd scripts/release && bun install' },
+      loaded: minimalLoaded(root, [
+        'package.json',
+        'packages/starter/template/package.json',
+        'scripts/release/package.json',
+      ]),
+      currentVersion: '0.310.0',
+    });
+    expect(releaseChecks).toContainEqual(
+      expect.objectContaining({
+        id: 'layout-release-engine-partial',
+        status: 'failed',
+        blocking: true,
+      }),
+    );
+    expect(releaseChecks).toContainEqual(
+      expect.objectContaining({
+        id: 'layout-canonical-scripts',
+        status: 'failed',
+      }),
+    );
+
+    // Custom declared stitchdevkit.releaseModule inside a dedicated install boundary is also inspected.
+    const customRoot = await tempRoot('doctor-layout-custom-module-');
+    const customBoundary = path.join(customRoot, 'deploy');
+    await mkdir(path.join(customBoundary, 'config'), { recursive: true });
+    await writeFile(
+      path.join(customRoot, 'package.json'),
+      JSON.stringify({
+        name: 'custom-release-app',
+        private: true,
+        stitchdevkit: { releaseModule: 'deploy/config/release.ts' },
+      }),
+    );
+    await writeFile(
+      path.join(customBoundary, 'package.json'),
+      JSON.stringify({ name: 'custom-deploy', private: true }),
+    );
+    await writeFile(
+      path.join(customBoundary, 'config/release.ts'),
+      'export const releaseProject = {};\n',
+    );
+    const customChecks = await layoutChecks({
+      root: customRoot,
+      installRoots: [customRoot, customBoundary],
+      rootScripts: { 'release:prepare': 'cd deploy && bun install' },
+      loaded: minimalLoaded(customRoot, ['package.json', 'deploy/package.json']),
+      currentVersion: '0.310.0',
+    });
+    expect(customChecks).toContainEqual(
+      expect.objectContaining({
+        id: 'layout-release-engine-partial',
+        status: 'failed',
+        blocking: true,
+      }),
     );
   });
 });

@@ -27,6 +27,7 @@ import {
 } from '../../src/product/product-release-registry.ts';
 import { ReleaseUnitSchema } from '../../src/release/unit-contract.ts';
 import { executedGatesFor, writeFixturePassport } from '../project-fixture.ts';
+import { bundledEngine } from './loopback-engine.ts';
 import { staticSiteFixture, staticSitePlan } from './static-site.ts';
 
 export const nodeId = 'clean-node';
@@ -184,8 +185,7 @@ export async function fixtureForInstall(
 
   const entry = path.join(publisherRoot, 'scripts', 'deploy.ts');
   const runner = path.join(publisherRoot, 'scripts', 'runner.ts');
-  const sdk = Bun.resolveSync('stitchdevkit/release', import.meta.dir);
-  const adapters = Bun.resolveSync('stitchdevkit/release/adapters', import.meta.dir);
+  const sdk = await bundledEngine();
   /* What the consumer writes: the repository half; the node answers the rest. */
   const unboundProject = repositoryHalf(project);
   const served =
@@ -209,8 +209,7 @@ export async function fixtureForInstall(
   await Bun.write(
     path.join(publisherRoot, 'scripts', 'deploy-config.ts'),
     `
-import { defineReleaseDeployConfig, defineReleaseProject } from ${JSON.stringify(sdk)};
-import { createBunRuntimeAdapter, createStaticSupervisor } from ${JSON.stringify(adapters)};
+import { createBunRuntimeAdapter, createStaticSupervisor, defineReleaseDeployConfig, defineReleaseProject } from ${JSON.stringify(sdk)};
 const project = defineReleaseProject({
   ...${JSON.stringify(projectDeclaration)},
   runtime: createBunRuntimeAdapter({ packageFile: 'package.json', lockfile: 'bun.lock' }),

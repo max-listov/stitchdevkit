@@ -5,6 +5,7 @@ import { temporaryRoots } from '../../../test/fixtures/temp-root.ts';
 import { pm2MigrationDoctorCheck } from '../src/doctor-pm2-migration.ts';
 
 const tempRoot = temporaryRoots();
+const runMigrationCheck = pm2MigrationDoctorCheck;
 
 function makeTempRepo(): Promise<string> {
   return tempRoot('devkit-doctor-pm2-migration-');
@@ -76,6 +77,42 @@ describe('devkit-doctor PM2 migration helper', () => {
       'const y = stopExitPolicy;\n',
     );
     await writeFile(path.join(root, 'migration.test.ts'), 'const z = runtime.mode;\n');
-    expect(await pm2MigrationDoctorCheck(root)).toBeNull();
+    expect(await runMigrationCheck(root)).toBeNull();
+  });
+
+  test('skips .release-artifacts, generated oversized files (>256 KiB), and 0-byte files without crashing while still reporting real findings', async () => {
+    const root = await makeTempRepo();
+    await mkdir(path.join(root, '.release-artifacts'), { recursive: true });
+    await mkdir(path.join(root, '.output'), { recursive: true });
+    await mkdir(path.join(root, 'packages/db/src/generated'), { recursive: true });
+    await mkdir(path.join(root, 'src'), { recursive: true });
+
+    const oversizedPayload = `export const generated = "${'x'.repeat(300 * 1024)}";\n`;
+    await writeFile(
+      path.join(root, '.release-artifacts/release-launcher-guardian.js'),
+      `${oversizedPayload}\n// runtime.mode\n`,
+    );
+    await writeFile(
+      path.join(root, '.output/server.js'),
+      `${oversizedPayload}\n// runtime.mode\n`,
+    );
+    await writeFile(
+      path.join(root, 'packages/db/src/generated/client.ts'),
+      oversizedPayload,
+    );
+    await writeFile(path.join(root, 'src/empty.ts'), '');
+
+    expect(await runMigrationCheck(root)).toBeNull();
+
+    /* Positive control: real obsolete supervisor usage beside oversized/empty files is still detected. */
+    await writeFile(
+      path.join(root, 'src/legacy.ts'),
+      'export const config = { mode: runtime.mode };\n',
+    );
+    const check = await runMigrationCheck(root);
+    expect(check).not.toBeNull();
+    expect(check?.detail).toContain('src/legacy.ts [runtime-mode]');
+    expect(check?.detail).not.toContain('.release-artifacts');
+    expect(check?.detail).not.toContain('.output');
   });
 });

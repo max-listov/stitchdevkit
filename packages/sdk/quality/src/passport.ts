@@ -1,6 +1,7 @@
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
+import { devkitVersion } from '../../src/devkit-version.ts';
 import { readTextOrNull } from '../../src/fs-presence.ts';
 import { stripJsonc } from './jsonc.ts';
 import { validateProjectPresentationAsset } from './passport-presentation.ts';
@@ -125,17 +126,8 @@ function issueLocation(written: unknown, path: readonly PropertyKey[]): string {
  * "update that reader" can be read off the message instead of guessed.
  */
 function readerVersion(): string {
-  try {
-    const manifest = z.looseObject({ version: z.string().min(1) }).safeParse(
-      /* The manifest of the package this module ships in, read without a module that names Node. */
-      JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8')),
-    );
-    return manifest.success ? manifest.data.version : 'of an unknown version';
-  } catch (error) {
-    /* tolerates: a reader with no manifest beside it still refuses; only the version goes unnamed. */
-    if (!(error instanceof Error)) throw error;
-    return 'of an unknown version';
-  }
+  const version = devkitVersion();
+  return version === 'unknown' ? 'of an unknown version' : version;
 }
 
 function parseWith(

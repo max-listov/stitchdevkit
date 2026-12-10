@@ -1,7 +1,11 @@
 import path from 'node:path';
 import { readBoundedRegularFileOrNull } from '../bounded-file.ts';
-import { resolveConsumerInstallRoots } from '../consumer-install-roots.ts';
+import {
+  resolveConsumerInstallRoots,
+  workspaceManifestFiles,
+} from '../consumer-install-roots.ts';
 import { installedDependency } from '../installed-dependency.ts';
+import { parseJsonOrNull } from '../json-text.ts';
 import { packageNameOf } from '../package-name.ts';
 import { listApplicationFiles, readCandidate } from './consumer-tree.ts';
 
@@ -47,6 +51,8 @@ export interface ApplicationImportScan {
 function declaredBy(manifest: unknown): Set<string> {
   const declared = new Set<string>();
   if (typeof manifest !== 'object' || manifest === null) return declared;
+  const selfName: unknown = Reflect.get(manifest, 'name');
+  if (typeof selfName === 'string' && selfName.length > 0) declared.add(selfName);
   for (const section of DECLARING_SECTIONS) {
     const entries: unknown = Reflect.get(manifest, section);
     if (typeof entries === 'object' && entries !== null)
@@ -131,9 +137,27 @@ export async function findUndeclaredSdkImports(input: {
     const known = declarations.get(manifest);
     if (known) return known;
     const text = await readBoundedRegularFileOrNull(manifest);
-    const declared = declaredBy(text === null ? null : JSON.parse(text));
+    const declared = declaredBy(text === null ? null : parseJsonOrNull(text));
     declarations.set(manifest, declared);
     return declared;
+  };
+  const workspacePackages = new Map<string, Set<string>>();
+  const workspacePackagesOf = async (installRoot: string): Promise<Set<string>> => {
+    const known = workspacePackages.get(installRoot);
+    if (known) return known;
+    const provided = new Set<string>();
+    for (const memberManifest of await workspaceManifestFiles(installRoot)) {
+      const text = await readBoundedRegularFileOrNull(memberManifest);
+      const parsed = text === null ? null : parseJsonOrNull(text);
+      if (typeof parsed === 'object' && parsed !== null) {
+        const memberName: unknown = Reflect.get(parsed, 'name');
+        if (typeof memberName === 'string' && memberName.length > 0) {
+          provided.add(memberName);
+        }
+      }
+    }
+    workspacePackages.set(installRoot, provided);
+    return provided;
   };
   const undeclared: UndeclaredSdkImport[] = [];
   for (const { manifest, name, files: users } of reaches.values()) {
@@ -142,7 +166,12 @@ export async function findUndeclaredSdkImports(input: {
     const installed = installRoot
       ? await declarationsOf(path.join(installRoot, 'package.json'))
       : new Set<string>();
-    if (declared.has(name) || installed.has(name)) continue;
+    const providedByWorkspace = installRoot
+      ? await workspacePackagesOf(installRoot)
+      : new Set<string>();
+    if (declared.has(name) || installed.has(name) || providedByWorkspace.has(name)) {
+      continue;
+    }
     undeclared.push({
       boundary: path.relative(root, manifest).replaceAll('\\', '/'),
       package: name,

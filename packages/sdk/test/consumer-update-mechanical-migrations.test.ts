@@ -211,9 +211,9 @@ describe('consumer-update automatic mechanical migrations', () => {
     );
     const pkgAfter = JSON.parse(await readFile(path.join(root, 'package.json'), 'utf8'));
     expect(pkgAfter.scripts).toEqual({
-      'release:explain': 'devkit-release explain --json',
-      'release:check': 'devkit-release check',
-      'release:deploy': 'devkit-release deploy',
+      'release:explain': 'devkit explain --json',
+      'release:check': 'devkit check',
+      'release:deploy': 'devkit deploy',
       test: 'bun test',
     });
 
@@ -378,5 +378,141 @@ export const project = defineManagedApplicationRelease({
         path.join(current.consumerRoot, 'scripts/release/runner.ts'),
       ).exists(),
     ).toBe(true);
+  });
+
+  test('retire-boilerplate-release-runner matches extensionless local declaration imports and rewrites scripts to unified devkit', async () => {
+    const root = await tempRoot('mech-runner-extensionless-');
+    await mkdir(path.join(root, 'scripts/release'), { recursive: true });
+    await writeFile(
+      path.join(root, 'package.json'),
+      JSON.stringify(
+        {
+          name: 'extensionless-consumer',
+          private: true,
+          scripts: {
+            'release:check': 'bun scripts/release/runner.ts check',
+            deploy: 'bun run ./scripts/release/runner.ts deploy',
+            'epoch:due': 'bun scripts/release/runner.ts epoch due --json',
+            'release:bundle': 'bun scripts/release/runner.ts bundle',
+            test: 'bun test',
+          },
+        },
+        null,
+        2,
+      ),
+    );
+    await writeFile(
+      path.join(root, 'scripts/release/project-config.ts'),
+      "export const managedApplicationRelease = { id: 'demo' };\n",
+    );
+    await writeFile(
+      path.join(root, 'scripts/release/runner.ts'),
+      [
+        "import path from 'node:path';",
+        "import { runReleaseProjectCommand } from 'stitchdevkit/release';",
+        "import { managedApplicationRelease } from './project-config';",
+        '',
+        'await runReleaseProjectCommand({',
+        '  declaration: { managedApplicationRelease },',
+        "  projectRoot: path.resolve(import.meta.dir, '../..'),",
+        '  args: Bun.argv.slice(2),',
+        '});',
+        '',
+      ].join('\n'),
+    );
+
+    const applied = await runConsumerMechanicalMigrations({
+      consumerRoot: root,
+      mode: 'apply',
+      qualityPackageRoot: QUALITY_ROOT,
+    });
+    expect(
+      applied.find((m) => m.id === 'retire-boilerplate-release-runner'),
+    ).toMatchObject({
+      id: 'retire-boilerplate-release-runner',
+      status: 'applied',
+    });
+    expect(await Bun.file(path.join(root, 'scripts/release/runner.ts')).exists()).toBe(
+      false,
+    );
+    const pkgAfter = JSON.parse(await readFile(path.join(root, 'package.json'), 'utf8'));
+    expect(pkgAfter.scripts).toEqual({
+      'release:check': 'devkit check',
+      deploy: 'devkit deploy',
+      'epoch:due': 'devkit release epoch due --json',
+      'release:bundle': 'devkit release bundle',
+      test: 'bun test',
+    });
+
+    /* Negative control: an extensionless import of a non-declaration local module stays custom. */
+    const customRoot = await tempRoot('mech-runner-custom-extensionless-');
+    await mkdir(path.join(customRoot, 'scripts/release'), { recursive: true });
+    await writeFile(
+      path.join(customRoot, 'package.json'),
+      JSON.stringify({ name: 'custom-consumer', private: true }),
+    );
+    await writeFile(
+      path.join(customRoot, 'scripts/release/project-config.ts'),
+      "export const managedApplicationRelease = { id: 'demo' };\n",
+    );
+    await writeFile(
+      path.join(customRoot, 'scripts/release/runner.ts'),
+      [
+        "import { runReleaseProjectCommand } from 'stitchdevkit/release';",
+        "import { managedApplicationRelease } from './project-config';",
+        "import { extra } from './custom-helper';",
+        'await runReleaseProjectCommand({ declaration: { managedApplicationRelease }, projectRoot: extra, args: Bun.argv.slice(2) });',
+        '',
+      ].join('\n'),
+    );
+    const customApplied = await runConsumerMechanicalMigrations({
+      consumerRoot: customRoot,
+      mode: 'apply',
+      qualityPackageRoot: QUALITY_ROOT,
+    });
+    expect(
+      customApplied.find((m) => m.id === 'retire-boilerplate-release-runner')?.status,
+    ).toBe('warning');
+    expect(
+      await Bun.file(path.join(customRoot, 'scripts/release/runner.ts')).exists(),
+    ).toBe(true);
+  });
+
+  test('rerenderQualityPlugins returns a structured warning instead of ENOENT when quality plugin templates are unavailable', async () => {
+    const root = await tempRoot('mech-missing-plugins-root-');
+    await mkdir(path.join(root, '.devkit/plugins'), { recursive: true });
+    await writeFile(
+      path.join(root, '.passport.json'),
+      JSON.stringify({
+        schemaVersion: 1,
+        identity: { repositoryId: 'example/no-node-modules' },
+        rules: {
+          biomeProfile: 'strict',
+          boundaries: {
+            uiPrimitives: ['src/ui'],
+            mcpAdapter: [],
+            apiPathPrefix: null,
+          },
+        },
+      }),
+    );
+    await writeFile(
+      path.join(root, 'biome.json'),
+      JSON.stringify({ plugins: ['.devkit/plugins/no-as-type-assertion.grit'] }),
+    );
+    const absentQualityRoot = path.join(root, 'nonexistent-bunfs-quality');
+
+    const outcome = await runConsumerMechanicalMigrations({
+      consumerRoot: root,
+      mode: 'dry-run',
+      qualityPackageRoot: absentQualityRoot,
+      includePassport: false,
+    });
+    expect(outcome).toHaveLength(1);
+    expect(outcome[0]).toMatchObject({
+      id: 'rerender-quality-plugins',
+      status: 'warning',
+    });
+    expect(outcome[0]?.detail).toContain('unavailable');
   });
 });

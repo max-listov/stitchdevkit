@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { RequestHeadersSchema } from './http-headers.ts';
 
 /**
  * How a managed process proves it came up.
@@ -24,10 +25,41 @@ const LoopbackHttpUrlSchema = z.url().refine((value) => {
 
 const BootProbeTimeoutSchema = z.number().int().min(100).max(30_000);
 
+/** Safe HTTP header map for loopback boot and readiness probes (reuses RequestHeadersSchema with boot/dev-stand size bounds). */
+export const HttpProbeHeadersSchema = RequestHeadersSchema.superRefine(
+  (headers, context) => {
+    const entries = Object.entries(headers);
+    if (entries.length > 32) {
+      context.addIssue({
+        code: 'custom',
+        message: 'HTTP probe headers must not exceed 32 entries',
+      });
+    }
+    for (const [name, value] of entries) {
+      if (name.length > 128) {
+        context.addIssue({
+          code: 'custom',
+          path: [name],
+          message: 'HTTP header name must not exceed 128 characters',
+        });
+      }
+      if (value.length > 2_048) {
+        context.addIssue({
+          code: 'custom',
+          path: [name],
+          message: 'HTTP header value must not exceed 2048 characters',
+        });
+      }
+    }
+  },
+);
+export type HttpProbeHeaders = z.infer<typeof HttpProbeHeadersSchema>;
+
 const HttpBootProbeSchema = z.strictObject({
   kind: z.literal('http'),
   url: LoopbackHttpUrlSchema,
   timeoutMs: BootProbeTimeoutSchema,
+  headers: HttpProbeHeadersSchema.optional(),
 });
 
 const ApplicationStateBootProbeSchema = z.strictObject({
@@ -44,11 +76,23 @@ const ShortHttpBootProbeSchema = z
   .strictObject({
     url: LoopbackHttpUrlSchema,
     timeoutMs: BootProbeTimeoutSchema,
+    headers: HttpProbeHeadersSchema.optional(),
   })
-  .transform((value): { kind: 'http'; url: string; timeoutMs: number } => ({
-    kind: 'http',
-    ...value,
-  }));
+  .transform(
+    (
+      value,
+    ): {
+      kind: 'http';
+      url: string;
+      timeoutMs: number;
+      headers?: HttpProbeHeaders;
+    } => ({
+      kind: 'http',
+      url: value.url,
+      timeoutMs: value.timeoutMs,
+      ...(value.headers !== undefined ? { headers: value.headers } : {}),
+    }),
+  );
 
 export const ManagedBootProbeSchema = z.union([
   HttpBootProbeSchema,
@@ -76,6 +120,7 @@ const RoleHttpBootProbeSchema = z.strictObject({
   path: z.string().startsWith('/').max(2_048),
   timeoutMs: BootProbeTimeoutSchema,
   json: z.record(z.string().min(1), HealthJsonPrimitiveSchema).optional(),
+  headers: HttpProbeHeadersSchema.optional(),
 });
 export type RoleHttpBootProbe = z.infer<typeof RoleHttpBootProbeSchema>;
 
@@ -90,7 +135,9 @@ export type DeclaredBootProbe = z.infer<typeof DeclaredBootProbeSchema>;
 
 /** Whether a declared probe is a role's path, still waiting for the port the node issues. */
 export function isRoleHttpBootProbe(
-  probe: DeclaredBootProbe | { url: string; timeoutMs: number },
+  probe:
+    | DeclaredBootProbe
+    | { url: string; timeoutMs: number; headers?: HttpProbeHeaders },
 ): probe is RoleHttpBootProbe {
   return 'path' in probe;
 }
@@ -102,7 +149,9 @@ export function isRoleHttpBootProbe(
  * name: a release that guessed one would prove some other listener.
  */
 export function addressBootProbe(
-  probe: DeclaredBootProbe | { url: string; timeoutMs: number },
+  probe:
+    | DeclaredBootProbe
+    | { url: string; timeoutMs: number; headers?: HttpProbeHeaders },
   issued: { process: string; variable: string | null; port: string | undefined },
 ): ManagedBootProbe {
   if (!isRoleHttpBootProbe(probe)) return normalizeManagedBootProbe(probe);
@@ -114,12 +163,15 @@ export function addressBootProbe(
     kind: 'http',
     url: `http://127.0.0.1:${issued.port}${probe.path}`,
     timeoutMs: probe.timeoutMs,
+    ...(probe.headers !== undefined ? { headers: { ...probe.headers } } : {}),
   });
 }
 
 /** One place turns a declared probe into the discriminated form used downstream. */
 export function normalizeManagedBootProbe(
-  probe: ManagedBootProbe | { url: string; timeoutMs: number },
+  probe:
+    | ManagedBootProbe
+    | { url: string; timeoutMs: number; headers?: HttpProbeHeaders },
 ): ManagedBootProbe {
   return ManagedBootProbeSchema.parse(probe);
 }

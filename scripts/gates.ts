@@ -1,4 +1,5 @@
 import { readFile } from 'node:fs/promises';
+import path from 'node:path';
 import {
   ambientEnvironmentWith,
   type CommandEnvironment,
@@ -10,6 +11,10 @@ import {
 } from 'stitchdevkit';
 import type { HeldNodeRun } from 'stitchdevkit/release';
 import { ownCgroup } from 'stitchdevkit/release';
+import {
+  COMPILER_PLACE_CACHE_DIR_ENVIRONMENT,
+  COMPILER_PROFILE_CWD_ENVIRONMENT,
+} from '../packages/sdk/release/src/node/run-compiler-places.ts';
 import {
   ambientEnvironmentWithoutInspector,
   BUN_INSPECTOR_STRIPPED_ENVIRONMENT,
@@ -321,6 +326,25 @@ export async function runGateStages(
 }
 
 /**
+ * Compiler place profile coordinates for a gate stage: every stage keys its profile by the
+ * checkout rather than its ephemeral snapshot directory, and only unprivileged stages write into
+ * the gate account's persistent compiler-place cache so privileged lanes never leave root-owned
+ * files in the unprivileged account's cache.
+ */
+export function gateStageCompilerProfileEnvironment(input: {
+  checkout: string;
+  requiresRoot: boolean;
+  gateAccountCompilerCache: string | null;
+}): Record<string, string | undefined> {
+  return {
+    [COMPILER_PROFILE_CWD_ENVIRONMENT]: input.checkout,
+    ...(!input.requiresRoot && input.gateAccountCompilerCache
+      ? { [COMPILER_PLACE_CACHE_DIR_ENVIRONMENT]: input.gateAccountCompilerCache }
+      : { [COMPILER_PLACE_CACHE_DIR_ENVIRONMENT]: undefined }),
+  };
+}
+
+/**
  * The whole run, inside the place `enterGateRun` took for it: every stage runs in the one
  * scope that was opened, with the one admission and headroom check that preceded it.
  *
@@ -380,6 +404,9 @@ async function runAllStages(
               XDG_CACHE_HOME: `${accountHome}/.cache`,
             })
           : null);
+      const gateAccountCompilerCache = accountHome
+        ? path.join(accountHome, '.cache', 'stitchdevkit', 'compiler-place-memory')
+        : null;
       const runProgress = await openRunProgress({
         kind: 'gate',
         label: 'stitchdevkit-gates',
@@ -399,6 +426,11 @@ async function runAllStages(
               ...runProgress.childEnvironment(),
               [GATE_SCRATCH_ENVIRONMENT]: scratch.root,
               [GATE_SELECTION_FILE_ENVIRONMENT]: scopeFile,
+              ...gateStageCompilerProfileEnvironment({
+                checkout,
+                requiresRoot: Boolean(entry.requiresRoot),
+                gateAccountCompilerCache,
+              }),
               ...(!entry.requiresRoot && gateAccountGoCache
                 ? { [GO_TOOLCHAIN_CACHE_ENVIRONMENT]: gateAccountGoCache }
                 : {}),

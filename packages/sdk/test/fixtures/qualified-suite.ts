@@ -5,29 +5,46 @@ import os from 'node:os';
 import path from 'node:path';
 import { timedFixture } from '../../../../test/fixtures/fixture-timing.ts';
 import { git } from '../../../../test/fixtures/git.ts';
+import { PREPARED_SDK_ENVIRONMENT } from '../../../../test/fixtures/prepared-sdk.ts';
 import { requireProcess } from '../../../../test/fixtures/run-process.ts';
 import { TRANSIENT_FIXTURE_DIRECTORY } from '../../../../test/fixtures/transient-fixtures.ts';
 import { publishOnce } from '../../release/test/fixtures/publish-once.ts';
 import { gateInputDigest } from '../../src/accountability/digests.ts';
 import { fileSha256 } from '../../src/file-sha256.ts';
-import { PackageArtifactManifestSchema } from '../../src/package-artifact.ts';
+import {
+  PackageArtifactManifestSchema,
+  ReviewTreePackageArtifactManifestSchema,
+} from '../../src/package-artifact.ts';
 import {
   DEVKIT_PACKAGE_NAME,
   type DevKitPackageName,
 } from '../../src/package-identity.ts';
 import { createSuiteManifest } from '../../src/suite.ts';
+import { packDevkitArtifact } from './packed-devkit.ts';
+
+const PACK_ONLY_EXCLUDED_TOP_LEVEL = new Set([
+  'test',
+  'docs',
+  'examples',
+  'traffic-switch',
+  'contracts',
+]);
 
 /**
  * Author inputs exclude, before any copy or stat operation, the compiler's transient IPC sockets
  * and the transient fixture directories of other tests.
  */
-export async function copyQualifiedSource(author: string, source: string) {
+export async function copyQualifiedSource(
+  author: string,
+  source: string,
+  options: { packOnly?: boolean } = {},
+) {
   await mkdir(source, { recursive: true });
   await cp(author, source, {
     recursive: true,
     filter: (file) => {
       const name = path.basename(file);
-      return !(
+      if (
         (name.startsWith('.') && name.endsWith('.bun-build')) ||
         TRANSIENT_FIXTURE_DIRECTORY.test(name) ||
         [
@@ -38,17 +55,88 @@ export async function copyQualifiedSource(author: string, source: string) {
           'coverage',
           'artifacts',
         ].includes(name)
-      );
+      ) {
+        return false;
+      }
+      if (!options.packOnly) return true;
+      const relative = path.relative(author, file).replaceAll('\\', '/');
+      if (relative === '') return true;
+      const first = relative.split('/')[0] ?? '';
+      if (PACK_ONLY_EXCLUDED_TOP_LEVEL.has(first)) return false;
+      if (/^packages\/sdk\/(?:.+\/)?test(?:\/|$)/u.test(relative)) return false;
+      return true;
     },
   });
 }
 
+/** One committed copy of the author tree per content digest, reused by every clean fixture. */
+const QUALIFIED_SOURCE_TEMPLATE_HOLD_LIMIT_MS = 180_000;
+
+async function qualifiedSourceTemplate(
+  author: string,
+  options: { packOnly?: boolean; treeDigest?: string } = {},
+): Promise<string> {
+  const packOnly = options.packOnly ?? false;
+  const tree =
+    options.treeDigest ??
+    (await gateInputDigest({
+      root: author,
+      excludedPaths: [],
+      excludedPatterns: [],
+    }));
+  const key = createHash('sha256')
+    .update(
+      [
+        'qualified-source-template-v3',
+        packOnly ? 'pack-only' : 'full',
+        tree,
+        author,
+      ].join('\0'),
+    )
+    .digest('hex')
+    .slice(0, 16);
+  const shared = path.join(
+    os.tmpdir(),
+    `devkit-qualified-source-${process.getuid?.() ?? 'shared'}`,
+    `source-${key}`,
+  );
+  await publishOnce(
+    shared,
+    async (scratch) => {
+      const staged = path.join(scratch, 'source');
+      await timedFixture('qualified-source-copy', () =>
+        copyQualifiedSource(author, staged, { packOnly }),
+      );
+      await symlink(path.join(author, 'node_modules'), path.join(staged, 'node_modules'));
+      const packageModules = path.join(author, 'packages/sdk/node_modules');
+      if (existsSync(packageModules))
+        await symlink(packageModules, path.join(staged, 'packages/sdk/node_modules'));
+      await timedFixture('qualified-source-git', async () => {
+        await git(staged, 'init', '-b', 'main');
+        await git(staged, 'config', 'user.name', 'Qualified Suite Fixture');
+        await git(staged, 'config', 'user.email', 'suite-fixture@example.invalid');
+        await git(staged, 'add', '.');
+        await git(staged, 'commit', '-m', 'qualified suite test inputs');
+      });
+    },
+    QUALIFIED_SOURCE_TEMPLATE_HOLD_LIMIT_MS,
+  );
+  return path.join(shared, 'source');
+}
+
 /** Real source and physical author dependencies, committed only inside the scratch fixture. */
-export async function qualifiedSourceTree(root: string, toolStitchkit?: string) {
+export async function qualifiedSourceTree(
+  root: string,
+  toolStitchkit?: string,
+  options: { packOnly?: boolean; treeDigest?: string } = {},
+) {
   const author = path.resolve(import.meta.dir, '../../../..');
   const source = path.join(root, 'source');
-  await timedFixture('qualified-source-copy', () => copyQualifiedSource(author, source));
+  const packOnly = options.packOnly ?? true;
   if (toolStitchkit) {
+    await timedFixture('qualified-source-copy', () =>
+      copyQualifiedSource(author, source, { packOnly }),
+    );
     // A genuine older tool installation, never fabricated package version metadata.
     for (const relative of ['.', 'packages/sdk']) {
       const file = path.join(source, relative, 'package.json');
@@ -68,21 +156,25 @@ export async function qualifiedSourceTree(root: string, toolStitchkit?: string) 
       await writeFile(file, `${JSON.stringify(metadata, null, 2)}\n`);
     }
     await timedFixture('qualified-source-install', () =>
-      requireProcess(['bun', 'install', '--ignore-scripts', '--os=*', '--cpu=*'], source),
+      requireProcess(
+        ['bun', 'install', '--ignore-scripts', '--prefer-offline', '--os=*', '--cpu=*'],
+        source,
+      ),
     );
-  } else {
-    await symlink(path.join(author, 'node_modules'), path.join(source, 'node_modules'));
-    const packageModules = path.join(author, 'packages/sdk/node_modules');
-    if (existsSync(packageModules))
-      await symlink(packageModules, path.join(source, 'packages/sdk/node_modules'));
+    await timedFixture('qualified-source-git', async () => {
+      await git(source, 'init', '-b', 'main');
+      await git(source, 'config', 'user.name', 'Qualified Suite Fixture');
+      await git(source, 'config', 'user.email', 'suite-fixture@example.invalid');
+      await git(source, 'add', '.');
+      await git(source, 'commit', '-m', 'qualified suite test inputs');
+    });
+    return source;
   }
-  await timedFixture('qualified-source-git', async () => {
-    await git(source, 'init', '-b', 'main');
-    await git(source, 'config', 'user.name', 'Qualified Suite Fixture');
-    await git(source, 'config', 'user.email', 'suite-fixture@example.invalid');
-    await git(source, 'add', '.');
-    await git(source, 'commit', '-m', 'qualified suite test inputs');
+  const template = await qualifiedSourceTemplate(author, {
+    packOnly,
+    treeDigest: options.treeDigest,
   });
+  await cp(template, source, { recursive: true, verbatimSymlinks: true });
   return source;
 }
 
@@ -147,6 +239,46 @@ const SHARED_SUITE_FILE = 'qualified-suite.json';
  * `seams` is what a test of the sharing itself replaces: the author tree, where the run keeps its
  * suites, and the pack.
  */
+async function preparedQualifiedSuite(
+  scratch: string,
+): Promise<{ manifestPath: string }> {
+  const archives = path.join(scratch, 'archives');
+  const packed = await packDevkitArtifact(archives);
+  const review = ReviewTreePackageArtifactManifestSchema.parse(
+    JSON.parse(await readFile(packed.manifestPath, 'utf8')),
+  );
+  const committed = PackageArtifactManifestSchema.parse({
+    name: review.name,
+    version: review.version,
+    sourceSha: review.baseSourceSha,
+    archive: review.archive,
+    sha256: review.sha256,
+  });
+  const artifactManifestName = `${committed.archive}.manifest.json`;
+  const artifactManifestPath = path.join(archives, artifactManifestName);
+  await writeFile(artifactManifestPath, `${JSON.stringify(committed, null, 2)}\n`);
+  const suite = createSuiteManifest({
+    version: committed.version,
+    sourceSha: committed.sourceSha,
+    packages: [
+      {
+        name: DEVKIT_PACKAGE_NAME,
+        version: committed.version,
+        archive: committed.archive,
+        sha256: committed.sha256,
+        manifest: artifactManifestName,
+        manifestSha256: await fileSha256(artifactManifestPath),
+      },
+    ],
+  });
+  const manifestPath = path.join(
+    archives,
+    `stitchdevkit-${committed.version}.manifest.json`,
+  );
+  await writeFile(manifestPath, JSON.stringify(suite));
+  return { manifestPath };
+}
+
 export async function archivedQualifiedSuite(
   root: string,
   seams: {
@@ -156,7 +288,13 @@ export async function archivedQualifiedSuite(
   } = {},
 ) {
   const author = seams.author ?? path.resolve(import.meta.dir, '../../../..');
-  const pack = seams.pack ?? ((scratch: string) => qualifiedSuite(scratch));
+  const usePrepared =
+    !seams.author && !seams.pack && Boolean(Bun.env[PREPARED_SDK_ENVIRONMENT]);
+  const pack =
+    seams.pack ??
+    (usePrepared
+      ? (scratch: string) => preparedQualifiedSuite(scratch)
+      : (scratch: string) => qualifiedSuite(scratch));
   const treeDigest = () =>
     gateInputDigest({ root: author, excludedPaths: [], excludedPatterns: [] });
   const tree = await treeDigest();

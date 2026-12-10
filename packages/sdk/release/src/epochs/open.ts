@@ -44,7 +44,7 @@ import {
   EPOCH_JOURNAL_DIRECTORY,
   projectJournalVocabulary,
 } from './journals.ts';
-import { runEpochProbe } from './probe.ts';
+import { type EpochProbeTarget, runEpochProbe } from './probe.ts';
 import { type EpochNodeClient, EpochNodeRefusal, EpochRemoteError } from './remote.ts';
 import {
   describeResetOutcome,
@@ -66,6 +66,8 @@ interface EpochOpenInput {
   confirm: string | undefined;
   /** The project's numbers script; after a reset it must run before the epoch starts. */
   probe: string | undefined;
+  /** Bound target node facts forwarded to `probe` via environment variables. */
+  probeTarget?: EpochProbeTarget;
   /** Opening participant argument (`--participant`), formatted as JSON or key=value pairs. */
   participant?: string;
   /** Explicit project key override (`--project`) for cross-project epoch opens. */
@@ -323,6 +325,7 @@ async function requireProjectProbe(input: EpochOpenInput): Promise<void> {
   const probe = await runEpochProbe({
     script: input.probe,
     projectRoot: input.projectRoot,
+    ...(input.probeTarget ? { target: input.probeTarget } : {}),
   });
   if (probe.status === 'failed')
     throw new EpochCliError(

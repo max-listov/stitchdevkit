@@ -204,3 +204,105 @@ test('a stand scheduled role on a driver that reads no timer is not judged', asy
     incident: 'observation-failed',
   });
 });
+
+test('a completed Type=oneshot RemainAfterExit=yes DEV job unit is reported as running without looking for a missing timer', async () => {
+  const root = await tempRoot('dev-stand-oneshot-job-row-');
+  const repoRoot = path.join(root, 'repo');
+  const unitDir = path.join(root, 'units');
+  await mkdir(repoRoot, { recursive: true });
+  await mkdir(unitDir, { recursive: true });
+  const plan = renderDevStandPlan({
+    declaration: defineDevStand({
+      id: 'demo-app',
+      roles: [
+        {
+          id: 'migrate',
+          cwd: '.',
+          command: { executable: 'bun', args: ['run', 'db:deploy'] },
+          memoryPause: { mode: 'keep', reason: 'startup migration job' },
+          job: { timeoutMs: 120_000 },
+        },
+      ],
+    }),
+    repoRoot,
+    user: 'devuser',
+    group: 'devgroup',
+    resolvedExecutables: { migrate: '/usr/bin/bun' },
+  });
+  const [jobUnit] = plan.units;
+  if (!jobUnit) throw new Error('fixture: expected rendered DEV job unit');
+  expect(jobUnit.timer).toBeNull();
+  await writeFile(path.join(unitDir, jobUnit.unit), jobUnit.contents);
+
+  let timerLookups = 0;
+  const completedJobObservation: HostAppsSystemdObservation = {
+    unit: jobUnit.unit,
+    loadState: 'loaded',
+    activeState: 'active',
+    subState: 'exited',
+    result: 'success',
+    pid: 0,
+    restarts: 0,
+    activeEnterTimestampMonotonic: 500_000_000,
+    cpuUsageNSec: null,
+    memoryCurrentBytes: null,
+    memoryPeakBytes: null,
+    memoryHighBytes: null,
+    memoryLimitBytes: null,
+    cpuQuotaPercent: null,
+    tasksCurrent: null,
+  };
+  const driver: HostAppsDriver = {
+    async observeTimer() {
+      timerLookups += 1;
+      return timerOf({ loadState: 'not-found', activeState: 'inactive' });
+    },
+    async observe() {
+      return completedJobObservation;
+    },
+    async restart() {},
+    async journal() {
+      return { status: 'ok', lines: [], cursor: '' };
+    },
+    async proveBoot() {
+      return true;
+    },
+    async start() {},
+    async probe() {
+      return true;
+    },
+  };
+  const operator = withSystemdDevStandsObservation(
+    {
+      async snapshot() {
+        return HostAppsSnapshotSchema.parse({
+          schema: 'host-apps-snapshot/v3',
+          node: null,
+          catalogRevision: 1,
+          revisionSha256: 'a'.repeat(64),
+          capturedAt: '2026-12-10T08:00:00.000Z',
+          outcome: 'ok',
+          rows: [],
+          errors: [],
+        });
+      },
+    },
+    {
+      profileFile: path.join(root, 'apps-profile.json'),
+      systemdUnitDir: unitDir,
+      driver,
+      now: () => new Date('2026-12-10T08:00:00.000Z'),
+      readUptimeSeconds: async () => 1_000,
+    },
+  );
+  const snapshot = await operator.snapshot();
+  const row = snapshot.rows.find((entry) => entry.unit === jobUnit.unit);
+  expect(timerLookups).toBe(0);
+  expect(snapshot.outcome).toBe('ok');
+  expect(row).toMatchObject({
+    unit: jobUnit.unit,
+    state: 'running',
+    incident: null,
+  });
+  expect(row?.schedule).toBeUndefined();
+});

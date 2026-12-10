@@ -27,6 +27,21 @@ export interface UnitWireServices {
 
 const START_WAIT_MS = 30_000;
 
+const digest = (value: string, length: number) => sha256Hex(value).slice(0, length);
+
+/** Canonical private `RuntimeDirectory` name for a systemd unit serving Wire services. */
+export function systemdWireRuntimeDirectoryName(unit: string): string {
+  return `gw-${digest(unit, 12)}`;
+}
+
+/** Canonical Unix socket path a systemd unit binds for one declared Wire service. */
+export function systemdWireServiceSocketPath(input: {
+  unit: string;
+  service: Pick<WireService, 'id'>;
+}): string {
+  return `/run/${systemdWireRuntimeDirectoryName(input.unit)}/${digest(input.service.id, 8)}.sock`;
+}
+
 export function renderUnitWireServices(input: {
   unit: string;
   releaseRoot: string;
@@ -34,8 +49,7 @@ export function renderUnitWireServices(input: {
 }): UnitWireServices {
   if (input.services.length === 0)
     return { runtimeDirectoryName: null, environment: [], directives: [] };
-  const digest = (value: string, length: number) => sha256Hex(value).slice(0, length);
-  const runtimeDirectoryName = `gw-${digest(input.unit, 12)}`;
+  const runtimeDirectoryName = systemdWireRuntimeDirectoryName(input.unit);
   const bin = hostAppsPlatformPaths({ platform: 'linux' }).binRoot;
   const declare = path.join(bin, 'node-service-declare');
   const withdraw = path.join(bin, 'node-service-withdraw');
@@ -43,7 +57,7 @@ export function renderUnitWireServices(input: {
   const starts: string[] = [];
   const stops: string[] = [];
   for (const service of input.services) {
-    const socket = `/run/${runtimeDirectoryName}/${digest(service.id, 8)}.sock`;
+    const socket = systemdWireServiceSocketPath({ unit: input.unit, service });
     environment.push([service.socketEnvironment, socket]);
     starts.push(
       `ExecStartPost=+${[

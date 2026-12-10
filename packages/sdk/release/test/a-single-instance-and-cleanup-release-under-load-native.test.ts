@@ -46,7 +46,7 @@ const nativeTest = testRequiring(
 const asset = trafficSwitchAssets(roots);
 
 beforeAll(async () => {
-  await asset('switch-load-pause-cleanup');
+  await asset('first');
 }, 300_000);
 
 async function setupNativeSwitchRelease(input: {
@@ -55,7 +55,7 @@ async function setupNativeSwitchRelease(input: {
   probeTimeoutMs?: number;
   initialApiBody?: string;
 }) {
-  const node = await installedProbeNode(roots, await asset('switch-load-pause-cleanup'));
+  const node = await installedProbeNode(roots, await asset('first'));
   const listeners = new SwitchListeners();
   const [api, web, apiStandby, webStandby] = freePorts();
   const canonical = { API_PORT: String(api), WEB_PORT: String(web) };

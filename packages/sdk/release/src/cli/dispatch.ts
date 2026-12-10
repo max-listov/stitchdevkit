@@ -32,11 +32,12 @@ async function formatThrownError(
   const { formatCliError, suggestNextCommand } = await loadOnDemand(
     () => import('./errors.ts'),
   );
-  const rawMessage = error instanceof Error ? error.message : String(error);
   const message =
     error instanceof InstalledReleaseRefusal || error instanceof CodedError
-      ? `${error.code}: ${rawMessage}`
-      : rawMessage;
+      ? `${error.code}: ${error.message}`
+      : error instanceof Error
+        ? error.message
+        : String(error);
   stderr(
     formatCliError({
       command,
@@ -153,6 +154,12 @@ export async function dispatchDelegatedDevkitSubcommand(
     }
 
     if (command === 'quality') {
+      if (Bun.main.includes('$bunfs')) {
+        throw new CodedError(
+          'quality-project-install-required',
+          'devkit quality requires a project with stitchdevkit installed (native parser bindings are not bundled in the standalone host binary); run bun install in the project first',
+        );
+      }
       const { runQualityCli } = await loadOnDemand(
         () => import('../../../quality/src/semantic-cli.ts'),
       );

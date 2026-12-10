@@ -75,13 +75,9 @@ async function lane(
         throw new Error(`${name}: ${result.stderr}\n${result.stdout}`);
       return JSON.parse(result.stdout);
     }
-    const verified = SuiteVerificationResultSchema.parse(
-      await command('stitchdevkit-suite', ['verify', input.suiteManifestPath]),
-    );
-    if (verified.suiteDigest !== suite.suiteDigest)
-      throw new Error('CLI suite identity differs');
-    const origin = ReleaseOriginReadOutcomeSchema.parse(
-      await command('stitchdevkit-origin', [
+    const [verifiedRaw, originRaw] = await Promise.all([
+      command('stitchdevkit-suite', ['verify', input.suiteManifestPath]),
+      command('stitchdevkit-origin', [
         'read',
         '--origin',
         input.originRoot,
@@ -90,7 +86,11 @@ async function lane(
         '--version',
         suite.version,
       ]),
-    );
+    ]);
+    const verified = SuiteVerificationResultSchema.parse(verifiedRaw);
+    if (verified.suiteDigest !== suite.suiteDigest)
+      throw new Error('CLI suite identity differs');
+    const origin = ReleaseOriginReadOutcomeSchema.parse(originRaw);
     if (origin.status !== 'ok' || origin.manifest.suiteDigest !== suite.suiteDigest)
       throw new Error('CLI signed origin identity differs');
     const consumer = path.join(scratchRoot, 'consumer');
@@ -187,24 +187,32 @@ async function lane(
         throw new Error('CLI update did not return a verified dry-run');
       return outcome.result;
     }
-    const planned = assertDryRun(await command('devkit-update', updateArguments));
-    // Installed peers cannot satisfy imports in the extracted target's scratch.
-    const extracted = await extractTargetUpdater({
-      staging: path.dirname(input.suiteManifestPath),
-      suite: verified,
-    });
-    try {
-      const isolated = await runPackagedCommand(
-        ['bun', '--no-install', extracted.updaterPath, ...updateArguments],
-        consumer,
-        SMOKE_COMMAND_TIMEOUT_MS,
-      );
-      if (isolated.exitCode !== 0)
-        throw new Error(`Isolated target updater failed: ${isolated.stderr}`);
-      assertDryRun(JSON.parse(isolated.stdout));
-    } finally {
-      await extracted.scratch.release();
-    }
+    const isolatedUpdateArguments = updateArguments.map((arg, index) =>
+      updateArguments[index - 1] === '--staging'
+        ? path.join(scratchRoot, 'staging-isolated')
+        : arg,
+    );
+    const [planned] = await Promise.all([
+      command('devkit-update', updateArguments).then(assertDryRun),
+      // Installed peers cannot satisfy imports in the extracted target's scratch.
+      extractTargetUpdater({
+        staging: path.dirname(input.suiteManifestPath),
+        suite: verified,
+      }).then(async (extracted) => {
+        try {
+          const isolated = await runPackagedCommand(
+            ['bun', '--no-install', extracted.updaterPath, ...isolatedUpdateArguments],
+            consumer,
+            SMOKE_COMMAND_TIMEOUT_MS,
+          );
+          if (isolated.exitCode !== 0)
+            throw new Error(`Isolated target updater failed: ${isolated.stderr}`);
+          assertDryRun(JSON.parse(isolated.stdout));
+        } finally {
+          await extracted.scratch.release();
+        }
+      }),
+    ]);
     if (
       (await readFile(packageFile, 'utf8')) !== initialPackage ||
       (await readFile(path.join(consumer, '.devkit/gate.json'), 'utf8')) !== gate ||
@@ -237,10 +245,24 @@ async function lane(
     if (!installedPackage) throw new Error('Packed CLI fixture install metadata missing');
     await writeFile(packageFile, installedPackage);
     await requirePackagedCommand(
-      ['bun', 'install', '--ignore-scripts'],
+      ['bun', 'install', '--ignore-scripts', '--prefer-offline'],
       consumer,
       INSTALL_TIMEOUT_MS,
     );
+    await verifyPackagedConsumerNext({
+      consumerRoot: consumer,
+      commands: planned.verification.nextCommands,
+      expectedVersion: suite.version,
+    });
+    const [installedRaw] = await Promise.all([
+      command('devkit', ['verify', consumer]),
+      runPackagedDeclarationSmoke(consumer),
+    ]);
+    const installed = z.object({ version: z.string() }).parse(installedRaw);
+    if (installed.version !== suite.version)
+      throw new Error('CLI receipt release identity differs');
+    // Run the mutating isolation check last (`restore: false`) so it does not spend a second
+    // `bun install --frozen-lockfile` restoring a scratch consumer that is torn down immediately after.
     await runPackagedSuiteIsolationSmoke({
       consumerRoot: consumer,
       updaterRoot: input.installedRoot,
@@ -248,33 +270,22 @@ async function lane(
         (argument, index) =>
           argument !== '--install' && updateArguments[index - 1] !== '--install',
       ),
+      restore: false,
     });
-    await verifyPackagedConsumerNext({
-      consumerRoot: consumer,
-      commands: planned.verification.nextCommands,
-      expectedVersion: suite.version,
-    });
-    const installed = z
-      .object({ version: z.string() })
-      .parse(await command('devkit', ['verify', consumer]));
-    if (installed.version !== suite.version)
-      throw new Error('CLI receipt release identity differs');
-    await runPackagedDeclarationSmoke(consumer);
     await writeFile(
       path.join(consumer, '.devkit/archives', archive.archive),
       'corrupt fixture',
     );
-    const nextRefusal = await runPackagedCommand(
-      ['/bin/sh', '-c', planned.verification.nextCommands.join(' && ')],
-      consumer,
-      SMOKE_COMMAND_TIMEOUT_MS,
-    );
+    const [nextRefusal, refused] = await Promise.all([
+      runPackagedCommand(
+        ['/bin/sh', '-c', planned.verification.nextCommands.join(' && ')],
+        consumer,
+        SMOKE_COMMAND_TIMEOUT_MS,
+      ),
+      runInstalledCli(input.installedRoot, 'devkit', ['verify', consumer]),
+    ]);
     if (nextRefusal.exitCode === 0 || !nextRefusal.stderr.includes('archive-mismatch'))
       throw new Error('Packed Next accepted altered archive bytes');
-    const refused = await runInstalledCli(input.installedRoot, 'devkit', [
-      'verify',
-      consumer,
-    ]);
     if (refused.exitCode === 0 || !refused.stderr.includes('archive-mismatch'))
       throw new Error('CLI verifier accepted altered archive bytes');
   }

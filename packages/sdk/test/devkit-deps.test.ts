@@ -355,7 +355,7 @@ describe('devkit-deps CLI end-to-end', () => {
       const res = await cli(flag);
       expect(res.exitCode).toBe(0);
       expect(res.stdout).toContain(
-        'Usage: devkit-deps upgrade [--dry-run] [--json] [--cwd <dir>]',
+        'Usage: devkit deps upgrade [--dry-run] [--json] [--cwd <dir>]',
       );
     }
     expect((await cli('unknown')).exitCode).toBe(2);

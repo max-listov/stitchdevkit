@@ -45,6 +45,8 @@ const command = process.argv.slice(2).join(' ');
 appendFileSync(process.env.DEVKIT_TEST_CALLS, command + '\\n');
 if (process.argv[2] === 'lock-file') console.log(process.env.DEVKIT_TEST_LOCK);
 else if (process.argv[2] === 'lock-wait-seconds') console.log('1');
+else if (process.argv[2] === 'launcher-settings')
+  console.log(process.env.DEVKIT_TEST_LOCK + '\\n1\\n' + process.cwd());
 else console.log('ran ' + command);
 `;
 
@@ -129,7 +131,7 @@ describe('node scripts on a userland with neither sha256sum, flock nor readlink 
       script: (root) =>
         servingRunnerNodeScript({ remoteRoot: root, lock: true, command: 'gc' }),
       args: () => [],
-      expected: ['lock-file', 'lock-wait-seconds', 'gc'],
+      expected: ['launcher-settings', 'gc'],
     },
     {
       name: 'retained rollback',
@@ -193,7 +195,7 @@ describe('node scripts on a userland with neither sha256sum, flock nor readlink 
     );
     expect(result.exitCode).not.toBe(0);
     expect(result.stderr).toContain('release-lock-wait-timed-out');
-    expect(await calls(runner.calls)).toEqual(['lock-file', 'lock-wait-seconds']);
+    expect(await calls(runner.calls)).toEqual(['launcher-settings']);
     await writeFile(release, '');
     expect((await collectProcess(holder)).exitCode).toBe(0);
   }, 60_000);

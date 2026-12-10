@@ -6,6 +6,7 @@ import { describeFailure } from '../../terminal/failure-text.ts';
 import { readInstalledAppsVersion } from '../commands/export-inventory.ts';
 import { nodeSurfaceApply } from './apply.ts';
 import type { NodeUpdateRequest, NodeUpdateResult, NodeUpdateStage } from './contract.ts';
+import { verifyInstalledNodeSurfaceViaTarget } from './delegated-verification.ts';
 import {
   cleanupDevGenerations,
   decideNodeUpdateWithDevBuild,
@@ -55,7 +56,9 @@ export async function executeGithubReleasesUpdate(input: {
   signal: AbortSignal;
 }): Promise<NodeUpdateResult> {
   const { source, request, updateInput, state, paths, where, emit, signal } = input;
-  const verifySurface = updateInput.verify ?? verifyInstalledNodeSurface;
+  const verifyCurrentSurface = updateInput.verify ?? verifyInstalledNodeSurface;
+  const verifyInstalledSurface =
+    updateInput.verify ?? verifyInstalledNodeSurfaceViaTarget;
 
   emit('delivery', 'started');
   const head = await readGithubReleaseHead({
@@ -99,7 +102,7 @@ export async function executeGithubReleasesUpdate(input: {
     } else {
       emit('self-verification', 'started');
       try {
-        const verified = await verifySurface({
+        const verified = await verifyCurrentSurface({
           paths,
           targetRoot: where.targetRoot,
           homeDirectory: where.homeDirectory,
@@ -138,7 +141,7 @@ export async function executeGithubReleasesUpdate(input: {
   if (request.mode === 'check') {
     if (installedVersion !== null && state.proof === null) {
       emit('self-verification', 'started');
-      const verified = await verifySurface({
+      const verified = await verifyCurrentSurface({
         paths,
         targetRoot: where.targetRoot,
         homeDirectory: where.homeDirectory,
@@ -251,7 +254,7 @@ export async function executeGithubReleasesUpdate(input: {
         }
 
         emit('self-verification', 'started');
-        const verified = await verifySurface({
+        const verified = await verifyInstalledSurface({
           paths,
           targetRoot: where.targetRoot,
           homeDirectory: where.homeDirectory,

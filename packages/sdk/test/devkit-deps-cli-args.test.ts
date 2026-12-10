@@ -14,7 +14,7 @@ describe('parseDepsCliArgs', () => {
     expect(parseDepsCliArgs(['help'])).toEqual({ kind: 'help' });
     expect(parseDepsCliArgs(['upgrade', '--help'])).toEqual({ kind: 'help' });
     expect(parseDepsCliArgs(['upgrade', '-h'])).toEqual({ kind: 'help' });
-    expect(DEPS_USAGE).toContain('devkit-deps upgrade');
+    expect(DEPS_USAGE).toContain('devkit deps upgrade');
   });
 
   test('parses upgrade flags and cwd forms', () => {
@@ -199,7 +199,7 @@ describe('formatUpgradeReport', () => {
   test('formats clean upgrade, dry-run and remaining unpinned stable reports', () => {
     const clean = formatUpgradeReport(baseResult);
     expect(clean).toContain(
-      'devkit-deps upgrade: scanned 2 manifest(s), 3 change(s), 2 pinned',
+      'devkit deps upgrade: scanned 2 manifest(s), 3 change(s), 2 pinned',
     );
     expect(clean).toContain('bump package.json [dependencies] zod: ^3.23.0 -> ^4.0.0');
     expect(clean).toContain(
@@ -232,7 +232,7 @@ describe('formatUpgradeReport', () => {
       dryRun: true,
       manifestsUpdated: [],
     });
-    expect(dry).toContain('devkit-deps dry-run:');
+    expect(dry).toContain('devkit deps dry-run:');
     expect(dry).toContain(
       'archive example-lib (example/lib v2.0.0, sha256 aaaaaaaaaaaa): plan vendor/example-lib-2.0.0.tgz, replace vendor/example-lib-1.0.0.tgz',
     );

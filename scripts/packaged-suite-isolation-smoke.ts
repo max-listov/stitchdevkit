@@ -45,19 +45,17 @@ export async function runPackagedSuiteIsolationSmoke(input: {
   consumerRoot: string;
   updaterRoot: string;
   updateArguments: string[];
+  /** Restore initial `package.json`/`bun.lock` after the isolation check (default: true). */
+  restore?: boolean;
 }): Promise<void> {
   const root = input.consumerRoot;
-  await requirePackagedCommand(['bun', 'run', 'verify'], root, 120_000);
-  const diagnosis = await readInstalledDoctor(root);
-  if (!diagnosis.ready || diagnosis.state !== 'verified')
-    throw new Error(
-      `Packed suite doctor is not verified: ${redactReleaseLog(JSON.stringify(diagnosis))}`,
-    );
-
+  const shouldRestore = input.restore ?? true;
   const probe = path.join(root, 'terminal-record-check.ts');
-  await writeFile(
-    probe,
-    `
+  await Promise.all([
+    requirePackagedCommand(['bun', 'run', 'verify'], root, 120_000),
+    writeFile(
+      probe,
+      `
 import { strict as assert } from 'node:assert';
 const application=Bun.argv[2]==='application';
 const toolRoot=${JSON.stringify(path.join(root, 'node_modules/stitchdevkit'))};
@@ -75,12 +73,22 @@ for(const mode of [[],['--json'],['--dry-run']]) {
 }
 console.log('packed terminal lexical record controls verified');
 `,
-  );
-  await requirePackagedCommand(['bun', '--no-install', probe], root, 30_000);
+    ),
+  ]);
+  const [diagnosis] = await Promise.all([
+    readInstalledDoctor(root),
+    requirePackagedCommand(['bun', '--no-install', probe], root, 30_000),
+  ]);
+  if (!diagnosis.ready || diagnosis.state !== 'verified')
+    throw new Error(
+      `Packed suite doctor is not verified: ${redactReleaseLog(JSON.stringify(diagnosis))}`,
+    );
+
   const packageFile = path.join(root, 'package.json');
   const lockFile = path.join(root, 'bun.lock');
-  const initialPackage = await readFile(packageFile);
-  const initialLock = await readFile(lockFile);
+  const initial = shouldRestore
+    ? await Promise.all([readFile(packageFile), readFile(lockFile)])
+    : null;
   await requirePackagedCommand(
     [
       'bun',
@@ -96,33 +104,29 @@ console.log('packed terminal lexical record controls verified');
   try {
     // An application dependency change invalidates its prior gate evidence as usual.
     await requirePackagedCommand(['bun', 'run', 'verify'], root, 120_000);
-    const isolation = await readInstalledDoctor(root);
+    const [isolation, update] = await Promise.all([
+      readInstalledDoctor(root),
+      runInstalledEntrypoint(input.updaterRoot, 'update', input.updateArguments),
+      requirePackagedCommand(['bun', '--no-install', probe, 'application'], root, 30_000),
+    ]);
     const sdk = isolation.checks.find((check) => check.id === 'sdk-dependencies');
     if (!isolation.ready || sdk?.status !== 'passed')
       throw new Error(
         `Application dependency change affected DevKit: ${redactReleaseLog(JSON.stringify(isolation))}`,
       );
-    const update = await runInstalledEntrypoint(
-      input.updaterRoot,
-      'update',
-      input.updateArguments,
-    );
     if (update.exitCode !== 0)
       throw new Error(
         `Different application StitchKit refused: ${update.stdout}\n${update.stderr}`,
       );
-    await requirePackagedCommand(
-      ['bun', '--no-install', probe, 'application'],
-      root,
-      30_000,
-    );
   } finally {
-    await writeFile(packageFile, initialPackage);
-    await writeFile(lockFile, initialLock);
-    await requirePackagedCommand(
-      ['bun', 'install', '--ignore-scripts', '--frozen-lockfile'],
-      root,
-      300_000,
-    );
+    if (initial !== null) {
+      await writeFile(packageFile, initial[0]);
+      await writeFile(lockFile, initial[1]);
+      await requirePackagedCommand(
+        ['bun', 'install', '--ignore-scripts', '--frozen-lockfile'],
+        root,
+        300_000,
+      );
+    }
   }
 }

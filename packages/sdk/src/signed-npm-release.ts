@@ -137,6 +137,12 @@ export async function verifySignedNpmConsumerRelease(input: {
   }
 
   const installed = await verifyInstalledNpmRelease(root);
+  if (installed.devDelivery !== undefined) {
+    throw new InstalledReleaseRefusal(
+      'npm-version-not-exact',
+      `Temporary dev-delivery build (${installed.version}, build ${installed.devDelivery.buildHash.slice(0, 12)}) cannot satisfy --signed-release verification; run dev:restore before verifying a signed release`,
+    );
+  }
   const repository = input.repository ?? DEFAULT_SIGNED_RELEASE_REPOSITORY;
   const apiBase = nodeUpdateHttpBase(
     input.githubApiBaseUrl ?? DEFAULT_GITHUB_RELEASES_API_BASE,

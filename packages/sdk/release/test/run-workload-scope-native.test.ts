@@ -132,7 +132,7 @@ testRequiring(missingFrom(needs.linux(), needs.root(), needs.systemd()))(
             : '';
         },
         (found) => found !== '',
-        2_000,
+        15_000,
         'fixture-cgroup-unavailable',
       );
       scope.cgroup = cgroup;

@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { withDiagnosticCommandOutput } from '../engine/command-output.ts';
+import { isRepositoryEpochArgs, runRepositoryEpochCli } from '../epochs/repo-cli.ts';
 import { RELEASE_CHECK_USAGE, runReleaseCheck } from '../release/check.ts';
 import { runExplainCommand } from '../release/project-explain-cli.ts';
 import { explainedTrafficSwitching } from '../release/project-explain-traffic.ts';
@@ -95,13 +96,21 @@ export const REPOSITORY_COMMANDS = {
     }
   },
   gate: runRepositoryGate,
+  epoch: async ({ projectRoot, args, capabilities }) => {
+    process.exitCode = await runRepositoryEpochCli({
+      projectRoot,
+      args: args.slice(1),
+      write: capabilities.write,
+    });
+  },
 } satisfies Record<string, RepositoryRunnerCommand>;
 
 export type RepositoryCommandName = keyof typeof REPOSITORY_COMMANDS;
 
 /**
- * Whether a command line runs from the repository half: `explain`, `check`, `gate --local`.
- * `explain --node` asks the node and `gate` without `--local` probes it, so neither does.
+ * Whether a command line runs from the repository half: `explain`, `check`, `gate`,
+ * `epoch due`, `epoch init`, and `epoch --help`. `explain --node` and host-reading
+ * `epoch status|check|context|open` ask the node, so they stay on the release-machine half.
  */
 export function repositoryCommandOf(
   args: readonly string[],
@@ -113,6 +122,7 @@ export function repositoryCommandOf(
   )
     return command;
   if (command === 'check') return command;
-  if (command === 'gate' && args.includes('--local')) return 'gate';
+  if (command === 'gate') return 'gate';
+  if (isRepositoryEpochArgs(args)) return 'epoch';
   return null;
 }

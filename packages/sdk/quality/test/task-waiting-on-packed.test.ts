@@ -21,9 +21,11 @@ test('installed archive exposes the corpus and rejects invalid waits through its
       dependencies: { stitchdevkit: `file:${artifact.archivePath}` },
     }),
   );
-  const installed = await runProcess(['bun', 'install', '--ignore-scripts'], consumer, {
-    timeoutMs: 45_000,
-  });
+  const installed = await runProcess(
+    ['bun', 'install', '--ignore-scripts', '--prefer-offline'],
+    consumer,
+    { timeoutMs: 45_000 },
+  );
   expect(installed.exitCode, installed.stderr).toBe(0);
   await writeFile(
     path.join(consumer, 'verify.ts'),

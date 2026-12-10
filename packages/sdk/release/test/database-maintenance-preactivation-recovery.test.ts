@@ -184,7 +184,8 @@ test('authenticates restored predecessor, preserves the failed SQL receipt and a
       latest = { ...f, sha, config: { ...f.config, sha } };
       await writeFile(f.configFile, JSON.stringify({ ...latest.config, fault: 'none' }));
     };
-    for (let index = 0; index < 3; index += 1) {
+    // retainedReleases is 2, so two subsequent releases evict both f.sha and f.servingSha.
+    for (let index = 0; index < 2; index += 1) {
       await revise(`later revision ${index}`);
       const next = await invoke(latest);
       if (next.code !== 0) throw new Error(next.stderr);
@@ -231,15 +232,111 @@ test('authenticates restored predecessor, preserves the failed SQL receipt and a
   }
 }, 120_000);
 
-test('refuses ambiguous activation checkpoints and partial SQL before reopening maintenance', async () => {
-  const f = await failedBeforeActivation();
+type FailedBeforeActivationFixture = Awaited<ReturnType<typeof failedBeforeActivation>>;
+
+interface PreactivationBaseline {
+  attemptBytes: string;
+  metadataBytes: string;
+  configBytes: string;
+  stateBytes: string;
+  eventsBytes: string;
+  verificationBytes: string;
+  attemptReportBytes: string;
+  packageFile: string;
+  packageBytes: Buffer;
+  recoveryRoot: string;
+  verificationFile: string;
+  attemptReportFile: string;
+}
+
+async function capturePreactivationBaseline(
+  f: FailedBeforeActivationFixture,
+): Promise<PreactivationBaseline> {
+  const packageFile = path.join(f.runtimeRoot, 'releases', f.sha, 'package.json');
+  const recoveryRoot = path.join(
+    f.runtimeRoot,
+    'state/runtime/database-maintenance-recovery',
+  );
+  const verificationFile = path.join(
+    f.runtimeRoot,
+    'state',
+    f.project.verificationReportFile,
+  );
+  const attemptReportFile = path.join(
+    f.runtimeRoot,
+    'state',
+    f.project.attemptReportFile,
+  );
+  const [
+    attemptBytes,
+    metadataBytes,
+    configBytes,
+    stateBytes,
+    eventsBytes,
+    verificationBytes,
+    attemptReportBytes,
+    packageBytes,
+  ] = await Promise.all([
+    readFile(f.archive, 'utf8'),
+    readFile(f.metadata, 'utf8'),
+    readFile(f.configFile, 'utf8'),
+    readFile(f.config.stateFile, 'utf8'),
+    readFile(f.config.eventsFile, 'utf8'),
+    readFile(verificationFile, 'utf8'),
+    readFile(attemptReportFile, 'utf8'),
+    readFile(packageFile),
+  ]);
+  return {
+    attemptBytes,
+    metadataBytes,
+    configBytes,
+    stateBytes,
+    eventsBytes,
+    verificationBytes,
+    attemptReportBytes,
+    packageFile,
+    packageBytes,
+    recoveryRoot,
+    verificationFile,
+    attemptReportFile,
+  };
+}
+
+async function restorePreactivationBaseline(
+  f: FailedBeforeActivationFixture,
+  baseline: PreactivationBaseline,
+  options: { includeReleaseFiles: boolean },
+): Promise<void> {
+  await rm(baseline.recoveryRoot, { recursive: true, force: true });
+  await Promise.all([
+    writeFile(f.archive, baseline.attemptBytes),
+    writeFile(f.configFile, baseline.configBytes),
+    writeFile(f.config.stateFile, baseline.stateBytes),
+    writeFile(f.config.eventsFile, baseline.eventsBytes),
+    writeFile(baseline.verificationFile, baseline.verificationBytes),
+    writeFile(baseline.attemptReportFile, baseline.attemptReportBytes),
+    ...(options.includeReleaseFiles
+      ? [
+          writeFile(f.metadata, baseline.metadataBytes),
+          writeFile(baseline.packageFile, baseline.packageBytes),
+        ]
+      : []),
+  ]);
+  expect(await fileSha256(f.archive)).toBe(f.hashes.archive);
+  expect(await fileSha256(f.maintenance)).toBe(f.hashes.maintenance);
+}
+
+async function assertPreactivationRefusalsAndPublicTransport(
+  f: FailedBeforeActivationFixture,
+  baseline: PreactivationBaseline,
+  transport: { ssh: string; scp: string },
+): Promise<void> {
+  const attempt = ReleaseAttemptSchema.parse(JSON.parse(baseline.attemptBytes));
+  const metadata = ReleaseMetadataSchema.parse(JSON.parse(baseline.metadataBytes));
+  const activation = attempt.processActivation;
+  if (!activation?.progress) throw new Error('Missing fixture activation checkpoint');
+
   try {
-    const attemptBytes = await readFile(f.archive, 'utf8');
-    const metadataBytes = await readFile(f.metadata, 'utf8');
-    const attempt = ReleaseAttemptSchema.parse(JSON.parse(attemptBytes));
-    const metadata = ReleaseMetadataSchema.parse(JSON.parse(metadataBytes));
-    const activation = attempt.processActivation;
-    if (!activation?.progress) throw new Error('Missing fixture activation checkpoint');
     for (const modified of [
       ...[
         { ...activation.progress, candidateStart: 'attempted' },
@@ -266,8 +363,8 @@ test('refuses ambiguous activation checkpoints and partial SQL before reopening 
       );
       expect((await resultState(f)).surface).toBe('inactive');
     }
-    await writeFile(f.archive, attemptBytes);
-    await writeFile(f.metadata, metadataBytes);
+    await writeFile(f.archive, baseline.attemptBytes);
+    await writeFile(f.metadata, baseline.metadataBytes);
     await writeFile(f.configFile, JSON.stringify({ ...f.config, fault: 'pending' }));
     const partial = await f.recover();
     expect(partial.code).toBe(1);
@@ -276,36 +373,47 @@ test('refuses ambiguous activation checkpoints and partial SQL before reopening 
     expect(await fileSha256(f.archive)).toBe(f.hashes.archive);
     expect(await fileSha256(f.maintenance)).toBe(f.hashes.maintenance);
   } finally {
-    await f.close();
+    await restorePreactivationBaseline(f, baseline, { includeReleaseFiles: true });
   }
-}, 120_000);
 
-test('refuses changed sealed source and native predecessor identity without accepting the failure', async () => {
-  const f = await failedBeforeActivation();
   try {
-    const packageFile = path.join(f.runtimeRoot, 'releases', f.sha, 'package.json');
-    const packageBytes = await readFile(packageFile);
-    await writeFile(packageFile, `${packageBytes.toString()}\n`);
+    await writeFile(baseline.packageFile, `${baseline.packageBytes.toString()}\n`);
     const changed = await f.recover();
     expect(changed.code).toBe(1);
     expect(changed.stderr).toContain('candidate identity files changed');
-    await writeFile(packageFile, packageBytes);
-    f.child.kill();
-    await f.child.exited;
+    await writeFile(baseline.packageFile, baseline.packageBytes);
+
+    const deadChild = spawnUnderTest([process.execPath, '-e', ''], {
+      stdout: 'ignore',
+      stderr: 'ignore',
+    });
+    try {
+      await deadChild.exited;
+    } finally {
+      deadChild.kill();
+      await deadChild.exited;
+    }
+    const currentState = await resultState(f);
+    const staleSnapshots = Object.fromEntries(
+      Object.entries(currentState.snapshots).map(([name, snapshot]) => [
+        name,
+        { ...snapshot, pid: deadChild.pid },
+      ]),
+    );
+    await writeFile(
+      f.config.stateFile,
+      JSON.stringify({ ...currentState, snapshots: staleSnapshots }),
+    );
     const stale = await f.recover();
     expect(stale.code).toBe(1);
     expect(stale.stderr).toContain('native instance');
     expect((await resultState(f)).surface).toBe('inactive');
     expect(await fileSha256(f.archive)).toBe(f.hashes.archive);
   } finally {
-    await f.close();
+    await restorePreactivationBaseline(f, baseline, { includeReleaseFiles: true });
   }
-}, 120_000);
 
-test('public recovery transport carries both identities and authenticates the failed candidate receipt', async () => {
-  const f = await failedBeforeActivation();
   try {
-    const { ssh, scp } = await maintenanceRecoveryTransport(f);
     const receipt = postMutationReceipt(
       await recoverServingDatabaseMaintenance({
         config: {
@@ -317,7 +425,7 @@ test('public recovery transport carries both identities and authenticates the fa
         sha: f.sha,
         servingSha: f.servingSha,
         attemptId: f.failure.attempt.attemptId,
-        executables: { ssh, scp },
+        executables: transport,
       }),
     );
     expect(receipt.status).toBe('verified');
@@ -327,113 +435,17 @@ test('public recovery transport carries both identities and authenticates the fa
     expect(await fileSha256(f.archive)).toBe(f.hashes.archive);
     expect(await fileSha256(f.maintenance)).toBe(f.hashes.maintenance);
   } finally {
-    await f.close();
+    await restorePreactivationBaseline(f, baseline, { includeReleaseFiles: true });
   }
-}, 120_000);
+}
 
-test('recovers a failed release whose directory is gone from the retained attempt, after a read-only dry run', async () => {
-  const f = await failedBeforeActivation();
+async function assertRetiredReleasePublicTransport(
+  f: FailedBeforeActivationFixture,
+  baseline: PreactivationBaseline,
+  rebuilt: string,
+  transport: { ssh: string; scp: string },
+): Promise<void> {
   try {
-    const rebuilt = path.join(f.root, 'rebuilt-from-commit');
-    await cp(path.join(f.runtimeRoot, 'releases', f.sha), rebuilt, { recursive: true });
-    await rm(path.join(f.runtimeRoot, 'releases', f.sha), { recursive: true });
-    const arguments_ = [
-      '--sha',
-      f.sha,
-      '--attempt',
-      f.failure.attempt.attemptId,
-      '--serving-sha',
-      f.servingSha,
-    ];
-    const withoutFlag = await invoke(f, 'recover-database-maintenance', arguments_);
-    expect(withoutFlag.code).toBe(1);
-    const preview = await invoke(f, 'recover-database-maintenance', [
-      ...arguments_,
-      '--release-retired',
-      '--release-root',
-      rebuilt,
-      '--dry-run',
-    ]);
-    if (preview.code !== 0) throw new Error(preview.stderr);
-    const admitted = JSON.parse(
-      preview.stdout
-        .trim()
-        .split('\n')
-        .findLast((line) => line.startsWith('{"databaseMaintenanceRecoveryPreview":')) ??
-        '{}',
-    );
-    expect(admitted.databaseMaintenanceRecoveryPreview.source.retiredRelease).toBe(true);
-    expect(admitted.databaseMaintenanceRecoveryPreview.databaseReady).toBe(true);
-    expect(
-      await Bun.file(
-        path.join(
-          f.runtimeRoot,
-          'state/runtime/database-maintenance-recovery',
-          `${f.sha}.json`,
-        ),
-      ).exists(),
-    ).toBe(false);
-    expect((await resultState(f)).surface).toBe('inactive');
-    const identityFile = path.join(rebuilt, 'package.json');
-    const identityBytes = await readFile(identityFile);
-    await writeFile(identityFile, `${identityBytes.toString()}\n`);
-    const foreign = await invoke(f, 'recover-database-maintenance', [
-      ...arguments_,
-      '--release-retired',
-      '--release-root',
-      rebuilt,
-    ]);
-    expect(foreign.code).toBe(1);
-    expect(foreign.stderr).toContain('candidate identity files changed');
-    await writeFile(identityFile, identityBytes);
-    const recovered = await invoke(f, 'recover-database-maintenance', [
-      ...arguments_,
-      '--release-retired',
-      '--release-root',
-      rebuilt,
-    ]);
-    if (recovered.code !== 0) throw new Error(recovered.stderr);
-    const receipt = DatabaseMaintenanceRecoveryReceiptSchema.parse(
-      JSON.parse(
-        recovered.stdout
-          .trim()
-          .split('\n')
-          .findLast((line) => line.startsWith('{"databaseMaintenanceRecovery":')) ?? '{}',
-      ).databaseMaintenanceRecovery,
-    );
-    expect(receipt.source.retiredRelease).toBe(true);
-    expect(receipt.source.metadataDigest).toBeUndefined();
-    expect(await fileSha256(f.archive)).toBe(f.hashes.archive);
-    expect(await fileSha256(f.maintenance)).toBe(f.hashes.maintenance);
-    /* The receipt binds the attempt by digest: a changed attempt refuses the next release, the same bytes admit it. */
-    const attemptBytes = await readFile(f.archive);
-    await writeFile(f.archive, `${attemptBytes.toString()} `);
-    await writeFile(path.join(f.publisherRoot, 'next.txt'), 'revision after recovery');
-    await git(f.publisherRoot, 'add', 'next.txt');
-    await git(f.publisherRoot, 'commit', '-m', 'revision after recovery');
-    const sha = GitShaSchema.parse(await git(f.publisherRoot, 'rev-parse', 'HEAD'));
-    await git(f.publisherRoot, 'push', 'origin', 'main');
-    await git(f.repositoryRoot, 'fetch', f.publisherRoot, 'main:main');
-    const later = { ...f, sha, config: { ...f.config, sha } };
-    await writeFile(f.configFile, JSON.stringify({ ...later.config, fault: 'none' }));
-    const tampered = await invoke(later);
-    expect(tampered.code).toBe(1);
-    expect(tampered.stderr).toContain('source evidence changed');
-    await writeFile(f.archive, attemptBytes);
-    const next = await invoke(later);
-    if (next.code !== 0) throw new Error(next.stderr);
-  } finally {
-    await f.close();
-  }
-}, 120_000);
-
-test('public recovery transport carries the retired-release flag and its dry run to the serving node', async () => {
-  const f = await failedBeforeActivation();
-  try {
-    const rebuilt = path.join(f.root, 'rebuilt-from-commit');
-    await cp(path.join(f.runtimeRoot, 'releases', f.sha), rebuilt, { recursive: true });
-    await rm(path.join(f.runtimeRoot, 'releases', f.sha), { recursive: true });
-    const { ssh, scp } = await maintenanceRecoveryTransport(f);
     const request = {
       config: {
         project: f.project,
@@ -445,7 +457,7 @@ test('public recovery transport carries the retired-release flag and its dry run
       servingSha: f.servingSha,
       attemptId: f.failure.attempt.attemptId,
       retiredReleaseRoot: rebuilt,
-      executables: { ssh, scp },
+      executables: transport,
     };
     const preview = postMutationPreview(
       await previewServingDatabaseMaintenanceRecovery(request),
@@ -457,6 +469,113 @@ test('public recovery transport carries the retired-release flag and its dry run
     expect(receipt.source.retiredRelease).toBe(true);
     expect(receipt.verification?.sha).toBe(f.servingSha);
   } finally {
+    await restorePreactivationBaseline(f, baseline, { includeReleaseFiles: false });
+  }
+}
+
+async function assertRetiredReleaseCliAndAdmission(
+  f: FailedBeforeActivationFixture,
+  rebuilt: string,
+): Promise<void> {
+  const arguments_ = [
+    '--sha',
+    f.sha,
+    '--attempt',
+    f.failure.attempt.attemptId,
+    '--serving-sha',
+    f.servingSha,
+  ];
+  const withoutFlag = await invoke(f, 'recover-database-maintenance', arguments_);
+  expect(withoutFlag.code).toBe(1);
+  const preview = await invoke(f, 'recover-database-maintenance', [
+    ...arguments_,
+    '--release-retired',
+    '--release-root',
+    rebuilt,
+    '--dry-run',
+  ]);
+  if (preview.code !== 0) throw new Error(preview.stderr);
+  const admitted = JSON.parse(
+    preview.stdout
+      .trim()
+      .split('\n')
+      .findLast((line) => line.startsWith('{"databaseMaintenanceRecoveryPreview":')) ??
+      '{}',
+  );
+  expect(admitted.databaseMaintenanceRecoveryPreview.source.retiredRelease).toBe(true);
+  expect(admitted.databaseMaintenanceRecoveryPreview.databaseReady).toBe(true);
+  expect(
+    await Bun.file(
+      path.join(
+        f.runtimeRoot,
+        'state/runtime/database-maintenance-recovery',
+        `${f.sha}.json`,
+      ),
+    ).exists(),
+  ).toBe(false);
+  expect((await resultState(f)).surface).toBe('inactive');
+  const identityFile = path.join(rebuilt, 'package.json');
+  const identityBytes = await readFile(identityFile);
+  await writeFile(identityFile, `${identityBytes.toString()}\n`);
+  const foreign = await invoke(f, 'recover-database-maintenance', [
+    ...arguments_,
+    '--release-retired',
+    '--release-root',
+    rebuilt,
+  ]);
+  expect(foreign.code).toBe(1);
+  expect(foreign.stderr).toContain('candidate identity files changed');
+  await writeFile(identityFile, identityBytes);
+  const recovered = await invoke(f, 'recover-database-maintenance', [
+    ...arguments_,
+    '--release-retired',
+    '--release-root',
+    rebuilt,
+  ]);
+  if (recovered.code !== 0) throw new Error(recovered.stderr);
+  const receipt = DatabaseMaintenanceRecoveryReceiptSchema.parse(
+    JSON.parse(
+      recovered.stdout
+        .trim()
+        .split('\n')
+        .findLast((line) => line.startsWith('{"databaseMaintenanceRecovery":')) ?? '{}',
+    ).databaseMaintenanceRecovery,
+  );
+  expect(receipt.source.retiredRelease).toBe(true);
+  expect(receipt.source.metadataDigest).toBeUndefined();
+  expect(await fileSha256(f.archive)).toBe(f.hashes.archive);
+  expect(await fileSha256(f.maintenance)).toBe(f.hashes.maintenance);
+  /* The receipt binds the attempt by digest: a changed attempt refuses the next release, the same bytes admit it. */
+  const attemptBytes = await readFile(f.archive);
+  await writeFile(f.archive, `${attemptBytes.toString()} `);
+  await writeFile(path.join(f.publisherRoot, 'next.txt'), 'revision after recovery');
+  await git(f.publisherRoot, 'add', 'next.txt');
+  await git(f.publisherRoot, 'commit', '-m', 'revision after recovery');
+  const sha = GitShaSchema.parse(await git(f.publisherRoot, 'rev-parse', 'HEAD'));
+  await git(f.publisherRoot, 'push', 'origin', 'main');
+  await git(f.repositoryRoot, 'fetch', f.publisherRoot, 'main:main');
+  const later = { ...f, sha, config: { ...f.config, sha } };
+  await writeFile(f.configFile, JSON.stringify({ ...later.config, fault: 'none' }));
+  const tampered = await invoke(later);
+  expect(tampered.code).toBe(1);
+  expect(tampered.stderr).toContain('source evidence changed');
+  await writeFile(f.archive, attemptBytes);
+  const next = await invoke(later);
+  if (next.code !== 0) throw new Error(next.stderr);
+}
+
+test('refuses ambiguous activation checkpoints, partial SQL, changed sealed source and dead predecessor identity, then recovers via public transport and retired-release paths', async () => {
+  const f = await failedBeforeActivation();
+  try {
+    const baseline = await capturePreactivationBaseline(f);
+    const transport = await maintenanceRecoveryTransport(f);
+    await assertPreactivationRefusalsAndPublicTransport(f, baseline, transport);
+    const rebuilt = path.join(f.root, 'rebuilt-from-commit');
+    await cp(path.join(f.runtimeRoot, 'releases', f.sha), rebuilt, { recursive: true });
+    await rm(path.join(f.runtimeRoot, 'releases', f.sha), { recursive: true });
+    await assertRetiredReleasePublicTransport(f, baseline, rebuilt, transport);
+    await assertRetiredReleaseCliAndAdmission(f, rebuilt);
+  } finally {
     await f.close();
   }
-}, 120_000);
+}, 240_000);

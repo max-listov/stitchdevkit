@@ -4,7 +4,10 @@ import {
   mkdir,
   readdir,
   readFile,
+  readlink,
+  rename,
   rm,
+  stat,
   symlink,
   writeFile,
 } from 'node:fs/promises';
@@ -71,6 +74,111 @@ async function releaseTwice(
   return secondSha;
 }
 
+type LoopbackFixture = Awaited<ReturnType<typeof createLoopbackDeployFixture>>;
+
+interface SavedFile {
+  bytes: Buffer;
+  mode: number;
+}
+
+async function readSavedFile(file: string): Promise<SavedFile | null> {
+  try {
+    const [bytes, info] = await Promise.all([readFile(file), stat(file)]);
+    return { bytes, mode: info.mode & 0o777 };
+  } catch (error) {
+    if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return null;
+    throw error;
+  }
+}
+
+async function restoreSavedFile(file: string, saved: SavedFile | null): Promise<void> {
+  if (saved === null) {
+    await rm(file, { force: true });
+    return;
+  }
+  await chmod(file, 0o644).catch(() => undefined);
+  await writeFile(file, saved.bytes);
+  await chmod(file, saved.mode);
+}
+
+async function assertIdentityMismatchRefused(
+  fixture: LoopbackFixture,
+  secondSha: string,
+): Promise<void> {
+  const manifestOf = (sha: string) =>
+    path.join(fixture.runtimeRoot, 'releases', sha, '.release/runtime-manifest.json');
+  const secondManifest = manifestOf(secondSha);
+  const firstManifest = manifestOf(fixture.sha);
+  const [savedSecond, savedFirst] = await Promise.all([
+    readSavedFile(secondManifest),
+    readSavedFile(firstManifest),
+  ]);
+  const seal = async (manifest: string, projectId: string) => {
+    await mkdir(path.dirname(manifest), { recursive: true });
+    await chmod(manifest, 0o644).catch(() => undefined);
+    await writeFile(
+      manifest,
+      JSON.stringify({
+        identity: {
+          schemaVersion: 1,
+          projectId,
+          deploymentId: 'primary',
+          environment: 'production',
+        },
+      }),
+    );
+  };
+  try {
+    await seal(secondManifest, 'current-product');
+    await seal(firstManifest, 'legacy-product');
+    /* The target's runner never starts: it would have written an attempt of its own. */
+    const attemptReport = path.join(
+      fixture.runtimeRoot,
+      'state',
+      fixture.config.project.attemptReportFile,
+    );
+    const attemptBefore = await readFile(attemptReport, 'utf8');
+
+    await expect(
+      rollbackProject(fixture.config, fixture.sha, fixture.executables),
+    ).rejects.toThrow(
+      `rollback-target-identity-differs: ${fixture.sha} was released as legacy-product/primary/production, and this deployment is current-product/primary/production`,
+    );
+    expect(
+      requireProcessSync(
+        ['readlink', '-f', path.join(fixture.runtimeRoot, 'current')],
+        process.cwd(),
+      ),
+    ).toEndWith(secondSha);
+    expect(await readFile(attemptReport, 'utf8')).toBe(attemptBefore);
+  } finally {
+    await restoreSavedFile(secondManifest, savedSecond);
+    await restoreSavedFile(firstManifest, savedFirst);
+  }
+}
+
+async function assertMissingRunnerRefused(
+  fixture: LoopbackFixture,
+  secondSha: string,
+): Promise<void> {
+  const runnerDir = path.join(fixture.runtimeRoot, 'state/runtime/runners', fixture.sha);
+  const stashed = path.join(fixture.root, 'stashed-runner');
+  await rename(runnerDir, stashed);
+  try {
+    await expect(
+      rollbackProject(fixture.config, fixture.sha, fixture.executables),
+    ).rejects.toThrow(`rollback-target-runner-missing: ${fixture.sha}`);
+    expect(
+      requireProcessSync(
+        ['readlink', '-f', path.join(fixture.runtimeRoot, 'current')],
+        process.cwd(),
+      ),
+    ).toEndWith(secondSha);
+  } finally {
+    await rename(stashed, runnerDir);
+  }
+}
+
 describe('operator rollback command', () => {
   test('re-activates a retained release from its persisted runner, without a rebuild', async () => {
     const fixture = await createLoopbackDeployFixture({ measuredAvailability: true });
@@ -107,105 +215,18 @@ describe('operator rollback command', () => {
      */
   }, 120_000);
 
-  test('refuses before the target runner starts when the target was sealed under another identity', async () => {
+  test('refuses identity mismatch, missing runner and already-active rollback, then collects serving garbage', async () => {
     const fixture = await createLoopbackDeployFixture();
     const secondSha = await releaseTwice(fixture);
-    const seal = async (sha: string, projectId: string) => {
-      const manifest = path.join(
-        fixture.runtimeRoot,
-        'releases',
-        sha,
-        '.release/runtime-manifest.json',
-      );
-      await mkdir(path.dirname(manifest), { recursive: true });
-      await chmod(manifest, 0o644).catch(() => undefined);
-      await writeFile(
-        manifest,
-        JSON.stringify({
-          identity: {
-            schemaVersion: 1,
-            projectId,
-            deploymentId: 'primary',
-            environment: 'production',
-          },
-        }),
-      );
-    };
-    await seal(secondSha, 'current-product');
-    await seal(fixture.sha, 'legacy-product');
-    /* The target's runner never starts: it would have written an attempt of its own. */
-    const attemptReport = path.join(
-      fixture.runtimeRoot,
-      'state',
-      fixture.config.project.attemptReportFile,
-    );
-    const attemptBefore = await readFile(attemptReport, 'utf8');
+
+    await assertIdentityMismatchRefused(fixture, secondSha);
+    await assertMissingRunnerRefused(fixture, secondSha);
 
     await expect(
-      rollbackProject(fixture.config, fixture.sha, fixture.executables),
-    ).rejects.toThrow(
-      `rollback-target-identity-differs: ${fixture.sha} was released as legacy-product/primary/production, and this deployment is current-product/primary/production`,
-    );
-    expect(
-      requireProcessSync(
-        ['readlink', '-f', path.join(fixture.runtimeRoot, 'current')],
-        process.cwd(),
-      ),
-    ).toEndWith(secondSha);
-    expect(await readFile(attemptReport, 'utf8')).toBe(attemptBefore);
-  }, 120_000);
-
-  test('refuses before running anything when the target kept no runner', async () => {
-    const fixture = await createLoopbackDeployFixture();
-    const secondSha = await releaseTwice(fixture);
-    await rm(path.join(fixture.runtimeRoot, 'state/runtime/runners', fixture.sha), {
-      recursive: true,
-      force: true,
-    });
-
-    await expect(
-      rollbackProject(fixture.config, fixture.sha, fixture.executables),
-    ).rejects.toThrow(`rollback-target-runner-missing: ${fixture.sha}`);
-    expect(
-      requireProcessSync(
-        ['readlink', '-f', path.join(fixture.runtimeRoot, 'current')],
-        process.cwd(),
-      ),
-    ).toEndWith(secondSha);
-  }, 120_000);
-
-  test('deploy verify proves the serving release and records it, where a repeated deploy could not', async () => {
-    const fixture = await createLoopbackDeployFixture();
-    await releaseTwice(fixture);
-    /*
-     * What a run that activated and then failed its verification leaves behind:
-     * `current` names a release nobody recorded as serving.
-     */
-    const current = path.join(fixture.runtimeRoot, 'current');
-    await rm(current);
-    await symlink(path.join('releases', fixture.sha), current);
-
-    const verification = await verifyServingRelease({
-      config: fixture.config,
-      executables: fixture.executables,
-    });
-    expect(verification).toMatchObject({ status: 'verified', sha: fixture.sha });
-    const attempt = JSON.parse(
-      await readFile(
-        path.join(fixture.runtimeRoot, 'state', fixture.config.project.attemptReportFile),
-        'utf8',
-      ),
-    );
-    expect(attempt).toMatchObject({
-      command: 'verify',
-      status: 'verified',
-      sha: fixture.sha,
-    });
-  }, 120_000);
-
-  test('deploy gc collects on the node with the operator engine and reports each cleanup', async () => {
-    const fixture = await createLoopbackDeployFixture();
-    const secondSha = await releaseTwice(fixture);
+      rollbackProject(fixture.config, secondSha, {
+        ssh: fixture.executables.ssh,
+      }),
+    ).rejects.toThrow('already active');
 
     const collection = await collectServingGarbage({
       config: fixture.config,
@@ -225,44 +246,59 @@ describe('operator rollback command', () => {
         name.startsWith(`stitchdevkit-release-control-${process.pid}-`),
       ),
     ).toEqual([]);
-  }, 120_000);
+  }, 180_000);
 
-  test('refuses a rollback to the already-active release', async () => {
-    const fixture = await createLoopbackDeployFixture();
-    await executeDeployTransport({
-      config: fixture.config,
-      sha: fixture.sha,
-      activeSha: null,
-      plan: loopbackReleasePlan,
-      mode: 'direct',
-      startedAt: new Date(),
-      orchestration: [],
-      executables: fixture.executables,
-    });
-
-    await expect(
-      rollbackProject(fixture.config, fixture.sha, {
-        ssh: fixture.executables.ssh,
-      }),
-    ).rejects.toThrow('already active');
-  });
-
-  test('a rollback cut off after the switch is named by the repeat, and verify finishes it', async () => {
+  test('deploy verify proves an unrecorded serving release and finishes an interrupted rollback', async () => {
     const fixture = await createLoopbackDeployFixture();
     await releaseTwice(fixture);
-    /*
-     * What a dropped foreground connection leaves once the engine switched `current`:
-     * the target serves, and the attempt that switched it is a rollback still running,
-     * because the process that would have closed it died with the connection.
-     */
     const current = path.join(fixture.runtimeRoot, 'current');
-    await rm(current);
-    await symlink(path.join('releases', fixture.sha), current);
+    const currentTarget = await readlink(current);
     const attemptPath = path.join(
       fixture.runtimeRoot,
       'state',
       fixture.config.project.attemptReportFile,
     );
+    const verificationPath = path.join(
+      fixture.runtimeRoot,
+      'state',
+      fixture.config.project.verificationReportFile,
+    );
+    const savedAttempt = await readSavedFile(attemptPath);
+    const savedVerification = await readSavedFile(verificationPath);
+
+    /*
+     * What a run that activated and then failed its verification leaves behind:
+     * `current` names a release nobody recorded as serving.
+     */
+    try {
+      await rm(current);
+      await symlink(path.join('releases', fixture.sha), current);
+
+      const verification = await verifyServingRelease({
+        config: fixture.config,
+        executables: fixture.executables,
+      });
+      expect(verification).toMatchObject({ status: 'verified', sha: fixture.sha });
+      const attempt = JSON.parse(await readFile(attemptPath, 'utf8'));
+      expect(attempt).toMatchObject({
+        command: 'verify',
+        status: 'verified',
+        sha: fixture.sha,
+      });
+    } finally {
+      await rm(current, { force: true });
+      await symlink(currentTarget, current);
+      await restoreSavedFile(attemptPath, savedAttempt);
+      await restoreSavedFile(verificationPath, savedVerification);
+    }
+
+    /*
+     * What a dropped foreground connection leaves once the engine switched `current`:
+     * the target serves, and the attempt that switched it is a rollback still running,
+     * because the process that would have closed it died with the connection.
+     */
+    await rm(current);
+    await symlink(path.join('releases', fixture.sha), current);
     const attempt = JSON.parse(await readFile(attemptPath, 'utf8'));
     await writeFile(
       attemptPath,
@@ -293,7 +329,7 @@ describe('operator rollback command', () => {
     await expect(
       rollbackProject(fixture.config, fixture.sha, fixture.executables),
     ).rejects.toThrow(`Rollback target is already active: ${fixture.sha}`);
-  }, 120_000);
+  }, 180_000);
 
   test('the deploy surface accepts --rollback and refuses plan intent beside it', () => {
     expect(parseDeployRequest(['--rollback', 'a'.repeat(40)])).toMatchObject({

@@ -3,6 +3,11 @@ import { readdir } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
 import { readBoundedRegularFile, readBoundedRegularFileOrNull } from './bounded-file.ts';
+import { resolveConsumerDevDeliveryContext } from './consumer-dev-delivery.ts';
+import {
+  type ActiveConsumerDevDelivery,
+  matchConsumerDevDeliverySpec,
+} from './consumer-dev-delivery-spec.ts';
 import { workspaceManifestFiles } from './consumer-install-roots.ts';
 import { assertConsumerPath } from './consumer-update/paths.ts';
 import {
@@ -51,7 +56,22 @@ export interface NpmDevkitDeclaration {
 export type NpmDevkitDiscovery =
   | { status: 'not-declared' }
   | { status: 'file-only'; packageFiles: string[] }
-  | { status: 'declared'; declarations: NpmDevkitDeclaration[] };
+  | {
+      status: 'declared';
+      declarations: NpmDevkitDeclaration[];
+      devDelivery?: ActiveConsumerDevDelivery;
+      boundaryDevDeliveries?: ReadonlyMap<string, ActiveConsumerDevDelivery>;
+    };
+
+export interface ValidatedNpmPinEntry {
+  section: DependencySection;
+  name?: string;
+  declaredSpec: string;
+  devTarball?: {
+    tarballAbsolutePath: string;
+    expectedLockResolvedId: string;
+  };
+}
 
 export function relativePosix(root: string, target: string): string {
   return path.relative(root, target).replaceAll('\\', '/') || '.';
@@ -218,7 +238,22 @@ export async function discoverNpmDevkitDeclarations(
     }
   }
 
+  const devContext = await resolveConsumerDevDeliveryContext({
+    root,
+    manifestFiles: declarations.map((entry) => entry.file),
+  });
+  if (devContext.status === 'invalid') {
+    throw new InstalledReleaseRefusal('npm-version-not-exact', devContext.reason);
+  }
   if (declarations.length === 0) return { status: 'not-declared' };
+  if (devContext.status === 'active') {
+    return {
+      status: 'declared',
+      declarations,
+      devDelivery: devContext.rootDevDelivery,
+      boundaryDevDeliveries: devContext.boundaryDevDeliveries,
+    };
+  }
   const allFileSpecs = declarations.every((entry) =>
     entry.specs.every((item) => item.spec.startsWith('file:')),
   );
@@ -231,17 +266,29 @@ export async function discoverNpmDevkitDeclarations(
   return { status: 'declared', declarations };
 }
 
-export function validateDeclaredPins(declarations: readonly NpmDevkitDeclaration[]): {
+export function validateDeclaredPins(
+  declarations: readonly NpmDevkitDeclaration[],
+  devDeliveryContext?: {
+    readonly devDelivery?: ActiveConsumerDevDelivery;
+    readonly boundaryDevDeliveries?: ReadonlyMap<string, ActiveConsumerDevDelivery>;
+  },
+): {
   version: string;
   packageFiles: string[];
   absolutePackageFiles: string[];
-  declarationsByFile: Map<string, { section: DependencySection; name?: string }>;
+  declarationsByFile: Map<string, ValidatedNpmPinEntry>;
 } {
+  const devDelivery = devDeliveryContext?.devDelivery;
   const pinned: Array<{
     relative: string;
     file: string;
     version: string;
     section: DependencySection;
+    declaredSpec: string;
+    devTarball?: {
+      tarballAbsolutePath: string;
+      expectedLockResolvedId: string;
+    };
     name?: string;
   }> = [];
   for (const declaration of declarations) {
@@ -253,7 +300,52 @@ export function validateDeclaredPins(declarations: readonly NpmDevkitDeclaration
     }
     const entry = declaration.specs[0];
     const spec = entry?.spec ?? '';
-    if (!entry || !SemanticVersionSchema.safeParse(spec).success) {
+    if (!entry) {
+      throw new InstalledReleaseRefusal(
+        'npm-version-not-exact',
+        `${declaration.relative} declares ${DEVKIT_PACKAGE_NAME} as "${spec}"; an npm consumer must pin an exact semantic version`,
+      );
+    }
+    if (devDelivery !== undefined) {
+      const matched = matchConsumerDevDeliverySpec({
+        manifestFile: declaration.file,
+        spec,
+        rootDevDelivery: devDelivery,
+        ...(devDeliveryContext?.boundaryDevDeliveries === undefined
+          ? {}
+          : { boundaryDevDeliveries: devDeliveryContext.boundaryDevDeliveries }),
+      });
+      if (matched === null) {
+        if (SemanticVersionSchema.safeParse(spec).success) {
+          throw new InstalledReleaseRefusal(
+            'npm-version-mismatch',
+            `Consumer manifests disagree on the ${DEVKIT_PACKAGE_NAME} version: ${declaration.relative} (${spec}), active dev-delivery (${devDelivery.version})`,
+          );
+        }
+        throw new InstalledReleaseRefusal(
+          'npm-version-not-exact',
+          `${declaration.relative} declares ${DEVKIT_PACKAGE_NAME} as "${spec}"; an npm consumer must pin an exact semantic version`,
+        );
+      }
+      pinned.push({
+        relative: declaration.relative,
+        file: declaration.file,
+        version: matched.kind === 'dev-tarball' ? devDelivery.version : matched.version,
+        section: entry.section,
+        declaredSpec: spec,
+        ...(matched.kind === 'dev-tarball'
+          ? {
+              devTarball: {
+                tarballAbsolutePath: matched.tarballAbsolutePath,
+                expectedLockResolvedId: matched.expectedLockResolvedId,
+              },
+            }
+          : {}),
+        ...(declaration.name !== undefined ? { name: declaration.name } : {}),
+      });
+      continue;
+    }
+    if (!SemanticVersionSchema.safeParse(spec).success) {
       throw new InstalledReleaseRefusal(
         'npm-version-not-exact',
         `${declaration.relative} declares ${DEVKIT_PACKAGE_NAME} as "${spec}"; an npm consumer must pin an exact semantic version`,
@@ -264,6 +356,7 @@ export function validateDeclaredPins(declarations: readonly NpmDevkitDeclaration
       file: declaration.file,
       version: spec,
       section: entry.section,
+      declaredSpec: spec,
       ...(declaration.name !== undefined ? { name: declaration.name } : {}),
     });
   }
@@ -277,13 +370,12 @@ export function validateDeclaredPins(declarations: readonly NpmDevkitDeclaration
       `Consumer manifests disagree on the ${DEVKIT_PACKAGE_NAME} version: ${details}`,
     );
   }
-  const declarationsByFile = new Map<
-    string,
-    { section: DependencySection; name?: string }
-  >();
+  const declarationsByFile = new Map<string, ValidatedNpmPinEntry>();
   for (const entry of pinned) {
     declarationsByFile.set(entry.file, {
       section: entry.section,
+      declaredSpec: entry.declaredSpec,
+      ...(entry.devTarball !== undefined ? { devTarball: entry.devTarball } : {}),
       ...(entry.name !== undefined ? { name: entry.name } : {}),
     });
   }

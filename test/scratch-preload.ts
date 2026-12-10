@@ -95,7 +95,7 @@ for (const name of Object.keys(BUN_INSPECTOR_STRIPPED_ENVIRONMENT)) delete Bun.e
  * thousands of times without providing another dependency-isolation boundary.
  */
 const fileCache = await createInstallCacheOwner();
-Bun.env.BUN_INSTALL_CACHE_DIR = fileCache.root;
+Bun.env.BUN_INSTALL_CACHE_DIR = await fileCache.nextTest();
 beforeEach(async () => {
   Bun.env.BUN_INSTALL_CACHE_DIR = await fileCache.nextTest();
 });

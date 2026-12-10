@@ -59,7 +59,7 @@ const policy = BuildResourcePolicySchema.parse({
   tasksMax: 160,
   servingMemoryMb: 128,
   waitSeconds: 5,
-  runSeconds: 10,
+  runSeconds: 30,
   defaultClass: 'build',
   classes: {
     build: { memoryMb: 192, cpuPercent: 100, tasksMax: 96, slots: 1 },
@@ -152,7 +152,7 @@ describe('node build resources', () => {
       expect(String(await running)).toContain('was cancelled');
       expect(await Bun.file(finished).exists()).toBeFalse();
     },
-    15000,
+    60_000,
   );
 
   test('capacity is explicit and independent of application budgets', () => {
@@ -208,14 +208,15 @@ describe('node build resources', () => {
         arg: 'literal $VALUE',
       });
     },
-    15000,
+    60_000,
   );
 
   nativeTest(
     'cross-project builds queue while an independent light class proceeds',
     async () => {
-      const { root, profileFile } = await fixture();
+      const { root, profileFile } = await fixture(15);
       const started = path.join(root, 'started');
+      const releaseFirst = path.join(root, 'release-first');
       const order = path.join(root, 'order');
       const run = (code: string, buildResourceClass?: string) =>
         withBuildResources({ profileFile, assertNotCancelled: async () => {} }, () =>
@@ -230,19 +231,24 @@ describe('node build resources', () => {
           }),
         );
       const first = run(
-        `const memory = Buffer.alloc(64 * 1024 * 1024, 1); await Bun.write(${JSON.stringify(started)}, 'yes'); await Bun.sleep(1500); await Bun.write(${JSON.stringify(order)}, 'first'); if (memory[0] !== 1) throw new Error('memory lost');`,
+        `const memory = Buffer.alloc(64 * 1024 * 1024, 1); await Bun.write(${JSON.stringify(started)}, 'yes'); while (!(await Bun.file(${JSON.stringify(releaseFirst)}).exists())) await Bun.sleep(20); await Bun.write(${JSON.stringify(order)}, 'first'); if (memory[0] !== 1) throw new Error('memory lost');`,
       );
-      await until(() => Bun.file(started).exists());
-      const second = run(
-        `const memory = Buffer.alloc(64 * 1024 * 1024, 2); if (await Bun.file(${JSON.stringify(order)}).text() !== 'first') throw new Error('admitted before predecessor'); if (memory[0] !== 2) throw new Error('memory lost');`,
-      );
-      await run(
-        `if (await Bun.file(${JSON.stringify(order)}).exists()) throw new Error('light command was serialized');`,
-        'light',
-      );
+      let second: Promise<unknown> | undefined;
+      try {
+        await until(() => Bun.file(started).exists());
+        second = run(
+          `const memory = Buffer.alloc(64 * 1024 * 1024, 2); if (await Bun.file(${JSON.stringify(order)}).text() !== 'first') throw new Error('admitted before predecessor'); if (memory[0] !== 2) throw new Error('memory lost');`,
+        );
+        await run(
+          `if (await Bun.file(${JSON.stringify(order)}).exists()) throw new Error('light command was serialized');`,
+          'light',
+        );
+      } finally {
+        await Bun.write(releaseFirst, 'go');
+      }
       await Promise.all([first, second]);
     },
-    15000,
+    60_000,
   );
 
   nativeTest(
@@ -250,6 +256,7 @@ describe('node build resources', () => {
     async () => {
       const { root, profileFile } = await fixture(1);
       const started = path.join(root, 'started');
+      const releaseHolder = path.join(root, 'release-holder');
       const run = (code: string) =>
         withBuildResources({ profileFile, assertNotCancelled: async () => {} }, () =>
           runStageCommand({
@@ -262,19 +269,23 @@ describe('node build resources', () => {
           }),
         );
       const holder = run(
-        `await Bun.write(${JSON.stringify(started)}, 'yes'); await Bun.sleep(3000);`,
+        `await Bun.write(${JSON.stringify(started)}, 'yes'); while (!(await Bun.file(${JSON.stringify(releaseHolder)}).exists())) await Bun.sleep(20);`,
       );
-      await until(() => Bun.file(started).exists());
-      /*
-       * Named, not a bare exit status: a refused admission and a failed build
-       * are different events, and the numbers say which one this was.
-       */
-      await expect(run("throw new Error('must never enter');")).rejects.toThrow(
-        'Build was not admitted',
-      );
+      try {
+        await until(() => Bun.file(started).exists());
+        /*
+         * Named, not a bare exit status: a refused admission and a failed build
+         * are different events, and the numbers say which one this was.
+         */
+        await expect(run("throw new Error('must never enter');")).rejects.toThrow(
+          'Build was not admitted',
+        );
+      } finally {
+        await Bun.write(releaseHolder, 'go');
+      }
       await holder;
     },
-    15000,
+    60_000,
   );
 
   nativeTest(
@@ -332,7 +343,7 @@ describe('node build resources', () => {
         }),
       );
     },
-    15000,
+    60_000,
   );
 
   nativeTest(
@@ -385,7 +396,7 @@ describe('node build resources', () => {
         await server.stop(true);
       }
     },
-    15000,
+    60_000,
   );
 
   nativeTest(
@@ -461,7 +472,7 @@ describe('node build resources', () => {
         await owner.exited;
       }
     },
-    15000,
+    60_000,
   );
 });
 

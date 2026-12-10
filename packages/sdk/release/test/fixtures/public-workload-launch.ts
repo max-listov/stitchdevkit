@@ -7,12 +7,14 @@ import {
   spawnUnderTest,
 } from '../../../../../test/fixtures/run-process.ts';
 import { temporaryRoots } from '../../../../../test/fixtures/temp-root.ts';
+import { sha256Hex } from '../../../src/canonical-json.ts';
 import { hostAppsPlatformPaths } from '../../src/host-apps/paths.ts';
 import { readRunAdmissions, releaseRun } from '../../src/run/admission.ts';
 import {
   type WorkloadLaunchRequest,
   WorkloadLaunchResultSchema,
 } from '../../src/run/workload/launch-contract.ts';
+import { cachedCompilation } from './compiled-binary.ts';
 import { installPackedWorkloadFixture } from './packed-workload-installer.ts';
 import { writePublicWorkloadConsumer } from './public-workload-consumer.ts';
 
@@ -32,13 +34,24 @@ export function publicWorkloadLaunchFixture() {
     const source = path.join(paths.root, 'public-consumer.ts');
     paths.consumer = path.join(paths.root, 'public-consumer');
     await writePublicWorkloadConsumer(source);
-    const build = await runProcess(
-      [process.execPath, 'build', '--compile', source, '--outfile', paths.consumer],
-      paths.root,
-      { timeoutMs: 120_000 },
-    );
-    expect(build.exitCode).toBe(0);
-    expect(build.stderr).toBe('');
+    const sourceDigest = sha256Hex(
+      `${Bun.version}\0${await readFile(source, 'utf8')}`,
+    ).slice(0, 16);
+    await cachedCompilation({
+      name: `public-workload-consumer-${sourceDigest}`,
+      destination: paths.consumer,
+      compileInto: async (staged, scratch) => {
+        const build = await runProcess(
+          [process.execPath, 'build', '--compile', source, '--outfile', staged],
+          scratch,
+          { timeoutMs: 120_000 },
+        );
+        if (build.exitCode !== 0 || build.stderr !== '')
+          throw new Error(
+            `public-consumer compile failed (exit ${build.exitCode}): ${build.stderr}`,
+          );
+      },
+    });
     expect(() =>
       Bun.resolveSync('@stitchdevkit/release/run-workload', paths.root),
     ).toThrow();

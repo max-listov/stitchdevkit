@@ -1,5 +1,6 @@
 import path from 'node:path';
 import { writeFileAtomic } from 'stitchkit/files';
+import { assertNoConsumerDevDeliveryForRelease } from '../../../src/consumer-dev-delivery.ts';
 import { mkdirExactMode } from '../../../src/index.ts';
 import {
   assertSingleCommandDeployConfig,
@@ -119,7 +120,10 @@ export async function executeDeployRelease(
   const startedAt = new Date();
   let deploymentRequest = { ...request, actor };
   try {
-    if (!request.rollbackSha) assertSingleCommandDeployConfig(config);
+    if (!request.rollbackSha) {
+      await assertNoConsumerDevDeliveryForRelease(config.projectRoot);
+      assertSingleCommandDeployConfig(config);
+    }
     /*
      * The release is named before the node gates it: the tag a calendar unit needs, and the next
      * number when its delivery changed, are taken here instead of refusing the deploy for them,

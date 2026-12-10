@@ -4,7 +4,7 @@ description: Versioned release-explain/v1 schema, structural plan diffing, seman
 type: architecture
 status: active
 created: 2026-12-09
-updated: 2026-12-09 18:35 +04:00
+updated: 2026-12-10 12:58 +04:00
 ---
 
 # Release explain contract and consumer migrations
@@ -39,10 +39,10 @@ devkit-release explain --diff baseline.json --json
 Instead of comparing full JSON snapshots with `toEqual`, consumer tests import `assertReleasePlan` (or the non-throwing `inspectReleasePlan`) from `stitchdevkit/release`.
 
 ```ts
-import { assertReleasePlan } from 'stitchdevkit/release';
-import { project } from '../scripts/release/project-config.ts';
+import { assertReleasePlan, buildReleaseExplain } from 'stitchdevkit/release';
+import { componentGraph, project } from '../scripts/release/project-config.ts';
 
-assertReleasePlan(project, {
+assertReleasePlan(buildReleaseExplain({ project, componentGraph }), {
   id: 'example-suite',
   branch: 'main',
   roles: {
@@ -61,7 +61,7 @@ assertReleasePlan(project, {
 });
 ```
 
-- Accepts either a `ReleaseProject` or any parsed `release-explain/v1` payload (including payloads carrying additive future fields).
+- Accepts any `release-explain/v1` object (for example from `buildReleaseExplain({ project, componentGraph })`) or JSON string (for example from `devkit explain --json`), including payloads carrying additive future fields.
 - Additive fields never cause false failures; deleting or changing an expected role, component, universal gate, gate/build command, probe, route, traffic-switching strategy, environment name, or migration adapter fails immediately with the exact dotted path and expected vs. actual values.
 
 ## Automatic mechanical migrations in `devkit consumer-update`
@@ -72,7 +72,7 @@ assertReleasePlan(project, {
 |---|---|---|
 | `align-passport` | Removes retired `.passport.json` keys (such as `rules.fieldOrder`) and aligns owed vocabulary declarations via `planPassportMigration`. | Unparseable or unsupported passports are never mutated and emit `status: 'warning'`. |
 | `migrate-lint-to-universal-gates` | Validates the release declaration with `Bun.Transpiler`, moves `application.scripts.lint` into `application.universalGates` (creating or appending without duplicates), and re-validates the rewritten source before writing. | Syntax errors or non-static expressions leave the declaration untouched with `status: 'warning'`. |
-| `retire-boilerplate-release-runner` | Detects pure boilerplate `scripts/release/runner.ts` wrappers via syntax and token-grammar classification, rewrites root `package.json` script invocations to `devkit-release`, and removes the redundant wrapper. | Any custom imports, extra statements, extra options, `releaseDeployConfig` exports, symlinks, or invalid `package.json` preserve `runner.ts` untouched with `status: 'warning'`. |
+| `retire-boilerplate-release-runner` | Detects pure boilerplate `scripts/release/runner.ts` wrappers via syntax and token-grammar classification, rewrites root `package.json` script invocations to `devkit`, and removes the redundant wrapper. | Any custom imports, extra statements, extra options, `releaseDeployConfig` exports, symlinks, or invalid `package.json` preserve `runner.ts` untouched with `status: 'warning'`. |
 | `rerender-quality-plugins` | Re-renders materialised `.devkit/plugins/*.grit` files and `restricted-imports.json` against the installed quality policy templates and deletes stale local copies of package-owned rules. | Missing or invalid quality declarations leave files untouched with `status: 'warning'`. |
 
 Running `devkit consumer-update` a second time on an already-migrated repository performs zero file writes and reports `appliedMigrations: []`.

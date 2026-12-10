@@ -74,17 +74,20 @@ describe('private package portability', () => {
         "if (!('knownRevision' in conditionalPlaneRequest) || conditionalPlaneRequest.knownRevision !== null) throw new Error('conditional-plane-baseline-missing');",
       ].join('\n'),
     );
-    await requireProcess(['bun', 'install'], pureRoot);
-    // The one package is installed under its own name; no scope directory of retired packages exists.
-    expect(
-      await Bun.file(
-        path.join(pureRoot, 'node_modules/stitchdevkit/package.json'),
-      ).exists(),
-    ).toBe(true);
-    expect(await readdir(path.join(pureRoot, 'node_modules'))).not.toContain(
-      '@stitchdevkit',
-    );
-    await requireProcess(['bun', 'verify.ts'], pureRoot);
+    const verifyPureReader = async () => {
+      await requireProcess(['bun', 'install', '--prefer-offline'], pureRoot);
+      // The one package is installed under its own name; no scope directory of retired packages exists.
+      expect(
+        await Bun.file(
+          path.join(pureRoot, 'node_modules/stitchdevkit/package.json'),
+        ).exists(),
+      ).toBe(true);
+      expect(await readdir(path.join(pureRoot, 'node_modules'))).not.toContain(
+        '@stitchdevkit',
+      );
+      await requireProcess(['bun', 'verify.ts'], pureRoot);
+    };
+    const pureReaderCheck = verifyPureReader();
     await writeFile(
       path.join(consumerRoot, 'package.json'),
       `${JSON.stringify(
@@ -232,26 +235,39 @@ describe('private package portability', () => {
       ].join('\n'),
     );
 
-    await requireProcess(['bun', 'install'], consumerRoot);
-    await requireProcess(['bun', 'install'], toolingRoot);
+    await Promise.all([
+      pureReaderCheck,
+      requireProcess(['bun', 'install', '--prefer-offline'], consumerRoot),
+      requireProcess(['bun', 'install', '--prefer-offline'], toolingRoot),
+    ]);
     // The tooling's own typecheck is a compiler of about 1.4 GiB: it takes a place like any other.
-    await withCompilerSlot(() => requireProcess(['bun', 'run', 'check'], toolingRoot));
-    await requireProcess(['git', 'init', '-b', 'main'], consumerRoot);
-    await requireProcess(
-      ['git', 'config', 'user.email', 'release-test@example.com'],
-      consumerRoot,
-    );
-    await requireProcess(['git', 'config', 'user.name', 'Release Test'], consumerRoot);
-    await requireProcess(['git', 'add', '.'], consumerRoot);
-    await requireProcess(['git', 'commit', '-m', 'fixture consumer'], consumerRoot);
-    await requireProcess(['bun', 'bundle.ts'], toolingRoot);
     const artifactRoot = path.join(consumerRoot, '.release-artifacts');
-    await requireProcess(['sha256sum', '--check', 'checksums.sha256'], artifactRoot);
+    await Promise.all([
+      withCompilerSlot(() => requireProcess(['bun', 'run', 'check'], toolingRoot)),
+      (async () => {
+        await requireProcess(['git', 'init', '-b', 'main'], consumerRoot);
+        await requireProcess(
+          ['git', 'config', 'user.email', 'release-test@example.com'],
+          consumerRoot,
+        );
+        await requireProcess(
+          ['git', 'config', 'user.name', 'Release Test'],
+          consumerRoot,
+        );
+        await requireProcess(['git', 'add', '.'], consumerRoot);
+        await requireProcess(['git', 'commit', '-m', 'fixture consumer'], consumerRoot);
+        await requireProcess(['bun', 'bundle.ts'], toolingRoot);
+        await requireProcess(['sha256sum', '--check', 'checksums.sha256'], artifactRoot);
+      })(),
+    ]);
     await rm(path.join(toolingRoot, 'node_modules'), {
       recursive: true,
       force: true,
     });
-    await requireProcess(['bun', 'install', '--frozen-lockfile'], consumerRoot);
+    await requireProcess(
+      ['bun', 'install', '--frozen-lockfile', '--prefer-offline'],
+      consumerRoot,
+    );
 
     const { exitCode, stdout, stderr } = await runProcess(
       ['bun', path.join(artifactRoot, 'release-runner.js'), 'lock-wait-seconds'],

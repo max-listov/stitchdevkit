@@ -1,7 +1,10 @@
-import { readFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { lstat, mkdir, readFile, symlink } from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import { requireProcess } from '../../../../../test/fixtures/run-process.ts';
 import { writeFileExactMode } from '../../../src/index.ts';
+import { publishOnce } from './publish-once.ts';
 
 /**
  * The published DevKit a node ran before this one, and the release runner of the tests made to run
@@ -77,20 +80,61 @@ async function olderBindings(packageRoot: string, into: string): Promise<void> {
   );
 }
 
+const OLDER_DEVKIT_INSTALL_TIMEOUT_MS = 300_000;
+const OLDER_DEVKIT_HOLD_LIMIT_MS = OLDER_DEVKIT_INSTALL_TIMEOUT_MS + 60_000;
+
 /**
- * Installs the older DevKit under `root` (from the registry, or Bun's cache where the node already
- * has it) and returns the runner that releases with it.
+ * Persistent cache root for the immutable older DevKit npm install: root uses the machine's
+ * `/var/cache/stitchdevkit`, any other account uses its own `$XDG_CACHE_HOME/stitchdevkit`
+ * (or `~/.cache/stitchdevkit`). Mirrors `persistentGoToolchainCache` so isolated gate runs do
+ * not re-download `stitchdevkit@${OLDER_DEVKIT_VERSION}` from npm on every run.
  */
-export async function olderDevkitRunner(root: string): Promise<string> {
-  await writeFileExactMode(
-    path.join(root, 'package.json'),
-    `${JSON.stringify({ private: true, dependencies: { stitchdevkit: OLDER_DEVKIT_VERSION } })}\n`,
-    { mode: 0o644 },
+function persistentOlderDevkitCacheRoot(
+  uid: number = process.getuid?.() ?? 0,
+  environment: Readonly<Record<string, string | undefined>> = Bun.env,
+): string {
+  const base =
+    uid === 0
+      ? '/var/cache/stitchdevkit'
+      : path.join(
+          environment.XDG_CACHE_HOME || path.join(os.homedir(), '.cache'),
+          'stitchdevkit',
+        );
+  return path.join(base, `older-devkit-${uid}`);
+}
+
+async function privateCacheRoot(directory: string): Promise<string> {
+  await mkdir(directory, { recursive: true, mode: 0o700 });
+  const info = await lstat(directory);
+  const uid = process.getuid?.();
+  if (
+    info.isSymbolicLink() ||
+    !info.isDirectory() ||
+    (uid !== undefined && info.uid !== uid) ||
+    (info.mode & 0o022) !== 0
+  )
+    throw new Error(
+      `older-devkit-cache-unsafe: ${directory} is not a private directory owned by uid ${uid}`,
+    );
+  return directory;
+}
+
+async function olderInstallCacheKey(): Promise<string> {
+  const hash = createHash('sha256');
+  hash.update(
+    ['v1', OLDER_DEVKIT_VERSION, Bun.version, process.platform, process.arch].join('\0'),
   );
-  await requireProcess(['bun', 'install', '--no-progress', '--no-save'], root, {
-    timeoutMs: 300_000,
-  });
-  const packageRoot = path.join(root, 'node_modules/stitchdevkit');
+  for (const file of ['real-systemd-managed-project.ts', 'real-systemd-release-run.ts']) {
+    hash.update('\0');
+    hash.update(file);
+    hash.update('\0');
+    hash.update(await readFile(path.join(FIXTURES, file)));
+  }
+  return `stitchdevkit-${OLDER_DEVKIT_VERSION}-${hash.digest('hex').slice(0, 12)}`;
+}
+
+async function verifyInstalledVersion(installRoot: string): Promise<void> {
+  const packageRoot = path.join(installRoot, 'node_modules/stitchdevkit');
   const installed = JSON.parse(
     await readFile(path.join(packageRoot, 'package.json'), 'utf8'),
   );
@@ -98,7 +142,42 @@ export async function olderDevkitRunner(root: string): Promise<string> {
     throw new Error(
       `installed DevKit ${installed.version}, wanted ${OLDER_DEVKIT_VERSION}`,
     );
-  await olderBindings(packageRoot, root);
-  await rewritten('real-systemd-managed-project.ts', packageRoot, root);
+}
+
+/**
+ * Ensures the immutable `stitchdevkit@${OLDER_DEVKIT_VERSION}` install exists in the uid-owned
+ * persistent cache, links its `node_modules` into `root`, and writes the retargeted runner
+ * wrappers for this checkout/snapshot into `root`.
+ */
+export async function olderDevkitRunner(root: string): Promise<string> {
+  const cacheRoot = await privateCacheRoot(persistentOlderDevkitCacheRoot());
+  const cachedInstall = path.join(cacheRoot, await olderInstallCacheKey());
+  await publishOnce(
+    cachedInstall,
+    async (scratch) => {
+      await writeFileExactMode(
+        path.join(scratch, 'package.json'),
+        `${JSON.stringify({ private: true, dependencies: { stitchdevkit: OLDER_DEVKIT_VERSION } })}\n`,
+        { mode: 0o644 },
+      );
+      await requireProcess(
+        ['bun', 'install', '--no-progress', '--no-save', '--prefer-offline'],
+        scratch,
+        { timeoutMs: OLDER_DEVKIT_INSTALL_TIMEOUT_MS },
+      );
+      await verifyInstalledVersion(scratch);
+    },
+    OLDER_DEVKIT_HOLD_LIMIT_MS,
+  );
+  await verifyInstalledVersion(cachedInstall);
+  await Promise.all([
+    symlink(path.join(cachedInstall, 'node_modules'), path.join(root, 'node_modules')),
+    symlink(path.join(cachedInstall, 'package.json'), path.join(root, 'package.json')),
+  ]);
+  const packageRoot = path.join(root, 'node_modules/stitchdevkit');
+  await Promise.all([
+    olderBindings(packageRoot, root),
+    rewritten('real-systemd-managed-project.ts', packageRoot, root),
+  ]);
   return await rewritten('real-systemd-release-run.ts', packageRoot, root);
 }

@@ -42,8 +42,12 @@ function recordMigration(
 async function resolveQualityPackageRoot(
   consumerRoot: string,
   explicit?: string,
-): Promise<string> {
-  if (explicit !== undefined) return explicit;
+): Promise<string | null> {
+  if (explicit !== undefined) {
+    return (await statOrNull(path.join(explicit, 'plugins')))?.isDirectory()
+      ? explicit
+      : null;
+  }
   const installed = path.join(
     consumerRoot,
     'node_modules',
@@ -53,7 +57,11 @@ async function resolveQualityPackageRoot(
   if ((await statOrNull(path.join(installed, 'plugins')))?.isDirectory()) {
     return installed;
   }
-  return path.join(devkitPackageRoot, 'quality');
+  const bundled = path.join(devkitPackageRoot, 'quality');
+  if ((await statOrNull(path.join(bundled, 'plugins')))?.isDirectory()) {
+    return bundled;
+  }
+  return null;
 }
 
 export async function resolveQualityPluginDirectory(
@@ -181,6 +189,14 @@ export async function rerenderQualityPlugins(input: {
     consumerRoot,
     input.qualityPackageRoot,
   );
+  if (qualityRoot === null) {
+    return recordMigration({
+      id: 'rerender-quality-plugins',
+      status: 'warning',
+      files: [normalizedRelDir],
+      detail: `skipped quality plugin re-render: quality plugin templates are unavailable (install ${DEVKIT_PACKAGE_NAME} in node_modules first)`,
+    });
+  }
   const coverage = ruleCoverageProblems(declaration, templateNames(qualityRoot));
   if (coverage.length > 0) {
     return recordMigration({

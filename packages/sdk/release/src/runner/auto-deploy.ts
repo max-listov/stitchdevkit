@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { assertNoConsumerDevDeliveryForRelease } from '../../../src/consumer-dev-delivery.ts';
 import {
   assertSingleCommandDeployConfig,
   type ReleaseDeployConfig,
@@ -46,6 +47,7 @@ export async function prewarmProject(
   request: Pick<DeployRequest, 'forceFull' | 'components' | 'contentOverwriteScopes'>,
   executables?: { ssh?: string; scp?: string },
 ): Promise<{ sha: string; plan: ComponentReleasePlan }> {
+  await assertNoConsumerDevDeliveryForRelease(config.projectRoot);
   const { targetSha, lineageAnchorSha, plan, snapshotBase, snapshotParent } =
     await resolveRequestedPlan(
       config,
@@ -171,6 +173,7 @@ export async function deployProject(
   artifact?: ReleaseDeployArtifact,
 ): Promise<ReleaseCommandResult> {
   const request = DeployRequestSchema.parse(inputRequest);
+  await assertNoConsumerDevDeliveryForRelease(config.projectRoot);
   assertSingleCommandDeployConfig(config);
   /*
    * The plan below is built from the configuration this process imported, which came from the working

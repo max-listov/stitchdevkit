@@ -328,6 +328,7 @@ export function createDefaultHostAppsDriver(
       try {
         const deadline = AbortSignal.timeout(timeoutMs);
         const response = await fetch(url, {
+          ...(options.headers !== undefined ? { headers: options.headers } : {}),
           signal: options.signal ? AbortSignal.any([options.signal, deadline]) : deadline,
         });
         return response.ok;

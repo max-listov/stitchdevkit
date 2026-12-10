@@ -75,6 +75,7 @@ export const RELEASE_ROOT: PublicList = {
   NodeReleaseObservationEvent: TYPE_BESIDE,
   NodeReleaseSourceEvent: TYPE_BESIDE,
   ProductReleaseDeclaration: TYPE_BESIDE,
+  RepositoryProductReleaseDeclaration: TYPE_BESIDE,
   PublicationCoordinationEvidence: TYPE_BESIDE,
   PublicationRunsPage: TYPE_BESIDE,
   ReleaseIntentEvidence: TYPE_BESIDE,
@@ -155,6 +156,10 @@ export const RELEASE_ROOT: PublicList = {
   NodeReleaseReceiptReadResultSchema: RESTORED,
   ProcessActivationEvidenceSchema: RESTORED,
   ProductReleaseDeclarationSchema: CONSUMER_SCAN,
+  RepositoryProductReleaseDeclarationSchema:
+    'validates the repository half of a product release declaration without the node-answered registryFile',
+  DeclaredProductionRuntimeTarget:
+    'declaration-side runtime target type where operator.app is optional and defaults to project.id',
   ProductionRuntimeTarget: CONSUMER_SCAN,
   PublicationCoordinationEvidenceSchema: RESTORED,
   PublicationRunDeclaration: CONSUMER_SCAN,
@@ -327,7 +332,21 @@ export const RELEASE_ROOT: PublicList = {
   publishProductRelease: CONSUMER_SCAN,
   readCompatibleProcessStartTime: null,
   readPublicationRuns: CONSUMER_SCAN,
+  DeclaredPlacement: SIGNATURE_TYPE,
+  PassportSiteFilter: SIGNATURE_TYPE,
+  PassportSiteSource: SIGNATURE_TYPE,
+  PassportSiteTargetFilter: SIGNATURE_TYPE,
+  LoopbackProxyHeaderOptions: SIGNATURE_TYPE,
+  LoopbackProxyHeaders: SIGNATURE_TYPE,
+  loopbackProxyHeaders:
+    'builds validated loopback Host and X-Forwarded-Proto request headers for local probes and availability checks',
+  passportSiteDomains:
+    'reads placed site domains from .passport.json or an embedded passport object with canonical www-alias filtering',
   readReleasePlacements: CONSUMER_SCAN,
+  requirePassportSiteDomain:
+    'returns the single canonical site domain for an environment and target from .passport.json or an embedded passport object, failing closed on absence or ambiguity',
+  requirePassportSitePort:
+    'returns the single canonical site port for an environment and target from .passport.json or an embedded passport object, failing closed on absence or ambiguity',
   readReleaseTerminalResult: null,
   readRunAdmissions: RESTORED,
   readRunWaiters:

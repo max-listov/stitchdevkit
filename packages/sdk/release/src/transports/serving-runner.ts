@@ -221,8 +221,9 @@ export function servingRunnerNodeScript(input: {
       'devkit_sha256_check_quiet checksums.sha256',
       ...(input.lock
         ? [
-            'LOCK_FILE=$(bun release-runner.js lock-file)',
-            'LOCK_WAIT=$(bun release-runner.js lock-wait-seconds)',
+            'LAUNCHER_SETTINGS=$(bun release-runner.js launcher-settings)',
+            '{ IFS= read -r LOCK_FILE; IFS= read -r LOCK_WAIT; IFS= read -r _; } <<<"$LAUNCHER_SETTINGS"',
+            '[ -n "$LOCK_FILE" ] && [ -n "$LOCK_WAIT" ]',
             'mkdir -p "$(dirname "$LOCK_FILE")"',
             'exec 9>"$LOCK_FILE"',
             'devkit_lock_descriptor "$LOCK_WAIT"',

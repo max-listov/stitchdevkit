@@ -1,8 +1,11 @@
-import { copyFile, mkdir, rm, writeFile } from 'node:fs/promises';
+import { mkdir, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileSha256 } from 'stitchdevkit';
 import { z } from 'zod';
-import { NODE_MULTICALL_BINARY } from '../../packages/sdk/release/src/host-apps/install.ts';
+import {
+  NODE_MULTICALL_BINARY,
+  NODE_MULTICALL_SOURCE,
+} from '../../packages/sdk/release/src/host-apps/install.ts';
 import { cachedCompilation } from '../../packages/sdk/release/test/fixtures/compiled-binary.ts';
 import type { PackageRegistry, PackedArchive } from './package-registry.ts';
 import { installFromRegistry } from './packed-consumer.ts';
@@ -106,7 +109,6 @@ export async function packedNodeCommands(input: {
 }> {
   const packageRoot = path.join(input.root, 'package');
   const prebuiltDir = path.join(input.root, 'compiled');
-  const ephemeralCacheRoot = path.join(input.root, 'ephemeral-cache');
   await mkdir(packageRoot, { recursive: true });
   try {
     await writeFile(
@@ -114,27 +116,46 @@ export async function packedNodeCommands(input: {
       `${JSON.stringify({ name: 'stitchdevkit-surface-update', private: true })}\n`,
     );
     await installFromRegistry(
-      [process.execPath, 'add', input.archive.archivePath],
+      [
+        process.execPath,
+        'add',
+        '--ignore-scripts',
+        '--prefer-offline',
+        input.archive.archivePath,
+      ],
       packageRoot,
       input.registry,
     );
     await writeFile(path.join(packageRoot, 'install-node.ts'), INSTALLER_PROGRAM);
+    const nodeRoot = path.join(input.root, 'node');
+    if (input.ephemeralCache) {
+      const installed = await installNode({ packageRoot, nodeRoot, prebuilt: null });
+      return {
+        nodeRoot,
+        version: input.archive.version,
+        executable: installed.executable,
+        command: (name) => path.join(installed.binRoot, name),
+      };
+    }
+    const installedSdkRoot = path.join(packageRoot, 'node_modules/stitchdevkit');
     const digest = (await fileSha256(input.archive.archivePath)).slice(0, 16);
     const prebuilt = path.join(prebuiltDir, NODE_MULTICALL_BINARY);
     await cachedCompilation({
       name: `${NODE_MULTICALL_BINARY}-packed-${digest}-bun-${Bun.version}`,
       destination: prebuilt,
-      ...(input.ephemeralCache ? { cacheRoot: ephemeralCacheRoot } : {}),
-      compileInto: async (staged, scratch) => {
-        const compiled = await installNode({
-          packageRoot,
-          nodeRoot: path.join(scratch, 'node'),
-          prebuilt: null,
-        });
-        await copyFile(compiled.executable, staged);
+      compileInto: async (staged) => {
+        await requireProcess(
+          [
+            process.execPath,
+            path.join(installedSdkRoot, 'release/src/node/commands/multicall-compile.js'),
+            path.join(installedSdkRoot, NODE_MULTICALL_SOURCE),
+            staged,
+          ],
+          installedSdkRoot,
+          { timeoutMs: INSTALL_TIMEOUT_MS },
+        );
       },
     });
-    const nodeRoot = path.join(input.root, 'node');
     const installed = await installNode({ packageRoot, nodeRoot, prebuilt });
     return {
       nodeRoot,
@@ -145,6 +166,5 @@ export async function packedNodeCommands(input: {
   } finally {
     await rm(packageRoot, { recursive: true, force: true });
     await rm(prebuiltDir, { recursive: true, force: true });
-    await rm(ephemeralCacheRoot, { recursive: true, force: true });
   }
 }

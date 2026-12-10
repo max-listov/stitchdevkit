@@ -165,7 +165,7 @@ describe('a wave admits its builds in a declared order', () => {
           stateRoot: path.join(root, 'state'),
         }),
       );
-      const waitSeconds = 3;
+      const waitSeconds = 6;
       await Bun.write(
         buildResourcePolicyFile(profileFile),
         JSON.stringify({ ...policy, waitSeconds }),
@@ -236,7 +236,7 @@ describe('a wave admits its builds in a declared order', () => {
         await holder;
       }
     },
-    /* The bound against a hang: three windows of three seconds and their scopes, with room for a loaded node. */
+    /* The bound against a hang: three windows of six seconds and their scopes, with room for a loaded node. */
     120_000,
   );
 

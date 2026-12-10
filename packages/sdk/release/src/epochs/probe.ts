@@ -42,21 +42,62 @@ function failed(reason: string): EpochProbeOutcome {
   return { status: 'failed', reason };
 }
 
-/** The environment variables a probe reads its window from: the same bounds the logs are read over. */
-const EPOCH_WINDOW_FROM_ENV = 'EPOCH_WINDOW_FROM';
-const EPOCH_WINDOW_TO_ENV = 'EPOCH_WINDOW_TO';
+/** The environment variables a probe reads its window and bound target node facts from. */
+export const EPOCH_WINDOW_FROM_ENV = 'EPOCH_WINDOW_FROM';
+export const EPOCH_WINDOW_TO_ENV = 'EPOCH_WINDOW_TO';
+export const EPOCH_SSH_HOST_ENV = 'EPOCH_SSH_HOST';
+export const EPOCH_RUNTIME_ROOT_ENV = 'EPOCH_RUNTIME_ROOT';
+export const EPOCH_ENVIRONMENT_FILE_ENV = 'EPOCH_ENVIRONMENT_FILE';
+
+/** Bound target node facts forwarded to `epochs.probe` child scripts. */
+export interface EpochProbeTarget {
+  readonly sshHost?: string | undefined;
+  readonly runtimeRoot?: string | undefined;
+  readonly environmentFile?: string | undefined;
+}
+
+/** Typed view of the environment variables passed to an `epochs.probe` script. */
+export interface EpochProbeContext {
+  readonly sshHost?: string;
+  readonly runtimeRoot?: string;
+  readonly environmentFile?: string;
+  readonly window?: { readonly from: string; readonly to: string };
+}
+
+/** Read bound target node facts and optional audit window bounds inside an `epochs.probe` script. */
+export function readEpochProbeContext(
+  env: Readonly<Record<string, string | undefined>> = Bun.env,
+): EpochProbeContext {
+  const nonEmpty = (name: string): string | undefined => {
+    const raw = env[name]?.trim();
+    return raw && raw.length > 0 ? raw : undefined;
+  };
+  const sshHost = nonEmpty(EPOCH_SSH_HOST_ENV);
+  const runtimeRoot = nonEmpty(EPOCH_RUNTIME_ROOT_ENV);
+  const environmentFile = nonEmpty(EPOCH_ENVIRONMENT_FILE_ENV);
+  const from = nonEmpty(EPOCH_WINDOW_FROM_ENV);
+  const to = nonEmpty(EPOCH_WINDOW_TO_ENV);
+  return {
+    ...(sshHost !== undefined ? { sshHost } : {}),
+    ...(runtimeRoot !== undefined ? { runtimeRoot } : {}),
+    ...(environmentFile !== undefined ? { environmentFile } : {}),
+    ...(from !== undefined && to !== undefined ? { window: { from, to } } : {}),
+  };
+}
 
 /**
  * Runs the declared script with Bun under the bounded command runner; its stderr is never read
  * into the audit. With a `window`, the script gets its bounds as ISO-8601 instants in
- * `EPOCH_WINDOW_FROM` and `EPOCH_WINDOW_TO`, so its numbers cover the period the logs of the same
- * slice cover; a script that does not read them runs as before.
+ * `EPOCH_WINDOW_FROM` and `EPOCH_WINDOW_TO`; with a `target`, it also receives bound node facts in
+ * `EPOCH_SSH_HOST`, `EPOCH_RUNTIME_ROOT` and `EPOCH_ENVIRONMENT_FILE`. A script that does not read
+ * them runs as before.
  */
 export async function runEpochProbe(input: {
   script: string | undefined;
   projectRoot: string;
   timeoutMs?: number;
   window?: { from: string; to: string };
+  target?: EpochProbeTarget;
 }): Promise<EpochProbeOutcome> {
   if (input.script === undefined) return { status: 'absent' };
   const script = path.resolve(input.projectRoot, input.script);
@@ -66,20 +107,23 @@ export async function runEpochProbe(input: {
     return failed(
       `probe-script-unreadable: ${input.script} (${found.cause instanceof Error ? found.cause.message : String(found.cause)})`,
     );
+  const probeEnv: Record<string, string> = {};
+  if (input.window) {
+    probeEnv[EPOCH_WINDOW_FROM_ENV] = input.window.from;
+    probeEnv[EPOCH_WINDOW_TO_ENV] = input.window.to;
+  }
+  if (input.target?.sshHost) probeEnv[EPOCH_SSH_HOST_ENV] = input.target.sshHost;
+  if (input.target?.runtimeRoot)
+    probeEnv[EPOCH_RUNTIME_ROOT_ENV] = input.target.runtimeRoot;
+  if (input.target?.environmentFile)
+    probeEnv[EPOCH_ENVIRONMENT_FILE_ENV] = input.target.environmentFile;
   let outcome: CapturedCommand;
   try {
     outcome = await runStageCommand({
       command: process.execPath,
       args: [script],
       cwd: input.projectRoot,
-      ...(input.window
-        ? {
-            env: {
-              [EPOCH_WINDOW_FROM_ENV]: input.window.from,
-              [EPOCH_WINDOW_TO_ENV]: input.window.to,
-            },
-          }
-        : {}),
+      ...(Object.keys(probeEnv).length > 0 ? { env: probeEnv } : {}),
       timeoutMs: input.timeoutMs ?? PROBE_TIMEOUT_MS,
       descendants: 'terminate-after-leader',
       output: { capture: { maxBytes: PROBE_OUTPUT_BYTES }, exit: 'judge' },

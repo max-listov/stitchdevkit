@@ -164,4 +164,153 @@ describe('devkit-doctor canonical devkit.config.ts layout and legacy declaration
       force: true,
     });
   }, 300_000);
+
+  test('skips library release declarations (stitchdevkit/release/library) while still flagging comment-only mentions', async () => {
+    const libraryRoot = await tempRoot('doctor-library-decl-');
+    await mkdir(path.join(libraryRoot, 'scripts/release'), { recursive: true });
+    await writeFile(
+      path.join(libraryRoot, 'package.json'),
+      JSON.stringify({ name: 'sample-lib', private: true }),
+    );
+    await writeFile(
+      path.join(libraryRoot, 'scripts/release/declaration.ts'),
+      [
+        "import { defineLibraryRelease } from 'stitchdevkit/release/library';",
+        'export const release = defineLibraryRelease({} as never);',
+        '',
+      ].join('\n'),
+    );
+    await writeFile(
+      path.join(libraryRoot, 'scripts/release/package.json'),
+      JSON.stringify({ name: 'sample-lib-release', private: true }),
+    );
+    expect(await declarationMigrationDoctorCheck(libraryRoot)).toBeNull();
+
+    /* Negative control: a comment mentioning stitchdevkit/release/library does not suppress the warning. */
+    const legacyAppRoot = await tempRoot('doctor-comment-only-lib-');
+    await mkdir(path.join(legacyAppRoot, 'scripts/release'), { recursive: true });
+    await writeFile(
+      path.join(legacyAppRoot, 'package.json'),
+      JSON.stringify({ name: 'sample-app', private: true }),
+    );
+    await writeFile(
+      path.join(legacyAppRoot, 'scripts/release/declaration.ts'),
+      "// not using 'stitchdevkit/release/library'\nexport const project = {};\n",
+    );
+    expect(await declarationMigrationDoctorCheck(legacyAppRoot)).toMatchObject({
+      id: 'declaration-layout-migration',
+      status: 'warning',
+      blocking: false,
+    });
+  });
+
+  test('detects packages/* runnable roles, grammy Telegram bots, and prefers scripts.lifecycle over scripts.lint', async () => {
+    const root = await tempRoot('doctor-packages-grammy-lifecycle-');
+    await mkdir(path.join(root, 'scripts/release'), { recursive: true });
+    await mkdir(path.join(root, 'packages/bot'), { recursive: true });
+    await mkdir(path.join(root, 'packages/db/prisma'), { recursive: true });
+    await mkdir(path.join(root, 'packages/shared'), { recursive: true });
+
+    await writeFile(
+      path.join(root, 'package.json'),
+      JSON.stringify({
+        name: '@example/bot-suite',
+        private: true,
+        workspaces: ['packages/*'],
+        scripts: {
+          check: 'tsc --noEmit',
+          test: 'bun test',
+          lint: 'biome check .',
+          lifecycle: 'bun run lint && bun run check',
+        },
+      }),
+    );
+    await writeFile(
+      path.join(root, 'packages/bot/package.json'),
+      JSON.stringify({
+        name: '@example/bot',
+        dependencies: { grammy: '^1.35.0' },
+        scripts: { build: 'bun build src/index.ts --outdir dist' },
+      }),
+    );
+    await writeFile(
+      path.join(root, 'packages/db/package.json'),
+      JSON.stringify({
+        name: '@example/db',
+        dependencies: { '@prisma/client': '^6.0.0' },
+        scripts: { 'db:generate': 'prisma generate' },
+      }),
+    );
+    await writeFile(
+      path.join(root, 'packages/db/prisma/schema.prisma'),
+      'datasource db {}\n',
+    );
+    await writeFile(
+      path.join(root, 'packages/shared/package.json'),
+      JSON.stringify({
+        name: '@example/shared',
+        exports: { '.': './src/index.ts' },
+      }),
+    );
+    await writeFile(path.join(root, 'scripts/release/project-config.ts'), 'export {};\n');
+
+    const check = await declarationMigrationDoctorCheck(root);
+    expect(check).not.toBeNull();
+    expect(check?.detail).toContain('telegramBot');
+    expect(check?.detail).toContain(
+      "bot: telegramBot({ dir: 'packages/bot', apiRoot: 'https://api.telegram.org' })",
+    );
+    expect(check?.detail).toContain("gates: { lifecycle: 'lifecycle' }");
+    /* Negative control: non-runnable shared/db library packages are not suggested as app roles. */
+    expect(check?.detail).not.toContain('db: bunApi');
+    expect(check?.detail).not.toContain('shared: bunApi');
+  });
+
+  test('quotes non-identifier role keys while keeping valid identifier keys unquoted and emitting parseable TypeScript', async () => {
+    const root = await tempRoot('doctor-quoted-role-keys-');
+    await mkdir(path.join(root, 'scripts/release'), { recursive: true });
+    await mkdir(path.join(root, 'apps/api'), { recursive: true });
+    await mkdir(path.join(root, 'apps/tg-proxy'), { recursive: true });
+    await mkdir(path.join(root, 'apps/2fa-worker'), { recursive: true });
+
+    await writeFile(
+      path.join(root, 'package.json'),
+      JSON.stringify({
+        name: '@example/gateway',
+        private: true,
+        workspaces: ['apps/*'],
+        scripts: { check: 'tsc --noEmit', test: 'bun test' },
+      }),
+    );
+    await writeFile(
+      path.join(root, 'apps/api/package.json'),
+      JSON.stringify({ name: '@example/api' }),
+    );
+    await writeFile(
+      path.join(root, 'apps/tg-proxy/package.json'),
+      JSON.stringify({ name: '@example/tg-proxy' }),
+    );
+    await writeFile(
+      path.join(root, 'apps/2fa-worker/package.json'),
+      JSON.stringify({ name: '@example/2fa-worker' }),
+    );
+    await writeFile(path.join(root, 'scripts/release/project-config.ts'), 'export {};\n');
+
+    const check = await declarationMigrationDoctorCheck(root);
+    expect(check).not.toBeNull();
+    const detail = check?.detail ?? '';
+    expect(detail).toContain("    'tg-proxy': bunApi({ dir: 'apps/tg-proxy' }),");
+    expect(detail).toContain("    '2fa-worker': bunWorker({ dir: 'apps/2fa-worker' }),");
+    /* Negative control: valid identifier keys stay unquoted. */
+    expect(detail).toContain("    api: bunApi({ dir: 'apps/api' }),");
+    expect(detail).not.toContain("'api':");
+
+    const snippetStart = detail.indexOf('import {');
+    const snippetEnd = detail.indexOf('});', snippetStart);
+    expect(snippetStart).toBeGreaterThan(-1);
+    expect(snippetEnd).toBeGreaterThan(snippetStart);
+    const snippet = detail.slice(snippetStart, snippetEnd + 3);
+    const transpiled = new Bun.Transpiler({ loader: 'ts' }).transformSync(snippet);
+    expect(transpiled).toContain('defineApp');
+  });
 });

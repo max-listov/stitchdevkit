@@ -1,4 +1,3 @@
-import { createServer } from 'node:net';
 import path from 'node:path';
 import { readTextOrNull, statOrNull } from '../../../src/fs-presence.ts';
 import { parseJsonOrNull } from '../../../src/json-text.ts';
@@ -10,20 +9,6 @@ import {
 } from '../app/define-app.ts';
 import type { ReleaseObservationIdentity } from '../contract/observation.ts';
 import {
-  DEFAULT_RESERVATION_RANGE,
-  type PortRange,
-} from '../deployment/reservation-contract.ts';
-import {
-  readDeploymentReservations,
-  writeDeploymentReservationRegistryUnderLock,
-} from '../deployment/reservation-registry.ts';
-import { decideDeploymentPort } from '../deployment/reservations.ts';
-import {
-  NODE_PROFILE_FILE,
-  NodeProfileSchema,
-} from '../node/policy/node-profile-contract.ts';
-import { withNodeStateLock } from '../node/state-lock.ts';
-import {
   type DevStandCommand,
   type DevStandDeclaration,
   type DevStandRole,
@@ -31,9 +16,54 @@ import {
   defineDevStand,
   formatDevStandZodIssues,
 } from './contract.ts';
+import {
+  listeningPortEnvironmentName,
+  resolveAppDevelopmentPorts,
+} from './from-app-ports.ts';
 
-const LISTENING_PRESETS = new Set<AppRole['preset']>(['bunApi', 'nextApp']);
 const SHELL_METACHAR_RE = /[|&;<>`$()]/;
+const DEVKIT_DEV_INVOCATION_RE =
+  /(?:^|[\s;&|()])(?:(?:[^\s;&|()]*\/)?devkit\s+dev(?:\s|$)|(?:[^\s;&|()]*\/)?devkit-dev(?:\s|$))/u;
+const PACKAGE_RUN_SCRIPT_RE = /^(?:bun|npm)\s+run\s+([a-zA-Z0-9:._-]+)(?:\s|$)/u;
+
+function invokesDevkitDev(command: string): boolean {
+  return DEVKIT_DEV_INVOCATION_RE.test(command);
+}
+
+function scriptInvokesDevkitDev(
+  script: string,
+  scripts: Readonly<Record<string, string>>,
+  seen: Set<string> = new Set(),
+): boolean {
+  if (invokesDevkitDev(script)) return true;
+  const match = PACKAGE_RUN_SCRIPT_RE.exec(script.trim());
+  const target = match?.[1];
+  if (!target || seen.has(target)) return false;
+  const targetScript = scripts[target];
+  if (targetScript === undefined) return false;
+  seen.add(target);
+  return scriptInvokesDevkitDev(targetScript, scripts, seen);
+}
+
+function commandInvokesDevkitDev(
+  command: DevStandCommand,
+  scripts: Readonly<Record<string, string>>,
+): boolean {
+  const rendered = [command.executable, ...command.args].join(' ');
+  if (invokesDevkitDev(rendered)) return true;
+  const execBase = path.basename(command.executable);
+  if (
+    (execBase === 'bun' || execBase === 'npm') &&
+    command.args[0] === 'run' &&
+    typeof command.args[1] === 'string'
+  ) {
+    const targetScript = scripts[command.args[1]];
+    if (targetScript !== undefined && scriptInvokesDevkitDev(targetScript, scripts)) {
+      return true;
+    }
+  }
+  return false;
+}
 
 /** Whether an evaluated module export is a `defineApp(...)` declaration (`devkit-app/v1`). */
 export function isAppDeclarationCandidate(candidate: unknown): boolean {
@@ -52,90 +82,6 @@ export function devStandIdentityForApp(appId: string): ReleaseObservationIdentit
     deploymentId: 'dev',
     environment: 'development',
   };
-}
-
-async function readOptionalNodePortRange(policyDir: string): Promise<PortRange> {
-  const raw = await readTextOrNull(path.join(policyDir, NODE_PROFILE_FILE));
-  if (raw === null) return DEFAULT_RESERVATION_RANGE;
-  const parsed = NodeProfileSchema.safeParse(parseJsonOrNull(raw));
-  return parsed.success && parsed.data.ports !== undefined
-    ? parsed.data.ports
-    : DEFAULT_RESERVATION_RANGE;
-}
-
-function probeLoopbackTcpPort(port: number): Promise<'free' | 'occupied'> {
-  return new Promise((resolve) => {
-    const server = createServer();
-    server.unref();
-    server.once('error', () => {
-      resolve('occupied');
-    });
-    server.once('listening', () => {
-      server.close(() => resolve('free'));
-    });
-    server.listen(port, '127.0.0.1');
-  });
-}
-
-function reservationVariableForRole(roleId: string, listeningCount: number): string {
-  return listeningCount === 1 ? 'PORT' : `${roleId}:PORT`;
-}
-
-async function reserveDevelopmentPorts(input: {
-  identity: ReleaseObservationIdentity;
-  listeningRoleIds: readonly string[];
-  stateRoot: string;
-  policyDir: string;
-  persist: boolean;
-}): Promise<Record<string, number>> {
-  if (input.listeningRoleIds.length === 0) return {};
-  const range = await readOptionalNodePortRange(input.policyDir);
-  const decideAll = async (
-    probe: ((port: number) => Promise<'free' | 'occupied'>) | undefined,
-  ) => {
-    let registry = await readDeploymentReservations(input.stateRoot, range);
-    const initialRegistry = registry;
-    const ports: Record<string, number> = {};
-    for (const roleId of input.listeningRoleIds) {
-      const variable = reservationVariableForRole(roleId, input.listeningRoleIds.length);
-      const decided = await decideDeploymentPort(
-        {
-          identity: input.identity,
-          variable,
-          profile: 'development',
-          range,
-          ...(probe !== undefined ? { probe } : {}),
-        },
-        registry,
-      );
-      if (decided.outcome.status !== 'reserved') {
-        throw new DevStandRunnerRefusal(
-          'dev-stand-command-failed',
-          `cannot reserve development port for ${input.identity.projectId}/${roleId} (${variable}): ${decided.outcome.status}`,
-        );
-      }
-      ports[roleId] = decided.outcome.reservation.port;
-      registry = decided.registry;
-    }
-    return { ports, registry, changed: registry !== initialRegistry };
-  };
-
-  if (!input.persist) {
-    return (await decideAll(undefined)).ports;
-  }
-  return await withNodeStateLock(
-    { stateRoot: input.stateRoot, name: 'deployment-reservations' },
-    async () => {
-      const result = await decideAll(probeLoopbackTcpPort);
-      if (result.changed) {
-        await writeDeploymentReservationRegistryUnderLock(
-          input.stateRoot,
-          result.registry,
-        );
-      }
-      return result.ports;
-    },
-  );
 }
 
 function splitCommandLine(command: string, roleId: string): DevStandCommand {
@@ -231,15 +177,38 @@ async function resolveRoleDevCommand(input: {
   const scripts = await readRolePackageScripts(projectRoot, role.dir);
   if (declaredCommand !== undefined) {
     if (typeof declaredCommand !== 'string') {
-      return { executable: declaredCommand.executable, args: [...declaredCommand.args] };
+      const command = {
+        executable: declaredCommand.executable,
+        args: [...declaredCommand.args],
+      };
+      if (commandInvokesDevkitDev(command, scripts)) {
+        throw new DevStandRunnerRefusal(
+          'dev-stand-declaration-invalid',
+          `role "${roleId}" dev command invokes devkit dev recursively; point role.dev.command at the role's underlying dev process instead`,
+        );
+      }
+      return command;
     }
     const trimmed = declaredCommand.trim();
     if (!/\s/.test(trimmed) && scripts[trimmed] !== undefined) {
+      if (scriptInvokesDevkitDev(scripts[trimmed], scripts)) {
+        throw new DevStandRunnerRefusal(
+          'dev-stand-declaration-invalid',
+          `role "${roleId}" dev command "${trimmed}" runs package script "${trimmed}" ("${scripts[trimmed]}") which invokes devkit dev recursively; point role.dev.command at the role's underlying dev process instead`,
+        );
+      }
       return { executable: 'bun', args: ['run', trimmed] };
     }
-    return splitCommandLine(trimmed, roleId);
+    const command = splitCommandLine(trimmed, roleId);
+    if (commandInvokesDevkitDev(command, scripts)) {
+      throw new DevStandRunnerRefusal(
+        'dev-stand-declaration-invalid',
+        `role "${roleId}" dev command "${trimmed}" invokes devkit dev recursively; point role.dev.command at the role's underlying dev process instead`,
+      );
+    }
+    return command;
   }
-  if (scripts.dev !== undefined) {
+  if (scripts.dev !== undefined && !scriptInvokesDevkitDev(scripts.dev, scripts)) {
     return { executable: 'bun', args: ['run', 'dev'] };
   }
   if (role.preset === 'nextApp') {
@@ -276,13 +245,11 @@ export async function devStandFromApp(input: {
   }
   const app: AppDeclaration = parsed.data;
   const roleEntries = Object.entries(app.roles);
-  const listeningRoleIds = roleEntries
-    .filter(([, role]) => LISTENING_PRESETS.has(role.preset))
-    .map(([roleId]) => roleId);
   const identity = devStandIdentityForApp(app.id);
-  const issuedPorts = await reserveDevelopmentPorts({
+  const issuedPorts = await resolveAppDevelopmentPorts({
+    app,
     identity,
-    listeningRoleIds,
+    projectRoot: input.projectRoot,
     stateRoot: input.stateRoot,
     policyDir: input.policyDir,
     persist: input.persistReservations,
@@ -302,32 +269,41 @@ export async function devStandFromApp(input: {
       role,
       declaredCommand: devConfig.command,
     });
+    const portVar = listeningPortEnvironmentName(role);
     const port = issuedPorts[roleId];
     const environment: Record<string, string> = {
       ...plainEnv,
+      ...(role.env ?? {}),
       ...(devConfig.environment ?? {}),
-      ...(port !== undefined ? { PORT: String(port) } : {}),
+      ...(port !== undefined && portVar !== undefined ? { [portVar]: String(port) } : {}),
     };
     let readiness: DevStandRole['readiness'];
+    const healthSpec =
+      role.preset === 'bunApi' || role.preset === 'nextApp'
+        ? appHealthSpec(role.health)
+        : undefined;
+    const readinessHeaders = devConfig.readiness?.headers ?? healthSpec?.headers;
     if (devConfig.readiness?.url !== undefined) {
       readiness = {
         kind: 'http',
         url: devConfig.readiness.url,
         timeoutMs: devConfig.readiness.timeoutMs ?? 30_000,
+        ...(readinessHeaders !== undefined ? { headers: { ...readinessHeaders } } : {}),
       };
-    } else if (
-      port !== undefined &&
-      (role.preset === 'bunApi' || role.preset === 'nextApp')
-    ) {
-      const healthPath = devConfig.readiness?.path ?? appHealthSpec(role.health).path;
+    } else if (port !== undefined && healthSpec !== undefined) {
+      const healthPath = devConfig.readiness?.path ?? healthSpec.path;
       readiness = {
         kind: 'http',
         url: `http://127.0.0.1:${port}${healthPath}`,
         timeoutMs: devConfig.readiness?.timeoutMs ?? 30_000,
+        ...(readinessHeaders !== undefined ? { headers: { ...readinessHeaders } } : {}),
       };
     }
+    const singleAppUnit =
+      roleEntries.length === 1 && roleId === app.id ? `${app.id}-dev.service` : undefined;
     roles.push({
       id: roleId,
+      ...(singleAppUnit !== undefined ? { unit: singleAppUnit } : {}),
       cwd: role.dir,
       command,
       ...(devConfig.envFile !== undefined ? { envFile: devConfig.envFile } : {}),

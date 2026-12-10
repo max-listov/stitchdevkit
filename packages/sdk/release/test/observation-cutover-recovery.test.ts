@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test';
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { sha256Hex } from '../../src/canonical-json.ts';
 import { canonicalJson } from '../../src/index.ts';
 import { runHostAppsCli } from '../src/apps/cli.ts';
 import type { ReleaseObservationIdentity } from '../src/contract/observation.ts';
@@ -22,12 +23,13 @@ import {
 } from '../src/node/observation/cutover/observation-cutover-recovery-contract.ts';
 import { ObservationJournalRecordSchema } from '../src/node/observation/observation-event-input.ts';
 import { appendObservationEvent } from '../src/node/observation/observation-journal.ts';
+import { cursorOf, roots } from '../src/node/observation/observation-journal-layout.ts';
 import {
   ObservationSourceRecordSchema,
   observationSourceEvidence,
 } from '../src/node/observation/observation-source-evidence.ts';
 import { createNodeReleaseObservationExporter } from '../src/node/observation/release-exporter.ts';
-import { digest } from '../src/node/observation/release-identity.ts';
+import { digest, identityKey } from '../src/node/observation/release-identity.ts';
 import { IndexStateSchema } from '../src/node/observation/release-state-schema.ts';
 import { verifyNodeSourceEvidence } from '../src/node/observation/source-evidence-verification.ts';
 import { ReleaseLifecycleEventSchema } from '../src/release/lifecycle-events-contract.ts';
@@ -77,28 +79,105 @@ async function snapshotEvidenceDir(stateRoot: string): Promise<Record<string, st
   return Object.fromEntries(entries);
 }
 
+const BULK_SEED_CONCURRENCY = 64;
+
+/**
+ * Bulk-seed canonical journal files (`entries/v1-<seq>.json` and `ids/<sha>.json`) in bounded
+ * parallel batches for the 1,000-entry scale fixture without paying 1,000 serialized flock/fsync
+ * round trips during setup. Every record is validated through `ObservationJournalRecordSchema`.
+ */
+async function seedJournalEntries(
+  runtimeRoot: string,
+  identity: ReleaseObservationIdentity,
+  startOrdinal: number,
+  endOrdinal: number,
+): Promise<void> {
+  const layout = roots(runtimeRoot);
+  await mkdir(layout.entries, { recursive: true });
+  await mkdir(layout.ids, { recursive: true });
+  const writes: Array<{ filePath: string; bytes: string }> = [];
+  for (let ordinal = startOrdinal; ordinal <= endOrdinal; ordinal += 1) {
+    const cursor = cursorOf(ordinal);
+    const source = ObservationSourceRecordSchema.parse(
+      JSON.parse(canonicalJson(event(identity, ordinal))),
+    );
+    const original = {
+      ...source,
+      schemaVersion: 1,
+      cursor,
+    };
+    const record = ObservationJournalRecordSchema.parse(original);
+    writes.push(
+      {
+        filePath: path.join(layout.entries, `${cursor}.json`),
+        bytes: `${canonicalJson(original)}\n`,
+      },
+      {
+        filePath: path.join(layout.ids, `${sha256Hex(record.eventId)}.json`),
+        bytes: `${canonicalJson({ eventId: record.eventId, cursor })}\n`,
+      },
+    );
+  }
+  for (let offset = 0; offset < writes.length; offset += BULK_SEED_CONCURRENCY) {
+    await Promise.all(
+      writes
+        .slice(offset, offset + BULK_SEED_CONCURRENCY)
+        .map(({ filePath, bytes }) => writeFile(filePath, bytes)),
+    );
+  }
+}
+
 async function fixture(
   oldCount = 3,
   newCount = 2,
   fixtureOptions: {
     pruneSourceEvents?: boolean;
     firstExtra?: Record<string, unknown>;
+    bulkSeed?: boolean;
   } = {},
 ) {
   const value = await createIdentityCutoverFixture();
   const observationRoot = path.join(value.root, 'observation');
   const options = { catalogFile: value.catalogFile, stateRoot: observationRoot };
   const exporter = createNodeReleaseObservationExporter(options);
-  for (let ordinal = 1; ordinal <= oldCount; ordinal++)
-    await appendObservationEvent(
-      value.sourceRoot,
-      event(
-        value.source.identity,
-        ordinal,
-        ordinal === 1 ? (fixtureOptions.firstExtra ?? {}) : {},
-      ),
+  if (fixtureOptions.bulkSeed) {
+    await seedJournalEntries(value.sourceRoot, value.source.identity, 1, oldCount);
+    const seededIndex = IndexStateSchema.parse({
+      schema: 'node-release-observation-index/v1',
+      sequence: oldCount,
+      records: [],
+      checkpoints: {
+        [identityKey(value.source.identity)]: {
+          identity: value.source.identity,
+          runtimeRoot: path.resolve(value.sourceRoot),
+          ownerCursor: cursorOf(oldCount),
+          active: true,
+          accepted: false,
+        },
+      },
+      expiredCursors: [],
+      expiredReferences: [],
+      logCursors: {},
+      liveLogCursors: {},
+      duplicates: 0,
+    });
+    await mkdir(observationRoot, { recursive: true });
+    await writeFile(
+      path.join(observationRoot, 'index.json'),
+      `${canonicalJson(seededIndex)}\n`,
     );
-  await exporter.reconcile();
+  } else {
+    for (let ordinal = 1; ordinal <= oldCount; ordinal++)
+      await appendObservationEvent(
+        value.sourceRoot,
+        event(
+          value.source.identity,
+          ordinal,
+          ordinal === 1 ? (fixtureOptions.firstExtra ?? {}) : {},
+        ),
+      );
+    await exporter.reconcile();
+  }
   const original = await exporter.read();
   if (fixtureOptions.pruneSourceEvents) await exporter.compact(0);
   await rename(
@@ -126,8 +205,20 @@ async function fixture(
   // Persist the receipt shape emitted before journal boundaries were recorded.
   const { observationHistory: _boundary, ...legacyReceipt } = result.receipt;
   await writeFile(receiptFile, JSON.stringify(legacyReceipt));
-  for (let ordinal = oldCount + 1; ordinal <= oldCount + newCount; ordinal++)
-    await appendObservationEvent(value.targetRoot, event(value.target.identity, ordinal));
+  if (fixtureOptions.bulkSeed) {
+    await seedJournalEntries(
+      value.targetRoot,
+      value.target.identity,
+      oldCount + 1,
+      oldCount + newCount,
+    );
+  } else {
+    for (let ordinal = oldCount + 1; ordinal <= oldCount + newCount; ordinal++)
+      await appendObservationEvent(
+        value.targetRoot,
+        event(value.target.identity, ordinal),
+      );
+  }
   await exporter.reconcile();
   const indexFile = path.join(observationRoot, 'index.json');
   return {
@@ -147,7 +238,7 @@ async function fixture(
 // Use the full gate's bounded integration budget: eight coverage workers share
 // the disk, while the same scenario completes in about 14 seconds on its own.
 test('owner CLI recovers the retained 914 controls and 86 events without changing cursors or owner bytes', async () => {
-  const value = await fixture(914, 86);
+  const value = await fixture(914, 86, { bulkSeed: true });
   const beforeBytes = await readFile(value.indexFile, 'utf8');
   const before = IndexStateSchema.parse(JSON.parse(beforeBytes));
   expect(before.records.filter((record) => record.kind === 'control')).toHaveLength(914);

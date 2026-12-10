@@ -142,9 +142,6 @@ async function conformance(): Promise<number> {
     for (const [name, version] of [
       ['stitchkit', author.dependencies?.stitchkit],
       ['zod', author.peerDependencies?.zod],
-      ...['next', 'react', 'react-dom', 'playwright', '@sparticuz/chromium'].map(
-        (name) => [name, workspace.devDependencies[name]],
-      ),
     ]) {
       if (!name || !version)
         throw new Error(`Runtime-generation test dependency is missing: ${name}`);
@@ -165,7 +162,11 @@ async function conformance(): Promise<number> {
         devDependencies,
       }),
     );
-    await run(scratch, [process.execPath, 'install', '--ignore-scripts'], consumer);
+    await run(
+      scratch,
+      [process.execPath, 'install', '--ignore-scripts', '--prefer-offline'],
+      consumer,
+    );
     await writeFile(
       path.join(consumer, 'assert-package.ts'),
       `import path from 'node:path'; const entry=Bun.resolveSync('stitchdevkit/release',process.cwd()); if(!entry.startsWith(path.join(process.cwd(),'node_modules')+path.sep)) throw new Error('source workspace resolved instead of packed archive');`,

@@ -82,6 +82,34 @@ test('one deploy builds on the producer, and the next release sends only the fil
   expect(second.transport).toMatch(
     /^→ transport \d+\.\d s: node staging \d+\.\d s · artifact question \d+\.\d s · artifact stream \d+\.\d s · release control \d+\.\d s · launch \d+\.\d s · node release \d+\.\d s$/,
   );
+
+  /*
+   * A release of a commit the node already released, under another plan, is refused by the engine
+   * as it resumes the sealed release (`candidate-composition-mismatch`). A site that asked for it
+   * with `--force-full` first sent all 2,084 of its files, 352 MB in 54 s, to be refused. The node
+   * now answers the question about the files it holds with that refusal, and nothing travels.
+   */
+  const mismatchLines: string[] = [];
+  const mismatchLog = spyOn(console, 'log').mockImplementation((...data: unknown[]) => {
+    mismatchLines.push(data.join(' '));
+  });
+  try {
+    await expect(
+      deployProject(
+        host.config,
+        DeployRequestSchema.parse({ mode: 'direct', forceFull: true }),
+        host.executables,
+      ),
+    ).rejects.toThrow('candidate-composition-mismatch');
+  } finally {
+    mismatchLog.mockRestore();
+  }
+  expect(mismatchLines.filter((line) => line.startsWith('→ artifact delivery:'))).toEqual(
+    [],
+  );
+  expect(mismatchLines.find((line) => line.startsWith('→ transport '))).not.toContain(
+    'artifact stream',
+  );
 }, 300_000);
 
 /*
@@ -118,10 +146,12 @@ test('a commit whose media are Git LFS pointers is refused before it is built', 
     'content/big.bin',
   );
   await git(host.projectRoot, 'commit', '-m', 'keep the media in LFS');
-  await expect(deployed(host)).rejects.toThrow(
-    'release-candidate-holds-lfs-pointers: 1 file(s)',
+  const refusal = await deployed(host).then(
+    () => null,
+    (error: unknown) => (error instanceof Error ? error.message : String(error)),
   );
-  await expect(deployed(host)).rejects.toThrow('content/big.bin');
+  expect(refusal).toContain('release-candidate-holds-lfs-pointers: 1 file(s)');
+  expect(refusal).toContain('content/big.bin');
   /* Nothing reached the node: no release was laid down. */
   expect(
     await Bun.file(path.join(host.runtimeRoot, 'current', 'build-output')).exists(),
@@ -155,40 +185,4 @@ test('a gate that fails on the producer stops the release before anything travel
   }
   expect(lines.filter((line) => line.startsWith('→ artifact delivery:'))).toEqual([]);
   expect(await Bun.file(path.join(host.runtimeRoot, 'current')).exists()).toBe(false);
-}, 300_000);
-
-/*
- * A release of a commit the node already released, under another plan, is refused by the engine
- * as it resumes the sealed release (`candidate-composition-mismatch`). A site that asked for it with
- * `--force-full` first sent all 2,084 of its files, 352 MB in 54 s, to be refused. The node now
- * answers the question about the files it holds with that refusal, and nothing travels.
- */
-test('a release the node sealed for another plan is refused before any file travels', async () => {
-  const host = await createLoopbackDeployFixture({
-    producerBuild: true,
-    supervisedProcesses: true,
-  });
-  /* A served commit with a parent, as a site's is: a full release judges against it. */
-  await writeFile(path.join(host.projectRoot, 'content/b.txt'), 'second page, again\n');
-  await git(host.projectRoot, 'commit', '-am', 'rewrite the second page');
-  expect((await deployed(host)).status).toBe('succeeded');
-  const lines: string[] = [];
-  const log = spyOn(console, 'log').mockImplementation((...data: unknown[]) => {
-    lines.push(data.join(' '));
-  });
-  try {
-    await expect(
-      deployProject(
-        host.config,
-        DeployRequestSchema.parse({ mode: 'direct', forceFull: true }),
-        host.executables,
-      ),
-    ).rejects.toThrow('candidate-composition-mismatch');
-  } finally {
-    log.mockRestore();
-  }
-  expect(lines.filter((line) => line.startsWith('→ artifact delivery:'))).toEqual([]);
-  expect(lines.find((line) => line.startsWith('→ transport '))).not.toContain(
-    'artifact stream',
-  );
 }, 300_000);

@@ -4,7 +4,12 @@ import { hostname } from 'node:os';
 import path from 'node:path';
 import { z } from 'zod';
 import { sleepAbortable } from '../../../src/abortable-sleep.ts';
-import { mkdirExactMode, parseJsonOrNull, UtcInstantSchema } from '../../../src/index.ts';
+import {
+  isMissing,
+  mkdirExactMode,
+  parseJsonOrNull,
+  UtcInstantSchema,
+} from '../../../src/index.ts';
 import { kernelFlock } from '../../../src/kernel-flock.ts';
 import { errnoCodeOf, processAlive } from '../../../src/os-errno.ts';
 
@@ -232,8 +237,15 @@ async function writeTrace(handle: FileHandle): Promise<void> {
  */
 export async function kernelFileLockIsAvailable(lockFile: string): Promise<boolean> {
   const flock = await kernelFlock();
-  await mkdirExactMode(path.dirname(lockFile), { mode: 0o750, recursive: true });
-  const { handle } = await openLockFile(lockFile);
+  let opened: { handle: FileHandle; writable: boolean };
+  try {
+    opened = await openLockFile(lockFile);
+  } catch (error) {
+    if (!isMissing(error)) throw error;
+    await mkdirExactMode(path.dirname(lockFile), { mode: 0o750, recursive: true });
+    opened = await openLockFile(lockFile);
+  }
+  const { handle } = opened;
   try {
     if (!flock.tryLock(handle.fd, 'exclusive')) return false;
     flock.unlock(handle.fd);

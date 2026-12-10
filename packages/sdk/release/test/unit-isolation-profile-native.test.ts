@@ -191,7 +191,29 @@ nativeTest(
             mode: 0o644,
           },
         );
-      expect((await runProcess(['systemctl', 'daemon-reload'], '/')).exitCode).toBe(0);
+      for (let attempt = 0; attempt < 5; attempt += 1) {
+        expect((await runProcess(['systemctl', 'daemon-reload'], '/')).exitCode).toBe(0);
+        const state = await runProcess(
+          [
+            'systemctl',
+            'show',
+            '-p',
+            'LoadState',
+            '-p',
+            'NeedDaemonReload',
+            '--',
+            ...units,
+          ],
+          '/',
+        );
+        const lines = state.stdout
+          .split('\n')
+          .map((line) => line.trim())
+          .filter(Boolean);
+        const loadedCount = lines.filter((line) => line === 'LoadState=loaded').length;
+        const staleCount = lines.filter((line) => line === 'NeedDaemonReload=yes').length;
+        if (loadedCount === units.length && staleCount === 0) break;
+      }
       const started = await runProcess(['systemctl', 'start', '--', ...units], '/');
       expect({ exitCode: started.exitCode, stderr: started.stderr }).toEqual({
         exitCode: 0,

@@ -1,5 +1,6 @@
 import path from 'node:path';
 import { z } from 'zod';
+import { HttpProbeHeadersSchema } from '../contract/boot-probe.ts';
 import { isReservedInfrastructureName } from '../contract/reserved-names.ts';
 import {
   SystemdHandshakeSchema,
@@ -302,6 +303,7 @@ export const DevStandReadinessSchema = z.strictObject({
   kind: z.literal('http'),
   url: LoopbackReadinessUrlSchema,
   timeoutMs: z.number().int().min(1_000).max(120_000).default(30_000),
+  headers: HttpProbeHeadersSchema.optional(),
 });
 export type DevStandReadiness = z.infer<typeof DevStandReadinessSchema>;
 

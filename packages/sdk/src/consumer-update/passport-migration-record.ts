@@ -70,7 +70,7 @@ export function vocabularyDeclarationNotice(
   if (vocabulary !== null)
     return `${owed}; every label they carry belongs to the ready vocabulary "${vocabulary}", and the passport does not take the line by insertion: declare ${vocabularyDeclarationLine(vocabulary)} in ${file} once the update is in`;
   const command = declaration.readers.includes('task-bodies')
-    ? ', or write every label in one of them and run `devkit-quality backlog --write`'
+    ? ', or write every label in one of them and run `devkit quality backlog --write`'
     : '';
   return `${owed}, and their labels belong to no single ready vocabulary, so the update declares none: once it is in, declare ${declaration.ready.map(vocabularyDeclarationLine).join(' or ')} in ${file}, or an object of labels${command}`;
 }

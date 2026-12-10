@@ -1,7 +1,10 @@
 import { beforeEach } from 'bun:test';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { cp, mkdir, readFile, writeFile } from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import { writeFileExactMode } from 'stitchdevkit';
+import { z } from 'zod';
 import { git } from '../../../../test/fixtures/git.ts';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import type {
@@ -28,6 +31,7 @@ import {
 import type { ReleaseProcessSnapshot } from '../src/process/process-binding.ts';
 import { overrideReleaseCapacity } from '../src/release/capacity.ts';
 import { boundReleaseProject } from './fixtures/bound-release-project.ts';
+import { publishOnce } from './fixtures/publish-once.ts';
 
 export interface ReleaseFixture {
   root: string;
@@ -84,6 +88,7 @@ export const fixtureReleasePlan = ComponentReleasePlanSchema.parse({
  * the test.
  */
 const tempRoot = temporaryRoots();
+const fileTempRoot = temporaryRoots({ lifetime: 'file' });
 
 /**
  * Every fixture reasons about the planner, never about this machine.
@@ -177,32 +182,31 @@ refuseHostPm2Handoff(
   'the supervisor is a test double; run this release through test/fixtures/release-without-pm2.ts',
 );
 
-export async function createReleaseFixture(
-  input: {
-    retainedReleases?: number;
-    sites?: readonly unknown[];
-    /** The halves of the placement the passport says the product has none of. */
-    placement?: Record<string, { notApplicable: string }>;
-  } = {},
-): Promise<ReleaseFixture> {
-  const root = await tempRoot('stitchdevkit-release-engine-');
-  const publisherRoot = path.join(root, 'publisher');
-  const upstreamRoot = path.join(root, 'upstream.git');
-  const repositoryRoot = path.join(root, 'repository.git');
-  const runtimeRoot = path.join(root, 'runtime');
-  const environmentFile = path.join(root, 'environment');
-  await git(root, 'init', '--bare', '--initial-branch=main', upstreamRoot);
-  await git(
-    root,
-    'clone',
-    '--config',
-    'user.email=release-test@example.com',
-    '--config',
-    'user.name=Release Test',
-    upstreamRoot,
-    publisherRoot,
-  );
-  await writeFileExactMode(environmentFile, 'FIXTURE=true\n', { mode: 0o600 });
+const TEMPLATE_META_FILE = '.fixture-template.json';
+const TEMPLATE_UPSTREAM_PLACEHOLDER = '__FIXTURE_UPSTREAM_URL__';
+const TEMPLATE_HOLD_LIMIT_MS = 60_000;
+
+const ReleaseFixtureTemplateMetaSchema = z.object({
+  sha: z.string().regex(/^[0-9a-f]{40}$/),
+  publisherConfig: z.string().min(1),
+  repositoryConfig: z.string().min(1),
+});
+
+interface ReleaseFixtureTemplate {
+  dir: string;
+  sha: string;
+  publisherConfig: string;
+  repositoryConfig: string;
+}
+
+const templatePromises = new Map<string, Promise<ReleaseFixtureTemplate>>();
+let projectFixtureSelfBytes: Promise<Buffer> | null = null;
+
+async function populateFixtureWorkspace(
+  publisherRoot: string,
+  sites: readonly unknown[],
+  placement: Record<string, { notApplicable: string }> | undefined,
+): Promise<void> {
   await writeFile(
     path.join(publisherRoot, 'package.json'),
     `${JSON.stringify(
@@ -211,9 +215,9 @@ export async function createReleaseFixture(
         private: true,
         type: 'module',
         scripts: {
-          check: 'bun -e "console.log(\\"check\\")"',
-          test: 'bun -e "console.log(\\"test\\")"',
-          'test:lifecycle': 'bun -e "console.log(\\"lifecycle\\")"',
+          check: 'printf "check\\n"',
+          test: 'printf "test\\n"',
+          'test:lifecycle': 'printf "lifecycle\\n"',
           build: 'bun scripts/build.ts',
         },
       },
@@ -223,7 +227,7 @@ export async function createReleaseFixture(
   );
   await writeFile(path.join(publisherRoot, 'bun.lock'), 'fixture-lock\n');
   /* Every checkout of this fixture says which repository it is, as a real one does. */
-  await writeFixturePassport(publisherRoot, input.sites ?? [], input.placement);
+  await writeFixturePassport(publisherRoot, sites, placement);
   await mkdir(path.join(publisherRoot, 'scripts'), { recursive: true });
   await writeFile(
     path.join(publisherRoot, 'scripts/build.ts'),
@@ -271,11 +275,144 @@ export async function createReleaseFixture(
      metadata without requiring a project gitignore line */
     '.env\n.build-cache\nbuild-output\nrelease-environment.json\nbuild-bounds-observed.json\nport-reader.js\ncatalog-page.html\nsite\n',
   );
+}
+
+async function buildReleaseFixtureTemplate(
+  scratch: string,
+  sites: readonly unknown[],
+  placement: Record<string, { notApplicable: string }> | undefined,
+): Promise<void> {
+  const upstreamRoot = path.join(scratch, 'upstream.git');
+  const publisherRoot = path.join(scratch, 'publisher');
+  const repositoryRoot = path.join(scratch, 'repository.git');
+  await git(scratch, 'init', '--bare', '--initial-branch=main', upstreamRoot);
+  await git(
+    scratch,
+    'clone',
+    '--config',
+    'user.email=release-test@example.com',
+    '--config',
+    'user.name=Release Test',
+    upstreamRoot,
+    publisherRoot,
+  );
+  await populateFixtureWorkspace(publisherRoot, sites, placement);
   await git(publisherRoot, 'add', '.');
   await git(publisherRoot, 'commit', '-m', 'fixture release');
   await git(publisherRoot, 'push', '-u', 'origin', 'main');
-  await git(root, 'clone', '--bare', upstreamRoot, repositoryRoot);
+  await git(scratch, 'clone', '--bare', upstreamRoot, repositoryRoot);
   const sha = await git(publisherRoot, 'rev-parse', 'HEAD');
+  const publisherConfigPath = path.join(publisherRoot, '.git', 'config');
+  const repositoryConfigPath = path.join(repositoryRoot, 'config');
+  const [rawPublisherConfig, rawRepositoryConfig] = await Promise.all([
+    readFile(publisherConfigPath, 'utf8'),
+    readFile(repositoryConfigPath, 'utf8'),
+  ]);
+  const targetUrl = `url = ${upstreamRoot}`;
+  if (!rawPublisherConfig.includes(targetUrl))
+    throw new Error(`Expected remote origin url in ${publisherConfigPath}`);
+  if (!rawRepositoryConfig.includes(targetUrl))
+    throw new Error(`Expected remote origin url in ${repositoryConfigPath}`);
+  const publisherConfig = rawPublisherConfig.replace(
+    targetUrl,
+    () => `url = ${TEMPLATE_UPSTREAM_PLACEHOLDER}`,
+  );
+  const repositoryConfig = rawRepositoryConfig.replace(
+    targetUrl,
+    () => `url = ${TEMPLATE_UPSTREAM_PLACEHOLDER}`,
+  );
+  await Promise.all([
+    writeFile(publisherConfigPath, publisherConfig),
+    writeFile(repositoryConfigPath, repositoryConfig),
+    writeFile(
+      path.join(scratch, TEMPLATE_META_FILE),
+      JSON.stringify({ sha, publisherConfig, repositoryConfig }),
+    ),
+  ]);
+}
+
+function releaseFixtureTemplate(
+  sites: readonly unknown[],
+  placement: Record<string, { notApplicable: string }> | undefined,
+): Promise<ReleaseFixtureTemplate> {
+  const variant = JSON.stringify({
+    sites,
+    ...(placement === undefined ? {} : { placement }),
+  });
+  const existing = templatePromises.get(variant);
+  if (existing) return existing;
+  const promise = (async () => {
+    projectFixtureSelfBytes ??= readFile(
+      path.join(import.meta.dir, 'project-fixture.ts'),
+    );
+    const selfBytes = await projectFixtureSelfBytes;
+    const key = createHash('sha256')
+      .update('release-fixture-template-v2\0')
+      .update(selfBytes)
+      .update('\0')
+      .update(variant)
+      .digest('hex')
+      .slice(0, 16);
+    const dir = path.join(
+      os.tmpdir(),
+      `devkit-release-fixture-template-${process.getuid?.() ?? 'shared'}`,
+      `template-${key}`,
+    );
+    await publishOnce(
+      dir,
+      (scratch) => buildReleaseFixtureTemplate(scratch, sites, placement),
+      TEMPLATE_HOLD_LIMIT_MS,
+    );
+    const meta = ReleaseFixtureTemplateMetaSchema.parse(
+      JSON.parse(await readFile(path.join(dir, TEMPLATE_META_FILE), 'utf8')),
+    );
+    return { dir, ...meta };
+  })().catch((error: unknown) => {
+    templatePromises.delete(variant);
+    throw error;
+  });
+  templatePromises.set(variant, promise);
+  return promise;
+}
+
+export async function createReleaseFixture(
+  input: {
+    retainedReleases?: number;
+    sites?: readonly unknown[];
+    /** The halves of the placement the passport says the product has none of. */
+    placement?: Record<string, { notApplicable: string }>;
+    lifetime?: 'test' | 'file';
+  } = {},
+): Promise<ReleaseFixture> {
+  const root = await (input.lifetime === 'file' ? fileTempRoot : tempRoot)(
+    'stitchdevkit-release-engine-',
+  );
+  const publisherRoot = path.join(root, 'publisher');
+  const upstreamRoot = path.join(root, 'upstream.git');
+  const repositoryRoot = path.join(root, 'repository.git');
+  const runtimeRoot = path.join(root, 'runtime');
+  const environmentFile = path.join(root, 'environment');
+  const template = await releaseFixtureTemplate(input.sites ?? [], input.placement);
+  await Promise.all([
+    cp(path.join(template.dir, 'upstream.git'), upstreamRoot, { recursive: true }),
+    cp(path.join(template.dir, 'publisher'), publisherRoot, { recursive: true }),
+    cp(path.join(template.dir, 'repository.git'), repositoryRoot, { recursive: true }),
+  ]);
+  await Promise.all([
+    writeFile(
+      path.join(publisherRoot, '.git', 'config'),
+      template.publisherConfig.replace(TEMPLATE_UPSTREAM_PLACEHOLDER, () => upstreamRoot),
+    ),
+    writeFile(
+      path.join(repositoryRoot, 'config'),
+      template.repositoryConfig.replace(
+        TEMPLATE_UPSTREAM_PLACEHOLDER,
+        () => upstreamRoot,
+      ),
+    ),
+    writeFileExactMode(environmentFile, 'FIXTURE=true\n', { mode: 0o600 }),
+  ]);
+  const sha = template.sha;
   let processSnapshots: Record<string, ReleaseProcessSnapshot> = {};
   const processSupervisor: ReleaseProcessSupervisor = {
     id: 'fixture-supervisor',
@@ -373,8 +510,8 @@ export async function createReleaseFixture(
     componentCommands: {
       gates: {
         'fixture-gate': {
-          executable: 'bun',
-          args: ['-e', "console.log('gates')"],
+          executable: 'printf',
+          args: ['gates\n'],
           phase: 'validate',
           dependsOn: [],
         },
@@ -384,8 +521,8 @@ export async function createReleaseFixture(
       },
     },
     commands: {
-      gates: { executable: 'bun', args: ['-e', "console.log('gates')"] },
-      install: { executable: 'bun', args: ['-e', "console.log('install')"] },
+      gates: { executable: 'printf', args: ['gates\n'] },
+      install: { executable: 'printf', args: ['install\n'] },
       build: { executable: 'bun', args: ['scripts/build.ts'] },
     },
     buildCaches: [
@@ -412,7 +549,7 @@ export async function createReleaseFixture(
         inspect: async () => ({ ready: true, pending: [], details: 'ready' }),
         assertSafe: async () => [],
       },
-      migrate: { executable: 'bun', args: ['-e', "console.log('migrate')"] },
+      migrate: { executable: 'printf', args: ['migrate\n'] },
       seed: { executable: 'bun', args: ['scripts/seed.ts'] },
     },
     processes: [

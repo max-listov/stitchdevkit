@@ -11,7 +11,7 @@ import { isMissing } from '../../../src/fs-presence.ts';
 import { launcherEvidenceRoot } from '../artifact/launcher-evidence.ts';
 import { ReleaseObservationIdentitySchema } from '../contract/observation.ts';
 
-/** The bytes a launcher's observer answers; past them the answer is refused, never cut. */
+/** The bytes a launcher's observer answers (32 KiB); past them the answer is refused, never cut. */
 export const LAUNCHER_OBSERVATION_MAX_BYTES = 32_768;
 
 /**
@@ -52,18 +52,24 @@ async function stagedObserverIntact(root: string): Promise<boolean> {
     .filter((line) => line !== '')
     .map((line) => /^([0-9a-f]{64}) {2}(.+)$/.exec(line));
   if (entries.length === 0) return false;
+  const parsed: Array<{ digest: string; file: string }> = [];
   for (const entry of entries) {
     const [, digest, name] = entry ?? [];
     if (digest === undefined || name === undefined) return false;
     const file = path.resolve(root, name);
     if (!file.startsWith(`${root}${path.sep}`)) return false;
-    const actual = await fileSha256(file).catch((error: unknown) => {
-      if (isMissing(error)) return null;
-      throw error;
-    });
-    if (actual !== digest) return false;
+    parsed.push({ digest, file });
   }
-  return true;
+  const verdicts = await Promise.all(
+    parsed.map(async ({ digest, file }) => {
+      const actual = await fileSha256(file).catch((error: unknown) => {
+        if (isMissing(error)) return null;
+        throw error;
+      });
+      return actual === digest;
+    }),
+  );
+  return verdicts.every(Boolean);
 }
 
 /** The node's half of `apps deployment-launcher`: run the staged observer under the deployment root. */

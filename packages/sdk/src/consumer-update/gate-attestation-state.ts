@@ -53,5 +53,5 @@ export function gateAttestationNotice(
   state: GateAttestationState | undefined,
 ): string | null {
   if (state === undefined || state.current) return null;
-  return `The gate attestation ${state.path} is not of the current schema (3), or does not exist: it records whether Quality ran, and \`devkit-verify\` is the command that writes it. Until it runs, doctor reports \`quality-gate\` failed.`;
+  return `The gate attestation ${state.path} is not of the current schema (3), or does not exist: it records whether Quality ran, and \`devkit verify\` is the command that writes it. Until it runs, doctor reports \`quality-gate\` failed.`;
 }

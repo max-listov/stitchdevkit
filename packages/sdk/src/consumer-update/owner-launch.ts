@@ -224,7 +224,7 @@ export async function createConsumerUpdateLaunch(
     );
     if (crashRecord)
       console.error(
-        `consumer-update WARNING: the worker of launch ${launchId} died while changing the consumer tree, so it may be partially updated. Its lease is kept in ${crashRecord}. This update plans from the tree as it is; inspect it with devkit-verify afterwards.`,
+        `consumer-update WARNING: the worker of launch ${launchId} died while changing the consumer tree, so it may be partially updated. Its lease is kept in ${crashRecord}. This update plans from the tree as it is; inspect it with devkit verify afterwards.`,
       );
   }
   for (const { launchId, cause } of reaped.unverifiable)

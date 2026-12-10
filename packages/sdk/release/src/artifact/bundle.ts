@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { RELEASE_ARTIFACT_DIRECTORY } from '../../../src/accountability/schemas.ts';
 import { sha256Hex } from '../../../src/canonical-json.ts';
+import { assertNoConsumerDevDeliveryForRelease } from '../../../src/consumer-dev-delivery.ts';
 import { fileSha256 } from '../../../src/file-sha256.ts';
 import { lstatOrNull, readDirentsOrEmpty } from '../../../src/fs-presence.ts';
 import { resolveThroughExistingAncestor } from '../../../src/path-ancestor.ts';
@@ -207,6 +208,7 @@ async function compileLauncherGuardianInto(root: string, cwd: string): Promise<v
       Bun.resolveSync('./launcher-guardian.js', import.meta.dir),
       root,
       LAUNCHER_GUARDIAN_ENTRY,
+      '--minify',
     ],
     cwd,
     descendants: 'terminate-after-leader',
@@ -226,9 +228,14 @@ function builtLauncherGuardian(cwd: string): Promise<string> {
       const guardianEntry = Bun.resolveSync('./launcher-guardian.js', import.meta.dir);
       const artifactCli = Bun.resolveSync('../runtime/artifact-cli.js', import.meta.dir);
       const key = sha256Hex(
-        [Bun.version, process.platform, process.arch, guardianEntry, artifactCli].join(
-          '\0',
-        ),
+        [
+          Bun.version,
+          process.platform,
+          process.arch,
+          guardianEntry,
+          artifactCli,
+          'minify',
+        ].join('\0'),
       ).slice(0, 16);
       const target = path.join(os.tmpdir(), `devkit-launcher-guardian-${key}`);
       const reuse = async () => {
@@ -287,6 +294,7 @@ export async function buildReleaseArtifact(
   config: ReleaseDeployConfig<ReleaseProject>,
   releaseSha?: string,
 ): Promise<void> {
+  await assertNoConsumerDevDeliveryForRelease(config.projectRoot);
   const runner = await boundReleaseRunnerProgram(config);
   await assertArtifactRootSafe(config);
   await cleanArtifactRoot(config.artifactRoot);
@@ -300,42 +308,53 @@ export async function buildReleaseArtifact(
   });
 
   const launcherPath = path.join(config.artifactRoot, 'release-launcher.sh');
-  await copyFile(path.join(import.meta.dir, 'release-launcher.sh'), launcherPath);
-  await chmod(launcherPath, 0o755);
+  const launcherContext = JSON.stringify(
+    LauncherContextSchema.parse({
+      schema: 'release-launcher-context/v1',
+      runtimeRoot: releaseRuntimeRoot(config.project),
+      lockWaitSeconds: config.project.lockWaitSeconds,
+      observation: resolveReleaseObservationIdentity(config.project),
+    }),
+  );
+  const [, guardianRoot] = await Promise.all([
+    (async () => {
+      await copyFile(path.join(import.meta.dir, 'release-launcher.sh'), launcherPath);
+      await chmod(launcherPath, 0o755);
+    })(),
+    builtLauncherGuardian(config.projectRoot),
+    writeFile(
+      path.join(config.artifactRoot, 'release-launcher-context.json'),
+      launcherContext,
+    ),
+    /*
+     * The artifact names the release it belongs to. HEAD is only a default for
+     * the consumer's own artifact build; a snapshot release is not HEAD, so the
+     * transport passes the exact sha it is releasing.
+     */
+    (async () => {
+      const sha =
+        releaseSha ??
+        (
+          await runStageCommand({
+            command: 'git',
+            args: ['rev-parse', 'HEAD'],
+            cwd: config.projectRoot,
+            descendants: 'terminate-after-leader',
+            timeoutMs: STAGE_QUERY_TIMEOUT_MS,
+            output: {
+              capture: { maxBytes: STAGE_OUTPUT_MAX_BYTES },
+              exit: 'require-zero',
+            },
+          })
+        ).stdout;
+      await writeFile(path.join(config.artifactRoot, 'release-sha'), `${sha}\n`);
+    })(),
+  ]);
   await copyRuntimeProgram({
-    from: await builtLauncherGuardian(config.projectRoot),
+    from: guardianRoot,
     root: config.artifactRoot,
     entry: LAUNCHER_GUARDIAN_ENTRY,
   });
-  await writeFile(
-    path.join(config.artifactRoot, 'release-launcher-context.json'),
-    JSON.stringify(
-      LauncherContextSchema.parse({
-        schema: 'release-launcher-context/v1',
-        runtimeRoot: releaseRuntimeRoot(config.project),
-        lockWaitSeconds: config.project.lockWaitSeconds,
-        observation: resolveReleaseObservationIdentity(config.project),
-      }),
-    ),
-  );
-  /*
-   * The artifact names the release it belongs to. HEAD is only a default for
-   * the consumer's own artifact build; a snapshot release is not HEAD, so the
-   * transport passes the exact sha it is releasing.
-   */
-  const sha =
-    releaseSha ??
-    (
-      await runStageCommand({
-        command: 'git',
-        args: ['rev-parse', 'HEAD'],
-        cwd: config.projectRoot,
-        descendants: 'terminate-after-leader',
-        timeoutMs: STAGE_QUERY_TIMEOUT_MS,
-        output: { capture: { maxBytes: STAGE_OUTPUT_MAX_BYTES }, exit: 'require-zero' },
-      })
-    ).stdout;
-  await writeFile(path.join(config.artifactRoot, 'release-sha'), `${sha}\n`);
   await writeArtifactChecksums(
     config.artifactRoot,
     await releaseArtifactFiles(config.artifactRoot),

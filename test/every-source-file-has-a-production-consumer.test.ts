@@ -58,8 +58,6 @@ const HELD_BY_TESTS: Readonly<Record<string, string>> = {
     'test seam: a type the tests name for a typed fixture',
   'packages/sdk/release/src/contract/managed-application-runtime.ts#ManagedApplicationRuntimeShutdownStatus':
     'test seam: a type the tests name for a typed fixture',
-  'packages/sdk/release/src/contract/runtime-manifest.ts#ProductionRuntimeManifestDeclaration':
-    'test seam: a type the tests name for a typed fixture',
   'packages/sdk/release/src/contract/runtime-manifest.ts#RuntimeOperatorDeclaration':
     'test seam: a type the tests name for a typed fixture',
   'packages/sdk/src/package-artifact.ts#verifyReviewTreePackageArtifact':

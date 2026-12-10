@@ -12,6 +12,7 @@ import {
 } from '../../packages/sdk/quality/src/policy-restricted-imports.ts';
 import { compilerThreadArguments } from '../../packages/sdk/src/compiler-threads.ts';
 import { readPackedRuntimeGraph } from '../../packages/sdk/src/packed-package.ts';
+import { shellQuote } from '../../packages/sdk/src/shell-quote.ts';
 import { compilerSlotPrefix } from './compiler-slot-command.ts';
 import { installReleaseAlongside, json } from './consumer-canary-suite.ts';
 import { requireProcess } from './run-process.ts';
@@ -38,6 +39,11 @@ const typecheck = [
   '--noEmit',
   ...compilerThreadArguments(),
 ].join(' ');
+
+/** Run both typecheck boundaries concurrently (each still gated by `compilerSlotPrefix`). */
+const parallelTypecheck = `sh -c ${shellQuote(
+  `(${typecheck}) & p1=$!; (cd scripts/release && ${typecheck}) & p2=$!; wait "$p1"; r1=$?; wait "$p2"; r2=$?; if [ "$r1" -ne 0 ]; then exit "$r1"; fi; exit "$r2"`,
+)}`;
 
 /** JSON as Biome prints it at the preset's line width: objects stay open, a short array stays on its line. */
 function biomeJson(value: unknown, depth = 0, lead = ''): string {
@@ -90,7 +96,7 @@ export async function createConsumer(
       'quality:check': 'devkit quality check',
       verify: 'devkit verify --gate .',
       'quality:plugins': 'devkit quality plugins .devkit/plugins',
-      gate: `bun run quality:check && ${typecheck} && cd scripts/release && ${typecheck}`,
+      gate: `bun run quality:check && ${parallelTypecheck}`,
       'release:check': 'bun run release:prepare && bun scripts/release/runner.ts check',
       'release:prepare': 'cd scripts/release && bun install --frozen-lockfile',
       'install:boundaries': 'bun install --frozen-lockfile && bun run release:prepare',

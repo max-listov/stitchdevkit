@@ -88,7 +88,14 @@ async function installedGateConsumer() {
     })}\n`,
   );
   await requireProcess(
-    [process.execPath, 'install', '--ignore-scripts', '--backend', 'copyfile'],
+    [
+      process.execPath,
+      'install',
+      '--ignore-scripts',
+      '--prefer-offline',
+      '--backend',
+      'copyfile',
+    ],
     fixture.root,
   );
   await typecheckedBy(fixture.root, ['src/**/*.ts']);

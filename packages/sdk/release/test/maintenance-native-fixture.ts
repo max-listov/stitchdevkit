@@ -1,19 +1,23 @@
 import { beforeAll } from 'bun:test';
+import { createHash } from 'node:crypto';
 import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileSha256 } from 'stitchdevkit';
 import type { z } from 'zod';
+import { preparedTreeDigest } from '../../../../test/fixtures/prepared-sdk.ts';
 import { runProcess } from '../../../../test/fixtures/run-process.ts';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import type { ReleaseProject } from '../src/contract/project.ts';
 import { runStageCommand, STAGE_COMMAND_CEILING_MS } from '../src/engine/command.ts';
 import { DatabaseMaintenanceEvidenceSchema } from '../src/engine/database-evidence-schema.ts';
 import { ReleaseAttemptSchema } from '../src/engine/outcome-schema.ts';
+import { cachedCompilation } from './fixtures/compiled-binary.ts';
 import {
   MaintenanceFixtureConfigurationSchema,
   MaintenanceFixtureStateSchema,
   maintenanceVerificationEntrypoint,
 } from './fixtures/maintenance-verification-config.ts';
+import { owningPackageRoot, sourceDigest } from './fixtures/source-digest.ts';
 import { createReleaseFixture } from './project-fixture.ts';
 
 export async function fixture(
@@ -83,6 +87,42 @@ export async function result(f: Awaited<ReturnType<typeof fixture>>) {
   };
 }
 
+/** Content-addressed cache key for the compiled maintenance verification runner. */
+async function maintenanceBinaryName(entrypoint: string): Promise<string> {
+  const sourceRoot = path.dirname(
+    Bun.resolveSync('stitchdevkit/release', import.meta.dir),
+  );
+  const packageRoot = await owningPackageRoot(sourceRoot);
+  const tree = packageRoot === null ? null : await preparedTreeDigest(packageRoot);
+  const sdkKey =
+    tree !== null && packageRoot !== null
+      ? ['prepared-tree', tree, path.relative(packageRoot, sourceRoot)].join('\0')
+      : `source:${await sourceDigest(sourceRoot)}`;
+  const fixtureDir = path.dirname(entrypoint);
+  const fixtureInputs = [
+    entrypoint,
+    path.join(fixtureDir, 'maintenance-verification-config.ts'),
+    path.join(fixtureDir, 'bound-release-project.ts'),
+  ];
+  const hash = createHash('sha256');
+  hash.update(
+    [
+      'maintenance-verification-cli',
+      sdkKey,
+      Bun.version,
+      process.platform,
+      process.arch,
+    ].join('\0'),
+  );
+  for (const file of fixtureInputs) {
+    hash.update('\0');
+    hash.update(path.basename(file));
+    hash.update('\0');
+    hash.update(await readFile(file));
+  }
+  return `maintenance-verification-cli-${hash.digest('hex').slice(0, 16)}`;
+}
+
 /** Each suite owns its compiled runner and cleanup, even without module isolation. */
 export function maintenanceNativeFixture() {
   const tempRoot = temporaryRoots({ lifetime: 'file' });
@@ -91,22 +131,23 @@ export function maintenanceNativeFixture() {
   beforeAll(async () => {
     const binaryRoot = await tempRoot('maintenance-native-');
     binary = path.join(binaryRoot, 'runner');
-    await runStageCommand({
-      command: process.execPath,
-      args: [
-        'build',
-        '--compile',
-        maintenanceVerificationEntrypoint(),
-        '--outfile',
-        binary,
-      ],
-      cwd: path.join(import.meta.dir, '..'),
-      descendants: 'terminate-after-leader',
-      output: 'operator',
-      timeoutMs: STAGE_COMMAND_CEILING_MS,
+    const entrypoint = maintenanceVerificationEntrypoint();
+    await cachedCompilation({
+      name: await maintenanceBinaryName(entrypoint),
+      destination: binary,
+      compileInto: async (staged) => {
+        await runStageCommand({
+          command: process.execPath,
+          args: ['build', '--compile', entrypoint, '--outfile', staged],
+          cwd: path.join(import.meta.dir, '..'),
+          descendants: 'terminate-after-leader',
+          output: 'operator',
+          timeoutMs: STAGE_COMMAND_CEILING_MS,
+        });
+      },
     });
     runnerSha256 = await fileSha256(binary);
-  }, 120_000);
+  }, 180_000);
 
   async function invoke(
     f: Awaited<ReturnType<typeof fixture>>,

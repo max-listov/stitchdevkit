@@ -134,6 +134,7 @@ export async function finalizeVerifiedPublicRelease(
       ),
     )),
   ];
+  const artifactDigests = new Map<string, string>();
   const manifest = input.parseManifest({
     schema: 'stitch-release-manifest/v1',
     tool: 'stitchdevkit',
@@ -143,31 +144,37 @@ export async function finalizeVerifiedPublicRelease(
     publicKeyPem,
     keyRotationPolicy: input.keyRotationPolicy,
     platforms: [...input.platforms],
-    artifacts: artifactEntries.map(([name, kind, bytes, platforms]) => ({
-      name,
-      kind,
-      sha256: sha256Hex(bytes),
-      bytes: bytes.length,
-      platforms: [...platforms],
-    })),
+    artifacts: artifactEntries.map(([name, kind, bytes, platforms]) => {
+      const digest = name === input.tarballName ? tarballSha256 : sha256Hex(bytes);
+      artifactDigests.set(name, digest);
+      return {
+        name,
+        kind,
+        sha256: digest,
+        bytes: bytes.length,
+        platforms: [...platforms],
+      };
+    }),
   });
+  const manifestText = `${JSON.stringify(manifest, null, 2)}\n`;
   const manifestPath = path.join(input.releaseDir, input.manifestFile);
-  await writeJsonFile(manifestPath, manifest);
+  await writeFile(manifestPath, manifestText);
+  artifactDigests.set(input.manifestFile, sha256Hex(manifestText));
 
-  const checksumLines = await Promise.all(
-    [
-      input.tarballName,
-      input.installerFile,
-      input.manifestFile,
-      input.noticesFile,
-      ...extraArtifacts.map((artifact) => artifact.name),
-    ]
-      .sort()
-      .map(
-        async (asset) =>
-          `${sha256Hex(await readFile(path.join(input.releaseDir, asset)))}  ${asset}`,
-      ),
-  );
+  const checksumLines = [
+    input.tarballName,
+    input.installerFile,
+    input.manifestFile,
+    input.noticesFile,
+    ...extraArtifacts.map((artifact) => artifact.name),
+  ]
+    .sort()
+    .map((asset) => {
+      const digest = artifactDigests.get(asset);
+      if (digest === undefined)
+        throw new Error(`publication-guard-missing-digest: ${asset}`);
+      return `${digest}  ${asset}`;
+    });
   const checksumsText = `${checksumLines.join('\n')}\n`;
   const checksumsPath = path.join(input.releaseDir, 'SHA256SUMS');
   await writeFile(checksumsPath, checksumsText);
@@ -316,20 +323,29 @@ export async function verifyReleaseDirectoryAssets(
     throw new Error('publication-guard-missing-signature');
   }
 
-  const manifest = input.parseManifest(
-    JSON.parse(await readFile(path.join(releaseDir, input.manifestFile), 'utf8')),
-  );
+  const manifestText = await readFile(path.join(releaseDir, input.manifestFile), 'utf8');
+  const manifest = input.parseManifest(JSON.parse(manifestText));
+  const verifiedDigests = new Map<string, string>([
+    [input.manifestFile, sha256Hex(manifestText)],
+  ]);
   for (const artifact of manifest.artifacts) {
     if (!files.includes(artifact.name)) {
       throw new Error(`publication-guard-manifest-missing-artifact: ${artifact.name}`);
     }
-    const bytes = await readFile(path.join(releaseDir, artifact.name));
-    if (bytes.length !== artifact.bytes) {
+  }
+  const artifactBuffers = await Promise.all(
+    manifest.artifacts.map((artifact) => readFile(path.join(releaseDir, artifact.name))),
+  );
+  for (const [index, artifact] of manifest.artifacts.entries()) {
+    const bytes = artifactBuffers[index];
+    if (!bytes || bytes.length !== artifact.bytes) {
       throw new Error(`publication-guard-manifest-size-mismatch: ${artifact.name}`);
     }
-    if (sha256Hex(bytes) !== artifact.sha256) {
+    const digest = sha256Hex(bytes);
+    if (digest !== artifact.sha256) {
       throw new Error(`publication-guard-manifest-digest-mismatch: ${artifact.name}`);
     }
+    verifiedDigests.set(artifact.name, digest);
   }
 
   const checksums = (await readFile(path.join(releaseDir, 'SHA256SUMS'), 'utf8'))
@@ -344,7 +360,10 @@ export async function verifyReleaseDirectoryAssets(
     if (filename.includes('/') || filename.includes('..')) {
       throw new Error(`publication-guard-unsafe-checksum-path: ${filename}`);
     }
-    if (sha256Hex(await readFile(path.join(releaseDir, filename))) !== expectedDigest) {
+    const actualDigest =
+      verifiedDigests.get(filename) ??
+      sha256Hex(await readFile(path.join(releaseDir, filename)));
+    if (actualDigest !== expectedDigest) {
       throw new Error(`publication-guard-checksum-mismatch: ${filename}`);
     }
     listed.add(filename);

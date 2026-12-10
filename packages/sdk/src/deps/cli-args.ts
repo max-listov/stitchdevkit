@@ -2,7 +2,7 @@ import type { UpgradeDependenciesResult } from './upgrade.ts';
 import type { PlannedDependencyChange } from './upgrade-plan.ts';
 
 export const DEPS_USAGE =
-  'Usage: devkit-deps upgrade [--dry-run] [--json] [--cwd <dir>] [--github-api-base <url>]';
+  'Usage: devkit deps upgrade [--dry-run] [--json] [--cwd <dir>] [--github-api-base <url>]';
 
 export class DepsCliUsageError extends Error {}
 
@@ -16,7 +16,7 @@ export type ParsedDepsCliArgs =
       readonly githubApiBaseUrl?: string;
     };
 
-/** Parse argv for `devkit-deps`. */
+/** Parse argv for `devkit deps`. */
 export function parseDepsCliArgs(args: readonly string[]): ParsedDepsCliArgs {
   if (args.length === 0) {
     throw new DepsCliUsageError('Missing subcommand');
@@ -85,7 +85,7 @@ export function formatUpgradeReport(result: UpgradeDependenciesResult): string {
   const lines: string[] = [];
   const mode = result.dryRun ? 'dry-run' : 'upgrade';
   lines.push(
-    `devkit-deps ${mode}: scanned ${result.manifestsScanned} manifest(s), ${result.changes.length} change(s), ${result.pinned.length} pinned`,
+    `devkit deps ${mode}: scanned ${result.manifestsScanned} manifest(s), ${result.changes.length} change(s), ${result.pinned.length} pinned`,
   );
   if (result.installRoots.length > 1)
     lines.push(`  install roots: ${result.installRoots.join(', ')}`);

@@ -135,11 +135,15 @@ export function createHostAppsReadiness(config: {
     ) => Promise<{ ready: boolean; terminal: ReadinessOutcome | null }>;
     if (resolved.kind === 'http') {
       const url = resolved.url;
+      const probeOptions =
+        resolved.headers !== undefined
+          ? { ...options, headers: resolved.headers }
+          : options;
       ask = async (remainingMs) => ({
         ready: await driver.probe(
           url,
           Math.min(remainingMs, PROBE_ATTEMPT_MAX_MS),
-          options,
+          probeOptions,
         ),
         terminal: null,
       });

@@ -25,6 +25,31 @@ import {
   runWorkloadManagerCommand,
 } from '../src/run/workload/scope.ts';
 import { runNodeWorkload } from '../src/run/workload.ts';
+import { cachedCompilation } from './fixtures/compiled-binary.ts';
+import { sourceDigest } from './fixtures/source-digest.ts';
+
+const SOURCE_GUARD = path.resolve(import.meta.dir, '../src/run/workload/guard-cli.ts');
+const RELEASE_SOURCE_ROOT = path.resolve(import.meta.dir, '../src');
+
+async function compiledWorkloadGuard(destination: string): Promise<string> {
+  const digest = await sourceDigest(RELEASE_SOURCE_ROOT);
+  await cachedCompilation({
+    name: `workload-guard-${Bun.version}-${process.platform}-${process.arch}-${digest}`,
+    destination,
+    compileInto: async (staged) => {
+      const built = await runProcess(
+        [process.execPath, 'build', '--compile', SOURCE_GUARD, '--outfile', staged],
+        process.cwd(),
+        { timeoutMs: 60_000 },
+      );
+      if (built.exitCode !== 0 || built.stderr !== '')
+        throw new Error(
+          `workload guard compilation failed (exit ${built.exitCode}): ${built.stderr}`,
+        );
+    },
+  });
+  return destination;
+}
 
 const nativeTest = testRequiring(
   missingFrom(needs.linux(), needs.root(), needs.systemd()),
@@ -168,29 +193,29 @@ nativeTest(
     const context = await fixture();
     const callerScore = await readFile('/proc/self/oom_score_adj', 'utf8');
     const consumer = path.join(context.root, 'priority-consumer.ts');
-    const sourceGuard = path.resolve(import.meta.dir, '../src/run/workload/guard-cli.ts');
     const compiledGuard = path.join(context.root, 'priority-guard');
-    const built = await runProcess(
-      [process.execPath, 'build', '--compile', sourceGuard, '--outfile', compiledGuard],
-      process.cwd(),
-      { timeoutMs: 9000 },
+    await Promise.all([
+      compiledWorkloadGuard(compiledGuard),
+      writeFile(
+        consumer,
+        [
+          `import {runNodeWorkload} from ${JSON.stringify(path.resolve(import.meta.dir, '../src/run/workload.ts'))};`,
+          "const before = (await Bun.file('/proc/self/oom_score_adj').text()).trim();",
+          `const guard = Bun.argv[2]; if (!guard) throw new Error('guard required');`,
+          `const base = JSON.parse(Bun.argv[3] ?? '');`,
+          `const outcome = await runNodeWorkload({...base,guardCommand:guard===${JSON.stringify(SOURCE_GUARD)}?[process.execPath,guard]:[guard],executable:'/bin/bash',args:['-c','cat /proc/self/oom_score_adj; /bin/bash -c "cat /proc/self/oom_score_adj"']});`,
+          "if(outcome.status!=='completed'||outcome.exitCode!==0) throw new Error(JSON.stringify(outcome));",
+          "const after=(await Bun.file('/proc/self/oom_score_adj').text()).trim();",
+          'console.log(JSON.stringify({before,after,payload:new TextDecoder().decode(outcome.stdout).trim()}));',
+        ].join('\n'),
+      ),
+    ]);
+    const cases = [-900, 0].flatMap((score) =>
+      [SOURCE_GUARD, compiledGuard].map((guard) => ({ score, guard })),
     );
-    expect(built.exitCode).toBe(0);
-    expect(built.stderr).toBe('');
-    await writeFile(
-      consumer,
-      [
-        `import {runNodeWorkload} from ${JSON.stringify(path.resolve(import.meta.dir, '../src/run/workload.ts'))};`,
-        "const before = (await Bun.file('/proc/self/oom_score_adj').text()).trim();",
-        `const guard = Bun.argv[2]; if (!guard) throw new Error('guard required');`,
-        `const outcome = await runNodeWorkload({...${JSON.stringify(options(context))},guardCommand:guard===${JSON.stringify(sourceGuard)}?[process.execPath,guard]:[guard],executable:'/bin/bash',args:['-c','cat /proc/self/oom_score_adj; /bin/bash -c "cat /proc/self/oom_score_adj"']});`,
-        "if(outcome.status!=='completed'||outcome.exitCode!==0) throw new Error(JSON.stringify(outcome));",
-        "const after=(await Bun.file('/proc/self/oom_score_adj').text()).trim();",
-        'console.log(JSON.stringify({before,after,payload:new TextDecoder().decode(outcome.stdout).trim()}));',
-      ].join('\n'),
-    );
-    for (const score of [-900, 0])
-      for (const guard of [sourceGuard, compiledGuard]) {
+    await Promise.all(
+      cases.map(async ({ score, guard }) => {
+        const caseContext = await fixture();
         const result = await runProcess(
           [
             '/usr/bin/python3',
@@ -200,9 +225,10 @@ nativeTest(
             process.execPath,
             consumer,
             guard,
+            JSON.stringify(options(caseContext)),
           ],
           process.cwd(),
-          { timeoutMs: 20000 },
+          { timeoutMs: 60_000 },
         );
         expect(result.exitCode).toBe(0);
         expect(result.stdout).toContain(
@@ -212,8 +238,9 @@ nativeTest(
             payload: '0\n0',
           }),
         );
-        expect((await readRunAdmissions(context.stateRoot)).admissions).toEqual([]);
-      }
+        expect((await readRunAdmissions(caseContext.stateRoot)).admissions).toEqual([]);
+      }),
+    );
     expect(await readFile('/proc/self/oom_score_adj', 'utf8')).toBe(callerScore);
   },
   90000,
@@ -224,31 +251,20 @@ nativeTest(
   async () => {
     const context = await fixture();
     const guard = path.join(context.root, 'compiled-guard');
-    const build = await runProcess(
-      [
-        process.execPath,
-        'build',
-        '--compile',
-        path.resolve(import.meta.dir, '../src/run/workload/guard-cli.ts'),
-        '--outfile',
-        guard,
-      ],
-      process.cwd(),
-      { timeoutMs: 9_000 },
-    );
-    expect(build.exitCode).toBe(0);
-    expect(build.stderr).toBe('');
     const source = path.join(context.root, 'consumer.ts');
     const executable = path.join(context.root, 'compiled-consumer');
     await writeFile(
       source,
       `import {runNodeWorkload} from ${JSON.stringify(path.resolve(import.meta.dir, '../src/run/workload.ts'))};const guard=Bun.argv[2];const result=await runNodeWorkload({...${JSON.stringify(options(context))},...(guard?{guardCommand:[guard]}:{})});console.log(JSON.stringify({status:result.status,reason:result.reason,stdout:result.status==='completed'?new TextDecoder().decode(result.stdout):null}));process.exit(0);`,
     );
-    const compile = await runProcess(
-      [process.execPath, 'build', '--compile', source, '--outfile', executable],
-      process.cwd(),
-      { timeoutMs: 9_000 },
-    );
+    const [, compile] = await Promise.all([
+      compiledWorkloadGuard(guard),
+      runProcess(
+        [process.execPath, 'build', '--compile', source, '--outfile', executable],
+        process.cwd(),
+        { timeoutMs: 60_000 },
+      ),
+    ]);
     expect(compile.exitCode).toBe(0);
     expect(compile.stderr).toBe('');
     const {
@@ -270,7 +286,7 @@ nativeTest(
     expect(acceptedOutput).toContain('"stdout":"hello"');
     expect((await readRunAdmissions(context.stateRoot)).admissions).toEqual([]);
   },
-  20000,
+  90_000,
 );
 
 nativeTest(

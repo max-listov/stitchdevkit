@@ -211,9 +211,12 @@ describe('a managed application declared without node facts, released from one m
       ask: 'explain --node',
     });
 
+    await run(['gate']);
     await run(['gate', '--local']);
     expect((await readFile(log, 'utf8')).trim().split('\n').sort()).toEqual([
       'check',
+      'check',
+      'test',
       'test',
     ]);
     await run(['check']);
@@ -221,13 +224,15 @@ describe('a managed application declared without node facts, released from one m
       'build',
       'check',
       'check',
+      'check',
+      'test',
       'test',
       'test',
     ]);
     expect(asked).toEqual([]);
 
     /* Negative controls: the release-machine half asks for the binding by name. */
-    for (const args of [['deploy'], ['gate'], ['explain', '--node'], ['bundle']])
+    for (const args of [['deploy'], ['explain', '--node'], ['bundle']])
       expect(await refused(() => run(args))).toMatch(
         /^error: deployment-binding-missing: shop\/production is bound to no node on this machine \(.*\/deployments\/shop\/production\.json\); bind it: devkit bind production --node <ssh alias>\nNext: devkit bind production --node <ssh-alias>$/,
       );

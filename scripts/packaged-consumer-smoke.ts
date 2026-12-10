@@ -3,9 +3,10 @@ import path from 'node:path';
 import { assertPackedPackageContract } from 'stitchdevkit';
 import { runPackagedCliSmoke } from './packaged-cli-smoke.ts';
 import {
+  installAndSmokeRuntimeOwner,
+  probeHostInstallWithoutDependencies,
   runSmokeCommand,
   runSmokeOutcome,
-  smokeHostInstall,
 } from './packaged-consumer-smoke-host.ts';
 import {
   PACKAGED_CONSUMER_TYPESCRIPT,
@@ -226,6 +227,11 @@ export async function runPackagedConsumerSmoke(input: {
   version: string;
   /** Optional application StitchKit; the suite always supplies its own qualified dependency graph. */
   stitchkit?: string;
+  /** Optional prebuilt multicall binary provider (unset in CI release smoke so CI compiles cold). */
+  prepareNodeBinary?: (context: {
+    archivePath: string;
+    packageRoot: string;
+  }) => Promise<string>;
 }): Promise<void> {
   const releaseRoot = path.join(input.consumerRoot, 'scripts', 'release');
   await mkdir(releaseRoot, { recursive: true });
@@ -244,16 +250,39 @@ export async function runPackagedConsumerSmoke(input: {
     }),
     (async () => {
       await writeReleaseFixture(input, releaseRoot, archivePath);
-      // This install has no separately installed Wire client.
-      const [, metadata] = await Promise.all([
-        runPackagedCliSmoke(releaseRoot),
-        probePackedPackage(releaseRoot),
-      ]);
-      await withPackagedRuntimeOwnerSmoke(
+      return await withPackagedRuntimeOwnerSmoke(
         { hostRoot, releaseRoot },
         async (runtimeOwnerSmoke) => {
-          assertPackedBinaries(metadata);
-          await smokeHostInstall(releaseRoot, hostRoot, runtimeOwnerSmoke);
+          // This install has no separately installed Wire client. Run read-only CLI probes,
+          // declaration typechecks, host install and runtime-owner smoke concurrently while
+          // `releaseRoot/node_modules` stays undisturbed; hide `node_modules` only after they settle.
+          const [, metadata, , installed] = await Promise.all([
+            runPackagedCliSmoke(releaseRoot),
+            probePackedPackage(releaseRoot).then((found) => {
+              assertPackedBinaries(found);
+              return found;
+            }),
+            typecheckPackagedConsumer(releaseRoot),
+            (async () => {
+              const prebuiltNodeBinary = input.prepareNodeBinary
+                ? await input.prepareNodeBinary({
+                    archivePath,
+                    packageRoot: path.join(releaseRoot, 'node_modules/stitchdevkit'),
+                  })
+                : undefined;
+              return await installAndSmokeRuntimeOwner(
+                releaseRoot,
+                hostRoot,
+                runtimeOwnerSmoke,
+                prebuiltNodeBinary === undefined ? {} : { prebuiltNodeBinary },
+              );
+            })(),
+          ]);
+          await probeHostInstallWithoutDependencies(
+            releaseRoot,
+            hostRoot,
+            installed.executable,
+          );
           /*
            * The node prefix installed for this run lives under the consumer, and it is
            * runtime state rather than consumer source: on Darwin it is the whole home
@@ -261,23 +290,24 @@ export async function runPackagedConsumerSmoke(input: {
            * its three sockets. Indexing it put git in the way of a directory being
            * written underneath it, `git add .` was killed outright, and the fixture lost
            * its only purpose: a small committed consumer. On Linux it was merely cheap
-           * enough not to notice.
+           * enough not to notice. Excluding `node_modules/` and `single-artifact/` also
+           * keeps `git add .` from staging installed dependency trees.
            */
-          await writeFile(path.join(input.consumerRoot, '.gitignore'), 'host-root/\n');
+          await writeFile(
+            path.join(input.consumerRoot, '.gitignore'),
+            'host-root/\nnode_modules/\nsingle-artifact/\n',
+          );
+          return metadata;
         },
       );
-      return metadata;
     })(),
   ]);
   await commitConsumerFixture(input.consumerRoot);
-  const [output] = await Promise.all([
-    runSmokeCommand({
-      command: 'bun',
-      args: ['scripts/release/runner.ts'],
-      cwd: input.consumerRoot,
-    }),
-    typecheckPackagedConsumer(releaseRoot),
-  ]);
+  const output = await runSmokeCommand({
+    command: 'bun',
+    args: ['scripts/release/runner.ts'],
+    cwd: input.consumerRoot,
+  });
   if (!output.includes('"releaseProjectDefinable":true')) {
     throw new Error(`Packaged runner returned unexpected evidence: ${output}`);
   }

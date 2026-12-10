@@ -20,6 +20,7 @@ import {
   PUBLIC_RELEASE_PUBLIC_KEY_PEM,
   PUBLIC_RELEASE_REPOSITORY,
   PublicReleaseManifestSchema,
+  runPublicationGuardCli,
   trafficSwitchReleaseArtifacts,
   verifyPublicReleaseDirectory,
 } from '../scripts/publication-guard.ts';
@@ -298,71 +299,68 @@ describe('publication guard release key ring verification', () => {
     await writeFile(rootPubPath, rootPair.publicKeyPem, 'utf8');
 
     // API flag matrix for corrupted signature: with/without rootPublicKeyPem x with/without privateKeyPem.
-    await expect(
-      assemblePublicRelease({
-        repositoryRoot: REPOSITORY_ROOT,
-        outputRoot: path.join(root, 'out-1'),
-        privateKeyPem: activePair.privateKeyPem,
-        keyRingPath: ringPath,
-        keyRingSignaturePath: corruptSigPath,
-        rootPublicKeyPem: rootPair.publicKeyPem,
-        now: FIXED_NOW,
-      }),
-    ).rejects.toThrow('invalid-key-ring-signature');
-
-    await expect(
-      assemblePublicRelease({
-        repositoryRoot: REPOSITORY_ROOT,
-        outputRoot: path.join(root, 'out-2'),
-        keyRingPath: ringPath,
-        keyRingSignaturePath: corruptSigPath,
-        rootPublicKeyPem: rootPair.publicKeyPem,
-        now: FIXED_NOW,
-      }),
-    ).rejects.toThrow('invalid-key-ring-signature');
-
-    await expect(
-      assemblePublicRelease({
-        repositoryRoot: REPOSITORY_ROOT,
-        outputRoot: path.join(root, 'out-3'),
-        privateKeyPem: activePair.privateKeyPem,
-        keyRingPath: ringPath,
-        keyRingSignaturePath: corruptSigPath,
-        now: FIXED_NOW,
-      }),
-    ).rejects.toThrow('publication-guard-root-public-key-required');
-
-    await expect(
-      assemblePublicRelease({
-        repositoryRoot: REPOSITORY_ROOT,
-        outputRoot: path.join(root, 'out-4'),
-        keyRingPath: ringPath,
-        keyRingSignaturePath: corruptSigPath,
-        now: FIXED_NOW,
-      }),
-    ).rejects.toThrow('publication-guard-root-public-key-required');
-
-    // Wrong root key against an otherwise valid signature also refuses.
-    await expect(
-      assemblePublicRelease({
-        repositoryRoot: REPOSITORY_ROOT,
-        outputRoot: path.join(root, 'out-wrong-root'),
-        keyRingPath: ringPath,
-        keyRingSignaturePath: validSigPath,
-        rootPublicKeyPem: otherRootPair.publicKeyPem,
-        now: FIXED_NOW,
-      }),
-    ).rejects.toThrow('invalid-key-ring-signature');
-
-    // Supplying rootPublicKeyPem without key ring files refuses instead of silently ignoring it.
-    await expect(
-      assemblePublicRelease({
-        repositoryRoot: REPOSITORY_ROOT,
-        outputRoot: path.join(root, 'out-orphan-root'),
-        rootPublicKeyPem: rootPair.publicKeyPem,
-        now: FIXED_NOW,
-      }),
-    ).rejects.toThrow('publication-guard-incomplete-key-ring-options');
+    await Promise.all([
+      expect(
+        assemblePublicRelease({
+          repositoryRoot: REPOSITORY_ROOT,
+          outputRoot: path.join(root, 'out-1'),
+          privateKeyPem: activePair.privateKeyPem,
+          keyRingPath: ringPath,
+          keyRingSignaturePath: corruptSigPath,
+          rootPublicKeyPem: rootPair.publicKeyPem,
+          now: FIXED_NOW,
+        }),
+      ).rejects.toThrow('invalid-key-ring-signature'),
+      expect(
+        assemblePublicRelease({
+          repositoryRoot: REPOSITORY_ROOT,
+          outputRoot: path.join(root, 'out-2'),
+          keyRingPath: ringPath,
+          keyRingSignaturePath: corruptSigPath,
+          rootPublicKeyPem: rootPair.publicKeyPem,
+          now: FIXED_NOW,
+        }),
+      ).rejects.toThrow('invalid-key-ring-signature'),
+      expect(
+        assemblePublicRelease({
+          repositoryRoot: REPOSITORY_ROOT,
+          outputRoot: path.join(root, 'out-3'),
+          privateKeyPem: activePair.privateKeyPem,
+          keyRingPath: ringPath,
+          keyRingSignaturePath: corruptSigPath,
+          now: FIXED_NOW,
+        }),
+      ).rejects.toThrow('publication-guard-root-public-key-required'),
+      expect(
+        assemblePublicRelease({
+          repositoryRoot: REPOSITORY_ROOT,
+          outputRoot: path.join(root, 'out-4'),
+          keyRingPath: ringPath,
+          keyRingSignaturePath: corruptSigPath,
+          now: FIXED_NOW,
+        }),
+      ).rejects.toThrow('publication-guard-root-public-key-required'),
+      // Wrong root key against an otherwise valid signature also refuses.
+      expect(
+        assemblePublicRelease({
+          repositoryRoot: REPOSITORY_ROOT,
+          outputRoot: path.join(root, 'out-wrong-root'),
+          keyRingPath: ringPath,
+          keyRingSignaturePath: validSigPath,
+          rootPublicKeyPem: otherRootPair.publicKeyPem,
+          now: FIXED_NOW,
+        }),
+      ).rejects.toThrow('invalid-key-ring-signature'),
+      // Supplying rootPublicKeyPem without key ring files refuses instead of silently ignoring it.
+      expect(
+        assemblePublicRelease({
+          repositoryRoot: REPOSITORY_ROOT,
+          outputRoot: path.join(root, 'out-orphan-root'),
+          rootPublicKeyPem: rootPair.publicKeyPem,
+          now: FIXED_NOW,
+        }),
+      ).rejects.toThrow('publication-guard-incomplete-key-ring-options'),
+    ]);
 
     // CLI flag matrix for corrupted signature.
     const cliCases: ReadonlyArray<{
@@ -427,16 +425,18 @@ describe('publication guard release key ring verification', () => {
         expectedError: 'publication-guard-root-public-key-required',
       },
     ];
-    for (const entry of cliCases) {
-      const result = await runProcess(
-        ['bun', GUARD_SCRIPT, ...entry.args],
-        REPOSITORY_ROOT,
-      );
-      expect(result.exitCode, `${entry.label}: expected non-zero exit`).not.toBe(0);
-      expect(`${result.stdout}\n${result.stderr}`, entry.label).toContain(
-        entry.expectedError,
-      );
-    }
+    await Promise.all(
+      cliCases.map(async (entry) => {
+        const result = await runProcess(
+          ['bun', GUARD_SCRIPT, ...entry.args],
+          REPOSITORY_ROOT,
+        );
+        expect(result.exitCode, `${entry.label}: expected non-zero exit`).not.toBe(0);
+        expect(`${result.stdout}\n${result.stderr}`, entry.label).toContain(
+          entry.expectedError,
+        );
+      }),
+    );
   }, 60_000);
 
   test('refuses a validly signed key ring bound to another repository', async () => {
@@ -526,19 +526,21 @@ describe('publication guard release key ring verification', () => {
       ringText: validRing.ringText,
       ringSignatureBytes: validRing.signatureBytes,
     });
-    const verified = await verifyPublicReleaseDirectory({
-      releaseDir: okDir,
-      expectSignature: true,
-      rootPublicKeyPem: rootPair.publicKeyPem,
-      now: FIXED_NOW,
-    });
+    const [verified, cliOk, cliNoRoot] = await Promise.all([
+      verifyPublicReleaseDirectory({
+        releaseDir: okDir,
+        expectSignature: true,
+        rootPublicKeyPem: rootPair.publicKeyPem,
+        now: FIXED_NOW,
+      }),
+      runProcess(
+        ['bun', GUARD_SCRIPT, '--verify', okDir, '--root-pubkey', rootPubPath],
+        REPOSITORY_ROOT,
+      ),
+      runProcess(['bun', GUARD_SCRIPT, '--verify', okDir], REPOSITORY_ROOT),
+    ]);
     expect(verified.assets).toContain(RELEASE_KEYS_FILE);
     expect(verified.assets).toContain(RELEASE_KEYS_SIG_FILE);
-
-    const cliOk = await runProcess(
-      ['bun', GUARD_SCRIPT, '--verify', okDir, '--root-pubkey', rootPubPath],
-      REPOSITORY_ROOT,
-    );
     expect(cliOk.exitCode, cliOk.stderr).toBe(0);
     expect(verified.assets).toContain('devkit-switch-0.297.0-linux-arm64');
 
@@ -565,10 +567,6 @@ describe('publication guard release key ring verification', () => {
     // Negative control: omitting rootPublicKeyPem refuses instead of schema-only parsing.
     await expect(verifyPublicReleaseDirectory({ releaseDir: okDir })).rejects.toThrow(
       'publication-guard-root-public-key-required',
-    );
-    const cliNoRoot = await runProcess(
-      ['bun', GUARD_SCRIPT, '--verify', okDir],
-      REPOSITORY_ROOT,
     );
     expect(cliNoRoot.exitCode).not.toBe(0);
     expect(`${cliNoRoot.stdout}\n${cliNoRoot.stderr}`).toContain(
@@ -677,49 +675,52 @@ describe('publication guard release key ring verification', () => {
     await writeFile(sigPath, signed.signatureBytes);
     await writeFile(rootPubPath, rootPair.publicKeyPem, 'utf8');
 
-    const withSign = await assemblePublicRelease({
-      repositoryRoot: REPOSITORY_ROOT,
-      outputRoot: path.join(root, 'signed-out'),
-      privateKeyPem: activePair.privateKeyPem,
-      keyRingPath: ringPath,
-      keyRingSignaturePath: sigPath,
-      rootPublicKeyPem: rootPair.publicKeyPem,
-      now: FIXED_NOW,
-    });
+    const [withSign, withoutSign] = await Promise.all([
+      assemblePublicRelease({
+        repositoryRoot: REPOSITORY_ROOT,
+        outputRoot: path.join(root, 'signed-out'),
+        privateKeyPem: activePair.privateKeyPem,
+        keyRingPath: ringPath,
+        keyRingSignaturePath: sigPath,
+        rootPublicKeyPem: rootPair.publicKeyPem,
+        now: FIXED_NOW,
+      }),
+      assemblePublicRelease({
+        repositoryRoot: REPOSITORY_ROOT,
+        outputRoot: path.join(root, 'unsigned-out'),
+        keyRingPath: ringPath,
+        keyRingSignaturePath: sigPath,
+        rootPublicKeyPem: rootPair.publicKeyPem,
+        now: FIXED_NOW,
+      }),
+    ]);
     expect(withSign.keyRingPath).toBe(path.join(withSign.releaseDir, RELEASE_KEYS_FILE));
     expect(withSign.keyRingSignaturePath).toBe(
       path.join(withSign.releaseDir, RELEASE_KEYS_SIG_FILE),
     );
-    const cliVerifySigned = await runProcess(
-      [
-        'bun',
-        GUARD_SCRIPT,
-        '--verify',
-        withSign.releaseDir,
-        '--root-pubkey',
-        rootPubPath,
-      ],
-      REPOSITORY_ROOT,
-    );
-    expect(cliVerifySigned.exitCode, cliVerifySigned.stderr).toBe(0);
-
-    const withoutSign = await assemblePublicRelease({
-      repositoryRoot: REPOSITORY_ROOT,
-      outputRoot: path.join(root, 'unsigned-out'),
-      keyRingPath: ringPath,
-      keyRingSignaturePath: sigPath,
-      rootPublicKeyPem: rootPair.publicKeyPem,
-      now: FIXED_NOW,
-    });
     expect(withoutSign.signaturePath).toBeNull();
     expect(withoutSign.keyRingPath).toBe(
       path.join(withoutSign.releaseDir, RELEASE_KEYS_FILE),
     );
-    await verifyPublicReleaseDirectory({
-      releaseDir: withoutSign.releaseDir,
-      rootPublicKeyPem: rootPair.publicKeyPem,
-      now: FIXED_NOW,
-    });
+    const [cliVerifySigned] = await Promise.all([
+      runProcess(
+        [
+          'bun',
+          GUARD_SCRIPT,
+          '--verify',
+          withSign.releaseDir,
+          '--root-pubkey',
+          rootPubPath,
+        ],
+        REPOSITORY_ROOT,
+      ),
+      verifyPublicReleaseDirectory({
+        releaseDir: withoutSign.releaseDir,
+        rootPublicKeyPem: rootPair.publicKeyPem,
+        now: FIXED_NOW,
+      }),
+    ]);
+    expect(cliVerifySigned.exitCode, cliVerifySigned.stderr).toBe(0);
   }, 120_000);
 
   test('pinned mode refuses foreign signing keys at assemble and verify (API and CLI) and accepts valid pinned signatures', async () => {
@@ -738,43 +739,6 @@ describe('publication guard release key ring verification', () => {
       writeFile(foreignPubPath, foreignPair.publicKeyPem, 'utf8'),
     ]);
 
-    // Negative control: assembling with a foreign signing key without a matching pinned public key refuses.
-    await expect(
-      assemblePublicRelease({
-        repositoryRoot: REPOSITORY_ROOT,
-        outputRoot: path.join(root, 'foreign-default-out'),
-        privateKeyPem: foreignPair.privateKeyPem,
-      }),
-    ).rejects.toThrow('publication-guard-signing-key-mismatch');
-
-    // Negative control: CLI --assemble --sign with a foreign key refuses against PUBLIC_RELEASE_PUBLIC_KEY_PEM.
-    const cliForeignDefault = await runProcess(
-      [
-        'bun',
-        GUARD_SCRIPT,
-        '--assemble',
-        path.join(root, 'cli-foreign-default'),
-        '--sign',
-        foreignPrivPath,
-      ],
-      REPOSITORY_ROOT,
-    );
-    expect(cliForeignDefault.exitCode).not.toBe(0);
-    expect(`${cliForeignDefault.stdout}\n${cliForeignDefault.stderr}`).toContain(
-      'publication-guard-signing-key-mismatch',
-    );
-
-    // Negative control: assembling with a foreign key against an explicit pinned key refuses.
-    await expect(
-      assemblePublicRelease({
-        repositoryRoot: REPOSITORY_ROOT,
-        outputRoot: path.join(root, 'foreign-explicit-out'),
-        privateKeyPem: foreignPair.privateKeyPem,
-        publicKeyPem: pinnedPair.publicKeyPem,
-      }),
-    ).rejects.toThrow('publication-guard-signing-key-mismatch');
-
-    // Negative control: assembling with a foreign key not in the verified key ring refuses.
     const ring = buildSignedKeyRing({
       repository: PUBLIC_RELEASE_REPOSITORY,
       rootPrivateKeyPem: rootPair.privateKeyPem,
@@ -782,71 +746,104 @@ describe('publication guard release key ring verification', () => {
     });
     const ringPath = path.join(root, RELEASE_KEYS_FILE);
     const ringSigPath = path.join(root, RELEASE_KEYS_SIG_FILE);
-    await writeFile(ringPath, ring.ringText, 'utf8');
-    await writeFile(ringSigPath, ring.signatureBytes);
-    await expect(
-      assemblePublicRelease({
-        repositoryRoot: REPOSITORY_ROOT,
-        outputRoot: path.join(root, 'foreign-ring-out'),
-        privateKeyPem: foreignPair.privateKeyPem,
-        keyRingPath: ringPath,
-        keyRingSignaturePath: ringSigPath,
-        rootPublicKeyPem: rootPair.publicKeyPem,
-        now: FIXED_NOW,
-      }),
-    ).rejects.toThrow('invalid-signature');
+    await Promise.all([
+      writeFile(ringPath, ring.ringText, 'utf8'),
+      writeFile(ringSigPath, ring.signatureBytes),
+    ]);
 
-    // Negative control: conflicting pinned publicKeyPem and key-ring options refuse.
-    await expect(
-      assemblePublicRelease({
-        repositoryRoot: REPOSITORY_ROOT,
-        outputRoot: path.join(root, 'conflict-out'),
-        publicKeyPem: pinnedPair.publicKeyPem,
-        keyRingPath: ringPath,
-        keyRingSignaturePath: ringSigPath,
-        rootPublicKeyPem: rootPair.publicKeyPem,
-      }),
-    ).rejects.toThrow('publication-guard-conflicting-key-options');
-
-    // Positive control: CLI --assemble --sign --pubkey with matching pair succeeds.
-    const okOut = path.join(root, 'pinned-ok-out');
-    const cliAssembleOk = await runProcess(
-      [
-        'bun',
-        GUARD_SCRIPT,
-        '--assemble',
-        okOut,
-        '--sign',
-        pinnedPrivPath,
-        '--pubkey',
-        pinnedPubPath,
-      ],
-      REPOSITORY_ROOT,
+    const [, cliForeignDefault] = await Promise.all([
+      // Negative control: assembling with a foreign signing key without a matching pinned public key refuses.
+      expect(
+        assemblePublicRelease({
+          repositoryRoot: REPOSITORY_ROOT,
+          outputRoot: path.join(root, 'foreign-default-out'),
+          privateKeyPem: foreignPair.privateKeyPem,
+        }),
+      ).rejects.toThrow('publication-guard-signing-key-mismatch'),
+      // Negative control: CLI --assemble --sign with a foreign key refuses against PUBLIC_RELEASE_PUBLIC_KEY_PEM.
+      runProcess(
+        [
+          'bun',
+          GUARD_SCRIPT,
+          '--assemble',
+          path.join(root, 'cli-foreign-default'),
+          '--sign',
+          foreignPrivPath,
+        ],
+        REPOSITORY_ROOT,
+      ),
+      // Negative control: assembling with a foreign key against an explicit pinned key refuses.
+      expect(
+        assemblePublicRelease({
+          repositoryRoot: REPOSITORY_ROOT,
+          outputRoot: path.join(root, 'foreign-explicit-out'),
+          privateKeyPem: foreignPair.privateKeyPem,
+          publicKeyPem: pinnedPair.publicKeyPem,
+        }),
+      ).rejects.toThrow('publication-guard-signing-key-mismatch'),
+      // Negative control: assembling with a foreign key not in the verified key ring refuses.
+      expect(
+        assemblePublicRelease({
+          repositoryRoot: REPOSITORY_ROOT,
+          outputRoot: path.join(root, 'foreign-ring-out'),
+          privateKeyPem: foreignPair.privateKeyPem,
+          keyRingPath: ringPath,
+          keyRingSignaturePath: ringSigPath,
+          rootPublicKeyPem: rootPair.publicKeyPem,
+          now: FIXED_NOW,
+        }),
+      ).rejects.toThrow('invalid-signature'),
+      // Negative control: conflicting pinned publicKeyPem and key-ring options refuse.
+      expect(
+        assemblePublicRelease({
+          repositoryRoot: REPOSITORY_ROOT,
+          outputRoot: path.join(root, 'conflict-out'),
+          publicKeyPem: pinnedPair.publicKeyPem,
+          keyRingPath: ringPath,
+          keyRingSignaturePath: ringSigPath,
+          rootPublicKeyPem: rootPair.publicKeyPem,
+        }),
+      ).rejects.toThrow('publication-guard-conflicting-key-options'),
+    ]);
+    expect(cliForeignDefault.exitCode).not.toBe(0);
+    expect(`${cliForeignDefault.stdout}\n${cliForeignDefault.stderr}`).toContain(
+      'publication-guard-signing-key-mismatch',
     );
-    expect(cliAssembleOk.exitCode, cliAssembleOk.stderr).toBe(0);
+
+    // Positive control: CLI --assemble --sign --pubkey with matching pair succeeds (warm library cache).
+    const okOut = path.join(root, 'pinned-ok-out');
+    const cliOut: string[] = [];
+    const cliErr: string[] = [];
+    const cliAssembleOk = await runPublicationGuardCli(
+      ['--assemble', okOut, '--sign', pinnedPrivPath, '--pubkey', pinnedPubPath],
+      {
+        repositoryRoot: REPOSITORY_ROOT,
+        stdout: (line) => cliOut.push(line),
+        stderr: (line) => cliErr.push(line),
+      },
+    );
+    expect(cliAssembleOk, cliErr.join('\n')).toBe(0);
+    expect(cliOut.join('\n')).toContain('assembled public release');
     const okReleaseDir = path.join(okOut, 'release');
 
-    // Positive control: CLI --verify --pubkey accepts a valid pinned signature.
-    const cliVerifyOk = await runProcess(
-      ['bun', GUARD_SCRIPT, '--verify', okReleaseDir, '--pubkey', pinnedPubPath],
-      REPOSITORY_ROOT,
-    );
+    const [cliVerifyOk, cliVerifyDefault, cliVerifyWrongPub] = await Promise.all([
+      // Positive control: CLI --verify --pubkey accepts a valid pinned signature.
+      runProcess(
+        ['bun', GUARD_SCRIPT, '--verify', okReleaseDir, '--pubkey', pinnedPubPath],
+        REPOSITORY_ROOT,
+      ),
+      // Negative control: CLI --verify without --pubkey refuses against PUBLIC_RELEASE_PUBLIC_KEY_PEM.
+      runProcess(['bun', GUARD_SCRIPT, '--verify', okReleaseDir], REPOSITORY_ROOT),
+      // Negative control: CLI --verify --pubkey with a different public key refuses.
+      runProcess(
+        ['bun', GUARD_SCRIPT, '--verify', okReleaseDir, '--pubkey', foreignPubPath],
+        REPOSITORY_ROOT,
+      ),
+    ]);
     expect(cliVerifyOk.exitCode, cliVerifyOk.stderr).toBe(0);
-
-    // Negative control: CLI --verify without --pubkey refuses against PUBLIC_RELEASE_PUBLIC_KEY_PEM.
-    const cliVerifyDefault = await runProcess(
-      ['bun', GUARD_SCRIPT, '--verify', okReleaseDir],
-      REPOSITORY_ROOT,
-    );
     expect(cliVerifyDefault.exitCode).not.toBe(0);
     expect(`${cliVerifyDefault.stdout}\n${cliVerifyDefault.stderr}`).toContain(
       'publication-guard-invalid-signature',
-    );
-
-    // Negative control: CLI --verify --pubkey with a different public key refuses.
-    const cliVerifyWrongPub = await runProcess(
-      ['bun', GUARD_SCRIPT, '--verify', okReleaseDir, '--pubkey', foreignPubPath],
-      REPOSITORY_ROOT,
     );
     expect(cliVerifyWrongPub.exitCode).not.toBe(0);
     expect(`${cliVerifyWrongPub.stdout}\n${cliVerifyWrongPub.stderr}`).toContain(

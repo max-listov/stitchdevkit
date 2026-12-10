@@ -256,21 +256,21 @@ test('the native and installed lanes split one run budget and an override only l
     laneWorkers('native', {}, held(cpuPercent)),
     laneWorkers('installed', {}, held(cpuPercent)),
   ];
-  /* Seven workers for six cores, half of them native (7 native, 7 installed on 12 cores — below the 8-worker systemd threshold). */
-  expect(split(1200)).toEqual([7, 7]);
-  expect(split(600)).toEqual([4, 3]);
-  expect(split(400)).toEqual([3, 2]);
+  /* One worker per core, 2/3 native (8 native, 4 installed on 12 cores — balancing lanes below the 9-worker PID 1 contention cliff). */
+  expect(split(1200)).toEqual([8, 4]);
+  expect(split(600)).toEqual([4, 2]);
+  expect(split(400)).toEqual([3, 1]);
   expect(split(100)).toEqual([1, 1]);
   /* Outside a node budget the lanes split the default worker count, as the suite takes it. */
   expect([laneWorkers('native', {}, null), laneWorkers('installed', {}, null)]).toEqual([
-    4, 4,
+    5, 3,
   ]);
   const named = { [TEST_WORKERS_ENVIRONMENT]: '6' };
   expect(laneWorkers('native', named, held(1200))).toBe(6);
-  expect(laneWorkers('installed', named, held(1200))).toBe(6);
-  const fewer = { [TEST_WORKERS_ENVIRONMENT]: '4' };
-  expect(laneWorkers('native', fewer, held(1200))).toBe(4);
-  expect(laneWorkers('installed', fewer, held(1200))).toBe(4);
+  expect(laneWorkers('installed', named, held(1200))).toBe(4);
+  const fewer = { [TEST_WORKERS_ENVIRONMENT]: '2' };
+  expect(laneWorkers('native', fewer, held(1200))).toBe(2);
+  expect(laneWorkers('installed', fewer, held(1200))).toBe(2);
 });
 
 /* The file Bun schedules from: what a run measured, longest first, in the shape it reads. */

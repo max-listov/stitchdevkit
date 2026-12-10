@@ -32,7 +32,11 @@ async function unitOf(
   const project = boundReleaseProject({
     ...fixture.project,
     processes: [
-      { ...declared, executable: 'build-output/index.js', outputs: ['build-output'] },
+      {
+        ...declared,
+        executable: 'build-output/index.js',
+        outputs: ['build-output', 'dist'],
+      },
     ],
     runtimeErrorSignals: { errorLog: [], combinedLog: ['\\bReferenceError\\b'] },
     processSupervisor: createSystemdSupervisor({

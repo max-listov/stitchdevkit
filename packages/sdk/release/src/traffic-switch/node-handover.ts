@@ -1,4 +1,8 @@
+import { constants } from 'node:fs';
+import { open, rename } from 'node:fs/promises';
+import path from 'node:path';
 import { writeFileAtomic } from 'stitchkit/files';
+import { syncDirectory } from '../../../src/sync-directory.ts';
 import type { TrafficSwitchNodeLayout } from './node-layout.ts';
 import {
   handoverRefusalAfter,
@@ -16,6 +20,16 @@ import { type PriorFile, restorePriorFiles } from './node-update-guard.ts';
  */
 export const TRAFFIC_SWITCH_BUSY_WAIT_MS = 150_000;
 
+/** Flush an already-checked staged binary to disk before renaming it over the live binary. */
+async function syncStagedBinary(stagedPath: string): Promise<void> {
+  const handle = await open(stagedPath, constants.O_RDONLY | constants.O_NOFOLLOW);
+  try {
+    await handle.sync();
+  } finally {
+    await handle.close();
+  }
+}
+
 /**
  * Mark the journal and put the new binary in place for one attempt. Nothing has asked the running
  * switch anything yet, so a failure here (a journal that cannot be read, a binary that cannot be
@@ -26,11 +40,21 @@ async function beforeTheReload(input: {
   layout: TrafficSwitchNodeLayout;
   bytes: Uint8Array;
   journal: TrafficSwitchJournal;
+  stagedPath?: string | null;
 }): Promise<TrafficSwitchJournalMark | null> {
   const service = `${input.layout.unit}.service`;
   try {
-    const mark = await input.journal.mark(service);
     /* Written whole or not at all: a failed rename leaves the binary that runs in place. */
+    if (input.stagedPath) {
+      const [mark] = await Promise.all([
+        input.journal.mark(service),
+        syncStagedBinary(input.stagedPath),
+      ]);
+      await rename(input.stagedPath, input.layout.binary);
+      await syncDirectory(path.dirname(input.layout.binary));
+      return mark;
+    }
+    const mark = await input.journal.mark(service);
     await writeFileAtomic(input.layout.binary, input.bytes, { mode: 0o755 });
     return mark;
   } catch (error) {
@@ -62,6 +86,7 @@ export async function handOver(input: {
   previousBinary: Buffer | null;
   journal: TrafficSwitchJournal;
   busyWaitMs: number;
+  stagedPath?: string | null;
 }): Promise<void> {
   const service = `${input.layout.unit}.service`;
   const previous: PriorFile = {
@@ -70,8 +95,11 @@ export async function handOver(input: {
     mode: 0o755,
   };
   const deadline = Date.now() + input.busyWaitMs;
+  let stagedPath = input.stagedPath ?? null;
   for (;;) {
-    const mark = await beforeTheReload(input);
+    const staged = stagedPath;
+    stagedPath = null;
+    const mark = await beforeTheReload({ ...input, stagedPath: staged });
     let failure: TrafficSwitchInstallRefusal;
     try {
       await input.systemctl(['reload-or-restart', service]);

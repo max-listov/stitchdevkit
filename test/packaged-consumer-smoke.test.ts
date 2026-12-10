@@ -1,16 +1,23 @@
-import { describe, expect, test } from 'bun:test';
+import { beforeAll, describe, expect, test } from 'bun:test';
 import { chmod, mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { fileSha256 } from 'stitchdevkit';
+import {
+  NODE_MULTICALL_BINARY,
+  NODE_MULTICALL_SOURCE,
+} from '../packages/sdk/release/src/host-apps/install.ts';
+import { cachedCompilation } from '../packages/sdk/release/test/fixtures/compiled-binary.ts';
 import type { ConsumerDoctorResult } from '../packages/sdk/src/doctor-schema.ts';
 import { packDevkitArtifact } from '../packages/sdk/test/fixtures/packed-devkit.ts';
 import { runPackagedCliSuiteSmoke } from '../scripts/packaged-cli-suite-smoke.ts';
 import { runPackagedConsumerSmoke } from '../scripts/packaged-consumer-smoke.ts';
 import { readInstalledDoctor } from '../scripts/packaged-suite-isolation-smoke.ts';
 import { cliSuiteFixture } from './fixtures/cli-suite.ts';
-import { runProcess } from './fixtures/run-process.ts';
+import { requireProcess, runProcess } from './fixtures/run-process.ts';
 import { temporaryRoots } from './fixtures/temp-root.ts';
 
 const tempRoot = temporaryRoots();
+const smokeTempRoot = temporaryRoots({ lifetime: 'file' });
 
 async function doctorFixture(stdout: string, stderr: string, exitCode: number) {
   const root = await tempRoot('packed-doctor-refusal-');
@@ -77,27 +84,50 @@ describe('packaged doctor admission', () => {
 });
 
 describe('packaged consumer smoke', () => {
-  test('typed relation and native participant contracts survive the single DevKit archive', async () => {
-    const root = await tempRoot('quality-relations-smoke-');
-    const output = path.join(root, 'artifacts');
-    const consumer = path.join(root, 'consumer');
-    await mkdir(output);
-    await mkdir(consumer);
-    const artifact = await packDevkitArtifact(output);
-    await writeFile(
-      path.join(consumer, 'package.json'),
-      JSON.stringify({
-        private: true,
-        type: 'module',
-        dependencies: {
-          stitchdevkit: `file:${artifact.archivePath}`,
-        },
-      }),
-    );
-    const install = await runProcess(['bun', 'install', '--ignore-scripts'], consumer, {
-      timeoutMs: 45_000,
+  let smokeRoot = '';
+  let outputRoot = '';
+  let version = '';
+
+  beforeAll(async () => {
+    /* The host root holds the node's service sockets, which must fit 103 bytes. */
+    smokeRoot = await smokeTempRoot.shortRoot('gps-');
+    outputRoot = path.join(smokeRoot, 'release');
+    await mkdir(outputRoot);
+    const repositoryRoot = path.resolve(import.meta.dir, '..');
+    version = JSON.parse(
+      await Bun.file(path.join(repositoryRoot, 'packages/sdk/package.json')).text(),
+    ).version;
+    await packDevkitArtifact(outputRoot);
+    await runPackagedConsumerSmoke({
+      consumerRoot: path.join(smokeRoot, 'consumer'),
+      outputRoot,
+      version,
+      prepareNodeBinary: async ({ archivePath, packageRoot }) => {
+        const digest = (await fileSha256(archivePath)).slice(0, 16);
+        const prebuilt = path.join(smokeRoot, 'compiled', NODE_MULTICALL_BINARY);
+        await cachedCompilation({
+          name: `${NODE_MULTICALL_BINARY}-packed-${digest}-bun-${Bun.version}`,
+          destination: prebuilt,
+          compileInto: async (staged) => {
+            await requireProcess(
+              [
+                process.execPath,
+                path.join(packageRoot, 'release/src/node/commands/multicall-compile.js'),
+                path.join(packageRoot, NODE_MULTICALL_SOURCE),
+                staged,
+              ],
+              packageRoot,
+              { timeoutMs: 240_000 },
+            );
+          },
+        });
+        return prebuilt;
+      },
     });
-    if (install.exitCode !== 0) throw new Error(install.stderr);
+  }, 180_000);
+
+  test('typed relation and native participant contracts survive the single DevKit archive', async () => {
+    const consumer = path.join(smokeRoot, 'consumer/single-artifact');
     const code = `
       import {readTaskRelations,TaskRelationsResultSchema} from 'stitchdevkit/quality/backlog';
       import {inspectTaskRelationGraph} from 'stitchdevkit/quality/backlog';
@@ -130,30 +160,15 @@ describe('packaged consumer smoke', () => {
     expect(probe.exitCode, probe.stderr).toBe(0);
   }, 60_000);
   test('installs one prepared archive and executes the vendored runner with ArrayBuffer bytes', async () => {
-    /* The host root holds the node's service sockets, which must fit 103 bytes. */
-    const root = await tempRoot.shortRoot('gps-');
-    const outputRoot = path.join(root, 'release');
-    await mkdir(outputRoot);
-    const repositoryRoot = path.resolve(import.meta.dir, '..');
-    const version = JSON.parse(
-      await Bun.file(path.join(repositoryRoot, 'packages/sdk/package.json')).text(),
-    ).version;
-    await packDevkitArtifact(outputRoot);
-
-    await runPackagedConsumerSmoke({
-      consumerRoot: path.join(root, 'consumer'),
-      outputRoot,
-      version,
-    });
     await runPackagedCliSuiteSmoke({
-      installedRoot: path.join(root, 'consumer/scripts/release'),
-      ...(await cliSuiteFixture(root, outputRoot, version)),
+      installedRoot: path.join(smokeRoot, 'consumer/scripts/release'),
+      ...(await cliSuiteFixture(smokeRoot, outputRoot, version)),
     });
 
     expect(
       await Bun.file(
         path.join(
-          root,
+          smokeRoot,
           'consumer/scripts/release/node_modules/stitchdevkit/release/src/index.js',
         ),
       ).exists(),

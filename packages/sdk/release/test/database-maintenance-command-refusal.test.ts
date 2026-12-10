@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { readFile, writeFile } from 'node:fs/promises';
+import { readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { canonicalJson } from 'stitchdevkit';
 import {
@@ -95,8 +95,8 @@ type RefusalControl =
   | 'activation'
   | 'provider'
   | 'drift';
-const refusalControls: RefusalControl[] = [
-  'partial-mutation',
+
+const SHARED_REFUSAL_CONTROLS: readonly Exclude<RefusalControl, 'partial-mutation'>[] = [
   'snapshot',
   'attempt',
   'serving',
@@ -104,93 +104,127 @@ const refusalControls: RefusalControl[] = [
   'provider',
   'drift',
 ];
-test.each(refusalControls)(
-  'command refusal recovery refuses %s before runtime or surface effects',
-  async (control) => {
-    const f = await refusedCommand(
-      control === 'partial-mutation' ? 'partial-mutation' : 'command-refusal',
-    );
-    try {
-      if (control === 'snapshot') {
-        const backup = f.failure.maintenance.backup;
-        if (!backup) throw new Error('Expected retained backup');
-        await writeFile(backup.id, JSON.stringify({ schema: 'old', items: [] }));
-      }
-      if (control === 'activation') {
-        const attempt = ReleaseAttemptSchema.parse(
-          JSON.parse(await readFile(f.archive, 'utf8')),
-        );
-        const previous = JSON.parse(
-          await readFile(
-            path.join(f.runtimeRoot, 'releases', f.servingSha, '.release.json'),
-            'utf8',
-          ),
-        );
-        attempt.processActivation = {
-          ...previous.processActivation,
-          progress: {
-            predecessorStop: 'not-attempted',
-            candidateStart: 'attempted',
-            currentSwitch: 'not-attempted',
-            activationCompleted: false,
-          },
-        };
-        await writeFile(f.archive, JSON.stringify(attempt));
-      }
-      if (control === 'provider' || control === 'drift')
-        await writeFile(
-          f.configFile,
-          JSON.stringify({
-            ...f.config,
-            fault: control === 'provider' ? 'no-unchanged' : 'unchanged-drift',
-          }),
-        );
-      const before = await state(f);
-      const sourceBytes = await Promise.all(
-        f.sources.map((file) => readFile(file, 'utf8')),
-      );
-      const run = await f.recover(
-        false,
-        control === 'attempt' ? '11111111-1111-4111-8111-111111111111' : undefined,
-        control === 'serving' ? 'c'.repeat(40) : undefined,
-      );
-      expect(run.code).toBe(1);
-      const reasons = {
-        'partial-mutation': 'does not prove the database unchanged',
-        snapshot: 'Retained backup differs',
-        attempt: 'managed file not found',
-        serving: 'Fresh verification expected',
-        activation: 'refused migration command before candidate activation',
-        provider: 'maintenance.verifyUnchanged',
-        drift: 'does not prove the database unchanged',
-      };
-      expect(run.stderr).toContain(reasons[control]);
-      expect(canonicalJson(await state(f))).toBe(canonicalJson(before));
-      expect(await Promise.all(f.sources.map((file) => readFile(file, 'utf8')))).toEqual(
-        sourceBytes,
-      );
-      const events = await readFile(f.config.eventsFile, 'utf8');
-      expect(events).not.toContain('recover-before-mutation\n');
-    } finally {
-      await f.close();
-    }
-  },
-  180_000,
-);
 
-test('a failed public check closes maintenance and records a failed recovery without rewriting the migration failure', async () => {
-  const f = await refusedCommand();
+const REFUSAL_REASONS: Record<RefusalControl, string> = {
+  'partial-mutation': 'does not prove the database unchanged',
+  snapshot: 'Retained backup differs',
+  attempt: 'managed file not found',
+  serving: 'Fresh verification expected',
+  activation: 'refused migration command before candidate activation',
+  provider: 'maintenance.verifyUnchanged',
+  drift: 'does not prove the database unchanged',
+};
+
+async function assertRefusalControl(
+  f: Awaited<ReturnType<typeof refusedCommand>>,
+  control: RefusalControl,
+): Promise<void> {
+  if (control === 'snapshot') {
+    const backup = f.failure.maintenance.backup;
+    if (!backup) throw new Error('Expected retained backup');
+    await writeFile(backup.id, JSON.stringify({ schema: 'old', items: [] }));
+  }
+  if (control === 'activation') {
+    const attempt = ReleaseAttemptSchema.parse(
+      JSON.parse(await readFile(f.archive, 'utf8')),
+    );
+    const previous = JSON.parse(
+      await readFile(
+        path.join(f.runtimeRoot, 'releases', f.servingSha, '.release.json'),
+        'utf8',
+      ),
+    );
+    attempt.processActivation = {
+      ...previous.processActivation,
+      progress: {
+        predecessorStop: 'not-attempted',
+        candidateStart: 'attempted',
+        currentSwitch: 'not-attempted',
+        activationCompleted: false,
+      },
+    };
+    await writeFile(f.archive, JSON.stringify(attempt));
+  }
+  if (control === 'provider' || control === 'drift')
+    await writeFile(
+      f.configFile,
+      JSON.stringify({
+        ...f.config,
+        fault: control === 'provider' ? 'no-unchanged' : 'unchanged-drift',
+      }),
+    );
+  const before = await state(f);
+  const sourceBytes = await Promise.all(f.sources.map((file) => readFile(file, 'utf8')));
+  const run = await f.recover(
+    false,
+    control === 'attempt' ? '11111111-1111-4111-8111-111111111111' : undefined,
+    control === 'serving' ? 'c'.repeat(40) : undefined,
+  );
+  expect(run.code, control).toBe(1);
+  expect(run.stderr, control).toContain(REFUSAL_REASONS[control]);
+  expect(canonicalJson(await state(f)), control).toBe(canonicalJson(before));
+  expect(
+    await Promise.all(f.sources.map((file) => readFile(file, 'utf8'))),
+    control,
+  ).toEqual(sourceBytes);
+  const events = await readFile(f.config.eventsFile, 'utf8');
+  expect(events, control).not.toContain('recover-before-mutation\n');
+}
+
+test('command refusal recovery refuses partial-mutation before runtime or surface effects', async () => {
+  const f = await refusedCommand('partial-mutation');
   try {
-    await writeFile(f.configFile, JSON.stringify({ ...f.config, fault: 'public' }));
-    const recovered = await f.recover();
-    expect(recovered.code).toBe(1);
-    expect(recovered.stderr).toContain('503');
-    expect((await state(f)).surface).toBe('active');
-    await f.assertSourcesUnchanged();
-    const repeated = await f.recover();
-    expect(repeated.code).toBe(1);
-    expect(repeated.stderr).toContain('database-command-refusal-recovery-left-open');
-    await f.assertSourcesUnchanged();
+    await assertRefusalControl(f, 'partial-mutation');
+  } finally {
+    await f.close();
+  }
+}, 180_000);
+
+test('command refusal recovery refuses snapshot, attempt, serving, activation, provider, drift and failed public checks without rewriting the migration failure', async () => {
+  const f = await refusedCommand('command-refusal');
+  try {
+    const backup = f.failure.maintenance.backup;
+    if (!backup) throw new Error('Expected retained backup');
+    const backupBytes = await readFile(backup.id);
+    const archiveBytes = await readFile(f.archive);
+    const configBytes = await readFile(f.configFile);
+    const stateBytes = await readFile(f.config.stateFile);
+    const databaseBytes = await readFile(f.config.databaseFile);
+    const eventsBytes = await readFile(f.config.eventsFile);
+    const recoveryRoot = path.join(
+      f.runtimeRoot,
+      'state/runtime/database-maintenance-recovery',
+    );
+    const restoreSnapshot = async () => {
+      await rm(recoveryRoot, { recursive: true, force: true });
+      await writeFile(backup.id, backupBytes);
+      await writeFile(f.archive, archiveBytes);
+      await writeFile(f.configFile, configBytes);
+      await writeFile(f.config.stateFile, stateBytes);
+      await writeFile(f.config.databaseFile, databaseBytes);
+      await writeFile(f.config.eventsFile, eventsBytes);
+    };
+    for (const control of SHARED_REFUSAL_CONTROLS) {
+      try {
+        await assertRefusalControl(f, control);
+      } finally {
+        await restoreSnapshot();
+      }
+    }
+    try {
+      await writeFile(f.configFile, JSON.stringify({ ...f.config, fault: 'public' }));
+      const recovered = await f.recover();
+      expect(recovered.code).toBe(1);
+      expect(recovered.stderr).toContain('503');
+      expect((await state(f)).surface).toBe('active');
+      await f.assertSourcesUnchanged();
+      const repeated = await f.recover();
+      expect(repeated.code).toBe(1);
+      expect(repeated.stderr).toContain('database-command-refusal-recovery-left-open');
+      await f.assertSourcesUnchanged();
+    } finally {
+      await restoreSnapshot();
+    }
   } finally {
     await f.close();
   }

@@ -1,17 +1,21 @@
 import { createHash } from 'node:crypto';
-import type { Stats } from 'node:fs';
+import type { Dirent, Stats } from 'node:fs';
 import { lstat, readdir, readlink, realpath } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { z } from 'zod';
 import {
-  canonicalJson,
-  fileSha256,
+  FileDigestNonRegularError,
+  fileSha256WithStats,
+} from '../../../src/file-sha256.ts';
+import {
   isMissing,
   lstatOrNull,
   orNullWhenAbsent,
   Sha256HexSchema,
 } from '../../../src/index.ts';
+import { errnoCodeOf } from '../../../src/os-errno.ts';
+import { inspectEntriesWithPool } from './release-retention-pool.ts';
 
 const MAX_DIRECTORY_DEPTH = 1_024;
 const MAX_ENTRIES = 1_000_000;
@@ -74,6 +78,50 @@ export function releaseRetentionInventoryFailureCode(
 type Hardlink = { size: number; nlink: number; occurrences: number };
 
 /**
+ * Format one inventory entry in exact canonical JSON key order (`content`, `kind`, `mode`,
+ * `path`, `size`), byte-for-byte identical to `canonicalJson(...)`.
+ */
+function formatCanonicalInventoryEntry(
+  relativePath: string,
+  kind: 'directory' | 'file' | 'symlink',
+  mode: number,
+  size: number,
+  content: string | null,
+): string {
+  const modeBits = mode & 0o7777;
+  if (kind === 'directory') {
+    return `{"kind":"directory","mode":${modeBits},"path":${JSON.stringify(relativePath)}}\n`;
+  }
+  const contentPrefix = content === null ? '' : `"content":${JSON.stringify(content)},`;
+  return `{${contentPrefix}"kind":"${kind}","mode":${modeBits},"path":${JSON.stringify(relativePath)},"size":${size}}\n`;
+}
+
+function compareDirentNames(left: Dirent, right: Dirent): number {
+  if (left.name < right.name) return -1;
+  if (left.name > right.name) return 1;
+  return 0;
+}
+
+function directoryEntriesChanged(
+  before: readonly Dirent[],
+  after: readonly string[],
+): boolean {
+  if (before.length !== after.length) return true;
+  for (let index = 0; index < before.length; index += 1) {
+    if (before[index]?.name !== after[index]) return true;
+  }
+  return false;
+}
+
+function isReplacedRegularFileError(error: unknown): boolean {
+  if (error instanceof FileDigestNonRegularError) return true;
+  const code = errnoCodeOf(error);
+  return (
+    code === 'ELOOP' || code === 'EISDIR' || code === 'ENXIO' || code === 'EOPNOTSUPP'
+  );
+}
+
+/**
  * Measure a content-bound immutable release snapshot once.
  *
  * Paths are streamed into the root digest in canonical directory order. mtime
@@ -122,6 +170,8 @@ export async function measureReleaseTree(
   const hardlinks = new Map<string, Hardlink>();
   let logicalBytes = 0;
   let nonFileExclusiveBytes = 0;
+  let physicalFileBytes = 0;
+  let exclusiveFileBytes = 0;
   let entries = 0;
   const batchEntries = options.batchEntries ?? 128;
   if (!Number.isInteger(batchEntries) || batchEntries < 1) {
@@ -181,18 +231,23 @@ export async function measureReleaseTree(
     }
     const relativePath = path.relative(resolvedRoot, target) || '.';
     identity.update(
-      `${canonicalJson({
-        path: relativePath,
+      formatCanonicalInventoryEntry(
+        relativePath,
         kind,
-        mode: metadata.mode & 0o7777,
-        ...(kind === 'directory' ? {} : { size: metadata.size }),
-        ...(content === null ? {} : { content }),
-      })}\n`,
+        metadata.mode,
+        metadata.size,
+        content,
+      ),
     );
     if (kind === 'directory') return;
     addBytes(metadata.size, target);
     if (kind === 'symlink') {
       nonFileExclusiveBytes += metadata.size;
+      return;
+    }
+    if (metadata.nlink === 1) {
+      physicalFileBytes += metadata.size;
+      exclusiveFileBytes += metadata.size;
       return;
     }
     const key = `${metadata.dev}:${metadata.ino}`;
@@ -216,35 +271,47 @@ export async function measureReleaseTree(
     | { kind: 'directory'; target: string; metadata: Stats }
     | { kind: 'file' | 'symlink'; target: string; metadata: Stats; content: string };
 
-  /** One entry's metadata and content, checked against a second look for churn. */
-  const inspectEntry = async (target: string): Promise<InspectedEntry | null> => {
+  const inspectRegularFile = async (
+    target: string,
+    knownBefore?: Stats,
+  ): Promise<InspectedEntry | null> => {
+    let content: string;
+    let before: Stats;
+    try {
+      const hashed = await fileSha256WithStats(target, { sharedInode: true });
+      content = hashed.sha256;
+      before = knownBefore ?? hashed.metadata;
+    } catch (error) {
+      if (isMissing(error)) {
+        changed(target);
+        return null;
+      }
+      if (!knownBefore && isReplacedRegularFileError(error)) {
+        changed(target);
+        return inspectEntryByLstat(target);
+      }
+      throw error;
+    }
+    const after = await metadataOrChurn(target);
+    if (!after) return null;
+    if (
+      !after.isFile() ||
+      before.dev !== after.dev ||
+      before.ino !== after.ino ||
+      before.size !== after.size ||
+      before.ctimeMs !== after.ctimeMs
+    ) {
+      changed(target);
+    }
+    return { kind: 'file', target, metadata: after, content };
+  };
+
+  /** One entry's metadata and content via `lstat`, checked against a second look for churn. */
+  const inspectEntryByLstat = async (target: string): Promise<InspectedEntry | null> => {
     const before = await metadataOrChurn(target);
     if (!before) return null;
     if (before.isDirectory()) return { kind: 'directory', target, metadata: before };
-    if (before.isFile()) {
-      const content = await fileSha256(target, { sharedInode: true }).catch(
-        (error: NodeJS.ErrnoException) => {
-          if (isMissing(error)) {
-            changed(target);
-            return null;
-          }
-          throw error;
-        },
-      );
-      if (content === null) return null;
-      const after = await metadataOrChurn(target);
-      if (!after) return null;
-      if (
-        !after.isFile() ||
-        before.dev !== after.dev ||
-        before.ino !== after.ino ||
-        before.size !== after.size ||
-        before.ctimeMs !== after.ctimeMs
-      ) {
-        changed(target);
-      }
-      return { kind: 'file', target, metadata: after, content };
-    }
+    if (before.isFile()) return inspectRegularFile(target, before);
     if (before.isSymbolicLink()) {
       const link = await readlink(target).catch((error: NodeJS.ErrnoException) => {
         if (isMissing(error)) {
@@ -279,41 +346,43 @@ export async function measureReleaseTree(
         path.relative(resolvedRoot, directory) || '.',
       );
     }
-    const beforeNames = await readdir(directory).catch((error: NodeJS.ErrnoException) => {
-      if (!isMissing(error) || directory === resolvedRoot) throw error;
-      changed(directory);
-      return null;
-    });
-    if (!beforeNames) return;
-    beforeNames.sort();
+    const beforeEntries = await readdir(directory, { withFileTypes: true }).catch(
+      (error: NodeJS.ErrnoException) => {
+        if (!isMissing(error) || directory === resolvedRoot) throw error;
+        changed(directory);
+        return null;
+      },
+    );
+    if (!beforeEntries) return;
+    beforeEntries.sort(compareDirentNames);
     /*
-     * Leaves are read and hashed a batch at a time, then recorded strictly in
-     * canonical order, so the identity digest is the one a sequential walk
-     * writes. One file at a time left the disk queue mostly empty: 79 thousand
-     * entries took 66 s, and the same walk over a release root was most of the
-     * minutes post-release housekeeping spent.
+     * Leaves are read and hashed through a continuous bounded worker pool, then
+     * recorded strictly in canonical order, so the identity digest is the one a
+     * sequential walk writes without stalling behind the slowest file in a fixed chunk.
      */
-    for (let start = 0; start < beforeNames.length; start += contentConcurrency) {
-      /* Every entry settles first, so a refusal is the first one in canonical order,
-       * not whichever read happened to fail soonest. */
-      const settled = await Promise.allSettled(
-        beforeNames
-          .slice(start, start + contentConcurrency)
-          .map((name) => inspectEntry(path.join(directory, name))),
-      );
-      for (const outcome of settled) {
-        await yieldPoint();
-        if (outcome.status === 'rejected') throw outcome.reason;
-        const entry = outcome.value;
-        if (entry === null) continue;
+    await inspectEntriesWithPool(
+      beforeEntries,
+      contentConcurrency,
+      (dirent) => {
+        const target = path.join(directory, dirent.name);
+        return dirent.isFile() ? inspectRegularFile(target) : inspectEntryByLstat(target);
+      },
+      yieldPoint,
+      async (entry, controls) => {
+        if (entry === null) return;
         if (entry.kind === 'directory') {
           record(entry.target, entry.metadata, 'directory', null);
-          await walkDirectory(entry.target, depth + 1);
-          continue;
+          controls.pause();
+          try {
+            await walkDirectory(entry.target, depth + 1);
+          } finally {
+            controls.resume();
+          }
+          return;
         }
         record(entry.target, entry.metadata, entry.kind, entry.content);
-      }
-    }
+      },
+    );
     const afterNames = await readdir(directory).catch((error: NodeJS.ErrnoException) => {
       if (!isMissing(error) || directory === resolvedRoot) throw error;
       changed(directory);
@@ -321,7 +390,7 @@ export async function measureReleaseTree(
     });
     if (!afterNames) return;
     afterNames.sort();
-    if (canonicalJson(beforeNames) !== canonicalJson(afterNames)) changed(directory);
+    if (directoryEntriesChanged(beforeEntries, afterNames)) changed(directory);
   };
 
   const rootMetadata = await lstat(resolvedRoot);
@@ -332,8 +401,6 @@ export async function measureReleaseTree(
   await options.assertContinue?.();
   await walkDirectory(resolvedRoot, 0);
 
-  let physicalFileBytes = 0;
-  let exclusiveFileBytes = 0;
   for (const value of hardlinks.values()) {
     physicalFileBytes += value.size;
     if (value.nlink === value.occurrences) exclusiveFileBytes += value.size;

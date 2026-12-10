@@ -267,3 +267,70 @@ test('the refusal names both ways out', async () => {
   expect(message).toContain('declare zod@4.5.4');
   expect(message).toContain('layout.documentationRoots');
 });
+
+test('a package self-import and workspace-provided packages in the same install root are not undeclared SDK imports', async () => {
+  const root = await application({
+    'package.json': JSON.stringify({
+      name: 'monorepo-root',
+      private: true,
+      workspaces: ['packages/*'],
+    }),
+    'packages/core/package.json': JSON.stringify({
+      name: 'stitchkit',
+      version: '0.140.0',
+    }),
+    'packages/core/examples/demo.ts':
+      "import { serve } from 'stitchkit';\nimport { z } from 'zod';\n",
+    'packages/sibling/package.json': JSON.stringify({
+      name: '@mono/sibling',
+    }),
+    'packages/sibling/src/index.ts': "import { serve } from 'stitchkit/server';\n",
+    'scripts/smoke.ts': "import { serve } from 'stitchkit';\n",
+    'tools/standalone/package.json': JSON.stringify({ name: 'standalone' }),
+    'tools/standalone/index.ts': "import { serve } from 'stitchkit';\n",
+  });
+  const found = await scan(root);
+  /* Self-import in packages/core and workspace-provided imports in root/sibling are valid;
+   * undeclared zod in packages/core and stitchkit in an outside standalone package still fail. */
+  expect(found.undeclared.map((entry) => `${entry.boundary}:${entry.package}`)).toEqual([
+    'packages/core/package.json:zod',
+    'tools/standalone/package.json:stitchkit',
+  ]);
+});
+
+test('a valid .passport.json omitting layout.documentationRoots honors the default docs root while absent or malformed passports exclude nothing', async () => {
+  const root = await application({
+    'package.json': JSON.stringify({ name: 'shop' }),
+    '.passport.json': JSON.stringify({
+      schemaVersion: 1,
+      identity: { repositoryId: 'acme/shop', project: 'shop', policy: 'own-private' },
+    }),
+    'docs/measurements/2026-12-10-latency/repro.ts': REPRO,
+    'node_modules/zod/package.json': JSON.stringify({ name: 'zod', version: '4.5.4' }),
+  });
+  expect((await scan(root)).undeclared).toEqual([]);
+
+  /* Code outside docs/ is still checked. */
+  await put(root, { 'src/real.ts': REPRO });
+  expect((await scan(root)).undeclared).toMatchObject([
+    { package: 'zod', files: ['src/real.ts'] },
+  ]);
+
+  /* Explicit custom documentationRoots replaces the default rather than unioning with docs/. */
+  await put(root, { '.passport.json': passport(['data/docs']) });
+  expect((await scan(root)).undeclared).toMatchObject([
+    {
+      package: 'zod',
+      files: ['docs/measurements/2026-12-10-latency/repro.ts', 'src/real.ts'],
+    },
+  ]);
+
+  /* A repository without .passport.json excludes nothing, even under docs/. */
+  const noPassport = await application({
+    'package.json': JSON.stringify({ name: 'shop' }),
+    'docs/measurements/2026-12-10-latency/repro.ts': REPRO,
+  });
+  expect((await scan(noPassport)).undeclared).toMatchObject([
+    { package: 'zod', files: ['docs/measurements/2026-12-10-latency/repro.ts'] },
+  ]);
+});

@@ -8,6 +8,14 @@ import { darwinProgramNativePackaging } from '../../../src/darwin-native-packagi
 import { isMissing } from '../../../src/fs-presence.ts';
 import { Sha256HexSchema } from '../../../src/index.ts';
 import { programStitchkitRefusal } from '../../../src/program-stitchkit.ts';
+import {
+  type RuntimeProgramBuildResult,
+  type RuntimeProgramOutput,
+  readCachedRuntimeBundle,
+  runtimeBundleCacheKey,
+  writeCachedRuntimeBundle,
+} from './artifact-bundle-cache.ts';
+import { portableScopeBaseFor } from './artifact-bundle-cache-scope.ts';
 
 export const RUNTIME_OUTPUTS = 'runtime-outputs.tsv';
 const RelativeFile = z
@@ -192,7 +200,12 @@ function describeBundleFailure(logs: readonly unknown[], fallback: string): stri
  * naming. Whatever states the bytes of a program (its build, a digest of the runner a hosted
  * gate attests) compiles it here, so the two cannot describe different files.
  */
-export async function bundleRuntimeProgram(input: RuntimeProgramInput) {
+export async function bundleRuntimeProgram(input: RuntimeProgramInput): Promise<{
+  entry: string;
+  native: ReturnType<typeof darwinProgramNativePackaging>;
+  result: RuntimeProgramBuildResult;
+  executable: RuntimeProgramOutput;
+}> {
   const entry = RelativeFile.parse(input.entry);
   const graphEntry = input.graphEntry ?? input.entrypoint;
   const native = darwinProgramNativePackaging({
@@ -200,6 +213,35 @@ export async function bundleRuntimeProgram(input: RuntimeProgramInput) {
     entryPath: entry,
     directory: 'runtime-assets',
   });
+  const useCache =
+    Bun.env.DEVKIT_TEST_SCRATCH_OWNED === '1' && (input.plugins?.length ?? 0) === 0;
+  const portableBase =
+    useCache &&
+    input.minify === true &&
+    input.files === undefined &&
+    input.metafile !== true
+      ? await portableScopeBaseFor(input.entrypoint)
+      : null;
+  const cacheKey = useCache
+    ? await runtimeBundleCacheKey({
+        program: input,
+        graphEntry,
+        entry,
+        native,
+        portableBase,
+      })
+    : null;
+  if (cacheKey !== null) {
+    const cached = await readCachedRuntimeBundle({
+      cacheKey,
+      entry,
+      native,
+      hasInlineFiles: input.files !== undefined,
+      wantMetafile: input.metafile === true,
+      portableBase,
+    });
+    if (cached !== null) return cached;
+  }
   const failed = async (logs: unknown[], message: string, cause?: unknown) =>
     new AggregateError(
       logs,
@@ -212,7 +254,11 @@ export async function bundleRuntimeProgram(input: RuntimeProgramInput) {
     target: 'bun',
     naming: runtimeProgramNaming(entry),
     ...(input.minify === undefined ? {} : { minify: input.minify }),
-    ...(input.metafile === undefined ? {} : { metafile: input.metafile }),
+    ...(useCache || input.metafile === true
+      ? { metafile: true }
+      : input.metafile === false
+        ? { metafile: false }
+        : {}),
     plugins: [
       ...(input.files === undefined ? [] : [inMemorySources(input.files)]),
       native.plugin,
@@ -229,6 +275,8 @@ export async function bundleRuntimeProgram(input: RuntimeProgramInput) {
       output.kind === 'entry-point' && output.path.replace(/^\.\//, '') === entry,
   );
   if (!executable) throw new Error('Runtime program entrypoint output missing');
+  if (cacheKey !== null)
+    await writeCachedRuntimeBundle({ cacheKey, program: input, result, portableBase });
   return { entry, native, result, executable };
 }
 

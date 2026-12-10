@@ -1,7 +1,18 @@
-import { chmod, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import {
+  appendFile,
+  chmod,
+  cp,
+  mkdir,
+  readdir,
+  readFile,
+  rm,
+  writeFile,
+} from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import { writeFileExactMode } from 'stitchdevkit';
-import type { z } from 'zod';
+import { z } from 'zod';
 import { git } from '../../../../../test/fixtures/git.ts';
 import { temporaryRoots } from '../../../../../test/fixtures/temp-root.ts';
 import { until } from '../../../../../test/fixtures/until.ts';
@@ -15,17 +26,13 @@ import {
 } from '../../src/contract/deploy-config.ts';
 import type { ReleaseObservationDeclaration } from '../../src/contract/observation.ts';
 import type { ReleaseProjectInput } from '../../src/contract/project.ts';
-import {
-  runStageCommand,
-  STAGE_OUTPUT_MAX_BYTES,
-  STAGE_QUERY_TIMEOUT_MS,
-} from '../../src/engine/command.ts';
 import type { ComponentGraphSchema } from '../../src/plan/component-plan.ts';
 import { ComponentReleasePlanSchema } from '../../src/plan/component-plan-contract.ts';
 import { boundReleaseProject } from './bound-release-project.ts';
 import { bundledEngine } from './loopback-engine.ts';
 import { type LoopbackNode, stageLoopbackNode } from './loopback-node.ts';
 import { openSshStandIn, STAND_IN_SCP } from './openssh-stand-in.ts';
+import { publishOnce } from './publish-once.ts';
 
 /*
  * Same rule as the release fixture: the harness cleans up after itself, because
@@ -55,12 +62,8 @@ const tempRoot = temporaryRoots({
  * a hook's own deadline) and removes what is left: these directories are this process's.
  */
 async function stagingOfThisProcess(): Promise<string[]> {
-  return Array.fromAsync(
-    new Bun.Glob(`stitchdevkit-release-${process.pid}-*`).scan({
-      cwd: '/tmp',
-      onlyFiles: false,
-    }),
-  );
+  const prefix = `stitchdevkit-release-${process.pid}-`;
+  return (await readdir('/tmp')).filter((name) => name.startsWith(prefix));
 }
 
 async function stagingOfThisProcessGone(): Promise<void> {
@@ -83,16 +86,19 @@ async function stagingOfThisProcessGone(): Promise<void> {
  */
 async function stagingOfTheHostGone(root: string): Promise<void> {
   const runtimeRoot = path.join(root, 'runtime');
-  const names = await Array.fromAsync(
-    new Bun.Glob('stitchdevkit-release-*').scan({ cwd: '/tmp', onlyFiles: false }),
+  const target = JSON.stringify(runtimeRoot);
+  const names = (await readdir('/tmp')).filter((name) =>
+    name.startsWith('stitchdevkit-release-'),
   );
-  for (const name of names) {
-    const context = path.join('/tmp', name, 'release-launcher-context.json');
-    // tolerates: another account's staging (mode 0700) or one without a context; neither is this host's.
-    const text = await readFile(context, 'utf8').catch(() => null);
-    if (text === null || !text.includes(JSON.stringify(runtimeRoot))) continue;
-    await rm(path.join('/tmp', name), { recursive: true, force: true });
-  }
+  await Promise.all(
+    names.map(async (name) => {
+      const context = path.join('/tmp', name, 'release-launcher-context.json');
+      // tolerates: another account's staging (mode 0700) or one without a context; neither is this host's.
+      const text = await readFile(context, 'utf8').catch(() => null);
+      if (text === null || !text.includes(target)) return;
+      await rm(path.join('/tmp', name), { recursive: true, force: true });
+    }),
+  );
 }
 
 /**
@@ -113,15 +119,14 @@ async function stagingOfTheHostGone(root: string): Promise<void> {
  * The command runs on the loopback node, so it runs under that node's root: the runner reads the
  * node's profiles there and never the profiles of the machine the test happens to run on.
  */
-const sshStandIn = (nodeRoot: string) =>
+const sshStandIn = (nodeRoot: string, binRoot: string) =>
   openSshStandIn(`export DEVKIT_NODE_ROOT=${JSON.stringify(nodeRoot)}
-export PATH="$(cd "$(dirname "\${BASH_SOURCE[0]}")" && pwd):$PATH"
+export PATH=${JSON.stringify(binRoot)}:"$PATH"
 exec bash -c "$2"`);
 
 /* A local release runs its launcher here, on the same loopback node, so under the same root. */
-const bashStandIn = (nodeRoot: string) => `#!/usr/bin/env bash
-export DEVKIT_NODE_ROOT=${JSON.stringify(nodeRoot)}
-exec bash "$@"
+const bashStandIn = (nodeRoot: string) => `#!/bin/sh
+DEVKIT_NODE_ROOT=${JSON.stringify(nodeRoot)} exec bash "$@"
 `;
 
 /*
@@ -337,7 +342,7 @@ function projectDeclaration(
     lockWaitSeconds: 60,
     runtimeErrorSignals: { errorLog: ['\\bReferenceError\\b'], combinedLog: [] },
     commands: {
-      gates: { executable: 'bun', args: ['-e', "console.log('gates')"] },
+      gates: { executable: 'printf', args: ['gates\n'] },
       install: input.artifactDelivery
         ? {
             executable: 'bun',
@@ -352,31 +357,39 @@ function projectDeclaration(
                 "if (process.cwd().includes('/runtime/releases/')) throw new Error('receiver install ran'); console.log('install')",
               ],
             }
-          : { executable: 'bun', args: ['-e', "console.log('install')"] },
+          : { executable: 'printf', args: ['install\n'] },
       build: { executable: 'bun', args: ['scripts/build.ts'] },
     },
     componentCommands: {
       gates: {
-        'service-gate': {
-          executable: 'bun',
-          args: [
-            '-e',
-            input.failGate
-              ? "throw new Error('fixture gate failed')"
-              : input.refuseGateWhen
-                ? `if (await Bun.file(${JSON.stringify(input.refuseGateWhen)}).exists()) throw new Error('fixture gate refused the tree')`
-                : input.sourceGate
-                  ? [
-                      "if (process.cwd().includes('/runtime/releases/')) throw new Error('source gate ran on target')",
-                      `const file = Bun.file(${JSON.stringify(path.join(paths.runtimeRoot, 'operator-source-gate-runs'))})`,
-                      "await Bun.write(file, ((await file.exists()) ? await file.text() : '') + 'ran\\n')",
-                    ].join(';')
-                  : "console.log('service gate')",
-          ],
-          phase: 'validate',
-          dependsOn: [],
-          execution: input.sourceGate || input.refuseGateWhen ? 'source' : undefined,
-        },
+        'service-gate':
+          input.failGate || input.refuseGateWhen || input.sourceGate
+            ? {
+                executable: 'bun',
+                args: [
+                  '-e',
+                  input.failGate
+                    ? "throw new Error('fixture gate failed')"
+                    : input.refuseGateWhen
+                      ? `if (await Bun.file(${JSON.stringify(input.refuseGateWhen)}).exists()) throw new Error('fixture gate refused the tree')`
+                      : [
+                          "if (process.cwd().includes('/runtime/releases/')) throw new Error('source gate ran on target')",
+                          `const file = Bun.file(${JSON.stringify(path.join(paths.runtimeRoot, 'operator-source-gate-runs'))})`,
+                          "await Bun.write(file, ((await file.exists()) ? await file.text() : '') + 'ran\\n')",
+                        ].join(';'),
+                ],
+                phase: 'validate',
+                dependsOn: [],
+                execution:
+                  input.sourceGate || input.refuseGateWhen ? 'source' : undefined,
+              }
+            : {
+                executable: 'printf',
+                args: ['service gate\n'],
+                phase: 'validate',
+                dependsOn: [],
+                execution: undefined,
+              },
       },
       builds: {
         'service-build': { executable: 'bun', args: ['scripts/build.ts'] },
@@ -411,16 +424,12 @@ function projectSource(
   paths: HostPaths,
   input: LoopbackDeployFixtureInput,
 ): string {
-  const processState = path.join(
-    paths.runtimeRoot,
-    'state/runtime/loopback-processes.json',
-  );
   const supervisor = input.supervisedProcesses
     ? `{
     id: 'loopback-supervisor',
     capabilities: { targetBindingHandoff: true },
-    inspect: async () => {
-      const state = Bun.file(${JSON.stringify(processState)});
+    inspect: async (context) => {
+      const state = Bun.file(loopbackJoin(context.stateRoot, 'runtime/loopback-processes.json'));
       return (await state.exists()) ? await state.json() : {};
     },
     plan: async (_context, activation) => ({
@@ -428,7 +437,7 @@ function projectSource(
         ? { action: 'reconcile', reason: 'target-binding-change' }
         : { action: 'skip', reason: 'unselected' },
     }),
-    activate: async (_context, activation) => {
+    activate: async (context, activation) => {
       const binding = activation.bindings['service-api'];
       if (!binding) throw new Error('Loopback process binding is missing');
       const previous = activation.before['service-api'];
@@ -445,7 +454,7 @@ function projectSource(
           definitionCanonical: true,
         },
       };
-      await Bun.write(${JSON.stringify(processState)}, JSON.stringify(after));
+      await Bun.write(loopbackJoin(context.stateRoot, 'runtime/loopback-processes.json'), JSON.stringify(after));
       if (!activation.sameRelease) await activation.switchCurrent();
       return {
         actions: activation.actions,
@@ -476,7 +485,7 @@ function projectSource(
     activate: async () => { throw new Error('Loopback release does not supervise processes'); },
     assertHealthy: async () => {},
   }`;
-  return `import { defineReleaseProject } from ${JSON.stringify(releaseSource)};
+  return `${input.supervisedProcesses ? "import { join as loopbackJoin } from 'node:path';\n" : ''}import { defineReleaseProject } from ${JSON.stringify(releaseSource)};
 
 export const project = defineReleaseProject({
   ...${JSON.stringify(repositoryDeclaration(projectDeclaration(paths, input)), null, 2)},
@@ -499,21 +508,44 @@ export const project = defineReleaseProject({
  */
 function runnerSource(
   releaseSource: string,
-  projectRoot: string,
   processMode: 'supervisor' | 'filesystem',
-  nodeRoot: string,
 ): string {
-  return `import path from 'node:path';
+  return `import { existsSync, readFileSync } from 'node:fs';
+import path from 'node:path';
 import { defineReleaseDeployConfig, runReleaseProjectCommand } from ${JSON.stringify(releaseSource)};
 import { project } from './project';
 
-const projectRoot = ${JSON.stringify(projectRoot)};
+const root = (() => {
+  const contextFile = path.join(import.meta.dir, 'release-launcher-context.json');
+  if (existsSync(contextFile)) {
+    const context = JSON.parse(readFileSync(contextFile, 'utf8'));
+    if (typeof context?.runtimeRoot === 'string') {
+      return path.resolve(context.runtimeRoot, '../..');
+    }
+  }
+  const envNodeRoot = Bun.env.DEVKIT_NODE_ROOT;
+  if (envNodeRoot && existsSync(path.join(envNodeRoot, 'etc/stitchdevkit/node-profile.json'))) {
+    return path.dirname(envNodeRoot);
+  }
+  let cursor = import.meta.dir;
+  while (true) {
+    if (existsSync(path.join(cursor, 'node/etc/stitchdevkit/node-profile.json'))) {
+      return cursor;
+    }
+    const parent = path.dirname(cursor);
+    if (parent === cursor) break;
+    cursor = parent;
+  }
+  return path.dirname(Bun.env.DEVKIT_NODE_ROOT ?? path.resolve(import.meta.dir, '../..'));
+})();
+const projectRoot = path.join(root, 'project');
+const nodeRoot = path.join(root, 'node');
 /*
  * This runner is the loopback node's, however it was started (the SSH stand-in, or the launcher of
  * a local release the test ran in its own process): it reads that node's profiles, never the
  * machine's or the test run's.
  */
-Bun.env.DEVKIT_NODE_ROOT = ${JSON.stringify(nodeRoot)};
+Bun.env.DEVKIT_NODE_ROOT = nodeRoot;
 await runReleaseProjectCommand({
   declaration: {
     releaseDeployConfig: defineReleaseDeployConfig({
@@ -524,7 +556,7 @@ await runReleaseProjectCommand({
     }),
   },
   projectRoot,
-  node: { targetRoot: ${JSON.stringify(nodeRoot)} },
+  node: { targetRoot: nodeRoot },
   args: [
     ...Bun.argv.slice(2),
     '--process-mode',
@@ -540,6 +572,194 @@ async function executable(file: string, content: string): Promise<string> {
   return file;
 }
 
+const LOOPBACK_TEMPLATE_META_FILE = '.loopback-template.json';
+const LOOPBACK_UPSTREAM_PLACEHOLDER = '__LOOPBACK_UPSTREAM_URL__';
+const LOOPBACK_TEMPLATE_HOLD_LIMIT_MS = 60_000;
+
+const LoopbackTemplateMetaSchema = z.object({
+  sha: z.string().regex(/^[0-9a-f]{40}$/),
+  projectConfig: z.string().min(1),
+  repoConfig: z.string().min(1),
+});
+
+interface LoopbackTemplate {
+  dir: string;
+  sha: string;
+  projectConfig: string;
+  repoConfig: string;
+}
+
+const loopbackTemplates = new Map<string, Promise<LoopbackTemplate>>();
+let loopbackHostSelfBytes: Promise<Buffer> | null = null;
+
+async function writeLoopbackProjectFiles(
+  projectRoot: string,
+  releaseSource: string,
+  paths: HostPaths,
+  input: LoopbackDeployFixtureInput,
+): Promise<void> {
+  await mkdir(path.join(projectRoot, 'scripts'), { recursive: true });
+  await Promise.all([
+    writeFile(
+      path.join(projectRoot, 'package.json'),
+      `${JSON.stringify(
+        {
+          name: 'loopback-consumer',
+          private: true,
+          type: 'module',
+        },
+        null,
+        2,
+      )}\n`,
+    ),
+    writeFile(path.join(projectRoot, 'bun.lock'), 'loopback-lock\n'),
+    writeFile(
+      path.join(projectRoot, '.gitignore'),
+      '.env\n.release-artifacts\nbuild-output\nnode_modules\nsite\n',
+    ),
+    /*
+     * The consumer declares which repository it is, because the engine seals that
+     * key into the runtime manifest and refuses a release that cannot say it. This
+     * fixture is a real consumer checkout driven through a real release, so the file
+     * belongs to the checkout rather than to the release root.
+     */
+    writeFile(
+      path.join(projectRoot, '.passport.json'),
+      `${JSON.stringify(
+        { schemaVersion: 1, identity: { repositoryId: 'owner/loopback-consumer' } },
+        null,
+        2,
+      )}\n`,
+    ),
+    writeFile(
+      path.join(projectRoot, 'scripts/build.ts'),
+      `${input.artifactDelivery || input.producerBuild ? "if (process.cwd().includes('/loopback-primary-production/releases/')) throw new Error('receiver build ran');\n" : ''}await Bun.write('build-output', 'built');\n${input.producerBuild ? "for (const name of ['a.txt', 'b.txt', 'big.bin']) await Bun.write('site/' + name, Bun.file('content/' + name));\nawait Bun.write('site/built-at.txt', process.cwd() + '\\n');\n" : ''}`,
+    ),
+    writeFile(
+      path.join(projectRoot, 'scripts/project.ts'),
+      projectSource(releaseSource, paths, input),
+    ),
+    writeFile(
+      path.join(projectRoot, 'scripts/runner.ts'),
+      runnerSource(
+        releaseSource,
+        input.supervisedProcesses ? 'supervisor' : 'filesystem',
+      ),
+    ),
+  ]);
+  if (input.producerBuild) {
+    await mkdir(path.join(projectRoot, 'content'), { recursive: true });
+    await Promise.all([
+      writeFile(path.join(projectRoot, 'content/a.txt'), 'first page\n'),
+      writeFile(path.join(projectRoot, 'content/b.txt'), 'second page\n'),
+      writeFile(path.join(projectRoot, 'content/big.bin'), Buffer.alloc(2_000_000, 7)),
+    ]);
+  }
+}
+
+async function buildLoopbackTemplate(
+  scratch: string,
+  releaseSource: string,
+  input: LoopbackDeployFixtureInput,
+): Promise<void> {
+  const projectRoot = path.join(scratch, 'project');
+  const upstreamRoot = path.join(scratch, 'upstream.git');
+  const repoRoot = path.join(scratch, 'repo.git');
+  const placeholderPaths: HostPaths = {
+    repositoryRoot: repoRoot,
+    runtimeRoot: path.join(scratch, 'apps', 'loopback-primary-production'),
+    environmentFile: path.join(scratch, 'etc', 'env'),
+  };
+  await writeLoopbackProjectFiles(projectRoot, releaseSource, placeholderPaths, input);
+  await Promise.all([
+    git(projectRoot, 'init', '-b', 'main'),
+    git(scratch, 'init', '--bare', '--initial-branch=main', upstreamRoot),
+  ]);
+  await appendFile(
+    path.join(projectRoot, '.git', 'config'),
+    `[user]\n\temail = loopback@example.com\n\tname = Loopback Release\n[remote "origin"]\n\turl = ${upstreamRoot}\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n`,
+  );
+  await git(projectRoot, 'add', '.');
+  await git(projectRoot, 'commit', '-m', 'loopback consumer');
+  await git(projectRoot, 'push', '-u', 'origin', 'main');
+  await cp(upstreamRoot, repoRoot, { recursive: true });
+  await appendFile(
+    path.join(repoRoot, 'config'),
+    `[remote "origin"]\n\turl = ${upstreamRoot}\n`,
+  );
+  const sha = (
+    await readFile(path.join(projectRoot, '.git', 'refs', 'heads', 'main'), 'utf8')
+  ).trim();
+  if (!/^[0-9a-f]{40}$/.test(sha))
+    throw new Error(`Unexpected loopback HEAD SHA: ${sha}`);
+  const projectConfigPath = path.join(projectRoot, '.git', 'config');
+  const repoConfigPath = path.join(repoRoot, 'config');
+  const [rawProjectConfig, rawRepoConfig] = await Promise.all([
+    readFile(projectConfigPath, 'utf8'),
+    readFile(repoConfigPath, 'utf8'),
+  ]);
+  const targetUrl = `url = ${upstreamRoot}`;
+  if (!rawProjectConfig.includes(targetUrl))
+    throw new Error(`Expected remote origin url in ${projectConfigPath}`);
+  if (!rawRepoConfig.includes(targetUrl))
+    throw new Error(`Expected remote origin url in ${repoConfigPath}`);
+  const projectConfig = rawProjectConfig.replace(
+    targetUrl,
+    () => `url = ${LOOPBACK_UPSTREAM_PLACEHOLDER}`,
+  );
+  const repoConfig = rawRepoConfig.replace(
+    targetUrl,
+    () => `url = ${LOOPBACK_UPSTREAM_PLACEHOLDER}`,
+  );
+  await Promise.all([
+    writeFile(projectConfigPath, projectConfig),
+    writeFile(repoConfigPath, repoConfig),
+    writeFile(
+      path.join(scratch, LOOPBACK_TEMPLATE_META_FILE),
+      JSON.stringify({ sha, projectConfig, repoConfig }),
+    ),
+  ]);
+}
+
+function loopbackTemplate(
+  releaseSource: string,
+  input: LoopbackDeployFixtureInput,
+): Promise<LoopbackTemplate> {
+  const variant = JSON.stringify({ releaseSource, input });
+  const existing = loopbackTemplates.get(variant);
+  if (existing) return existing;
+  const promise = (async () => {
+    loopbackHostSelfBytes ??= readFile(path.join(import.meta.dir, 'loopback-host.ts'));
+    const selfBytes = await loopbackHostSelfBytes;
+    const key = createHash('sha256')
+      .update('loopback-host-template-v1\0')
+      .update(selfBytes)
+      .update('\0')
+      .update(variant)
+      .digest('hex')
+      .slice(0, 16);
+    const dir = path.join(
+      os.tmpdir(),
+      `devkit-loopback-host-template-${process.getuid?.() ?? 'shared'}`,
+      `template-${key}`,
+    );
+    await publishOnce(
+      dir,
+      (scratch) => buildLoopbackTemplate(scratch, releaseSource, input),
+      LOOPBACK_TEMPLATE_HOLD_LIMIT_MS,
+    );
+    const meta = LoopbackTemplateMetaSchema.parse(
+      JSON.parse(await readFile(path.join(dir, LOOPBACK_TEMPLATE_META_FILE), 'utf8')),
+    );
+    return { dir, ...meta };
+  })().catch((error: unknown) => {
+    loopbackTemplates.delete(variant);
+    throw error;
+  });
+  loopbackTemplates.set(variant, promise);
+  return promise;
+}
+
 export async function createLoopbackDeployFixture(
   input: LoopbackDeployFixtureInput = {},
 ): Promise<LoopbackDeployFixture> {
@@ -547,101 +767,86 @@ export async function createLoopbackDeployFixture(
   const projectRoot = path.join(root, 'project');
   const upstreamRoot = path.join(root, 'upstream.git');
   const binRoot = path.join(root, 'bin');
-  const loopbackNode = await stageLoopbackNode({ root, binRoot });
+  const [loopbackNode, releaseSource] = await Promise.all([
+    stageLoopbackNode({ root, binRoot }),
+    bundledEngine(),
+  ]);
   const { nodeRoot, answer } = loopbackNode;
   const paths: HostPaths = {
     repositoryRoot: answer.facts.repositoryRoot,
     runtimeRoot: answer.deploymentRoot,
     environmentFile: answer.facts.environmentFile,
   };
-  await mkdir(path.dirname(paths.environmentFile), { recursive: true });
-  const releaseSource = await bundledEngine();
+  await Promise.all([
+    mkdir(path.dirname(paths.environmentFile), { recursive: true }),
+    mkdir(path.dirname(paths.repositoryRoot), { recursive: true }),
+    mkdir(binRoot, { recursive: true }),
+  ]);
 
-  await mkdir(path.join(projectRoot, 'scripts'), { recursive: true });
-  await mkdir(binRoot, { recursive: true });
-  await writeFileExactMode(paths.environmentFile, 'LOOPBACK=true\n', { mode: 0o600 });
-  await writeFile(
-    path.join(projectRoot, 'package.json'),
-    `${JSON.stringify(
-      {
-        name: 'loopback-consumer',
-        private: true,
-        type: 'module',
-      },
-      null,
-      2,
-    )}\n`,
-  );
-  await writeFile(path.join(projectRoot, 'bun.lock'), 'loopback-lock\n');
-  await writeFile(
-    path.join(projectRoot, '.gitignore'),
-    '.env\n.release-artifacts\nbuild-output\nnode_modules\nsite\n',
-  );
-  /*
-   * The consumer declares which repository it is, because the engine seals that
-   * key into the runtime manifest and refuses a release that cannot say it. This
-   * fixture is a real consumer checkout driven through a real release, so the file
-   * belongs to the checkout rather than to the release root.
-   */
-  await writeFile(
-    path.join(projectRoot, '.passport.json'),
-    `${JSON.stringify(
-      { schemaVersion: 1, identity: { repositoryId: 'owner/loopback-consumer' } },
-      null,
-      2,
-    )}\n`,
-  );
-  await writeFile(
-    path.join(projectRoot, 'scripts/build.ts'),
-    `${input.artifactDelivery || input.producerBuild ? "if (process.cwd().includes('/loopback-primary-production/releases/')) throw new Error('receiver build ran');\n" : ''}await Bun.write('build-output', 'built');\n${input.producerBuild ? "for (const name of ['a.txt', 'b.txt', 'big.bin']) await Bun.write('site/' + name, Bun.file('content/' + name));\nawait Bun.write('site/built-at.txt', process.cwd() + '\\n');\n" : ''}`,
-  );
-  if (input.producerBuild) {
-    await mkdir(path.join(projectRoot, 'content'), { recursive: true });
-    await writeFile(path.join(projectRoot, 'content/a.txt'), 'first page\n');
-    await writeFile(path.join(projectRoot, 'content/b.txt'), 'second page\n');
-    await writeFile(
-      path.join(projectRoot, 'content/big.bin'),
-      Buffer.alloc(2_000_000, 7),
+  /* Source-gate fixtures embed `paths.runtimeRoot` in the gate command itself for exact digest binding. */
+  const canUseTemplate = !(input.sourceGate && !input.failGate && !input.refuseGateWhen);
+  let sha: string;
+  let ssh: string;
+  let bash: string;
+  let scp: string;
+  if (canUseTemplate) {
+    const template = await loopbackTemplate(releaseSource, input);
+    const [, , , , sshFile, bashFile, scpFile] = await Promise.all([
+      cp(path.join(template.dir, 'project'), projectRoot, { recursive: true }),
+      cp(path.join(template.dir, 'upstream.git'), upstreamRoot, { recursive: true }),
+      cp(path.join(template.dir, 'repo.git'), paths.repositoryRoot, { recursive: true }),
+      writeFileExactMode(paths.environmentFile, 'LOOPBACK=true\n', { mode: 0o600 }),
+      executable(path.join(binRoot, 'ssh'), sshStandIn(nodeRoot, binRoot)),
+      executable(path.join(binRoot, 'node-bash'), bashStandIn(nodeRoot)),
+      executable(path.join(binRoot, 'scp'), STAND_IN_SCP),
+      executable(path.join(binRoot, 'systemd-run'), SYSTEMD_RUN),
+    ]);
+    await Promise.all([
+      writeFile(
+        path.join(projectRoot, '.git', 'config'),
+        template.projectConfig.replace(LOOPBACK_UPSTREAM_PLACEHOLDER, () => upstreamRoot),
+      ),
+      writeFile(
+        path.join(paths.repositoryRoot, 'config'),
+        template.repoConfig.replace(LOOPBACK_UPSTREAM_PLACEHOLDER, () => upstreamRoot),
+      ),
+    ]);
+    sha = template.sha;
+    ssh = sshFile;
+    bash = bashFile;
+    scp = scpFile;
+  } else {
+    await writeFileExactMode(paths.environmentFile, 'LOOPBACK=true\n', { mode: 0o600 });
+    await writeLoopbackProjectFiles(projectRoot, releaseSource, paths, input);
+    const [, , sshFile, bashFile, scpFile] = await Promise.all([
+      git(projectRoot, 'init', '-b', 'main'),
+      git(root, 'init', '--bare', '--initial-branch=main', upstreamRoot),
+      executable(path.join(binRoot, 'ssh'), sshStandIn(nodeRoot, binRoot)),
+      executable(path.join(binRoot, 'node-bash'), bashStandIn(nodeRoot)),
+      executable(path.join(binRoot, 'scp'), STAND_IN_SCP),
+      executable(path.join(binRoot, 'systemd-run'), SYSTEMD_RUN),
+    ]);
+    await appendFile(
+      path.join(projectRoot, '.git', 'config'),
+      `[user]\n\temail = loopback@example.com\n\tname = Loopback Release\n[remote "origin"]\n\turl = ${upstreamRoot}\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n`,
     );
+    await git(projectRoot, 'add', '.');
+    await git(projectRoot, 'commit', '-m', 'loopback consumer');
+    await git(projectRoot, 'push', '-u', 'origin', 'main');
+    await cp(upstreamRoot, paths.repositoryRoot, { recursive: true });
+    await appendFile(
+      path.join(paths.repositoryRoot, 'config'),
+      `[remote "origin"]\n\turl = ${upstreamRoot}\n`,
+    );
+    sha = (
+      await readFile(path.join(projectRoot, '.git', 'refs', 'heads', 'main'), 'utf8')
+    ).trim();
+    if (!/^[0-9a-f]{40}$/.test(sha))
+      throw new Error(`Unexpected loopback HEAD SHA: ${sha}`);
+    ssh = sshFile;
+    bash = bashFile;
+    scp = scpFile;
   }
-  await writeFile(
-    path.join(projectRoot, 'scripts/project.ts'),
-    projectSource(releaseSource, paths, input),
-  );
-  await writeFile(
-    path.join(projectRoot, 'scripts/runner.ts'),
-    runnerSource(
-      releaseSource,
-      projectRoot,
-      input.supervisedProcesses ? 'supervisor' : 'filesystem',
-      nodeRoot,
-    ),
-  );
-  await git(projectRoot, 'init', '-b', 'main');
-  await git(projectRoot, 'config', 'user.email', 'loopback@example.com');
-  await git(projectRoot, 'config', 'user.name', 'Loopback Release');
-  await git(projectRoot, 'add', '.');
-  await git(projectRoot, 'commit', '-m', 'loopback consumer');
-  await git(root, 'init', '--bare', '--initial-branch=main', upstreamRoot);
-  await git(projectRoot, 'remote', 'add', 'origin', upstreamRoot);
-  await git(projectRoot, 'push', '-u', 'origin', 'main');
-  await git(root, 'clone', '--bare', upstreamRoot, paths.repositoryRoot);
-
-  const ssh = await executable(path.join(binRoot, 'ssh'), sshStandIn(nodeRoot));
-  const bash = await executable(path.join(binRoot, 'node-bash'), bashStandIn(nodeRoot));
-  const scp = await executable(path.join(binRoot, 'scp'), STAND_IN_SCP);
-  await executable(path.join(binRoot, 'systemd-run'), SYSTEMD_RUN);
-
-  const sha = (
-    await runStageCommand({
-      command: 'git',
-      args: ['rev-parse', 'HEAD'],
-      cwd: projectRoot,
-      descendants: 'terminate-after-leader',
-      timeoutMs: STAGE_QUERY_TIMEOUT_MS,
-      output: { capture: { maxBytes: STAGE_OUTPUT_MAX_BYTES }, exit: 'require-zero' },
-    })
-  ).stdout;
   const artifactRoot = path.join(projectRoot, '.release-artifacts');
   const operatorStateRoot = path.join(root, 'operator-state');
   return {

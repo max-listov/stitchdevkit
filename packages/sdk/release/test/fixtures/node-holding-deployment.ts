@@ -4,9 +4,8 @@ import type { ReleaseObservationIdentity } from '../../src/contract/observation.
 import { nodePolicyDirectory } from '../../src/deployment/node-facts.ts';
 import { assignDeploymentRoot } from '../../src/deployment/roots.ts';
 import { NODE_PROFILE_FILE } from '../../src/node/policy/node-profile-contract.ts';
+import { bundledAppsCli } from './bundled-apps-cli.ts';
 import { openSshStandIn } from './openssh-stand-in.ts';
-
-const APPS_CLI = path.resolve(import.meta.dir, '../../src/apps/cli.ts');
 
 /**
  * A node under `root` that holds one deployment at `runtimeRoot`, the way a node holds a root it
@@ -49,9 +48,10 @@ export async function nodeHoldingDeployment(input: {
     declaredRoot: input.runtimeRoot,
   });
   const apps = path.join(binRoot, 'apps');
+  const appsCli = await bundledAppsCli();
   await writeFile(
     apps,
-    `#!/usr/bin/env bash\nexec env DEVKIT_NODE_ROOT=${JSON.stringify(nodeRoot)} ${JSON.stringify(process.execPath)} ${JSON.stringify(APPS_CLI)} "$@"\n`,
+    `#!/usr/bin/env bash\nexec env DEVKIT_NODE_ROOT=${JSON.stringify(nodeRoot)} ${JSON.stringify(process.execPath)} ${JSON.stringify(appsCli)} "$@"\n`,
   );
   await chmod(apps, 0o755);
   const ssh = path.join(binRoot, 'ssh');

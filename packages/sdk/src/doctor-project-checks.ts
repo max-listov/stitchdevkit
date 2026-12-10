@@ -114,7 +114,7 @@ export function classifyQualityPassportText(text: string | null): {
             id: 'quality-passport',
             status: 'failed',
             blocking: true,
-            detail: `.passport.json is not in the shape \`devkit-quality check\` reads: ${actions.join('; ')}`,
+            detail: `.passport.json is not in the shape \`devkit quality check\` reads: ${actions.join('; ')}`,
           },
   };
 }
@@ -206,7 +206,7 @@ export async function qualityGateCheck(
       status: 'failed',
       blocking: false,
       detail:
-        'quality gate cannot be established: the gate has no attestation of the current schema (never run, or written by an older DevKit); run the gate again with `devkit-verify`, which records whether `devkit-quality check` ran at the consumer root',
+        'quality gate cannot be established: the gate has no attestation of the current schema (never run, or written by an older DevKit); run the gate again with `devkit verify`, which records whether `devkit quality check` ran at the consumer root',
     };
   const { quality } = attestation;
   if (quality.witnessed)
@@ -214,7 +214,7 @@ export async function qualityGateCheck(
       id: 'quality-gate',
       status: 'passed',
       blocking: false,
-      detail: `Quality gate: devkit-quality check ${quality.version} passed at the consumer root in the gate run finished ${attestation.finishedAt}`,
+      detail: `Quality gate: devkit quality check ${quality.version} passed at the consumer root in the gate run finished ${attestation.finishedAt}`,
     };
   if (options.minimalIdentityPassport === true)
     return {
@@ -227,7 +227,7 @@ export async function qualityGateCheck(
     id: 'quality-gate',
     status: 'failed',
     blocking: false,
-    detail: `quality gate is not witnessed: no \`devkit-quality check\` finished with exit 0 at the consumer root during the gate run finished ${attestation.finishedAt}; add it to the gate at the root (a check in a workspace package does not count), then run \`devkit-verify\` again`,
+    detail: `quality gate is not witnessed: no \`devkit quality check\` finished with exit 0 at the consumer root during the gate run finished ${attestation.finishedAt}; add it to the gate at the root (a check in a workspace package does not count), then run \`devkit verify\` again`,
   };
 }
 

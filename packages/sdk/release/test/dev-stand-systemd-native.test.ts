@@ -43,10 +43,6 @@ const nativeTest = testRequiring(
 );
 
 const STAYS_UP = 'setInterval(() => {}, 1 << 30);\n';
-/* Fails at once until the test leaves `ready` beside it, then stays up. */
-const FAILS_UNTIL_READY = `import { existsSync } from 'node:fs';
-if (!existsSync('ready')) process.exit(1);
-${STAYS_UP}`;
 
 const READY_AFTER_MS = 1_500;
 
@@ -87,7 +83,10 @@ interface ProbeStand {
   unitOf(role: string): string;
 }
 
-async function probeStand(): Promise<ProbeStand> {
+async function probeStand(
+  options: { includeReady?: boolean; flakyRoles?: readonly string[] } = {},
+): Promise<ProbeStand> {
+  const flakyRoles = options.flakyRoles ?? ['flaky'];
   /*
    * `nobody` runs in the repository, which the run-private 0700 scratch would refuse it. A stand's
    * units have no `PrivateTmp`, so a recorded root under `/tmp` is the one they see.
@@ -97,9 +96,9 @@ async function probeStand(): Promise<ProbeStand> {
   const programs: Record<string, string> = {
     'api.js': STAYS_UP,
     'web.js': STAYS_UP,
-    'flaky.js': FAILS_UNTIL_READY,
   };
-  await buildReadyProgram(repo, READY_AFTER_MS);
+  if (options.includeReady) await buildReadyProgram(repo, READY_AFTER_MS);
+  else programs['ready.js'] = STAYS_UP;
   /* The role runs as a package script, the way a stand usually runs: the application is a child. */
   programs['package.json'] = JSON.stringify({
     name: 'probe-stand',
@@ -130,15 +129,18 @@ async function probeStand(): Promise<ProbeStand> {
         handshake: { timeoutMs: 20_000 },
         memoryPause: { mode: 'pausable', reason: 'probe ready' },
       },
-      {
-        id: 'flaky',
-        command: { executable: 'bun', args: ['flaky.js'] },
-        restart: 'always',
-        restartSec: 1,
-        /* A constant delay: under the default backoff a unit that keeps failing never reaches the limit. */
-        restartBackoff: { maxDelayMs: 1_000, steps: 0 },
-        memoryPause: { mode: 'pausable', reason: 'probe flaky' },
-      },
+      ...flakyRoles.map(
+        (roleId): Parameters<typeof defineDevStand>[0]['roles'][number] => ({
+          id: roleId,
+          /* Fails immediately with exit 1 while `ready-<role>` is absent, then stays running once created. */
+          command: { executable: '/usr/bin/tail', args: ['-f', `ready-${roleId}`] },
+          restart: 'always',
+          restartSec: 1,
+          /* A constant delay: under the default backoff a unit that keeps failing never reaches the limit. */
+          restartBackoff: { maxDelayMs: 1_000, steps: 0 },
+          memoryPause: { mode: 'pausable', reason: `probe ${roleId}` },
+        }),
+      ),
     ],
   });
   /*
@@ -208,7 +210,12 @@ async function spendStartLimit(
     const burstStartedAt = Date.now();
     await start();
     await until(
-      async () => (await unitProperty(unit, 'ActiveState')) === 'failed',
+      async () => {
+        if ((await unitProperty(unit, 'ActiveState')) === 'failed') return true;
+        if ((await unitProperty(unit, 'SubState')) === 'auto-restart')
+          await runProcess(['systemctl', 'start', '--', unit], '/');
+        return (await unitProperty(unit, 'ActiveState')) === 'failed';
+      },
       30_000,
       `${unit} reached its start limit before the ${site} start`,
     );
@@ -271,10 +278,11 @@ nativeTest(
 nativeTest(
   'a unit that systemd gave up on is started again by every start this package makes',
   async () => {
-    const stand = await probeStand();
+    const flakyRoles = ['flaky-0', 'flaky-1', 'flaky-2', 'flaky-3', 'flaky-4'];
+    const stand = await probeStand({ flakyRoles });
     const parentsBefore = await activeParents(stand.declaration.slice);
     await adoptProbeUnits(standUnits(stand));
-    const flaky = stand.unitOf('flaky');
+    const flakyUnits = flakyRoles.map((role) => stand.unitOf(role));
     const control = createSystemdStandControl();
     const up = (roles: string[]) =>
       upDevStand({
@@ -294,14 +302,33 @@ nativeTest(
     /*
      * Each start this package makes of a unit it manages goes through `startSystemdUnit`: the
      * memory pause giving a stand back, the node's host apps, the runtime owner, a DEV stand's
-     * `up`, and a node's DEV stand roles.
+     * `up`, and a node's DEV stand roles. Each path recovers its own fallen unit so all five
+     * bursts spend their start limits together.
      */
-    const starts: [string, () => Promise<unknown>][] = [
-      ['memory pause', () => control.start([flaky])],
-      ['host apps', () => createDefaultHostAppsDriver().start(flaky)],
-      [
-        'runtime owner',
-        async () => {
+    const starts: Array<{
+      role: string;
+      unit: string;
+      site: string;
+      start: () => Promise<unknown>;
+    }> = [
+      {
+        role: 'flaky-0',
+        unit: stand.unitOf('flaky-0'),
+        site: 'memory pause',
+        start: () => control.start([stand.unitOf('flaky-0')]),
+      },
+      {
+        role: 'flaky-1',
+        unit: stand.unitOf('flaky-1'),
+        site: 'host apps',
+        start: () => createDefaultHostAppsDriver().start(stand.unitOf('flaky-1')),
+      },
+      {
+        role: 'flaky-2',
+        unit: stand.unitOf('flaky-2'),
+        site: 'runtime owner',
+        start: async () => {
+          const unit = stand.unitOf('flaky-2');
           const definition = RuntimeDefinitionSchema.parse({
             schema: 'runtime-definition/v1',
             id: 'probe-stack',
@@ -309,8 +336,8 @@ nativeTest(
             label: 'Probe stack',
             actions: [
               {
-                id: 'flaky',
-                target: { kind: 'systemd', domain: 'system', osUid: null, unit: flaky },
+                id: 'flaky-2',
+                target: { kind: 'systemd', domain: 'system', osUid: null, unit },
                 role: 'primary',
                 ownership: 'owned',
                 desired: 'running',
@@ -332,14 +359,21 @@ nativeTest(
           });
           if (started.status !== 'ready' && started.status !== 'reused')
             throw new Error(
-              `the runtime owner did not start ${flaky}: ${JSON.stringify(started)}`,
+              `the runtime owner did not start ${unit}: ${JSON.stringify(started)}`,
             );
         },
-      ],
-      ['dev stand up', () => up(['flaky'])],
-      [
-        'node dev stand roles',
-        () =>
+      },
+      {
+        role: 'flaky-3',
+        unit: stand.unitOf('flaky-3'),
+        site: 'dev stand up',
+        start: () => up(['flaky-3']),
+      },
+      {
+        role: 'flaky-4',
+        unit: stand.unitOf('flaky-4'),
+        site: 'node dev stand roles',
+        start: () =>
           startStandRoles({
             id: 'probe-stand',
             projectId: 'probe-project',
@@ -349,39 +383,55 @@ nativeTest(
             roles: [
               {
                 kind: 'systemd',
-                id: 'flaky',
-                unit: flaky,
+                id: 'flaky-4',
+                unit: stand.unitOf('flaky-4'),
                 stopTimeoutMs: 5_000,
                 startTimeoutMs: 15_000,
               },
             ],
           }),
-      ],
+      },
     ];
     try {
       await up(['api']);
-      for (const [site, start] of starts) {
-        /*
-         * Started without `ready`, it fails at once and is restarted until systemd's start limit
-         * stops it. Between two restarts a `Restart=always` unit is activating, so `failed` is
-         * the limit; systemd keeps the result of the last exit (`exit-code`) rather than naming
-         * the limit there.
-         */
-        await rm(path.join(stand.repo, 'ready'), { force: true });
-        await spendStartLimit(flaky, site, () => control.start([flaky]));
-        expect(await control.fallen([flaky])).toEqual([flaky]);
+      /*
+       * Started without its ready marker, each unit fails at once and is restarted until systemd's
+       * start limit stops it. Between two restarts a `Restart=always` unit is activating, so
+       * `failed` is the limit; systemd keeps the result of the last exit (`exit-code`) rather than
+       * naming the limit there.
+       */
+      await Promise.all(
+        flakyRoles.map((role) =>
+          rm(path.join(stand.repo, `ready-${role}`), { force: true }),
+        ),
+      );
+      await Promise.all(
+        starts.map(({ unit, site }) =>
+          spendStartLimit(unit, site, () => control.start([unit])),
+        ),
+      );
+      const fallen = await control.fallen(flakyUnits);
+      expect(fallen).not.toBeNull();
+      expect([...(fallen ?? [])].sort()).toEqual([...flakyUnits].sort());
 
-        await writeFileExactMode(path.join(stand.repo, 'ready'), '', { mode: 0o644 });
-        await start();
-        await until(
-          async () =>
-            (await unitProperty(flaky, 'ActiveState')) === 'active' &&
-            (await unitProperty(flaky, 'SubState')) === 'running',
-          15_000,
-          `${flaky} runs again after the ${site} start`,
-        );
-      }
-      expect(await control.online([flaky])).toEqual([flaky]);
+      await Promise.all(
+        starts.map(async ({ role, unit, site, start }) => {
+          await writeFileExactMode(path.join(stand.repo, `ready-${role}`), '', {
+            mode: 0o644,
+          });
+          await start();
+          await until(
+            async () =>
+              (await unitProperty(unit, 'ActiveState')) === 'active' &&
+              (await unitProperty(unit, 'SubState')) === 'running',
+            15_000,
+            `${unit} runs again after the ${site} start`,
+          );
+        }),
+      );
+      const online = await control.online(flakyUnits);
+      expect(online).not.toBeNull();
+      expect([...(online ?? [])].sort()).toEqual([...flakyUnits].sort());
     } finally {
       await removeProbeStand(stand, parentsBefore);
     }
@@ -392,7 +442,7 @@ nativeTest(
 nativeTest(
   'a stand role run through a package script is counted started when its application says so',
   async () => {
-    const stand = await probeStand();
+    const stand = await probeStand({ includeReady: true });
     const parentsBefore = await activeParents(stand.declaration.slice);
     await adoptProbeUnits(standUnits(stand));
     const unit = stand.unitOf('ready');

@@ -22,9 +22,9 @@ import {
  *
  * - `declaration`: the declaration alone, no project (`bind`, `desktop`).
  * - `repository`: the repository half; it reads no fact of a machine (`explain`, `check`,
- *   `gate --local`, `adopt`).
+ *   `gate`, `epoch due`, `epoch init`, `adopt`).
  * - `release-machine`: the release machine, bound through its deployment binding to the node it
- *   reaches (`deploy`, `bundle`, `epoch`, `gate`, `explain --node`, a site's `first-host`).
+ *   reaches (`deploy`, `bundle`, `epoch status|check|context|open`, `explain --node`, a site's `first-host`).
  * - `node`: the node itself, bound by its own profile (`first-host` of an application,
  *   `deploy deployment-install`, `release-run` and every command of the engine).
  */
@@ -41,7 +41,6 @@ const RELEASE_MACHINE_COMMANDS: ReadonlySet<string> = new Set([
   'deploy',
   'bundle',
   'epoch',
-  'gate',
 ]);
 
 const ENGINE_ROLLBACK_FLAGS: ReadonlySet<string> = new Set([

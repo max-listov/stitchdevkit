@@ -18,6 +18,8 @@ export interface ProbeSchedule {
   run: SystemdScheduleBindingInput['run'];
   workMs: number;
   exitCode: number;
+  /** Optional gate file: when named, the program waits for it to appear (up to `workMs`). */
+  holdUntilFile?: string;
 }
 
 /** The account the scheduled units run as: the fixture's `nobody`, uid and gid. */
@@ -74,10 +76,16 @@ function scheduledProgram(input: {
   release: string;
   schedule: ProbeSchedule;
 }) {
-  return `import { appendFileSync } from 'node:fs';
+  const hold =
+    input.schedule.holdUntilFile === undefined
+      ? `await new Promise((resolve) => setTimeout(resolve, ${input.schedule.workMs}));`
+      : `const deadline = Date.now() + ${input.schedule.workMs};
+while (!existsSync(${JSON.stringify(input.schedule.holdUntilFile)}) && Date.now() < deadline)
+  await new Promise((resolve) => setTimeout(resolve, 25));`;
+  return `import { appendFileSync, existsSync } from 'node:fs';
 const line = (what) => appendFileSync(${JSON.stringify(input.log)}, JSON.stringify({ what, release: ${JSON.stringify(input.release)}, invocation: process.env.INVOCATION_ID, at: Date.now() }) + '\\n');
 line('start');
-await new Promise((resolve) => setTimeout(resolve, ${input.schedule.workMs}));
+${hold}
 line('end');
 process.exit(${input.schedule.exitCode});
 `;

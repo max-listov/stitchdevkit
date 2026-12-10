@@ -60,33 +60,41 @@ export async function rollbackProject(
   const config = await bindRemoteDeploymentRuntime(inputConfig, ssh);
   ReleaseInvocationIdSchema.parse(invocationId);
   GitShaSchema.parse(targetSha);
-  const existing = await readRollbackInvocation(config, ssh, invocationId);
-  if (existing)
+  const [existingOutcome, activeShaOutcome, resolvedActorOutcome, retainedTargetOutcome] =
+    await Promise.allSettled([
+      readRollbackInvocation(config, ssh, invocationId),
+      resolveActiveProductionSha(config, ssh),
+      resolveReleaseActorAsync(actor ? { explicit: actor } : undefined),
+      assertRetainedRollbackTarget(config, ssh, targetSha),
+    ]);
+  if (existingOutcome.status === 'rejected') throw existingOutcome.reason;
+  if (existingOutcome.value)
     throw new RollbackOutcomeUnavailable(
-      existing,
+      existingOutcome.value,
       null,
       'rollback-invocation-already-recorded',
     );
-  const activeSha = await resolveActiveProductionSha(config, ssh);
+  if (activeShaOutcome.status === 'rejected') throw activeShaOutcome.reason;
+  const activeSha = activeShaOutcome.value;
   if (!activeSha)
     throw new Error('Rollback requires an active release; production is empty');
-  if (
-    activeSha === targetSha &&
-    !(await isServingReleaseUnsettled(config, ssh, targetSha))
-  )
-    throw new Error(await alreadyActiveRefusal(config, ssh, targetSha));
+  if (activeSha === targetSha) {
+    const [unsettled, refusal] = await Promise.all([
+      isServingReleaseUnsettled(config, ssh, targetSha),
+      alreadyActiveRefusal(config, ssh, targetSha),
+    ]);
+    if (!unsettled) throw new Error(refusal);
+  }
 
-  const resolvedActor = await resolveReleaseActorAsync(
-    actor ? { explicit: actor } : undefined,
-  );
+  if (resolvedActorOutcome.status === 'rejected') throw resolvedActorOutcome.reason;
   const request = RollbackRequestSchema.parse({
     sha: targetSha,
     previousSha: activeSha,
     invocationId,
     attemptId: randomUUID(),
-    actor: resolvedActor,
+    actor: resolvedActorOutcome.value,
   });
-  await assertRetainedRollbackTarget(config, ssh, request);
+  if (retainedTargetOutcome.status === 'rejected') throw retainedTargetOutcome.reason;
   let invoked = false;
   const observed = await runServingRunner({
     config,
@@ -197,11 +205,11 @@ async function readRollbackInvocation(
 async function assertRetainedRollbackTarget(
   config: ReleaseDeployConfig,
   ssh: string,
-  request: RollbackRequest,
+  targetSha: string,
 ): Promise<void> {
   const runner = path.join(
     releaseRunnersRoot(releaseRuntimeRoot(config.project)),
-    request.sha,
+    targetSha,
     'checksums.sha256',
   );
   const remote = await targetSsh({
@@ -219,7 +227,7 @@ async function assertRetainedRollbackTarget(
   });
   if (present.exitCode !== 0)
     throw new Error(
-      `rollback-target-runner-missing: ${request.sha} has no persisted runner on the node. Use a retained release with a runner, or release a forward commit.`,
+      `rollback-target-runner-missing: ${targetSha} has no persisted runner on the node. Use a retained release with a runner, or release a forward commit.`,
     );
 }
 

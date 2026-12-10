@@ -4,6 +4,8 @@ import { mkdir, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promis
 import path from 'node:path';
 import { canonicalJson } from 'stitchdevkit';
 import { git } from '../../../../test/fixtures/git.ts';
+import { runProcess } from '../../../../test/fixtures/run-process.ts';
+import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import type { ReleaseProbe, ReleaseProcessSupervisor } from '../src/contract/adapters.ts';
 import type { ReleaseObservationDeclaration } from '../src/contract/observation.ts';
 import {
@@ -49,9 +51,12 @@ import type {
   ReleaseProcessSnapshot,
 } from '../src/process/process-binding.ts';
 import { boundReleaseProject } from './fixtures/bound-release-project.ts';
+import { portableProject } from './fixtures/portable-project.ts';
 import { readReleaseGcStatus } from './fixtures/release-gc-status.ts';
 import { runRelease } from './fixtures/release-without-pm2.ts';
 import { createReleaseFixture, fixtureReleasePlan } from './project-fixture.ts';
+
+const tempRoot = temporaryRoots();
 
 async function createPromotionOptions(options: ReleaseOptions): Promise<ReleaseOptions> {
   const rehearsal = ReleaseOptionsSchema.parse({
@@ -176,12 +181,28 @@ describe('immutable release preparation', () => {
     );
   });
 
-  test('rejects contradictory release option authority before execution', async () => {
-    const fixture = await createReleaseFixture();
-    const base = fixture.options;
+  test('rejects contradictory release option authority before execution', () => {
+    const sha = 'a'.repeat(40);
+    const base = ReleaseOptionsSchema.parse({
+      command: 'bootstrap',
+      sha,
+      project: portableProject,
+      processMode: 'filesystem',
+      runnerSha256: '0'.repeat(64),
+      transportRunId: 'schema-run',
+      plan: {
+        ...fixtureReleasePlan,
+        outputs: ['services/api/dist', 'services/web/.next'],
+        processes: ['example-api', 'example-web'],
+        processOutputs: {
+          'example-api': ['services/api/dist'],
+          'example-web': ['services/web/.next'],
+        },
+      },
+    });
 
     expect(
-      ReleaseOptionsSchema.safeParse({ ...base, snapshotBase: fixture.sha }).success,
+      ReleaseOptionsSchema.safeParse({ ...base, snapshotBase: sha }).success,
     ).toBeFalse();
     expect(
       ReleaseOptionsSchema.safeParse({
@@ -1130,9 +1151,11 @@ describe('immutable release preparation', () => {
         });
       }
       const sha = await git(fixture.publisherRoot, 'rev-parse', 'HEAD');
-      const options = await createPromotionOptions(
-        ReleaseOptionsSchema.parse({ ...fixture.options, sha }),
-      );
+      const options = ReleaseOptionsSchema.parse({
+        ...fixture.options,
+        command: 'auto',
+        sha,
+      });
       await runRelease(options);
       return options;
     };
@@ -1206,9 +1229,11 @@ describe('immutable release preparation', () => {
       });
     }
     const sha = await git(fixture.publisherRoot, 'rev-parse', 'HEAD');
-    const active = await createPromotionOptions(
-      ReleaseOptionsSchema.parse({ ...fixture.options, sha }),
-    );
+    const active = ReleaseOptionsSchema.parse({
+      ...fixture.options,
+      command: 'auto',
+      sha,
+    });
     await runRelease(active);
     const intent: ProcessActivationIntent = {
       schemaVersion: 1,
@@ -1253,8 +1278,13 @@ describe('immutable release preparation', () => {
     const layout = createReleaseLayout(fixture.options);
     const cache = path.join(layout.releaseRoot, '.runtime-cache');
     await mkdir(cache);
-    for (let index = 0; index < 2_000; index += 1) {
-      await writeFile(path.join(cache, `sealed-${index}`), 'x');
+    for (let base = 0; base < 2_000; base += 64) {
+      const end = Math.min(base + 64, 2_000);
+      await Promise.all(
+        Array.from({ length: end - base }, (_, offset) =>
+          writeFile(path.join(cache, `sealed-${base + offset}`), 'x'),
+        ),
+      );
     }
     let running = true;
     const mutation = (async () => {
@@ -1318,9 +1348,11 @@ describe('immutable release preparation', () => {
         });
       }
       const sha = await git(fixture.publisherRoot, 'rev-parse', 'HEAD');
-      const options = await createPromotionOptions(
-        ReleaseOptionsSchema.parse({ ...fixture.options, sha }),
-      );
+      const options = ReleaseOptionsSchema.parse({
+        ...fixture.options,
+        command: 'auto',
+        sha,
+      });
       await runRelease(options);
       return options;
     };
@@ -1333,8 +1365,13 @@ describe('immutable release preparation', () => {
 
     const cache = path.join(rollbackRoot, '.framework-cache');
     await mkdir(cache);
-    for (let index = 0; index < 2_000; index += 1) {
-      await writeFile(path.join(cache, `sealed-${index}`), 'x');
+    for (let base = 0; base < 2_000; base += 64) {
+      const end = Math.min(base + 64, 2_000);
+      await Promise.all(
+        Array.from({ length: end - base }, (_, offset) =>
+          writeFile(path.join(cache, `sealed-${base + offset}`), 'x'),
+        ),
+      );
     }
     let running = true;
     const mutation = (async () => {
@@ -2620,5 +2657,241 @@ describe('immutable release preparation', () => {
     );
     expect(mutationCalled).toBeFalse();
     expect(await getActiveReleaseSha(createReleaseLayout(next))).toBe(fixture.sha);
+  });
+
+  test('runtime bundle cache reuses identical graphs and invalidates on byte mutation or module deletion', async () => {
+    const root = await tempRoot('runtime-bundle-cache-');
+    const cacheTmp = path.join(root, 'tmp');
+    await mkdir(cacheTmp, { recursive: true });
+    const entry = path.join(root, 'entry.ts');
+    const dep = path.join(root, 'dep.ts');
+    await writeFile(dep, 'export const marker = "v1-alpha";\n');
+    await writeFile(entry, 'import { marker } from "./dep.ts";\nconsole.log(marker);\n');
+    const artifactModule = Bun.resolveSync('../src/runtime/artifact.js', import.meta.dir);
+    const probeScript = [
+      "import { createHash } from 'node:crypto';",
+      "import { readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';",
+      "import os from 'node:os';",
+      "import path from 'node:path';",
+      `import { bundleRuntimeProgram } from ${JSON.stringify(artifactModule)};`,
+      `const entry = ${JSON.stringify(entry)};`,
+      `const dep = ${JSON.stringify(dep)};`,
+      'const digestOf = async (b) => createHash("sha256").update(new Uint8Array(await b.executable.arrayBuffer())).digest("hex");',
+      'const first = await bundleRuntimeProgram({ entrypoint: entry, entry: "runner.js", minify: true, metafile: true });',
+      'const firstText = new TextDecoder().decode(await first.executable.arrayBuffer());',
+      'const firstSha = await digestOf(first);',
+      'const cacheRoot = path.join(os.tmpdir(), "devkit-runtime-bundle-" + (process.getuid?.() ?? "shared"));',
+      'const keys = (await readdir(cacheRoot)).filter((name) => !name.startsWith("."));',
+      'if (keys.length !== 1) throw new Error("expected 1 cache key, got " + keys.length);',
+      'const metaPath = path.join(cacheRoot, keys[0], "meta.json");',
+      'const metaBefore = await stat(metaPath);',
+      'const metaDoc = JSON.parse(await readFile(metaPath, "utf8"));',
+      'const recordedDep = metaDoc.inputs.find((item) => item.path === path.resolve(dep));',
+      'if (!recordedDep) throw new Error("imported dependency missing from cache metadata");',
+      'const second = await bundleRuntimeProgram({ entrypoint: entry, entry: "runner.js", minify: true, metafile: true });',
+      'const secondSha = await digestOf(second);',
+      'const metaAfterHit = await stat(metaPath);',
+      'if (secondSha !== firstSha) throw new Error("cache hit digest differed");',
+      'if (metaAfterHit.ino !== metaBefore.ino) throw new Error("expected cache hit without rewriting metadata");',
+      'if (!Object.keys(second.result.metafile?.inputs ?? {}).some((k) => path.resolve(k) === path.resolve(dep))) throw new Error("cached metafile missing dependency");',
+      'await writeFile(dep, "export const marker = \\"v2-bravo\\";\\n");',
+      'const third = await bundleRuntimeProgram({ entrypoint: entry, entry: "runner.js", minify: true, metafile: true });',
+      'const thirdText = new TextDecoder().decode(await third.executable.arrayBuffer());',
+      'const thirdSha = await digestOf(third);',
+      'if (thirdSha === firstSha || !thirdText.includes("v2-bravo")) throw new Error("mutated dependency did not invalidate cache");',
+      'await rm(dep);',
+      'let deletedFailed = false;',
+      'try {',
+      '  await bundleRuntimeProgram({ entrypoint: entry, entry: "runner.js", minify: true, metafile: true });',
+      '} catch {',
+      '  deletedFailed = true;',
+      '}',
+      'if (!deletedFailed) throw new Error("deleted dependency served stale cache");',
+      'console.log(JSON.stringify({ firstHasV1: firstText.includes("v1-alpha"), thirdHasV2: thirdText.includes("v2-bravo"), deletedFailed }));',
+    ].join('\n');
+    const result = await runProcess([process.execPath, '-e', probeScript], root, {
+      environmentWith: {
+        DEVKIT_TEST_SCRATCH_OWNED: '1',
+        TMPDIR: cacheTmp,
+      },
+      timeoutMs: 60_000,
+    });
+    expect(result.exitCode, result.stderr).toBe(0);
+    expect(JSON.parse(result.stdout.trim())).toEqual({
+      firstHasV1: true,
+      thirdHasV2: true,
+      deletedFailed: true,
+    });
+  });
+
+  test('minified runtime bundle cache hits across distinct temp directories and invalidates on sibling byte mutation', async () => {
+    const root = await tempRoot('runtime-bundle-cache-portable-');
+    const cacheTmp = path.join(root, 'tmp');
+    const dirA = path.join(root, 'dir-a', 'scripts');
+    const dirB = path.join(root, 'dir-b', 'scripts');
+    await Promise.all([
+      mkdir(cacheTmp, { recursive: true }),
+      mkdir(dirA, { recursive: true }),
+      mkdir(dirB, { recursive: true }),
+    ]);
+    const entrySource = 'import { marker } from "./dep.ts";\nconsole.log(marker);\n';
+    const depV1 = 'export const marker = "v1-alpha";\n';
+    const depV2 = 'export const marker = "v2-alpha";\n';
+    const entryA = path.join(dirA, 'runner.ts');
+    const depA = path.join(dirA, 'dep.ts');
+    const entryB = path.join(dirB, 'runner.ts');
+    const depB = path.join(dirB, 'dep.ts');
+    await Promise.all([
+      writeFile(entryA, entrySource),
+      writeFile(depA, depV1),
+      writeFile(entryB, entrySource),
+      writeFile(depB, depV1),
+    ]);
+    const artifactModule = Bun.resolveSync('../src/runtime/artifact.js', import.meta.dir);
+    const probeScript = [
+      "import { createHash } from 'node:crypto';",
+      "import { readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';",
+      "import os from 'node:os';",
+      "import path from 'node:path';",
+      `import { bundleRuntimeProgram } from ${JSON.stringify(artifactModule)};`,
+      `const dirA = ${JSON.stringify(path.dirname(dirA))};`,
+      `const entryA = ${JSON.stringify(entryA)};`,
+      `const entryB = ${JSON.stringify(entryB)};`,
+      `const depB = ${JSON.stringify(depB)};`,
+      `const depV2 = ${JSON.stringify(depV2)};`,
+      'const readBytes = async (b) => Buffer.from(await b.executable.arrayBuffer());',
+      'const shaOf = (buf) => createHash("sha256").update(buf).digest("hex");',
+      'const first = await bundleRuntimeProgram({ entrypoint: entryA, entry: "runner.js", minify: true });',
+      'const firstBytes = await readBytes(first);',
+      'const cacheRoot = path.join(os.tmpdir(), "devkit-runtime-bundle-" + (process.getuid?.() ?? "shared"));',
+      'const keys = (await readdir(cacheRoot)).filter((name) => !name.startsWith("."));',
+      'if (keys.length !== 1) throw new Error("expected 1 portable cache key, got " + keys.length);',
+      'const metaPath = path.join(cacheRoot, keys[0], "meta.json");',
+      'const metaBefore = await stat(metaPath);',
+      'const metaDoc = JSON.parse(await readFile(metaPath, "utf8"));',
+      'if (metaDoc.schema !== "devkit-runtime-bundle-cache/v2") throw new Error("unexpected cache schema: " + metaDoc.schema);',
+      'const recordedDep = metaDoc.inputs.find((item) => item.scope === "relative" && item.path === "dep.ts");',
+      'if (!recordedDep) throw new Error("relative dependency missing from v2 cache metadata");',
+      'const second = await bundleRuntimeProgram({ entrypoint: entryB, entry: "runner.js", minify: true });',
+      'const secondBytes = await readBytes(second);',
+      'const metaAfterHit = await stat(metaPath);',
+      'const keysAfterHit = (await readdir(cacheRoot)).filter((name) => !name.startsWith("."));',
+      'if (keysAfterHit.length !== 1) throw new Error("expected cross-dir reuse of single cache key");',
+      'if (metaAfterHit.ino !== metaBefore.ino) throw new Error("expected cross-dir cache hit without rewriting metadata");',
+      'if (Buffer.compare(firstBytes, secondBytes) !== 0) throw new Error("cross-dir cache hit output differed");',
+      'await rm(dirA, { recursive: true, force: true });',
+      'const afterRemoval = await bundleRuntimeProgram({ entrypoint: entryB, entry: "runner.js", minify: true });',
+      'const afterRemovalBytes = await readBytes(afterRemoval);',
+      'const metaAfterRemovalHit = await stat(metaPath);',
+      'if (metaAfterRemovalHit.ino !== metaBefore.ino) throw new Error("expected cache hit after original temp dir deletion");',
+      'if (Buffer.compare(firstBytes, afterRemovalBytes) !== 0) throw new Error("post-removal cache hit differed");',
+      'await writeFile(depB, depV2);',
+      'const mutated = await bundleRuntimeProgram({ entrypoint: entryB, entry: "runner.js", minify: true });',
+      'const mutatedBytes = await readBytes(mutated);',
+      'const mutatedText = mutatedBytes.toString("utf8");',
+      'const metaAfterMutation = await stat(metaPath);',
+      'if (metaAfterMutation.ino === metaBefore.ino) throw new Error("1-byte sibling mutation did not rewrite cache entry");',
+      'if (shaOf(mutatedBytes) === shaOf(firstBytes)) throw new Error("mutated sibling produced identical bundle digest");',
+      'console.log(JSON.stringify({ equalAcrossDirs: Buffer.compare(firstBytes, secondBytes) === 0, mutatedHasV2: mutatedText.includes("v2-alpha"), mutatedHasV1: mutatedText.includes("v1-alpha") }));',
+    ].join('\n');
+    const result = await runProcess([process.execPath, '-e', probeScript], root, {
+      environmentWith: {
+        DEVKIT_TEST_SCRATCH_OWNED: '1',
+        TMPDIR: cacheTmp,
+      },
+      timeoutMs: 60_000,
+    });
+    expect(result.exitCode, result.stderr).toBe(0);
+    expect(JSON.parse(result.stdout.trim())).toEqual({
+      equalAcrossDirs: true,
+      mutatedHasV2: true,
+      mutatedHasV1: false,
+    });
+  });
+
+  test('portable runtime bundle cache refuses cross-dir poisoning on escaping relative imports and local resolution overrides', async () => {
+    const root = await tempRoot('runtime-bundle-cache-isolation-');
+    const cacheTmp = path.join(root, 'tmp');
+    const appA = path.join(root, 'proj-a', 'app');
+    const sharedA = path.join(root, 'proj-a', 'shared');
+    const appB = path.join(root, 'proj-b', 'app');
+    const sharedB = path.join(root, 'proj-b', 'shared');
+    const parentPkg = path.join(root, 'node_modules', 'shadowed-pkg');
+    const shadowA = path.join(root, 'shadow-a', 'scripts');
+    const shadowB = path.join(root, 'shadow-b', 'scripts');
+    const shadowBOverride = path.join(root, 'shadow-b', 'node_modules', 'shadowed-pkg');
+    await Promise.all([
+      mkdir(cacheTmp, { recursive: true }),
+      mkdir(appA, { recursive: true }),
+      mkdir(sharedA, { recursive: true }),
+      mkdir(appB, { recursive: true }),
+      mkdir(sharedB, { recursive: true }),
+      mkdir(parentPkg, { recursive: true }),
+      mkdir(shadowA, { recursive: true }),
+      mkdir(shadowB, { recursive: true }),
+      mkdir(shadowBOverride, { recursive: true }),
+    ]);
+    const escapeEntrySource =
+      'import { label } from "../shared/dep.ts";\nconsole.log(label);\n';
+    const entryA = path.join(appA, 'entry.ts');
+    const entryB = path.join(appB, 'entry.ts');
+    const shadowEntrySource =
+      'import { origin } from "shadowed-pkg";\nconsole.log(origin);\n';
+    const shadowEntryA = path.join(shadowA, 'runner.ts');
+    const shadowEntryB = path.join(shadowB, 'runner.ts');
+    await Promise.all([
+      writeFile(entryA, escapeEntrySource),
+      writeFile(path.join(sharedA, 'dep.ts'), 'export const label = "shared-from-a";\n'),
+      writeFile(entryB, escapeEntrySource),
+      writeFile(path.join(sharedB, 'dep.ts'), 'export const label = "shared-from-b";\n'),
+      writeFile(
+        path.join(parentPkg, 'package.json'),
+        JSON.stringify({ name: 'shadowed-pkg', main: './index.js' }),
+      ),
+      writeFile(
+        path.join(parentPkg, 'index.js'),
+        'export const origin = "from-parent-node-modules";\n',
+      ),
+      writeFile(shadowEntryA, shadowEntrySource),
+      writeFile(shadowEntryB, shadowEntrySource),
+      writeFile(
+        path.join(shadowBOverride, 'package.json'),
+        JSON.stringify({ name: 'shadowed-pkg', main: './index.js' }),
+      ),
+      writeFile(
+        path.join(shadowBOverride, 'index.js'),
+        'export const origin = "from-local-override-b";\n',
+      ),
+    ]);
+    const artifactModule = Bun.resolveSync('../src/runtime/artifact.js', import.meta.dir);
+    const probeScript = [
+      `import { bundleRuntimeProgram } from ${JSON.stringify(artifactModule)};`,
+      `const entryA = ${JSON.stringify(entryA)};`,
+      `const entryB = ${JSON.stringify(entryB)};`,
+      `const shadowEntryA = ${JSON.stringify(shadowEntryA)};`,
+      `const shadowEntryB = ${JSON.stringify(shadowEntryB)};`,
+      'const readText = async (b) => Buffer.from(await b.executable.arrayBuffer()).toString("utf8");',
+      'const escA = await readText(await bundleRuntimeProgram({ entrypoint: entryA, entry: "entry.js", minify: true }));',
+      'const escB = await readText(await bundleRuntimeProgram({ entrypoint: entryB, entry: "entry.js", minify: true }));',
+      'const shA = await readText(await bundleRuntimeProgram({ entrypoint: shadowEntryA, entry: "runner.js", minify: true }));',
+      'const shB = await readText(await bundleRuntimeProgram({ entrypoint: shadowEntryB, entry: "runner.js", minify: true }));',
+      'console.log(JSON.stringify({ escAHasA: escA.includes("shared-from-a"), escBHasB: escB.includes("shared-from-b"), escBHasA: escB.includes("shared-from-a"), shAHasParent: shA.includes("from-parent-node-modules"), shBHasLocal: shB.includes("from-local-override-b"), shBHasParent: shB.includes("from-parent-node-modules") }));',
+    ].join('\n');
+    const result = await runProcess([process.execPath, '-e', probeScript], root, {
+      environmentWith: {
+        DEVKIT_TEST_SCRATCH_OWNED: '1',
+        TMPDIR: cacheTmp,
+      },
+      timeoutMs: 60_000,
+    });
+    expect(result.exitCode, result.stderr).toBe(0);
+    expect(JSON.parse(result.stdout.trim())).toEqual({
+      escAHasA: true,
+      escBHasB: true,
+      escBHasA: false,
+      shAHasParent: true,
+      shBHasLocal: true,
+      shBHasParent: false,
+    });
   });
 });

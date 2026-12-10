@@ -19,7 +19,8 @@ import { describeFailure } from '../../terminal/failure-text.ts';
 import { readInstalledAppsVersion } from '../commands/export-inventory.ts';
 import { withNodeStateLock } from '../state-lock.ts';
 import { type NodeSurfaceApply, nodeSurfaceApply } from './apply.ts';
-import type { NodeUpdateStage } from './contract.ts';
+import type { NodeUpdateProof, NodeUpdateStage } from './contract.ts';
+import { verifyInstalledNodeSurfaceViaTarget } from './delegated-verification.ts';
 import {
   cleanupDevGenerations,
   decideNodeUpdateWithDevBuild,
@@ -212,12 +213,13 @@ async function installVerifiedSurfaceUpdate(context: {
           return result;
         }
         input.onStage?.('self-verification', 'started');
-        await (input.verify ?? verifyInstalledNodeSurface)({
+        const verified = await (input.verify ?? verifyInstalledNodeSurfaceViaTarget)({
           paths,
           targetRoot: nodeTargetRoot({ targetRoot: input.targetRoot }),
           version: availableVersion,
           ...(input.homeDirectory ? { homeDirectory: input.homeDirectory } : {}),
         });
+        input.onProof?.(verified);
         input.onStage?.('self-verification', 'completed');
         await removeNodeDevBuild(stateRoot);
         await cleanupDevGenerations(libraryRoot);
@@ -263,6 +265,7 @@ export async function updateNodeSurface(input: {
   operationId?: string;
   loadRetry?: NodeUpdateLoadRetryOptions;
   verify?: typeof verifyInstalledNodeSurface;
+  onProof?: (proof: NodeUpdateProof) => void;
   previousWriters?: PreviousWritersOptions;
 }): Promise<NodeSurfaceUpdate> {
   if (input.dryRun) return updateNodeSurfaceUnderAdmission(input);
@@ -420,13 +423,14 @@ export async function updateNodeSurfaceUnderAdmission(
     await input.revalidateAuthority?.();
     input.onStage?.('self-verification', 'started');
     try {
-      await (input.verify ?? verifyInstalledNodeSurface)({
+      const verified = await (input.verify ?? verifyInstalledNodeSurface)({
         paths,
         targetRoot: nodeTargetRoot({ targetRoot: input.targetRoot }),
         version: availableVersion,
         ...(input.homeDirectory ? { homeDirectory: input.homeDirectory } : {}),
         ...(input.signal ? { signal: input.signal } : {}),
       });
+      input.onProof?.(verified);
       input.onStage?.('self-verification', 'completed');
     } catch (error) {
       /*

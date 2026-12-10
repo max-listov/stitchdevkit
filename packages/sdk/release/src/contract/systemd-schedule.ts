@@ -50,36 +50,42 @@ const AccountSchema = z.string().regex(/^[A-Za-z_][A-Za-z0-9_-]*$/);
  * the timer of the same name. The command is the release's own file run by an absolute launcher,
  * in a directory of the release, with the deployment's environment file and the release identity.
  */
-export const SystemdScheduleBindingSchema = z.strictObject({
-  unit: ServiceUnitSchema,
-  launcher: z.string().startsWith('/').optional(),
-  launcherArgs: z.array(z.string()).default([]),
-  entrypoint: RelativePathSchema,
-  args: z.array(z.string()).default([]),
-  cwd: RelativePathSchema.default('.'),
-  user: AccountSchema,
-  group: AccountSchema,
-  memoryMb: z.number().int().min(16).max(1_048_576),
-  cpuPercent: z.number().int().min(1).max(10_000),
-  /** The managed application's policy, the one its continuous roles run under; absent for a raw binding. */
-  policy: SystemdManagedPolicySchema.optional(),
-  /**
-   * The journal namespace a run writes into: the one the application's first role installs, so a run's
-   * output is kept and rotated by the application's log lifecycle. Absent, the system journal.
-   */
-  logNamespace: z
-    .string()
-    .regex(/^[a-z0-9-]+$/)
-    .optional(),
-  /**
-   * Node-owned sockets a run reaches, by capability name: the application's, resolved against the
-   * node's grants as a role's are, so a run is refused by the same missing grant its roles are.
-   */
-  nodeSockets: z.array(NodeSocketCapabilitySchema).default([]),
-  /** Node-owned directories a run may write, by capability name, resolved as a role's are. */
-  nodeDirectories: z.array(NodeDirectoryCapabilitySchema).default([]),
-  run: SystemdScheduledRunSchema,
-});
+export const SystemdScheduleBindingSchema = z
+  .strictObject({
+    unit: ServiceUnitSchema,
+    launcher: z.string().startsWith('/').optional(),
+    launcherArgs: z.array(z.string()).default([]),
+    entrypoint: RelativePathSchema,
+    args: z.array(z.string()).default([]),
+    cwd: RelativePathSchema.default('.'),
+    user: AccountSchema,
+    /** OS group the scheduled unit runs under; defaults to `user` when omitted. */
+    group: AccountSchema.optional(),
+    memoryMb: z.number().int().min(16).max(1_048_576),
+    cpuPercent: z.number().int().min(1).max(10_000),
+    /** The managed application's policy, the one its continuous roles run under; absent for a raw binding. */
+    policy: SystemdManagedPolicySchema.optional(),
+    /**
+     * The journal namespace a run writes into: the one the application's first role installs, so a run's
+     * output is kept and rotated by the application's log lifecycle. Absent, the system journal.
+     */
+    logNamespace: z
+      .string()
+      .regex(/^[a-z0-9-]+$/)
+      .optional(),
+    /**
+     * Node-owned sockets a run reaches, by capability name: the application's, resolved against the
+     * node's grants as a role's are, so a run is refused by the same missing grant its roles are.
+     */
+    nodeSockets: z.array(NodeSocketCapabilitySchema).default([]),
+    /** Node-owned directories a run may write, by capability name, resolved as a role's are. */
+    nodeDirectories: z.array(NodeDirectoryCapabilitySchema).default([]),
+    run: SystemdScheduledRunSchema,
+  })
+  .transform((value) => ({
+    ...value,
+    group: value.group ?? value.user,
+  }));
 export type SystemdScheduleBinding = z.infer<typeof SystemdScheduleBindingSchema>;
 export type SystemdScheduleBindingInput = z.input<typeof SystemdScheduleBindingSchema>;
 

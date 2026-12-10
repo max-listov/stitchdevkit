@@ -101,7 +101,7 @@ export function unmanagedEntries(input: {
         section: 'peerDependencies',
         packageName,
         spec,
-        reason: `peerDependencies are the range this package promises its consumers, and devkit-deps does not move them${moved === undefined ? '' : `; this plan moves its own ${moved.section} copy to ${moved.target}, which the range excludes: widen it by hand if the package supports it`}`,
+        reason: `peerDependencies are the range this package promises its consumers, and devkit deps does not move them${moved === undefined ? '' : `; this plan moves its own ${moved.section} copy to ${moved.target}, which the range excludes: widen it by hand if the package supports it`}`,
       });
     }
   }
@@ -114,7 +114,7 @@ export function unmanagedEntries(input: {
         section: field,
         packageName: key,
         spec: specText(value),
-        reason: `${field} decide the installed version whatever a range says, and devkit-deps does not move them; a dependency they name is held`,
+        reason: `${field} decide the installed version whatever a range says, and devkit deps does not move them; a dependency they name is held`,
       });
   for (const entry of catalogEntries(root))
     skipped.push({
@@ -123,7 +123,7 @@ export function unmanagedEntries(input: {
       packageName: entry.name,
       spec: specText(entry.spec),
       reason:
-        'devkit-deps does not upgrade catalogs, and the dependencies that name catalog: are skipped with them; upgrade the catalog by hand',
+        'devkit deps does not upgrade catalogs, and the dependencies that name catalog: are skipped with them; upgrade the catalog by hand',
     });
   return skipped;
 }

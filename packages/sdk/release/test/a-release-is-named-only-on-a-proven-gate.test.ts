@@ -25,6 +25,7 @@ import {
 } from '../src/transports/schemas.ts';
 import { attestGate, declareGate } from './fixtures/attested-gate.ts';
 import { configureCalendarCandidateFixture } from './fixtures/calendar-candidate.ts';
+import { bundledEngine } from './fixtures/loopback-engine.ts';
 import {
   createLoopbackDeployFixture,
   type LoopbackDeployFixture,
@@ -39,9 +40,10 @@ const components = ['--component', 'backend', '--component', 'web'];
 
 async function fixtureCli(host: LoopbackDeployFixture, nodeRoot?: string) {
   const cliFile = path.join(host.root, 'public-deploy-cli.ts');
+  const sdk = await bundledEngine();
   await writeFile(
     cliFile,
-    `import { defineReleaseDeployConfig, runReleaseProjectCommand } from ${JSON.stringify(Bun.resolveSync('stitchdevkit/release', import.meta.dir))};
+    `import { defineReleaseDeployConfig, runReleaseProjectCommand } from ${JSON.stringify(sdk)};
 import { project } from ${JSON.stringify(path.join(host.projectRoot, 'scripts/project.ts'))};
 const releaseDeployConfig = defineReleaseDeployConfig({ ...${JSON.stringify(host.config)}, project });
 await runReleaseProjectCommand({ declaration: { releaseDeployConfig }, projectRoot: releaseDeployConfig.projectRoot, node: { targetRoot: ${JSON.stringify(host.nodeRoot)} }, args: ['deploy', ...Bun.argv.slice(2)] });
@@ -210,34 +212,39 @@ exec bash`,
   const before = await namingState(host.projectRoot);
   const beforeRemote = await remoteRefs();
 
-  for (const attempt of [
-    prepare,
-    () => cli('--direct', ...components),
-    () => cli('prewarm', ...components),
-  ]) {
-    const refused = await attempt();
+  const [
+    refusedPrepare,
+    refusedDirect,
+    refusedPrewarm,
+    unpreparedActions,
+    unpreparedDispatched,
+  ] = await Promise.all([
+    prepare(),
+    cli('--direct', ...components),
+    cli('prewarm', ...components),
+    cli('--actions', ...components),
+    cli('--dispatched', ...components),
+  ]);
+  for (const refused of [refusedPrepare, refusedDirect, refusedPrewarm]) {
     expect(refused.exitCode).not.toBe(0);
     expect(refused.stdout + refused.stderr).toContain(
       `release-target-origin-unavailable: loopback-host cannot restore DevKit ${version}`,
     );
     expect(refused.stdout + refused.stderr).toContain('release-record-unavailable');
-    expect(await namingState(host.projectRoot)).toEqual(before);
-    expect(await remoteRefs()).toBe(beforeRemote);
-    expect(await Bun.file(preparedFile).exists()).toBe(false);
-    expect(await Bun.file(transferred).exists()).toBe(false);
-    expect(
-      await Bun.file(path.join(host.artifactRoot, 'release-launcher.sh')).exists(),
-    ).toBe(false);
   }
-  for (const mode of ['--actions', '--dispatched']) {
-    const unprepared = await cli(mode, ...components);
+  for (const unprepared of [unpreparedActions, unpreparedDispatched]) {
     expect(unprepared.exitCode).not.toBe(0);
     expect(unprepared.stdout + unprepared.stderr).toContain(
       'product-candidate-not-prepared',
     );
-    expect(await namingState(host.projectRoot)).toEqual(before);
-    expect(await remoteRefs()).toBe(beforeRemote);
   }
+  expect(await namingState(host.projectRoot)).toEqual(before);
+  expect(await remoteRefs()).toBe(beforeRemote);
+  expect(await Bun.file(preparedFile).exists()).toBe(false);
+  expect(await Bun.file(transferred).exists()).toBe(false);
+  expect(
+    await Bun.file(path.join(host.artifactRoot, 'release-launcher.sh')).exists(),
+  ).toBe(false);
 
   await cp(caller.originRoot, receiver.originRoot, { recursive: true });
   const object = originObjectPath(receiver.originRoot, archive.sha256);

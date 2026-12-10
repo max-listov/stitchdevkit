@@ -7,8 +7,9 @@ import {
   type BunLock,
   parseBunLockText,
 } from './bun-lockfile.ts';
+import { verifyDevTarballFileSri } from './consumer-dev-delivery.ts';
+import type { ActiveConsumerDevDelivery } from './consumer-dev-delivery-spec.ts';
 import { resolveConsumerInstallRoots } from './consumer-install-roots.ts';
-import type { DependencySection } from './consumer-update/schemas.ts';
 import { isMissing } from './fs-presence.ts';
 import {
   discoverNpmDevkitDeclarations,
@@ -17,6 +18,7 @@ import {
   MANIFEST_MAX_BYTES,
   type NpmDevkitDiscovery,
   relativePosix,
+  type ValidatedNpmPinEntry,
   validateDeclaredPins,
 } from './installed-npm-declarations.ts';
 import { InstalledReleaseRefusal } from './installed-release-refusal.ts';
@@ -36,6 +38,12 @@ export interface NpmInstalledRelease {
   packageFiles: string[];
   installRoots: string[];
   installedPaths: string[];
+  /** Present only when a verified temporary working-tree dev-delivery tarball is active. */
+  devDelivery?: {
+    buildHash: string;
+    backedUpVersion: string;
+    tarballRelativePath: string;
+  };
 }
 
 /** True for `stitchdevkit` or any nested copy (`pkg/stitchdevkit`, `@scope/pkg/stitchdevkit`), false for scoped `@other/stitchdevkit`. */
@@ -70,7 +78,8 @@ async function verifyLockfileBinding(input: {
   root: string;
   version: string;
   absolutePackageFiles: readonly string[];
-  declarationsByFile: ReadonlyMap<string, { section: DependencySection; name?: string }>;
+  declarationsByFile: ReadonlyMap<string, ValidatedNpmPinEntry>;
+  devDelivery?: ActiveConsumerDevDelivery;
 }): Promise<{ installRoots: string[]; integrity: string }> {
   let topology: Awaited<ReturnType<typeof resolveConsumerInstallRoots>>;
   try {
@@ -94,7 +103,9 @@ async function verifyLockfileBinding(input: {
     byBoundary.set(boundary, [...(byBoundary.get(boundary) ?? []), file]);
   }
 
-  const integrities = new Set<string>();
+  const npmIntegrities = new Set<string>();
+  const devTarballIntegrities = new Set<string>();
+  const verifiedTarballSriCache = new Map<string, boolean>();
   const expectedResolution = `${DEVKIT_PACKAGE_NAME}@${input.version}`;
   for (const [installRoot, files] of byBoundary) {
     const lockPath = path.join(installRoot, 'bun.lock');
@@ -120,6 +131,8 @@ async function verifyLockfileBinding(input: {
       workspaceKey: string;
       packageName?: string;
     }> = [];
+    const boundaryDevTarballResolutions = new Map<string, string>();
+    let boundaryHasNpmSpec = false;
 
     for (const file of files) {
       const workspaceKey = path
@@ -127,6 +140,15 @@ async function verifyLockfileBinding(input: {
         .replaceAll('\\', '/');
       declaredWorkspaceKeys.add(workspaceKey);
       const declared = input.declarationsByFile.get(file);
+      const expectedSpec = declared?.declaredSpec ?? input.version;
+      if (declared?.devTarball !== undefined) {
+        boundaryDevTarballResolutions.set(
+          declared.devTarball.expectedLockResolvedId,
+          declared.devTarball.tarballAbsolutePath,
+        );
+      } else {
+        boundaryHasNpmSpec = true;
+      }
       const workspaceEntry = lock.workspaces[workspaceKey];
       if (!workspaceEntry) {
         throw new InstalledReleaseRefusal(
@@ -137,15 +159,15 @@ async function verifyLockfileBinding(input: {
       const lockedSpecs = extractDevkitSpecs(workspaceEntry);
       if (
         lockedSpecs.length !== 1 ||
-        lockedSpecs[0]?.spec !== input.version ||
+        lockedSpecs[0]?.spec !== expectedSpec ||
         (declared !== undefined && lockedSpecs[0]?.section !== declared.section)
       ) {
         const actualText =
           lockedSpecs.map((item) => `${item.section}:${item.spec}`).join(', ') ||
           'absent';
         const expectedText = declared
-          ? `${declared.section}:${input.version}`
-          : input.version;
+          ? `${declared.section}:${expectedSpec}`
+          : expectedSpec;
         throw new InstalledReleaseRefusal(
           'npm-lockfile-mismatch',
           `${lockRelative} locks ${DEVKIT_PACKAGE_NAME} for "${workspaceKey || '.'}" as ${actualText}, expected ${expectedText}; run \`bun install\``,
@@ -198,14 +220,47 @@ async function verifyLockfileBinding(input: {
     }
     for (const [key, tuple] of packageEntries) {
       const resolvedId = tuple[0];
-      const registry = tuple[1];
-      const integrity = tuple[3];
-      if (resolvedId !== expectedResolution) {
+      const devTarballPath =
+        typeof resolvedId === 'string'
+          ? boundaryDevTarballResolutions.get(resolvedId)
+          : undefined;
+      if (devTarballPath !== undefined) {
+        const info = tuple[1];
+        const integrity = tuple[2];
+        if (typeof info !== 'object' || info === null || Array.isArray(info)) {
+          throw new InstalledReleaseRefusal(
+            'npm-lockfile-invalid',
+            `${lockRelative} entry "${key}" has an invalid dev-tarball metadata field`,
+          );
+        }
+        if (typeof integrity !== 'string' || !SRI_INTEGRITY_PATTERN.test(integrity)) {
+          throw new InstalledReleaseRefusal(
+            'npm-lockfile-mismatch',
+            `${lockRelative} entry "${key}" does not carry a valid SRI integrity hash for the dev-delivery tarball`,
+          );
+        }
+        const cacheKey = `${devTarballPath}\0${integrity}`;
+        if (!verifiedTarballSriCache.has(cacheKey)) {
+          const check = await verifyDevTarballFileSri(devTarballPath, integrity);
+          if (!check.ok) {
+            throw new InstalledReleaseRefusal(
+              'npm-lockfile-mismatch',
+              `${lockRelative} entry "${key}" fails dev-delivery tarball integrity check: ${check.reason}`,
+            );
+          }
+          verifiedTarballSriCache.set(cacheKey, true);
+        }
+        devTarballIntegrities.add(integrity);
+        continue;
+      }
+      if (!boundaryHasNpmSpec || resolvedId !== expectedResolution) {
         throw new InstalledReleaseRefusal(
           'npm-lockfile-mismatch',
           `${lockRelative} resolves "${key}" to "${String(resolvedId ?? '')}", expected "${expectedResolution}"`,
         );
       }
+      const registry = tuple[1];
+      const integrity = tuple[3];
       if (typeof registry !== 'string') {
         throw new InstalledReleaseRefusal(
           'npm-lockfile-invalid',
@@ -218,17 +273,40 @@ async function verifyLockfileBinding(input: {
           `${lockRelative} entry "${key}" does not carry a valid npm SRI integrity hash`,
         );
       }
-      integrities.add(integrity);
+      npmIntegrities.add(integrity);
     }
   }
 
-  if (integrities.size !== 1) {
+  if (input.devDelivery !== undefined) {
+    if (devTarballIntegrities.size !== 1) {
+      throw new InstalledReleaseRefusal(
+        'npm-lockfile-mismatch',
+        `Lockfiles disagree on the dev-delivery tarball integrity hash for ${expectedResolution}`,
+      );
+    }
+    if (npmIntegrities.size > 1) {
+      throw new InstalledReleaseRefusal(
+        'npm-lockfile-mismatch',
+        `Lockfiles disagree on the npm integrity hash for ${expectedResolution}`,
+      );
+    }
+    const [devIntegrity] = devTarballIntegrities;
+    if (!devIntegrity) {
+      throw new InstalledReleaseRefusal(
+        'npm-lockfile-mismatch',
+        `No dev-delivery tarball integrity hash recorded for ${expectedResolution}`,
+      );
+    }
+    return { installRoots: topology.roots, integrity: devIntegrity };
+  }
+
+  if (npmIntegrities.size !== 1) {
     throw new InstalledReleaseRefusal(
       'npm-lockfile-mismatch',
       `Lockfiles disagree on the npm integrity hash for ${expectedResolution}`,
     );
   }
-  const [integrity] = integrities;
+  const [integrity] = npmIntegrities;
   if (!integrity) {
     throw new InstalledReleaseRefusal(
       'npm-lockfile-mismatch',
@@ -351,12 +429,22 @@ export async function verifyInstalledNpmRelease(
     );
   }
   const { version, packageFiles, absolutePackageFiles, declarationsByFile } =
-    validateDeclaredPins(discovery.declarations);
+    validateDeclaredPins(discovery.declarations, {
+      ...(discovery.devDelivery === undefined
+        ? {}
+        : { devDelivery: discovery.devDelivery }),
+      ...(discovery.boundaryDevDeliveries === undefined
+        ? {}
+        : { boundaryDevDeliveries: discovery.boundaryDevDeliveries }),
+    });
   const { installRoots, integrity } = await verifyLockfileBinding({
     root,
     version,
     absolutePackageFiles,
     declarationsByFile,
+    ...(discovery.devDelivery === undefined
+      ? {}
+      : { devDelivery: discovery.devDelivery }),
   });
   const installedPaths = await verifyInstalledNpmModules({
     root,
@@ -370,5 +458,14 @@ export async function verifyInstalledNpmRelease(
     packageFiles,
     installRoots,
     installedPaths,
+    ...(discovery.devDelivery === undefined
+      ? {}
+      : {
+          devDelivery: {
+            buildHash: discovery.devDelivery.buildHash,
+            backedUpVersion: discovery.devDelivery.backedUpVersion,
+            tarballRelativePath: discovery.devDelivery.tarballRelativePath,
+          },
+        }),
   };
 }

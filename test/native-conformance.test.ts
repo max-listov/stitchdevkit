@@ -59,7 +59,7 @@ test('the native command owns its scratch, retains failure status and refuses a 
 test('native concurrency fits a single-core budget and is capped beside the installed lane', async () => {
   for (const { cpuPercent, workers } of [
     { cpuPercent: 100, workers: 1 },
-    { cpuPercent: 1200, workers: 7 },
+    { cpuPercent: 1200, workers: 8 },
   ]) {
     let invoked = false;
     const code = await runNativeRecipe(
@@ -90,7 +90,7 @@ test('a native worker override lowers the lane share of the budget and never rai
     { requested: '1', cpuPercent: 1200, workers: 1 },
     { requested: '2', cpuPercent: 1200, workers: 2 },
     { requested: '2', cpuPercent: 100, workers: 1 },
-    { requested: '32', cpuPercent: 1200, workers: 7 },
+    { requested: '32', cpuPercent: 1200, workers: 8 },
   ]) {
     const code = await runNativeRecipe(
       {

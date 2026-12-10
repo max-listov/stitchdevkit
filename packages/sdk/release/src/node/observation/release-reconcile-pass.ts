@@ -12,7 +12,13 @@ import { observationJournalRegression } from './journal-regression.ts';
 import { readObservationJournal } from './observation-journal.ts';
 import { observationSourceEvidence } from './observation-source-evidence.ts';
 import { identityKey } from './release-identity.ts';
-import { appendControl, appendEvent, recordCursor } from './release-records.ts';
+import {
+  appendControl,
+  appendEvent,
+  indexRecordsByDedupeKey,
+  type RecordDedupeIndex,
+  recordCursor,
+} from './release-records.ts';
 import { rebindRetainedObservationSources } from './release-source-rebind.ts';
 import {
   collectAbandonedTemporaries,
@@ -48,6 +54,7 @@ const PAGE = 500;
 interface Pass {
   readonly stateRoot: string;
   readonly state: State;
+  readonly recordsByDedupeKey: RecordDedupeIndex;
   readonly lineages: ReturnType<typeof observationLineages>;
   readonly walkedJournals: WalkedJournals;
   readonly seenIdentities: Set<string>;
@@ -64,7 +71,8 @@ type Control = Omit<Parameters<typeof appendControl>[1], 'identity'>;
 
 /** A control record counts as appended only when it was new. */
 function report(pass: Pass, identity: Source['identity'], control: Control): void {
-  if (appendControl(pass.state, { ...control, identity })) pass.appendedRecords += 1;
+  if (appendControl(pass.state, { ...control, identity }, pass.recordsByDedupeKey))
+    pass.appendedRecords += 1;
 }
 
 /**
@@ -167,6 +175,7 @@ async function appendPage(
   checkpoint: SourceCheckpoint,
   page: OkPage,
 ): Promise<void> {
+  const deploymentIdentityJson = canonicalJson(deployment.identity);
   for (const [sourceIndex, record] of page.records.entries()) {
     const event = projectObservationSourceRecord(record);
     if (!event.success) {
@@ -182,7 +191,7 @@ async function appendPage(
       continue;
     }
     if (
-      canonicalJson(event.data.observation) !== canonicalJson(deployment.identity) &&
+      canonicalJson(event.data.observation) !== deploymentIdentityJson &&
       !historicalEventLineage({
         lineages: pass.lineages,
         runtimeRoot: checkpoint.runtimeRoot,
@@ -210,6 +219,7 @@ async function appendPage(
       event.data,
       observationSourceEvidence(original),
       pass.stateRoot,
+      pass.recordsByDedupeKey,
     );
     if (appended === 'duplicate') pass.duplicateRecords += 1;
     else if (appended !== 'retained-refusal') pass.appendedRecords += 1;
@@ -417,6 +427,7 @@ export async function reconcileSources(input: {
   const pass: Pass = {
     stateRoot,
     state,
+    recordsByDedupeKey: indexRecordsByDedupeKey(state),
     lineages,
     walkedJournals: input.walkedJournals,
     seenIdentities: new Set(),

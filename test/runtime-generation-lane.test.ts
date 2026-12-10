@@ -170,6 +170,16 @@ test('the installed tests point at the archives and carry their fixtures', async
   expect(snapshotFixture).toContain(
     `from '${path.join(installed.installedRelease, 'src/host-apps/profile.js')}'`,
   );
+  const appsCliFixture = await readFile(
+    path.join(consumer, 'fixtures/bundled-apps-cli.ts'),
+    'utf8',
+  );
+  expect(appsCliFixture).toContain(
+    JSON.stringify(path.join(installed.installedRelease, 'src/apps/cli.js')),
+  );
+  expect(appsCliFixture).not.toContain(
+    "path.resolve(import.meta.dir, '../../src/apps/cli.ts')",
+  );
   const native = await readFile(
     path.join(consumer, CORE_TESTS_DIRECTORY, 'consumer-owner-native.test.ts'),
     'utf8',

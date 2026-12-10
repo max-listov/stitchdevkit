@@ -1,12 +1,13 @@
 import { readFile } from 'node:fs/promises';
 import { z } from 'zod';
+import { RequestHeadersSchema } from '../contract/http-headers.ts';
 import {
   ReleaseProbeFailure,
   semanticProbeFailure,
   transientReadinessFailure,
   transientTransportFailure,
 } from '../release/probe-failure.ts';
-import { RequestHeadersSchema, redactRequestFailure } from './request-headers.ts';
+import { redactRequestFailure } from './request-headers.ts';
 
 /** TLS handshake overrides for HTTPS probes (for example SNI over a node loopback listener or a private CA). */
 export const ProbeTlsOptionsSchema = z

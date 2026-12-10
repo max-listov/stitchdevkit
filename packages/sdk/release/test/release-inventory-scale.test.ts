@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { mkdir, readFile } from 'node:fs/promises';
+import { mkdir, open, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
 import { runStageCommand, STAGE_COMMAND_CEILING_MS } from '../src/engine/command.ts';
@@ -61,15 +61,36 @@ describe('release inventory streams rather than collects', () => {
       timeoutMs: STAGE_COMMAND_CEILING_MS,
     });
     const largeTree = path.join(staleCandidate, '.build-cache', 'large-release');
-    for (let directory = 0; directory < 251; directory += 1) {
-      const batch = path.join(largeTree, String(directory).padStart(3, '0'));
-      await mkdir(batch, { recursive: true });
-      await Promise.all(
-        Array.from({ length: 1_000 }, (_, entry) =>
-          Bun.write(path.join(batch, String(entry).padStart(4, '0')), ''),
-        ),
-      );
-    }
+    await mkdir(largeTree, { recursive: true });
+    const DIRECTORY_COUNT = 251;
+    const FILES_PER_DIRECTORY = 1_000;
+    const DIRECTORY_CONCURRENCY = 4;
+    const FILE_CONCURRENCY = 32;
+    let nextDirectory = 0;
+    await Promise.all(
+      Array.from({ length: DIRECTORY_CONCURRENCY }, async () => {
+        while (nextDirectory < DIRECTORY_COUNT) {
+          const directory = nextDirectory;
+          nextDirectory += 1;
+          const batch = path.join(largeTree, String(directory).padStart(3, '0'));
+          await mkdir(batch);
+          let nextEntry = 0;
+          await Promise.all(
+            Array.from({ length: FILE_CONCURRENCY }, async () => {
+              while (nextEntry < FILES_PER_DIRECTORY) {
+                const entry = nextEntry;
+                nextEntry += 1;
+                const handle = await open(
+                  path.join(batch, String(entry).padStart(4, '0')),
+                  'w',
+                );
+                await handle.close();
+              }
+            }),
+          );
+        }
+      }),
+    );
 
     await scheduleReleaseGc(fixture.options);
     await withKernelFileLock(path.join(layout.runtimeRoot, '.deploy.lock'), async () => {

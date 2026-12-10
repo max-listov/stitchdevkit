@@ -19,6 +19,7 @@ import {
   type NodeUpdateResult,
   type NodeUpdateStage,
 } from './contract.ts';
+import { verifyInstalledNodeSurfaceViaTarget } from './delegated-verification.ts';
 import { executeGithubReleasesUpdate } from './github-releases-update.ts';
 import { readNodeSurfaceHold } from './hold.ts';
 import {
@@ -160,12 +161,9 @@ async function executeNodeUpdateBody(input: {
           handleScratchSignals: false,
           onScratch: (inner) => trackNodeUpdateScratch(state, inner),
           ...(updateInput.apply ? { apply: updateInput.apply } : {}),
-          verify: async (verification) => {
-            const verified = await (updateInput.verify ?? verifyInstalledNodeSurface)(
-              verification,
-            );
+          ...(updateInput.verify ? { verify: updateInput.verify } : {}),
+          onProof: (verified) => {
             if (!state.abandoned) state.proof = verified;
-            return verified;
           },
           ...(updateInput.previousWriters
             ? { previousWriters: updateInput.previousWriters }
@@ -192,7 +190,12 @@ async function executeNodeUpdateBody(input: {
           throw new NodeUpdateRefusal('installed-version-unavailable');
         if (state.proof === null) {
           emit('self-verification', 'started');
-          const verified = await (updateInput.verify ?? verifyInstalledNodeSurface)({
+          const verifyFallback =
+            updateInput.verify ??
+            (surface.status === 'updated'
+              ? verifyInstalledNodeSurfaceViaTarget
+              : verifyInstalledNodeSurface);
+          const verified = await verifyFallback({
             paths,
             targetRoot: where.targetRoot,
             homeDirectory: where.homeDirectory,

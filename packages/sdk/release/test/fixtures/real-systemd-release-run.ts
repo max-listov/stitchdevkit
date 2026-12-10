@@ -8,6 +8,7 @@ import { computeArtifactIdentity } from '../../src/artifact/hermetic-artifact.ts
 import type { ReleaseRuntimeAdapter } from '../../src/contract/adapters.ts';
 import type { ReleaseProject } from '../../src/contract/project.ts';
 import { RehearsalReceiptSchema } from '../../src/engine/evidence-schema.ts';
+import { runPendingReleaseGc } from '../../src/engine/gc.ts';
 import { createReleaseLayout } from '../../src/engine/layout.ts';
 import { ReleaseOptionsSchema } from '../../src/engine/options-schema.ts';
 import { packReleaseArtifact } from '../../src/engine/release-artifact.ts';
@@ -41,7 +42,15 @@ export const ReleaseRunConfigSchema = z.strictObject({
   nodeProfileFile: z.string(),
   nodeStateRoot: z.string(),
   port: z.number().int().min(1024).max(65535),
-  command: z.enum(['bootstrap', 'rehearse', 'update', 'rollback', 'verify', 'pack']),
+  command: z.enum([
+    'bootstrap',
+    'rehearse',
+    'update',
+    'rollback',
+    'verify',
+    'pack',
+    'gc',
+  ]),
   sha: z.string(),
   expectedCurrent: z.string().optional(),
   /** The account the role runs as; `RELEASE_PATH_ACCOUNT` when absent. */
@@ -153,18 +162,23 @@ export async function releasePathProject(
     componentCommands: {
       gates: {
         'probe-gate': {
-          executable: 'bun',
-          args: ['-e', "console.log('gate')"],
+          executable: 'printf',
+          args: ['gate\n'],
           phase: 'validate',
           dependsOn: [],
         },
       },
-      builds: { 'probe-build': { executable: 'bun', args: ['scripts/build.ts'] } },
+      builds: {
+        'probe-build': {
+          executable: '/bin/sh',
+          args: ['-c', 'rm -rf dist && cp -R src dist'],
+        },
+      },
     },
     commands: {
-      gates: { executable: 'bun', args: ['-e', "console.log('gates')"] },
-      install: { executable: 'bun', args: ['-e', "console.log('install')"] },
-      build: { executable: 'bun', args: ['scripts/build.ts'] },
+      gates: { executable: 'printf', args: ['gates\n'] },
+      install: { executable: 'printf', args: ['install\n'] },
+      build: { executable: '/bin/sh', args: ['-c', 'rm -rf dist && cp -R src dist'] },
     },
     candidate: { ttlSeconds: 86400, identityFiles: ['bun.lock'] },
     runtimeErrorSignals: { errorLog: [], combinedLog: ['FATAL'] },
@@ -268,6 +282,16 @@ export async function runReleasePathCommand(
   if (config.command === 'bootstrap') return await run('bootstrap', config.sha);
   if (config.command === 'rehearse') return await run('rehearse', config.sha);
   if (config.command === 'verify') return await run('verify', config.sha);
+  if (config.command === 'gc')
+    return await runPendingReleaseGc(
+      ReleaseOptionsSchema.parse({
+        command: 'verify',
+        sha: config.sha,
+        project,
+        nodeProfileFile: config.nodeProfileFile,
+        nodeStateRoot: config.nodeStateRoot,
+      }),
+    );
   if (config.command === 'rollback') {
     if (!config.expectedCurrent)
       throw new Error('a rollback names the release it replaces');
@@ -304,7 +328,7 @@ async function packReleasePathArtifact(
   for (const [argv, cwd] of [
     [['git', 'clone', '--quiet', config.repositoryRoot, builderRoot], '/'],
     [['git', '-C', builderRoot, 'checkout', '--quiet', config.sha], '/'],
-    [['bun', 'scripts/build.ts'], builderRoot],
+    [['/bin/sh', '-c', 'rm -rf dist && cp -R src dist'], builderRoot],
   ] satisfies [[string, ...string[]], string][])
     await requireProcess(argv, cwd, { timeoutMs: 300_000 });
   await packReleaseArtifact({

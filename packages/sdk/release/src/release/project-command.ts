@@ -21,7 +21,10 @@ import {
   releaseCommandHalf,
   releaseMachineConfig,
 } from './project-command-half.ts';
-import { releaseProjectUsage } from './project-command-usage.ts';
+import {
+  offlineReleaseSubcommandHelp,
+  releaseProjectUsage,
+} from './project-command-usage.ts';
 import {
   type ReleaseDeployConfigOptions,
   type ReleaseProjectDeclaration,
@@ -72,9 +75,14 @@ export async function runReleaseProjectCommand(input: {
   );
   const extractedEnv = extractEnvironmentFlag(input.args);
   const commandArgs = extractedEnv.error === undefined ? extractedEnv.args : input.args;
-  const [command = ''] = commandArgs;
+  const [command = '', ...rest] = commandArgs;
   if (command === '--help' || command === '-h' || command === 'help') {
     write(usage);
+    return;
+  }
+  const subcommandHelp = offlineReleaseSubcommandHelp(command, rest);
+  if (subcommandHelp !== null) {
+    write(subcommandHelp);
     return;
   }
   try {

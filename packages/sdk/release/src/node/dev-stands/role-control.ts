@@ -198,7 +198,10 @@ async function probeUrl(url: string, timeoutMs: number): Promise<boolean> {
       redirect: 'manual',
       signal: AbortSignal.timeout(timeoutMs),
     });
-    return response.status >= 200 && response.status < 400;
+    const ok = response.status >= 200 && response.status < 400;
+    // tolerates: draining probe response body so HTTP keep-alive sockets release cleanly.
+    await response.body?.cancel().catch(() => undefined);
+    return ok;
   } catch {
     // tolerates: endpoint is still starting; caller retries until probe deadline expires.
     return false;

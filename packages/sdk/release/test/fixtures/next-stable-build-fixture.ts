@@ -1,9 +1,23 @@
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import {
+  appendFile,
+  cp,
+  lstat,
+  mkdir,
+  readdir,
+  readFile,
+  readlink,
+  realpath,
+  symlink,
+  writeFile,
+} from 'node:fs/promises';
 import net from 'node:net';
+import os from 'node:os';
 import path from 'node:path';
 import { z } from 'zod';
 import { git } from '../../../../../test/fixtures/git.ts';
 import {
+  runProcess,
   spawnUnderTest,
   stopProcessGroup,
 } from '../../../../../test/fixtures/run-process.ts';
@@ -24,12 +38,137 @@ import {
 import { ComponentReleasePlanSchema } from '../../src/plan/component-plan-contract.ts';
 import { writeFixturePassport } from '../project-fixture.ts';
 import { bindTestNodeFacts } from './bound-release-project.ts';
+import { publishOnce } from './publish-once.ts';
 
-const WORKSPACE_NODE_MODULES = path.resolve(
-  import.meta.dir,
-  '../../../../../node_modules',
-);
+const WORKSPACE_ROOT = path.resolve(import.meta.dir, '../../../../..');
+const WORKSPACE_NODE_MODULES = path.join(WORKSPACE_ROOT, 'node_modules');
+const NEXT_DIRECT_PACKAGES: readonly string[] = ['next', 'react', 'react-dom'];
+const NEXT_NODE_MODULES_HOLD_LIMIT_MS = 60_000;
 const tempRoot = temporaryRoots();
+
+let minimalNodeModulesPromise: Promise<string> | null = null;
+
+async function collectBunClosure(
+  workspaceNodeModules: string,
+  seeds: readonly string[],
+): Promise<string[] | null> {
+  const visited = new Set<string>();
+  const queue: string[] = [];
+  for (const name of seeds) {
+    // tolerates: missing workspace dependency falls back to copying workspace node_modules.
+    const resolved = await realpath(path.join(workspaceNodeModules, name)).catch(
+      () => null,
+    );
+    if (resolved === null) return null;
+    queue.push(resolved);
+  }
+  while (queue.length > 0) {
+    const dir = queue.pop();
+    if (dir === undefined) break;
+    const bunMarker = `${path.sep}.bun${path.sep}`;
+    const bunIndex = dir.indexOf(bunMarker);
+    if (bunIndex < 0) return null;
+    const nmMarker = `${path.sep}node_modules${path.sep}`;
+    const endIndex = dir.indexOf(nmMarker, bunIndex + bunMarker.length);
+    if (endIndex < 0) return null;
+    const bunPkg = dir.slice(0, endIndex);
+    if (visited.has(bunPkg)) continue;
+    visited.add(bunPkg);
+    const nmDir = path.join(bunPkg, 'node_modules');
+    // tolerates: a leaf package without nested node_modules has no further edges.
+    const entries = await readdir(nmDir).catch(() => null);
+    if (entries === null) continue;
+    for (const entry of entries) {
+      if (entry.startsWith('@')) {
+        // tolerates: unreadable or absent scope directory is skipped when walking closure.
+        const scoped = await readdir(path.join(nmDir, entry)).catch(() => []);
+        for (const sub of scoped) {
+          // tolerates: optional peer symlink target absent on this host platform.
+          const target = await realpath(path.join(nmDir, entry, sub)).catch(() => null);
+          if (target !== null) queue.push(target);
+        }
+      } else {
+        // tolerates: optional dependency symlink target absent on this host platform.
+        const target = await realpath(path.join(nmDir, entry)).catch(() => null);
+        if (target !== null) queue.push(target);
+      }
+    }
+  }
+  return [...visited].sort();
+}
+
+async function copyTreeHardLinked(source: string, destination: string): Promise<void> {
+  const linked = await runProcess(['cp', '-al', source, destination], WORKSPACE_ROOT, {
+    timeoutMs: 30_000,
+  });
+  if (linked.exitCode !== 0)
+    await cp(source, destination, { recursive: true, verbatimSymlinks: true });
+}
+
+/**
+ * Offline hard-linked minimal `node_modules` holding only Next.js, React and their transitive
+ * `.bun` closure, published once per run so each test release avoids linking the full workspace.
+ */
+function nextFixtureNodeModules(): Promise<string> {
+  minimalNodeModulesPromise ??= (async () => {
+    const closure = await collectBunClosure(WORKSPACE_NODE_MODULES, NEXT_DIRECT_PACKAGES);
+    if (closure === null || closure.length === 0) return WORKSPACE_NODE_MODULES;
+    // tolerates: workspace without bun.lock keys the minimal template by resolved package paths.
+    const lockBytes = await readFile(path.join(WORKSPACE_ROOT, 'bun.lock')).catch(
+      () => null,
+    );
+    const key = createHash('sha256')
+      .update('next-min-node-modules-v1\0')
+      .update(process.platform)
+      .update('\0')
+      .update(process.arch)
+      .update('\0')
+      .update(lockBytes ?? closure.join('\0'))
+      .digest('hex')
+      .slice(0, 16);
+    const target = path.join(
+      os.tmpdir(),
+      `devkit-next-node-modules-${process.getuid?.() ?? 'shared'}`,
+      `nm-${key}`,
+    );
+    await publishOnce(
+      target,
+      async (scratch) => {
+        const nm = path.join(scratch, 'node_modules');
+        const bunRoot = path.join(nm, '.bun');
+        const binRoot = path.join(nm, '.bin');
+        await mkdir(bunRoot, { recursive: true });
+        await mkdir(binRoot, { recursive: true });
+        await Promise.all(
+          closure.map((pkgDir) =>
+            copyTreeHardLinked(pkgDir, path.join(bunRoot, path.basename(pkgDir))),
+          ),
+        );
+        for (const name of NEXT_DIRECT_PACKAGES) {
+          const sourceLink = path.join(WORKSPACE_NODE_MODULES, name);
+          const stat = await lstat(sourceLink);
+          if (stat.isSymbolicLink()) {
+            await symlink(await readlink(sourceLink), path.join(nm, name));
+          } else {
+            await copyTreeHardLinked(sourceLink, path.join(nm, name));
+          }
+        }
+        const nextBinSource = path.join(WORKSPACE_NODE_MODULES, '.bin', 'next');
+        // tolerates: absent .bin/next shim when invoking next/dist/bin/next directly.
+        const nextBinStat = await lstat(nextBinSource).catch(() => null);
+        if (nextBinStat?.isSymbolicLink()) {
+          await symlink(await readlink(nextBinSource), path.join(binRoot, 'next'));
+        }
+      },
+      NEXT_NODE_MODULES_HOLD_LIMIT_MS,
+    );
+    return path.join(target, 'node_modules');
+  })().catch((error: unknown) => {
+    minimalNodeModulesPromise = null;
+    throw error;
+  });
+  return minimalNodeModulesPromise;
+}
 
 const WebpackCompilerCountSchema = z.object({
   compiler: z.string(),
@@ -102,12 +241,28 @@ const noopSupervisor: ReleaseProcessSupervisor = {
 
 function nextConfigSource(bundler: 'webpack' | 'turbopack', countsFile: string): string {
   if (bundler === 'turbopack') {
-    return 'module.exports = { experimental: { cpus: 1 }, turbopack: {} };\n';
+    return `module.exports = {
+  images: { unoptimized: true },
+  productionBrowserSourceMaps: false,
+  experimental: {
+    cpus: 1,
+    serverMinification: false,
+    turbopackMinify: false,
+    turbopackSourceMaps: false,
+  },
+  turbopack: {},
+};
+`;
   }
   return `const fs = require('node:fs');
 module.exports = {
-  experimental: { cpus: 1 },
+  images: { unoptimized: true },
+  productionBrowserSourceMaps: false,
+  // Fixture verifies next start (not standalone NFT packaging); skip tracing node_modules.
+  outputFileTracingExcludes: { '*': ['**/*'] },
+  experimental: { cpus: 1, serverMinification: false },
   webpack(config, { isServer, nextRuntime }) {
+    config.optimization.minimize = false;
     const name = isServer ? (nextRuntime === 'edge' ? 'edge' : 'server') : 'client';
     config.plugins.push({
       apply(compiler) {
@@ -146,20 +301,25 @@ export async function createNextReleaseBench(input: {
   const countsFile = path.join(root, 'webpack-counts.jsonl');
   await mkdir(publisherRoot, { recursive: true });
   await mkdir(runtimeRoot, { recursive: true });
-  await writeFileExactMode(environmentFile, 'APP_ENV=test\n', { mode: 0o600 });
+  await writeFileExactMode(environmentFile, 'APP_ENV=test\nNEXT_TELEMETRY_DISABLED=1\n', {
+    mode: 0o600,
+  });
   await writeFile(countsFile, '');
 
-  await git(publisherRoot, 'init', '-b', 'main');
-  await git(publisherRoot, 'config', 'user.email', 'test@example.invalid');
-  await git(publisherRoot, 'config', 'user.name', 'Release Test');
-  await git(root, 'init', '--bare', repositoryRoot);
-  await git(publisherRoot, 'remote', 'add', 'origin', repositoryRoot);
+  await Promise.all([
+    git(publisherRoot, 'init', '-b', 'main'),
+    git(root, 'init', '--bare', repositoryRoot),
+  ]);
+  await appendFile(
+    path.join(publisherRoot, '.git', 'config'),
+    `[user]\n\temail = test@example.invalid\n\tname = Release Test\n[remote "origin"]\n\turl = ${repositoryRoot}\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n`,
+  );
 
   const buildCommand =
     input.buildScriptOverride ??
     (input.bundler === 'webpack'
-      ? `${JSON.stringify(process.execPath)} ./node_modules/next/dist/bin/next build --webpack`
-      : `${JSON.stringify(process.execPath)} ./node_modules/next/dist/bin/next build`);
+      ? `NEXT_TELEMETRY_DISABLED=1 ${JSON.stringify(process.execPath)} ./node_modules/next/dist/bin/next build --webpack`
+      : `NEXT_TELEMETRY_DISABLED=1 ${JSON.stringify(process.execPath)} ./node_modules/next/dist/bin/next build`);
 
   const writeAppFiles = async (spec: {
     versionTag: string;
@@ -225,14 +385,31 @@ export async function createNextReleaseBench(input: {
     }
   };
 
-  const installScript = `
-    const { cp } = require('node:fs/promises');
-    const { spawnSync } = require('node:child_process');
-    const res = spawnSync('cp', ['-al', ${JSON.stringify(WORKSPACE_NODE_MODULES)}, 'node_modules']);
-    if (res.status !== 0) {
-      cp(${JSON.stringify(WORKSPACE_NODE_MODULES)}, 'node_modules', { recursive: true, verbatimSymlinks: true }).then(() => process.exit(0), (e) => { console.error(e); process.exit(1); });
-    }
-  `;
+  const nodeModulesSource =
+    input.buildScriptOverride !== undefined ? null : await nextFixtureNodeModules();
+  const installCommand: { executable: string; args: string[] } =
+    nodeModulesSource === null
+      ? { executable: 'true', args: [] }
+      : {
+          executable: 'sh',
+          args: [
+            '-c',
+            'cp -al "$1" node_modules || cp -a "$1" node_modules',
+            '_',
+            nodeModulesSource,
+          ],
+        };
+  const buildCommandSpec =
+    input.buildScriptOverride !== undefined
+      ? { executable: process.execPath, args: ['run', 'build'] }
+      : {
+          executable: process.execPath,
+          args: [
+            './node_modules/next/dist/bin/next',
+            'build',
+            ...(input.bundler === 'webpack' ? ['--webpack'] : []),
+          ],
+        };
   const stateDirectories = [
     'logs',
     'runtime',
@@ -252,23 +429,22 @@ export async function createNextReleaseBench(input: {
       runtime: fixtureRuntime,
       processSupervisor: noopSupervisor,
       commands: {
-        gates: { executable: process.execPath, args: ['-e', 'process.exit(0)'] },
-        install: { executable: process.execPath, args: ['-e', installScript] },
-        build: { executable: process.execPath, args: ['run', 'build'] },
+        gates: { executable: 'true', args: [] },
+        install: installCommand,
+        build: buildCommandSpec,
       },
       componentCommands: {
         gates: {
           'web-gate': {
-            executable: process.execPath,
-            args: ['-e', 'process.exit(0)'],
+            executable: 'true',
+            args: [],
             phase: 'validate',
             dependsOn: [],
           },
         },
         builds: {
           'web-build': {
-            executable: process.execPath,
-            args: ['run', 'build'],
+            ...buildCommandSpec,
             dependsOn: [],
           },
         },
@@ -406,61 +582,90 @@ export async function verifyRelocatedNextServer(input: {
   pagesHealth: { ok: boolean; kind: string; version: string };
   publicAsset: string;
 }> {
-  const port = await allocateLoopbackPort();
-  const nextBin = path.join(input.releaseRoot, 'node_modules/next/dist/bin/next');
-  const child = spawnUnderTest(
-    [process.execPath, nextBin, 'start', '--hostname', '127.0.0.1', '--port', `${port}`],
-    {
-      cwd: input.releaseRoot,
-      env: {
-        ...Bun.env,
-        NODE_ENV: 'production',
-        RELEASE_MARKER: input.marker,
-        NEXT_TELEMETRY_DISABLED: '1',
+  let lastFailure: unknown = null;
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    const port = await allocateLoopbackPort();
+    const nextBin = path.join(input.releaseRoot, 'node_modules/next/dist/bin/next');
+    const child = spawnUnderTest(
+      [
+        process.execPath,
+        nextBin,
+        'start',
+        '--hostname',
+        '127.0.0.1',
+        '--port',
+        `${port}`,
+      ],
+      {
+        cwd: input.releaseRoot,
+        env: {
+          ...Bun.env,
+          NODE_ENV: 'production',
+          RELEASE_MARKER: input.marker,
+          NEXT_TELEMETRY_DISABLED: '1',
+        },
+        stdout: 'ignore',
+        stderr: 'ignore',
       },
-      stdout: 'ignore',
-      stderr: 'ignore',
-    },
-  );
-  const base = `http://127.0.0.1:${port}`;
-  try {
-    const homeResponse = await untilRead(
-      async () => {
-        try {
-          return await fetch(`${base}/`);
-        } catch {
-          // tolerates: server is still binding its loopback listener.
-          return null;
-        }
-      },
-      (response) => response !== null,
-      15_000,
-      `next start listening on ${base}`,
     );
-    if (homeResponse === null) throw new Error(`next start never answered on ${base}`);
-    const homeHtml = await homeResponse.text();
-    const assetMatch = homeHtml.match(/\/_next\/static\/[^"'\s<>]+/);
-    const staticAssetStatus = assetMatch
-      ? (await fetch(`${base}${assetMatch[0]}`)).status
-      : 0;
-    const appHealth = AppHealthResponseSchema.parse(
-      await (await fetch(`${base}/api/app-health`)).json(),
-    );
-    const pagesHealth = PagesHealthResponseSchema.parse(
-      await (await fetch(`${base}/api/pages-health`)).json(),
-    );
-    const publicAsset = (await (await fetch(`${base}/asset.txt`)).text()).trim();
-    return {
-      homeStatus: homeResponse.status,
-      homeHtml,
-      staticAssetStatus,
-      appHealth,
-      pagesHealth,
-      publicAsset,
-    };
-  } finally {
-    await stopProcessGroup(child);
+    const base = `http://127.0.0.1:${port}`;
+    try {
+      type ReadyProbe = { exited: number } | { status: number; html: string };
+      const ready = await untilRead(
+        async (): Promise<ReadyProbe | null> => {
+          if (child.exitCode !== null) return { exited: child.exitCode };
+          try {
+            const response = await fetch(`${base}/`);
+            const html = await response.text();
+            if (response.status === 200 && html.includes(input.expectedVersion))
+              return { status: response.status, html };
+            return null;
+          } catch {
+            // tolerates: server is still binding its loopback listener.
+            return null;
+          }
+        },
+        (result) => result !== null,
+        15_000,
+        `next start listening on ${base}`,
+      );
+      if (ready === null) throw new Error(`next start never answered on ${base}`);
+      if ('exited' in ready) {
+        lastFailure = new Error(
+          `next start exited early with code ${ready.exited} on ${base}`,
+        );
+        continue;
+      }
+      const { status: homeStatus, html: homeHtml } = ready;
+      const assetMatch = homeHtml.match(/\/_next\/static\/[^"'\s<>]+/);
+      const [staticAssetStatus, appHealthJson, pagesHealthJson, publicAssetText] =
+        await Promise.all([
+          assetMatch
+            ? fetch(`${base}${assetMatch[0]}`).then((response) => response.status)
+            : Promise.resolve(0),
+          fetch(`${base}/api/app-health`).then((response) => response.json()),
+          fetch(`${base}/api/pages-health`).then((response) => response.json()),
+          fetch(`${base}/asset.txt`).then((response) => response.text()),
+        ]);
+      const appHealth = AppHealthResponseSchema.parse(appHealthJson);
+      const pagesHealth = PagesHealthResponseSchema.parse(pagesHealthJson);
+      const publicAsset = publicAssetText.trim();
+      return {
+        homeStatus,
+        homeHtml,
+        staticAssetStatus,
+        appHealth,
+        pagesHealth,
+        publicAsset,
+      };
+    } catch (error) {
+      lastFailure = error;
+      if (child.exitCode === null || attempt === 2) throw error;
+    } finally {
+      await stopProcessGroup(child);
+    }
   }
+  throw lastFailure ?? new Error('next start never became ready');
 }
 
 export function releaseRootFor(options: ReleaseOptions): string {

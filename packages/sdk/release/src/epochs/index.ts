@@ -9,6 +9,15 @@ export {
   type EmptyAppRecord,
 } from './app-line.ts';
 export type { ExtraLogDeclaration } from './baseline-contract.ts';
+export {
+  EPOCH_ENVIRONMENT_FILE_ENV,
+  EPOCH_RUNTIME_ROOT_ENV,
+  EPOCH_SSH_HOST_ENV,
+  EPOCH_WINDOW_FROM_ENV,
+  EPOCH_WINDOW_TO_ENV,
+  type EpochProbeContext,
+  readEpochProbeContext,
+} from './probe.ts';
 export { type EpochWindowRequest, readEpochWindow } from './window.ts';
 /*
  * The window reader and the record reader are public so a consumer accepts the parser on

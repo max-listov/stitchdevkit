@@ -16,8 +16,9 @@ import {
 } from './fixtures/port-binding-config.ts';
 import { createReleaseFixture, fixtureReleasePlan } from './project-fixture.ts';
 
-export async function portNativeFixture() {
+export async function portNativeFixture(input: { lifetime?: 'test' | 'file' } = {}) {
   const original = await createReleaseFixture({
+    ...(input.lifetime === undefined ? {} : { lifetime: input.lifetime }),
     sites: [
       {
         domain: 'api.example.invalid',

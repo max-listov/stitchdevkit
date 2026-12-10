@@ -9,7 +9,7 @@ import { ProductPublicationSchema } from '../product/product-release-contract.ts
 import { ManagedBootProbeSchema } from './boot-probe.ts';
 import { ManagedApplicationRuntimePassportSchema } from './managed-application-runtime.ts';
 import { ManagedLogLifecycleEvidenceSchema } from './managed-log-lifecycle.ts';
-import { ReleaseObservationIdentitySchema } from './observation.ts';
+import { ProjectIdSchema, ReleaseObservationIdentitySchema } from './observation.ts';
 import { PlacementNotApplicableSchema } from './placement-applicability.ts';
 import { isReservedInfrastructureName } from './reserved-names.ts';
 import { DeploymentRouteRoleSchema, RuntimeRouteSchema } from './routing.ts';
@@ -157,8 +157,7 @@ const RuntimeOperatorScheduleSchema = z.strictObject({
   run: SystemdScheduledRunSchema,
 });
 
-export const RuntimeOperatorDeclarationSchema = z.strictObject({
-  app: z.string().regex(/^[a-z0-9-]+$/),
+const RuntimeOperatorMetadataShape = {
   process: z
     .string()
     .regex(/^[a-z0-9-]+$/)
@@ -176,6 +175,20 @@ export const RuntimeOperatorDeclarationSchema = z.strictObject({
   boot: RuntimeOperatorBootSchema.optional(),
   /** A scheduled target's units, in place of `boot`, which describes a process that stays up. */
   schedule: RuntimeOperatorScheduleSchema.optional(),
+};
+
+export const RuntimeOperatorDeclarationSchema = z.strictObject({
+  app: ProjectIdSchema,
+  ...RuntimeOperatorMetadataShape,
+});
+
+/**
+ * Declaration-side operator metadata where `app` may be omitted and defaults to `project.id`
+ * when the release project is validated or the runtime manifest is sealed.
+ */
+export const DeclaredRuntimeOperatorSchema = z.strictObject({
+  app: ProjectIdSchema.optional(),
+  ...RuntimeOperatorMetadataShape,
 });
 
 const RuntimeTargetCommonSchema = z.object({
@@ -196,29 +209,43 @@ const RuntimeTargetCommonSchema = z.object({
   resourceBudget: RuntimeResourceBudgetSchema,
 });
 
+const DockerRuntimeTargetSchema = RuntimeTargetCommonSchema.extend({
+  kind: z.literal('docker'),
+  containerName: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.-]+$/),
+}).strict();
+
+/*
+ * Files a node serves: no process, no supervisor row, no port and so no resource budget. What
+ * the target is, is the directory of the release and how it is served.
+ */
+const StaticRuntimeTargetSchema = RuntimeTargetCommonSchema.omit({ resourceBudget: true })
+  .extend({ kind: z.literal('static'), serving: StaticServingSchema })
+  .strict();
+
 export const ProductionRuntimeTargetSchema = z.discriminatedUnion('kind', [
   RuntimeTargetCommonSchema.extend({
     kind: z.literal('systemd'),
     unit: z.string().regex(/^[A-Za-z0-9_.@:-]+\.service$/),
     operator: RuntimeOperatorDeclarationSchema.optional(),
   }).strict(),
+  DockerRuntimeTargetSchema,
+  StaticRuntimeTargetSchema,
+]);
+
+export const DeclaredProductionRuntimeTargetSchema = z.discriminatedUnion('kind', [
   RuntimeTargetCommonSchema.extend({
-    kind: z.literal('docker'),
-    containerName: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.-]+$/),
+    kind: z.literal('systemd'),
+    unit: z.string().regex(/^[A-Za-z0-9_.@:-]+\.service$/),
+    operator: DeclaredRuntimeOperatorSchema.optional(),
   }).strict(),
-  /*
-   * Files a node serves: no process, no supervisor row, no port and so no resource budget. What
-   * the target is, is the directory of the release and how it is served.
-   */
-  RuntimeTargetCommonSchema.omit({ resourceBudget: true })
-    .extend({ kind: z.literal('static'), serving: StaticServingSchema })
-    .strict(),
+  DockerRuntimeTargetSchema,
+  StaticRuntimeTargetSchema,
 ]);
 
 export const ProductionRuntimeManifestDeclarationSchema = z
   .strictObject({
     policy: ProductionRuntimePolicySchema,
-    targets: z.array(ProductionRuntimeTargetSchema).min(1),
+    targets: z.array(DeclaredProductionRuntimeTargetSchema).min(1),
     /*
      * Roles, because the repository declares what a route is for and the node
      * supplies where it is. The manifest below carries the filled-in route.
@@ -370,6 +397,52 @@ export type ProductionRuntimeManifestDeclaration = z.infer<
 >;
 export type ProductionRuntimeManifest = z.infer<typeof ProductionRuntimeManifestSchema>;
 export type ProductionRuntimeTarget = z.infer<typeof ProductionRuntimeTargetSchema>;
+export type DeclaredProductionRuntimeTarget = z.infer<
+  typeof DeclaredProductionRuntimeTargetSchema
+>;
 export type RuntimeOperatorDeclaration = z.infer<typeof RuntimeOperatorDeclarationSchema>;
 export type RuntimeOperatorLog = z.infer<typeof RuntimeOperatorLogSchema>;
 export type ActiveRuntimeManifestSet = z.infer<typeof ActiveRuntimeManifestSetSchema>;
+
+/** Normalized runtime manifest declaration with every declared `operator.app` materialized. */
+export interface NormalizedProductionRuntimeManifestDeclaration {
+  policy: ProductionRuntimeManifestDeclaration['policy'];
+  targets: ProductionRuntimeTarget[];
+  routes: ProductionRuntimeManifestDeclaration['routes'];
+}
+
+/**
+ * Materialize an omitted `operator.app` on a declared systemd target from `projectId`.
+ * Never synthesizes `operator` when the target declares no `operator` metadata.
+ */
+export function normalizeDeclaredRuntimeTarget(
+  target: DeclaredProductionRuntimeTarget,
+  projectId: string,
+): ProductionRuntimeTarget {
+  if (target.kind !== 'systemd') return target;
+  if (target.operator === undefined) {
+    const { operator: _operator, ...rest } = target;
+    return rest;
+  }
+  return {
+    ...target,
+    operator: {
+      ...target.operator,
+      app: target.operator.app ?? projectId,
+    },
+  };
+}
+
+/** Normalize every declared target's `operator.app` in a runtime manifest declaration. */
+export function normalizeDeclaredRuntimeManifest(
+  manifest: ProductionRuntimeManifestDeclaration,
+  projectId: string,
+): NormalizedProductionRuntimeManifestDeclaration {
+  return {
+    policy: manifest.policy,
+    targets: manifest.targets.map((target) =>
+      normalizeDeclaredRuntimeTarget(target, projectId),
+    ),
+    routes: manifest.routes,
+  };
+}

@@ -1,5 +1,9 @@
 import path from 'node:path';
 import { z } from 'zod';
+import {
+  type ActiveConsumerDevDelivery,
+  matchConsumerDevDeliverySpec,
+} from '../consumer-dev-delivery-spec.ts';
 import { type GateToolIdentity, GateToolIdentitySchema } from '../gate-tool-identity.ts';
 import {
   discoverNpmDevkitDeclarations,
@@ -49,6 +53,9 @@ type LoadedNpmDependency = {
   packageFiles: string[];
   version: string;
   integrity: string | null;
+  declaredSpecs?: Readonly<Record<string, string>>;
+  devDelivery?: ActiveConsumerDevDelivery;
+  boundaryDevDeliveries?: ReadonlyMap<string, ActiveConsumerDevDelivery>;
 };
 
 type LoadedDependency = LoadedOriginDependency | LoadedNpmDependency;
@@ -171,7 +178,19 @@ export async function loadNpmReleaseContext(
     discovery.status === 'declared'
       ? discovery.declarations.map((entry) => entry.relative)
       : ['package.json'];
+  let declaredSpecs: Record<string, string> | undefined;
+  if (discovery.status === 'declared') {
+    declaredSpecs = {};
+    for (const entry of discovery.declarations) {
+      const spec = entry.specs[0]?.spec;
+      if (spec !== undefined) declaredSpecs[entry.relative] = spec;
+    }
+  }
   const npmRelease = release?.source === 'npm' ? release : null;
+  const activeDevDelivery =
+    discovery.status === 'declared' ? discovery.devDelivery : undefined;
+  const boundaryDevDeliveries =
+    discovery.status === 'declared' ? discovery.boundaryDevDeliveries : undefined;
   return {
     root,
     mode: 'npm',
@@ -186,6 +205,9 @@ export async function loadNpmReleaseContext(
         packageFiles: npmRelease?.packageFiles ?? declaredFiles,
         version: npmRelease?.version ?? '',
         integrity: npmRelease?.integrity ?? null,
+        ...(declaredSpecs === undefined ? {} : { declaredSpecs }),
+        ...(activeDevDelivery === undefined ? {} : { devDelivery: activeDevDelivery }),
+        ...(boundaryDevDeliveries === undefined ? {} : { boundaryDevDeliveries }),
       },
     ],
   };
@@ -280,7 +302,21 @@ async function inspectDependencyArtifactBinding(
           .record(z.string(), z.unknown())
           .parse(await json(packageFilePath));
         const spec = packageSpec(packageJson, dependency.name);
-        if (
+        if (dependency.devDelivery !== undefined) {
+          const matched = matchConsumerDevDeliverySpec({
+            manifestFile: packageFilePath,
+            spec,
+            rootDevDelivery: dependency.devDelivery,
+            ...(dependency.boundaryDevDeliveries === undefined
+              ? {}
+              : { boundaryDevDeliveries: dependency.boundaryDevDeliveries }),
+          });
+          if (matched === null) {
+            problems.push(
+              `${packageFile} declares ${dependency.name} as "${spec}", which does not match active dev-delivery ${dependency.devDelivery.version} (${dependency.devDelivery.shortHash})`,
+            );
+          }
+        } else if (
           !SemanticVersionSchema.safeParse(spec).success ||
           spec !== dependency.version
         ) {

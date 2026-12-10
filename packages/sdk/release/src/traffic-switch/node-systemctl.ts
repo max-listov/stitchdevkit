@@ -83,7 +83,7 @@ export function hostTrafficSwitchJournal(
 ): TrafficSwitchJournal {
   const query = (unit: string) => ({
     command,
-    domainArgs: [],
+    domainArgs: ['--boot'],
     unit,
     signal: AbortSignal.timeout(JOURNAL_READ_TIMEOUT_MS),
   });

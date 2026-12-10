@@ -200,9 +200,21 @@ export async function buildNpmUpdatePlan(
   } else {
     const discovered = await discoverNpmDevkitDeclarations(consumerRoot);
     if (discovered.status === 'declared') {
+      if (discovered.devDelivery !== undefined && !request.check) {
+        throw new Error(
+          `consumer-update-dev-delivery-active: temporary dev-delivery build (${discovered.devDelivery.version}, build ${discovered.devDelivery.shortHash}) is active; run dev:restore before running consumer-update`,
+        );
+      }
       mode = 'npm-update';
-      const validated = validateDeclaredPins(discovered.declarations);
-      installedVersion = validated.version;
+      const validated = validateDeclaredPins(discovered.declarations, {
+        ...(discovered.devDelivery === undefined
+          ? {}
+          : { devDelivery: discovered.devDelivery }),
+        ...(discovered.boundaryDevDeliveries === undefined
+          ? {}
+          : { boundaryDevDeliveries: discovered.boundaryDevDeliveries }),
+      });
+      installedVersion = discovered.devDelivery?.backedUpVersion ?? validated.version;
       manifestTargets = validated.absolutePackageFiles.map((file) => ({ file }));
     } else if (discovered.status === 'file-only') {
       mode = 'migrate-file-only';

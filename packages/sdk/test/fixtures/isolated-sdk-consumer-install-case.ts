@@ -1,5 +1,14 @@
 import { expect } from 'bun:test';
-import { cp, mkdir, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import {
+  cp,
+  lstat,
+  mkdir,
+  readdir,
+  readFile,
+  realpath,
+  rm,
+  writeFile,
+} from 'node:fs/promises';
 import path from 'node:path';
 import { inspectNativeArtifact } from 'stitchkit/files/packaging';
 import { requireProcess } from '../../../../test/fixtures/run-process.ts';
@@ -58,11 +67,22 @@ async function verifyConsumerLinkerCase(input: {
   archivePath: string;
   linker: 'hoisted' | 'isolated';
   application: string | null;
+  waitForWarmCache?: Promise<void>;
+  onCacheWarmed?: () => void;
 }): Promise<void> {
   const { root, socketRoot, archives, archivePath, linker, application } = input;
   const consumer = path.join(root, `${linker}-${application ?? 'none'}`);
-  const environmentWith = {
-    BUN_INSTALL_CACHE_DIR: path.join(consumer, 'install-cache'),
+  // Share one install cache across both parallel application sub-cases instead of
+  // populating an empty per-consumer cache twice over HTTPS.
+  const installPolicy = Bun.env.BUN_INSTALL_CACHE_DIR
+    ? {}
+    : { environmentWith: { BUN_INSTALL_CACHE_DIR: path.join(root, 'install-cache') } };
+  let signaledWarm = false;
+  const signalWarm = () => {
+    if (!signaledWarm) {
+      signaledWarm = true;
+      input.onCacheWarmed?.();
+    }
   };
   try {
     console.log(
@@ -105,35 +125,43 @@ async function verifyConsumerLinkerCase(input: {
         },
       }),
     );
-    await requireProcess(
-      ['bun', 'install', '--ignore-scripts', '--backend', 'copyfile', '--linker', linker],
-      consumer,
-      { environmentWith },
-    );
+    if (input.waitForWarmCache) await input.waitForWarmCache;
+    try {
+      await requireProcess(
+        [
+          'bun',
+          'install',
+          '--ignore-scripts',
+          '--prefer-offline',
+          '--backend',
+          'copyfile',
+          '--linker',
+          linker,
+        ],
+        consumer,
+        installPolicy,
+      );
+    } finally {
+      signalWarm();
+    }
     await requireProcess(
       [
         'bun',
         'install',
         '--ignore-scripts',
+        '--prefer-offline',
         '--backend',
         'copyfile',
         '--frozen-lockfile',
       ],
       consumer,
-      { environmentWith },
+      installPolicy,
     );
     const toolkit = await realpath(path.join(consumer, 'node_modules/stitchdevkit'));
     const inspect = async () =>
       inspectConsumerSdkDependencies(
         await loadSelf(consumer, { publicKeyPem: origin.publicKeyPem }),
       );
-    expect(await inspect()).toMatchObject({ status: 'passed', blocking: false });
-    const toolStitchkit = await installedDependency('stitchkit', toolkit);
-    expect(toolStitchkit?.metadata.version).toBe(metadata.dependencies.stitchkit);
-    /* The tool takes the project's Zod as a peer: the tool and the project resolve one copy. */
-    expect(await realpath(Bun.resolveSync('zod', toolkit))).toBe(
-      await realpath(Bun.resolveSync('zod', consumer)),
-    );
     await writeFile(
       path.join(consumer, 'probe.ts'),
       `
@@ -168,9 +196,19 @@ try {
 console.log('owned SDK graph executes');
 `,
     );
-    expect(await requireProcess(['bun', '--no-install', 'probe.ts'], consumer)).toBe(
-      'owned SDK graph executes',
-    );
+    const [initialInspection, toolStitchkit, toolZod, consumerZod, probeOutput] =
+      await Promise.all([
+        inspect(),
+        installedDependency('stitchkit', toolkit),
+        realpath(Bun.resolveSync('zod', toolkit)),
+        realpath(Bun.resolveSync('zod', consumer)),
+        requireProcess(['bun', '--no-install', 'probe.ts'], consumer),
+      ]);
+    expect(initialInspection).toMatchObject({ status: 'passed', blocking: false });
+    expect(toolStitchkit?.metadata.version).toBe(metadata.dependencies.stitchkit);
+    /* The tool takes the project's Zod as a peer: the tool and the project resolve one copy. */
+    expect(toolZod).toBe(consumerZod);
+    expect(probeOutput).toBe('owned SDK graph executes');
     for (const relative of ['src', 'release/src', 'quality/src', 'lib']) {
       const directory = path.join(toolkit, relative);
       const shadow = path.join(directory, 'node_modules/stitchkit');
@@ -193,16 +231,24 @@ console.log('owned SDK graph executes');
         "import {marker} from 'stitchkit/server';console.log(marker);\n",
       );
       // A fresh process confirms the closer installation really changes ordinary bare resolution.
-      expect(await requireProcess(['bun', '--no-install', probe], consumer)).toBe(
-        'foreign-tool-installation',
-      );
-      const shadowed = await inspect();
+      const [shadowMarker, shadowed] = await Promise.all([
+        requireProcess(['bun', '--no-install', probe], consumer),
+        inspect(),
+      ]);
+      expect(shadowMarker).toBe('foreign-tool-installation');
       expect(shadowed).toMatchObject({ status: 'failed', blocking: true });
       expect(shadowed.detail).toContain('owned-file-set-mismatch');
-      await rm(path.dirname(shadow), { recursive: true });
-      await rm(probe);
-      expect((await inspect()).status).toBe('passed');
+      await Promise.all([rm(path.dirname(shadow), { recursive: true }), rm(probe)]);
+      expect(
+        // tolerates: ENOENT confirms the shadow directory was removed before the next check.
+        await lstat(path.dirname(shadow)).catch(() => null),
+      ).toBeNull();
+      expect(
+        // tolerates: ENOENT confirms the shadow probe file was removed before the next check.
+        await lstat(probe).catch(() => null),
+      ).toBeNull();
     }
+    expect((await inspect()).status).toBe('passed');
     const ownedFile = path.join(toolkit, 'src/command-error.js');
     const ownedBytes = await readFile(ownedFile);
     await writeFile(ownedFile, 'export {};\n');
@@ -235,13 +281,14 @@ console.log('owned SDK graph executes');
           'bun',
           'install',
           '--ignore-scripts',
+          '--prefer-offline',
           '--backend',
           'copyfile',
           '--linker',
           linker,
         ],
         consumer,
-        { environmentWith },
+        installPolicy,
       );
       const refused = await inspect();
       expect(refused).toMatchObject({ status: 'failed', blocking: true });
@@ -266,6 +313,7 @@ console.log('owned SDK graph executes');
     );
     throw cause;
   } finally {
+    signalWarm();
     // Each case has finished all of its byte/class/error/shadow controls.
     // The next linker/application case needs the original archive, not this install.
     await rm(consumer, { recursive: true, force: true });
@@ -280,19 +328,33 @@ export async function verifyIsolatedSdkConsumerInstall(input: {
 }): Promise<void> {
   const archives = path.join(input.root, 'archives');
   const artifact = await packDevkitArtifact(archives);
-  if (input.checkArchive) await verifyPackedArchiveNativeContract(artifact.archivePath);
-  const settled = await Promise.allSettled(
-    [null, '0.108.1'].map((application) =>
-      verifyConsumerLinkerCase({
-        root: input.root,
-        socketRoot: input.socketRoot,
-        archives,
-        archivePath: artifact.archivePath,
-        linker: input.linker,
-        application,
-      }),
-    ),
-  );
+  let markCacheWarmed = () => {};
+  const cacheWarmed = new Promise<void>((resolve) => {
+    markCacheWarmed = resolve;
+  });
+  const settled = await Promise.allSettled([
+    ...(input.checkArchive
+      ? [verifyPackedArchiveNativeContract(artifact.archivePath)]
+      : []),
+    verifyConsumerLinkerCase({
+      root: input.root,
+      socketRoot: input.socketRoot,
+      archives,
+      archivePath: artifact.archivePath,
+      linker: input.linker,
+      application: '0.108.1',
+      onCacheWarmed: markCacheWarmed,
+    }),
+    verifyConsumerLinkerCase({
+      root: input.root,
+      socketRoot: input.socketRoot,
+      archives,
+      archivePath: artifact.archivePath,
+      linker: input.linker,
+      application: null,
+      waitForWarmCache: cacheWarmed,
+    }),
+  ]);
   const failures = settled.flatMap((result) =>
     result.status === 'rejected' ? [result.reason] : [],
   );

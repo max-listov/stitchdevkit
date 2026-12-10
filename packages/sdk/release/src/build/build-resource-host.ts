@@ -23,7 +23,7 @@ export async function buildSystemctl(
     environment: { declared: { PATH: '/usr/sbin:/usr/bin:/sbin:/bin' } },
     descendants: 'terminate-after-leader',
     output: { capture: { maxBytes: 1_048_576 } },
-    timeoutMs: 5000,
+    timeoutMs: 15_000,
   });
   if (result.exitCode === null)
     throw new Error(`build-resource-systemctl-terminated: ${args[0]}: ${result.signal}`);

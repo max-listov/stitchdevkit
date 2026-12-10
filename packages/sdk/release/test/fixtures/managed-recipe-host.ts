@@ -250,16 +250,20 @@ await runReleaseProjectCommand({
   );
   await writeFile(environmentFile, 'RECIPE=1\n');
   await chmod(environmentFile, 0o600);
-  await requireProcess(['bun', 'install', '--ignore-scripts'], projectRoot, {
-    timeoutMs: 120_000,
-  });
-  await requireProcess(
-    ['bun', 'install', '--ignore-scripts', '--backend', 'copyfile'],
-    release,
-    {
-      timeoutMs: 180_000,
-    },
-  );
+  await Promise.all([
+    requireProcess(
+      ['bun', 'install', '--ignore-scripts', '--prefer-offline'],
+      projectRoot,
+      {
+        timeoutMs: 120_000,
+      },
+    ),
+    requireProcess(
+      ['bun', 'install', '--ignore-scripts', '--prefer-offline', '--backend', 'copyfile'],
+      release,
+      { timeoutMs: 180_000 },
+    ),
+  ]);
 
   const upstream = path.join(root, 'upstream.git');
   await git(projectRoot, 'init', '-b', 'main');

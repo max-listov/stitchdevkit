@@ -70,22 +70,18 @@ export async function acceptLauncher(
     path.join(artifactRoot, 'release-launcher-context.json'),
     path.join(root, 'context.json'),
   );
-  await writeArtifactChecksums(root, [
-    ...(await runtimeArtifactFiles(root)),
-    'context.json',
-  ]);
-  for (const file of [
-    ...(await runtimeArtifactFiles(root)),
-    'context.json',
-    'checksums.sha256',
-  ]) {
-    const handle = await open(path.join(root, file), 'r');
-    try {
-      await handle.sync();
-    } finally {
-      await handle.close();
-    }
-  }
+  const runtimeFiles = await runtimeArtifactFiles(root);
+  await writeArtifactChecksums(root, [...runtimeFiles, 'context.json']);
+  await Promise.all(
+    [...runtimeFiles, 'context.json', 'checksums.sha256'].map(async (file) => {
+      const handle = await open(path.join(root, file), 'r');
+      try {
+        await handle.sync();
+      } finally {
+        await handle.close();
+      }
+    }),
+  );
   await syncDirectory(path.dirname(root));
   const now = new Date().toISOString();
   await writeLauncherEvidence(root, {

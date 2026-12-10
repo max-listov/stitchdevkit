@@ -73,6 +73,7 @@ export const NATIVE_LANE_FILES: readonly string[] = [
   'packages/sdk/release/test/systemd-before-clock.test.ts',
   'packages/sdk/release/test/traffic-switch-node-install-native.test.ts',
   'packages/sdk/release/test/traffic-switch-handover.test.ts',
+  'packages/sdk/release/test/traffic-switch-handover-pause-native.test.ts',
   'packages/sdk/release/test/traffic-switch-unreadable-state.test.ts',
   'packages/sdk/release/test/traffic-switch-update-rollback.test.ts',
   'packages/sdk/release/test/a-release-under-load-moves-through-the-real-switch-native.test.ts',

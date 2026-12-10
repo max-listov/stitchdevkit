@@ -12,6 +12,7 @@ export function workloadJournalArguments(
     '-o',
     'cat',
     '--lines=80',
+    '--boot',
   ];
 }
 

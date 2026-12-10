@@ -17,6 +17,15 @@ import {
 } from './runner-command.ts';
 import { withRunnerNodeRunPlace } from './runner-run-place.ts';
 
+export const RELEASE_GATE_USAGE = [
+  'Usage: devkit release gate [--local] [--plan <json>] [--evidence-out <file>] [--exclude-gates <json>]',
+  '',
+  '  --local                 probe this machine for a retired-deployment handoff before running gates',
+  '  --plan <json>           execute only the gates selected by a component release plan',
+  '  --evidence-out <file>   run source-side gates and write transport gate evidence to <file>',
+  '  --exclude-gates <json>  exclude listed component gate ids (cannot combine with --plan or --evidence-out)',
+].join('\n');
+
 /**
  * `gate` of a project bound to its node: without `--local` the gates also ask that node whether a
  * retired deployment handed its data over, so the probe is aimed at the node the binding names.
@@ -42,12 +51,18 @@ export const runGate: RunnerCommand = (context) =>
 /**
  * `gate`: run the project's gates here, and write transport evidence when a deploy asked for it.
  *
- * It reads the repository half of the project only. The one question a gate may ask a node — the
- * retired-deployment handoff — arrives as a target the caller resolved; `--local` asks this
- * machine, and a gate with neither refuses instead of guessing a node.
+ * It reads the repository half of the project only and runs offline without a deployment binding.
+ * An explicit `retiredDeploymentHandoff` capability or `--local` probes for a retired-deployment
+ * handoff; omitting both runs repository gates directly without contacting any node.
  */
 export async function runRepositoryGate(context: RepositoryRunnerContext): Promise<void> {
   const { project, projectRoot, args } = context;
+  const write = context.capabilities.write ?? console.log;
+  const options = args.slice(1);
+  if (options.includes('--help') || options.includes('-h')) {
+    write(RELEASE_GATE_USAGE);
+    return;
+  }
   const runner = { project, projectRoot, ...runnerOfContext(context) };
   let plan: ComponentReleasePlan | null = null;
   let evidenceOut: string | undefined;
@@ -92,25 +107,25 @@ export async function runRepositoryGate(context: RepositoryRunnerContext): Promi
        */
       if (evidenceOut) await rm(path.resolve(evidenceOut), { force: true });
       const retiredDeploymentHandoff =
-        context.capabilities.retiredDeploymentHandoff ?? (local ? 'local' : null);
-      if (retiredDeploymentHandoff === null)
-        throw new Error(
-          'gate-node-unbound: a gate without --local asks the node of the deployment about a retired one, and this project is bound to no node here; run gate --local, or bind the environment first',
-        );
+        context.capabilities.retiredDeploymentHandoff ?? (local ? 'local' : undefined);
       const executeGates = () =>
         plan
           ? executeReleaseGates({
               project,
               projectRoot: resolvedRoot,
               plan,
-              retiredDeploymentHandoff,
+              ...(retiredDeploymentHandoff !== undefined
+                ? { retiredDeploymentHandoff }
+                : {}),
               ...(evidenceOut ? { executing: 'source' } : {}),
             })
           : executeEveryReleaseGate({
               project,
               projectRoot: resolvedRoot,
               excludedGates,
-              retiredDeploymentHandoff,
+              ...(retiredDeploymentHandoff !== undefined
+                ? { retiredDeploymentHandoff }
+                : {}),
               ...(evidenceOut ? { executing: 'source' } : {}),
             });
       const execution = await runLocalBuildResourceCheck(executeGates);

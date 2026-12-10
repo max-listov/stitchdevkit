@@ -1,3 +1,52 @@
+import { EPOCH_USAGE } from '../epochs/repo-cli.ts';
+import { RELEASE_GATE_USAGE } from '../runner/runner-gate.ts';
+import { deployUsage } from '../transports/schemas.ts';
+import { RELEASE_TERMINAL_RESULT_USAGE } from './terminal-result.ts';
+
+function hasHelpFlagBeforeSeparator(args: readonly string[]): boolean {
+  for (const token of args) {
+    if (token === '--') return false;
+    if (token === '--help' || token === '-h') return true;
+  }
+  return false;
+}
+
+/**
+ * Offline usage text for release subcommands whose execution otherwise touches node bindings or
+ * host state. Returns `null` for commands that already answer `--help` locally without node I/O.
+ */
+export function offlineReleaseSubcommandHelp(
+  command: string,
+  rest: readonly string[],
+): string | null {
+  if (!hasHelpFlagBeforeSeparator(rest)) return null;
+  if (command === 'deploy') {
+    if (rest[0] === 'result') return RELEASE_TERMINAL_RESULT_USAGE;
+    if (rest[0] === 'prepare') {
+      return 'Usage: deploy prepare [--component <id> ... | --force-full] [--local] [--out <file>]\nNames and publishes the committed candidate once `devkit verify --gate .` proved its commit. Capture only after this command, using its sha.';
+    }
+    if (rest[0] === 'deployment-install') {
+      return 'Usage: deploy deployment-install [--apply] [--json] [--sha <40-hex SHA>]\nPlan or apply a published deployment on a prepared empty node.';
+    }
+    return deployUsage();
+  }
+  if (command === 'epoch') return EPOCH_USAGE;
+  if (command === 'gate') return RELEASE_GATE_USAGE;
+  if (command === 'bundle') {
+    return 'Usage: devkit release bundle\n\nBuild the runner bundle the node executes.';
+  }
+  if (command === 'first-host') {
+    return 'Usage: devkit release first-host [--prepare] [--json]\n\nCheck (or prepare) node readiness before the first release.';
+  }
+  if (command === 'adopt') {
+    return 'Usage: devkit release adopt\n\nRead the installed package and declaration of a managed application; writes nothing.';
+  }
+  if (command === 'bind') {
+    return 'Usage: devkit bind <environment> --node <ssh-alias> [--json]\n\nBind an environment of this project to its target node on this machine.';
+  }
+  return null;
+}
+
 /** The operator's commands, one line each: what `runner.ts --help` and a bare `runner.ts` print. */
 export function releaseProjectUsage(program: string): string {
   return [

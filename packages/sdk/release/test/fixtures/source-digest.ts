@@ -166,12 +166,21 @@ async function computeSourceDigest(root: string): Promise<string> {
   }
   const hash = createHash('sha256');
   hash.update(`${Bun.version}\0${process.platform}\0${process.arch}\0`);
-  for (const file of [...files].sort()) {
-    /* The path is hashed too: moving a file changes the program. */
-    hash.update(path.relative(root, file));
-    hash.update('\0');
-    hash.update(await readFile(file));
-    hash.update('\0');
+  const sorted = [...files].sort();
+  const READ_BATCH_SIZE = 32;
+  for (let start = 0; start < sorted.length; start += READ_BATCH_SIZE) {
+    const batch = sorted.slice(start, start + READ_BATCH_SIZE);
+    const contents = await Promise.all(batch.map((file) => readFile(file)));
+    for (let index = 0; index < batch.length; index += 1) {
+      const file = batch[index];
+      const bytes = contents[index];
+      if (file === undefined || bytes === undefined) continue;
+      /* The path is hashed too: moving a file changes the program. */
+      hash.update(path.relative(root, file));
+      hash.update('\0');
+      hash.update(bytes);
+      hash.update('\0');
+    }
   }
   return hash.digest('hex').slice(0, 16);
 }

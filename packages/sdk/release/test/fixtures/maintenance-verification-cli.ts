@@ -27,7 +27,10 @@ const state = async () =>
     JSON.parse(await readFile(config.stateFile, 'utf8')),
   );
 const save = async (value: Awaited<ReturnType<typeof state>>) =>
-  writeFileAtomic(config.stateFile, JSON.stringify(value), { mode: 0o600 });
+  writeFileAtomic(config.stateFile, JSON.stringify(value), {
+    mode: 0o600,
+    durability: 'none',
+  });
 const event = async (name: string) => appendFile(config.eventsFile, `${name}\n`);
 const processName = config.process.name;
 let recoveryEnters = 0;
@@ -411,20 +414,22 @@ const project = boundReleaseProject({
   },
   processSupervisor: supervisor,
   commands: {
-    gates: { executable: 'bun', args: ['-e', 'void 0'] },
-    install: { executable: 'bun', args: ['-e', 'void 0'] },
-    build: { executable: 'bun', args: ['scripts/build.ts'] },
+    gates: { executable: 'true', args: [] },
+    install: { executable: 'true', args: [] },
+    build: { executable: 'sh', args: ['-c', 'printf built > build-output'] },
   },
   componentCommands: {
     gates: {
       'fixture-gate': {
-        executable: 'bun',
-        args: ['-e', 'void 0'],
+        executable: 'true',
+        args: [],
         phase: 'validate',
         dependsOn: [],
       },
     },
-    builds: { 'fixture-build': { executable: 'bun', args: ['scripts/build.ts'] } },
+    builds: {
+      'fixture-build': { executable: 'sh', args: ['-c', 'printf built > build-output'] },
+    },
   },
   hostRequirements: [
     {

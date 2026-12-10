@@ -48,7 +48,10 @@ describe('package portability', () => {
         },
       }),
     );
-    const install = await run(['bun', 'install', '--ignore-scripts'], consumer);
+    const install = await run(
+      ['bun', 'install', '--ignore-scripts', '--prefer-offline'],
+      consumer,
+    );
     if (install.exitCode !== 0) throw new Error(install.output);
     await mkdir(resolve(consumer, 'checkout/docs'), { recursive: true });
     await writeFile(resolve(consumer, 'checkout/index.ts'), 'export {};');
@@ -137,7 +140,7 @@ describe('package portability', () => {
       'async function run() { try { await work(); } catch {} }',
     );
 
-    const install = await run(['bun', 'install'], consumerDirectory);
+    const install = await run(['bun', 'install', '--prefer-offline'], consumerDirectory);
     expect(install.output).toBeTruthy();
     if (install.exitCode !== 0) throw new Error(install.output);
 

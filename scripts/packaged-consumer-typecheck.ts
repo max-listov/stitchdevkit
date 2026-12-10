@@ -133,9 +133,8 @@ export async function typecheckPackagedConsumer(root: string): Promise<void> {
       const outcome = await withCompilerSlot(() =>
         runFiniteCommand({
           argv: [
-            'bunx',
-            '--no-install',
-            'tsc',
+            process.execPath,
+            path.join(root, 'node_modules/typescript/bin/tsc'),
             '-p',
             configName,
             '--pretty',

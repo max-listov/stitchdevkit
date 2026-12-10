@@ -15,6 +15,7 @@ import {
   assertProductReleaseTreeReady,
   inspectProductRelease,
   readProductReleaseCandidate,
+  readProductReleaseSource,
 } from '../src/product/product-release-preflight.ts';
 import { inspectProductReleaseReadiness } from '../src/product/product-release-readiness.ts';
 import {
@@ -862,5 +863,41 @@ describe('the product name in the tree, before a commit exists', () => {
     expect(
       ReleaseContentDeclarationSchema.safeParse({ units: [historicalUnit] }).success,
     ).toBe(false);
+  });
+
+  test('refuses missing package.json release metadata with a coded actionable error instead of a raw Zod dump', async () => {
+    const f = await fixture();
+    await Bun.write(
+      path.join(f.repositoryRoot, 'package.json'),
+      JSON.stringify({ name: 'sample-app', version: '1.0.0' }),
+    );
+    await git(f.repositoryRoot, 'add', 'package.json');
+    await git(f.repositoryRoot, 'commit', '-m', 'test: package without release field');
+    const sha = await git(f.repositoryRoot, 'rev-parse', 'HEAD');
+
+    const treeError = await assertProductReleaseTreeReady({
+      root: f.repositoryRoot,
+      unit: f.unit,
+    }).then(
+      () => null,
+      (error: unknown) => error,
+    );
+    expect(treeError).toBeInstanceOf(Error);
+    expect(String(treeError)).toContain('product-manifest-release-missing');
+    expect(String(treeError)).toContain('package.json');
+    expect(String(treeError)).toContain('"release"');
+    expect(String(treeError)).not.toContain('"code": "invalid_type"');
+
+    const sourceError = await readProductReleaseSource({
+      repositoryRoot: f.repositoryRoot,
+      sha,
+      unit: f.unit,
+    }).then(
+      () => null,
+      (error: unknown) => error,
+    );
+    expect(sourceError).toBeInstanceOf(Error);
+    expect(String(sourceError)).toContain('product-manifest-release-missing');
+    expect(String(sourceError)).toContain('package.json');
   });
 });

@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { canonicalJson, fileSha256 } from 'stitchdevkit';
 import { DatabaseMaintenanceOperatorValidationSchema } from '../src/deployment/database-maintenance-recovery-contract.ts';
@@ -186,27 +186,32 @@ test('records a completed operator restoration without a late baseline or runtim
   }
 }, 40000);
 
-for (const fault of ['no-operator', 'operator-source', 'operator-drift', 'public']) {
-  test(`operator acknowledgement refuses ${fault} without restoring or closing the live runtime`, async () => {
-    const f = await restoredOperatorFixture();
-    try {
-      await writeFile(f.configFile, JSON.stringify({ ...f.config, fault }));
-      const before = canonicalJson(await state(f));
-      const refused = await f.recover();
-      expect(refused.code).toBe(1);
-      expect(refused.stderr.length).toBeGreaterThan(0);
-      expect(canonicalJson(await state(f))).toBe(before);
-      await f.assertSourcesUnchanged();
-    } finally {
-      await f.close();
-    }
-  }, 20000);
-}
-
-test('a wrong receipt digest, foreign failure and unapproved action cannot resolve the generation', async () => {
+test('operator acknowledgement refuses fault, tampering, and live-surface controls without mutating runtime state', async () => {
   const f = await restoredOperatorFixture();
   try {
+    const initialConfig = await readFile(f.configFile, 'utf8');
+    const initialReceipt = await readFile(f.file, 'utf8');
+    const initialState = await readFile(f.config.stateFile, 'utf8');
     const before = canonicalJson(await state(f));
+    const recoveryDir = path.join(
+      f.runtimeRoot,
+      'state/runtime/database-maintenance-recovery',
+    );
+
+    for (const fault of ['no-operator', 'operator-source', 'operator-drift', 'public']) {
+      try {
+        await writeFile(f.configFile, JSON.stringify({ ...f.config, fault }));
+        const refused = await f.recover();
+        expect(refused.code).toBe(1);
+        expect(refused.stderr.length).toBeGreaterThan(0);
+        expect(canonicalJson(await state(f))).toBe(before);
+        await f.assertSourcesUnchanged();
+      } finally {
+        await writeFile(f.configFile, initialConfig);
+        await rm(recoveryDir, { recursive: true, force: true });
+      }
+    }
+
     expect((await f.recover(false, 'f'.repeat(64))).stderr).toContain(
       'receipt digest differs',
     );
@@ -215,44 +220,56 @@ test('a wrong receipt digest, foreign failure and unapproved action cannot resol
         .stderr,
     ).toContain('canonical private receipt path');
     const otherAttemptId = crypto.randomUUID();
-    await writeFile(
-      path.join(path.dirname(f.archive), `${f.sha}-${otherAttemptId}.json`),
-      await readFile(f.archive),
+    const otherAttemptFile = path.join(
+      path.dirname(f.archive),
+      `${f.sha}-${otherAttemptId}.json`,
     );
-    const otherAttempt = await f.recover(false, f.digest, f.relativePath, otherAttemptId);
-    expect(otherAttempt.code).toBe(1);
-    expect(otherAttempt.stderr).toContain(
-      'original failed attempt does not identify this maintenance generation',
-    );
-    for (const patch of [
-      { failedSha: 'f'.repeat(40) },
-      { authorization: 'unapproved' },
-    ]) {
-      await writeFile(f.file, JSON.stringify({ ...f.receipt, ...patch }));
-      const refusal = await f.recover(false, await fileSha256(f.file));
-      expect(refusal.code).toBe(1);
+    try {
+      await writeFile(otherAttemptFile, await readFile(f.archive));
+      const otherAttempt = await f.recover(
+        false,
+        f.digest,
+        f.relativePath,
+        otherAttemptId,
+      );
+      expect(otherAttempt.code).toBe(1);
+      expect(otherAttempt.stderr).toContain(
+        'original failed attempt does not identify this maintenance generation',
+      );
+    } finally {
+      await rm(otherAttemptFile, { force: true });
     }
-    expect(canonicalJson(await state(f))).toBe(before);
-    await f.assertSourcesUnchanged();
-  } finally {
-    await f.close();
-  }
-}, 20000);
+    try {
+      for (const patch of [
+        { failedSha: 'f'.repeat(40) },
+        { authorization: 'unapproved' },
+      ]) {
+        await writeFile(f.file, JSON.stringify({ ...f.receipt, ...patch }));
+        const refusal = await f.recover(false, await fileSha256(f.file));
+        expect(refusal.code).toBe(1);
+      }
+      expect(canonicalJson(await state(f))).toBe(before);
+      await f.assertSourcesUnchanged();
+    } finally {
+      await writeFile(f.file, initialReceipt);
+      await rm(recoveryDir, { recursive: true, force: true });
+    }
 
-test('an active fence or stopped predecessor is not a completed external recovery', async () => {
-  const f = await restoredOperatorFixture();
-  try {
-    const before = await state(f);
-    for (const changed of [
-      { ...before, surface: 'active' },
-      { ...before, processes: { [f.config.process.name]: 'stopped' } },
-    ]) {
-      await writeFile(f.config.stateFile, JSON.stringify(changed));
-      expect((await f.recover()).code).toBe(1);
-      expect(canonicalJson(await state(f))).toBe(canonicalJson(changed));
+    const parsedBefore = await state(f);
+    try {
+      for (const changed of [
+        { ...parsedBefore, surface: 'active' },
+        { ...parsedBefore, processes: { [f.config.process.name]: 'stopped' } },
+      ]) {
+        await writeFile(f.config.stateFile, JSON.stringify(changed));
+        expect((await f.recover()).code).toBe(1);
+        expect(canonicalJson(await state(f))).toBe(canonicalJson(changed));
+      }
+      await f.assertSourcesUnchanged();
+    } finally {
+      await writeFile(f.config.stateFile, initialState);
     }
-    await f.assertSourcesUnchanged();
   } finally {
     await f.close();
   }
-}, 20000);
+}, 40000);

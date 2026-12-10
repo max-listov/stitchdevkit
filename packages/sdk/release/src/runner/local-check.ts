@@ -1,5 +1,6 @@
 import { lstat, mkdir, readlink, symlink } from 'node:fs/promises';
 import path from 'node:path';
+import { assertNoConsumerDevDeliveryForRelease } from '../../../src/consumer-dev-delivery.ts';
 import {
   acquireRunScratch,
   describeSweptRunScratch,
@@ -100,6 +101,7 @@ export async function runLocalReleaseCheck(input: {
    */
   buildFrame?: 'node';
 }): Promise<LocalCheckResult> {
+  await assertNoConsumerDevDeliveryForRelease(input.projectRoot);
   const localStateRoot =
     input.localStateRoot ?? path.join(localCheckCacheRoot(), input.project.id);
   const held = { ...input, localStateRoot };

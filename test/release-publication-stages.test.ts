@@ -1,10 +1,13 @@
 import { describe, expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
 import { mkdirSync, writeFileSync } from 'node:fs';
-import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { commandText, runFiniteCommand } from 'stitchdevkit';
+import type { ReleaseCommands } from 'stitchdevkit/release/library';
 import { NPM_VISIBILITY_TIMEOUT_MS } from '../packages/sdk/release/src/library/npm-registry-wait.ts';
 import { trafficSwitchReleaseArtifacts } from '../scripts/publication-guard.ts';
+import { HOST_DEVKIT_LOOKUP_SCRIPT, readNodeHold } from '../scripts/release/node-hold.ts';
 import { publishSignedArchive } from '../scripts/release/npm-publish.ts';
 import {
   assembleStage,
@@ -825,6 +828,13 @@ describe('the release checked from the outside, then made public', () => {
 });
 
 describe('this node takes the version it published', () => {
+  const HOST_DEVKIT = '/usr/local/bin/devkit';
+  const hostCommands = (answers: (argv: readonly string[]) => StageAnswer | undefined) =>
+    answeredCommands((argv) =>
+      startsWith(argv, 'sh', '-c', HOST_DEVKIT_LOOKUP_SCRIPT)
+        ? { stdout: HOST_DEVKIT }
+        : answers(argv),
+    );
   const status = (
     installedVersion: string | null,
     selfVerification: string,
@@ -859,19 +869,19 @@ describe('this node takes the version it published', () => {
   });
 
   test('the node updates and must then report the released version, self-verified', async () => {
-    const good = answeredCommands((argv) =>
-      startsWith(argv, 'devkit', 'status') ? status('1.0.1', 'verified') : undefined,
+    const good = hostCommands((argv) =>
+      startsWith(argv, HOST_DEVKIT, 'status') ? status('1.0.1', 'verified') : undefined,
     );
     await nodeUpdateStage(stageContext('/checkout', good.commands));
-    expect(good.asked.map((argv) => argv.join(' '))).toEqual([
-      'sh -c command -v devkit',
-      'devkit status --json',
-      'devkit update',
-      'devkit status --json',
+    expect(good.asked).toEqual([
+      ['sh', '-c', HOST_DEVKIT_LOOKUP_SCRIPT],
+      [HOST_DEVKIT, 'status', '--json'],
+      [HOST_DEVKIT, 'update'],
+      [HOST_DEVKIT, 'status', '--json'],
     ]);
     for (const reported of [status('1.0.0', 'verified'), status('1.0.1', 'failed')]) {
-      const lagging = answeredCommands((argv) =>
-        startsWith(argv, 'devkit', 'status') ? reported : undefined,
+      const lagging = hostCommands((argv) =>
+        startsWith(argv, HOST_DEVKIT, 'status') ? reported : undefined,
       );
       await expect(
         nodeUpdateStage(stageContext('/checkout', lagging.commands), {
@@ -879,9 +889,9 @@ describe('this node takes the version it published', () => {
         }),
       ).rejects.toThrow('release-node-update-unconfirmed');
     }
-    const refused = answeredCommands((argv) => {
-      if (startsWith(argv, 'devkit', 'update')) return { exitCode: 3 };
-      return startsWith(argv, 'devkit', 'status')
+    const refused = hostCommands((argv) => {
+      if (startsWith(argv, HOST_DEVKIT, 'update')) return { exitCode: 3 };
+      return startsWith(argv, HOST_DEVKIT, 'status')
         ? status('1.0.0', 'verified')
         : undefined;
     });
@@ -899,12 +909,12 @@ describe('this node takes the version it published', () => {
     /* Positive control: stale verified 1.0.0 on attempt 1, target 1.0.1 on attempt 2 after one wait. */
     let updates = 0;
     const waited: number[] = [];
-    const recovering = answeredCommands((argv) => {
-      if (startsWith(argv, 'devkit', 'update')) {
+    const recovering = hostCommands((argv) => {
+      if (startsWith(argv, HOST_DEVKIT, 'update')) {
         updates += 1;
         return { exitCode: 0 };
       }
-      if (!startsWith(argv, 'devkit', 'status')) return undefined;
+      if (!startsWith(argv, HOST_DEVKIT, 'status')) return undefined;
       return updates >= 2 ? status('1.0.1', 'verified') : status('1.0.0', 'verified');
     });
     const ctx = stageContext('/checkout', recovering.commands);
@@ -923,16 +933,16 @@ describe('this node takes the version it published', () => {
     let restoredCalls = 0;
     let updateAfterRestore = 0;
     const restoredWaits: number[] = [];
-    const restoring = answeredCommands((argv) => {
+    const restoring = hostCommands((argv) => {
       if (startsWith(argv, 'bun', 'run', 'dev:restore')) {
         restoredCalls += 1;
         return { exitCode: 0 };
       }
-      if (startsWith(argv, 'devkit', 'update')) {
+      if (startsWith(argv, HOST_DEVKIT, 'update')) {
         updateAfterRestore += 1;
         return { exitCode: 0 };
       }
-      if (!startsWith(argv, 'devkit', 'status')) return undefined;
+      if (!startsWith(argv, HOST_DEVKIT, 'status')) return undefined;
       if (restoredCalls === 0) return status('1.0.1-dev', 'verified', devBuild('1.0.1'));
       return updateAfterRestore >= 2
         ? status('1.0.1', 'verified')
@@ -951,8 +961,8 @@ describe('this node takes the version it published', () => {
 
     /* Exhausting all attempts waits maxAttempts - 1 times and refuses with release-node-update-unconfirmed. */
     const exhaustedWaits: number[] = [];
-    const exhausted = answeredCommands((argv) =>
-      startsWith(argv, 'devkit', 'status') ? status('1.0.0', 'verified') : undefined,
+    const exhausted = hostCommands((argv) =>
+      startsWith(argv, HOST_DEVKIT, 'status') ? status('1.0.0', 'verified') : undefined,
     );
     await expect(
       nodeUpdateStage(stageContext('/checkout', exhausted.commands), {
@@ -964,7 +974,7 @@ describe('this node takes the version it published', () => {
       }),
     ).rejects.toThrow('release-node-update-unconfirmed');
     expect(
-      exhausted.asked.filter((argv) => startsWith(argv, 'devkit', 'update')),
+      exhausted.asked.filter((argv) => startsWith(argv, HOST_DEVKIT, 'update')),
     ).toHaveLength(4);
     expect(exhaustedWaits).toEqual([1_000, 1_000, 1_000]);
 
@@ -994,12 +1004,12 @@ describe('this node takes the version it published', () => {
         }),
       };
       let sawUpdate = false;
-      const single = answeredCommands((argv) => {
-        if (startsWith(argv, 'devkit', 'update')) {
+      const single = hostCommands((argv) => {
+        if (startsWith(argv, HOST_DEVKIT, 'update')) {
           sawUpdate = true;
           return { exitCode: 0 };
         }
-        if (!startsWith(argv, 'devkit', 'status')) return undefined;
+        if (!startsWith(argv, HOST_DEVKIT, 'status')) return undefined;
         return sawUpdate ? payload : status('1.0.0', 'verified');
       });
       await expect(
@@ -1012,19 +1022,19 @@ describe('this node takes the version it published', () => {
         }),
       ).rejects.toThrow('release-node-update-unconfirmed');
       expect(
-        single.asked.filter((argv) => startsWith(argv, 'devkit', 'update')),
+        single.asked.filter((argv) => startsWith(argv, HOST_DEVKIT, 'update')),
       ).toHaveLength(1);
       expect(waitCalls).toBe(0);
     }
 
     /* Non-zero devkit update exit on a retry attempt stops immediately with release-node-update-failed. */
     let secondAttemptCalls = 0;
-    const secondFails = answeredCommands((argv) => {
-      if (startsWith(argv, 'devkit', 'update')) {
+    const secondFails = hostCommands((argv) => {
+      if (startsWith(argv, HOST_DEVKIT, 'update')) {
         secondAttemptCalls += 1;
         return { exitCode: secondAttemptCalls === 1 ? 0 : 7 };
       }
-      return startsWith(argv, 'devkit', 'status')
+      return startsWith(argv, HOST_DEVKIT, 'status')
         ? status('1.0.0', 'verified')
         : undefined;
     });
@@ -1047,7 +1057,7 @@ describe('this node takes the version it published', () => {
       { delayMs: Number.NaN },
       { delayMs: Number.POSITIVE_INFINITY },
     ]) {
-      const untouched = answeredCommands(() => undefined);
+      const untouched = hostCommands(() => undefined);
       await expect(
         nodeUpdateStage(stageContext('/checkout', untouched.commands), badPolicy),
       ).rejects.toThrow('release-node-update-invalid-retry');
@@ -1057,35 +1067,35 @@ describe('this node takes the version it published', () => {
 
   test('a working-tree build of the released version is restored to the signed release first', async () => {
     let restored = false;
-    const node = answeredCommands((argv) => {
+    const node = hostCommands((argv) => {
       if (startsWith(argv, 'bun', 'run', 'dev:restore')) restored = true;
-      if (!startsWith(argv, 'devkit', 'status')) return undefined;
+      if (!startsWith(argv, HOST_DEVKIT, 'status')) return undefined;
       return restored
         ? status('1.0.1', 'verified')
         : status('1.0.1-dev', 'verified', devBuild('1.0.1'));
     });
     const ctx = stageContext('/checkout', node.commands);
     await nodeUpdateStage(ctx);
-    expect(node.asked.map((argv) => argv.join(' '))).toEqual([
-      'sh -c command -v devkit',
-      'devkit status --json',
-      'bun run dev:restore --local --confirm',
-      'devkit update',
-      'devkit status --json',
+    expect(node.asked).toEqual([
+      ['sh', '-c', HOST_DEVKIT_LOOKUP_SCRIPT],
+      [HOST_DEVKIT, 'status', '--json'],
+      ['bun', 'run', 'dev:restore', '--local', '--confirm'],
+      [HOST_DEVKIT, 'update'],
+      [HOST_DEVKIT, 'status', '--json'],
     ]);
     expect(ctx.said[0]).toStartWith(
       'node-dev-build-superseded: this node runs dev build 20d8cf3f1141 of 1.0.1',
     );
-    const failing = answeredCommands((argv) => {
+    const failing = hostCommands((argv) => {
       if (startsWith(argv, 'bun', 'run', 'dev:restore')) return { exitCode: 4 };
-      return startsWith(argv, 'devkit', 'status')
+      return startsWith(argv, HOST_DEVKIT, 'status')
         ? status('1.0.1-dev', 'verified', devBuild('1.0.1'))
         : undefined;
     });
     await expect(
       nodeUpdateStage(stageContext('/checkout', failing.commands)),
     ).rejects.toThrow('release-node-dev-restore-failed');
-    expect(failing.asked.some((argv) => startsWith(argv, 'devkit', 'update'))).toBe(
+    expect(failing.asked.some((argv) => startsWith(argv, HOST_DEVKIT, 'update'))).toBe(
       false,
     );
   });
@@ -1109,21 +1119,21 @@ describe('this node takes the version it published', () => {
       ],
     ];
     for (const [held, line] of cases) {
-      const node = answeredCommands((argv) =>
-        startsWith(argv, 'devkit', 'status')
+      const node = hostCommands((argv) =>
+        startsWith(argv, HOST_DEVKIT, 'status')
           ? status('1.0.0', 'verified', held)
           : undefined,
       );
       await expect(
         nodeUpdateStage(stageContext('/checkout', node.commands)),
       ).rejects.toThrow(line);
-      expect(node.asked.map((argv) => argv.join(' '))).toEqual([
-        'sh -c command -v devkit',
-        'devkit status --json',
+      expect(node.asked).toEqual([
+        ['sh', '-c', HOST_DEVKIT_LOOKUP_SCRIPT],
+        [HOST_DEVKIT, 'status', '--json'],
       ]);
     }
-    const unreadable = answeredCommands((argv) =>
-      startsWith(argv, 'devkit', 'status')
+    const unreadable = hostCommands((argv) =>
+      startsWith(argv, HOST_DEVKIT, 'status')
         ? { exitCode: 1, stderr: 'state root unreadable' }
         : undefined,
     );
@@ -1132,6 +1142,105 @@ describe('this node takes the version it published', () => {
     ).rejects.toThrow(
       'node-hold-unreadable: devkit status --json exited 1: state root unreadable',
     );
+  });
+
+  test('ignores workspace node_modules/.bin/devkit and runs the host devkit binary', async () => {
+    const root = await tempRoot('node-hold-path-shadowing-');
+    const checkout = path.join(root, 'checkout');
+    const workspaceBin = path.join(checkout, 'node_modules/.bin');
+    const hostBin = path.join(root, 'host/bin');
+    const workspaceTrap = path.join(root, 'workspace-devkit-called');
+    const hostVersionFile = path.join(root, 'host-version.txt');
+    const hostLogFile = path.join(root, 'host-devkit.log');
+    await mkdir(workspaceBin, { recursive: true });
+    await mkdir(hostBin, { recursive: true });
+    await writeFile(hostVersionFile, '1.0.0\n');
+
+    const workspaceDevkit = path.join(workspaceBin, 'devkit');
+    await writeFile(
+      workspaceDevkit,
+      [
+        '#!/bin/sh',
+        `printf '%s\\n' "$*" >> ${JSON.stringify(workspaceTrap)}`,
+        'echo \'Invalid input: expected "host-apps-snapshot/v3"\' >&2',
+        'exit 1',
+        '',
+      ].join('\n'),
+    );
+    await chmod(workspaceDevkit, 0o755);
+
+    const hostDevkit = path.join(hostBin, 'devkit');
+    await writeFile(
+      hostDevkit,
+      [
+        '#!/bin/sh',
+        `printf '%s\\n' "$*" >> ${JSON.stringify(hostLogFile)}`,
+        'if [ "$1" = "update" ]; then',
+        `  printf '1.0.1\\n' > ${JSON.stringify(hostVersionFile)}`,
+        '  exit 0',
+        'fi',
+        'if [ "$1" = "status" ] && [ "$2" = "--json" ]; then',
+        `  ver="$(cat ${JSON.stringify(hostVersionFile)})"`,
+        '  printf \'{"installedVersion":"%s","selfVerification":"verified","hold":null,"devBuild":null}\\n\' "$ver"',
+        '  exit 0',
+        'fi',
+        'exit 2',
+        '',
+      ].join('\n'),
+    );
+    await chmod(hostDevkit, 0o755);
+
+    const commandsWithPath = (pathValue: string): ReleaseCommands => {
+      const exec = async (argv: readonly [string, ...string[]], timeoutMs = 15_000) => {
+        const outcome = await runFiniteCommand({
+          argv: [...argv],
+          cwd: checkout,
+          environment: { declared: { PATH: pathValue, HOME: root } },
+          descendants: 'terminate-after-leader',
+          output: { capture: { maxBytes: 1024 * 1024 } },
+          timeoutMs,
+        });
+        return {
+          exitCode: outcome.exitCode ?? 1,
+          stdout: commandText(outcome, 'stdout', { trim: true }),
+          stderr: commandText(outcome, 'stderr', { trim: true }),
+        };
+      };
+      return {
+        capture: (argv, options) => exec(argv, options?.timeoutMs),
+        terminal: async (argv) => (await exec(argv)).exitCode,
+      };
+    };
+
+    /* Workspace node_modules/.bin sits first on PATH (as under `bun run release`). */
+    const shadowedCommands = commandsWithPath(
+      [workspaceBin, hostBin, '/usr/bin', '/bin'].join(path.delimiter),
+    );
+    const hold = await readNodeHold(shadowedCommands);
+    expect(hold).toMatchObject({ hold: null, devBuild: null });
+    expect(await Bun.file(workspaceTrap).exists()).toBe(false);
+
+    const ctx = stageContext(checkout, shadowedCommands, '1.0.1');
+    await nodeUpdateStage(ctx);
+    expect(ctx.said.at(-1)).toContain('this node runs 1.0.1, self-verified');
+    expect((await readFile(hostVersionFile, 'utf8')).trim()).toBe('1.0.1');
+    expect(await Bun.file(workspaceTrap).exists()).toBe(false);
+    expect((await readFile(hostLogFile, 'utf8')).trim().split('\n')).toEqual([
+      'status --json',
+      'status --json',
+      'update',
+      'status --json',
+    ]);
+
+    /* Negative control: with only workspace node_modules/.bin/devkit on PATH, no host devkit exists. */
+    const workspaceOnlyCommands = commandsWithPath(
+      [workspaceBin, '/usr/bin', '/bin'].join(path.delimiter),
+    );
+    expect(await readNodeHold(workspaceOnlyCommands)).toBeNull();
+    const noHostCtx = stageContext(checkout, workspaceOnlyCommands, '1.0.1');
+    await nodeUpdateStage(noHostCtx);
+    expect(noHostCtx.said[0]).toContain('nothing to update');
+    expect(await Bun.file(workspaceTrap).exists()).toBe(false);
   });
 });
 

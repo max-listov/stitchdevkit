@@ -30,6 +30,17 @@ export function extractCliErrorCode(error: unknown): string {
   return match?.[1] ?? 'cli-error';
 }
 
+/** Nested subcommands exposed only under `devkit release <subcommand>`, never top-level `devkit <subcommand>`. */
+const NESTED_RELEASE_COMMANDS: ReadonlySet<string> = new Set([
+  'gate',
+  'epoch',
+  'bundle',
+  'adopt',
+  'first-host',
+  'desktop',
+  'release-run',
+]);
+
 /** Suggest a concrete next `devkit ...` command for a CLI error. */
 export function suggestNextCommand(command: string, error: unknown): string {
   const code = extractCliErrorCode(error);
@@ -80,6 +91,9 @@ export function suggestNextCommand(command: string, error: unknown): string {
       return 'devkit rollback';
     }
     return `devkit ${command} --help`;
+  }
+  if (NESTED_RELEASE_COMMANDS.has(command)) {
+    return `devkit release ${command} --help`;
   }
   return `devkit ${command} --help`;
 }

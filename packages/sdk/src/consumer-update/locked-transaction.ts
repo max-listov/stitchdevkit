@@ -230,7 +230,7 @@ export async function applyLockedConsumerUpdate(
       mutatedFiles.add(path.join(root, 'bun.lock'));
       await installDependencies([bunExecutable, 'install'], root, installTemporary);
       await installDependencies(
-        [bunExecutable, 'install', '--frozen-lockfile'],
+        [bunExecutable, 'install', '--frozen-lockfile', '--prefer-offline'],
         root,
         installTemporary,
       );
@@ -282,7 +282,7 @@ export async function applyLockedConsumerUpdate(
     for (const root of initialInstall ? [] : attemptedInstallRoots) {
       try {
         await installDependencies(
-          [bunExecutable, 'install', '--frozen-lockfile'],
+          [bunExecutable, 'install', '--frozen-lockfile', '--prefer-offline'],
           root,
           installTemporary,
         );

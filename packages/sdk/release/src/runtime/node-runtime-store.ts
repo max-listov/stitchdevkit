@@ -1,7 +1,8 @@
-import { createHash, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
 import { chmod, chown, open, realpath, rename, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
+import { createSha256Hasher } from '../../../src/canonical-json.ts';
 import { fileSha256 } from '../../../src/file-sha256.ts';
 import {
   ignoreMissing,
@@ -26,7 +27,7 @@ import { withNodeStateLock } from '../node/state-lock.ts';
 const NODE_RUNTIME_DIRECTORY_MODE = 0o755;
 const NODE_RUNTIME_BINARY_MODE = 0o755;
 const NODE_STATE_ROOT_TRAVERSE_MODE = 0o751;
-const COPY_BUFFER_BYTES = 256 * 1024;
+const COPY_BUFFER_BYTES = 4 * 1024 * 1024;
 const RUNTIME_VERSION_PATTERN = /^[A-Za-z0-9._-]+$/;
 const RUNTIME_ID_PATTERN = /^bun-([A-Za-z0-9._-]+)-([0-9a-f]{12})$/;
 
@@ -197,7 +198,7 @@ async function copyAndHashBinary(
       0o600,
     );
     try {
-      const hash = createHash('sha256');
+      const hash = createSha256Hasher();
       const buffer = Buffer.allocUnsafe(COPY_BUFFER_BYTES);
       let readOffset = 0;
       for (;;) {
@@ -224,7 +225,7 @@ async function copyAndHashBinary(
       await output.chmod(NODE_RUNTIME_BINARY_MODE);
       if (isRunningAsRoot()) await output.chown(0, 0);
       await output.sync();
-      return hash.digest('hex');
+      return hash.digestHex();
     } finally {
       await output.close();
     }

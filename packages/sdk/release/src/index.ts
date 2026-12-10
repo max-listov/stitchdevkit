@@ -156,7 +156,10 @@ export {
   type RuntimeRepository,
   RuntimeRepositorySchema,
 } from './contract/runtime-attribution.ts';
-export type { ProductionRuntimeTarget } from './contract/runtime-manifest.ts';
+export type {
+  DeclaredProductionRuntimeTarget,
+  ProductionRuntimeTarget,
+} from './contract/runtime-manifest.ts';
 export {
   type RuntimeOsIdentity,
   RuntimeOsIdentitySchema,
@@ -426,8 +429,14 @@ export {
   readCompatibleProcessStartTime,
   sameProcessStartTime,
 } from './process/process-binding.ts';
-export type { ProductReleaseDeclaration } from './product/product-release-contract.ts';
-export { ProductReleaseDeclarationSchema } from './product/product-release-contract.ts';
+export type {
+  ProductReleaseDeclaration,
+  RepositoryProductReleaseDeclaration,
+} from './product/product-release-contract.ts';
+export {
+  ProductReleaseDeclarationSchema,
+  RepositoryProductReleaseDeclarationSchema,
+} from './product/product-release-contract.ts';
 export {
   assertProductReleaseTag,
   inspectProductRelease,
@@ -518,7 +527,21 @@ export {
   type ReleaseLogArtifactSlice,
   ReleaseLogArtifactSliceSchema,
 } from './release/log-artifact-contract.ts';
-export { readReleasePlacements } from './release/passport-read.ts';
+export {
+  type LoopbackProxyHeaderOptions,
+  type LoopbackProxyHeaders,
+  loopbackProxyHeaders,
+} from './release/loopback-proxy-headers.ts';
+export {
+  type DeclaredPlacement,
+  type PassportSiteFilter,
+  type PassportSiteSource,
+  type PassportSiteTargetFilter,
+  passportSiteDomains,
+  readReleasePlacements,
+  requirePassportSiteDomain,
+  requirePassportSitePort,
+} from './release/passport-read.ts';
 export {
   ReleaseProbeFailure,
   type ReleaseProbeFailureKind,

@@ -1,5 +1,40 @@
 # Changelog
 
+## 0.311.0 — 2026-12-10
+
+Adds declaration defaults, passport domain and port helpers, expanded short app declarations, probe headers and consumer dogfooding fixes.
+
+### Added
+
+- Add `.passport.json` placement helpers and declaration types to `stitchdevkit/release`.
+  - Exports `passportSiteDomains`, `requirePassportSiteDomain`, `requirePassportSitePort`, `loopbackProxyHeaders`, `DeclaredPlacement`, `PassportSiteSource` and `DeclaredProductionRuntimeTarget`.
+  - Accepts both directory paths and statically imported `.passport.json` objects so standalone bundled release runners resolve sites without reading the remote working tree, excluding `www.<apex>` redirect aliases by default when the apex is placed on the same `(environment, target)`.
+- Expand short `defineApp` declarations and `devStandFromApp` for custom ports, external TLS and single-role bots ([managed-deployment.md](../../docs/architecture/managed-deployment.md), [dev-stands.md](../../docs/architecture/dev-stands.md)).
+  - Adds `portEnvironmentName` and `tls` on `bunApi`/`nextApp`, per-role `unit`, `env`, `exclusiveResource`, `health.timeoutMs` and `dev.port`, top-level `sshAgent`, `shutdown`, `releaseTransition`, `processActivation`, `stateExporter`, `resourceLimits`, `generate`, `telegramBot.readiness` and `gates.perRole`, preserves single-role identity (`roles: { [app.id]: ... }`), and resolves fixed DEV ports and custom port variables in `devStandFromApp`.
+- Add validated HTTP `headers` support (`HttpProbeHeadersSchema`) across boot probes, systemd managed units, `bunApiRole`/`nextAppRole`, `defineApp` and `devkit dev` readiness probes.
+- Add epoch probe context helpers and consumer working-tree dogfooding support ([dev-delivery.md](../../docs/architecture/dev-delivery.md)).
+  - Exports `readEpochProbeContext` and `EPOCH_*_ENV` constants on `stitchdevkit/release/epochs`, exports `RepositoryProductReleaseDeclarationSchema` from `stitchdevkit/release`, and enables fail-closed consumer working-tree dogfooding for `devkit doctor`, `devkit verify` and `devkit consumer-update --check`.
+
+### Changed
+
+- Default systemd `group` to `user` and declaration `operator.app` to `project.id` while keeping sealed runtime manifests strict.
+  - Applies `group ?? user` across `SystemdManagedBootBindingSchema`, `ManagedApplicationReleaseDeclarationSchema` and `SystemdScheduleBindingSchema`, and materializes `operator.app ?? project.id` in `ReleaseProjectSchema`, `RepositoryReleaseProjectSchema` and `createProductionRuntimeManifest`.
+- Harden consumer working-tree `dev:deliver` and `dev:restore` workflows ([dev-delivery.md](../../docs/architecture/dev-delivery.md)).
+  - Hides temporary `.devkit/dev-*` artifacts via a reversible fenced block in `.git/info/exclude`, installs nested standalone boundaries deepest-first before the consumer root, refuses delivering into an already-managed nested consumer, and preserves live `package.json` edits on `dev:restore`.
+- Allow `devkit release gate` and `devkit release <subcmd> --help` to run offline without host bindings, allow `devkit epoch due`/`init` without SSH probes, and exclude `www.<apex>` redirect aliases from `defineApp` HTTP availability targets.
+- Speed up file hashing, journal tail cursors, traffic-switch handovers and library package preparation.
+  - Uses `Bun.CryptoHasher` under Bun (with `node:crypto` fallback) in `fileSha256` and runtime store hashing, avoids a redundant second `journalctl` call on single-line tail reads without a cursor, reuses the self-checked staged binary on the first traffic-switch handover attempt, and batches library import scans and helper builds.
+
+### Fixed
+
+- Fix `runGc` ignoring `--node-profile-file` and `--node-state-root`, fix compiler-place profile cache misses across ephemeral snapshot directories via `DEVKIT_COMPILER_PROFILE_CWD` and `DEVKIT_COMPILER_PLACE_CACHE_DIR`, and cancel HTTP probe response bodies in DEV stand readiness checks.
+- Fix host `devkit update` cross-schema self-verification and `PATH` shadowing by delegating post-install verification to the updated binary outside `node_modules/.bin`.
+- Fix compiled multicall CLI `argv[0]` delegation (`doctor`, `quality`, `verify`, `consumer-update --check`), `devkit deps` usage hints and error formatting without classifying own errors by message text ([devkit-cli.md](../../docs/architecture/devkit-cli.md)).
+- Fix `devkit doctor` edge cases across monorepos and library repositories ([consumer-adoption.md](../../docs/architecture/consumer-adoption.md), [release-explain-and-migrations.md](../../docs/architecture/release-explain-and-migrations.md)).
+  - Skips `.release-artifacts` and catches `BoundedFileReadError` in PM2 migration scans, ignores nested templates when a library repository is not released by the DevKit engine, skips `stitchdevkit/release/library` declarations in app-migration hints, quotes non-identifier role keys in generated snippets, and updates doctor command wording to `devkit verify`/`devkit quality check`.
+- Fix monorepo imports, passport defaults, shipping paths and DEV stand observation edge cases.
+  - Fixes monorepo self-imports in `application-imports`, aligns `layout.documentationRoots` defaults, includes custom `migrate.schema` paths in `databaseInputs`, widens `getReleaseProcessBindingEnvironment` to `RepositoryReleaseProject` with `boot.wireServices`, filters deleted paths from `deriveShippingPaths`, prevents single-package `devkit dev` recursion, and preserves `Type=oneshot` DEV job units in `apps list`.
+
 ## 0.310.0 — 2026-12-09
 
 Consolidates DevKit into one systemd-first runner and CLI, removes PM2, adds short app declarations, built-in traffic switching and the node contract.

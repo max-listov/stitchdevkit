@@ -98,7 +98,6 @@ nativeUpdateTest(
     const facade = path.join(previewRoot, 'devkit');
     await cachedBuildBinary({
       sourceRoot: path.resolve(import.meta.dir, '../src'),
-      cacheRoot: path.join(node.root, 'compile-cache'),
     })(path.resolve(import.meta.dir, '../src/node/commands/multicall-cli.ts'), facade);
     const homeDirectory = path.join(node.root, 'home');
     await mkdir(homeDirectory);

@@ -5,8 +5,8 @@ import {
   copyFile,
   lstat,
   mkdir,
+  open,
   readdir,
-  readFile,
   realpath,
   rename,
   rm,
@@ -14,7 +14,6 @@ import {
   writeFile,
 } from 'node:fs/promises';
 import path from 'node:path';
-import { writeFileAtomic } from 'stitchkit/files';
 import { git } from '../../../../test/fixtures/git.ts';
 import {
   missingFrom,
@@ -31,6 +30,7 @@ import { fileSha256 } from '../../src/file-sha256.ts';
 import { hostAppsDoctor } from '../src/apps/command-contract.ts';
 import { buildSliceName } from '../src/build/build-resource-host.ts';
 import { assignDeploymentRoot } from '../src/deployment/roots.ts';
+import { parseProperties, scalarProperty } from '../src/foreign-text/systemctl.ts';
 import { createHostAppsOperator } from '../src/host-apps/operator.ts';
 import { nodeRuntimesDirectory } from '../src/runtime/node-runtime-store.ts';
 import { unitProperty } from './fixtures/real-systemd-release.ts';
@@ -65,6 +65,23 @@ async function mainProcessExe(unit: string): Promise<string> {
   const pid = Number(await unitProperty(unit, 'MainPID'));
   expect(pid).toBeGreaterThan(0);
   return realpath(`/proc/${pid}/exe`);
+}
+
+async function expectUnitRunningWith(
+  unit: string,
+  expectedLauncher: string,
+): Promise<void> {
+  const shown = await runProcess(
+    ['systemctl', 'show', '--property=ExecStart', '--property=MainPID', '--', unit],
+    '/',
+  );
+  if (shown.exitCode !== 0)
+    throw new Error(`systemctl show ${unit} failed: ${shown.stderr || shown.stdout}`);
+  const properties = parseProperties(shown.stdout);
+  expect(scalarProperty(properties, 'ExecStart') ?? '').toContain(expectedLauncher);
+  const pid = Number(scalarProperty(properties, 'MainPID'));
+  expect(pid).toBeGreaterThan(0);
+  expect(await realpath(`/proc/${pid}/exe`)).toBe(expectedLauncher);
 }
 
 async function createPeerDeploymentHoldingRuntime(input: {
@@ -112,18 +129,20 @@ nativeTest(
   async () => {
     const hostBinRoot = await roots('bun-161-host-bins-');
     const bun1Source = await realpath(process.execPath);
-    const bun1Sha256 = await fileSha256(bun1Source);
     const bun2Source = path.join(hostBinRoot, 'bun-second');
-    await copyFile(bun1Source, bun2Source);
-    await appendFile(bun2Source, Buffer.from('\0devkit-bun2-probe'));
-    await chmod(bun2Source, 0o755);
-    const bun2Sha256 = await fileSha256(bun2Source);
-    expect(bun2Sha256).not.toBe(bun1Sha256);
-
     const hostBunLink = path.join(hostBinRoot, 'bun');
-    await symlink(bun1Source, hostBunLink);
-
-    const host = await releasePathHost({ preset: true, nodeManagedLauncher: true });
+    const [bun1Sha256, bun2Sha256, host] = await Promise.all([
+      fileSha256(bun1Source),
+      (async () => {
+        await copyFile(bun1Source, bun2Source);
+        await appendFile(bun2Source, Buffer.from('\0devkit-bun2-probe'));
+        await chmod(bun2Source, 0o755);
+        return fileSha256(bun2Source);
+      })(),
+      releasePathHost({ preset: true, nodeManagedLauncher: true }),
+      symlink(bun1Source, hostBunLink),
+    ]);
+    expect(bun2Sha256).not.toBe(bun1Sha256);
     const unit = unitOf(host.config.probe);
     const runtimesDir = nodeRuntimesDirectory(host.config.nodeStateRoot);
     const bun1Id = `bun-${Bun.version}-${bun1Sha256.slice(0, 12)}`;
@@ -153,8 +172,7 @@ nativeTest(
       expect(bun1Stat.mode & 0o777).toBe(0o755);
       expect(bun1Stat.uid).toBe(0);
       expect(bun1Stat.gid).toBe(0);
-      expect(await unitProperty(unit, 'ExecStart')).toContain(bun1Installed);
-      expect(await mainProcessExe(unit)).toBe(bun1Installed);
+      await expectUnitRunningWith(unit, bun1Installed);
 
       const doctorAfterFirst = await hostAppsDoctor(
         createHostAppsOperator({ catalogFile }),
@@ -173,20 +191,17 @@ nativeTest(
 
       /* 2. Upgrade host Bun symlink to Bun 2: running release ExecStart and exe do NOT change, even after restart. */
       await swapSymlink(hostBunLink, bun2Source);
-      expect(await unitProperty(unit, 'ExecStart')).toContain(bun1Installed);
-      expect(await mainProcessExe(unit)).toBe(bun1Installed);
+      await expectUnitRunningWith(unit, bun1Installed);
       const restarted = await runProcess(['systemctl', 'restart', '--', unit], '/');
       expect(restarted.exitCode).toBe(0);
       await expectServing(host, first, 'first');
-      expect(await unitProperty(unit, 'ExecStart')).toContain(bun1Installed);
-      expect(await mainProcessExe(unit)).toBe(bun1Installed);
+      await expectUnitRunningWith(unit, bun1Installed);
 
       /* 3. Release v2 under Bun 2: ExecStart and exe switch to Bun 2; both Bun 1 & Bun 2 stay installed. */
       const second = await publish(host, 'second');
       await release(host, '077', 'update', second, { bunExecutable: hostBunLink });
       await expectServing(host, second, 'second');
-      expect(await unitProperty(unit, 'ExecStart')).toContain(bun2Installed);
-      expect(await mainProcessExe(unit)).toBe(bun2Installed);
+      await expectUnitRunningWith(unit, bun2Installed);
       expect((await readdir(runtimesDir)).sort()).toEqual([bun1Id, bun2Id].sort());
 
       /* 4. Rollback to v1 while running under host Bun 2: restores Bun 1 in ExecStart and /proc/<pid>/exe. */
@@ -195,48 +210,54 @@ nativeTest(
         bunExecutable: hostBunLink,
       });
       await expectServing(host, first, 'first');
-      expect(await unitProperty(unit, 'ExecStart')).toContain(bun1Installed);
-      expect(await mainProcessExe(unit)).toBe(bun1Installed);
+      await expectUnitRunningWith(unit, bun1Installed);
 
       /* 5. Negative control: tampering bun2 refuses rollback by name before touching the running unit, and degrades doctor. */
       const servingInvocation = await unitProperty(unit, 'InvocationID');
-      const originalBun2 = await readFile(bun2Installed);
-      const tamperedBun2 = Buffer.from(originalBun2);
-      tamperedBun2[tamperedBun2.length - 1] =
-        (tamperedBun2[tamperedBun2.length - 1] ?? 0) ^ 0xff;
-      await writeFileAtomic(bun2Installed, tamperedBun2, {
-        mode: 0o755,
-        durability: 'none',
-      });
-      const tamperFailure = await release(host, '077', 'rollback', second, {
-        expectedCurrent: first,
-        bunExecutable: hostBunLink,
-      }).then(
-        () => null,
-        (error: unknown) => (error instanceof Error ? error.message : String(error)),
-      );
-      expect(tamperFailure).toContain('runtime-generation-launcher-digest-mismatch');
-      expect(await unitProperty(unit, 'InvocationID')).toBe(servingInvocation);
-      expect(await mainProcessExe(unit)).toBe(bun1Installed);
-
-      const doctorTampered = await hostAppsDoctor(
-        createHostAppsOperator({ catalogFile }),
-        doctorOptions,
-      );
-      expect(doctorTampered.status).toBe('degraded');
-      if (doctorTampered.nodeRuntimes.status === 'ok') {
-        expect(
-          doctorTampered.nodeRuntimes.runtimes.find((entry) => entry.id === bun2Id)
-            ?.integrity,
-        ).toBe('digest-mismatch');
+      const originalLastByte = Buffer.alloc(1);
+      let lastOffset = 0;
+      const tamper = await open(bun2Installed, 'r+');
+      try {
+        lastOffset = (await tamper.stat()).size - 1;
+        await tamper.read(originalLastByte, 0, 1, lastOffset);
+        const flipped = Buffer.from([(originalLastByte[0] ?? 0) ^ 0xff]);
+        await tamper.write(flipped, 0, 1, lastOffset);
+      } finally {
+        await tamper.close();
       }
-      await writeFileAtomic(bun2Installed, originalBun2, {
-        mode: 0o755,
-        durability: 'none',
-      });
-      await chmod(bun2Installed, 0o755);
+      try {
+        const tamperFailure = await release(host, '077', 'rollback', second, {
+          expectedCurrent: first,
+          bunExecutable: hostBunLink,
+        }).then(
+          () => null,
+          (error: unknown) => (error instanceof Error ? error.message : String(error)),
+        );
+        expect(tamperFailure).toContain('runtime-generation-launcher-digest-mismatch');
+        expect(await unitProperty(unit, 'InvocationID')).toBe(servingInvocation);
+        expect(await mainProcessExe(unit)).toBe(bun1Installed);
 
-      /* 6. Cross-deployment GC safety: peer deployment holding bun1 keeps bun1 alive after app1 ages out v1. */
+        const doctorTampered = await hostAppsDoctor(
+          createHostAppsOperator({ catalogFile }),
+          doctorOptions,
+        );
+        expect(doctorTampered.status).toBe('degraded');
+        if (doctorTampered.nodeRuntimes.status === 'ok') {
+          expect(
+            doctorTampered.nodeRuntimes.runtimes.find((entry) => entry.id === bun2Id)
+              ?.integrity,
+          ).toBe('digest-mismatch');
+        }
+      } finally {
+        const restore = await open(bun2Installed, 'r+');
+        try {
+          await restore.write(originalLastByte, 0, 1, lastOffset);
+        } finally {
+          await restore.close();
+        }
+      }
+
+      /* 6. Cross-deployment GC safety: restored bun2 rolls back cleanly, and peer holding bun1 keeps bun1 alive after app1 ages out v1. */
       const peerRoot = path.join(host.root, 'peer-app');
       const peer = await createPeerDeploymentHoldingRuntime({
         nodeStateRoot: host.config.nodeStateRoot,
@@ -244,19 +265,20 @@ nativeTest(
         launcher: bun1Installed,
         launcherSha256: bun1Sha256,
       });
+      await release(host, '077', 'rollback', second, {
+        expectedCurrent: first,
+        bunExecutable: hostBunLink,
+      });
+      await expectServing(host, second, 'second');
+      await expectUnitRunningWith(unit, bun2Installed);
       const third = await publish(host, 'third');
       await release(host, '077', 'update', third, { bunExecutable: hostBunLink });
       await expectServing(host, third, 'third');
-      const fourth = await publish(host, 'fourth');
-      await release(host, '077', 'update', fourth, { bunExecutable: hostBunLink });
-      await expectServing(host, fourth, 'fourth');
       expect((await readdir(runtimesDir)).sort()).toEqual([bun1Id, bun2Id].sort());
 
       /* 7. Once peer drops its retained release, cleanup deletes unused bun1 and keeps used bun2. */
       await rm(peer.releaseDir, { recursive: true, force: true });
-      const fifth = await publish(host, 'fifth');
-      await release(host, '077', 'update', fifth, { bunExecutable: hostBunLink });
-      await expectServing(host, fifth, 'fifth');
+      await release(host, '077', 'gc', third, { bunExecutable: hostBunLink });
       expect(await readdir(runtimesDir)).toEqual([bun2Id]);
       expect(await mainProcessExe(unit)).toBe(bun2Installed);
 

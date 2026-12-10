@@ -1,5 +1,6 @@
 import path from 'node:path';
 import { RELEASE_STATE_ROOT_ENV } from '../../../src/application-state-root.ts';
+import { systemdWireServiceSocketPath } from '../node/service/systemd-wire-services.ts';
 import { wireServiceSocketPath } from '../node/service/wire-service-socket.ts';
 import type { ReleaseCommand } from './command-schema.ts';
 import {
@@ -10,6 +11,7 @@ import {
 import type { ReleaseProject, RepositoryReleaseProject } from './project.ts';
 import { CANONICAL_RELEASE_ENV_NAMES } from './release-environment-prefix.ts';
 import { resolveProcessWireServices } from './wire-kit.ts';
+import type { WireService } from './wire-service-contract.ts';
 
 export const RELEASE_SHA_ENV = CANONICAL_RELEASE_ENV_NAMES.sha;
 export const RELEASE_ROOT_ENV = CANONICAL_RELEASE_ENV_NAMES.root;
@@ -60,10 +62,13 @@ export interface ReleaseBinding {
  */
 export type PrivateRuntimeEnvironment = Readonly<Record<string, string>>;
 
+/** Either the repository half or a node-bound release project accepted by environment builders. */
+type ReleaseEnvironmentProject = RepositoryReleaseProject | ReleaseProject;
+
 /** Resolve the runtime target / role id owning `processName` within `project`, if known. */
 export function resolveProcessTargetId(
   project: Pick<
-    ReleaseProject,
+    RepositoryReleaseProject,
     'managedApplicationRuntime' | 'runtimeManifest' | 'processSupervisor'
   >,
   processName: string,
@@ -88,7 +93,7 @@ export function resolveProcessTargetId(
 
 /** Whether `project.environmentNames.ports` carries scoped keys (`<target>:<variable>`) for `variable`. */
 function hasScopedPortKeyForVariable(
-  project: Pick<ReleaseProject, 'environmentNames'>,
+  project: Pick<RepositoryReleaseProject, 'environmentNames'>,
   variable: string,
 ): boolean {
   return (project.environmentNames?.ports ?? []).some(
@@ -106,7 +111,7 @@ function hasScopedPortKeyForVariable(
  */
 export function resolveIssuedPortForProcess(
   project: Pick<
-    ReleaseProject,
+    RepositoryReleaseProject,
     | 'environmentNames'
     | 'managedApplicationRuntime'
     | 'runtimeManifest'
@@ -127,7 +132,7 @@ export function resolveIssuedPortForProcess(
 }
 
 export function getReleaseEnvironment(
-  project: RepositoryReleaseProject,
+  project: ReleaseEnvironmentProject,
   input: ReleaseBinding,
 ): Record<string, string> {
   const environment: Record<string, string> = {
@@ -184,7 +189,7 @@ export function getReleaseEnvironment(
 }
 
 export function getReleaseProcessEnvironment(
-  project: ReleaseProject,
+  project: ReleaseEnvironmentProject,
   input: ReleaseBinding,
 ): Record<string, string> {
   const environment = getReleaseEnvironment(project, input);
@@ -197,18 +202,49 @@ export function getReleaseProcessEnvironment(
   return environment;
 }
 
-/** The services a process serves, with each kit resolved from the release it runs. */
-function processWireServices(
-  releaseProcess: ReleaseProject['processes'][number],
+/** The services a process serves (both process-level and systemd managed boot bindings), paired with each canonical socket path. */
+function processWireServiceBindings(
+  project: ReleaseEnvironmentProject,
+  releaseProcess: ReleaseEnvironmentProject['processes'][number],
   input: ReleaseBinding,
-) {
-  return resolveProcessWireServices({ releaseRoot: input.releaseRoot }, releaseProcess);
+): Array<{ service: WireService; socketPath: string }> {
+  const entries: Array<{ service: WireService; socketPath: string }> = [];
+  for (const service of resolveProcessWireServices(
+    { releaseRoot: input.releaseRoot },
+    releaseProcess,
+  )) {
+    entries.push({
+      service,
+      socketPath: wireServiceSocketPath({
+        ...input,
+        process: releaseProcess.name,
+        service,
+      }),
+    });
+  }
+  if (project.processSupervisor.runtimeBindings?.kind === 'systemd') {
+    const binding =
+      project.processSupervisor.runtimeBindings.processes[releaseProcess.name];
+    const bootServices = binding?.boot?.wireServices;
+    if (binding && bootServices && bootServices.length > 0) {
+      for (const service of resolveProcessWireServices(
+        { releaseRoot: input.releaseRoot },
+        { ...releaseProcess, wireServices: bootServices },
+      )) {
+        entries.push({
+          service,
+          socketPath: systemdWireServiceSocketPath({ unit: binding.unit, service }),
+        });
+      }
+    }
+  }
+  return entries;
 }
 
 /** Every name a process binding may carry: the engine's own, the process's declared ones and the project's issued ones. */
 function bindingEnvironmentNames(
-  project: ReleaseProject,
-  releaseProcess: ReleaseProject['processes'][number],
+  project: ReleaseEnvironmentProject,
+  releaseProcess: ReleaseEnvironmentProject['processes'][number],
   input: ReleaseBinding,
 ): Set<string> {
   return new Set<string>([
@@ -217,15 +253,15 @@ function bindingEnvironmentNames(
     ...Object.keys(releaseProcess.statePathsEnv),
     ...releaseProcess.portEnv,
     ...Object.keys(releaseProcess.environment ?? {}),
-    ...processWireServices(releaseProcess, input).map(
-      (service) => service.socketEnvironment,
+    ...processWireServiceBindings(project, releaseProcess, input).map(
+      ({ service }) => service.socketEnvironment,
     ),
     ...(project.environmentNames?.database ?? []),
   ]);
 }
 
 export function getReleaseProcessBindingEnvironment(
-  project: ReleaseProject,
+  project: ReleaseEnvironmentProject,
   processName: string,
   input: ReleaseBinding,
 ): Record<string, string> {
@@ -233,6 +269,7 @@ export function getReleaseProcessBindingEnvironment(
     (candidate) => candidate.name === processName,
   );
   if (!releaseProcess) throw new Error(`Unknown release process: ${processName}`);
+  const wireBindings = processWireServiceBindings(project, releaseProcess, input);
   const names = bindingEnvironmentNames(project, releaseProcess, input);
   const processPorts: Record<string, string> = {};
   for (const name of releaseProcess.portEnv) {
@@ -254,16 +291,16 @@ export function getReleaseProcessBindingEnvironment(
     ...processPorts,
     ...releaseProcess.environment,
     ...Object.fromEntries(
-      processWireServices(releaseProcess, input).map((service) => [
+      wireBindings.map(({ service, socketPath }) => [
         service.socketEnvironment,
-        wireServiceSocketPath({ ...input, process: processName, service }),
+        socketPath,
       ]),
     ),
   };
 }
 
 export function assertReleaseProcessBindingEnvironment(
-  project: ReleaseProject,
+  project: ReleaseEnvironmentProject,
   processName: string,
   input: ReleaseBinding,
   environment: Readonly<Record<string, string>>,
@@ -273,11 +310,12 @@ export function assertReleaseProcessBindingEnvironment(
   );
   if (!releaseProcess) throw new Error(`Unknown release process: ${processName}`);
   const allowed = bindingEnvironmentNames(project, releaseProcess, input);
-  for (const service of processWireServices(releaseProcess, input)) {
-    if (
-      environment[service.socketEnvironment] !==
-      wireServiceSocketPath({ ...input, process: processName, service })
-    )
+  for (const { service, socketPath } of processWireServiceBindings(
+    project,
+    releaseProcess,
+    input,
+  )) {
+    if (environment[service.socketEnvironment] !== socketPath)
       throw new Error(
         `Wire service socket environment differs: ${service.socketEnvironment}`,
       );
@@ -365,7 +403,7 @@ export function assertReleaseProcessBindingEnvironment(
 }
 
 export function captureReleaseProcessBindingEnvironment(
-  project: ReleaseProject,
+  project: ReleaseEnvironmentProject,
   processName: string,
   input: ReleaseBinding,
   observed: Readonly<Record<string, unknown>>,

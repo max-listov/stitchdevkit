@@ -1,4 +1,4 @@
-import { expect } from 'bun:test';
+import { beforeAll, expect } from 'bun:test';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { git } from '../../../../test/fixtures/git.ts';
@@ -22,9 +22,11 @@ import {
 import { unitProperty } from './fixtures/real-systemd-release.ts';
 import { unitOf } from './fixtures/real-systemd-release-run.ts';
 import {
+  bundledRealSystemdReleaseRun,
   expectServing,
   health,
   publish,
+  publisherTemplate,
   type ReleasePathHost,
   release,
   releasePathHost,
@@ -90,7 +92,18 @@ const nativeTest = testRequiring(
   ),
 );
 
-const roots = temporaryRoots();
+const roots = temporaryRoots({ lifetime: 'file' });
+let olderRoot = '';
+let olderRunner = '';
+
+beforeAll(async () => {
+  olderRoot = await roots('older-devkit-');
+  [olderRunner] = await Promise.all([
+    olderDevkitRunner(olderRoot),
+    bundledRealSystemdReleaseRun(),
+    publisherTemplate(),
+  ]);
+}, 300_000);
 
 /*
  * The older DevKit's releases run here as root: a unit without root could not reach its code in a
@@ -114,74 +127,75 @@ async function installedUnit(host: ReleasePathHost): Promise<string> {
   );
 }
 
+async function proveOlderReleaseRolledBackByCurrent(): Promise<void> {
+  const host = await releasePathHost();
+  const unit = unitOf(host.config.probe);
+  await adoptProbeUnits([unit]);
+  try {
+    const first = await git(host.publisherRoot, 'rev-parse', 'HEAD');
+    await release(host, '022', 'bootstrap', first, { ...AS_ROOT, runner: olderRunner });
+    expect((await health(host)).greeting).toBe('first');
+    const second = await publish(host, 'second');
+    await release(host, '022', 'update', second, { ...AS_ROOT, runner: olderRunner });
+    expect((await health(host)).greeting).toBe('second');
+    /* The older renderer wrote no backoff: these are units this DevKit would not write. */
+    const prepared = await recordedUnit(host, first);
+    expect(prepared).not.toContain('RestartSteps=');
+
+    await release(host, '022', 'rollback', first, {
+      ...AS_ROOT,
+      expectedCurrent: second,
+    });
+    expect(await health(host)).toMatchObject({ greeting: 'first', release: first });
+    expect(await installedUnit(host)).toBe(prepared);
+    expect(await unitProperty(unit, 'RestartSteps')).toBe('0');
+
+    /* The next release this DevKit prepares runs with what it renders. */
+    const third = await publish(host, 'third');
+    await release(host, '022', 'update', third, AS_ROOT);
+    expect(await health(host)).toMatchObject({ greeting: 'third', release: third });
+    expect(await installedUnit(host)).toContain('RestartSteps=5');
+  } finally {
+    await removeProbeUnits([unit]);
+  }
+}
+
+async function proveCurrentReleaseRefusedByOlder(): Promise<void> {
+  const host = await releasePathHost();
+  const unit = unitOf(host.config.probe);
+  await adoptProbeUnits([unit]);
+  try {
+    const first = await git(host.publisherRoot, 'rev-parse', 'HEAD');
+    await release(host, '022', 'bootstrap', first);
+    const second = await publish(host, 'second');
+    await release(host, '022', 'update', second);
+    await expectServing(host, second, 'second');
+    const serving = await unitProperty(unit, 'InvocationID');
+
+    const refusal = await release(host, '022', 'rollback', first, {
+      expectedCurrent: second,
+      runner: olderRunner,
+    }).then(
+      () => null,
+      (error: unknown) => (error instanceof Error ? error.message : String(error)),
+    );
+    expect(refusal).toContain(
+      'Production runtime manifest differs from the exact release declaration',
+    );
+    await expectServing(host, second, 'second');
+    expect(await unitProperty(unit, 'InvocationID')).toBe(serving);
+  } finally {
+    await removeProbeUnits([unit]);
+  }
+}
+
 nativeTest(
-  `a release prepared by DevKit ${OLDER_DEVKIT_VERSION} is rolled back to and run with the units it recorded`,
+  `a release prepared by DevKit ${OLDER_DEVKIT_VERSION} rolls back with its recorded units, and a release this DevKit prepared is refused by DevKit ${OLDER_DEVKIT_VERSION} before anything moves`,
   async () => {
-    const older = await olderDevkitRunner(await roots('older-devkit-'));
-    const host = await releasePathHost();
-    const unit = unitOf(host.config.probe);
-    await adoptProbeUnits([unit]);
-    try {
-      const first = await git(host.publisherRoot, 'rev-parse', 'HEAD');
-      await release(host, '022', 'bootstrap', first, { ...AS_ROOT, runner: older });
-      expect((await health(host)).greeting).toBe('first');
-      const second = await publish(host, 'second');
-      await release(host, '022', 'update', second, { ...AS_ROOT, runner: older });
-      expect((await health(host)).greeting).toBe('second');
-      /* The older renderer wrote no backoff: these are units this DevKit would not write. */
-      const prepared = await recordedUnit(host, first);
-      expect(prepared).not.toContain('RestartSteps=');
-
-      await release(host, '022', 'rollback', first, {
-        ...AS_ROOT,
-        expectedCurrent: second,
-      });
-      expect(await health(host)).toMatchObject({ greeting: 'first', release: first });
-      expect(await installedUnit(host)).toBe(prepared);
-      expect(await unitProperty(unit, 'RestartSteps')).toBe('0');
-
-      /* The next release this DevKit prepares runs with what it renders. */
-      const third = await publish(host, 'third');
-      await release(host, '022', 'update', third, AS_ROOT);
-      expect(await health(host)).toMatchObject({ greeting: 'third', release: third });
-      expect(await installedUnit(host)).toContain('RestartSteps=5');
-    } finally {
-      await removeProbeUnits([unit]);
-    }
-  },
-  900_000,
-);
-
-nativeTest(
-  `a release this DevKit prepared is refused by DevKit ${OLDER_DEVKIT_VERSION} before anything moves`,
-  async () => {
-    const older = await olderDevkitRunner(await roots('older-devkit-'));
-    const host = await releasePathHost();
-    const unit = unitOf(host.config.probe);
-    await adoptProbeUnits([unit]);
-    try {
-      const first = await git(host.publisherRoot, 'rev-parse', 'HEAD');
-      await release(host, '022', 'bootstrap', first);
-      const second = await publish(host, 'second');
-      await release(host, '022', 'update', second);
-      await expectServing(host, second, 'second');
-      const serving = await unitProperty(unit, 'InvocationID');
-
-      const refusal = await release(host, '022', 'rollback', first, {
-        expectedCurrent: second,
-        runner: older,
-      }).then(
-        () => null,
-        (error: unknown) => (error instanceof Error ? error.message : String(error)),
-      );
-      expect(refusal).toContain(
-        'Production runtime manifest differs from the exact release declaration',
-      );
-      await expectServing(host, second, 'second');
-      expect(await unitProperty(unit, 'InvocationID')).toBe(serving);
-    } finally {
-      await removeProbeUnits([unit]);
-    }
+    await Promise.all([
+      proveOlderReleaseRolledBackByCurrent(),
+      proveCurrentReleaseRefusedByOlder(),
+    ]);
   },
   900_000,
 );
@@ -189,8 +203,6 @@ nativeTest(
 nativeTest(
   `DevKit ${OLDER_DEVKIT_VERSION} reads the v2 snapshot this node answers it, and not the v3 one`,
   async () => {
-    const root = await roots('older-devkit-');
-    await olderDevkitRunner(root);
     const answered = snapshotResponseForReader(
       {
         schema: 'resident-node-read-response/v1',
@@ -208,11 +220,11 @@ nativeTest(
           [
             'bun',
             '-e',
-            `import { HostAppsSnapshotSchema } from ${JSON.stringify(path.join(root, 'node_modules/stitchdevkit/release/src/host-apps/contract.js'))};
+            `import { HostAppsSnapshotSchema } from ${JSON.stringify(path.join(olderRoot, 'node_modules/stitchdevkit/release/src/host-apps/contract.js'))};
 const parsed = HostAppsSnapshotSchema.safeParse(JSON.parse(await Bun.stdin.text()));
 console.log(parsed.success ? 'parsed ' + parsed.data.rows[0].state : 'refused');`,
           ],
-          root,
+          olderRoot,
           { stdin: new TextEncoder().encode(JSON.stringify(value)) },
         )
       ).stdout;

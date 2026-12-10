@@ -1,3 +1,4 @@
+import { assertNoConsumerDevDeliveryForRelease } from '../../../src/consumer-dev-delivery.ts';
 import { acquireRunScratch } from '../../../src/index.ts';
 import { inspectNextjsRuntimePolicy } from '../../../src/nextjs-runtime-policy.ts';
 import { inspectAvailabilityMeasurementPolicy } from '../../../src/release-availability-policy.ts';
@@ -40,6 +41,7 @@ export async function runPreDeployChecks(
   },
   announce: (line: string) => void = (line) => console.log(line),
 ): Promise<void> {
+  await assertNoConsumerDevDeliveryForRelease(config.projectRoot);
   announce(
     '→ engine check scope: validates the project, passport and runner; single-command deploy additionally requires a validated componentGraph before publication',
   );

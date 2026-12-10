@@ -84,6 +84,7 @@ export interface DevStandHostDriver {
   probeHttp: (
     url: string,
     timeoutMs: number,
+    headers?: Readonly<Record<string, string>>,
   ) => Promise<{ ok: boolean; status: number | null }>;
   readMemoryPauses: () => Promise<NodeMemoryPauseSnapshot>;
   /** The TCP ports the processes of a unit's control group listen on. */
@@ -257,10 +258,11 @@ export function createDefaultDevStandHostDriver(
     listeningPorts: overrides.listeningPorts ?? readControlGroupListeningPorts,
     probeHttp:
       overrides.probeHttp ??
-      (async (url, timeoutMs) => {
+      (async (url, timeoutMs, headers) => {
         try {
           const response = await fetch(url, {
             method: 'GET',
+            ...(headers !== undefined ? { headers } : {}),
             redirect: 'manual',
             signal: AbortSignal.timeout(timeoutMs),
           });

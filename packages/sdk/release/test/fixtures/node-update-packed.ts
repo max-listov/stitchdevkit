@@ -1,13 +1,13 @@
 import { copyFile, mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import {
-  buildPackageArtifact,
   createSuiteManifest,
   DEVKIT_PACKAGE_NAME,
   type DevKitPackageName,
   fileSha256,
   stageReleaseOrigin,
 } from 'stitchdevkit';
+import { packSdkArtifact } from '../../../../../test/fixtures/pack-sdk-artifact.ts';
 import { verifyReviewTreePackageArtifact } from '../../../src/package-artifact.ts';
 import { devkitPackageRoot } from '../../../src/package-root.ts';
 import { publishReleaseOriginVersion } from '../../../src/release-origin-publish.ts';
@@ -24,11 +24,7 @@ export async function offerPackedNodeUpdate(
   const fixtureSourceSha = 'f'.repeat(40);
   const packages = [];
   const name: DevKitPackageName = DEVKIT_PACKAGE_NAME;
-  const artifact = await buildPackageArtifact({
-    packageRoot: devkitPackageRoot,
-    outputRoot: suiteRoot,
-    provenance: 'review-tree',
-  });
+  const artifact = await packSdkArtifact(devkitPackageRoot, suiteRoot);
   const reviewed = await verifyReviewTreePackageArtifact(artifact.manifestPath);
   await copyFile(
     artifact.manifestPath,

@@ -1,13 +1,29 @@
 import { expect, test } from 'bun:test';
-import { chmod, mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises';
+import {
+  chmod,
+  copyFile,
+  cp,
+  mkdir,
+  readdir,
+  readFile,
+  rm,
+  stat,
+  symlink,
+  writeFile,
+} from 'node:fs/promises';
 import path from 'node:path';
 import { runProcess } from '../../../test/fixtures/run-process.ts';
 import { temporaryRoots } from '../../../test/fixtures/temp-root.ts';
 import { until } from '../../../test/fixtures/until.ts';
+import { libraryBuildCacheRoot } from '../src/package-library-emit-cache.ts';
 import {
   libraryPreparedKey,
   prepareLibraryOnce,
 } from '../src/package-library-prepared-cache.ts';
+import {
+  AuthorPackageSchema,
+  packedPackageMetadata,
+} from '../src/packed-package-metadata.ts';
 
 const tempRoot = temporaryRoots();
 
@@ -162,16 +178,29 @@ test('a failed preparation keeps nothing and leaves the name to the next caller'
   expect(counter.prepared).toBe(1);
 });
 
-test('the name of a preparation is its inputs, wherever the tree is, and the version is one of them', async () => {
+test('the name of a preparation is its inputs, wherever the tree is, and ignores only manifest version', async () => {
   const root = await tempRoot('library-prepared-key-');
   const here = await stagedSource(root, 'here');
   const elsewhere = await stagedSource(path.join(root, 'deeper/still'), 'elsewhere');
   const relabelled = await stagedSource(root, 'relabelled', '1.0.1');
+  const changedDescription = await stagedSource(root, 'changed-description');
+  await writeFile(
+    path.join(changedDescription, 'package.json'),
+    JSON.stringify({ version: '1.0.0', description: 'altered' }),
+  );
+  const changedDependencies = await stagedSource(root, 'changed-dependencies');
+  await writeFile(
+    path.join(changedDependencies, 'package.json'),
+    JSON.stringify({ version: '1.0.0', dependencies: { zod: '4.6.7' } }),
+  );
   const key = (staged: string, emitKey = 'emit') =>
     libraryPreparedKey({ emitKey, staged });
-  expect(await key(elsewhere)).toBe(await key(here));
-  expect(await key(relabelled)).not.toBe(await key(here));
-  expect(await key(here, 'another compilation')).not.toBe(await key(here));
+  const base = await key(here);
+  expect(await key(elsewhere)).toBe(base);
+  expect(await key(relabelled)).toBe(base);
+  expect(await key(changedDescription)).not.toBe(base);
+  expect(await key(changedDependencies)).not.toBe(base);
+  expect(await key(here, 'another compilation')).not.toBe(base);
 });
 
 test('the packer that prepares, the Bun that bundles and the platform are each in the name', async () => {
@@ -281,3 +310,169 @@ await buildTerminalCore(${JSON.stringify(packageRoot)}, staged);
   expect(built[1]).toBe(built[0]);
   expect(built[0]).not.toContain('node_modules/');
 });
+
+test('a warm prepared cache reuses the build for a synthetic version, aligns package.json and keeps the updater versionless', async () => {
+  const root = await tempRoot('library-prepared-synthetic-version-');
+  const workspaceRoot = path.resolve(import.meta.dir, '../../..');
+  const sdkRoot = path.resolve(import.meta.dir, '..');
+  const runCache = libraryBuildCacheRoot();
+  const cacheRoot = runCache ?? path.join(root, 'cache');
+  const syntheticVersion = '99.0.1';
+
+  const currentAuthor = AuthorPackageSchema.parse(
+    JSON.parse(await readFile(path.join(sdkRoot, 'package.json'), 'utf8')),
+  );
+  expect(currentAuthor.version).not.toBe(syntheticVersion);
+
+  const syntheticWorkspace = path.join(root, 'synthetic-workspace');
+  const syntheticSdk = path.join(syntheticWorkspace, 'packages/sdk');
+  await mkdir(syntheticSdk, { recursive: true });
+  await copyFile(
+    path.join(workspaceRoot, 'bun.lock'),
+    path.join(syntheticWorkspace, 'bun.lock'),
+  );
+  await symlink(
+    path.join(workspaceRoot, 'node_modules'),
+    path.join(syntheticWorkspace, 'node_modules'),
+  );
+  // tolerates: workspace setups without a package-local node_modules directory.
+  if ((await stat(path.join(sdkRoot, 'node_modules')).catch(() => null))?.isDirectory()) {
+    await symlink(
+      path.join(sdkRoot, 'node_modules'),
+      path.join(syntheticSdk, 'node_modules'),
+    );
+  }
+  const automatic = (await readdir(sdkRoot)).filter((name) =>
+    /^(?:readme|licen[cs]e|copying|notice)(?:[._-]|$)/i.test(name),
+  );
+  for (const entry of new Set([...currentAuthor.files, ...automatic, 'tsconfig.json'])) {
+    await cp(path.join(sdkRoot, entry), path.join(syntheticSdk, entry), {
+      recursive: true,
+    });
+  }
+  const syntheticAuthor = { ...currentAuthor, version: syntheticVersion };
+  await writeFile(
+    path.join(syntheticSdk, 'package.json'),
+    `${JSON.stringify(syntheticAuthor, null, 2)}\n`,
+  );
+
+  const currentOut = path.join(root, 'out-current');
+  const syntheticOut = path.join(root, 'out-synthetic');
+  const reportFile = path.join(root, 'report.json');
+  const runner = path.join(root, 'prepare-both.ts');
+  await writeFile(
+    runner,
+    `import { copyFile, cp, mkdir, readdir, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+import { prepareLibraryPackage } from ${JSON.stringify(path.join(sdkRoot, 'src/package-library.ts'))};
+import { LIBRARY_PREPARED_PREFIX } from ${JSON.stringify(path.join(sdkRoot, 'src/package-library-prepared-cache.ts'))};
+
+const [currentSdk, relabelledSdk, cacheRoot, currentOut, syntheticOut, reportFile] = process.argv.slice(2);
+const preparedEntries = async () =>
+  (await readdir(cacheRoot)).filter((name) => name.startsWith(LIBRARY_PREPARED_PREFIX)).sort();
+
+const current = await prepareLibraryPackage(currentSdk, 'stitchdevkit', { libraryCacheRoot: cacheRoot });
+try {
+  await mkdir(currentOut, { recursive: true });
+  await copyFile(path.join(current.root, 'package.json'), path.join(currentOut, 'package.json'));
+  await cp(path.join(current.root, 'lib'), path.join(currentOut, 'lib'), { recursive: true });
+} finally {
+  await current.release();
+}
+const afterFirst = await preparedEntries();
+
+const synthetic = await prepareLibraryPackage(relabelledSdk, 'stitchdevkit', { libraryCacheRoot: cacheRoot });
+try {
+  await mkdir(syntheticOut, { recursive: true });
+  await copyFile(path.join(synthetic.root, 'package.json'), path.join(syntheticOut, 'package.json'));
+  await cp(path.join(synthetic.root, 'lib'), path.join(syntheticOut, 'lib'), { recursive: true });
+} finally {
+  await synthetic.release();
+}
+const afterSecond = await preparedEntries();
+
+await writeFile(reportFile, JSON.stringify({ afterFirst, afterSecond }));
+`,
+  );
+
+  const run = await runProcess(
+    [
+      'bun',
+      runner,
+      sdkRoot,
+      syntheticSdk,
+      cacheRoot,
+      currentOut,
+      syntheticOut,
+      reportFile,
+    ],
+    root,
+    { timeoutMs: 120_000 },
+  );
+  expect(run.exitCode, run.stderr).toBe(0);
+
+  const report = JSON.parse(await readFile(reportFile, 'utf8'));
+  if (runCache === null) expect(report.afterFirst).toHaveLength(1);
+  else expect(report.afterFirst.length).toBeGreaterThanOrEqual(1);
+  expect(report.afterSecond).toEqual(report.afterFirst);
+
+  const currentManifest = JSON.parse(
+    await readFile(path.join(currentOut, 'package.json'), 'utf8'),
+  );
+  const syntheticManifestText = await readFile(
+    path.join(syntheticOut, 'package.json'),
+    'utf8',
+  );
+  const syntheticManifest = JSON.parse(syntheticManifestText);
+  expect(currentManifest.version).toBe(currentAuthor.version);
+  expect(syntheticManifest.version).toBe(syntheticVersion);
+  expect(syntheticManifest.devkitRuntimeGraph).toEqual(
+    currentManifest.devkitRuntimeGraph,
+  );
+  expect(syntheticManifest.devkitRuntimeGraph?.schema).toBe('devkit-runtime-graph/v1');
+  expect(syntheticManifestText).toBe(
+    `${JSON.stringify(
+      packedPackageMetadata(syntheticAuthor, {
+        runtimeGraph: currentManifest.devkitRuntimeGraph,
+      }),
+      null,
+      2,
+    )}\n`,
+  );
+
+  const currentUpdater = await readFile(
+    path.join(currentOut, 'lib/entrypoints/update.js'),
+    'utf8',
+  );
+  const syntheticUpdater = await readFile(
+    path.join(syntheticOut, 'lib/entrypoints/update.js'),
+    'utf8',
+  );
+  expect(syntheticUpdater).toBe(currentUpdater);
+  const manifestImports = [
+    ...syntheticUpdater.matchAll(
+      /from\s*["']\.\.\/\.\.\/package\.json["']\s*with\s*\{\s*type\s*:\s*["']json["']\s*\}/g,
+    ),
+  ];
+  expect(manifestImports.length).toBeGreaterThanOrEqual(2);
+  expect(syntheticUpdater).not.toContain(currentAuthor.version);
+  expect(syntheticUpdater).not.toContain(syntheticVersion);
+
+  const updaterPath = path.join(syntheticOut, 'lib/entrypoints/update.js');
+  const runtimeOk = await runProcess(
+    ['bun', '--no-install', updaterPath, '--invalid-bootstrap-control'],
+    root,
+  );
+  expect(runtimeOk.exitCode).toBe(1);
+  expect(runtimeOk.stderr).toContain('Usage: devkit-update');
+
+  // Negative control: removing package.json breaks the updater's external JSON import at runtime.
+  await rm(path.join(syntheticOut, 'package.json'));
+  const runtimeMissingManifest = await runProcess(
+    ['bun', '--no-install', updaterPath, '--invalid-bootstrap-control'],
+    root,
+  );
+  expect(runtimeMissingManifest.exitCode).not.toBe(0);
+  expect(runtimeMissingManifest.stderr).not.toContain('Usage: devkit-update');
+  expect(runtimeMissingManifest.stderr).toContain('../../package.json');
+}, 120_000);

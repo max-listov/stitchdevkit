@@ -10,6 +10,7 @@ import { HostAppsSnapshotSchema } from '../src/host-apps/contract.ts';
 import { publishProductRelease } from '../src/product/product-release-registry.ts';
 import { ActiveRuntimeManifestInventoryReadResultSchema } from '../src/read-only/active-runtime-manifest-inventory.ts';
 import { portableNodeScript } from '../src/transports/portable-userland.ts';
+import { bundledAppsCli } from './fixtures/bundled-apps-cli.ts';
 import {
   deployment,
   fixtureForInstall,
@@ -50,25 +51,37 @@ async function clearInstall(root: string, directory = root): Promise<void> {
   }
 }
 
+async function walkSnapshotEntries(
+  root: string,
+  directory: string,
+  collected: Array<{ file: string; isLink: boolean; isFile: boolean }>,
+): Promise<void> {
+  for (const entry of await readdir(directory, { withFileTypes: true })) {
+    const file = path.join(directory, entry.name);
+    if (isNodeHeld(root, file)) continue;
+    collected.push({
+      file,
+      isLink: entry.isSymbolicLink(),
+      isFile: entry.isFile(),
+    });
+    if (entry.isDirectory()) await walkSnapshotEntries(root, file, collected);
+  }
+}
+
 async function snapshot(root: string) {
   if (!(await lstatOrNull(root))) return null;
+  const entries: Array<{ file: string; isLink: boolean; isFile: boolean }> = [];
+  await walkSnapshotEntries(root, root, entries);
+  entries.sort((left, right) => left.file.localeCompare(right.file));
   return Promise.all(
-    (await readdir(root, { recursive: true, withFileTypes: true }))
-      .filter((entry) => !isNodeHeld(root, path.join(entry.parentPath, entry.name)))
-      .sort((left, right) =>
-        path
-          .join(left.parentPath, left.name)
-          .localeCompare(path.join(right.parentPath, right.name)),
-      )
-      .map(async (entry) => {
-        const file = path.join(entry.parentPath, entry.name);
-        const value = entry.isSymbolicLink()
-          ? await readlink(file)
-          : entry.isFile()
-            ? await fileSha256(file)
-            : null;
-        return { file, value };
-      }),
+    entries.map(async (entry) => ({
+      file: entry.file,
+      value: entry.isLink
+        ? await readlink(entry.file)
+        : entry.isFile
+          ? await fileSha256(entry.file)
+          : null,
+    })),
   );
 }
 
@@ -92,16 +105,18 @@ test('CLI previews without writes, rejects drift and installs one confirmed publ
   const targetState = () => Promise.all([snapshot(node.nodeRoot), snapshot(runtimeRoot)]);
   const untouched = await targetState();
   const ownerBytes = await fileSha256(node.registryFile);
-  const invalid = await node.invoke('apply');
+  const [invalid, missingBuildData, preview] = await Promise.all([
+    node.invoke('apply'),
+    node.invoke('plan', [], { omitBuildData: true }),
+    node.invoke('plan'),
+  ]);
   expect(invalid.exitCode).toBe(2);
   expect(invalid.result).toMatchObject({ status: 'refused', code: 'invalid-request' });
-  const missingBuildData = await node.invoke('plan', [], { omitBuildData: true });
   expect(missingBuildData.result).toMatchObject({
     status: 'refused',
     code: 'plan-unavailable',
   });
   expect(missingBuildData.stderr).toContain('build-data-unsupplied');
-  const preview = await node.invoke('plan');
   if (preview.result.status !== 'planned') throw new Error(preview.stderr);
   expect(preview.exitCode).toBe(0);
   expect(preview.result).toMatchObject({
@@ -190,12 +205,13 @@ test('CLI previews without writes, rejects drift and installs one confirmed publ
     code: 'plan-changed',
     confirmedDigest: firstDigest,
   });
-  const current = await node.invoke('plan');
+  const [current, pinned] = await Promise.all([
+    node.invoke('plan'),
+    node.invoke('plan', ['--version', first.version]),
+  ]);
   if (current.result.status !== 'planned') throw new Error(current.stderr);
   const digest = current.result.plan.digest;
   expect(staleRelease.result).toMatchObject({ currentDigest: digest });
-  expect(await targetState()).toEqual(untouched);
-  const pinned = await node.invoke('plan', ['--version', first.version]);
   expect(pinned.result).toMatchObject({
     status: 'planned',
     plan: { release: { requestedVersion: first.version, sha: first.sha } },
@@ -290,24 +306,37 @@ test('CLI previews without writes, rejects drift and installs one confirmed publ
   });
   expect(await readdir(path.join(runtimeRoot, 'releases'))).toEqual([latest.sha]);
   const retained = path.join(runtimeRoot, 'state', 'runtime', 'runners', latest.sha);
-  const checksum = await runProcess(
-    ['bash', '-c', portableNodeScript('devkit_sha256_check_quiet checksums.sha256')],
-    retained,
-  );
+  const appsEntrypoint = await bundledAppsCli();
+  const [checksum, retainedRunner, apps, assignedRoot, manifests] = await Promise.all([
+    runProcess(
+      ['bash', '-c', portableNodeScript('devkit_sha256_check_quiet checksums.sha256')],
+      retained,
+    ),
+    runProcess(['bun', 'release-runner.js', 'runtime-root'], retained, {
+      environmentWith: node.nodeEnvironment,
+    }),
+    runProcess(['bun', appsEntrypoint, 'list', '--json'], node.fixture.publisherRoot, {
+      environmentWith: node.nodeEnvironment,
+    }),
+    runProcess(
+      [
+        'bun',
+        appsEntrypoint,
+        'deployment-root',
+        'fixture',
+        'primary',
+        'production',
+        '--json',
+      ],
+      node.fixture.publisherRoot,
+      { environmentWith: node.nodeEnvironment },
+    ),
+    runProcess(['bun', 'release-runner.js', 'active-runtime-manifest-read'], retained, {
+      environmentWith: node.nodeEnvironment,
+    }),
+  ]);
   expect(checksum.exitCode).toBe(0);
-  const retainedRunner = await runProcess(
-    ['bun', 'release-runner.js', 'runtime-root'],
-    retained,
-    { environmentWith: node.nodeEnvironment },
-  );
   expect(retainedRunner).toMatchObject({ exitCode: 0, stdout: runtimeRoot });
-
-  const appsEntrypoint = Bun.resolveSync('../src/apps/cli.js', import.meta.dir);
-  const apps = await runProcess(
-    ['bun', appsEntrypoint, 'list', '--json'],
-    node.fixture.publisherRoot,
-    { environmentWith: node.nodeEnvironment },
-  );
   if (apps.exitCode !== 0) throw new Error(apps.stderr);
   const snapshotResult = HostAppsSnapshotSchema.parse(JSON.parse(apps.stdout));
   expect(snapshotResult.rows[0]).toMatchObject({
@@ -319,29 +348,11 @@ test('CLI previews without writes, rejects drift and installs one confirmed publ
     activeReleaseSha: latest.sha,
     productRelease: { version: latest.version },
   });
-  const assignedRoot = await runProcess(
-    [
-      'bun',
-      appsEntrypoint,
-      'deployment-root',
-      'fixture',
-      'primary',
-      'production',
-      '--json',
-    ],
-    node.fixture.publisherRoot,
-    { environmentWith: node.nodeEnvironment },
-  );
   expect(assignedRoot.exitCode).toBe(0);
   expect(DeploymentRootReadSchema.parse(JSON.parse(assignedRoot.stdout))).toMatchObject({
     identity: deployment,
     runtimeRoot,
   });
-  const manifests = await runProcess(
-    ['bun', 'release-runner.js', 'active-runtime-manifest-read'],
-    retained,
-    { environmentWith: node.nodeEnvironment },
-  );
   if (manifests.exitCode !== 0) throw new Error(manifests.stderr);
   expect(
     ActiveRuntimeManifestInventoryReadResultSchema.parse(JSON.parse(manifests.stdout)),

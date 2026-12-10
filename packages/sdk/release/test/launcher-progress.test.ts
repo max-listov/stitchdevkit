@@ -114,9 +114,9 @@ describe('the node hands over stage log events after a cursor', () => {
     expect(first.events[0]?.text).toHaveLength(LAUNCHER_PROGRESS_TEXT_MAX);
     expect(first.events[0]?.text.endsWith('…')).toBe(true);
     const rest = await readLauncherProgress(file, first.cursor);
-    expect(rest.events.map((event) => Number(event.text.split(' ')[0]))).toEqual([
-      24, 25, 26, 27, 28, 29,
-    ]);
+    expect(rest.events.map((event) => Number(event.text.split(' ')[0]))).toEqual(
+      Array.from({ length: 6 }, (_, index) => LAUNCHER_PROGRESS_MAX_EVENTS + index),
+    );
     expect(rest.more).toBe(false);
   });
 

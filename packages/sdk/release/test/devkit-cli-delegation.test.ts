@@ -1,0 +1,287 @@
+import { describe, expect, test } from 'bun:test';
+import { chmod, mkdir, symlink, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+import { z } from 'zod';
+import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
+import { devkitVersion } from '../../src/devkit-version.ts';
+import { commandText, runFiniteCommand } from '../../src/index.ts';
+import { devkitPackageRoot } from '../../src/package-root.ts';
+import { cachedBuildBinary } from './fixtures/compiled-binary.ts';
+
+const tempRoot = temporaryRoots();
+const DEVKIT_CLI_SOURCE = path.resolve(import.meta.dir, '../src/devkit-cli.ts');
+const MULTICALL_SOURCE = path.resolve(
+  import.meta.dir,
+  '../src/node/commands/multicall-cli.ts',
+);
+const DoctorCheckSchema = z.object({
+  id: z.string(),
+  status: z.string(),
+  detail: z.string(),
+});
+const DoctorReportSchema = z.object({
+  checks: z.array(DoctorCheckSchema),
+});
+
+async function prepareCompiledHostDevkit(root: string): Promise<{
+  compiledDevkit: string;
+  env: { declared: Record<string, string> };
+}> {
+  const hostBin = path.join(root, 'host-bin');
+  await mkdir(hostBin, { recursive: true });
+  const compiledNode = path.join(hostBin, 'stitchdevkit-node');
+  await cachedBuildBinary({
+    sourceRoot: path.resolve(import.meta.dir, '../src'),
+  })(MULTICALL_SOURCE, compiledNode);
+  const compiledDevkit = path.join(hostBin, 'devkit');
+  await symlink(compiledNode, compiledDevkit);
+  return {
+    compiledDevkit,
+    env: {
+      declared: {
+        PATH: [path.dirname(process.execPath), hostBin, '/usr/bin', '/bin'].join(
+          path.delimiter,
+        ),
+        HOME: root,
+      },
+    },
+  };
+}
+
+describe('devkit CLI machine and workspace delegation', () => {
+  test('package node_modules/.bin/devkit preserves symlink argv[0] when delegating to a multicall host devkit binary', async () => {
+    const root = await tempRoot('devkit-machine-delegation-');
+    const hostLib = path.join(root, 'host/lib');
+    const hostBin = path.join(root, 'host/bin');
+    const repo = path.join(root, 'repo');
+    const repoBin = path.join(repo, 'node_modules/.bin');
+    await mkdir(hostLib, { recursive: true });
+    await mkdir(hostBin, { recursive: true });
+    await mkdir(repoBin, { recursive: true });
+
+    /* Stand-in for a host multicall binary: requires basename(argv[0]) === 'devkit'. */
+    const multicallTarget = path.join(hostLib, 'stitchdevkit-node');
+    await writeFile(
+      multicallTarget,
+      [
+        '#!/bin/sh',
+        'invoked="$(basename "$0")"',
+        'if [ "$invoked" != "devkit" ]; then',
+        '  printf \'unknown node command: %s\\n\' "$invoked" >&2',
+        '  exit 2',
+        'fi',
+        'printf \'delegated:%s:%s\\n\' "$invoked" "$*"',
+        'exit 0',
+        '',
+      ].join('\n'),
+    );
+    await chmod(multicallTarget, 0o755);
+    await symlink(multicallTarget, path.join(hostBin, 'devkit'));
+
+    /* Stand-in for consumer node_modules/.bin/devkit whose Bun.main sits inside node_modules. */
+    const localBin = path.join(repoBin, 'devkit');
+    await writeFile(
+      localBin,
+      [
+        `#!${process.execPath}`,
+        `import { runDevkitCli } from ${JSON.stringify(DEVKIT_CLI_SOURCE)};`,
+        'const code = await runDevkitCli({ args: Bun.argv.slice(2), allowMachineDelegation: true });',
+        'process.exit(code);',
+        '',
+      ].join('\n'),
+    );
+    await chmod(localBin, 0o755);
+
+    const result = await runFiniteCommand({
+      argv: [localBin, 'consumer-update', '.', '--check'],
+      cwd: repo,
+      environment: {
+        declared: {
+          PATH: [
+            repoBin,
+            hostBin,
+            path.dirname(process.execPath),
+            '/usr/bin',
+            '/bin',
+          ].join(path.delimiter),
+          HOME: root,
+        },
+      },
+      descendants: 'terminate-after-leader',
+      output: { capture: { maxBytes: 1024 * 1024 } },
+      timeoutMs: 30_000,
+    });
+
+    expect(result.exitCode, commandText(result, 'stderr', { trim: false })).toBe(0);
+    expect(commandText(result, 'stdout', { trim: true })).toBe(
+      'delegated:devkit:consumer-update . --check',
+    );
+  });
+
+  test('compiled host devkit delegates doctor to project node_modules/stitchdevkit without crashing in $bunfs', async () => {
+    const root = await tempRoot('devkit-compiled-doctor-');
+    const { compiledDevkit, env } = await prepareCompiledHostDevkit(root);
+    const appRepo = path.join(root, 'app-repo');
+    await mkdir(path.join(appRepo, 'node_modules'), { recursive: true });
+    await mkdir(path.join(appRepo, 'src'), { recursive: true });
+    await symlink(devkitPackageRoot, path.join(appRepo, 'node_modules/stitchdevkit'));
+    await writeFile(
+      path.join(appRepo, 'package.json'),
+      JSON.stringify({
+        name: 'sample-app',
+        private: true,
+        devDependencies: { stitchdevkit: '0.310.0' },
+        scripts: { check: 'true', test: 'true', build: 'true' },
+      }),
+    );
+    await writeFile(path.join(appRepo, 'src/index.ts'), 'export const ok = true;\n');
+    await writeFile(
+      path.join(appRepo, 'devkit.config.ts'),
+      [
+        "import { bunApi, defineApp } from 'stitchdevkit/app';",
+        'export default defineApp({',
+        "  id: 'sample-app',",
+        "  roles: { api: bunApi({ dir: '.', entry: 'dist/index.js', health: '/health' }) },",
+        '});',
+        '',
+      ].join('\n'),
+    );
+    const gitInit = await runFiniteCommand({
+      argv: ['git', 'init', '-q'],
+      cwd: appRepo,
+      environment: env,
+      descendants: 'terminate-after-leader',
+      output: { capture: { maxBytes: 1024 * 1024 } },
+      timeoutMs: 15_000,
+    });
+    expect(gitInit.exitCode).toBe(0);
+
+    const doctorDelegated = await runFiniteCommand({
+      argv: [compiledDevkit, 'doctor', '.', '--json'],
+      cwd: appRepo,
+      environment: env,
+      descendants: 'terminate-after-leader',
+      output: { capture: { maxBytes: 2 * 1024 * 1024 } },
+      timeoutMs: 30_000,
+    });
+    const doctorStderr = commandText(doctorDelegated, 'stderr', { trim: false });
+    expect(doctorStderr).not.toContain('/$bunfs');
+    expect(doctorStderr).not.toContain('Cannot find module');
+    const doctorStdout = commandText(doctorDelegated, 'stdout', { trim: true });
+    expect(
+      doctorStdout,
+      `exit=${doctorDelegated.exitCode} stderr=${doctorStderr}`,
+    ).not.toBe('');
+    const report = DoctorReportSchema.parse(JSON.parse(doctorStdout));
+    expect(
+      report.checks.some((check) => check.id === 'release-observation'),
+      JSON.stringify(report.checks),
+    ).toBe(true);
+  }, 180_000);
+
+  test('compiled host devkit delegates quality to project node_modules/stitchdevkit even without devkit.config.ts', async () => {
+    const root = await tempRoot('devkit-compiled-quality-');
+    const { compiledDevkit, env } = await prepareCompiledHostDevkit(root);
+    const docsRepo = path.join(root, 'docs-repo');
+    await mkdir(path.join(docsRepo, 'node_modules'), { recursive: true });
+    await mkdir(path.join(docsRepo, 'docs/backlog/planned'), { recursive: true });
+    await symlink(devkitPackageRoot, path.join(docsRepo, 'node_modules/stitchdevkit'));
+    await writeFile(
+      path.join(docsRepo, 'package.json'),
+      JSON.stringify({
+        name: 'sample-docs',
+        private: true,
+        devDependencies: { stitchdevkit: '0.310.0' },
+      }),
+    );
+    await writeFile(
+      path.join(docsRepo, 'docs/backlog/planned/2026-11-05-review.md'),
+      '---\ntitle: Review result\nstatus: planned\nupdated: 2026-11-05 12:00 +07:00\ncategory: ops\npriority: normal\nwaiting-on: [{who: owner, what: Review result}]\n---\n',
+    );
+
+    const qualityDelegated = await runFiniteCommand({
+      argv: [compiledDevkit, 'quality', 'backlog', '.'],
+      cwd: docsRepo,
+      environment: env,
+      descendants: 'terminate-after-leader',
+      output: { capture: { maxBytes: 2 * 1024 * 1024 } },
+      timeoutMs: 30_000,
+    });
+    const qualityStdout = commandText(qualityDelegated, 'stdout', { trim: false });
+    const qualityStderr = commandText(qualityDelegated, 'stderr', { trim: false });
+    expect(qualityStderr).not.toContain('Cannot find native binding');
+    expect(qualityDelegated.exitCode, `${qualityStdout}\n${qualityStderr}`).toBe(0);
+  }, 180_000);
+
+  test('compiled host devkit handles standalone doctor on a repo without installed stitchdevkit without crashing in $bunfs', async () => {
+    const root = await tempRoot('devkit-compiled-standalone-doctor-');
+    const { compiledDevkit, env } = await prepareCompiledHostDevkit(root);
+    const bareRepo = path.join(root, 'bare-repo');
+    await mkdir(bareRepo, { recursive: true });
+    await writeFile(
+      path.join(bareRepo, 'package.json'),
+      JSON.stringify({
+        name: 'bare-app',
+        private: true,
+        devDependencies: { stitchdevkit: '0.310.0' },
+      }),
+    );
+    await writeFile(
+      path.join(bareRepo, 'devkit.config.ts'),
+      'export default { kind: "devkit-app/v1", id: "bare-app", roles: {} };\n',
+    );
+
+    const doctorStandalone = await runFiniteCommand({
+      argv: [compiledDevkit, 'doctor', '.', '--json'],
+      cwd: bareRepo,
+      environment: env,
+      descendants: 'terminate-after-leader',
+      output: { capture: { maxBytes: 2 * 1024 * 1024 } },
+      timeoutMs: 30_000,
+    });
+    const bareStderr = commandText(doctorStandalone, 'stderr', { trim: false });
+    expect(bareStderr).not.toContain('Cannot find module');
+    expect(bareStderr).not.toContain('/$bunfs');
+    const report = DoctorReportSchema.parse(
+      JSON.parse(commandText(doctorStandalone, 'stdout', { trim: true })),
+    );
+    expect(
+      report.checks.some((check) => check.id === 'release-engine'),
+      JSON.stringify(report.checks),
+    ).toBe(true);
+
+    const qualityStandalone = await runFiniteCommand({
+      argv: [compiledDevkit, 'quality', 'backlog', '.'],
+      cwd: bareRepo,
+      environment: env,
+      descendants: 'terminate-after-leader',
+      output: { capture: { maxBytes: 2 * 1024 * 1024 } },
+      timeoutMs: 30_000,
+    });
+    const qualityBareStderr = commandText(qualityStandalone, 'stderr', { trim: false });
+    expect(qualityStandalone.exitCode).toBe(1);
+    expect(qualityBareStderr).toContain('quality-project-install-required');
+    expect(qualityBareStderr).not.toContain('npm has a bug');
+
+    /* Passport validation inside compiled $bunfs reports the real DevKit version, not "of an unknown version". */
+    await writeFile(
+      path.join(bareRepo, '.passport.json'),
+      JSON.stringify({
+        schemaVersion: 1,
+        identity: { repositoryId: 'example/bare-app', project: 'bare-app' },
+        layout: { documentationRoots: ['docs'] },
+      }),
+    );
+    const backlogsCheck = await runFiniteCommand({
+      argv: [compiledDevkit, 'doctor', '--backlogs', bareRepo, '--json'],
+      cwd: bareRepo,
+      environment: env,
+      descendants: 'terminate-after-leader',
+      output: { capture: { maxBytes: 2 * 1024 * 1024 } },
+      timeoutMs: 30_000,
+    });
+    const backlogsStdout = commandText(backlogsCheck, 'stdout', { trim: true });
+    expect(backlogsStdout).toContain(`read by stitchdevkit ${devkitVersion()}`);
+    expect(backlogsStdout).not.toContain('of an unknown version');
+  }, 180_000);
+});

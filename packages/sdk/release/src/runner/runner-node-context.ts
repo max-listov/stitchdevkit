@@ -53,9 +53,10 @@ export async function readReleaseNodeContext(
 /** Launcher discovery and retained inspection use the registry that assigns the root. */
 export async function projectWithNodeRuntimeRoot(
   project: ReleaseProject,
+  explicit: ReleaseNodeContext = {},
 ): Promise<ReleaseProject> {
   if (project.runtimeRoot) return project;
-  const { nodeStateRoot } = await readReleaseNodeContext({}, project);
+  const { nodeStateRoot } = await readReleaseNodeContext(explicit, project);
   const identity = resolveReleaseObservationIdentity(project);
   if (!nodeStateRoot || !identity) return project;
   const assignment = inspectDeploymentRoot({

@@ -7,6 +7,7 @@ import type { ReleaseObservationIdentity } from '../src/contract/observation.ts'
 import { assertPlacementComplete } from '../src/contract/placement-applicability.ts';
 import { assertReleasePlacementComplete } from '../src/contract/project.ts';
 import {
+  normalizeDeclaredRuntimeManifest,
   ProductionRuntimeManifestDeclarationSchema,
   ProductionRuntimeManifestSchema,
 } from '../src/contract/runtime-manifest.ts';
@@ -82,10 +83,13 @@ test('a release project is judged on its port names, its sites and its route rol
   const project = {
     ...fixture.project,
     deployment: { deploymentId: 'primary', environment: 'production' },
-    runtimeManifest: ProductionRuntimeManifestDeclarationSchema.parse({
-      policy,
-      targets: [target],
-    }),
+    runtimeManifest: normalizeDeclaredRuntimeManifest(
+      ProductionRuntimeManifestDeclarationSchema.parse({
+        policy,
+        targets: [target],
+      }),
+      fixture.project.id,
+    ),
   };
   expect(() =>
     assertReleasePlacementComplete({ project, placements: [], notApplicable: {} }),

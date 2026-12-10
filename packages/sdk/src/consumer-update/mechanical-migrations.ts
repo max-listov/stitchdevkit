@@ -171,7 +171,7 @@ async function retireBoilerplateRunner(
           id: 'retire-boilerplate-release-runner',
           status: 'warning',
           files: [runnerRel],
-          detail: `kept ${runnerRel}: no release declaration module found for devkit-release`,
+          detail: `kept ${runnerRel}: no release declaration module found for devkit`,
         }),
       );
       continue;
@@ -258,7 +258,7 @@ async function retireBoilerplateRunner(
     ];
     const scriptsNote =
       scriptRewrite.status === 'changed'
-        ? ` and updated package.json scripts (${scriptRewrite.updatedScripts.join(', ')}) to devkit-release`
+        ? ` and updated package.json scripts (${scriptRewrite.updatedScripts.join(', ')}) to devkit`
         : '';
     if (mode === 'apply') {
       await assertConsumerPath(consumerRoot, runnerAbs, 'boilerplate release runner');

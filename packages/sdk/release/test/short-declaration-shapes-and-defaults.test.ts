@@ -395,4 +395,73 @@ describe('short declaration D4 & D5 shapes, defaults and multi-environment selec
       'bun.lock',
     ]);
   }, 60_000);
+
+  test('derives databaseInputs from custom migrate.schema directory without emitting missing prisma/ or root ./** globs', async () => {
+    const root = await tempRoot('shape-custom-prisma-schema-');
+    await mkdir(path.join(root, 'apps/api/src'), { recursive: true });
+    await mkdir(path.join(root, 'packages/db/migrations'), { recursive: true });
+    await writeJson(path.join(root, 'package.json'), {
+      name: 'custom-prisma',
+      version: '2026.12.10.1',
+      private: true,
+      workspaces: ['apps/*', 'packages/*'],
+      scripts: {
+        check: 'true',
+        test: 'true',
+        'db:generate': 'true',
+        'db:deploy': 'true',
+      },
+    });
+    await writeJson(path.join(root, 'apps/api/package.json'), {
+      name: '@custom/api',
+      scripts: { build: 'true' },
+    });
+    await writeJson(path.join(root, 'packages/db/package.json'), {
+      name: '@custom/db',
+      scripts: { 'db:generate': 'true', 'db:deploy': 'true' },
+    });
+    await writeFile(path.join(root, 'packages/db/schema.prisma'), 'datasource db {}\n');
+    await writeFile(path.join(root, 'schema.prisma'), 'datasource db {}\n');
+
+    const customSubdir = await expandApp(
+      defineApp({
+        id: 'custom-prisma',
+        roles: { api: bunApi({ dir: 'apps/api' }) },
+        migrate: prisma({
+          dir: 'packages/db',
+          schema: 'packages/db/schema.prisma',
+          config: 'packages/db/prisma.config.ts',
+        }),
+      }),
+      root,
+    );
+    expect(customSubdir.declaration.databaseInputs).toEqual([
+      'packages/db/**',
+      'packages/db/prisma.config.ts',
+    ]);
+    expect(customSubdir.declaration.release?.migrations).toEqual({
+      engine: 'prisma',
+      root: 'packages/db/migrations',
+      lockFile: 'packages/db/migrations/migration_lock.toml',
+    });
+
+    const rootSchema = await expandApp(
+      defineApp({
+        id: 'custom-prisma',
+        roles: { api: bunApi({ dir: 'apps/api' }) },
+        migrate: prisma({ schema: 'schema.prisma' }),
+      }),
+      root,
+    );
+    expect(rootSchema.declaration.databaseInputs).toEqual([
+      'schema.prisma',
+      'migrations/**',
+    ]);
+    expect(rootSchema.declaration.databaseInputs).not.toContain('./**');
+    expect(rootSchema.declaration.release?.migrations).toEqual({
+      engine: 'prisma',
+      root: 'migrations',
+      lockFile: 'migrations/migration_lock.toml',
+    });
+  }, 60_000);
 });

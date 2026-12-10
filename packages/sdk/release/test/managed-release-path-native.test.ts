@@ -28,28 +28,31 @@ const nativeTest = testRequiring(
   missingFrom(needs.linux(), needs.root(), needs.systemd(), needs.command('systemctl')),
 );
 
-for (const mask of ['077', '022']) {
-  nativeTest(
-    `a release under umask ${mask} serves, updates and rolls back a role running without root`,
-    async () => {
-      const host = await releasePathHost();
-      const unit = unitOf(host.config.probe);
-      await adoptProbeUnits([unit]);
-      try {
-        const first = await git(host.publisherRoot, 'rev-parse', 'HEAD');
-        await release(host, mask, 'bootstrap', first);
-        await expectServing(host, first, 'first');
+async function verifyManagedReleaseUnderMask(mask: '077' | '022'): Promise<void> {
+  const host = await releasePathHost();
+  const unit = unitOf(host.config.probe);
+  await adoptProbeUnits([unit]);
+  try {
+    const first = await git(host.publisherRoot, 'rev-parse', 'HEAD');
+    await release(host, mask, 'bootstrap', first);
+    await expectServing(host, first, 'first');
 
-        const second = await publish(host, 'second');
-        await release(host, mask, 'update', second);
-        await expectServing(host, second, 'second');
+    const second = await publish(host, 'second');
+    await release(host, mask, 'update', second);
+    await expectServing(host, second, 'second');
 
-        await release(host, mask, 'rollback', first, { expectedCurrent: second });
-        await expectServing(host, first, 'first');
-      } finally {
-        await removeProbeUnits([unit]);
-      }
-    },
-    900_000,
-  );
+    await release(host, mask, 'rollback', first, { expectedCurrent: second });
+    await expectServing(host, first, 'first');
+  } finally {
+    await removeProbeUnits([unit]);
+  }
 }
+
+nativeTest(
+  'a release under umask 077 and 022 serves, updates and rolls back a role running without root',
+  async () => {
+    await verifyManagedReleaseUnderMask('077');
+    await verifyManagedReleaseUnderMask('022');
+  },
+  900_000,
+);

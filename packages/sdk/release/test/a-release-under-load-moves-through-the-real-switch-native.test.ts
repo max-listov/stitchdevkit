@@ -55,7 +55,7 @@ const RESTART_GAP_MS = 400;
 const HOST = 'api.example.invalid';
 
 beforeAll(async () => {
-  await asset('release-under-load');
+  await asset('first');
 }, 300_000);
 
 /** Four distinct ports free when asked: all held at once, then let go. */
@@ -188,7 +188,7 @@ function load(url: string, host: string, prefix: string) {
 nativeTest(
   'a zero-downtime release through the real switch loses no request under load, and the same load past the switch does',
   async () => {
-    const node = await installedProbeNode(roots, await asset('release-under-load'));
+    const node = await installedProbeNode(roots, await asset('first'));
     const listeners = new Listeners();
     try {
       const [api, web, apiStandby, webStandby] = freePorts();

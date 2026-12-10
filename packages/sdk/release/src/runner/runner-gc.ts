@@ -7,11 +7,13 @@ import type { RunnerCommand } from './runner-command.ts';
 import {
   bindReleaseOptionsToNodeProfile,
   projectWithNodeRuntimeRoot,
+  readReleaseNodeContextArguments,
 } from './runner-node-context.ts';
 
 /** `gc`: reclaim what retention no longer holds, optionally asking for the reclamation first. */
 export const runGc: RunnerCommand = async ({ project, args }) => {
-  const boundProject = await projectWithNodeRuntimeRoot(project);
+  const explicitNodeContext = readReleaseNodeContextArguments(args);
+  const boundProject = await projectWithNodeRuntimeRoot(project, explicitNodeContext);
   const shaIndex = args.indexOf('--sha');
   const explicitSha = shaIndex < 0 ? undefined : args[shaIndex + 1];
   /*
@@ -43,9 +45,14 @@ export const runGc: RunnerCommand = async ({ project, args }) => {
     command: 'verify',
     sha: explicitSha ?? activeSha ?? undefined,
     project: boundProject,
+    ...explicitNodeContext,
   });
-  const nodeProfileFile = hostAppsPlatformPaths({}).profileFile;
+  const nodeProfileFile =
+    explicitNodeContext.nodeProfileFile ?? hostAppsPlatformPaths({}).profileFile;
   const hasNodeProfile = await Bun.file(nodeProfileFile).exists();
+  if (explicitNodeContext.nodeProfileFile && !hasNodeProfile) {
+    throw new Error('release-node-profile-unavailable');
+  }
   const nodeProfile = hasNodeProfile
     ? await readHostAppsProfile({ profileFile: nodeProfileFile })
     : null;

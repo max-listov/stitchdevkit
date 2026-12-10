@@ -18,9 +18,11 @@ export async function mixedStitchkit(root: string, currentVersion = '0.104.1') {
       },
     }),
   );
-  const installed = runProcessSync(['bun', 'install', '--ignore-scripts'], graph, {
-    timeoutMs: 60_000,
-  });
+  const installed = runProcessSync(
+    ['bun', 'install', '--ignore-scripts', '--prefer-offline'],
+    graph,
+    { timeoutMs: 60_000 },
+  );
   if (installed.exitCode !== 0)
     throw new Error(installed.stderr || 'Mixed package graph install failed');
   for (const { name, version } of [

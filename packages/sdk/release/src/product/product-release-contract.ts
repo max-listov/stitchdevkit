@@ -194,6 +194,9 @@ export function assertProductImpact(previous: string, release: ProductRelease): 
   }
 }
 
+export type RepositoryProductReleaseDeclaration = z.infer<
+  typeof RepositoryProductReleaseDeclarationSchema
+>;
 export type ProductReleaseDeclaration = z.infer<typeof ProductReleaseDeclarationSchema>;
 
 type ComparableInstallUnit = Omit<

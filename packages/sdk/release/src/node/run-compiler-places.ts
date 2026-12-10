@@ -32,6 +32,11 @@ import { resolveCacheBaseDirectory } from './bun-test-timings.ts';
  * A run whose environment already names places (the gate, or an outer run) keeps them.
  */
 
+/** Optional directory key substituted for `cwd` when a command runs in an ephemeral snapshot. */
+export const COMPILER_PROFILE_CWD_ENVIRONMENT = 'DEVKIT_COMPILER_PROFILE_CWD';
+/** Optional directory where compiler place profiles live directly, overriding the account cache path. */
+export const COMPILER_PLACE_CACHE_DIR_ENVIRONMENT = 'DEVKIT_COMPILER_PLACE_CACHE_DIR';
+
 /**
  * A compiler nothing has measured: above the heaviest measured on a node, the library emit of this
  * package at 2805 to 2854 MiB (a `tsc` checking an installed consumer took 1.76 to 1.94 GiB).
@@ -142,6 +147,10 @@ export function describeCompilerPlaces(decision: CompilerPlaceDecision): string 
   return `→ compiler places: ${decision.places} (${envelope}, per place ${decision.weight.mb} MiB ${SOURCE_WORDS[decision.weight.source]}${peak})`;
 }
 
+function compilerPlaceProfileFileName(cwd: string, argv: readonly string[]): string {
+  return `${sha256Hex(JSON.stringify([cwd, argv]))}.json`;
+}
+
 /** Where the compiler weight of one command in one directory is kept, under the account's cache. */
 export function compilerPlaceProfilePath(
   cacheBase: string,
@@ -152,8 +161,28 @@ export function compilerPlaceProfilePath(
     cacheBase,
     'stitchdevkit',
     'compiler-place-memory',
-    `${sha256Hex(JSON.stringify([cwd, argv]))}.json`,
+    compilerPlaceProfileFileName(cwd, argv),
   );
+}
+
+/**
+ * Resolve the compiler place profile file for a run, honouring narrow overrides for ephemeral
+ * snapshot checkouts (`DEVKIT_COMPILER_PROFILE_CWD`) and explicit cache directories
+ * (`DEVKIT_COMPILER_PLACE_CACHE_DIR`) without widening global `XDG_CACHE_HOME`.
+ */
+export function resolveCompilerPlaceProfilePath(
+  environment: Readonly<Record<string, string | undefined>>,
+  cwd: string,
+  argv: readonly string[],
+): string | null {
+  const profileCwd = environment[COMPILER_PROFILE_CWD_ENVIRONMENT]?.trim() || cwd;
+  const overrideDir = environment[COMPILER_PLACE_CACHE_DIR_ENVIRONMENT]?.trim();
+  if (overrideDir && path.isAbsolute(overrideDir))
+    return path.join(overrideDir, compilerPlaceProfileFileName(profileCwd, argv));
+  const cacheBase = resolveCacheBaseDirectory(environment);
+  return cacheBase === null
+    ? null
+    : compilerPlaceProfilePath(cacheBase, profileCwd, argv);
 }
 
 async function readPlaceProfile(
@@ -207,11 +236,11 @@ export async function withRunCompilerPlaces<T>(
 ): Promise<T> {
   const named = input.environment[COMPILER_SLOTS_ENVIRONMENT];
   if (named !== undefined && named !== '') return action({});
-  const cacheBase = resolveCacheBaseDirectory(input.environment);
-  const profile =
-    cacheBase === null
-      ? null
-      : compilerPlaceProfilePath(cacheBase, input.cwd, input.argv);
+  const profile = resolveCompilerPlaceProfilePath(
+    input.environment,
+    input.cwd,
+    input.argv,
+  );
   const cgroupMb = await (input.readCgroupMemoryLimitMb ?? cgroupMemoryLimitMb)();
   const limits = [input.memoryMb, cgroupMb].filter(
     (mb): mb is number => mb !== null && Number.isFinite(mb) && mb > 0,

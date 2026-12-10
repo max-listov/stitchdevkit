@@ -103,15 +103,15 @@ export function portBindingProject(config: z.infer<typeof PortBindingFixtureSche
     },
     processSupervisor: supervisor,
     commands: {
-      gates: { executable: 'bun', args: ['-e', 'void 0'] },
-      install: { executable: 'bun', args: ['-e', 'void 0'] },
+      gates: { executable: 'true', args: [] },
+      install: { executable: 'true', args: [] },
       build: { executable: 'bun', args: ['scripts/build.ts'] },
     },
     componentCommands: {
       gates: {
         'fixture-gate': {
-          executable: 'bun',
-          args: ['-e', 'void 0'],
+          executable: 'true',
+          args: [],
           phase: 'validate',
           dependsOn: [],
         },

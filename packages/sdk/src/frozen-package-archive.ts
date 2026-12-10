@@ -1,7 +1,16 @@
-import { constants } from 'node:fs';
-import { chmod, copyFile, lstat, readdir, rm } from 'node:fs/promises';
+import { constants, type Stats } from 'node:fs';
+import {
+  chmod,
+  copyFile,
+  type FileHandle,
+  lstat,
+  open,
+  readdir,
+  rm,
+} from 'node:fs/promises';
 import path from 'node:path';
 import { readBoundedRegularFile } from './bounded-file.ts';
+import { sha256Hex } from './canonical-json.ts';
 import {
   commandText,
   requireExitZero,
@@ -10,51 +19,132 @@ import {
   TAR_EXECUTABLE,
 } from './command.ts';
 import { fileSha256 } from './file-sha256.ts';
+import { type FileSnapshotPolicy, fileChangedDuringRead } from './file-snapshot.ts';
 import { acquireRunScratch } from './run-scratch.ts';
 import { Sha256HexSchema } from './wire-primitives.ts';
 
 /** Files compared at once: enough to hide the file system's latency, few enough to stay under its descriptor limits. */
 const FILE_COMPARISON_BATCH = 32;
 
+/** List every regular archive-owned file under `root`, sorted; rejects symlinks and non-regular entries. */
+export async function listSdkOwnedFiles(
+  root: string,
+  options: { bunMetadata?: boolean } = {},
+): Promise<string[]> {
+  const bunMetadata = options.bunMetadata ?? false;
+  const found: string[] = [];
+  let entries = 0;
+  const visit = async (relative: string): Promise<void> => {
+    const status = await lstat(path.join(root, relative));
+    if (!status.isDirectory() || status.isSymbolicLink())
+      throw new Error('devkit-sdk-owned-directory-not-regular');
+    for (const entry of await readdir(path.join(root, relative), {
+      withFileTypes: true,
+    })) {
+      if (++entries > 65_536) throw new Error('devkit-sdk-owned-entry-budget-exceeded');
+      if (!relative && entry.name === 'node_modules') continue;
+      const file = path.join(relative, entry.name);
+      if (entry.isSymbolicLink())
+        throw new Error(`devkit-sdk-owned-file-symlink: ${file}`);
+      // Bun 1.4.4 records tarball integrity beside installed package files. It is not
+      // archive-owned code; only the root's regular, bounded SRI marker is metadata.
+      if (bunMetadata && !relative && entry.name === '.bun-tag' && entry.isFile()) {
+        const tag = await readBoundedRegularFile(path.join(root, file), 95, {
+          sharedInode: true,
+        });
+        if (/^sha512-[A-Za-z0-9+/]{86}==$/.test(tag)) continue;
+      }
+      if (entry.isDirectory()) await visit(file);
+      else if (entry.isFile()) found.push(file);
+      else throw new Error(`devkit-sdk-owned-file-not-regular: ${file}`);
+    }
+  };
+  await visit('');
+  return found.sort();
+}
+
+async function readHandleBytes(
+  handle: FileHandle,
+  metadata: Stats,
+  filePath: string,
+  options: FileSnapshotPolicy = {},
+): Promise<Buffer> {
+  const bytes = Buffer.allocUnsafe(metadata.size);
+  if (metadata.size > 0) {
+    const chunkSize = metadata.size > 1024 * 1024 ? 1024 * 1024 : 64 * 1024;
+    let offset = 0;
+    while (offset < metadata.size) {
+      const toRead = Math.min(chunkSize, metadata.size - offset);
+      const { bytesRead } = await handle.read(bytes, offset, toRead, offset);
+      if (bytesRead === 0) throw new Error(`File changed while hashing: ${filePath}`);
+      offset += bytesRead;
+    }
+  }
+  const after = await handle.stat();
+  if (fileChangedDuringRead(metadata, after, options))
+    throw new Error(`File changed while hashing: ${filePath}`);
+  return bytes;
+}
+
+async function compareRegularFiles(
+  installedFile: string,
+  approvedFile: string,
+): Promise<string | null> {
+  const flags = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK;
+  const [installedOpen, approvedOpen] = await Promise.allSettled([
+    open(installedFile, flags),
+    open(approvedFile, flags),
+  ]);
+  if (installedOpen.status === 'rejected') {
+    if (approvedOpen.status === 'fulfilled') await approvedOpen.value.close();
+    throw installedOpen.reason;
+  }
+  if (approvedOpen.status === 'rejected') {
+    await installedOpen.value.close();
+    throw approvedOpen.reason;
+  }
+  const installedHandle = installedOpen.value;
+  const approvedHandle = approvedOpen.value;
+  try {
+    const [installed, approved] = await Promise.all([
+      installedHandle.stat(),
+      approvedHandle.stat(),
+    ]);
+    if (!installed.isFile())
+      throw new Error(`File digest requires a regular file: ${installedFile}`);
+    if (!approved.isFile())
+      throw new Error(`File digest requires a regular file: ${approvedFile}`);
+    if (installed.size !== approved.size)
+      return `${installed.size} bytes installed, ${approved.size} approved`;
+    const [installedBytes, approvedBytes] = await Promise.all([
+      // Bun's package store shares inodes: linking another install changes ctime,
+      // while the approved bytes, size and write timestamp remain unchanged.
+      readHandleBytes(installedHandle, installed, installedFile, { sharedInode: true }),
+      readHandleBytes(approvedHandle, approved, approvedFile),
+    ]);
+    if (Buffer.compare(installedBytes, approvedBytes) === 0) return null;
+    const installedDigest = sha256Hex(installedBytes);
+    const approvedDigest = sha256Hex(approvedBytes);
+    return `digest ${installedDigest.slice(0, 12)} installed, ${approvedDigest.slice(0, 12)} approved`;
+  } finally {
+    await Promise.all([installedHandle.close(), approvedHandle.close()]);
+  }
+}
+
 /** Match archive-owned SDK bytes; the package manager's dependencies live outside this proof. */
 export async function assertInstalledSdkFiles(
   installedRoot: string,
   expectedRoot: string,
+  options: { expectedFiles?: readonly string[] } = {},
 ): Promise<void> {
-  const files = async (root: string, bunMetadata = false) => {
-    const found: string[] = [];
-    let entries = 0;
-    const visit = async (relative: string): Promise<void> => {
-      const status = await lstat(path.join(root, relative));
-      if (!status.isDirectory() || status.isSymbolicLink())
-        throw new Error('devkit-sdk-owned-directory-not-regular');
-      for (const entry of await readdir(path.join(root, relative), {
-        withFileTypes: true,
-      })) {
-        if (++entries > 65_536) throw new Error('devkit-sdk-owned-entry-budget-exceeded');
-        if (!relative && entry.name === 'node_modules') continue;
-        const file = path.join(relative, entry.name);
-        if (entry.isSymbolicLink())
-          throw new Error(`devkit-sdk-owned-file-symlink: ${file}`);
-        // Bun 1.4.4 records tarball integrity beside installed package files. It is not
-        // archive-owned code; only the root's regular, bounded SRI marker is metadata.
-        if (bunMetadata && !relative && entry.name === '.bun-tag' && entry.isFile()) {
-          const tag = await readBoundedRegularFile(path.join(root, file), 95, {
-            sharedInode: true,
-          });
-          if (/^sha512-[A-Za-z0-9+/]{86}==$/.test(tag)) continue;
-        }
-        if (entry.isDirectory()) await visit(file);
-        else if (entry.isFile()) found.push(file);
-        else throw new Error(`devkit-sdk-owned-file-not-regular: ${file}`);
-      }
-    };
-    await visit('');
-    return found.sort();
-  };
-  const expected = await files(expectedRoot);
-  const installed = await files(installedRoot, !expected.includes('.bun-tag'));
-  if (JSON.stringify(installed) !== JSON.stringify(expected)) {
+  const expected = options.expectedFiles ?? (await listSdkOwnedFiles(expectedRoot));
+  const installed = await listSdkOwnedFiles(installedRoot, {
+    bunMetadata: !expected.includes('.bun-tag'),
+  });
+  if (
+    installed.length !== expected.length ||
+    installed.some((file, index) => file !== expected[index])
+  ) {
     const expectedSet = new Set(expected);
     const installedSet = new Set(installed);
     const missing = expected.filter((file) => !installedSet.has(file));
@@ -73,25 +163,12 @@ export async function assertInstalledSdkFiles(
   for (let offset = 0; offset < expected.length; offset += FILE_COMPARISON_BATCH) {
     const batch = expected.slice(offset, offset + FILE_COMPARISON_BATCH);
     const compared = await Promise.allSettled(
-      batch.map(async (relative) => {
-        const installedFile = path.join(installedRoot, relative);
-        const approvedFile = path.join(expectedRoot, relative);
-        const [installed, approved] = await Promise.all([
-          lstat(installedFile),
-          lstat(approvedFile),
-        ]);
-        if (installed.size !== approved.size)
-          return `${installed.size} bytes installed, ${approved.size} approved`;
-        const [installedDigest, approvedDigest] = await Promise.all([
-          // Bun's package store shares inodes: linking another install changes ctime,
-          // while the approved bytes, size and write timestamp remain unchanged.
-          fileSha256(installedFile, { sharedInode: true }),
-          fileSha256(approvedFile),
-        ]);
-        return installedDigest === approvedDigest
-          ? null
-          : `digest ${installedDigest.slice(0, 12)} installed, ${approvedDigest.slice(0, 12)} approved`;
-      }),
+      batch.map((relative) =>
+        compareRegularFiles(
+          path.join(installedRoot, relative),
+          path.join(expectedRoot, relative),
+        ),
+      ),
     );
     for (const [index, outcome] of compared.entries()) {
       if (outcome.status === 'rejected') throw outcome.reason;

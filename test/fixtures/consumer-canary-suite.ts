@@ -1,9 +1,18 @@
-import { copyFile, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { copyFile, cp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
+import { publishOnce } from '../../packages/sdk/release/test/fixtures/publish-once.ts';
+import { gateInputDigest } from '../../packages/sdk/src/accountability/digests.ts';
 import { qualifiedSourceTree } from '../../packages/sdk/test/fixtures/qualified-suite.ts';
 import { readSuiteManifest } from '../../scripts/suite-manifest.ts';
 import { timedFixture } from './fixture-timing.ts';
 import { requireProcess } from './run-process.ts';
+
+const REPOSITORY_ROOT = path.resolve(import.meta.dir, '../..');
+const SHARED_CANARY_SUITE_FILE = 'canary-suite.json';
+/** How long a test waits for another one packing the same canary suite version. */
+const SHARED_CANARY_SUITE_HOLD_LIMIT_MS = 300_000;
 
 async function rewriteVersion(file: string, version: string): Promise<void> {
   const metadata = JSON.parse(await readFile(file, 'utf8'));
@@ -11,14 +20,35 @@ async function rewriteVersion(file: string, version: string): Promise<void> {
   await json(file, metadata);
 }
 
-export function packSuite(root: string, version: string): Promise<string> {
-  return timedFixture(`canary-pack-suite-${version}`, () => packedSuite(root, version));
+export function canaryTreeDigest(): Promise<string> {
+  return gateInputDigest({
+    root: REPOSITORY_ROOT,
+    excludedPaths: [],
+    excludedPatterns: [],
+  });
 }
 
-async function packedSuite(root: string, version: string): Promise<string> {
-  const repositoryRoot = await qualifiedSourceTree(root);
+export function packSuite(
+  root: string,
+  version: string,
+  options: { treeDigest?: string } = {},
+): Promise<string> {
+  return timedFixture(`canary-pack-suite-${version}`, () =>
+    packedSuite(root, version, options),
+  );
+}
+
+async function buildPackedSuite(
+  scratch: string,
+  version: string,
+  treeDigest: string,
+): Promise<string> {
+  const repositoryRoot = await qualifiedSourceTree(scratch, undefined, {
+    packOnly: true,
+    treeDigest,
+  });
   try {
-    const outputRoot = path.join(root, 'suite');
+    const outputRoot = path.join(scratch, 'suite');
     await rewriteVersion(path.join(repositoryRoot, 'package.json'), version);
     await rewriteVersion(path.join(repositoryRoot, 'packages/sdk/package.json'), version);
     await requireProcess(
@@ -48,6 +78,54 @@ async function packedSuite(root: string, version: string): Promise<string> {
   } finally {
     await rm(repositoryRoot, { recursive: true, force: true });
   }
+}
+
+async function packedSuite(
+  root: string,
+  version: string,
+  options: { treeDigest?: string } = {},
+): Promise<string> {
+  const ownDigest = options.treeDigest === undefined;
+  const tree = options.treeDigest ?? (await canaryTreeDigest());
+  const key = createHash('sha256')
+    .update(
+      [
+        'consumer-canary-suite',
+        tree,
+        version,
+        Bun.version,
+        process.platform,
+        process.arch,
+      ].join('\0'),
+    )
+    .digest('hex')
+    .slice(0, 16);
+  const shared = path.join(
+    os.tmpdir(),
+    `devkit-consumer-canary-suite-${process.getuid?.() ?? 'shared'}`,
+    `suite-${version}-${key}`,
+  );
+  await publishOnce(
+    shared,
+    async (scratch) => {
+      const manifestPath = await buildPackedSuite(scratch, version, tree);
+      await writeFile(
+        path.join(scratch, SHARED_CANARY_SUITE_FILE),
+        JSON.stringify({ manifest: path.basename(manifestPath) }),
+      );
+      if (ownDigest && (await canaryTreeDigest()) !== tree)
+        throw new Error(
+          'consumer-canary-suite-source-changed: the author tree changed while its suite was packed',
+        );
+    },
+    SHARED_CANARY_SUITE_HOLD_LIMIT_MS,
+  );
+  const outputRoot = path.join(root, 'suite');
+  await cp(path.join(shared, 'suite'), outputRoot, { recursive: true });
+  const { manifest } = JSON.parse(
+    await readFile(path.join(shared, SHARED_CANARY_SUITE_FILE), 'utf8'),
+  );
+  return path.join(outputRoot, String(manifest));
 }
 
 /** The consumer at the release an earlier install left: the archive where the layout keeps it, and a receipt that holds the signed record. */

@@ -11,7 +11,9 @@ import {
   routeListeners,
 } from '../contract/routing.ts';
 import {
+  normalizeDeclaredRuntimeManifest,
   type ProductionRuntimeManifest,
+  type ProductionRuntimeManifestDeclaration,
   ProductionRuntimeManifestSchema,
   type ProductionRuntimeTarget,
 } from '../contract/runtime-manifest.ts';
@@ -151,7 +153,12 @@ function placeDeclaredRoutes(input: {
 
 export function createProductionRuntimeManifest(input: {
   productRelease?: ProductPublication;
-  project: ReleaseProject;
+  project: Omit<ReleaseProject, 'runtimeManifest'> & {
+    runtimeManifest?:
+      | ReleaseProject['runtimeManifest']
+      | ProductionRuntimeManifestDeclaration
+      | undefined;
+  };
   /** The key of the repository this release was built from, read from its declaration. */
   repositoryId: string;
   /**
@@ -169,9 +176,14 @@ export function createProductionRuntimeManifest(input: {
   releaseSha: string;
   previousSha: string | null;
 }): ProductionRuntimeManifest | null {
-  const declaration = input.project.runtimeManifest;
-  if (!declaration) return null;
-  const identity = resolveReleaseObservationIdentity(input.project);
+  const rawDeclaration = input.project.runtimeManifest;
+  if (!rawDeclaration) return null;
+  const declaration = normalizeDeclaredRuntimeManifest(rawDeclaration, input.project.id);
+  const project: ReleaseProject = {
+    ...input.project,
+    runtimeManifest: declaration,
+  };
+  const identity = resolveReleaseObservationIdentity(project);
   if (!identity) {
     /*
      * A manifest needs the deployment's name, not its journal. Requiring observation
@@ -185,14 +197,14 @@ export function createProductionRuntimeManifest(input: {
   }
   const managedUnits = new Map(
     createRevisionBoundSystemdUnits({
-      project: input.project,
+      project,
       releaseSha: input.releaseSha,
       issuedPorts: input.issuedPorts,
     }).map((unit) => [unit.unit, unit]),
   );
   const scheduledUnits = new Map(
     createScheduledSystemdUnitsOf({
-      project: input.project,
+      project,
       releaseSha: input.releaseSha,
     }).map((units) => [units.service.unit, units]),
   );
@@ -292,18 +304,18 @@ export function createProductionRuntimeManifest(input: {
       routes: declaration.routes,
       placements: input.placements,
       environment: identity.environment,
-      project: input.project,
+      project,
       issuedPorts: input.issuedPorts,
     }),
     ...(input.notApplicable && Object.keys(input.notApplicable).length > 0
       ? { notApplicable: input.notApplicable }
       : {}),
-    ...(input.project.managedApplicationRuntime
+    ...(project.managedApplicationRuntime
       ? {
           managedApplicationRuntime: createManagedApplicationRuntimePassport({
             identity,
             releaseSha: input.releaseSha,
-            declaration: input.project.managedApplicationRuntime,
+            declaration: project.managedApplicationRuntime,
           }),
         }
       : {}),

@@ -22,7 +22,6 @@ import { json } from './fixtures/consumer-canary-suite.ts';
 import { createCanaryWorld } from './fixtures/consumer-canary-world.ts';
 import { requireProcess, runProcess } from './fixtures/run-process.ts';
 import { temporaryRoots } from './fixtures/temp-root.ts';
-import { withReleasedInstallCache } from './fixtures/test-install-cache.ts';
 
 const tempRoot = temporaryRoots({ lifetime: 'file' });
 
@@ -38,14 +37,8 @@ let origin: TestOrigin;
 /** The binding every plan, check and verification here reads the release by. */
 const binding = () => ({ ...origin.binding });
 
-function applyPlanAndClearInstallCache(plan: Parameters<typeof applyPlanUnderTest>[0]) {
-  return withReleasedInstallCache(() => applyPlanUnderTest(plan));
-}
-
-function verifySelfAndClearInstallCache(input: Parameters<typeof verifySelf>[0]) {
-  return withReleasedInstallCache(() =>
-    verifySelf({ publicKeyPem: origin.publicKeyPem, ...input }),
-  );
+function verifyConsumerSelf(input: Parameters<typeof verifySelf>[0]) {
+  return verifySelf({ publicKeyPem: origin.publicKeyPem, ...input });
 }
 
 async function digestOrNull(file: string): Promise<string | null> {
@@ -116,7 +109,7 @@ describe('ephemeral consumer canary', () => {
         .sort(),
     );
 
-    const updateResult = await applyPlanAndClearInstallCache(updatePlan);
+    const updateResult = await applyPlanUnderTest(updatePlan);
     if (updateResult.mode === 'adoption-required') {
       throw new Error(
         `unexpected consumer adoption requirement: ${updateResult.requirement}`,
@@ -245,9 +238,9 @@ describe('ephemeral consumer canary', () => {
     await requireProcess(['bun', 'run', 'quality:plugins'], consumerRoot);
     expect(await readFile(ruleFile, 'utf8')).toBe(currentRule);
 
-    const first = await verifySelfAndClearInstallCache({ root: consumerRoot });
+    const first = await verifyConsumerSelf({ root: consumerRoot });
     expect(first.gates).toBe('executed');
-    const second = await verifySelfAndClearInstallCache({ root: consumerRoot });
+    const second = await verifyConsumerSelf({ root: consumerRoot });
     expect(second.gates).toBe('reused');
 
     const biomePath = path.join(consumerRoot, 'biome.json');
@@ -259,7 +252,7 @@ describe('ephemeral consumer canary', () => {
      * keeps the lines below distinguishable from a broken build.
      */
     console.log('↓ expected consumer gate failure: biome preset removed on purpose');
-    await expect(verifySelfAndClearInstallCache({ root: consumerRoot })).rejects.toThrow(
+    await expect(verifyConsumerSelf({ root: consumerRoot })).rejects.toThrow(
       'Consumer check failed',
     );
     await writeFile(biomePath, biomeText);
@@ -313,7 +306,7 @@ describe('ephemeral consumer canary', () => {
     const stalePlan = await plan(suiteManifestPath);
     const currentRootPackage = await readFile(rootPackagePath(), 'utf8');
     await writeFile(rootPackagePath(), `${currentRootPackage}\n`);
-    await expect(applyPlanAndClearInstallCache(stalePlan)).rejects.toThrow(
+    await expect(applyPlanUnderTest(stalePlan)).rejects.toThrow(
       'Consumer changed after update plan was created',
     );
     await writeFile(rootPackagePath(), currentRootPackage);
@@ -330,7 +323,7 @@ describe('ephemeral consumer canary', () => {
     if (!attested) throw new Error('The earlier gate run left no attestation');
     expect(await gateDigest()).toBe(attested.gateDigest);
 
-    await applyPlanAndClearInstallCache(await plan(upgradeSuiteManifestPath));
+    await applyPlanUnderTest(await plan(upgradeSuiteManifestPath));
     expect(
       (
         await verifyInstalledRelease({
@@ -339,9 +332,7 @@ describe('ephemeral consumer canary', () => {
         })
       ).version,
     ).toBe('0.235.1');
-    expect((await verifySelfAndClearInstallCache({ root: consumerRoot })).gates).toBe(
-      'executed',
-    );
+    expect((await verifyConsumerSelf({ root: consumerRoot })).gates).toBe('executed');
     const installedDevkitPackage = path.join(
       consumerRoot,
       'node_modules/stitchdevkit/package.json',
@@ -363,7 +354,7 @@ describe('ephemeral consumer canary', () => {
     );
     const downgradeArchive = await readFile(downgradeArchivePath);
     await writeFile(downgradeArchivePath, new Uint8Array([...downgradeArchive, 0]));
-    await expect(applyPlanAndClearInstallCache(toctouPlan)).rejects.toThrow(
+    await expect(applyPlanUnderTest(toctouPlan)).rejects.toThrow(
       'package archive checksum mismatch',
     );
     await writeFile(downgradeArchivePath, downgradeArchive);
@@ -375,7 +366,7 @@ describe('ephemeral consumer canary', () => {
     const suiteToctouPlan = await plan(suiteManifestPath);
     const suiteManifestBytes = await readFile(suiteManifestPath);
     await writeFile(suiteManifestPath, new Uint8Array([...suiteManifestBytes, 0]));
-    await expect(applyPlanAndClearInstallCache(suiteToctouPlan)).rejects.toThrow(
+    await expect(applyPlanUnderTest(suiteToctouPlan)).rejects.toThrow(
       'Staged suite manifest disagrees with update plan',
     );
     await writeFile(suiteManifestPath, suiteManifestBytes);
@@ -386,9 +377,7 @@ describe('ephemeral consumer canary', () => {
     /* A file the consumer keeps beside the archives is never taken for the updater's. */
     const foreignFile = path.join(consumerRoot, '.devkit/archives/consumer-owned.txt');
     await writeFile(foreignFile, 'consumer-owned\n');
-    await expect(
-      plan(suiteManifestPath).then(applyPlanAndClearInstallCache),
-    ).rejects.toThrow();
+    await expect(plan(suiteManifestPath).then(applyPlanUnderTest)).rejects.toThrow();
     expect(await readFile(foreignFile, 'utf8')).toBe('consumer-owned\n');
     await rm(foreignFile);
 
@@ -405,7 +394,7 @@ describe('ephemeral consumer canary', () => {
     for (const file of controlledFiles) beforeFailure.set(file, await digestOrNull(file));
     const missingInstallRoot = path.join(consumerRoot, 'missing-install-root');
     await expect(
-      applyPlanAndClearInstallCache({
+      applyPlanUnderTest({
         ...rollbackPlan,
         installRoots: [...rollbackPlan.installRoots, missingInstallRoot],
       }),

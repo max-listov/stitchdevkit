@@ -74,15 +74,36 @@ export function nodeUpdatePlan(status: NodeHoldStatus, version: string): NodeUpd
 }
 
 /**
- * This node's hold, read from the installed `devkit status --json`; `null` on a machine without
- * devkit, which has nothing to update. An answer that cannot be read is an error, not "no hold".
+ * POSIX shell probe locating the host-installed `devkit` outside any `node_modules` tree.
+ *
+ * `bun run release` prepends `<checkout>/node_modules/.bin` to `PATH`, where a workspace link
+ * resolves to the unreleased tree rather than the host binary currently supervising the node.
+ */
+export const HOST_DEVKIT_LOOKUP_SCRIPT =
+  'set -f; IFS=:; for d in $PATH; do case "/$d/" in */node_modules/*) continue ;; esac; [ -n "$d" ] || continue; case "$d" in */) c="$d"devkit ;; *) c="$d/devkit" ;; esac; if [ -f "$c" ] && [ -x "$c" ]; then printf \'%s\\n\' "$c"; exit 0; fi; done; exit 1';
+
+/** Locate the host-installed `devkit` executable on `PATH`, skipping any `node_modules` entries. */
+export async function resolveHostDevkit(
+  commands: ReleaseCommands,
+): Promise<string | null> {
+  const located = await commands.capture(['sh', '-c', HOST_DEVKIT_LOOKUP_SCRIPT]);
+  if (located.exitCode !== 0) return null;
+  const resolved = located.stdout.trim();
+  return resolved === '' ? null : resolved;
+}
+
+/**
+ * This node's hold, read from the host-installed `devkit status --json`; `null` on a machine
+ * without host `devkit`, which has nothing to update. An answer that cannot be read is an error,
+ * not "no hold".
  */
 export async function readNodeHold(
   commands: ReleaseCommands,
+  hostDevkit?: string,
 ): Promise<NodeHoldStatus | null> {
-  const located = await commands.capture(['sh', '-c', 'command -v devkit']);
-  if (located.exitCode !== 0) return null;
-  const answer = await commands.capture(['devkit', 'status', '--json']);
+  const devkit = hostDevkit ?? (await resolveHostDevkit(commands));
+  if (devkit === null) return null;
+  const answer = await commands.capture([devkit, 'status', '--json']);
   if (answer.exitCode !== 0)
     throw new Error(
       `node-hold-unreadable: devkit status --json exited ${answer.exitCode}: ${answer.stderr || answer.stdout}`,

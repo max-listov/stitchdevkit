@@ -24,20 +24,9 @@
     },
     "packages/sdk": {
       "name": "stitchdevkit",
-      "version": "0.310.0",
+      "version": "0.311.0",
       "bin": {
-        "devkit-doctor": "./src/doctor-cli.ts",
-        "devkit-verify": "./src/consumer-verify-cli.ts",
-        "devkit-quality": "./quality/src/semantic-cli.ts",
-        "devkit-update": "./src/update-cli.ts",
-        "devkit-vendored": "./src/vendored-archives-cli.ts",
-        "devkit-run": "./release/src/node/run-place-cli.ts",
-        "devkit-apps-install": "./release/src/host-apps/install-cli.ts",
-        "devkit-release": "./release/src/runner/release-runner-cli.ts",
-        "devkit-artifact-gate": "./release/src/artifact-channel/gate-cli.ts",
-        "devkit-land": "./src/batch-land/cli.ts",
-        "devkit-deps": "./src/deps-cli.ts",
-        "devkit-dev": "./release/src/dev-stand/cli.ts",
+        "devkit": "./release/src/devkit-cli.ts",
       },
       "dependencies": {
         "@modelcontextprotocol/client": "2.4.0",

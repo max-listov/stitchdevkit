@@ -1,4 +1,4 @@
-import { chmod, mkdir, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, realpath, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { darwinProgramNativePackaging } from './darwin-native-packaging.ts';
 import { bundledDependencyNotices } from './package-notices.ts';
@@ -18,19 +18,47 @@ export function normalizeUpdaterShebang(source: string): string {
 }
 
 /**
+ * Keep DevKit's own `package.json` as an external relative JSON import in the packed updater so
+ * `lib/entrypoints/update.js` never embeds the manifest version and stays identical across
+ * synthetic-version packs of the same source tree. Compiled standalone binaries do not call
+ * `buildPackedUpdater` and continue to embed their manifest.
+ */
+function externalSelfManifestPlugin(
+  selfManifests: ReadonlySet<string>,
+  packageRootRelative: string,
+): Bun.BunPlugin {
+  return {
+    name: 'external-self-manifest',
+    setup(build) {
+      build.onResolve({ filter: /package\.json$/ }, (args) =>
+        selfManifests.has(path.resolve(args.resolveDir, args.path))
+          ? { path: `${packageRootRelative}/package.json`, external: true }
+          : undefined,
+      );
+    },
+  };
+}
+
+/**
  * Delegation extracts one verified archive into an empty directory. Its executable
  * owns the complete dependency closure. All builder outputs stay under lib, covered
  * by the installed launcher's runtime digest and its two-level authority root. Returns the files
- * the bundle was built from.
+ * the bundle was built from and the notices for its bundled dependencies.
  */
 export async function buildPackedUpdater(input: {
   packageRoot: string;
   staged: string;
-  additionalNotices?: readonly string[];
-}): Promise<string[]> {
+}): Promise<{ read: string[]; notices: string[] }> {
   const entry = path.join(input.packageRoot, 'src/update-cli.ts');
   const library = path.join(input.staged, 'lib');
   const destination = path.join(input.staged, PACKED_UPDATER_BIN);
+  const packageRootRelative = path
+    .relative(path.dirname(PACKED_UPDATER_BIN), '.')
+    .replaceAll(path.sep, '/');
+  const selfManifests = new Set([
+    path.resolve(input.packageRoot, 'package.json'),
+    path.join(await realpath(input.packageRoot), 'package.json'),
+  ]);
   const native = darwinProgramNativePackaging({
     entrypoint: entry,
     entryPath: 'entrypoints/update.js',
@@ -43,11 +71,12 @@ export async function buildPackedUpdater(input: {
     metafile: true,
     outdir: library,
     define: {
-      DEVKIT_PACKAGE_ROOT_FROM_ENTRY: JSON.stringify(
-        path.relative(path.dirname(PACKED_UPDATER_BIN), '.').replaceAll(path.sep, '/'),
-      ),
+      DEVKIT_PACKAGE_ROOT_FROM_ENTRY: JSON.stringify(packageRootRelative),
     },
-    plugins: [native.plugin],
+    plugins: [
+      externalSelfManifestPlugin(selfManifests, packageRootRelative),
+      native.plugin,
+    ],
     naming: {
       entry: 'entrypoints/update.js',
       chunk: 'entrypoints/[name]-[hash].[ext]',
@@ -76,7 +105,5 @@ export async function buildPackedUpdater(input: {
   if (!built.metafile) throw new Error('Standalone updater build inputs missing');
   const inputs = bundleInputs(built.metafile);
   const notices = await bundledDependencyNotices(inputs);
-  notices.push(...(input.additionalNotices ?? []));
-  await writeFile(path.join(library, 'THIRD_PARTY_NOTICES.txt'), notices.join('\n\n'));
-  return inputs;
+  return { read: inputs, notices };
 }

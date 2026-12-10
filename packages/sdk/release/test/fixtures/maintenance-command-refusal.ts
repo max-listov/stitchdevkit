@@ -24,7 +24,6 @@ export function maintenanceCommandRefusalFixture() {
     await git(f.publisherRoot, 'commit', '-m', revision);
     const sha = GitShaSchema.parse(await git(f.publisherRoot, 'rev-parse', 'HEAD'));
     await git(f.publisherRoot, 'push', 'origin', 'main');
-    await git(f.repositoryRoot, 'fetch', f.publisherRoot, 'main:main');
     return { ...f, sha, config: { ...f.config, sha } };
   }
 

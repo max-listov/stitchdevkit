@@ -7,14 +7,15 @@ import {
   testRequiring,
 } from '../../../../test/fixtures/native-required.ts';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
-import { until, untilRead } from '../../../../test/fixtures/until.ts';
+import { until } from '../../../../test/fixtures/until.ts';
 import { sha256Hex } from '../../src/canonical-json.ts';
 import { trafficSwitchClient } from '../src/traffic-switch/client.ts';
 import { applyTrafficSwitchNode } from '../src/traffic-switch/node-install.ts';
 import {
-  hostTrafficSwitchJournal,
-  TrafficSwitchInstallRefusal,
-} from '../src/traffic-switch/node-systemctl.ts';
+  hostTrafficSwitchServiceProbe,
+  type TrafficSwitchServiceProbe,
+} from '../src/traffic-switch/node-service-state.ts';
+import { TrafficSwitchInstallRefusal } from '../src/traffic-switch/node-systemctl.ts';
 import {
   countingTarget,
   installedProbeNode,
@@ -43,14 +44,20 @@ const nativeTest = testRequiring(
 );
 const asset = trafficSwitchAssets(roots);
 const UPDATES = 100;
-const CLIENTS = 32;
+/**
+ * Four concurrent POST clients sustain continuous load across all 100 handovers; heavier
+ * 32-client and 16-client concurrency is proved in `traffic-switch-node-install-native.test.ts`
+ * and `traffic-switch-update-rollback.test.ts`.
+ */
+const CLIENTS = 4;
 /** The bound a request may not exceed across the updates, whatever else runs on the node. */
 const WORST_MS = 250;
 /** What the switch aims at for the slowest request; reported, not asserted. */
 const TARGET_MS = 100;
 /**
- * Each update is watched for this long instead of the installer's five seconds: a hundred windows
- * of five seconds would be the whole test, and the rollback test holds the window itself.
+ * The first and last updates are watched for this long while middle iterations pass
+ * `observeMs: 0`: a hundred five-second windows would be the whole test, and rollback stability
+ * holds the full observation window in `traffic-switch-update-rollback.test.ts`.
  */
 const OBSERVE_MS = 200;
 const SHUTDOWN_MS = 3_000;
@@ -144,24 +151,34 @@ nativeTest(
       await load.progress(200);
 
       const pids = new Set([await mainPid(unit)]);
+      const baseProbe = hostTrafficSwitchServiceProbe();
+      let lastObservedPid = 0;
+      const probe: TrafficSwitchServiceProbe = async (service) => {
+        const state = await baseProbe(service);
+        lastObservedPid = state.mainPid;
+        return state;
+      };
       const updateMs: number[] = [];
       let firstUpdateAt = 0;
       for (let update = 0; update < UPDATES; update++) {
         const version = update % 2 === 0 ? 'second' : 'first';
         const began = performance.now();
         if (update === 0) firstUpdateAt = began;
+        lastObservedPid = 0;
         expect(
           await applyTrafficSwitchNode({
             layout,
             asset: await asset(version),
-            observeMs: OBSERVE_MS,
+            observeMs: update === 0 || update === UPDATES - 1 ? OBSERVE_MS : 0,
+            probe,
           }),
         ).toEqual({
           action: 'updated',
           version,
         });
         updateMs.push(performance.now() - began);
-        pids.add(await mainPid(unit));
+        expect(lastObservedPid).toBeGreaterThan(0);
+        pids.add(lastObservedPid);
         if (update === 0) {
           /* The WebSocket stays with the old process and keeps working there during its drain. */
           socket.socket.send('during');
@@ -259,85 +276,6 @@ nativeTest(
       );
       /* The refusal says why the successor did not take over, in its own words from the journal. */
       expect(reasons[1]).toContain('the successor exited before it served');
-
-      /* A paused service holds the handover back: the update asks again and goes on after the resume. */
-      await client.pause('shop');
-      const pausedAt = performance.now();
-      const updating = applyTrafficSwitchNode({
-        layout,
-        asset: await asset('second'),
-        observeMs: OBSERVE_MS,
-      });
-      // sleeps: the time the paused service holds the update back before it is resumed.
-      await Bun.sleep(2_000);
-      await client.resume('shop');
-      expect(await updating).toEqual({ action: 'updated', version: 'second' });
-      const heldMs = Math.round(performance.now() - pausedAt);
-      expect(heldMs).toBeGreaterThan(2_000);
-      console.log(
-        `traffic switch handover: an update during a pause waited ${heldMs} ms and went on after the resume`,
-      );
-
-      /*
-       * A switch that falls while the update waits for a pause comes back from the binary it ran:
-       * between two asks the new binary is not on disk, so systemd restarts what ran before, and
-       * the update goes on after the resume. The update is held in its wait, at its second ask,
-       * while the running process is killed and systemd starts it again.
-       */
-      await client.pause('shop');
-      const host = hostTrafficSwitchJournal();
-      let asks = 0;
-      let release = () => {};
-      const released = new Promise<void>((resolve) => {
-        release = resolve;
-      });
-      let inWait = () => {};
-      const waiting = new Promise<void>((resolve) => {
-        inWait = resolve;
-      });
-      const updatingBack = applyTrafficSwitchNode({
-        layout,
-        asset: await asset('first'),
-        observeMs: OBSERVE_MS,
-        journal: {
-          mark: async (service) => {
-            asks++;
-            if (asks === 2) {
-              inWait();
-              await released;
-            }
-            return await host.mark(service);
-          },
-          after: host.after,
-        },
-      });
-      await waiting;
-      const fallenPid = await mainPid(unit);
-      const onDiskInWait = (await readFile(layout.binary)).equals(
-        await readFile((await asset('second')).path),
-      );
-      process.kill(fallenPid, 'SIGKILL');
-      const versionAfterFall = await untilRead(
-        async () => {
-          const pid = await mainPid(unit);
-          if (pid === 0 || pid === fallenPid) return null;
-          // tolerates: a switch systemd is still starting, which is read again.
-          return await client.status().then(
-            (status) => status.version,
-            () => null,
-          );
-        },
-        (version) => version !== null,
-        30_000,
-        'the killed switch started again by systemd',
-      );
-      release();
-      await client.resume('shop');
-      expect(await updatingBack).toEqual({ action: 'updated', version: 'first' });
-      expect({ onDiskInWait, versionAfterFall }).toEqual({
-        onDiskInWait: true,
-        versionAfterFall: 'second',
-      });
     } finally {
       await load?.stop();
       openSocket?.close();

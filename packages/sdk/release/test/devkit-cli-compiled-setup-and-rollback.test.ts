@@ -1,4 +1,5 @@
 import { afterAll, describe, expect, test } from 'bun:test';
+import { createHash } from 'node:crypto';
 import { chmod, mkdir, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { commit, git } from '../../../../test/fixtures/git.ts';
@@ -10,6 +11,7 @@ import {
   installConsumer,
   packedDevkit,
 } from '../../../../test/fixtures/packed-consumer.ts';
+import { preparedTreeDigest } from '../../../../test/fixtures/prepared-sdk.ts';
 import { runProcess } from '../../../../test/fixtures/run-process.ts';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { NODE_ROOT_ENVIRONMENT } from '../../src/node-target-root.ts';
@@ -22,6 +24,8 @@ import {
 import { nodePolicyDirectory } from '../src/deployment/node-facts.ts';
 import { getActiveReleaseSha } from '../src/engine/layout.ts';
 import { NODE_PROFILE_FILE } from '../src/node/policy/node-profile-contract.ts';
+import { cachedCompilation } from './fixtures/compiled-binary.ts';
+import { sourceDigest } from './fixtures/source-digest.ts';
 
 const tempRoot = temporaryRoots();
 const SDK_SRC_ROOT = path.resolve(import.meta.dir, '../..');
@@ -33,19 +37,39 @@ let registry: PackageRegistry | undefined;
 
 afterAll(() => registry?.close());
 
-async function buildCompiledDevkitBinary(destination: string): Promise<void> {
-  await mkdir(path.dirname(destination), { recursive: true });
-  const compiled = await runProcess(
-    [process.execPath, 'build', '--compile', DEVKIT_CLI_ENTRY, '--outfile', destination],
-    SDK_SRC_ROOT,
-    { timeoutMs: 180_000 },
-  );
-  if (compiled.exitCode !== 0) {
-    throw new Error(
-      `bun build --compile devkit failed (${compiled.exitCode}):\n${compiled.stderr}\n${compiled.stdout}`,
-    );
+async function devkitBinaryName(): Promise<string> {
+  const tree = await preparedTreeDigest(SDK_SRC_ROOT);
+  if (tree !== null) {
+    const digest = createHash('sha256')
+      .update(
+        ['devkit-cli', tree, Bun.version, process.platform, process.arch].join('\0'),
+      )
+      .digest('hex')
+      .slice(0, 16);
+    return `devkit-cli-${digest}`;
   }
-  await chmod(destination, 0o755);
+  const digest = await sourceDigest(path.resolve(import.meta.dir, '../src'));
+  return `devkit-cli-${digest}`;
+}
+
+async function buildCompiledDevkitBinary(destination: string): Promise<void> {
+  await cachedCompilation({
+    name: await devkitBinaryName(),
+    destination,
+    compileInto: async (staged) => {
+      const compiled = await runProcess(
+        [process.execPath, 'build', '--compile', DEVKIT_CLI_ENTRY, '--outfile', staged],
+        SDK_SRC_ROOT,
+        { timeoutMs: 180_000 },
+      );
+      if (compiled.exitCode !== 0) {
+        throw new Error(
+          `bun build --compile devkit failed (${compiled.exitCode}):\n${compiled.stderr}\n${compiled.stdout}`,
+        );
+      }
+      await chmod(staged, 0o755);
+    },
+  });
 }
 
 const DECLARATION_SOURCE = `import path from 'node:path';
@@ -72,15 +96,15 @@ const project = defineReleaseProject({
   availabilityMeasurementNotApplicable: 'compiled CLI setup fixture',
   runtimeErrorSignals: { errorLog: ['\\\\bReferenceError\\\\b'], combinedLog: [] },
   commands: {
-    install: { executable: 'bun', args: ['-e', '0'] },
-    gates: { executable: 'bun', args: ['-e', '0'] },
+    install: { executable: 'true', args: [] },
+    gates: { executable: 'true', args: [] },
     build: { executable: 'bun', args: ['run', 'build'] },
   },
   componentCommands: {
     gates: {
       'app-gate': {
-        executable: 'bun',
-        args: ['-e', '0'],
+        executable: 'true',
+        args: [],
         phase: 'validate',
         dependsOn: [],
       },
@@ -284,8 +308,7 @@ describe('compiled devkit binary: setup, releases, argumentless rollback and env
             private: true,
             type: 'module',
             scripts: {
-              build:
-                "bun -e \"import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'; mkdirSync('dist', { recursive: true }); writeFileSync('dist/release.txt', readFileSync('src/app.ts', 'utf8').trim());\"",
+              build: 'mkdir -p dist && cp src/app.ts dist/release.txt',
             },
             devDependencies: { stitchdevkit: archive.version },
           },

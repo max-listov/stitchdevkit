@@ -1,16 +1,34 @@
 import { expect, test } from 'bun:test';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import {
+  COMPILER_PLACE_CACHE_DIR_ENVIRONMENT,
+  COMPILER_PROFILE_CWD_ENVIRONMENT,
+} from '../packages/sdk/release/src/node/run-compiler-places.ts';
+import {
+  COMPILER_SLOT_COUNT_ENVIRONMENT,
+  COMPILER_SLOT_LOG_ENVIRONMENT,
+  COMPILER_SLOTS_ENVIRONMENT,
+  COMPILER_WEIGHT_LOG_ENVIRONMENT,
+  summarizeCompilerSlotLog,
+} from '../packages/sdk/src/compiler-admission.ts';
 import { RUN_PROGRESS_ENVIRONMENT } from '../packages/sdk/src/run-progress-contract.ts';
 import { isolatedTestEnvironment } from '../scripts/coverage-test-run.ts';
+import { GATE_SCRATCH_ENVIRONMENT } from '../scripts/gate-scratch-environment.ts';
 import {
   formatGateTimings,
   GATE_STAGES,
   type GateStage,
+  gateStageCompilerProfileEnvironment,
   gateWaves,
   runGateStages,
   runScopePeakBytes,
 } from '../scripts/gates.ts';
+import {
+  compilerSlotPrefix,
+  parseCompilerSlotCommand,
+} from './fixtures/compiler-slot-command.ts';
+import { runProcess } from './fixtures/run-process.ts';
 import { temporaryRoots } from './fixtures/temp-root.ts';
 import { until } from './fixtures/until.ts';
 
@@ -292,4 +310,105 @@ test('isolated test environments strip the enclosing gate run-progress stream', 
     '/tmp/scratch-example',
   );
   expect(env[RUN_PROGRESS_ENVIRONMENT]).toBeUndefined();
+});
+
+test('isolated test environments preserve enclosing compiler slots and strip gate compiler profile overrides', () => {
+  const preserved = isolatedTestEnvironment(
+    {
+      [GATE_SCRATCH_ENVIRONMENT]: '/tmp/gate-scratch',
+      [COMPILER_SLOTS_ENVIRONMENT]: '/tmp/run-places/places',
+      [COMPILER_PROFILE_CWD_ENVIRONMENT]: '/repo/checkout',
+      [COMPILER_PLACE_CACHE_DIR_ENVIRONMENT]: '/cache/compiler-place-memory',
+    },
+    '/tmp/stage-scratch',
+  );
+  expect(preserved[COMPILER_SLOTS_ENVIRONMENT]).toBe('/tmp/run-places/places');
+  expect(preserved[COMPILER_PROFILE_CWD_ENVIRONMENT]).toBeUndefined();
+  expect(preserved[COMPILER_PLACE_CACHE_DIR_ENVIRONMENT]).toBeUndefined();
+
+  const fallback = isolatedTestEnvironment(
+    {
+      [GATE_SCRATCH_ENVIRONMENT]: '/tmp/gate-scratch',
+    },
+    '/tmp/stage-scratch',
+  );
+  expect(fallback[COMPILER_SLOTS_ENVIRONMENT]).toBe('/tmp/gate-scratch/compiler-slots');
+});
+
+test('gate stages pass profile cwd to every stage and account compiler cache only to unprivileged stages', () => {
+  expect(
+    gateStageCompilerProfileEnvironment({
+      checkout: '/repo/checkout',
+      requiresRoot: false,
+      gateAccountCompilerCache: '/var/cache/account/compiler-place-memory',
+    }),
+  ).toEqual({
+    [COMPILER_PROFILE_CWD_ENVIRONMENT]: '/repo/checkout',
+    [COMPILER_PLACE_CACHE_DIR_ENVIRONMENT]: '/var/cache/account/compiler-place-memory',
+  });
+
+  expect(
+    gateStageCompilerProfileEnvironment({
+      checkout: '/repo/checkout',
+      requiresRoot: true,
+      gateAccountCompilerCache: '/var/cache/account/compiler-place-memory',
+    }),
+  ).toEqual({
+    [COMPILER_PROFILE_CWD_ENVIRONMENT]: '/repo/checkout',
+    [COMPILER_PLACE_CACHE_DIR_ENVIRONMENT]: undefined,
+  });
+});
+
+test('compilerSlotPrefix forwards count, slot log and weight log across stripped release environments', async () => {
+  const root = await tempRoot('compiler-slot-prefix-');
+  const places = path.join(root, 'places');
+  const slotLog = path.join(root, 'slot-log.jsonl');
+  const weightLog = path.join(root, 'weights.jsonl');
+  const prefix = compilerSlotPrefix({
+    [COMPILER_SLOTS_ENVIRONMENT]: places,
+    [COMPILER_SLOT_COUNT_ENVIRONMENT]: '2',
+    [COMPILER_SLOT_LOG_ENVIRONMENT]: slotLog,
+    [COMPILER_WEIGHT_LOG_ENVIRONMENT]: weightLog,
+  });
+  const parsed = parseCompilerSlotCommand(
+    [...prefix.slice(2), 'bunx', 'tsc', '-p', 'tsconfig.json'],
+    {},
+  );
+  expect(parsed.command).toEqual(['bunx', 'tsc', '-p', 'tsconfig.json']);
+  expect(parsed.environment).toEqual({
+    [COMPILER_SLOTS_ENVIRONMENT]: places,
+    [COMPILER_SLOT_COUNT_ENVIRONMENT]: '2',
+    [COMPILER_SLOT_LOG_ENVIRONMENT]: slotLog,
+    [COMPILER_WEIGHT_LOG_ENVIRONMENT]: weightLog,
+  });
+
+  /* Positional form without flags still inherits ambient count and telemetry logs. */
+  const positional = parseCompilerSlotCommand([places, 'bunx', 'tsc'], {
+    [COMPILER_SLOT_COUNT_ENVIRONMENT]: '1',
+    [COMPILER_SLOT_LOG_ENVIRONMENT]: slotLog,
+    [COMPILER_WEIGHT_LOG_ENVIRONMENT]: weightLog,
+  });
+  expect(positional.command).toEqual(['bunx', 'tsc']);
+  expect(positional.environment).toEqual({
+    [COMPILER_SLOTS_ENVIRONMENT]: places,
+    [COMPILER_SLOT_COUNT_ENVIRONMENT]: '1',
+    [COMPILER_SLOT_LOG_ENVIRONMENT]: slotLog,
+    [COMPILER_WEIGHT_LOG_ENVIRONMENT]: weightLog,
+  });
+
+  /* Real subprocess under a stripped environment still logs the slot hold. */
+  const [executable, ...args] = [
+    ...prefix,
+    process.execPath,
+    '-e',
+    'console.log("slot-ok")',
+  ];
+  if (!executable) throw new Error('expected compiler slot prefix');
+  const result = await runProcess([executable, ...args], root, {
+    environment: { PATH: Bun.env.PATH ?? '/usr/bin:/bin', HOME: root },
+    timeoutMs: 30_000,
+  });
+  expect(result.exitCode, result.stderr).toBe(0);
+  expect(result.stdout.trim()).toBe('slot-ok');
+  expect((await summarizeCompilerSlotLog(slotLog))?.calls).toBe(1);
 });

@@ -111,7 +111,10 @@ export async function emitLibrary(
   staged: string,
   scratch: string,
   /** The run's kept compilations; absent means what the environment names, null means compile. */
-  options: { cacheRoot?: string | null } = {},
+  options: {
+    cacheRoot?: string | null;
+    emitKey?: { key: string; before: Map<string, string> };
+  } = {},
 ) {
   const config = path.join(scratch, 'library.json');
   await writeFile(
@@ -142,7 +145,9 @@ export async function emitLibrary(
   const threadArguments = compilerThreadArguments();
   const cacheRoot =
     options.cacheRoot !== undefined ? options.cacheRoot : libraryBuildCacheRoot();
-  const cached = cacheRoot ? await libraryEmitKey(packageRoot, staged) : null;
+  const cached = cacheRoot
+    ? (options.emitKey ?? (await libraryEmitKey(packageRoot, staged)))
+    : null;
   const compile = async () => {
     const emitted = await withCompilerSlot(() =>
       runFiniteCommand({

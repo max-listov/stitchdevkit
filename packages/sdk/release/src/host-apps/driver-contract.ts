@@ -99,5 +99,9 @@ export interface HostAppsDriver {
     logLifecycle?: ManagedLogLifecycleEvidence;
   }): Promise<boolean>;
   start(unit: string): Promise<void>;
-  probe(url: string, timeoutMs: number, options?: HostAppsReadOptions): Promise<boolean>;
+  probe(
+    url: string,
+    timeoutMs: number,
+    options?: HostAppsReadOptions & { headers?: Readonly<Record<string, string>> },
+  ): Promise<boolean>;
 }

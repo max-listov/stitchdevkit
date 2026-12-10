@@ -80,20 +80,33 @@ function stableSnapshot(snapshot: unknown): string {
 }
 
 /** Install the host programs from the packed package and check what the receipt says was installed. */
-async function installHostApps(releaseRoot: string, hostRoot: string) {
+async function installHostApps(
+  releaseRoot: string,
+  hostRoot: string,
+  prebuiltNodeBinary?: string,
+) {
   await writeFile(
     path.join(releaseRoot, 'install-host.ts'),
     [
+      "import { copyFile, rm } from 'node:fs/promises';",
       "import path from 'node:path';",
       "import { installHostApps } from 'stitchdevkit/release';",
-      `const receipt = await installHostApps({packageRoot:path.join(import.meta.dir,'node_modules/stitchdevkit'),targetRoot:${JSON.stringify(hostRoot)},nodeId:'smoke-node'});`,
+      'const [prebuilt] = process.argv.slice(2);',
+      'async function stageBinary(source: string, output: string) {',
+      '  await rm(output, { force: true });',
+      '  await copyFile(source, output);',
+      '}',
+      `const receipt = await installHostApps({packageRoot:path.join(import.meta.dir,'node_modules/stitchdevkit'),targetRoot:${JSON.stringify(hostRoot)},nodeId:'smoke-node',...(prebuilt?{buildBinary:(_entrypoint,output)=>stageBinary(prebuilt,output)}:{})});`,
       'console.log(JSON.stringify(receipt));',
     ].join('\n'),
   );
   const installReceipt = JSON.parse(
     await runSmokeCommand({
       command: 'bun',
-      args: ['install-host.ts'],
+      args: [
+        'install-host.ts',
+        ...(prebuiltNodeBinary === undefined ? [] : [prebuiltNodeBinary]),
+      ],
       cwd: releaseRoot,
     }),
   );
@@ -231,6 +244,46 @@ async function probeInstalledApps(
   }
 }
 
+/** Install host programs and verify the runtime-owner service while `node_modules` remains in place. */
+export async function installAndSmokeRuntimeOwner(
+  releaseRoot: string,
+  hostRoot: string,
+  runtimeOwnerSmoke:
+    | Parameters<typeof runPackagedRuntimeOwnerSmoke>[0]['fixture']
+    | undefined,
+  options: { prebuiltNodeBinary?: string } = {},
+): Promise<{ executable: string; nodeReadService: string }> {
+  if (!runtimeOwnerSmoke)
+    throw new Error('Packaged runtime owner smoke fixture was not prepared');
+  const installed = await installHostApps(
+    releaseRoot,
+    hostRoot,
+    options.prebuiltNodeBinary,
+  );
+  await runPackagedRuntimeOwnerSmoke({
+    fixture: runtimeOwnerSmoke,
+    nodeBinary: installed.nodeReadService,
+    cwd: releaseRoot,
+  });
+  return installed;
+}
+
+/** Hide `releaseRoot/node_modules` briefly to prove the installed `apps` binary needs no consumer dependencies. */
+export async function probeHostInstallWithoutDependencies(
+  releaseRoot: string,
+  hostRoot: string,
+  executable: string,
+): Promise<void> {
+  const dependencyTree = path.join(releaseRoot, 'node_modules');
+  const hiddenDependencyTree = path.join(releaseRoot, 'node_modules.packaged-smoke');
+  await rename(dependencyTree, hiddenDependencyTree);
+  try {
+    await probeInstalledApps(releaseRoot, hostRoot, executable);
+  } finally {
+    await rename(hiddenDependencyTree, dependencyTree);
+  }
+}
+
 /** The host install of the packed package, and the proof that its programs need nothing the consumer installed. */
 export async function smokeHostInstall(
   releaseRoot: string,
@@ -238,21 +291,13 @@ export async function smokeHostInstall(
   runtimeOwnerSmoke:
     | Parameters<typeof runPackagedRuntimeOwnerSmoke>[0]['fixture']
     | undefined,
+  options: { prebuiltNodeBinary?: string } = {},
 ): Promise<void> {
-  if (!runtimeOwnerSmoke)
-    throw new Error('Packaged runtime owner smoke fixture was not prepared');
-  const installed = await installHostApps(releaseRoot, hostRoot);
-  await runPackagedRuntimeOwnerSmoke({
-    fixture: runtimeOwnerSmoke,
-    nodeBinary: installed.nodeReadService,
-    cwd: releaseRoot,
-  });
-  const dependencyTree = path.join(releaseRoot, 'node_modules');
-  const hiddenDependencyTree = path.join(releaseRoot, 'node_modules.packaged-smoke');
-  await rename(dependencyTree, hiddenDependencyTree);
-  try {
-    await probeInstalledApps(releaseRoot, hostRoot, installed.executable);
-  } finally {
-    await rename(hiddenDependencyTree, dependencyTree);
-  }
+  const installed = await installAndSmokeRuntimeOwner(
+    releaseRoot,
+    hostRoot,
+    runtimeOwnerSmoke,
+    options,
+  );
+  await probeHostInstallWithoutDependencies(releaseRoot, hostRoot, installed.executable);
 }

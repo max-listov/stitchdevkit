@@ -1,13 +1,19 @@
 import type { Dirent } from 'node:fs';
 import { readdir } from 'node:fs/promises';
 import path from 'node:path';
-import { readBoundedRegularFileOrNull } from './bounded-file.ts';
+import { BoundedFileReadError, readBoundedRegularFileOrNull } from './bounded-file.ts';
 import type { DoctorCheck } from './doctor-schema.ts';
 
 const SKIPPED_DIRECTORIES = new Set([
-  '.git',
+  '.astro',
+  '.cache',
   '.devkit',
+  '.git',
   '.next',
+  '.nuxt',
+  '.output',
+  '.release-artifacts',
+  '.svelte-kit',
   '.turbo',
   'coverage',
   'dist',
@@ -106,7 +112,16 @@ async function collectFindings(
     if (entry.name === 'CHANGELOG.md' || TEST_FILE_PATTERN.test(entry.name)) continue;
     if (!SCANNED_EXTENSIONS.has(path.extname(entry.name).toLowerCase())) continue;
     state.scanned += 1;
-    const text = await readBoundedRegularFileOrNull(absolute, MAX_FILE_BYTES);
+    let text: string | null;
+    try {
+      text = await readBoundedRegularFileOrNull(absolute, MAX_FILE_BYTES);
+    } catch (error) {
+      if (error instanceof BoundedFileReadError) {
+        /* tolerates: oversized generated/bundled files (>256 KiB) and empty 0-byte files are skipped in the advisory legacy-supervisor migration scan */
+        continue;
+      }
+      throw error;
+    }
     if (text === null) continue;
     for (const rule of CONTENT_RULES) {
       if (rule.pattern.test(text)) {

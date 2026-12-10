@@ -120,7 +120,14 @@ test('the installed archive retains caller tools and refuses a failed gate', asy
     'node_modules/\n.devkit/archives/\n',
   );
   await requireProcess(
-    [process.execPath, 'install', '--ignore-scripts', '--backend', 'copyfile'],
+    [
+      process.execPath,
+      'install',
+      '--ignore-scripts',
+      '--prefer-offline',
+      '--backend',
+      'copyfile',
+    ],
     fixture.root,
   );
   const installedEntry = path.join(fixture.root, 'verify-fixture.ts');

@@ -80,7 +80,7 @@ const subcommandProbes: readonly SubcommandProbe[] = [
     command: 'devkit',
     args: ['deps', '--help'],
     exitCode: 0,
-    evidence: 'Usage: devkit-deps upgrade',
+    evidence: 'Usage: devkit deps upgrade',
   },
   {
     command: 'devkit',

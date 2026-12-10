@@ -1,5 +1,5 @@
 import { expect } from 'bun:test';
-import { readFile } from 'node:fs/promises';
+import { readFile, rm } from 'node:fs/promises';
 import path from 'node:path';
 import {
   missingFrom,
@@ -13,6 +13,7 @@ import {
 import { requireProcess, runProcess } from '../../../../test/fixtures/run-process.ts';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { untilRead } from '../../../../test/fixtures/until.ts';
+import { writeFileExactMode } from '../../src/index.ts';
 import { systemdTimerOf } from '../src/contract/systemd-schedule.ts';
 import { readHostAppSchedule, scheduledState } from '../src/host-apps/scheduled-row.ts';
 import { createDefaultHostAppsDriver } from '../src/host-apps/systemd-driver.ts';
@@ -27,6 +28,7 @@ import {
 import {
   type ProbeSchedule,
   scheduleLines,
+  scheduleLog,
   scheduleRuns,
 } from './fixtures/real-systemd-schedule.ts';
 
@@ -52,9 +54,9 @@ const ROLES = [{ name: 'api' }];
 function tick(overrides: Partial<ProbeSchedule> = {}): ProbeSchedule {
   return {
     name: 'tick',
-    run: { schedule: { everyMs: 2_000 }, timeoutMs: 30_000 },
-    /* Long beside an activation, so a release under load still meets a run in progress. */
-    workMs: 15_000,
+    run: { schedule: { everyMs: 1_000 }, timeoutMs: 30_000 },
+    /* Longer than the interval so a second run proves systemd never overlaps two runs. */
+    workMs: 2_500,
     exitCode: 0,
     ...overrides,
   };
@@ -71,15 +73,19 @@ const runsOf = async (deployment: ProbeDeployment) =>
 /** The node's row of the role: its service, its timer and its records, read as `apps` reads them. */
 async function readRow(deployment: ProbeDeployment, unit: string) {
   const driver = createDefaultHostAppsDriver();
+  if (!driver.observeTimer) throw new Error('the systemd driver observes no timers');
   const capturedAt = new Date().toISOString();
-  const timer = await driver.observeTimer?.(systemdTimerOf(unit));
-  if (!timer) throw new Error('the systemd driver observes no timers');
+  const [timer, service, uptimeText] = await Promise.all([
+    driver.observeTimer(systemdTimerOf(unit)),
+    driver.observe(unit),
+    readFile('/proc/uptime', 'utf8'),
+  ]);
   const schedule = await readHostAppSchedule({
     stateRoot: path.join(deployment.runtimeRoot, 'state'),
-    service: await driver.observe(unit),
+    service,
     timer,
     capturedAt,
-    uptimeSeconds: Number((await readFile('/proc/uptime', 'utf8')).split(' ')[0]),
+    uptimeSeconds: Number(uptimeText.split(' ')[0]),
   });
   return { ...scheduledState(timer, schedule), schedule, capturedAt };
 }
@@ -90,10 +96,21 @@ async function scheduleState(deployment: ProbeDeployment, unit: string): Promise
     (
       await runProcess(['systemctl', 'show', `--property=${properties}`, '--', name], '/')
     ).stdout.replaceAll('\n', ' ');
+  const [timerState, serviceState, runs] = await Promise.all([
+    show(
+      systemdTimerOf(unit),
+      'ActiveState,SubState,NextElapseUSecMonotonic,LastTriggerUSecMonotonic',
+    ),
+    show(
+      unit,
+      'ActiveState,SubState,Result,InactiveExitTimestampMonotonic,ExecMainStartTimestampMonotonic',
+    ),
+    runsOf(deployment),
+  ]);
   return [
-    `timer: ${await show(systemdTimerOf(unit), 'ActiveState,SubState,NextElapseUSecMonotonic,LastTriggerUSecMonotonic')}`,
-    `service: ${await show(unit, 'ActiveState,SubState,Result,InactiveExitTimestampMonotonic,ExecMainStartTimestampMonotonic')}`,
-    `runs: ${JSON.stringify(await runsOf(deployment))}`,
+    `timer: ${timerState}`,
+    `service: ${serviceState}`,
+    `runs: ${JSON.stringify(runs)}`,
   ].join('; ');
 }
 
@@ -108,18 +125,49 @@ nativeTest(
   async () => {
     const parent = await roots.under('/run', 'devkit-probe-runtime-');
     const probe = `devkit-probe-${crypto.randomUUID().slice(0, 8)}`;
-    const first = await probeDeployment(parent, probe, ROLES, { schedules: [tick()] });
+    const gateFile = path.join(
+      path.dirname(scheduleLog(path.join(parent, 'app'), 'tick')),
+      'release-gate',
+    );
+    const first = await probeDeployment(parent, probe, ROLES, {
+      schedules: [tick({ workMs: 20_000, holdUntilFile: gateFile })],
+    });
     const unit = first.unitOf('tick');
     const timer = systemdTimerOf(unit);
     await adoptProbeUnits([first.unitOf('api'), unit, timer]);
     try {
       const firstRelease = await prepareProbeRelease(first, FIRST);
       await activateProbeRelease(first, firstRelease);
-      expect(await unitProperty(timer, 'ActiveState')).toBe('active');
-      expect(await unitProperty(timer, 'UnitFileState')).toBe('enabled');
-      expect(await unitProperty(unit, 'User')).toBe('nobody');
+      const [timerActive, timerFileState, serviceUser] = await Promise.all([
+        unitProperty(timer, 'ActiveState'),
+        unitProperty(timer, 'UnitFileState'),
+        unitProperty(unit, 'User'),
+      ]);
+      expect(timerActive).toBe('active');
+      expect(timerFileState).toBe('enabled');
+      expect(serviceUser).toBe('nobody');
 
-      /* On its schedule, a run of fifteen seconds every two: the next starts only after it ends. */
+      /* On its schedule, a run held past its 1 s interval: the next starts only after it ends. */
+      await untilRead(
+        () => runsOf(first),
+        (runs) => runs.length >= 1,
+        30_000,
+        'the first run of the first release started',
+      ).catch(async (error: unknown) => {
+        throw new Error(`${String(error)}; ${await scheduleState(first, unit)}`);
+      });
+      // sleeps: hold the first run past the 1 s timer interval to prove systemd never overlaps runs.
+      await Bun.sleep(2_500);
+      expect((await runsOf(first)).length).toBe(1);
+      await writeFileExactMode(gateFile, '', { mode: 0o644 });
+      await untilRead(
+        () => runsOf(first),
+        (runs) => runs[0]?.end !== null,
+        15_000,
+        'the first run of the first release ended',
+      );
+      await rm(gateFile, { force: true });
+
       const twoRuns = (
         await untilRead(
           () => runsOf(first),
@@ -168,21 +216,25 @@ nativeTest(
           }),
         ],
       });
-      /* Prepared first, then activated against a run with most of its fifteen seconds ahead. */
+      /* Prepared first, then activated while the first release's run is held on `gateFile`. */
       const secondRelease = await prepareProbeRelease(second, SECOND);
+      await rm(gateFile, { force: true });
       const going = (
         await untilRead(
           () => runsOf(first),
-          (runs) =>
-            runs.some((run) => run.end === null && Date.now() - run.start < 3_000),
+          (runs) => runs.some((run) => run.end === null),
           30_000,
-          'a run that started less than three seconds ago',
+          'a run of the first release is held in progress',
         )
       ).find((run) => run.end === null);
       if (!going) throw new Error('no run in progress');
       await activateProbeRelease(second, secondRelease);
       const activatedAt = Date.now();
       expect(await installed(timer)).toContain('OnUnitActiveSec=3000ms');
+      expect(
+        (await runsOf(first)).find((run) => run.invocation === going.invocation)?.end,
+      ).toBeNull();
+      await writeFileExactMode(gateFile, '', { mode: 0o644 });
       const goingEnded = (
         await untilRead(
           () => runsOf(first),
@@ -250,6 +302,8 @@ nativeTest(
       expect(await unitProperty(timer, 'LoadState')).toBe('not-found');
       expect((await readRow(third, unit)).state).toBe('missing');
     } finally {
+      // tolerates: cleanup after a test failure before `schedule-log` existed.
+      await writeFileExactMode(gateFile, '', { mode: 0o644 }).catch(() => undefined);
       await removeProbeUnits([first.unitOf('api'), unit, timer]);
     }
   },
@@ -316,26 +370,27 @@ nativeTest(
     const probe = `devkit-probe-${crypto.randomUUID().slice(0, 8)}`;
     const deployment = await probeDeployment(parent, probe, ROLES, {
       schedules: [
-        tick({ run: { schedule: { everyMs: 4_000 }, timeoutMs: 30_000 }, workMs: 200 }),
+        tick({ run: { schedule: { everyMs: 3_000 }, timeoutMs: 30_000 }, workMs: 200 }),
       ],
     });
     const unit = deployment.unitOf('tick');
     const timer = systemdTimerOf(unit);
     await adoptProbeUnits([deployment.unitOf('api'), unit, timer]);
-    /* Every release on a node reloads the manager; here one does every second. */
     const reloading = new AbortController();
-    const reloads = (async () => {
-      let count = 0;
-      while (!reloading.signal.aborted) {
-        await requireProcess(['systemctl', 'daemon-reload'], '/');
-        count += 1;
-        // sleeps: the pace of the reloads, shorter than the interval they must not postpone
-        await Bun.sleep(1_000);
-      }
-      return count;
-    })();
+    let reloads: Promise<number> | null = null;
     try {
       const release = await prepareProbeRelease(deployment, FIRST);
+      /* Every release on a node reloads the manager; here one does every second. */
+      reloads = (async () => {
+        let count = 0;
+        while (!reloading.signal.aborted) {
+          await requireProcess(['systemctl', 'daemon-reload'], '/');
+          count += 1;
+          // sleeps: the pace of the reloads, shorter than the interval they must not postpone
+          await Bun.sleep(1_000);
+        }
+        return count;
+      })();
       const armedAt = Date.now();
       await activateProbeRelease(deployment, release);
       const runs = await untilRead(

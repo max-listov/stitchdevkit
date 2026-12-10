@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test';
 import { cp, mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { PREPARED_SDK_ENVIRONMENT } from '../../../test/fixtures/prepared-sdk.ts';
 import { runProcess } from '../../../test/fixtures/run-process.ts';
 import { temporaryRoots } from '../../../test/fixtures/temp-root.ts';
 import metadata from '../package.json';
@@ -50,7 +51,7 @@ test('the packed package installs its public runtime and strict type dependencie
       throw new Error(`Packed consumer command failed: ${argv.join(' ')}`, { cause });
     }
   }
-  await run(['bun', 'install', '--ignore-scripts']);
+  await run(['bun', 'install', '--ignore-scripts', '--prefer-offline']);
   // The package manager decides where an ordinary dependency lives; the SDK's own lookup finds it.
   const sdk = path.join(consumer, 'node_modules/stitchdevkit');
   const pins: Array<[string, string]> = [
@@ -87,15 +88,15 @@ test('the packed package installs its public runtime and strict type dependencie
       name.endsWith('.node'),
     ),
   ).toBe(true);
-  await writeFile(
-    path.join(consumer, 'runtime.mjs'),
-    `import assert from 'node:assert/strict'; import {ReleaseTransitionSchema} from 'stitchdevkit/release-transition'; import {canonicalJson} from 'stitchdevkit'; import {canonicalDigest} from 'stitchdevkit/canonical-json-web'; import {commandText,runFiniteCommand} from 'stitchdevkit'; assert.equal(ReleaseTransitionSchema.safeParse({schema:'release-transition/v4',invocationId:'fixture',command:'deploy',outcome:'no-op',impact:'nothing-changed',failedStage:null,summary:{status:'none'},serviceAvailability:{status:'not-measured',targetBindingStrategy:'disruptive',interruptionMs:null},product:{before:null,after:null},components:[],stages:[],at:'2026-10-02T10:00:00.000Z'}).success,true); assert.equal(ReleaseTransitionSchema.safeParse({schema:'release-transition/v5'}).success,false); assert.equal(canonicalJson({2:2,10:10}),'{"10":10,"2":2}'); assert.equal(await canonicalDigest({a:1}),'015abd7f5cc57a2dd94b7590f04ad8084273905ee33ec5cebeae62276a97f862'); const r=await runFiniteCommand({argv:[process.execPath,'-e','console.log("captured")'],environment:'ambient',descendants:'terminate-after-leader',output:{capture:{maxBytes:4096}},timeoutMs:30000}); assert.equal(commandText(r,'stdout',{trim:true}),'captured'); console.log('packed runtime ok');`,
-  );
-  for (const runtime of ['bun', 'node'])
-    expect(await run([runtime, 'runtime.mjs'])).toContain('packed runtime ok');
-  await writeFile(
-    path.join(consumer, 'update-authority.mjs'),
-    `
+  const browserEntry = path.join(consumer, 'browser-entry.js');
+  await Promise.all([
+    writeFile(
+      path.join(consumer, 'runtime.mjs'),
+      `import assert from 'node:assert/strict'; import {createHash} from 'node:crypto'; import {readFile} from 'node:fs/promises'; import {ReleaseTransitionSchema} from 'stitchdevkit/release-transition'; import {canonicalJson,fileSha256} from 'stitchdevkit'; import {canonicalDigest} from 'stitchdevkit/canonical-json-web'; import {commandText,runFiniteCommand} from 'stitchdevkit'; assert.equal(ReleaseTransitionSchema.safeParse({schema:'release-transition/v4',invocationId:'fixture',command:'deploy',outcome:'no-op',impact:'nothing-changed',failedStage:null,summary:{status:'none'},serviceAvailability:{status:'not-measured',targetBindingStrategy:'disruptive',interruptionMs:null},product:{before:null,after:null},components:[],stages:[],at:'2026-10-02T10:00:00.000Z'}).success,true); assert.equal(ReleaseTransitionSchema.safeParse({schema:'release-transition/v5'}).success,false); assert.equal(canonicalJson({2:2,10:10}),'{"10":10,"2":2}'); assert.equal(await canonicalDigest({a:1}),'015abd7f5cc57a2dd94b7590f04ad8084273905ee33ec5cebeae62276a97f862'); assert.equal(await fileSha256('package.json'),createHash('sha256').update(await readFile('package.json')).digest('hex')); const r=await runFiniteCommand({argv:[process.execPath,'-e','console.log("captured")'],environment:'ambient',descendants:'terminate-after-leader',output:{capture:{maxBytes:4096}},timeoutMs:30000}); assert.equal(commandText(r,'stdout',{trim:true}),'captured'); console.log('packed runtime ok');`,
+    ),
+    writeFile(
+      path.join(consumer, 'update-authority.mjs'),
+      `
 import assert from 'node:assert/strict';
 import { generateKeyPairSync } from 'node:crypto';
 import { readFile, readdir, realpath, rename, writeFile } from 'node:fs/promises';
@@ -141,17 +142,13 @@ assert.equal(mutations,0);
 await admitted(restoredDigest);
 console.log('packed update authority ok');
 `,
-  );
-  for (const runtime of ['bun', 'node'])
-    expect(await run([runtime, 'update-authority.mjs'])).toContain(
-      'packed update authority ok',
-    );
-  await writeFile(
-    path.join(consumer, 'quality-policy.mjs'),
-    `import assert from 'node:assert/strict';
+    ),
+    writeFile(
+      path.join(consumer, 'quality-policy.mjs'),
+      `import assert from 'node:assert/strict';
 import {writeFile} from 'node:fs/promises';
 import {inspectPolicyConfiguration} from './node_modules/stitchdevkit/quality/src/policy-config.js';
-const configPath=process.cwd()+'/quality-control.json';
+const configPath=process.cwd()+'/quality-control-'+process.pid+'.json';
 const declaration={biomeProfile:'strict',deferred:{},boundaries:{uiPrimitives:[],mcpAdapter:[],apiPathPrefix:null}};
 for(const exclude of ['!src/*.ts','!src/**','!**/*.test.ts']){
  await writeFile(configPath,JSON.stringify({extends:['stitchdevkit/quality/biome'],plugins:[{path:'./no-type-assertions.grit',includes:['**',exclude]}]}));
@@ -159,78 +156,122 @@ for(const exclude of ['!src/*.ts','!src/**','!**/*.test.ts']){
  assert.deepEqual(actual,exclude==='!**/*.test.ts'?[]:[{kind:'plugin-excludes-product',plugin:'no-type-assertions.grit',pattern:exclude}]);
 }
 console.log('packed Quality product exclusion refused');`,
-  );
-  for (const runtime of ['bun', 'node'])
-    expect(await run([runtime, 'quality-policy.mjs'])).toContain(
-      'packed Quality product exclusion refused',
+    ),
+    writeFile(
+      browserEntry,
+      "export {canonicalDigest} from 'stitchdevkit/canonical-json-web';",
+    ),
+    writeFile(path.join(consumer, 'negative.mjs'), "import 'ai';"),
+    writeFile(
+      path.join(consumer, 'types.ts'),
+      `import {runFiniteCommand,verifyConsumerUpdateAuthority,consumerUpdaterRuntimeDigest} from 'stitchdevkit'; void runFiniteCommand; void verifyConsumerUpdateAuthority; void consumerUpdaterRuntimeDigest; import {canonicalJson} from 'stitchdevkit'; const text: string=canonicalJson({a:1}); void text;`,
+    ),
+    writeFile(
+      path.join(consumer, 'invalid.ts'),
+      'const invalid: number = "invalid"; void invalid;\n',
+    ),
+    writeFile(
+      path.join(consumer, 'tsconfig.json'),
+      JSON.stringify({
+        compilerOptions: {
+          module: 'NodeNext',
+          moduleResolution: 'NodeNext',
+          target: 'ES2022',
+          strict: true,
+          skipLibCheck: false,
+          noEmit: true,
+          types: ['node'],
+        },
+        include: ['types.ts', 'invalid.ts'],
+      }),
+    ),
+  ]);
+
+  const runUpdateAuthoritySerially = async () => {
+    for (const runtime of ['bun', 'node'])
+      expect(await run([runtime, 'update-authority.mjs'])).toContain(
+        'packed update authority ok',
+      );
+  };
+
+  const runBrowserProbe = async () => {
+    await run(['bun', 'build', browserEntry, '--target=browser', '--outfile=browser.js']);
+    const browserText = await readFile(path.join(consumer, 'browser.js'), 'utf8');
+    for (const forbidden of ['node:', '.node', '@modelcontextprotocol/', 'from "ai"'])
+      expect(browserText).not.toContain(forbidden);
+  };
+
+  const runTypecheckProbe = async () => {
+    await mkdir(path.join(consumer, 'node_modules/@types'), { recursive: true });
+    const cache = path.resolve(import.meta.dir, '../../../node_modules/.bun');
+    const cacheEntries = await readdir(cache);
+    const nodeTypes = cacheEntries.find((name) => name.startsWith('@types+node@'));
+    const undici = cacheEntries.find((name) => name.startsWith('undici-types@'));
+    if (!nodeTypes || !undici) throw new Error('Node type tools missing');
+    await Promise.all([
+      cp(
+        path.join(cache, nodeTypes, 'node_modules/@types/node'),
+        path.join(consumer, 'node_modules/@types/node'),
+        { recursive: true, dereference: true },
+      ),
+      cp(
+        path.join(cache, undici, 'node_modules/undici-types'),
+        path.join(consumer, 'node_modules/undici-types'),
+        { recursive: true, dereference: true },
+      ),
+    ]);
+    const compiler = path.resolve(import.meta.dir, '../../../node_modules/.bin/tsc');
+    // One run proves both halves: valid exports typecheck with zero diagnostics while the
+    // strict negative control beside them still reports TS2322.
+    const checked = await withCompilerSlot(() =>
+      runProcess(
+        [
+          compiler,
+          '-p',
+          'tsconfig.json',
+          '--pretty',
+          'false',
+          ...compilerThreadArguments(),
+        ],
+        consumer,
+      ),
     );
-  const browserEntry = path.join(consumer, 'browser-entry.js');
-  await writeFile(
-    browserEntry,
-    "export {canonicalDigest} from 'stitchdevkit/canonical-json-web';",
-  );
-  await run(['bun', 'build', browserEntry, '--target=browser', '--outfile=browser.js']);
-  const browserText = await readFile(path.join(consumer, 'browser.js'), 'utf8');
-  for (const forbidden of ['node:', '.node', '@modelcontextprotocol/', 'from "ai"'])
-    expect(browserText).not.toContain(forbidden);
-  await writeFile(path.join(consumer, 'negative.mjs'), "import 'ai';");
-  for (const runtime of ['bun', 'node'])
-    expect((await runProcess([runtime, 'negative.mjs'], consumer)).exitCode).not.toBe(0);
-  await writeFile(
-    path.join(consumer, 'types.ts'),
-    `import {runFiniteCommand,verifyConsumerUpdateAuthority,consumerUpdaterRuntimeDigest} from 'stitchdevkit'; void runFiniteCommand; void verifyConsumerUpdateAuthority; void consumerUpdaterRuntimeDigest; import {canonicalJson} from 'stitchdevkit'; const text: string=canonicalJson({a:1}); void text;`,
-  );
-  await writeFile(
-    path.join(consumer, 'tsconfig.json'),
-    JSON.stringify({
-      compilerOptions: {
-        module: 'NodeNext',
-        moduleResolution: 'NodeNext',
-        target: 'ES2022',
-        strict: true,
-        skipLibCheck: false,
-        noEmit: true,
-        types: ['node'],
-      },
-      include: ['types.ts'],
+    const diagnostics = checked.stdout
+      .split('\n')
+      .filter((line) => /: error TS\d+:/u.test(line));
+    expect(checked.exitCode, `${checked.stdout}\n${checked.stderr}`).not.toBe(0);
+    expect(diagnostics, `${checked.stdout}\n${checked.stderr}`).toHaveLength(1);
+    expect(diagnostics[0]).toMatch(/^invalid\.ts\(\d+,\d+\): error TS2322:/u);
+    expect(diagnostics.some((line) => line.startsWith('types.ts('))).toBe(false);
+  };
+
+  await Promise.all([
+    ...['bun', 'node'].map(async (runtime) => {
+      expect(await run([runtime, 'runtime.mjs'])).toContain('packed runtime ok');
     }),
-  );
-  await mkdir(path.join(consumer, 'node_modules/@types'), { recursive: true });
-  const cache = path.resolve(import.meta.dir, '../../../node_modules/.bun');
-  const nodeTypes = (await readdir(cache)).find((name) =>
-    name.startsWith('@types+node@'),
-  );
-  const undici = (await readdir(cache)).find((name) => name.startsWith('undici-types@'));
-  if (!nodeTypes || !undici) throw new Error('Node type tools missing');
-  await cp(
-    path.join(cache, nodeTypes, 'node_modules/@types/node'),
-    path.join(consumer, 'node_modules/@types/node'),
-    { recursive: true, dereference: true },
-  );
-  await cp(
-    path.join(cache, undici, 'node_modules/undici-types'),
-    path.join(consumer, 'node_modules/undici-types'),
-    { recursive: true, dereference: true },
-  );
-  const compiler = path.resolve(import.meta.dir, '../../../node_modules/.bin/tsc');
-  await withCompilerSlot(() =>
-    run([compiler, '-p', 'tsconfig.json', ...compilerThreadArguments()]),
-  );
-  await writeFile(
-    path.join(consumer, 'types.ts'),
-    'const invalid: number = "invalid"; void invalid;',
-  );
-  const invalid = await withCompilerSlot(() =>
-    runProcess([compiler, '-p', 'tsconfig.json', ...compilerThreadArguments()], consumer),
-  );
-  expect(invalid.exitCode).not.toBe(0);
-  expect(invalid.stdout).toContain('TS2322');
+    runUpdateAuthoritySerially(),
+    ...['bun', 'node'].map(async (runtime) => {
+      expect(await run([runtime, 'quality-policy.mjs'])).toContain(
+        'packed Quality product exclusion refused',
+      );
+    }),
+    runBrowserProbe(),
+    ...['bun', 'node'].map(async (runtime) => {
+      expect((await runProcess([runtime, 'negative.mjs'], consumer)).exitCode).not.toBe(
+        0,
+      );
+    }),
+    runTypecheckProbe(),
+  ]);
 }, 120_000);
 
 test('two neutral packs of the same review tree carry identical bytes', async () => {
   const root = await tempRoot('sdk-pack-determinism-');
+  // In a prepared gate run, Wave 1 already ran an independent cold compile and pack of the
+  // same review tree; compare that archive against a second cold compilation in this worker.
+  const firstMode = Bun.env[PREPARED_SDK_ENVIRONMENT] ? 'prepared' : 'fresh';
   const [first, second] = await Promise.all([
-    packDevkitArtifact(path.join(root, 'first'), 'fresh'),
+    packDevkitArtifact(path.join(root, 'first'), firstMode),
     packDevkitArtifact(path.join(root, 'second'), 'fresh'),
   ]);
   expect(await fileSha256(first.archivePath)).toBe(await fileSha256(second.archivePath));

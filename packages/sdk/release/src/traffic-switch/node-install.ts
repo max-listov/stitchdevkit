@@ -297,184 +297,205 @@ export async function applyTrafficSwitchNode(input: {
       action: (await removeTrafficSwitchNode(layout, systemctl)) ? 'removed' : 'absent',
       version: null,
     };
-  const installed = (await lstatOrNull(layout.binary)) !== null;
-  /* The units as they are, read before the asset or anything else: one that cannot be read stops here. */
-  const plans = (await unitPlans(layout, policy)).filter(
+  /*
+   * Read independent pre-stage inputs concurrently, preserving unit-readability refusal precedence:
+   * an unreadable unit stops the update by name before any asset or binary error surfaces.
+   */
+  const runningVersionPromise = runningVersion(layout);
+  const [unitPlansOutcome, assetOutcome, previousBinaryOutcome] =
+    await Promise.allSettled([
+      unitPlans(layout, policy),
+      input.asset === null
+        ? Promise.resolve(null)
+        : verifiedTrafficSwitchAsset(input.asset, input.hostArch),
+      orNullWhenAbsent(() => readFile(layout.binary)),
+    ]);
+  if (unitPlansOutcome.status === 'rejected') throw unitPlansOutcome.reason;
+  if (assetOutcome.status === 'rejected') throw assetOutcome.reason;
+  if (previousBinaryOutcome.status === 'rejected') throw previousBinaryOutcome.reason;
+  const allPlans = unitPlansOutcome.value;
+  const bytes = assetOutcome.value;
+  const previousBinary = previousBinaryOutcome.value;
+  const installed = previousBinary !== null;
+  const plans = allPlans.filter(
     (plan) => !(plan.prior.bytes?.equals(Buffer.from(plan.text)) ?? false),
   );
-  const bytes =
-    input.asset === null
-      ? null
-      : await verifiedTrafficSwitchAsset(input.asset, input.hostArch);
   if (bytes === null && !installed)
     throw new TrafficSwitchInstallRefusal(
       'traffic-switch-asset-missing',
       `${layout.policyFile} declares the switch, and this update carries no switch asset for the machine`,
       'Update from a signed GitHub release, which carries the asset for linux-amd64 and linux-arm64',
     );
-  const firstInstall = (await lstatOrNull(layout.serviceUnitFile)) === null;
-  const previousBinary = installed ? await readFile(layout.binary) : null;
+  const firstInstall =
+    allPlans.find((plan) => plan.prior.file === layout.serviceUnitFile)?.prior.bytes ===
+    null;
   const binaryChanged =
     bytes !== null && !(previousBinary?.equals(Buffer.from(bytes)) ?? false);
   /* The new binary, once it judged itself against the node's state; null when the binary stays. */
   let next: Uint8Array | null = null;
+  let stagedPath: string | null = null;
   if (binaryChanged && input.asset !== null) {
-    await stagedAndChecked(layout, bytes, input.asset.version);
+    stagedPath = await stagedAndChecked(layout, bytes, input.asset.version);
     next = bytes;
   }
-  const previousVersion = firstInstall ? null : await runningVersion(layout);
-  const prior: PriorFile[] = [
-    ...(next === null
-      ? []
-      : [{ file: layout.binary, bytes: previousBinary, mode: 0o755 }]),
-    ...plans.map((plan) => plan.prior),
-  ];
-  const service = `${layout.unit}.service`;
-  const unitsChanged = plans.length > 0;
-  const all = [`${layout.unit}.socket`, `${layout.unit}-control.socket`, service];
-  const probe = input.probe ?? hostTrafficSwitchServiceProbe();
-  const answer = () =>
-    awaitAnswer(layout, input.asset?.version ?? null, input.answerTimeoutMs ?? 30_000);
-  /* What this update has changed so far, so a failure takes back that and nothing else. */
-  const changed: { files: PriorFile[]; restarted: boolean } = {
-    files: [],
-    restarted: false,
-  };
-  const writeUnits = async () => {
-    for (const plan of plans)
-      if (await replaceWhenDifferent(plan.prior.file, plan.text, 0o644))
-        changed.files.push(plan.prior);
-    const binaryPrior = prior.find((one) => one.file === layout.binary);
-    if (next !== null && unitsChanged && binaryPrior)
-      if (await replaceWhenDifferent(layout.binary, next, 0o755))
-        changed.files.push(binaryPrior);
-    if (unitsChanged) {
-      await systemctl(['daemon-reload']);
-      await systemctl(['enable', ...all]);
-    }
-  };
-  if (firstInstall || (!unitsChanged && next === null)) {
-    await writeUnits();
-    await systemctl(['start', ...all]);
-    const version = await answer();
-    return {
-      action: firstInstall
-        ? 'installed'
-        : input.asset === null
-          ? 'kept-without-asset'
-          : 'unchanged',
-      version,
-    };
-  }
-  /* A changed socket is rebound; the service restarts for new units or hands over for a new binary. */
-  const rebound = plans.map((plan) => plan.unit).filter((unit) => unit !== service);
-  let answered = false;
-  let why: string;
   try {
-    await writeUnits();
-    if (unitsChanged) {
-      changed.restarted = true;
-      if (rebound.length > 0) await systemctl(['restart', ...rebound]);
-      await systemctl(['restart', service]);
-    } else if (next !== null) {
-      /* From the reload on the new binary may be running: a failure past it is rolled back. */
+    const previousVersion = firstInstall ? null : await runningVersionPromise;
+    const prior: PriorFile[] = [
+      ...(next === null
+        ? []
+        : [{ file: layout.binary, bytes: previousBinary, mode: 0o755 }]),
+      ...plans.map((plan) => plan.prior),
+    ];
+    const service = `${layout.unit}.service`;
+    const unitsChanged = plans.length > 0;
+    const all = [`${layout.unit}.socket`, `${layout.unit}-control.socket`, service];
+    const probe = input.probe ?? hostTrafficSwitchServiceProbe();
+    const answer = () =>
+      awaitAnswer(layout, input.asset?.version ?? null, input.answerTimeoutMs ?? 30_000);
+    /* What this update has changed so far, so a failure takes back that and nothing else. */
+    const changed: { files: PriorFile[]; restarted: boolean } = {
+      files: [],
+      restarted: false,
+    };
+    const writeUnits = async () => {
+      for (const plan of plans)
+        if (await replaceWhenDifferent(plan.prior.file, plan.text, 0o644))
+          changed.files.push(plan.prior);
       const binaryPrior = prior.find((one) => one.file === layout.binary);
-      if (binaryPrior) changed.files.push(binaryPrior);
-      changed.restarted = true;
-      await handOver({
-        layout,
-        systemctl,
-        bytes: next,
-        previousBinary,
-        journal: input.journal ?? hostTrafficSwitchJournal(),
-        busyWaitMs: input.busyWaitMs ?? TRAFFIC_SWITCH_BUSY_WAIT_MS,
-      });
-    }
-    const version = await answer();
-    answered = true;
-    const watched = await observeTrafficSwitch({
-      layout,
-      version,
-      windowMs: input.observeMs ?? TRAFFIC_SWITCH_OBSERVATION_MS,
-      probe,
-    });
-    if (watched.held) {
-      const unreset =
-        watched.restarts === 0
-          ? null
-          : await resetTrafficSwitchRestarts(systemctl, service);
+      if (next !== null && unitsChanged && binaryPrior)
+        if (await replaceWhenDifferent(layout.binary, next, 0o755))
+          changed.files.push(binaryPrior);
+      if (unitsChanged) {
+        await systemctl(['daemon-reload']);
+        await systemctl(['enable', ...all]);
+      }
+    };
+    if (firstInstall || (!unitsChanged && next === null)) {
+      await writeUnits();
+      await systemctl(['start', ...all]);
+      const version = await answer();
       return {
-        action: 'updated',
+        action: firstInstall
+          ? 'installed'
+          : input.asset === null
+            ? 'kept-without-asset'
+            : 'unchanged',
         version,
-        ...(unreset === null
-          ? {}
-          : {
-              note: `its restart count still holds the previous binary's (${unreset.message})`,
-            }),
       };
     }
-    why = watched.detail;
-  } catch (error) {
-    const refusal = error instanceof TrafficSwitchInstallRefusal ? error : null;
-    /* The reload was refused and the running switch serves on; its binary is already back. */
-    if (
-      refusal?.code === 'traffic-switch-handover-failed' ||
-      refusal?.code === 'traffic-switch-busy' ||
-      refusal?.code === 'traffic-switch-unchanged'
-    )
-      throw error;
-    if (refusal === null || !changed.restarted) {
-      /*
-       * A failure before the switch was restarted or reloaded, whether systemctl refused (a
-       * `daemon-reload` or `enable` that exited non-zero) or something else did (a file system that
-       * stopped writing): the running switch never stopped serving, so what was written is put
-       * back and nothing is restarted, and the update is refused as unchanged. Nothing written is
-       * said as such. An error that is not a refusal after the restart is rolled back the same way
-       * with the previous switch restarted (`restart: changed.restarted`), and is thrown as it was.
-       */
-      const cause = error instanceof Error ? error.message : String(error);
-      const serving = `the running switch was not restarted and keeps serving as ${previousVersion ?? 'before'}`;
-      if (changed.files.length === 0 && !changed.restarted && !answered)
+    /* A changed socket is rebound; the service restarts for new units or hands over for a new binary. */
+    const rebound = plans.map((plan) => plan.unit).filter((unit) => unit !== service);
+    let answered = false;
+    let why: string;
+    try {
+      await writeUnits();
+      if (unitsChanged) {
+        changed.restarted = true;
+        if (rebound.length > 0) await systemctl(['restart', ...rebound]);
+        await systemctl(['restart', service]);
+      } else if (next !== null) {
+        /* From the reload on the new binary may be running: a failure past it is rolled back. */
+        const binaryPrior = prior.find((one) => one.file === layout.binary);
+        if (binaryPrior) changed.files.push(binaryPrior);
+        changed.restarted = true;
+        await handOver({
+          layout,
+          systemctl,
+          bytes: next,
+          previousBinary,
+          journal: input.journal ?? hostTrafficSwitchJournal(),
+          busyWaitMs: input.busyWaitMs ?? TRAFFIC_SWITCH_BUSY_WAIT_MS,
+          stagedPath,
+        });
+      }
+      const version = await answer();
+      answered = true;
+      const watched = await observeTrafficSwitch({
+        layout,
+        version,
+        windowMs: input.observeMs ?? TRAFFIC_SWITCH_OBSERVATION_MS,
+        probe,
+      });
+      if (watched.held) {
+        const unreset =
+          watched.restarts === 0
+            ? null
+            : await resetTrafficSwitchRestarts(systemctl, service);
+        return {
+          action: 'updated',
+          version,
+          ...(unreset === null
+            ? {}
+            : {
+                note: `its restart count still holds the previous binary's (${unreset.message})`,
+              }),
+        };
+      }
+      why = watched.detail;
+    } catch (error) {
+      const refusal = error instanceof TrafficSwitchInstallRefusal ? error : null;
+      /* The reload was refused and the running switch serves on; its binary is already back. */
+      if (
+        refusal?.code === 'traffic-switch-handover-failed' ||
+        refusal?.code === 'traffic-switch-busy' ||
+        refusal?.code === 'traffic-switch-unchanged'
+      )
+        throw error;
+      if (refusal === null || !changed.restarted) {
+        /*
+         * A failure before the switch was restarted or reloaded, whether systemctl refused (a
+         * `daemon-reload` or `enable` that exited non-zero) or something else did (a file system that
+         * stopped writing): the running switch never stopped serving, so what was written is put
+         * back and nothing is restarted, and the update is refused as unchanged. Nothing written is
+         * said as such. An error that is not a refusal after the restart is rolled back the same way
+         * with the previous switch restarted (`restart: changed.restarted`), and is thrown as it was.
+         */
+        const cause = error instanceof Error ? error.message : String(error);
+        const serving = `the running switch was not restarted and keeps serving as ${previousVersion ?? 'before'}`;
+        if (changed.files.length === 0 && !changed.restarted && !answered)
+          throw new TrafficSwitchInstallRefusal(
+            'traffic-switch-unchanged',
+            `nothing was changed: ${serving}, because the update stopped before it wrote anything (${cause})`,
+            'Correct the cause and update again',
+          );
+        await rollBack({
+          layout,
+          systemctl,
+          prior: changed.files,
+          rebound,
+          unitsChanged: changed.files.some((one) => one.file !== layout.binary),
+          restart: changed.restarted,
+          previousVersion,
+          answerTimeoutMs: input.answerTimeoutMs,
+          why: cause,
+        });
+        if (refusal === null) throw error;
         throw new TrafficSwitchInstallRefusal(
           'traffic-switch-unchanged',
-          `nothing was changed: ${serving}, because the update stopped before it wrote anything (${cause})`,
+          `the update stopped before the switch was restarted (${cause}): the previous binary and units are back, and ${serving}`,
           'Correct the cause and update again',
         );
-      await rollBack({
-        layout,
-        systemctl,
-        prior: changed.files,
-        rebound,
-        unitsChanged: changed.files.some((one) => one.file !== layout.binary),
-        restart: changed.restarted,
-        previousVersion,
-        answerTimeoutMs: input.answerTimeoutMs,
-        why: cause,
-      });
-      if (refusal === null) throw error;
-      throw new TrafficSwitchInstallRefusal(
-        'traffic-switch-unchanged',
-        `the update stopped before the switch was restarted (${cause}): the previous binary and units are back, and ${serving}`,
-        'Correct the cause and update again',
-      );
+      }
+      why = refusal.message;
     }
-    why = refusal.message;
+    await rollBack({
+      layout,
+      systemctl,
+      prior,
+      rebound,
+      unitsChanged,
+      previousVersion,
+      answerTimeoutMs: input.answerTimeoutMs,
+      why,
+    });
+    throw new TrafficSwitchInstallRefusal(
+      unitsChanged && !answered
+        ? 'traffic-switch-restart-failed'
+        : 'traffic-switch-unstable',
+      `the updated switch did not hold, and the previous binary and units are back, answering as ${previousVersion ?? 'before'} (${why})`,
+      `Read journalctl -u ${service} for why the new switch fell`,
+    );
+  } finally {
+    if (stagedPath !== null) await rm(stagedPath, { force: true });
   }
-  await rollBack({
-    layout,
-    systemctl,
-    prior,
-    rebound,
-    unitsChanged,
-    previousVersion,
-    answerTimeoutMs: input.answerTimeoutMs,
-    why,
-  });
-  throw new TrafficSwitchInstallRefusal(
-    unitsChanged && !answered
-      ? 'traffic-switch-restart-failed'
-      : 'traffic-switch-unstable',
-    `the updated switch did not hold, and the previous binary and units are back, answering as ${previousVersion ?? 'before'} (${why})`,
-    `Read journalctl -u ${service} for why the new switch fell`,
-  );
 }

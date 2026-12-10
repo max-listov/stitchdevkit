@@ -155,7 +155,7 @@ describe('an update declares the vocabulary the suite it installs reads', () => 
     expect(notice).toContain(
       'declare "rules": { "vocabulary": "en" } or "rules": { "vocabulary": "ru" } in .passport.json',
     );
-    expect(notice).toContain('run `devkit-quality backlog --write`');
+    expect(notice).toContain('run `devkit quality backlog --write`');
     /* No passport could have declared it to the suite being replaced: the update is not refused. */
     expect(() => assertPassportMigrated(aligned)).not.toThrow();
   });

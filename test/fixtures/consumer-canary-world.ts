@@ -6,7 +6,7 @@ import {
   type TestOrigin,
 } from '../../packages/sdk/test/fixtures/signed-origin.ts';
 import { createConsumer } from './consumer-canary-consumer.ts';
-import { packSuite } from './consumer-canary-suite.ts';
+import { canaryTreeDigest, packSuite } from './consumer-canary-suite.ts';
 import type { temporaryRoots } from './temp-root.ts';
 
 /** The suites, the origin that signed them and the consumer that starts on the oldest of them. */
@@ -35,13 +35,25 @@ export async function createCanaryWorld(input: {
   upgrade: boolean;
 }): Promise<CanaryWorld> {
   const temporaryRoot = await input.tempRoot('stitchdevkit-canary-');
-  const [suiteManifestPath, historicalSuiteManifestPath] = await Promise.all([
-    packSuite(path.join(temporaryRoot, 'wave-0.235.0'), '0.235.0'),
-    packSuite(path.join(temporaryRoot, 'wave-0.234.0'), '0.234.0'),
-  ]);
-  const upgradeSuiteManifestPath = input.upgrade
-    ? await packSuite(path.join(temporaryRoot, 'wave-0.235.1'), '0.235.1')
-    : '';
+  const tree = await canaryTreeDigest();
+  const [suiteManifestPath, historicalSuiteManifestPath, upgradeSuiteManifestPath] =
+    await Promise.all([
+      packSuite(path.join(temporaryRoot, 'wave-0.235.0'), '0.235.0', {
+        treeDigest: tree,
+      }),
+      packSuite(path.join(temporaryRoot, 'wave-0.234.0'), '0.234.0', {
+        treeDigest: tree,
+      }),
+      input.upgrade
+        ? packSuite(path.join(temporaryRoot, 'wave-0.235.1'), '0.235.1', {
+            treeDigest: tree,
+          })
+        : Promise.resolve(''),
+    ]);
+  if ((await canaryTreeDigest()) !== tree)
+    throw new Error(
+      'consumer-canary-suite-source-changed: the author tree changed while its suite was packed',
+    );
   const origin = await createTestOrigin({
     root: await input.tempRoot('devkit-canary-origin-'),
   });

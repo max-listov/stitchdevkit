@@ -126,6 +126,7 @@ function readinessFromDeclaration(
       if (addressed.kind !== 'http') return undefined;
       const url = addressed.url;
       const response = await fetch(url, {
+        ...(addressed.headers !== undefined ? { headers: addressed.headers } : {}),
         signal: AbortSignal.timeout(timeoutMs),
       }).catch((error: unknown) => {
         throw new Error(

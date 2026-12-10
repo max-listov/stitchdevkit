@@ -1,6 +1,6 @@
-import { expect, test } from 'bun:test';
+import { afterEach, beforeAll, expect, test } from 'bun:test';
 import { createHash, randomUUID } from 'node:crypto';
-import { readFile, writeFile } from 'node:fs/promises';
+import { readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { writeFileExactMode } from 'stitchdevkit';
 import { declareExternalOccupant } from '../src/deployment/external-occupant-declaration.ts';
@@ -35,11 +35,63 @@ const refusalReasons: Record<string, string> = {
   duplicate: 'ambiguous-ownership',
   'not-allocated': 'not-an-allocated-placement',
 };
+
+type PortFixture = Awaited<ReturnType<typeof portNativeFixture>>;
+
+interface BaselineSnapshot {
+  passportPath: string;
+  passport: Buffer;
+  environment: Buffer;
+  snapshots: Buffer;
+  registry: Buffer;
+}
+
+let sharedFixture: PortFixture | null = null;
+let baseline: BaselineSnapshot | null = null;
+
+beforeAll(async () => {
+  const f = await portNativeFixture({ lifetime: 'file' });
+  const passportPath = path.join(f.runtimeRoot, 'releases', f.sha, '.passport.json');
+  const [passport, environment, snapshots, registry] = await Promise.all([
+    readFile(passportPath),
+    readFile(f.environmentFile),
+    readFile(f.config.snapshotsFile),
+    readFile(f.file),
+  ]);
+  sharedFixture = f;
+  baseline = { passportPath, passport, environment, snapshots, registry };
+}, 120_000);
+
+afterEach(async () => {
+  if (!sharedFixture || !baseline) return;
+  const f = sharedFixture;
+  const saved = baseline;
+  await Promise.all([
+    writeFile(saved.passportPath, saved.passport),
+    writeFileExactMode(f.environmentFile, saved.environment, { mode: 0o600 }),
+    writeFile(f.config.snapshotsFile, saved.snapshots),
+    writeFile(f.file, saved.registry),
+    rm(path.join(f.stateRoot, 'external-occupants.json'), { force: true }),
+    rm(path.join(f.stateRoot, 'runtime-port-leases.json'), { force: true }),
+  ]);
+  const [passportNow, environmentNow, snapshotsNow, registryNow] = await Promise.all([
+    readFile(saved.passportPath),
+    readFile(f.environmentFile),
+    readFile(f.config.snapshotsFile),
+    readFile(f.file),
+  ]);
+  expect(passportNow.equals(saved.passport)).toBe(true);
+  expect(environmentNow.equals(saved.environment)).toBe(true);
+  expect(snapshotsNow.equals(saved.snapshots)).toBe(true);
+  expect(registryNow.equals(saved.registry)).toBe(true);
+});
+
 for (const [fault, reason] of Object.entries(refusalReasons)) {
   test(`recovery refuses ${fault} before partial correction`, async () => {
-    const f = await portNativeFixture();
+    if (!sharedFixture) throw new Error('Shared port native fixture missing');
+    const f = sharedFixture;
     let project = f.project;
-    const request = { ...f.request };
+    const request = { ...f.request, requestId: randomUUID() };
     if (fault === 'digest') request.expectedDigest = 'f'.repeat(64);
     if (fault === 'revision') request.expectedRevision += 1;
     if (fault === 'identity') project = { ...project, id: 'foreign' };

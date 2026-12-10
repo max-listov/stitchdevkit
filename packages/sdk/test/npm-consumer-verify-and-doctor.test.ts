@@ -829,4 +829,31 @@ describe('npm-installed stitchdevkit verification and doctor', () => {
     expect(missingSuitePath.exitCode).not.toBe(0);
     expect(missingSuitePath.stderr).toContain('--suite requires a manifest path');
   });
+
+  test('devkit doctor does not misclassify nested starter template boundaries as releaseRoot in a library monorepo', async () => {
+    const libraryMonorepo = await createNpmConsumer({
+      standaloneBoundaries: { 'packages/starter/template': {} },
+    });
+    const doctor = await doctorConsumer({ root: libraryMonorepo });
+    expect(doctor.checks.find((check) => check.id === 'release-engine')).toMatchObject({
+      status: 'passed',
+      detail: expect.stringContaining('not released by the DevKit engine'),
+    });
+    expect(doctor.checks.filter((check) => check.id.startsWith('layout'))).toEqual([]);
+
+    // Negative control: a real scripts/release boundary beside the nested template still runs layout checks.
+    const appWithTemplate = await createNpmConsumer({
+      standaloneBoundaries: {
+        'packages/starter/template': {},
+        'scripts/release': {},
+      },
+    });
+    const appDoctor = await doctorConsumer({ root: appWithTemplate });
+    expect(
+      appDoctor.checks.find((check) => check.id === 'layout-canonical-scripts'),
+    ).toMatchObject({
+      status: 'failed',
+      detail: expect.stringContaining('deploy'),
+    });
+  });
 });

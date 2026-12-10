@@ -1,7 +1,9 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
-import { mkdir, readFile, realpath, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
+import { withCompilerSlot } from '../packages/sdk/src/compiler-admission.ts';
+import { compilerThreadArguments } from '../packages/sdk/src/compiler-threads.ts';
 import { PACKAGED_CONSUMER_TYPESCRIPT } from '../scripts/packaged-consumer-typecheck.ts';
 import {
   type PackageRegistry,
@@ -42,6 +44,11 @@ const COMMAND_TIMEOUT_MS = 60_000;
 let root = '';
 let archive: PackedArchive;
 let registry: PackageRegistry;
+let shopConsumer = '';
+let sameNode: Awaited<ReturnType<typeof packedNodeCommands>>;
+let aheadNode: Awaited<ReturnType<typeof packedNodeCommands>>;
+let samePolicy: Awaited<ReturnType<typeof nodeRoot>>;
+let aheadPolicy: Awaited<ReturnType<typeof nodeRoot>>;
 
 const DECLARATION = [
   "import { readFileSync, writeFileSync } from 'node:fs';",
@@ -107,10 +114,19 @@ async function consumerTypeErrors(consumer: string, resolution: 'bundler' | 'Nod
       include: ['stand.ts', 'wrong-field.ts', 'former-import.ts'],
     }),
   );
-  const result = await runProcess(
-    [consumerBin(consumer, 'tsc'), '-p', config, '--pretty', 'false'],
-    consumer,
-    { timeoutMs: COMMAND_TIMEOUT_MS },
+  const result = await withCompilerSlot(() =>
+    runProcess(
+      [
+        consumerBin(consumer, 'tsc'),
+        '-p',
+        config,
+        '--pretty',
+        'false',
+        ...compilerThreadArguments(),
+      ],
+      consumer,
+      { timeoutMs: COMMAND_TIMEOUT_MS },
+    ),
   );
   const errors = result.stdout
     .split('\n')
@@ -178,6 +194,7 @@ async function explain(
   cwd: string,
   node: Awaited<ReturnType<typeof nodeRoot>>,
 ) {
+  await rm(path.join(cwd, 'loaded-from.txt'), { force: true });
   const result = await runProcess([...argv, 'explain', '--json'], cwd, {
     environment: node.environment,
     timeoutMs: COMMAND_TIMEOUT_MS,
@@ -219,55 +236,71 @@ beforeAll(async () => {
   root = await realpath(await temp('devkit-dev-packed-'));
   archive = await packedDevkit(path.join(root, 'archives'));
   registry = await startPackageRegistry({ archives: [archive] });
-});
+  const [major, minor, patch] = archive.version.split('.').map(Number);
+  const nodeVersion = `${major}.${minor}.${(patch ?? 0) + 1}`;
+  [shopConsumer, sameNode, aheadNode] = await Promise.all([
+    project('shop', archive.version),
+    packedNodeCommands({
+      archive,
+      registry,
+      root: path.join(root, 'node-same'),
+    }),
+    relabelledArchive(archive, nodeVersion, path.join(root, 'relabelled')).then(
+      (nodeArchive) =>
+        packedNodeCommands({
+          archive: nodeArchive,
+          registry,
+          root: path.join(root, 'node-ahead'),
+          ephemeralCache: true,
+        }),
+    ),
+  ]);
+  [samePolicy, aheadPolicy] = await Promise.all([
+    nodeRoot(sameNode.nodeRoot),
+    nodeRoot(aheadNode.nodeRoot),
+  ]);
+}, 300_000);
 
 afterAll(() => registry?.close());
 
 describe('devkit-dev from the packed release in a consumer', () => {
   test('the node binary, `devkit dev` and the project bin each explain the stand the project declares', async () => {
-    const consumer = await project('same-version', archive.version);
-    const node = await packedNodeCommands({
-      archive,
-      registry,
-      root: path.join(root, 'node-same'),
-    });
-    const policy = await nodeRoot(node.nodeRoot);
-    await expectInstalledGeneration(node);
-    await expectProjectPlan(
-      await explain([node.command('devkit'), 'dev'], consumer, policy),
-      consumer,
-    );
-    await expectProjectPlan(
-      await explain([consumerBin(consumer, 'devkit'), 'dev'], consumer, policy),
-      consumer,
-    );
+    try {
+      await expectInstalledGeneration(sameNode);
+      await expectProjectPlan(
+        await explain([sameNode.command('devkit'), 'dev'], shopConsumer, samePolicy),
+        shopConsumer,
+      );
+      await expectProjectPlan(
+        await explain(
+          [consumerBin(shopConsumer, 'devkit'), 'dev'],
+          shopConsumer,
+          samePolicy,
+        ),
+        shopConsumer,
+      );
+    } finally {
+      await rm(path.join(root, 'node-same'), { recursive: true, force: true });
+    }
   }, 300_000);
 
   test('a node binary of another version explains a project pinned to its own version', async () => {
-    const [major, minor, patch] = archive.version.split('.').map(Number);
-    const nodeVersion = `${major}.${minor}.${(patch ?? 0) + 1}`;
-    const nodeArchive = await relabelledArchive(
-      archive,
-      nodeVersion,
-      path.join(root, 'relabelled'),
-    );
-    const consumer = await project('node-ahead', archive.version);
-    const node = await packedNodeCommands({
-      archive: nodeArchive,
-      registry,
-      root: path.join(root, 'node-ahead'),
-      ephemeralCache: true,
-    });
-    const policy = await nodeRoot(node.nodeRoot);
-    await expectInstalledGeneration(node);
-    await expectProjectPlan(
-      await explain([node.command('devkit'), 'dev'], consumer, policy),
-      consumer,
-    );
+    try {
+      await expectInstalledGeneration(aheadNode);
+      await expectProjectPlan(
+        await explain([aheadNode.command('devkit'), 'dev'], shopConsumer, aheadPolicy),
+        shopConsumer,
+      );
+    } finally {
+      await Promise.all([
+        rm(path.join(root, 'node-ahead'), { recursive: true, force: true }),
+        rm(path.join(root, 'relabelled'), { recursive: true, force: true }),
+      ]);
+    }
   }, 300_000);
 
   test('a declaration types against the packed `stitchdevkit/release/dev-stand` under Bundler and NodeNext, and the former import does not', async () => {
-    const consumer = await installConsumer({
+    const typedConsumer = await installConsumer({
       directory: path.join(root, 'typed'),
       registry,
       files: {
@@ -286,8 +319,13 @@ describe('devkit-dev from the packed release in a consumer', () => {
       },
     });
     const resolutions: readonly ('bundler' | 'NodeNext')[] = ['bundler', 'NodeNext'];
-    for (const resolution of resolutions) {
-      const checked = await consumerTypeErrors(consumer, resolution);
+    const checks = await Promise.all(
+      resolutions.map(async (resolution) => ({
+        resolution,
+        checked: await consumerTypeErrors(typedConsumer, resolution),
+      })),
+    );
+    for (const { resolution, checked } of checks) {
       /* The declaration compiles with the package's own declarations checked (`skipLibCheck: false`);
        * the wrong field and the import from the release root are each refused, and nothing else is. */
       expect(checked.errors, `${resolution}\n${checked.output}`).toEqual([

@@ -4,7 +4,7 @@ description: Iterating on StitchDevKit changes directly on inner nodes and consu
 type: architecture
 status: active
 created: 2026-12-01 20:35 +08:00
-updated: 2026-12-03 11:12 +08:00
+updated: 2026-12-10 15:40 +04:00
 ---
 
 # Fast reversible dev delivery
@@ -19,7 +19,7 @@ Releases while preserving strict isolation and verifiable rollback.
 | Layer | Command | What is built and installed |
 |---|---|---|
 | Local or remote node surface / CLI | `bun run dev:deliver --local --confirm` or `--ssh <alias> --confirm` | Packs `packages/sdk` from the working tree, computes a SHA-256 `buildHash`, compiles into a dedicated `<libraryRoot>/<version>-dev.<shortHash>` generation slot (leaving the signed `<libraryRoot>/<version>` directory untouched), records `<stateRoot>/dev-build.json`, places an automatic update hold (when no manual hold existed), and verifies the active `buildHash` via `devkit status --json` |
-| Local consumer SDK | `bun run dev:deliver --consumer <dir> --confirm` | Backs up `package.json` and `bun.lock` into `<dir>/.devkit/dev-delivery-restore.json` and installs the packed working-tree tarball locally for live testing |
+| Local consumer SDK | `bun run dev:deliver --consumer <dir> --confirm` | Refuses delivering into a nested directory already covered by an active ancestor backup (`dev-delivery-nested-consumer-already-managed`), backs up root, workspace, and standalone `package.json` manifests and boundary `bun.lock` files into `<dir>/.devkit/dev-delivery-restore.json`, hides the temporary `.devkit/dev-*` artifacts via a reversible `# stitchdevkit-dev-delivery` block in local `.git/info/exclude`, installs the packed working-tree tarball into `<dir>/.devkit/dev-tarballs/stitchdevkit-dev-<12hex>.tgz`, and runs `bun install` deepest-first across nested standalone boundaries before the consumer root |
 | Read-only status | `bun run dev:status [--local]` / `devkit status --json` | Surfaces `devBuild` (`node-dev-delivery/v1`: `buildHash`, `generationName`, `previousReleaseVersion`, `holdCreatedByDevDelivery`) alongside `installedVersion` and `hold` |
 
 Without `--confirm`, `dev:deliver` and `dev:restore` perform a read-only dry-run and modify nothing.
@@ -100,9 +100,42 @@ A dev build of the released version is that version's candidate tried early, so 
 release supersedes it; any other build or hold is somebody's decision about the node. The node is
 not the publication: none of these refuses the release, and `node-update` stays optional.
 
-For a consumer checkout, `dev:restore --consumer <dir> --confirm` restores the backed-up
-`package.json` and `bun.lock`, removes `.devkit/dev-tarballs` and `.devkit/dev-delivery-restore.json`,
-and runs `bun install --frozen-lockfile`.
+For a consumer checkout, `dev:restore --consumer <dir> --confirm` restores every backed-up
+manifest (`package.json`, workspace and standalone manifests) and boundary `bun.lock` — restoring
+unmodified manifests byte-for-byte while preserving live edits (such as script changes) made while
+the dev build was active by reverting only the `stitchdevkit` pin — removes `.devkit/dev-tarballs`,
+`.devkit/dev-delivery-restore.json`, and the reversible `# stitchdevkit-dev-delivery` block from
+`.git/info/exclude`, and runs `bun install` deepest-first across each restored boundary (using
+`--frozen-lockfile` whenever lockfile-relevant dependency fields match the backup). Re-running
+`dev:deliver --consumer <dir> --confirm` while a dev build is already active preserves the original
+pre-dev backups, updates the active `buildHash`, and prunes stale tarballs from
+`.devkit/dev-tarballs/`.
+
+### Consumer verification and release isolation
+
+The shared verifier (`packages/sdk/src/consumer-dev-delivery.ts`,
+`packages/sdk/src/consumer-dev-delivery-spec.ts`) admits an active consumer dev-delivery build inside
+`verifyInstalledRelease`, `verifyInstalledConsumerRelease`, `devkit doctor`, `devkit verify --gate`,
+read-only `devkit consumer-update --check`, and dual-install runner delegation only when every
+condition holds together:
+
+- `package.json` declares the exact canonical `file:.devkit/dev-tarballs/stitchdevkit-dev-<12hex>.tgz`
+  spec (and any aligned child workspace or standalone boundary matches the same `buildHash` and
+  version);
+- `.devkit/dev-delivery-restore.json` parses under `consumer-dev-delivery-backup/v1`, its
+  `buildHash` prefix matches the tarball filename, and its backed-up `packageJson` pinned an exact
+  npm semantic version;
+- the regular `.tgz` archive exists on disk and its SHA-512 SRI integrity matches `bun.lock`;
+- `node_modules/stitchdevkit/package.json` resolves inside the consumer root and matches the
+  dev-delivery version.
+
+Under an active verified dev-delivery build, `devkit doctor` runs all checks normally, exits `0`
+when all blocking checks pass, and emits a non-blocking warning (`dev-delivery-active`) reminding
+the operator to run `dev:restore` before release. Any ordinary `file:` archive without a matching
+backup, any tampered or mismatched backup/tarball/lockfile, `devkit verify --signed-release`,
+mutating `devkit consumer-update`, and every release shipping path (`devkit check`,
+`runLocalReleaseCheck`, `runPreDeployChecks`, `deploy prepare`, `devkit deploy`, `devkit bundle`)
+fail closed (`release-dev-delivery-refused` / `consumer-update-dev-delivery-active`).
 
 ## Verification boundary: fast dev cycle vs full release
 

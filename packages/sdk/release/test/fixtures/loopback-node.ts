@@ -18,6 +18,7 @@ import {
   NODE_PROFILE_FILE,
   type NodeProfile,
 } from '../../src/node/policy/node-profile-contract.ts';
+import { bundledAppsCli } from './bundled-apps-cli.ts';
 
 /** The deployment the loopback project releases, observed or not. */
 export const LOOPBACK_IDENTITY: ReleaseObservationIdentity = {
@@ -81,9 +82,10 @@ export async function stageLoopbackNode(input: {
   );
   await mkdir(input.binRoot, { recursive: true });
   const apps = path.join(input.binRoot, 'apps');
+  const appsCli = await bundledAppsCli();
   await writeFile(
     apps,
-    `#!/usr/bin/env bash\nexec env DEVKIT_NODE_ROOT=${JSON.stringify(nodeRoot)} ${JSON.stringify(process.execPath)} ${JSON.stringify(path.resolve(import.meta.dir, '../../src/apps/cli.ts'))} "$@"\n`,
+    `#!/bin/sh\nDEVKIT_NODE_ROOT=${JSON.stringify(nodeRoot)} exec ${JSON.stringify(process.execPath)} ${JSON.stringify(appsCli)} "$@"\n`,
   );
   await chmod(apps, 0o755);
   const answer = await resolveReleaseNodeFacts({

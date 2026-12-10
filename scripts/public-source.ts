@@ -1,7 +1,6 @@
 import { createHash } from 'node:crypto';
 import {
   chmod,
-  copyFile,
   lstat,
   mkdir,
   readdir,
@@ -62,6 +61,8 @@ const ALLOWED_HIDDEN_PREFIXES = ['.github/', '.devkit/plugins/'];
 const TRANSIENT_SEGMENT =
   /^(?:\.quality-fixture-|\.\d+\.bun-build|\.DS_Store$|Thumbs\.db$)/;
 
+const PUBLIC_SOURCE_FILE_BATCH = 64;
+
 /** Whether a repository-relative POSIX path belongs in a public history-free snapshot. */
 export function isIncludedPublicSourcePath(relativePath: string): boolean {
   const normalized = relativePath.replaceAll('\\', '/').replace(/^\.\//, '');
@@ -110,23 +111,25 @@ async function listCandidatePaths(repositoryRoot: string): Promise<string[]> {
     },
   );
   if (hasGit) {
-    const listed = await runFiniteCommand({
-      argv: ['git', 'ls-files', '--cached', '--others', '--exclude-standard', '-z'],
-      cwd: repositoryRoot,
-      environment: 'ambient',
-      descendants: 'terminate-after-leader',
-      output: { capture: { maxBytes: 64 * 1024 * 1024 } },
-      timeoutMs: 60_000,
-    });
+    const [listed, deleted] = await Promise.all([
+      runFiniteCommand({
+        argv: ['git', 'ls-files', '--cached', '--others', '--exclude-standard', '-z'],
+        cwd: repositoryRoot,
+        environment: 'ambient',
+        descendants: 'terminate-after-leader',
+        output: { capture: { maxBytes: 64 * 1024 * 1024 } },
+        timeoutMs: 60_000,
+      }),
+      runFiniteCommand({
+        argv: ['git', 'ls-files', '--deleted', '-z'],
+        cwd: repositoryRoot,
+        environment: 'ambient',
+        descendants: 'terminate-after-leader',
+        output: { capture: { maxBytes: 16 * 1024 * 1024 } },
+        timeoutMs: 60_000,
+      }),
+    ]);
     requireExitZero(listed, 'git ls-files for public source snapshot');
-    const deleted = await runFiniteCommand({
-      argv: ['git', 'ls-files', '--deleted', '-z'],
-      cwd: repositoryRoot,
-      environment: 'ambient',
-      descendants: 'terminate-after-leader',
-      output: { capture: { maxBytes: 16 * 1024 * 1024 } },
-      timeoutMs: 60_000,
-    });
     requireExitZero(deleted, 'git ls-files --deleted for public source snapshot');
     const removed = new Set(
       commandText(deleted, 'stdout', { trim: false }).split('\0').filter(Boolean),
@@ -195,28 +198,43 @@ export async function buildPublicSourceSnapshot(input: {
   await mkdir(outputRoot, { recursive: true });
 
   const candidates = await listCandidatePaths(repositoryRoot);
+  const parentDirs = [
+    ...new Set(
+      candidates.map((relative) => path.dirname(path.join(outputRoot, relative))),
+    ),
+  ].sort();
+  for (const directory of parentDirs) await mkdir(directory, { recursive: true });
+
   const files: PublicSourceEntry[] = [];
-  for (const relative of candidates) {
-    const source = path.join(repositoryRoot, relative);
-    const info = await lstat(source);
-    if (info.isSymbolicLink()) {
-      throw new Error(`public-source-symlink-refused: ${relative}`);
+  for (let offset = 0; offset < candidates.length; offset += PUBLIC_SOURCE_FILE_BATCH) {
+    const batch = candidates.slice(offset, offset + PUBLIC_SOURCE_FILE_BATCH);
+    const outcomes = await Promise.allSettled(
+      batch.map(async (relative): Promise<PublicSourceEntry> => {
+        const source = path.join(repositoryRoot, relative);
+        const info = await lstat(source);
+        if (info.isSymbolicLink()) {
+          throw new Error(`public-source-symlink-refused: ${relative}`);
+        }
+        if (!info.isFile()) {
+          throw new Error(`public-source-unsupported-entry: ${relative}`);
+        }
+        const mode: '0644' | '0755' = info.mode & 0o111 ? '0755' : '0644';
+        const bytes = await readFile(source);
+        const destination = path.join(outputRoot, relative);
+        await writeFile(destination, bytes);
+        await chmod(destination, mode === '0755' ? 0o755 : 0o644);
+        return {
+          path: relative,
+          sha256: sha256Hex(bytes),
+          bytes: bytes.byteLength,
+          mode,
+        };
+      }),
+    );
+    for (const outcome of outcomes) {
+      if (outcome.status === 'rejected') throw outcome.reason;
+      files.push(outcome.value);
     }
-    if (!info.isFile()) {
-      throw new Error(`public-source-unsupported-entry: ${relative}`);
-    }
-    const mode: '0644' | '0755' = info.mode & 0o111 ? '0755' : '0644';
-    const bytes = await readFile(source);
-    const destination = path.join(outputRoot, relative);
-    await mkdir(path.dirname(destination), { recursive: true });
-    await copyFile(source, destination);
-    await chmod(destination, mode === '0755' ? 0o755 : 0o644);
-    files.push({
-      path: relative,
-      sha256: sha256Hex(bytes),
-      bytes: bytes.byteLength,
-      mode,
-    });
   }
 
   const manifest = PublicSourceManifestSchema.parse({
@@ -282,24 +300,36 @@ export async function verifyPublicSourceSnapshot(input: {
     throw new Error('public-source-verify-file-set-mismatch');
   }
 
-  for (const entry of manifest.files) {
-    if (!isIncludedPublicSourcePath(entry.path)) {
-      throw new Error(`public-source-verify-forbidden-path: ${entry.path}`);
-    }
-    const target = path.join(outputRoot, entry.path);
-    const info = await lstat(target);
-    if (!info.isFile() || info.isSymbolicLink()) {
-      throw new Error(`public-source-verify-not-regular: ${entry.path}`);
-    }
-    const actualMode: '0644' | '0755' = info.mode & 0o111 ? '0755' : '0644';
-    if (actualMode !== entry.mode) {
-      throw new Error(
-        `public-source-verify-mode-mismatch: ${entry.path} (${actualMode} !== ${entry.mode})`,
-      );
-    }
-    const bytes = await readFile(target);
-    if (bytes.byteLength !== entry.bytes || sha256Hex(bytes) !== entry.sha256) {
-      throw new Error(`public-source-verify-digest-mismatch: ${entry.path}`);
+  for (
+    let offset = 0;
+    offset < manifest.files.length;
+    offset += PUBLIC_SOURCE_FILE_BATCH
+  ) {
+    const batch = manifest.files.slice(offset, offset + PUBLIC_SOURCE_FILE_BATCH);
+    const outcomes = await Promise.allSettled(
+      batch.map(async (entry) => {
+        if (!isIncludedPublicSourcePath(entry.path)) {
+          throw new Error(`public-source-verify-forbidden-path: ${entry.path}`);
+        }
+        const target = path.join(outputRoot, entry.path);
+        const info = await lstat(target);
+        if (!info.isFile() || info.isSymbolicLink()) {
+          throw new Error(`public-source-verify-not-regular: ${entry.path}`);
+        }
+        const actualMode: '0644' | '0755' = info.mode & 0o111 ? '0755' : '0644';
+        if (actualMode !== entry.mode) {
+          throw new Error(
+            `public-source-verify-mode-mismatch: ${entry.path} (${actualMode} !== ${entry.mode})`,
+          );
+        }
+        const bytes = await readFile(target);
+        if (bytes.byteLength !== entry.bytes || sha256Hex(bytes) !== entry.sha256) {
+          throw new Error(`public-source-verify-digest-mismatch: ${entry.path}`);
+        }
+      }),
+    );
+    for (const outcome of outcomes) {
+      if (outcome.status === 'rejected') throw outcome.reason;
     }
   }
   return manifest;

@@ -72,17 +72,19 @@ export async function prepareQualityConsumer(root: string): Promise<void> {
 export async function assertInstalledQualityConsumer(root: string): Promise<void> {
   const cli = path.join(root, 'node_modules/stitchdevkit/quality/src/semantic-cli.js');
   await requireProcess(['bun', cli, 'plugins'], root);
-  await requireProcess(['bun', cli, 'policy'], root);
   const fixture = path.join(root, 'quality-contract.ts');
-  const formatted = await runProcess(
-    [
-      path.join(root, 'node_modules/.bin/biome'),
-      'check',
-      '--write',
-      'quality-contract.ts',
-    ],
-    root,
-  );
+  const [, formatted] = await Promise.all([
+    requireProcess(['bun', cli, 'policy'], root),
+    runProcess(
+      [
+        path.join(root, 'node_modules/.bin/biome'),
+        'check',
+        '--write',
+        'quality-contract.ts',
+      ],
+      root,
+    ),
+  ]);
   expect(formatted.exitCode).toBe(0);
   await requireProcess(['bun', cli, 'scan', fixture], root);
   const valid = await readFile(fixture, 'utf8');
