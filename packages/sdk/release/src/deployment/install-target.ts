@@ -58,8 +58,10 @@ export async function readInstallTarget(input: {
   project: ReleaseProject;
   deployment: ReleaseObservationIdentity;
   nodeId: string;
+  targetRoot?: string;
 }) {
-  const { profileFile } = hostAppsPlatformPaths({});
+  const nodeRoot = input.targetRoot === undefined ? {} : { targetRoot: input.targetRoot };
+  const { profileFile } = hostAppsPlatformPaths(nodeRoot);
   const profile = await readHostAppsProfile({ profileFile });
   const { stateRoot } = profile;
   const node = await readNodeIdentity(stateRoot);
@@ -70,7 +72,10 @@ export async function readInstallTarget(input: {
   await assertNodeIdentityOrigin(node.identity);
 
   /* The root the node's own profile places it under, read the way the runner on this node reads it. */
-  const runtimeRoot = await readThisNodeDeploymentRoot({ identity: input.deployment });
+  const runtimeRoot = await readThisNodeDeploymentRoot({
+    identity: input.deployment,
+    ...nodeRoot,
+  });
   if (
     input.project.runtimeRoot &&
     path.resolve(input.project.runtimeRoot) !== runtimeRoot

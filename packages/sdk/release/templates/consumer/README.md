@@ -28,10 +28,13 @@ Root scripts:
 {
   "quality:check": "devkit-quality check",
   "gate": "<consumer gate chain>",
+  "devkit:verify": "devkit verify --gate .",
   "release:check": "devkit-release check",
   "deploy": "devkit-release deploy"
 }
 ```
+
+When `"devkit:verify": "devkit verify --gate ."` is declared alongside `.devkit/gate.json` (or the default `check` and `test` scripts), a separate `"gate"` script is optional.
 
 Canonical `devkit.config.ts` (production release and local `devkit-dev` stand from one file):
 
@@ -320,7 +323,7 @@ devkit consumer-update .
 issuer, not the command line, decides which suite and origin are trusted: `devkit consumer-update`
 accepts `<root>`, `--issuer` (only to name another node than the machine's), `--version`, `--align`,
 `--check`, `--json` and, on a first adoption of several installation boundaries, `--install <file>`, and refuses
-anything else by name. A first adoption of one root needs no file: without `--install` it declares
+anything else by name (`--install` is never a bare boolean flag). Ordinary updates and a first adoption of one root already run `bun install` and take no `--install` flag: without `--install`, a first adoption declares
 DevKit in the `devDependencies` of the root `package.json`. The
 origin, trust key, tag and digest flags belong to the standalone updater a downloaded suite carries
 (`devkit-update`), described in the consumer adoption guide. The update stages and verifies

@@ -255,11 +255,17 @@ async function checkRestoredRelease(input: {
   }
 }
 
-export const runManualRollback: RunnerCommand = async ({ args, project: declared }) => {
+export const runManualRollback: RunnerCommand = async ({
+  args,
+  project: declared,
+  capabilities,
+}) => {
+  const targetRoot = capabilities.targetRoot;
   const request = RollbackRequestSchema.parse(JSON.parse(args[1] ?? 'null'));
   const context = await readReleaseNodeContext(
     readReleaseNodeContextArguments(args),
     declared,
+    targetRoot,
   );
   const project = await resolveExistingReleaseRuntimeProject(
     declared,
@@ -282,6 +288,7 @@ export const runManualRollback: RunnerCommand = async ({ args, project: declared
       ? nodeObservationStateRootForContext({
           stateRoot: context.nodeStateRoot,
           profileFile: context.nodeProfileFile,
+          ...(targetRoot === undefined ? {} : { targetRoot }),
         })
       : null;
   const staging = path.dirname(Bun.main);

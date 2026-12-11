@@ -1,3 +1,5 @@
+import { RESIDENT_WIRE_SOCKET_DIR } from '../../node/resident/socket-paths.ts';
+
 export const RUNTIME_OWNER_SERVICE = 'stitchdevkit.runtime-owner';
 /**
  * The revision of the service's own surface, bumped when an operation it already serves
@@ -13,7 +15,7 @@ export const RUNTIME_OWNER_SERVICE = 'stitchdevkit.runtime-owner';
  */
 export const RUNTIME_OWNER_REVISION = '4';
 export const RUNTIME_OWNER_INGRESS_PATH = '/v1/runtime-owner';
-export const RUNTIME_OWNER_SOCKET = '/run/stitchdevkit/runtime-owner.sock';
+export const RUNTIME_OWNER_SOCKET = `${RESIDENT_WIRE_SOCKET_DIR}/runtime-owner.sock`;
 export const RUNTIME_OWNER_MAX_REQUEST_BYTES = 524_288;
 /** What the listener reads before it hands the bytes to the door: a transport bound, not the envelope's. */
 export const RUNTIME_OWNER_MAX_INGRESS_BYTES = 1_048_576;

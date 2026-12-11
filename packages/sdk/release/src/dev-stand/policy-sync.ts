@@ -99,12 +99,22 @@ export async function syncReleaseMemoryForDevStand(input: {
   policyDir: string;
   stateRoot: string;
   explicitSync: boolean;
+  platform?: NodeJS.Platform;
   liveJudge?: {
     systemd?: ReleaseMemorySystemdProbe;
   };
   now?: () => Date;
 }): Promise<ReleaseMemorySyncResult> {
   const target = path.join(input.policyDir, RELEASE_MEMORY_FILE);
+  if (input.platform === 'darwin') {
+    return {
+      status: 'skipped',
+      path: target,
+      archivedPath: null,
+      reason: 'non-systemd-platform',
+      warnings: [],
+    };
+  }
   const policyStat = await statOrNull(input.policyDir);
   if (policyStat === null || !policyStat.isDirectory()) {
     if (input.explicitSync) {
@@ -341,8 +351,12 @@ async function validateAndWriteReleaseMemory(input: {
 export async function checkOutsideQueueForDevStand(input: {
   slice: string;
   policyDir: string;
+  platform?: NodeJS.Platform;
 }): Promise<OutsideQueueCheckResult> {
   const expectedCgroup = sliceCgroupPath(input.slice);
+  if (input.platform === 'darwin') {
+    return { status: 'absent', expectedCgroup, warning: null };
+  }
   let policy: Awaited<ReturnType<typeof readOutsideQueuePolicy>>;
   try {
     policy = await readOutsideQueuePolicy(input.policyDir);

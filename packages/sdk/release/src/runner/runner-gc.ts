@@ -11,9 +11,14 @@ import {
 } from './runner-node-context.ts';
 
 /** `gc`: reclaim what retention no longer holds, optionally asking for the reclamation first. */
-export const runGc: RunnerCommand = async ({ project, args }) => {
+export const runGc: RunnerCommand = async ({ project, args, capabilities }) => {
+  const targetRoot = capabilities.targetRoot;
   const explicitNodeContext = readReleaseNodeContextArguments(args);
-  const boundProject = await projectWithNodeRuntimeRoot(project, explicitNodeContext);
+  const boundProject = await projectWithNodeRuntimeRoot(
+    project,
+    explicitNodeContext,
+    targetRoot,
+  );
   const shaIndex = args.indexOf('--sha');
   const explicitSha = shaIndex < 0 ? undefined : args[shaIndex + 1];
   /*
@@ -48,7 +53,8 @@ export const runGc: RunnerCommand = async ({ project, args }) => {
     ...explicitNodeContext,
   });
   const nodeProfileFile =
-    explicitNodeContext.nodeProfileFile ?? hostAppsPlatformPaths({}).profileFile;
+    explicitNodeContext.nodeProfileFile ??
+    hostAppsPlatformPaths(targetRoot === undefined ? {} : { targetRoot }).profileFile;
   const hasNodeProfile = await Bun.file(nodeProfileFile).exists();
   if (explicitNodeContext.nodeProfileFile && !hasNodeProfile) {
     throw new Error('release-node-profile-unavailable');

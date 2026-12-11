@@ -1,11 +1,14 @@
+import { lstat } from 'node:fs/promises';
 import path from 'node:path';
+import { z } from 'zod';
+import { isMissing } from '../../../../src/fs-presence.ts';
 import { readHostAppsCatalog } from '../../host-apps/catalog.ts';
 import type { HostAppsProfile } from '../../host-apps/profile.ts';
 import {
   createNodeReleaseObservationExporter,
   type NodeReleaseObservationNotification,
 } from '../observation/release-exporter.ts';
-import { readState } from '../observation/release-state.ts';
+import { ObservationIndexRefusedError, readState } from '../observation/release-state.ts';
 import { createReleaseJournalWatch } from './journal-watch.ts';
 import { createNodeReleaseLifecycleBinding } from './lifecycle-notifier.ts';
 import { createReleaseWakeupDiagnostics } from './wakeup-diagnostics.ts';
@@ -14,6 +17,44 @@ import {
   readReleaseWakeupAck,
   readReleaseWakeupHead,
 } from './wakeup-state.ts';
+
+/**
+ * One confirmation retry distinguishes a transient write race from an immutable on-disk schema
+ * error; after two identical failures on unchanged files, wakeup parks until fs.watch sees a write.
+ */
+const MAX_UNCHANGED_SCHEMA_FAILURE_ATTEMPTS = 2;
+
+function isDeterministicSchemaFailure(error: unknown): boolean {
+  return (
+    error instanceof z.ZodError ||
+    error instanceof SyntaxError ||
+    (error instanceof ObservationIndexRefusedError &&
+      error.reason === 'observation-index-invalid')
+  );
+}
+
+async function watchedFileFingerprint(filePath: string): Promise<string | null> {
+  try {
+    const metadata = await lstat(filePath, { bigint: true });
+    if (!metadata.isFile() || metadata.isSymbolicLink()) return null;
+    return `file:${metadata.dev}:${metadata.ino}:${metadata.mtimeNs}:${metadata.ctimeNs}:${metadata.size}`;
+  } catch (error: unknown) {
+    // tolerates: missing or unreadable watched path returns absent or null so parking only applies to unchanged regular files.
+    return isMissing(error) ? 'absent' : null;
+  }
+}
+
+async function readWatchedStateFingerprint(
+  catalogFile: string,
+  stateRoot: string,
+): Promise<string | null> {
+  const [catalogKey, indexKey] = await Promise.all([
+    watchedFileFingerprint(catalogFile),
+    watchedFileFingerprint(path.join(stateRoot, 'index.json')),
+  ]);
+  if (catalogKey === null || indexKey === null) return null;
+  return `${catalogKey}|${indexKey}`;
+}
 
 /** Resident owner of the durable journal tail. No timer exists while caught up. */
 export async function startNodeReleaseWakeup(input: {
@@ -46,8 +87,16 @@ export async function startNodeReleaseWakeup(input: {
   let dirty = false;
   let active: Promise<void> | null = null;
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let watchGeneration = 0;
+  let settledSchemaFailure:
+    | { scope: 'catalog-index'; fingerprint: string; attempts: number }
+    | { scope: 'reconcile'; watchGeneration: number; attempts: number }
+    | null = null;
   const diagnostics = input.onError ? null : createReleaseWakeupDiagnostics();
-  const onError = input.onError ?? ((error: unknown) => diagnostics?.failed(error));
+  const reportError = (error: unknown, settled = false) => {
+    if (input.onError) input.onError(error);
+    else diagnostics?.failed(error, settled ? { settled: true } : undefined);
+  };
   const schedule = (delay: number) => {
     if (stopped || timer) return;
     timer = setTimeout(() => {
@@ -58,6 +107,7 @@ export async function startNodeReleaseWakeup(input: {
     }, delay);
   };
   const watcher = createReleaseJournalWatch(() => {
+    watchGeneration += 1;
     dirty = true;
     if (!active) schedule(25);
   });
@@ -75,6 +125,10 @@ export async function startNodeReleaseWakeup(input: {
     await watcher.update([
       { path: catalogFile },
       { path: path.join(stateRoot, 'index.json') },
+      {
+        path: path.join(path.dirname(catalogFile), 'identity-cutovers', 'receipts'),
+        directory: true,
+      },
       ...[...roots].flatMap((root) => [
         { path: path.join(root, 'state/runtime/observation/entries'), directory: true },
         { path: path.join(root, 'state/runtime/observation/retention.json') },
@@ -83,12 +137,40 @@ export async function startNodeReleaseWakeup(input: {
   };
   async function drain() {
     dirty = false;
+    const startGeneration = watchGeneration;
+    const fingerprintBefore = await readWatchedStateFingerprint(catalogFile, stateRoot);
+    if (settledSchemaFailure !== null) {
+      if (settledSchemaFailure.scope === 'catalog-index') {
+        if (
+          fingerprintBefore !== null &&
+          fingerprintBefore === settledSchemaFailure.fingerprint &&
+          settledSchemaFailure.attempts >= MAX_UNCHANGED_SCHEMA_FAILURE_ATTEMPTS
+        ) {
+          return;
+        }
+        if (fingerprintBefore !== settledSchemaFailure.fingerprint) {
+          settledSchemaFailure = null;
+        }
+      } else if (
+        startGeneration === settledSchemaFailure.watchGeneration &&
+        settledSchemaFailure.attempts >= MAX_UNCHANGED_SCHEMA_FAILURE_ATTEMPTS
+      ) {
+        return;
+      } else if (startGeneration !== settledSchemaFailure.watchGeneration) {
+        settledSchemaFailure = null;
+      }
+    }
     let failed = false;
+    let settled = false;
+    let immediateRetry = false;
+    let phase: 'refresh-watch' | 'reconcile' | 'delivery' = 'refresh-watch';
     try {
       await refreshWatch();
+      phase = 'reconcile';
       const { catalogRevision } = await exporter.reconcile(lifetime.signal);
       if (stopped) return;
       const head = await readReleaseWakeupHead(stateRoot);
+      phase = 'delivery';
       const ack = await readReleaseWakeupAck(stateRoot);
       lifetime.signal.throwIfAborted();
       if (head && (ack?.topic !== topic || ack.revision !== head.revision)) {
@@ -107,6 +189,7 @@ export async function startNodeReleaseWakeup(input: {
           sequence: head.sequence,
         });
       }
+      settledSchemaFailure = null;
       retry = retryMs;
       diagnostics?.recovered();
     } catch (error) {
@@ -118,11 +201,60 @@ export async function startNodeReleaseWakeup(input: {
       )
         return;
       failed = true;
-      onError(error);
+      if (phase === 'refresh-watch' && isDeterministicSchemaFailure(error)) {
+        const fingerprintAfter = await readWatchedStateFingerprint(
+          catalogFile,
+          stateRoot,
+        );
+        if (
+          fingerprintBefore !== null &&
+          fingerprintBefore === fingerprintAfter &&
+          watchGeneration === startGeneration
+        ) {
+          const attempts =
+            settledSchemaFailure?.scope === 'catalog-index' &&
+            settledSchemaFailure.fingerprint === fingerprintAfter
+              ? settledSchemaFailure.attempts + 1
+              : 1;
+          settledSchemaFailure = {
+            scope: 'catalog-index',
+            fingerprint: fingerprintAfter,
+            attempts,
+          };
+          settled = attempts >= MAX_UNCHANGED_SCHEMA_FAILURE_ATTEMPTS;
+        } else {
+          settledSchemaFailure = null;
+          immediateRetry = true;
+        }
+      } else if (phase === 'reconcile' && isDeterministicSchemaFailure(error)) {
+        if (watchGeneration === startGeneration) {
+          const attempts =
+            settledSchemaFailure?.scope === 'reconcile' &&
+            settledSchemaFailure.watchGeneration === startGeneration
+              ? settledSchemaFailure.attempts + 1
+              : 1;
+          settledSchemaFailure = {
+            scope: 'reconcile',
+            watchGeneration: startGeneration,
+            attempts,
+          };
+          settled = attempts >= MAX_UNCHANGED_SCHEMA_FAILURE_ATTEMPTS;
+        } else {
+          settledSchemaFailure = null;
+          immediateRetry = true;
+        }
+      } else {
+        settledSchemaFailure = null;
+      }
+      reportError(error, settled);
     }
     if (failed) {
-      schedule(retry);
-      retry = Math.min(maxRetryMs, retry * 2);
+      if (immediateRetry) {
+        schedule(25);
+      } else if (!settled) {
+        schedule(retry);
+        retry = Math.min(maxRetryMs, retry * 2);
+      }
     } else if (dirty) schedule(25);
   }
   // Arm catalog/index watches before discovery, then reconcile after arming source watches.

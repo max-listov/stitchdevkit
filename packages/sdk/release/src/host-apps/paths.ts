@@ -3,7 +3,10 @@ import path from 'node:path';
 import { nodeTargetRoot, underNodeRoot } from '../../../src/node-target-root.ts';
 import { CONSUMER_UPDATE_AUTHORITY_SOCKET } from '../consumer-update/authority-policy.ts';
 import { nodeCommandPaths } from '../node/commands/commands.ts';
+import { NODE_OBSERVATION_SOCKET } from '../node/observation/policy.ts';
+import { RESIDENT_RUN_ROOT } from '../node/resident/socket-paths.ts';
 import { NODE_UPDATE_LAUNCHD_LABEL } from '../node/update/scheduler-policy.ts';
+import { RUNTIME_OWNER_SOCKET } from '../runtime/owner/owner-policy.ts';
 import { devkitBundlePaths } from './macos-bundle/paths.ts';
 
 /*
@@ -14,7 +17,7 @@ import { devkitBundlePaths } from './macos-bundle/paths.ts';
  * declares, and a command answering an empty read paid for all of them at start.
  */
 
-export const RESIDENT_NODE_READ_SOCKET = '/run/stitchdevkit/node-read.sock';
+export const RESIDENT_NODE_READ_SOCKET = `${RESIDENT_RUN_ROOT}/node-read.sock`;
 export function residentNodeReadSocket(targetRoot?: string): string {
   const root = nodeTargetRoot({ targetRoot });
   return underNodeRoot(root, RESIDENT_NODE_READ_SOCKET);
@@ -36,8 +39,11 @@ export function residentNodeReadSocket(targetRoot?: string): string {
 export function nodeObservationStateRootForContext(input: {
   stateRoot: string;
   profileFile: string;
+  targetRoot?: string;
 }): string {
-  const installed = hostAppsPlatformPaths({});
+  const installed = hostAppsPlatformPaths(
+    input.targetRoot === undefined ? {} : { targetRoot: input.targetRoot },
+  );
   if (
     path.resolve(input.stateRoot) === installed.stateRoot &&
     path.resolve(input.profileFile) === installed.profileFile
@@ -147,14 +153,11 @@ export function hostAppsPlatformPaths(input: {
     bundlePath: null,
     bundleExecutable: null,
     residentReadSocket: residentNodeReadSocket(targetRoot),
-    nodeObservationSocket: path.join(
+    nodeObservationSocket: underNodeRoot(targetRoot, NODE_OBSERVATION_SOCKET),
+    runtimeOwnerSocket: underNodeRoot(targetRoot, RUNTIME_OWNER_SOCKET),
+    consumerUpdateAuthoritySocket: underNodeRoot(
       targetRoot,
-      'run/stitchdevkit/node-observation.sock',
-    ),
-    runtimeOwnerSocket: path.join(targetRoot, 'run/stitchdevkit/runtime-owner.sock'),
-    consumerUpdateAuthoritySocket: path.join(
-      targetRoot,
-      CONSUMER_UPDATE_AUTHORITY_SOCKET.slice(1),
+      CONSUMER_UPDATE_AUTHORITY_SOCKET,
     ),
     serviceRoot: path.join(targetRoot, 'usr/local/lib/stitchdevkit/services'),
     /* Linux needs none: systemd puts a unit's output in the journal on its own. */

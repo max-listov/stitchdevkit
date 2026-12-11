@@ -10,6 +10,7 @@ import {
   readDeploymentRootRegistry,
 } from '../deployment/roots.ts';
 import { readHostAppsCatalog } from '../host-apps/catalog.ts';
+import { parseLegacy0309RuntimeManifestForHolders } from './legacy-pm2-manifest.ts';
 import { parseNodeRuntimeExecutablePath } from './node-runtime-store.ts';
 
 export const NodeRuntimeHolderSchema = z.strictObject({
@@ -198,15 +199,44 @@ async function scanReleaseDirectory(
     });
   } else if (manifestPresence.status === 'ok') {
     try {
-      const parsed = ProductionRuntimeManifestSchema.parse(
-        JSON.parse(manifestPresence.value),
-      );
-      scanManifestTargets(scan, runtimesDirs, {
-        targets: parsed.targets,
-        deployment: input.deployment,
-        runtimeRoot: input.runtimeRoot,
-        releaseSha: input.releaseSha,
-      });
+      const raw: unknown = JSON.parse(manifestPresence.value);
+      const parsed = ProductionRuntimeManifestSchema.safeParse(raw);
+      if (parsed.success) {
+        scanManifestTargets(scan, runtimesDirs, {
+          targets: parsed.data.targets,
+          deployment: input.deployment,
+          runtimeRoot: input.runtimeRoot,
+          releaseSha: input.releaseSha,
+        });
+      } else {
+        const legacy = parseLegacy0309RuntimeManifestForHolders(raw);
+        if (legacy === null) throw parsed.error;
+        scanManifestTargets(scan, runtimesDirs, {
+          targets: legacy.targets,
+          deployment: input.deployment,
+          runtimeRoot: input.runtimeRoot,
+          releaseSha: input.releaseSha,
+        });
+        for (const target of legacy.legacyPm2Targets) {
+          const processName = target.operator?.process ?? target.processName;
+          recordReference(scan, runtimesDirs, {
+            launcher: target.operator?.boot?.launcher,
+            launcherSha256: target.operator?.boot?.launcherSha256,
+            deployment: input.deployment,
+            runtimeRoot: input.runtimeRoot,
+            releaseSha: input.releaseSha,
+            processName,
+          });
+          recordReference(scan, runtimesDirs, {
+            launcher: target.operator?.schedule?.launcher,
+            launcherSha256: target.operator?.schedule?.launcherSha256,
+            deployment: input.deployment,
+            runtimeRoot: input.runtimeRoot,
+            releaseSha: input.releaseSha,
+            processName,
+          });
+        }
+      }
     } catch (error) {
       scan.unreadableHolders.push({ path: manifestFile, reason: errorMessage(error) });
     }

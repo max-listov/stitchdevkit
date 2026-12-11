@@ -7,12 +7,14 @@ import { refuseHostUnitHidingItsPaths } from '../supervisor/unit-hidden-paths.ts
 import { type DevStandDeclaration, DevStandRunnerRefusal } from './contract.ts';
 import type { DevStandHostDefaults } from './host-defaults-contract.ts';
 import {
-  assertLinuxHost,
   assertRootForSystemUnitDir,
+  assertSupportedHost,
   createDefaultDevStandHostDriver,
   type DevStandHostDriver,
   requireSystemctlZero,
 } from './host-driver.ts';
+import { renderDevStandLaunchdPlan, toExplainRenderedPlan } from './launchd-plan.ts';
+import { applyLaunchdDevStand } from './launchd-reconcile.ts';
 import {
   findStaleDevStandUnits,
   readBoundedRegularFileNoFollow,
@@ -97,13 +99,28 @@ export async function explainDevStand(input: {
     mode: 'observe',
   });
 
-  const plan = renderDevStandPlan({
-    declaration: input.declaration,
-    repoRoot: canonicalRepoRoot,
-    user: identity.user,
-    group: identity.group,
-    resolvedExecutables,
-  });
+  const plan =
+    driver.platform === 'darwin'
+      ? toExplainRenderedPlan(
+          await renderDevStandLaunchdPlan({
+            declaration: input.declaration,
+            canonicalRepoRoot,
+            user: identity.user,
+            group: identity.group,
+            identity,
+            resolvedExecutables,
+            driver,
+            includeEnvFiles: false,
+          }),
+          input.declaration.slice,
+        )
+      : renderDevStandPlan({
+          declaration: input.declaration,
+          repoRoot: canonicalRepoRoot,
+          user: identity.user,
+          group: identity.group,
+          resolvedExecutables,
+        });
 
   const stopWaves = processStopWaves(
     input.declaration.roles.map((role) => ({
@@ -134,8 +151,11 @@ export async function applyDevStand(input: {
   hostDefaults?: DevStandHostDefaults | null;
 }): Promise<ApplyDevStandResult> {
   const driver = input.driver ?? createDefaultDevStandHostDriver();
-  assertLinuxHost(driver, 'apply');
+  assertSupportedHost(driver, 'apply');
   assertRootForSystemUnitDir(driver, 'apply');
+  if (driver.platform === 'darwin') {
+    return await applyLaunchdDevStand({ ...input, driver });
+  }
 
   const options = await readDevStandHostOptions(input, driver);
   const { canonicalRepoRoot } = options;
@@ -271,6 +291,7 @@ export async function applyDevStand(input: {
     policyDir: driver.policyDir,
     stateRoot: driver.stateRoot,
     explicitSync: Boolean(input.syncMemoryPolicy),
+    platform: driver.platform,
     ...(driver.releaseMemoryJudges !== undefined
       ? { liveJudge: driver.releaseMemoryJudges }
       : {}),
@@ -280,6 +301,7 @@ export async function applyDevStand(input: {
   const outsideQueue = await checkOutsideQueueForDevStand({
     slice: input.declaration.slice,
     policyDir: driver.policyDir,
+    platform: driver.platform,
   });
 
   const staleUnits = await findStaleDevStandUnits({

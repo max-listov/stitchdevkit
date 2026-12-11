@@ -33,8 +33,11 @@ export function readRunnerProcessMode(args: string[]): ReleaseOptions['processMo
 export async function readReleaseNodeContext(
   explicit: ReleaseNodeContext = {},
   project?: ReleaseProject,
+  targetRoot?: string,
 ): Promise<ReleaseNodeContext> {
-  const profileFile = explicit.nodeProfileFile ?? hostAppsPlatformPaths({}).profileFile;
+  const profileFile =
+    explicit.nodeProfileFile ??
+    hostAppsPlatformPaths(targetRoot === undefined ? {} : { targetRoot }).profileFile;
   if (!(await Bun.file(profileFile).exists())) {
     if (explicit.nodeProfileFile) throw new Error('release-node-profile-unavailable');
     return explicit;
@@ -54,9 +57,10 @@ export async function readReleaseNodeContext(
 export async function projectWithNodeRuntimeRoot(
   project: ReleaseProject,
   explicit: ReleaseNodeContext = {},
+  targetRoot?: string,
 ): Promise<ReleaseProject> {
   if (project.runtimeRoot) return project;
-  const { nodeStateRoot } = await readReleaseNodeContext(explicit, project);
+  const { nodeStateRoot } = await readReleaseNodeContext(explicit, project, targetRoot);
   const identity = resolveReleaseObservationIdentity(project);
   if (!nodeStateRoot || !identity) return project;
   const assignment = inspectDeploymentRoot({
@@ -75,12 +79,14 @@ export async function projectWithNodeRuntimeRoot(
  */
 export async function nodeObservationStateRootOfThisMachine(
   project: ReleaseProject,
+  targetRoot?: string,
 ): Promise<string | null> {
-  const context = await readReleaseNodeContext({}, project);
+  const context = await readReleaseNodeContext({}, project, targetRoot);
   if (!context.nodeProfileFile || !context.nodeStateRoot) return null;
   return nodeObservationStateRootForContext({
     stateRoot: context.nodeStateRoot,
     profileFile: context.nodeProfileFile,
+    ...(targetRoot === undefined ? {} : { targetRoot }),
   });
 }
 

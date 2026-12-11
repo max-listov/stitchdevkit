@@ -2,6 +2,7 @@ import path from 'node:path';
 import { devkitVersion } from '../../../../src/devkit-version.ts';
 import { createHostAppsPresentationAssetReader } from '../../host-apps/presentation.ts';
 import { type HostAppsProfile, readHostAppsProfile } from '../../host-apps/profile.ts';
+import { resolveHostAppsProfileFile } from '../../host-apps/profile-location.ts';
 import { createInstalledHostAppsOperator } from '../../host-apps/runtime.ts';
 import { createDefaultHostAppsDriver } from '../../host-apps/systemd-driver.ts';
 import { readNodeExecutionCapability } from '../../system/execution-capability.ts';
@@ -36,9 +37,12 @@ export async function installedNodeReadHandlers(input: {
   devStandSystemdUnitDir?: string | null;
   devStandRoleOptions?: RoleControlOptions;
 }): Promise<{ handlers: ResidentNodeReadHandlers; profile: HostAppsProfile }> {
-  const profile = await readHostAppsProfile({ profileFile: input.profileFile });
+  const resolvedProfileFile = await resolveHostAppsProfileFile(
+    input.profileFile ? { profileFile: input.profileFile } : {},
+  );
+  const profile = await readHostAppsProfile({ profileFile: resolvedProfileFile });
   const operator = await createInstalledHostAppsOperator({
-    profileFile: input.profileFile,
+    profileFile: resolvedProfileFile,
   });
   const catalogFile = path.join(profile.stateRoot, 'catalog.json');
   const exporter = createNodeReleaseObservationExporter({
@@ -143,7 +147,7 @@ export async function installedNodeReadHandlers(input: {
     nodeTargetLog: (request, options) =>
       readNodeTargetLog(request, {
         catalogFile,
-        ...(input.profileFile ? { profileFile: input.profileFile } : {}),
+        profileFile: resolvedProfileFile,
         ...(input.devStandSystemdUnitDir !== undefined
           ? { systemdUnitDir: input.devStandSystemdUnitDir }
           : {}),

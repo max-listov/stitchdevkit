@@ -2,7 +2,10 @@ import {
   type SystemdManagedPolicy,
   systemdMemoryHighBytes,
 } from '../contract/systemd-policy.ts';
-import { scalarProperty } from '../foreign-text/systemctl.ts';
+import {
+  parseSystemdRealtimeTimestamp,
+  scalarProperty,
+} from '../foreign-text/systemctl.ts';
 import type { HostAppsSystemdObservation } from './driver-contract.ts';
 
 export function nullableInteger(value: string | undefined): number | null {
@@ -43,32 +46,6 @@ export function nullableCgroupCounter(value: string | undefined): bigint | null 
   }
   const parsed = BigInt(value);
   return parsed < UINT64_MAX ? parsed : null;
-}
-
-/** Parses `ActiveEnterTimestamp` rendered with `--timestamp=unix` (`@<seconds>`) into UTC ISO. */
-export function parseSystemdRealtimeInstant(value: string | undefined): string | null {
-  if (value === undefined) return null;
-  const trimmed = value.trim();
-  if (
-    trimmed === '' ||
-    trimmed === '[not set]' ||
-    trimmed === 'n/a' ||
-    trimmed === '@0'
-  ) {
-    return null;
-  }
-  const unixMatch = /^@([1-9]\d{0,12})(?:\.(\d{1,6}))?$/.exec(trimmed);
-  if (unixMatch !== null) {
-    const seconds = Number(unixMatch[1]);
-    const frac = unixMatch[2] ? Number(unixMatch[2].padEnd(3, '0').slice(0, 3)) : 0;
-    if (!Number.isSafeInteger(seconds) || seconds <= 0) return null;
-    const ms = seconds * 1_000 + frac;
-    const date = new Date(ms);
-    return Number.isNaN(date.getTime()) ? null : date.toISOString();
-  }
-  const parsedMs = Date.parse(trimmed);
-  if (Number.isNaN(parsedMs) || parsedMs <= 0) return null;
-  return new Date(parsedMs).toISOString();
 }
 
 function primaryExecStartPath(execStart: string | undefined): string | null {
@@ -239,9 +216,9 @@ export function systemdObservation(
     activeEnterTimestampMonotonic: nullableInteger(
       scalarProperty(fields, 'ActiveEnterTimestampMonotonic'),
     ),
-    activeEnteredAt: parseSystemdRealtimeInstant(
-      scalarProperty(fields, 'ActiveEnterTimestamp'),
-    ),
+    activeEnteredAt:
+      parseSystemdRealtimeTimestamp(scalarProperty(fields, 'ActiveEnterTimestamp'))
+        ?.iso ?? null,
     cpuUsageNSec: nullableUint64(scalarProperty(fields, 'CPUUsageNSec')),
     ioReadBytes: nullableCgroupCounter(scalarProperty(fields, 'IOReadBytes')),
     ioWriteBytes: nullableCgroupCounter(scalarProperty(fields, 'IOWriteBytes')),

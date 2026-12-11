@@ -357,21 +357,21 @@ describe('pure systemd rendering and ownership parser', () => {
 });
 
 describe('cross-platform explain and Linux identity/root guards', () => {
-  test('explain works on non-Linux with zero getent/systemctl calls, while host commands fail with dev-stand-linux-required', async () => {
+  test('explain works on unsupported platforms with zero getent/systemctl calls, while host commands fail with dev-stand-linux-required', async () => {
     const host = await createMockHost({
-      platform: 'darwin',
-      previewIdentity: () => ({ user: 'macdev', group: 'staff' }),
+      platform: 'win32',
+      previewIdentity: () => ({ user: 'devuser', group: 'staff' }),
       lookupPasswd: async () => {
-        throw new Error('lookupPasswd must not run on darwin');
+        throw new Error('lookupPasswd must not run on win32');
       },
       lookupGroup: async () => {
-        throw new Error('lookupGroup must not run on darwin');
+        throw new Error('lookupGroup must not run on win32');
       },
       runSystemctl: async () => {
-        throw new Error('systemctl must not run on darwin');
+        throw new Error('systemctl must not run on win32');
       },
       showUnits: async () => {
-        throw new Error('showUnits must not run on darwin');
+        throw new Error('showUnits must not run on win32');
       },
     });
     const declaration = makeSampleDeclaration();
@@ -381,7 +381,7 @@ describe('cross-platform explain and Linux identity/root guards', () => {
       repoRoot: host.repoRoot,
       driver: host.driver,
     });
-    expect(explained.plan.user).toBe('macdev');
+    expect(explained.plan.user).toBe('devuser');
     expect(explained.plan.group).toBe('staff');
     expect(explained.startWaves).toEqual([['api'], ['web']]);
     expect(explained.stopWaves).toEqual([['web'], ['api']]);

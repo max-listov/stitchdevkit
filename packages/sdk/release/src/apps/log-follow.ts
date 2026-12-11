@@ -3,7 +3,14 @@ import type { AppsCommandContext } from './command-context.ts';
 
 export async function followAppsLogs(
   context: AppsCommandContext,
-  input: { target: string; lines: number; cursor?: string; json: boolean },
+  input: {
+    target: string;
+    lines: number;
+    cursor?: string;
+    since?: string;
+    match?: string;
+    json: boolean;
+  },
 ): Promise<number> {
   const operator = await context.operator();
   let cursor = input.cursor;
@@ -18,6 +25,10 @@ export async function followAppsLogs(
       const slice = await operator.logSlice(input.target, input.lines, cursor, {
         signal: cancelled.signal,
         timeoutMs: 2_000,
+        ...(cursor === undefined && input.since !== undefined
+          ? { since: input.since }
+          : {}),
+        ...(input.match !== undefined ? { match: input.match } : {}),
       });
       if (cancelled.signal.aborted) return 0;
       if (input.json) context.write(`${JSON.stringify(slice)}\n`);

@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { mkdir, readFile, symlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
+import { loadDevStandDeclaration } from '../src/dev-stand/discover.ts';
 import {
   defineDevStand,
   parseDevStandOwnership,
@@ -171,5 +172,101 @@ describe('a dev stand declaration', () => {
     const refusal = load(root);
     await expect(refusal).rejects.toThrow("Export named 'notAReleaseName' not found");
     await expect(refusal).rejects.not.toThrow('stitchdevkit/release/dev-stand');
+  });
+
+  test('loads defineDevStand in a filtered monorepo without root node_modules/stitchdevkit while keeping schema validation and barrel refusals', async () => {
+    const root = await temp('devkit-dev-filtered-monorepo-');
+    await mkdir(path.join(root, 'node_modules', '.bun'), { recursive: true });
+    await writeFile(
+      path.join(root, 'package.json'),
+      `${JSON.stringify({ name: 'filtered-monorepo', private: true })}\n`,
+    );
+    await writeFile(path.join(root, 'ports.ts'), 'export const API_PORT = 4321;\n');
+    await writeFile(
+      path.join(root, 'devkit.dev.ts'),
+      [
+        "import { defineDevStand, resolveDevStandRoleUnit } from 'stitchdevkit/release/dev-stand';",
+        "import { API_PORT } from './ports.ts';",
+        "const unit = resolveDevStandRoleUnit('filtered-stand', { id: 'api' });",
+        'export default defineDevStand({',
+        "  id: 'filtered-stand',",
+        "  slice: 'dev-stands.slice',",
+        '  roles: [{',
+        "    id: 'api',",
+        '    unit,',
+        '    environment: { PORT: String(API_PORT) },',
+        "    command: { executable: 'bun', args: ['app.ts'] },",
+        "    memoryPause: { mode: 'keep', reason: 'api' },",
+        '  }],',
+        '});',
+        '',
+      ].join('\n'),
+    );
+
+    const loaded = await loadDevStandDeclaration({
+      cwd: root,
+      bunPath: process.execPath,
+      hostSurface: true,
+    });
+    expect(loaded.declaration.id).toBe('filtered-stand');
+    expect(loaded.declaration.roles[0]?.unit).toBe('filtered-stand-api-dev.service');
+    expect(loaded.declaration.roles[0]?.environment?.PORT).toBe('4321');
+
+    // Zero-runtime type-only form also loads cleanly.
+    await writeFile(
+      path.join(root, 'devkit.dev.ts'),
+      [
+        "import type { DevStandDeclarationInput } from 'stitchdevkit/release/dev-stand';",
+        'export const devStand = {',
+        "  id: 'type-only-stand',",
+        '  roles: [{',
+        "    id: 'api',",
+        "    command: { executable: 'bun', args: ['app.ts'] },",
+        "    memoryPause: { mode: 'keep', reason: 'api' },",
+        '  }],',
+        '} satisfies DevStandDeclarationInput;',
+        '',
+      ].join('\n'),
+    );
+    const typeOnly = await loadDevStandDeclaration({
+      cwd: root,
+      bunPath: process.execPath,
+      hostSurface: true,
+    });
+    expect(typeOnly.declaration.id).toBe('type-only-stand');
+
+    // Negative control 1: invalid schema input is still refused by DevStandDeclarationSchema.
+    await writeFile(
+      path.join(root, 'devkit.dev.ts'),
+      [
+        "import { defineDevStand } from 'stitchdevkit/release/dev-stand';",
+        "export default defineDevStand({ id: 'invalid-stand', roles: [] });",
+        '',
+      ].join('\n'),
+    );
+    await expect(
+      loadDevStandDeclaration({
+        cwd: root,
+        bunPath: process.execPath,
+        hostSurface: true,
+      }),
+    ).rejects.toThrow('dev-stand-declaration-invalid');
+
+    // Negative control 2: importing defineDevStand from removed barrel is still refused with migration hint.
+    await writeFile(
+      path.join(root, 'devkit.dev.ts'),
+      [
+        "import { defineDevStand } from 'stitchdevkit/release';",
+        `export default defineDevStand(${STAND});`,
+        '',
+      ].join('\n'),
+    );
+    await expect(
+      loadDevStandDeclaration({
+        cwd: root,
+        bunPath: process.execPath,
+        hostSurface: true,
+      }),
+    ).rejects.toThrow("import { defineDevStand } from 'stitchdevkit/release/dev-stand';");
   });
 });

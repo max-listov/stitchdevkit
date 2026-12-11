@@ -7,7 +7,7 @@ import {
 } from '../read-only/active-runtime-manifest-inventory.ts';
 import { withRuntimeManifestRegistryLock } from '../runtime/manifest-registry.ts';
 import { readHostAppsCatalog } from './catalog.ts';
-import type { HostAppIdentity } from './contract.ts';
+import type { HostAppIdentity, HostAppsCatalog } from './contract.ts';
 import { type HostAppsLogSlice, HostAppsLogSliceSchema } from './contract-events.ts';
 import type { HostAppsDriver } from './driver-contract.ts';
 import type {
@@ -15,7 +15,12 @@ import type {
   HostAppsLogCursorState,
 } from './log-cursors.ts';
 import { readHostAppsFileLog } from './log-file-reader.ts';
-import type { HostAppsReadOptions } from './read-options.ts';
+import {
+  type HostAppsLogEntry,
+  type HostAppsLogQueryOptions,
+  normalizeDriverJournalEntries,
+  parseLogSinceInstant,
+} from './log-query.ts';
 import { catalogDigest, selector } from './row-projection.ts';
 
 /**
@@ -51,66 +56,112 @@ function operatorLogSource(
     : null;
 }
 
+export interface CatalogLogCandidate {
+  readonly deployment: HostAppsCatalog['deployments'][number];
+  readonly identity: HostAppIdentity;
+  readonly releaseSha: string;
+  readonly declaration: ProductionRuntimeTarget;
+}
+
+/**
+ * Inspect the host-apps catalog and active runtime manifests once for log target resolution.
+ *
+ * Returns matching catalog candidates alongside all catalog-owned unit names and selectors so
+ * DEV-stand and quick-run decorators compute identical collision-free identities and detect
+ * cross-catalog short-alias ambiguity without reading logs twice.
+ */
+export async function inspectCatalogLogTargets(
+  catalogFile: string,
+  target: string,
+): Promise<{
+  readonly catalog: HostAppsCatalog;
+  readonly candidates: CatalogLogCandidate[];
+  readonly catalogUnits: Set<string>;
+  readonly usedSelectors: Set<string>;
+  readonly inventoryUnavailable: boolean;
+}> {
+  const catalog = await readHostAppsCatalog(catalogFile);
+  const candidates: CatalogLogCandidate[] = [];
+  const catalogUnits = new Set<string>();
+  const usedSelectors = new Set<string>();
+  let inventoryUnavailable = false;
+  for (const deployment of catalog.deployments) {
+    const inventory = await createActiveRuntimeManifestInventoryReader({
+      runtimeRoot: deployment.runtimeRoot,
+    })();
+    if (inventory.status !== 'ok') {
+      inventoryUnavailable = true;
+      continue;
+    }
+    const active = inventory.deployments.find(
+      (entry) =>
+        canonicalJson(entry.manifest.identity) === canonicalJson(deployment.identity),
+    );
+    if (!active) continue;
+    for (const declaration of active.manifest.targets) {
+      if (declaration.kind === 'systemd') {
+        catalogUnits.add(declaration.unit);
+      }
+      if (
+        declaration.kind === 'docker' ||
+        declaration.kind === 'static' ||
+        !declaration.operator
+      )
+        continue;
+      const identity = { ...deployment.identity, targetId: declaration.id };
+      const targetSelector = selector(identity);
+      usedSelectors.add(targetSelector);
+      if (
+        targetSelector === target ||
+        declaration.operator.app === target ||
+        `${declaration.operator.app}/${declaration.operator.process ?? declaration.id}` ===
+          target
+      ) {
+        candidates.push({
+          deployment,
+          identity,
+          releaseSha: active.manifest.releaseSha,
+          declaration,
+        });
+      }
+    }
+  }
+  return { catalog, candidates, catalogUnits, usedSelectors, inventoryUnavailable };
+}
+
 /** Reads bounded, cursor-resumable log slices of the one target a selector names. */
 export function createHostAppsLogReader(config: {
   catalogFile: string;
   logCursorStore: ReturnType<typeof createHostAppsLogCursorStore>;
   driver: HostAppsDriver;
+  now?: () => Date;
 }) {
   const { catalogFile, logCursorStore, driver } = config;
+  const now = config.now ?? (() => new Date());
 
   async function logSlice(
     target: string,
     lines = 100,
     cursor?: string,
-    options: HostAppsReadOptions = {},
+    options: HostAppsLogQueryOptions = {},
   ): Promise<HostAppsLogSlice> {
     options.signal?.throwIfAborted();
     const boundedLines = Math.min(Math.max(lines, 1), 1_000);
-    const catalog = await readHostAppsCatalog(catalogFile);
-    const candidates: Array<{
-      deployment: (typeof catalog.deployments)[number];
-      identity: HostAppIdentity;
-      releaseSha: string;
-      declaration: ProductionRuntimeTarget;
-    }> = [];
-    let inventoryUnavailable = false;
-    for (const deployment of catalog.deployments) {
-      const inventory = await createActiveRuntimeManifestInventoryReader({
-        runtimeRoot: deployment.runtimeRoot,
-      })();
-      if (inventory.status !== 'ok') {
-        inventoryUnavailable = true;
-        continue;
-      }
-      const active = inventory.deployments.find(
-        (entry) =>
-          canonicalJson(entry.manifest.identity) === canonicalJson(deployment.identity),
-      );
-      if (!active) continue;
-      for (const declaration of active.manifest.targets) {
-        if (
-          declaration.kind === 'docker' ||
-          declaration.kind === 'static' ||
-          !declaration.operator
-        )
-          continue;
-        const identity = { ...deployment.identity, targetId: declaration.id };
-        if (
-          selector(identity) === target ||
-          declaration.operator.app === target ||
-          `${declaration.operator.app}/${declaration.operator.process ?? declaration.id}` ===
-            target
-        ) {
-          candidates.push({
-            deployment,
-            identity,
-            releaseSha: active.manifest.releaseSha,
-            declaration,
-          });
-        }
-      }
+    const sinceInstant =
+      options.since !== undefined ? parseLogSinceInstant(options.since, now()) : null;
+    if (options.since !== undefined && sinceInstant === null) {
+      return HostAppsLogSliceSchema.parse({
+        schema: 'host-apps-log-slice/v1',
+        status: 'unavailable',
+        reason: 'invalid-query',
+      });
     }
+    const match =
+      options.match !== undefined && options.match.length > 0 ? options.match : undefined;
+    const { catalog, candidates, inventoryUnavailable } = await inspectCatalogLogTargets(
+      catalogFile,
+      target,
+    );
     if (candidates.length === 0) {
       return HostAppsLogSliceSchema.parse({
         schema: 'host-apps-log-slice/v1',
@@ -212,36 +263,61 @@ export function createHostAppsLogReader(config: {
         backend = resumed.state.backend;
       }
       let sourceResult:
-        | { status: 'ok'; lines: string[]; backend: HostAppsLogCursorState['backend'] }
+        | {
+            status: 'ok';
+            lines: string[];
+            entries: HostAppsLogEntry[];
+            backend: HostAppsLogCursorState['backend'];
+          }
         | {
             status: 'gap';
             reason: 'source-rotated' | 'source-truncated' | 'journal-cursor-lost';
           }
         | { status: 'unavailable' };
+      const driverOptions: HostAppsLogQueryOptions = {
+        ...(options.signal !== undefined ? { signal: options.signal } : {}),
+        ...(options.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {}),
+        ...(sinceInstant !== null ? { since: sinceInstant.toISOString() } : {}),
+        ...(match !== undefined ? { match } : {}),
+      };
       if (logSource.kind === 'journal') {
+        const journalCursor =
+          backend?.kind === 'journal' ? (backend.cursor ?? undefined) : undefined;
         const observed = await driver.journal(
           logSource.unit,
           boundedLines,
-          backend?.kind === 'journal' ? backend.cursor : undefined,
+          journalCursor,
           logSource.namespace,
-          options,
+          driverOptions,
         );
-        sourceResult =
-          observed.status === 'ok'
-            ? {
-                status: 'ok',
-                lines: observed.lines,
-                backend: { kind: 'journal', cursor: observed.cursor },
-              }
-            : observed.status === 'gap'
+        if (observed.status === 'ok') {
+          const entries = normalizeDriverJournalEntries({
+            observed,
+            boundedLines,
+            resuming: journalCursor !== undefined,
+            ...(sinceInstant !== null ? { sinceMs: sinceInstant.getTime() } : {}),
+            ...(match !== undefined ? { match } : {}),
+          });
+          sourceResult = {
+            status: 'ok',
+            lines: entries.map((entry) => entry.line),
+            entries,
+            backend: { kind: 'journal', cursor: observed.cursor },
+          };
+        } else {
+          sourceResult =
+            observed.status === 'gap'
               ? { status: 'gap', reason: 'journal-cursor-lost' }
               : { status: 'unavailable' };
+        }
       } else {
         const file = await readHostAppsFileLog({
           root: path.join(candidate.deployment.runtimeRoot, 'state'),
           relativePath: logSource.relativePath,
           lines: boundedLines,
           cursor: backend?.kind === 'file' ? backend : undefined,
+          ...(sinceInstant !== null ? { sinceMs: sinceInstant.getTime() } : {}),
+          ...(match !== undefined ? { match } : {}),
           options,
         });
         sourceResult =
@@ -249,6 +325,7 @@ export function createHostAppsLogReader(config: {
             ? {
                 status: 'ok',
                 lines: file.lines,
+                entries: file.entries,
                 backend: { kind: 'file', ...file.cursor },
               }
             : file;
@@ -284,21 +361,34 @@ export function createHostAppsLogReader(config: {
         },
         options,
       );
+      const unit =
+        logSource.kind === 'journal'
+          ? logSource.unit
+          : declaration.kind === 'systemd'
+            ? declaration.unit
+            : null;
       return HostAppsLogSliceSchema.parse({
         schema: 'host-apps-log-slice/v1',
         status: 'ok',
         identity: candidate.identity,
+        target: selector(candidate.identity),
+        unit,
         releaseSha: active.manifest.releaseSha,
         catalogRevision: catalog.revision,
         lines: sourceResult.lines,
+        entries: sourceResult.entries,
         byteLength,
         cursor: nextCursor,
       });
     });
   }
 
-  async function logs(target: string, lines = 100): Promise<string[]> {
-    const result = await logSlice(target, lines);
+  async function logs(
+    target: string,
+    lines = 100,
+    options?: HostAppsLogQueryOptions,
+  ): Promise<string[]> {
+    const result = await logSlice(target, lines, undefined, options);
     return result.status === 'ok' ? result.lines : [];
   }
 

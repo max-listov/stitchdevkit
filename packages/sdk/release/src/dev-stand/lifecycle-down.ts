@@ -10,8 +10,8 @@ import {
   DevStandRunnerRefusal,
 } from './contract.ts';
 import {
-  assertLinuxHost,
   assertRootForSystemUnitDir,
+  assertSupportedHost,
   createDefaultDevStandHostDriver,
   type DevStandHostDriver,
   type DevStandSystemdUnitSnapshot,
@@ -20,6 +20,7 @@ import {
   selectDevStandRoleIds,
   waveStopCommandTimeoutMs,
 } from './host-driver.ts';
+import { downLaunchdDevStand } from './launchd-down.ts';
 import { readBoundedRegularFileNoFollow, verifyDevStandOwnership } from './ownership.ts';
 import { dependencyRoleIds } from './role-dependencies.ts';
 import { devStandRoleUnits } from './role-units.ts';
@@ -114,10 +115,18 @@ export async function downDevStand(input: {
   driver?: DevStandHostDriver;
 }): Promise<DownDevStandResult> {
   const driver = input.driver ?? createDefaultDevStandHostDriver();
-  assertLinuxHost(driver, 'down');
+  assertSupportedHost(driver, 'down');
   assertRootForSystemUnitDir(driver, 'down');
 
   const selectedIds = selectDevStandRoleIds(input.declaration, input.roles);
+  if (driver.platform === 'darwin') {
+    return await downLaunchdDevStand({
+      declaration: input.declaration,
+      repoRoot: input.repoRoot,
+      selectedIds,
+      driver,
+    });
+  }
   const roleById = new Map(input.declaration.roles.map((role) => [role.id, role]));
   const canonicalRepoRoot = await realpath(input.repoRoot);
   const unitsOf = (role: DevStandRole) => devStandRoleUnits(input.declaration.id, role);

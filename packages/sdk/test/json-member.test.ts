@@ -130,4 +130,116 @@ describe('one member changes and the rest of the file does not', () => {
     expect(parsed(next ?? '')).toEqual(expected);
     expect(next).toContain('"a": "y"');
   });
+
+  test('a string value matching the section name before the real section is skipped', () => {
+    const collidingSection = `{
+  "name": "consumer",
+  "description": "devDependencies",
+  "version": "1.0.0",
+  "keywords": ["alpha", "beta"],
+  "devDependencies": {
+    "stitchdevkit": "0.296.0"
+  }
+}
+`;
+    const expected = {
+      ...parsed(collidingSection),
+      devDependencies: { stitchdevkit: '0.297.0' },
+    };
+
+    const next = setJsonMember(
+      collidingSection,
+      'devDependencies',
+      'stitchdevkit',
+      '0.297.0',
+      expected,
+    );
+
+    expect(next).toBe(collidingSection.replace('"0.296.0"', '"0.297.0"'));
+    expect(next).toContain('"keywords": ["alpha", "beta"]');
+    expect(next?.match(/"devDependencies"\s*:/gu)?.length).toBe(1);
+  });
+
+  test('a string value matching the dependency key inside the section is skipped', () => {
+    const collidingValue = `{
+  "name": "consumer",
+  "keywords": ["alpha", "beta"],
+  "devDependencies": {
+    "alias": "stitchdevkit",
+    "other": "1.0.0",
+    "stitchdevkit": "0.296.0"
+  }
+}
+`;
+    const expected = {
+      ...parsed(collidingValue),
+      devDependencies: {
+        alias: 'stitchdevkit',
+        other: '1.0.0',
+        stitchdevkit: '0.297.0',
+      },
+    };
+
+    const next = setJsonMember(
+      collidingValue,
+      'devDependencies',
+      'stitchdevkit',
+      '0.297.0',
+      expected,
+    );
+
+    expect(next).toBe(collidingValue.replace('"0.296.0"', '"0.297.0"'));
+    expect(next).toContain('"keywords": ["alpha", "beta"]');
+    expect(next).toContain('"alias": "stitchdevkit"');
+  });
+
+  test('CRLF manifests keep consistent CRLF line endings on value replacement and member insertion', () => {
+    const crlfReplace = [
+      '{',
+      '  "name": "consumer",',
+      '  "keywords": ["alpha", "beta"],',
+      '  "devDependencies": {',
+      '    "stitchdevkit": "0.296.0"',
+      '  }',
+      '}',
+      '',
+    ].join('\r\n');
+    const replaced = setJsonMember(
+      crlfReplace,
+      'devDependencies',
+      'stitchdevkit',
+      '0.297.0',
+      {
+        ...parsed(crlfReplace),
+        devDependencies: { stitchdevkit: '0.297.0' },
+      },
+    );
+    expect(replaced).toBe(crlfReplace.replace('"0.296.0"', '"0.297.0"'));
+    expect(replaced?.replaceAll('\r\n', '')).not.toContain('\n');
+
+    const crlfInsert = [
+      '{',
+      '  "name": "consumer",',
+      '  "keywords": ["alpha", "beta"],',
+      '  "devDependencies": {',
+      '    "typescript": "5.9.3"',
+      '  }',
+      '}',
+      '',
+    ].join('\r\n');
+    const inserted = setJsonMember(
+      crlfInsert,
+      'devDependencies',
+      'stitchdevkit',
+      '0.297.0',
+      {
+        ...parsed(crlfInsert),
+        devDependencies: { typescript: '5.9.3', stitchdevkit: '0.297.0' },
+      },
+    );
+    expect(inserted).not.toBeNull();
+    expect(inserted).toContain('"keywords": ["alpha", "beta"]');
+    expect(inserted).toContain('"stitchdevkit": "0.297.0"');
+    expect(inserted?.replaceAll('\r\n', '')).not.toContain('\n');
+  });
 });

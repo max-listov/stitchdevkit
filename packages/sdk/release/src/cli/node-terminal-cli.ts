@@ -3,7 +3,10 @@ import { z } from 'zod';
 import packageMetadata from '../../../package.json' with { type: 'json' };
 import { readBoundedRegularFile } from '../../../src/bounded-file.ts';
 import type { configureConsumerUpdateIssuer } from '../consumer-update/authority-configure.ts';
-import { consumerUpdateCliCommands } from '../consumer-update/cli.ts';
+import {
+  bareConsumerUpdateInstallRefusal,
+  consumerUpdateCliCommands,
+} from '../consumer-update/cli.ts';
 import type { runConsumerUpdate } from '../consumer-update/run.ts';
 import { hostAppsPlatformPaths } from '../host-apps/paths.ts';
 import { readInstalledAppsVersion } from '../node/commands/export-inventory.ts';
@@ -149,6 +152,13 @@ export async function runDevkitNodeTerminalCli(input: {
   consumerIssuerConfigure?: typeof configureConsumerUpdateIssuer;
   location?: Pick<NodeUpdateInput, 'platform' | 'targetRoot' | 'homeDirectory'>;
 }): Promise<number> {
+  const bareInstallRefusal = bareConsumerUpdateInstallRefusal(input.args);
+  if (bareInstallRefusal !== null) {
+    input.stderr(
+      `devkit: ${sanitizeTerminalText(bareInstallRefusal)}\nNext: devkit consumer-update <root>\n`,
+    );
+    return 2;
+  }
   const cancellation = nodeUpdateCancellation(input.signal);
   const signal = cancellation.signal;
   let exitCode = 0;

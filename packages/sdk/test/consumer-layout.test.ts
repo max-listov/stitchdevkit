@@ -263,6 +263,120 @@ describe('consumer layout conventions', () => {
     ).toContain('quality:check');
   });
 
+  test('accepts devkit:verify --gate in place of a separate gate script when the consumer gate resolves cleanly', async () => {
+    const { consumerRoot, releaseRoot } = await releaseBoundary();
+    await mkdir(path.join(consumerRoot, '.devkit'), { recursive: true });
+    await writeFile(
+      path.join(consumerRoot, '.devkit/gate.json'),
+      JSON.stringify({ schemaVersion: 1, commands: ['bun run check'] }),
+    );
+    const { gate: _droppedGate, ...withoutGate } = CANONICAL_SCRIPTS;
+    const withDevkitVerify = {
+      ...withoutGate,
+      'devkit:verify': 'devkit verify --gate .',
+    };
+
+    expect(
+      await inspectConsumerLayout({
+        consumerRoot,
+        releaseRoot,
+        rootScripts: withDevkitVerify,
+        version: '0.2.26',
+        updaterOwnedFiles: ownedFiles(releaseRoot),
+      }),
+    ).toEqual([]);
+
+    /* Also accepts the legacy bin form `devkit-verify --gate .` with default check+test scripts when .devkit/gate.json is absent. */
+    await rm(path.join(consumerRoot, '.devkit/gate.json'));
+    expect(
+      await inspectConsumerLayout({
+        consumerRoot,
+        releaseRoot,
+        rootScripts: {
+          ...withoutGate,
+          check: 'tsc --noEmit',
+          test: 'bun test',
+          'devkit:verify': 'devkit-verify --gate .',
+        },
+        version: '0.2.26',
+        updaterOwnedFiles: ownedFiles(releaseRoot),
+      }),
+    ).toEqual([]);
+
+    /* Negative control 1: devkit:verify without --gate does not run the gate. */
+    const withoutGateFlag = await inspectConsumerLayout({
+      consumerRoot,
+      releaseRoot,
+      rootScripts: {
+        ...withoutGate,
+        check: 'tsc --noEmit',
+        test: 'bun test',
+        'devkit:verify': 'devkit verify .',
+      },
+      version: '0.2.26',
+      updaterOwnedFiles: ownedFiles(releaseRoot),
+    });
+    expect(
+      withoutGateFlag.find((finding) => finding.id === 'layout-canonical-scripts')
+        ?.detail,
+    ).toContain('gate');
+
+    /* Negative control 2: devkit:verify --gate without .devkit/gate.json and missing default scripts still flags gate. */
+    const withoutDeclaredOrDefault = await inspectConsumerLayout({
+      consumerRoot,
+      releaseRoot,
+      rootScripts: withDevkitVerify,
+      version: '0.2.26',
+      updaterOwnedFiles: ownedFiles(releaseRoot),
+    });
+    expect(
+      withoutDeclaredOrDefault.find(
+        (finding) => finding.id === 'layout-canonical-scripts',
+      )?.detail,
+    ).toContain('gate');
+
+    /* Negative control 3: invalid .devkit/gate.json fails closed and still flags gate. */
+    await writeFile(
+      path.join(consumerRoot, '.devkit/gate.json'),
+      '{"schemaVersion":99}\n',
+    );
+    const withInvalidGate = await inspectConsumerLayout({
+      consumerRoot,
+      releaseRoot,
+      rootScripts: {
+        ...withDevkitVerify,
+        check: 'tsc --noEmit',
+        test: 'bun test',
+      },
+      version: '0.2.26',
+      updaterOwnedFiles: ownedFiles(releaseRoot),
+    });
+    expect(
+      withInvalidGate.find((finding) => finding.id === 'layout-canonical-scripts')
+        ?.detail,
+    ).toContain('gate');
+
+    /* Negative control 4: a non-canonical script name (e.g. `verify`) does not satisfy `gate`. */
+    await writeFile(
+      path.join(consumerRoot, '.devkit/gate.json'),
+      JSON.stringify({ schemaVersion: 1, commands: ['bun run check'] }),
+    );
+    const withNonCanonicalName = await inspectConsumerLayout({
+      consumerRoot,
+      releaseRoot,
+      rootScripts: {
+        ...withoutGate,
+        verify: 'devkit verify --gate .',
+      },
+      version: '0.2.26',
+      updaterOwnedFiles: ownedFiles(releaseRoot),
+    });
+    expect(
+      withNonCanonicalName.find((finding) => finding.id === 'layout-canonical-scripts')
+        ?.detail,
+    ).toContain('gate');
+  });
+
   test('accepts a graph kept as data with every canonical script declared', async () => {
     const { consumerRoot, releaseRoot } = await releaseBoundary();
     await writeFile(

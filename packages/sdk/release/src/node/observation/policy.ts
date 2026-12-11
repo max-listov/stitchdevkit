@@ -1,3 +1,5 @@
+import { RESIDENT_WIRE_SOCKET_DIR } from '../resident/socket-paths.ts';
+
 /**
  * The name this node's observation service answers to on the wire.
  *
@@ -45,7 +47,7 @@ export const NODE_OBSERVATION_MAX_INGRESS_BYTES = 524_288;
 /** Eight bounded subscriptions leave eight slots for independent unary reads. */
 export const NODE_OBSERVATION_MAX_INFLIGHT = 16;
 export const MAX_NODE_WORKTREE_OBSERVATIONS = 8;
-export const NODE_OBSERVATION_SOCKET = '/run/stitchdevkit/node-observation.sock';
+export const NODE_OBSERVATION_SOCKET = `${RESIDENT_WIRE_SOCKET_DIR}/node-observation.sock`;
 export const NODE_OBSERVATION_SOCKET_ENV = 'DEVKIT_NODE_OBSERVATION_SOCKET';
 export const NODE_OBSERVATION_INGRESS_PATH = '/v1/node-observation';
 /**

@@ -6,7 +6,10 @@ import { sha256Hex } from '../../../src/canonical-json.ts';
 import { mkdirExactMode } from '../../../src/exact-mode-directory.ts';
 import { isMissing } from '../../../src/fs-presence.ts';
 import { parseJsonOrNull } from '../../../src/json-text.ts';
-import { processTreeResidentBytes } from '../system/process-tree-memory.ts';
+import {
+  isProcessTreeMemorySupported,
+  processTreeResidentBytes,
+} from '../system/process-tree-memory.ts';
 
 /*
  * The memory one shard of a `bun test` run takes, measured, so `--shards auto` sizes a run by what
@@ -102,10 +105,22 @@ export function sampleShardMemory(input: {
   shards: number;
   file: string | null;
   report: (line: string) => void;
-  readTrees?: typeof processTreeResidentBytes;
+  readTrees?: (roots: ReadonlySet<number>) => Promise<Map<number, number>>;
   intervalMs?: number;
+  platform?: NodeJS.Platform;
 }): ShardMemorySampler {
-  const read = input.readTrees ?? processTreeResidentBytes;
+  const platform = input.platform ?? process.platform;
+  if (input.readTrees === undefined && !isProcessTreeMemorySupported(platform)) {
+    const zeros = (): number[] => Array.from({ length: input.shards }, () => 0);
+    return {
+      track: () => {},
+      untrack: () => {},
+      finish: async () => zeros(),
+    };
+  }
+  const read =
+    input.readTrees ??
+    ((roots: ReadonlySet<number>) => processTreeResidentBytes(roots, { platform }));
   const peaks: number[] = Array.from({ length: input.shards }, () => 0);
   const tracked = new Map<number, number>();
   let written = 0;

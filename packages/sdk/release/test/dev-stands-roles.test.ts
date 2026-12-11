@@ -419,4 +419,113 @@ describe('dev stands systemd role driver', () => {
       stopStandRoles(stand, { systemctlCommand: fakeSystemctl }),
     ).rejects.toMatchObject({ code: 'role-stop-failed' });
   });
+
+  test('aligns dev-stands.json role timeout ceiling with devkit.dev.ts (600_000 ms) and derives TimeoutStopSec for omitted roles', async () => {
+    const root = await tempRoot('dev-stands-timeout-ceiling-');
+    const etcDir = path.join(root, 'etc');
+    const unitDir = path.join(root, 'systemd-units');
+    const projectRoot = path.join(root, 'long-worker-repo');
+    await Promise.all(
+      [etcDir, unitDir, projectRoot].map((dir) => mkdir(dir, { recursive: true })),
+    );
+    const profileFile = path.join(etcDir, 'apps-profile.json');
+    await writeFile(
+      profileFile,
+      `${JSON.stringify({
+        schema: 'host-apps-profile/v1',
+        mode: 'systemd',
+        nodeId: 'test-dev-node',
+        environment: 'development',
+        stateRoot: path.join(root, 'state'),
+      })}\n`,
+    );
+
+    const rendered = renderDevStandPlan({
+      declaration: defineDevStand({
+        id: 'long-stand',
+        roles: [
+          {
+            id: 'worker',
+            command: { executable: 'bun', args: ['worker.ts'] },
+            stopTimeoutMs: 310_000,
+            memoryPause: { mode: 'keep', reason: 'worker' },
+          },
+        ],
+      }),
+      repoRoot: projectRoot,
+      user: 'devuser',
+      group: 'devgroup',
+      resolvedExecutables: { worker: '/usr/bin/bun' },
+    });
+    for (const unit of rendered.units) {
+      await writeFile(path.join(unitDir, unit.unit), unit.contents);
+    }
+
+    const policy = {
+      schema: 'node-dev-stands-policy/v1',
+      autoPark: { enabled: false, defaultIdleAfterSeconds: 3_600 },
+      stands: [
+        {
+          id: 'explicit-stand',
+          projectId: 'example-service',
+          projectRoot,
+          roles: [
+            {
+              kind: 'systemd',
+              id: 'worker',
+              unit: 'example-worker-dev.service',
+              stopTimeoutMs: 310_000,
+              startTimeoutMs: 180_000,
+            },
+          ],
+        },
+        {
+          id: 'long-stand',
+          projectId: 'example-service',
+          projectRoot,
+        },
+      ],
+    };
+    await writeFile(path.join(etcDir, 'dev-stands.json'), `${JSON.stringify(policy)}\n`);
+
+    const loaded = await readNodeDevStandsPolicy(profileFile, {
+      systemdUnitDir: unitDir,
+    });
+    expect(loaded).not.toBeNull();
+    const explicitStand = loaded?.stands.find((entry) => entry.id === 'explicit-stand');
+    expect(explicitStand?.roles[0]?.stopTimeoutMs).toBe(310_000);
+    expect(explicitStand?.roles[0]?.startTimeoutMs).toBe(180_000);
+    const derivedStand = loaded?.stands.find((entry) => entry.id === 'long-stand');
+    expect(derivedStand?.roles).toEqual([
+      {
+        kind: 'systemd',
+        id: 'worker',
+        unit: 'long-stand-worker-dev.service',
+        stopTimeoutMs: 310_000,
+        startTimeoutMs: 30_000,
+      },
+    ]);
+
+    // Negative control: values above 600_000 ms are still refused.
+    const tooLarge = NodeDevStandsPolicySchema.safeParse({
+      ...policy,
+      stands: [
+        {
+          id: 'explicit-stand',
+          projectId: 'example-service',
+          projectRoot,
+          roles: [
+            {
+              kind: 'systemd',
+              id: 'worker',
+              unit: 'example-worker-dev.service',
+              stopTimeoutMs: 600_001,
+              startTimeoutMs: 180_000,
+            },
+          ],
+        },
+      ],
+    });
+    expect(tooLarge.success).toBe(false);
+  });
 });

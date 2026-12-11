@@ -130,6 +130,84 @@ test('devkit consumer-update parses root and issuer, invokes the native owner, a
   expect(calls).toHaveLength(2);
 });
 
+test('devkit consumer-update refuses bare --install with an actionable hint while keeping --install <file> and --help working', async () => {
+  const root = await temporary();
+  const calls: ConsumerUpdateRunRequest[] = [];
+  const update: typeof runConsumerUpdate = async ({ request }) => {
+    calls.push(request);
+    return ConsumerUpdateRunResultSchema.parse({
+      schema: 'consumer-update-run/v1',
+      status: 'dry-run',
+      consumerRoot: root,
+      issuer: request.issuer ?? null,
+      launchId: null,
+      workerPid: null,
+      suite: null,
+      outcome: null,
+      exitCode: 0,
+      detail: 'parser fixture received',
+      elapsedMs: 0,
+    });
+  };
+  for (const args of [
+    ['consumer-update', root, '--install'],
+    ['consumer-update', root, '--install='],
+    ['consumer-update', root, '--install', '--check'],
+    ['consumer-update', '--install', '--json', root],
+    ['consumer-update', '--install', '--dry-run', root],
+    ['--json', 'consumer-update', root, '--install'],
+  ]) {
+    const stderr: string[] = [];
+    const code = await runDevkitCli({
+      args,
+      consumerUpdate: update,
+      stdout: () => {},
+      stderr: (value) => stderr.push(value),
+    });
+    expect(code).toBe(2);
+    const message = stderr.join('');
+    expect(message).toContain('--install <declaration.json>');
+    expect(message).toContain('devkit consumer-update');
+    expect(message).not.toContain('devkit: --install requires a value\n');
+  }
+  /* Negative control: value-taking framework flag missing its value before --install blames that flag. */
+  const missingFlagStderr: string[] = [];
+  expect(
+    await runDevkitCli({
+      args: ['consumer-update', root, '--output-dir', '--install'],
+      consumerUpdate: update,
+      stdout: () => {},
+      stderr: (value) => missingFlagStderr.push(value),
+    }),
+  ).toBe(2);
+  expect(missingFlagStderr.join('')).toContain('--output-dir requires a value');
+  expect(missingFlagStderr.join('')).not.toContain('--install <declaration.json>');
+  expect(calls).toHaveLength(0);
+
+  /* Positive controls: --install <file>, plain update without --install, and --help keep working. */
+  const declarationFile = path.join(root, 'ownership.json');
+  expect(
+    await runDevkitCli({
+      args: ['consumer-update', root, '--install', declarationFile, '--json'],
+      consumerUpdate: update,
+      stdout: () => {},
+      stderr: () => {},
+    }),
+  ).toBe(0);
+  expect(calls.at(-1)).toEqual({ root, install: declarationFile });
+
+  const helpOut: string[] = [];
+  expect(
+    await runDevkitCli({
+      args: ['consumer-update', '--help'],
+      consumerUpdate: update,
+      stdout: (value) => helpOut.push(value),
+      stderr: () => {},
+    }),
+  ).toBe(0);
+  expect(helpOut.join('')).toContain('bun install');
+});
+
 test('--dry-run invokes the local verified target helper rather than stopping at a grammar preview', async () => {
   const root = await temporary();
   let checked = false;

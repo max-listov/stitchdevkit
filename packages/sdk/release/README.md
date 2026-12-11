@@ -407,7 +407,7 @@ HTTP contract failures remain terminal.
 Linux installations publish the descriptor generated from the exported StitchKit observation
 contract at `/usr/local/lib/stitchdevkit/apps/devkit-node-observation.json`. StitchWire binds that
 owner-owned file to the private Unix HTTP ingress at
-`/run/stitchdevkit/node-observation.sock` + `/v1/node-observation`; the descriptor itself grants no
+`/run/stitchdevkit/wire/node-observation.sock` + `/v1/node-observation`; the descriptor itself grants no
 access. The same resident process serves it and the local reader, so five equivalent remote reads
 share one owner operation instead of spawning readers or multiplying collection.
 
@@ -471,19 +471,48 @@ Process activation snapshots likewise carry explicit clock evidence. Systemd sta
 `readCompatibleProcessStartTime(snapshot)` returns old receipts without metadata as typed unknown,
 never as a fabricated wall-clock date.
 
-The installed `apps` command reads only log sources declared by targets in the fixed host catalog's
-current active runtime manifests:
+The installed `apps` command reads log sources for declared catalog releases, managed DEV stands
+and `quick-run` units across Linux (`systemd`/`journald`) and macOS (`launchd`):
 
 ```bash
-apps logs project/deployment/production/target --lines 100 --json
-apps logs project/deployment/production/target --cursor hal1_<opaque> --json
+devkit apps logs project/deployment/development/target --lines 100 --since 15m --match '"level":"error"' --json
+devkit apps logs stand-id/target --cursor hal1_<opaque> --json
 ```
 
-`host-apps-log-slice/v1` success returns the exact target identity, active release SHA, catalog
-revision, bounded lines/bytes and a new opaque cursor. The token is durable for 15 minutes and is
-bound to that identity, release and declared source. Resume loss is a typed `gap`; an unknown token
-or unavailable active source is `unavailable`; elapsed capability lifetime is `expired`. There are
-no unit, path or command options: those values remain owner-resolved implementation details.
+`host-apps-log-slice/v1` success returns the exact target identity, canonical `target` selector,
+`unit`, active release SHA, catalog revision, syslog-header-free `lines`, structured `entries`
+(`{ ts, line }`), bounded byte count and a new opaque cursor. The token is durable for 15 minutes
+and is bound to that identity, release and declared source. Resume loss is a typed `gap`; an
+unknown token, invalid `--since` query or unavailable active source is `unavailable`; elapsed
+capability lifetime is `expired`. There are no unit, path or command options: those values remain
+owner-resolved implementation details.
+
+## Typed node apps and logs SDK (`stitchdevkit/node`)
+
+Consumer scripts can read typed applications and structured logs directly from the local node
+(resident Unix socket on Linux, native `launchd` on macOS) or a remote node over StitchWire
+without spawning `devkit`, `systemctl`, `journalctl` or `ssh`:
+
+```ts
+import { readNodeApps, readNodeTargetLogs } from 'stitchdevkit/node';
+
+const apps = await readNodeApps({ project: 'demo-app', environment: 'development' });
+if (apps.status !== 'ok') throw new Error(`${apps.reason}: ${apps.detail}`);
+
+const logs = await readNodeTargetLogs({
+  node: 'dev',
+  target: 'demo-app/demo-core-dev/development/backend',
+  since: '15m',
+  match: '"level":"error"',
+  lines: 200,
+});
+```
+
+When a local Unix socket, macOS LaunchAgent directory or StitchWire peer is unavailable, both
+helpers return a typed `{ status: 'unavailable', reason, detail }` result rather than an empty
+array. Pure client-level helpers (`readNodeAppsFromClient`, `readNodeTargetLogsFromClient`,
+`NodeAppSummarySchema`, `NodeTargetLogRecordSchema`) are also exported from the lightweight,
+StitchKit-free `stitchdevkit/release/read-only` subpath.
 
 ## Host application failure events
 

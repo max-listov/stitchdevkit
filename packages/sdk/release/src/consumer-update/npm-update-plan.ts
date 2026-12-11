@@ -7,6 +7,8 @@ import { readBoundedRegularFile } from '../../../src/bounded-file.ts';
 import { committedReleasePins } from '../../../src/committed-release.ts';
 import { resolveConsumerInstallRoots } from '../../../src/consumer-install-roots.ts';
 import { defaultConsumerInstallDeclaration } from '../../../src/consumer-update/install.ts';
+import { orderInstallRootsDeepestFirst } from '../../../src/consumer-update/install-order.ts';
+import { updateManifestDependencySpec } from '../../../src/consumer-update/manifest-edit.ts';
 import { assertConsumerPath, consumerPath } from '../../../src/consumer-update/paths.ts';
 import { parseConsumerReceipt } from '../../../src/consumer-update/receipt-layout.ts';
 import { readConsumerSuiteIdentity } from '../../../src/consumer-update/update-target.ts';
@@ -117,7 +119,13 @@ async function rewriteManifestVersion(input: {
   return {
     file: input.file,
     relative: path.relative(input.consumerRoot, input.file).split(path.sep).join('/'),
-    nextContent: `${JSON.stringify(nextManifest, null, 2)}\n`,
+    nextContent: updateManifestDependencySpec({
+      text: raw,
+      section: targetSection,
+      name: DEVKIT_PACKAGE_NAME,
+      spec: input.targetVersion,
+      expected: nextManifest,
+    }),
   };
 }
 
@@ -272,7 +280,7 @@ export async function buildNpmUpdatePlan(
     consumerRoot,
     manifestUpdates.map((entry) => entry.file),
   );
-  const installRoots = [...new Set(topology.packageRoots.values())].sort();
+  const installRoots = orderInstallRootsDeepestFirst(topology.packageRoots.values());
 
   const committed = await committedReleasePins(consumerRoot);
   if (committed) {

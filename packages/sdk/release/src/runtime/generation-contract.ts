@@ -5,13 +5,44 @@ import { GitShaSchema, Sha256HexSchema } from '../../../src/wire-primitives.ts';
 import { joinPosixPaths } from '../contract/paths.ts';
 import { ReleaseProcessSchema } from '../contract/release-process.ts';
 
+/**
+ * Retired `0.309.x` process fields retained ONLY inside `ContentSchema` so historical sealed
+ * `runtime-generation/v1` records remain readable and cryptographically verifiable against
+ * their original SHA-256 `digest`. New declarations still pass strict `ReleaseProcessSchema`.
+ */
+const SealedHistoricalStopExitPolicySchema = z.strictObject({
+  kind: z.literal('signal-exit-code'),
+  codes: z
+    .array(z.union([z.literal(130), z.literal(143)]))
+    .min(1)
+    .max(2)
+    .refine(
+      (codes) => new Set(codes).size === codes.length,
+      'signal exit codes must be unique',
+    ),
+});
+
+const SealedHistoricalRestartPolicySchema = z.strictObject({
+  maxMemoryBytes: z.number().int().positive().optional(),
+  minUptimeMs: z.number().int().nonnegative().optional(),
+  maxRestarts: z.number().int().nonnegative().optional(),
+  backoffMs: z.number().int().positive().optional(),
+});
+
+const SealedReleaseProcessSchema = z.strictObject({
+  ...ReleaseProcessSchema.shape,
+  stopExitPolicy: SealedHistoricalStopExitPolicySchema.optional(),
+  interpreterArgs: z.array(z.string()).max(256).optional(),
+  restart: SealedHistoricalRestartPolicySchema.optional(),
+});
+
 export const ContentSchema = z.strictObject({
   schema: z.literal('runtime-generation/v1'),
   sha: GitShaSchema,
   declarationDigest: Sha256HexSchema,
   releaseRoot: AbsolutePathSchema,
   stateRoot: AbsolutePathSchema,
-  process: ReleaseProcessSchema,
+  process: SealedReleaseProcessSchema,
   databaseNames: z.array(z.string()).max(32),
   managedIdentity: z.boolean(),
   boot: z.strictObject({

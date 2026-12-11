@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { devStandObservationState } from '../src/host-apps/dev-stand-observation.ts';
+import { devStandObservationState } from '../src/host-apps/dev-stand-rows.ts';
 import { incidentOf, stateOf } from '../src/host-apps/row-projection.ts';
 import { systemdObservation } from '../src/host-apps/systemd-observation.ts';
 import { CRASH_LOOP_RESTARTS } from '../src/supervisor/systemd-unit-lifecycle.ts';

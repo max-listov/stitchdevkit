@@ -8,14 +8,15 @@ import {
   DevStandRunnerRefusal,
 } from './contract.ts';
 import {
-  assertLinuxHost,
   assertRootForSystemUnitDir,
+  assertSupportedHost,
   createDefaultDevStandHostDriver,
   type DevStandHostDriver,
   isSystemdUnitActive,
   requireSystemctlZero,
   waveStopCommandTimeoutMs,
 } from './host-driver.ts';
+import { removeLaunchdDevStand } from './launchd-reconcile.ts';
 import { readBoundedRegularFileNoFollow, verifyDevStandOwnership } from './ownership.ts';
 import {
   type ReleaseMemorySyncResult,
@@ -50,8 +51,11 @@ export async function removeDevStand(input: {
   syncMemoryPolicy?: boolean;
 }): Promise<RemoveDevStandResult> {
   const driver = input.driver ?? createDefaultDevStandHostDriver();
-  assertLinuxHost(driver, 'remove');
+  assertSupportedHost(driver, 'remove');
   assertRootForSystemUnitDir(driver, 'remove');
+  if (driver.platform === 'darwin') {
+    return await removeLaunchdDevStand({ ...input, driver });
+  }
 
   const canonicalRepoRoot = await realpath(input.repoRoot);
   const roleById = new Map(input.declaration.roles.map((role) => [role.id, role]));
@@ -137,6 +141,7 @@ export async function removeDevStand(input: {
     policyDir: driver.policyDir,
     stateRoot: driver.stateRoot,
     explicitSync: Boolean(input.syncMemoryPolicy),
+    platform: driver.platform,
     ...(driver.releaseMemoryJudges !== undefined
       ? { liveJudge: driver.releaseMemoryJudges }
       : {}),

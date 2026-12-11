@@ -5,12 +5,46 @@
  */
 
 const JOURNAL_CURSOR_PREFIX = '-- cursor: ';
+const JOURNAL_NO_FILES_LINE = 'No journal files were found.';
+const JOURNAL_NO_ENTRIES_LINE = '-- No entries --';
 
 /** The cursor a `--show-cursor` line names, or `null` for any other line. */
 export function journalCursorOf(line: string): string | null {
   return line.startsWith(JOURNAL_CURSOR_PREFIX)
     ? line.slice(JOURNAL_CURSOR_PREFIX.length)
     : null;
+}
+
+/**
+ * Whether a non-zero `journalctl` result reports only an uncreated/empty journal namespace.
+ *
+ * On systemd 249, `journalctl --namespace=<ns> --no-pager --show-cursor --lines=0` exits with
+ * code 1 and prints `No journal files were found.` (optionally with `-- No entries --`, on
+ * stdout or stderr) before the namespace holds any journal files. Every non-empty line across
+ * stdout and stderr must belong to that empty-namespace diagnostic so permission hints, invalid
+ * arguments, or other errors stay fail-closed.
+ */
+export function isJournalctlEmptyNamespaceExit(result: {
+  readonly exitCode: number;
+  readonly stdout: string;
+  readonly stderr: string;
+}): boolean {
+  if (result.exitCode !== 1) return false;
+  const lines = `${result.stdout}\n${result.stderr}`
+    .split(/\r?\n/u)
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0);
+  if (lines.length === 0) return false;
+  let sawNoFiles = false;
+  for (const line of lines) {
+    if (line === JOURNAL_NO_FILES_LINE) {
+      sawNoFiles = true;
+      continue;
+    }
+    if (line === JOURNAL_NO_ENTRIES_LINE) continue;
+    return false;
+  }
+  return sawNoFiles;
 }
 
 /*

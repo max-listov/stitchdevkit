@@ -28,7 +28,7 @@ export const QUICK_RUN_DEV_HELP_USAGE =
   '       devkit-dev <run|start|list|stop|delete|export|quick> [options]';
 
 export const QUICK_RUN_DEV_HELP_COMMANDS: readonly string[] = [
-  '  run [opts] <cmd>     Launch a single process over systemd without a declaration file',
+  '  run [opts] <cmd>     Launch a single process over systemd or launchd without a declaration file',
   '  list                 List declaration-free quick-run processes on this node',
   '  stop <name>          Stop a declaration-free quick-run process',
   '  delete <name>        Stop, disable, and delete a quick-run process unit',
@@ -97,7 +97,7 @@ export async function tryQuickRunFallbackDispatch(input: {
   try {
     await loadOwnedQuickRunUnit({
       name: candidateName,
-      systemdUnitDir: driver.systemdUnitDir,
+      driver,
     });
   } catch {
     // tolerates: no owned quick-run matches this name; let the original dev-stand-declaration-missing refusal propagate.

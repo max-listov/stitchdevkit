@@ -14,6 +14,7 @@ export type AppsTerminalKey =
         | 'enter'
         | 'escape'
         | 'backspace'
+        | 'delete'
         | 'tab'
         | 'interrupt';
     };
@@ -34,6 +35,7 @@ const sequences = new Map<string, string>([
   ['\u001bOH', 'home'],
   ['\u001bOF', 'end'],
   ['\u001b[1~', 'home'],
+  ['\u001b[3~', 'delete'],
   ['\u001b[4~', 'end'],
 ]);
 const controlSequence = /^(?:\[[0-?]*[ -/]*[@-~]|O[@-~])/;
@@ -51,6 +53,7 @@ function namedKey(name: string): AppsTerminalKey | undefined {
     case 'page-down':
     case 'home':
     case 'end':
+    case 'delete':
       return { type: 'key', name };
     default:
       return undefined;

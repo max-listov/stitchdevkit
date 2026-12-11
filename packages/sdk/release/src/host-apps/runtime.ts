@@ -6,9 +6,13 @@ import {
   inspectNodeRuntimes,
   type NodeRuntimesReport,
 } from '../runtime/node-runtime-inventory.ts';
+import type { LaunchctlRunner } from '../supervisor/launchd-managed-agent.ts';
+import type { LaunchdProcessMetrics } from '../supervisor/launchd-managed-inspect.ts';
+import { defaultDarwinLaunchdPaths } from '../supervisor/launchd-managed-plist.ts';
 import { type HostAppsSnapshot, HostAppsSnapshotSchema } from './contract.ts';
 import { withSystemdDevStandsObservation } from './dev-stand-observation.ts';
 import type { HostAppsDriver } from './driver-contract.ts';
+import { withLaunchdDevStandsObservation } from './launchd-dev-stand-observation.ts';
 import { createHostAppsOperator } from './operator.ts';
 import { readHostAppsProfile } from './profile.ts';
 import { resolveHostAppsProfileFile } from './profile-location.ts';
@@ -20,6 +24,10 @@ import {
 
 const SYSTEMD_CPU_SAMPLE_INTERVAL_MS = 250;
 const PROFILE_RELATIVE_SUFFIX = '/etc/stitchdevkit/apps-profile.json';
+const DARWIN_PROFILE_RELATIVE_SUFFIXES = [
+  '/Library/Application Support/StitchDevKit/apps/profile.json',
+  '/Library/Application Support/stitchdevkit/apps-profile.json',
+];
 
 function needsCpuWarmup(snapshot: HostAppsSnapshot): boolean {
   return snapshot.rows.some(
@@ -70,6 +78,33 @@ function resolveDevStandSystemdUnitDir(input: {
   return null;
 }
 
+function resolveLaunchdAgentsDir(input: {
+  explicitProfileFile?: string;
+  resolvedProfileFile: string;
+  targetRoot?: string;
+  launchdAgentsDir?: string | null;
+  launchdHomeDir?: string;
+}): string | null {
+  if (input.launchdAgentsDir !== undefined) return input.launchdAgentsDir;
+  if (input.launchdHomeDir !== undefined || input.targetRoot !== undefined) {
+    return defaultDarwinLaunchdPaths({
+      ...(input.launchdHomeDir !== undefined ? { homeDir: input.launchdHomeDir } : {}),
+      ...(input.targetRoot !== undefined ? { targetRoot: input.targetRoot } : {}),
+    }).agentsDir;
+  }
+  if (input.explicitProfileFile !== undefined) {
+    const normalized = path.resolve(input.resolvedProfileFile);
+    for (const suffix of DARWIN_PROFILE_RELATIVE_SUFFIXES) {
+      if (normalized.endsWith(suffix)) {
+        const impliedHome = normalized.slice(0, -suffix.length) || path.posix.sep;
+        return path.join(impliedHome, 'Library/LaunchAgents');
+      }
+    }
+    return null;
+  }
+  return defaultDarwinLaunchdPaths().agentsDir;
+}
+
 function withInstalledNodePlane<
   Operator extends { snapshot(options?: HostAppsReadOptions): Promise<unknown> },
 >(
@@ -113,6 +148,12 @@ export async function createInstalledHostAppsOperator(
     platform?: NodeJS.Platform;
     systemdUnitDir?: string | null;
     systemdDriver?: HostAppsDriver;
+    launchdAgentsDir?: string | null;
+    launchdHomeDir?: string;
+    launchdDomain?: string;
+    launchdUid?: number;
+    launchdRunLaunchctl?: LaunchctlRunner;
+    launchdReadProcessMetrics?: (pid: number) => Promise<LaunchdProcessMetrics>;
   } = {},
 ) {
   const resolvedProfileFile = await resolveHostAppsProfileFile(
@@ -122,6 +163,8 @@ export async function createInstalledHostAppsOperator(
   const effectivePlatform = input.platform ?? process.platform;
   const observeSystemdDevStands =
     effectivePlatform === 'linux' && profile.mode === 'systemd';
+  const observeLaunchdDevStands =
+    effectivePlatform === 'darwin' && profile.mode === 'launchd';
   const devStandObservationOptions = observeSystemdDevStands
     ? {
         profileFile: resolvedProfileFile,
@@ -138,15 +181,51 @@ export async function createInstalledHostAppsOperator(
         ...(input.systemdDriver !== undefined ? { driver: input.systemdDriver } : {}),
       }
     : null;
+  const launchdObservationOptions = observeLaunchdDevStands
+    ? {
+        launchdAgentsDir: resolveLaunchdAgentsDir({
+          ...(input.profileFile !== undefined
+            ? { explicitProfileFile: input.profileFile }
+            : {}),
+          resolvedProfileFile,
+          ...(input.targetRoot !== undefined ? { targetRoot: input.targetRoot } : {}),
+          ...(input.launchdAgentsDir !== undefined
+            ? { launchdAgentsDir: input.launchdAgentsDir }
+            : {}),
+          ...(input.launchdHomeDir !== undefined
+            ? { launchdHomeDir: input.launchdHomeDir }
+            : {}),
+        }),
+        ...(input.launchdDomain !== undefined ? { domain: input.launchdDomain } : {}),
+        ...(input.launchdUid !== undefined ? { uid: input.launchdUid } : {}),
+        ...(input.launchdRunLaunchctl !== undefined
+          ? { runLaunchctl: input.launchdRunLaunchctl }
+          : {}),
+        ...(input.launchdReadProcessMetrics !== undefined
+          ? { readProcessMetrics: input.launchdReadProcessMetrics }
+          : {}),
+      }
+    : null;
 
+  const catalogFile = path.join(profile.stateRoot, 'catalog.json');
   const operator = createHostAppsOperator({
-    catalogFile: path.join(profile.stateRoot, 'catalog.json'),
+    catalogFile,
     ...(input.systemdDriver !== undefined ? { driver: input.systemdDriver } : {}),
   });
   const observed =
     devStandObservationOptions !== null
-      ? withSystemdDevStandsObservation(operator, devStandObservationOptions)
-      : operator;
+      ? withSystemdDevStandsObservation(operator, {
+          ...devStandObservationOptions,
+          catalogFile,
+          stateRoot: profile.stateRoot,
+        })
+      : launchdObservationOptions !== null
+        ? withLaunchdDevStandsObservation(operator, {
+            ...launchdObservationOptions,
+            catalogFile,
+            stateRoot: profile.stateRoot,
+          })
+        : operator;
   return withInstalledNodePlane(withHostAppsCpuWarmup(observed), {
     stateRoot: profile.stateRoot,
     ...(input.targetRoot ? { targetRoot: input.targetRoot } : {}),

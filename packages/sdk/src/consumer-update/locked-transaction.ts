@@ -14,6 +14,7 @@ import { verifyInstalledRelease } from '../installed-release.ts';
 import { assertPackedPackageContract } from '../packed-package.ts';
 import { verifyDevKitSuite } from '../suite.ts';
 import { INSTALL_COMMAND_TIMEOUT_MS } from './budgets.ts';
+import { orderInstallRootsDeepestFirst } from './install-order.ts';
 import {
   ensureRestoredDirectory,
   publishCopy,
@@ -26,6 +27,7 @@ import {
 import { assertConsumerPath } from './paths.ts';
 import { assertPassportMigrated } from './plan-passport.ts';
 import type { ConsumerUpdatePlan } from './schemas.ts';
+import { warmWorkspaceTarballCache } from './workspace-tarballs.ts';
 
 const INSTALL_OUTPUT_MAX_BYTES = 4 * 1024 * 1024;
 
@@ -130,11 +132,13 @@ export async function applyLockedConsumerUpdate(
   const stagingRoot = await mkdtemp(path.join(stagingBase, 'update-stage-'));
   const installTemporary = path.join(stagingRoot, 'bun-temporary');
   const initialInstall = plan.previousIdentity.versions.length === 0;
+  const orderedInstallRoots = orderInstallRootsDeepestFirst(plan.installRoots);
   const installedDirectories: Array<{ target: string; backup: string | null }> = [];
   let keepRecoveryFiles = false;
   try {
     if (initialInstall)
-      for (const root of plan.installRoots) await assertSameFilesystem(stagingRoot, root);
+      for (const root of orderedInstallRoots)
+        await assertSameFilesystem(stagingRoot, root);
     /* The suite is verified where the fetch left it, so what is copied is what was admitted. */
     if (
       (await fileSha256(plan.suiteManifest.source)) !== plan.suiteManifest.expectedSha256
@@ -210,7 +214,7 @@ export async function applyLockedConsumerUpdate(
       root: plan.consumerRoot,
       publicKeyPem: plan.publicKeyPem,
     });
-    for (const root of plan.installRoots) {
+    for (const root of orderedInstallRoots) {
       await stat(root);
       if (initialInstall) {
         const target = path.join(root, 'node_modules');
@@ -228,6 +232,13 @@ export async function applyLockedConsumerUpdate(
       }
       attemptedInstallRoots.add(root);
       mutatedFiles.add(path.join(root, 'bun.lock'));
+      await warmWorkspaceTarballCache({
+        consumerRoot: plan.consumerRoot,
+        installRoot: root,
+        bunExecutable,
+        temporary: installTemporary,
+        environment: ambientEnvironmentWithoutInspector({ BUN_TMPDIR: installTemporary }),
+      });
       await installDependencies([bunExecutable, 'install'], root, installTemporary);
       await installDependencies(
         [bunExecutable, 'install', '--frozen-lockfile', '--prefer-offline'],

@@ -18,6 +18,7 @@ import {
   invalidGateDeclarationMessage,
   missingGateDeclarationMessage,
 } from '../../../src/consumer-update/install.ts';
+import { orderInstallRootsDeepestFirst } from '../../../src/consumer-update/install-order.ts';
 import {
   diffQualityPluginSnapshot,
   snapshotQualityPluginDirectory,
@@ -30,6 +31,7 @@ import { assertConsumerPath } from '../../../src/consumer-update/paths.ts';
 import { qualityPluginsCommandIn } from '../../../src/consumer-update/plan.ts';
 import { scanConsumerReferences } from '../../../src/consumer-update/stale-references.ts';
 import { inspectConsumerUpdateAdoptionRequirement } from '../../../src/consumer-update/transaction.ts';
+import { warmWorkspaceTarballCache } from '../../../src/consumer-update/workspace-tarballs.ts';
 import { isMissing, statOrNull } from '../../../src/fs-presence.ts';
 import {
   ACTION_REQUIRED_EXIT,
@@ -59,6 +61,13 @@ import { type ConsumerUpdateRun, runResult } from './run-state.ts';
 
 const INSTALL_OUTPUT_MAX_BYTES = 4 * 1024 * 1024;
 
+function bunInstallEnvironment(temporary: string, registry?: string) {
+  return ambientEnvironmentWithoutInspector({
+    BUN_TMPDIR: temporary,
+    ...(registry ? { BUN_INSTALL_CACHE_DIR: path.join(temporary, 'cache') } : {}),
+  });
+}
+
 async function runBunInstall(input: {
   bunExecutable: string;
   installRoot: string;
@@ -77,12 +86,7 @@ async function runBunInstall(input: {
   const result = await runFiniteCommand({
     argv,
     cwd: input.installRoot,
-    environment: ambientEnvironmentWithoutInspector({
-      BUN_TMPDIR: input.temporary,
-      ...(input.registry
-        ? { BUN_INSTALL_CACHE_DIR: path.join(input.temporary, 'cache') }
-        : {}),
-    }),
+    environment: bunInstallEnvironment(input.temporary, input.registry),
     descendants: 'terminate-after-leader',
     output: { capture: { maxBytes: INSTALL_OUTPUT_MAX_BYTES } },
     timeoutMs: INSTALL_COMMAND_TIMEOUT_MS,
@@ -102,9 +106,10 @@ async function applyNpmTransaction(
     ...(options.signal ? { signal: options.signal } : {}),
   });
   const scratch = await acquireRunScratch({ prefix: 'consumer-npm-update' });
+  const installRoots = orderInstallRootsDeepestFirst(plan.installRoots);
   const snapshotFiles = [
     ...plan.manifestUpdates.map((entry) => entry.file),
-    ...plan.installRoots.map((installRoot) => path.join(installRoot, 'bun.lock')),
+    ...installRoots.map((installRoot) => path.join(installRoot, 'bun.lock')),
     ...(plan.retireReceiptPath ? [plan.retireReceiptPath] : []),
     ...(plan.retireArchivePath ? [plan.retireArchivePath] : []),
   ];
@@ -115,7 +120,7 @@ async function applyNpmTransaction(
       consumerRoot: plan.consumerRoot,
       targetVersion: plan.targetVersion,
       files: snapshotFiles,
-      installRoots: plan.installRoots,
+      installRoots,
     });
 
     for (const entry of backup.moduleTargets) {
@@ -146,8 +151,16 @@ async function applyNpmTransaction(
       }
     }
 
-    for (const [index, installRoot] of plan.installRoots.entries()) {
+    for (const [index, installRoot] of installRoots.entries()) {
       const temporary = path.join(scratch.root, `bun-tmp-${index}`);
+      await warmWorkspaceTarballCache({
+        consumerRoot: plan.consumerRoot,
+        installRoot,
+        bunExecutable: options.bunExecutable,
+        temporary,
+        environment: bunInstallEnvironment(temporary, options.registry),
+        ...(options.signal ? { signal: options.signal } : {}),
+      });
       await runBunInstall({
         bunExecutable: options.bunExecutable,
         installRoot,

@@ -13,12 +13,12 @@ import { REPOSITORY_COMMANDS } from './runner-repository-commands.ts';
 
 /** The commands an operator runs by hand against a project, rather than a node reading a runtime root. */
 export const OPERATOR_COMMANDS: Readonly<Record<string, RunnerCommand>> = {
-  'read-deployment-reservation-recovery': ({ project, args }) =>
-    readDeploymentReservationRecoveryCli(project, args.slice(1)),
-  'recover-deployment-reservations': ({ project, args }) =>
-    runDeploymentReservationRecoveryCli(project, args.slice(1)),
-  'recover-database-maintenance': ({ project, args }) =>
-    runDatabaseMaintenanceRecoveryCli(project, args.slice(1)),
+  'read-deployment-reservation-recovery': ({ project, args, capabilities }) =>
+    readDeploymentReservationRecoveryCli(project, args.slice(1), capabilities.targetRoot),
+  'recover-deployment-reservations': ({ project, args, capabilities }) =>
+    runDeploymentReservationRecoveryCli(project, args.slice(1), capabilities.targetRoot),
+  'recover-database-maintenance': ({ project, args, capabilities }) =>
+    runDatabaseMaintenanceRecoveryCli(project, args.slice(1), capabilities.targetRoot),
   /*
    * Removing a prepared candidate nothing stands on, as a command rather than
    * as `rm -rf` on a production release root. A release that failed during

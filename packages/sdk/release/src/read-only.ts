@@ -41,6 +41,21 @@ export {
   NodeTargetLogCursorSchema,
 } from './node/logs/target-log-cursor.ts';
 export {
+  type NodeAppSummary,
+  NodeAppSummarySchema,
+  type NodeAppsFilter,
+  type NodeAppsReadFailureReason,
+  type NodeAppsReadResult,
+  type NodeAppsTransport,
+  type NodeTargetLogRecord,
+  NodeTargetLogRecordSchema,
+  type NodeTargetLogsClientInput,
+  type NodeTargetLogsReadFailureReason,
+  type NodeTargetLogsReadResult,
+  readNodeAppsFromClient,
+  readNodeTargetLogsFromClient,
+} from './node/read/apps-logs-facade.ts';
+export {
   followNodeEvents,
   type NodeContractReadOutcome,
   readNodeEvents,

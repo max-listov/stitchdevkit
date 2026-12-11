@@ -1,6 +1,12 @@
 import path from 'node:path';
 import { sha256Hex } from '../../../src/canonical-json.ts';
 import { commandText } from '../../../src/command.ts';
+import {
+  formatJournalctlSinceUtc,
+  type HostAppsLogEntry,
+  parseJournalJsonOutput,
+  parseLogSinceInstant,
+} from '../host-apps/log-query.ts';
 import type { NodeMemoryPauseSnapshot } from '../run/node-memory-pauses.ts';
 import { parseSystemdServiceIdentity } from '../supervisor/systemd-service-identity.ts';
 import {
@@ -11,13 +17,14 @@ import {
 } from './contract.ts';
 import type { DevStandHostDefaults } from './host-defaults-contract.ts';
 import {
-  assertLinuxHost,
+  assertSupportedHost,
   createDefaultDevStandHostDriver,
   type DevStandHostDriver,
   requireSystemctlZero,
   resolveDevStandIdentity,
   selectDevStandRoleIds,
 } from './host-driver.ts';
+import { logsLaunchdDevStand, statusLaunchdDevStand } from './launchd-observe.ts';
 import {
   findStaleDevStandUnits,
   readBoundedRegularFileNoFollow,
@@ -78,11 +85,14 @@ export interface DevStandStatusResult {
   memoryPauseStatus: NodeMemoryPauseSnapshot['status'];
 }
 
-interface LogsDevStandResult {
+/** Result of `logsDevStand`. */
+export interface LogsDevStandResult {
   followed: boolean;
   exitCode: number;
   units: string[];
   output: string;
+  lines?: string[];
+  entries?: HostAppsLogEntry[];
 }
 
 /** Map active heavy-run memory pause holds by unit name. */
@@ -226,9 +236,20 @@ export async function statusDevStand(input: {
   hostDefaults?: DevStandHostDefaults | null;
 }): Promise<DevStandStatusResult> {
   const driver = input.driver ?? createDefaultDevStandHostDriver();
-  assertLinuxHost(driver, 'status');
+  assertSupportedHost(driver, 'status');
 
   const selectedIds = selectDevStandRoleIds(input.declaration, input.roles);
+  if (driver.platform === 'darwin') {
+    const pauseSnapshot = await driver.readMemoryPauses();
+    const pauseHolds = activePauseHoldByUnit(pauseSnapshot);
+    return await statusLaunchdDevStand({
+      ...input,
+      selectedIds,
+      driver,
+      pauseSnapshot,
+      pauseHolds,
+    });
+  }
   const selectedSet = new Set(selectedIds);
   const { canonicalRepoRoot, effective } = await readDevStandHostOptions(input, driver);
 
@@ -360,9 +381,12 @@ export async function logsDevStand(input: {
   driver?: DevStandHostDriver;
   lines?: number;
   follow?: boolean;
+  since?: string;
+  match?: string;
+  json?: boolean;
 }): Promise<LogsDevStandResult> {
   const driver = input.driver ?? createDefaultDevStandHostDriver();
-  assertLinuxHost(driver, 'logs');
+  assertSupportedHost(driver, 'logs');
 
   const lines = input.lines ?? 100;
   if (!Number.isSafeInteger(lines) || lines < 1 || lines > 10_000) {
@@ -371,13 +395,43 @@ export async function logsDevStand(input: {
       `--lines must be an integer between 1 and 10000: ${lines}`,
     );
   }
+  const sinceInstant =
+    input.since !== undefined ? parseLogSinceInstant(input.since) : null;
+  if (input.since !== undefined && sinceInstant === null) {
+    throw new DevStandRunnerRefusal(
+      'dev-stand-args-invalid',
+      `--since must be an ISO-8601 timestamp with timezone or compact duration (e.g. 15m, 1h): ${input.since}`,
+    );
+  }
+  const match =
+    input.match !== undefined && input.match.length > 0 ? input.match : undefined;
+  if (input.follow && (input.json || match !== undefined)) {
+    throw new DevStandRunnerRefusal(
+      'dev-stand-args-invalid',
+      '--follow cannot be combined with --json or --match',
+    );
+  }
 
   const selectedIds = selectDevStandRoleIds(input.declaration, input.roles);
   const roleById = new Map(input.declaration.roles.map((role) => [role.id, role]));
-  const units = selectedIds
+  const selectedRoles = selectedIds
     .map((roleId) => roleById.get(roleId))
-    .filter((role): role is DevStandRole => role !== undefined)
-    .map((role) => resolveDevStandRoleUnit(input.declaration.id, role));
+    .filter((role): role is DevStandRole => role !== undefined);
+  if (driver.platform === 'darwin') {
+    return await logsLaunchdDevStand({
+      declaration: input.declaration,
+      selectedRoles,
+      driver,
+      lines,
+      follow: Boolean(input.follow),
+      ...(sinceInstant !== null ? { sinceMs: sinceInstant.getTime() } : {}),
+      ...(match !== undefined ? { match } : {}),
+      ...(input.json ? { json: true } : {}),
+    });
+  }
+  const units = selectedRoles.map((role) =>
+    resolveDevStandRoleUnit(input.declaration.id, role),
+  );
   const unitArgs = units.flatMap((unit) => ['-u', unit]);
 
   if (input.follow) {
@@ -385,17 +439,53 @@ export async function logsDevStand(input: {
       '-n',
       String(lines),
       '-f',
+      ...(sinceInstant !== null
+        ? ['--since', formatJournalctlSinceUtc(sinceInstant)]
+        : []),
       ...unitArgs,
     ]);
     return { followed: true, exitCode, units, output: '' };
   }
 
-  const outcome = await driver.runJournalctlCapture(['-n', String(lines), ...unitArgs]);
+  const structured = Boolean(input.json) || sinceInstant !== null || match !== undefined;
+  if (!structured) {
+    const outcome = await driver.runJournalctlCapture(['-n', String(lines), ...unitArgs]);
+    requireSystemctlZero(outcome, `journalctl ${unitArgs.join(' ')}`);
+    return {
+      followed: false,
+      exitCode: 0,
+      units,
+      output: commandText(outcome, 'stdout', { trim: false, invalid: 'replace' }),
+    };
+  }
+
+  const scanLines = match !== undefined ? Math.max(lines, 5_000) : lines;
+  const outcome = await driver.runJournalctlCapture([
+    '--no-pager',
+    '--output=json',
+    '--output-fields=MESSAGE',
+    ...(sinceInstant !== null ? ['--since', formatJournalctlSinceUtc(sinceInstant)] : []),
+    '-n',
+    String(scanLines),
+    ...unitArgs,
+  ]);
   requireSystemctlZero(outcome, `journalctl ${unitArgs.join(' ')}`);
+  const parsed = parseJournalJsonOutput(
+    commandText(outcome, 'stdout', { trim: false, invalid: 'replace' }),
+  );
+  const filtered =
+    match !== undefined
+      ? parsed.entries.filter((entry) => entry.line.includes(match))
+      : parsed.entries;
+  const selected = filtered.slice(-lines);
+  const cleanLines = selected.map((entry) => entry.line);
+  const entries: HostAppsLogEntry[] = selected.map(({ ts, line }) => ({ ts, line }));
   return {
     followed: false,
     exitCode: 0,
     units,
-    output: commandText(outcome, 'stdout', { trim: false, invalid: 'replace' }),
+    output: cleanLines.length > 0 ? `${cleanLines.join('\n')}\n` : '',
+    lines: cleanLines,
+    entries,
   };
 }

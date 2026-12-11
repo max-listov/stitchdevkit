@@ -1,5 +1,6 @@
 import path from 'node:path';
 import { fileSha256, writeFileExactMode } from '../../../src/index.ts';
+import { NODE_ROOT_ENVIRONMENT } from '../../../src/node-target-root.ts';
 import { buildReleaseArtifact } from '../artifact/bundle.ts';
 import {
   LAUNCHER_REFUSAL_FILE,
@@ -31,6 +32,7 @@ export async function runInstallRunner(input: {
   runnerRoot: string;
   options: ReleaseOptions & { releaseArtifact: string; invocationId: string };
   environmentBytes?: Uint8Array;
+  targetRoot?: string;
 }): Promise<void> {
   const { options, runnerRoot } = input;
   if (!options.plan || !options.deploymentInstall || !options.runnerSha256)
@@ -64,6 +66,9 @@ export async function runInstallRunner(input: {
       cwd: input.projectRoot,
       env: {
         [LAUNCHER_REFUSAL_FILE_ENVIRONMENT]: path.join(runnerRoot, LAUNCHER_REFUSAL_FILE),
+        ...(input.targetRoot === undefined
+          ? {}
+          : { [NODE_ROOT_ENVIRONMENT]: input.targetRoot }),
       },
       ...(input.environmentBytes === undefined ? {} : { stdin: input.environmentBytes }),
       descendants: 'terminate-after-leader',

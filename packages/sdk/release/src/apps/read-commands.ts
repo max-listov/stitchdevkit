@@ -10,6 +10,7 @@ import {
   HostAppFailureEventSliceSchema,
   HostAppsLogSliceSchema,
 } from '../host-apps/contract-events.ts';
+import { isValidLogSinceQuery } from '../host-apps/log-query.ts';
 import { hostAppsPlatformPaths } from '../host-apps/paths.ts';
 import { readHostAppsPresentationAsset } from '../host-apps/presentation.ts';
 import {
@@ -29,6 +30,9 @@ import {
   HostAppsStreamedSchema,
 } from './command-contract.ts';
 import { runAppsConsole } from './console.ts';
+import { APPS_NODE_ALIAS_PATTERN } from './console-config.ts';
+import { measuredRowMetric } from './console-metrics.ts';
+import type { AppsNodeActivity } from './console-telemetry.ts';
 import { followAppsLogs } from './log-follow.ts';
 import {
   matchHostAppsRows,
@@ -37,14 +41,29 @@ import {
 } from './presenters.ts';
 
 export function appsReadCommands(context: AppsCommandContext) {
+  let latestActivity: AppsNodeActivity | undefined;
   const snapshotPresentation = (
     result: z.infer<typeof HostAppsSnapshotSchema>,
-    details = false,
+    options: { readonly details?: boolean; readonly grouped?: boolean } = {},
   ) =>
     renderAppsSnapshot(result, {
       width: context.columns?.() ?? process.stdout.columns ?? 120,
-      details,
+      ...(options.details !== undefined ? { details: options.details } : {}),
+      ...(options.grouped !== undefined ? { grouped: options.grouped } : {}),
+      ...(latestActivity ? { activity: latestActivity } : {}),
     });
+  const readSnapshotWithOptionalActivity = async (json: boolean) => {
+    latestActivity = undefined;
+    const operator = await context.operator();
+    if (json || !context.readNodeActivity) return operator.snapshot();
+    const [snapshot, activity] = await Promise.all([
+      operator.snapshot(),
+      // tolerates: optional node-activity telemetry failure leaves plain snapshot rendering intact.
+      context.readNodeActivity({ timeoutMs: 3_500 }).catch(() => undefined),
+    ]);
+    latestActivity = activity;
+    return snapshot;
+  };
   return [
     defineCliCommand({
       name: 'deployment-root',
@@ -79,18 +98,24 @@ export function appsReadCommands(context: AppsCommandContext) {
       name: 'list',
       description:
         'List active host processes. Bare apps opens the live operator console.',
-      input: z.strictObject({}),
+      input: z.strictObject({
+        node: z.string().regex(APPS_NODE_ALIAS_PATTERN).optional(),
+        overlay: z.boolean().default(false),
+      }),
       output: z.union([HostAppsSnapshotSchema, HostAppsStreamedSchema]),
-      handler: async ({ options }) => {
-        if (context.interactive && !options.json && context.args.length === 0)
+      handler: async ({ input, options }) => {
+        const explicitListSubcommand = context.args[0] === 'list';
+        if (context.interactive && !options.json && !explicitListSubcommand)
           return HostAppsStreamedSchema.parse({
             schema: 'host-apps-streamed/v1',
             exitCode: await runAppsConsole({
               ...context,
+              ...(input.node ? { initialNode: input.node } : {}),
+              ...(input.overlay ? { initialOverlay: true } : {}),
               operator: await context.operator(),
             }),
           });
-        return (await context.operator()).snapshot();
+        return readSnapshotWithOptionalActivity(options.json);
       },
       present: ({ result, options }) =>
         result.schema === 'host-apps-streamed/v1'
@@ -125,8 +150,8 @@ export function appsReadCommands(context: AppsCommandContext) {
       description: 'Show one exact application or process.',
       input: z.strictObject({ target: z.string().min(1) }),
       output: HostAppsSnapshotOrSelectionSchema,
-      handler: async ({ input }) => {
-        const snapshot = await (await context.operator()).snapshot();
+      handler: async ({ input, options }) => {
+        const snapshot = await readSnapshotWithOptionalActivity(options.json);
         const rows = matchHostAppsRows(snapshot, input.target);
         if (rows.length !== 1)
           return HostAppsSelectionSchema.parse({
@@ -139,7 +164,7 @@ export function appsReadCommands(context: AppsCommandContext) {
           ? `${JSON.stringify(result)}\n`
           : 'status' in result
             ? `apps status: ${result.status} · use an exact selector from apps list\n`
-            : snapshotPresentation(result, true),
+            : snapshotPresentation(result, { details: true }),
       exitCode: (result) => ('status' in result ? 2 : 0),
     }),
     defineCliCommand({
@@ -147,19 +172,22 @@ export function appsReadCommands(context: AppsCommandContext) {
       description: 'Sort processes by measured current memory.',
       input: z.strictObject({}),
       output: HostAppsSnapshotSchema,
-      handler: async () => {
-        const snapshot = await (await context.operator()).snapshot();
+      handler: async ({ options }) => {
+        const snapshot = await readSnapshotWithOptionalActivity(options.json);
         return {
           ...snapshot,
           rows: [...snapshot.rows].sort(
             (left, right) =>
-              (right.memoryCurrentBytes ?? -1) - (left.memoryCurrentBytes ?? -1) ||
+              (measuredRowMetric(right, 'memoryCurrentBytes') ?? -1) -
+                (measuredRowMetric(left, 'memoryCurrentBytes') ?? -1) ||
               left.selector.localeCompare(right.selector),
           ),
         };
       },
       present: ({ result, options }) =>
-        options.json ? `${JSON.stringify(result)}\n` : snapshotPresentation(result),
+        options.json
+          ? `${JSON.stringify(result)}\n`
+          : snapshotPresentation(result, { grouped: false }),
       exitCode: () => 0,
     }),
     defineCliCommand({
@@ -170,6 +198,16 @@ export function appsReadCommands(context: AppsCommandContext) {
         lines: z.number().int().positive().max(1_000).default(100),
         follow: z.boolean().default(false),
         cursor: z.string().min(1).max(128).optional(),
+        since: z
+          .string()
+          .min(1)
+          .max(128)
+          .refine(isValidLogSinceQuery, {
+            message:
+              'Expected ISO-8601 timestamp with timezone (e.g. 2026-12-11T12:00:00Z) or compact duration (e.g. 30s, 15m, 1h, 2d).',
+          })
+          .optional(),
+        match: z.string().min(1).max(512).optional(),
       }),
       output: z.union([HostAppsLogSliceSchema, HostAppsStreamedSchema]),
       handler: async ({ input, options }) =>
@@ -178,7 +216,10 @@ export function appsReadCommands(context: AppsCommandContext) {
               schema: 'host-apps-streamed/v1',
               exitCode: await followAppsLogs(context, { ...input, json: options.json }),
             })
-          : (await context.operator()).logSlice(input.target, input.lines, input.cursor),
+          : (await context.operator()).logSlice(input.target, input.lines, input.cursor, {
+              ...(input.since !== undefined ? { since: input.since } : {}),
+              ...(input.match !== undefined ? { match: input.match } : {}),
+            }),
       present: ({ result, options }) =>
         result.schema === 'host-apps-streamed/v1'
           ? ''

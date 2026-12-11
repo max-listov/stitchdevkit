@@ -26,6 +26,17 @@ const DEV_TARBALL_ANYWHERE_RE = new RegExp(
   `(?:^|/)${DEVKIT_PACKAGE_NAME}-dev-[0-9a-f]{${CONSUMER_DEV_SHORT_HASH_LENGTH}}\\.tgz$`,
   'u',
 );
+const DEV_SDK_CACHE_SEGMENT_RE = /(?:^|\/)dev-sdk(?:\/|$)/u;
+const DEV_SDK_PRERELEASE_TARBALL_RE = /-dev\.s[0-9a-f]{12}\.tgz$/u;
+const WINDOWS_DRIVE_PATH_RE = /^[A-Za-z]:[\\/]/u;
+
+export type ManifestDependencySection = DependencySection | 'overrides';
+
+export interface ManifestDependencyEntry {
+  readonly section: ManifestDependencySection;
+  readonly name: string;
+  readonly spec: string;
+}
 
 /** Reversible consumer dev-delivery backup stored at `.devkit/dev-delivery-restore.json`. */
 export const ConsumerDevBackupSchema = z.strictObject({
@@ -90,6 +101,87 @@ export function extractDevkitManifestSpecs(
     if (spec !== undefined) matched.push({ section, spec });
   }
   return matched;
+}
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function collectOverrideSpecs(
+  record: Record<string, unknown>,
+  prefix: string,
+  out: ManifestDependencyEntry[],
+): void {
+  for (const [key, value] of Object.entries(record)) {
+    const name = prefix.length > 0 ? `${prefix} > ${key}` : key;
+    if (typeof value === 'string') {
+      out.push({ section: 'overrides', name, spec: value });
+    } else if (isPlainRecord(value)) {
+      collectOverrideSpecs(value, name, out);
+    }
+  }
+}
+
+/**
+ * Extract every declared dependency spec across `dependencies`, `devDependencies`,
+ * `optionalDependencies`, `peerDependencies`, and `overrides` (including nested override maps).
+ */
+export function extractAllManifestDependencySpecs(
+  rawManifest: unknown,
+): ManifestDependencyEntry[] {
+  if (!isPlainRecord(rawManifest)) return [];
+  const entries: ManifestDependencyEntry[] = [];
+  const flatSections: readonly DependencySection[] = [
+    'dependencies',
+    'devDependencies',
+    'optionalDependencies',
+    'peerDependencies',
+  ];
+  for (const section of flatSections) {
+    const block = rawManifest[section];
+    if (!isPlainRecord(block)) continue;
+    for (const [name, value] of Object.entries(block)) {
+      if (typeof value === 'string') {
+        entries.push({ section, name, spec: value });
+      }
+    }
+  }
+  const overrides = rawManifest.overrides;
+  if (isPlainRecord(overrides)) {
+    collectOverrideSpecs(overrides, '', entries);
+  }
+  return entries;
+}
+
+/**
+ * Classify whether a `package.json` dependency spec points at a forbidden local dev-SDK
+ * artifact (absolute or home-relative `file:` path, `dev-sdk` cache path, or `-dev.s<12hex>.tgz`
+ * / `.devkit/dev-tarballs/` prerelease tarball).
+ *
+ * Relative vendored release archives (e.g. `file:../../data/vendor/example-sdk/1.2.3/example-sdk-1.2.3.tgz`),
+ * npm semver ranges, `workspace:*`, and `catalog:` return `null`.
+ */
+export function classifyForbiddenLocalDevSdkSpec(spec: string): string | null {
+  if (!spec.startsWith('file:')) return null;
+  const raw = spec.slice('file:'.length);
+  const normalized = raw.replaceAll('\\', '/');
+  if (raw.startsWith('/') || WINDOWS_DRIVE_PATH_RE.test(raw)) {
+    return 'absolute file: path';
+  }
+  if (normalized === '~' || normalized.startsWith('~/')) {
+    return 'home-relative file: path';
+  }
+  if (DEV_SDK_CACHE_SEGMENT_RE.test(normalized)) {
+    return 'local dev-sdk cache path';
+  }
+  if (
+    DEV_SDK_PRERELEASE_TARBALL_RE.test(normalized) ||
+    normalized.includes(`${CONSUMER_DEV_TARBALL_DIR_REL}/`) ||
+    DEV_TARBALL_ANYWHERE_RE.test(normalized)
+  ) {
+    return 'local dev-sdk prerelease tarball';
+  }
+  return null;
 }
 
 /** Canonical filename for a consumer dev-delivery tarball (`stitchdevkit-dev-<12hex>.tgz`). */

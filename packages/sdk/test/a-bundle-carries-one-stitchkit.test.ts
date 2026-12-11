@@ -18,7 +18,7 @@ async function installStitchkit(directory: string, marker: string): Promise<void
     path.join(installed, 'package.json'),
     JSON.stringify({
       name: 'stitchkit',
-      version: '0.140.0',
+      version: '0.142.2',
       exports: {
         './package.json': './package.json',
         './files/packaging': { import: './files/packaging.js' },

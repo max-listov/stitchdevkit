@@ -4,7 +4,7 @@ description: Canonical model for node-local releases, immutable serving, environ
 type: architecture
 status: active
 created: 2026-08-23
-updated: 2026-11-27 08:40 +08:00
+updated: 2026-12-11 17:52 +04:00
 ---
 
 # Symmetric node control plane
@@ -386,7 +386,7 @@ the descriptor atomically to the root-owned stable file
 `/usr/local/lib/stitchdevkit/services/stitchdevkit.node-observation.descriptor.json`, and beside it
 the declaration `stitchdevkit.node-observation.json` that binds it. `node-plane-manifest/v1`
 contains no descriptor body. The declaration binds the fixed Unix socket
-`/run/stitchdevkit/node-observation.sock` and ingress `/v1/node-observation`.
+`/run/stitchdevkit/wire/node-observation.sock` and ingress `/v1/node-observation`.
 
 ### A subscription, and why there is exactly one
 

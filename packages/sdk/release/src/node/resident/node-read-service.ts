@@ -216,16 +216,23 @@ export async function startResidentNodeReadService(
         ownerHandler,
       })
     : null;
+  const localSocketDir = path.dirname(socketPath);
   const declaredHttp = residentDeclaredHttp({
     ownership: socketOwnership,
     bindings: [
-      { ingress: httpIngress, file: httpSocketPath, label: 'node-read-http' },
+      {
+        ingress: httpIngress,
+        file: httpSocketPath,
+        label: 'node-read-http',
+        privateParent: path.dirname(httpSocketPath) !== localSocketDir,
+      },
       ...(runtimeOwnerIngress
         ? [
             {
               ingress: runtimeOwnerIngress,
               file: runtimeOwnerSocketPath,
               label: 'runtime-owner-http',
+              privateParent: path.dirname(runtimeOwnerSocketPath) !== localSocketDir,
             },
           ]
         : []),
@@ -235,6 +242,8 @@ export async function startResidentNodeReadService(
               ingress: consumerUpdateAuthorityIngress,
               file: consumerUpdateAuthoritySocketPath,
               label: 'consumer-update-authority-http',
+              privateParent:
+                path.dirname(consumerUpdateAuthoritySocketPath) !== localSocketDir,
             },
           ]
         : []),

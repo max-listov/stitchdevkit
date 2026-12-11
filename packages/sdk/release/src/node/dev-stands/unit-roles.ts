@@ -11,6 +11,8 @@ const DEFAULT_SYSTEMD_UNIT_DIR = '/etc/systemd/system';
 const DEV_STAND_SERVICE_UNIT_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_.@:-]{0,247}\.service$/;
 const DEFAULT_STOP_TIMEOUT_MS = 15_000;
 const DEFAULT_START_TIMEOUT_MS = 30_000;
+const MIN_ROLE_TIMEOUT_MS = 200;
+const MAX_ROLE_TIMEOUT_MS = 600_000;
 const MAX_ROLES_PER_STAND = 32;
 
 interface DiscoveredUnitRole {
@@ -31,6 +33,25 @@ function isValidDevStandServiceUnit(name: string): boolean {
 function isOneshotService(bytes: Uint8Array): boolean {
   const text = new TextDecoder('utf-8', { fatal: false }).decode(bytes);
   return text.split('\n').some((line) => line.trim() === 'Type=oneshot');
+}
+
+function parseUnitStopTimeoutMs(bytes: Uint8Array): number {
+  const text = new TextDecoder('utf-8', { fatal: false }).decode(bytes);
+  let parsedMs: number | null = null;
+  for (const rawLine of text.split('\n')) {
+    const line = rawLine.trim();
+    if (!line.startsWith('TimeoutStopSec=')) continue;
+    const rawValue = line.slice('TimeoutStopSec='.length).trim();
+    const match = /^(\d+)(ms|s)?$/u.exec(rawValue);
+    if (match === null) continue;
+    const amount = Number.parseInt(match[1] ?? '', 10);
+    if (!Number.isSafeInteger(amount)) continue;
+    const candidateMs = match[2] === 'ms' ? amount : amount * 1_000;
+    if (candidateMs >= MIN_ROLE_TIMEOUT_MS && candidateMs <= MAX_ROLE_TIMEOUT_MS) {
+      parsedMs = candidateMs;
+    }
+  }
+  return parsedMs ?? DEFAULT_STOP_TIMEOUT_MS;
 }
 
 async function resolveStandLookupRoots(projectRoot: string): Promise<Set<string>> {
@@ -82,7 +103,7 @@ async function scanDevStandUnitRoles(
         kind: 'systemd',
         id: ownership.role,
         unit,
-        stopTimeoutMs: DEFAULT_STOP_TIMEOUT_MS,
+        stopTimeoutMs: parseUnitStopTimeoutMs(read.bytes),
         startTimeoutMs: DEFAULT_START_TIMEOUT_MS,
       },
     });

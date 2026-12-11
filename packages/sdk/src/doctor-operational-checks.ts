@@ -38,6 +38,23 @@ export function importsLibraryReleaseContract(source: string): boolean {
   return LIBRARY_RELEASE_IMPORT_RE.test(codeWithoutComments('module.ts', source));
 }
 
+const STATIC_SITE_RELEASE_IMPORT_RE =
+  /(?:^|[;\r\n])\s*(?:import|export)\s+(?:type\s+)?\{[^}]*\bdefineStaticSiteRelease\b[^}]*\}\s+from\s+['"]stitchdevkit\/release['"]/u;
+const STATIC_SITE_RELEASE_NAMESPACE_RE =
+  /(?:^|[;\r\n])\s*import\s+\*\s+as\s+[$\w]+\s+from\s+['"]stitchdevkit\/release['"][\s\S]*?\bdefineStaticSiteRelease\s*\(/u;
+const STATIC_SITE_RELEASE_EXPORT_RE =
+  /(?:^|[;\r\n])\s*export\s+(?:(?:const|let|var|function)\s+staticSiteRelease\b|\{[^}]*\bstaticSiteRelease\b[^}]*\})/u;
+
+/** Whether a JS/TS module source declares or exports a static-site release outside comments. */
+export function declaresStaticSiteReleaseContract(source: string): boolean {
+  const stripped = codeWithoutComments('module.ts', source);
+  return (
+    STATIC_SITE_RELEASE_IMPORT_RE.test(stripped) ||
+    STATIC_SITE_RELEASE_NAMESPACE_RE.test(stripped) ||
+    STATIC_SITE_RELEASE_EXPORT_RE.test(stripped)
+  );
+}
+
 /**
  * Reads the release project (or library release shape) out of whichever form the module exports, in
  * the consumer's own runtime. A short declaration (`export default defineApp(...)`) is expanded the

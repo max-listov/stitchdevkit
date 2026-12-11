@@ -1,4 +1,4 @@
-import { chown, lstat, stat, unlink } from 'node:fs/promises';
+import { chmod, chown, lstat, stat, unlink } from 'node:fs/promises';
 import { createConnection, type Server } from 'node:net';
 import path from 'node:path';
 import { isMissing, mkdirExactMode, orNullWhenAbsent } from '../../../../src/index.ts';
@@ -14,6 +14,8 @@ export async function listenResidentSocket(input: {
   sealedParent?: boolean;
   socketGid?: number;
   parentGid?: number;
+  parentMode?: number;
+  enforceParentMode?: boolean;
 }) {
   if (input.sealedParent) {
     const parent = await lstat(path.dirname(input.file));
@@ -26,7 +28,11 @@ export async function listenResidentSocket(input: {
       throw new Error(`${input.label}-socket-parent-untrusted`);
   } else {
     const parentDir = path.dirname(input.file);
-    await mkdirExactMode(parentDir, { mode: 0o750, recursive: true });
+    const parentMode = input.parentMode ?? 0o750;
+    await mkdirExactMode(parentDir, { mode: parentMode, recursive: true });
+    if (input.enforceParentMode || input.parentGid !== undefined) {
+      await chmod(parentDir, parentMode);
+    }
     if (input.parentGid !== undefined && process.getuid?.() === 0) {
       await chown(parentDir, -1, input.parentGid);
     }

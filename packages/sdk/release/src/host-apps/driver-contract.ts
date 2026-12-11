@@ -1,5 +1,6 @@
 import type { ManagedLogLifecycleEvidence } from '../contract/managed-log-lifecycle.ts';
 import type { SystemdManagedPolicy } from '../contract/systemd-policy.ts';
+import type { HostAppsLogEntry, HostAppsLogQueryOptions } from './log-query.ts';
 import type { HostAppsReadOptions } from './read-options.ts';
 
 export interface HostAppsSystemdObservation {
@@ -78,9 +79,14 @@ export interface HostAppsDriver {
     lines: number,
     cursor?: string,
     namespace?: string,
-    options?: HostAppsReadOptions,
+    options?: HostAppsLogQueryOptions,
   ): Promise<
-    | { status: 'ok'; lines: string[]; cursor: string }
+    | {
+        status: 'ok';
+        lines: string[];
+        entries?: HostAppsLogEntry[];
+        cursor: string | null;
+      }
     | { status: 'gap' }
     | { status: 'unavailable' }
   >;

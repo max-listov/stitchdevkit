@@ -1,6 +1,9 @@
 import path from 'node:path';
 import { ServiceUnitSchema } from '../contract/primitives.ts';
-import { journalCursorOf } from '../foreign-text/journalctl.ts';
+import {
+  isJournalctlEmptyNamespaceExit,
+  journalCursorOf,
+} from '../foreign-text/journalctl.ts';
 import { managedLogNamespace } from '../supervisor/systemd-boot-binding.ts';
 import { hostCapture, hostRun, type SystemdHostRuntime } from './systemd-host-runtime.ts';
 
@@ -60,6 +63,7 @@ async function queryJournalCursor(
   runtime: SystemdHostRuntime,
   args: string[],
   lines: 0 | 1 = 0,
+  options?: { readonly allowUncreatedNamespace?: boolean },
 ): Promise<string | null> {
   const result = await runtime.capture(
     hostCapture('journalctl', [
@@ -70,6 +74,9 @@ async function queryJournalCursor(
     ]),
   );
   if (result.exitCode !== 0) {
+    if (options?.allowUncreatedNamespace && isJournalctlEmptyNamespaceExit(result)) {
+      return null;
+    }
     throw new Error('Managed journal cursor is unavailable');
   }
   return journalCursor(result.stdout);
@@ -120,9 +127,12 @@ export async function captureJournalCursor(
   namespace: string,
 ): Promise<string> {
   const exact = exactManagedJournalBinding(unit, namespace);
-  const namespaceCursor = await queryJournalCursor(runtime, [
-    `--namespace=${exact.namespace}`,
-  ]);
+  const namespaceCursor = await queryJournalCursor(
+    runtime,
+    [`--namespace=${exact.namespace}`],
+    0,
+    { allowUncreatedNamespace: true },
+  );
   return namespaceCursor ?? (await bootstrapJournalCursor(runtime, exact.namespace));
 }
 

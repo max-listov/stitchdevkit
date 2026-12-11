@@ -6,8 +6,8 @@ import { errnoCodeOf } from '../../../src/os-errno.ts';
 import { DevStandRunnerRefusal } from '../dev-stand/contract.ts';
 import { verifyDevStandExecutable } from '../dev-stand/executable.ts';
 import {
-  assertLinuxHost,
   assertRootForSystemUnitDir,
+  assertSupportedHost,
   type DevStandHostDriver,
   type DevStandResolvedIdentity,
 } from '../dev-stand/host-driver.ts';
@@ -18,18 +18,18 @@ import {
 } from '../dev-stand/ownership.ts';
 import { QuickRunRefusal } from './contract.ts';
 
-/** Guard quick-run host mutations against non-Linux hosts, reusing dev-stand's platform guard. */
-export function assertQuickRunLinuxHost(
+/** Guard quick-run host operations against platforms without Linux systemd or macOS launchd. */
+export function assertQuickRunSupportedHost(
   driver: DevStandHostDriver,
   command: string,
 ): void {
   try {
-    assertLinuxHost(driver, command);
+    assertSupportedHost(driver, command);
   } catch (error) {
     if (error instanceof DevStandRunnerRefusal) {
       throw new QuickRunRefusal(
         'quick-run-linux-required',
-        `quick-run ${command} requires Linux systemd (current platform: ${driver.platform})`,
+        `quick-run ${command} requires Linux systemd or macOS launchd (current platform: ${driver.platform})`,
         { cause: error },
       );
     }

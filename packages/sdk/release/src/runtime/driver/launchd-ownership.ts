@@ -1,6 +1,6 @@
 import path from 'node:path';
+import { parseLaunchctlPrint } from 'stitchkit/service-host';
 import type { RuntimePlatformOwner } from '../../contract/runtime-attribution.ts';
-import { parseLaunchdServiceState } from '../../supervisor/launchd-service-state.ts';
 
 /*
  * The sealed system volume, as a program path sees it. `/usr/local` is the one
@@ -41,7 +41,7 @@ function printedValue(printed: string, key: string): string | undefined {
  * plist outside the system volume is an installed product and gets no evidence.
  */
 export function launchdJobPlatform(printed: string): RuntimePlatformOwner | null {
-  const { plist, program } = parseLaunchdServiceState(printed);
+  const { path: plist, program } = parseLaunchctlPrint(printed);
   if (plist?.startsWith('/')) {
     if (onSystemVolume(plist))
       return { evidence: 'macos-system-volume', packages: [], path: plist };
@@ -66,6 +66,6 @@ export function launchdJobPlatform(printed: string): RuntimePlatformOwner | null
 
 /** The program a job runs, as launchd printed it; `null` when it printed none. */
 export function launchdJobProgram(printed: string): string | null {
-  const { program } = parseLaunchdServiceState(printed);
+  const { program } = parseLaunchctlPrint(printed);
   return program?.startsWith('/') ? program : null;
 }

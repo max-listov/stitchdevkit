@@ -1,5 +1,10 @@
 import { readdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
+import {
+  ambientEnvironmentWithoutInspector,
+  commandText,
+  runFiniteCommand,
+} from '../../../src/command.ts';
 import { readTextOrNull } from '../../../src/fs-presence.ts';
 import {
   listProcessDescriptors,
@@ -8,6 +13,13 @@ import {
 
 const LISTEN_STATE = '0A';
 const SOCKET_LINK = /^socket:\[(\d+)\]$/;
+const DARWIN_PS_BINARY = '/bin/ps';
+const DARWIN_LSOF_BINARY = '/usr/sbin/lsof';
+const DARWIN_PORT_PROBE_TIMEOUT_MS = 5_000;
+const DARWIN_PORT_PROBE_MAX_BYTES = 4 * 1024 * 1024;
+const MAX_PROCESS_TREE_SIZE = 4_096;
+const LSOF_TCP_LISTEN_PATTERN =
+  /(?:^|\s)TCP\s+(?:\[[^\]]+\]|[^\s:]+):(\d+)\s+\(LISTEN\)\s*$/u;
 
 /** Every listening TCP socket of the node, by inode: its port, over IPv4 and IPv6. */
 async function listeningPortsByInode(tableRoot: string): Promise<Map<string, number>> {
@@ -69,4 +81,130 @@ export async function readControlGroupListeningPorts(
     }
   }
   return [...ports].sort((left, right) => left - right);
+}
+
+function collectDarwinProcessTreePids(rootPid: number, psTable: string): number[] {
+  const present = new Set<number>();
+  const childrenByParent = new Map<number, number[]>();
+  for (const line of psTable.split('\n')) {
+    const parts = line.trim().split(/\s+/u);
+    if (parts.length < 2) continue;
+    const pid = Number(parts[0]);
+    const ppid = Number(parts[1]);
+    if (
+      !Number.isSafeInteger(pid) ||
+      pid <= 0 ||
+      !Number.isSafeInteger(ppid) ||
+      ppid < 0
+    ) {
+      continue;
+    }
+    present.add(pid);
+    const existing = childrenByParent.get(ppid);
+    if (existing !== undefined) {
+      existing.push(pid);
+    } else {
+      childrenByParent.set(ppid, [pid]);
+    }
+  }
+  if (!present.has(rootPid)) return [];
+  const visited = new Set<number>([rootPid]);
+  const queue: number[] = [rootPid];
+  for (
+    let index = 0;
+    index < queue.length && visited.size < MAX_PROCESS_TREE_SIZE;
+    index += 1
+  ) {
+    const current = queue[index];
+    if (current === undefined) continue;
+    for (const child of childrenByParent.get(current) ?? []) {
+      if (visited.has(child)) continue;
+      visited.add(child);
+      queue.push(child);
+      if (visited.size >= MAX_PROCESS_TREE_SIZE) break;
+    }
+  }
+  return [...visited].sort((left, right) => left - right);
+}
+
+/** Parse listening TCP port numbers from `lsof -nP -a -p <pids> -iTCP -sTCP:LISTEN` output. */
+export function parseLsofListeningPorts(stdout: string): number[] {
+  const ports = new Set<number>();
+  for (const line of stdout.split('\n')) {
+    const match = LSOF_TCP_LISTEN_PATTERN.exec(line.trim());
+    if (match?.[1] === undefined) continue;
+    const port = Number(match[1]);
+    if (Number.isSafeInteger(port) && port >= 1 && port <= 65_535) {
+      ports.add(port);
+    }
+  }
+  return [...ports].sort((left, right) => left - right);
+}
+
+/**
+ * The TCP ports a macOS process tree rooted at `rootPid` listens on, read via `ps` + `lsof`.
+ * Returns `[]` cleanly when the process tree has already exited or listens on no TCP sockets.
+ */
+export async function readProcessTreeListeningPortsDarwin(
+  rootPid: number,
+  options?: {
+    readonly readPsTable?: () => Promise<string>;
+    readonly runLsof?: (
+      pids: readonly number[],
+    ) => Promise<{ readonly exitCode: number | null; readonly stdout: string }>;
+  },
+): Promise<number[]> {
+  if (!Number.isSafeInteger(rootPid) || rootPid <= 0) return [];
+  let psTable: string;
+  try {
+    if (options?.readPsTable !== undefined) {
+      psTable = await options.readPsTable();
+    } else {
+      const outcome = await runFiniteCommand({
+        argv: [DARWIN_PS_BINARY, '-axo', 'pid=,ppid='],
+        environment: ambientEnvironmentWithoutInspector(),
+        descendants: 'terminate-after-leader',
+        output: { capture: { maxBytes: DARWIN_PORT_PROBE_MAX_BYTES } },
+        timeoutMs: DARWIN_PORT_PROBE_TIMEOUT_MS,
+      });
+      if (outcome.exitCode !== 0) return [];
+      psTable = commandText(outcome, 'stdout', { trim: false, invalid: 'replace' });
+    }
+  } catch {
+    // tolerates: `ps` failed or timed out while probing transient process tree; report no ports.
+    return [];
+  }
+
+  const pids = collectDarwinProcessTreePids(rootPid, psTable);
+  if (pids.length === 0) return [];
+
+  let lsofStdout: string;
+  try {
+    if (options?.runLsof !== undefined) {
+      const result = await options.runLsof(pids);
+      lsofStdout = result.stdout;
+    } else {
+      const outcome = await runFiniteCommand({
+        argv: [
+          DARWIN_LSOF_BINARY,
+          '-nP',
+          '-a',
+          '-p',
+          pids.join(','),
+          '-iTCP',
+          '-sTCP:LISTEN',
+        ],
+        environment: ambientEnvironmentWithoutInspector(),
+        descendants: 'terminate-after-leader',
+        output: { capture: { maxBytes: DARWIN_PORT_PROBE_MAX_BYTES } },
+        timeoutMs: DARWIN_PORT_PROBE_TIMEOUT_MS,
+      });
+      lsofStdout = commandText(outcome, 'stdout', { trim: false, invalid: 'replace' });
+    }
+  } catch {
+    // tolerates: `lsof` failed or process tree exited while probing; report no listening ports.
+    return [];
+  }
+  if (lsofStdout.trim().length === 0) return [];
+  return parseLsofListeningPorts(lsofStdout);
 }

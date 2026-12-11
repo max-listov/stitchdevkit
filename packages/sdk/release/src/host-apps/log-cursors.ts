@@ -21,7 +21,10 @@ const HostAppsLogCursorStateSchema = z.strictObject({
   releaseSha: GitShaSchema,
   sourceSha256: Sha256HexSchema,
   backend: z.discriminatedUnion('kind', [
-    z.strictObject({ kind: z.literal('journal'), cursor: z.string().min(1).max(16_384) }),
+    z.strictObject({
+      kind: z.literal('journal'),
+      cursor: z.string().min(1).max(16_384).nullable(),
+    }),
     z.strictObject({ kind: z.literal('file'), ...HostAppsFileCursorSchema.shape }),
   ]),
   issuedAt: UtcInstantSchema,

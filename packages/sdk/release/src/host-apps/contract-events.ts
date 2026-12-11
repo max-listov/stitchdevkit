@@ -3,6 +3,7 @@ import { GitShaSchema, Sha256HexSchema, UtcInstantSchema } from '../../../src/in
 import { HostAppFailureEventCursorSchema } from '../node/read/read-cursors.ts';
 import { FAILURE_TEXT_MAX_LENGTH } from '../terminal/failure-text.ts';
 import { HostAppIdentitySchema } from './contract.ts';
+import { HostAppsLogEntrySchema } from './log-query.ts';
 
 export const HostAppsLogCursorSchema = z.string().regex(/^hal1_[A-Za-z0-9_-]{32,96}$/);
 
@@ -14,9 +15,12 @@ export const HostAppsLogSliceSchema = z.discriminatedUnion('status', [
   HostAppsLogOutcomeBaseSchema.extend({
     status: z.literal('ok'),
     identity: HostAppIdentitySchema,
+    target: z.string().min(1).optional(),
+    unit: z.string().min(1).nullable().optional(),
     releaseSha: GitShaSchema,
     catalogRevision: z.number().int().nonnegative(),
     lines: z.array(z.string()).max(1_000),
+    entries: z.array(HostAppsLogEntrySchema).max(1_000).optional(),
     byteLength: z.number().int().nonnegative().max(1_048_576),
     cursor: HostAppsLogCursorSchema,
   }).strict(),
@@ -40,6 +44,7 @@ export const HostAppsLogSliceSchema = z.discriminatedUnion('status', [
       'inventory-unavailable',
       'source-unavailable',
       'cursor-unavailable',
+      'invalid-query',
     ]),
   }).strict(),
   HostAppsLogOutcomeBaseSchema.extend({

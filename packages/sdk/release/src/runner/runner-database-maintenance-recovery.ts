@@ -84,6 +84,7 @@ export function parseDatabaseMaintenanceRecoveryArguments(
 export async function runDatabaseMaintenanceRecoveryCli(
   project: ReleaseProject,
   args: string[],
+  targetRoot?: string,
 ) {
   const input = parseDatabaseMaintenanceRecoveryArguments(args, true);
   const nodeContext = await readReleaseNodeContext(
@@ -92,6 +93,7 @@ export async function runDatabaseMaintenanceRecoveryCli(
       nodeProfileFile: input.nodeProfileFile,
     },
     project,
+    targetRoot,
   );
   const request = {
     project,

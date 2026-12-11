@@ -24,7 +24,7 @@ import { type ReleaseCliObserver, runDeployCli } from '../runner/deploy.ts';
 import { releaseRunnerProgram } from '../runner/release-runner-program.ts';
 import { ReleaseUsageError } from '../runner/release-usage-error.ts';
 import { isReleaseEngineCommand, runReleaseEngineCli } from '../runner/runner.ts';
-import type { RunnerOfContext } from '../runner/runner-command.ts';
+import type { RunnerContext, RunnerOfContext } from '../runner/runner-command.ts';
 import {
   REPOSITORY_COMMANDS,
   repositoryCommandOf,
@@ -264,6 +264,9 @@ export async function dispatchNodeCommand(
         project: config.project,
       },
       args: rest,
+      ...(input.node.targetRoot === undefined
+        ? {}
+        : { targetRoot: input.node.targetRoot }),
     });
     if (result.status !== 'ready') process.exitCode = 1;
     return;
@@ -271,10 +274,17 @@ export async function dispatchNodeCommand(
   await assertRunnerInside(config);
   if (command === 'deploy') {
     /* Only `deploy deployment-install` runs on the node (`releaseCommandHalf`). */
-    process.exitCode = await runDeploymentInstallCli(config, rest.slice(1));
+    process.exitCode = await runDeploymentInstallCli(
+      config,
+      rest.slice(1),
+      input.node.targetRoot,
+    );
     return;
   }
-  const runner = runnerOf(config);
+  const capabilities: RunnerContext['capabilities'] = {
+    runner: runnerOf(config),
+    ...(input.node.targetRoot === undefined ? {} : { targetRoot: input.node.targetRoot }),
+  };
   if (command === 'release-run') {
     const [engineCommand = ''] = rest;
     if (!isReleaseEngineCommand(engineCommand))
@@ -286,7 +296,7 @@ export async function dispatchNodeCommand(
       config.project,
       config.projectRoot,
       rest,
-      { runner },
+      capabilities,
     );
     return;
   }
@@ -294,7 +304,7 @@ export async function dispatchNodeCommand(
     config.project,
     config.projectRoot,
     input.args,
-    { runner },
+    capabilities,
   );
 }
 

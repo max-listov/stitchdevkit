@@ -8,12 +8,21 @@ import {
 } from './contract.ts';
 import type { DevStandHostDefaults } from './host-defaults-contract.ts';
 import {
-  assertLinuxHost,
   assertRootForSystemUnitDir,
+  assertSupportedHost,
   createDefaultDevStandHostDriver,
   type DevStandHostDriver,
   selectDevStandRoleIds,
 } from './host-driver.ts';
+import {
+  restartLaunchdDevStand,
+  startLaunchdDevStandRoles,
+} from './launchd-lifecycle.ts';
+import { resolveLaunchdDomain } from './launchd-plan.ts';
+import {
+  assertSelectedLaunchdPlistsOwned,
+  needsLaunchdApply,
+} from './launchd-reconcile.ts';
 import {
   assertSelectedUnitsOwned,
   type DownDevStandResult,
@@ -109,6 +118,24 @@ async function reconcileBeforeUpIfNeeded(
 ): Promise<ApplyDevStandResult | null> {
   const { canonicalRepoRoot, effective, hostDefaults } = options;
   if (input.noApply) {
+    if (driver.platform === 'darwin') {
+      const domain = await resolveLaunchdDomain(driver);
+      const missingPlists = await assertSelectedLaunchdPlistsOwned({
+        declaration: input.declaration,
+        selectedIds,
+        roleById,
+        canonicalRepoRoot,
+        driver,
+        domain,
+      });
+      if (missingPlists.length > 0) {
+        throw new DevStandRunnerRefusal(
+          'dev-stand-command-failed',
+          `LaunchAgent plist(s) not installed in ${driver.launchdAgentsDir}: ${missingPlists.join(', ')}; run \`devkit-dev apply\` or omit --no-apply`,
+        );
+      }
+      return null;
+    }
     const missingUnits = await assertSelectedUnitsOwned(
       input.declaration,
       selectedIds,
@@ -137,6 +164,15 @@ async function reconcileBeforeUpIfNeeded(
       : {}),
   };
   if (input.apply) return await applyDevStand(applyInput);
+
+  if (driver.platform === 'darwin') {
+    const needsApply = await needsLaunchdApply({
+      declaration: input.declaration,
+      options,
+      driver,
+    });
+    return needsApply ? await applyDevStand(applyInput) : null;
+  }
 
   const desiredPlan = await computeDesiredDevStandPlan({
     declaration: input.declaration,
@@ -202,7 +238,7 @@ async function checkActivePauseHolds(
  */
 export async function upDevStand(input: DevStandUpInput): Promise<UpDevStandResult> {
   const driver = input.driver ?? createDefaultDevStandHostDriver();
-  assertLinuxHost(driver, 'up');
+  assertSupportedHost(driver, 'up');
   assertRootForSystemUnitDir(driver, 'up');
 
   const selectedIds = selectDevStandRoleIds(input.declaration, input.roles);
@@ -235,12 +271,20 @@ export async function upDevStand(input: DevStandUpInput): Promise<UpDevStandResu
       entry.action === 'updated' && selectedSet.has(entry.roleId) ? [entry.unit] : [],
     ),
   );
-  const started = await startDevStandRoles({
-    declaration: input.declaration,
-    selectedIds,
-    driver,
-    restartUnits,
-  });
+  const started =
+    driver.platform === 'darwin'
+      ? await startLaunchdDevStandRoles({
+          declaration: input.declaration,
+          selectedIds,
+          driver,
+          restartUnits,
+        })
+      : await startDevStandRoles({
+          declaration: input.declaration,
+          selectedIds,
+          driver,
+          restartUnits,
+        });
   return { id: input.declaration.id, applied, ...started, warnings };
 }
 
@@ -249,7 +293,7 @@ export async function restartDevStand(
   input: DevStandUpInput,
 ): Promise<RestartDevStandResult> {
   const driver = input.driver ?? createDefaultDevStandHostDriver();
-  assertLinuxHost(driver, 'restart');
+  assertSupportedHost(driver, 'restart');
   assertRootForSystemUnitDir(driver, 'restart');
   const options = await readDevStandHostOptions(input, driver);
   const selectedIds = selectDevStandRoleIds(input.declaration, input.roles);
@@ -261,7 +305,19 @@ export async function restartDevStand(
   const targetUnits = selectedRoles.map((role) =>
     resolveDevStandRoleUnit(input.declaration.id, role),
   );
-  await checkActivePauseHolds(targetUnits, driver, input.force);
+  const pauseWarnings = await checkActivePauseHolds(targetUnits, driver, input.force);
+
+  if (driver.platform === 'darwin') {
+    return await restartLaunchdDevStand({
+      declaration: input.declaration,
+      canonicalRepoRoot: options.canonicalRepoRoot,
+      selectedIds,
+      driver,
+      reconcile: () =>
+        reconcileBeforeUpIfNeeded(input, options, selectedIds, roleById, driver),
+      warnings: pauseWarnings,
+    });
+  }
 
   const down = await downDevStand({
     declaration: input.declaration,

@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { parseCliArgs } from 'stitchkit/cli';
+import { CliArgumentError, parseCliArgs } from 'stitchkit/cli';
 import { z } from 'zod';
 
 const Text = z.string().min(1);
@@ -17,6 +17,41 @@ export const ConsumerUpdaterCliInputSchema = z.strictObject({
   'owner-launch': Text.optional(),
 });
 
+/** Actionable refusal when `--install` is passed without a multi-boundary declaration file. */
+export const BARE_INSTALL_OPTION_MESSAGE =
+  '--install expects a multi-boundary declaration file (--install <declaration.json>); ordinary updates and single-root first adoptions already run bun install without --install — run `devkit consumer-update <root>`';
+
+const VALUE_TAKING_UPDATER_OPTIONS: ReadonlySet<string> = new Set([
+  '--root',
+  '--tag',
+  '--staging',
+  '--origin',
+  '--trust-key',
+  '--digest',
+  '--owner-launch',
+  '--issuer',
+  '--version',
+  '--output-dir',
+  '--view',
+  '--wait-timeout',
+]);
+
+/** Whether CLI command tokens pass `--install` without a declaration file value before `--`. */
+export function hasBareInstallOption(tokens: readonly string[]): boolean {
+  for (let index = 0; index < tokens.length; index += 1) {
+    const token = tokens[index];
+    if (token === '--') return false;
+    if (token !== '--install' && token !== '--install=') continue;
+    if (index > 0 && VALUE_TAKING_UPDATER_OPTIONS.has(tokens[index - 1] ?? '')) {
+      continue;
+    }
+    if (token === '--install=') return true;
+    const next = tokens[index + 1];
+    if (next === undefined || next === '--' || next.startsWith('-')) return true;
+  }
+  return false;
+}
+
 /**
  * What the updater prints when its arguments cannot be accepted, ahead of the reason. Every
  * public option of the schema above is named here; `--owner-launch` is the owner worker's own
@@ -24,7 +59,7 @@ export const ConsumerUpdaterCliInputSchema = z.strictObject({
  */
 export const CONSUMER_UPDATER_USAGE =
   'Usage: devkit-update [consumer-root] [--install <declaration.json>] [--tag vX.Y.Z] [--staging <dir>] [--origin <dir> --trust-key <pem> [--digest <sha256>]] [--allow-downgrade] [--align] [--dry-run] [--json]\n' +
-  "Without --origin, this machine's signed origin profile is used; a machine with neither is refused. A resolved suite older than the installed one is refused unless --allow-downgrade accompanies an exact --tag.";
+  "Ordinary updates and single-root first adoptions already run bun install without --install; pass --install <declaration.json> only for multi-boundary first adoptions. Without --origin, this machine's signed origin profile is used; a machine with neither is refused. A resolved suite older than the installed one is refused unless --allow-downgrade accompanies an exact --tag.";
 
 /** Arguments the updater cannot accept are refused with its usage and, beneath it, the reason. */
 export function parseConsumerUpdaterCli(argv: string[]) {
@@ -36,9 +71,20 @@ export function parseConsumerUpdaterCli(argv: string[]) {
 }
 
 function readConsumerUpdaterCli(argv: string[]) {
-  const parsed = parseCliArgs(argv, ConsumerUpdaterCliInputSchema, {
-    positionals: ['root'],
-  });
+  let parsed: ReturnType<typeof parseCliArgs>;
+  try {
+    parsed = parseCliArgs(argv, ConsumerUpdaterCliInputSchema, {
+      positionals: ['root'],
+    });
+  } catch (error) {
+    if (error instanceof CliArgumentError && hasBareInstallOption(argv)) {
+      throw new Error(BARE_INSTALL_OPTION_MESSAGE, { cause: error });
+    }
+    throw error;
+  }
+  if (!parsed.options.help && hasBareInstallOption(argv)) {
+    throw new Error(BARE_INSTALL_OPTION_MESSAGE);
+  }
   const input = ConsumerUpdaterCliInputSchema.parse(parsed.toolArgs);
   const { options } = parsed;
   if (

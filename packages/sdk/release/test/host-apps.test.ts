@@ -1655,8 +1655,9 @@ describe('host apps operator', () => {
     expect(output).toContain('alpha.service:new');
     expect(output).toContain('DEVKIT APPS');
     expect(output).toContain('OK');
-    expect(output).toContain('enter details');
-    expect(output).toContain('f failures');
+    expect(output).toContain('↑↓ move · enter');
+    expect(output).toContain('s stop');
+    expect(output).toContain('i insp');
     expect(output).toContain('r restart');
     expect(output.startsWith('\u001b[?1049h')).toBe(true);
     expect(output.endsWith('\u001b[?1049l')).toBe(true);

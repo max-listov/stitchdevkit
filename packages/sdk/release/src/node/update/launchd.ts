@@ -1,5 +1,6 @@
 import path from 'node:path';
 import { createManagedFileBoundary } from 'stitchkit/files';
+import { parseLaunchctlPrint } from 'stitchkit/service-host';
 import { lstatOrNull } from '../../../../src/index.ts';
 import { runStageCommand } from '../../engine/command.ts';
 import type { LaunchdController } from '../../host-apps/launchd.ts';
@@ -9,7 +10,6 @@ import {
   launchctlRun,
   waitUntilLaunchdReleased,
 } from '../../supervisor/launchctl-stage.ts';
-import { parseLaunchdServiceState } from '../../supervisor/launchd-service-state.ts';
 import {
   nodeUpdateLaunchArguments,
   previousNodeUpdateLaunchArguments,
@@ -111,15 +111,15 @@ export async function inspectNodeUpdateLaunchAgent(input: {
       return NOT_LOADED;
     throw new NodeUpdateRefusal('scheduler-launchd-read-unavailable');
   }
-  const job = parseLaunchdServiceState(observed.stdout);
+  const job = parseLaunchctlPrint(observed.stdout);
   const facts = {
     pid: job.pid,
     jobState: job.jobState,
-    lastExitCode: job.lastExitCode,
+    lastExitCode: job.lastExitCodeRaw,
     launchConstraint: /LWCR/u.test(job.properties ?? ''),
   };
   const matches = (expected: string[]) =>
-    job.plist === input.plist &&
+    job.path === input.plist &&
     job.program === expected[0] &&
     job.arguments.length === expected.length &&
     job.arguments.every((value, index) => value === expected[index]);

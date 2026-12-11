@@ -227,7 +227,7 @@ describe('runtime owner launchd activation', () => {
         return {
           exitCode: 0,
           stdout:
-            'state = running\nprogram = /Users/example-user/StitchDevKit/0.113.0/node-read-service\npid = 4242\n',
+            'gui/501/com.stitchdevkit.runtime-owner = {\n\tstate = running\n\tprogram = /Users/example-user/StitchDevKit/0.113.0/node-read-service\n\tpid = 4242\n}\n',
           stderr: '',
         };
       },

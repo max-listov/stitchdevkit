@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { UtcInstantSchema } from '../../../src/wire-primitives.ts';
 import {
   HostAppRowSchema,
   type HostAppsSnapshot,
@@ -19,12 +20,53 @@ export const HOST_APPS_SNAPSHOT_V2_REMOVAL_DATE = '2027-03-01';
 
 export const HOST_APPS_SNAPSHOT_V3 = 'host-apps-snapshot/v3';
 
+const HostMetricEvidenceV2Schema = z.strictObject({
+  status: z.enum([
+    'measured',
+    'warming',
+    'reset',
+    'stale',
+    'unavailable',
+    'observer-failed',
+    'unsupported',
+  ]),
+  source: z.enum(['systemd-cgroup', 'none']),
+  capturedAt: UtcInstantSchema,
+  sampleWindowMs: z.number().positive().max(10_000).nullable(),
+});
+
+const UnmeasuredMetricEvidenceV2: z.infer<typeof HostMetricEvidenceV2Schema> = {
+  status: 'unavailable',
+  source: 'none',
+  capturedAt: '1970-01-01T00:00:00.000Z',
+  sampleWindowMs: null,
+};
+
 const HostAppRowV2Schema = HostAppRowSchema.omit({
   nextRestartDelayMs: true,
   schedule: true,
   traffic: true,
 }).extend({
   state: HostAppRowSchema.shape.state.exclude(['crash-looping', 'scheduled']),
+  metricEvidence: z
+    .strictObject({
+      cpuUsageNSec: HostMetricEvidenceV2Schema.default(UnmeasuredMetricEvidenceV2),
+      cpuPercent: HostMetricEvidenceV2Schema.default(UnmeasuredMetricEvidenceV2),
+      memoryCurrentBytes: HostMetricEvidenceV2Schema.default(UnmeasuredMetricEvidenceV2),
+      memoryPeakBytes: HostMetricEvidenceV2Schema.default(UnmeasuredMetricEvidenceV2),
+      memoryHighBytes: HostMetricEvidenceV2Schema.default(UnmeasuredMetricEvidenceV2),
+      memoryLimitBytes: HostMetricEvidenceV2Schema.default(UnmeasuredMetricEvidenceV2),
+      tasksCurrent: HostMetricEvidenceV2Schema.default(UnmeasuredMetricEvidenceV2),
+    })
+    .default({
+      cpuUsageNSec: UnmeasuredMetricEvidenceV2,
+      cpuPercent: UnmeasuredMetricEvidenceV2,
+      memoryCurrentBytes: UnmeasuredMetricEvidenceV2,
+      memoryPeakBytes: UnmeasuredMetricEvidenceV2,
+      memoryHighBytes: UnmeasuredMetricEvidenceV2,
+      memoryLimitBytes: UnmeasuredMetricEvidenceV2,
+      tasksCurrent: UnmeasuredMetricEvidenceV2,
+    }),
 });
 
 /** A `v3` state in the words of `v2`: a crash loop is `failed`, an armed schedule `running`. */
@@ -32,6 +74,15 @@ function stateV2(state: HostAppsSnapshot['rows'][number]['state']) {
   if (state === 'crash-looping') return 'failed';
   if (state === 'scheduled') return 'running';
   return state;
+}
+
+function metricEvidenceV2(
+  metric: HostAppsSnapshot['rows'][number]['metricEvidence'][keyof HostAppsSnapshot['rows'][number]['metricEvidence']],
+): z.infer<typeof HostMetricEvidenceV2Schema> {
+  return {
+    ...metric,
+    source: metric.source === 'systemd-cgroup' ? 'systemd-cgroup' : 'none',
+  };
 }
 
 export const HostAppsSnapshotV2Schema = HostAppsSnapshotSchema.extend({
@@ -55,10 +106,20 @@ export function hostAppsSnapshotV2(snapshot: HostAppsSnapshot): HostAppsSnapshot
         nextRestartDelayMs: _delay,
         schedule: _schedule,
         traffic: _traffic,
+        metricEvidence,
         ...row
       }) => ({
         ...row,
         state: stateV2(row.state),
+        metricEvidence: {
+          cpuUsageNSec: metricEvidenceV2(metricEvidence.cpuUsageNSec),
+          cpuPercent: metricEvidenceV2(metricEvidence.cpuPercent),
+          memoryCurrentBytes: metricEvidenceV2(metricEvidence.memoryCurrentBytes),
+          memoryPeakBytes: metricEvidenceV2(metricEvidence.memoryPeakBytes),
+          memoryHighBytes: metricEvidenceV2(metricEvidence.memoryHighBytes),
+          memoryLimitBytes: metricEvidenceV2(metricEvidence.memoryLimitBytes),
+          tasksCurrent: metricEvidenceV2(metricEvidence.tasksCurrent),
+        },
       }),
     ),
   };

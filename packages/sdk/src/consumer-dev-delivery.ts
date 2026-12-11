@@ -12,14 +12,16 @@ import {
   ConsumerDevBackupSchema,
   type ConsumerDevDeliveryContext,
   type ConsumerDevDeliveryInspection,
+  classifyForbiddenLocalDevSdkSpec,
   consumerDevTarballRelativePath,
+  extractAllManifestDependencySpecs,
   extractDevkitManifestSpecs,
   isDevDeliveryTarballSpec,
   parseConsumerDevTarballSpec,
 } from './consumer-dev-delivery-spec.ts';
 import { workspaceManifestFiles } from './consumer-install-roots.ts';
 import { PackageSectionsSchema } from './consumer-update/schemas.ts';
-import { isMissing, lstatOrNull } from './fs-presence.ts';
+import { isMissing, lstatOrNull, readdirOrEmpty } from './fs-presence.ts';
 import { DEVKIT_PACKAGE_NAME } from './package-identity.ts';
 import { SemanticVersionSchema } from './semantic-version.ts';
 
@@ -342,10 +344,30 @@ export async function resolveConsumerDevDeliveryContext(input: {
   };
 }
 
+const DEV_SDK_RESTORE_FILENAME_RE = /^dev-sdk-restore-[a-z0-9][a-z0-9._-]*\.json$/u;
+
+async function assertNoDevSdkRestoreBackups(
+  root: string,
+  directory: string,
+): Promise<void> {
+  const devkitDir = path.join(directory, '.devkit');
+  const entries = await readdirOrEmpty(devkitDir);
+  for (const name of [...entries].sort()) {
+    if (DEV_SDK_RESTORE_FILENAME_RE.test(name)) {
+      const markerPath = path.join(devkitDir, name);
+      throw new Error(
+        `release-dev-delivery-refused: ${relativePosix(root, markerPath)} is present; restore dev-sdk dependencies before running release checks, bundling, or deploying`,
+      );
+    }
+  }
+}
+
 /**
  * Fail-closed guard for release checks, candidate preparation, bundling, and deployment.
  * Refuses whenever a consumer checkout carries `.devkit/dev-delivery-restore.json`,
- * `.devkit/dev-tarballs/`, or any manifest referencing a dev-delivery tarball path.
+ * `.devkit/dev-tarballs/`, `.devkit/dev-sdk-restore-*.json`, or any manifest dependency
+ * referencing a dev-delivery tarball, local `dev-sdk` cache path, `-dev.s<12hex>.tgz` tarball,
+ * or absolute/home-relative `file:` path.
  */
 export async function assertNoConsumerDevDeliveryForRelease(
   projectRootInput: string,
@@ -358,6 +380,7 @@ export async function assertNoConsumerDevDeliveryForRelease(
       );
     }
   }
+  await assertNoDevSdkRestoreBackups(root, root);
   const candidateFiles = new Set<string>([
     path.join(root, 'package.json'),
     path.join(root, 'scripts/release/package.json'),
@@ -381,6 +404,7 @@ export async function assertNoConsumerDevDeliveryForRelease(
           );
         }
       }
+      await assertNoDevSdkRestoreBackups(root, dir);
     }
     let text: string | null;
     try {
@@ -390,17 +414,28 @@ export async function assertNoConsumerDevDeliveryForRelease(
       continue;
     }
     if (text === null) continue;
-    let parsed: z.infer<typeof PackageSectionsSchema>;
+    let rawJson: unknown;
     try {
-      parsed = PackageSectionsSchema.parse(JSON.parse(text));
+      rawJson = JSON.parse(text);
     } catch {
       // tolerates: non-JSON manifest is judged by its own manifest validator.
       continue;
     }
-    for (const { spec } of extractDevkitManifestSpecs(parsed)) {
-      if (isDevDeliveryTarballSpec(spec)) {
+    const parsedSections = PackageSectionsSchema.safeParse(rawJson);
+    if (parsedSections.success) {
+      for (const { spec } of extractDevkitManifestSpecs(parsedSections.data)) {
+        if (isDevDeliveryTarballSpec(spec)) {
+          throw new Error(
+            `release-dev-delivery-refused: ${relativePosix(root, manifestFile)} declares ${DEVKIT_PACKAGE_NAME} as temporary dev-delivery tarball "${spec}"; run dev:restore before running release checks, bundling, or deploying`,
+          );
+        }
+      }
+    }
+    for (const { section, name, spec } of extractAllManifestDependencySpecs(rawJson)) {
+      const reason = classifyForbiddenLocalDevSdkSpec(spec);
+      if (reason !== null) {
         throw new Error(
-          `release-dev-delivery-refused: ${relativePosix(root, manifestFile)} declares ${DEVKIT_PACKAGE_NAME} as temporary dev-delivery tarball "${spec}"; run dev:restore before running release checks, bundling, or deploying`,
+          `release-dev-delivery-refused: ${relativePosix(root, manifestFile)} declares "${name}" in ${section} as "${spec}" (${reason}); restore a published or vendored release version before running release checks, bundling, or deploying`,
         );
       }
     }

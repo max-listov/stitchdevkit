@@ -738,5 +738,82 @@ describe('quick-run lifecycle, node defaults, CLI dispatch, export, and host-app
         }),
       'quick-run-args-invalid',
     );
+    for (const invalidTimeout of ['0', '500', '600001', 'abc']) {
+      await expectQuickRunRefusal(
+        () =>
+          runQuickRunCli({
+            cwd: host.repoRoot,
+            args: ['run', '--stop-timeout-ms', invalidTimeout, './bot.ts'],
+            driver: host.driver,
+          }),
+        'quick-run-args-invalid',
+      );
+    }
+  });
+
+  test('supports --stop-timeout-ms on Linux systemd, displays it in status, preserves it in export, and reads legacy units without StopTimeoutMs', async () => {
+    const { host } = await createQuickRunMockHost();
+    const botFile = path.join(host.repoRoot, 'drain-bot.ts');
+    await writeFile(botFile, 'console.log("drain");\n');
+    await chmod(botFile, 0o644);
+
+    const runLines: string[] = [];
+    expect(
+      await runQuickRunCli({
+        cwd: host.repoRoot,
+        args: [
+          'run',
+          '--name',
+          'drain-bot',
+          '--stop-timeout-ms',
+          '30000',
+          '--user',
+          'devuser',
+          './drain-bot.ts',
+        ],
+        driver: host.driver,
+        write: (line) => runLines.push(line),
+      }),
+    ).toBe(0);
+    expect(runLines.join('\n')).toContain('stop=30000ms');
+
+    const unitPath = path.join(host.unitDir, 'drain-bot.service');
+    const unitContents = await Bun.file(unitPath).text();
+    expect(unitContents).toContain('TimeoutStopSec=30000ms');
+    expect(unitContents).toContain('StopTimeoutMs=30000');
+    expect(parseQuickRunOwnership(unitContents)?.stopTimeoutMs).toBe(30_000);
+
+    const statusText: string[] = [];
+    expect(
+      await runQuickRunCli({
+        cwd: host.repoRoot,
+        args: ['status', 'drain-bot'],
+        driver: host.driver,
+        write: (line) => statusText.push(line),
+      }),
+    ).toBe(0);
+    expect(statusText.join('\n')).toContain('stop=30000ms');
+
+    const statusJson: string[] = [];
+    expect(
+      await runQuickRunCli({
+        cwd: host.repoRoot,
+        args: ['status', 'drain-bot', '--json'],
+        driver: host.driver,
+        write: (line) => statusJson.push(line),
+      }),
+    ).toBe(0);
+    expect(JSON.parse(statusJson.join('\n'))).toMatchObject({
+      name: 'drain-bot',
+      stopTimeoutMs: 30_000,
+    });
+
+    const exported = await exportQuickRun({ name: 'drain-bot', driver: host.driver });
+    expect(exported.declaration.roles[0]?.stopTimeoutMs).toBe(30_000);
+    expect(exported.contents).toContain('stopTimeoutMs: 30000');
+
+    // Legacy unit without StopTimeoutMs line still parses cleanly with the 15000 ms default
+    const legacyWithoutStop = unitContents.replace(/^StopTimeoutMs=\d+\n/mu, '');
+    expect(parseQuickRunOwnership(legacyWithoutStop)?.stopTimeoutMs).toBe(15_000);
   });
 });

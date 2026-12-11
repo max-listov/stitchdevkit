@@ -176,6 +176,8 @@ export async function dispatchResidentNodeRead(
       target: request.target,
       ...(request.cursor ? { cursor: request.cursor } : {}),
       ...(request.from ? { from: request.from } : {}),
+      ...(request.since ? { since: request.since } : {}),
+      ...(request.match ? { match: request.match } : {}),
       direction: request.direction,
       limit: request.limit,
       maxBytes: request.maxBytes,

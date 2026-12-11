@@ -32,7 +32,10 @@ describe('launchd manager driver', () => {
             return { exitCode: 113, stdout: '', stderr: 'Could not find service' };
           return {
             exitCode: 0,
-            stdout: runningPid === null ? 'state = waiting\n' : `pid = ${runningPid}\n`,
+            stdout:
+              runningPid === null
+                ? 'gui/501/com.example.studio.dev = {\n\tstate = waiting\n}\n'
+                : `gui/501/com.example.studio.dev = {\n\tstate = running\n\tpid = ${runningPid}\n}\n`,
             stderr: '',
           };
         }
@@ -93,7 +96,11 @@ describe('launchd manager driver', () => {
       async () => ({ exitCode: 1, stdout: '', stderr: 'print denied' }),
       async (args: readonly string[]) =>
         args[0] === 'print'
-          ? { exitCode: 0, stdout: 'pid = 1\n', stderr: '' }
+          ? {
+              exitCode: 0,
+              stdout: 'gui/501/com.example.studio.dev = {\n\tpid = 1\n}\n',
+              stderr: '',
+            }
           : { exitCode: 5, stdout: '', stderr: 'bootout failed' },
       async (args: readonly string[]) =>
         args[0] === 'print'
@@ -228,5 +235,30 @@ describe('launchd manager driver', () => {
     expect(bootstrapAttempts).toBe(2);
     expect(sleeps).toEqual([50, 50, 100]);
     expect(calls.filter((entry) => entry.startsWith('bootstrap '))).toHaveLength(2);
+
+    // Process-group drain longer than 5 s (140 polls = 7 s inside DEV_GROUP_DRAIN_MS + 8 s) succeeds without timing out.
+    let longDrainPolls = 0;
+    let longBootedOut = false;
+    const longDrainDriver = createLaunchdManagerDriver(launchdManager, {
+      uid: 501,
+      sleep: async () => {},
+      runLaunchctl: async (args) => {
+        if (args[0] === 'print') {
+          if (!longBootedOut) return { exitCode: 0, stdout: 'pid = 200\n', stderr: '' };
+          longDrainPolls += 1;
+          if (longDrainPolls < 140) {
+            return { exitCode: 0, stdout: 'state = exiting\n', stderr: '' };
+          }
+          return { exitCode: 113, stdout: '', stderr: 'Could not find service' };
+        }
+        if (args[0] === 'bootout') {
+          longBootedOut = true;
+          return { exitCode: 0, stdout: '', stderr: '' };
+        }
+        return { exitCode: 0, stdout: '', stderr: '' };
+      },
+    });
+    expect(await longDrainDriver.restart()).toBe('restarted');
+    expect(longDrainPolls).toBe(140);
   });
 });

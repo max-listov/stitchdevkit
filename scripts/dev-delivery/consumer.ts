@@ -21,6 +21,7 @@ import {
   consumerDevTarballSpecForManifest,
 } from '../../packages/sdk/src/consumer-dev-delivery-spec.ts';
 import { resolveConsumerInstallRoots } from '../../packages/sdk/src/consumer-install-roots.ts';
+import { orderInstallRootsDeepestFirst } from '../../packages/sdk/src/consumer-update/install-order.ts';
 import { assertConsumerPath } from '../../packages/sdk/src/consumer-update/paths.ts';
 import {
   discoverNpmDevkitDeclarations,
@@ -54,18 +55,6 @@ async function runConsumerBunInstall(input: {
     timeoutMs: PACK_TIMEOUT_MS,
   });
   requireExitZero(outcome, `${input.label} (${input.cwd})`);
-}
-
-function orderInstallRootsDeepestFirst(
-  consumerRoot: string,
-  extraRoots: Iterable<string>,
-): string[] {
-  const unique = [...new Set(extraRoots)].filter((dir) => dir !== consumerRoot);
-  unique.sort((left, right) => {
-    const depthDiff = right.split(path.sep).length - left.split(path.sep).length;
-    return depthDiff !== 0 ? depthDiff : left.localeCompare(right);
-  });
-  return [...unique, consumerRoot];
 }
 
 async function resolveDeliveryTargets(
@@ -104,7 +93,7 @@ async function resolveDeliveryTargets(
       extraPackageJsons,
       extraBunLocks,
       targetManifests: [...new Set([pkgFile, ...extraManifestFiles])].sort(),
-      installRoots: orderInstallRootsDeepestFirst(consumerRoot, extraBoundaryRoots),
+      installRoots: orderInstallRootsDeepestFirst([consumerRoot, ...extraBoundaryRoots]),
     };
   }
 
@@ -117,7 +106,7 @@ async function resolveDeliveryTargets(
         : [];
   const targetManifests = [...new Set([pkgFile, ...discoveredFiles])].sort();
   const topology = await resolveConsumerInstallRoots(consumerRoot, targetManifests);
-  const installRoots = orderInstallRootsDeepestFirst(consumerRoot, topology.roots);
+  const installRoots = orderInstallRootsDeepestFirst([consumerRoot, ...topology.roots]);
 
   const packageJson = await readFile(pkgFile, 'utf8');
   const bunLock = await readTextOrNull(path.join(consumerRoot, 'bun.lock'));
@@ -366,10 +355,10 @@ export async function restoreConsumerDevBuild(input: {
       content !== null && !dirtyBoundaries.has(boundary),
     ]),
   ]);
-  const installPlan = orderInstallRootsDeepestFirst(
+  const installPlan = orderInstallRootsDeepestFirst([
     consumerRoot,
-    extraLockRestores.map(({ boundary }) => boundary),
-  ).map((cwd) => ({ cwd, frozen: frozenByBoundary.get(cwd) ?? false }));
+    ...extraLockRestores.map(({ boundary }) => boundary),
+  ]).map((cwd) => ({ cwd, frozen: frozenByBoundary.get(cwd) ?? false }));
   for (const { cwd, frozen } of installPlan) {
     await runConsumerBunInstall({
       cwd,

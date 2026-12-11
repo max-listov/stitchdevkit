@@ -18,6 +18,7 @@ import {
 } from './contract.ts';
 import { devStandFromApp, isAppDeclarationCandidate } from './from-app.ts';
 import {
+  findInstalledDevkitManifest,
   loadDevStandModuleViaBunSubprocess,
   resolveBunForDeclarationLoader,
 } from './subprocess-loader.ts';
@@ -102,20 +103,6 @@ async function findDevStandConfig(input: {
         `no ${DEV_STAND_CONFIG_CANDIDATES.join(', ')} found in ${path.resolve(input.cwd)} or above it`,
       );
     }
-  }
-}
-
-async function findInstalledDevkitManifest(startDir: string): Promise<string | null> {
-  for (let directory = path.resolve(startDir); ; directory = path.dirname(directory)) {
-    const candidate = path.join(
-      directory,
-      'node_modules',
-      'stitchdevkit',
-      'package.json',
-    );
-    const candidateStat = await statOrNull(candidate);
-    if (candidateStat?.isFile()) return candidate;
-    if (path.dirname(directory) === directory) return null;
   }
 }
 

@@ -731,6 +731,97 @@ describe('active consumer dev-delivery verification, doctor warning, workspace/d
     await expect(
       runLocalReleaseCheck({ project: expanded.project, projectRoot: root }),
     ).rejects.toThrow('release-dev-delivery-refused');
+
+    /* Third-party local dev-sdk tarball in package.json blocks all release gates while non-release verify still allows it. */
+    await rm(path.join(root, '.devkit/dev-tarballs'), { recursive: true, force: true });
+    await writeInstalledSdkBoundary(root, '0.293.1');
+    await writeFile(
+      path.join(root, 'package.json'),
+      `${JSON.stringify(
+        {
+          name: 'sample-dev-consumer',
+          private: true,
+          type: 'module',
+          scripts: {
+            build: 'true',
+            start: 'true',
+            check: 'true',
+            test: 'true',
+            'devkit:verify': 'devkit verify --gate .',
+          },
+          dependencies: {
+            zod: '^4.6.7',
+            'example-sdk':
+              'file:/Users/fixture-user/.cache/example-sdk/dev-sdk/example-sdk-0.4.20-dev.s701c7ad702e8.tgz',
+          },
+          devDependencies: { stitchdevkit: '0.293.1' },
+        },
+        null,
+        2,
+      )}\n`,
+    );
+    await writeFile(
+      path.join(root, 'bun.lock'),
+      `${JSON.stringify(
+        {
+          lockfileVersion: 1,
+          workspaces: {
+            '': {
+              name: 'sample-dev-consumer',
+              dependencies: {
+                zod: '^4.6.7',
+                'example-sdk':
+                  'file:/Users/fixture-user/.cache/example-sdk/dev-sdk/example-sdk-0.4.20-dev.s701c7ad702e8.tgz',
+              },
+              devDependencies: { stitchdevkit: '0.293.1' },
+            },
+          },
+          packages: {
+            stitchdevkit: [
+              'stitchdevkit@0.293.1',
+              '',
+              {
+                dependencies: { 'sample-sdk-dep': '1.0.0' },
+                peerDependencies: { zod: '^4.6.7' },
+              },
+              VALID_NPM_INTEGRITY,
+            ],
+            'sample-sdk-dep': ['sample-sdk-dep@1.0.0', '', {}, VALID_NPM_INTEGRITY],
+            zod: ['zod@4.6.7', '', {}, VALID_NPM_INTEGRITY],
+          },
+        },
+        null,
+        2,
+      )}\n`,
+    );
+    expect((await verifyInstalledConsumerRelease(root)).source).toBe('npm');
+    await expect(
+      runLocalReleaseCheck({ project: expanded.project, projectRoot: root }),
+    ).rejects.toThrow(
+      /release-dev-delivery-refused:.*"example-sdk".*dependencies.*absolute file: path/u,
+    );
+    await expect(runPreDeployChecks(config)).rejects.toThrow(
+      /release-dev-delivery-refused:.*"example-sdk"/u,
+    );
+    await expect(
+      prepareDeploymentCandidate(config, {
+        mode: 'direct',
+        forceFull: false,
+        dirty: false,
+      }),
+    ).rejects.toThrow(/release-dev-delivery-refused:.*"example-sdk"/u);
+    await expect(
+      deployProject(config, {
+        mode: 'direct',
+        forceFull: false,
+        dirty: false,
+        repairHistory: false,
+        json: false,
+      }),
+    ).rejects.toThrow(/release-dev-delivery-refused:.*"example-sdk"/u);
+    await expect(buildReleaseArtifact(config)).rejects.toThrow(
+      /release-dev-delivery-refused:.*"example-sdk"/u,
+    );
   });
 
   test('doctor quality-gate messages use devkit verify / devkit quality check and declaration migration recommends rm instead of git rm', async () => {

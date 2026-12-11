@@ -27,6 +27,8 @@ const SUBPATH_DESCRIPTIONS: Readonly<Record<string, string>> = {
   './darwin-native-packaging': 'macOS native addon packaging helpers for desktop builds',
   './vendored-archives':
     'Vendored archive declaration, inspection and checksum-verified updates',
+  './dev-sdk':
+    'Private content-addressed local dev-SDK tarball cache, integrity/freshness status, rotation and reversible consumer use/restore primitive',
   './batch-land':
     'Dependency-ordered, locked, format/post-checked atomic batch landing with third-party-safe rollback and observer retouch verification',
   './app':

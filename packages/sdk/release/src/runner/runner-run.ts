@@ -2,6 +2,7 @@ import { writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { ambientEnvironmentWithoutInspector } from '../../../src/command.ts';
 import { acquireRunScratch, runTerminalCommand } from '../../../src/index.ts';
+import { NODE_ROOT_ENVIRONMENT } from '../../../src/node-target-root.ts';
 import { readBoundedEnvironmentStdin } from '../deployment/install-environment.ts';
 import { runStageCommand, STAGE_QUERY_TIMEOUT_MS } from '../engine/command.ts';
 import { createReleaseLayout } from '../engine/layout.ts';
@@ -26,13 +27,16 @@ export const runReleaseCommand: RunnerCommand = async ({
   project,
   projectRoot,
   args,
+  capabilities,
 }) => {
+  const targetRoot = capabilities.targetRoot;
   const parsed = parseReleaseOptions(args, project);
-  const nodeContext = await readReleaseNodeContext(parsed, project);
+  const nodeContext = await readReleaseNodeContext(parsed, project, targetRoot);
   await assertBoundToThisNode({
     project: parsed.project,
     nodeRuntimeBase: parsed.nodeRuntimeBase,
     nodeStateRoot: nodeContext.nodeStateRoot,
+    ...(targetRoot === undefined ? {} : { targetRoot }),
   });
   /*
    * The one place ambient node discovery belongs: a runner runs on the node it
@@ -41,7 +45,8 @@ export const runReleaseCommand: RunnerCommand = async ({
    * than filing itself into whichever machine it happened to execute on.
    */
   const nodeProfileFile =
-    nodeContext.nodeProfileFile ?? hostAppsPlatformPaths({}).profileFile;
+    nodeContext.nodeProfileFile ??
+    hostAppsPlatformPaths(targetRoot === undefined ? {} : { targetRoot }).profileFile;
   const hasNodeProfile = await Bun.file(nodeProfileFile).exists();
   const nodeProfile = hasNodeProfile
     ? await readHostAppsProfile({ profileFile: nodeProfileFile })
@@ -60,6 +65,7 @@ export const runReleaseCommand: RunnerCommand = async ({
               nodeObservationStateRootForContext({
                 stateRoot: nodeContext.nodeStateRoot ?? nodeProfile.stateRoot,
                 profileFile: nodeProfileFile,
+                ...(targetRoot === undefined ? {} : { targetRoot }),
               }),
             ...(lifecycleBinding?.topic
               ? { lifecycleTopic: lifecycleBinding.topic }
@@ -132,7 +138,9 @@ export const runReleaseCommand: RunnerCommand = async ({
                     ...(options.plan ? ['--plan-file', planFile] : []),
                   ],
                 ),
-                environment: ambientEnvironmentWithoutInspector(),
+                environment: ambientEnvironmentWithoutInspector(
+                  targetRoot === undefined ? {} : { [NODE_ROOT_ENVIRONMENT]: targetRoot },
+                ),
               }).finally(() => scratch.release());
               if (exitCode !== 0) {
                 throw new Error(`Fresh verification exited with code ${exitCode}`);

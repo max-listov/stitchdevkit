@@ -1,24 +1,30 @@
 ---
 title: Running a process without a declaration file (Quick Run and PM2 replacement)
-description: Single-command systemd process launcher with node defaults, standard isolation, shared inventory visibility, declaration export, and the 1-to-1 PM2 command replacement reference.
+description: Single-command process launcher backed by Linux systemd and macOS launchd with node defaults, standard isolation, shared inventory visibility, declaration export, and the 1-to-1 PM2 command replacement reference.
 type: architecture
 status: active
 created: 2026-12-09 13:52 +04:00
-updated: 2026-12-09 13:52 +04:00
+updated: 2026-12-11 19:34 +04:00
 ---
 
 # Running a process without a declaration file
 
 For a single-file bot, worker, or small service, writing a declaration file upfront should not be
 required. Quick Run (`devkit process ...` and `devkit-dev run ...`) launches any Bun script or
-direct binary as a managed `systemd` `.service` unit without creating any declaration file inside
-the project.
+direct binary as a managed host service without creating any declaration file inside the project:
+a `systemd` `.service` unit on Linux and a user-domain `launchd` LaunchAgent
+(`~/Library/LaunchAgents/com.stitchdevkit.process.<name>.plist`, `gui/<uid>`) on macOS without
+requiring `root`/`sudo`.
 
-Every quick-run unit inherits node defaults, runs non-root by default, applies the standard
-`systemd` isolation profile (`renderServiceConfinement`), restarts automatically on failure with
-exponential backoff (`renderRestartDirectives`), writes logs to `journald`, survives host reboot
-(`systemctl enable --now`), and appears automatically in the shared node inventory (`apps list`,
-`apps status`, `apps top`, and read-only node snapshots).
+On Linux, every quick-run unit inherits node defaults, runs non-root by default, applies the
+standard `systemd` isolation profile (`renderServiceConfinement`), restarts automatically on failure
+with exponential backoff (`renderRestartDirectives`), writes logs to `journald`, and survives host
+reboot (`systemctl enable --now`). On macOS, every quick-run LaunchAgent writes a `0o600` XML plist
+validated by `parsePlistDict`, merges `.env` values into `EnvironmentVariables`, maps restart policy
+to `KeepAlive` + `ThrottleInterval`, sets `RunAtLoad`, writes combined chronological logs to
+`~/Library/Application Support/StitchDevKit/apps/logs/process/<name>.log`, and reloads cleanly via
+`launchctl bootstrap`/`bootout`/`kickstart`. On both platforms, owned processes appear automatically
+in the shared node inventory (`apps list`, `apps status`, `apps top`, and read-only node snapshots).
 
 When a single-command process grows into a project with roles and dependencies, `export` writes a
 validated `devkit.dev.ts` declaration that launches the exact same command, environment, and limits.
@@ -29,15 +35,15 @@ Each legacy PM2 command maps to exactly one DevKit command:
 
 | Legacy PM2 command | DevKit command | What it does |
 |---|---|---|
-| `pm2 start ./bot.ts` | `devkit process run ./bot.ts` | Renders an isolated, resource-bounded `.service` unit with `[X-StitchDevKit-QuickRun]`, reloads `systemd`, and runs `systemctl enable --now`. |
+| `pm2 start ./bot.ts` | `devkit process run ./bot.ts` | On Linux, renders an isolated, resource-bounded `.service` unit with `[X-StitchDevKit-QuickRun]` and runs `systemctl enable --now`. On macOS, writes a `0o600` LaunchAgent `.plist` (`RunAtLoad`) and bootstraps it in `gui/<uid>`. |
 | `pm2 list` | `apps list` | Lists every managed application, DEV stand, and quick-run process on the node from the unified read contract (`host-apps-snapshot/v3`). |
-| `pm2 status` | `devkit process status <name>` | Shows live `ActiveState`/`SubState`, PID, current memory, limits, and boot-enablement (`enabled`) for the named quick-run process. |
-| `pm2 logs <name>` | `devkit process logs <name>` | Reads `journald` output for the unit (`-n <lines>`, `-f`/`--follow`). |
-| `pm2 restart <name>` | `devkit process restart <name>` | Clears any spent start-limit failure and restarts the owned `systemd` unit. |
-| `pm2 stop <name>` | `devkit process stop <name>` | Stops the owned `systemd` unit while leaving its unit file intact on disk. |
-| `pm2 delete <name>` | `devkit process delete <name>` | Stops, disables, removes the owned `.service` file, reloads `systemd`, and clears failed state for that unit. |
-| `pm2 save` | `devkit process run ./bot.ts` | Persistence is automatic: unit creation always runs `systemctl enable --now`, so there is no separate process-list dump step. |
-| `pm2 startup` | `devkit process status <name>` | Boot persistence is handled directly by `systemd` (`WantedBy=multi-user.target`); status reports `boot=enabled` (`systemctl is-enabled`). |
+| `pm2 status` | `devkit process status <name>` | Shows live active/sub state, PID, current memory, limits, and boot-enablement (`enabled`) for the named quick-run process. |
+| `pm2 logs <name>` | `devkit process logs <name>` | Reads `journald` output on Linux or the LaunchAgent log file on macOS (`-n <lines>`, `-f`/`--follow`). |
+| `pm2 restart <name>` | `devkit process restart <name>` | Restarts the owned service (`systemctl reset-failed` + `restart` on Linux; `launchctl kickstart -k` / `bootstrap` on macOS). Re-run `devkit process run` after editing `.env` on macOS so `EnvironmentVariables` are refreshed. |
+| `pm2 stop <name>` | `devkit process stop <name>` | Stops the owned service (`systemctl stop` on Linux; `launchctl bootout` on macOS) while leaving its unit/plist file intact on disk. |
+| `pm2 delete <name>` | `devkit process delete <name>` | Stops, disables/boots out, removes the owned `.service` or `.plist` file, and cleans up supervisor state. |
+| `pm2 save` | `devkit process run ./bot.ts` | Persistence is automatic (`systemctl enable --now` on Linux; `RunAtLoad` in `~/Library/LaunchAgents/` on macOS), so there is no separate process-list dump step. |
+| `pm2 startup` | `devkit process status <name>` | Boot/login persistence is handled directly by `systemd` (`WantedBy=multi-user.target`) or `launchd` (`RunAtLoad=true`); status reports `boot=enabled`. |
 | `pm2 monit` | `apps` | Opens the live interactive host operator console (`apps top` sorts every process on the node by current memory). |
 
 To inspect only declaration-free quick-run units (without managed applications or DEV stands), run
@@ -60,22 +66,26 @@ is passed verbatim to the process:
   deterministic slug from the working directory and script/binary name and refuses reserved
   infrastructure prefixes (`stitchdevkit-*`, `stitchwire*`, `devkitbuild*`, `devkit-standby*`) and
   standby unit suffixes (`*-standby.service`).
-- `--cwd <dir>`: working directory (defaults to the caller's current directory). Paths under `/tmp`
+- `--cwd <dir>`: working directory (defaults to the caller's current directory). On Linux, paths under `/tmp`
   or `/var/tmp` are refused before writing a unit because `PrivateTmp=true` hides them at runtime.
 - `--env KEY=VALUE`: repeatable single-line environment variable.
-- `--env-file <path>`: regular, non-symlink file verified readable by the target POSIX account.
+- `--env-file <path>`: regular, non-symlink file verified readable by the target POSIX account (passed via `EnvironmentFile=` on Linux; merged into `0o600` plist `EnvironmentVariables` on macOS).
 - `--port <1..65535>`: injects `PORT=<port>` into the service environment and records it in
   ownership metadata.
-- `--memory-mb <n>` / `--cpu-percent <n>`: cgroup limits (`MemoryMax=`, `CPUQuota=`). When omitted,
+- `--memory-mb <n>` / `--cpu-percent <n>`: cgroup limits (`MemoryMax=`, `CPUQuota=` on Linux; recorded in ownership metadata for `export` on macOS). When omitted,
   values come from `/etc/stitchdevkit/node-profile.json` (`defaults.memoryMb` /
   `defaults.cpuPercent`), falling back to `512` MiB and `100%`.
-- `--user <name>` / `--group <name>` / `--allow-root`: POSIX identity. Precedence is explicit CLI
+- `--user <name>` / `--group <name>` / `--allow-root`: POSIX identity on Linux (`gui/<uid>` runs as the invoking user without `sudo` on macOS). On Linux, precedence is explicit CLI
   flags, then `/etc/stitchdevkit/dev-stand-defaults.json`, then `/etc/stitchdevkit/node-profile.json`
   `service`, then the owner of `cwd`. Root (`uid 0`) is refused unless explicitly requested.
 - `--bun-path <path>`: explicit absolute Bun binary path (otherwise resolved through the shared
   `dev-stand` host executable lookup, preferring shared system bin directories over `/root`).
 - `--restart <on-failure|always|no>`: restart policy (default `on-failure` with 2 s base delay and
   5-step exponential backoff up to 60 s).
+- `--stop-timeout-ms <1000..600000>`: graceful stop window before `SIGKILL` in milliseconds
+  (default `15000`), written to `TimeoutStopSec=<ms>ms` on Linux `systemd` and
+  `ExitTimeOut=<ceil(ms/1000)>` on macOS `launchd`, preserved by `export`, shown in `status`
+  (`stop=<ms>ms` / `stopTimeoutMs`), and respected by stop/restart wait budgets.
 - `--json`: emits structured JSON for scripting and automation.
 
 Shell wrappers (`sh`, `bash`, `dash`, `zsh`, `fish`, `env`, and similar) are refused; pass a `.ts`
@@ -83,18 +93,20 @@ or `.js` file directly (automatically invoked via verified `bun`) or a direct ex
 
 ## Ownership fencing and shared node visibility
 
-Every unit written by Quick Run carries an `[X-StitchDevKit-QuickRun]` section recording its name,
-canonical `cwd`, declared command, environment settings, limits, restart policy, and SHA-256 body
-digest.
+Every service artifact written by Quick Run carries tamper-evident ownership metadata recording its
+name, canonical `cwd`, declared command, environment settings, limits, restart policy, and SHA-256
+body digest: an `[X-StitchDevKit-QuickRun]` section on Linux `systemd` units and a Base64-encoded
+XML-safe `<!-- stitchdevkit-quick-run:v1:<base64> -->` marker on macOS `launchd` plists.
 
 - **Ownership fence:** mutating operations (`run` overwrite, `restart`, `stop`, `delete`) open the
-  unit file with `O_NOFOLLOW` and refuse to modify or control any unit that lacks a matching
-  `[X-StitchDevKit-QuickRun]` section or would shadow an existing host/vendor unit.
-- **Shared inventory:** `packages/sdk/release/src/host-apps/quick-run-discovery.ts` projects owned
-  quick-run units into the same `HostAppsSnapshot` (`host-apps-snapshot/v3`) read path used by
+  service file with `O_NOFOLLOW` and refuse to modify or control any unit or LaunchAgent that lacks
+  a matching ownership record or would shadow an existing host/vendor service.
+- **Shared inventory:** `packages/sdk/release/src/host-apps/quick-run-discovery.ts` (Linux) and
+  `packages/sdk/release/src/host-apps/launchd-dev-stand-discovery.ts` (macOS) project owned
+  quick-run services into the same `HostAppsSnapshot` (`host-apps-snapshot/v3`) read path used by
   managed applications and DEV stands, with `identity.environment: "quick-run"`,
-  `contract: "operator-v1"`, and live cgroup metrics (`MemoryCurrent`, `MemoryMax`, `CPUUsageNSec`,
-  `TasksCurrent`, `NRestarts`).
+  `contract: "operator-v1"`, and truthful live process metrics (`systemd-cgroup` on Linux,
+  `launchd-ps` on macOS).
 
 ## Graduating to a typed declaration (`export`)
 

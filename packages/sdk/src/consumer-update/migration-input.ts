@@ -3,9 +3,9 @@ import { z } from 'zod';
 import type { ConsumerReceipt } from '../accountability/schemas.ts';
 import { readBoundedRegularFile } from '../bounded-file.ts';
 import { receiptRelease } from '../installed-release.ts';
-import { setJsonMember } from '../json-member.ts';
 import { DEVKIT_PACKAGE_NAME } from '../package-identity.ts';
 import type { DevKitSuiteManifest } from '../suite.ts';
+import { updateManifestDependencySpec } from './manifest-edit.ts';
 import { archiveFromSpec, assertConsumerPath, consumerPath, fileSpec } from './paths.ts';
 import {
   type DependencySection,
@@ -180,9 +180,13 @@ export async function prepareConsumerMigration(input: {
       ...raw,
       [section]: { ...sections[section], [DEVKIT_PACKAGE_NAME]: nextSpec },
     };
-    text =
-      setJsonMember(text, section, DEVKIT_PACKAGE_NAME, nextSpec, expected) ??
-      `${JSON.stringify(expected, null, 2)}\n`;
+    text = updateManifestDependencySpec({
+      text,
+      section,
+      name: DEVKIT_PACKAGE_NAME,
+      spec: nextSpec,
+      expected,
+    });
     raw = ObjectSchema.parse(expected);
     packageRaw.set(packageFile, raw);
     packageContents.set(packageFile, text);

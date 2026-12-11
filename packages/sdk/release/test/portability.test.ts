@@ -38,7 +38,7 @@ describe('private package portability', () => {
         private: true,
         type: 'module',
         dependencies: {
-          stitchdevkit: `file:${artifact.archivePath}`,
+          stitchdevkit: `file:${path.relative(pureRoot, artifact.archivePath)}`,
         },
       })}\n`,
     );
@@ -114,7 +114,7 @@ describe('private package portability', () => {
             ].join(' '),
           },
           dependencies: {
-            stitchdevkit: `file:${artifact.archivePath}`,
+            stitchdevkit: `file:${path.relative(toolingRoot, artifact.archivePath)}`,
           },
           devDependencies: {
             '@types/bun': '^1.4.2',

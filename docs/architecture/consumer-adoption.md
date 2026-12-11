@@ -4,7 +4,7 @@ description: One self-contained DevKit artifact and an atomic update of its inst
 type: architecture
 status: active
 created: 2026-08-09
-updated: 2026-12-09 19:54 +04:00
+updated: 2026-12-11 17:52 +04:00
 ---
 
 # Consumer adoption and updates
@@ -279,7 +279,7 @@ worker/controller revokes the proof. Diagnostics keep errno/PID without argv/env
 
 The issuer works in the existing resident node service `stitchdevkit.consumer-update-authority`
 revision `1` through a separate Unix socket: one Wire service owns one socket.
-On Linux this is `/run/stitchdevkit/consumer-update-authority.sock`, on macOS
+On Linux this is `/run/stitchdevkit/wire/consumer-update-authority.sock`, on macOS
 `apps/run/consumer-update.sock` in the installed application support root. Observation
 and the runtime owner use their own sockets; no new daemon is required. The full Wire issuer
 workflow requires an installed node surface of at least `0.196.3` on the issuer node.

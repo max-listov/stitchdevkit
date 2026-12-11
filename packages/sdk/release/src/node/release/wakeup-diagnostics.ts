@@ -75,6 +75,7 @@ type Diagnostic = {
   firstSeen: string;
   lastSeen: string;
   attempts: number;
+  settled?: boolean;
   code?: string;
   issueCount?: number;
   samples?: { code: string; path: string; message: string }[];
@@ -87,7 +88,7 @@ export function createReleaseWakeupDiagnostics(
 ) {
   let pending: { fingerprint: string; firstSeen: string; attempts: number } | null = null;
   return {
-    failed(error: unknown) {
+    failed(error: unknown, options?: { settled?: boolean }) {
       const detail = describe(error);
       const at = now().toISOString();
       const repeated = pending?.fingerprint === detail.fingerprint;
@@ -99,6 +100,7 @@ export function createReleaseWakeupDiagnostics(
         event: 'node-release-wakeup-pending',
         ...pending,
         lastSeen: at,
+        ...(options?.settled ? { settled: true } : {}),
         code: detail.code,
         issueCount: detail.issueCount,
         ...(repeated ? {} : { samples: detail.samples }),

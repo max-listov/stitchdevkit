@@ -1,6 +1,6 @@
 import { expect } from 'bun:test';
 import { randomBytes } from 'node:crypto';
-import { mkdir, stat, writeFile } from 'node:fs/promises';
+import { chown, mkdir, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import {
   missingFrom,
@@ -10,17 +10,26 @@ import {
 import { runProcess } from '../../../../test/fixtures/run-process.ts';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { until } from '../../../../test/fixtures/until.ts';
+import { mkdirExactMode } from '../../src/index.ts';
 import {
   HostAppsCatalogSchema,
   HostAppsSnapshotSchema,
 } from '../src/host-apps/contract.ts';
 import { createDefaultHostAppsDriver } from '../src/host-apps/systemd-driver.ts';
 import { readNodeTargetLog } from '../src/node/logs/target-log-read.ts';
+import { NODE_OBSERVATION_DESCRIPTOR } from '../src/node/observation/descriptor.ts';
+import {
+  NODE_OBSERVATION_INGRESS_PATH,
+  NODE_OBSERVATION_MAX_INGRESS_BYTES,
+  NODE_OBSERVATION_TIMEOUT_MS,
+} from '../src/node/observation/policy.ts';
 import { readNodeSnapshot } from '../src/node/read/node-contract-client.ts';
 import { createNodeReadOnlyClient } from '../src/node/read/read-only-client.ts';
 import { createLocalResidentNodeReadDelivery } from '../src/node/read/read-only-local.ts';
+import { residentDeclaredHttp } from '../src/node/resident/declared-http.ts';
 import type { ResidentNodeReadAuditRecord } from '../src/node/resident/node-read-contract.ts';
 import type { ResidentNodeReadHandlers } from '../src/node/resident/node-read-dispatch.ts';
+import { createDeclaredHttpServer } from '../src/node/resident/node-read-ingress.ts';
 import { listenLocalReadSocket } from '../src/node/resident/node-read-local-socket.ts';
 import { createResidentNodeReadProcessor } from '../src/node/resident/node-read-processor.ts';
 import { createResidentSocketOwnership } from '../src/node/resident/socket-ownership.ts';
@@ -239,12 +248,39 @@ nativeTest(
       },
     });
     const testGid = 4; // standard Linux `adm` group GID on Debian/Ubuntu, no host group mutation!
+    const wireDir = path.join(socketDir, 'wire');
+    const wireObservationSocket = path.join(wireDir, 'node-observation.sock');
+    // Pre-create wireDir with overly wide group/mode to prove residentDeclaredHttp tightens it back to 0700 root:root.
+    await mkdirExactMode(wireDir, { recursive: true, mode: 0o750 });
+    await chown(wireDir, -1, testGid);
+
     const listener = await listenLocalReadSocket({
       socketPath,
       ownership,
       processRequest,
       socketGid: testGid,
     });
+    const wireIngress = createDeclaredHttpServer({
+      ingress: {
+        path: NODE_OBSERVATION_INGRESS_PATH,
+        maxBytes: NODE_OBSERVATION_MAX_INGRESS_BYTES,
+        timeoutMs: NODE_OBSERVATION_TIMEOUT_MS,
+        descriptor: NODE_OBSERVATION_DESCRIPTOR,
+      },
+      ownerHandler: async () => Response.json({ ok: true }),
+    });
+    const wireHttp = residentDeclaredHttp({
+      ownership,
+      bindings: [
+        {
+          ingress: wireIngress,
+          file: wireObservationSocket,
+          label: 'node-read-http',
+          privateParent: true,
+        },
+      ],
+    });
+    await wireHttp.listen();
     try {
       const sockStat = await stat(socketPath);
       const dirStat = await stat(socketDir);
@@ -252,6 +288,16 @@ nativeTest(
       expect(sockStat.gid).toBe(testGid);
       expect(dirStat.mode & 0o777).toBe(0o750);
       expect(dirStat.gid).toBe(testGid);
+
+      // StitchWire `isPrivateUnixEndpoint` invariant for root-owned Wire owner sockets:
+      // parent dir has `(mode & 0o070) === 0` (0700) and `gid === 0`, isolated from `0750 root:stitchdevkit-read`.
+      const wireDirStat = await stat(wireDir);
+      const wireSockStat = await stat(wireObservationSocket);
+      expect(wireDirStat.mode & 0o777).toBe(0o700);
+      expect(wireDirStat.mode & 0o077).toBe(0);
+      expect(wireDirStat.gid).toBe(0);
+      expect(wireSockStat.mode & 0o777).toBe(0o660);
+      expect(wireSockStat.gid).toBe(0);
 
       const client = createNodeReadOnlyClient({
         delivery: createLocalResidentNodeReadDelivery({ socketPath }),
@@ -263,6 +309,7 @@ nativeTest(
       expect(auditRecords[0]?.caller).toBeNull();
       expect(auditRecords[0]?.callerUid).toBe(process.getuid?.() ?? 0);
     } finally {
+      await wireHttp.close();
       await listener.close();
     }
   },

@@ -1,13 +1,35 @@
+import {
+  ambientEnvironmentWithoutInspector,
+  commandText,
+  runFiniteCommand,
+} from '../../../src/command.ts';
 import { readTextOrNull } from '../../../src/fs-presence.ts';
 import { listProcessIds, procStatParent, procStatusResidentBytes } from './proc-fs.ts';
 
 /*
- * The memory of a process and everything below it, read from `/proc`. Shared by the shard sampler
- * of `--shards auto` and the compiler places, which both weigh what a process started.
+ * The memory of a process and everything below it, read from `/proc` on Linux and from `ps` on
+ * macOS (`darwin`). Shared by the shard sampler of `--shards auto` and the compiler places, which
+ * both weigh what a process started.
  */
 
-/** Every process and its parent, as `/proc` holds them now; a process gone while read is left out. */
-async function processParents(): Promise<Map<number, number>> {
+const PS_TIMEOUT_MS = 2_000;
+const PS_MAX_BYTES = 4 * 1024 * 1024;
+const KIB = 1_024;
+
+export interface ProcessTreeMemoryOptions {
+  readonly platform?: NodeJS.Platform;
+  readonly readPsTable?: () => Promise<string>;
+}
+
+/** Whether this platform has a supported process-tree RSS sampler (`linux` `/proc` or `darwin` `ps`). */
+export function isProcessTreeMemorySupported(
+  platform: NodeJS.Platform = process.platform,
+): boolean {
+  return platform === 'linux' || platform === 'darwin';
+}
+
+/** Every process and its parent, as Linux `/proc` holds them now; a process gone while read is left out. */
+async function linuxProcessParents(): Promise<Map<number, number>> {
   const parents = new Map<number, number>();
   for (const pid of await listProcessIds()) {
     const stat = await readTextOrNull(`/proc/${pid}/stat`);
@@ -17,10 +39,78 @@ async function processParents(): Promise<Map<number, number>> {
   return parents;
 }
 
+/** Read one bounded snapshot of `(pid, ppid, rss KiB)` via `ps` on macOS. */
+async function readPsProcessTable(): Promise<string> {
+  const outcome = await runFiniteCommand({
+    argv: ['ps', '-axo', 'pid=,ppid=,rss='],
+    environment: ambientEnvironmentWithoutInspector(),
+    descendants: 'terminate-after-leader',
+    output: { capture: { maxBytes: PS_MAX_BYTES } },
+    timeoutMs: PS_TIMEOUT_MS,
+  });
+  if (outcome.exitCode !== 0) {
+    throw new Error(`ps exited ${outcome.exitCode ?? outcome.signal}`);
+  }
+  return commandText(outcome, 'stdout', { trim: false, invalid: 'replace' });
+}
+
+function parsePsProcessTable(table: string): {
+  parents: Map<number, number>;
+  residentBytes: Map<number, number>;
+} {
+  const parents = new Map<number, number>();
+  const residentBytes = new Map<number, number>();
+  for (const line of table.split('\n')) {
+    const parts = line.trim().split(/\s+/u);
+    if (parts.length < 3) continue;
+    const pid = Number(parts[0]);
+    const ppid = Number(parts[1]);
+    const rssKib = Number(parts[2]);
+    if (
+      !Number.isSafeInteger(pid) ||
+      pid <= 0 ||
+      !Number.isSafeInteger(ppid) ||
+      ppid < 0
+    ) {
+      continue;
+    }
+    parents.set(pid, ppid);
+    if (Number.isFinite(rssKib) && rssKib >= 0) {
+      residentBytes.set(pid, Math.round(rssKib) * KIB);
+    }
+  }
+  return { parents, residentBytes };
+}
+
+function rootOfProcess(
+  pid: number,
+  roots: ReadonlySet<number>,
+  parents: ReadonlyMap<number, number>,
+): number | null {
+  for (
+    let current: number | undefined = pid, hops = 0;
+    current !== undefined && hops < 4096;
+    hops++
+  ) {
+    if (roots.has(current)) return current;
+    current = parents.get(current);
+  }
+  return null;
+}
+
 /** The processes whose parent is `parent`. */
-export async function childProcessIds(parent: number): Promise<number[]> {
+export async function childProcessIds(
+  parent: number,
+  options?: ProcessTreeMemoryOptions,
+): Promise<number[]> {
+  const platform = options?.platform ?? process.platform;
+  if (!isProcessTreeMemorySupported(platform)) return [];
+  const parents =
+    platform === 'linux'
+      ? await linuxProcessParents()
+      : parsePsProcessTable(await (options?.readPsTable ?? readPsProcessTable)()).parents;
   const children: number[] = [];
-  for (const [pid, of] of await processParents()) if (of === parent) children.push(pid);
+  for (const [pid, of] of parents) if (of === parent) children.push(pid);
   return children;
 }
 
@@ -31,22 +121,27 @@ export async function childProcessIds(parent: number): Promise<number[]> {
  */
 export async function processTreeResidentBytes(
   roots: ReadonlySet<number>,
+  options?: ProcessTreeMemoryOptions,
 ): Promise<Map<number, number>> {
-  const parents = await processParents();
-  const rootOf = (pid: number): number | null => {
-    for (
-      let current: number | undefined = pid, hops = 0;
-      current !== undefined && hops < 4096;
-      hops++
-    ) {
-      if (roots.has(current)) return current;
-      current = parents.get(current);
+  const platform = options?.platform ?? process.platform;
+  if (!isProcessTreeMemorySupported(platform)) return new Map();
+  if (platform === 'darwin') {
+    const { parents, residentBytes } = parsePsProcessTable(
+      await (options?.readPsTable ?? readPsProcessTable)(),
+    );
+    const sums = new Map<number, number>();
+    for (const pid of parents.keys()) {
+      const root = rootOfProcess(pid, roots, parents);
+      if (root === null) continue;
+      const resident = residentBytes.get(pid);
+      if (resident !== undefined) sums.set(root, (sums.get(root) ?? 0) + resident);
     }
-    return null;
-  };
+    return sums;
+  }
+  const parents = await linuxProcessParents();
   const sums = new Map<number, number>();
   for (const pid of parents.keys()) {
-    const root = rootOf(pid);
+    const root = rootOfProcess(pid, roots, parents);
     if (root === null) continue;
     const status = await readTextOrNull(`/proc/${pid}/status`);
     const resident = status === null ? null : procStatusResidentBytes(status);

@@ -47,10 +47,14 @@ export const DevkitBindOutputSchema = z.strictObject({
 });
 export type DevkitBindOutput = z.infer<typeof DevkitBindOutputSchema>;
 
-/** Where this machine keeps its bindings and how it asks a node; the machine's own by default. */
-export interface ReleaseNodeBindingContext {
+/** Where this machine keeps its deployment bindings; the machine's own `/` (or `DEVKIT_NODE_ROOT`) by default. */
+export interface ReadDeploymentBindingOptions {
   /** The root the machine's `/etc` lives under; `/` by default, a scratch root in a test. */
-  targetRoot?: string;
+  readonly targetRoot?: string;
+}
+
+/** Where this machine keeps its bindings and how it asks a node; the machine's own by default. */
+export interface ReleaseNodeBindingContext extends ReadDeploymentBindingOptions {
   /** How a bound node is asked for its facts; `apps deployment-facts` over SSH by default. */
   askNode?: (input: {
     identity: ReleaseObservationIdentity;
@@ -107,7 +111,7 @@ export function deploymentIdentityOf(
 /** The binding of a deployment on this machine, as `bind` wrote it; refused by name when absent. */
 export async function readDeploymentBinding(
   identity: ReleaseObservationIdentity,
-  context: ReleaseNodeBindingContext,
+  context: ReadDeploymentBindingOptions = {},
 ): Promise<DeploymentBinding> {
   const environment = identity.environment;
   const relative = deploymentBindingRelativePath({

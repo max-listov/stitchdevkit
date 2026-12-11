@@ -138,7 +138,7 @@ const HostMetricEvidenceSchema = z.strictObject({
     'observer-failed',
     'unsupported',
   ]),
-  source: z.enum(['systemd-cgroup', 'none']),
+  source: z.enum(['systemd-cgroup', 'launchd-ps', 'none']),
   capturedAt: UtcInstantSchema,
   sampleWindowMs: z.number().positive().max(10_000).nullable(),
 });

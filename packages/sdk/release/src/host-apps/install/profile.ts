@@ -3,6 +3,7 @@ import path from 'node:path';
 import { writeFileAtomic } from 'stitchkit/files';
 import { z } from 'zod';
 import {
+  lstatOrNull,
   mkdirExactMode,
   parseJsonOrNull,
   readTextOrNull,
@@ -23,6 +24,7 @@ import {
   HostAppsProfileSchema,
 } from '../profile.ts';
 import type { HostAppsInstallInput, HostAppsPaths } from './contract.ts';
+import { migrateLegacyPm2Profile } from './legacy-pm2-profile.ts';
 
 const PackageSchema = z.object({ version: ReleaseVersionSchema });
 
@@ -61,6 +63,30 @@ export async function ensureHostAppsStateRoot(
 const REMOVED_NODE_WORKER_CALLER_SECTION = 'nodeWorkerCaller';
 
 /**
+ * Writes a one-time `0600` backup next to the profile file, refusing symlinks or non-regular
+ * entries fail-closed and never replacing an existing regular backup.
+ */
+async function writeOneTimeProfileBackup(
+  backupFile: string,
+  contents: string,
+): Promise<void> {
+  const existing = await lstatOrNull(backupFile);
+  if (existing !== null) {
+    if (!existing.isFile()) {
+      throw new Error(
+        `host-apps-profile-backup-unwritable: ${backupFile} is not a regular file`,
+      );
+    }
+    return;
+  }
+  await writeFileAtomic(backupFile, contents, {
+    mode: 0o600,
+    replace: false,
+    durability: 'directory',
+  });
+}
+
+/**
  * The install drops the removed `nodeWorkerCaller` section once, says so, and keeps the profile it
  * found beside the new one, once. The section only granted a capability that no longer exists, so
  * nothing the operator relied on is lost; a reader of the profile refuses the section by name.
@@ -77,12 +103,11 @@ async function dropRemovedNodeWorkerCaller(
   )
     return current;
   const { [REMOVED_NODE_WORKER_CALLER_SECTION]: _dropped, ...rest } = document.data;
-  console.log(
+  const copy = `${profileFile}.node-worker-caller`;
+  await writeOneTimeProfileBackup(copy, found);
+  console.error(
     `→ node profile: section "${REMOVED_NODE_WORKER_CALLER_SECTION}" dropped (the node-worker-caller capability was removed in 0.239.1)`,
   );
-  const copy = `${profileFile}.node-worker-caller`;
-  if ((await readTextOrNull(copy)) === null)
-    await writeFileAtomic(copy, found, { mode: 0o600 });
   return rest;
 }
 
@@ -97,15 +122,31 @@ async function dropRemovedNodeWorkerCaller(
  */
 async function readInstalledProfile(
   profileFile: string,
+  platform: NodeJS.Platform,
 ): Promise<HostAppsProfile | undefined> {
   const text = await readTextOrNull(profileFile);
   if (text === null) return undefined;
-  const parsed = HostAppsProfileSchema.safeParse(
-    await dropRemovedNodeWorkerCaller(profileFile, text, parseJsonOrNull(text)),
+  const current = await dropRemovedNodeWorkerCaller(
+    profileFile,
+    text,
+    parseJsonOrNull(text),
   );
-  if (!parsed.success)
-    throw new Error(explainUnreadableHostAppsProfile(profileFile, parsed.error));
-  return parsed.data;
+  const parsed = HostAppsProfileSchema.safeParse(current);
+  if (parsed.success) return parsed.data;
+  const migrated = migrateLegacyPm2Profile({ platform, current });
+  if (!migrated.migrated)
+    throw new Error(
+      explainUnreadableHostAppsProfile(
+        profileFile,
+        migrated.validationError ?? parsed.error,
+      ),
+    );
+  const backup = `${profileFile}.legacy-pm2`;
+  await writeOneTimeProfileBackup(backup, text);
+  console.error(
+    `→ node profile: migrated legacy 0.309.x profile (${migrated.changes.join(', ')}); original saved as ${backup}`,
+  );
+  return migrated.profile;
 }
 
 /**
@@ -273,7 +314,7 @@ export async function resolveInstalledProfile(input: {
   version: string;
 }): Promise<InstalledProfile> {
   const { installer, platform, paths, version } = input;
-  const preserved = await readInstalledProfile(paths.profileFile);
+  const preserved = await readInstalledProfile(paths.profileFile, platform);
   const declaredNodeId = installer.nodeId ?? preserved?.nodeId;
   await applyDeclaredRename({
     stateRoot: paths.stateRoot,

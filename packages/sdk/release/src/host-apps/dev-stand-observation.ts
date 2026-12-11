@@ -1,160 +1,28 @@
-import {
-  systemdUnitAwaitsRestart,
-  systemdUnitCrashLoops,
-} from '../supervisor/systemd-unit-lifecycle.ts';
 import { readHostUptimeSeconds } from '../system/boot-clock.ts';
 import {
-  type HostAppIdentity,
   type HostAppRow,
   type HostAppsSnapshot,
   HostAppsSnapshotSchema,
 } from './contract.ts';
+import type { HostAppsLogSlice } from './contract-events.ts';
 import {
-  DEV_STAND_ZERO_RELEASE_SHA,
-  type DevStandProjectPassport,
   type DevStandSnapshotError,
-  type DiscoveredDevStandUnit,
   devStandDeploymentOf,
   discoverManagedSystemdDevStands,
   hostAppIdentityOfDevStandUnit,
   loadDevStandPassportsByRoot,
 } from './dev-stand-discovery.ts';
+import { createDevStandLogDecorator } from './dev-stand-logs.ts';
+import { failedDevStandRow, observedDevStandRow } from './dev-stand-rows.ts';
 import type { HostAppsDriver, HostAppsSystemdObservation } from './driver-contract.ts';
+import type { HostAppsLogQueryOptions } from './log-query.ts';
 import type { HostAppsPresentations } from './presentation.ts';
-import type { HostAppProcessInstance } from './process-instance.ts';
 import type { HostAppsReadOptions } from './read-options.ts';
-import {
-  createHostAppsCpuSampler,
-  deploymentKey,
-  evidence,
-  incidentOf,
-  selector,
-  uptimeMs,
-} from './row-projection.ts';
+import { createHostAppsCpuSampler, deploymentKey, selector } from './row-projection.ts';
 import { scheduledDevStandRow } from './scheduled-row.ts';
-import { cgroupFields } from './snapshot-rows.ts';
 import { createDefaultHostAppsDriver } from './systemd-driver.ts';
 
 const CPU_MAX_SAMPLE_INTERVAL_MS = 10_000;
-
-export function devStandObservationState(observation: HostAppsSystemdObservation): {
-  state: HostAppRow['state'];
-  incident: string | null;
-  restarts: number | null;
-} {
-  if (observation.loadState === 'not-found') {
-    return { state: 'missing', incident: 'unit-not-found', restarts: null };
-  }
-  if (observation.loadState === 'masked') {
-    return { state: 'missing', incident: 'unit-masked', restarts: null };
-  }
-  if (observation.loadState === 'error' || observation.loadState === 'bad-setting') {
-    return {
-      state: 'failed',
-      incident: 'unit-load-error',
-      restarts: observation.restarts,
-    };
-  }
-  if (systemdUnitAwaitsRestart(observation)) {
-    return {
-      state: systemdUnitCrashLoops(observation) ? 'crash-looping' : 'failed',
-      incident: incidentOf(observation, undefined),
-      restarts: observation.restarts,
-    };
-  }
-  if (
-    observation.activeState === 'activating' ||
-    observation.activeState === 'reloading'
-  ) {
-    return { state: 'starting', incident: null, restarts: observation.restarts };
-  }
-  if (observation.activeState === 'failed') {
-    return {
-      state: 'failed',
-      incident:
-        observation.result !== '' && observation.result !== 'success'
-          ? observation.result
-          : 'failed',
-      restarts: observation.restarts,
-    };
-  }
-  if (
-    observation.activeState === 'active' &&
-    (observation.subState === 'running' || observation.subState === 'exited')
-  ) {
-    const healthy = observation.result === 'success' || observation.result === '';
-    return {
-      state: healthy ? 'running' : 'degraded',
-      incident: healthy ? null : observation.result,
-      restarts: observation.restarts,
-    };
-  }
-  if (
-    observation.activeState === 'inactive' ||
-    observation.activeState === 'deactivating'
-  ) {
-    return {
-      state: 'stopped',
-      incident:
-        observation.activeState === 'deactivating' ? 'systemd-deactivating' : null,
-      restarts: observation.restarts,
-    };
-  }
-  return {
-    state: 'observer-unknown',
-    incident: 'systemd-state-unknown',
-    restarts: observation.restarts,
-  };
-}
-
-function failedDevStandRow(input: {
-  identity: HostAppIdentity;
-  entry: DiscoveredDevStandUnit;
-  passport: DevStandProjectPassport | undefined;
-  incident: string;
-  capturedAt: string;
-}): HostAppRow {
-  const unavailable = evidence('observer-failed', 'systemd-cgroup', input.capturedAt);
-  return {
-    identity: input.identity,
-    selector: selector(input.identity),
-    ...(input.passport?.repositoryId
-      ? { repositoryId: input.passport.repositoryId }
-      : {}),
-    ...(input.passport?.presentation
-      ? { presentation: input.passport.presentation.presentation }
-      : {}),
-    alias: input.entry.standId,
-    process: input.entry.roleId,
-    state: 'observer-unknown',
-    incident: input.incident,
-    releaseSha: DEV_STAND_ZERO_RELEASE_SHA,
-    activeReleaseSha: DEV_STAND_ZERO_RELEASE_SHA,
-    binding: null,
-    unit: input.entry.unit,
-    pid: null,
-    uptimeMs: null,
-    restarts: null,
-    cpuUsageNSec: null,
-    cpuUsageNSecExact: null,
-    cpuPercent: null,
-    memoryCurrentBytes: null,
-    memoryPeakBytes: null,
-    memoryHighBytes: null,
-    memoryLimitBytes: null,
-    tasksCurrent: null,
-    metricEvidence: {
-      cpuUsageNSec: unavailable,
-      cpuPercent: unavailable,
-      memoryCurrentBytes: unavailable,
-      memoryPeakBytes: unavailable,
-      memoryHighBytes: unavailable,
-      memoryLimitBytes: unavailable,
-      tasksCurrent: unavailable,
-    },
-    contract: 'operator-v1',
-  };
-}
 
 async function observeDevStandUnits(
   driver: HostAppsDriver,
@@ -195,96 +63,35 @@ async function observeDevStandUnits(
   return results;
 }
 
-async function observedDevStandRow(input: {
-  identity: HostAppIdentity;
-  entry: DiscoveredDevStandUnit;
-  passport: DevStandProjectPassport | undefined;
-  observation: HostAppsSystemdObservation;
-  cpu: ReturnType<typeof createHostAppsCpuSampler>;
-  readUptimeOnce: () => Promise<number>;
-  capturedAt: string;
-}): Promise<HostAppRow> {
-  const rowSelector = selector(input.identity);
-  const mapped = devStandObservationState(input.observation);
-  const pid =
-    input.observation.pid !== null && input.observation.pid > 0
-      ? input.observation.pid
-      : null;
-  const normalizedObservation: HostAppsSystemdObservation = {
-    ...input.observation,
-    pid,
-  };
-  const cpuSampleKey = `${rowSelector}\u0000${input.entry.unit}`;
-  const cpuReading = input.cpu.cpuPercent(
-    cpuSampleKey,
-    normalizedObservation,
-    input.capturedAt,
-  );
-  const shouldMeasureUptime =
-    (mapped.state === 'running' || mapped.state === 'degraded') &&
-    input.observation.activeEnterTimestampMonotonic !== null &&
-    input.observation.activeEnterTimestampMonotonic > 0;
-  const computedUptimeMs = shouldMeasureUptime
-    ? await uptimeMs(
-        input.observation.activeEnterTimestampMonotonic,
-        input.readUptimeOnce,
-      )
-    : null;
-
-  return {
-    identity: input.identity,
-    selector: rowSelector,
-    ...(input.passport?.repositoryId
-      ? { repositoryId: input.passport.repositoryId }
-      : {}),
-    ...(input.passport?.presentation
-      ? { presentation: input.passport.presentation.presentation }
-      : {}),
-    alias: input.entry.standId,
-    process: input.entry.roleId,
-    state: mapped.state,
-    incident: mapped.incident,
-    releaseSha: DEV_STAND_ZERO_RELEASE_SHA,
-    activeReleaseSha: DEV_STAND_ZERO_RELEASE_SHA,
-    binding: null,
-    unit: input.entry.unit,
-    pid,
-    ...(input.observation.invocationId
-      ? {
-          instance: {
-            kind: 'systemd',
-            invocationId: input.observation.invocationId,
-            pid,
-          } satisfies HostAppProcessInstance,
-        }
-      : {}),
-    uptimeMs: computedUptimeMs,
-    restarts: mapped.restarts,
-    nextRestartDelayMs: input.observation.nextRestartDelayMs ?? null,
-    ...cgroupFields({
-      observation: normalizedObservation,
-      cpu: cpuReading,
-      capturedAt: input.capturedAt,
-    }),
-    contract: 'operator-v1',
-  };
-}
-
 /**
  * Decorate a host-apps operator so managed `systemd` DEV stands (`dev-stands.json` and units
- * carrying `[X-StitchDevKit-DevStand]`) appear in read-only `snapshot()` and `presentations()`
- * alongside catalog deployments without altering `revisionSha256` or `catalogRevision`.
+ * carrying `[X-StitchDevKit-DevStand]` or `[X-StitchDevKit-QuickRun]`) appear in read-only
+ * `snapshot()`, `presentations()`, and `logSlice()` alongside catalog deployments without
+ * altering `revisionSha256` or `catalogRevision`.
  */
 export function withSystemdDevStandsObservation<
   Operator extends {
     snapshot(options?: HostAppsReadOptions): Promise<HostAppsSnapshot>;
     presentations?: () => Promise<HostAppsPresentations>;
+    logSlice?: (
+      target: string,
+      lines?: number,
+      cursor?: string,
+      options?: HostAppsLogQueryOptions,
+    ) => Promise<HostAppsLogSlice>;
+    logs?: (
+      target: string,
+      lines?: number,
+      options?: HostAppsLogQueryOptions,
+    ) => Promise<string[]>;
   },
 >(
   operator: Operator,
   input: {
     profileFile: string;
     systemdUnitDir: string | null;
+    catalogFile?: string;
+    stateRoot?: string;
     driver?: HostAppsDriver;
     now?: () => Date;
     cpuNowMs?: () => number;
@@ -453,8 +260,35 @@ export function withSystemdDevStandsObservation<
     });
   };
 
+  const decoratedLogs = operator.logSlice
+    ? createDevStandLogDecorator({
+        baseLogSlice: operator.logSlice,
+        discoverTargets: async () =>
+          (
+            await discoverManagedSystemdDevStands({
+              profileFile: input.profileFile,
+              systemdUnitDir: input.systemdUnitDir,
+            })
+          ).entries.map((entry) => ({
+            entry,
+            source: { kind: 'journal', unit: entry.unit },
+          })),
+        ...(input.catalogFile !== undefined ? { catalogFile: input.catalogFile } : {}),
+        ...(input.stateRoot !== undefined ? { stateRoot: input.stateRoot } : {}),
+        driver,
+        now,
+      })
+    : undefined;
+  const logOverlay =
+    decoratedLogs === undefined
+      ? {}
+      : {
+          logSlice: decoratedLogs.logSlice,
+          ...(operator.logs !== undefined ? { logs: decoratedLogs.logs } : {}),
+        };
+
   if (operator.presentations === undefined) {
-    return { ...operator, snapshot };
+    return { ...operator, snapshot, ...logOverlay };
   }
 
   const basePresentations = operator.presentations;
@@ -476,5 +310,5 @@ export function withSystemdDevStandsObservation<
     return merged;
   };
 
-  return { ...operator, snapshot, presentations };
+  return { ...operator, snapshot, presentations, ...logOverlay };
 }

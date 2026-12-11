@@ -50,12 +50,14 @@ export function parseDeploymentReservationRecoveryArguments(
 export async function runDeploymentReservationRecoveryCli(
   project: ReleaseProject,
   args: string[],
+  targetRoot?: string,
 ) {
   const { nodeStateRoot, nodeProfileFile, ...request } =
     parseDeploymentReservationRecoveryArguments(args, true);
   const nodeContext = await readReleaseNodeContext(
     { nodeStateRoot, nodeProfileFile },
     project,
+    targetRoot,
   );
   console.log(
     JSON.stringify({
@@ -71,11 +73,12 @@ export async function runDeploymentReservationRecoveryCli(
 export async function readDeploymentReservationRecoveryCli(
   project: ReleaseProject,
   args: string[],
+  targetRoot?: string,
 ) {
   if (args.length !== 2 || args[0] !== '--request')
     throw new Error('Usage: read-deployment-reservation-recovery --request <UUID>');
   const requestId = z.uuid().parse(args[1]);
-  const context = await readReleaseNodeContext({}, project);
+  const context = await readReleaseNodeContext({}, project, targetRoot);
   if (!context.nodeStateRoot) throw new Error('reservation-recovery-node-state-required');
   const receipt = DeploymentReservationRecoveryReceiptSchema.parse(
     JSON.parse(

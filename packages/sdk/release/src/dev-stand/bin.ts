@@ -1,10 +1,9 @@
 import { releaseDeploymentReservations } from '../deployment/reservation-release.ts';
 import {
-  QUICK_RUN_DEV_HELP_COMMANDS,
-  QUICK_RUN_DEV_HELP_USAGE,
   tryDirectQuickRunDispatch,
   tryQuickRunFallbackDispatch,
 } from '../quick-run/dev-dispatch.ts';
+import { parseDevkitDevArgs, renderDevkitDevHelpText } from './bin-args.ts';
 import {
   formatApplyText,
   formatDownText,
@@ -30,241 +29,6 @@ import { graphDevStand, portsDevStand, readyDevStand } from './overview.ts';
 import { applyDevStand, explainDevStand } from './reconcile.ts';
 import { removeDevStand } from './remove.ts';
 
-const DEVKIT_DEV_USAGE =
-  'Usage: devkit-dev <explain|apply|up|down|restart|status|ready|ports|graph|logs|remove> [options]';
-
-type DevStandCommandName =
-  | 'explain'
-  | 'apply'
-  | 'up'
-  | 'down'
-  | 'restart'
-  | 'status'
-  | 'ready'
-  | 'ports'
-  | 'graph'
-  | 'logs'
-  | 'remove';
-
-const COMMANDS: ReadonlySet<string> = new Set<DevStandCommandName>([
-  'explain',
-  'apply',
-  'up',
-  'down',
-  'restart',
-  'status',
-  'ready',
-  'ports',
-  'graph',
-  'logs',
-  'remove',
-]);
-
-const ROLE_FILTER_COMMANDS: ReadonlySet<DevStandCommandName> = new Set([
-  'up',
-  'down',
-  'restart',
-  'status',
-  'ready',
-  'ports',
-  'logs',
-]);
-
-interface ParsedDevkitDevArgs {
-  help: boolean;
-  command: DevStandCommandName | null;
-  roles: string[];
-  configPath?: string;
-  user?: string;
-  group?: string;
-  allowRoot: boolean;
-  bunPath?: string;
-  json: boolean;
-  syncMemoryPolicy: boolean;
-  apply: boolean;
-  noApply: boolean;
-  force: boolean;
-  follow: boolean;
-  lines?: number;
-  waitSeconds?: number;
-}
-
-function renderHelpText(): string {
-  return [
-    DEVKIT_DEV_USAGE,
-    QUICK_RUN_DEV_HELP_USAGE,
-    '',
-    'Commands:',
-    '  explain              Preview rendered systemd units, slice, and start/stop waves',
-    '  apply                Reconcile managed systemd units and sync release-memory.json',
-    '  up [role...]         Apply if needed and start roles in dependency order',
-    '  down [role...]       Stop roles in reverse dependency order',
-    '  restart [role...]    Stop and start roles in dependency order',
-    '  status [role...]     Show live systemd state, SHA-256 unit drift, and pause holds',
-    '  ready [role...]      Say whether the roles are ready and what holds each one (--wait <s>)',
-    "  ports [role...]      List the TCP ports each role's processes listen on",
-    '  graph                Show dependency conditions, start order and the critical chain',
-    '  logs [role...]       Read or follow journalctl logs for stand roles',
-    '  remove               Stop, disable, unlink managed units, and prune release-memory.json',
-    ...QUICK_RUN_DEV_HELP_COMMANDS,
-    '',
-    'Options:',
-    '  --config <path>      Explicit path to devkit.config.ts or devkit.dev.ts',
-    '  --user <name>        Target systemd User= account',
-    '  --group <name>       Target systemd Group= name',
-    '  --allow-root         Explicitly allow User=root when repository is owned by uid 0',
-    '  --bun-path <path>    Explicit absolute path for bare "bun" executable',
-    '  --json               Emit machine-readable JSON output',
-    '  --sync-memory-policy Fail closed if release-memory.json cannot be synchronized',
-    '  --apply              Force unit reconciliation before up/restart',
-    '  --no-apply           Skip automatic unit reconciliation before up/restart',
-    '  --force              Bypass active heavy-run memory pause guard on up/restart',
-    '  -f, --follow         Stream live journalctl output (logs only)',
-    '  -n, --lines <count>  Number of log lines to read (logs only, default 100)',
-    '  --wait <seconds>     Ask again until ready or the time is spent (ready only)',
-    '  -h, --help           Show this help text',
-  ].join('\n');
-}
-
-function isCommandName(value: string): value is DevStandCommandName {
-  return COMMANDS.has(value);
-}
-
-function takeFlagValue(args: readonly string[], index: number, flag: string): string {
-  const value = args[index + 1];
-  if (value === undefined || value.startsWith('-')) {
-    throw new DevStandRunnerRefusal(
-      'dev-stand-args-invalid',
-      `option ${flag} requires a value\n${DEVKIT_DEV_USAGE}`,
-    );
-  }
-  return value;
-}
-
-function parseDevkitDevArgs(args: readonly string[]): ParsedDevkitDevArgs {
-  const parsed: ParsedDevkitDevArgs = {
-    help: false,
-    command: null,
-    roles: [],
-    allowRoot: false,
-    json: false,
-    syncMemoryPolicy: false,
-    apply: false,
-    noApply: false,
-    force: false,
-    follow: false,
-  };
-
-  if (args.length === 0) {
-    throw new DevStandRunnerRefusal(
-      'dev-stand-args-invalid',
-      `missing command\n${DEVKIT_DEV_USAGE}`,
-    );
-  }
-
-  for (let index = 0; index < args.length; index += 1) {
-    const token = args[index];
-    if (token === undefined) continue;
-    if (token === '-h' || token === '--help' || (index === 0 && token === 'help')) {
-      parsed.help = true;
-      return parsed;
-    }
-    if (token === '--config') {
-      parsed.configPath = takeFlagValue(args, index, token);
-      index += 1;
-    } else if (token === '--user') {
-      parsed.user = takeFlagValue(args, index, token);
-      index += 1;
-    } else if (token === '--group') {
-      parsed.group = takeFlagValue(args, index, token);
-      index += 1;
-    } else if (token === '--bun-path') {
-      parsed.bunPath = takeFlagValue(args, index, token);
-      index += 1;
-    } else if (token === '--allow-root') {
-      parsed.allowRoot = true;
-    } else if (token === '--json') {
-      parsed.json = true;
-    } else if (token === '--sync-memory-policy') {
-      parsed.syncMemoryPolicy = true;
-    } else if (token === '--apply') {
-      parsed.apply = true;
-    } else if (token === '--no-apply') {
-      parsed.noApply = true;
-    } else if (token === '--force') {
-      parsed.force = true;
-    } else if (token === '--wait') {
-      const raw = takeFlagValue(args, index, token);
-      index += 1;
-      if (!/^\d+$/.test(raw))
-        throw new DevStandRunnerRefusal(
-          'dev-stand-args-invalid',
-          `--wait must be a whole number of seconds: ${raw}`,
-        );
-      parsed.waitSeconds = Number(raw);
-    } else if (token === '-f' || token === '--follow') {
-      parsed.follow = true;
-    } else if (token === '-n' || token === '--lines') {
-      const raw = takeFlagValue(args, index, token);
-      index += 1;
-      if (!/^\d+$/.test(raw)) {
-        throw new DevStandRunnerRefusal(
-          'dev-stand-args-invalid',
-          `${token} must be a positive integer: ${raw}`,
-        );
-      }
-      parsed.lines = Number(raw);
-    } else if (token.startsWith('-')) {
-      throw new DevStandRunnerRefusal(
-        'dev-stand-args-invalid',
-        `unknown option: ${token}\n${DEVKIT_DEV_USAGE}`,
-      );
-    } else if (parsed.command === null) {
-      if (!isCommandName(token)) {
-        throw new DevStandRunnerRefusal(
-          'dev-stand-args-invalid',
-          `unknown command: ${token}\n${DEVKIT_DEV_USAGE}`,
-        );
-      }
-      parsed.command = token;
-    } else {
-      parsed.roles.push(token);
-    }
-  }
-
-  if (parsed.command === null) {
-    throw new DevStandRunnerRefusal(
-      'dev-stand-args-invalid',
-      `missing command\n${DEVKIT_DEV_USAGE}`,
-    );
-  }
-  if (parsed.apply && parsed.noApply) {
-    throw new DevStandRunnerRefusal(
-      'dev-stand-args-invalid',
-      '--apply and --no-apply cannot be combined',
-    );
-  }
-  if (parsed.roles.length > 0 && !ROLE_FILTER_COMMANDS.has(parsed.command)) {
-    throw new DevStandRunnerRefusal(
-      'dev-stand-args-invalid',
-      `command "${parsed.command}" does not accept role arguments: ${parsed.roles.join(' ')}`,
-    );
-  }
-  if ((parsed.follow || parsed.lines !== undefined) && parsed.command !== 'logs') {
-    throw new DevStandRunnerRefusal(
-      'dev-stand-args-invalid',
-      '--follow and --lines are only valid with the logs command',
-    );
-  }
-  if (parsed.waitSeconds !== undefined && parsed.command !== 'ready') {
-    throw new DevStandRunnerRefusal(
-      'dev-stand-args-invalid',
-      '--wait is only valid with the ready command',
-    );
-  }
-  return parsed;
-}
-
 export async function runDevkitDev(input: {
   cwd: string;
   args: readonly string[];
@@ -284,7 +48,7 @@ export async function runDevkitDev(input: {
 
   const parsed = parseDevkitDevArgs(input.args);
   if (parsed.help || parsed.command === null) {
-    write(renderHelpText());
+    write(renderDevkitDevHelpText());
     return 0;
   }
 
@@ -454,9 +218,25 @@ export async function runDevkitDev(input: {
       ...(parsed.roles.length > 0 ? { roles: parsed.roles } : {}),
       ...(input.driver !== undefined ? { driver: input.driver } : {}),
       ...(parsed.lines !== undefined ? { lines: parsed.lines } : {}),
+      ...(parsed.since !== undefined ? { since: parsed.since } : {}),
+      ...(parsed.match !== undefined ? { match: parsed.match } : {}),
+      json: parsed.json,
       follow: parsed.follow,
     });
-    if (!result.followed && result.output.length > 0) {
+    if (parsed.json) {
+      write(
+        JSON.stringify(
+          {
+            id: loaded.declaration.id,
+            units: result.units,
+            lines: result.lines ?? [],
+            entries: result.entries ?? [],
+          },
+          null,
+          2,
+        ),
+      );
+    } else if (!result.followed && result.output.length > 0) {
       write(result.output.trimEnd());
     }
     return result.exitCode;

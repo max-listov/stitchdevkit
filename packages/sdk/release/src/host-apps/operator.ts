@@ -108,6 +108,7 @@ export function createHostAppsOperator(input: {
     catalogFile,
     logCursorStore,
     driver,
+    now,
   });
   const reconcile = createHostAppsReconciler({
     catalogFile,

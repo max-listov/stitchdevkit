@@ -1,6 +1,5 @@
 import type { StageCapture } from '../../engine/command.ts';
-import { readHostAppsCatalog } from '../../host-apps/catalog.ts';
-import { discoverManagedSystemdDevStands } from '../../host-apps/dev-stand-discovery.ts';
+import { parseLogSinceInstant } from '../../host-apps/log-query.ts';
 import {
   DEFAULT_TARGET_LOG_BYTES,
   MAX_TARGET_LOG_BYTES,
@@ -12,7 +11,6 @@ import {
   NodeTargetLogPageWriterSchema,
   type NodeTargetLogReadInput,
   NodeTargetLogReadInputSchema,
-  type NodeTargetLogSelector,
 } from './contract.ts';
 import {
   decodeTargetLogCursor,
@@ -25,14 +23,21 @@ import {
   type JournalJsonEntry,
   type QueryTargetJournal,
 } from './target-log-journal.ts';
+import {
+  readFileTargetLogPage,
+  resolveDeclaredTargetLogBinding,
+} from './target-log-resolve.ts';
 
 export interface ReadNodeTargetLogOptions {
   readonly catalogFile: string;
   readonly profileFile?: string;
   readonly systemdUnitDir?: string | null;
+  readonly launchdAgentsDir?: string | null;
+  readonly platform?: NodeJS.Platform;
   readonly queryJournal?: QueryTargetJournal;
   readonly capture?: StageCapture;
   readonly pollIntervalMs?: number;
+  readonly now?: () => Date;
   readonly signal?: AbortSignal;
 }
 
@@ -42,57 +47,6 @@ function instantFromUsec(raw: string | null): string | null {
   if (!Number.isSafeInteger(ms) || ms <= 0) return null;
   const date = new Date(ms);
   return Number.isNaN(date.getTime()) ? null : date.toISOString();
-}
-
-async function resolveDeclaredTargetBinding(
-  selector: NodeTargetLogSelector,
-  options: ReadNodeTargetLogOptions,
-): Promise<TargetLogBinding | null> {
-  const catalog = await readHostAppsCatalog(options.catalogFile);
-  for (const deployment of catalog.deployments) {
-    for (const target of deployment.targets) {
-      if (target.kind !== 'systemd') continue;
-      const namespace =
-        target.operator?.log?.kind === 'journal'
-          ? (target.operator.log.namespace ?? null)
-          : null;
-      if ('unit' in selector) {
-        if (target.unit === selector.unit) {
-          return { unit: target.unit, namespace };
-        }
-      } else if (
-        deployment.identity.projectId === selector.deployment.projectId &&
-        deployment.identity.deploymentId === selector.deployment.deploymentId &&
-        deployment.identity.environment === selector.deployment.environment &&
-        target.id === selector.role
-      ) {
-        return { unit: target.unit, namespace };
-      }
-    }
-  }
-
-  if (options.profileFile !== undefined) {
-    const discovered = await discoverManagedSystemdDevStands({
-      profileFile: options.profileFile,
-      systemdUnitDir: options.systemdUnitDir ?? null,
-    });
-    for (const entry of discovered.entries) {
-      if ('unit' in selector) {
-        if (entry.unit === selector.unit) {
-          return { unit: entry.unit, namespace: null };
-        }
-      } else if (
-        entry.standId === selector.deployment.deploymentId &&
-        entry.roleId === selector.role &&
-        (selector.deployment.environment === 'development' ||
-          selector.deployment.environment === 'quick-run')
-      ) {
-        return { unit: entry.unit, namespace: null };
-      }
-    }
-  }
-
-  return null;
 }
 
 function truncateUtf8(
@@ -181,17 +135,43 @@ function waitBriefly(ms: number, signal?: AbortSignal): Promise<void> {
   });
 }
 
+function filterJournalEntries(
+  entries: readonly JournalJsonEntry[],
+  match: string | undefined,
+  sinceMs: number | undefined,
+): JournalJsonEntry[] {
+  return entries.filter((entry) => {
+    if (match !== undefined && !entry.message.includes(match)) return false;
+    if (sinceMs !== undefined && entry.realtimeTimestampUsec !== null) {
+      const iso = instantFromUsec(entry.realtimeTimestampUsec);
+      if (iso !== null && Date.parse(iso) < sinceMs) return false;
+    }
+    return true;
+  });
+}
+
 /**
- * Reads logs for a declared DevKit target using stateless journald cursors (`tl1_...`),
- * strictly refusing foreign/undeclared systemd units as `not-found`.
+ * Reads logs for a declared DevKit target (`release`, `dev-stand`, or `quick-run`) using
+ * stateless cursors (`tl1_...`), strictly refusing foreign/undeclared units as `not-found`.
  */
 export async function readNodeTargetLog(
   rawInput: NodeTargetLogReadInput,
   options: ReadNodeTargetLogOptions,
 ): Promise<NodeTargetLogPageWriter> {
   const input = NodeTargetLogReadInputSchema.parse(rawInput);
-  const binding = await resolveDeclaredTargetBinding(input.target, options);
-  if (binding === null) {
+  const now = options.now ?? (() => new Date());
+  const resolved = await resolveDeclaredTargetLogBinding(input.target, {
+    catalogFile: options.catalogFile,
+    ...(options.profileFile !== undefined ? { profileFile: options.profileFile } : {}),
+    ...(options.systemdUnitDir !== undefined
+      ? { systemdUnitDir: options.systemdUnitDir }
+      : {}),
+    ...(options.launchdAgentsDir !== undefined
+      ? { launchdAgentsDir: options.launchdAgentsDir }
+      : {}),
+    ...(options.platform !== undefined ? { platform: options.platform } : {}),
+  });
+  if (resolved === null) {
     return NodeTargetLogPageWriterSchema.parse({
       schema: NODE_TARGET_LOG_PAGE_SCHEMA_ID,
       status: 'not-found',
@@ -205,8 +185,10 @@ export async function readNodeTargetLog(
     });
   }
 
-  const queryJournal =
-    options.queryJournal ?? createDefaultTargetJournalQuery(options.capture);
+  const binding: TargetLogBinding = {
+    unit: resolved.unit,
+    namespace: resolved.namespace,
+  };
   const limit = Math.min(Math.max(1, input.limit), MAX_TARGET_LOG_LINES);
   const maxBytes = Math.min(
     Math.max(1, input.maxBytes ?? DEFAULT_TARGET_LOG_BYTES),
@@ -214,6 +196,32 @@ export async function readNodeTargetLog(
   );
   const waitMs = Math.min(Math.max(0, input.waitMs), MAX_TARGET_LOG_WAIT_MS);
   const pollIntervalMs = Math.max(25, Math.min(options.pollIntervalMs ?? 250, 1_000));
+  const match =
+    input.match !== undefined && input.match.length > 0 ? input.match : undefined;
+  const from = input.from ?? 'tail';
+  const rawSince = input.since ?? (from !== 'tail' && from !== 'head' ? from : undefined);
+  const sinceInstant =
+    rawSince !== undefined ? parseLogSinceInstant(rawSince, now()) : null;
+  const sinceIso = sinceInstant !== null ? sinceInstant.toISOString() : undefined;
+  const sinceMs = sinceInstant !== null ? sinceInstant.getTime() : undefined;
+
+  if (resolved.kind === 'file') {
+    return readFileTargetLogPage({
+      binding,
+      logPath: resolved.logPath,
+      ...(input.cursor !== undefined ? { cursor: input.cursor } : {}),
+      direction: input.direction,
+      from: from === 'head' ? 'head' : 'tail',
+      ...(sinceMs !== undefined ? { sinceMs } : {}),
+      ...(match !== undefined ? { match } : {}),
+      limit,
+      maxBytes,
+      ...(options.signal !== undefined ? { signal: options.signal } : {}),
+    });
+  }
+
+  const queryJournal =
+    options.queryJournal ?? createDefaultTargetJournalQuery(options.capture);
 
   if (input.cursor !== undefined) {
     const decoded = decodeTargetLogCursor(input.cursor);
@@ -256,6 +264,8 @@ export async function readNodeTargetLog(
         unit: binding.unit,
         namespace: binding.namespace,
         cursor: decoded.journalCursor,
+        ...(sinceIso !== undefined ? { since: sinceIso } : {}),
+        ...(match !== undefined ? { match } : {}),
         reverse: input.direction === 'older',
         lines: limit + 1,
         signal: options.signal,
@@ -292,7 +302,11 @@ export async function readNodeTargetLog(
           },
         });
       }
-      const afterAnchor = response.entries.slice(1);
+      const afterAnchor = filterJournalEntries(
+        response.entries.slice(1),
+        match,
+        sinceMs,
+      ).slice(0, limit);
       if (afterAnchor.length === 0) {
         const remaining = deadline - Date.now();
         if (input.direction === 'newer' && remaining > 0 && !options.signal?.aborted) {
@@ -328,13 +342,12 @@ export async function readNodeTargetLog(
     }
   }
 
-  const from = input.from ?? 'tail';
   const reverse = from === 'tail';
-  const since = from !== 'tail' && from !== 'head' ? from : undefined;
   const response = await queryJournal({
     unit: binding.unit,
     namespace: binding.namespace,
-    ...(since ? { since } : {}),
+    ...(sinceIso !== undefined ? { since: sinceIso } : {}),
+    ...(match !== undefined ? { match } : {}),
     reverse,
     lines: limit,
     signal: options.signal,
@@ -353,7 +366,11 @@ export async function readNodeTargetLog(
       gap: { reason: 'cursor-lost', detail: response.detail.slice(0, 512) },
     });
   }
-  const chronological = reverse ? [...response.entries].reverse() : response.entries;
+  const filteredEntries = filterJournalEntries(response.entries, match, sinceMs).slice(
+    0,
+    limit,
+  );
+  const chronological = reverse ? [...filteredEntries].reverse() : filteredEntries;
   const budgeted = applyByteBudget(chronological, binding, maxBytes);
   return NodeTargetLogPageWriterSchema.parse({
     schema: NODE_TARGET_LOG_PAGE_SCHEMA_ID,

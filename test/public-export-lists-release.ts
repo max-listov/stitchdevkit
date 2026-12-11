@@ -48,6 +48,16 @@ export const RELEASE_ROOT: PublicList = {
   ResolvedDeploymentPredecessorCommit: SIGNATURE_TYPE,
   ProbeRetiredDeploymentHandoffInput: SIGNATURE_TYPE,
   ProjectRetiredHandoffTarget: SIGNATURE_TYPE,
+  sshRetiredHandoffTarget:
+    'builds an SSH retired-deployment handoff probe target from a reachable release project',
+  DeploymentBinding: TYPE_BESIDE,
+  DeploymentBindingSchema:
+    'validates the deployment-binding/v1 record written by devkit bind',
+  ReadDeploymentBindingOptions: SIGNATURE_TYPE,
+  ReleaseNodeBindingRefusal:
+    'structured refusal thrown by readDeploymentBinding and bound handoff resolution when a binding is missing or invalid',
+  readDeploymentBinding:
+    'reads and validates a deployment binding written by devkit bind without hardcoding SSH aliases or parsing policy files by hand',
   WithMaterializedRetiredHandoffOptions: SIGNATURE_TYPE,
   readRetiredDeploymentHandoff:
     'reads and strictly validates the engine-issued retired-deployment handoff file from DEVKIT_RETIRED_DEPLOYMENT_HANDOFF',

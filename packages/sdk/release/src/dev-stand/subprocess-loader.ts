@@ -1,4 +1,4 @@
-import { realpath, stat } from 'node:fs/promises';
+import { realpath, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
 import { readBoundedRegularBytes } from '../../../src/bounded-file.ts';
@@ -8,7 +8,7 @@ import {
   commandText,
   runFiniteCommand,
 } from '../../../src/command.ts';
-import { isMissing } from '../../../src/fs-presence.ts';
+import { isMissing, statOrNull } from '../../../src/fs-presence.ts';
 import { nodeTargetRoot } from '../../../src/node-target-root.ts';
 import { withRunScratch } from '../../../src/run-scratch.ts';
 import {
@@ -22,6 +22,56 @@ import { readDevStandHostDefaults } from './host-defaults.ts';
 const DECLARATION_LOAD_TIMEOUT_MS = 30_000;
 const DECLARATION_OUTPUT_MAX_BYTES = 2 * 1024 * 1024;
 const SUBPROCESS_STREAM_MAX_BYTES = 256 * 1024;
+
+const RepoTsconfigSchema = z
+  .object({
+    compilerOptions: z
+      .object({
+        baseUrl: z.string().optional(),
+        paths: z.record(z.string(), z.array(z.string())).optional(),
+      })
+      .optional(),
+  })
+  .loose();
+
+/**
+ * Minimal self-contained fallback module for `stitchdevkit/release/dev-stand` when a repository
+ * runs a filtered monorepo install (or has no root `node_modules/stitchdevkit`). The parent
+ * process validates the returned object against the full `DevStandDeclarationSchema`.
+ */
+const FALLBACK_DEV_STAND_MODULE_SOURCE = [
+  'export class DevStandRunnerRefusal extends Error {',
+  '  constructor(code, message, options) {',
+  '    super(options?.preserveMessage ? message : code + ": " + message, options);',
+  "    this.name = 'DevStandRunnerRefusal';",
+  '    this.code = code;',
+  '  }',
+  '}',
+  'export function defineDevStand(input) {',
+  '  return input;',
+  '}',
+  'export function resolveDevStandRoleUnit(standId, role) {',
+  '  return role?.unit ?? (standId + "-" + role?.id + "-dev.service");',
+  '}',
+  '',
+].join('\n');
+
+/** Locate the nearest ancestor `node_modules/stitchdevkit/package.json`, or `null` when absent. */
+export async function findInstalledDevkitManifest(
+  startDir: string,
+): Promise<string | null> {
+  for (let directory = path.resolve(startDir); ; directory = path.dirname(directory)) {
+    const candidate = path.join(
+      directory,
+      'node_modules',
+      'stitchdevkit',
+      'package.json',
+    );
+    const candidateStat = await statOrNull(candidate);
+    if (candidateStat?.isFile()) return candidate;
+    if (path.dirname(directory) === directory) return null;
+  }
+}
 
 const SubprocessDeclarationSuccessSchema = z.strictObject({
   ok: z.literal(true),
@@ -242,23 +292,99 @@ export async function loadDevStandModuleViaBunSubprocess(input: {
       }
     }
     const asked = devStandNameAskedOfTheBarrel(result.message);
-    if (asked === null)
+    if (asked !== null) {
+      const moved = await devStandImportsFromTheBarrel(input.configFile, asked);
+      const names = moved.map((entry) => entry.name).join(', ');
+      const specifiers = moved.map((entry) => entry.specifier).join(', ');
       throw new DevStandRunnerRefusal(
         'dev-stand-declaration-invalid',
-        `failed to load ${input.configFile}: ${result.message}`,
+        `${input.configFile} imports ${names} from 'stitchdevkit/release', which no longer exports the dev stand declaration; import ${moved.length === 1 ? 'it' : 'them'} from 'stitchdevkit/release/dev-stand': import { ${specifiers} } from 'stitchdevkit/release/dev-stand';`,
       );
-    const moved = await devStandImportsFromTheBarrel(input.configFile, asked);
-    const names = moved.map((entry) => entry.name).join(', ');
-    const specifiers = moved.map((entry) => entry.specifier).join(', ');
+    }
+    if (/Cannot find (?:package|module) ['"]stitchdevkit/u.test(result.message)) {
+      const moved = await devStandImportsFromTheBarrel(input.configFile, '');
+      const realMoved = moved.filter((entry) => entry.name.length > 0);
+      if (realMoved.length > 0) {
+        const names = realMoved.map((entry) => entry.name).join(', ');
+        const specifiers = realMoved.map((entry) => entry.specifier).join(', ');
+        throw new DevStandRunnerRefusal(
+          'dev-stand-declaration-invalid',
+          `${input.configFile} imports ${names} from 'stitchdevkit/release', which no longer exports the dev stand declaration; import ${realMoved.length === 1 ? 'it' : 'them'} from 'stitchdevkit/release/dev-stand': import { ${specifiers} } from 'stitchdevkit/release/dev-stand';`,
+        );
+      }
+      throw new DevStandRunnerRefusal(
+        'dev-stand-declaration-invalid',
+        `failed to load ${input.configFile}: ${result.message} (hint: import defineDevStand from 'stitchdevkit/release/dev-stand', or in filtered monorepos without root node_modules/stitchdevkit use a type-only import: import type { DevStandDeclarationInput } from 'stitchdevkit/release/dev-stand'; export default { ... } satisfies DevStandDeclarationInput;)`,
+      );
+    }
     throw new DevStandRunnerRefusal(
       'dev-stand-declaration-invalid',
-      `${input.configFile} imports ${names} from 'stitchdevkit/release', which no longer exports the dev stand declaration; import ${moved.length === 1 ? 'it' : 'them'} from 'stitchdevkit/release/dev-stand': import { ${specifiers} } from 'stitchdevkit/release/dev-stand';`,
+      `failed to load ${input.configFile}: ${result.message}`,
     );
   }
   return {
     found: result.found,
     candidate: result.found ? result.declaration : undefined,
   };
+}
+
+/**
+ * When no `node_modules/stitchdevkit` exists in the declaration's ancestry (for instance under
+ * `bun install --filter ...` in a monorepo), emit a scratch `--tsconfig-override` mapping
+ * `stitchdevkit/release/dev-stand` to a self-contained fallback module while preserving any
+ * existing path aliases declared in the repository's own `tsconfig.json`.
+ */
+async function prepareFilteredMonorepoTsconfig(input: {
+  scratchRoot: string;
+  projectRoot: string;
+  configFile: string;
+}): Promise<string | null> {
+  if ((await findInstalledDevkitManifest(path.dirname(input.configFile))) !== null) {
+    return null;
+  }
+  const fallbackModule = path.join(input.scratchRoot, 'dev-stand-fallback.mjs');
+  await writeFile(fallbackModule, FALLBACK_DEV_STAND_MODULE_SOURCE, 'utf8');
+
+  const paths: Record<string, string[]> = {};
+  const repoTsconfigPath = path.join(input.projectRoot, 'tsconfig.json');
+  const hasRepoTsconfig = (await statOrNull(repoTsconfigPath))?.isFile() ?? false;
+  if (hasRepoTsconfig) {
+    try {
+      const parsedRaw: unknown = Bun.JSONC.parse(await Bun.file(repoTsconfigPath).text());
+      const parsed = RepoTsconfigSchema.safeParse(parsedRaw);
+      if (parsed.success && parsed.data.compilerOptions?.paths !== undefined) {
+        const baseDir = path.resolve(
+          input.projectRoot,
+          parsed.data.compilerOptions.baseUrl ?? '.',
+        );
+        for (const [alias, targets] of Object.entries(
+          parsed.data.compilerOptions.paths,
+        )) {
+          paths[alias] = targets.map((target) =>
+            path.isAbsolute(target) ? target : path.resolve(baseDir, target),
+          );
+        }
+      }
+    } catch {
+      // tolerates: malformed or unreadable repository tsconfig.json still receives the dev-stand fallback mapping.
+    }
+  }
+  paths['stitchdevkit/release/dev-stand'] = [fallbackModule];
+
+  const tsconfigFile = path.join(input.scratchRoot, 'tsconfig.json');
+  await writeFile(
+    tsconfigFile,
+    `${JSON.stringify(
+      {
+        ...(hasRepoTsconfig ? { extends: repoTsconfigPath } : {}),
+        compilerOptions: { paths },
+      },
+      null,
+      2,
+    )}\n`,
+    'utf8',
+  );
+  return tsconfigFile;
 }
 
 /** One evaluation of the declaration in its own `bun` process, and the result it wrote. */
@@ -271,10 +397,22 @@ async function evaluateDeclaration(input: {
   const timeoutMs = input.timeoutMs ?? DECLARATION_LOAD_TIMEOUT_MS;
   return withRunScratch({ prefix: 'devkit-dev-load' }, async (scratch) => {
     const outputFile = path.join(scratch.root, 'declaration.json');
+    const fallbackTsconfig = await prepareFilteredMonorepoTsconfig({
+      scratchRoot: scratch.root,
+      projectRoot: input.projectRoot,
+      configFile: input.configFile,
+    });
+    const argv: [string, ...string[]] = [
+      input.bunExecutable,
+      '--no-env-file',
+      ...(fallbackTsconfig !== null ? ['--tsconfig-override', fallbackTsconfig] : []),
+      '-e',
+      DECLARATION_LOADER_SCRIPT,
+    ];
     let outcome: CommandOutcome;
     try {
       outcome = await runFiniteCommand({
-        argv: [input.bunExecutable, '--no-env-file', '-e', DECLARATION_LOADER_SCRIPT],
+        argv,
         cwd: input.projectRoot,
         environment: ambientEnvironmentWith({
           DEVKIT_DEV_STAND_CONFIG_FILE: input.configFile,

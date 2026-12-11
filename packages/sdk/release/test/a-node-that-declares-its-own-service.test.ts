@@ -380,7 +380,7 @@ describe('a node that declares its own service', () => {
     expect(JSON.parse(body)).toEqual(
       nodeObservationDeclaration({
         descriptorPath: nodeObservationDescriptorFileIn(serviceRootOf(targetRoot)),
-        socketPath: path.join(targetRoot, 'run/stitchdevkit/node-observation.sock'),
+        socketPath: path.join(targetRoot, 'run/stitchdevkit/wire/node-observation.sock'),
         callers: ['reader-one'],
       }),
     );

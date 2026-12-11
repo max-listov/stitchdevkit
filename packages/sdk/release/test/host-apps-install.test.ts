@@ -192,10 +192,10 @@ describe('host apps installation', () => {
     );
     const declaration = JSON.parse(await readFile(declarationPath, 'utf8'));
     expect(declaration.binding.socketPath).toBe(
-      path.join(targetRoot, 'run/stitchdevkit/runtime-owner.sock'),
+      path.join(targetRoot, 'run/stitchdevkit/wire/runtime-owner.sock'),
     );
     expect(declaration.binding.socketPath).not.toBe(
-      path.join(targetRoot, 'run/stitchdevkit/node-observation.sock'),
+      path.join(targetRoot, 'run/stitchdevkit/wire/node-observation.sock'),
     );
     expect(declaration.callers).toEqual(
       [

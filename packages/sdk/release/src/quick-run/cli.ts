@@ -10,6 +10,8 @@ import {
   renderQuickRunHelpText,
 } from './cli-format.ts';
 import {
+  assertQuickRunStopTimeoutMs,
+  MAX_QUICK_RUN_STOP_TIMEOUT_MS,
   parseQuickRunEnvAssignment,
   QuickRunRefusal,
   type QuickRunRestartPolicy,
@@ -97,6 +99,7 @@ interface ParsedRunArgs {
   allowRoot: boolean;
   bunPath?: string;
   restart?: QuickRunRestartPolicy;
+  stopTimeoutMs?: number;
   json: boolean;
   command: string[];
 }
@@ -175,6 +178,14 @@ function parseRunArgs(args: readonly string[]): ParsedRunArgs {
         );
       }
       parsed.restart = checked.data;
+      index += 1;
+    } else if (token === '--stop-timeout-ms') {
+      const value = parsePositiveIntOption(
+        takeValue(args, index, token),
+        token,
+        MAX_QUICK_RUN_STOP_TIMEOUT_MS,
+      );
+      parsed.stopTimeoutMs = assertQuickRunStopTimeoutMs(value);
       index += 1;
     } else if (token === '--json') {
       parsed.json = true;
@@ -310,6 +321,9 @@ export async function runQuickRunCli(input: {
       allowRoot: parsed.allowRoot,
       ...(parsed.bunPath !== undefined ? { bunPath: parsed.bunPath } : {}),
       ...(parsed.restart !== undefined ? { restart: parsed.restart } : {}),
+      ...(parsed.stopTimeoutMs !== undefined
+        ? { stopTimeoutMs: parsed.stopTimeoutMs }
+        : {}),
       ...(input.driver !== undefined ? { driver: input.driver } : {}),
     });
     if (parsed.json) write(JSON.stringify(result, null, 2));

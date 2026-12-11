@@ -4,8 +4,19 @@ import { sha256Hex } from '../../../src/canonical-json.ts';
 import { readdirOrEmpty } from '../../../src/fs-presence.ts';
 import { Sha256HexSchema } from '../../../src/wire-primitives.ts';
 import { readBoundedRegularFileNoFollow } from '../dev-stand/ownership.ts';
+import {
+  type LaunchdQuickRunOwnership,
+  parseLaunchdQuickRunOwnership,
+} from '../supervisor/launchd-managed-ownership.ts';
+import {
+  quickRunLaunchdLabel,
+  quickRunLaunchdPlistFilename,
+} from '../supervisor/launchd-managed-plist.ts';
 import { encodeScalar } from '../supervisor/systemd-unit-values.ts';
 import {
+  DEFAULT_QUICK_RUN_STOP_TIMEOUT_MS,
+  MAX_QUICK_RUN_STOP_TIMEOUT_MS,
+  MIN_QUICK_RUN_STOP_TIMEOUT_MS,
   QuickRunNameSchema,
   QuickRunRefusal,
   type QuickRunRestartPolicy,
@@ -35,6 +46,7 @@ export interface QuickRunOwnershipRecord {
   memoryMb: number;
   cpuPercent: number;
   restart: QuickRunRestartPolicy;
+  stopTimeoutMs: number;
   digest: string;
 }
 
@@ -50,6 +62,7 @@ export interface QuickRunOwnershipStamp {
   memoryMb: number;
   cpuPercent: number;
   restart: QuickRunRestartPolicy;
+  stopTimeoutMs?: number;
 }
 
 /** Append `[X-StitchDevKit-QuickRun]` ownership markers and a SHA-256 body digest to a unit. */
@@ -77,6 +90,7 @@ export function ownedByQuickRun(
     `MemoryMb=${stamp.memoryMb}`,
     `CpuPercent=${stamp.cpuPercent}`,
     `RestartPolicy=${encodeScalar(stamp.restart, 'X-StitchDevKit-QuickRun RestartPolicy')}`,
+    `StopTimeoutMs=${stamp.stopTimeoutMs ?? DEFAULT_QUICK_RUN_STOP_TIMEOUT_MS}`,
   ];
   const bodyDigest = sha256Hex(`${owned.join('\n')}\n`);
   const contents = `${[...owned, `Digest=${bodyDigest}`].join('\n')}\n`;
@@ -201,6 +215,11 @@ export function parseQuickRunOwnership(
     rawPort === undefined ? null : PositiveIntStringSchema.safeParse(rawPort);
   const memoryParsed = PositiveIntStringSchema.safeParse(rawMemoryMb);
   const cpuParsed = PositiveIntStringSchema.safeParse(rawCpuPercent);
+  const rawStopTimeoutMs = values.get('StopTimeoutMs');
+  const stopTimeoutParsed =
+    rawStopTimeoutMs === undefined
+      ? null
+      : PositiveIntStringSchema.safeParse(rawStopTimeoutMs);
   const restartDecoded = decodeSystemdScalar(rawRestart);
   const restartParsed = QuickRunRestartPolicySchema.safeParse(restartDecoded);
   const digestParsed = Sha256HexSchema.safeParse(rawDigest);
@@ -219,6 +238,10 @@ export function parseQuickRunOwnership(
     !memoryParsed.success ||
     !cpuParsed.success ||
     !restartParsed.success ||
+    (stopTimeoutParsed !== null &&
+      (!stopTimeoutParsed.success ||
+        stopTimeoutParsed.data < MIN_QUICK_RUN_STOP_TIMEOUT_MS ||
+        stopTimeoutParsed.data > MAX_QUICK_RUN_STOP_TIMEOUT_MS)) ||
     !digestParsed.success
   ) {
     return null;
@@ -235,6 +258,10 @@ export function parseQuickRunOwnership(
     memoryMb: memoryParsed.data,
     cpuPercent: cpuParsed.data,
     restart: restartParsed.data,
+    stopTimeoutMs:
+      stopTimeoutParsed === null
+        ? DEFAULT_QUICK_RUN_STOP_TIMEOUT_MS
+        : stopTimeoutParsed.data,
     digest: digestParsed.data,
   };
 }
@@ -261,12 +288,35 @@ export function verifyQuickRunOwnership(input: {
   return parsed;
 }
 
-/** Discovered quick-run unit file on disk. */
+/** Verify an existing macOS LaunchAgent plist carries valid quick-run ownership for `expectedName`. */
+export function verifyQuickRunLaunchdOwnership(input: {
+  plistPath: string;
+  expectedName: string;
+  bytes: Uint8Array;
+}): LaunchdQuickRunOwnership {
+  const parsed = parseLaunchdQuickRunOwnership(input.bytes);
+  if (parsed === null) {
+    throw new QuickRunRefusal(
+      'quick-run-ownership-refused',
+      `${input.plistPath} already exists and has no valid stitchdevkit-quick-run ownership marker`,
+    );
+  }
+  if (parsed.name !== input.expectedName) {
+    throw new QuickRunRefusal(
+      'quick-run-ownership-refused',
+      `${input.plistPath} is owned by quick-run "${parsed.name}", not "${input.expectedName}"`,
+    );
+  }
+  return parsed;
+}
+
+/** Discovered quick-run unit or LaunchAgent file on disk. */
 export interface OwnedQuickRunUnitFile {
   unit: string;
   path: string;
   ownership: QuickRunOwnershipRecord;
   contentSha256: string;
+  logPath?: string;
 }
 
 /** Safely scan `systemdUnitDir` for regular `.service` files owned by quick-run. */
@@ -288,6 +338,31 @@ export async function scanOwnedQuickRunUnits(
       path: unitPath,
       ownership,
       contentSha256: sha256Hex(read.bytes),
+    });
+  }
+  return found;
+}
+
+/** Safely scan `launchdAgentsDir` for regular `.plist` LaunchAgent files owned by quick-run. */
+export async function scanOwnedQuickRunLaunchdAgents(
+  launchdAgentsDir: string,
+): Promise<OwnedQuickRunUnitFile[]> {
+  const entries = await readdirOrEmpty(launchdAgentsDir);
+  const found: OwnedQuickRunUnitFile[] = [];
+  for (const filename of entries.sort()) {
+    if (!filename.endsWith('.plist')) continue;
+    const plistPath = path.join(launchdAgentsDir, filename);
+    const read = await readBoundedRegularFileNoFollow(plistPath);
+    if (read.status !== 'present') continue;
+    const ownership = parseLaunchdQuickRunOwnership(read.bytes);
+    if (ownership === null) continue;
+    if (quickRunLaunchdPlistFilename(ownership.name) !== filename) continue;
+    found.push({
+      unit: quickRunLaunchdLabel(ownership.name),
+      path: plistPath,
+      ownership,
+      contentSha256: sha256Hex(read.bytes),
+      logPath: ownership.logPath,
     });
   }
   return found;

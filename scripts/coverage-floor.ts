@@ -136,6 +136,8 @@ export const SUBPROCESS_ENTRY_POINTS = [
   'scripts/install-idempotence.ts',
   /* Separate compiled DEV preview; exercised through PATH/PTY without switching live services. */
   'scripts/node-console-preview.ts',
+  /* Hot-reloading DEV TUI preview launcher; runs interactively as its own process. */
+  'scripts/apps-dev-watch.ts',
   /* Real StitchWire acceptance runs as an installed-bytes subprocess after gates. */
   'scripts/live-log-wire-acceptance.ts',
   /* Copied into a clean consumer and executed only by the packaged release smoke. */

@@ -4,7 +4,7 @@ description: Unified multi-section node snapshot, segmented event stream, statel
 type: architecture
 status: active
 created: 2026-12-09
-updated: 2026-12-09 17:39 +04:00
+updated: 2026-12-11 17:52 +04:00
 ---
 
 # Node Observation Contract
@@ -94,10 +94,10 @@ When cgroup metrics (such as `IOReadBytes`, `IOWriteBytes`, or run scope `CPUUsa
 ## Socket access and peer audit
 
 - On Linux hosts, installation ensures system group `stitchdevkit-read`.
-- The resident service runs as `root:root` so mutating sockets (`runtime-owner.sock`,
-  `consumer-update.sock`) stay `0660 root:root`, while the read-only local socket
-  (`node-read.sock`) is atomically linked with `0660 root:stitchdevkit-read` inside `0750`
-  `/run/stitchdevkit`.
+- The resident service runs as `root:root` so StitchWire owner sockets (`node-observation.sock`,
+  `runtime-owner.sock`, `consumer-update-authority.sock`) live inside the isolated `0700 root:root`
+  directory `/run/stitchdevkit/wire/`, while the read-only local socket (`node-read.sock`) is
+  atomically linked with `0660 root:stitchdevkit-read` inside `0750` `/run/stitchdevkit`.
 - On Linux under Bun, local socket connections inspect kernel `SO_PEERCRED` (`uid`, `gid`, `pid`)
   and record `callerUid` in `resident-node-read-audit/v1`.
 

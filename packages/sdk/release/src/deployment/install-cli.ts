@@ -72,12 +72,13 @@ function parseInstallArguments(args: string[]) {
 export async function runDeploymentInstallCli(
   config: ReleaseDeployConfig<ReleaseProject>,
   args: string[],
+  targetRoot?: string,
 ): Promise<number> {
   if (args.length <= 2 && args.some((flag) => flag === '--help' || flag === '-h')) {
     console.log(USAGE);
     return 0;
   }
-  const { result, exitCode } = await executeInstall(config, args);
+  const { result, exitCode } = await executeInstall(config, args, targetRoot);
   const bytes = `${JSON.stringify(DeploymentInstallResultSchema.parse(result))}\n`;
   await writeOperatorDescriptor(1, new TextEncoder().encode(bytes));
   return exitCode;
@@ -86,6 +87,7 @@ export async function runDeploymentInstallCli(
 async function executeInstall(
   config: ReleaseDeployConfig<ReleaseProject>,
   args: string[],
+  targetRoot?: string,
 ): Promise<{
   result: z.input<typeof DeploymentInstallResultSchema>;
   exitCode: number;
@@ -105,8 +107,8 @@ async function executeInstall(
         : undefined;
     const result = await withDiagnosticCommandOutput(() =>
       digest
-        ? applyDeploymentInstall(config, selection, digest, environment)
-        : planDeploymentInstall(config, selection),
+        ? applyDeploymentInstall(config, selection, digest, environment, targetRoot)
+        : planDeploymentInstall(config, selection, targetRoot),
     );
     return { result, exitCode: 0 };
   } catch (error) {

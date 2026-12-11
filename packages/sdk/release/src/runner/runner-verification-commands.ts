@@ -15,7 +15,7 @@ import {
 
 /** The two verifications of the release a node serves: the one it runs by hand and the one that reads evidence. */
 export const VERIFICATION_COMMANDS: Readonly<Record<string, RunnerCommand>> = {
-  verify: async ({ project, args }) => {
+  verify: async ({ project, args, capabilities }) => {
     const planIndex = args.indexOf('--plan');
     const planValue = planIndex < 0 ? undefined : args[planIndex + 1];
     if (planIndex >= 0 && !planValue) {
@@ -36,12 +36,16 @@ export const VERIFICATION_COMMANDS: Readonly<Record<string, RunnerCommand>> = {
       project,
       readRunnerProcessMode(args),
       plan,
-      await readReleaseNodeContext(readReleaseNodeContextArguments(args), project),
+      await readReleaseNodeContext(
+        readReleaseNodeContextArguments(args),
+        project,
+        capabilities.targetRoot,
+      ),
       undefined,
       invocationId,
     );
   },
-  'verify-evidence': async ({ project, args }) => {
+  'verify-evidence': async ({ project, args, capabilities }) => {
     const shaIndex = args.indexOf('--sha');
     const sha = shaIndex < 0 ? undefined : args[shaIndex + 1];
     const planFileIndex = args.indexOf('--plan-file');
@@ -58,7 +62,11 @@ export const VERIFICATION_COMMANDS: Readonly<Record<string, RunnerCommand>> = {
       readRunnerProcessMode(args),
       parsed.plan,
       'activation',
-      await readReleaseNodeContext(readReleaseNodeContextArguments(args), project),
+      await readReleaseNodeContext(
+        readReleaseNodeContextArguments(args),
+        project,
+        capabilities.targetRoot,
+      ),
     );
   },
 };

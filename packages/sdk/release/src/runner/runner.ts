@@ -45,7 +45,7 @@ export async function runReleaseEngineCli(
       args[0] &&
       args[0] !== 'lock-wait-seconds' &&
       Object.hasOwn(INSPECTION_COMMANDS, args[0])
-        ? await projectWithNodeRuntimeRoot(project)
+        ? await projectWithNodeRuntimeRoot(project, {}, capabilities.targetRoot)
         : project;
     await withReleaseUmask(() =>
       (command ?? runReleaseCommand)({

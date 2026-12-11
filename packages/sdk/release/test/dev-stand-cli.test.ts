@@ -90,7 +90,11 @@ describe('devkit-dev CLI discovery, help, and explain --json', () => {
     expect(execResult.exitCode).toBe(0);
     const cliParsed = JSON.parse(execResult.stdout);
     expect(cliParsed.plan.id).toBe('cli-demo');
-    expect(cliParsed.plan.units[0].contents).toContain('[X-StitchDevKit-DevStand]');
+    expect(cliParsed.plan.units[0].contents).toContain(
+      process.platform === 'darwin'
+        ? 'stitchdevkit-dev-stand:v1:'
+        : '[X-StitchDevKit-DevStand]',
+    );
 
     // Verify physical DevKit mismatch refusal when another node_modules/stitchdevkit is installed
     const fakeInstalledDir = path.join(root, 'node_modules/stitchdevkit');

@@ -16,11 +16,12 @@ function isUnitDeadOrRestarting(
   );
 }
 
-/** Poll systemd state and optional loopback HTTP readiness until healthy, crashed, or timed out. */
+/** Poll service state and optional loopback HTTP readiness until healthy, crashed, or timed out. */
 export async function waitForDevStandRoleReadiness(
   role: DevStandRole,
   unit: string,
   driver: DevStandHostDriver,
+  inspectUnit?: (unit: string) => Promise<DevStandSystemdUnitSnapshot | undefined>,
 ): Promise<void> {
   const readiness = role.readiness;
   const nowMs = () => (driver.now ?? (() => new Date()))().getTime();
@@ -28,7 +29,10 @@ export async function waitForDevStandRoleReadiness(
   const deadline = readiness === undefined ? 0 : nowMs() + readiness.timeoutMs;
 
   for (;;) {
-    const state = (await driver.showUnits([unit])).get(unit);
+    const state =
+      inspectUnit !== undefined
+        ? await inspectUnit(unit)
+        : (await driver.showUnits([unit])).get(unit);
     if (isUnitDeadOrRestarting(state)) {
       const detail =
         readiness === undefined

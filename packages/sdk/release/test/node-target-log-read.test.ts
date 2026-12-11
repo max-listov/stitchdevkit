@@ -3,12 +3,16 @@ import { randomUUID } from 'node:crypto';
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
+import type { StageCapture } from '../src/engine/command.ts';
 import { HostAppsCatalogSchema } from '../src/host-apps/contract.ts';
-import type {
-  JournalJsonEntry,
-  QueryTargetJournal,
+import { createDefaultHostAppsDriver } from '../src/host-apps/systemd-driver.ts';
+import {
+  createDefaultTargetJournalQuery,
+  type JournalJsonEntry,
+  type QueryTargetJournal,
 } from '../src/node/logs/target-log-journal.ts';
 import { readNodeTargetLog } from '../src/node/logs/target-log-read.ts';
+import { readFileTargetLogPage } from '../src/node/logs/target-log-resolve.ts';
 import { readTargetLog } from '../src/node/read/node-contract-client.ts';
 import { createNodeReadOnlyClient } from '../src/node/read/read-only-client.ts';
 import type { ResidentNodeReadHandlers } from '../src/node/resident/node-read-dispatch.ts';
@@ -289,5 +293,230 @@ describe('node-target-log-read stateless cursors, rotation, budgets and target i
     expect(singleTrunc.lines[0]?.truncated).toBe(true);
     expect(singleTrunc.returnedBytes).toBe(10);
     expect(singleTrunc.omittedBytes).toBe(110);
+  });
+
+  test('cursor + since avoids mutually exclusive journalctl flags and behaves identically on Linux and macOS', async () => {
+    const root = await tempRoot('devkit-target-log-cursor-since-');
+    const catalogFile = await createCatalogFixture(root, 'shop-api.service');
+    const now = new Date('2026-12-11T12:00:00.000Z');
+    const sinceMs = Date.parse('2026-12-11T11:00:00.000Z');
+    const rawRecords = [
+      { idx: 1, iso: '2026-12-11T10:30:00.000Z', message: 'line-1-before-window' },
+      { idx: 2, iso: '2026-12-11T10:59:00.000Z', message: 'line-2-before-window' },
+      { idx: 3, iso: '2026-12-11T11:10:00.000Z', message: 'line-3-inside-window' },
+      { idx: 4, iso: '2026-12-11T11:30:00.000Z', message: 'line-4-inside-window' },
+      { idx: 5, iso: '2026-12-11T11:50:00.000Z', message: 'line-5-inside-window' },
+    ];
+    const journalRows = rawRecords.map((row) => ({
+      __CURSOR: `s=abc;i=${row.idx};b=boot1;m=${row.idx * 1000};t=${Date.parse(row.iso) * 1000}`,
+      __REALTIME_TIMESTAMP: String(Date.parse(row.iso) * 1000),
+      _TRANSPORT: 'stdout',
+      PRIORITY: '6',
+      _PID: '4242',
+      MESSAGE: row.message,
+      ms: Date.parse(row.iso),
+    }));
+
+    const seenArgs: string[][] = [];
+    const journalctlCapture: StageCapture = async (command) => {
+      seenArgs.push([...command.args]);
+      const hasSince = command.args.some(
+        (arg) => arg === '--since' || arg.startsWith('--since='),
+      );
+      const hasCursor = command.args.some(
+        (arg) =>
+          arg === '--cursor' ||
+          arg.startsWith('--cursor=') ||
+          arg === '--after-cursor' ||
+          arg.startsWith('--after-cursor='),
+      );
+      if (hasSince && hasCursor) {
+        return {
+          exitCode: 1,
+          signal: null,
+          stdout: '',
+          stderr:
+            'Please specify only one of --since=, --cursor=, --cursor-file=, and --after-cursor=.\n',
+        };
+      }
+      const reverse = command.args.includes('--reverse');
+      const linesFlagIndex = command.args.indexOf('--lines');
+      const requestedLines =
+        linesFlagIndex >= 0 ? Number(command.args[linesFlagIndex + 1] ?? '100') : 100;
+      const cursorArg = command.args.find((arg) => arg.startsWith('--cursor='));
+      const afterCursorIndex = command.args.indexOf('--after-cursor');
+      let rows = [...journalRows];
+      if (cursorArg !== undefined) {
+        const token = cursorArg.slice('--cursor='.length);
+        const anchorIndex = rows.findIndex((row) => row.__CURSOR === token);
+        rows =
+          anchorIndex < 0
+            ? []
+            : reverse
+              ? rows
+                  .slice(0, anchorIndex + 1)
+                  .reverse()
+                  .slice(0, requestedLines)
+              : rows.slice(anchorIndex, anchorIndex + requestedLines);
+      } else if (afterCursorIndex >= 0) {
+        const token = command.args[afterCursorIndex + 1] ?? '';
+        const anchorIndex = rows.findIndex((row) => row.__CURSOR === token);
+        rows =
+          anchorIndex < 0
+            ? []
+            : rows.slice(anchorIndex + 1, anchorIndex + 1 + requestedLines);
+      } else {
+        if (hasSince) {
+          rows = rows.filter((row) => row.ms >= sinceMs);
+        }
+        rows = reverse
+          ? rows.reverse().slice(0, requestedLines)
+          : rows.slice(-requestedLines);
+      }
+      const stdout = `${rows.map((row) => JSON.stringify(row)).join('\n')}\n`;
+      return { exitCode: 0, signal: null, stdout, stderr: '' };
+    };
+
+    const queryJournal = createDefaultTargetJournalQuery(journalctlCapture);
+    const linuxPage1 = await readNodeTargetLog(
+      { target: { unit: 'shop-api.service' }, from: 'tail', since: '1h', limit: 2 },
+      { catalogFile, queryJournal, now: () => now },
+    );
+    expect(linuxPage1.status).toBe('lines');
+    expect(linuxPage1.lines.map((line) => line.message)).toEqual([
+      'line-4-inside-window',
+      'line-5-inside-window',
+    ]);
+    expect(seenArgs[0]?.some((arg) => arg.startsWith('--since='))).toBe(true);
+    expect(seenArgs[0]?.some((arg) => arg.startsWith('--cursor='))).toBe(false);
+
+    const linuxPage2 = await readNodeTargetLog(
+      {
+        target: { unit: 'shop-api.service' },
+        cursor: linuxPage1.olderCursor ?? undefined,
+        direction: 'older',
+        since: '1h',
+        limit: 2,
+      },
+      { catalogFile, queryJournal, now: () => now },
+    );
+    expect(linuxPage2.status).toBe('lines');
+    expect(linuxPage2.lines.map((line) => line.message)).toEqual([
+      'line-3-inside-window',
+    ]);
+    expect(seenArgs[1]?.some((arg) => arg.startsWith('--cursor='))).toBe(true);
+    expect(seenArgs[1]?.some((arg) => arg.startsWith('--since='))).toBe(false);
+
+    const linuxPage3 = await readNodeTargetLog(
+      {
+        target: { unit: 'shop-api.service' },
+        cursor: linuxPage2.olderCursor ?? undefined,
+        direction: 'older',
+        since: '1h',
+        limit: 2,
+      },
+      { catalogFile, queryJournal, now: () => now },
+    );
+    expect(linuxPage3.status).toBe('idle');
+    expect(linuxPage3.lines).toEqual([]);
+    expect(linuxPage3.olderCursor).toBe(linuxPage2.olderCursor);
+
+    const linuxNewerMatch = await readNodeTargetLog(
+      {
+        target: { unit: 'shop-api.service' },
+        cursor: linuxPage2.newerCursor ?? undefined,
+        direction: 'newer',
+        since: '1h',
+        match: 'line-5',
+        limit: 2,
+      },
+      { catalogFile, queryJournal, now: () => now },
+    );
+    expect(linuxNewerMatch.status).toBe('lines');
+    expect(linuxNewerMatch.lines.map((line) => line.message)).toEqual([
+      'line-5-inside-window',
+    ]);
+
+    /* HostApps systemd driver must also omit --since when --after-cursor is passed. */
+    const driver = createDefaultHostAppsDriver({ capture: journalctlCapture });
+    const driverResumed = await driver.journal(
+      'shop-api.service',
+      10,
+      journalRows[0]?.__CURSOR,
+      undefined,
+      { since: '2026-12-11T11:00:00.000Z', match: 'inside' },
+    );
+    expect(driverResumed.status).toBe('ok');
+    if (driverResumed.status === 'ok') {
+      expect(driverResumed.lines).toEqual([
+        'line-3-inside-window',
+        'line-4-inside-window',
+        'line-5-inside-window',
+      ]);
+    }
+
+    /* macOS file-backed target log reader matches the exact same older/newer + since behavior. */
+    const logPath = path.join(root, 'launchd-shop-api.log');
+    await writeFile(
+      logPath,
+      `${rawRecords.map((row) => JSON.stringify({ ts: row.iso, msg: row.message })).join('\n')}\n`,
+      'utf8',
+    );
+    const binding = { unit: 'com.stitchdevkit.dev.shop-api', namespace: null };
+    const macPage1 = await readFileTargetLogPage({
+      binding,
+      logPath,
+      from: 'tail',
+      sinceMs,
+      limit: 2,
+      maxBytes: 65_536,
+    });
+    expect(macPage1.status).toBe('lines');
+    expect(macPage1.lines.map((line) => line.message)).toEqual([
+      JSON.stringify({ ts: '2026-12-11T11:30:00.000Z', msg: 'line-4-inside-window' }),
+      JSON.stringify({ ts: '2026-12-11T11:50:00.000Z', msg: 'line-5-inside-window' }),
+    ]);
+
+    const macPage2 = await readFileTargetLogPage({
+      binding,
+      logPath,
+      cursor: macPage1.olderCursor ?? undefined,
+      direction: 'older',
+      sinceMs,
+      limit: 2,
+      maxBytes: 65_536,
+    });
+    expect(macPage2.status).toBe('lines');
+    expect(macPage2.lines.map((line) => line.message)).toEqual([
+      JSON.stringify({ ts: '2026-12-11T11:10:00.000Z', msg: 'line-3-inside-window' }),
+    ]);
+
+    const macPage3 = await readFileTargetLogPage({
+      binding,
+      logPath,
+      cursor: macPage2.olderCursor ?? undefined,
+      direction: 'older',
+      sinceMs,
+      limit: 2,
+      maxBytes: 65_536,
+    });
+    expect(macPage3.status).toBe('idle');
+    expect(macPage3.lines).toEqual([]);
+    expect(macPage3.olderCursor).toBe(macPage2.olderCursor);
+
+    const macNewerMatch = await readFileTargetLogPage({
+      binding,
+      logPath,
+      cursor: macPage2.newerCursor ?? undefined,
+      direction: 'newer',
+      sinceMs,
+      match: 'line-5',
+      limit: 2,
+      maxBytes: 65_536,
+    });
+    expect(macNewerMatch.status).toBe('lines');
+    expect(macNewerMatch.lines.map((line) => line.message)).toEqual([
+      JSON.stringify({ ts: '2026-12-11T11:50:00.000Z', msg: 'line-5-inside-window' }),
+    ]);
   });
 });

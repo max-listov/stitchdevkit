@@ -277,7 +277,7 @@ test('a package self-import and workspace-provided packages in the same install 
     }),
     'packages/core/package.json': JSON.stringify({
       name: 'stitchkit',
-      version: '0.140.0',
+      version: '0.142.2',
     }),
     'packages/core/examples/demo.ts':
       "import { serve } from 'stitchkit';\nimport { z } from 'zod';\n",

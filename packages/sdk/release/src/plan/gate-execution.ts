@@ -191,9 +191,10 @@ export async function runReleaseGateBatches(input: {
   signal?: AbortSignal;
   /**
    * Probe the target node for a verified retired-deployment handoff before running gates.
-   * Omitted performs no node probe; `'ssh'` or `'local'` (or an explicit target override)
-   * lets local `devkit-verify --gate .` gates pass while a deployment is retired without
-   * relaxing fail-closed behavior for active deployments.
+   * Omitted performs no node probe; `'bound'` (resolved from `devkit bind`), `'local'`, or an
+   * explicit `{ mode: 'bound' | 'ssh' | 'local', ... }` target lets local `devkit-verify --gate .`
+   * gates pass while a deployment is retired without relaxing fail-closed behavior for active
+   * deployments.
    */
   retiredDeploymentHandoff?: ProjectRetiredHandoffTarget;
 }): Promise<string[]> {

@@ -1,6 +1,10 @@
-import { defineCliCommand } from 'stitchkit/cli';
+import { defineCliCommand, scanCliInvocation } from 'stitchkit/cli';
 import { z } from 'zod';
 import { CONSUMER_GATE_DECLARATION_PATH } from '../../../src/accountability/schemas.ts';
+import {
+  BARE_INSTALL_OPTION_MESSAGE,
+  hasBareInstallOption,
+} from '../../../src/consumer-update/cli-contract.ts';
 import {
   ACTION_REQUIRED_EXIT,
   ConsumerUpdateRunRequestSchema,
@@ -40,6 +44,40 @@ export function presentConsumerUpdate(result: ConsumerUpdateRunResult): string {
   return `${result.status} · ${result.suite?.version ?? result.npmRelease?.version ?? 'version undetermined'}\n${sanitizeTerminalText(result.detail)}\n${migrations}${changes}`;
 }
 
+function rawSubcommandTokens(
+  args: readonly string[],
+  subcommand: string,
+): readonly string[] | null {
+  for (let index = 0; index < args.length; index += 1) {
+    const token = args[index];
+    if (token === '--') return null;
+    if (token === '--output-dir' || token === '--view' || token === '--wait-timeout') {
+      index += 1;
+      continue;
+    }
+    if (token?.startsWith('-')) continue;
+    return token === subcommand ? args.slice(index + 1) : null;
+  }
+  return null;
+}
+
+/** Actionable refusal when `devkit consumer-update` receives bare `--install` without `<declaration.json>`. */
+export function bareConsumerUpdateInstallRefusal(args: readonly string[]): string | null {
+  const scan = scanCliInvocation([...args], { defaultCommand: 'status' });
+  if (
+    scan.error ||
+    scan.topLevelHelp ||
+    scan.version ||
+    scan.framework.help ||
+    scan.framework.schema ||
+    scan.command !== 'consumer-update'
+  ) {
+    return null;
+  }
+  const rawTokens = rawSubcommandTokens(args, 'consumer-update') ?? scan.commandTokens;
+  return hasBareInstallOption(rawTokens) ? BARE_INSTALL_OPTION_MESSAGE : null;
+}
+
 export function consumerUpdateCliCommands(input: {
   signal: AbortSignal;
   stderr: (text: string) => void;
@@ -50,7 +88,7 @@ export function consumerUpdateCliCommands(input: {
   return [
     defineCliCommand({
       name: 'consumer-update',
-      description: `Update a consumer through either public npm (on machines configured with \`devkit source --github-releases <owner/repo>\` without \`origin-profile.json\`) or the verified target updater and native owner: <root>; the issuing node is this machine's Wire node, and --issuer WIRE_NODE_ID is needed only to name another. A first installation without --install declares the ownership of one root (stitchdevkit in the devDependencies of the root package.json); --install FILE names several boundaries: {"schemaVersion":1,"packages":[{"name":"stitchdevkit","packageFile":"<path>/package.json","section":"dependencies|devDependencies"}]}. A first installation is verified by the repository's gates: ${CONSUMER_GATE_DECLARATION_PATH} when it declares them (devkit gate-declaration writes it), else the default gate of the package.json scripts check and test (with lint, build and db:generate when present). --version X.Y.Z selects a release the machine's origin serves: a consumer of the layout before 0.227 is first moved by the last release that reads it (0.227.6). --check (alias --dry-run) builds the plan without writing.`,
+      description: `Update a consumer through either public npm (on machines configured with \`devkit source --github-releases <owner/repo>\` without \`origin-profile.json\`) or the verified target updater and native owner: <root>; the issuing node is this machine's Wire node, and --issuer WIRE_NODE_ID is needed only to name another. Ordinary updates and single-root first adoptions already run bun install without --install (\`devkit consumer-update <root>\`); --install FILE is never a bare boolean flag and names several boundaries on first adoption: {"schemaVersion":1,"packages":[{"name":"stitchdevkit","packageFile":"<path>/package.json","section":"dependencies|devDependencies"}]}. A first installation is verified by the repository's gates: ${CONSUMER_GATE_DECLARATION_PATH} when it declares them (devkit gate-declaration writes it), else the default gate of the package.json scripts check and test (with lint, build and db:generate when present). --version X.Y.Z selects a release the machine's origin serves: a consumer of the layout before 0.227 is first moved by the last release that reads it (0.227.6). --check (alias --dry-run) builds the plan without writing.`,
       input: ConsumerUpdateRunRequestSchema,
       output: ConsumerUpdateRunResultSchema,
       handler: ({ input: request }) =>

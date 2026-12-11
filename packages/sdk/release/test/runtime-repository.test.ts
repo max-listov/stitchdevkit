@@ -3,6 +3,7 @@ import { mkdir, symlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { PassportRepositoryIdentitySchema } from 'stitchdevkit/primitives';
 import { PassportSchema } from 'stitchdevkit/quality/passport';
+import { parseLaunchctlPrint } from 'stitchkit/service-host';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import type { RuntimeAttribution } from '../src/contract/runtime-attribution.ts';
 import { runtimeProgramPath } from '../src/runtime/driver/program-path.ts';
@@ -13,7 +14,6 @@ import {
   createRuntimeRepositoryReader,
   withRuntimeRepository,
 } from '../src/runtime/target/repository.ts';
-import { parseLaunchdServiceState } from '../src/supervisor/launchd-service-state.ts';
 
 const temporaryRoot = temporaryRoots();
 const passport = (repositoryId = 'example/application') =>
@@ -147,8 +147,8 @@ test('systemd and launchd report the working directory and a direct interpreted 
   );
   expect(units.get('example.service')?.workingDirectory).toBe('/work/application');
   expect(units.get('example.service')?.program).toBe('/work/application/main.ts');
-  const launchd = parseLaunchdServiceState(
-    'gui/501/example = {\nworking directory = /work/application\nprogram = /usr/bin/node\narguments = {\n/usr/bin/node\n/work/application/main.js\n}\n}',
+  const launchd = parseLaunchctlPrint(
+    'gui/501/example = {\n\tworking directory = /work/application\n\tprogram = /usr/bin/node\n\targuments = {\n\t\t/usr/bin/node\n\t\t/work/application/main.js\n\t}\n}',
   );
   expect(launchd.workingDirectory).toBe('/work/application');
   expect(runtimeProgramPath(launchd.program ?? '', launchd.arguments)).toBe(

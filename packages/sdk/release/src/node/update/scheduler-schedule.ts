@@ -1,4 +1,5 @@
 import { parseJsonOrNull } from '../../../../src/index.ts';
+import { parseSystemdRealtimeTimestamp } from '../../foreign-text/systemctl.ts';
 import {
   NODE_UPDATE_CALENDAR_MINUTES,
   NODE_UPDATE_INTERVAL_SECONDS,
@@ -58,9 +59,6 @@ export function nextCalendarUpdateAtUtc(
   return target.toISOString();
 }
 
-const SYSTEMD_TIMESTAMP =
-  /^(?:[A-Za-z]{3}\s+)?(\d{4}-\d{2}-\d{2})\s+(\d{2}:\d{2}:\d{2})\s+(UTC|GMT|[+-]\d{2}(?::?\d{2})?)$/u;
-
 /**
  * Parses `systemctl list-timers <timer> --output=json` for `timerUnit` into a UTC ISO instant.
  *
@@ -97,23 +95,7 @@ export function parseSystemdListTimersNext(
  * timestamp.
  */
 export function parseSystemdNextElapse(raw: string): string | null {
-  const trimmed = raw.trim();
-  if (trimmed === '' || trimmed.toLowerCase() === 'n/a') return null;
-  const match = SYSTEMD_TIMESTAMP.exec(trimmed);
-  if (match === null) return null;
-  const [, datePart, timePart, zonePart] = match;
-  if (!datePart || !timePart || !zonePart) return null;
-  const zone =
-    zonePart === 'UTC' || zonePart === 'GMT'
-      ? 'Z'
-      : zonePart.length === 3
-        ? `${zonePart}:00`
-        : zonePart.includes(':')
-          ? zonePart
-          : `${zonePart.slice(0, 3)}:${zonePart.slice(3)}`;
-  const parsed = Date.parse(`${datePart}T${timePart}${zone}`);
-  if (!Number.isFinite(parsed)) return null;
-  return new Date(parsed).toISOString();
+  return parseSystemdRealtimeTimestamp(raw)?.iso ?? null;
 }
 
 /**

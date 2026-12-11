@@ -1,3 +1,4 @@
+import { type LaunchdJobInspection, parseLaunchctlPrint } from 'stitchkit/service-host';
 import { runStageCommand, type StageCapture, type StageRun } from '../engine/command.ts';
 import {
   isLaunchdBootstrapTransitionRace,
@@ -5,10 +6,6 @@ import {
   launchctlRun,
   waitUntilLaunchdReleased,
 } from '../supervisor/launchctl-stage.ts';
-import {
-  type LaunchdServiceState,
-  parseLaunchdServiceState,
-} from '../supervisor/launchd-service-state.ts';
 
 export const RUNTIME_OWNER_LAUNCHD_LABEL = 'com.stitchdevkit.runtime-owner';
 
@@ -48,12 +45,7 @@ export async function readRuntimeOwnerLaunchAgent(input: {
     ),
   );
   if (observed.exitCode !== 0) throw new Error('runtime-owner-launchd-read-failed');
-  const {
-    state,
-    program,
-    pid,
-    arguments: args,
-  } = parseLaunchdServiceState(observed.stdout);
+  const { state, program, pid, arguments: args } = parseLaunchctlPrint(observed.stdout);
   return { state, program, pid, arguments: args };
 }
 
@@ -101,22 +93,12 @@ export async function activateRuntimeOwnerLaunchAgent(input: {
     );
   await controller.run(launchctlRun(['kickstart', '-k', service]));
 
-  let last: LaunchdServiceState = {
-    state: null,
-    jobState: null,
-    lastExitCode: null,
-    properties: null,
-    program: null,
-    workingDirectory: null,
-    pid: null,
-    plist: null,
-    arguments: [],
-  };
+  let last: LaunchdJobInspection | null = null;
   const expectedProgram = input.bundleExecutable ?? input.executable;
   for (let attempt = 0; attempt < 100; attempt += 1) {
     const observed = await controller.capture(launchctlCapture(['print', service]));
     if (observed.exitCode === 0) {
-      last = parseLaunchdServiceState(observed.stdout);
+      last = parseLaunchctlPrint(observed.stdout);
       const matchesExecutable = input.bundleExecutable
         ? last.program === input.bundleExecutable &&
           last.arguments[0] === input.bundleExecutable &&
@@ -140,7 +122,7 @@ export async function activateRuntimeOwnerLaunchAgent(input: {
   throw new Error(
     `runtime-owner-launchd-activation-failed: expected running ${expectedProgram}` +
       `${input.bundleExecutable ? ` (${input.executable})` : ''}, ` +
-      `observed state=${last.state ?? 'unavailable'} program=${last.program ?? 'unavailable'} ` +
-      `pid=${last.pid ?? 'unavailable'}`,
+      `observed state=${last?.state ?? 'unavailable'} program=${last?.program ?? 'unavailable'} ` +
+      `pid=${last?.pid ?? 'unavailable'}`,
   );
 }

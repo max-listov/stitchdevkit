@@ -23,6 +23,8 @@ export interface RunnerContext {
     componentGraph?: ComponentGraph;
     /** Output sink for repository commands; `console.log` by default. */
     write?: (line: string) => void;
+    /** The root the node's policy and apps profile live under; `/` (or `DEVKIT_NODE_ROOT`) by default. */
+    targetRoot?: string;
   };
 }
 

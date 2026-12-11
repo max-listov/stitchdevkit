@@ -12,8 +12,29 @@ export const DEFAULT_QUICK_RUN_MEMORY_MB = 512;
 /** Default CPU quota (%) when neither CLI nor `node-profile.json` sets one. */
 export const DEFAULT_QUICK_RUN_CPU_PERCENT = 100;
 
-/** Default stop timeout (ms) before systemd force-kills a quick-run unit. */
+/** Minimum graceful stop timeout (ms) accepted for a quick-run service. */
+export const MIN_QUICK_RUN_STOP_TIMEOUT_MS = 1_000;
+
+/** Maximum graceful stop timeout (ms) accepted for a quick-run service (10 minutes). */
+export const MAX_QUICK_RUN_STOP_TIMEOUT_MS = 600_000;
+
+/** Default stop timeout (ms) before systemd or launchd force-kills a quick-run unit. */
 export const DEFAULT_QUICK_RUN_STOP_TIMEOUT_MS = 15_000;
+
+/** Validate a graceful stop timeout (ms) for quick-run services or throw `quick-run-args-invalid`. */
+export function assertQuickRunStopTimeoutMs(value: number): number {
+  if (
+    !Number.isSafeInteger(value) ||
+    value < MIN_QUICK_RUN_STOP_TIMEOUT_MS ||
+    value > MAX_QUICK_RUN_STOP_TIMEOUT_MS
+  ) {
+    throw new QuickRunRefusal(
+      'quick-run-args-invalid',
+      `--stop-timeout-ms must be an integer between ${MIN_QUICK_RUN_STOP_TIMEOUT_MS} and ${MAX_QUICK_RUN_STOP_TIMEOUT_MS}: ${value}`,
+    );
+  }
+  return value;
+}
 
 /** Default restart delay (seconds) before systemd brings a failed quick-run process back. */
 export const DEFAULT_QUICK_RUN_RESTART_SEC = 2;

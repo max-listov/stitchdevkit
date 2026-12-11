@@ -77,7 +77,11 @@ export function createAppsTerminalSession(input: {
     draw: (frame: string) => {
       if (closed) return;
       try {
-        input.write(`\u001b[H\u001b[2J${frame}`);
+        const lines = frame
+          .split('\n')
+          .map((line) => `${line}\u001b[K`)
+          .join('\n');
+        input.write(`\u001b[?2026h\u001b[H${lines}\u001b[J\u001b[?2026l`);
       } catch {
         close();
         input.onClose();

@@ -199,7 +199,10 @@ export {
   type DatabaseMaintenanceUnchangedValidation,
   DatabaseMaintenanceUnchangedValidationSchema,
 } from './deployment/database-maintenance-recovery-contract.ts';
-export type { ProjectRetiredHandoffTarget } from './deployment/project-retired-handoff.ts';
+export {
+  type ProjectRetiredHandoffTarget,
+  sshRetiredHandoffTarget,
+} from './deployment/project-retired-handoff.ts';
 export { recoverDeploymentReservations } from './deployment/reservation-recovery.ts';
 export {
   type ProbeRetiredDeploymentHandoffInput,
@@ -363,6 +366,10 @@ export {
   type NodeSourceEvidenceVerdict,
   verifyNodeSourceEvidence,
 } from './node/observation/source-evidence-verification.ts';
+export {
+  type DeploymentBinding,
+  DeploymentBindingSchema,
+} from './node/policy/deployment-binding-contract.ts';
 export type { NodeIdentityLineagePage } from './node/read/identity-lineage-contract.ts';
 export { NodeIdentityLineagePageSchema } from './node/read/identity-lineage-contract.ts';
 export {
@@ -605,6 +612,11 @@ export {
   ReleaseExplainRouteSchema,
   ReleaseExplainSchema,
 } from './release/project-explain-schema.ts';
+export {
+  type ReadDeploymentBindingOptions,
+  ReleaseNodeBindingRefusal,
+  readDeploymentBinding,
+} from './release/project-node-binding.ts';
 export {
   type AsyncPublicChangelogRule,
   extractChangelogRelativeLinks,

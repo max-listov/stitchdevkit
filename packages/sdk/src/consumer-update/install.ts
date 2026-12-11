@@ -29,6 +29,7 @@ import {
   assertNoUndeclaredSdkImports,
   findUndeclaredSdkImports,
 } from './application-imports.ts';
+import { updateManifestDependencySpec } from './manifest-edit.ts';
 import { assertConsumerPath, consumerPath, fileSpec } from './paths.ts';
 import { consumerVerificationCommand, ignoreLine } from './plan.ts';
 import {
@@ -205,17 +206,20 @@ export async function createConsumerInstallPlan(input: {
     }
     const targetArchive = path.join(vendor, artifact.archive);
     const nextSpec = fileSpec(packageFile, targetArchive);
-    packageContents[packageFile] = `${JSON.stringify(
-      {
-        ...raw,
-        [entry.section]: {
-          ...sections[entry.section],
-          [entry.name]: nextSpec,
-        },
+    const expected = {
+      ...raw,
+      [entry.section]: {
+        ...sections[entry.section],
+        [entry.name]: nextSpec,
       },
-      null,
-      2,
-    )}\n`;
+    };
+    packageContents[packageFile] = updateManifestDependencySpec({
+      text,
+      section: entry.section,
+      name: entry.name,
+      spec: nextSpec,
+      expected,
+    });
     preconditions[packageFile] ??= await fileSha256(packageFile);
     await assertConsumerPath(consumerRoot, targetArchive, 'artifact');
     if (await fileSha256OrNull(targetArchive))

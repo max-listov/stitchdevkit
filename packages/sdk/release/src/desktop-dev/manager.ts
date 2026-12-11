@@ -1,3 +1,4 @@
+import { parseLaunchctlPrint } from 'stitchkit/service-host';
 import { sleepAbortable } from '../../../src/abortable-sleep.ts';
 import {
   ambientEnvironmentWithoutInspector,
@@ -9,13 +10,15 @@ import {
   LAUNCHCTL,
   waitUntilLaunchdReleased,
 } from '../supervisor/launchctl-stage.ts';
-import { parseLaunchdServiceState } from '../supervisor/launchd-service-state.ts';
 import type { DesktopDevLaunchdManager, DesktopDevManager } from './contract.ts';
 import { DesktopDevError } from './errors.ts';
+import { DEV_GROUP_DRAIN_MS } from './process-group.ts';
 
 const MANAGER_TIMEOUT_MS = 120_000;
 const MANAGER_MAX_OUTPUT_BYTES = 4 * 1024 * 1024;
 const LAUNCHCTL_NO_SUCH_SERVICE = 113;
+/** Allow launchd to wait through `DEV_GROUP_DRAIN_MS` plus SIGKILL/exit margin before declaring bootout stuck. */
+const LAUNCHD_BOOTOUT_RELEASE_WAIT_MS = DEV_GROUP_DRAIN_MS + 8_000;
 
 export interface ManagerStatus {
   readonly kind: 'launchd';
@@ -104,7 +107,7 @@ export function createLaunchdManagerDriver(
           `launchctl print ${service} failed (exit ${result.exitCode}): ${result.stderr}`,
         );
       }
-      const pid = parseLaunchdServiceState(result.stdout).pid;
+      const pid = parseLaunchctlPrint(result.stdout).pid;
       return {
         kind: 'launchd',
         online: pid !== null,
@@ -151,6 +154,8 @@ export function createLaunchdManagerDriver(
             sleep,
           },
           service,
+          undefined,
+          LAUNCHD_BOOTOUT_RELEASE_WAIT_MS,
         );
         if (!released) {
           throw new DesktopDevError(

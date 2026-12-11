@@ -13,14 +13,14 @@ export function renderQuickRunHelpText(program = 'devkit process'): string {
     `Usage: ${program} <run|start|list|status|logs|restart|stop|delete|export> [options]`,
     '',
     'Commands (no declaration file required):',
-    '  run [options] [--] <cmd> [args...]   Launch a script or binary as an enabled systemd unit',
+    '  run [options] [--] <cmd> [args...]   Launch a script or binary as a managed systemd/launchd service',
     '  start [options] [--] <cmd> [args...] Same as run',
-    '  list                                 List quick-run systemd units on this node',
+    '  list                                 List quick-run services on this node',
     '  status <name>                        Show live state, PID, memory, and boot enablement',
-    '  logs <name> [-n <N>] [-f]            Read or follow journald logs',
+    '  logs <name> [-n <N>] [-f]            Read or follow service logs (journald on Linux, log file on macOS)',
     '  restart <name>                       Restart an owned quick-run process',
-    '  stop <name>                          Stop an owned quick-run process (keeps unit file)',
-    '  delete <name>                        Stop, disable, remove the unit file, and reload systemd',
+    '  stop <name>                          Stop an owned quick-run process (keeps service definition)',
+    '  delete <name>                        Stop, disable, and remove the quick-run service definition',
     '  export <name> [--out <file>]         Generate a valid devkit.dev.ts for the same process',
     '',
     'Options for run/start (place before <cmd>):',
@@ -36,6 +36,7 @@ export function renderQuickRunHelpText(program = 'devkit process'): string {
     '  --allow-root           Explicitly permit User=root when cwd is root-owned',
     '  --bun-path <path>      Explicit absolute path to bun executable',
     '  --restart <policy>     Restart policy: on-failure (default), always, or no',
+    '  --stop-timeout-ms <ms> Graceful stop timeout before SIGKILL in ms (1000..600000, default: 15000)',
     '  --json                 Emit machine-readable JSON output',
     '',
     'Options for logs / export:',
@@ -55,7 +56,8 @@ export function formatQuickRunStatusLine(entry: QuickRunStatusEntry): string {
       ? ` mem=${Math.round(entry.memoryCurrentBytes / (1024 * 1024))}MiB`
       : '';
   const port = entry.port !== null ? ` port=${entry.port}` : '';
-  return `${entry.name} (${entry.unit}): ${entry.activeState}/${entry.subState} boot=${entry.enabledState}${pid}${mem}${port} limit=${entry.memoryMb}MiB/${entry.cpuPercent}% cwd=${entry.cwd}`;
+  const log = entry.logPath !== undefined ? ` log=${entry.logPath}` : '';
+  return `${entry.name} (${entry.unit}): ${entry.activeState}/${entry.subState} boot=${entry.enabledState}${pid}${mem}${port}${log} limit=${entry.memoryMb}MiB/${entry.cpuPercent}% stop=${entry.stopTimeoutMs}ms cwd=${entry.cwd}`;
 }
 
 export function formatQuickRunStartText(result: StartQuickRunResult): string[] {

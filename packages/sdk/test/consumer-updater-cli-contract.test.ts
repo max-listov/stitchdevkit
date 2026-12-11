@@ -46,8 +46,53 @@ test('updater uses one public typed CLI grammar for positional, equals and boole
     parseConsumerUpdaterCli(['consumer', '--install', 'ownership.json']).installFile,
   ).toBe(path.resolve('ownership.json'));
   expect(
+    parseConsumerUpdaterCli(['consumer', '--install=ownership.json']).installFile,
+  ).toBe(path.resolve('ownership.json'));
+  expect(
     parseConsumerUpdaterCli(['consumer', '--owner-launch', 'token', '--json']),
   ).toMatchObject({ ownerLaunch: 'token', json: true });
+});
+
+test('bare --install without a declaration file is refused with an actionable hint instead of a bare requires-a-value error', () => {
+  for (const argv of [
+    ['.', '--install'],
+    ['--install'],
+    ['.', '--install='],
+    ['.', '--install', '--dry-run'],
+    ['.', '--install', '--json'],
+    ['--install', '--json', '.'],
+    ['--install', '--dry-run', '.'],
+  ]) {
+    try {
+      parseConsumerUpdaterCli(argv);
+      throw new Error(`bare --install was accepted: ${argv.join(' ')}`);
+    } catch (error) {
+      expect(error).toBeInstanceOf(Error);
+      if (!(error instanceof Error)) return;
+      expect(error.message).toBe(CONSUMER_UPDATER_USAGE);
+      const cause = String(error.cause);
+      expect(cause).toContain('--install <declaration.json>');
+      expect(cause).toContain('without --install');
+    }
+  }
+  /* Negative controls: value-taking updater or framework options missing their value before --install blame that option. */
+  const missingValueCases: ReadonlyArray<readonly [readonly string[], string]> = [
+    [['.', '--tag', '--install'], '--tag requires a value'],
+    [['--output-dir', '--install'], '--output-dir requires a value'],
+    [['--wait-timeout', '--install'], '--wait-timeout requires a value'],
+    [['--view', '--install'], '--view'],
+  ];
+  for (const [argv, expectedCause] of missingValueCases) {
+    try {
+      parseConsumerUpdaterCli([...argv]);
+      throw new Error(`missing option value was accepted: ${argv.join(' ')}`);
+    } catch (error) {
+      expect(error).toBeInstanceOf(Error);
+      if (!(error instanceof Error)) return;
+      expect(String(error.cause)).toContain(expectedCause);
+      expect(String(error.cause)).not.toContain('--install <declaration.json>');
+    }
+  }
 });
 
 test('updater refuses ambiguous/missing flags and owner options before runtime work', () => {

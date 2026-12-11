@@ -38,7 +38,7 @@ export function launchctlCapture(
 const LAUNCHCTL_NO_SUCH_SERVICE = 113;
 
 /**
- * Waits until launchd no longer holds a job that was booted out, for at most five seconds.
+ * Waits until launchd no longer holds a job that was booted out, up to `waitMs` (default 5 s).
  *
  * `bootout` returns before the job is gone, and a `bootstrap` of the same label meanwhile is
  * refused. Released is one answer only: the domain says it holds no such service. A `print` that
@@ -48,13 +48,16 @@ export async function waitUntilLaunchdReleased(
   controller: { capture: StageCapture; sleep?(milliseconds: number): Promise<void> },
   service: string,
   bounds?: LaunchctlBounds,
+  waitMs = 5_000,
 ): Promise<boolean> {
-  for (let attempt = 0; attempt < 100; attempt += 1) {
+  const pollIntervalMs = 50;
+  const maxAttempts = Math.max(1, Math.ceil(waitMs / pollIntervalMs));
+  for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
     const observed = await controller.capture(
       launchctlCapture(['print', service], bounds),
     );
     if (observed.exitCode === LAUNCHCTL_NO_SUCH_SERVICE) return true;
-    if (attempt < 99) await (controller.sleep ?? Bun.sleep)(50);
+    if (attempt < maxAttempts - 1) await (controller.sleep ?? Bun.sleep)(pollIntervalMs);
   }
   return false;
 }

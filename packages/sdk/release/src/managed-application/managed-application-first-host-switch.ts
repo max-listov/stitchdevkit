@@ -4,6 +4,7 @@ import {
   observeNodeTrafficSwitch,
   trafficSwitchInstallAction,
 } from '../traffic-switch/node-answer.ts';
+import { trafficSwitchNodeLayout } from '../traffic-switch/node-layout.ts';
 import type { ManagedApplicationRelease } from './managed-application-release.ts';
 
 /** One readiness check, in the shape the first-host report carries. */
@@ -23,6 +24,7 @@ export interface FirstHostTrafficSwitchCheck {
 export async function trafficSwitchCheck(
   release: ManagedApplicationRelease,
   observe: () => Promise<NodeTrafficSwitchAnswer> = observeNodeTrafficSwitch,
+  targetRoot?: string,
 ): Promise<FirstHostTrafficSwitchCheck | null> {
   if (
     !release.project.processSupervisor.routeUpstreams ||
@@ -54,7 +56,9 @@ export async function trafficSwitchCheck(
         status: 'missing',
         detail:
           'A zero-downtime release moves the routes through the node traffic switch, and this node declares none',
-        remediation: trafficSwitchInstallAction(),
+        remediation: trafficSwitchInstallAction(
+          targetRoot === undefined ? undefined : trafficSwitchNodeLayout({ targetRoot }),
+        ),
       }
     : {
         id,

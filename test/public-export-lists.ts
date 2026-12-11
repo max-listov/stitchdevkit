@@ -316,10 +316,13 @@ export const CORE_SUBPATHS: PublicList = {
   './program-stitchkit': null,
   './darwin-native-packaging': null,
   './vendored-archives': null,
+  './dev-sdk':
+    'reusable local dev-SDK tarball cache, status, and reversible consumer use/restore primitive for SDK repositories',
   './batch-land': null,
   './app': null,
   './cli': null,
   './runtime': null,
+  './node': null,
   './release': null,
   './quality': null,
 };

@@ -1,3 +1,4 @@
+import { parseLaunchctlPrint } from 'stitchkit/service-host';
 import { z } from 'zod';
 import {
   ambientEnvironmentWith,
@@ -6,10 +7,7 @@ import {
 } from '../../../../src/index.ts';
 import type { RuntimeTarget } from '../../contract/runtime-owner.ts';
 import { LAUNCHCTL } from '../../supervisor/launchctl-stage.ts';
-import {
-  parseLaunchdDomainServices,
-  parseLaunchdServiceState,
-} from '../../supervisor/launchd-service-state.ts';
+import { parseLaunchdDomainServices } from '../../supervisor/launchd-service-state.ts';
 import { hostOutputText, RUNTIME_HOST_OUTPUT_MAX_BYTES } from '../logs/host-output.ts';
 import type {
   ObservedTargetListing,
@@ -200,7 +198,7 @@ export function createLaunchdRuntimeAdapter(input: {
       const platform = launchdJobPlatform(hostOutputText(printed, 'stdout'));
       if (platform) return { platform };
       const program = launchdJobProgram(hostOutputText(printed, 'stdout'));
-      const state = parseLaunchdServiceState(hostOutputText(printed, 'stdout'));
+      const state = parseLaunchctlPrint(hostOutputText(printed, 'stdout'));
       const thirdParty =
         program && input.thirdParty ? await input.thirdParty(program, signal) : null;
       return {

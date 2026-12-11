@@ -1,5 +1,8 @@
 import path from 'node:path';
-import { scalarProperty } from '../foreign-text/systemctl.ts';
+import {
+  parseSystemdRealtimeTimestamp,
+  scalarProperty,
+} from '../foreign-text/systemctl.ts';
 import { readScheduledRuns } from '../supervisor/systemd-schedule-units.ts';
 import type { HostAppRow, HostAppSchedule } from './contract.ts';
 import type {
@@ -8,7 +11,7 @@ import type {
   HostAppsTimerObservation,
 } from './driver-contract.ts';
 import type { HostAppsReadOptions } from './read-options.ts';
-import { nullableInteger, systemdDurationUsec } from './systemd-observation.ts';
+import { systemdDurationUsec } from './systemd-observation.ts';
 
 /**
  * The row of a scheduled role. Its service is a `oneshot` that is `inactive` between runs, which
@@ -25,8 +28,9 @@ export const TIMER_OBSERVATION_PROPERTIES = [
 ];
 
 /**
- * A timer as `systemctl show --timestamp=unix` reports it. An answer without its load or active
- * state says nothing of the timer, so it is refused: the row reads observer-unknown, not stopped.
+ * A timer as `systemctl show --timestamp=utc` (or `--timestamp=unix`) reports it. An answer
+ * without its load or active state says nothing of the timer, so it is refused: the row reads
+ * observer-unknown, not stopped.
  */
 export function timerObservation(
   timer: string,
@@ -35,10 +39,9 @@ export function timerObservation(
   const observed = scalarProperty(fields, 'Id');
   if (observed && observed !== timer)
     throw new Error('systemd returned a different timer');
-  const realtime = /^@(\d+)$/.exec(
-    scalarProperty(fields, 'NextElapseUSecRealtime') ?? '',
+  const realtime = parseSystemdRealtimeTimestamp(
+    scalarProperty(fields, 'NextElapseUSecRealtime'),
   );
-  const seconds = nullableInteger(realtime?.[1]);
   const monotonic = systemdDurationUsec(
     scalarProperty(fields, 'NextElapseUSecMonotonic'),
   );
@@ -50,8 +53,7 @@ export function timerObservation(
     timer,
     loadState,
     activeState,
-    nextElapseRealtimeUsec:
-      seconds === null || seconds === 0 ? null : seconds * 1_000_000,
+    nextElapseRealtimeUsec: realtime?.epochUsec ?? null,
     nextElapseMonotonicUsec: monotonic === null || monotonic === 0 ? null : monotonic,
   };
 }

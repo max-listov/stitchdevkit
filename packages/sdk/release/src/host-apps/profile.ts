@@ -242,6 +242,8 @@ export type HostAppsProfile = z.infer<typeof HostAppsProfileSchema>;
 const REMOVED_PROFILE_KEYS: Readonly<Record<string, string>> = {
   observationEpochs:
     'removed in 0.201.0 with the observation-epochs subsystem (see docs/architecture/epochs.md)',
+  adapters: 'removed in 0.310.0 when PM2 supervisor support was retired',
+  pm2Command: 'removed in 0.310.0 when PM2 supervisor support was retired',
 };
 
 /** The refusal text for an installed profile this suite cannot read. */

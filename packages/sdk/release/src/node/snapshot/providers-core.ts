@@ -436,12 +436,36 @@ export async function buildAppsSection(
           metricEvidence: {
             cpuUsageNSec:
               cpuExact === null
-                ? { status: 'unavailable', reason: 'cgroup-cpu-not-set' }
-                : { status: 'available', reason: 'systemd-cgroup' },
+                ? {
+                    status: 'unavailable',
+                    reason:
+                      row.metricEvidence.cpuUsageNSec.source === 'launchd-ps'
+                        ? 'launchd-ps-unavailable'
+                        : 'cgroup-cpu-not-set',
+                  }
+                : {
+                    status: 'available',
+                    reason:
+                      row.metricEvidence.cpuUsageNSec.source === 'launchd-ps'
+                        ? 'launchd-ps'
+                        : 'systemd-cgroup',
+                  },
             memoryCurrentBytes:
               memCurrent === null
-                ? { status: 'unavailable', reason: 'cgroup-memory-not-set' }
-                : { status: 'available', reason: 'systemd-cgroup' },
+                ? {
+                    status: 'unavailable',
+                    reason:
+                      row.metricEvidence.memoryCurrentBytes.source === 'launchd-ps'
+                        ? 'launchd-ps-unavailable'
+                        : 'cgroup-memory-not-set',
+                  }
+                : {
+                    status: 'available',
+                    reason:
+                      row.metricEvidence.memoryCurrentBytes.source === 'launchd-ps'
+                        ? 'launchd-ps'
+                        : 'systemd-cgroup',
+                  },
             ioReadBytes:
               ioRead === null
                 ? { status: 'unavailable', reason: 'cgroup-io-accounting-unavailable' }

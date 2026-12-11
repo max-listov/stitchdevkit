@@ -1,6 +1,6 @@
 {
   "name": "stitchdevkit-workspace",
-  "version": "0.311.0",
+  "version": "0.312.0",
   "private": true,
   "type": "module",
   "packageManager": "bun@1.4.5",
@@ -32,6 +32,7 @@
     "dev:restore": "bun scripts/dev-delivery.ts restore",
     "dev:status": "bun scripts/dev-delivery.ts status",
     "preview:node": "bun scripts/node-console-preview.ts",
+    "apps:dev": "bun scripts/apps-dev-watch.ts",
     "docs:check": "bun scripts/docs-gate.ts",
     "release:readiness": "bun scripts/release-readiness.ts",
     "publication:readiness": "bun scripts/publication-readiness-audit.ts",
@@ -67,14 +68,14 @@
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "stitchdevkit": "workspace:*",
-    "stitchkit": "0.140.0",
+    "stitchkit": "0.142.2",
     "typescript": "7.0.2"
   },
   "dependencies": {
     "zod": "^4.6.7"
   },
   "overrides": {
-    "stitchkit": "0.140.0"
+    "stitchkit": "0.142.2"
   },
   "releaseUnits": [
     {

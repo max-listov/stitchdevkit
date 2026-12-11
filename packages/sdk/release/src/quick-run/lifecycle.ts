@@ -21,12 +21,20 @@ import {
 } from '../supervisor/unit-hidden-paths.ts';
 import {
   assertQuickRunName,
+  assertQuickRunStopTimeoutMs,
+  DEFAULT_QUICK_RUN_STOP_TIMEOUT_MS,
   deriveQuickRunName,
   normalizeQuickRunCommand,
   QuickRunRefusal,
   type QuickRunRestartPolicy,
   quickRunUnitName,
 } from './contract.ts';
+import {
+  deleteQuickRunLaunchd,
+  restartQuickRunLaunchd,
+  startQuickRunLaunchd,
+  stopQuickRunLaunchd,
+} from './launchd.ts';
 import { resolveQuickRunDefaults } from './node-defaults.ts';
 import {
   buildQuickRunStatusEntry,
@@ -37,8 +45,8 @@ import {
 } from './observe.ts';
 import { verifyQuickRunOwnership } from './ownership.ts';
 import {
-  assertQuickRunLinuxHost,
   assertQuickRunRootForSystemUnitDir,
+  assertQuickRunSupportedHost,
   resolveQuickRunCwd,
   verifyQuickRunCwdAccess,
   verifyQuickRunEnvFile,
@@ -62,6 +70,7 @@ export interface StartQuickRunInput {
   allowRoot?: boolean;
   bunPath?: string;
   restart?: QuickRunRestartPolicy;
+  stopTimeoutMs?: number;
   driver?: DevStandHostDriver;
 }
 
@@ -101,11 +110,17 @@ export interface DeleteQuickRunResult {
 async function resetFailedAndRestartUnit(
   driver: DevStandHostDriver,
   unit: string,
+  stopTimeoutMs?: number,
 ): Promise<void> {
   // tolerates: reset-failed exits non-zero when the unit is not currently in failed state.
   await driver.runSystemctl(['reset-failed', '--', unit]).catch(() => undefined);
+  const timeoutMs =
+    stopTimeoutMs !== undefined ? Math.max(30_000, stopTimeoutMs + 15_000) : undefined;
   requireQuickRunSystemctlZero(
-    await driver.runSystemctl(['restart', '--', unit]),
+    await driver.runSystemctl(
+      ['restart', '--', unit],
+      timeoutMs !== undefined ? { timeoutMs } : undefined,
+    ),
     `systemctl restart ${unit}`,
   );
 }
@@ -118,7 +133,7 @@ export async function startQuickRun(
   input: StartQuickRunInput,
 ): Promise<StartQuickRunResult> {
   const driver = input.driver ?? createDefaultDevStandHostDriver();
-  assertQuickRunLinuxHost(driver, 'run');
+  assertQuickRunSupportedHost(driver, 'run');
   assertQuickRunRootForSystemUnitDir(driver, 'run');
 
   const normalized = normalizeQuickRunCommand(input.command);
@@ -167,6 +182,30 @@ export async function startQuickRun(
         })
       : null;
 
+  const stopTimeoutMs =
+    input.stopTimeoutMs !== undefined
+      ? assertQuickRunStopTimeoutMs(input.stopTimeoutMs)
+      : DEFAULT_QUICK_RUN_STOP_TIMEOUT_MS;
+
+  if (driver.platform === 'darwin') {
+    return await startQuickRunLaunchd({
+      driver,
+      name,
+      cwd: canonicalCwd,
+      declaredExecutable: normalized.executable,
+      resolvedExecutable,
+      args: normalized.args,
+      identity: defaults.identity,
+      env: input.env ?? {},
+      envFile: canonicalEnvFile,
+      port: input.port ?? null,
+      memoryMb: defaults.memoryMb,
+      cpuPercent: defaults.cpuPercent,
+      restart: input.restart ?? 'on-failure',
+      stopTimeoutMs,
+    });
+  }
+
   const rendered = renderQuickRunUnit({
     name,
     cwd: canonicalCwd,
@@ -181,6 +220,7 @@ export async function startQuickRun(
     memoryMb: defaults.memoryMb,
     cpuPercent: defaults.cpuPercent,
     restart: input.restart ?? 'on-failure',
+    stopTimeoutMs,
   });
 
   const unitPath = path.join(driver.systemdUnitDir, unit);
@@ -254,7 +294,7 @@ export async function startQuickRun(
       await driver.runSystemctl(['enable', '--', unit]),
       `systemctl enable ${unit}`,
     );
-    await resetFailedAndRestartUnit(driver, unit);
+    await resetFailedAndRestartUnit(driver, unit, stopTimeoutMs);
   } else if (!wasActive) {
     if (beforeStart?.activeState === 'failed') {
       // tolerates: reset-failed clears a spent start limit before enabling and starting.
@@ -277,7 +317,7 @@ export async function startQuickRun(
   ]);
   const owned = await loadOwnedQuickRunUnit({
     name,
-    systemdUnitDir: driver.systemdUnitDir,
+    driver,
   });
   return {
     action,
@@ -294,21 +334,24 @@ export async function startQuickRun(
   };
 }
 
-/** Restart an owned quick-run systemd unit, clearing any failed start-limit first. */
+/** Restart an owned quick-run service, clearing any failed systemd start-limit first. */
 export async function restartQuickRun(input: {
   name: string;
   driver?: DevStandHostDriver;
 }): Promise<RestartQuickRunResult> {
   const driver = input.driver ?? createDefaultDevStandHostDriver();
-  assertQuickRunLinuxHost(driver, 'restart');
+  assertQuickRunSupportedHost(driver, 'restart');
   assertQuickRunRootForSystemUnitDir(driver, 'restart');
   const owned = await loadOwnedQuickRunUnit({
     name: input.name,
-    systemdUnitDir: driver.systemdUnitDir,
+    driver,
   });
+  if (driver.platform === 'darwin') {
+    return await restartQuickRunLaunchd(driver, owned);
+  }
   const live = (await driver.showUnits([owned.unit])).get(owned.unit);
   if (isSystemdUnitActive(live)) {
-    await resetFailedAndRestartUnit(driver, owned.unit);
+    await resetFailedAndRestartUnit(driver, owned.unit, owned.ownership.stopTimeoutMs);
   } else {
     const systemctl = async (args: readonly string[]) => {
       const outcome = await driver.runSystemctl(args);
@@ -347,23 +390,29 @@ export async function restartQuickRun(input: {
   };
 }
 
-/** Stop an owned quick-run systemd unit while keeping its unit file on disk. */
+/** Stop an owned quick-run service while keeping its unit/plist file on disk. */
 export async function stopQuickRun(input: {
   name: string;
   driver?: DevStandHostDriver;
 }): Promise<StopQuickRunResult> {
   const driver = input.driver ?? createDefaultDevStandHostDriver();
-  assertQuickRunLinuxHost(driver, 'stop');
+  assertQuickRunSupportedHost(driver, 'stop');
   assertQuickRunRootForSystemUnitDir(driver, 'stop');
   const owned = await loadOwnedQuickRunUnit({
     name: input.name,
-    systemdUnitDir: driver.systemdUnitDir,
+    driver,
   });
+  if (driver.platform === 'darwin') {
+    return await stopQuickRunLaunchd(driver, owned);
+  }
   const live = (await driver.showUnits([owned.unit])).get(owned.unit);
   const wasActive = isSystemdUnitActive(live);
   if (wasActive) {
+    const stopCommandTimeoutMs = Math.max(30_000, owned.ownership.stopTimeoutMs + 15_000);
     requireQuickRunSystemctlZero(
-      await driver.runSystemctl(['stop', '--', owned.unit]),
+      await driver.runSystemctl(['stop', '--', owned.unit], {
+        timeoutMs: stopCommandTimeoutMs,
+      }),
       `systemctl stop ${owned.unit}`,
     );
   }
@@ -384,23 +433,29 @@ export async function stopQuickRun(input: {
   };
 }
 
-/** Stop, disable, unlink, and reload systemd for an owned quick-run unit. */
+/** Stop, disable/bootout, and unlink an owned quick-run service definition. */
 export async function deleteQuickRun(input: {
   name: string;
   driver?: DevStandHostDriver;
 }): Promise<DeleteQuickRunResult> {
   const driver = input.driver ?? createDefaultDevStandHostDriver();
-  assertQuickRunLinuxHost(driver, 'delete');
+  assertQuickRunSupportedHost(driver, 'delete');
   assertQuickRunRootForSystemUnitDir(driver, 'delete');
   const owned = await loadOwnedQuickRunUnit({
     name: input.name,
-    systemdUnitDir: driver.systemdUnitDir,
+    driver,
   });
+  if (driver.platform === 'darwin') {
+    return await deleteQuickRunLaunchd(driver, owned);
+  }
   const live = (await driver.showUnits([owned.unit])).get(owned.unit);
   const wasActive = isSystemdUnitActive(live);
   if (wasActive) {
+    const stopCommandTimeoutMs = Math.max(30_000, owned.ownership.stopTimeoutMs + 15_000);
     requireQuickRunSystemctlZero(
-      await driver.runSystemctl(['stop', '--', owned.unit]),
+      await driver.runSystemctl(['stop', '--', owned.unit], {
+        timeoutMs: stopCommandTimeoutMs,
+      }),
       `systemctl stop ${owned.unit}`,
     );
   }

@@ -9,7 +9,10 @@ import {
   STAGE_QUERY_TIMEOUT_MS,
   type StageCapture,
 } from '../engine/command.ts';
-import { journalCursorOf } from '../foreign-text/journalctl.ts';
+import {
+  isJournalctlEmptyNamespaceExit,
+  journalCursorOf,
+} from '../foreign-text/journalctl.ts';
 import {
   parseProperties,
   parsePropertyRecords,
@@ -17,6 +20,11 @@ import {
 } from '../foreign-text/systemctl.ts';
 import { verifyInstalledNodeRuntimeLauncher } from '../runtime/node-runtime-store.ts';
 import type { HostAppsDriver, HostAppsSystemdObservation } from './driver-contract.ts';
+import {
+  formatJournalctlSinceUtc,
+  parseJournalJsonOutput,
+  parseLogSinceInstant,
+} from './log-query.ts';
 import { TIMER_OBSERVATION_PROPERTIES, timerObservation } from './scheduled-row.ts';
 import {
   nullableInteger,
@@ -43,6 +51,112 @@ async function verifyBootLauncher(input: {
     .catch(() => false);
 }
 
+async function readSystemdJournal(
+  capture: StageCapture,
+  unit: string,
+  lines: number,
+  cursor?: string,
+  namespace?: string,
+  options: Parameters<HostAppsDriver['journal']>[4] = {},
+): ReturnType<HostAppsDriver['journal']> {
+  const sinceInstant =
+    options.since !== undefined ? parseLogSinceInstant(options.since) : null;
+  if (options.since !== undefined && sinceInstant === null) {
+    return { status: 'unavailable' };
+  }
+  const match =
+    options.match !== undefined && options.match.length > 0 ? options.match : undefined;
+  const sinceMs = sinceInstant !== null ? sinceInstant.getTime() : undefined;
+  const hasPostFilter =
+    match !== undefined || (cursor !== undefined && sinceMs !== undefined);
+  const scanLines = hasPostFilter ? Math.max(lines, 5_000) : Math.max(1, lines);
+  const readOptions = {
+    ...(options.signal !== undefined ? { signal: options.signal } : {}),
+    ...(options.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {}),
+  };
+  const result = await capture({
+    command: 'journalctl',
+    args: [
+      ...(namespace ? [`--namespace=${namespace}`] : []),
+      '--unit',
+      unit,
+      '--no-pager',
+      '--output=json',
+      '--output-fields=MESSAGE',
+      '--show-cursor',
+      ...(!cursor && sinceInstant !== null
+        ? ['--since', formatJournalctlSinceUtc(sinceInstant)]
+        : []),
+      '--lines',
+      String(scanLines),
+      ...(cursor ? ['--after-cursor', cursor] : []),
+    ],
+    cwd: '/',
+    pathPolicy: 'bounded-system',
+    ...readOptions,
+    descendants: 'terminate-after-leader',
+    timeoutMs: STAGE_QUERY_TIMEOUT_MS,
+    output: {
+      capture: { maxBytes: 8 * STAGE_OUTPUT_MAX_BYTES, trim: false },
+      exit: 'judge',
+    },
+  });
+  if (result.exitCode !== 0) {
+    if (namespace && isJournalctlEmptyNamespaceExit(result)) {
+      return { status: 'ok', lines: [], entries: [], cursor: cursor ?? null };
+    }
+    return cursor ? { status: 'gap' } : { status: 'unavailable' };
+  }
+  const parsed = parseJournalJsonOutput(result.stdout);
+  const filtered = hasPostFilter
+    ? parsed.entries.filter((entry) => {
+        if (match !== undefined && !entry.line.includes(match)) return false;
+        if (sinceMs !== undefined && entry.ts !== null) {
+          const entryMs = Date.parse(entry.ts);
+          if (!Number.isNaN(entryMs) && entryMs < sinceMs) return false;
+        }
+        return true;
+      })
+    : parsed.entries;
+  const selected = cursor ? filtered.slice(0, lines) : filtered.slice(-lines);
+  let nextCursor: string | null =
+    cursor && filtered.length > lines
+      ? (selected.at(-1)?.cursor ?? parsed.tailCursor ?? cursor)
+      : (parsed.tailCursor ?? cursor ?? null);
+  if (nextCursor === null && sinceInstant !== null && !cursor) {
+    const anchor = await capture({
+      command: 'journalctl',
+      args: [
+        ...(namespace ? [`--namespace=${namespace}`] : []),
+        '--unit',
+        unit,
+        '--no-pager',
+        '--show-cursor',
+        '--lines',
+        '0',
+      ],
+      cwd: '/',
+      pathPolicy: 'bounded-system',
+      ...readOptions,
+      descendants: 'terminate-after-leader',
+      timeoutMs: STAGE_QUERY_TIMEOUT_MS,
+      output: { capture: { maxBytes: STAGE_OUTPUT_MAX_BYTES }, exit: 'judge' },
+    });
+    if (anchor.exitCode === 0) {
+      const anchorLine = anchor.stdout
+        .split('\n')
+        .findLast((line) => journalCursorOf(line) !== null);
+      nextCursor = anchorLine === undefined ? null : journalCursorOf(anchorLine);
+    }
+  }
+  return {
+    status: 'ok',
+    lines: selected.map((entry) => entry.line),
+    entries: selected.map(({ ts, line }) => ({ ts, line })),
+    cursor: nextCursor,
+  };
+}
+
 export function createDefaultHostAppsDriver(
   input: { capture?: StageCapture } = {},
 ): HostAppsDriver {
@@ -51,12 +165,12 @@ export function createDefaultHostAppsDriver(
     async observeTimer(timer, options = {}) {
       const result = await capture({
         command: 'systemctl',
-        /* `unix`: a realtime instant as `@<seconds>`, not in the node's locale and zone. */
+        /* `utc`: supported from systemd 240+ (unlike `unix`, added in 252) and unambiguous across host zones. */
         args: [
           'show',
           timer,
           '--no-pager',
-          '--timestamp=unix',
+          '--timestamp=utc',
           ...TIMER_OBSERVATION_PROPERTIES.map((name) => `--property=${name}`),
         ],
         cwd: '/',
@@ -77,7 +191,7 @@ export function createDefaultHostAppsDriver(
           'show',
           unit,
           '--no-pager',
-          '--timestamp=unix',
+          '--timestamp=utc',
           ...SYSTEMD_OBSERVATION_PROPERTIES.map((name) => `--property=${name}`),
         ],
         cwd: '/',
@@ -100,7 +214,7 @@ export function createDefaultHostAppsDriver(
           'show',
           ...requested,
           '--no-pager',
-          '--timestamp=unix',
+          '--timestamp=utc',
           ...SYSTEMD_OBSERVATION_PROPERTIES.map((name) => `--property=${name}`),
         ],
         cwd: '/',
@@ -140,39 +254,7 @@ export function createDefaultHostAppsDriver(
         throw new Error('systemd restart failed', { cause: result });
     },
     async journal(unit, lines, cursor, namespace, options = {}) {
-      const result = await capture({
-        command: 'journalctl',
-        args: [
-          ...(namespace ? [`--namespace=${namespace}`] : []),
-          '--unit',
-          unit,
-          '--no-pager',
-          '--output=short-iso',
-          '--show-cursor',
-          '--lines',
-          String(lines),
-          ...(cursor ? ['--after-cursor', cursor] : []),
-        ],
-        cwd: '/',
-        pathPolicy: 'bounded-system',
-        ...options,
-        descendants: 'terminate-after-leader',
-        timeoutMs: STAGE_QUERY_TIMEOUT_MS,
-        output: { capture: { maxBytes: STAGE_OUTPUT_MAX_BYTES }, exit: 'judge' },
-      });
-      if (result.exitCode !== 0) {
-        return cursor ? { status: 'gap' } : { status: 'unavailable' };
-      }
-      const values = result.stdout.split('\n').filter(Boolean);
-      const cursorLine = values.findLast((line) => journalCursorOf(line) !== null);
-      const nextCursor =
-        (cursorLine === undefined ? null : journalCursorOf(cursorLine)) ?? cursor;
-      if (!nextCursor) return { status: 'unavailable' };
-      return {
-        status: 'ok',
-        lines: values.filter((line) => journalCursorOf(line) === null),
-        cursor: nextCursor,
-      };
+      return readSystemdJournal(capture, unit, lines, cursor, namespace, options);
     },
     async proveBoot(input) {
       const result = await capture({

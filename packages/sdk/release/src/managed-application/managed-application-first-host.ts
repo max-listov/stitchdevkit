@@ -17,6 +17,7 @@ import {
   type NodeTrafficSwitchAnswer,
   observeNodeTrafficSwitch,
 } from '../traffic-switch/node-answer.ts';
+import { trafficSwitchNodeLayout } from '../traffic-switch/node-layout.ts';
 import { prepareManagedApplicationFirstHost } from './managed-application-first-host-prepare.ts';
 import { trafficSwitchCheck } from './managed-application-first-host-switch.ts';
 import type { BoundManagedApplicationRelease } from './managed-application-release.ts';
@@ -139,14 +140,17 @@ async function productReleaseRegistryObserver(
     : state;
 }
 
-function defaultDriver(): ManagedApplicationFirstHostDriver {
+function defaultDriver(targetRoot?: string): ManagedApplicationFirstHostDriver {
   return {
     observePath,
     executable,
     bareRepository,
     gitVersion: () => readGitVersionOutput(),
     productReleaseRegistry: productReleaseRegistryObserver,
-    trafficSwitch: () => observeNodeTrafficSwitch(),
+    trafficSwitch: () =>
+      observeNodeTrafficSwitch(
+        targetRoot === undefined ? undefined : trafficSwitchNodeLayout({ targetRoot }),
+      ),
   };
 }
 
@@ -338,9 +342,10 @@ async function productRegistryCheck(
 export async function inspectManagedApplicationFirstHost(input: {
   release: BoundManagedApplicationRelease;
   driver?: ManagedApplicationFirstHostDriver;
+  targetRoot?: string;
   now?: () => Date;
 }): Promise<ManagedApplicationFirstHostReadiness> {
-  const driver = input.driver ?? defaultDriver();
+  const driver = input.driver ?? defaultDriver(input.targetRoot);
   const project = input.release.project;
   const stateRoot = path.join(releaseRuntimeRoot(project), 'state');
   const [environment, repository, runtimeRoot, state, executables, gitVersion] =
@@ -384,6 +389,7 @@ export async function inspectManagedApplicationFirstHost(input: {
   const trafficSwitch = await trafficSwitchCheck(
     input.release,
     driver.trafficSwitch ?? (async () => ({ status: 'undeclared' })),
+    input.targetRoot,
   );
   const checks = [
     pathCheck({
@@ -435,6 +441,7 @@ export async function runManagedApplicationFirstHostCommand(input: {
   release: BoundManagedApplicationRelease;
   args?: string[];
   driver?: ManagedApplicationFirstHostDriver;
+  targetRoot?: string;
   now?: () => Date;
   write?: (line: string) => void;
 }): Promise<ManagedApplicationFirstHostReadiness> {

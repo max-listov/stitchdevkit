@@ -1,5 +1,46 @@
 # Changelog
 
+## 0.312.0 — 2026-12-11
+
+Adds native macOS launchd supervision for quick-run and DEV stands, multi-node apps TUI with release analytics, dev-sdk primitives and upgrade fixes.
+
+### Added
+
+- Add native macOS `launchd` supervision and observation for `devkit process`, `devkit dev` and `devkit apps` ([quick-run.md](../../docs/architecture/quick-run.md), [dev-stands.md](../../docs/architecture/dev-stands.md)).
+  - Manages rootless `0o600` LaunchAgent plists under `~/Library/LaunchAgents/` (`gui/<uid>` with `user/<uid>` fallback), XML-safe Base64 ownership markers, reverse dependency stop waves, `lsof` listening-port scans, `ps`-based process telemetry, `~/.cargo/bin` in the default macOS `PATH` when present, and `node-snapshot/v1` / `host-apps-snapshot/v3` discovery.
+  - Handles macOS transitional `launchd` startup states (`xpcproxy`, `spawn scheduled`, `spawning`) and `runs`-tracked post-`bootstrap`/`kickstart -k` settlement across `devkit dev up`/`restart` and `devkit process run`/`restart` while failing fast on real crashes.
+- Add multi-node switching, configurable overlay mode, live domains and release analytics to the `devkit apps` TUI ([CONSUMER_BREAKING_CHANGES.md](./CONSUMER_BREAKING_CHANGES.md)).
+  - Adds peer discovery from deployment bindings via `targetSsh`, single-node switching (`n`/`N`), persisted overlay defaults (`m`/`d` → `~/.config/stitchdevkit/apps-console.json`), nginx and route `Domains`, last release transitions (`prev → curr`), and the `2 Releases` tab (`R`, `g`, `[`/`]`) with duration sparklines, `last 5 vs prior 5` trends and stage breakdown bars.
+  - Hides completed `oneshot` jobs by default (`o` toggle), clears `failed` units on `s` stop via `reset-failed`, surfaces group incidents, moves Inspector toggle to `i`, and adds confirmed ownership-verified deletion (`d`/`Delete`) for local DEV stands and `quick-run` units.
+- Add the reusable `stitchdevkit/dev-sdk` subpath and universal local dev-SDK release guard ([CONSUMER_BREAKING_CHANGES.md](./CONSUMER_BREAKING_CHANGES.md), [dev-delivery.md](../../docs/architecture/dev-delivery.md)).
+  - Exports content-addressed private `~/.cache/<product>/dev-sdk/` store, manifest, rotation, status, clear and atomic reversible consumer `use`/`restore` primitives (`publishDevSdk`, `inspectDevSdkStatus`, `clearDevSdk`, `useDevSdkInConsumer`, `restoreDevSdkInConsumer`).
+  - Broadens `assertNoConsumerDevDeliveryForRelease` across root, workspace and `overrides` manifest sections to refuse absolute `file:` paths, `file:~/`, `dev-sdk/` paths, `-dev.s<12hex>.tgz` tarballs and `.devkit/dev-sdk-restore-*.json` backups while keeping relative vendored release archives and non-release verification allowed.
+- Export `readDeploymentBinding`, `DeploymentBindingSchema`, `ReleaseNodeBindingRefusal` and `sshRetiredHandoffTarget` from `stitchdevkit/release` and resolve bound deployment targets automatically inside `executeReleaseGates`.
+- Add the typed `stitchdevkit/node` SDK facade and extend `devkit apps logs`, `devkit dev logs` and `node-target-log-read` for `dev-stand` and `quick-run` targets ([CONSUMER_BREAKING_CHANGES.md](./CONSUMER_BREAKING_CHANGES.md), [README.md](./release/README.md)).
+  - Exports `readNodeApps`, `readNodeTargetLogs`, `readLocalNodeApps` and `readLocalTargetLogs` on `stitchdevkit/node` (plus zero-StitchKit `readNodeAppsFromClient` / `readNodeTargetLogsFromClient` on `stitchdevkit/release/read-only`) over Linux Unix sockets, macOS `launchd` and StitchWire with explicit typed failure statuses and zero CLI/`systemctl`/`journalctl`/`ssh` spawning.
+  - Resolves `dev-stand` and `quick-run` selectors (full 4-part selector, `alias/process`, unique alias and unit) across `devkit apps logs` and `node-target-log-read` on Linux and macOS, adding `--since <iso|duration>`, literal `--match <text>`, `-n` alias and syslog-header-free structured `entries` (`ts`, `line`, `unit`, `target`) without syslog prefixes.
+- Add `--stop-timeout-ms` (`1000..600000`, default `15000`) to `devkit process run` and propagate graceful drain budgets through macOS `launchd` stop and restart helpers ([quick-run.md](../../docs/architecture/quick-run.md)).
+  - Writes `ExitTimeOut` (`ceil(ms/1000)`) on macOS `launchd` and `TimeoutStopSec=<ms>ms` on Linux `systemd`, displays `stop=<ms>ms` / `stopTimeoutMs` in `devkit process status`, preserves it in `devkit process export`, and scales `waitUntilLaunchdReleased`, `stopLaunchdAgent` and `createLaunchdManagerDriver` wait budgets past 5 s so process-group drains complete cleanly.
+
+### Changed
+
+- Raise the minimum bundled `stitchkit` floor (`RELEASE_STITCHKIT_RANGE`) from `>=0.140.0 <1` to `>=0.142.2 <1` and upgrade the bundled pin to `stitchkit@0.142.2` ([CONSUMER_BREAKING_CHANGES.md](./CONSUMER_BREAKING_CHANGES.md), [release-suite.md](../../docs/architecture/release-suite.md)).
+  - Delegates macOS `launchd` plist rendering (`exitTimeoutSec`, `startInterval`, `startCalendarInterval`), full `launchctl print` inspection (`parseLaunchctlPrint`), transitional startup state classification (`isLaunchdStartingState`), and `system`/`gui`/`user` domain resolution (`resolveLaunchdDomain`) to `stitchkit/service-host`, removing duplicate local parsers and XML splicing.
+
+### Fixed
+
+- Fix `0.309.x` to `0.312.0` host upgrades on Linux and macOS.
+  - Migrates legacy `apps-profile.json` fields, prunes legacy `kind: "pm2"` entries from `catalog.json`, quarantines completed legacy PM2 operations, tolerates retained `0.309.x` release manifests in `wakeup` and `node-read-service`, and keeps `apps-install` JSON stdout clean.
+- Fix Ubuntu 22.04 (`systemd 249`) observation and journal cursor capture by replacing unsupported `systemctl show --timestamp=unix` flags with UTC timestamp parsing and bootstrapping empty journal namespaces when `journalctl` exits `1` with `No journal files were found.`.
+- Fix `devkit consumer-update` on workspace-relative vendored tarballs (`ENOENT`), install nested boundaries deepest-first while preserving `package.json` formatting, and restore `--install` CLI wiring.
+- Fix `--node-target-root` propagation through `devkit release run` and node-half inspection/recovery commands (`assertBoundToThisNode`, `gc`, rollback, verification and operator commands).
+- Fix `devkit doctor` gate/static-site hints and migration templates, and add Darwin/cross-platform shard memory sampling without Linux `/proc`.
+- Fix DEV stand policy ceiling (`startTimeoutMs`/`stopTimeoutMs` up to `600_000` ms plus `TimeoutStopSec=` inheritance when `roles` is omitted), conditional `~/.cargo/bin` inclusion in macOS LaunchAgent `PATH`, and `devkit.dev.ts` loading in filtered monorepos without root `node_modules/stitchdevkit`.
+- Isolate Linux StitchWire owner sockets inside `0700 root:root` `/run/stitchdevkit/wire/` and preserve `WireServiceError` diagnostics in `stitchdevkit/node`.
+  - Moves `node-observation.sock`, `runtime-owner.sock` and `consumer-update-authority.sock` away from the `0750 root:stitchdevkit-read` local read socket directory, and maps `WireServiceError` (`code`, `refusal`, `delivery`) in `read-only-client` and `stitchdevkit/node` without hiding policy refusals as generic delivery failures.
+- Fix `cursor` + `since` pagination across Linux `journalctl` and macOS `launchd` log readers without passing mutually exclusive `--cursor=` / `--after-cursor` and `--since=` flags to `journalctl`.
+  - Applies `since` as a post-filter over anchored cursors while preserving anchor checks and clean window-boundary termination, and adds matching `older` / `newer` offset pagination in the file-backed LaunchAgent log reader.
+
 ## 0.311.0 — 2026-12-10
 
 Adds declaration defaults, passport domain and port helpers, expanded short app declarations, probe headers and consumer dogfooding fixes.

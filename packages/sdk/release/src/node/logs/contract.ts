@@ -21,6 +21,7 @@ import {
   type ReaderOf,
   type WriterOf,
 } from '../../contract/node-contract-shape.ts';
+import { isValidLogSinceQuery } from '../../host-apps/log-query.ts';
 import {
   NodeTargetLogCursorSchema,
   TARGET_LOG_CURSOR_PATTERN,
@@ -115,6 +116,9 @@ export const NodeTargetLogSelectorSchema = z.union([
   z.strictObject({
     unit: z.string().min(1).max(256),
   }),
+  z.strictObject({
+    selector: z.string().min(1).max(384),
+  }),
 ]);
 export type NodeTargetLogSelector = z.infer<typeof NodeTargetLogSelectorSchema>;
 
@@ -129,6 +133,16 @@ export const NodeTargetLogReadInputBaseSchema = z.strictObject({
   target: NodeTargetLogSelectorSchema,
   cursor: NodeTargetLogCursorSchema.optional(),
   from: NodeTargetLogFromSchema.optional(),
+  since: z
+    .string()
+    .min(1)
+    .max(128)
+    .refine(isValidLogSinceQuery, {
+      message:
+        'Expected ISO-8601 timestamp with timezone (e.g. 2026-12-11T12:00:00Z) or compact duration (e.g. 30s, 15m, 1h, 2d).',
+    })
+    .optional(),
+  match: z.string().min(1).max(512).optional(),
   direction: z.enum(['older', 'newer']).default('older'),
   limit: z.number().int().min(1).max(MAX_TARGET_LOG_LINES).default(200),
   maxBytes: z

@@ -53,7 +53,10 @@ function endOfValue(text: string, start: number): number {
       if (depth === 0) return index;
       depth -= 1;
       if (depth === 0) return index + 1;
-    } else if (depth === 0 && (character === ',' || character === '\n')) {
+    } else if (
+      depth === 0 &&
+      (character === ',' || character === '\n' || character === '\r')
+    ) {
       return index;
     }
     index += 1;
@@ -63,7 +66,7 @@ function endOfValue(text: string, start: number): number {
 
 /** The span of `"key"`'s value inside the object beginning at `objectStart`. */
 function memberSpan(text: string, objectStart: number, key: string): MemberSpan | null {
-  const needle = `"${key}"`;
+  const needle = JSON.stringify(key);
   let index = objectStart;
   let depth = 0;
   let inString = false;
@@ -90,15 +93,21 @@ function memberSpan(text: string, objectStart: number, key: string): MemberSpan 
       continue;
     }
     if (character === '"') {
-      /* Only a member of this object, not of one nested inside it. */
+      /* Only an object key of this object (immediately followed by `:`), never a string value or nested key. */
       if (depth === 1 && text.startsWith(needle, index)) {
-        const colon = text.indexOf(':', index + needle.length);
-        if (colon === -1) return null;
-        let valueStart = colon + 1;
-        while (valueStart < text.length && /\s/u.test(text[valueStart] ?? '')) {
-          valueStart += 1;
+        let cursor = index + needle.length;
+        while (cursor < text.length && /\s/u.test(text[cursor] ?? '')) cursor += 1;
+        if (text[cursor] === ':') {
+          let valueStart = cursor + 1;
+          while (valueStart < text.length && /\s/u.test(text[valueStart] ?? '')) {
+            valueStart += 1;
+          }
+          return {
+            memberStart: index,
+            valueStart,
+            valueEnd: endOfValue(text, valueStart),
+          };
         }
-        return { memberStart: index, valueStart, valueEnd: endOfValue(text, valueStart) };
       }
       inString = true;
       index += 1;
@@ -111,7 +120,9 @@ function memberSpan(text: string, objectStart: number, key: string): MemberSpan 
 
 /** Where the object held by a top-level `"section"` member begins. */
 function sectionStart(text: string, section: string): number | null {
-  const span = memberSpan(text, text.indexOf('{'), section);
+  const open = text.indexOf('{');
+  if (open === -1) return null;
+  const span = memberSpan(text, open, section);
   if (!span) return null;
   return text[span.valueStart] === '{' ? span.valueStart : null;
 }
@@ -168,7 +179,8 @@ function insertMember(
   if (text[objectEnd] !== '}') return null;
   const body = text.slice(objectStart + 1, objectEnd);
   if (body.trim() === '') return null;
-  const indent = /^\s*/u.exec(body.slice(body.indexOf('\n') + 1))?.[0] ?? '';
+  const newline = text.includes('\r\n') ? '\r\n' : '\n';
+  const indent = /^[ \t]*/u.exec(body.slice(body.indexOf('\n') + 1))?.[0] ?? '';
   /*
    * The whole run, not the last line of it: cutting after the newline puts the
    * comma on a line of its own and leaves the closing brace trailing the new
@@ -177,5 +189,5 @@ function insertMember(
    */
   const trailing = /\s*$/u.exec(body)?.[0] ?? '';
   const cut = objectEnd - trailing.length;
-  return `${text.slice(0, cut)},\n${indent}"${key}": ${encoded}${text.slice(cut)}`;
+  return `${text.slice(0, cut)},${newline}${indent}${JSON.stringify(key)}: ${encoded}${text.slice(cut)}`;
 }

@@ -4,7 +4,7 @@ description: One node-owned lifecycle for project runs, system services, native 
 type: architecture
 status: active
 created: 2026-09-20 07:44 +07:00
-updated: 2026-11-24 22:55 +08:00
+updated: 2026-12-11 17:52 +04:00
 ---
 
 # Project runs
@@ -127,7 +127,7 @@ Service: `stitchdevkit.runtime-owner`, revision `3`, ingress `/v1/runtime-owner`
 
 | Platform | Descriptor/declaration | Resident owner |
 |---|---|---|
-| Linux | `/usr/local/lib/stitchdevkit/services/stitchdevkit.runtime-owner.{descriptor.json,json}` | existing `stitchdevkit-node-read.service`, dedicated socket `/run/stitchdevkit/runtime-owner.sock` |
+| Linux | `/usr/local/lib/stitchdevkit/services/stitchdevkit.runtime-owner.{descriptor.json,json}` | existing `stitchdevkit-node-read.service`, dedicated socket `/run/stitchdevkit/wire/runtime-owner.sock` |
 | macOS | `~/Library/Application Support/StitchDevKit/apps/services/stitchdevkit.runtime-owner.{descriptor.json,json}` | `~/Library/LaunchAgents/com.stitchdevkit.runtime-owner.plist`, user-owned socket under app support |
 
 Caller declaration lists exact `targets` and scopes:

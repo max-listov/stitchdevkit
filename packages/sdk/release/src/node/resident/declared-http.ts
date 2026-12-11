@@ -8,18 +8,27 @@ export function residentDeclaredHttp(input: {
     ingress: ReturnType<typeof createDeclaredHttpServer>;
     file: string;
     label: string;
+    privateParent?: boolean;
   }[];
   ownership: ReturnType<typeof createResidentSocketOwnership>;
 }) {
   let closing: Promise<void> | undefined;
   return {
     async listen() {
+      const runningAsRoot = process.getuid?.() === 0;
       for (const binding of input.bindings)
         await listenResidentSocket({
           server: binding.ingress.server,
           file: binding.file,
           label: binding.label,
           ownership: input.ownership,
+          ...(binding.privateParent
+            ? {
+                parentMode: 0o700,
+                enforceParentMode: true,
+                ...(runningAsRoot ? { parentGid: 0 } : {}),
+              }
+            : {}),
         });
     },
     close() {

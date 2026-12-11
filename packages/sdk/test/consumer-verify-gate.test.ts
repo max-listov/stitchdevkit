@@ -180,9 +180,12 @@ test('a parallel writer cannot attest bytes outside the checked snapshot', async
     .pathname;
   await writeFile(
     gate,
-    `import { until } from ${JSON.stringify(untilModule)};
+    `import { rename } from 'node:fs/promises';
+import { until } from ${JSON.stringify(untilModule)};
 const checked = await Bun.file('source.ts').text();
-await Bun.write(${JSON.stringify(ready)}, checked);
+const readyTmp = ${JSON.stringify(`${ready}.tmp`)};
+await Bun.write(readyTmp, checked);
+await rename(readyTmp, ${JSON.stringify(ready)});
 await until(() => Bun.file(${JSON.stringify(release)}).exists());
 if (checked !== 'old' && checked !== 'new') process.exit(3);
 `,

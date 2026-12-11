@@ -13,6 +13,7 @@ import type {
   SurfaceBinary,
 } from './install/contract.ts';
 import { prepareDarwinServices } from './install/darwin-units.ts';
+import { migrateLegacyPm2Catalog } from './install/legacy-pm2-catalog.ts';
 import { prepareLinuxServices } from './install/linux-units.ts';
 import { publishNodePlane } from './install/node-plane.ts';
 import {
@@ -162,6 +163,16 @@ async function installHostAppsUnderLock(
     versionRoot,
     executable,
   });
+  const catalogMigration = await migrateLegacyPm2Catalog(
+    path.join(paths.stateRoot, 'catalog.json'),
+  );
+  if (catalogMigration) {
+    transaction.recordCatalogMigration({
+      originalBytes: catalogMigration.originalBytes,
+      originalMode: catalogMigration.originalMode,
+      migratedBytes: catalogMigration.migratedBytes,
+    });
+  }
   const activatesReader = installActivatesReader(input, targetRoot);
   if (activatesReader)
     await verifyCandidateCatalog({ installer: input, paths, versionRoot });

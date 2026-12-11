@@ -15,6 +15,7 @@ import {
 } from '../supervisor/systemd-unit-values.ts';
 import {
   assertQuickRunName,
+  assertQuickRunStopTimeoutMs,
   DEFAULT_QUICK_RUN_RESTART_SEC,
   DEFAULT_QUICK_RUN_STOP_TIMEOUT_MS,
   QuickRunRefusal,
@@ -95,7 +96,9 @@ export function renderQuickRunUnit(input: RenderQuickRunUnitInput): RenderedQuic
     input.envFile === null ? null : assertAbsolutePosixPath(input.envFile, 'envFile');
   const user = assertValidPosixIdentitySyntax(input.user, 'user');
   const group = assertValidPosixIdentitySyntax(input.group, 'group');
-  const stopTimeoutMs = input.stopTimeoutMs ?? DEFAULT_QUICK_RUN_STOP_TIMEOUT_MS;
+  const stopTimeoutMs = assertQuickRunStopTimeoutMs(
+    input.stopTimeoutMs ?? DEFAULT_QUICK_RUN_STOP_TIMEOUT_MS,
+  );
 
   const argv = [resolvedExecutable, ...input.args];
   for (const token of argv) assertSingleLine(token, 'ExecStart argument');
@@ -162,6 +165,7 @@ export function renderQuickRunUnit(input: RenderQuickRunUnitInput): RenderedQuic
     memoryMb: input.memoryMb,
     cpuPercent: input.cpuPercent,
     restart: input.restart,
+    stopTimeoutMs,
   });
 
   return {

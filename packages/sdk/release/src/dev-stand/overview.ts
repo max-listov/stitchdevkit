@@ -1,14 +1,18 @@
 import { processStopWaves } from '../process/process-stop-order.ts';
+import { devStandLaunchdPlistFilename } from '../supervisor/launchd-managed-plist.ts';
 import {
   type DevStandDeclaration,
   type DevStandRole,
   resolveDevStandRoleUnit,
 } from './contract.ts';
 import {
+  assertSupportedHost,
   type DevStandHostDriver,
   type DevStandSystemdUnitSnapshot,
   selectDevStandRoleIds,
 } from './host-driver.ts';
+import { inspectLaunchdRoleSnapshots } from './launchd-observe.ts';
+import { resolveLaunchdDomain } from './launchd-plan.ts';
 import {
   type DevStandDependencyCondition,
   dependencyCondition,
@@ -52,7 +56,10 @@ async function roleReadiness(
   driver: DevStandHostDriver,
 ): Promise<DevStandRoleReadiness> {
   const kind = roleKind(role);
-  const unit = devStandInstalledUnit(standId, role);
+  const unit =
+    driver.platform === 'darwin' && kind === 'scheduled'
+      ? devStandLaunchdPlistFilename(resolveDevStandRoleUnit(standId, role))
+      : devStandInstalledUnit(standId, role);
   const state = `${snapshot?.activeState ?? 'unknown'}/${snapshot?.subState ?? 'unknown'}`;
   const answer = (waitingOn: string | null): DevStandRoleReadiness => ({
     id: role.id,
@@ -97,22 +104,40 @@ export async function readyDevStand(input: {
   waitMs?: number;
 }): Promise<DevStandReadyResult> {
   const { declaration, driver } = input;
+  assertSupportedHost(driver, 'ready');
   const nowMs = () => (driver.now ?? (() => new Date()))().getTime();
   const sleep = driver.sleep ?? ((ms: number) => Bun.sleep(ms));
   const selected = selectDevStandRoleIds(declaration, input.roles);
   const roles = declaration.roles.filter((role) => selected.includes(role.id));
+  const launchdDomain =
+    driver.platform === 'darwin' ? await resolveLaunchdDomain(driver) : null;
   const started = nowMs();
   const deadline = started + (input.waitMs ?? 0);
   for (;;) {
-    const snapshots = await driver.showUnits(
-      roles.map((role) => devStandInstalledUnit(declaration.id, role)),
-    );
+    const snapshotsByRole =
+      launchdDomain !== null
+        ? await inspectLaunchdRoleSnapshots({
+            declaration,
+            roles,
+            domain: launchdDomain,
+            driver,
+            view: 'readiness',
+          })
+        : null;
+    const snapshots =
+      snapshotsByRole === null
+        ? await driver.showUnits(
+            roles.map((role) => devStandInstalledUnit(declaration.id, role)),
+          )
+        : null;
     const answers = await Promise.all(
       roles.map((role) =>
         roleReadiness(
           declaration.id,
           role,
-          snapshots.get(devStandInstalledUnit(declaration.id, role)),
+          snapshotsByRole !== null
+            ? snapshotsByRole.get(role.id)
+            : snapshots?.get(devStandInstalledUnit(declaration.id, role)),
           driver,
         ),
       ),
@@ -131,36 +156,57 @@ export interface DevStandPortsResult {
   roles: Array<{ id: string; unit: string; state: string; ports: number[] }>;
 }
 
-/** The listening TCP ports of each selected role, read from its unit's control group. */
+/** The listening TCP ports of each selected role, read from its cgroup (Linux) or process tree (macOS). */
 export async function portsDevStand(input: {
   declaration: DevStandDeclaration;
   roles?: readonly string[];
   driver: DevStandHostDriver;
 }): Promise<DevStandPortsResult> {
   const { declaration, driver } = input;
+  assertSupportedHost(driver, 'ports');
   const selected = selectDevStandRoleIds(declaration, input.roles);
   const roles = declaration.roles.filter((role) => selected.includes(role.id));
   const units = roles.map((role) => resolveDevStandRoleUnit(declaration.id, role));
-  const snapshots = await driver.showUnits(units);
+  const isDarwin = driver.platform === 'darwin';
+  const snapshotsByRole = isDarwin
+    ? await inspectLaunchdRoleSnapshots({
+        declaration,
+        roles,
+        domain: await resolveLaunchdDomain(driver),
+        driver,
+        view: 'run',
+      })
+    : null;
+  const snapshots = snapshotsByRole === null ? await driver.showUnits(units) : null;
   return {
     id: declaration.id,
     roles: await Promise.all(
       roles.map(async (role, index) => {
         const unit = units[index] ?? resolveDevStandRoleUnit(declaration.id, role);
-        const snapshot = snapshots.get(unit);
-        const group = snapshot?.controlGroup;
+        const snapshot =
+          snapshotsByRole !== null ? snapshotsByRole.get(role.id) : snapshots?.get(unit);
+        let ports: number[];
+        if (isDarwin) {
+          ports =
+            snapshot?.mainPid !== null && snapshot?.mainPid !== undefined
+              ? await driver.listeningPortsForPid(snapshot.mainPid)
+              : [];
+        } else {
+          const group = snapshot?.controlGroup;
+          ports = group === undefined ? [] : await driver.listeningPorts(group);
+        }
         return {
           id: role.id,
           unit,
           state: `${snapshot?.activeState ?? 'unknown'}/${snapshot?.subState ?? 'unknown'}`,
-          ports: group === undefined ? [] : await driver.listeningPorts(group),
+          ports,
         };
       }),
     ),
   };
 }
 
-/** One role in the start graph, with when systemd saw it start and become active. */
+/** One role in the start graph, with when the supervisor saw it start and become active. */
 export interface DevStandGraphRole {
   id: string;
   kind: RoleKind;
@@ -190,20 +236,35 @@ export async function graphDevStand(input: {
   driver: DevStandHostDriver;
 }): Promise<DevStandGraphResult> {
   const { declaration, driver } = input;
+  assertSupportedHost(driver, 'graph');
   const roleById = new Map(declaration.roles.map((role) => [role.id, role]));
   const units = declaration.roles.map((role) =>
     resolveDevStandRoleUnit(declaration.id, role),
   );
-  const snapshots = await driver.showUnits(units);
-  const begins = units.flatMap((unit) => {
-    const at = snapshots.get(unit)?.inactiveExitMonotonicUs;
+  const snapshotsByRole =
+    driver.platform === 'darwin'
+      ? await inspectLaunchdRoleSnapshots({
+          declaration,
+          roles: declaration.roles,
+          domain: await resolveLaunchdDomain(driver),
+          driver,
+          view: 'readiness',
+        })
+      : null;
+  const snapshots = snapshotsByRole === null ? await driver.showUnits(units) : null;
+  const snapshotFor = (role: DevStandRole, index: number) =>
+    snapshotsByRole !== null
+      ? snapshotsByRole.get(role.id)
+      : snapshots?.get(units[index] ?? '');
+  const begins = declaration.roles.flatMap((role, index) => {
+    const at = snapshotFor(role, index)?.inactiveExitMonotonicUs;
     return at === undefined ? [] : [at];
   });
   const origin = begins.length === 0 ? null : Math.min(...begins);
   const since = (us: number | undefined) =>
     us === undefined || origin === null ? null : Math.round((us - origin) / 1_000);
   const roles = declaration.roles.map((role, index): DevStandGraphRole => {
-    const snapshot = snapshots.get(units[index] ?? '');
+    const snapshot = snapshotFor(role, index);
     return {
       id: role.id,
       kind: roleKind(role),

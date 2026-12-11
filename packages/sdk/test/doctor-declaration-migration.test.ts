@@ -204,6 +204,105 @@ describe('devkit-doctor canonical devkit.config.ts layout and legacy declaration
     });
   });
 
+  test('skips static-site release declarations (defineStaticSiteRelease / staticSiteRelease) while still flagging comment-only mentions', async () => {
+    const staticSiteCases: readonly (readonly [string, string])[] = [
+      [
+        'scripts/release/declaration.ts',
+        [
+          "import { defineStaticSiteRelease } from 'stitchdevkit/release';",
+          'export const staticSiteRelease = defineStaticSiteRelease({} as never);',
+          '',
+        ].join('\n'),
+      ],
+      [
+        'scripts/release/project-config.ts',
+        [
+          "import {\n  defineStaticSiteRelease,\n} from 'stitchdevkit/release';",
+          'export const staticSiteRelease = defineStaticSiteRelease({} as never);',
+          '',
+        ].join('\n'),
+      ],
+      [
+        'scripts/release/declaration.ts',
+        "export { staticSiteRelease } from './site.ts';\n",
+      ],
+    ];
+    for (const [relativeFile, source] of staticSiteCases) {
+      const siteRoot = await tempRoot('doctor-static-site-decl-');
+      await mkdir(path.join(siteRoot, 'scripts/release'), { recursive: true });
+      await writeFile(
+        path.join(siteRoot, 'package.json'),
+        JSON.stringify({ name: 'sample-site', private: true }),
+      );
+      await writeFile(path.join(siteRoot, relativeFile), source);
+      expect(await declarationMigrationDoctorCheck(siteRoot)).toBeNull();
+    }
+
+    /* Negative controls: comments or plain strings naming defineStaticSiteRelease do not suppress app migration advice. */
+    for (const source of [
+      '// not using defineStaticSiteRelease\n// export const staticSiteRelease = {};\nexport const project = {};\n',
+      "const note = 'defineStaticSiteRelease';\nexport const project = { note };\n",
+    ]) {
+      const legacyAppRoot = await tempRoot('doctor-comment-only-site-');
+      await mkdir(path.join(legacyAppRoot, 'scripts/release'), { recursive: true });
+      await writeFile(
+        path.join(legacyAppRoot, 'package.json'),
+        JSON.stringify({ name: 'sample-app', private: true }),
+      );
+      await writeFile(path.join(legacyAppRoot, 'scripts/release/declaration.ts'), source);
+      const check = await declarationMigrationDoctorCheck(legacyAppRoot);
+      expect(check).toMatchObject({
+        id: 'declaration-layout-migration',
+        status: 'warning',
+        blocking: false,
+      });
+      expect(check?.detail).toContain('bunApi()');
+    }
+  });
+
+  test('doctorConsumer on a defineStaticSiteRelease repository with devkit:verify neither suggests bunApi() nor reports missing gate', async () => {
+    const consumer = await accountabilityConsumer();
+    const manifestPath = path.join(consumer.root, 'package.json');
+    const manifest = JSON.parse(await readFile(manifestPath, 'utf8'));
+    await writeFile(
+      manifestPath,
+      `${JSON.stringify({
+        ...manifest,
+        scripts: {
+          ...manifest.scripts,
+          check: 'true',
+          'quality:check': 'devkit quality check',
+          'devkit:verify': 'devkit verify --gate .',
+          'release:check': 'devkit check',
+          deploy: 'devkit deploy',
+        },
+      })}\n`,
+    );
+    await mkdir(path.join(consumer.root, 'scripts/release'), { recursive: true });
+    await writeFile(
+      path.join(consumer.root, 'scripts/release/declaration.ts'),
+      [
+        "import { defineStaticSiteRelease } from 'stitchdevkit/release';",
+        'export const staticSiteRelease = defineStaticSiteRelease({} as never);',
+        '',
+      ].join('\n'),
+    );
+
+    const report = await doctorConsumer({
+      root: consumer.root,
+      publicKeyPem: consumer.publicKeyPem,
+    });
+    expect(
+      report.checks.find((check) => check.id === 'declaration-layout-migration'),
+    ).toBeUndefined();
+    expect(
+      report.checks.find((check) => check.id === 'layout-canonical-scripts'),
+    ).toBeUndefined();
+    expect(report.checks.find((check) => check.id === 'layout')).toMatchObject({
+      status: 'passed',
+    });
+  }, 300_000);
+
   test('detects packages/* runnable roles, grammy Telegram bots, and prefers scripts.lifecycle over scripts.lint', async () => {
     const root = await tempRoot('doctor-packages-grammy-lifecycle-');
     await mkdir(path.join(root, 'scripts/release'), { recursive: true });

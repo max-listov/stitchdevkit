@@ -1,6 +1,9 @@
 import path from 'node:path';
 import { BoundedFileReadError, readBoundedRegularFileOrNull } from './bounded-file.ts';
-import { importsLibraryReleaseContract } from './doctor-operational-checks.ts';
+import {
+  declaresStaticSiteReleaseContract,
+  importsLibraryReleaseContract,
+} from './doctor-operational-checks.ts';
 import type { DoctorCheck } from './doctor-schema.ts';
 import { statOrNull } from './fs-presence.ts';
 import { parseJsonOrNull } from './json-text.ts';
@@ -207,7 +210,7 @@ function renderStarterConfig(input: {
   return lines.join('\n');
 }
 
-async function isLibraryReleaseRepository(
+async function isNonAppReleaseRepository(
   root: string,
   foundLegacy: readonly string[],
 ): Promise<boolean> {
@@ -222,12 +225,17 @@ async function isLibraryReleaseRepository(
       source = await readBoundedRegularFileOrNull(path.join(root, relative));
     } catch (error) {
       if (error instanceof BoundedFileReadError) {
-        /* tolerates: empty or oversized declaration files are not treated as library releases */
+        /* tolerates: empty or oversized declaration files are not treated as library or static-site releases */
         continue;
       }
       throw error;
     }
-    if (source !== null && importsLibraryReleaseContract(source)) return true;
+    if (
+      source !== null &&
+      (importsLibraryReleaseContract(source) || declaresStaticSiteReleaseContract(source))
+    ) {
+      return true;
+    }
   }
   return false;
 }
@@ -239,7 +247,8 @@ async function isLibraryReleaseRepository(
  * root `devkit.config.ts` (`defineApp` from `stitchdevkit/app`) + `devkit-release`.
  *
  * Returns `null` when no legacy release declaration files exist or when the repository declares
- * a library release (`stitchdevkit/release/library`), which cannot migrate to `defineApp`.
+ * a library release (`stitchdevkit/release/library`) or a static-site release
+ * (`defineStaticSiteRelease` / `staticSiteRelease`), which cannot migrate to `defineApp`.
  */
 export async function declarationMigrationDoctorCheck(
   root: string,
@@ -250,7 +259,7 @@ export async function declarationMigrationDoctorCheck(
     if (info?.isFile()) foundLegacy.push(relative);
   }
   if (foundLegacy.length === 0) return null;
-  if (await isLibraryReleaseRepository(root, foundLegacy)) return null;
+  if (await isNonAppReleaseRepository(root, foundLegacy)) return null;
 
   const hasCanonicalConfig =
     (await statOrNull(path.join(root, APP_DECLARATION_MODULE)))?.isFile() === true;

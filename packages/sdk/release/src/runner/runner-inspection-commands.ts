@@ -173,7 +173,7 @@ export const INSPECTION_COMMANDS: Readonly<Record<string, RunnerCommand>> = {
    * a release refused before its launcher was invoked has no attempt here, so nothing else would
    * ever tell this deployment's journal about it.
    */
-  'observation-operator-record': async ({ project, args }) => {
+  'observation-operator-record': async ({ project, args, capabilities }) => {
     const file = optionValue(args, '--events-file');
     if (!file) throw new Error('observation-operator-record requires --events-file FILE');
     console.log(
@@ -181,7 +181,10 @@ export const INSPECTION_COMMANDS: Readonly<Record<string, RunnerCommand>> = {
         await recordOperatorOutcomes({
           runtimeRoot: releaseRuntimeRoot(project),
           identity: resolveReleaseObservationIdentity(project),
-          stateRoot: await nodeObservationStateRootOfThisMachine(project),
+          stateRoot: await nodeObservationStateRootOfThisMachine(
+            project,
+            capabilities.targetRoot,
+          ),
           delivery: JSON.parse(await readFile(file, 'utf8')),
         }),
       ),

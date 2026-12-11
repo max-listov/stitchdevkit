@@ -63,6 +63,7 @@ import { deploymentPortRequests } from './port-adoption.ts';
 async function resolveInstall(
   config: ReleaseDeployConfig<ReleaseProject>,
   selection: DeploymentInstallSelection,
+  targetRoot?: string,
 ) {
   assertSingleCommandDeployConfig(config);
   const { project } = config;
@@ -79,7 +80,11 @@ async function resolveInstall(
   )
     throw new Error('deployment-install-requires-portable-deployment');
 
-  const target = await readInstallTarget({ project, ...selection });
+  const target = await readInstallTarget({
+    project,
+    ...selection,
+    ...(targetRoot === undefined ? {} : { targetRoot }),
+  });
   const boundProject = { ...project, runtimeRoot: target.runtimeRoot };
   const selected = await selectInstallPublication({
     declaration: project.productRelease,
@@ -216,10 +221,11 @@ async function confirmInstall(
   config: ReleaseDeployConfig<ReleaseProject>,
   selection: DeploymentInstallSelection,
   digest: string,
+  targetRoot?: string,
 ) {
   let resolved: ResolvedDeploymentInstall;
   try {
-    resolved = await resolveInstall(config, selection);
+    resolved = await resolveInstall(config, selection, targetRoot);
   } catch (cause) {
     throw new DeploymentInstallPlanChanged(null, cause);
   }
@@ -231,8 +237,9 @@ async function confirmInstall(
 export async function planDeploymentInstall(
   config: ReleaseDeployConfig<ReleaseProject>,
   selection: DeploymentInstallSelection,
+  targetRoot?: string,
 ): Promise<DeploymentInstallResult> {
-  const { plan, installed } = await resolveInstall(config, selection);
+  const { plan, installed } = await resolveInstall(config, selection, targetRoot);
   return { schema: 'deployment-install-result/v1', status: 'planned', plan, installed };
 }
 
@@ -241,8 +248,9 @@ export async function applyDeploymentInstall(
   selection: DeploymentInstallSelection,
   digest: string,
   environment?: DeploymentInstallEnvironmentInput,
+  targetRoot?: string,
 ): Promise<DeploymentInstallResult> {
-  const reviewed = await confirmInstall(config, selection, digest);
+  const reviewed = await confirmInstall(config, selection, digest, targetRoot);
   if (environment !== undefined) {
     await assertDeploymentInstallEnvironmentPath({
       targetPath: environment.targetPath,
@@ -258,13 +266,18 @@ export async function applyDeploymentInstall(
       reviewed.layout.runtimeRoot,
       config.project.lockWaitSeconds,
       async () => {
-        const installed = await assertInstallInputsUnchanged(config, selection, reviewed);
+        const installed = await assertInstallInputsUnchanged(
+          config,
+          selection,
+          reviewed,
+          targetRoot,
+        );
         if (!installed) throw new DeploymentInstallPlanChanged(null);
         return installResult(reviewed, 'already-installed', installed);
       },
     );
   }
-  return stageConfirmedRelease(config, selection, reviewed, environment);
+  return stageConfirmedRelease(config, selection, reviewed, environment, targetRoot);
 }
 
 function installResult(
@@ -285,9 +298,14 @@ async function assertInstallInputsUnchanged(
   config: ReleaseDeployConfig<ReleaseProject>,
   selection: DeploymentInstallSelection,
   approved: ResolvedDeploymentInstall,
+  targetRoot?: string,
 ): Promise<InstalledRelease | null> {
   try {
-    const target = await readInstallTarget({ project: config.project, ...selection });
+    const target = await readInstallTarget({
+      project: config.project,
+      ...selection,
+      ...(targetRoot === undefined ? {} : { targetRoot }),
+    });
     if (canonicalDigest(target) !== canonicalDigest(approved.target))
       throw new Error('deployment-install-target-changed');
     const installed = await readInstalledDeployment(approved);
@@ -311,6 +329,7 @@ async function stageConfirmedRelease(
   selection: DeploymentInstallSelection,
   approved: ResolvedDeploymentInstall,
   environment?: DeploymentInstallEnvironmentInput,
+  targetRoot?: string,
 ): Promise<DeploymentInstallResult> {
   const { plan, options } = approved;
   const scratch = await acquireRunScratch({ prefix: 'devkit-deployment-install' });
@@ -334,7 +353,7 @@ async function stageConfirmedRelease(
       options.sha,
       approved.runnerSha256,
     );
-    await assertInstallInputsUnchanged(config, selection, approved);
+    await assertInstallInputsUnchanged(config, selection, approved, targetRoot);
     return await installStagedRelease(
       config.projectRoot,
       approved,
@@ -344,6 +363,7 @@ async function stageConfirmedRelease(
         runnerRoot,
       },
       environment,
+      targetRoot,
     );
   } finally {
     // A scratch cleanup refusal belongs on stderr even if activation already succeeded.
@@ -385,6 +405,7 @@ async function installStagedRelease(
     runnerRoot: string;
   },
   environment?: DeploymentInstallEnvironmentInput,
+  targetRoot?: string,
 ): Promise<DeploymentInstallResult> {
   const { options } = approved;
   const invocationId = randomUUID();
@@ -411,6 +432,7 @@ async function installStagedRelease(
         : undefined,
     },
     ...(environment ? { environmentBytes: environment.bytes } : {}),
+    ...(targetRoot === undefined ? {} : { targetRoot }),
   });
   return withInstallLock(
     approved.layout.runtimeRoot,

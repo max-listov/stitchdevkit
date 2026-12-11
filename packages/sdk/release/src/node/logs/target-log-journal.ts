@@ -4,6 +4,11 @@ import {
   STAGE_QUERY_TIMEOUT_MS,
   type StageCapture,
 } from '../../engine/command.ts';
+import { isJournalctlEmptyNamespaceExit } from '../../foreign-text/journalctl.ts';
+import {
+  formatJournalctlSinceUtc,
+  parseLogSinceInstant,
+} from '../../host-apps/log-query.ts';
 import { MAX_TARGET_LOG_BYTES } from './contract.ts';
 
 export interface JournalJsonEntry {
@@ -20,6 +25,7 @@ export interface TargetLogJournalQuery {
   readonly namespace: string | null;
   readonly cursor?: string;
   readonly since?: string;
+  readonly match?: string;
   readonly reverse: boolean;
   readonly lines: number;
   readonly signal?: AbortSignal;
@@ -95,10 +101,32 @@ function parseJournalJsonLines(stdout: string): JournalJsonEntry[] {
   return entries;
 }
 
+function parseJournalEntryTimeMs(raw: string | null): number | null {
+  if (raw === null || !/^\d{10,20}$/u.test(raw)) return null;
+  const ms = Number(BigInt(raw) / 1_000n);
+  return Number.isSafeInteger(ms) && ms > 0 ? ms : null;
+}
+
 export function createDefaultTargetJournalQuery(
   capture: StageCapture = runStageCommand,
 ): QueryTargetJournal {
   return async (query) => {
+    const sinceInstant =
+      query.since !== undefined ? parseLogSinceInstant(query.since) : null;
+    const sinceMs = sinceInstant !== null ? sinceInstant.getTime() : undefined;
+    const formattedSince =
+      sinceInstant !== null ? formatJournalctlSinceUtc(sinceInstant) : query.since;
+    const match =
+      query.match !== undefined && query.match.length > 0 ? query.match : undefined;
+    /*
+     * journalctl refuses `--since=` when `--cursor=` is also passed. Anchor on `--cursor=`
+     * and enforce the `since` window as a post-filter while keeping entry[0] intact for anchor checks.
+     */
+    const hasPostFilter =
+      match !== undefined || (query.cursor !== undefined && sinceMs !== undefined);
+    const scanLines = hasPostFilter
+      ? Math.max(query.lines, 5_000)
+      : Math.max(1, query.lines);
     const args = [
       ...(query.namespace ? [`--namespace=${query.namespace}`] : []),
       '--unit',
@@ -107,9 +135,9 @@ export function createDefaultTargetJournalQuery(
       '--output=json',
       ...(query.reverse ? ['--reverse'] : []),
       ...(query.cursor ? [`--cursor=${query.cursor}`] : []),
-      ...(query.since ? [`--since=${query.since}`] : []),
+      ...(!query.cursor && formattedSince ? [`--since=${formattedSince}`] : []),
       '--lines',
-      String(query.lines),
+      String(scanLines),
     ];
     const result = await capture({
       command: 'journalctl',
@@ -120,11 +148,17 @@ export function createDefaultTargetJournalQuery(
       timeoutMs: Math.min(STAGE_QUERY_TIMEOUT_MS, 10_000),
       signal: query.signal,
       output: {
-        capture: { maxBytes: MAX_TARGET_LOG_BYTES * 2 },
+        capture: {
+          maxBytes: hasPostFilter ? MAX_TARGET_LOG_BYTES * 8 : MAX_TARGET_LOG_BYTES * 4,
+          trim: false,
+        },
         exit: 'judge',
       },
     });
     if (result.exitCode !== 0) {
+      if (query.namespace && isJournalctlEmptyNamespaceExit(result)) {
+        return { status: 'ok', entries: [] };
+      }
       if (query.cursor !== undefined) {
         return {
           status: 'cursor-lost',
@@ -135,6 +169,27 @@ export function createDefaultTargetJournalQuery(
         `journalctl failed with exit code ${result.exitCode}: ${result.stderr.trim()}`,
       );
     }
-    return { status: 'ok', entries: parseJournalJsonLines(result.stdout) };
+    const parsed = parseJournalJsonLines(result.stdout);
+    if (!hasPostFilter) {
+      return { status: 'ok', entries: parsed };
+    }
+    const entryMatches = (entry: JournalJsonEntry): boolean => {
+      if (match !== undefined && !entry.message.includes(match)) return false;
+      if (sinceMs !== undefined) {
+        const entryMs = parseJournalEntryTimeMs(entry.realtimeTimestampUsec);
+        if (entryMs !== null && entryMs < sinceMs) return false;
+      }
+      return true;
+    };
+    if (query.cursor !== undefined) {
+      const anchor = parsed[0];
+      const rest = parsed
+        .slice(1)
+        .filter(entryMatches)
+        .slice(0, Math.max(0, query.lines - 1));
+      return { status: 'ok', entries: anchor ? [anchor, ...rest] : rest };
+    }
+    const filtered = parsed.filter(entryMatches).slice(0, query.lines);
+    return { status: 'ok', entries: filtered };
   };
 }

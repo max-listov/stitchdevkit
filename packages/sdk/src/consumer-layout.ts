@@ -1,6 +1,10 @@
 import { readdir, readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
+import {
+  missingDefaultGateScripts,
+  readDeclaredGateDeclaration,
+} from './accountability/default-gate.ts';
 import { isMissing, readdirOrEmpty } from './fs-presence.ts';
 import {
   RELEASE_RUNNER_PATH,
@@ -187,6 +191,34 @@ async function isTextFile(file: string): Promise<boolean> {
   return !head.includes(0);
 }
 
+function invokesDevkitVerifyGate(command: string | undefined): boolean {
+  if (!command) return false;
+  return command
+    .split(/&&|\|\||[;\n|]/u)
+    .some(
+      (segment) =>
+        /(?:^|[\s(/])(?:devkit\s+verify|devkit-verify)(?:\s|$)/u.test(segment) &&
+        /(?:^|\s)--gate(?:\s|$)/u.test(segment),
+    );
+}
+
+/**
+ * The canonical `gate` requirement is satisfied either by a dedicated `gate` script or by
+ * `devkit:verify` invoking `devkit verify --gate` / `devkit-verify --gate` when `.devkit/gate.json`
+ * (or the default `check` + `test` scripts when `.devkit/gate.json` is absent) resolves cleanly.
+ */
+async function hasCanonicalGateScript(
+  consumerRoot: string,
+  rootScripts: Record<string, string>,
+): Promise<boolean> {
+  if (rootScripts.gate) return true;
+  if (!invokesDevkitVerifyGate(rootScripts['devkit:verify'])) return false;
+  const declared = await readDeclaredGateDeclaration(consumerRoot);
+  if (declared.status === 'ok') return true;
+  if (declared.status !== 'absent') return false;
+  return missingDefaultGateScripts(rootScripts).length === 0;
+}
+
 /**
  * Inspect the release boundary against the conventions.
  *
@@ -230,8 +262,9 @@ export async function inspectConsumerLayout(input: {
     }
   }
 
-  const missingScripts = CANONICAL_RELEASE_SCRIPTS.filter(
-    (name) => !input.rootScripts[name],
+  const hasGate = await hasCanonicalGateScript(input.consumerRoot, input.rootScripts);
+  const missingScripts = CANONICAL_RELEASE_SCRIPTS.filter((name) =>
+    name === 'gate' ? !hasGate : !input.rootScripts[name],
   );
   if (missingScripts.length > 0) {
     findings.push({

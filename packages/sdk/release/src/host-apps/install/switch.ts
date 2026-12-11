@@ -12,6 +12,10 @@ import { nodeObservationDescriptorFileIn } from '../../node/observation/descript
 import type { residentInstallTransaction } from '../../node/resident/install-transaction.ts';
 import { readNodeSurfaceHold } from '../../node/update/hold.ts';
 import { NodeUpdateRefusal } from '../../node/update/refusal.ts';
+import {
+  quarantineLegacyPm2RuntimeOperations,
+  restoreQuarantinedLegacyPm2Operations,
+} from '../../runtime/operation/operation-store.ts';
 import { runtimeOwnerDeclarationFileIn } from '../../runtime/owner/owner-declaration.ts';
 import { runtimeOwnerDescriptorFileIn } from '../../runtime/owner/owner-descriptor.ts';
 import { nodeUnitDeclarationFile } from '../../runtime/target/unit-declarations.ts';
@@ -123,6 +127,17 @@ export async function beginSwitch(input: {
   installer.signal?.throwIfAborted();
   input.transaction.beginSwitch();
   installer.onSwitch?.();
+  const archivedOperations = await quarantineLegacyPm2RuntimeOperations(
+    input.paths.stateRoot,
+  );
+  if (archivedOperations.quarantined.length > 0) {
+    input.transaction.onRollback(() =>
+      restoreQuarantinedLegacyPm2Operations(archivedOperations.quarantined),
+    );
+    console.error(
+      `→ runtime operations: archived ${archivedOperations.quarantined.length} settled legacy pm2 operation record(s) to ${archivedOperations.archiveRoot}`,
+    );
+  }
 }
 
 /**

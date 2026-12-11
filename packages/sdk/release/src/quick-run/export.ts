@@ -13,9 +13,10 @@ import {
   type DevStandHostDriver,
 } from '../dev-stand/host-driver.ts';
 import { isInsideRoot } from '../dev-stand/ownership.ts';
-import { DEFAULT_QUICK_RUN_STOP_TIMEOUT_MS, QuickRunRefusal } from './contract.ts';
+import { QuickRunRefusal } from './contract.ts';
 import { loadOwnedQuickRunUnit } from './observe.ts';
 import type { QuickRunOwnershipRecord } from './ownership.ts';
+import { assertQuickRunSupportedHost } from './preflight.ts';
 
 /** Result of exporting a running or stopped quick-run process into a typed `devkit.dev.ts`. */
 export interface ExportQuickRunResult {
@@ -75,7 +76,7 @@ export function buildDeclarationFromQuickRun(input: {
           ? { environment: Object.fromEntries(environmentEntries) }
           : {}),
         memoryMb: Math.max(64, Math.min(65_536, ownership.memoryMb)),
-        stopTimeoutMs: DEFAULT_QUICK_RUN_STOP_TIMEOUT_MS,
+        stopTimeoutMs: ownership.stopTimeoutMs,
         restart: ownership.restart,
         memoryPause: {
           mode: 'pausable',
@@ -160,9 +161,10 @@ export async function exportQuickRun(input: {
   driver?: DevStandHostDriver;
 }): Promise<ExportQuickRunResult> {
   const driver = input.driver ?? createDefaultDevStandHostDriver();
+  assertQuickRunSupportedHost(driver, 'export');
   const owned = await loadOwnedQuickRunUnit({
     name: input.name,
-    systemdUnitDir: driver.systemdUnitDir,
+    driver,
   });
   const { declaration, warnings } = buildDeclarationFromQuickRun({
     ownership: owned.ownership,

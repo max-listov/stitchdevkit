@@ -14,10 +14,23 @@ import {
   type NodeMemoryPauseSnapshot,
   readNodeMemoryPauses,
 } from '../run/node-memory-pauses.ts';
+import {
+  type LaunchctlRunner,
+  runLaunchctlCommand,
+} from '../supervisor/launchd-managed-agent.ts';
+import {
+  followLaunchdLogFiles,
+  type LaunchdProcessMetrics,
+  readLaunchdProcessMetrics,
+} from '../supervisor/launchd-managed-inspect.ts';
+import { defaultDarwinLaunchdPaths } from '../supervisor/launchd-managed-plist.ts';
 import { lookupPosixGroup, lookupPosixPasswd } from '../system/os-identity.ts';
 import { type DevStandDeclaration, DevStandRunnerRefusal } from './contract.ts';
 import { hostExecutableLookup } from './executable.ts';
-import { readControlGroupListeningPorts } from './listening-ports.ts';
+import {
+  readControlGroupListeningPorts,
+  readProcessTreeListeningPortsDarwin,
+} from './listening-ports.ts';
 import type { PosixAccessIdentity } from './ownership.ts';
 import { assertValidPosixIdentitySyntax } from './render.ts';
 
@@ -53,11 +66,14 @@ export interface DevStandResolvedIdentity extends PosixAccessIdentity {
   group: string;
 }
 
-/** Injectable host seam for systemd, POSIX identity, policy files, probes, and clocks. */
+/** Injectable host seam for systemd/launchd, POSIX identity, policy files, probes, and clocks. */
 export interface DevStandHostDriver {
   platform: NodeJS.Platform;
+  homeDir: string;
   systemdUnitDir: string;
   vendorUnitDirs: readonly string[];
+  launchdAgentsDir: string;
+  launchdLogRoot: string;
   policyDir: string;
   stateRoot: string;
   effectiveUid: () => number | null;
@@ -69,15 +85,12 @@ export interface DevStandHostDriver {
   ) => Promise<{ name: string; uid: number; gid: number }>;
   lookupGroup: (key: string | number) => Promise<{ name: string; gid: number }>;
   previewIdentity: () => { user: string; group: string };
-  runSystemctl: (
-    args: readonly string[],
-    options?: { timeoutMs?: number },
-  ) => Promise<CommandOutcome>;
-  runJournalctlCapture: (
-    args: readonly string[],
-    options?: { timeoutMs?: number },
-  ) => Promise<CommandOutcome>;
+  runSystemctl: LaunchctlRunner;
+  runJournalctlCapture: LaunchctlRunner;
   runJournalctlFollow: (args: readonly string[]) => Promise<number>;
+  runLaunchctl: LaunchctlRunner;
+  readLaunchdProcessMetrics: (pid: number) => Promise<LaunchdProcessMetrics>;
+  followLogFiles: (logPaths: readonly string[], lines: number) => Promise<number>;
   showUnits: (
     units: readonly string[],
   ) => Promise<ReadonlyMap<string, DevStandSystemdUnitSnapshot>>;
@@ -87,8 +100,10 @@ export interface DevStandHostDriver {
     headers?: Readonly<Record<string, string>>,
   ) => Promise<{ ok: boolean; status: number | null }>;
   readMemoryPauses: () => Promise<NodeMemoryPauseSnapshot>;
-  /** The TCP ports the processes of a unit's control group listen on. */
+  /** The TCP ports the processes of a unit's control group listen on (Linux). */
   listeningPorts: (controlGroup: string) => Promise<number[]>;
+  /** The TCP ports a process tree rooted at `pid` listens on (macOS). */
+  listeningPortsForPid: (pid: number) => Promise<number[]>;
   releaseMemoryJudges?: {
     systemd?: ReleaseMemorySystemdProbe;
   };
@@ -96,16 +111,10 @@ export interface DevStandHostDriver {
   sleep?: (ms: number) => Promise<void>;
 }
 
-function parseOptionalPositiveInt(raw: string | undefined): number | null {
+function parseOptionalInt(raw: string | undefined, min: number): number | null {
   if (raw === undefined || !/^\d+$/.test(raw)) return null;
   const parsed = Number(raw);
-  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : null;
-}
-
-function parseOptionalNonNegativeBytes(raw: string | undefined): number | null {
-  if (raw === undefined || !/^\d+$/.test(raw)) return null;
-  const parsed = Number(raw);
-  return Number.isSafeInteger(parsed) && parsed >= 0 ? parsed : null;
+  return Number.isSafeInteger(parsed) && parsed >= min ? parsed : null;
 }
 
 function parseUnitSnapshots(
@@ -124,28 +133,23 @@ function parseUnitSnapshots(
     const unit = units[index];
     const record = records[index];
     if (unit === undefined || record === undefined) continue;
-    const result = scalarProperty(record, 'Result');
-    const controlGroup = scalarProperty(record, 'ControlGroup');
-    const inactiveExit = parseOptionalPositiveInt(
-      scalarProperty(record, 'InactiveExitTimestampMonotonic'),
-    );
-    const activeEnter = parseOptionalPositiveInt(
-      scalarProperty(record, 'ActiveEnterTimestampMonotonic'),
-    );
+    const prop = (name: string) => scalarProperty(record, name);
+    const result = prop('Result');
+    const controlGroup = prop('ControlGroup');
+    const inactiveExit = parseOptionalInt(prop('InactiveExitTimestampMonotonic'), 1);
+    const activeEnter = parseOptionalInt(prop('ActiveEnterTimestampMonotonic'), 1);
     snapshots.set(unit, {
       ...(result ? { result } : {}),
       ...(controlGroup ? { controlGroup } : {}),
       ...(inactiveExit !== null ? { inactiveExitMonotonicUs: inactiveExit } : {}),
       ...(activeEnter !== null ? { activeEnterMonotonicUs: activeEnter } : {}),
       unit,
-      loadState: scalarProperty(record, 'LoadState') ?? 'unknown',
-      activeState: scalarProperty(record, 'ActiveState') ?? 'unknown',
-      subState: scalarProperty(record, 'SubState') ?? 'unknown',
-      fragmentPath: scalarProperty(record, 'FragmentPath') ?? '',
-      mainPid: parseOptionalPositiveInt(scalarProperty(record, 'MainPID')),
-      memoryCurrentBytes: parseOptionalNonNegativeBytes(
-        scalarProperty(record, 'MemoryCurrent'),
-      ),
+      loadState: prop('LoadState') ?? 'unknown',
+      activeState: prop('ActiveState') ?? 'unknown',
+      subState: prop('SubState') ?? 'unknown',
+      fragmentPath: prop('FragmentPath') ?? '',
+      mainPid: parseOptionalInt(prop('MainPID'), 1),
+      memoryCurrentBytes: parseOptionalInt(prop('MemoryCurrent'), 0),
     });
   }
   return snapshots;
@@ -168,32 +172,88 @@ function rootedDefaultPath(relativePath: string, fallback: string): string {
   return root === '/' ? fallback : path.join(root, relativePath);
 }
 
-/** Build the default host driver backed by real `systemctl`, `journalctl`, and `getent`. */
+async function defaultProbeHttp(
+  url: string,
+  timeoutMs: number,
+  headers?: Readonly<Record<string, string>>,
+): Promise<{ ok: boolean; status: number | null }> {
+  try {
+    const response = await fetch(url, {
+      method: 'GET',
+      ...(headers !== undefined ? { headers } : {}),
+      redirect: 'manual',
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    return {
+      ok: response.status >= 200 && response.status < 400,
+      status: response.status,
+    };
+  } catch {
+    // tolerates: endpoint is still starting; caller retries until readiness timeout expires.
+    return { ok: false, status: null };
+  }
+}
+
+function resolveDriverPlatformPaths(
+  platform: NodeJS.Platform,
+  homeDir: string,
+  overrides: Partial<DevStandHostDriver>,
+) {
+  const isDarwin = platform === 'darwin';
+  const darwin =
+    overrides.launchdAgentsDir === undefined ||
+    overrides.launchdLogRoot === undefined ||
+    (isDarwin && (overrides.policyDir === undefined || overrides.stateRoot === undefined))
+      ? defaultDarwinLaunchdPaths({ homeDir, ...(isDarwin ? {} : { targetRoot: '/' }) })
+      : undefined;
+  return {
+    policyDir:
+      overrides.policyDir ??
+      (isDarwin ? darwin?.policyDir : undefined) ??
+      rootedDefaultPath('etc/stitchdevkit', DEFAULT_POLICY_DIR),
+    systemdUnitDir:
+      overrides.systemdUnitDir ??
+      (isDarwin
+        ? DEFAULT_SYSTEMD_UNIT_DIR
+        : rootedDefaultPath('etc/systemd/system', DEFAULT_SYSTEMD_UNIT_DIR)),
+    stateRoot:
+      overrides.stateRoot ??
+      (isDarwin ? darwin?.stateRoot : undefined) ??
+      rootedDefaultPath('var/lib/stitchdevkit/apps', DEFAULT_STATE_ROOT),
+    launchdAgentsDir: overrides.launchdAgentsDir ?? darwin?.agentsDir ?? '',
+    launchdLogRoot: overrides.launchdLogRoot ?? darwin?.logRoot ?? '',
+  };
+}
+
+function defaultRunFinite(argv: readonly [string, ...string[]], timeoutMs: number) {
+  return runFiniteCommand({
+    argv,
+    environment: 'ambient',
+    descendants: 'terminate-after-leader',
+    output: { capture: { maxBytes: 8 * 1024 * 1024 } },
+    timeoutMs,
+  });
+}
+
+/** Build the default host driver backed by real `systemctl`/`launchctl`, logs, and POSIX identity. */
 export function createDefaultDevStandHostDriver(
   overrides: Partial<DevStandHostDriver> = {},
 ): DevStandHostDriver {
-  const policyDir =
-    overrides.policyDir ?? rootedDefaultPath('etc/stitchdevkit', DEFAULT_POLICY_DIR);
-  const systemdUnitDir =
-    overrides.systemdUnitDir ??
-    rootedDefaultPath('etc/systemd/system', DEFAULT_SYSTEMD_UNIT_DIR);
-  const stateRoot =
-    overrides.stateRoot ??
-    rootedDefaultPath('var/lib/stitchdevkit/apps', DEFAULT_STATE_ROOT);
+  const platform = overrides.platform ?? process.platform;
+  const homeDir = overrides.homeDir ?? os.homedir();
+  const { policyDir, systemdUnitDir, stateRoot, launchdAgentsDir, launchdLogRoot } =
+    resolveDriverPlatformPaths(platform, homeDir, overrides);
   const { which, whichAll } = hostExecutableLookup({
     ...(overrides.which !== undefined ? { which: overrides.which } : {}),
     ...(overrides.whichAll !== undefined ? { whichAll: overrides.whichAll } : {}),
   });
   const runSystemctl: DevStandHostDriver['runSystemctl'] =
     overrides.runSystemctl ??
-    (async (args, options) =>
-      await runFiniteCommand({
-        argv: ['systemctl', '--no-ask-password', ...args],
-        environment: 'ambient',
-        descendants: 'terminate-after-leader',
-        output: { capture: { maxBytes: 8 * 1024 * 1024 } },
-        timeoutMs: options?.timeoutMs ?? 60_000,
-      }));
+    ((args, options) =>
+      defaultRunFinite(
+        ['systemctl', '--no-ask-password', ...args],
+        options?.timeoutMs ?? 60_000,
+      ));
 
   const showUnits: DevStandHostDriver['showUnits'] =
     overrides.showUnits ??
@@ -215,9 +275,12 @@ export function createDefaultDevStandHostDriver(
     });
 
   return {
-    platform: overrides.platform ?? process.platform,
+    platform,
+    homeDir,
     systemdUnitDir,
     vendorUnitDirs: overrides.vendorUnitDirs ?? DEFAULT_VENDOR_UNIT_DIRS,
+    launchdAgentsDir,
+    launchdLogRoot,
     policyDir,
     stateRoot,
     effectiveUid:
@@ -232,54 +295,36 @@ export function createDefaultDevStandHostDriver(
     lookupGroup: overrides.lookupGroup ?? lookupPosixGroup,
     previewIdentity:
       overrides.previewIdentity ??
-      (() => {
-        const name = os.userInfo().username;
-        return { user: name, group: name };
-      }),
+      (() => ({ user: os.userInfo().username, group: os.userInfo().username })),
     runSystemctl,
     runJournalctlCapture:
       overrides.runJournalctlCapture ??
-      (async (args, options) =>
-        await runFiniteCommand({
-          argv: ['journalctl', '--no-pager', ...args],
-          environment: 'ambient',
-          descendants: 'terminate-after-leader',
-          output: { capture: { maxBytes: 8 * 1024 * 1024 } },
-          timeoutMs: options?.timeoutMs ?? 30_000,
-        })),
+      ((args, opts) =>
+        defaultRunFinite(
+          ['journalctl', '--no-pager', ...args],
+          opts?.timeoutMs ?? 30_000,
+        )),
     runJournalctlFollow:
       overrides.runJournalctlFollow ??
-      (async (args) =>
-        await runTerminalCommand({
-          argv: ['journalctl', ...args],
-          environment: 'ambient',
-        })),
+      ((args) =>
+        runTerminalCommand({ argv: ['journalctl', ...args], environment: 'ambient' })),
+    runLaunchctl: overrides.runLaunchctl ?? runLaunchctlCommand,
+    readLaunchdProcessMetrics:
+      overrides.readLaunchdProcessMetrics ?? readLaunchdProcessMetrics,
+    followLogFiles: overrides.followLogFiles ?? followLaunchdLogFiles,
     showUnits,
     listeningPorts: overrides.listeningPorts ?? readControlGroupListeningPorts,
-    probeHttp:
-      overrides.probeHttp ??
-      (async (url, timeoutMs, headers) => {
-        try {
-          const response = await fetch(url, {
-            method: 'GET',
-            ...(headers !== undefined ? { headers } : {}),
-            redirect: 'manual',
-            signal: AbortSignal.timeout(timeoutMs),
-          });
-          return {
-            ok: response.status >= 200 && response.status < 400,
-            status: response.status,
-          };
-        } catch {
-          // tolerates: endpoint is still starting; caller retries until readiness timeout expires.
-          return { ok: false, status: null };
-        }
-      }),
+    listeningPortsForPid:
+      overrides.listeningPortsForPid ?? readProcessTreeListeningPortsDarwin,
+    probeHttp: overrides.probeHttp ?? defaultProbeHttp,
     readMemoryPauses:
       overrides.readMemoryPauses ??
       (() =>
         readNodeMemoryPauses({
-          profileFile: path.join(policyDir, 'apps-profile.json'),
+          profileFile: path.join(
+            policyDir,
+            platform === 'darwin' ? 'profile.json' : 'apps-profile.json',
+          ),
         })),
     ...(overrides.releaseMemoryJudges !== undefined
       ? { releaseMemoryJudges: overrides.releaseMemoryJudges }
@@ -289,21 +334,22 @@ export function createDefaultDevStandHostDriver(
   };
 }
 
-/** Guard commands that talk to Linux systemd against running on non-Linux hosts. */
-export function assertLinuxHost(driver: DevStandHostDriver, command: string): void {
-  if (driver.platform !== 'linux') {
+/** Guard host service commands against platforms that lack both Linux systemd and macOS launchd. */
+export function assertSupportedHost(driver: DevStandHostDriver, command: string): void {
+  if (driver.platform !== 'linux' && driver.platform !== 'darwin') {
     throw new DevStandRunnerRefusal(
       'dev-stand-linux-required',
-      `devkit-dev ${command} requires Linux systemd (current platform: ${driver.platform}); use \`devkit-dev explain\` on non-Linux hosts`,
+      `devkit-dev ${command} requires Linux systemd or macOS launchd (current platform: ${driver.platform}); use \`devkit-dev explain\` on unsupported hosts`,
     );
   }
 }
 
-/** Fail fast when a mutating command targets `/etc/systemd/system` without root privileges. */
+/** Fail fast when a mutating Linux command targets `/etc/systemd/system` without root privileges. */
 export function assertRootForSystemUnitDir(
   driver: DevStandHostDriver,
   command: string,
 ): void {
+  if (driver.platform === 'darwin') return;
   if (
     path.resolve(driver.systemdUnitDir) === DEFAULT_SYSTEMD_UNIT_DIR &&
     driver.effectiveUid() !== 0
@@ -315,9 +361,23 @@ export function assertRootForSystemUnitDir(
   }
 }
 
+async function resolvePosixLookup<T>(
+  lookup: () => Promise<T>,
+  errorMessage: string,
+): Promise<T> {
+  try {
+    return await lookup();
+  } catch (error) {
+    throw new DevStandRunnerRefusal('dev-stand-identity-invalid', errorMessage, {
+      cause: error,
+    });
+  }
+}
+
 /**
  * Resolve target `User=` and `Group=` for rendering or host reconciliation.
- * On non-Linux (`explain`), validates syntax purely without calling `getent`.
+ * On macOS (`darwin`), skips Linux `getent` and supplies the real user/effective uid and gid.
+ * On other non-Linux platforms (`explain`), validates syntax purely without calling `getent`.
  * On Linux, resolves via `lookupPasswd`/`lookupGroup`, resolves omitted `--group` from
  * `passwd.gid`, and refuses defaulting to `User=root` when `stat(repoRoot).uid === 0`
  * unless `--user root` or `--allow-root` was explicitly passed.
@@ -337,21 +397,20 @@ export async function resolveDevStandIdentity(input: {
       input.group ?? input.user ?? preview.group,
       'group',
     );
+    if (input.driver.platform === 'darwin') {
+      const info = os.userInfo();
+      return { user, group, uid: input.driver.effectiveUid() ?? info.uid, gid: info.gid };
+    }
     return { user, group, uid: -1, gid: -1 };
   }
 
   let passwd: { name: string; uid: number; gid: number };
   if (input.user !== undefined) {
     const userName = assertValidPosixIdentitySyntax(input.user, 'user');
-    try {
-      passwd = await input.driver.lookupPasswd(userName);
-    } catch (error) {
-      throw new DevStandRunnerRefusal(
-        'dev-stand-identity-invalid',
-        `POSIX user "${userName}" could not be resolved`,
-        { cause: error },
-      );
-    }
+    passwd = await resolvePosixLookup(
+      () => input.driver.lookupPasswd(userName),
+      `POSIX user "${userName}" could not be resolved`,
+    );
   } else {
     const ownerUid =
       input.driver.repoOwnerUid !== undefined
@@ -363,40 +422,25 @@ export async function resolveDevStandIdentity(input: {
         `repository "${input.canonicalRepoRoot}" is owned by root (uid 0); pass --user <account> or --allow-root explicitly to run DEV services as root`,
       );
     }
-    try {
-      passwd = await input.driver.lookupPasswd(ownerUid);
-    } catch (error) {
-      throw new DevStandRunnerRefusal(
-        'dev-stand-identity-invalid',
-        `POSIX owner uid=${ownerUid} of "${input.canonicalRepoRoot}" could not be resolved`,
-        { cause: error },
-      );
-    }
+    passwd = await resolvePosixLookup(
+      () => input.driver.lookupPasswd(ownerUid),
+      `POSIX owner uid=${ownerUid} of "${input.canonicalRepoRoot}" could not be resolved`,
+    );
   }
 
-  let groupEntry: { name: string; gid: number };
-  if (input.group !== undefined) {
-    const groupName = assertValidPosixIdentitySyntax(input.group, 'group');
-    try {
-      groupEntry = await input.driver.lookupGroup(groupName);
-    } catch (error) {
-      throw new DevStandRunnerRefusal(
-        'dev-stand-identity-invalid',
-        `POSIX group "${groupName}" could not be resolved`,
-        { cause: error },
-      );
-    }
-  } else {
-    try {
-      groupEntry = await input.driver.lookupGroup(passwd.gid);
-    } catch (error) {
-      throw new DevStandRunnerRefusal(
-        'dev-stand-identity-invalid',
-        `primary POSIX group gid=${passwd.gid} for user "${passwd.name}" could not be resolved`,
-        { cause: error },
-      );
-    }
-  }
+  const groupEntry =
+    input.group !== undefined
+      ? await (async () => {
+          const groupName = assertValidPosixIdentitySyntax(input.group ?? '', 'group');
+          return await resolvePosixLookup(
+            () => input.driver.lookupGroup(groupName),
+            `POSIX group "${groupName}" could not be resolved`,
+          );
+        })()
+      : await resolvePosixLookup(
+          () => input.driver.lookupGroup(passwd.gid),
+          `primary POSIX group gid=${passwd.gid} for user "${passwd.name}" could not be resolved`,
+        );
 
   return {
     user: passwd.name,

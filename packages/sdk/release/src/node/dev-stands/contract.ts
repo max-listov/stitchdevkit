@@ -23,8 +23,8 @@ const DevStandRoleDeclarationSchema = z.strictObject({
   }),
   id: z.string().min(1).max(128),
   unit: z.string().min(1).max(256),
-  stopTimeoutMs: z.number().int().min(200).max(120_000).default(15_000),
-  startTimeoutMs: z.number().int().min(200).max(120_000).default(30_000),
+  stopTimeoutMs: z.number().int().min(200).max(600_000).default(15_000),
+  startTimeoutMs: z.number().int().min(200).max(600_000).default(30_000),
 });
 export type DevStandRoleDeclaration = z.infer<typeof DevStandRoleDeclarationSchema>;
 

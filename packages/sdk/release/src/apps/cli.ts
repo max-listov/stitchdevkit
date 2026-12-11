@@ -2,11 +2,16 @@
 import packageMetadata from '../../../package.json' with { type: 'json' };
 import { isMissing } from '../../../src/fs-presence.ts';
 import { loadOnDemand } from '../../../src/load-on-demand.ts';
+import type { HostAppRow } from '../host-apps/contract.ts';
 import type { createHostAppsOperator } from '../host-apps/operator.ts';
 import type { HostAppsReadOptions } from '../host-apps/read-options.ts';
 import { runTerminalCli } from '../terminal/terminal-cli.ts';
 import { terminalCapabilities } from '../terminal/terminal-presentation.ts';
 import type { AppsCommandContext } from './command-context.ts';
+import type { AppsUnitController } from './console-control.ts';
+import type { AppsPeerFetcher } from './console-nodes.ts';
+import type { AppsReleaseEntry } from './console-releases.ts';
+import type { AppsHostMetrics, AppsNodeActivity } from './console-telemetry.ts';
 import type { DeploymentRootCommandLocation } from './deployment-root-commands.ts';
 import type { AppsResidentCall } from './resident-authority.ts';
 
@@ -186,6 +191,19 @@ export async function runHostAppsCli(input: {
   columns?: () => number;
   rows?: () => number;
   residentRead?: AppsResidentCall;
+  readHostMetrics?: () => Promise<AppsHostMetrics | undefined>;
+  readNodeActivity?: (
+    options?: HostAppsReadOptions,
+  ) => Promise<AppsNodeActivity | undefined>;
+  controlUnits?: AppsUnitController;
+  configPath?: string;
+  policyDir?: string;
+  peerFetcher?: AppsPeerFetcher;
+  readLocalDomains?: (
+    rows: readonly HostAppRow[],
+    activity?: AppsNodeActivity,
+  ) => Promise<ReadonlyMap<string, readonly string[]>>;
+  readLocalReleases?: (localNodeId: string) => Promise<readonly AppsReleaseEntry[]>;
   /** The state root the port commands read and write; the installed command reads its profile. */
   portStateRoot?: () => Promise<string>;
   /** The nginx configuration `ports-reconcile` reads; the installed command asks `nginx -T`. */
@@ -248,11 +266,63 @@ export async function runHostAppsCli(input: {
       ? { stdinTty: input.isTTY, stdoutTty: input.isTTY }
       : {}),
   });
+  const useLiveTelemetry = input.operator === undefined;
+  const readHostMetrics =
+    input.readHostMetrics ??
+    (useLiveTelemetry
+      ? async () =>
+          (
+            await loadOnDemand(() => import('./console-telemetry.ts'))
+          ).readAppsHostMetrics()
+      : undefined);
+  const readNodeActivity =
+    input.readNodeActivity ??
+    (useLiveTelemetry
+      ? async (options?: HostAppsReadOptions) =>
+          (
+            await loadOnDemand(() => import('./console-telemetry.ts'))
+          ).readAppsNodeActivity(input.residentRead, options)
+      : undefined);
+  const peerFetcher =
+    input.peerFetcher ??
+    (useLiveTelemetry
+      ? {
+          fetchSnapshot: async (alias, options) =>
+            (await loadOnDemand(() => import('./console-nodes.ts')))
+              .createSshPeerFetcher()
+              .fetchSnapshot(alias, options),
+          fetchReleases: async (alias, nodeId, options) =>
+            (await loadOnDemand(() => import('./console-nodes.ts')))
+              .createSshPeerFetcher()
+              .fetchReleases(alias, nodeId, options),
+        }
+      : undefined);
+  const readLocalDomains =
+    input.readLocalDomains ??
+    (useLiveTelemetry
+      ? async (rows: readonly HostAppRow[], activity?: AppsNodeActivity) =>
+          (
+            await loadOnDemand(() => import('./console-domains.ts'))
+          ).resolveLocalRowDomains(rows, activity)
+      : undefined);
+  const readLocalReleases =
+    input.readLocalReleases ??
+    (useLiveTelemetry
+      ? async (localNodeId: string) =>
+          (
+            await loadOnDemand(() => import('./console-releases.ts'))
+          ).readLocalReleaseEntries(localNodeId)
+      : undefined);
   const context: AppsCommandContext = {
     ...input,
     write,
     interactive: capabilities.interactive,
     operator: () => (operatorPromise ??= resolveOperator()),
+    ...(readHostMetrics ? { readHostMetrics } : {}),
+    ...(readNodeActivity ? { readNodeActivity } : {}),
+    ...(peerFetcher ? { peerFetcher } : {}),
+    ...(readLocalDomains ? { readLocalDomains } : {}),
+    ...(readLocalReleases ? { readLocalReleases } : {}),
   };
   const commands = await loadAppsCommandsForSubcommand({
     subcommand: input.args[0],
@@ -308,7 +378,7 @@ export async function runHostAppsCli(input: {
     asset: { positionals: ['sha256'] },
     audit: { positionals: ['requestId'] },
     status: { positionals: ['target'] },
-    logs: { aliases: { f: 'follow' }, positionals: ['target'] },
+    logs: { aliases: { f: 'follow', n: 'lines' }, positionals: ['target'] },
     top: { positionals: [] },
     events: { positionals: ['target'] },
     failures: { positionals: ['target'] },

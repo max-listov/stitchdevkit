@@ -10,6 +10,7 @@ import {
   writeFile,
 } from 'node:fs/promises';
 import path from 'node:path';
+import { parseLaunchctlPrint } from 'stitchkit/service-host';
 import { runProcess } from '../../../../test/fixtures/run-process.ts';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import packageMetadata from '../../package.json';
@@ -28,7 +29,6 @@ import { NODE_UPDATE_LAUNCHD_LABEL } from '../src/node/update/scheduler-policy.t
 import { readNodeUpdateScheduler } from '../src/node/update/scheduler-read.ts';
 import { renderNodeSurfaceUpdateUnits } from '../src/node/update/surface-update-unit.ts';
 import { readNodeUnitDeclarations } from '../src/runtime/target/unit-declarations.ts';
-import { parseLaunchdServiceState } from '../src/supervisor/launchd-service-state.ts';
 import { createUpdateLaunchd } from './fixtures/node-update-launchd.ts';
 import { signedBundleStandIn } from './fixtures/signed-bundle.ts';
 
@@ -255,8 +255,8 @@ test('read status distinguishes projected files, inactive and an actual loaded j
 });
 
 test('nested launchd program and state cannot forge the scheduler identity', () => {
-  const job = parseLaunchdServiceState(
-    'gui/501/job = {\n path = /owned.plist\n program = /owned/devkit\n arguments = {\n /owned/devkit\n update\n --json\n }\n coalition = {\n program = /foreign/devkit\n state = running\n }\n}',
+  const job = parseLaunchctlPrint(
+    'gui/501/job = {\n\tpath = /owned.plist\n\tprogram = /owned/devkit\n\targuments = {\n\t\t/owned/devkit\n\t\tupdate\n\t\t--json\n\t}\n\tcoalition = {\n\t\tprogram = /foreign/devkit\n\t\tstate = running\n\t}\n}',
   );
   expect(job.program).toBe('/owned/devkit');
   expect(job.arguments).toEqual(['/owned/devkit', 'update', '--json']);
@@ -499,11 +499,12 @@ const UNLAUNCHABLE = [
 ].join('\n');
 
 test('launchd output of a job it cannot spawn is read as such, and a healthy job is not', () => {
-  const failed = parseLaunchdServiceState(UNLAUNCHABLE);
+  const failed = parseLaunchctlPrint(UNLAUNCHABLE);
   expect(failed.jobState).toBe('spawn failed');
-  expect(failed.lastExitCode).toBe('78: EX_CONFIG');
+  expect(failed.lastExitCode).toBe(78);
+  expect(failed.lastExitCodeRaw).toBe('78: EX_CONFIG');
   expect(failed.properties).toContain('needs LWCR update');
-  const healthy = parseLaunchdServiceState(
+  const healthy = parseLaunchctlPrint(
     `${NODE_UPDATE_LAUNCHD_LABEL} = {\n\tstate = not running\n\tproperties = managed LWCR | has LWCR\n}\n`,
   );
   expect(healthy.jobState).toBeNull();

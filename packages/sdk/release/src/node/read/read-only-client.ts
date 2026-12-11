@@ -49,6 +49,64 @@ const NodeReadDeliveryFailureShape = z.object({
   code: NodeReadDeliveryFailureCodeSchema,
 });
 
+/**
+ * Structural contract of `WireServiceError` from `@stitchwire/client`, read without pulling
+ * `@stitchwire/client` or `stitchkit` into the pure read-only entrypoints.
+ */
+const WireServiceErrorShape = z.object({
+  name: z.literal('WireServiceError'),
+  outcome: z
+    .object({
+      status: z.literal('failure'),
+      code: z.string().min(1),
+      refusal: z.string().optional(),
+      delivery: z.string().optional(),
+      detail: z.string().nullable().optional(),
+      transportCause: z.string().nullable().optional(),
+    })
+    .loose(),
+});
+
+const WireClientErrorShape = z.object({
+  name: z.literal('WireClientError'),
+  code: z.string().min(1),
+  message: z.string().optional(),
+});
+
+function walkErrorCause<T>(
+  root: unknown,
+  match: (node: unknown) => T | null,
+  maxDepth = 8,
+): T | null {
+  let current: unknown = root;
+  const seen = new Set<unknown>();
+  for (
+    let depth = 0;
+    depth < maxDepth && current !== null && current !== undefined;
+    depth++
+  ) {
+    if (seen.has(current)) return null;
+    seen.add(current);
+    const matched = match(current);
+    if (matched !== null) return matched;
+    if (typeof current !== 'object' || !('cause' in current)) return null;
+    current = Reflect.get(current, 'cause');
+  }
+  return null;
+}
+
+function formatWireServiceIssue(
+  outcome: z.infer<typeof WireServiceErrorShape>['outcome'],
+): string {
+  const parts = [
+    `refusal: ${outcome.refusal ?? 'none'}`,
+    `delivery: ${outcome.delivery ?? 'unknown'}`,
+  ];
+  if (outcome.transportCause) parts.push(`cause: ${outcome.transportCause}`);
+  const suffix = outcome.detail ? `: ${outcome.detail}` : '';
+  return `wire service ${outcome.code} (${parts.join(', ')})${suffix}`.slice(0, 512);
+}
+
 export class NodeReadDeliveryFailureError extends Error {
   readonly category: 'transport' | 'framing' | 'limit';
   readonly code: NodeReadDeliveryFailureCode;
@@ -119,6 +177,48 @@ function deliveryFailure(
       category: 'framing',
       code: 'response-invalid-json',
       causeName: boundedCauseName(error),
+    });
+  }
+  const wireService = walkErrorCause(error, (node) => {
+    const parsed = WireServiceErrorShape.safeParse(node);
+    return parsed.success ? parsed.data.outcome : null;
+  });
+  if (wireService !== null) {
+    const code: NodeReadDeliveryFailureCode =
+      wireService.code === 'timeout'
+        ? 'timeout'
+        : wireService.code === 'cancelled'
+          ? 'cancelled'
+          : 'delivery-failed';
+    const boundedCode = wireService.code.replaceAll(/[^a-zA-Z0-9_-]/g, '').slice(0, 48);
+    return malformed(boundedCode ? `wire-service-${boundedCode}` : 'delivery-failed', {
+      category: 'transport',
+      code,
+      causeName: 'WireServiceError',
+      issue: formatWireServiceIssue(wireService),
+    });
+  }
+  const wireClient = walkErrorCause(error, (node) => {
+    const parsed = WireClientErrorShape.safeParse(node);
+    return parsed.success ? parsed.data : null;
+  });
+  if (wireClient !== null) {
+    const code: NodeReadDeliveryFailureCode =
+      wireClient.code === 'timeout'
+        ? 'timeout'
+        : wireClient.code === 'cancelled'
+          ? 'cancelled'
+          : 'delivery-failed';
+    const boundedCode = wireClient.code.replaceAll(/[^a-zA-Z0-9_-]/g, '').slice(0, 48);
+    const issue =
+      wireClient.message && wireClient.message.length > 0
+        ? `wire client ${wireClient.code}: ${wireClient.message}`.slice(0, 512)
+        : `wire client ${wireClient.code}`;
+    return malformed(boundedCode ? `wire-client-${boundedCode}` : 'delivery-failed', {
+      category: 'transport',
+      code,
+      causeName: 'WireClientError',
+      issue,
     });
   }
   return malformed('delivery-failed', {

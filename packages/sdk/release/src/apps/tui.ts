@@ -1,201 +1,375 @@
-import packageMetadata from '../../../package.json' with { type: 'json' };
-import {
-  clipTerminalText,
-  sanitizeTerminalText,
-  terminalColors,
-  terminalWidth,
-} from '../terminal/terminal-presentation.ts';
-import {
-  visibleTerminalCollectionRange,
-  visibleTerminalFeedRange,
-} from '../terminal-core.ts';
+import type { HostAppsSnapshot } from '../host-apps/contract.ts';
+import { clipTerminalText } from '../terminal/terminal-presentation.ts';
+import { visibleTerminalFeedRange } from '../terminal-core.ts';
+import { describePendingControl } from './console-control.ts';
+import { partitionCompletedOneshots } from './console-metrics.ts';
 import {
   APPS_SPLIT_MIN_COLUMNS,
   type AppsConsoleModel,
   appsContentHeight,
-  filteredAppsRows,
+  appsFooterLines,
+  appsHeaderLines,
+  appsSplitPrimaryWidth,
+  appsUsesBorderedTable,
+  filteredLocatedRows,
+  selectedAppsItem,
   selectedAppsRow,
+  visibleAppsItems,
 } from './console-model.ts';
+import { hasActiveNodeActivity, isCompletedOneshot } from './console-telemetry.ts';
+import { appsRowDetails } from './presenters.ts';
+import { renderPanelCard } from './tui-card.ts';
+import { APPS_HELP_LINES, clipPlain, padStyled, paint, TUI_ANSI } from './tui-format.ts';
+import { renderActivityStrip, renderMetricsBar, renderTopBar } from './tui-header.ts';
+import { renderInspectorCard } from './tui-inspector.ts';
+import { renderNodesModal } from './tui-nodes-modal.ts';
+import { renderReleasesView } from './tui-releases.ts';
 import {
-  appsRowDetails,
-  appsRowTerminalFields,
-  appsSnapshotSummary,
-} from './presenters.ts';
+  renderBorderedTable,
+  renderCompactTable,
+  rowFactOf,
+  rowPauseOf,
+} from './tui-table.ts';
 
-const help = [
-  '↑ / ↓ or j / k   select process; scroll evidence',
-  'Enter / s         process details',
-  'l / f             logs / failure evidence',
-  '/                  search inventory',
-  'Tab / ← / →        focus pane',
-  'PgUp / PgDn        page inventory or evidence',
-  'Home / End         first / last; follow tail',
-  'r                  request exact observed restart',
-  'y / n / Escape     confirm / cancel restart',
-  'R                  reload evidence after a gap/refusal',
-  '?                  show this help',
-  'b / Escape         return to inventory',
-  'q / Ctrl+C         close console',
-  'apps list --json   structured automation output',
-];
+function renderBody(
+  model: AppsConsoleModel,
+  capacity: number,
+  width: number,
+  nowMs: number,
+): string[] {
+  if (model.operation.status === 'confirming' || model.operation.status === 'pending') {
+    const isPending = model.operation.status === 'pending';
+    const copy = describePendingControl(
+      model.pendingAction,
+      model.frozenLabel,
+      isPending,
+    );
+    return renderPanelCard({
+      title: copy.title,
+      borderTone: TUI_ANSI.boldYellow,
+      width,
+      height: capacity,
+      lines: [
+        paint(copy.headline, TUI_ANSI.boldWhite),
+        '',
+        paint(copy.detail, TUI_ANSI.softText),
+        '',
+        paint(copy.prompt, TUI_ANSI.boldYellow),
+      ],
+      footer: copy.footer,
+    });
+  }
 
-function pad(text: string, width: number): string {
-  const clipped = clipTerminalText(text, width);
-  return `${clipped}${' '.repeat(Math.max(0, width - terminalWidth(clipped)))}`;
-}
-function listColumns(width: number): Array<{
-  field: keyof ReturnType<typeof appsRowTerminalFields>;
-  label: string;
-  width: number;
-}> {
-  const columns: Array<{
-    field: keyof ReturnType<typeof appsRowTerminalFields>;
-    label: string;
-    width: number;
-  }> =
-    width < 50
-      ? [
-          { field: 'state', label: 'STATE', width: 8 },
-          { field: 'memory', label: 'MEMORY', width: 9 },
-        ]
-      : width < 75
-        ? [
-            { field: 'state', label: 'STATE', width: 8 },
-            { field: 'cpu', label: 'CPU', width: 6 },
-            { field: 'memory', label: 'MEMORY', width: 8 },
-            { field: 'restarts', label: '↻', width: 3 },
-          ]
-        : [
-            { field: 'state', label: 'STATE', width: 10 },
-            { field: 'cpu', label: 'CPU', width: 7 },
-            { field: 'memory', label: 'MEMORY', width: 9 },
-            { field: 'restarts', label: '↻', width: 4 },
-            { field: 'uptime', label: 'UPTIME', width: 9 },
-          ];
-  return [
-    {
-      field: 'application',
-      label: 'APP / PROCESS',
-      width: Math.max(
-        1,
-        width -
-          2 -
-          columns.length -
-          columns.reduce((sum, column) => sum + column.width, 0),
+  if (model.view === 'nodes') {
+    return renderNodesModal({ model, width, height: capacity });
+  }
+
+  if (model.view === 'releases') {
+    return renderReleasesView({ model, width, height: capacity, nowMs });
+  }
+
+  if (model.view === 'help') {
+    return renderPanelCard({
+      title: 'KEYBOARD SHORTCUTS',
+      width,
+      height: capacity,
+      offset: model.detailOffset,
+      lines: APPS_HELP_LINES.map((line) => paint(line, TUI_ANSI.softText)),
+      footer: '↑↓ scroll · b / esc back',
+    });
+  }
+
+  if (model.view === 'status') {
+    const selectedItem = selectedAppsItem(model);
+    const selected =
+      selectedItem?.kind === 'row' ? selectedItem.row : selectedAppsRow(model);
+    const isRemote =
+      (selectedItem?.kind === 'row' && selectedItem.origin?.isRemote === true) ||
+      (model.nodeMode === 'single' && model.activeNodeAlias !== 'local');
+    const rowActivity = isRemote ? undefined : model.nodeActivity;
+    const fact = selected ? rowFactOf(selected, rowActivity) : undefined;
+    const pause = selected ? rowPauseOf(selected, rowActivity) : undefined;
+    const details = appsRowDetails(selected, fact, pause, nowMs);
+    return renderPanelCard({
+      title: 'PROCESS DETAILS',
+      width,
+      height: capacity,
+      offset: model.detailOffset,
+      lines: details.map((line, index) =>
+        index === 0 ? paint(line, TUI_ANSI.boldWhite) : paint(line, TUI_ANSI.softText),
       ),
-    },
-    ...columns,
-  ];
-}
-function body(model: AppsConsoleModel, capacity: number, width: number): string[] {
-  if (model.operation.status === 'confirming' || model.operation.status === 'pending')
-    return [
-      `${model.operation.status === 'pending' ? 'Restart pending' : 'Restart'}: ${model.frozenLabel ?? 'observed target'}`,
-      'The accepted instance and immutable binding are checked by the runtime owner.',
-      model.operation.status === 'pending'
-        ? 'Waiting for the runtime owner; navigation remains available.'
-        : 'y confirm · n / Escape cancel',
-    ];
-  if (model.view === 'help') return help.slice(model.detailOffset);
-  if (model.view === 'status')
-    return appsRowDetails(selectedAppsRow(model)).slice(model.detailOffset);
+      footer: isRemote
+        ? '↑↓ scroll · remote read-only · b / esc back'
+        : '↑↓ scroll · l logs · f failures · s stop · u start · r restart · b / esc back',
+    });
+  }
+
   if (model.view === 'logs' || model.view === 'failures') {
     const range = visibleTerminalFeedRange(model.feed.viewport);
-    return [
-      `${model.view} · ${model.feed.status} · ${model.feed.capturedAt ?? 'not captured'}`,
-      ...(model.feed.message ? [model.feed.message] : []),
-      ...model.feed.lines.slice(range.start, range.end),
+    const selected = selectedAppsRow(model);
+    const subtitle = `${selected ? `${selected.alias}/${selected.process} · ` : ''}${model.feed.status} · ${model.feed.capturedAt ?? 'not captured'}`;
+    const feedLines = [
+      ...(model.feed.message ? [paint(model.feed.message, TUI_ANSI.boldYellow)] : []),
+      ...model.feed.lines
+        .slice(range.start, range.end)
+        .map((line) => paint(line, TUI_ANSI.softText)),
       ...(model.feed.lines.length
         ? []
         : [
-            model.feed.status === 'loading'
-              ? 'Reading evidence…'
-              : 'No evidence captured',
+            paint(
+              model.feed.status === 'loading'
+                ? 'Reading evidence…'
+                : 'No evidence captured',
+              TUI_ANSI.muted,
+            ),
           ]),
     ];
+    return renderPanelCard({
+      title: model.view === 'logs' ? 'PROCESS LOGS' : 'FAILURE EVIDENCE',
+      subtitle: paint(subtitle, TUI_ANSI.dimText),
+      width,
+      height: capacity,
+      lines: feedLines,
+      footer: '↑↓ scroll · End follow tail · R reload · b / esc back',
+    });
   }
-  const rows = filteredAppsRows(model);
-  if (!model.snapshot) return ['Reading node inventory…'];
-  if (!rows.length)
-    return [
-      model.query
-        ? 'No processes match this search'
-        : 'No processes in this captured inventory',
-    ];
-  const range = visibleTerminalCollectionRange(model.collection);
-  const colors = terminalColors({ color: true, interactive: true });
-  const leftWidth =
-    model.pane.mode === 'split' && width >= APPS_SPLIT_MIN_COLUMNS
-      ? Math.min(model.pane.primarySize, width - 48)
-      : width;
-  const columns = listColumns(leftWidth);
-  const list = [
-    `${colors.muted}  ${columns.map((column) => pad(column.label, column.width)).join(' ')}${colors.reset}`,
-    ...rows.slice(range.start, range.end).map((row) => {
-      const fields = appsRowTerminalFields(row);
-      const line = columns
-        .map((column) => pad(sanitizeTerminalText(fields[column.field]), column.width))
-        .join(' ');
-      return row.selector === model.collection.selectedKey
-        ? `${colors.bold}${colors.accent}› ${line}${colors.reset}`
-        : `  ${line}`;
-    }),
-  ];
-  if (model.pane.mode === 'split' && width >= APPS_SPLIT_MIN_COLUMNS) {
-    const details = appsRowDetails(selectedAppsRow(model)).slice(model.detailOffset);
-    return Array.from(
-      { length: Math.min(capacity, Math.max(list.length, details.length)) },
-      (_, index) => `${pad(list[index] ?? '', leftWidth)} │ ${details[index] ?? ''}`,
-    );
+
+  const items = visibleAppsItems(model);
+  const activePeer =
+    model.nodeMode === 'single' && model.activeNodeAlias !== 'local'
+      ? model.nodes.get(model.activeNodeAlias)
+      : undefined;
+  if (activePeer && !activePeer.snapshot) {
+    const msg =
+      activePeer.status === 'unreachable'
+        ? `Peer "${activePeer.alias}" is unreachable: ${activePeer.detail ?? 'connection failed'}`
+        : `Reading remote inventory from "${activePeer.alias}"…`;
+    return renderPanelCard({
+      title: `REMOTE NODE · ${activePeer.alias}`,
+      width,
+      height: capacity,
+      lines: [
+        paint(
+          msg,
+          activePeer.status === 'unreachable' ? TUI_ANSI.boldRed : TUI_ANSI.cyan,
+        ),
+      ],
+      footer: 'n next node · N nodes picker · m overlay · 1 local',
+    });
   }
-  return list;
+  if (!model.snapshot && !activePeer) {
+    return renderPanelCard({
+      title: 'INVENTORY',
+      width,
+      height: capacity,
+      lines: [paint('Reading node inventory…', TUI_ANSI.cyan)],
+    });
+  }
+  if (!items.length) {
+    const filteredEntries = filteredLocatedRows(model);
+    const hiddenDone =
+      model.showCompletedJobs || activePeer
+        ? 0
+        : partitionCompletedOneshots(
+            filteredEntries.map((entry) => entry.row),
+            model.nodeActivity,
+            filteredEntries.map((entry) => entry.origin),
+          ).completedRows.length;
+    const emptyText = model.query
+      ? `No processes match "${model.query}"`
+      : hiddenDone > 0
+        ? `${hiddenDone} completed init ${hiddenDone === 1 ? 'job' : 'jobs'} hidden · press o to show`
+        : activePeer
+          ? `No processes reported by remote node "${activePeer.alias}"`
+          : 'No processes in this captured inventory';
+    return renderPanelCard({
+      title: activePeer ? `REMOTE NODE · ${activePeer.alias}` : 'INVENTORY',
+      width,
+      height: capacity,
+      lines: [paint(emptyText, TUI_ANSI.muted)],
+    });
+  }
+
+  const splitActive =
+    model.pane.mode === 'split' &&
+    model.inspectorVisible &&
+    width >= APPS_SPLIT_MIN_COLUMNS;
+  const tableWidth = splitActive ? appsSplitPrimaryWidth(width) : width;
+  const useBorders = appsUsesBorderedTable(tableWidth, capacity);
+  const tableLines = useBorders
+    ? renderBorderedTable({
+        model,
+        items,
+        width: tableWidth,
+        height: capacity,
+        nowMs,
+        focused: !splitActive || model.pane.focus === 'primary',
+      })
+    : renderCompactTable({
+        model,
+        items,
+        width: tableWidth,
+        height: capacity,
+        nowMs,
+      });
+
+  if (splitActive) {
+    const selectedItem = selectedAppsItem(model);
+    const selectedIndex = selectedItem
+      ? items.findIndex((item) => item.key === selectedItem.key)
+      : -1;
+    const selectedRow = selectedItem?.kind === 'row' ? selectedItem.row : undefined;
+    const selectedOrigin = selectedItem?.kind === 'row' ? selectedItem.origin : undefined;
+    const selectedGroup = selectedItem?.kind === 'group' ? selectedItem.group : undefined;
+    const rowIsRemote = selectedOrigin?.isRemote === true || Boolean(activePeer);
+    const rowActivity = rowIsRemote ? undefined : model.nodeActivity;
+    const domainsForInspector = rowIsRemote ? undefined : model.resolvedDomains;
+    const fact = selectedRow ? rowFactOf(selectedRow, rowActivity) : undefined;
+    const pause = selectedRow ? rowPauseOf(selectedRow, rowActivity) : undefined;
+    const completedOneshot = selectedRow
+      ? isCompletedOneshot(selectedRow, fact, rowActivity)
+      : false;
+    const inspectorWidth = Math.max(16, width - tableWidth - 1);
+    const inspectorLines = renderInspectorCard({
+      row: selectedRow,
+      group: selectedGroup,
+      ...(selectedOrigin ? { origin: selectedOrigin } : {}),
+      ...(rowActivity ? { activity: rowActivity } : {}),
+      ...(domainsForInspector ? { resolvedDomains: domainsForInspector } : {}),
+      releases: model.releases,
+      fact,
+      pause,
+      completedOneshot,
+      nowMs,
+      width: inspectorWidth,
+      height: capacity,
+      focused: model.pane.focus === 'secondary',
+      offset: model.detailOffset,
+      selectedPosition: selectedIndex >= 0 ? selectedIndex + 1 : 0,
+      totalRows: items.length,
+    });
+    return Array.from({ length: capacity }, (_, index) => {
+      const leftLine = padStyled(tableLines[index] ?? '', tableWidth);
+      const rightLine = inspectorLines[index] ?? '';
+      return `${leftLine} ${rightLine}`;
+    });
+  }
+  return tableLines;
+}
+
+function renderStatusFooter(
+  model: AppsConsoleModel,
+  snapshot?: HostAppsSnapshot,
+): string {
+  if (model.searching) {
+    return ` ${paint('/', TUI_ANSI.boldCyan)} ${paint(`${model.query}▏`, TUI_ANSI.boldWhite)} ${paint('· Enter accept · Escape cancel', TUI_ANSI.muted)}`;
+  }
+  if (model.message) return ` ${paint(model.message, TUI_ANSI.boldYellow)}`;
+  if (model.inventoryMessage)
+    return ` ${paint(model.inventoryMessage, TUI_ANSI.boldRed)}`;
+  if (model.feed.viewport.unseen) {
+    return ` ${paint(`${model.feed.viewport.unseen} unseen lines · End follows tail`, TUI_ANSI.boldYellow)}`;
+  }
+  const activePeer =
+    model.nodeMode === 'single' && model.activeNodeAlias !== 'local'
+      ? model.nodes.get(model.activeNodeAlias)
+      : undefined;
+  const activeSnapshot = activePeer ? activePeer.snapshot : snapshot;
+  const adapters = activeSnapshot
+    ? [...new Set(activeSnapshot.rows.map((row) => row.contract))].join(' + ')
+    : '';
+  const filteredEntries = filteredLocatedRows(model);
+  const filtered = filteredEntries.map((entry) => entry.row);
+  const { activeRows, completedRows } = activePeer
+    ? { activeRows: filtered, completedRows: [] }
+    : partitionCompletedOneshots(
+        filtered,
+        model.nodeActivity,
+        filteredEntries.map((entry) => entry.origin),
+      );
+  const visibleRows = model.showCompletedJobs ? filtered : activeRows;
+  const rowCount = visibleRows.length;
+  const groupCount = new Set(visibleRows.map((row) => row.alias)).size;
+  const initMeta =
+    completedRows.length > 0
+      ? [
+          model.showCompletedJobs
+            ? `showing ${completedRows.length} init (o)`
+            : `${completedRows.length} init hidden (o)`,
+        ]
+      : [];
+  const meta = [
+    model.grouped && groupCount < rowCount
+      ? `${rowCount} procs · ${groupCount} apps · grouped`
+      : `${rowCount} matches · ${model.grouped ? 'grouped' : 'flat'}`,
+    ...initMeta,
+    `${model.pane.focus} pane`,
+    ...(adapters ? [adapters] : []),
+    ...(activeSnapshot ? [`rev ${activeSnapshot.catalogRevision}`] : []),
+    ...(model.paused ? ['paused (press p to resume)'] : []),
+  ].join(' · ');
+  return ` ${paint(meta, TUI_ANSI.dimText)}`;
+}
+
+function renderKeyHintFooter(model: AppsConsoleModel, width: number): string {
+  const modeHint = model.grouped ? 'g flat' : 'g group';
+  const hints = model.searching
+    ? '/ search mode · Enter accept · Escape clear'
+    : model.operation.status === 'confirming'
+      ? model.frozen
+        ? 'y confirm frozen target · n / esc cancel · q quit'
+        : 'y confirm · n / esc cancel · q quit'
+      : model.view === 'releases'
+        ? '↑↓ select · Tab focus · g global/project · [/] project · 1 processes · n node · N nodes · ? help · q quit'
+        : model.view === 'nodes'
+          ? '↑↓ move · space toggle overlay · enter focus node · m overlay · d save default · esc close'
+          : model.view === 'list'
+            ? width >= 180
+              ? `↑↓ move · space fold · ${modeHint} · o jobs · 2 rel · n/m/N nodes · enter details · / search · l logs · f failures · s stop · u start · r restart · d delete · i inspector · p pause · ? help · q quit`
+              : width >= 150
+                ? `↑↓ move · ${modeHint} · 2 rel · n/m/N nodes · enter · / · l logs · f fail · s stop · u start · r restart · d del · i insp · p pause · ? help · q quit`
+                : width >= 120
+                  ? `↑↓ move · ${modeHint} · 2 rel · N nodes · l logs · f fail · s stop · u start · r restart · d del · i insp · / · ? · q`
+                  : '↑↓ move · enter · s stop · u start · r restart · d del · i insp · 2 rel · / · ? · q'
+            : '↑↓ scroll · End follow tail · R reload · b / esc back · ? help · q quit';
+  return ` ${paint(clipPlain(hints, Math.max(1, width - 1)), TUI_ANSI.muted)}`;
 }
 
 export function renderAppsTui(model: AppsConsoleModel): string {
   const width = Math.max(1, model.width);
   const height = Math.max(1, model.height);
-  const colors = terminalColors({ color: true, interactive: true });
-  const paint = (text: string, tone: string) =>
-    `${tone}${sanitizeTerminalText(text)}${colors.reset}`;
-  const state =
-    model.inventory === 'ready'
-      ? (model.snapshot?.outcome ?? 'loading')
-      : model.inventory;
-  const title = `${colors.bold}${colors.accent}DEVKIT APPS${colors.reset}  ${paint(state.toUpperCase(), state === 'ok' ? colors.good : colors.warn)}  v${packageMetadata.version}`;
-  const summaries = model.snapshot
-    ? appsSnapshotSummary(model.snapshot)
-    : ['Waiting for node authority'];
-  const footer = model.searching
-    ? `/ ${model.query}▏ · Enter accept · Escape cancel`
-    : model.operation.status === 'confirming'
-      ? 'y confirm frozen target · n / esc cancel · q quit'
-      : model.view === 'list'
-        ? '↑↓ move · enter details · / search · l logs · f failures · r restart · ? help · q quit'
-        : '↑↓ scroll · End follow tail · R reload · b / esc back · ? help · q quit';
-  const message =
-    model.message ??
-    model.inventoryMessage ??
-    (model.feed.viewport.unseen
-      ? `${model.feed.viewport.unseen} unseen lines · End follows tail`
-      : `${model.collection.keys.length} matches · ${model.pane.focus} pane`);
-  const header =
-    height >= 12
-      ? [title, ...summaries.slice(0, 3), paint('─'.repeat(width), colors.muted)]
-      : height >= 6
-        ? [title, summaries[0] ?? '']
-        : [title];
-  const footerRows =
-    height >= 6
-      ? [paint(message, colors.warn), paint(footer, colors.muted)]
-      : [paint(footer, colors.muted)];
-  const capacity = Math.max(0, height - header.length - footerRows.length);
-  const content = body(model, appsContentHeight(height), width).slice(0, capacity);
-  return [
-    ...header,
+  const activePeer =
+    model.nodeMode === 'single' && model.activeNodeAlias !== 'local'
+      ? model.nodes.get(model.activeNodeAlias)
+      : undefined;
+  const activeCapturedAt = activePeer
+    ? (activePeer.snapshot?.capturedAt ?? activePeer.lastFetchedAt)
+    : model.snapshot?.capturedAt;
+  const capturedMs = activeCapturedAt ? Date.parse(activeCapturedAt) : Number.NaN;
+  const nowMs = Number.isFinite(capturedMs) ? capturedMs : Date.now();
+  const hasActivity = hasActiveNodeActivity(model.nodeActivity);
+  const headerCount = appsHeaderLines(height, hasActivity);
+  const footerCount = appsFooterLines(height);
+  const capacity = appsContentHeight(height, hasActivity);
+
+  const header: string[] = [renderTopBar(model, width)];
+  if (headerCount >= 2) header.push(renderMetricsBar(model, width));
+  if (headerCount >= 3 && model.nodeActivity) {
+    header.push(renderActivityStrip(model.nodeActivity, width, nowMs));
+  }
+
+  const footerRows: string[] =
+    footerCount >= 2
+      ? [renderStatusFooter(model, model.snapshot), renderKeyHintFooter(model, width)]
+      : [renderKeyHintFooter(model, width)];
+
+  const content = renderBody(model, capacity, width, nowMs).slice(0, capacity);
+  const paddedContent = [
     ...content,
     ...Array.from({ length: Math.max(0, capacity - content.length) }, () => ''),
-    ...footerRows,
-  ]
+  ];
+
+  return [...header, ...paddedContent, ...footerRows]
     .slice(0, height)
     .map((line) => clipTerminalText(line, width))
     .join('\n');

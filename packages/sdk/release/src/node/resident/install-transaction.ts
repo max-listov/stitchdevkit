@@ -178,11 +178,25 @@ export function residentInstallTransaction(input: {
   let saved: SavedFile[] = [];
   let previousRoot: string | null = null;
   let catalog: Buffer | null = null;
+  let catalogRollback: {
+    originalBytes: Buffer;
+    originalMode: number;
+    migratedBytes: Buffer;
+  } | null = null;
   let switched = false;
   let rollbackActions: Array<() => Promise<void>> = [];
   let beforeRestoreActions: Array<() => Promise<void>> = [];
   let afterRestoreActions: Array<() => Promise<void>> = [];
   const catalogFile = path.join(input.paths.stateRoot, 'catalog.json');
+  const restoreMigratedCatalog = async (): Promise<void> => {
+    if (catalogRollback === null) return;
+    const target = catalogRollback;
+    catalogRollback = null;
+    await writeFileAtomic(catalogFile, target.originalBytes, {
+      mode: target.originalMode,
+      durability: 'directory',
+    });
+  };
   return {
     async begin(files: string[]) {
       const captured = await Promise.all([...new Set(files)].map(capture));
@@ -212,16 +226,37 @@ export function residentInstallTransaction(input: {
     afterRestore(action: () => Promise<void>) {
       afterRestoreActions.push(action);
     },
+    /**
+     * Records a pre-switch catalog migration so recovery restores the original catalog bytes
+     * whether failure occurs before or after the switch, while keeping the external-change fence.
+     */
+    recordCatalogMigration(migration: {
+      originalBytes: Buffer;
+      originalMode: number;
+      migratedBytes: Buffer;
+    }) {
+      catalogRollback = migration;
+    },
     commit() {
       saved = [];
+      catalogRollback = null;
       rollbackActions = [];
       beforeRestoreActions = [];
       afterRestoreActions = [];
     },
     async recover() {
-      if (saved.length === 0) return;
-      if (!switched) {
+      if (saved.length === 0 || !switched) {
         saved = [];
+        if (catalogRollback !== null) {
+          const currentCatalog = await catalogBytes(catalogFile);
+          if (
+            currentCatalog === null ||
+            !catalogRollback.migratedBytes.equals(currentCatalog)
+          ) {
+            throw new Error('resident-install-rollback-refused: catalog changed');
+          }
+          await restoreMigratedCatalog();
+        }
         return;
       }
       const currentCatalog = await catalogBytes(catalogFile);
@@ -243,6 +278,14 @@ export function residentInstallTransaction(input: {
         }
       }
       let filesRestored = true;
+      if (catalogRollback !== null) {
+        try {
+          await restoreMigratedCatalog();
+        } catch (error) {
+          filesRestored = false;
+          failures.push(error);
+        }
+      }
       for (const entry of saved) {
         try {
           await restore(entry);
