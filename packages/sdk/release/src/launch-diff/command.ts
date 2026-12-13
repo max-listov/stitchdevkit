@@ -214,11 +214,14 @@ export async function evaluateLaunchDiff(
       });
     }
 
-    const { definitions: desired, nodeManagedEnvNames } = extractDesiredLaunchDefinitions(
-      input.project,
-    );
+    const {
+      definitions: desired,
+      nodeManagedEnvNames,
+      nodeManagedLauncherProcesses,
+    } = extractDesiredLaunchDefinitions(input.project);
     const evaluated = diffLaunchDefinitions(liveDefinitions, desired, {
       nodeManagedEnvNames,
+      nodeManagedLauncherProcesses,
     });
     return LaunchDiffReportSchema.parse({
       schema: LAUNCH_DIFF_REPORT_SCHEMA,
@@ -286,8 +289,11 @@ export async function evaluateLaunchDiff(
     }
   }
 
-  const { definitions: desired, nodeManagedEnvNames } =
-    extractDesiredLaunchDefinitions(activeProject);
+  const {
+    definitions: desired,
+    nodeManagedEnvNames,
+    nodeManagedLauncherProcesses,
+  } = extractDesiredLaunchDefinitions(activeProject);
   const unreadable = new Map<
     string,
     { readonly unit: string | null; readonly reason: string }
@@ -322,6 +328,7 @@ export async function evaluateLaunchDiff(
 
   const evaluated = diffLaunchDefinitions(liveResult.definitions, desired, {
     nodeManagedEnvNames,
+    nodeManagedLauncherProcesses,
     unreadableProcesses: unreadable,
   });
 

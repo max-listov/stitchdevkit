@@ -2,6 +2,8 @@ import { describe, expect, test } from 'bun:test';
 import { chmod, mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
+import { bunApi, defineApp } from '../src/app/define-app.ts';
+import { expandApp } from '../src/app/expand-app.ts';
 import { ReleaseRefusal } from '../src/contract/release-refusal.ts';
 import {
   evaluateLaunchDiff,
@@ -912,5 +914,134 @@ describe('launch-diff: secret safety, CLI integration and read-only SSH transpor
     expect(report.outcome).toBe('unknown');
     expect(report.exitCode).toBe(3);
     expect(report.processes.every((entry) => entry.outcome === 'unknown')).toBe(true);
+  });
+
+  test('defineApp bunApi with node-managed bun launcher matches live managed bun runtime and flags non-managed launchers or args drift', async () => {
+    const projectRoot = await tempRoot('devkit-launch-diff-managed-bun-');
+    await mkdir(path.join(projectRoot, 'packages/backend'), { recursive: true });
+    await writeFile(
+      path.join(projectRoot, 'package.json'),
+      JSON.stringify({
+        name: 'workspace-api',
+        workspaces: ['packages/*'],
+        scripts: { check: 'true', test: 'true', build: 'true' },
+      }),
+    );
+    await writeFile(
+      path.join(projectRoot, 'packages/backend/package.json'),
+      JSON.stringify({
+        name: '@workspace/backend',
+        scripts: { check: 'true', test: 'true', build: 'true' },
+      }),
+    );
+
+    const app = defineApp({
+      id: 'workspace-api',
+      roles: {
+        backend: bunApi({ dir: 'packages/backend', health: '/health' }),
+      },
+      env: { plain: { NODE_ENV: 'production' } },
+      runtime: { user: 'root' },
+    });
+    const expanded = await expandApp(app, projectRoot);
+    const desiredExtraction = extractDesiredLaunchDefinitions(expanded.project, {
+      environmentFile: '/etc/workspace-api/production.env',
+    });
+    const desiredBackend = desiredExtraction.definitions[0];
+    if (!desiredBackend?.unit) {
+      throw new Error('Expected desired backend systemd definition');
+    }
+    expect(desiredBackend.executable).toBe('bun');
+    expect(desiredBackend.args).toEqual(['packages/backend/dist/index.js']);
+    expect(desiredBackend.cwd).toBe('packages/backend');
+    expect(
+      desiredExtraction.nodeManagedLauncherProcesses.has(desiredBackend.processName),
+    ).toBe(true);
+
+    const releaseSha = 'f'.repeat(40);
+    const runtimeRoot = '/srv/workspace-api';
+    const releaseRoot = `${runtimeRoot}/releases/${releaseSha}`;
+    const parseUnit = (execStart: string) =>
+      parseSystemdLaunchDefinition({
+        processName: desiredBackend.processName,
+        unit: desiredBackend.unit ?? 'workspace-api-backend.service',
+        showStdout: renderShowOutputForUnit({
+          unit: desiredBackend.unit ?? 'workspace-api-backend.service',
+          stopTimeoutMs: desiredBackend.stopTimeoutMs ?? 30_000,
+          memoryMb: Math.round(
+            (desiredBackend.maxMemoryBytes ?? 512 * 1_048_576) / 1_048_576,
+          ),
+          restart: desiredBackend.restartPolicy.restart ?? 'on-failure',
+          restartSec: '5s',
+          restartSteps: desiredBackend.restartPolicy.restartSteps ?? 5,
+          restartMaxDelaySec: '1min',
+          startLimitIntervalSec: '10s',
+          startLimitBurst: desiredBackend.restartPolicy.startLimitBurst ?? 5,
+          logNamespace: desiredBackend.logs.namespace ?? undefined,
+          workingDirectory: `${releaseRoot}/packages/backend`,
+        }),
+        unitText: [
+          '[Unit]',
+          'StartLimitIntervalSec=10s',
+          'StartLimitBurst=5',
+          '[Service]',
+          `WorkingDirectory=${releaseRoot}/packages/backend`,
+          'EnvironmentFile=/etc/workspace-api/production.env',
+          'Environment="NODE_ENV=production"',
+          'Environment="PORT=3075"',
+          `ExecStart=${execStart}`,
+        ].join('\n'),
+        pathContext: { runtimeRoot, stateRoot: `${runtimeRoot}/state` },
+      });
+
+    /* Positive control: live unit running node-managed Bun matches unchanged (exit 0). */
+    const liveManaged = parseUnit(
+      `"/var/lib/stitchdevkit/apps/runtimes/bun-1.4.5-f05d28a3862f/bun" "${releaseRoot}/packages/backend/dist/index.js"`,
+    );
+    expect(liveManaged.status).toBe('found');
+    if (liveManaged.status !== 'found') throw new Error('expected found');
+    const unchanged = diffLaunchDefinitions([liveManaged.definition], [desiredBackend], {
+      nodeManagedEnvNames: desiredExtraction.nodeManagedEnvNames,
+      nodeManagedLauncherProcesses: desiredExtraction.nodeManagedLauncherProcesses,
+    });
+    expect(unchanged.processes[0]?.diffs).toEqual([]);
+    expect(unchanged.outcome).toBe('unchanged');
+    expect(unchanged.exitCode).toBe(0);
+
+    /* Negative control 1: non-managed executable (/usr/local/bin/bun or /usr/bin/node) reports executable drift. */
+    for (const nonManaged of ['/usr/local/bin/bun', '/usr/bin/node']) {
+      const liveForeign = parseUnit(
+        `"${nonManaged}" "${releaseRoot}/packages/backend/dist/index.js"`,
+      );
+      expect(liveForeign.status).toBe('found');
+      if (liveForeign.status !== 'found') throw new Error('expected found');
+      const foreignDiff = diffLaunchDefinitions(
+        [liveForeign.definition],
+        [desiredBackend],
+        {
+          nodeManagedEnvNames: desiredExtraction.nodeManagedEnvNames,
+          nodeManagedLauncherProcesses: desiredExtraction.nodeManagedLauncherProcesses,
+        },
+      );
+      expect(foreignDiff.outcome).toBe('changed');
+      expect(foreignDiff.exitCode).toBe(2);
+      expect(foreignDiff.processes[0]?.diffs.map((entry) => entry.field)).toEqual([
+        'executable',
+      ]);
+    }
+
+    /* Negative control 2: managed Bun with different args still reports args drift. */
+    const liveWrongArgs = parseUnit(
+      `"/var/lib/stitchdevkit/apps/runtimes/bun-1.4.5-f05d28a3862f/bun" "--smol" "${releaseRoot}/packages/backend/dist/index.js"`,
+    );
+    expect(liveWrongArgs.status).toBe('found');
+    if (liveWrongArgs.status !== 'found') throw new Error('expected found');
+    const argsDiff = diffLaunchDefinitions([liveWrongArgs.definition], [desiredBackend], {
+      nodeManagedEnvNames: desiredExtraction.nodeManagedEnvNames,
+      nodeManagedLauncherProcesses: desiredExtraction.nodeManagedLauncherProcesses,
+    });
+    expect(argsDiff.outcome).toBe('changed');
+    expect(argsDiff.exitCode).toBe(2);
+    expect(argsDiff.processes[0]?.diffs.map((entry) => entry.field)).toEqual(['args']);
   });
 });

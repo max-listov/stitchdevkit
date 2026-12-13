@@ -40,6 +40,11 @@ export interface DesiredLaunchExtraction {
    * service sockets) rather than fixed in the repository declaration, keyed by `processName`.
    */
   readonly nodeManagedEnvNames: ReadonlyMap<string, ReadonlySet<string>>;
+  /**
+   * Processes whose systemd boot binding omits an explicit launcher and therefore runs under
+   * the node's managed Bun runtime (`<nodeStateRoot>/runtimes/bun-<version>-<sha12>/bun`).
+   */
+  readonly nodeManagedLauncherProcesses: ReadonlySet<string>;
 }
 
 function projectEnvironmentFile(
@@ -91,6 +96,7 @@ export function extractDesiredLaunchDefinitions(
   const envFile = projectEnvironmentFile(project, options.environmentFile);
   const definitions: LaunchDefinition[] = [];
   const nodeManagedEnvNames = new Map<string, ReadonlySet<string>>();
+  const nodeManagedLauncherProcesses = new Set<string>();
 
   const processes = [...project.processes].sort((left, right) =>
     left.name.localeCompare(right.name),
@@ -133,9 +139,18 @@ export function extractDesiredLaunchDefinitions(
         ...(boot?.args ?? []),
         ...start.args,
       ];
+    } else if (boot !== undefined) {
+      executable = 'bun';
+      args = [
+        ...(boot.launcherArgs ?? []),
+        start.executable,
+        ...(boot.args ?? []),
+        ...start.args,
+      ];
+      nodeManagedLauncherProcesses.add(releaseProcess.name);
     } else {
       executable = start.executable;
-      args = [...(boot?.launcherArgs ?? []), ...(boot?.args ?? []), ...start.args];
+      args = [...start.args];
     }
 
     const cwd = normalizeReleaseRelativePath(releaseProcess.cwd);
@@ -241,5 +256,5 @@ export function extractDesiredLaunchDefinitions(
     );
   }
 
-  return { definitions, nodeManagedEnvNames };
+  return { definitions, nodeManagedEnvNames, nodeManagedLauncherProcesses };
 }

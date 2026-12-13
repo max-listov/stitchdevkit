@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.313.1 — 2026-12-13
+
+Fixes launch-diff reporting false executable and args drift for applications running under the node-managed Bun runtime.
+
+### Fixed
+
+- Fix `devkit launch-diff` reporting false `executable` and `args` drift on `defineApp` and managed applications whose systemd unit omits an explicit `runtime.launcher` and runs under the node-managed Bun binary (`<nodeStateRoot>/runtimes/bun-<version>-<sha12>/bun`).
+  - `extractDesiredLaunchDefinitions` now resolves omitted systemd boot launchers to node-managed `bun` with the normalized entrypoint in `args`, and `diffLaunchDefinitions` accepts only bare `bun` or verified node-managed Bun runtime paths while still flagging foreign executables or `args` drift.
+
 ## 0.313.0 — 2026-12-13
 
 Adds previews from the tree, fixes the deploy failures and unclear refusals met with 0.312.0, and retires a node read of a registry nothing writes.

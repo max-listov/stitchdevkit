@@ -1,3 +1,5 @@
+import path from 'node:path';
+import { parseNodeRuntimeId } from '../runtime/node-runtime-store.ts';
 import {
   LAUNCH_DIFF_EXIT_CODES,
   type LaunchDefinition,
@@ -15,6 +17,8 @@ export interface DiffLaunchOptions {
    * sockets) whose runtime values belong to the host rather than the repository declaration.
    */
   readonly nodeManagedEnvNames?: ReadonlyMap<string, ReadonlySet<string>> | undefined;
+  /** Processes running under the node's managed Bun runtime (no explicit launcher declared). */
+  readonly nodeManagedLauncherProcesses?: ReadonlySet<string> | undefined;
   /** Processes whose live definition could not be read from the node. */
   readonly unreadableProcesses?:
     | ReadonlyMap<string, { readonly unit: string | null; readonly reason: string }>
@@ -164,15 +168,35 @@ function compareEnvironment(
   }
 }
 
+/** Whether `executable` is bare `bun` or a node-managed runtime binary (`.../runtimes/bun-<ver>-<12hex>/bun`). */
+function isNodeManagedBunLauncher(executable: string): boolean {
+  if (executable === 'bun') return true;
+  if (!path.posix.isAbsolute(executable)) return false;
+  const normalized = path.posix.normalize(executable);
+  if (path.posix.basename(normalized) !== 'bun') return false;
+  const runtimeDir = path.posix.dirname(normalized);
+  const runtimesParent = path.posix.dirname(runtimeDir);
+  return (
+    path.posix.basename(runtimesParent) === 'runtimes' &&
+    parseNodeRuntimeId(path.posix.basename(runtimeDir)) !== null
+  );
+}
+
 function diffProcessDefinitions(
   live: LaunchDefinition,
   desired: LaunchDefinition,
   managedNames: ReadonlySet<string>,
+  usesNodeManagedLauncher: boolean,
 ): LaunchFieldDiff[] {
   const diffs: LaunchFieldDiff[] = [];
   const isLegacy = live.source === 'legacy-dump' && desired.source !== 'legacy-dump';
 
-  if (live.executable !== desired.executable) {
+  const executableMatches =
+    live.executable === desired.executable ||
+    (usesNodeManagedLauncher &&
+      desired.executable === 'bun' &&
+      isNodeManagedBunLauncher(live.executable));
+  if (!executableMatches) {
     pushDiff(
       diffs,
       'executable',
@@ -375,7 +399,14 @@ export function diffLaunchDefinitions(
     if (!liveDef || !desiredDef) continue;
 
     const managed = options.nodeManagedEnvNames?.get(processName) ?? new Set<string>();
-    const diffs = diffProcessDefinitions(liveDef, desiredDef, managed);
+    const usesNodeManagedLauncher =
+      options.nodeManagedLauncherProcesses?.has(processName) ?? false;
+    const diffs = diffProcessDefinitions(
+      liveDef,
+      desiredDef,
+      managed,
+      usesNodeManagedLauncher,
+    );
     const outcome: LaunchProcessOutcome = diffs.length === 0 ? 'unchanged' : 'changed';
     processes.push({
       processName,
